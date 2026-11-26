@@ -1,5 +1,5 @@
 import { claimTweetEvents, finishTweetEvents, failTweetEvents } from "lib/sources/tweetProcessingJobs";
-import { persistTweetProjectionReports, enrichTweetInjuryHistory } from "lib/sources/tweetProjectionStorage";
+import { persistTweetProjectionReports, enrichTweetInjuryHistory, retainedNamedGoaliePairIntakes } from "lib/sources/tweetProjectionStorage";
 import { admitTweetClaimEvaluationIntake, tweetClaimEvaluationIntakeWindow } from "lib/sources/tweetClaimEvaluationIntake";
 import { processTweetClaimShadowBatch } from "lib/sources/tweetClaimRegistry";
 import { processLineSnapshotEvidence } from "lib/lines/processor";
@@ -568,6 +568,9 @@ export default withCronJobAudit(
     processingStage = "injury_history";
     await enrichTweetInjuryHistory(req.supabase, parsedCandidates);
     processingStage = "snapshot_storage";
+    const retainedPairIntakes = await retainedNamedGoaliePairIntakes(req.supabase, parsedCandidates);
+    const previouslyEstablished = (index: number) => retainedPairIntakes.get(parsedCandidates[index]!)?.state === "already_retained";
+    const publishableCandidates = parsedCandidates.filter((_candidate, index) => !previouslyEstablished(index));
     const rowsToUpsert = parsedCandidates.map((candidate, index) =>
       toLineSourceSnapshotRow({
         event: parsedEvents[index]!,
@@ -686,7 +689,8 @@ export default withCronJobAudit(
       rowsToUpsert.length -
       new Set(rowsToUpsert.map((row) => row.capture_key)).size;
 
-    for (const row of rowsToUpsert) {
+    const captureRowsToWrite = rowsToUpsert.filter((_row, index) => !retainedPairIntakes.has(parsedCandidates[index]!));
+    for (const row of captureRowsToWrite) {
       await persistLineSourceSnapshotRow({
         supabase: req.supabase,
         row,
@@ -763,16 +767,23 @@ export default withCronJobAudit(
       };
     }
     processingStage = "projection_storage";
-    await persistTweetProjectionReports(req.supabase, parsedCandidates);
-    await processLineSnapshotEvidence(req.supabase, parsedCandidates, scheduledTeamIds);
+    const persistedCandidates = await persistTweetProjectionReports(req.supabase, publishableCandidates);
+    await processLineSnapshotEvidence(req.supabase, persistedCandidates, scheduledTeamIds);
     processingStage = "review_queue";
     const unresolvedNamesQueued = await persistUnresolvedPlayerNames({
       supabase: req.supabase,
-      rows: rowsToUpsert,
+      rows: rowsToUpsert.filter((_row, index) => !previouslyEstablished(index)),
     });
     processingStage = "event_finalization";
     const processedEventUpdates = parsedCandidates.map((candidate, index) => {
       const event = parsedEvents[index]!;
+      const retained = retainedPairIntakes.get(candidate);
+      if (retained?.state === "already_retained") return {
+        id: event.id,
+        processing_status: retained.snapshot.nhl_filter_status === "accepted" ? "processed" : "rejected",
+        raw_payload: undefined,
+        updated_at: nowIso,
+      };
       return {
         id: event.id,
         processing_status:
@@ -781,7 +792,7 @@ export default withCronJobAudit(
           ...(event.raw_payload ?? {}),
           lineSourceProcessing: {
             processedAt: new Date().toISOString(),
-            captureKey: rowsToUpsert[index]?.capture_key ?? null,
+            captureKey: retained?.snapshot.capture_key ?? rowsToUpsert[index]?.capture_key ?? null,
             teamCaptures: parsedCandidates.flatMap((claim, claimIndex) => parsedEvents[claimIndex]?.id === event.id ? [{
               captureKey: rowsToUpsert[claimIndex]?.capture_key ?? null, teamId: claim.team?.id ?? null,
               nhlFilterStatus: claim.nhlFilterStatus,
@@ -852,7 +863,7 @@ export default withCronJobAudit(
         ambiguousRejected: ambiguousRejectedCount,
         insufficientTextRejected: insufficientTextRejectedCount,
         duplicatesSkipped: duplicateCaptureKeysSkipped,
-        rowsUpserted: rowsToUpsert.length,
+        rowsUpserted: captureRowsToWrite.length,
         lineCombinationSync,
         playerForecastCapture,
         playerForecastConflictEmail,

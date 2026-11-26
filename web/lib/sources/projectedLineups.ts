@@ -1,3 +1,5 @@
+import type { LineGame } from "lib/lines/types";
+import { matchesReportedNamedGoalieBackupPair } from "./reportedGoalieStart";
 import { qualifyStoredReturn, reportedLineupExpectation } from "./lineupReturnEvidence";
 import { verifiedGameTimeDecision } from "./reportedGameTimeDecision";
 import { reportedPracticeDepth } from "./reportedPracticeDepth";
@@ -123,7 +125,12 @@ export function selectProjectedUnitSets(reports: ProjectionReport[]): ProjectedU
   return [...latest.values()].filter((set) => !conflicts.has(set.key));
 }
 
-export function publicProjectionReport(report: ProjectionReport): ProjectionReport {
+export type NamedGoaliePairReadScope = {
+  game: Pick<LineGame, "id" | "date" | "homeTeamId" | "awayTeamId" | "scheduledStart" | "actualStart">;
+  asOf: string;
+};
+
+export function publicProjectionReport(report: ProjectionReport, selectedGoaliePair?: NamedGoaliePairReadScope): ProjectionReport {
   // Old immutable reports can still contain another game's lineup. Retain the source and its actual parser version.
   const scope = lineReportTimeScope(report.text);
   const reading = scope?.historical ? scope.select(report.interpretation) : report.interpretation;
@@ -170,6 +177,14 @@ export function publicProjectionReport(report: ProjectionReport): ProjectionRepo
     && Math.floor(Date.parse(postTime) / 1000) === Math.floor(Date.parse(report.originalPublishedAt) / 1000)
     && Date.parse(report.receivedAt) >= Date.parse(report.originalPublishedAt);
   const events = reading.events?.flatMap(event => qualifyStoredReturn(event, report.text) ?? []);
+  const game = selectedGoaliePair?.game;
+  const kickoff = game ? Math.min(Date.parse(game.scheduledStart ?? ""), game.actualStart ? Date.parse(game.actualStart) : Infinity) : NaN;
+  const sameGameBackupPair = selectedGoaliePair && decisionSource && game && validSourceClock && !noGame
+    && report.gameId === game.id && report.date === game.date
+    && [game.homeTeamId, game.awayTeamId].includes(report.teamId)
+    && easternReportDate(validSourceClock) === report.date && Date.parse(report.receivedAt) < kickoff
+    && Date.parse(report.receivedAt) <= Date.parse(selectedGoaliePair.asOf)
+    && matchesReportedNamedGoalieBackupPair(report.text, events?.filter(event => event.kind === "goalie") ?? [], report.teamId, report.date, validSourceClock);
   const expectations = decisionSource ? events?.flatMap(event => {
     const anchor = event.claimAnchor;
     if (event.teamId !== report.teamId || !anchor || anchor.subjectSpan.text !== event.playerName || event.observation || event.reviewReason
@@ -190,7 +205,8 @@ export function publicProjectionReport(report: ProjectionReport): ProjectionRepo
     interpretation: { ...reading, ...(dated ? { reportedGoalieDates: undisputed } : {}), version: report.interpretation.version, context: noGame ? "unknown" : reading.context,
       rosterRevision: undefined, identityContext: undefined, unresolved: [], relationships: undefined,
       units: reading.units.map((unit) => ({ ...unit, number: unit.situation === "pp" && !unit.explicitNumber ? null : unit.number, evidence: [] })),
-      events: events?.filter(event => !hasNonPlayerSubject(event, report.text) && (event.state !== "game_time_decision"
+      events: events?.filter(event => !hasNonPlayerSubject(event, report.text)
+        && (!event.goalieNamedBackupPair || sameGameBackupPair) && (event.state !== "game_time_decision"
         || decisionSource && event.teamId === report.teamId && event.times?.observation && report.originalPublishedAt
           && Date.parse(event.times.observation) === Date.parse(report.originalPublishedAt) && verifiedGameTimeDecision(event, report.text))).map((event) => ({ ...event, evidence: { ...event.evidence, offsetBasis: "unsanitized_source" as const, text: sanitizePublicNewsText(event.evidence.text) } })),
     },

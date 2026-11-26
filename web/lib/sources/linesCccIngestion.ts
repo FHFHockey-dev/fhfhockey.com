@@ -1,3 +1,4 @@
+import { reportedNamedGoalieBackupPair } from "./reportedGoalieStart";
 import { taggedGameTimeDecision } from "./reportedGameTimeDecision";
 import { AHL_CLUB_NAMES, bulletinNamesClub, readClubMedicalBulletin } from "./clubMedicalBulletin";
 import { requiresRelativeGameDateReview } from "./tweetInterpretation";
@@ -2192,6 +2193,76 @@ export function buildLinesCccSourceFromIftttEvent(args: TweetRosterContext & {
   };
 }
 
+/** Retain only the exact goalie relation attested by the selected native source. */
+function retainNamedGoalieBackupPair(source: ParsedLinesCccSource, args: TweetRosterContext & {
+  teams: TeamDirectoryEntry[]; gameIdByTeamId?: Map<number, number>;
+}) {
+  if (source.nhlFilterStatus === "rejected_non_nhl" || source.nhlFilterStatus === "rejected_insufficient_text") return;
+  const text = getPrimaryTextForSource(source);
+  const pair = reportedNamedGoalieBackupPair(text);
+  const reading = source.metadata?.interpretation as TweetInterpretation | undefined;
+  const roster = args.inferenceRosterByTeam;
+  const posted = normalizeTweetPostedAt(args.inferencePublishedAt);
+  if (!pair || !reading || reading.context === "practice" || reading.lineContext?.phase === "in_game" || !roster || !posted
+    || reading.identityContext?.basis !== "publication_roster" || reading.identityContext.sourcePublishedAt !== posted
+    || posted !== source.tweetPostedAt || easternReportDate(posted) !== source.snapshotDate
+    || !source.observedAt || !(Date.parse(source.observedAt) >= Date.parse(posted)) || easternReportDate(source.observedAt) !== source.snapshotDate) return;
+  const attribution = tweetClaimAttribution(source);
+  const quoted = source.primaryTextSource === "quoted_oembed";
+  const native = quoted ? verifiedFxRelayQuoteClocks(source, text) : null;
+  const original = quoted && native?.originalPublishedAt === posted && native.originalIdentity === attribution.originalTweetId
+    ? source.quotedTweetUrl : verifiedFxSnapshotUrl(source);
+  if (!original || attribution.status !== "resolved" || original.toLowerCase() !== attribution.originalUrl?.toLowerCase()) return;
+
+  const goalieMembers = [...roster.values()].flat().filter(player => player.position === "G");
+  const exact = (name: string) => goalieMembers.filter(player => player.fullName === name || player.lastName === name);
+  const starters = exact(pair.starter), backups = exact(pair.backup);
+  const [starter] = starters, [backup] = backups;
+  if (starters.length !== 1 || backups.length !== 1 || !starter?.teamId || !backup || starter.teamId !== backup.teamId
+    || starter.playerId === backup.playerId) return;
+  const team = args.teams.find(team => team.id === starter.teamId);
+  const gameId = team && args.gameIdByTeamId?.get(team.id);
+  if (!team || !gameId || boundGameTeamIds(team, args.gameIdByTeamId)?.length !== 2 || (source.team && source.team.id !== team.id)) return;
+  const tags = [...text.matchAll(/#[\p{L}\d_]+/gu)].map(match => match[0]);
+  const tagged = args.teams.filter(club => [club.abbreviation, club.shortName, club.shortName?.split(" ").at(-1), ...club.hashtags]
+    .some(label => label && tags.some(tag => normalizeIdentityName(tag.slice(1)) === normalizeIdentityName(label.replace(/^#/u, "")))));
+  const datedBeat = BEAT_REPORTER_REVIEWS.some(reporter => reporter.handle === attribution.original?.handle && reporter.verdict === "beat"
+    && reporter.teamAbbrevs.length === 1 && reporter.teamAbbrevs[0] === team.abbreviation && Date.parse(reporter.reviewedAt) <= Date.parse(posted));
+  // The named pair cannot reroute a known opponent. An unresolved subject needs both its written tag and dated byline scope.
+  if (tagged.some(club => club.id !== team.id) || (!source.team && (tagged.length !== 1 || !datedBeat))) return;
+  const reviews = source.metadata?.name_inference_review as TweetRosterNameMatch[] | undefined;
+  if (reviews?.some(hit => hit.start < pair.evidence.end && pair.evidence.start < hit.end)
+    || reading.events?.some(event => event.kind === "goalie"
+      && !(event.playerId === backup.playerId && event.goalieRole === "backup" && event.state === "confirmed" && !event.reviewReason
+        && event.evidence.start >= pair.evidence.start && event.evidence.end <= pair.evidence.end))) return;
+
+  const reportDate = source.snapshotDate;
+  const goalies = [starter, backup].map((player, index): TweetPlayerEvent => ({
+    playerId: player.playerId, playerName: player.fullName, teamId: team.id, kind: "goalie", state: "confirmed",
+    goalieRole: index === 0 ? "starter" : "backup", goalieNamedBackupPair: true, modality: "affirmative", effectiveDate: reportDate,
+    resolutionBasis: player.fullName === (index === 0 ? pair.starter : pair.backup) ? "full_name" : "surname",
+    evidence: pair.evidence, times: { observation: posted, reference: reportDate, applicability: "unresolved" },
+    availability: "unknown", timeline: null, timelines: [],
+  }));
+  const updatedReading = { ...reading, context: "game" as const, events: [...(reading.events ?? []).filter(event => event.kind !== "goalie"), ...goalies] };
+  const row = buildRowGoalies({ interpretation: updatedReading, events: goalies, rosterEntries: [starter, backup] });
+  const retained = source.metadata?.intakeRosterEvidence as TweetNewsRosterEvidence | undefined;
+  if (!retained || retained.text !== text || retained.publishedAt !== posted) return;
+  const present = new Set(retained.players.map(player => player.id));
+  source.team = team;
+  source.gameId = gameId;
+  source.detectedLeague = "NHL";
+  source.nhlFilterStatus = "accepted";
+  source.nhlFilterReason = null;
+  source.goalies = row.goalies;
+  if (pair.standalone) source.classification = source.sourceLabel = "goalie_start";
+  source.matchedPlayerIds = [...new Set([...(source.matchedPlayerIds ?? []), starter.playerId, backup.playerId])];
+  source.matchedNames = dedupeOrderedNames([...(source.matchedNames ?? []), starter.fullName, backup.fullName]);
+  source.metadata = { ...source.metadata, interpretation: updatedReading, goalieStates: row.states,
+    intakeRosterEvidence: { ...retained, players: [...retained.players, ...[starter, backup].filter(player => !present.has(player.playerId))
+      .map(player => ({ id: player.playerId, fullName: player.fullName, lastName: player.lastName, team_id: team.id, position: "G" }))] } };
+}
+
 export function refreshLinesCccSourceFromPrimaryText(args: TweetRosterContext & {
   source: ParsedLinesCccSource;
   teams: TeamDirectoryEntry[];
@@ -2289,6 +2360,7 @@ export function refreshLinesCccSourceFromPrimaryText(args: TweetRosterContext & 
   };
 
   reviewDatedLineupReturn(refreshedSource, args.teams, rosterEntries, args.gameIdByTeamId);
+  retainNamedGoalieBackupPair(refreshedSource, args);
 
   return {
     ...refreshedSource,
@@ -2311,6 +2383,7 @@ export function expandLinesCccGoalieClaims(args: {
   if (!interpretation || source.nhlFilterStatus === "rejected_non_nhl" || source.nhlFilterStatus === "rejected_insufficient_text"
     || interpretation.units.some((unit) => unit.situation === "es_forward" || unit.situation === "es_defense")) return [source];
   const claims = (interpretation.events ?? []).filter((event) => event.kind === "goalie" && event.teamId != null);
+  if (claims.some(event => event.goalieNamedBackupPair)) return [source];
   const teamIds = [...new Set(claims.map((event) => event.teamId!))];
   if (!teamIds.length || teamIds.some((id) => !args.teams.some((team) => team.id === id))) return [source];
   if (claims.some((event) => {

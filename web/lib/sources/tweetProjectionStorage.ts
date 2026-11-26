@@ -1,9 +1,11 @@
+import { withheldNamedGoaliePairs } from "./goaliePairReview";
 import { verifiedFxSnapshotUrl } from "./tweetSourceDirectory";
 import { createHash } from "node:crypto";
+import { timestampMicros } from "lib/projections/evidenceTime";
 import type { ParsedLinesCccSource } from "./linesCccIngestion";
 import { getPrimaryTextForSource, isDisputedRetainedProjectionSubject, toLinesCccRow } from "./linesCccIngestion";
 import { tweetPipelineFlags, type TweetInterpretation } from "./tweetInterpretation";
-import { easternReportDate, explicitPracticeSession, publicProjectionReport, selectProjectedUnitSets, verifiedOriginalTweetUrl, type ProjectionReport, type ProjectedUnitSet } from "./projectedLineups";
+import { easternReportDate, explicitPracticeSession, publicProjectionReport, selectProjectedUnitSets, verifiedOriginalTweetUrl, type NamedGoaliePairReadScope, type ProjectionReport, type ProjectedUnitSet } from "./projectedLineups";
 import { fetchAllSupabasePages } from "lib/supabase/pagination";
 import { classifyInjuryEvent } from "./tweetPlayerEvents";
 import { capturePlayerForecastSourceRows, type ForecastLineSourceRow } from "lib/player-forecasts/sourceObservations";
@@ -252,14 +254,89 @@ export function validatedEventReporter(source: Pick<ParsedLinesCccSource, "quote
   return handle && !isRelayAccount(handle) ? handle.toLowerCase() : null;
 }
 
+type PairIntakeSnapshot = Pick<ReturnType<typeof toLinesCccRow>, "capture_key" | "tweet_id" | "quoted_tweet_id"
+  | "tweet_url" | "source_url" | "quoted_tweet_url" | "quoted_author_handle" | "primary_text_source"
+  | "tweet_posted_at" | "observed_at" | "snapshot_date" | "team_id" | "game_id" | "status" | "nhl_filter_status"
+  | "raw_text" | "enriched_text" | "quoted_raw_text" | "quoted_enriched_text" | "metadata">;
+type RetainedPairIntake = { state: "already_retained" | "exact_retry"; snapshot: PairIntakeSnapshot };
+
+function hasNamedGoaliePair(report: ProjectionReport) {
+  return report.interpretation.events?.some(event => event.goalieNamedBackupPair) ?? false;
+}
+
+/** Before changing any intake rows, retain the first physical source or authored original. */
+export async function retainedNamedGoaliePairIntakes(supabase: any, sources: ParsedLinesCccSource[]) {
+  const pairs = sources.flatMap(source => {
+    const report = projectionReportFromSource(source);
+    return report && hasNamedGoaliePair(report) ? [{ source, report }] : [];
+  });
+  const held = new Map<ParsedLinesCccSource, RetainedPairIntake>();
+  if (!pairs.length) return held;
+  const originals = [...new Set(pairs.map(({ report }) => report.provenance?.originalTweetId).filter((id): id is string => Boolean(id)))];
+  const carriers = [...new Set([...originals, ...pairs.map(({ source }) => source.tweetId).filter((id): id is string => Boolean(id))])];
+  const fields = "capture_key,tweet_id,quoted_tweet_id,tweet_url,source_url,quoted_tweet_url,quoted_author_handle,primary_text_source,tweet_posted_at,observed_at,snapshot_date,team_id,game_id,status,nhl_filter_status,raw_text,enriched_text,quoted_raw_text,quoted_enriched_text,metadata";
+  const bound = 12 * pairs.length;
+  const reads = ["line_source_snapshots", "lines_ccc"].flatMap(table =>
+    ([["tweet_id", carriers], ["quoted_tweet_id", originals]] as const).map(([column, ids]) =>
+      fetchAllSupabasePages<PairIntakeSnapshot>(({ from, to }) => supabase.from(table).select(fields).in(column, ids)
+        .order("capture_key").range(from, to), { limit: bound + 1 }).then(rows => {
+          if (rows.length > bound) throw new Error("Named goalie pair intake history is incomplete.");
+          return rows.map(snapshot => ({ table, snapshot }));
+        })));
+  const snapshots = [...new Map((await Promise.all(reads)).flat().map(entry => [`${entry.table}:${entry.snapshot.capture_key}`, entry.snapshot])).values()];
+
+  for (const { source, report } of pairs) {
+    const matches = snapshots.filter(snapshot => snapshot.tweet_id === source.tweetId
+      || (Date.parse(snapshot.tweet_posted_at ?? "") === Date.parse(report.originalPublishedAt ?? "")
+        && retainedOriginalIdentityMatches(snapshot, report)))
+      .map(snapshot => ({ snapshot, receivedAt: timestampMicros(snapshot.observed_at) }))
+      .sort((a, b) => {
+        if (a.receivedAt === b.receivedAt) return a.snapshot.capture_key.localeCompare(b.snapshot.capture_key);
+        if (a.receivedAt === null) return -1;
+        if (b.receivedAt === null) return 1;
+        return a.receivedAt < b.receivedAt ? -1 : 1;
+      });
+    const [winner, next] = matches;
+    if (!winner) continue;
+    const { snapshot, receivedAt } = winner;
+    const publishedAt = report.publishedAt == null ? null : timestampMicros(report.publishedAt);
+    // Parallel deliveries can already have raw captures. Finish only the unique earliest
+    // receipt when all competing captures are the same marked reading from distinct carriers.
+    const uniqueFirst = receivedAt !== null && (!next || next.receivedAt !== receivedAt)
+      && new Set(matches.map(match => match.snapshot.tweet_id)).size === matches.length;
+    const exact = uniqueFirst && publishedAt !== null && snapshot.tweet_id === source.tweetId
+      && receivedAt === timestampMicros(report.receivedAt)
+      && matches.every(({ snapshot: peer, receivedAt: seen }) => {
+        const text = peer.primary_text_source === "quoted_oembed"
+          ? peer.quoted_enriched_text ?? peer.quoted_raw_text : peer.enriched_text ?? peer.raw_text;
+        return Boolean(peer.tweet_id) && peer.team_id === report.teamId && peer.game_id === report.gameId
+          && peer.snapshot_date === report.date && peer.status === "observed" && peer.nhl_filter_status === "accepted"
+          && text === report.text && seen !== null && seen >= publishedAt
+          && peer.tweet_posted_at != null && timestampMicros(peer.tweet_posted_at) === publishedAt
+          && retainedOriginalIdentityMatches(peer, report)
+          && canonicalJson(peer.metadata?.interpretation) === canonicalJson(report.interpretation);
+      });
+    held.set(source, { state: exact ? "exact_retry" : "already_retained", snapshot });
+  }
+  return held;
+}
+
 export async function persistTweetProjectionReports(supabase: any, sources: ParsedLinesCccSource[]) {
   if (process.env.TWEET_CLAIMS_MODE === "shadow") {
     await persistTweetClaimSources(supabase, sources);
-    return;
+    return sources;
   }
-  if (!tweetPipelineFlags().publishing) return;
-  const reports = sources.map(projectionReportFromSource).filter((report): report is ProjectionReport => report != null);
-  if (!reports.length) return;
+  if (!tweetPipelineFlags().publishing) return sources;
+  const retained = await retainedNamedGoaliePairIntakes(supabase, sources);
+  sources = sources.filter(source => retained.get(source)?.state !== "already_retained");
+  const reports = sources.map(source => {
+    const report = projectionReportFromSource(source);
+    if (report && hasNamedGoaliePair(report) && retained.get(source)?.state !== "exact_retry") {
+      throw new Error("Named goalie pair is missing its exact retained intake.");
+    }
+    return report;
+  }).filter((report): report is ProjectionReport => report != null);
+  if (!reports.length) return sources;
   const { error } = await supabase.from("tweet_projection_reports").upsert(reports.map((report) => ({
     report_key: report.key, team_id: report.teamId, game_id: report.gameId, report_date: report.date,
     published_at: report.publishedAt, received_at: report.receivedAt,
@@ -317,6 +394,7 @@ export async function persistTweetProjectionReports(supabase: any, sources: Pars
       await capturePlayerForecastSourceRows({ supabase, rows: retainedRows });
     }
   }
+  return sources;
 }
 
 function originalPostIdentity(url: string | null): string | null {
@@ -410,7 +488,7 @@ function currentProjectionReadings(reports: ProjectionReport[], otherVersions: P
 }
 
 export async function fetchTweetProjectionReports(supabase: any, args: { teamId?: number; gameId?: number; date: string; internal?: boolean; snapshotTeamIds?: number[];
-  games?: ReadonlyArray<Pick<LineGame, "id" | "date" | "homeTeamId" | "awayTeamId">> }): Promise<ProjectionReport[]> {
+  games?: ReadonlyArray<Pick<LineGame, "id" | "date" | "homeTeamId" | "awayTeamId">>; selectedGoaliePair?: NamedGoaliePairReadScope & { loadActualStart?: () => Promise<string | null> } }): Promise<ProjectionReport[]> {
   if (!tweetPipelineFlags().publishing) return [];
   // The polling snapshot page reads at most one page of team reports and one of
   // revision headers. An incomplete revision set cannot support a starter label.
@@ -458,5 +536,22 @@ export async function fetchTweetProjectionReports(supabase: any, args: { teamId?
     const side = report.reviewReason === "conflicting_claims" ? report.key : `${report.teamId}:${publicDisplayIdentity(report)}`;
     if (!unique.has(side)) unique.set(side, report);
   }
-  return [...unique.values()].slice(0, 1000).map(publicProjectionReport);
+  const selected = args.selectedGoaliePair;
+  const visible = [...unique.values()].slice(0, 1000);
+  const hasSelectedPair = selected?.loadActualStart && visible.some(report => report.gameId === selected.game.id
+    && report.date === selected.game.date && report.interpretation.events?.some(event => event.goalieNamedBackupPair));
+  const scope = hasSelectedPair && selected?.loadActualStart
+    ? { ...selected, game: { ...selected.game, actualStart: await selected.loadActualStart() } } : selected;
+  const publicReports = visible.map(report => publicProjectionReport(report, scope));
+  if (!scope) return publicReports;
+  const eligible = new Set(publicReports.filter(report => report.interpretation.events?.some(event => event.goalieNamedBackupPair))
+    .map(report => report.key));
+  const held = await withheldNamedGoaliePairs(supabase, visible.filter(report => eligible.has(report.key)), reports, scope);
+  return publicReports.map(report => held.has(report.key) ? {
+    ...report,
+    interpretation: {
+      ...report.interpretation,
+      events: report.interpretation.events?.filter(event => !event.goalieNamedBackupPair),
+    },
+  } : report);
 }

@@ -129,6 +129,72 @@ describe("projected unit publishing", () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-04T16:00:00Z"));
     vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true"); vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");
   }
+  it.each([
+    ["older direct-original ignore after the body changes", "ignored", false],
+    ["fresh pending without an editorial decision", "pending", true],
+    ["unrelated skater-only review of the earlier version", "reviewed", true],
+  ] as const)("keeps goalie pair authority for %s", async (_reason, reviewStatus, permitted) => {
+    enableLivePublishing();
+    const originalId = "2119546766102004181";
+    const date = "2026-11-08";
+    const publishedAt = "2026-11-08T21:45:02.000Z";
+    const receivedAt = "2026-11-08T21:48:07.498Z";
+    const asOf = "2026-11-08T22:15:00.000Z";
+    const game = { id: 2026020279, date, homeTeamId: 10, awayTeamId: 1, scheduledStart: "2026-11-09T00:00:00Z", actualStart: null };
+    const skaterText = "Morgan Rielly will not play tonight.";
+    const goalieText = "Bobrovsky will back up Stolarz.";
+    const text = `${skaterText}\n${goalieText}`;
+    const fixture = report("named-pair", 1, {
+      teamId: 10, teamAbbreviation: "TOR", session: null, gameId: game.id, date, text, publishedAt, originalPublishedAt: publishedAt,
+      receivedAt, originalUrl: `https://x.com/DavidAlter/status/${originalId}`,
+      provenance: { originalTweetId: originalId, relayTweetId: null, attributionStatus: "resolved" },
+      interpretation: {
+        version: "2026-11-25.16", context: "game", certainty: "reported", units: [], unresolved: [],
+        identityContext: { basis: "publication_roster", sourcePublishedAt: publishedAt, eventRosterRevision: "test" },
+        events: [
+          ...([{ playerId: 8476932, playerName: "Anthony Stolarz", goalieRole: "starter" },
+            { playerId: 8475683, playerName: "Sergei Bobrovsky", goalieRole: "backup" }] as const).map(player => ({
+            ...player, teamId: 10, kind: "goalie" as const, state: "confirmed" as const, modality: "affirmative" as const,
+            goalieNamedBackupPair: true as const, effectiveDate: date,
+            times: { observation: publishedAt, reference: date, applicability: "unresolved" as const },
+            availability: "unknown" as const, timeline: null, timelines: [],
+            evidence: { start: skaterText.length + 1, end: text.length, text: goalieText },
+          })),
+          { playerId: 8476853, playerName: "Morgan Rielly", teamId: 10, kind: "injury", state: "ruled_out",
+            modality: "affirmative", availability: "out", timeline: null, timelines: [],
+            evidence: { start: 0, end: skaterText.length, text: skaterText } },
+        ],
+      },
+    });
+    const database = projectionDatabase([]);
+    database.tables.set("tweet_projection_reports", new Map([[fixture.key, {
+      payload: fixture, report_key: fixture.key, report_date: date, team_id: 10, game_id: game.id,
+    }]]));
+    const reviewedAt = reviewStatus === "pending" ? null : "2026-11-08T22:02:00.000Z";
+    const earlierText = "Morgan Rielly is out.";
+    const row = { id: "prior-review", tweet_id: originalId, review_status: reviewStatus,
+      review_text: reviewStatus === "pending" ? text : earlierText,
+      raw_text: reviewStatus === "pending" ? text : earlierText,
+      created_at: receivedAt, updated_at: reviewedAt ?? receivedAt, reviewed_at: reviewedAt,
+      reviewed_category: reviewStatus === "reviewed" ? "INJURY" : null,
+      review_assignments: reviewStatus === "reviewed" ? [{ category: "INJURY", playerIds: [8476853] }] : [] };
+    const routeReviewQuery = {
+      or: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(), lte: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockResolvedValue({ data: [row], error: null }),
+    };
+    const projectionFrom = database.db.from;
+    database.db.from = (table: string) => table === "tweet_pattern_review_items"
+      ? { select: () => routeReviewQuery } : projectionFrom(table);
+
+    const [visible] = await fetchTweetProjectionReports(database.db, {
+      teamId: 10, gameId: game.id, date, games: [game], selectedGoaliePair: { game, asOf },
+    });
+
+    expect(routeReviewQuery.or).toHaveBeenCalledWith(expect.stringContaining(originalId));
+    expect(visible?.interpretation.events?.map(event => [event.playerId, event.goalieRole])).toEqual(permitted
+      ? [[8476932, "starter"], [8475683, "backup"], [8476853, undefined]] : [[8476853, undefined]]);
+  });
+
   it.each(["goalie", "injury", "pp"] as const)("retains truthful %s derivation and reads parent before children", async (kind) => {
     enableLivePublishing();
     const fixtures = kind === "pp" ? [liveProjectionFixture(kind), liveProjectionFixture(kind, 2)] : [liveProjectionFixture(kind)];

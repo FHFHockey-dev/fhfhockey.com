@@ -12,8 +12,11 @@ type Row = Record<string, any>;
 function fakeDb(items: Row[], players: Row[] = []) {
   const writes: string[] = [];
   const tables: Record<string, Row[]> = { news_feed_items: items, news_feed_item_players: players };
+  let beforeUpdate: ((table: string, payload: Row) => void) | undefined;
   const from = (table: string) => {
     const filters: Array<(row: Row) => boolean> = [];
+    let returning = false;
+    const field = (row: Row, column: string) => column === "metadata->>answerKey" ? row.metadata?.answerKey ?? null : row[column];
     let op: { kind: "select" | "update" | "insert" | "delete"; payload?: Row | Row[] } = { kind: "select" };
     const rows = () => tables[table]!.filter((row) => filters.every((filter) => filter(row)));
     const conflict = (row: Row, self?: Row) => table === "news_feed_items" && row.original_tweet_id != null
@@ -21,11 +24,13 @@ function fakeDb(items: Row[], players: Row[] = []) {
     const run = () => {
       if (op.kind === "update") {
         writes.push(`${table}.update`);
-        for (const row of rows()) {
+        beforeUpdate?.(table, op.payload as Row);
+        const matching = rows();
+        for (const row of matching) {
           if (conflict({ ...row, ...(op.payload as Row) }, row)) return { data: null, error: { code: "23505" } };
           Object.assign(row, op.payload);
         }
-        return { data: null, error: null };
+        return { data: returning ? structuredClone(matching) : null, error: null };
       }
       if (op.kind === "insert") {
         writes.push(`${table}.insert`);
@@ -39,14 +44,18 @@ function fakeDb(items: Row[], players: Row[] = []) {
         tables[table] = tables[table]!.filter((row) => !filters.every((filter) => filter(row)));
         return { data: null, error: null };
       }
-      return { data: rows(), error: null };
+      return { data: structuredClone(rows()), error: null };
     };
     const builder: any = {
-      select: () => builder,
+      select: () => { returning = true; return builder; },
       order: () => builder,
       limit: () => builder,
       neq: (column: string, value: unknown) => { filters.push(row => row[column] !== value); return builder; },
-      eq: (column: string, value: unknown) => { filters.push((row) => row[column] === value); return builder; },
+      eq: (column: string, value: unknown) => {
+        filters.push(row => value === "[]" && Array.isArray(field(row, column)) ? field(row, column).length === 0 : field(row, column) === value);
+        return builder;
+      },
+      is: (column: string, value: unknown) => { filters.push(row => field(row, column) === value); return builder; },
       in: (column: string, values: unknown[]) => { filters.push((row) => values.includes(row[column])); return builder; },
       update: (payload: Row) => { op = { kind: "update", payload }; return builder; },
       insert: (payload: Row | Row[]) => { op = { kind: "insert", payload }; return builder; },
@@ -57,7 +66,11 @@ function fakeDb(items: Row[], players: Row[] = []) {
     };
     return builder;
   };
-  return { db: { from }, writes, tables };
+  const rpc = vi.fn(async (name: string) => {
+    expect(name).toBe("write_linked_goalie_news_v1");
+    return { data: { itemId: "atomic-starter", action: "inserted" }, error: null };
+  });
+  return { db: { from, rpc }, writes, tables, beforeUpdate(callback: typeof beforeUpdate) { beforeUpdate = callback; } };
 }
 
 const ORIGINAL = "2119866822602494164";
@@ -123,6 +136,8 @@ describe("persistAutomatedNewsItem", () => {
     const { db, tables, writes } = fakeDb([]);
     tables.tweet_pattern_review_items = [{
       id: "review", review_status: "pending", review_text: "Later wrapper", quoted_text: text,
+      source_handle: "BuffaloSabres", quoted_tweet_url: "https://x.com/BuffaloSabres/status/2119866822602494164",
+      source_url: "https://x.com/BuffaloSabres/status/2119866822602494164",
       parser_filter_status: "accepted", team_id: 7, team_abbreviation: "BUF", metadata: { intakeRosterEvidence: {
         source: "quoted", text, publishedAt: "2026-10-09T19:00:00Z", players: [{ id: 8480045,
           fullName: "Ukko-Pekka Luukkonen", lastName: "Luukkonen", team_id: 7, position: "G", aliases: ["UPL"] }], reviewSpans: [],
@@ -137,6 +152,43 @@ describe("persistAutomatedNewsItem", () => {
     })] }));
     expect(from.mock.calls.map(([table]) => table).sort()).toEqual(["news_feed_items", "teams", "tweet_pattern_review_items"]);
     expect(writes).toEqual([]);
+  });
+
+
+  it.each(["reviewer save", "ignore", "requeue", "uncontested"])("conditionally attaches a goalie suggestion after %s", async (mode) => {
+    const text = "Laurent Brossoit confirmed as the Anaheim Ducks starting goalie tonight in Edmonton, per @AlexisDownie_ on @DucksStream.";
+    const player = { id: 8476316, fullName: "Laurent Brossoit", lastName: "Brossoit", team_id: 24, position: "G" };
+    const source = "https://x.com/ZachCav/status/2118502417490907295";
+    const updatedAt = "2026-11-06T01:32:07.000Z";
+    const editedAt = "2026-11-06T01:33:01.000Z";
+    const row = { id: "review", review_status: "pending", review_text: text, enriched_text: text, raw_text: text,
+      source_account: "ZachCav", source_handle: "ZachCav", source_url: source, tweet_url: source, tweet_id: "2118502417490907295",
+      parser_filter_status: "accepted", team_id: 24, team_abbreviation: "ANA", updated_at: updatedAt,
+      reviewed_at: null, reviewed_category: null, reviewed_subcategory: null, notes: null, review_assignments: [], selected_highlights: [],
+      metadata: { intakeRosterEvidence: { source: "wrapper", text, publishedAt: "2026-11-06T00:35:10Z", players: [player], reviewSpans: [] } },
+    };
+    const store = fakeDb([]);
+    store.tables.tweet_pattern_review_items = [row];
+    store.tables.teams = [{ id: 24, abbreviation: "ANA", name: "Anaheim Ducks" }];
+    const edit: Row = mode === "reviewer save" ? {
+      review_status: "reviewed", reviewed_at: editedAt, updated_at: editedAt, reviewed_category: "GOALIE START",
+      selected_highlights: ["editorial evidence"], review_assignments: [{ id: "manual-assignment" }],
+    } : mode === "ignore" ? { review_status: "ignored", reviewed_at: editedAt, updated_at: editedAt }
+      : mode === "requeue" ? { updated_at: editedAt } : {};
+    store.beforeUpdate((table, payload) => {
+      if (table === "tweet_pattern_review_items" && "review_assignments" in payload) Object.assign(row, edit);
+    });
+    const json = vi.fn();
+    await handler({ method: "POST", query: { skipReviewSync: "true" }, supabase: store.db } as any, { json } as any);
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({
+      summary: expect.objectContaining({ assignmentsSynced: mode === "uncontested" ? 1 : 0 }),
+      sample: [expect.objectContaining({ players: ["Laurent Brossoit"], phrases: ["starting goalie"] })],
+    }));
+    if (mode === "uncontested") {
+      expect(row.review_assignments).toMatchObject([{ id: "auto-goalie-start-confirmed" }]);
+    } else {
+      expect(row).toMatchObject({ selected_highlights: [], review_assignments: [], ...edit });
+    }
   });
 
   it("leaves a relay's own older card alone when another card holds its original (11-09 duplicate key)", async () => {

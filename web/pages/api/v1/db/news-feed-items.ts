@@ -157,6 +157,24 @@ async function handlePost(req: any, res: NextApiResponse) {
     updated_at: nowIso,
   };
 
+  const players = parsePlayerAssignments(body.playerAssignments);
+  if (!itemId && itemPayload.source_review_item_id) {
+    const { data, error } = await req.supabase.rpc("write_linked_goalie_news_v1", {
+      p_mode: "manual_linked",
+      p_expected_review: null,
+      p_card: itemPayload,
+      p_players: players.map(player => ({ player_id: player.playerId, player_name: player.playerName, team_id: player.teamId })),
+    });
+    if (!error && data?.itemId && (data.action === "inserted" || data.action === "updated")) {
+      return res.json({ success: true, itemId: data.itemId, message: `Saved news card as ${cardStatus}.` });
+    }
+    if (error?.code !== "PGRST202" && error?.code !== "42883") {
+      if (error) throw error;
+      return res.status(409).json({ success: false, message: "The linked News card changed. Reload it before saving." });
+    }
+    // Before the migration, the automatic starter branch also fails closed.
+  }
+
   let savedItemId = itemId;
   if (itemId) {
     const { error } = await req.supabase
@@ -190,7 +208,6 @@ async function handlePost(req: any, res: NextApiResponse) {
     .eq("news_item_id", savedItemId);
   if (deleteError) throw deleteError;
 
-  const players = parsePlayerAssignments(body.playerAssignments);
   if (players.length > 0) {
     const { error: playerError } = await req.supabase
       .from("news_feed_item_players" as any)

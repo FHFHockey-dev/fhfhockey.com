@@ -63,6 +63,32 @@ function buildRow(
 }
 
 describe("tweet news automation", () => {
+  it("keeps uncredited starter suggestions private and holds unknown or protected review custody", () => {
+    const text = "Lightning Starting Goalie: Andrei Vasilevskiy";
+    const url = "https://x.com/TBLightning/status/2127076000000000000";
+    const raw = buildRow({
+      source_handle: "CcCMiddleton", source_account: "CcCMiddleton", tweet_id: "2127076000000000000",
+      source_url: "https://x.com/CcCMiddleton/status/2127076000000000000", review_text: text,
+      quoted_tweet_url: null, quoted_text: null, parser_classification: "goalie_start",
+    });
+    for (const row of [raw, { ...raw, source_account: "tweet_projection", source_handle: null, source_url: null, tweet_url: null }]) {
+      expect(buildTweetNewsAutomationCandidate({ row, players })).toMatchObject({
+        category: "GOALIE START", subcategory: "CONFIRMED STARTER", cardStatus: "draft",
+      });
+    }
+    const eligible = {
+      ...raw, source_handle: "TBLightning", source_url: url, tweet_url: url,
+      created_at: "2026-11-30T16:10:04.000000Z", updated_at: "2026-11-30T16:10:04.000000Z",
+    };
+    expect(buildTweetNewsAutomationCandidate({ row: eligible, players })).toMatchObject({ cardStatus: "published", sourceUrl: url });
+    const changed = { ...eligible, updated_at: "2026-11-30T16:10:04.000001Z" };
+    for (const row of [changed, { ...eligible, metadata: { goalieNewsReviewCustody: "protected_decision" } }]) {
+      expect(buildTweetNewsAutomationCandidate({ row, players })).toBeNull();
+      expect(buildTweetNewsAmbiguousCandidate({ row, players })).toBeNull();
+    }
+    expect(buildTweetNewsAutomationCandidate({ row: { ...changed, metadata: { goalieNewsReviewCustody: "source_only" } }, players }))
+      .toMatchObject({ cardStatus: "published", sourceUrl: url });
+  });
   afterEach(() => vi.unstubAllEnvs());
   it("separates Winnipeg's retroactive IR placement from the player recalled from Manitoba", () => {
     const id = "2122708840634581339", url = "https://x.com/WpgJetsPR/status/" + id;

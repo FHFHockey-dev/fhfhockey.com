@@ -37,6 +37,7 @@ export type TweetPlayerEvent = {
   translatedEvidence?: { start: number; end: number; text: string };
   claimAnchor?: { subjectSpan: { start: number; end: number; text: string }; predicateSpan: { start: number; end: number; text: string } };
   goalieRole?: "starter" | "backup";
+  goalieNamedBackupPair?: true;
   effectiveDate?: string | null;
   /** Literal relative day. Calendar resolution requires original time and dated membership. */
   availabilityScope?: "game" | "unspecified";

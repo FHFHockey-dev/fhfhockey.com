@@ -1,3 +1,4 @@
+import { reportedNamedGoalieBackupPair } from "./reportedGoalieStart";
 import { qualifyStoredReturn, reportedLineupExpectation } from "./lineupReturnEvidence";
 // @vitest-environment node
 import { bilingualGameEvents, readBilingualGameReport } from "./bilingualGameReport";
@@ -1542,4 +1543,14 @@ describe("PP spot takeover with the five listed (Silber WSH PP1, 2026-11-25)", (
     expect(interpretTweetUnits(`${stored}?`, roster).units).toEqual([]);
     expect(interpretTweetUnits(stored.replace("PP1", "PP1 last game"), roster).units).toEqual([]);
   });
+});
+
+it("binds only an affirmative named backup and the goalie he backs", () => {
+  const text = "RT @pham1717: Ellis is the backup to Lyon tonight";
+  expect(reportedNamedGoalieBackupPair(text)).toMatchObject({ backup: "Ellis", starter: "Lyon", evidence: { start: 14,
+    end: text.length, text: "Ellis is the backup to Lyon tonight" }, standalone: true });
+  for (const unsafe of ["Ellis is not the backup to Lyon tonight", "Ellis is the backup to Lyon tonight?", "If cleared. Ellis is the backup to Lyon tonight.",
+    "Ellis is the backup to Lyon tonight. The lineup is projected.", "Ellis is the backup to Lyon last game.", "Ellis / Lyon tonight",
+    "Ellis is the backup to Lyon tonight. Luukkonen starts.", "Ellis was recalled. Ellis is the backup to Lyon tonight."])
+    expect(reportedNamedGoalieBackupPair(unsafe)).toBeNull();
 });

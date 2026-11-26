@@ -124,11 +124,17 @@ function getAutomationMetadata(
     : null;
 }
 
+function isConfirmedStarter(card: { category?: string | null; subcategory?: string | null } | null): boolean {
+  return card?.category === "GOALIE START" && card.subcategory === "CONFIRMED STARTER";
+}
+
 function canUpdateExistingNewsItem(args: {
   existing: ExistingNewsItemRow | null;
   reprocess: boolean;
+  candidate: { category: string; subcategory: string | null };
 }): boolean {
   if (!args.existing) return true;
+  if (isConfirmedStarter(args.existing) || isConfirmedStarter(args.candidate)) return false;
   if (args.reprocess) return true;
   return (
     getAutomationSource(args.existing.metadata) ===
@@ -136,12 +142,14 @@ function canUpdateExistingNewsItem(args: {
   );
 }
 
+type AutomationReviewRow = TweetNewsAutomationReviewRow & { updated_at: string };
+
 async function fetchReviewRows(args: {
   supabase: any;
   limit: number;
   reviewItemId: string | null;
   daysBack: number | null;
-}): Promise<TweetNewsAutomationReviewRow[]> {
+}): Promise<AutomationReviewRow[]> {
   let query = args.supabase
     .from("tweet_pattern_review_items" as any)
     .select(
@@ -172,6 +180,8 @@ async function fetchReviewRows(args: {
         "review_assignments",
         "notes",
         "metadata",
+        "created_at",
+        "updated_at",
       ].join(", "),
     )
     .neq("review_status", "ignored")
@@ -191,7 +201,7 @@ async function fetchReviewRows(args: {
 
   const { data, error } = await query;
   if (error) throw error;
-  return (data ?? []) as TweetNewsAutomationReviewRow[];
+  return (data ?? []) as AutomationReviewRow[];
 }
 
 async function fetchPlayers(args: {
@@ -425,7 +435,7 @@ function playerKeys(players: ExistingNewsItemPlayer[]): string {
   return players.map((player) => [player.player_id, player.player_name, player.team_id, player.role].join("|")).sort().join("\n");
 }
 
-export type PersistNewsItemAction = "inserted" | "updated" | "unchanged" | "duplicate_original";
+export type PersistNewsItemAction = "inserted" | "updated" | "unchanged" | "duplicate_original" | "protected_existing" | "protected_review";
 
 /**
  * Write one automated card. One card per original tweet (news_feed_items.original_tweet_id is unique): when another
@@ -440,8 +450,14 @@ export async function persistAutomatedNewsItem(args: {
   candidate: NonNullable<ReturnType<typeof buildTweetNewsAutomationCandidate>>;
   validTeamIds: ReadonlySet<number>;
   nowIso: string;
-}): Promise<{ itemId: string; action: PersistNewsItemAction }> {
-  const originalId = tweetPipelineFlags().publishing ? verifiedOriginalTweetUrl(args.candidate.sourceUrl)?.match(/\/status\/(\d+)/)?.[1] ?? null : null;
+  review?: AutomationReviewRow;
+}): Promise<{ itemId: string | null; action: PersistNewsItemAction }> {
+  const starter = isConfirmedStarter(args.candidate);
+  if (args.existing && (starter || isConfirmedStarter(args.existing))) {
+    return { itemId: args.existing.id, action: "protected_existing" };
+  }
+  const originalSource = tweetPipelineFlags().publishing ? verifiedOriginalTweetUrl(args.candidate.sourceUrl) : null;
+  const originalId = originalSource?.match(/\/status\/(\d+)/)?.[1] ?? null;
   const findOriginalHolder = async (): Promise<ExistingNewsItemRow | null> => {
     const holder = await args.supabase.from("news_feed_items" as any).select(EXISTING_NEWS_ITEM_COLUMNS).eq("original_tweet_id", originalId).maybeSingle();
     if (holder.error) throw holder.error;
@@ -450,7 +466,7 @@ export async function persistAutomatedNewsItem(args: {
   if (originalId && args.existing?.original_tweet_id !== originalId) {
     const holder = await findOriginalHolder();
     if (holder && holder.id !== args.existing?.id) {
-      const takeOver = !args.existing && holder.card_status === "draft" && args.candidate.cardStatus === "published"
+      const takeOver = !args.existing && !starter && !isConfirmedStarter(holder) && holder.card_status === "draft" && args.candidate.cardStatus === "published"
         && getAutomationSource(holder.metadata) === "tweet_news_phrase_dictionary";
       if (!takeOver) return { itemId: holder.id, action: "duplicate_original" };
       args.existing = holder;
@@ -484,6 +500,28 @@ export async function persistAutomatedNewsItem(args: {
     metadata: args.candidate.metadata,
     updated_at: args.nowIso,
   };
+
+  if (starter && args.candidate.cardStatus === "published") {
+    if (!args.review || !originalId || args.candidate.playerAssignments.length !== 1) {
+      return { itemId: null, action: "protected_review" };
+    }
+    const row = args.review;
+    const { data, error } = await args.supabase.rpc("write_linked_goalie_news_v1", {
+      p_mode: "automatic_starter",
+      p_expected_review: {
+        updated_at: row.updated_at, review_text: row.review_text ?? null, raw_text: row.raw_text ?? null,
+        enriched_text: row.enriched_text ?? null, quoted_text: row.quoted_text ?? null, metadata: row.metadata,
+        team_id: row.team_id, team_abbreviation: row.team_abbreviation, source_created_at: row.source_created_at,
+      },
+      p_card: { ...payload, source_url: originalSource, tweet_url: originalSource },
+      p_players: args.candidate.playerAssignments.map(player => ({
+        player_id: player.playerId, player_name: player.playerName, team_id: normalizeNewsTeamId(player.teamId, args.validTeamIds),
+      })),
+    });
+    if (error?.code === "PGRST202" || error?.code === "42883") return { itemId: null, action: "protected_review" };
+    if (error) throw error;
+    return data as { itemId: string | null; action: PersistNewsItemAction };
+  }
 
   let itemId = args.existing?.id ?? null;
   let action: PersistNewsItemAction = "updated";
@@ -619,7 +657,7 @@ export default withCronJobAudit(
         (
           entry,
         ): entry is {
-          row: TweetNewsAutomationReviewRow;
+          row: AutomationReviewRow;
           candidate: NonNullable<
             ReturnType<typeof buildTweetNewsAutomationCandidate>
           >;
@@ -651,6 +689,7 @@ export default withCronJobAudit(
           !canUpdateExistingNewsItem({
             existing: existingByReviewItemId.get(entry.row.id) ?? null,
             reprocess,
+            candidate: entry.candidate,
           })
         ) {
           continue;
@@ -710,10 +749,11 @@ export default withCronJobAudit(
       }
       candidates = nextCandidates;
     }
-    const writableCandidates = candidates.filter(({ row }) =>
+    const writableCandidates = candidates.filter(({ row, candidate }) =>
       canUpdateExistingNewsItem({
         existing: existingByReviewItemId.get(row.id) ?? null,
         reprocess,
+        candidate,
       }),
     );
 
@@ -724,6 +764,7 @@ export default withCronJobAudit(
     let publishedCount = 0;
     let draftCount = 0;
     let assignmentsSynced = 0;
+    let protectedStarterCount = 0;
     const skippedExistingManual = candidates.length - writableCandidates.length;
     const sample = writableCandidates.slice(0, 12).map(({ candidate }) => ({
       ambiguityReason: getAutomationMetadata(candidate.metadata)
@@ -750,31 +791,52 @@ export default withCronJobAudit(
           candidate,
           validTeamIds,
           nowIso,
+          review: row,
         });
+        if (result.action === "protected_review" || result.action === "protected_existing") {
+          protectedStarterCount += 1;
+          continue;
+        }
         if (result.action === "inserted") insertedCount += 1;
         if (result.action === "updated") updatedCount += 1;
         if (result.action === "unchanged") unchangedCount += 1;
-        if (result.action === "duplicate_original") duplicateOriginalCount += 1;
+        if (result.action === "duplicate_original") {
+          duplicateOriginalCount += 1;
+          if (isConfirmedStarter(candidate)) continue;
+        }
         if (candidate.cardStatus === "published") publishedCount += 1;
         if (candidate.cardStatus === "draft") draftCount += 1;
 
         if (
           attachAssignments &&
+          row.review_status === "pending" &&
+          row.updated_at &&
           candidate.reviewAssignments.length > 0 &&
           (row.review_assignments ?? []).length === 0
         ) {
-          const { error: assignmentError } = await req.supabase
+          // Match the read version and the still-unreviewed row in a single write.
+          const { data: attached, error: assignmentError } = await req.supabase
             .from("tweet_pattern_review_items" as any)
             .update({
               review_assignments: candidate.reviewAssignments,
               selected_highlights: candidate.reviewAssignments.flatMap(
                 (assignment) => assignment.highlightPhrases,
               ),
-              updated_at: nowIso,
+              updated_at: new Date().toISOString(),
             })
-            .eq("id", row.id);
+            .eq("id", row.id)
+            .eq("updated_at", row.updated_at)
+            .eq("review_status", "pending")
+            .eq("review_assignments", "[]")
+            .eq("selected_highlights", "[]")
+            .is("reviewed_at", null)
+            .is("reviewed_category", null)
+            .is("reviewed_subcategory", null)
+            .is("notes", null)
+            .is("metadata->>answerKey", null)
+            .select("id");
           if (assignmentError) throw assignmentError;
-          assignmentsSynced += 1;
+          assignmentsSynced += (attached ?? []).length;
         }
 
         const inferenceCompletion = pendingInferenceCompletions.get(row.id);
@@ -821,6 +883,7 @@ export default withCronJobAudit(
         publishedCount,
         draftCount,
         assignmentsSynced,
+        protectedStarterCount,
         inference: {
           enabled: inferenceEnabled,
           model: inferenceModel,

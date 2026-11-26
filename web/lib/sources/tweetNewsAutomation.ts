@@ -1,3 +1,4 @@
+import { timestampMicros } from "lib/projections/evidenceTime";
 import { reportedPracticeDepth } from "./reportedPracticeDepth";
 import type { TweetInterpretation } from "./tweetInterpretation";
 import { readBilingualGameReport } from "./bilingualGameReport";
@@ -33,6 +34,8 @@ export type TweetNewsAutomationReviewRow = {
   source_handle: string | null;
   author_name: string | null;
   source_created_at: string | null;
+  created_at?: string;
+  updated_at?: string;
   tweet_id: string | null;
   tweet_url: string | null;
   source_url: string | null;
@@ -177,6 +180,7 @@ function normalizeForMatch(value: string): string {
 export function tweetNewsItemMetadata(row: TweetNewsAutomationReviewRow): Record<string, unknown> {
   const metadata = { ...row.metadata };
   delete metadata.intakeRosterEvidence;
+  delete metadata.goalieNewsReviewCustody;
   return metadata;
 }
 
@@ -660,6 +664,14 @@ function buildAutomationContext(args: {
   };
 }
 
+/** A source refresh also advances the clock. Only tracked new rows prove machine-only custody. */
+function pendingGoalieReviewRequiresHuman(row: TweetNewsAutomationReviewRow): boolean {
+  if (row.review_status !== "pending") return false;
+  const custody = row.metadata?.goalieNewsReviewCustody;
+  return custody === "protected_decision" || custody !== "source_only" && !!row.created_at && !!row.updated_at
+    && timestampMicros(row.created_at) !== timestampMicros(row.updated_at);
+}
+
 export function buildTweetNewsAutomationCandidate(args: {
   row: TweetNewsAutomationReviewRow;
   players: TweetNewsAutomationPlayer[];
@@ -683,6 +695,8 @@ export function buildTweetNewsAutomationCandidate(args: {
       : context.ruleAssignments;
   const primaryAssignment = choosePrimaryAssignment(reviewAssignments);
   if (!primaryAssignment) return null;
+  const confirmedStarter = primaryAssignment.category === "GOALIE START" && primaryAssignment.subcategory === "CONFIRMED STARTER";
+  if (confirmedStarter && pendingGoalieReviewRequiresHuman(args.row)) return null;
 
   const lineupCard = isLineCombinationCategory(primaryAssignment.category)
     ? getLineupCard({
@@ -699,7 +713,9 @@ export function buildTweetNewsAutomationCandidate(args: {
   const claimInterpretation = publicClaimInterpretation(args.row.metadata);
   const timedAbsence = Array.isArray(claimInterpretation?.events)
     && claimInterpretation.events.some(event => event?.kind === "injury" && event.timeline?.purpose === "absence" && event.timeline.unit);
+  const uncreditedAutomaticStarter = confirmedStarter && args.row.review_status === "pending" && !source.sourceUrl;
   const shouldPublish =
+    !uncreditedAutomaticStarter &&
     (!(timedAbsence || context.mixed) || Boolean(source.sourceUrl) || context.manualAssignments.length > 0) &&
     (!tweetPipelineFlags().interpretation || tweetPipelineFlags().publishing) &&
     (!primaryAssignment.requiredEvidence.includes("player") || primaryAssignment.playerIds.length > 0) &&
@@ -781,6 +797,9 @@ export function buildTweetNewsAmbiguousCandidate(args: {
   if (context.manualAssignments.length > 0 || context.ruleAssignments.length > 0) {
     return null;
   }
+
+  if (pendingGoalieReviewRequiresHuman(args.row) && (args.row.parser_classification === "goalie_start"
+    || context.phraseMatches.some(match => match.category === "GOALIE START" && match.subcategory === "CONFIRMED STARTER"))) return null;
 
   const ambiguityReason: TweetNewsAutomationAmbiguityReason =
     context.phraseMatches.length > 0
