@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { classifyGameDayTweet } from "./lineupSourceIngestion";
-import { completeEvenStrengthUnits, detectTweetLineContext, extractTweetUnitChanges, interpretTweetUnits, requiresRelativeGameDateReview, segmentPlayerRow } from "./tweetInterpretation";
+import { surnameMentionPresent, completeEvenStrengthUnits, detectTweetLineContext, extractTweetUnitChanges, interpretTweetUnits, requiresRelativeGameDateReview, segmentPlayerRow } from "./tweetInterpretation";
 import { classifyInjuryEvent, extractInjuryTimeline, extractInjuryTimelines, extractTweetPlayerEvents, injuryAvailability } from "./tweetPlayerEvents";
 import { assignmentsFor } from "../player-forecasts/sourceObservations";
 import { buildLinesCccSourceFromIftttEvent, omissionReportTeam } from "./linesCccIngestion";
@@ -120,6 +120,15 @@ it("binds each named Toronto skater to announced participation and withholds uns
   const conflict = read(line + "\nMcWard will not play tonight.");
   expect(conflict.filter(e => e.playerId === 8484287).map(e => e.reviewReason)).toEqual(["conflicting_claims", "conflicting_claims"]);
   expect(conflict.find(e => e.playerId === 8477541)?.state).toBe("will_play");
+});
+
+it("keeps start-forecast pronouns out of surname-only roster evidence", () => {
+  expect(surnameMentionPresent("Daws in the starter net. Looks like he gets the call.", "He")).toBe(false);
+  expect(surnameMentionPresent("Skinner is taking warm-up. Looks like he starts.", "He")).toBe(false);
+  expect(surnameMentionPresent("Looks like He starts on the wing.", "He")).toBe(true);
+  expect(surnameMentionPresent("Looks like Kevin He starts on the wing.", "He")).toBe(true);
+  expect(surnameMentionPresent("Perfetti-He-Vilardi", "He")).toBe(true);
+  expect(surnameMentionPresent("Daws in net. Looks like he starts. Kevin He skated, too.", "He")).toBe(true);
 });
 
 describe("reviewed critical corpus extraction gaps", () => {

@@ -728,7 +728,12 @@ export function surnameMentionPresent(text: string, surname: string): boolean {
     .replace(/[‐‑–—−-]/g, " ").replace(/\./g, "").replace(/\s+/g, " ");
   const pattern = new RegExp(`(?<![\\p{L}])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "giu");
   for (const match of cased.matchAll(pattern)) {
-    if (surnameReadsAsPhrase(key, cased.slice(match.index! + match[0].length), cased.slice(0, match.index))) continue;
+    const before = cased.slice(0, match.index);
+    const after = cased.slice(match.index! + match[0].length);
+    // The lowercase pronoun in a forecast refers back to its subject.
+    if (match[0] === "he" && /\blook(?:s|ing)? like $/i.test(before)
+      && /^ (?:gets the (?:call|start)|starts)\b/i.test(after)) continue;
+    if (surnameReadsAsPhrase(key, after, before)) continue;
     return true;
   }
   return false;
