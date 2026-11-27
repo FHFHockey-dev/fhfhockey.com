@@ -5,7 +5,7 @@ import { gameAbsenceFields, reportedGameAbsence, reportedAbsenceDate } from "./r
 import { reportedAbsenceDuration } from "./tweetAbsenceDuration";
 import { bilingualAbsenceBulletin, translatedAbsencePredicate } from "./bilingualAbsenceBulletin";
 import { reportedGoalieStart, reportedGoalieObservationConfirmation } from "./reportedGoalieStart";
-import { playingTonightSubjects, reportedLineupOmission, withoutLineupOmission } from "./reportedLineupEntry";
+import { currentStarterHeading, playingTonightSubjects, reportedLineupOmission, withoutLineupOmission } from "./reportedLineupEntry";
 import type { TweetInitialsEvidence } from "./tweetInterpretation";
 import type { TweetRosterScopedName } from "./tweetNameInference";
 import { teamsInfo } from "lib/teamsInfo";
@@ -225,6 +225,9 @@ export function extractTweetPlayerEvents(args: {
         && args.text.slice(weekdayHeading.end, lastMention.start) === ": Goalie Start: ");
   const weekdayMatchup = soloGoalie
     ? readWeekdayGoalieMatchup(args.text.slice(lastMention.end), args.publishedAt, lastMention.player.teamId, args.gameTeamIds) : null;
+  const heading = /returns for the first time since/iu.test(args.text) ? currentStarterHeading(args.text) : null;
+  const headingGoalie = heading && mentions.find(m => m.player.position === "G" && m.player.fullName === heading.subject
+    && m.end <= heading.end && m.basis === "full_name");
   const extracted = mentions.flatMap(({ player, start, end: mentionEnd, basis }, index): TweetPlayerEvent[] => {
     if (bulletin && translatedAbsencePredicate.test(args.text.slice(mentionEnd))
       && !bulletin.reports.some(report => report.start === start && report.end === mentionEnd)) return [];
@@ -345,6 +348,13 @@ export function extractTweetPlayerEvents(args: {
         modality: omission.tentative ? "tentative" : "affirmative", availabilityScope: omission.tonight ? "game" : "unspecified",
         evidence: omission.evidence, claimAnchor: { subjectSpan: omission.subjectSpan, predicateSpan: omission.predicateSpan },
         timeline: null, timelines: [] });
+    } else if (first === last && basis === "full_name" && player.position !== "G" && player.teamId && args.publishedAt
+      && heading && headingGoalie && headingGoalie.player.teamId === player.teamId && start >= heading.end
+      && !args.text.slice(heading.end, start).trim()
+      && /^\s+returns for the first time since (?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.? (?:[1-9]|[12]\d|3[01])\.(?=\s|$)/iu.test(args.text.slice(mentionEnd))
+      && !/\b(?:practice return|correction|corrected|disregard|hypothetical|tomorrow)\b|\?/iu.test(args.text)) {
+      events.push({ playerId: player.playerId, playerName: player.fullName, kind: "participation", state: "will_play",
+        modality: "affirmative", availability: "available", availabilityScope: "unspecified", evidence, timeline: null, timelines: [] });
     } else if (expectation) {
       const { status, evidence, subjectSpan, predicateSpan } = expectation;
       events.push({ playerId: player.playerId, playerName: player.fullName,

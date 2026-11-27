@@ -1,3 +1,4 @@
+import { lineReportTimeScope } from "./lineReportTime";
 import { reportedNamedGoalieBackupPair } from "./reportedGoalieStart";
 import { qualifyStoredReturn, reportedLineupExpectation } from "./lineupReturnEvidence";
 // @vitest-environment node
@@ -54,6 +55,53 @@ it("binds the pair report to three dated teammates and keeps contradictory owner
   expect(read(text.replace("MSP Wild", "BOS Wild"))).toBeNull();
   expect(read(text, roster, undefined, "differentauthor")).toBeNull();
   expect(read(text.replace("to pair with", "may pair with"))).toBeUndefined();
+});
+
+it("reads the named sides of a substitution without making a verb or a qualifier into a player", () => {
+  const roster = [
+    { playerId: 1, fullName: "Trey Taylor", lastName: "Taylor", teamId: 25 },
+    { playerId: 2, fullName: "Miro Heiskanen", lastName: "Heiskanen", teamId: 25 },
+  ];
+  const change = (text: string) => extractTweetUnitChanges(text, roster).filter(c => c.kind === "in_for");
+  for (const text of ["Trey Taylor will slot in for Heiskanen.", "Trey Taylor slots in for Miro Heiskanen.",
+    "Coach says Trey Taylor draws in for Miro Heiskanen in tonight’s game.", "Trey Taylor draws back in for Heiskanen (illness)."]) {
+    const records = change(text);
+    expect(records, text).toHaveLength(1);
+    const [record] = records;
+    expect(record).toMatchObject({ number: null, playersIn: [{ playerId: 1 }], playersOut: [{ playerId: 2 }], unresolved: [] });
+    for (const p of [...record!.playersIn,...record!.playersOut]) expect(text.slice(p.evidence.start,p.evidence.end)).toBe(p.evidence.text);
+  }
+  for (const text of ["The coach didn’t say who would draw in for Heiskanen.", "If cleared, Taylor slots in for Heiskanen.",
+    "Would Taylor slot in for Heiskanen?", "Taylor might slot in for Heiskanen.", "Taylor slots in for Heiskanen if cleared."]) {
+    expect(change(text), text).toEqual([]);
+  }
+});
+
+it("dates a named substitution alongside the projected starter and the possible omission", () => {
+  const players = [
+    { playerId: 1, fullName: "Pyotr Kochetkov", lastName: "Kochetkov", position: "G", teamId: 12 },
+    { playerId: 2, fullName: "Jordan Staal", lastName: "Staal", position: "C", teamId: 12 },
+    { playerId: 3, fullName: "Eric Robinson", lastName: "Robinson", position: "L", teamId: 12 },
+    { playerId: 4, fullName: "Alexander Nikishin", lastName: "Nikishin", position: "D", teamId: 12 },
+    { playerId: 5, fullName: "Juuso Välimäki", lastName: "Välimäki", position: "D", teamId: 12 },
+  ];
+  const text = "Pyotr Kochetkov is expected to start for the #Canes today in Helsinki.\n\nJordan Staal returns for the first time since Oct. 10. Based on yesterday's practice, Eric Robinson may be the odd man out.\n\nAlexander Nikishin slots in for Juuso Välimäki.";
+  function read(body: string) {
+    const parsed = interpretTweetUnits(body, players);
+    parsed.events = extractTweetPlayerEvents({ text: body, players, publishedAt: "2026-11-14T16:25:49Z" });
+    return lineReportTimeScope(body)!.select(parsed);
+  }
+  const dated = read(text);
+  expect(dated.changes).toMatchObject([{ playersIn: [{ playerId: 4 }], playersOut: [{ playerId: 5 }], number: null }]);
+  expect(dated.events?.map(e => [e.playerId,e.kind,e.state,e.availability])).toEqual([
+    [1,"goalie","projected","unknown"],[2,"participation","will_play","available"],[3,"participation","unknown","uncertain"],
+  ]);
+  for (const other of [text.replace("today", "tomorrow"), text.replace("may be", "was"), text.replace("slots in", "might slot in"),
+    text.replace("Alexander Nikishin", "Tomorrow's lineup: Alexander Nikishin"), text + " Correction: neither will play."]) {
+    const selected = read(other);
+    expect(selected.changes ?? [], other).toEqual([]);
+    expect(selected.events?.some(e => e.playerId === 3), other).toBe(false);
+  }
 });
 
 it("binds each named Toronto skater to announced participation and withholds unsupported returns", () => {

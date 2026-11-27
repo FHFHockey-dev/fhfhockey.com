@@ -197,7 +197,7 @@ const CHANGE_PATTERNS: Array<{ kind: "pp_replace" | "in_for" | "draws_in" | "dra
   // "X and Y replace A and B (on PP2)"
   { kind: "pp_replace", pattern: new RegExp(String.raw`(?<in>${NAME_LIST})\s+(?:replaces?|replacing|take over for|takes? over for)\s+(?<out>${NAME_LIST})(?:\s+on\s+(?<unit>${PP_UNIT.source}))?(?=[.!,;\n]|\s+(?:tonight|today|at|in)\b|$)`, "giu") },
   // "Jarvis in for Martinook tonight"
-  { kind: "in_for", pattern: new RegExp(String.raw`(?<in>${NAME_LIST})\s+(?:(?:is|will be|goes|comes|draws|slides|steps)\s+)?(?:back\s+)?in for\s+(?<out>${NAME_LIST})(?=[.!,;\n]|\s+(?:tonight|today|vs\.?|against|at|on)\b|$)`, "giu") },
+  { kind: "in_for", pattern: new RegExp(String.raw`(?<in>${NAME_LIST})\s+(?:(?:is|will be|will slot|slots?|goes|comes|draws|slides|steps)\s+)?(?:back\s+)?in for\s+(?<out>${NAME_LIST})(?=[.!,;\n]|\s*\(|\s+(?:in (?:tonight|today)['’]s game|up front|tonight|today|vs\.?|against|at|on)\b|$)`, "giu") },
   { kind: "draws_in", pattern: new RegExp(String.raw`(?<in>${NAME_LIST})\s+(?:(?<expected>(?:is|are)\s+(?:not\s+)?expected\s+to)\s+|will\s+)?(?:draws?|drawing|comes?|coming|goes|going|slides?)\s+(?:back\s+)?in(?:to)?\s+(?:the\s+)?(?:lineup|line-up)\b`, "giu") },
   { kind: "draws_out", pattern: new RegExp(String.raw`(?<out>${NAME_LIST})\s+(?:will\s+)?(?:draws?|drawing|comes?|coming|goes|going)\s+out\s+of\s+(?:the\s+)?(?:lineup|line-up)\b`, "giu") },
 ];
@@ -253,6 +253,15 @@ export function extractTweetUnitChanges(text: string, roster: PlayerIdentity[], 
     for (const match of text.matchAll(pattern)) {
       const start = match.index!, end = start + match[0].length;
       if (taken.some(([from, to]) => start < to && end > from)) continue;
+      if (kind === "in_for") {
+        const predicate = /\bin for\s/iu.exec(match[0]);
+        const pivot = start + (predicate?.index ?? 0);
+        const before = text.slice(0, pivot).split(/[.!?;\n]|\bwhile\b/iu).at(-1)!;
+        const after = text.slice(pivot).split(/[.!?;\n]/u, 1)[0]!;
+        if (/\b(?:who|whether|if|unless|might|may|would|could|should|not|never|expected to|looks? like|perhaps|possibly)\b/iu.test(before)
+            || /^\s*(?:\?|(?:,\s*)?(?:if|unless|depending on)\b)/iu.test(text.slice(end))
+            || /\b(?:if|unless)\b/iu.test(after)) continue;
+      }
       const groups = match.groups ?? {};
       const unitText = groups.unit;
       // "X replaces Y" is a PP change only when the tweet is about the power play; otherwise a lineup change.
