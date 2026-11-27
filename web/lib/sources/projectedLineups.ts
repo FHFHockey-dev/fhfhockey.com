@@ -132,7 +132,7 @@ export type ProtectedGoalieReadScope = {
   asOf: string;
 };
 
-export function publicProjectionReport(report: ProjectionReport, selectedGoaliePair?: ProtectedGoalieReadScope): ProjectionReport {
+export function publicProjectionReport(report: ProjectionReport, selectedGoaliePair?: ProtectedGoalieReadScope, storedAt?: string | null): ProjectionReport {
   // Old immutable reports can still contain another game's lineup. Retain the source and its actual parser version.
   const scope = lineReportTimeScope(report.text);
   const reading = scope?.historical ? scope.select(report.interpretation) : report.interpretation;
@@ -185,18 +185,19 @@ export function publicProjectionReport(report: ProjectionReport, selectedGoalieP
   const asOf = timestampMicros(selectedGoaliePair?.asOf ?? "");
   const scheduled = timestampMicros(game?.scheduledStart ?? "");
   const actual = timestampMicros(game?.actualStart ?? "");
-  const interpretedPregame = received != null && interpreted != null && asOf != null && scheduled != null
-    && received <= interpreted && interpreted <= asOf && interpreted < scheduled
-    && (!game?.actualStart || (actual != null && interpreted < actual));
+  const stored = timestampMicros(storedAt ?? "");
+  const retainedPregame = received != null && interpreted != null && stored != null && asOf != null && scheduled != null
+    && received <= interpreted && interpreted <= asOf && stored <= asOf && interpreted < scheduled && stored < scheduled
+    && (!game?.actualStart || (actual != null && interpreted < actual && stored < actual));
   const sameGameBackupPair = selectedGoaliePair && decisionSource && game && validSourceClock && !noGame
     && report.gameId === game.id && report.date === game.date
     && [game.homeTeamId, game.awayTeamId].includes(report.teamId)
-    && easternReportDate(validSourceClock) === report.date && interpretedPregame
+    && easternReportDate(validSourceClock) === report.date && retainedPregame
     && matchesReportedNamedGoalieBackupPair(report.text, events?.filter(event => event.kind === "goalie") ?? [], report.teamId, report.date, validSourceClock);
   const wrappedAuthor = /^\s*RT @([A-Za-z0-9_]{1,15}):/i.exec(report.text)?.[1];
   const continuationSides = game && decisionSource && validSourceClock && !noGame && !report.session && reading.context === "game"
     && report.gameId === game.id && report.date === game.date && easternReportDate(validSourceClock) === report.date
-    && Date.parse(report.receivedAt) > Date.parse(validSourceClock) && interpretedPregame
+    && Date.parse(report.receivedAt) > Date.parse(validSourceClock) && retainedPregame
     && (!wrappedAuthor || wrappedAuthor.toLowerCase() === verifiedOriginalAuthor.toLowerCase())
     && !NO_CONFIRMATION_AUTHORS.includes(verifiedOriginalAuthor.toLowerCase())
     && !/^(?:null|undefined|unknown|none|n_?a|source_account)$/i.test(verifiedOriginalAuthor)

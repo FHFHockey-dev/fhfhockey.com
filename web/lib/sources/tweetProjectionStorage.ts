@@ -423,7 +423,7 @@ function incompatibleGameClaims(a: GameEvent[], b: GameEvent[]): boolean {
   }));
 }
 
-type ProjectionVersion = { url: string | null; relay: string | null; version: string };
+type ProjectionVersion = { url: string | null; relay: string | null; version: string; created_at?: string | null };
 
 // Input is already ordered by receipt of the interpretation, newest first.
 // Keep exact copies of the winning revision and binding for downstream lineage.
@@ -495,8 +495,8 @@ export async function fetchTweetProjectionReports(supabase: any, args: { teamId?
   // revision headers. An incomplete revision set cannot support a starter label.
   const snapshotTeams = args.snapshotTeamIds;
   const teams = snapshotTeams ?? (args.teamId ? [args.teamId] : []);
-  const rows = await fetchAllSupabasePages<{ payload: ProjectionReport }>(({ from, to }) => {
-    let query = supabase.from("tweet_projection_reports").select("payload").eq("report_date", args.date);
+  const rows = await fetchAllSupabasePages<{ payload: ProjectionReport; created_at?: string | null }>(({ from, to }) => {
+    let query = supabase.from("tweet_projection_reports").select(args.internal ? "payload" : "payload,created_at").eq("report_date", args.date);
     // A newer interpretation can withdraw a game or move the subject to another team.
     // The exact-key archive used by the publisher keeps its original SQL scope.
     if (teams.length === 1) query = query.eq("team_id", teams[0]);
@@ -512,7 +512,7 @@ export async function fetchTweetProjectionReports(supabase: any, args: { teamId?
   // Look up version/lineage only for other teams. Their full interpretations stay in storage.
   const otherVersions = teams.length && reports.some(report => report.originalUrl || report.provenance?.relayTweetId)
     ? await fetchAllSupabasePages<ProjectionVersion>(({ from, to }) => {
-        let query = supabase.from("tweet_projection_reports").select("url:payload->>originalUrl,relay:payload->provenance->>relayTweetId,version:interpretation_version").eq("report_date", args.date);
+        let query = supabase.from("tweet_projection_reports").select("url:payload->>originalUrl,relay:payload->provenance->>relayTweetId,version:interpretation_version,created_at").eq("report_date", args.date);
         for (const teamId of teams) query = query.neq("team_id", teamId);
         return query.order("report_key").range(from, to);
       }, snapshotTeams ? { limit: 501 } : undefined)
@@ -520,14 +520,34 @@ export async function fetchTweetProjectionReports(supabase: any, args: { teamId?
   if (snapshotTeams && otherVersions.length > 500) throw new Error("Game goalie report revisions are incomplete");
   const readAt = timestampMicros(args.selectedGoaliePair?.asOf ?? new Date().toISOString());
   // A later interpretation cannot displace the retained observation at an earlier read.
+  const physicalClocks = new Map(rows.map(row => [row.payload.key, row.created_at]));
   const visibleRevisions = reports.filter(report => {
     if (!hasProtectedGoalieClaim(report)) return true;
     const interpreted = timestampMicros(report.interpretedAt ?? "");
     const received = timestampMicros(report.receivedAt);
-    return readAt != null && interpreted != null && received != null && received <= interpreted && interpreted <= readAt;
+    const stored = timestampMicros(physicalClocks.get(report.key) ?? "");
+    return readAt != null && interpreted != null && received != null && stored != null
+      && received <= interpreted && interpreted <= readAt && stored <= readAt;
   });
+  let readings = currentProjectionReadings(visibleRevisions, otherVersions, true);
+  const knownVersions = otherVersions.filter(version => {
+    const stored = timestampMicros(version.created_at ?? "");
+    return stored == null || readAt == null || stored <= readAt;
+  });
+  if (knownVersions.length !== otherVersions.length) {
+    const protectedKeys = new Set(visibleRevisions.filter(hasProtectedGoalieClaim).map(report => report.key));
+    if (protectedKeys.size) {
+      // Do not let a later cross-team header preempt a protected report at this read.
+      // Ordinary report selection retains its existing revision behavior.
+      const winningByKey = new Map(readings.filter(report => !protectedKeys.has(report.key)).map(report => [report.key, report]));
+      for (const report of currentProjectionReadings(visibleRevisions, knownVersions, true)) {
+        if (protectedKeys.has(report.key)) winningByKey.set(report.key, report);
+      }
+      readings = visibleRevisions.flatMap(report => winningByKey.get(report.key) ?? []);
+    }
+  }
   const unique = new Map<string, ProjectionReport>();
-  for (let report of currentProjectionReadings(visibleRevisions, otherVersions, true)) {
+  for (let report of readings) {
     const bulletin = report.gameId && expectedLineupBulletin(report.text);
     if (bulletin) {
       const game = args.games?.find(item => item.id === report.gameId);
@@ -551,7 +571,7 @@ export async function fetchTweetProjectionReports(supabase: any, args: { teamId?
     && report.date === selected.game.date && hasProtectedGoalieClaim(report));
   const scope = hasSelectedGoalie && selected?.loadActualStart
     ? { ...selected, game: { ...selected.game, actualStart: await selected.loadActualStart() } } : selected;
-  const publicReports = visible.map(report => publicProjectionReport(report, scope));
+  const publicReports = visible.map(report => publicProjectionReport(report, scope, physicalClocks.get(report.key)));
   if (!scope) return publicReports;
   const eligible = new Set(publicReports.filter(hasProtectedGoalieClaim)
     .map(report => report.key));

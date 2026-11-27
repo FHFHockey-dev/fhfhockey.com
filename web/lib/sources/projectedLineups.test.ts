@@ -168,7 +168,7 @@ describe("projected unit publishing", () => {
     });
     const database = projectionDatabase([]);
     database.tables.set("tweet_projection_reports", new Map([[fixture.key, {
-      payload: fixture, report_key: fixture.key, report_date: date, team_id: 10, game_id: game.id,
+      payload: fixture, report_key: fixture.key, report_date: date, team_id: 10, game_id: game.id, created_at: receivedAt,
     }]]));
     const reviewedAt = reviewStatus === "pending" ? null : "2026-11-08T22:02:00.000Z";
     const earlierText = "Morgan Rielly is out.";
@@ -196,7 +196,7 @@ describe("projected unit publishing", () => {
     if (reviewStatus === "pending") {
       const late = { ...fixture, interpretedAt: "2026-11-09T00:00:00.000001Z" };
       database.tables.set("tweet_projection_reports", new Map([[fixture.key, {
-        payload: late, report_key: fixture.key, report_date: date, team_id: 10, game_id: game.id,
+        payload: late, report_key: fixture.key, report_date: date, team_id: 10, game_id: game.id, created_at: late.interpretedAt,
       }]]));
       const selected = { teamId: 10, gameId: game.id, date, games: [game] };
       expect(await fetchTweetProjectionReports(database.db, { ...selected, selectedGoaliePair: { game, asOf } })).toEqual([]);
@@ -204,6 +204,14 @@ describe("projected unit publishing", () => {
         selectedGoaliePair: { game, asOf: "2026-11-09T00:01:00Z" } });
       expect(postgame?.interpretation.events?.filter(event => event.kind === "goalie")).toEqual([]);
       expect(postgame?.interpretation.events?.some(event => event.playerId === 8476853)).toBe(true);
+      const storedLate = "2026-11-09T00:00:00.000001Z";
+      database.tables.set("tweet_projection_reports", new Map([[fixture.key, {
+        payload: fixture, report_key: fixture.key, report_date: date, team_id: 10, game_id: game.id, created_at: storedLate,
+      }]]));
+      expect(await fetchTweetProjectionReports(database.db, { ...selected, selectedGoaliePair: { game, asOf } })).toEqual([]);
+      const [storedAfterPuckDrop] = await fetchTweetProjectionReports(database.db, { ...selected,
+        selectedGoaliePair: { game, asOf: "2026-11-09T00:01:00Z" } });
+      expect(storedAfterPuckDrop?.interpretation.events?.map(event => event.playerId)).toEqual([8476853]);
     }
   });
 
