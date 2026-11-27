@@ -7,7 +7,17 @@ vi.mock("pages/api/v1/db/tweet-pattern-review", () => ({ syncTweetPatternReviewI
 import handler, { persistAutomatedNewsItem } from "pages/api/v1/db/auto-news-feed-items";
 import editor from "pages/api/v1/db/news-feed-items";
 
+vi.mock("lib/sources/automaticNewsWriter", () => ({ writeStarterNews: vi.fn(), writeOrdinaryNews: vi.fn() }));
+vi.mock("lib/sources/goalieEditorPersistence", async load => ({
+  ...await load<typeof import("lib/sources/goalieEditorPersistence")>(),
+  writeLinkedEditorNews: vi.fn(),
+}));
+import { writeStarterNews, writeOrdinaryNews } from "lib/sources/automaticNewsWriter";
+import { writeLinkedEditorNews } from "lib/sources/goalieEditorPersistence";
+
 type Row = Record<string, any>;
+
+beforeEach(() => { vi.clearAllMocks(); });
 
 /** A small in-memory news_feed_items / news_feed_item_players store that enforces the unique original_tweet_id. */
 function fakeDb(items: Row[], players: Row[] = []) {
@@ -65,10 +75,7 @@ function fakeDb(items: Row[], players: Row[] = []) {
     };
     return builder;
   };
-  const rpc = vi.fn(async (name: string, _args?: Row) => {
-    expect(name).toBe("write_linked_goalie_news_v1");
-    return { data: { itemId: "atomic-starter", action: "inserted" }, error: null };
-  });
+  const rpc = vi.fn(() => { throw new Error("The legacy News RPC was called."); });
   return { db: { from, rpc }, writes, tables };
 }
 
@@ -179,11 +186,10 @@ describe("persistAutomatedNewsItem", () => {
     const store = fakeDb([]);
     store.tables.tweet_pattern_review_items = [row];
     store.tables.teams = [{ id: 24, abbreviation: "ANA", name: "Anaheim Ducks" }];
-    store.db.rpc.mockResolvedValueOnce({ data: { itemId: "starter", action: "inserted", assignmentsSynced: attach ? 1 : 0 } as any, error: null });
+    vi.mocked(writeStarterNews).mockResolvedValueOnce({ itemId: "starter", action: "inserted", assignmentsSynced: attach ? 1 : 0 });
     const json = vi.fn();
     await handler({ method: "POST", query: { skipReviewSync: "true", skipAssignmentSync: attach ? "false" : "true" }, supabase: store.db } as any, { json } as any);
-    expect(store.db.rpc).toHaveBeenCalledExactlyOnceWith("write_linked_goalie_news_v1", expect.objectContaining({
-      p_mode: "automatic_starter",
+    expect(writeStarterNews).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       p_expected_review: expect.objectContaining({ automatic_review_assignments: attach ? [
         expect.objectContaining({ id: "auto-goalie-start-confirmed" }),
       ] : [] }),
@@ -205,9 +211,9 @@ describe("persistAutomatedNewsItem", () => {
   it("lets PostgreSQL recheck the exact holder and bridge projection without a separate write", async () => {
     const own = storedCard({ original_tweet_id: ORIGINAL });
     const { db, writes } = fakeDb([own]);
-    db.rpc.mockResolvedValueOnce({ data: { itemId: own.id, action: "unchanged" }, error: null });
+    vi.mocked(writeOrdinaryNews).mockResolvedValueOnce({ itemId: own.id, action: "unchanged" });
     await expect(persist(db, own)).resolves.toMatchObject({ itemId: own.id, action: "unchanged" });
-    expect(db.rpc).toHaveBeenCalledWith("write_automatic_linked_news_v1", expect.objectContaining({
+    expect(writeOrdinaryNews).toHaveBeenCalledWith(expect.objectContaining({
       p_expected_review: machineReview,
       p_expected_existing: expect.objectContaining({ id: own.id, metadata: own.metadata, updated_at: own.updated_at, card_status: "draft" }),
       p_players: [{ player_id: 8478009, player_name: "Ilya Sorokin", team_id: 12 }],
@@ -219,10 +225,9 @@ describe("persistAutomatedNewsItem", () => {
   it("leaves a holder that appeared during the write to the transaction, with no suggestion write", async () => {
     const own = storedCard();
     const { db, writes } = fakeDb([own]);
-    db.rpc.mockResolvedValueOnce({ data: { itemId: "card-original", action: "duplicate_original" }, error: null });
+    vi.mocked(writeOrdinaryNews).mockResolvedValueOnce({ itemId: "card-original", action: "duplicate_original" });
     await expect(persist(db, own)).resolves.toMatchObject({ action: "duplicate_original" });
-    expect(db.rpc).toHaveBeenCalledExactlyOnceWith("write_automatic_linked_news_v1",
-      expect.objectContaining({ p_expected_existing: expect.objectContaining({id: own.id}) }));
+    expect(writeOrdinaryNews).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ p_expected_existing: expect.objectContaining({id: own.id}) }));
     expect(writes).toEqual([]);
   });
 
@@ -232,10 +237,10 @@ describe("persistAutomatedNewsItem", () => {
     await expect(persist(draft.db, null)).resolves.toMatchObject({ itemId: "card-original", action: "duplicate_original" });
     expect(draft.db.rpc).not.toHaveBeenCalled();
     const published = fakeDb([machineHolder]);
-    published.db.rpc.mockResolvedValueOnce({ data: { itemId: machineHolder.id, action: "updated" }, error: null });
+    vi.mocked(writeOrdinaryNews).mockResolvedValueOnce({ itemId: machineHolder.id, action: "updated" });
     const next = candidate({ cardStatus: "published", publishedAt: "2026-11-09T20:00:11.000Z" });
     await expect(persist(published.db, null, next)).resolves.toMatchObject({ itemId: machineHolder.id, action: "updated" });
-    expect(published.db.rpc).toHaveBeenCalledWith("write_automatic_linked_news_v1", expect.objectContaining({
+    expect(writeOrdinaryNews).toHaveBeenCalledWith(expect.objectContaining({
       p_expected_existing: expect.objectContaining({ id: machineHolder.id, source_review_item_id: "review-original" }),
       p_card: expect.objectContaining({ source_review_item_id: "review-relay", card_status: "published" }),
     }));
@@ -258,10 +263,9 @@ describe("persistAutomatedNewsItem", () => {
   it("sends requested assignment suggestions inside the same transaction and holds if the routine is missing", async () => {
     const { db, writes } = fakeDb([]);
     const suggestions = [{ id: "auto-test", ruleId: "test", highlightPhrases: ["expected to start"] }];
-    db.rpc.mockResolvedValueOnce({ data: null, error: { code: "PGRST202" } } as any);
+    vi.mocked(writeOrdinaryNews).mockResolvedValueOnce({ itemId: null, action: "protected_review" });
     await expect(persist(db, null, candidate({ reviewAssignments: suggestions }), machineReview, true)).resolves.toMatchObject({ action: "protected_review" });
-    expect(db.rpc).toHaveBeenCalledExactlyOnceWith("write_automatic_linked_news_v1",
-      expect.objectContaining({ p_review_assignments: suggestions }));
+    expect(writeOrdinaryNews).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ p_review_assignments: suggestions }));
     expect(writes).toEqual([]);
   });
 });
@@ -270,20 +274,19 @@ describe("persistAutomatedNewsItem", () => {
 describe("linked manual News save custody", () => {
   it.each([null, "machine-card"])("uses the authoritative linked route for target %s and strips caller ownership", async (itemId) => {
     const store = fakeDb([]);
+    vi.mocked(writeLinkedEditorNews).mockResolvedValueOnce({ action: "saved", itemId: itemId ?? "card-new" });
     const body = { action: "saveCard", itemId, sourceReviewItemId: "review-relay", headline: "Editorial headline", category: "SCRATCHES",
       cardStatus: "published", metadata: { ordinaryNewsWriteProtocol: "automatic_linked_v1", editorialNote: true }, playerAssignments: [] };
     const res = { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() };
     await editor({ method: "POST", query: {}, body, supabase: store.db } as any, res as any);
-    expect(store.db.rpc).toHaveBeenCalledExactlyOnceWith("write_linked_goalie_news_v1", expect.objectContaining({
-      p_mode: itemId ? "manual_linked_existing" : "manual_linked",
-      p_card: expect.objectContaining({ ...(itemId ? { target_item_id: itemId } : {}), metadata: { editorialNote: true } }),
-    }));
+    expect(writeLinkedEditorNews).toHaveBeenCalledExactlyOnceWith(itemId ? "manual_linked_existing" : "manual_linked",
+      expect.objectContaining({ ...(itemId ? { target_item_id: itemId } : {}), metadata: { editorialNote: true } }), []);
     expect(store.writes).toEqual([]);
   });
 
   it("holds a linked save if the authority routine is unavailable", async () => {
     const store = fakeDb([]);
-    store.db.rpc.mockResolvedValueOnce({ data: null, error: { code: "42883" } } as any);
+    vi.mocked(writeLinkedEditorNews).mockRejectedValueOnce(Object.assign(new Error("Undefined routine"), { code: "42883" }));
     const res = { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() };
     await editor({ method: "POST", query: {}, supabase: store.db, body: {
       action: "saveCard", sourceReviewItemId: "review-relay", headline: "Editor", category: "SCRATCHES",

@@ -1,3 +1,4 @@
+import { writeOrdinaryNews, writeStarterNews } from "lib/sources/automaticNewsWriter";
 import { readTweetNewsRosterEvidence } from "lib/sources/tweetNewsRosterEvidence";
 import { fetchPlayerIdentityDirectory } from "lib/sources/playerIdentity";
 import { verifiedOriginalTweetUrl } from "lib/sources/projectedLineups";
@@ -434,8 +435,7 @@ export async function persistAutomatedNewsItem(args: {
       return { itemId: null, action: "protected_review" };
     }
     const row = args.review;
-    const { data, error } = await args.supabase.rpc("write_linked_goalie_news_v1", {
-      p_mode: "automatic_starter",
+    return writeStarterNews({
       p_expected_review: {
         updated_at: row.updated_at, review_text: row.review_text ?? null, raw_text: row.raw_text ?? null,
         enriched_text: row.enriched_text ?? null, quoted_text: row.quoted_text ?? null, metadata: row.metadata,
@@ -447,9 +447,6 @@ export async function persistAutomatedNewsItem(args: {
         player_id: player.playerId, player_name: player.playerName, team_id: normalizeNewsTeamId(player.teamId, args.validTeamIds),
       })),
     });
-    if (error?.code === "PGRST202" || error?.code === "42883") return { itemId: null, action: "protected_review" };
-    if (error) throw error;
-    return data as { itemId: string | null; action: PersistNewsItemAction; assignmentsSynced?: number };
   }
 
   const row = args.review;
@@ -458,7 +455,7 @@ export async function persistAutomatedNewsItem(args: {
     return { itemId: null, action: "protected_review" };
   }
   const existing = args.existing;
-  const { data, error } = await args.supabase.rpc("write_automatic_linked_news_v1", {
+  return writeOrdinaryNews({
     p_expected_review: {
       id: row.id, updated_at: row.updated_at, review_status: row.review_status, reviewed_at: row.reviewed_at ?? null,
       reviewed_category: row.reviewed_category ?? null, reviewed_subcategory: row.reviewed_subcategory ?? null,
@@ -480,9 +477,6 @@ export async function persistAutomatedNewsItem(args: {
     })),
     p_review_assignments: reviewAssignments,
   });
-  if (error?.code === "PGRST202" || error?.code === "42883") return { itemId: null, action: "protected_review" };
-  if (error) throw error;
-  return data as { itemId: string | null; action: PersistNewsItemAction; assignmentsSynced?: number };
 }
 
 export default withCronJobAudit(

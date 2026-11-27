@@ -1,5 +1,6 @@
+import { GoalieWriterUnavailableError, withGoalieWriter } from "lib/sources/goalieWriterConnection";
 import { fetchPlayerIdentityDirectory } from "lib/sources/playerIdentity";
-import type { NextApiResponse } from "next";
+import type { NextApiRequest, NextApiResponse } from "next";
 
 import {
   buildTweetPatternReviewExportSummary,
@@ -729,6 +730,7 @@ function shouldReplaceCandidate(existing: SyncCandidate, candidate: SyncCandidat
 export async function syncTweetPatternReviewItems(args: {
   supabase: any;
   perSourceLimit: number;
+  writeSources?: (rows: SyncCandidate[]) => Promise<void>;
 }) {
   const [linesCccResult, lineSourceSnapshotResult, linesCccEventResult, lineSourceEventResult] =
     await Promise.all([
@@ -791,11 +793,13 @@ export async function syncTweetPatternReviewItems(args: {
   }
 
   const rows = Array.from(candidates.values());
-  for (let index = 0; index < rows.length; index += SYNC_DB_BATCH_SIZE) {
-    const { error } = await args.supabase.rpc("sync_tweet_review_sources_v1", {
-      p_rows: rows.slice(index, index + SYNC_DB_BATCH_SIZE)
+  const writeSources = args.writeSources ?? (async (batch: SyncCandidate[]) => {
+    await withGoalieWriter("automatic", async (client) => {
+      await client.query("select fhfh_goalie_epoch_v1.sync_sources($1::jsonb)", [JSON.stringify(batch)]);
     });
-    if (error) throw error;
+  });
+  for (let index = 0; index < rows.length; index += SYNC_DB_BATCH_SIZE) {
+    await writeSources(rows.slice(index, index + SYNC_DB_BATCH_SIZE));
   }
 
   // The API counts accepted candidates, including unchanged redeliveries.
@@ -965,24 +969,26 @@ async function handlePost(req: any, res: NextApiResponse) {
 
     const nextStatus: ReviewStatus = action === "ignore" ? "ignored" : "pending";
     const nowIso = new Date().toISOString();
-    let updatedCount = 0;
-    for (let index = 0; index < targetItemIds.length; index += 100) {
-      const itemIdBatch = targetItemIds.slice(index, index + 100);
-      const updateQuery = req.supabase
-        .from("tweet_pattern_review_items" as any)
-        .update({
-          review_status: nextStatus,
-          reviewed_at: action === "ignore" ? nowIso : null,
-          updated_at: nowIso
-        })
-        .select("id");
-      const { data, error } =
-        itemIdBatch.length === 1
-          ? await updateQuery.eq("id", itemIdBatch[0])
-          : await updateQuery.in("id", itemIdBatch);
-      if (error) throw error;
-      updatedCount += (data ?? []).length;
-    }
+    const updatedCount = await withGoalieWriter("editor", async (client) => {
+      let count = 0;
+      // Keep batch locks in the same order for overlapping editor selections.
+      const sortedIds = [...new Set(targetItemIds)].sort();
+      for (let index = 0; index < sortedIds.length; index += 100) {
+        const itemIdBatch = sortedIds.slice(index, index + 100);
+        const result = await client.query(
+          `WITH targets AS (
+              SELECT id FROM public.tweet_pattern_review_items
+               WHERE id = ANY($4::uuid[]) ORDER BY id FOR UPDATE
+            )
+            UPDATE public.tweet_pattern_review_items
+               SET review_status = $1, reviewed_at = $2::timestamptz, updated_at = $3::timestamptz
+             WHERE id IN (SELECT id FROM targets)`,
+          [nextStatus, action === "ignore" ? nowIso : null, nowIso, itemIdBatch],
+        );
+        count += result.rowCount ?? 0;
+      }
+      return count;
+    });
 
     return res.json({
       success: true,
@@ -1058,20 +1064,29 @@ async function handlePost(req: any, res: NextApiResponse) {
 
   const primaryAssignment = reviewAssignments[0] ?? null;
 
-  const { error } = await req.supabase
-    .from("tweet_pattern_review_items" as any)
-    .update({
-      review_status: "reviewed",
-      reviewed_category: primaryAssignment?.category ?? reviewedCategory,
-      reviewed_subcategory: primaryAssignment?.subcategory ?? reviewedSubcategory,
-      selected_highlights: primaryAssignment?.highlightPhrases ?? selectedHighlights,
-      review_assignments: reviewAssignments,
-      notes: notes ?? primaryAssignment?.notes ?? null,
-      reviewed_at: new Date().toISOString(),
-      updated_at: new Date().toISOString()
-    })
-    .eq("id", itemId);
-  if (error) throw error;
+  const saved = await withGoalieWriter("editor", async (client) => {
+    const nowIso = new Date().toISOString();
+    const result = await client.query(
+      `UPDATE public.tweet_pattern_review_items
+          SET review_status = 'reviewed', reviewed_category = $1, reviewed_subcategory = $2,
+              selected_highlights = $3::jsonb, review_assignments = $4::jsonb, notes = $5,
+              reviewed_at = $6::timestamptz, updated_at = $6::timestamptz
+        WHERE id = $7::uuid`,
+      [
+        primaryAssignment?.category ?? reviewedCategory,
+        primaryAssignment?.subcategory ?? reviewedSubcategory,
+        JSON.stringify(primaryAssignment?.highlightPhrases ?? selectedHighlights),
+        JSON.stringify(reviewAssignments),
+        notes ?? primaryAssignment?.notes ?? null,
+        nowIso,
+        itemId,
+      ],
+    );
+    return result.rowCount === 1;
+  });
+  if (!saved) {
+    return res.status(409).json({ success: false, message: "The review changed. Reload it before saving." });
+  }
 
   return res.json({
     success: true,
@@ -1079,16 +1094,31 @@ async function handlePost(req: any, res: NextApiResponse) {
   });
 }
 
+function requiresEditor(req: NextApiRequest): boolean {
+  if (req.method !== "POST") return false;
+  try {
+    const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+    return parseString(body?.action) !== "sync";
+  } catch {
+    return true;
+  }
+}
+
 export default adminOnly(async (req: any, res: NextApiResponse) => {
   if (req.method === "GET") {
     return handleGet(req, res);
   }
   if (req.method === "POST") {
-    return handlePost(req, res);
+    try {
+      return await handlePost(req, res);
+    } catch (error) {
+      if (!(error instanceof GoalieWriterUnavailableError)) throw error;
+      return res.status(503).json({ success: false, message: "Review writes are temporarily unavailable." });
+    }
   }
   res.setHeader("Allow", "GET, POST");
   return res.status(405).json({
     success: false,
     message: "Method not allowed."
   });
-});
+}, { requireUser: requiresEditor });

@@ -71,6 +71,14 @@ import releaseHandler from "../../../../../pages/api/v1/db/starter-board-release
 import { projectionInputHash } from "lib/projections/inputCapture";
 import { ForecastScheduleError, type ForecastScheduleRejection } from "lib/player-forecasts/scopeReads";
 import * as tweetProjectionStorage from "lib/sources/tweetProjectionStorage";
+vi.mock("lib/sources/tweetProjectionWriter", async () => {
+  const { testTweetProjectionWriter } = await import("lib/sources/testTweetProjectionWriter");
+  return { nativeTweetProjectionWriter: testTweetProjectionWriter({
+    from: (name: string) => mocks.from(name),
+    rpc: (name: string, args: unknown) => mocks.rpc(name, args),
+  }) };
+});
+
 import * as lineProcessor from "lib/lines/processor";
 import * as tweetClaimRegistry from "lib/sources/tweetClaimRegistry";
 

@@ -625,7 +625,10 @@ it("renders a roster-confirmed initials match from shared intake after the playe
       db.tables.tweet_pattern_review_items = p_rows;
       return { data: true, error: null };
     });
-    await syncTweetPatternReviewItems({ supabase: db, perSourceLimit: 1 });
+    await syncTweetPatternReviewItems({ supabase: db, perSourceLimit: 1, writeSources: async (rows) => {
+      const result = await db.rpc("sync_tweet_review_sources_v1", { p_rows: rows });
+      if (result.error) throw result.error;
+    } });
     const review = db.tables.tweet_pattern_review_items?.[0];
     expect(review?.metadata.intakeRosterEvidence.publishedAt).toBe(at);
     const candidate = buildTweetNewsAutomationCandidate({ row: review, players: [

@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { publicProjectionReport, selectProjectedUnitSets, verifiedOriginalTweetUrl, type ProjectionReport } from "./projectedLineups";
 import type { TweetInterpretation, TweetUnit } from "./tweetInterpretation";
-import { enrichTweetInjuryHistory, fetchTweetProjectionReports, persistTweetProjectionReports, projectedSetsToForecastRows, projectionReportFromSource } from "./tweetProjectionStorage";
+import { enrichTweetInjuryHistory, fetchTweetProjectionReports, persistTweetProjectionReports as persistProjectionWithWriter, projectedSetsToForecastRows, projectionReportFromSource } from "./tweetProjectionStorage";
+import { testTweetProjectionWriter } from "./testTweetProjectionWriter";
 import { extractTweetPlayerEvents } from "./tweetPlayerEvents";
 import { interpretTweetUnits } from "./tweetInterpretation";
 import { verifiedRetweetFromPayload } from "./tweetAttribution";
@@ -1031,3 +1032,7 @@ describe("numbered power-play observations after a penalty", () => {
     }
   });
 });
+
+function persistTweetProjectionReports(db: any, sources: Parameters<typeof persistProjectionWithWriter>[1]) {
+  return persistProjectionWithWriter(db, sources, testTweetProjectionWriter(db));
+}

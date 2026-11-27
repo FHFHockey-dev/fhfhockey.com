@@ -15,6 +15,7 @@ import { isRelayAccount } from "lib/lines/authority";
 import { compareInterpretationVersions, isDatedInterpretationVersion } from "./interpretationVersion";
 import { expectedLineupBulletin, expectedLineupFitsGame } from "./reportedLineupEntry";
 import type { LineGame } from "../lines/types";
+import { nativeTweetProjectionWriter, type TweetProjectionWriter } from "./tweetProjectionWriter";
 
 export function projectedSetsToForecastRows(sets: ProjectedUnitSet[]): ForecastLineSourceRow[] {
   const groups = new Map<string, ProjectedUnitSet[]>();
@@ -266,24 +267,15 @@ function databaseCode(error: unknown): string | null {
 }
 
 /** Keep custody tied to the retained physical report, including after a partial-write retry. */
-async function acknowledgeProtectedGoalieReports(supabase: any, reports: ProjectionReport[]) {
+async function acknowledgeProtectedGoalieReports(writer: TweetProjectionWriter, reports: ProjectionReport[]) {
   const candidates = new Map(reports.filter(report => report.gameId && hasProtectedGoalieClaim(report)).map(report => [report.key, report]));
   const keys = [...candidates.keys()];
   for (let offset = 0; offset < keys.length; offset += 25) {
-    const { data, error } = await supabase.from("tweet_projection_reports").select("report_key,payload")
-      .in("report_key", keys.slice(offset, offset + 25));
-    if (error) throw error;
-    const exact = (data ?? []).filter((row: { report_key: string; payload: ProjectionReport }) => {
+    await writer.acknowledge(keys.slice(offset, offset + 25), rows => rows.filter(row => {
       const requested = candidates.get(row.report_key);
       return requested && canonicalJson({ ...row.payload, interpretedAt: undefined })
         === canonicalJson({ ...requested, interpretedAt: undefined });
-    });
-    if (!exact.length) continue;
-    const result = await supabase.rpc("acknowledge_goalie_projection_commits_v1", { p_reports: exact });
-    // The cutover may leave old writers active before the receipt schema is deployed.
-    // A public reader requires a receipt, so a missing function only holds protected claims.
-    if (["PGRST202", "42883"].includes(databaseCode(result.error) ?? "")) return;
-    if (result.error) throw result.error;
+    }));
   }
 }
 
@@ -383,7 +375,11 @@ export async function retainedProtectedGoalieIntakes(supabase: any, sources: Par
   return held;
 }
 
-export async function persistTweetProjectionReports(supabase: any, sources: ParsedLinesCccSource[]) {
+export async function persistTweetProjectionReports(
+  supabase: any,
+  sources: ParsedLinesCccSource[],
+  writer: TweetProjectionWriter = nativeTweetProjectionWriter,
+) {
   if (process.env.TWEET_CLAIMS_MODE === "shadow") {
     await persistTweetClaimSources(supabase, sources);
     return sources;
@@ -402,13 +398,12 @@ export async function persistTweetProjectionReports(supabase: any, sources: Pars
   const admitted = reports.filter(report => !report.interpretation.clubGoalieGraphic
     || clubGoalieGraphicWindowOpen(report.interpretation.clubGoalieGraphic, projectionWriteAt));
   if (!admitted.length) return sources.filter(source => !(source.metadata?.interpretation as TweetInterpretation | undefined)?.clubGoalieGraphic);
-  const { error } = await supabase.from("tweet_projection_reports").upsert(admitted.map((report) => ({
+  await writer.append(admitted.map((report) => ({
     report_key: report.key, team_id: report.teamId, game_id: report.gameId, report_date: report.date,
     published_at: report.publishedAt, received_at: report.receivedAt,
     interpretation_version: report.interpretation.version, payload: report,
-  })), { onConflict: "report_key", ignoreDuplicates: true });
-  if (error) throw error;
-  await acknowledgeProtectedGoalieReports(supabase, admitted);
+  })));
+  await acknowledgeProtectedGoalieReports(writer, admitted);
   const admittedKeys = new Set(admitted.map(report => report.key));
   sources = sources.filter(source => !(source.metadata?.interpretation as TweetInterpretation | undefined)?.clubGoalieGraphic
     || admittedKeys.has(projectionReportFromSource(source)?.key ?? ""));
