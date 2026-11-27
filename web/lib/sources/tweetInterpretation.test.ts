@@ -10,13 +10,51 @@ import { classifyGameDayTweet } from "./lineupSourceIngestion";
 import { completeEvenStrengthUnits, detectTweetLineContext, extractTweetUnitChanges, interpretTweetUnits, requiresRelativeGameDateReview, segmentPlayerRow } from "./tweetInterpretation";
 import { classifyInjuryEvent, extractInjuryTimeline, extractInjuryTimelines, extractTweetPlayerEvents, injuryAvailability } from "./tweetPlayerEvents";
 import { assignmentsFor } from "../player-forecasts/sourceObservations";
-import { buildLinesCccSourceFromIftttEvent } from "./linesCccIngestion";
+import { buildLinesCccSourceFromIftttEvent, omissionReportTeam } from "./linesCccIngestion";
 import { reconcileAlias } from "./tweetAliasReconciliation";
 import type { PlayerIdentity } from "./playerIdentity";
 import { edmontonSectionRoster, edmontonSectionText, explicit11F7DText, seattleSectionRoster, seattleSectionText } from "../../__tests__/fixtures/lineupSectionFixtures";
 import claimContextCases from "./fixtures/claimContextCases.json";
 import iftttComparison from "./fixtures/iftttComparisonObservations.json";
 import { buildNewsLineupSnapshot, validatedNewsLineupRows } from "../newsLineupPresentation";
+
+it("keeps reported lineup omissions distinct from medical absence and preserves the subject's uncertainty", () => {
+  const players = [
+    { playerId: 8482511, teamId: 6, fullName: "Mason Lohrei", lastName: "Lohrei", position: "D" },
+    { playerId: 8480762, teamId: 12, fullName: "Eric Robinson", lastName: "Robinson", position: "L" },
+  ];
+  const read = (text: string) => extractTweetPlayerEvents({ players, text, publishedAt: "2026-11-14T22:26:07Z" });
+  const text = "RT @GlobeKPD: Lohrei odd man out tonight vs. MSP Wild.";
+  expect(read(text)).toMatchObject([{ kind: "participation", state: "ruled_out", availability: "out", teamId: 6,
+    evidence: { text: "Lohrei odd man out tonight" }, claimAnchor: { subjectSpan: { text: "Lohrei" } } }]);
+  const conditional = "Based on yesterday's practice, Eric Robinson may be the odd man out.";
+  expect(read(conditional)).toMatchObject([{ playerId: 8480762, kind: "participation", modality: "tentative",
+    availability: "uncertain", evidence: { text: conditional.slice(0, -1) } }]);
+  for (const held of ["If cleared, Lohrei odd man out tonight.", "Lohrei odd man out tonight if cleared.",
+    "Lohrei odd man out tonight?", "Lohrei was the odd man out tonight.", "Lohrei is not the odd man out tonight.",
+    "Lohrei odd man out tonight vs. Minnesota unless cleared.", "Correction: Lohrei odd man out tonight."]) {
+    expect(read(held)).toEqual([]);
+  }
+  expect(read(text + " Eric Robinson is out tonight with a shoulder injury.").map(e => [e.playerId, e.kind, e.availability]))
+    .toEqual([[8482511, "participation", "out"], [8480762, "injury", "out"]]);
+});
+
+it("binds the pair report to three dated teammates and keeps contradictory ownership open", () => {
+  const clubs = [
+    { id: 6, name: "Boston Bruins", shortName: "Bruins", abbreviation: "BOS", location: "Boston", hashtags: [], slug: "boston", logo: "" },
+    { id: 30, name: "Minnesota Wild", shortName: "Wild", abbreviation: "MIN", location: "Minnesota", hashtags: [], slug: "minnesota", logo: "" },
+  ];
+  const roster = ["Lohrei", "Clifton", "Brunet"].map((name, id) => ({ fullName: name, lastName: name, playerId: 100 + id, teamId: 6, position: "D" }));
+  const text = "RT @GlobeKPD: Lohrei odd man out tonight vs. MSP Wild. Clifton to pair with Brunet, per @globejimmcbride";
+  const read = (body = text, players = roster, games = new Map([[6, 1234], [30, 1234]]), author = "globekpd") =>
+    omissionReportTeam(body, clubs, new Map([[6, players]]), games, [], author);
+  expect(read()?.id).toBe(6);
+  expect(read(text, roster, new Map())).toBeNull();
+  expect(read(text, [...roster, { ...roster[0]!, teamId: 30, playerId: 201 }])).toBeNull();
+  expect(read(text.replace("MSP Wild", "BOS Wild"))).toBeNull();
+  expect(read(text, roster, undefined, "differentauthor")).toBeNull();
+  expect(read(text.replace("to pair with", "may pair with"))).toBeUndefined();
+});
 
 it("binds each named Toronto skater to announced participation and withholds unsupported returns", () => {
   const players = [{ playerId: 8484287, fullName: "Cole McWard", lastName: "McWard", teamId: 10 },

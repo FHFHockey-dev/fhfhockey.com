@@ -1,3 +1,4 @@
+import { withoutLineupOmission } from "./reportedLineupEntry";
 import { reportedSkaterWarmupTeam, reportedWarmupMatchup } from "./reportedWarmupMatchup";
 import { timestampMicros } from "lib/projections/evidenceTime";
 import { reportedPracticeDepth } from "./reportedPracticeDepth";
@@ -249,11 +250,12 @@ function matchesExclusion(text: string, qualifiedNhlMedical: boolean): string | 
 
 export function matchTweetNewsPhrases(text: string): TweetNewsPhraseMatch[] {
   const normalizedText = normalizeForMatch(text);
+  const medicalText = withoutLineupOmission(normalizedText);
   const matches: TweetNewsPhraseMatch[] = [];
 
   for (const rule of tweetNewsPhraseDictionary) {
     rule.regexes.forEach((regex, index) => {
-      if (!new RegExp(regex, "i").test(normalizedText)) return;
+      if (!new RegExp(regex, "i").test(rule.id === "injury-out" ? medicalText : normalizedText)) return;
       matches.push({
         ruleId: rule.id,
         category: rule.category,

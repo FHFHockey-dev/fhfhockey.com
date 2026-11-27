@@ -1969,6 +1969,27 @@ function verifiedDfoHeadingSubject(text: string, native: NativeDfoHeading, teamI
     bodySpan: { start: hit.start, end: hit.end, text: hit.rawName } } };
 }
 
+/** Three individually identified teammates and their named opponent in the same scheduled game. */
+export function omissionReportTeam(text: string, teams: TeamDirectoryEntry[], dated: Map<number, RosterNameEntry[]> | undefined,
+  games: Map<number, number> | undefined, review: TweetRosterNameMatch[], author: string | null) {
+  const relay = /^RT @([\w]+):\s+/u.exec(text);
+  const body = relay ? text.slice(relay[0].length) : text;
+  const report = /^([\p{L}'’.-]+) (?:is the )?odd man out tonight vs\.? ([\p{L} -]+)\.\s+([\p{L}'’.-]+) to pair with ([\p{L}'’.-]+), per @[\w]+\.?$/iu.exec(body.trim());
+  if (!report) return undefined;
+  if (!dated || !games || review.length || !author || (relay && normalizeHandle(relay[1]) !== author)) return null;
+  const names = [report[1]!, report[3]!, report[4]!].map(normalizeIdentityName);
+  const roster = [...dated.values()].flat();
+  const players = names.map(name => roster.filter(p => normalizeIdentityName(p.lastName) === name));
+  if (players.some(matches => matches.length !== 1 || matches[0]!.position !== "D")) return null;
+  const first = players[0]![0]!;
+  if (new Set(players.map(matches => matches[0]!.playerId)).size !== 3 || players.some(matches => matches[0]!.teamId !== first.teamId)) return null;
+  const team = teams.find(t => t.id === first.teamId);
+  const opponentLabel = normalizeTextKey(report[2]!);
+  const opponents = teams.filter(t => namesTeamInWords(opponentLabel, t) || includesNormalizedLabel(opponentLabel, normalizeTextKey(t.abbreviation)));
+  if (!team || opponents.length !== 1 || opponents[0]!.id === team.id || !boundGameTeamIds(team, games)?.includes(opponents[0]!.id)) return null;
+  return team;
+}
+
 function interpretSourceRoster(args: TweetRosterContext & {
   text: string;
   snapshotDate: string;
@@ -2005,6 +2026,11 @@ function interpretSourceRoster(args: TweetRosterContext & {
   let team = args.nonNhl ? null : args.bulletinTeam ?? (hasNameEvidence ? established : null) ?? resolveLinesCccTeam({
     text, teams, classification, rosterByTeam: roster, sourceHandles: hasNameEvidence ? [] : args.sourceHandles,
   });
+  if (!args.nonNhl && !args.bulletinTeam && tweetPipelineFlags().interpretation && /\bodd man out tonight vs/iu.test(text)) {
+    const memberships = publishedAt && easternReportDate(publishedAt) === args.snapshotDate ? dated : undefined;
+    const reportTeam = omissionReportTeam(text, teams, memberships, args.gameIdByTeamId, initialReview, author);
+    if (reportTeam !== undefined) team = reportTeam;
+  }
   const tagged = !team && !args.nonNhl && dated && publishedAt && tweetPipelineFlags().interpretation
     ? taggedGameTimeDecision(text) : null;
   if (tagged && dated) {

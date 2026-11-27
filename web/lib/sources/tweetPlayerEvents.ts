@@ -5,7 +5,7 @@ import { gameAbsenceFields, reportedGameAbsence, reportedAbsenceDate } from "./r
 import { reportedAbsenceDuration } from "./tweetAbsenceDuration";
 import { bilingualAbsenceBulletin, translatedAbsencePredicate } from "./bilingualAbsenceBulletin";
 import { reportedGoalieStart, reportedGoalieObservationConfirmation } from "./reportedGoalieStart";
-import { playingTonightSubjects } from "./reportedLineupEntry";
+import { playingTonightSubjects, reportedLineupOmission, withoutLineupOmission } from "./reportedLineupEntry";
 import type { TweetInitialsEvidence } from "./tweetInterpretation";
 import type { TweetRosterScopedName } from "./tweetNameInference";
 import { teamsInfo } from "lib/teamsInfo";
@@ -336,7 +336,16 @@ export function extractTweetPlayerEvents(args: {
     const decision = claimAware && first === last && player.teamId && args.publishedAt
       ? reportedGameTimeDecision(args.text, start, mentionEnd) : null;
     const expectation = !preservesReturnHedge && first === last ? reportedLineupExpectation(args.text, start, mentionEnd) : null;
-    if (expectation) {
+    const omission = first === last && player.position !== "G" && player.teamId && args.publishedAt
+      ? reportedLineupOmission(args.text, start, mentionEnd) : null;
+    const medicalText = withoutLineupOmission(text);
+    if (omission) {
+      events.push({ playerId: player.playerId, playerName: player.fullName, kind: "participation",
+        state: omission.tentative ? "unknown" : "ruled_out", availability: omission.tentative ? "uncertain" : "out",
+        modality: omission.tentative ? "tentative" : "affirmative", availabilityScope: omission.tonight ? "game" : "unspecified",
+        evidence: omission.evidence, claimAnchor: { subjectSpan: omission.subjectSpan, predicateSpan: omission.predicateSpan },
+        timeline: null, timelines: [] });
+    } else if (expectation) {
       const { status, evidence, subjectSpan, predicateSpan } = expectation;
       events.push({ playerId: player.playerId, playerName: player.fullName,
         kind: status === "possible_return" ? "injury" : "participation", state: status === "possible_return" ? "possible_return" : "projected",
@@ -369,8 +378,8 @@ export function extractTweetPlayerEvents(args: {
         events.push({ playerId: player.playerId, playerName: player.fullName, kind: "participation", state: "will_play",
           availabilityScope: "game", availability: "available", modality: "affirmative", evidence, timeline: null, timelines: [] });
       }
-    } else if (hasInjuryContext && (tentativeOpener || injuryAvailability(text) === "out" || /\b(injur\w*|return\w*|(?:remains|still) out|out (?:tonight|tomorrow|(?:for )?(?:the (?:rest of (?:the )?)?season|\d+))|will play|suit up|will not play|won['’]t play|surgery|re[ -]?evaluat\w*|setback|available|fully healthy|recover\w*|day[ -]to[ -]day|placed on (?:ir|ltir))\b/i.test(text))) events.push({ playerId: player.playerId, playerName: player.fullName, kind: "injury", state: tentativeOpener ? "unknown" : classifyInjuryEvent(text, args.priorStatus?.get(player.playerId)), evidence,
-      timeline: extractInjuryTimeline(text, args.publishedAt), timelines: extractInjuryTimelines(text, args.publishedAt), availability: tentativeOpener ? "uncertain" : injuryAvailability(text) });
+    } else if (hasInjuryContext && (tentativeOpener || injuryAvailability(medicalText) === "out" || /\b(injur\w*|return\w*|(?:remains|still) out|out (?:tonight|tomorrow|(?:for )?(?:the (?:rest of (?:the )?)?season|\d+))|will play|suit up|will not play|won['’]t play|surgery|re[ -]?evaluat\w*|setback|available|fully healthy|recover\w*|day[ -]to[ -]day|placed on (?:ir|ltir))\b/i.test(medicalText))) events.push({ playerId: player.playerId, playerName: player.fullName, kind: "injury", state: tentativeOpener ? "unknown" : classifyInjuryEvent(medicalText, args.priorStatus?.get(player.playerId)), evidence,
+      timeline: extractInjuryTimeline(text, args.publishedAt), timelines: extractInjuryTimelines(text, args.publishedAt), availability: tentativeOpener ? "uncertain" : injuryAvailability(medicalText) });
     if (/\b(?:took|taking) rushes\b/i.test(text)) events.push({ playerId: player.playerId, playerName: player.fullName,
       kind: "participation", state: "observed", observation: "practice", evidence, timeline: null, timelines: [], availability: /\b(no decision|undecided)\b/i.test(text) ? "uncertain" : "unknown" });
     if (((claimAware && /\bwithout\b|\b(?:don.t|do not) see\b/i.test(text)) || /\b(?:is|was|did|does)\s+not\s+(?:on|take|participate)|\bnot\s+(?:on the ice|practicing|skating)\b/i.test(text))
@@ -410,7 +419,7 @@ export function extractTweetPlayerEvents(args: {
     return events;
   });
   for (const playerId of new Set(extracted.map((event) => event.playerId))) {
-    const claims = extracted.filter((event) => event.playerId === playerId && (event.kind === "injury" || event.state === "will_play"));
+    const claims = extracted.filter((event) => event.playerId === playerId && (event.kind === "injury" || (event.kind === "participation" && (event.state === "will_play" || event.state === "ruled_out"))));
     const relativeDate = (event: TweetPlayerEvent) => {
       const markers = [...event.evidence.text.matchAll(/\b(today|tonight|tomorrow|yesterday)\b/gi)].map((match) => /today|tonight/i.test(match[1]!) ? "current" : match[1]!.toLowerCase());
       return new Set(markers).size === 1 ? markers[0] : undefined;
