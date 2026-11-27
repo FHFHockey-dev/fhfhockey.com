@@ -1,3 +1,4 @@
+import { timestampMicros } from "lib/projections/evidenceTime";
 import type { LineGame } from "lib/lines/types";
 import { NO_CONFIRMATION_AUTHORS } from "lib/lines/authority";
 import { matchesGoalieObservationConfirmation, matchesReportedNamedGoalieBackupPair } from "./reportedGoalieStart";
@@ -179,20 +180,23 @@ export function publicProjectionReport(report: ProjectionReport, selectedGoalieP
     && Date.parse(report.receivedAt) >= Date.parse(report.originalPublishedAt);
   const events = reading.events?.flatMap(event => qualifyStoredReturn(event, report.text) ?? []);
   const game = selectedGoaliePair?.game;
-  const kickoff = game ? Math.min(Date.parse(game.scheduledStart ?? ""), game.actualStart ? Date.parse(game.actualStart) : Infinity) : NaN;
+  const received = timestampMicros(report.receivedAt);
+  const interpreted = timestampMicros(report.interpretedAt ?? "");
+  const asOf = timestampMicros(selectedGoaliePair?.asOf ?? "");
+  const scheduled = timestampMicros(game?.scheduledStart ?? "");
+  const actual = timestampMicros(game?.actualStart ?? "");
+  const interpretedPregame = received != null && interpreted != null && asOf != null && scheduled != null
+    && received <= interpreted && interpreted <= asOf && interpreted < scheduled
+    && (!game?.actualStart || (actual != null && interpreted < actual));
   const sameGameBackupPair = selectedGoaliePair && decisionSource && game && validSourceClock && !noGame
     && report.gameId === game.id && report.date === game.date
     && [game.homeTeamId, game.awayTeamId].includes(report.teamId)
-    && easternReportDate(validSourceClock) === report.date && Date.parse(report.receivedAt) < kickoff
-    && Date.parse(report.receivedAt) <= Date.parse(selectedGoaliePair.asOf)
+    && easternReportDate(validSourceClock) === report.date && interpretedPregame
     && matchesReportedNamedGoalieBackupPair(report.text, events?.filter(event => event.kind === "goalie") ?? [], report.teamId, report.date, validSourceClock);
-  const received = Date.parse(report.receivedAt);
-  const interpreted = Date.parse(report.interpretedAt ?? "");
-  const asOf = Date.parse(selectedGoaliePair?.asOf ?? "");
   const wrappedAuthor = /^\s*RT @([A-Za-z0-9_]{1,15}):/i.exec(report.text)?.[1];
   const continuationSides = game && decisionSource && validSourceClock && !noGame && !report.session && reading.context === "game"
     && report.gameId === game.id && report.date === game.date && easternReportDate(validSourceClock) === report.date
-    && received > Date.parse(validSourceClock) && interpreted >= received && interpreted < kickoff && interpreted <= asOf
+    && Date.parse(report.receivedAt) > Date.parse(validSourceClock) && interpretedPregame
     && (!wrappedAuthor || wrappedAuthor.toLowerCase() === verifiedOriginalAuthor.toLowerCase())
     && !NO_CONFIRMATION_AUTHORS.includes(verifiedOriginalAuthor.toLowerCase())
     && !/^(?:null|undefined|unknown|none|n_?a|source_account)$/i.test(verifiedOriginalAuthor)

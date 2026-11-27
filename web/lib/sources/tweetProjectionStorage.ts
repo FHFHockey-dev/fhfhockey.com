@@ -518,10 +518,14 @@ export async function fetchTweetProjectionReports(supabase: any, args: { teamId?
       }, snapshotTeams ? { limit: 501 } : undefined)
     : [];
   if (snapshotTeams && otherVersions.length > 500) throw new Error("Game goalie report revisions are incomplete");
-  const readAt = Date.parse(args.selectedGoaliePair?.asOf ?? new Date().toISOString());
+  const readAt = timestampMicros(args.selectedGoaliePair?.asOf ?? new Date().toISOString());
   // A later interpretation cannot displace the retained observation at an earlier read.
-  const visibleRevisions = reports.filter(report => !report.interpretation.events?.some(event => event.goalieObservationContinuation)
-    || Date.parse(report.interpretedAt ?? "") <= readAt && Date.parse(report.receivedAt) <= readAt);
+  const visibleRevisions = reports.filter(report => {
+    if (!hasProtectedGoalieClaim(report)) return true;
+    const interpreted = timestampMicros(report.interpretedAt ?? "");
+    const received = timestampMicros(report.receivedAt);
+    return readAt != null && interpreted != null && received != null && received <= interpreted && interpreted <= readAt;
+  });
   const unique = new Map<string, ProjectionReport>();
   for (let report of currentProjectionReadings(visibleRevisions, otherVersions, true)) {
     const bulletin = report.gameId && expectedLineupBulletin(report.text);

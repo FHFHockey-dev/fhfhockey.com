@@ -146,7 +146,7 @@ describe("projected unit publishing", () => {
     const text = `${skaterText}\n${goalieText}`;
     const fixture = report("named-pair", 1, {
       teamId: 10, teamAbbreviation: "TOR", session: null, gameId: game.id, date, text, publishedAt, originalPublishedAt: publishedAt,
-      receivedAt, originalUrl: `https://x.com/DavidAlter/status/${originalId}`,
+      receivedAt, interpretedAt: receivedAt, originalUrl: `https://x.com/DavidAlter/status/${originalId}`,
       provenance: { originalTweetId: originalId, relayTweetId: null, attributionStatus: "resolved" },
       interpretation: {
         version: "2026-11-25.16", context: "game", certainty: "reported", units: [], unresolved: [],
@@ -193,6 +193,18 @@ describe("projected unit publishing", () => {
     expect(routeReviewQuery.or).toHaveBeenCalledWith(expect.stringContaining(originalId));
     expect(visible?.interpretation.events?.map(event => [event.playerId, event.goalieRole])).toEqual(permitted
       ? [[8476932, "starter"], [8475683, "backup"], [8476853, undefined]] : [[8476853, undefined]]);
+    if (reviewStatus === "pending") {
+      const late = { ...fixture, interpretedAt: "2026-11-09T00:00:00.000001Z" };
+      database.tables.set("tweet_projection_reports", new Map([[fixture.key, {
+        payload: late, report_key: fixture.key, report_date: date, team_id: 10, game_id: game.id,
+      }]]));
+      const selected = { teamId: 10, gameId: game.id, date, games: [game] };
+      expect(await fetchTweetProjectionReports(database.db, { ...selected, selectedGoaliePair: { game, asOf } })).toEqual([]);
+      const [postgame] = await fetchTweetProjectionReports(database.db, { ...selected,
+        selectedGoaliePair: { game, asOf: "2026-11-09T00:01:00Z" } });
+      expect(postgame?.interpretation.events?.filter(event => event.kind === "goalie")).toEqual([]);
+      expect(postgame?.interpretation.events?.some(event => event.playerId === 8476853)).toBe(true);
+    }
   });
 
   it.each(["goalie", "injury", "pp"] as const)("retains truthful %s derivation and reads parent before children", async (kind) => {
