@@ -149,7 +149,7 @@ function bindWarmupMatchup(args: {
 export type PPSwap = { unitNumber: 1 | 2; playersIn: Array<{ playerId: number | null; name: string; span: EvidenceSpan | null }>; playersOut: Array<{ playerId: number | null; name: string; span: EvidenceSpan | null }>; source: string };
 
 export type ClaimDecision = Omit<LineEvidenceContext, "claimEvidence">;
-export type ProducedLineEvidence = { context: LineEvidenceContext; attribution: SourceAttribution; contextDecision: ContextDecision; binding: BindingDecision;
+export type ProducedLineEvidence = { currentBulletin: boolean; context: LineEvidenceContext; attribution: SourceAttribution; contextDecision: ContextDecision; binding: BindingDecision;
   tier: ReturnType<typeof authorityTier>; decide: (claimKey: string, situation: TweetUnit["situation"] | null) => ClaimDecision };
 
 /**
@@ -178,13 +178,14 @@ export function produceLineEvidence(source: ParsedLinesCccSource, report: Projec
   // In this completely parsed bulletin the sole Lines claim is the substitution.
   // The practice reference belongs only to the tentative omission in the preceding sentence.
   const interpretation = report.interpretation;
-  const bulletin = allowBulletin && publication && (tier === "beat" || tier === "team") && !report.session
+  const bulletin = publication && (tier === "beat" || tier === "team") && !report.session
     && contextDecision.context === "practice" && !interpretation.units.length && !interpretation.relationships?.length
     && interpretation.changes?.length === 1 && source.team?.id === report.teamId
     ? lineReportTimeScope(text)?.currentBulletin(interpretation) : null;
-  if (bulletin && publication && bulletin.teamId === report.teamId
+  const currentBulletin = !!(bulletin && bulletin.teamId === report.teamId
     && source.team && (warmupTeamLabelMatches(bulletin.heading.club, source.team.abbreviation, source.team.name, ...(source.team.hashtags ?? []))
-      || (source.team.abbreviation === "CAR" && bulletin.heading.club.toLowerCase() === "canes"))) {
+      || (source.team.abbreviation === "CAR" && bulletin.heading.club.toLowerCase() === "canes")));
+  if (allowBulletin && currentBulletin && bulletin && publication) {
     contextDecision = { context: "game", phase: "pregame", spans: [bulletin.opening, bulletin.swap], basis: "current_bulletin_swap" };
     binding = bulletinGame(source, report, games, publication, bulletin.heading.city, bulletin.opening)
       ?? { fields: {}, spans: [], basis: [] };
@@ -219,6 +220,6 @@ export function produceLineEvidence(source: ParsedLinesCccSource, report: Projec
     const key = relationshipClaimKey(relationship);
     claimEvidence[key] = decisionFor(key, kindFor(relationship.situation));
   }
-  return { attribution, contextDecision, binding, tier, decide: (claimKey, situation) => decisionFor(claimKey, kindFor(situation)),
+  return { currentBulletin, attribution, contextDecision, binding, tier, decide: (claimKey, situation) => decisionFor(claimKey, kindFor(situation)),
     context: { author: attribution.originalAuthor ?? undefined, publication, claimEvidence } };
 }

@@ -1,3 +1,4 @@
+import { buildSourceFeed, publicClaim } from "./service";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lineTestDatabase } from "./testDatabase";
@@ -86,6 +87,37 @@ describe("pregame substitutions with a prior practice citation", () => {
     const result = produceLineEvidence(bulletin, bulletin.metadata.testReport, [scheduled]);
     expect(result.contextDecision).toMatchObject({ context: "game", phase: "pregame", spans: [span(heading), span(swap)] });
     expect(result.binding).toMatchObject({ fields: { date: game.date, opponentId: 55 }, spans: [span(heading)] });
+  });
+
+  it("lets a later reviewed practice decision retire the already bound automatic report", async () => {
+    const db = database({ games: [{ id: scheduled.id, date: scheduled.date, startTime: scheduled.scheduledStart, homeTeamId: 12, awayTeamId: 55,
+      home: { abbreviation: "CAR" }, away: { abbreviation: "SEA" } }], line_game_state_observations: [
+      { game_id: scheduled.id, observed_at: scheduled.observedAt, payload: scheduled }] });
+    const report = { ...bulletin.metadata.testReport, interpretation: { ...interpretation, version: "2026-11-25.16-line-date.2026-11-18.1" } };
+    const input = { ...bulletin, metadata: { ...bulletin.metadata, testReport: report } };
+    const feed = () => buildSourceFeed(db.tables.line_claim_revisions!.map(row => row.payload), scheduled, now);
+    await processLineSnapshotEvidence(db, [input], [12], now);
+    expect(feed()[0]).toMatchObject({context: "game", binding: {status: "bound", gameId: scheduled.id}});
+    const answerKey = { ...key(2, text, { context: "practice" }), labeledAt: "2026-11-06T17:10:00Z" };
+    db.tables.tweet_pattern_review_items!.push({ id: "r-bulletin", tweet_id: "900", metadata: { answerKey } });
+    await processLineSnapshotEvidence(db, [input], [12], now);
+    expect(feed()[0]).toMatchObject({context: "practice", binding: {status: "unresolved", gameId: null}});
+    expect(db.tables.tweet_pattern_review_items![0]!.metadata.answerKey).toEqual(answerKey);
+    const reviewed = db.tables.line_claim_revisions!.map(row => row.payload).find(claim => claim.decisionEvidence?.bulletinReviewedAt);
+    const published = publicClaim(reviewed);
+    expect(published.decisionEvidence).not.toHaveProperty("bulletinReviewedAt");
+    expect(published.decisionEvidence?.sourceReferences.some(ref => ref.startsWith("trainer:"))).toBe(false);
+    const row = db.tables.tweet_pattern_review_items![0]!;
+    row.metadata.answerKey = { ...key(2, text, { context: "game", game: { gameId: scheduled.id, date: scheduled.date, opponentTeamId: 55 } }), labeledAt: "2026-11-06T17:20:00Z" };
+    await processLineSnapshotEvidence(db, [input], [12], now);
+    expect(feed()[0]).toMatchObject({context: "game", binding: {status: "bound", gameId: scheduled.id}});
+    row.metadata.answerKey = { ...answerKey, labeledAt: "2026-11-06T17:30:00Z" };
+    await processLineSnapshotEvidence(db, [input], [12], now);
+    expect(feed()[0]).toMatchObject({context: "practice", binding: {status: "unresolved", gameId: null}});
+    const savedRows = db.tables.line_claim_revisions!.length;
+    await processLineSnapshotEvidence(db, [input], [12], now);
+    expect(db.tables.line_claim_revisions!.length).toBe(savedRows);
+    expect(feed()[0]).toMatchObject({context: "practice", binding: {status: "unresolved", gameId: null}});
   });
 
   it("preserves a reviewed decision and withholds binding on a conflicting or unavailable schedule", () => {

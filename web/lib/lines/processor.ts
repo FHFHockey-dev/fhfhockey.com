@@ -99,8 +99,8 @@ export async function processLineSnapshotEvidence(supabase: any, sources: Parsed
       const mapped = source.metadata?.sourceProvenance as { ingestedAt?: string; ingestedAtBasis?: string } | undefined;
       if (source.observedAt && mapped?.ingestedAtBasis === "first_seen_at" && instant(mapped.ingestedAt) != null && instant(mapped.ingestedAt)! <= (instant(report.receivedAt) ?? Infinity)) report.receivedAt = mapped.ingestedAt!;
       const upstream = source.metadata?.lineEvidence as LineEvidenceContext | undefined;
-      const decision = upstream ? null : matchingDecision([source.tweetId, source.quotedTweetId, ...fxIds(source)].flatMap((id) => id ? reviewed.get(id) ?? [] : []),
-        [report.text, source.rawText, source.enrichedText, source.quotedRawText]);
+      const keys = [source.tweetId, source.quotedTweetId, ...fxIds(source)].flatMap(id => id ? reviewed.get(id) ?? [] : []);
+      let decision = upstream ? null : matchingDecision(keys, [report.text, source.rawText, source.enrichedText, source.quotedRawText]);
       let produced = produceLineEvidence(source, report, games, !decision && !upstream);
       if (!produced.attribution.evidence.includes("direct_post")) {
         // Relay-shaped captures: key the original, never the relaying account's post.
@@ -108,7 +108,24 @@ export async function processLineSnapshotEvidence(supabase: any, sources: Parsed
         report.provenance = { relayTweetId, originalTweetId, attributionStatus: originalTweetId && originalAuthor ? "resolved" : "pending" };
         produced = produceLineEvidence(source, report, games, !decision && !upstream);
       }
-      if (produced.contextDecision.basis === "current_bulletin_swap") {
+      // The trainer records the displayed text. On a quote card that is the carrier
+      // followed by the quote. That decision applies only to this particular delivery.
+      const timedKeys = produced.currentBulletin && !upstream ? keys.filter(answer => (answer.context || answer.binding)
+        && instant(answer.labeledAt) != null && instant(answer.labeledAt)! >= (instant(report.originalPublishedAt) ?? Infinity)
+        && instant(answer.labeledAt)! <= (instant(now) ?? -Infinity)).sort((a, b) => instant(b.labeledAt)! - instant(a.labeledAt)!) : [];
+      const authoredReview = timedKeys.length ? matchingDecision(timedKeys, [report.text, report.text.replace(/^RT @\w+:\s*/i, "")]) : null;
+      const carrier = timedKeys.length && produced.attribution.quotesOriginal && produced.attribution.relayTweetId === source.tweetId
+        && produced.attribution.originalTweetId === source.quotedTweetId && source.quotedRawText === report.text
+        ? source.enrichedText || source.rawText : null;
+      const carrierReview = !authoredReview && carrier && source.tweetId ? matchingDecision(
+        timedKeys.filter(key => reviewed.get(source.tweetId!)?.includes(key)),
+        [carrier.includes(report.text) ? carrier : carrier + "\n" + report.text]) : null;
+      const exactReview = authoredReview ?? carrierReview;
+      if (exactReview) {
+        decision = exactReview;
+        produced = produceLineEvidence(source, report, games, false);
+      }
+      if (produced.contextDecision.basis === "current_bulletin_swap" || exactReview) {
         const revision = report.interpretation.version.replace(/-line-date\.[\d.-]+$/, "") + "-line-date.2026-11-27.1";
         if (compareInterpretationVersions(revision, report.interpretation.version) > 0) report.interpretation.version = revision;
       }
@@ -166,7 +183,27 @@ export async function processLineSnapshotEvidence(supabase: any, sources: Parsed
           const relationship = { kind: "substitution" as const, playerIds: [], situation: null, number: null, certainty: "reported" as const, evidence: change.evidence, reviewReason: "incomplete_replacement" as const };
           (report.interpretation.relationships ??= []).push(relationship);
           const key = relationshipClaimKey(relationship);
-          (context.claimEvidence ??= {})[key] = produced.decide(key, null);
+          const decided = produced.decide(key, null);
+          if (exactReview && decided.decisionEvidence) {
+            const whole = [{ start: 0, end: report.text.length, text: report.text }];
+            decided.decisionEvidence.bulletinReviewedAt = exactReview.labeledAt;
+            if (carrierReview) decided.decisionEvidence.bulletinDeliveryReview = true;
+            decided.decisionEvidence.sourceReferences.push(`trainer:${exactReview.reviewItemId}:${exactReview.textSha256}`);
+            if (exactReview.context) {
+              decided.specificity = exactReview.context === "game" || exactReview.context === "warmup" ? exactReview.context : "practice";
+              decided.phase = "pregame";
+              decided.decisionEvidence.phase = whole;
+            }
+            if (exactReview.binding) {
+              decided.gameId = exactReview.binding.gameId ?? undefined;
+              decided.opponentId = exactReview.binding.opponentId ?? undefined;
+              decided.date = exactReview.binding.date ?? undefined;
+              decided.relative = undefined;
+              decided.timezone = undefined;
+              decided.decisionEvidence.binding = whole;
+            }
+          }
+          (context.claimEvidence ??= {})[key] = decided;
           lineupChanges.set(key, { kind: change.kind, playersIn: side("in", change.playersIn), playersOut: side("out", change.playersOut), source: `parser:${change.kind}` });
           continue;
         }

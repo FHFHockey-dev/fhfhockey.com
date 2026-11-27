@@ -20,7 +20,7 @@ export type ClaimContext = "warmup" | "game" | "practice" | "projected";
 /** Original-author authority. The relaying account never confers a tier; FHFHockey is excluded. */
 export type AuthorityTier = "team" | "beat" | "aggregator" | "unknown" | "excluded";
 export type ClaimDecisionEvidence = {
-  producerVersion: string; decisionId: string; sourceReferences: string[];
+  producerVersion: string; decisionId: string; bulletinReviewedAt?: string; bulletinDeliveryReview?: true; sourceReferences: string[];
   binding: EvidenceSpan[]; phase: EvidenceSpan[];
 };
 export type LineClaim = {

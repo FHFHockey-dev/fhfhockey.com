@@ -114,7 +114,8 @@ export function publicClaim(claim: LineClaim): LineClaim {
   const originalUrl = consistent ? candidate : null;
   return { ...claim, provenance: undefined, text: scrubRelayHandles(claim.text).split("\n").map(sanitize).join("\n"), sourceUrl: originalUrl,
     relayAccount: null, reviewReasons: claim.reviewReasons.map(scrubRelayHandles), originalAuthor: isRelayAccount(claim.originalAuthor) ? null : claim.originalAuthor,
-    decisionEvidence: claim.decisionEvidence ? { ...claim.decisionEvidence, sourceReferences: claim.decisionEvidence.sourceReferences.map(scrubRelayHandles),
+    decisionEvidence: claim.decisionEvidence ? { producerVersion: claim.decisionEvidence.producerVersion, decisionId: claim.decisionEvidence.decisionId,
+      sourceReferences: claim.decisionEvidence.sourceReferences.filter(ref => !claim.decisionEvidence?.bulletinReviewedAt || !ref.startsWith("trainer:")).map(scrubRelayHandles),
       binding: claim.decisionEvidence.binding.map((span) => ({ ...span, text: sanitize(span.text) })), phase: claim.decisionEvidence.phase.map((span) => ({ ...span, text: sanitize(span.text) })) } : undefined,
     publicationEvidence: claim.publicationEvidence?.map(scrubRelayHandles),
     contextEvidence: claim.contextEvidence?.map((span) => ({ ...span, text: sanitize(span.text) })),
