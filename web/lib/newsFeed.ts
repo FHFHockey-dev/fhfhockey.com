@@ -1,6 +1,6 @@
 import { verifiedGameTimeDecision } from "./sources/reportedGameTimeDecision";
 import { pendingNewsAssignments, readTweetNewsRosterEvidence } from "./sources/tweetNewsRosterEvidence";
-import { clubRosterMoveLabel, hasMixedMedicalMoves, selectClubRosterMoves } from "./sources/reportedClubRosterMoves";
+import { clubRosterMoveLabel, hasMixedMedicalMoves, isStandaloneLoan, selectClubRosterMoves } from "./sources/reportedClubRosterMoves";
 import { hasNonPlayerSubject } from "./sources/playerNameInProse";
 import { getTeamLogoSvg, fallbackNHLLogo } from "lib/images";
 import { teamsInfo } from "lib/teamsInfo";
@@ -766,7 +766,7 @@ function retainReviewedBilingualEvents(item: NewsFeedItemRow, publicItem: NewsFe
 
 function readCardRosterMoves(item: Pick<NewsFeedItem, "blurb" | "source_tweet_id" | "team_id" | "metadata">,
   review: NewsFeedSourceProvenance | undefined | null, url: string | null) {
-  if (!url || !review || !hasMixedMedicalMoves(item.blurb) || !pendingNewsAssignments(item.metadata, review)) return [];
+  if (!url || !review || !(hasMixedMedicalMoves(item.blurb) || isStandaloneLoan(item.blurb)) || !pendingNewsAssignments(item.metadata, review)) return [];
   const roster = readTweetNewsRosterEvidence({ metadata: review.metadata ?? null, parser_filter_status: review.parser_filter_status ?? null,
     raw_text: review.raw_text ?? null, enriched_text: review.enriched_text ?? null, quoted_text: review.quoted_text ?? null });
   if (!roster || (roster.source === "quoted" ? review.quoted_tweet_url : review.source_url) !== url
@@ -1183,7 +1183,7 @@ export async function fetchLatestPlayerNewsFlags(args: {
     item.source_review_item_id && item.metadata?.primaryTextSource === "quoted_oembed" &&
     item.metadata.originalPrimaryTextSource && item.metadata.originalPrimaryTextSource !== "quoted_oembed"
   ).map((item: NewsFeedItemRow) => item.source_review_item_id!))];
-  const medicalReviews = (itemRows ?? []).filter((item: NewsFeedItemRow) => item.source_review_item_id && hasMixedMedicalMoves(item.blurb))
+  const medicalReviews = (itemRows ?? []).filter((item: NewsFeedItemRow) => item.source_review_item_id && (hasMixedMedicalMoves(item.blurb) || isStandaloneLoan(item.blurb)))
     .map((item: NewsFeedItemRow) => item.source_review_item_id!);
   const provenance = await fetchReviewProvenance(args.supabase, [...new Set<string>([...mixedQuoteReviews, ...medicalReviews])], medicalReviews.length > 0);
   const flags = new Map<number, PlayerNewsFlag>();
@@ -1204,12 +1204,12 @@ export async function fetchLatestPlayerNewsFlags(args: {
     if (!item) continue;
     const source = resolvePublicNewsSourceDecision({ item, provenance: provenance.get(item.source_review_item_id) });
     if (source.state === "conflict") continue;
-    if (hasMixedMedicalMoves(item.blurb)) {
-      const move = readCardRosterMoves(item, provenance.get(item.source_review_item_id), source.url).find(m => m.playerId === row.player_id);
-      if (move) {
-        const label = clubRosterMoveLabel(move);
+    if (hasMixedMedicalMoves(item.blurb) || isStandaloneLoan(item.blurb)) {
+      const moves = readCardRosterMoves(item, provenance.get(item.source_review_item_id), source.url).filter(m => m.playerId === row.player_id);
+      if (moves.length) {
+        const label = moves.map(clubRosterMoveLabel).join(" · ");
         flags.set(row.player_id, { category: "TRANSACTION", subcategory: "ROSTER MOVE", label,
-          headline: `${move.playerName} · ${label}`, sourceUrl: source.url, publishedAt: item.published_at, tone: "neutral" });
+          headline: `${moves[0]!.playerName} · ${label}`, sourceUrl: source.url, publishedAt: item.published_at, tone: "neutral" });
         continue;
       }
       if (!source.url) continue;

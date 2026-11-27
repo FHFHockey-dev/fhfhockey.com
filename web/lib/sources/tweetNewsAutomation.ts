@@ -10,7 +10,7 @@ import { readTweetNewsRosterEvidence, type TweetNewsRosterEvidence } from "./twe
 import { extractTweetPlayerEvents } from "./tweetPlayerEvents";
 import { reportedGoalieObservationConfirmation } from "./reportedGoalieStart";
 import { teamsInfo } from "../teamsInfo";
-import { hasMixedMedicalMoves, selectClubRosterMoves } from "./reportedClubRosterMoves";
+import { hasMixedMedicalMoves, isStandaloneLoan, selectClubRosterMoves } from "./reportedClubRosterMoves";
 import {
   buildNewsFeedHeadline,
   getPublicNewsSourceAttribution,
@@ -661,8 +661,9 @@ function buildAutomationContext(args: {
 
   const manualAssignments = resolveManualAssignments(args.row, roster);
   const mixed = hasMixedMedicalMoves(text);
-  const source = mixed ? getTweetNewsCandidateSource(args.row, newsReportBlurb(text)).sourceUrl : null;
-  const moves = mixed && args.row.review_status === "pending" && !manualAssignments.length
+  const rosterReport = mixed || isStandaloneLoan(text);
+  const source = rosterReport ? getTweetNewsCandidateSource(args.row, newsReportBlurb(text)).sourceUrl : null;
+  const moves = rosterReport && args.row.review_status === "pending" && !manualAssignments.length
     ? selectClubRosterMoves(roster, args.row.team_id, source, args.row.tweet_id) : [];
   const placements = moves.filter(m => m.move === "placed_on_ir");
   const exclusionRuleId = matchesExclusion(text, placements.length > 0);
