@@ -6,6 +6,7 @@ export type LineGame = {
   id: number; date: string; homeTeamId: number; awayTeamId: number;
   homeAbbreviation: string; awayAbbreviation: string; scheduledStart: string | null;
   phase: GamePhase; actualStart: string | null; observedAt: string | null;
+  venueLocation?: string; venueUTCOffset?: string;
   stateSource: string | null; scheduleIdentity: string; replacesGameId: number | null;
 };
 export type SourceTime = {

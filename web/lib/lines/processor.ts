@@ -1,3 +1,4 @@
+import { compareInterpretationVersions } from "lib/sources/interpretationVersion";
 import { fetchAllSupabasePages } from "lib/supabase/pagination";
 import { timestampMicros } from "lib/projections/evidenceTime";
 import type { ParsedLinesCccSource } from "lib/sources/linesCccIngestion";
@@ -98,18 +99,22 @@ export async function processLineSnapshotEvidence(supabase: any, sources: Parsed
       const mapped = source.metadata?.sourceProvenance as { ingestedAt?: string; ingestedAtBasis?: string } | undefined;
       if (source.observedAt && mapped?.ingestedAtBasis === "first_seen_at" && instant(mapped.ingestedAt) != null && instant(mapped.ingestedAt)! <= (instant(report.receivedAt) ?? Infinity)) report.receivedAt = mapped.ingestedAt!;
       const upstream = source.metadata?.lineEvidence as LineEvidenceContext | undefined;
-      let produced = produceLineEvidence(source, report, games);
+      const decision = upstream ? null : matchingDecision([source.tweetId, source.quotedTweetId, ...fxIds(source)].flatMap((id) => id ? reviewed.get(id) ?? [] : []),
+        [report.text, source.rawText, source.enrichedText, source.quotedRawText]);
+      let produced = produceLineEvidence(source, report, games, !decision && !upstream);
       if (!produced.attribution.evidence.includes("direct_post")) {
         // Relay-shaped captures: key the original, never the relaying account's post.
         const { originalTweetId, relayTweetId, originalAuthor } = produced.attribution;
         report.provenance = { relayTweetId, originalTweetId, attributionStatus: originalTweetId && originalAuthor ? "resolved" : "pending" };
-        produced = produceLineEvidence(source, report, games);
+        produced = produceLineEvidence(source, report, games, !decision && !upstream);
+      }
+      if (produced.contextDecision.basis === "current_bulletin_swap") {
+        const revision = report.interpretation.version.replace(/-line-date\.[\d.-]+$/, "") + "-line-date.2026-11-27.1";
+        if (compareInterpretationVersions(revision, report.interpretation.version) > 0) report.interpretation.version = revision;
       }
       const context: LineEvidenceContext = structuredClone(upstream ?? produced.context);
       const extraReasons = new Map<string, string[]>();
       const swaps = new Map<string, PPSwap>();
-      const decision = upstream ? null : matchingDecision([source.tweetId, source.quotedTweetId, ...fxIds(source)].flatMap((id) => id ? reviewed.get(id) ?? [] : []),
-        [report.text, source.rawText, source.enrichedText, source.quotedRawText]);
       if (decision) {
         const reference = `trainer:${decision.reviewItemId}:${decision.textSha256}`;
         const whole = [{ start: 0, end: report.text.length, text: report.text }];

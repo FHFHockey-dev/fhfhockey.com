@@ -62,6 +62,46 @@ describe("context and binding spans", () => {
   });
 });
 
+describe("pregame substitutions with a prior practice citation", () => {
+  const heading = "Pyotr Kochetkov is expected to start for the #Canes today in Helsinki.";
+  const omission = "Based on yesterday's practice, Eric Robinson may be the odd man out";
+  const swap = "Alexander Nikishin slots in for Juuso Välimäki";
+  const text = [heading, omission + ".", swap + "."].join("\n\n");
+  const span = (part: string) => ({ start: text.indexOf(part), end: text.indexOf(part) + part.length, text: part });
+  const interpretation = {
+    version: "test", units: [], relationships: [], unresolved: [], context: "practice", lineContext: detectTweetLineContext(text),
+    events: [{ kind: "goalie", goalieRole: "starter", state: "projected", teamId: 12, playerName: "Pyotr Kochetkov", evidence: span(heading) },
+      { kind: "participation", modality: "tentative", availability: "uncertain", teamId: 12, evidence: span(omission) }],
+    changes: [{ kind: "in_for", situation: "lineup", unresolved: [], evidence: span(swap),
+      playersIn: [{ playerId: 8482100, evidence: span("Alexander Nikishin") }],
+      playersOut: [{ playerId: 8479976, evidence: span("Juuso Välimäki") }] }],
+  };
+  const bulletin = source(text, { team: { id: 12, abbreviation: "CAR" }, snapshotDate: game.date,
+    sourceHandle: "pham1717", report: { interpretation, teamId: 12 } });
+  const scheduled: LineGame = { ...game, homeTeamId: 12, awayTeamId: 55, phase: "pregame", venueLocation: "Helsinki",
+    scheduledStart: "2026-11-06T18:00:00Z", venueUTCOffset: "+02:00", observedAt: "2026-11-06T16:57:00Z",
+    stateSource: `https://api-web.nhle.com/v1/gamecenter/${game.id}/landing` };
+
+  it("dates the swap from the original starter heading and keeps the practice reference with the omission", () => {
+    const result = produceLineEvidence(bulletin, bulletin.metadata.testReport, [scheduled]);
+    expect(result.contextDecision).toMatchObject({ context: "game", phase: "pregame", spans: [span(heading), span(swap)] });
+    expect(result.binding).toMatchObject({ fields: { date: game.date, opponentId: 55 }, spans: [span(heading)] });
+  });
+
+  it("preserves a reviewed decision and withholds binding on a conflicting or unavailable schedule", () => {
+    const report = bulletin.metadata.testReport;
+    expect(produceLineEvidence(bulletin, report, [scheduled], false).contextDecision.context).toBe("practice");
+    for (const games of [[], [scheduled, { ...scheduled, id: 123 }],
+      [{ ...scheduled, venueLocation: "Stockholm" }], [{ ...scheduled, venueUTCOffset: undefined }],
+      [{ ...scheduled, phase: "postponed" as const }], [{ ...scheduled, scheduledStart: bulletin.observedAt }],
+      [{ ...scheduled, observedAt: "2026-11-06T17:01:01Z" }]]) {
+      expect(produceLineEvidence(bulletin, report, games).binding.fields).toEqual({});
+    }
+    expect(produceLineEvidence({ ...bulletin, gameId: 123 }, report, [scheduled]).binding.fields).toEqual({});
+    expect(produceLineEvidence({ ...bulletin, team: { ...bulletin.team, abbreviation: "BOS" } }, report, [scheduled]).contextDecision.context).toBe("practice");
+  });
+});
+
 describe("original-author attribution", () => {
   it("takes the FxTwitter original author, never the relaying account", () => {
     const fx = source(SABRES, { sourceHandle: "GameDayLines", rawPayload: { provider: "fxtwitter", fx: { id: "900", author: { screen_name: "pham1717" }, reposted_by: { screen_name: "GameDayLines" }, repost_wrapper_id: "555" } } });

@@ -11,9 +11,9 @@ export type ReportedLineupEntry = { playerId: number; playerName: string; eviden
 
 /** A game-day dispatch with a dated starter and a named venue in its opening sentence. */
 export function currentStarterHeading(text: string) {
-  const match = /^(?:RT @[\w]+:\s*)?(([\p{L}.'’ -]+?) (?:is expected to start|starts|will start) for (?:the )?#[\w]+ (?:today|tonight) in [\p{L} -]+\.)(?=\s|$)/iu.exec(text);
+  const match = /^(?:RT @[\w]+:\s*)?(([\p{L}.'’ -]+?) (?:is expected to start|starts|will start) for (?:the )?#([\w]+) (today|tonight) in ([\p{L} -]+)\.)(?=\s|$)/iu.exec(text);
   if (!match) return null;
-  return { text: match[1]!, subject: match[2]!, end: match[0].length };
+  return { text: match[1]!, subject: match[2]!, club: match[3]!, city: match[5]!, end: match[0].length };
 }
 
 /** The word "out" in this idiom describes lineup selection. Other predicates keep their literal wording. */
