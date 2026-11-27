@@ -1,4 +1,4 @@
-import { normalizeIdentityName, resolvePlayerIdentity, rosterSeasonForDate, type PlayerIdentity } from "lib/sources/playerIdentity";
+import { breakIdentityTieByRole, normalizeIdentityName, resolvePlayerIdentity, rosterSeasonForDate, type PlayerIdentity } from "lib/sources/playerIdentity";
 import type { TweetInitialsEvidence, TweetUnit } from "lib/sources/tweetInterpretation";
 import { canonicalAcronymMatches } from "lib/sources/tweetNameLexicon";
 import { timestampMicros } from "lib/projections/evidenceTime";
@@ -39,6 +39,12 @@ export function resolveEventUnit(unit: TweetUnit, args: { teamId: number; effect
     const span = unit.evidence[index];
     const raw = span?.text ?? player.name;
     let result = resolvePlayerIdentity(raw, roster, args.teamId);
+    // The printed row chooses between teammates who share the surname and play different positions.
+    // A bare-surname alias held by one of them cannot move the other player's row.
+    const row = unit.situation === "es_forward" || unit.situation === "es_defense" ? unit.situation : null;
+    const namesakes = row ? roster.filter((entry) => entry.teamId === args.teamId && normalizeIdentityName(entry.lastName) === normalizeIdentityName(raw)) : [];
+    const fit = namesakes.length > 1 ? breakIdentityTieByRole(namesakes, row) : null;
+    if (fit && (result.status !== "matched" || result.player.playerId !== fit.playerId)) result = { status: "matched", player: fit, basis: "surname" };
     if (result.status === "missing_player" && span) {
       const hit = args.uniqueInitials?.find((entry) => entry.teamId === args.teamId && entry.playerId === player.playerId
         && entry.start === span.start && entry.end === span.end && entry.text === raw);

@@ -1823,6 +1823,51 @@ function reviewsOutsideSavedLineupAliases(
   });
 }
 
+/**
+ * A bare surname shared by teammates who play different positions is settled by its own printed row:
+ * the forward line admits only the forward, the defense pair only the defenseman. Every appearance of
+ * the spelling anywhere in the post must be settled this way, because the review mask applies to the spelling.
+ */
+function reviewsSettledByLineupSlot(reviews: TweetRosterNameMatch[], text: string, teamId: number,
+  scope: (open: TweetRosterNameMatch[]) => RosterNameEntry[]) {
+  const key = (hit: TweetRosterNameMatch) => normalizeIdentityName(hit.rawName);
+  const members = scope([]);
+  const eligible = reviews.filter(hit => {
+    if (hit.reason !== "ambiguous_name" || hit.teamId !== teamId || hit.candidatePlayerIds.length < 2
+      || text.slice(hit.start, hit.end) !== hit.rawName) return false;
+    const players = hit.candidatePlayerIds.map(id => members.filter(player => player.playerId === id));
+    if (players.some(found => found.length !== 1 || found[0]!.teamId !== teamId || normalizeIdentityName(found[0]!.lastName) !== key(hit))) return false;
+    const roles = players.map(found => playerPositionRole(found[0]!));
+    return roles.every(role => role === "es_forward" || role === "es_defense" || role === "goalie") && new Set(roles).size === roles.length;
+  });
+  if (!eligible.length) return [];
+  const units = interpretTweetUnits(text, scope(reviews.filter(hit => !eligible.includes(hit)))).units;
+  const settled = new Map<TweetRosterNameMatch, number>();
+  for (const hit of eligible) {
+    const players = units.flatMap(unit => {
+      const role = unit.situation;
+      if (!unit.complete || (role !== "es_forward" && role !== "es_defense")) return [];
+      return unit.evidence.flatMap((span, index) => {
+        const player = members.find(member => member.playerId === unit.players[index]?.playerId);
+        return span.start === hit.start && text.slice(span.start, span.end) === span.text && span.text.startsWith(hit.rawName)
+          && /^[ \t]*[-‐‑–—−]?$/u.test(span.text.slice(hit.rawName.length))
+          && player != null && hit.candidatePlayerIds.includes(player.playerId) && playerPositionRole(player) === role ? [player.playerId] : [];
+      });
+    });
+    if (players.length === 1) settled.set(hit, players[0]!);
+  }
+  // One printed player cannot fill two rows. A repeated selection leaves the whole spelling for review.
+  const proven = [...settled.keys()].filter(hit => [...settled].every(([other, id]) => other === hit || key(other) !== key(hit) || id !== settled.get(hit)));
+  const open = new Set(reviews.filter(hit => !proven.includes(hit)).map(key));
+  // The mask is lifted for the spelling across the whole post, so every appearance must be one of the
+  // proven rows, including an appearance inside a link, a hashtag or a longer token that raised no prompt.
+  const printed = normalizeIdentityName(text);
+  for (const name of new Set(proven.map(key))) {
+    if (printed.split(name).length - 1 !== proven.filter(hit => key(hit) === name).length) open.add(name);
+  }
+  return proven.filter(hit => !open.has(key(hit)));
+}
+
 /** Keep incomplete lineup rows, but avoid identity review when both literal names are settled. */
 function resolvedNameReviewFragments(args: {
   text: string;
@@ -2066,20 +2111,27 @@ function interpretSourceRoster(args: TweetRosterContext & {
   }
 
   // These aliases live for one source interpretation. Preserve the stored name and the exact source span.
-  const scoped = new Map(roster);
-  if (auto.length || review.length) for (const [id, entries] of roster) {
-    scoped.set(id, entries.map((entry) => {
-      const aliases = auto.filter((hit) => hit.teamId === id && hit.playerId === entry.playerId).map((hit) => hit.rawName);
-      const reviewOnlyNames = review.filter((hit) => hit.candidatePlayerIds.includes(entry.playerId)).map((hit) => normalizeIdentityName(hit.rawName));
-      if (!aliases.length && !reviewOnlyNames.length) return entry;
-      return { ...entry, aliases: [...new Set([...(entry.aliases ?? []), ...aliases])], reviewOnlyNames };
-    }));
-  }
+  const scope = (open: TweetRosterNameMatch[]) => {
+    const scoped = new Map(roster);
+    if (auto.length || open.length) for (const [id, entries] of roster) {
+      scoped.set(id, entries.map((entry) => {
+        const aliases = auto.filter((hit) => hit.teamId === id && hit.playerId === entry.playerId).map((hit) => hit.rawName);
+        const reviewOnlyNames = open.filter((hit) => hit.candidatePlayerIds.includes(entry.playerId)).map((hit) => normalizeIdentityName(hit.rawName));
+        if (!aliases.length && !reviewOnlyNames.length) return entry;
+        return { ...entry, aliases: [...new Set([...(entry.aliases ?? []), ...aliases])], reviewOnlyNames };
+      }));
+    }
+    return scoped;
+  };
+  const slotSettled = team && dated && publishedAt && review.length && tweetPipelineFlags().interpretation
+    ? reviewsSettledByLineupSlot(review, text, team.id, open => scope(open).get(team.id) ?? []) : [];
+  for (const hit of slotSettled) review.splice(review.indexOf(hit), 1);
+  const scoped = scope(review);
   const rosterEntries = team ? scoped.get(team.id) ?? [] : [];
   // The legacy name scanners accept substrings. Remove review-only occurrences from those scans,
   // while the evidence-aware parser and event extractor use the untouched text, including its offsets.
   let scanText = text;
-  for (const hit of review) scanText = scanText.slice(0, hit.start) + " ".repeat(hit.end - hit.start) + scanText.slice(hit.end);
+  for (const hit of [...review, ...slotSettled]) scanText = scanText.slice(0, hit.start) + " ".repeat(hit.end - hit.start) + scanText.slice(hit.end);
   const goalieName = extractGoalieName(scanText);
   const goalieIdentity = goalieName ? resolveTweetNameToRosterEntry(goalieName, rosterEntries, "goalie") : null;
   const structuredContent = buildStructuredContent({ reportTeamId: team?.id, reportDate: args.snapshotDate, reportAuthor: args.originalAuthor, text: scanText, originalText: text, classification, rosterEntries,

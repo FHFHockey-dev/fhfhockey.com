@@ -2615,3 +2615,64 @@ it("clears only the native DFO occurrence review while retaining the original me
     vi.unstubAllEnvs();
   }
 });
+
+describe("same-surname teammates in printed lineup rows", () => {
+  const teams = buildTeamDirectory([{ id: 6, abbreviation: "BOS", name: "Boston Bruins", logo: "" }]);
+  const names: Array<[number, string, string]> = [[8482175, "JJ Peterka", "R"], [8478401, "Pavel Zacha", "C"], [8477956, "David Pastrnak", "R"],
+    [8479591, "Michael Eyssimont", "C"], [8483489, "Fraser Minten", "C"], [8479987, "Morgan Geekie", "C"], [8479999, "Casey Mittelstadt", "C"],
+    [8477496, "Elias Lindholm", "C"], [8482177, "Marat Khusnutdinov", "C"], [8479661, "Tanner Jeannot", "L"], [8483505, "Matthew Poitras", "C"],
+    [8480355, "Mark Kastelic", "C"], [8476854, "Hampus Lindholm", "D"], [8479325, "Charlie McAvoy", "D"], [8477507, "Nikita Zadorov", "D"],
+    [8478840, "Will Borgen", "D"], [8483017, "Frederic Brunet", "D"], [8482511, "Mason Lohrei", "D"], [8480280, "Jeremy Swayman", "G"]];
+  const bruins = names.map(([playerId, fullName, position]) => ({ playerId, fullName, lastName: fullName.split(" ").at(-1)!, position, teamId: 6 }));
+  const at = "2026-11-08T17:34:55.000Z";
+  const lines = "#NHLBruins Lines:\n\nPeterka - Zacha - Pastrnak\nEyssimont - Minten - Geekie\nMittelstadt - Lindholm - Khusnutdinov\nJeannot - Poitras - Kastelic\n\nLindholm - McAvoy\nZadorov - Borgen\nBrunet - Lohrei\n\nSwayman";
+  const read = (text: string, roster = bruins) => {
+    const rosterByTeam = new Map([[6, roster]]);
+    const context = { teams, rosterByTeam, inferenceRosterByTeam: rosterByTeam, inferencePublishedAt: at, snapshotDate: "2026-11-08" };
+    const source = buildLinesCccSourceFromIftttEvent({ ...context, event: { id: "example", source: "ifttt", username: "rustymac26",
+      source_account: "rustymac26", text, tweet_created_at: at, received_at: at, created_at_label: null, raw_payload: {}, tweet_id: null, link_to_tweet: null } });
+    const refreshed = refreshLinesCccSourceFromPrimaryText({ ...context, source });
+    return [source, refreshed].map(row => {
+      const reading = row.metadata?.interpretation as TweetInterpretation;
+      const slot = (situation: string, number: number) => reading.units.find(unit => unit.situation === situation && unit.number === number)?.players.map(p => p.playerId);
+      return { team: row.team?.id, review: (row.metadata?.name_inference_review ?? []) as Array<{ rawName: string; start: number }>,
+        f3: slot("es_forward", 3), d1: slot("es_defense", 1), units: reading.units.length, unresolved: reading.unresolved.length,
+        evidence: (row.metadata?.intakeRosterEvidence as { players: Array<{ id: number }>; reviewSpans: unknown[] }) };
+    });
+  };
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("lets the forward line and the defense pair each select their own Lindholm", () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    for (const out of read(lines)) {
+      expect(out).toMatchObject({ team: 6, review: [], units: 8, unresolved: 0, f3: [8479999, 8477496, 8482177], d1: [8476854, 8479325] });
+      expect(out.evidence.reviewSpans).toEqual([]);
+      expect(out.evidence.players.map(p => p.id)).toEqual(expect.arrayContaining([8477496, 8476854]));
+    }
+  });
+
+  it("keeps both prompts when position cannot separate them or another mention has no row", () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    const twoForwards = bruins.map(p => p.playerId === 8476854 ? { ...p, position: "C" } : p);
+    const unknownPosition = bruins.map(p => p.playerId === 8476854 ? { ...p, position: "" } : p);
+    for (const out of [...read(lines, twoForwards), ...read(lines, unknownPosition)]) {
+      expect(out.review.map(hit => hit.rawName)).toEqual(["Lindholm", "Lindholm"]);
+      expect(out.f3).toBeUndefined();
+      expect(out.d1).toBeUndefined();
+    }
+    for (const out of read(lines + "\n\nLindholm took the morning off.")) {
+      expect(out.review.filter(hit => hit.rawName === "Lindholm").length).toBeGreaterThanOrEqual(3);
+      expect(out.f3).toBeUndefined();
+      expect(out.d1).toBeUndefined();
+    }
+    for (const extra of ["\n\n#Lindholm", "\n\nhttps://example.com/Lindholm", "\n\nLindholm_91 on the ice", "\n\nLindholms everywhere"]) {
+      for (const out of read(lines + extra)) {
+        expect(out.review.filter(hit => hit.rawName === "Lindholm").length).toBeGreaterThanOrEqual(2);
+        expect(out.f3).toBeUndefined();
+        expect(out.d1).toBeUndefined();
+      }
+    }
+    const swapped = lines.replace("Mittelstadt - Lindholm - Khusnutdinov", "Mittelstadt - Zadorov - Khusnutdinov").replace("Zadorov - Borgen", "Lindholm - Borgen");
+    for (const out of read(swapped)) expect(out.review.map(hit => hit.rawName)).toEqual(["Lindholm", "Lindholm"]);
+  });
+});

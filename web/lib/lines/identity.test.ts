@@ -61,3 +61,31 @@ describe("event-date player identities", () => {
     expect(resolveEventUnit(unit, { ...options, players: [{ playerId: 1, fullName: "Charle-Édouard D'Astous", lastName: "D'Astous" }] }).reasons).toHaveLength(0);
   });
 });
+
+describe("same-surname teammates at the claimed event", () => {
+  const bruins = [{ playerId: 8477496, fullName: "Elias Lindholm", lastName: "Lindholm", position: "C" },
+    { playerId: 8476854, fullName: "Hampus Lindholm", lastName: "Lindholm", position: "D" },
+    { playerId: 8479325, fullName: "Charlie McAvoy", lastName: "McAvoy", position: "D" }];
+  const member = (playerId: number): EventMembership => ({ playerId, teamId: 6, seasonId: 20262027, from: "2026-09-19T00:57:26Z", until: null, evidenceId: `roster:${playerId}` });
+  const base = { teamId: 6, effectiveAt: "2026-11-08T17:34:55Z", players: bruins, memberships: bruins.map(p => member(p.playerId)),
+    aliases: [{ raw: "Lindholm", playerId: 8476854, approvedAt: "2026-04-30T19:27:24Z", evidenceId: "approved_alias:8476854" }] };
+  const row = (situation: "es_forward" | "es_defense", ids: number[], names: string[]) =>
+    ({ ...fixtureUnit(names, situation), players: names.map((name, index) => ({ playerId: ids[index]!, name })) });
+
+  it("reads the forward row's surname as the forward even when the defenseman holds the bare alias", () => {
+    const forward = resolveEventUnit(row("es_forward", [8477496], ["Lindholm"]), base);
+    expect(forward).toMatchObject({ reasons: [], evidence: ["roster:8477496"], unit: { players: [{ playerId: 8477496, name: "Elias Lindholm" }] } });
+    const pair = resolveEventUnit(row("es_defense", [8476854, 8479325], ["Lindholm", "McAvoy"]), base);
+    expect(pair.reasons).toEqual([]);
+    expect(pair.evidence).toEqual(["roster:8476854", "approved_alias:8476854", "roster:8479325"]);
+    expect(resolveEventUnit(row("es_forward", [8477496], ["Lindholm"]), { ...base, aliases: [] }).reasons).toEqual([]);
+  });
+
+  it("still refuses a swapped assignment and namesakes the position cannot separate", () => {
+    expect(resolveEventUnit(row("es_forward", [8476854], ["Lindholm"]), base).reasons).toEqual(["identity:Lindholm:interpretation_mismatch"]);
+    expect(resolveEventUnit(row("es_defense", [8477496, 8479325], ["Lindholm", "McAvoy"]), base).reasons).toEqual(["identity:Lindholm:interpretation_mismatch"]);
+    const twoForwards = { ...base, aliases: [], players: bruins.map(p => ({ ...p, position: p.position === "D" && p.lastName === "Lindholm" ? "L" : p.position })) };
+    expect(resolveEventUnit(row("es_forward", [8477496], ["Lindholm"]), twoForwards).reasons).toEqual(["identity:Lindholm:ambiguous"]);
+    expect(resolveEventUnit({ ...row("es_forward", [8477496], ["Lindholm"]), situation: "pp" }, { ...base, aliases: [] }).reasons).toEqual(["identity:Lindholm:ambiguous"]);
+  });
+});
