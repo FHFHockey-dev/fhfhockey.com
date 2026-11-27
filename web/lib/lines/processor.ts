@@ -6,7 +6,7 @@ import type { PlayerIdentity } from "lib/sources/playerIdentity";
 import { observeLineGame } from "./gameState";
 import { resolveEventUnit, type ApprovedEventAlias, type EventMembership } from "./identity";
 import { claimsFromReport, relationshipClaimKey, type LineEvidenceContext } from "./sourceClaims";
-import { produceLineEvidence, type PPSwap } from "./decisions";
+import { produceLineEvidence, WARMUP_MATCHUP, type PPSwap } from "./decisions";
 import { fetchReviewedDecisions, matchingDecision, reviewedSwaps, reviewUnit } from "./trainerDecisions";
 import { appendLineEvidence, fetchLineClaims, persistLineReconciliation } from "./storage";
 import { fetchLineGames, latestLineGameStates } from "./service";
@@ -120,6 +120,10 @@ export async function processLineSnapshotEvidence(supabase: any, sources: Parsed
             if (value.phase === "unknown" || decision.context !== "game") value.phase = "pregame";
             if (value.kind === "iga" && value.phase !== "in_game") value.kind = "entry";
             if (value.decisionEvidence && !value.decisionEvidence.phase.length) value.decisionEvidence.phase = whole;
+          }
+          if (decision.context && decision.context !== "warmup" && !decision.binding && value.decisionEvidence?.sourceReferences.includes(WARMUP_MATCHUP)) {
+            Object.assign(value, { opponentId: undefined, date: undefined, timezone: undefined });
+            value.decisionEvidence.binding = [];
           }
           if (decision.binding && value.decisionEvidence) {
             Object.assign(value, { gameId: decision.binding.gameId ?? undefined, opponentId: decision.binding.opponentId ?? undefined, date: decision.binding.date ?? undefined, relative: undefined, timezone: undefined });

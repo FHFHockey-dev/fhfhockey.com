@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  matchTweetNewsPhrases,
   buildTweetNewsAmbiguousCandidate,
   buildTweetNewsAutomationCandidate,
   type TweetNewsAutomationPlayer,
@@ -992,4 +993,10 @@ describe("mixed goalie continuation and scratch custody", () => {
       expect(result?.playerAssignments.map(player => player.playerId)).toEqual([8480843]);
     }
   });
+});
+
+it("labels reported warmups and morning practice using their own session", () => {
+  const read = (text: string) => matchTweetNewsPhrases(text).find(rule => rule.ruleId === "line-combination-practice-warmup")?.subcategory;
+  expect(read("#RedWings lines in warmups before facing Canucks:")).toBe("WARMUP LINES");
+  expect(read("#RedWings practice lines from morning skate")).toBe("PRACTICE LINES");
 });

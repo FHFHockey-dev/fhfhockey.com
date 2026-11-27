@@ -80,6 +80,51 @@ describe("original-author attribution", () => {
 });
 
 describe("decision producer through the processor", () => {
+  const warmup = "Sabres lines in warmups before facing Bruins:\nKulich-Krebs-McLeod";
+  function warmupSource(text = warmup, observedAt = "2026-11-06T23:58:00Z") {
+    const forward = { situation: "es_forward", number: 1, explicitNumber: false, complete: true, group: null,
+      players: players.slice(0, 3).map(player => ({ playerId: player.id, name: player.lastName })), evidence: players.slice(0, 3).map(player => {
+        const start = text.indexOf(player.lastName);
+        return { start, end: start + player.lastName.length, text: player.lastName };
+      }) };
+    return source(text, { sourceHandle: "pham1717", gameId: game.id, snapshotDate: game.date, tweetPostedAt: "2026-11-06T23:55:00Z", observedAt,
+      report: { gameId: game.id, date: game.date, receivedAt: observedAt, interpretedAt: observedAt,
+        publishedAt: "2026-11-06T23:55:00Z", originalPublishedAt: "2026-11-06T23:55:00Z",
+        interpretation: { version: "test", units: [forward], relationships: [], unresolved: [], certainty: "reported", context: "game" } } });
+  }
+  it("binds a source-verified structured warmup to the matching pregame team-local date and no other game", async () => {
+    const input = warmupSource();
+    const prior = { ...game, id: 2026020098, date: "2026-11-02", scheduledStart: "2026-11-03T00:00:00Z" };
+    const after = { ...game, id: 2026020104, date: "2026-11-08", scheduledStart: "2026-11-09T00:00:00Z" };
+    const decision = produceLineEvidence(input, input.metadata.testReport, [prior, game, after]).context.claimEvidence!["es_forward:1:main"]!;
+    expect(decision).toMatchObject({ opponentId: BOS, date: game.date, phase: "pregame", certainty: "reported",
+      decisionEvidence: { binding: [{ text: "lines in warmups before facing Bruins" }] } });
+
+    const db = database();
+    await processLineSnapshotEvidence(db, [input], [BUF], "2026-11-06T23:59:00Z");
+    expect(db.tables.line_claim_revisions![0]!.payload).toMatchObject({ gameId: game.id, context: "warmup",
+      binding: { status: "bound" }, kind: "entry" });
+  });
+  it("holds late arrivals, date or team conflicts, unknown clocks and non-unique matchups", () => {
+    const check = (input: ReturnType<typeof warmupSource>, games = [game]) =>
+      produceLineEvidence(input, input.metadata.testReport, games).context.claimEvidence!["es_forward:1:main"]!.decisionEvidence?.binding;
+    const input = warmupSource();
+    expect(check(warmupSource(warmup, "2026-11-07T00:01:00Z"))).toEqual([]);
+    expect(check(input, [{ ...game, actualStart: "2026-11-06T23:57:00Z" }])).toEqual([]);
+    expect(check(input, [game, { ...game, id: 2026020101 }])).toEqual([]);
+    expect(check(input, [{ ...game, date: "2026-11-07" }])).toEqual([]);
+    expect(check(warmupSource(warmup.replace("Sabres", "Red Wings")))).toEqual([]);
+    expect(check(warmupSource(warmup + "\nThose were yesterday."))).not.toContainEqual(expect.objectContaining({text: "lines in warmups before facing Bruins"}));
+    expect(check({ ...input, metadata: { ...input.metadata, publicationTimeBasis: "tweet_id_or_unknown" } })).toEqual([]);
+  });
+  it("lets a trainer veto the inferred warmup game binding", async () => {
+    const answerKey = key(2, warmup, { context: "practice" });
+    const db = database({ tweet_pattern_review_items: [{ id: "r-warmup", tweet_id: "900", metadata: { answerKey } }] });
+    await processLineSnapshotEvidence(db, [warmupSource()], [BUF], "2026-11-06T23:59:00Z");
+    const claim = db.tables.line_claim_revisions![0]!.payload;
+    expect(claim).toMatchObject({ gameId: null, context: "practice", binding: { status: "unresolved" } });
+    expect(claim.decisionEvidence.binding).toEqual([]);
+  });
   it("keeps a timestamp-only tweet unbound even with a trusted provider clock", async () => {
     const db = database();
     await processLineSnapshotEvidence(db, [source("Power play units: Thompson Tuch Dahlin Benson Quinn")], [BUF], now);

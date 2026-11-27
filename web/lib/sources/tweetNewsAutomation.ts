@@ -1,9 +1,10 @@
+import { reportedWarmupMatchup } from "./reportedWarmupMatchup";
 import { timestampMicros } from "lib/projections/evidenceTime";
 import { reportedPracticeDepth } from "./reportedPracticeDepth";
 import type { TweetInterpretation } from "./tweetInterpretation";
 import { readBilingualGameReport } from "./bilingualGameReport";
 import { normalizeIdentityName, resolvePlayerIdentity } from "./playerIdentity";
-import { identityMentionPresent, tweetPipelineFlags } from "./tweetInterpretation";
+import { detectTweetLineContext, identityMentionPresent, tweetPipelineFlags } from "./tweetInterpretation";
 import { readTweetNewsRosterEvidence, type TweetNewsRosterEvidence } from "./tweetNewsRosterEvidence";
 import { extractTweetPlayerEvents } from "./tweetPlayerEvents";
 import { reportedGoalieObservationConfirmation } from "./reportedGoalieStart";
@@ -256,7 +257,8 @@ export function matchTweetNewsPhrases(text: string): TweetNewsPhraseMatch[] {
       matches.push({
         ruleId: rule.id,
         category: rule.category,
-        subcategory: rule.subcategory,
+        subcategory: rule.id === "line-combination-practice-warmup" && reportedWarmupMatchup(text)
+          && detectTweetLineContext(text).context === "warmup" ? "WARMUP LINES" : rule.subcategory,
         confidence: rule.confidence,
         autoPublish: rule.autoPublish,
         phrase: rule.phrases[index] ?? rule.phrases[0] ?? rule.id,

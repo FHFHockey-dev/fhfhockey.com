@@ -1,3 +1,4 @@
+import { reportedWarmupMatchup } from "./reportedWarmupMatchup";
 import { isNonPlayerNameUse } from "./playerNameInProse";
 import { resolveTweetRosterIdentity } from "./tweetNameLexicon";
 import type { TweetPlayerEvent } from "./tweetPlayerEvents";
@@ -318,8 +319,9 @@ export function lineupChangeEvents(text: string, changes: TweetUnitChange[] | un
 }
 
 export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): TweetInterpretation {
+  const warmupMatchup = reportedWarmupMatchup(text);
   const result: TweetInterpretation = {
-    version: TWEET_INTERPRETATION_VERSION,
+    version: warmupMatchup ? "2026-11-26.5" : TWEET_INTERPRETATION_VERSION,
     rosterRevision: roster.map((player) => [player.playerId, player.fullName, player.lastName, player.teamId, player.position, ...(player.aliases ?? [])].join(":")).sort().join("|"),
     units: [], unresolved: [],
     context: /\b(camp|practice groups?|split squad)\b/i.test(text) ? "camp" : /\b(practice|morning skate)\b/i.test(text) ? "practice" : /\b(tonight|today|this afternoon|vs\.?|against|warmups?|starting goal(?:ie|tender)|in (?:net|goal)|gets? the start|starts)\b/i.test(text) ? "game" : "unknown",
@@ -478,6 +480,14 @@ export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): Twe
     if (lineSituation !== "pp" && lineSituation !== "pk" && lineSituation !== "scratch" && lineSituation !== "injury") {
       if (explicitEsHeading) rowKind = sectionRole as EvenStrengthRow;
       else if (positiveRole === "es_forward" || positiveRole === "es_defense") rowKind = positiveRole;
+      // The first two-cell row after four forward lines can start the defense block
+      // even if one name is on hold. A positively identified defenseman anchors the
+      // slot; the usual identity checks still govern whether it can be published.
+      else if (warmupMatchup && sectionRole === "es_forward" && reviewShape === "es_defense" && ordinals.get(`${group}:es_forward`) === 4
+        && line.split(/[-–—/]/).some(token => {
+          const member = resolveTweetRosterIdentity(token.trim(), roster);
+          return member.status === "matched" && playerPositionRole(member.player) === "es_defense";
+        })) rowKind = "es_defense";
       else if (positiveRole !== "goalie") rowKind = sectionRole === "es_forward" || sectionRole === "es_defense" ? sectionRole : reviewShape;
     }
     const identityRow: PlayerSlotRole | null = lineSituation === "goalie" ? "goalie"

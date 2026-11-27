@@ -1,3 +1,4 @@
+import { reportedWarmupMatchup, warmupTeamLabelMatches } from "./reportedWarmupMatchup";
 import { reportedNamedGoalieBackupPair } from "./reportedGoalieStart";
 import { taggedGameTimeDecision } from "./reportedGameTimeDecision";
 import { AHL_CLUB_NAMES, bulletinNamesClub, readClubMedicalBulletin } from "./clubMedicalBulletin";
@@ -982,6 +983,13 @@ export function resolveLinesCccTeam(args: {
   sourceHandles?: Array<string | null | undefined>;
   classification?: GameDayTweetsClassification | null;
 }): TeamDirectoryEntry | null {
+  const heading = args.classification === "lineup" ? reportedWarmupMatchup(args.text) : null;
+  if (heading) {
+    const matching = (label: string) => args.teams.filter(team =>
+      warmupTeamLabelMatches(label, team.name, team.shortName, team.abbreviation, ...team.hashtags));
+    const subjects = matching(heading.subject), rivals = matching(heading.opponent);
+    if (subjects.length === 1 && rivals.length === 1 && subjects[0]!.id !== rivals[0]!.id) return subjects[0]!;
+  }
   const leadVsTeam = resolveTeamFromLeadVsText(args.text, args.teams);
   const labelMatches = findLabelMatchedTeams(args.text, args.teams);
   // A team named only as an opponent or a place ("vs. Colorado", "in Philadelphia") is never the label fallback's

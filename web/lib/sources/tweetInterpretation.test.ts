@@ -1554,3 +1554,19 @@ it("binds only an affirmative named backup and the goalie he backs", () => {
     "Ellis is the backup to Lyon tonight. Luukkonen starts.", "Ellis was recalled. Ellis is the backup to Lyon tonight."])
     expect(reportedNamedGoalieBackupPair(unsafe)).toBeNull();
 });
+
+it("reserves the first defense row after F4 when one player is unresolved", () => {
+  const rows = [
+    ["DeBrincat", "Copp", "Raymond"], ["Kasper", "Finnie", "Arvidsson"], ["MBN", "Dach", "Compher"],
+    ["Kolesar", "Rasmussen", "Appleton"], ["Chiarot", "Seider"], ["Albert Johansson", "Faulk"], ["Englund", "Anton Johansson"],
+  ];
+  const roster = rows.flatMap((line, index) => line.filter(name => name !== "Chiarot").map((fullName, slot) =>
+    ({ playerId: (index+1)*10+slot, teamId: 17, fullName, lastName: fullName.split(" ").at(-1)!, position: index<4 ? "C" : "D" })));
+  const text = ["#RedWings lines in warmups before facing Canucks:", ...rows.map(line => line.join("-")),
+    "Tarasov starting. Merilainen for VAN."].join("\n");
+  const parsed = interpretTweetUnits(text, roster);
+  expect(parsed.units.filter(u => u.situation === "es_defense").map(u => u.number)).toEqual([2, 3]);
+  expect(parsed.unresolved).toContainEqual(expect.objectContaining({ text: "Chiarot", situation: "es_defense", number: 1 }));
+  const prose = "Kirby Dach joins #RedWings for practice. He’ll make his Wings debut tomorrow at home against the Canucks at 7:30 on @WatchDSN";
+  expect(interpretTweetUnits(prose, roster).units).toEqual([]);
+});
