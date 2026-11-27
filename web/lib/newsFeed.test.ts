@@ -556,3 +556,21 @@ it("only shows loan actions from the player's dated source and verified original
   expect(read(roster,url.replace("reporterJD","NHL_Rosters"))).toEqual([]);
   expect(read(roster,url,20)).toEqual([]);
 });
+
+it("joins a corresponding reserve move to the subject after the position prefix", async () => {
+  const { reportedClubRosterMoves, rosterMoveClub } = await import("./sources/reportedClubRosterMoves");
+  const report = "The #SJSharks have recalled D Libor Hajek from the @sjbarracuda.\n\nIn a corresponding move, F Kiefer Sherwood has been placed on injured reserve.";
+  for (const text of [report, "RT @SanJoseSharksPR: " + report]) {
+    const parsed = reportedClubRosterMoves(text, "SanJoseSharksPR")!;
+    expect(parsed.moves.map(m => [m.move, text.slice(m.subject.start, m.subject.end)])).toEqual([
+      ["recalled", "Libor Hajek"], ["placed_on_ir", "Kiefer Sherwood"],
+    ]);
+    expect(parsed.moves.map(m => text.slice(m.evidence.start, m.evidence.end))).toEqual([
+      report.split("\n\n")[0], report.split("\n\n")[1],
+    ]);
+    expect(rosterMoveClub(parsed, 28, "2026-11-23T18:00:00Z")).toBe(true);
+    expect(rosterMoveClub(parsed, 14, "2026-11-23T18:00:00Z")).toBe(false);
+  }
+  for (const text of [report.replace("has been placed", "could be placed"), report.replace("In a corresponding move,", "If necessary,"), report + " Confirmation is pending."])
+    expect(reportedClubRosterMoves(text, "SanJoseSharksPR")).toBeNull();
+});

@@ -20,7 +20,7 @@ const affiliateAssignment = /^(?:RT @[\w]{1,15}:\s*)?The #(\w{1,15}) has activat
 const clubPlacementAndRecall = /^(?:RT @\w{1,15}:\s*)?(?:With ([\p{L}.'’-]+(?: [\p{L}.'’-]+){1,3}) expected to miss some time, )?#(\w{1,15}) (?:has|have) placed ([\p{L}.'’-]+(?: [\p{L}.'’-]+){0,3}) on (?:injured reserve|IR) and recalled (?:[CLRDFG]|forward|defen[cs]eman|goaltender) ([\p{L}.'’-]+(?: [\p{L}.'’-]+){1,3})\.?$/iu;
 
 const subjectName = String.raw`[\p{L}.'’-]+(?: [\p{L}.'’-]+){1,3}?`;
-const role = String.raw`(?:(?:forward|defen[cs]eman|goaltender) )?`;
+const role = String.raw`(?:(?:[CLRDFG]|forward|defen[cs]eman|goaltender) )?`;
 const reserve = String.raw` (?:on|in) (?:injured reserve|IR)`;
 const recallDetail = String.raw`(?: from (?:the )?[@\p{L}.'’-]+(?: [\p{L}.'’-]+){0,2}(?: \(AHL\))?| for the road trip)?`;
 const detailPattern = `(${reserve}|${recallDetail})`;
@@ -40,20 +40,23 @@ function twoSentenceMoves(text: string, author: string) {
   const moves: ReportedMove[] = [];
   for (const sentence of sentences) {
     const line = sentence.replace(/\.$/u, "");
-    const actor = activeSubject.exec(line);
+    const preface = moves.length === 1 ? /^In a corresponding move,\s+/iu.exec(line)?.[0] ?? "" : "";
+    const clause = line.slice(preface.length);
+    const actor = activeSubject.exec(clause);
     if (actor?.[2] && !club) return null;
     const named = actor?.[1]?.toLowerCase();
     if (named && moves.length && named !== club) return null;
     club ??= named;
     const start = text.indexOf(sentence, offset);
-    const predicate = line.slice(actor?.[0].length ?? 0);
+    const predicate = clause.slice(actor?.[0].length ?? 0);
+    if (/\b(?:may|might|could|would|will|not|never)\b/iu.test(predicate)) return null;
     const match = actor ? actsOnPlayer.exec(predicate) : playerMove.exec(predicate);
     if (!match) return null;
     const verb = match[actor ? 1 : 2]!.toLowerCase();
     const name = match[actor ? 2 : 1]!;
     const detail = match[3]!;
     if (!(verb === "placed" ? placedDetail : recalledDetail).test(detail)) return null;
-    const subjectStart = start + (actor?.[0].length ?? 0) + predicate.indexOf(name);
+    const subjectStart = start + preface.length + (actor?.[0].length ?? 0) + predicate.indexOf(name);
     moves.push({ move: verb === "placed" ? "placed_on_ir" : "recalled", retroactive: null,
       subject: { text: name, start: subjectStart, end: subjectStart + name.length },
       evidence: { text: sentence, start, end: start + sentence.length } });
@@ -155,7 +158,8 @@ export function rosterMoveClub(report: NonNullable<ReturnType<typeof reportedClu
   }
   if (report.basis === "club_text") {
     const names = [club.name, club.shortName, "#" + club.abbrev, ...(teamHashtagsByAbbreviation[club.abbrev] ?? [])];
-    return names.some(name => name.toLowerCase() === report.handle);
+    return names.some(name => name.toLowerCase() === report.handle)
+      || (club.abbrev === "SJS" && report.handle === "#sjsharks");
   }
   if (report.basis === "hashtag") return teamHashtagsByAbbreviation[club.abbrev]?.some(tag => tag.toLowerCase() === "#" + report.handle) ?? false;
   return (report.basis === "byline" ? datedClubByline : bulletinNamesClub)(report.handle, club.name, club.abbrev, publishedAt);
