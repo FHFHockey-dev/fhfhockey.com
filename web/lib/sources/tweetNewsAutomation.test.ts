@@ -108,6 +108,15 @@ describe("tweet news automation", () => {
       rowFor("I think the Lightning warm-up line rushes 11/19 @ #GoAvsGo:"),
       rowFor("Lightning lines from warmups yesterday:"), rowFor("Lightning practice lines before warmups:"),
       rowFor(from, units.slice(0,1))]) expect(label(row)).not.toBe("WARMUP LINES");
+    for (const heading of ["Lightning lines during warmups against the Capitals:", "Lightning warmup lines:",
+      "#Bolts lines/pairs per warmups."]) expect(label(rowFor(heading))).toBe("WARMUP LINES");
+    const note = "Lightning lines in warmup: Point returns";
+    const withNames = rowFor(note);
+    const interpreted = withNames.metadata!.retainedInterpretation as {units: unknown[]};
+    interpreted.units = [{situation:"es_forward",complete:true,players:[{name:"Brayden Point"}]},units[1]];
+    expect(label(withNames)).toBe("WARMUP LINES");
+    expect(label(rowFor(note))).not.toBe("WARMUP LINES");
+    expect(label(rowFor("Lightning lines during warmups against the Rangers tomorrow:"))).not.toBe("WARMUP LINES");
     const editor = rowFor(from);
     editor.review_status = "reviewed";
     editor.review_assignments = [{ id: "saved", category: "LINE COMBINATION", subcategory: "PRACTICE LINES",

@@ -670,7 +670,7 @@ function buildAutomationContext(args: {
     && interpretation?.lineContext?.context === "warmup" && Array.isArray(units)
     && units.some(unit => unit?.complete && unit.situation === "es_forward")
     && units.some(unit => unit?.complete && unit.situation === "es_defense")
-    && reportedSkaterWarmupTeam(text) === args.row.team_id) {
+    && reportedSkaterWarmupTeam(text, units) === args.row.team_id) {
     for (const match of phraseMatches) {
       if (match.ruleId === "line-combination-forward-lines" || match.ruleId === "line-combination-practice-warmup") {
         match.subcategory = "WARMUP LINES";

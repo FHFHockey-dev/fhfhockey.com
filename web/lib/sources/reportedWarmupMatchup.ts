@@ -1,3 +1,4 @@
+import type { TweetUnit } from "./tweetInterpretation";
 import { NHL_TEXT_HINTS, teamHashtagsByAbbreviation, teamsInfo } from "lib/teamsInfo";
 
 // Match complete labels so a second club or an ambiguous city keeps the heading unresolved.
@@ -12,10 +13,24 @@ function matchupClub(label: string) {
 }
 
 /** These headings establish a lineup's session without supplying game-binding authority. */
-export function reportedSkaterWarmupTeam(text: string): number | null {
-  const firstLine = text.split(/\r?\n/, 1)[0]!.trim().replace(/^RT @[\w]{1,15}:\s+/i, "");
-  const fromWarmups = /^(?:a look at (?:the )?)?(#?[\p{L}\p{N} ]+?) lines(?: and (?:D|defense) pair(?:s|ings))? (?:in|from|during) warm[- ]?ups?[:.]?$/iu.exec(firstLine);
-  if (fromWarmups) return matchupClub(fromWarmups[1]!)?.id ?? null;
+export function reportedSkaterWarmupTeam(text: string, units: ReadonlyArray<TweetUnit>): number | null {
+  let firstLine = text.split(/\r?\n/, 1)[0]!.trim().replace(/^RT @[\w]{1,15}:\s+/i, "");
+  const returnNote = /:\s+([\p{L}’'-]+) returns[.!]?$/iu.exec(firstLine);
+  if (returnNote) {
+    const surname = returnNote[1]!.toLowerCase();
+    const inPrintedLine = units.some(unit => unit?.complete && (unit.situation === "es_forward" || unit.situation === "es_defense")
+      && unit.players?.some(player => player.name?.toLowerCase().split(/\s+/).at(-1) === surname));
+    if (!inPrintedLine) return null;
+    firstLine = firstLine.slice(0, returnNote.index);
+  }
+  const fromWarmups = /^(?:a look at (?:the )?)?(#?[\p{L}\p{N} ]+?) (?:lines(?:\/pairs| and (?:D|defense) pair(?:s|ings))? (?:in|from|during|per) warm[- ]?ups?|warm[- ]?up lines)(?: against (?:the )?(#?[\p{L}\p{N} ]+?))?[:.]?$/iu.exec(firstLine);
+  if (fromWarmups) {
+    const subject = matchupClub(fromWarmups[1]!);
+    if (!subject) return null;
+    if (!fromWarmups[2]) return subject.id;
+    const opponent = matchupClub(fromWarmups[2]);
+    return opponent && opponent.id !== subject.id ? subject.id : null;
+  }
   const datedRushes = /^(#?[\p{L}\p{N} ]+?) warm[- ]?up line rushes \d{1,2}\/\d{1,2} @ (#?[\p{L}\p{N} ]+?)[:.]?$/iu.exec(firstLine);
   if (!datedRushes) return null;
   const subject = matchupClub(datedRushes[1]!), opponent = matchupClub(datedRushes[2]!);
