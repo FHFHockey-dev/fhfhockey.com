@@ -2676,3 +2676,38 @@ describe("same-surname teammates in printed lineup rows", () => {
     for (const out of read(swapped)) expect(out.review.map(hit => hit.rawName)).toEqual(["Lindholm", "Lindholm"]);
   });
 });
+
+describe("a club established only by full roster names", () => {
+  const teams = buildTeamDirectory([
+    { id: 5, abbreviation: "PIT", name: "Pittsburgh Penguins", logo: "" },
+    { id: 16, abbreviation: "CHI", name: "Chicago Blackhawks", logo: "" },
+  ]);
+  const p = (playerId: number, fullName: string, teamId: number, position = "C") =>
+    ({ playerId, fullName, lastName: fullName.split(" ").at(-1)!, position, teamId });
+  const rust = p(8475810, "Bryan Rust", 5, "R"), letang = p(8471724, "Kris Letang", 5, "D"), bedard = p(8484144, "Connor Bedard", 16);
+  const at = "2026-11-20T16:00:00.000Z";
+  const club = (text: string, extra: ReturnType<typeof p>[] = [], dated = true) => {
+    const all = [rust, letang, bedard, ...extra];
+    const table = new Map([5, 16].map(id => [id, all.filter(x => x.teamId === id)] as const));
+    const source = buildLinesCccSourceFromIftttEvent({ teams, snapshotDate: "2026-11-20", rosterByTeam: table,
+      inferenceRosterByTeam: dated ? table : undefined, inferencePublishedAt: at,
+      event: { id: "full-name", source: "fxtwitter", source_account: "GameDayNewsNHL", username: "GameDayNewsNHL", text,
+        link_to_tweet: null, tweet_id: null, tweet_created_at: at, created_at_label: null, received_at: at, raw_payload: {} } });
+    return source.team?.id ?? null;
+  };
+  it("binds the club when every full name printed belongs to it, and otherwise abstains", () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    try {
+      expect(club("Bryan Rust is practicing in a white non-contact jersey today:")).toBe(5);
+      expect(club("Bryan Rust and Kris Letang are both skating.")).toBe(5);
+      expect(club("Bryan Rust and Connor Bedard both skated.")).toBeNull();
+      expect(club("Bryan Rust is out against Chicago.")).not.toBe(5);
+      expect(club("Bryan Rust is practicing.", [p(1, "Bryan Rust", 16)])).toBeNull();
+      expect(club("Bryan Rust is practicing.", [p(1, "Bryan Rust", 5)])).toBeNull();
+      expect(club("Bryan Rustad is practicing.")).toBeNull();
+      expect(club("Bryan Rust is practicing.", [], false)).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});

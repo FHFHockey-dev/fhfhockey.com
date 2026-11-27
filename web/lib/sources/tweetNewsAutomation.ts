@@ -800,6 +800,7 @@ export function buildTweetNewsAutomationCandidate(args: {
   const uncreditedAutomaticStarter = confirmedStarter && args.row.review_status === "pending" && !source.sourceUrl;
   const shouldPublish =
     !uncreditedAutomaticStarter &&
+    !(context.roster?.clubFromFullNames && !context.manualAssignments.length) &&
     (!(timedAbsence || context.mixed) || Boolean(source.sourceUrl) || context.manualAssignments.length > 0) &&
     (!tweetPipelineFlags().interpretation || tweetPipelineFlags().publishing) &&
     (!primaryAssignment.requiredEvidence.includes("player") || primaryAssignment.playerIds.length > 0) &&

@@ -2036,6 +2036,29 @@ export function omissionReportTeam(text: string, teams: TeamDirectoryEntry[], da
   return team;
 }
 
+/**
+ * A post that names no club can be bound by the players it prints in full. Every full dated-roster name in the
+ * text must belong to one club, each name to exactly one player league-wide, and no other club may be labelled.
+ */
+function soleFullNameClub(text: string, teams: TeamDirectoryEntry[], dated: Map<number, RosterNameEntry[]>,
+  review: TweetRosterNameMatch[]): TeamDirectoryEntry | null {
+  const everyone = [...dated.values()].flat();
+  const letter = /[\p{L}\p{N}]/u;
+  const printed = everyone.filter(player => {
+    const name = player.fullName?.trim();
+    if (!name || !name.includes(" ")) return false;
+    const at = text.indexOf(name);
+    return at >= 0 && !letter.test(text[at - 1] ?? "") && !letter.test(text[at + name.length] ?? "");
+  });
+  if (!printed.length) return null;
+  const teamId = printed[0]!.teamId;
+  if (teamId == null || printed.some(player => player.teamId !== teamId)) return null;
+  if (printed.some(player => everyone.some(other => other !== player && other.fullName === player.fullName))) return null;
+  if (findLabelMatchedTeams(text, teams).some(team => team.id !== teamId)) return null;
+  if (review.some(hit => hit.teamId != null && hit.teamId !== teamId)) return null;
+  return teams.find(team => team.id === teamId) ?? null;
+}
+
 function interpretSourceRoster(args: TweetRosterContext & {
   text: string;
   snapshotDate: string;
@@ -2069,6 +2092,7 @@ function interpretSourceRoster(args: TweetRosterContext & {
   const scopedNames = inference?.scopedNames ?? [];
   const hasNameEvidence = Boolean(inference?.teammateTeamId || auto.length || initialReview.length || scopedNames.length);
   // Only the post itself can bind a new name reading to a team's game. Score the rosters at most once.
+  let clubFromFullNames = false;
   let team = args.nonNhl ? null : args.bulletinTeam ?? (hasNameEvidence ? established : null) ?? resolveLinesCccTeam({
     text, teams, classification, rosterByTeam: roster, sourceHandles: hasNameEvidence ? [] : args.sourceHandles,
   });
@@ -2085,6 +2109,10 @@ function interpretSourceRoster(args: TweetRosterContext & {
       && !initialReview.some(hit => hit.rawName === tagged.name || tagged.name.endsWith(" " + hit.rawName))) {
       team = teams.find(t => t.id === tagged.teamId) ?? null;
     }
+  }
+  if (!team && !args.nonNhl && !args.bulletinTeam && dated && publishedAt && tweetPipelineFlags().interpretation) {
+    team = soleFullNameClub(text, teams, dated, initialReview);
+    clubFromFullNames = Boolean(team);
   }
   const uniqueInitials: TweetInitialsEvidence[] = auto.flatMap((hit) => hit.teamId == null ? [] :
     [{ text: hit.rawName, start: hit.start, end: hit.end, playerId: hit.playerId, teamId: hit.teamId }]);
@@ -2146,6 +2174,7 @@ function interpretSourceRoster(args: TweetRosterContext & {
     ...(interpreted?.units ?? []).flatMap(unit => unit.players.map(player => player.playerId))]);
   // The News worker can run after a trade. Retain only the identities evidenced in this post.
   const intakeRosterEvidence: TweetNewsRosterEvidence | null = dated ? {
+    ...(clubFromFullNames ? { clubFromFullNames: true } : {}),
     source: args.selectedQuote ? "quoted" : "wrapper", text, publishedAt,
     players: [...scoped.values()].flat().filter(entry => mentionedIds.has(entry.playerId)).map(entry => ({
       id: entry.playerId, fullName: entry.fullName, lastName: entry.lastName, position: entry.position ?? null,
