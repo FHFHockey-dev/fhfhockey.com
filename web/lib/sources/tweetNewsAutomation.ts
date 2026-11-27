@@ -6,6 +6,7 @@ import { resolvePlayerIdentity } from "./playerIdentity";
 import { identityMentionPresent, tweetPipelineFlags } from "./tweetInterpretation";
 import { readTweetNewsRosterEvidence, type TweetNewsRosterEvidence } from "./tweetNewsRosterEvidence";
 import { extractTweetPlayerEvents } from "./tweetPlayerEvents";
+import { reportedGoalieObservationConfirmation } from "./reportedGoalieStart";
 import { hasMixedMedicalMoves, selectClubRosterMoves } from "./reportedClubRosterMoves";
 import {
   buildNewsFeedHeadline,
@@ -583,6 +584,34 @@ function getLineupCard(args: {
   );
 }
 
+/** Mixed continuations need an editor until News can publish an independent, typed scratch. */
+function mixedStarterScratchReview(row: TweetNewsAutomationReviewRow, text: string, roster: TweetNewsRosterEvidence | null): boolean {
+  if (row.parser_filter_status !== "accepted" || !row.team_id) return false;
+  // The projection-derived review can include the carrier caption and lack its own player/roster proof.
+  // Its retained quote is enough to leave the source in review, never to publish it.
+  const body = row.source_account?.toLowerCase() === "tweet_projection" && row.tweet_id == null
+    ? row.quoted_text ?? row.enriched_text ?? row.raw_text ?? text : text;
+  const scratch = tweetNewsPhraseDictionary.find(rule => rule.id === "scratches-confirmed");
+  if (!scratch) return false;
+  const scratchClause = new RegExp(scratch.regexes.join("|"), "iu");
+  if (!scratchClause.test(normalizeForMatch(body))) return false;
+  const retained = (row.metadata?.retainedInterpretation ?? row.metadata?.interpretation) as Partial<TweetInterpretation> | undefined;
+  if (Array.isArray(retained?.events) && retained.events.some(event => event?.goalieObservationContinuation
+    && event.kind === "goalie" && event.goalieRole === "starter" && event.state === "confirmed"
+    && event.modality === "affirmative" && event.teamId === row.team_id && !event.reviewReason
+    && typeof event.evidence?.text === "string" && normalizeForMatch(body).toLowerCase().includes(normalizeForMatch(event.evidence.text).toLowerCase()))) return true;
+  const continuation = (value: string) => {
+    const subject = /^(?:\s*RT @[A-Za-z0-9_]{1,15}:)?[\s\p{Extended_Pictographic}\uFE0F]*([\p{Lu}][\p{L}\p{M}'’-]*(?:[ \t]+[\p{Lu}][\p{L}\p{M}'’-]*){1,3})(?=[ \t]+(?:is the first|leads? )\b)/u.exec(value);
+    if (!subject) return false;
+    const name = subject[1]!;
+    const end = subject[0].length;
+    return Boolean(reportedGoalieObservationConfirmation(value, { start: end - name.length, end, text: name },
+      row.team_id, roster?.publishedAt ?? null));
+  };
+  return [...body.matchAll(/[^.?!;\r\n]+[.?!;]?/gu)].some(clause => scratchClause.test(normalizeForMatch(clause[0])) &&
+    (continuation(body.slice(0, clause.index).trimEnd()) || continuation(body.slice(clause.index + clause[0].length))));
+}
+
 function buildAutomationContext(args: {
   row: TweetNewsAutomationReviewRow;
   players: TweetNewsAutomationPlayer[];
@@ -591,7 +620,7 @@ function buildAutomationContext(args: {
 
   const roster = readTweetNewsRosterEvidence(args.row);
   const text = roster?.text ?? getReviewText(args.row);
-  if (!text.trim()) return null;
+  if (!text.trim() || mixedStarterScratchReview(args.row, text, roster)) return null;
 
   const manualAssignments = resolveManualAssignments(args.row, roster);
   const mixed = hasMixedMedicalMoves(text);

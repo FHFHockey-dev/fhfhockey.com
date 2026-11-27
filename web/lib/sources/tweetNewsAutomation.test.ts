@@ -866,3 +866,93 @@ Scratches: Colangelo, Vatrano, Mitchell`;
     expect(explicit.startingGoalie).toBe("Ville Husso");
   });
 });
+
+
+describe("mixed goalie continuation and scratch custody", () => {
+  const publishedAt = "2026-11-09T00:29:47.000Z";
+  const starter = "Laurent Brossoit leads the Ducks out for warmups. He starts tonight against the Penguins.";
+  const backup = "Ville Husso is the backup.";
+  const scratch = "Lukáš Dostál is a healthy scratch.";
+  const original = [starter, backup, scratch, "#FlyTogether"].join(" ");
+  const scratchFirst = [scratch, starter, backup, "#FlyTogether"].join(" ");
+  const players: TweetNewsAutomationPlayer[] = [
+    {id: 8476316, fullName: "Laurent Brossoit", lastName: "Brossoit", position: "G", team_id: 24},
+    {id: 8478024, fullName: "Ville Husso", lastName: "Husso", position: "G", team_id: 24},
+    {id: 8480843, fullName: "Lukas Dostal", lastName: "Dostal", position: "G", team_id: 24},
+  ];
+  const row = (text: string, source: "wrapper" | "quoted" = "wrapper") => buildRow({
+    source_handle: "Derek_Lee27", source_account: "DFOFantasy", tweet_id: "2119588224440107263",
+    source_url: "https://x.com/Derek_Lee27/status/2119588224440107263",
+    team_id: 24, team_abbreviation: "ANA", parser_classification: "goalie_start",
+    raw_text: source === "wrapper" ? text : "Laurent Brossoit will start on Sunday.",
+    quoted_text: source === "quoted" ? text : null,
+    review_text: text, source_created_at: "2026-11-09T00:32:03.432492Z",
+    metadata: { intakeRosterEvidence: { text, source, publishedAt, players, reviewSpans: [] } },
+  });
+  const held = (review: TweetNewsAutomationReviewRow) => {
+    const before = structuredClone(review);
+    expect(buildTweetNewsAutomationCandidate({row: review, players})).toBeNull();
+    expect(buildTweetNewsAmbiguousCandidate({row: review, players})).toBeNull();
+    expect(review).toEqual(before);
+  };
+
+  it("keeps both clause orders and direct or quoted native copies in the existing review", () => {
+    for(const body of [original, scratchFirst]) {
+      for(const source of ["wrapper", "quoted"] as const) held(row(body, source));
+    }
+  });
+
+  it("keeps the derived caption/quote review private, with or without eligible byline evidence", () => {
+    for(const body of [original, scratchFirst]) {
+      const projection = row(body, "quoted");
+      held({...projection, source_account: "tweet_projection", tweet_id: null, metadata: {},
+        review_text: `Wrapper text\n${projection.raw_text}\n\nQuoted text\n${body}`});
+      held({...projection, source_url: null, metadata: {}});
+    }
+  });
+
+  it("holds contradictory and unresolved scratch names without assigning the starter", () => {
+    held(row(original.replace("Lukáš Dostál", "Laurent Brossoit")));
+    held(row(original.replace("Lukáš Dostál", "Unsure who")));
+    held(row(original.replace("is a healthy scratch.", "might be a healthy scratch?")));
+  });
+
+  it("honors a retained typed starter when the lexical capitalization or metadata differs", () => {
+    const text = original.replace("Laurent Brossoit", "laurent brossoit");
+    const review = row(text);
+    const typed = extractTweetPlayerEvents({
+      text, publishedAt, gameTeamIds: [24, 5], claimAware: true,
+      players: players.map(p => ({playerId: p.id, fullName: p.fullName, lastName: p.lastName!, position: p.position, teamId: p.team_id})),
+    });
+    expect(typed.some(e => e.goalieObservationContinuation && e.playerId === 8476316)).toBe(true);
+    for (const name of ["retainedInterpretation", "interpretation"]) {
+      held({...review, metadata: {[name]: {events: typed}}});
+    }
+  });
+
+  it("retains ignored and requeued choices and does not route editor-saved claims back through automation", () => {
+    const saved = row(original);
+    held({...saved, review_status: "ignored", notes: "Hold source"});
+    held({...saved, created_at: "2026-11-09T00:32:03.432492Z", updated_at: "2026-11-09T00:33:00Z",
+      metadata: {...saved.metadata, goalieNewsReviewCustody: "protected_decision"}});
+    held({...saved, review_status: "reviewed", review_assignments: [{
+      id: "editor", category: "SCRATCHES", subcategory: "CONFIRMED SCRATCH", playerIds: [8480843],
+      playerNames: ["Lukas Dostal"], highlightPhrases: [scratch], notes: "Exact retained scratch",
+    }]});
+  });
+
+  it("leaves standalone scratches and observation-only mixed reports on the existing automation policy", () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");
+    for (const text of [scratch, `Laurent Brossoit leads the Ducks out for warmups. ${scratch}`]) {
+      const playerScope = row(text);
+      playerScope.metadata = {intakeRosterEvidence: {
+        text, source: "wrapper", publishedAt, players: players.filter(player => player.id === 8480843), reviewSpans: [],
+      }};
+      const result = buildTweetNewsAutomationCandidate({row: playerScope, players});
+      expect(result?.cardStatus).toBe("published");
+      expect(result?.category).toBe("SCRATCHES");
+      expect(result?.playerAssignments.map(player => player.playerId)).toEqual([8480843]);
+    }
+  });
+});
