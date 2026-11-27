@@ -657,6 +657,32 @@ describe("projected unit publishing", () => {
     rows.set(key, { report_key: key, team_id: 12, game_id: car.gameId, report_date: carDate, payload: car });
     expect(await fetchTweetProjectionReports(database.db, { teamId: 12, date: carDate })).toEqual([]);
   });
+  it("keeps a skater report on its original team until the cross-team correction is stored", async () => {
+    enableLivePublishing();
+    const database = projectionDatabase([]);
+    const date = "2026-11-12", gameId = 2026020309;
+    const originalUrl = "https://x.com/SeattleKraken/status/2120922005574922594";
+    const archive = (key: string, teamId: number, version: string, stored: string) => {
+      const payload = report(key, 1, { date, gameId, originalUrl, teamId, interpretedAt: stored });
+      payload.interpretation.version = version;
+      return { report_key: key, team_id: teamId, game_id: gameId, report_date: date,
+        interpretation_version: version, created_at: stored, payload };
+    };
+    const before = archive("opponent", 12, "2026-11-06.1", "2026-11-12T16:52:21.368518Z");
+    const after = archive("club", 55, "2026-11-22.14", "2026-11-27T16:00:00.000001Z");
+    database.tables.set("tweet_projection_reports", new Map([[after.report_key, after], [before.report_key, before]]));
+    const keys = async (teamId?: number, internal = false) =>
+      (await fetchTweetProjectionReports(database.db, { date, gameId, teamId, internal })).map(row => row.key);
+    vi.setSystemTime(new Date("2026-11-27T16:00:00.000Z"));
+    expect(await keys(12)).toEqual(["opponent"]);
+    expect(await keys(55)).toEqual([]);
+    expect(await keys()).toEqual(["opponent"]);
+    expect(await keys(55, true)).toEqual(["club"]);
+    vi.setSystemTime(new Date("2026-11-27T16:00:00.001Z"));
+    expect(await keys(12)).toEqual([]);
+    expect(await keys(55)).toEqual(["club"]);
+    expect(await keys()).toEqual(["club"]);
+  });
   it("selects corrected source versions before team/game scope while keeping both supported sides", async () => {
     enableLivePublishing();
     const database = projectionDatabase([]);
