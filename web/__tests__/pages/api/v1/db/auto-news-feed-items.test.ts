@@ -5,6 +5,7 @@ vi.mock("lib/cron/withCronJobAudit", () => ({ withCronJobAudit: (handler: unknow
 vi.mock("pages/api/v1/db/tweet-pattern-review", () => ({ syncTweetPatternReviewItems: vi.fn() }));
 
 import handler, { persistAutomatedNewsItem } from "pages/api/v1/db/auto-news-feed-items";
+import editor from "pages/api/v1/db/news-feed-items";
 
 type Row = Record<string, any>;
 
@@ -12,7 +13,6 @@ type Row = Record<string, any>;
 function fakeDb(items: Row[], players: Row[] = []) {
   const writes: string[] = [];
   const tables: Record<string, Row[]> = { news_feed_items: items, news_feed_item_players: players };
-  let beforeUpdate: ((table: string, payload: Row) => void) | undefined;
   const from = (table: string) => {
     const filters: Array<(row: Row) => boolean> = [];
     let returning = false;
@@ -24,7 +24,6 @@ function fakeDb(items: Row[], players: Row[] = []) {
     const run = () => {
       if (op.kind === "update") {
         writes.push(`${table}.update`);
-        beforeUpdate?.(table, op.payload as Row);
         const matching = rows();
         for (const row of matching) {
           if (conflict({ ...row, ...(op.payload as Row) }, row)) return { data: null, error: { code: "23505" } };
@@ -66,11 +65,11 @@ function fakeDb(items: Row[], players: Row[] = []) {
     };
     return builder;
   };
-  const rpc = vi.fn(async (name: string) => {
+  const rpc = vi.fn(async (name: string, _args?: Row) => {
     expect(name).toBe("write_linked_goalie_news_v1");
     return { data: { itemId: "atomic-starter", action: "inserted" }, error: null };
   });
-  return { db: { from, rpc }, writes, tables, beforeUpdate(callback: typeof beforeUpdate) { beforeUpdate = callback; } };
+  return { db: { from, rpc }, writes, tables };
 }
 
 const ORIGINAL = "2119866822602494164";
@@ -93,6 +92,7 @@ const candidate = (overrides: Row = {}) => ({
   publishedAt: null,
   metadata: metadata("2026-11-09T20:00:11.000Z"),
   playerAssignments: [{ playerId: 8478009, playerName: "Ilya Sorokin", teamId: 12 }],
+  reviewAssignments: [],
   ...overrides,
 }) as any;
 const storedCard = (overrides: Row = {}): Row => ({
@@ -113,16 +113,27 @@ const storedCard = (overrides: Row = {}): Row => ({
   card_status: "draft",
   observed_at: "2026-11-09T19:00:00+00:00",
   published_at: null,
-  metadata: metadata("2026-11-09T19:00:11.000Z"),
+  metadata: { ...metadata("2026-11-09T19:00:11.000Z"), ordinaryNewsWriteProtocol: "automatic_linked_v1" },
+  updated_at: "2026-11-09T19:00:11.000Z",
   ...overrides,
 });
 const holderCard = (overrides: Row = {}): Row => storedCard({
   id: "card-original", source_review_item_id: "review-original", original_tweet_id: ORIGINAL, source_account: "@AGrossNewsday",
   card_status: "published", headline: "NYI line combination update", ...overrides,
 });
-const sorokin = { player_id: 8478009, player_name: "Ilya Sorokin", team_id: 12, role: "subject" };
-const persist = (db: unknown, existing: Row | null, next = candidate()) =>
-  persistAutomatedNewsItem({ supabase: db, existing: existing as any, candidate: next, validTeamIds: new Set([12]), nowIso: "2026-11-09T20:00:11.000Z" });
+const machineReview = {
+  id: "review-relay", updated_at: "2026-11-09T19:00:11.000Z", source_row_key: "native-receipt",
+  review_status: "pending", metadata: { goalieNewsReviewCustody: "source_only" },
+  reviewed_at: null, reviewed_category: null, reviewed_subcategory: null, notes: null,
+  review_assignments: [], selected_highlights: [], source_created_at: "2026-11-09T19:00:00.000Z", team_id: 12,
+  team_abbreviation: "NYI", review_text: "Sorokin expected to start.", raw_text: "Sorokin expected to start.",
+  enriched_text: null, quoted_text: null,
+} as const;
+const persist = (db: unknown, existing: Row | null, next = candidate(), review: Row = machineReview, attachAssignments = false) =>
+  persistAutomatedNewsItem({
+    supabase: db, existing: existing as any, candidate: next, review: review as any, attachAssignments,
+    validTeamIds: new Set([12]), nowIso: "2026-11-09T20:00:11.000Z",
+  });
 
 describe("persistAutomatedNewsItem", () => {
   beforeEach(() => {
@@ -155,105 +166,129 @@ describe("persistAutomatedNewsItem", () => {
   });
 
 
-  it.each(["reviewer save", "ignore", "requeue", "uncontested"])("conditionally attaches a goalie suggestion after %s", async (mode) => {
+  it.each([true,false])("sends confirmed-starter suggestions through the atomic writer when enabled %s", async (attach) => {
     const text = "Laurent Brossoit confirmed as the Anaheim Ducks starting goalie tonight in Edmonton, per @AlexisDownie_ on @DucksStream.";
     const player = { id: 8476316, fullName: "Laurent Brossoit", lastName: "Brossoit", team_id: 24, position: "G" };
     const source = "https://x.com/ZachCav/status/2118502417490907295";
-    const updatedAt = "2026-11-06T01:32:07.000Z";
-    const editedAt = "2026-11-06T01:33:01.000Z";
     const row = { id: "review", review_status: "pending", review_text: text, enriched_text: text, raw_text: text,
       source_account: "ZachCav", source_handle: "ZachCav", source_url: source, tweet_url: source, tweet_id: "2118502417490907295",
-      parser_filter_status: "accepted", team_id: 24, team_abbreviation: "ANA", updated_at: updatedAt,
+      parser_filter_status: "accepted", team_id: 24, team_abbreviation: "ANA", updated_at: "2026-11-06T01:32:07.000Z",
       reviewed_at: null, reviewed_category: null, reviewed_subcategory: null, notes: null, review_assignments: [], selected_highlights: [],
       metadata: { intakeRosterEvidence: { source: "wrapper", text, publishedAt: "2026-11-06T00:35:10Z", players: [player], reviewSpans: [] } },
     };
     const store = fakeDb([]);
     store.tables.tweet_pattern_review_items = [row];
     store.tables.teams = [{ id: 24, abbreviation: "ANA", name: "Anaheim Ducks" }];
-    const edit: Row = mode === "reviewer save" ? {
-      review_status: "reviewed", reviewed_at: editedAt, updated_at: editedAt, reviewed_category: "GOALIE START",
-      selected_highlights: ["editorial evidence"], review_assignments: [{ id: "manual-assignment" }],
-    } : mode === "ignore" ? { review_status: "ignored", reviewed_at: editedAt, updated_at: editedAt }
-      : mode === "requeue" ? { updated_at: editedAt } : {};
-    store.beforeUpdate((table, payload) => {
-      if (table === "tweet_pattern_review_items" && "review_assignments" in payload) Object.assign(row, edit);
-    });
+    store.db.rpc.mockResolvedValueOnce({ data: { itemId: "starter", action: "inserted", assignmentsSynced: attach ? 1 : 0 } as any, error: null });
     const json = vi.fn();
-    await handler({ method: "POST", query: { skipReviewSync: "true" }, supabase: store.db } as any, { json } as any);
-    expect(json).toHaveBeenCalledWith(expect.objectContaining({
-      summary: expect.objectContaining({ assignmentsSynced: mode === "uncontested" ? 1 : 0 }),
-      sample: [expect.objectContaining({ players: ["Laurent Brossoit"], phrases: ["starting goalie"] })],
+    await handler({ method: "POST", query: { skipReviewSync: "true", skipAssignmentSync: attach ? "false" : "true" }, supabase: store.db } as any, { json } as any);
+    expect(store.db.rpc).toHaveBeenCalledExactlyOnceWith("write_linked_goalie_news_v1", expect.objectContaining({
+      p_mode: "automatic_starter",
+      p_expected_review: expect.objectContaining({ automatic_review_assignments: attach ? [
+        expect.objectContaining({ id: "auto-goalie-start-confirmed" }),
+      ] : [] }),
     }));
-    if (mode === "uncontested") {
-      expect(row.review_assignments).toMatchObject([{ id: "auto-goalie-start-confirmed" }]);
-    } else {
-      expect(row).toMatchObject({ selected_highlights: [], review_assignments: [], ...edit });
-    }
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({
+      summary: expect.objectContaining({ assignmentsSynced: attach ? 1 : 0 }),
+    }));
+    expect(store.writes).toEqual([]);
   });
 
   it("leaves a relay's own older card alone when another card holds its original (11-09 duplicate key)", async () => {
     const own = storedCard();
     const { db, writes } = fakeDb([own, holderCard()]);
-    await expect(persist(db, { ...own, players: [sorokin] })).resolves.toEqual({ itemId: "card-original", action: "duplicate_original" });
+    await expect(persist(db, own)).resolves.toEqual({ itemId: "card-original", action: "duplicate_original" });
     expect(writes).toEqual([]);
     expect(own.original_tweet_id).toBeNull();
   });
 
-  it("treats a duplicate key on update (another run took the original first) as a duplicate, not a failure", async () => {
-    const own = storedCard();
-    const { db, tables } = fakeDb([own]);
-    const holderAppears = db.from;
-    let lookups = 0;
-    // The first holder lookup sees nothing; the original is taken before the update lands.
-    (db as any).from = (table: string) => {
-      const builder = holderAppears(table);
-      const maybeSingle = builder.maybeSingle;
-      builder.maybeSingle = async () => {
-        if (table === "news_feed_items" && lookups++ === 0) {
-          const result = await maybeSingle();
-          tables.news_feed_items!.push(holderCard());
-          return result;
-        }
-        return maybeSingle();
-      };
-      return builder;
-    };
-    await expect(persist(db, { ...own, players: [sorokin] })).resolves.toEqual({ itemId: "card-original", action: "duplicate_original" });
-  });
-
-  it("writes nothing when the card and its players are unchanged apart from the run clock", async () => {
+  it("lets PostgreSQL recheck the exact holder and bridge projection without a separate write", async () => {
     const own = storedCard({ original_tweet_id: ORIGINAL });
-    const { db, writes } = fakeDb([own], [{ news_item_id: own.id, ...sorokin }]);
-    await expect(persist(db, { ...own, players: [sorokin] })).resolves.toEqual({ itemId: own.id, action: "unchanged" });
+    const { db, writes } = fakeDb([own]);
+    db.rpc.mockResolvedValueOnce({ data: { itemId: own.id, action: "unchanged" }, error: null });
+    await expect(persist(db, own)).resolves.toMatchObject({ itemId: own.id, action: "unchanged" });
+    expect(db.rpc).toHaveBeenCalledWith("write_automatic_linked_news_v1", expect.objectContaining({
+      p_expected_review: machineReview,
+      p_expected_existing: expect.objectContaining({ id: own.id, metadata: own.metadata, updated_at: own.updated_at, card_status: "draft" }),
+      p_players: [{ player_id: 8478009, player_name: "Ilya Sorokin", team_id: 12 }],
+      p_review_assignments: [],
+    }));
     expect(writes).toEqual([]);
   });
 
-  it("updates a changed card without rewriting unchanged players", async () => {
-    const own = storedCard({ original_tweet_id: ORIGINAL });
-    const { db, writes } = fakeDb([own], [{ news_item_id: own.id, ...sorokin }]);
-    await expect(persist(db, { ...own, players: [sorokin] }, candidate({ headline: "Sorokin starts" })))
-      .resolves.toMatchObject({ action: "updated" });
-    expect(writes).toEqual(["news_feed_items.update"]);
+  it("leaves a holder that appeared during the write to the transaction, with no suggestion write", async () => {
+    const own = storedCard();
+    const { db, writes } = fakeDb([own]);
+    db.rpc.mockResolvedValueOnce({ data: { itemId: "card-original", action: "duplicate_original" }, error: null });
+    await expect(persist(db, own)).resolves.toMatchObject({ action: "duplicate_original" });
+    expect(db.rpc).toHaveBeenCalledExactlyOnceWith("write_automatic_linked_news_v1",
+      expect.objectContaining({ p_expected_existing: expect.objectContaining({id: own.id}) }));
+    expect(writes).toEqual([]);
   });
 
-  it("rewrites players only when they changed", async () => {
-    const own = storedCard({ original_tweet_id: ORIGINAL });
-    const { db, writes, tables } = fakeDb([own], [{ news_item_id: own.id, ...sorokin }]);
-    const next = candidate({ playerAssignments: [{ playerId: 8478009, playerName: "Ilya Sorokin", teamId: 12 }, { playerId: 1, playerName: "Semyon Varlamov", teamId: 12 }] });
-    await expect(persist(db, { ...own, players: [sorokin] }, next)).resolves.toMatchObject({ action: "updated" });
-    expect(writes).toEqual(["news_feed_item_players.delete", "news_feed_item_players.insert"]);
-    expect(tables.news_feed_item_players).toHaveLength(2);
+  it("only asks PostgreSQL to take over a proven machine draft when the new candidate is public", async () => {
+    const machineHolder = holderCard({ card_status: "draft" });
+    const draft = fakeDb([machineHolder]);
+    await expect(persist(draft.db, null)).resolves.toMatchObject({ itemId: "card-original", action: "duplicate_original" });
+    expect(draft.db.rpc).not.toHaveBeenCalled();
+    const published = fakeDb([machineHolder]);
+    published.db.rpc.mockResolvedValueOnce({ data: { itemId: machineHolder.id, action: "updated" }, error: null });
+    const next = candidate({ cardStatus: "published", publishedAt: "2026-11-09T20:00:11.000Z" });
+    await expect(persist(published.db, null, next)).resolves.toMatchObject({ itemId: machineHolder.id, action: "updated" });
+    expect(published.db.rpc).toHaveBeenCalledWith("write_automatic_linked_news_v1", expect.objectContaining({
+      p_expected_existing: expect.objectContaining({ id: machineHolder.id, source_review_item_id: "review-original" }),
+      p_card: expect.objectContaining({ source_review_item_id: "review-relay", card_status: "published" }),
+    }));
+    expect(published.writes).toEqual([]);
+
+    const legacy = fakeDb([holderCard({ card_status: "draft", metadata: metadata("2026-11-09T19:00:11.000Z") })]);
+    await expect(persist(legacy.db, null, next)).resolves.toMatchObject({ itemId: "card-original", action: "duplicate_original" });
+    expect(legacy.db.rpc).not.toHaveBeenCalled();
   });
 
-  it("does not hand a draft original card to a draft relay, but lets a relay publish it", async () => {
-    const draftHolder = holderCard({ card_status: "draft" });
-    const draft = fakeDb([draftHolder]);
-    await expect(persist(draft.db, null)).resolves.toEqual({ itemId: "card-original", action: "duplicate_original" });
-    expect(draft.writes).toEqual([]);
+  it("holds existing human-looking or unknown cards and unmarked pending reviews", async () => {
+    const manual = storedCard({ metadata: { manual: true } });
+    const { db, writes } = fakeDb([manual]);
+    await expect(persist(db, manual)).resolves.toMatchObject({ action: "protected_existing" });
+    await expect(persist(db, null, candidate(), { ...machineReview, metadata: {} })).resolves.toMatchObject({ action: "protected_review" });
+    expect(db.rpc).not.toHaveBeenCalled();
+    expect(writes).toEqual([]);
+  });
 
-    const published = fakeDb([holderCard({ card_status: "draft" })]);
-    await expect(persist(published.db, null, candidate({ cardStatus: "published", publishedAt: "2026-11-09T20:00:11.000Z" })))
-      .resolves.toEqual({ itemId: "card-original", action: "updated" });
-    expect(published.tables.news_feed_items![0]).toMatchObject({ source_review_item_id: "review-relay", card_status: "published" });
+  it("sends requested assignment suggestions inside the same transaction and holds if the routine is missing", async () => {
+    const { db, writes } = fakeDb([]);
+    const suggestions = [{ id: "auto-test", ruleId: "test", highlightPhrases: ["expected to start"] }];
+    db.rpc.mockResolvedValueOnce({ data: null, error: { code: "PGRST202" } } as any);
+    await expect(persist(db, null, candidate({ reviewAssignments: suggestions }), machineReview, true)).resolves.toMatchObject({ action: "protected_review" });
+    expect(db.rpc).toHaveBeenCalledExactlyOnceWith("write_automatic_linked_news_v1",
+      expect.objectContaining({ p_review_assignments: suggestions }));
+    expect(writes).toEqual([]);
+  });
+});
+
+
+describe("linked manual News save custody", () => {
+  it.each([null, "machine-card"])("uses the authoritative linked route for target %s and strips caller ownership", async (itemId) => {
+    const store = fakeDb([]);
+    const body = { action: "saveCard", itemId, sourceReviewItemId: "review-relay", headline: "Editorial headline", category: "SCRATCHES",
+      cardStatus: "published", metadata: { ordinaryNewsWriteProtocol: "automatic_linked_v1", editorialNote: true }, playerAssignments: [] };
+    const res = { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() };
+    await editor({ method: "POST", query: {}, body, supabase: store.db } as any, res as any);
+    expect(store.db.rpc).toHaveBeenCalledExactlyOnceWith("write_linked_goalie_news_v1", expect.objectContaining({
+      p_mode: itemId ? "manual_linked_existing" : "manual_linked",
+      p_card: expect.objectContaining({ ...(itemId ? { target_item_id: itemId } : {}), metadata: { editorialNote: true } }),
+    }));
+    expect(store.writes).toEqual([]);
+  });
+
+  it("holds a linked save if the authority routine is unavailable", async () => {
+    const store = fakeDb([]);
+    store.db.rpc.mockResolvedValueOnce({ data: null, error: { code: "42883" } } as any);
+    const res = { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() };
+    await editor({ method: "POST", query: {}, supabase: store.db, body: {
+      action: "saveCard", sourceReviewItemId: "review-relay", headline: "Editor", category: "SCRATCHES",
+    } } as any, res as any);
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(store.writes).toEqual([]);
   });
 });

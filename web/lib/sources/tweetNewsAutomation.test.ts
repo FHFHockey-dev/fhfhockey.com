@@ -941,6 +941,43 @@ describe("mixed goalie continuation and scratch custody", () => {
     }]});
   });
 
+  it("keeps three exact rostered goalie roles for review without adding an automatic scratch card", () => {
+    const observation = "Laurent Brossoit leads the Ducks onto the ice for warm-ups against the Pittsburgh Penguins.";
+    const backup = "Ville Husso is the back-up.";
+    const scratch = "Lukáš Dostál is scratched.";
+    for (const roles of [[observation, backup, scratch], [scratch, backup, observation]]) {
+      const native = roles.join("\n\n") + "\n\n@SportingTrib | #FlyTogether";
+      held(row(native));
+      held(row(native, "quoted"));
+      const directUrl = "https://x.com/ZachCav/status/2119588249777913867";
+      held({...row("RT @ZachCav: " + native), source_handle: "ZachCav", source_account: "GameDayGoalies",
+        source_url: directUrl, tweet_url: directUrl, tweet_id: "2119588249777913867"});
+    }
+  });
+
+  it("keeps the new hold confined to complete same-club observed roles", () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");
+    const observation = "Laurent Brossoit leads the Ducks onto the ice for warm-ups against the Pittsburgh Penguins.";
+    const backup = "Ville Husso is the back-up.";
+    const scratch = "Lukáš Dostál is scratched.";
+    const body = [observation, backup, scratch].join(" ");
+    const valid = row(body);
+    const automation = (candidate: TweetNewsAutomationReviewRow) => buildTweetNewsAutomationCandidate({row: candidate, players});
+    const ineligible = [
+      row([observation, scratch].join(" ")),
+      row([backup, scratch].join(" ")),
+      row(body.replace("the Ducks onto", "the Kings onto")),
+      row(body.replace("Ville Husso", "Laurent Brossoit")),
+      row(body + " Jacob Trouba is back in the lineup."),
+      {...valid, metadata: {intakeRosterEvidence: {...(valid.metadata!.intakeRosterEvidence as object), players: players.slice(0, 2)}}},
+      {...valid, metadata: {intakeRosterEvidence: {...(valid.metadata!.intakeRosterEvidence as object),
+        players: players.map(player => player.id === 8478024 ? {...player, team_id: 5} : player)}}},
+    ];
+    for (const other of ineligible) expect(automation(other)?.category).toBe("SCRATCHES");
+    held(row(body.replace("is scratched", "is not a healthy scratch")));
+  });
+
   it("leaves standalone scratches and observation-only mixed reports on the existing automation policy", () => {
     vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
     vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");

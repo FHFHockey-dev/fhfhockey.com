@@ -137,6 +137,9 @@ async function handlePost(req: any, res: NextApiResponse) {
   const cardStatus = parseCardStatus(body.cardStatus);
   const nowIso = new Date().toISOString();
   const publishedAt = cardStatus === "published" ? nowIso : null;
+  const metadata = body.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata)
+    ? { ...body.metadata } : {};
+  delete metadata.ordinaryNewsWriteProtocol;
   const itemPayload = {
     source_review_item_id: parseString(body.sourceReviewItemId),
     source_tweet_id: parseString(body.sourceTweetId),
@@ -153,16 +156,16 @@ async function handlePost(req: any, res: NextApiResponse) {
     card_status: cardStatus,
     observed_at: parseString(body.observedAt),
     published_at: publishedAt,
-    metadata: body.metadata && typeof body.metadata === "object" ? body.metadata : {},
+    metadata,
     updated_at: nowIso,
   };
 
   const players = parsePlayerAssignments(body.playerAssignments);
-  if (!itemId && itemPayload.source_review_item_id) {
+  if (itemPayload.source_review_item_id) {
     const { data, error } = await req.supabase.rpc("write_linked_goalie_news_v1", {
-      p_mode: "manual_linked",
+      p_mode: itemId ? "manual_linked_existing" : "manual_linked",
       p_expected_review: null,
-      p_card: itemPayload,
+      p_card: itemId ? { ...itemPayload, target_item_id: itemId } : itemPayload,
       p_players: players.map(player => ({ player_id: player.playerId, player_name: player.playerName, team_id: player.teamId })),
     });
     if (!error && data?.itemId && (data.action === "inserted" || data.action === "updated")) {
@@ -172,7 +175,7 @@ async function handlePost(req: any, res: NextApiResponse) {
       if (error) throw error;
       return res.status(409).json({ success: false, message: "The linked News card changed. Reload it before saving." });
     }
-    // Before the migration, the automatic starter branch also fails closed.
+    return res.status(503).json({ success: false, message: "Linked News writes are temporarily unavailable." });
   }
 
   let savedItemId = itemId;

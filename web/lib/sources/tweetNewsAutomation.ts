@@ -2,11 +2,12 @@ import { timestampMicros } from "lib/projections/evidenceTime";
 import { reportedPracticeDepth } from "./reportedPracticeDepth";
 import type { TweetInterpretation } from "./tweetInterpretation";
 import { readBilingualGameReport } from "./bilingualGameReport";
-import { resolvePlayerIdentity } from "./playerIdentity";
+import { normalizeIdentityName, resolvePlayerIdentity } from "./playerIdentity";
 import { identityMentionPresent, tweetPipelineFlags } from "./tweetInterpretation";
 import { readTweetNewsRosterEvidence, type TweetNewsRosterEvidence } from "./tweetNewsRosterEvidence";
 import { extractTweetPlayerEvents } from "./tweetPlayerEvents";
 import { reportedGoalieObservationConfirmation } from "./reportedGoalieStart";
+import { teamsInfo } from "../teamsInfo";
 import { hasMixedMedicalMoves, selectClubRosterMoves } from "./reportedClubRosterMoves";
 import {
   buildNewsFeedHeadline,
@@ -584,6 +585,35 @@ function getLineupCard(args: {
   );
 }
 
+const fullGoalieName = String.raw`([\p{L}][\p{L}\p{M}'’-]*(?:[ \t]+[\p{L}][\p{L}\p{M}'’-]*){1,3})`;
+const clubLabel = String.raw`([\p{L}][\p{L}\p{M} '’-]*?)`;
+const warmedUp = new RegExp(String.raw`^${fullGoalieName} leads? (?:the )?${clubLabel} (?:out|onto the ice) for warm[- ]?ups? (?:against|vs\.?) (?:the )?${clubLabel}\.$`, "iu");
+const namedBackup = new RegExp(String.raw`^${fullGoalieName} is the back[- ]?up\.$`, "iu");
+const namedScratch = new RegExp(String.raw`^${fullGoalieName} is (?:not )?(?:a healthy scratch|scratched)\.$`, "iu");
+const sourceFooter = /^(?:[#@][\p{L}\d_]+|\|)(?:\s+(?:[#@][\p{L}\d_]+|\|))*$/u;
+
+/** Three independent goalie roles do not let a scratch predicate apply to every mentioned player. */
+function mixedWarmupBackupScratchReview(row: TweetNewsAutomationReviewRow, body: string, roster: TweetNewsRosterEvidence | null): boolean {
+  if (row.parser_classification !== "goalie_start" || !roster?.publishedAt || roster.text !== body || roster.reviewSpans.length) return false;
+  const clauses = body.replace(/^\s*RT @[A-Za-z0-9_]{1,15}:\s*/u, "").trim().split(/(?<=\.)\s+/u);
+  if (sourceFooter.test(clauses.at(-1) ?? "")) clauses.pop();
+  if (clauses.length !== 3) return false;
+  const observation = clauses.map(clause => warmedUp.exec(clause)).find(Boolean);
+  const backup = clauses.map(clause => namedBackup.exec(clause)).find(Boolean);
+  const scratch = clauses.map(clause => namedScratch.exec(clause)).find(Boolean);
+  if (!observation || !backup || !scratch) return false;
+
+  const clubId = (label: string) => Object.values(teamsInfo).find(team =>
+    [team.name, team.shortName, team.abbrev].some(name => name && normalizeIdentityName(name) === normalizeIdentityName(label)))?.id;
+  const opponentId = clubId(observation[3]!);
+  if (clubId(observation[2]!) !== row.team_id || !opponentId || opponentId === row.team_id) return false;
+
+  const subjects = [observation[1]!, backup[1]!, scratch[1]!].map(name => roster.players.filter(player =>
+    player.team_id === row.team_id && player.position === "G" && normalizeIdentityName(player.fullName) === normalizeIdentityName(name)));
+  return subjects.every(players => players.length === 1) && new Set(subjects.map(players => players[0]!.id)).size === 3
+    && Boolean(getTweetNewsCandidateSource(row, newsReportBlurb(body)).sourceUrl);
+}
+
 /** Mixed continuations need an editor until News can publish an independent, typed scratch. */
 function mixedStarterScratchReview(row: TweetNewsAutomationReviewRow, text: string, roster: TweetNewsRosterEvidence | null): boolean {
   if (row.parser_filter_status !== "accepted" || !row.team_id) return false;
@@ -595,6 +625,7 @@ function mixedStarterScratchReview(row: TweetNewsAutomationReviewRow, text: stri
   if (!scratch) return false;
   const scratchClause = new RegExp(scratch.regexes.join("|"), "iu");
   if (!scratchClause.test(normalizeForMatch(body))) return false;
+  if (mixedWarmupBackupScratchReview(row, body, roster)) return true;
   const retained = (row.metadata?.retainedInterpretation ?? row.metadata?.interpretation) as Partial<TweetInterpretation> | undefined;
   if (Array.isArray(retained?.events) && retained.events.some(event => event?.goalieObservationContinuation
     && event.kind === "goalie" && event.goalieRole === "starter" && event.state === "confirmed"

@@ -28,13 +28,6 @@ import {
 import { syncTweetPatternReviewItems } from "pages/api/v1/db/tweet-pattern-review";
 import adminOnly from "utils/adminOnlyMiddleware";
 
-type ExistingNewsItemPlayer = {
-  player_id: number | null;
-  player_name: string | null;
-  team_id: number | null;
-  role: string | null;
-};
-
 type ExistingNewsItemRow = {
   id: string;
   source_review_item_id: string | null;
@@ -42,6 +35,7 @@ type ExistingNewsItemRow = {
   published_at: string | null;
   metadata: Record<string, unknown> | null;
   original_tweet_id?: string | null;
+  updated_at?: string | null;
   source_tweet_id?: string | null;
   source_url?: string | null;
   tweet_url?: string | null;
@@ -54,15 +48,13 @@ type ExistingNewsItemRow = {
   category?: string | null;
   subcategory?: string | null;
   observed_at?: string | null;
-  /** Undefined when not loaded: the players are then rewritten. */
-  players?: ExistingNewsItemPlayer[];
 };
 
 /** The news_feed_items columns a run writes, read back so an unchanged card is not rewritten. */
 const EXISTING_NEWS_ITEM_COLUMNS = [
   "id", "source_review_item_id", "card_status", "published_at", "metadata", "original_tweet_id", "source_tweet_id",
   "source_url", "tweet_url", "source_label", "source_account", "team_id", "team_abbreviation", "headline", "blurb",
-  "category", "subcategory", "observed_at",
+  "category", "subcategory", "observed_at", "updated_at",
 ].join(", ");
 const EXISTING_FETCH_CHUNK = 100;
 
@@ -106,13 +98,8 @@ function parseString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-function getAutomationSource(
-  metadata: Record<string, unknown> | null,
-): string | null {
-  const automation = metadata?.automation;
-  if (!automation || typeof automation !== "object") return null;
-  const source = (automation as Record<string, unknown>).source;
-  return typeof source === "string" ? source : null;
+function isOrdinaryAutomaticCard(card: ExistingNewsItemRow): boolean {
+  return card.metadata?.ordinaryNewsWriteProtocol === "automatic_linked_v1" && card.card_status !== "archived";
 }
 
 function getAutomationMetadata(
@@ -130,19 +117,14 @@ function isConfirmedStarter(card: { category?: string | null; subcategory?: stri
 
 function canUpdateExistingNewsItem(args: {
   existing: ExistingNewsItemRow | null;
-  reprocess: boolean;
   candidate: { category: string; subcategory: string | null };
 }): boolean {
   if (!args.existing) return true;
   if (isConfirmedStarter(args.existing) || isConfirmedStarter(args.candidate)) return false;
-  if (args.reprocess) return true;
-  return (
-    getAutomationSource(args.existing.metadata) ===
-    "tweet_news_phrase_dictionary"
-  );
+  return isOrdinaryAutomaticCard(args.existing);
 }
 
-type AutomationReviewRow = TweetNewsAutomationReviewRow & { updated_at: string };
+type AutomationReviewRow = TweetNewsAutomationReviewRow & { updated_at: string; source_row_key: string; reviewed_at: string | null };
 
 async function fetchReviewRows(args: {
   supabase: any;
@@ -156,6 +138,7 @@ async function fetchReviewRows(args: {
       [
         "id",
         "source_account",
+        "source_row_key",
         "source_label",
         "source_handle",
         "author_name",
@@ -174,6 +157,7 @@ async function fetchReviewRows(args: {
         "enriched_text",
         "quoted_text",
         "review_status",
+        "reviewed_at",
         "reviewed_category",
         "reviewed_subcategory",
         "selected_highlights",
@@ -372,67 +356,7 @@ async function fetchExistingNewsItems(args: {
     rows.push(...((data ?? []) as ExistingNewsItemRow[]));
   }
 
-  const itemIds = rows.map((row) => row.id);
-  const playersByItem = new Map<string, ExistingNewsItemPlayer[]>(itemIds.map((id) => [id, []]));
-  for (let index = 0; index < itemIds.length; index += EXISTING_FETCH_CHUNK) {
-    const { data, error } = await args.supabase
-      .from("news_feed_item_players" as any)
-      .select("news_item_id, player_id, player_name, team_id, role")
-      .in("news_item_id", itemIds.slice(index, index + EXISTING_FETCH_CHUNK));
-    if (error) throw error;
-    for (const player of (data ?? []) as Array<ExistingNewsItemPlayer & { news_item_id: string }>) {
-      playersByItem.get(player.news_item_id)?.push(player);
-    }
-  }
-
-  return new Map(
-    rows
-      .filter((row) => row.source_review_item_id)
-      .map((row) => [row.source_review_item_id!, { ...row, players: playersByItem.get(row.id) ?? [] }]),
-  );
-}
-
-/** JSON with object keys sorted, so jsonb read back from Postgres compares equal to the object written. */
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value as Record<string, unknown>).sort()
-      .map((key) => `${JSON.stringify(key)}:${stableJson((value as Record<string, unknown>)[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value ?? null);
-}
-
-/** Card metadata without automation.generatedAt, which is the run's own clock and changes every run. */
-function comparableMetadata(metadata: Record<string, unknown> | null | undefined): string {
-  const automation = metadata?.automation;
-  if (!automation || typeof automation !== "object") return stableJson(metadata ?? null);
-  const { generatedAt: _generatedAt, ...rest } = automation as Record<string, unknown>;
-  return stableJson({ ...metadata, automation: rest });
-}
-
-function sameInstant(left: string | null | undefined, right: string | null | undefined): boolean {
-  if (!left || !right) return !left && !right;
-  return Date.parse(left) === Date.parse(right);
-}
-
-/** True when writing `payload` would leave the stored card as it is (updated_at aside). */
-export function newsItemPayloadUnchanged(existing: ExistingNewsItemRow, payload: Record<string, unknown>): boolean {
-  for (const [key, value] of Object.entries(payload)) {
-    if (key === "updated_at") continue;
-    const stored = (existing as unknown as Record<string, unknown>)[key];
-    if (key === "metadata") {
-      if (comparableMetadata(stored as Record<string, unknown> | null) !== comparableMetadata(value as Record<string, unknown> | null)) return false;
-    } else if (key === "observed_at" || key === "published_at") {
-      if (!sameInstant(stored as string | null, value as string | null)) return false;
-    } else if ((stored ?? null) !== (value ?? null)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function playerKeys(players: ExistingNewsItemPlayer[]): string {
-  return players.map((player) => [player.player_id, player.player_name, player.team_id, player.role].join("|")).sort().join("\n");
+  return new Map(rows.filter(row => row.source_review_item_id).map(row => [row.source_review_item_id!, row]));
 }
 
 export type PersistNewsItemAction = "inserted" | "updated" | "unchanged" | "duplicate_original" | "protected_existing" | "protected_review";
@@ -451,9 +375,10 @@ export async function persistAutomatedNewsItem(args: {
   validTeamIds: ReadonlySet<number>;
   nowIso: string;
   review?: AutomationReviewRow;
-}): Promise<{ itemId: string | null; action: PersistNewsItemAction }> {
+  attachAssignments?: boolean;
+}): Promise<{ itemId: string | null; action: PersistNewsItemAction; assignmentsSynced?: number }> {
   const starter = isConfirmedStarter(args.candidate);
-  if (args.existing && (starter || isConfirmedStarter(args.existing))) {
+  if (args.existing && (starter || isConfirmedStarter(args.existing) || !isOrdinaryAutomaticCard(args.existing))) {
     return { itemId: args.existing.id, action: "protected_existing" };
   }
   const originalSource = tweetPipelineFlags().publishing ? verifiedOriginalTweetUrl(args.candidate.sourceUrl) : null;
@@ -467,7 +392,7 @@ export async function persistAutomatedNewsItem(args: {
     const holder = await findOriginalHolder();
     if (holder && holder.id !== args.existing?.id) {
       const takeOver = !args.existing && !starter && !isConfirmedStarter(holder) && holder.card_status === "draft" && args.candidate.cardStatus === "published"
-        && getAutomationSource(holder.metadata) === "tweet_news_phrase_dictionary";
+        && isOrdinaryAutomaticCard(holder);
       if (!takeOver) return { itemId: holder.id, action: "duplicate_original" };
       args.existing = holder;
     }
@@ -501,6 +426,9 @@ export async function persistAutomatedNewsItem(args: {
     updated_at: args.nowIso,
   };
 
+  const reviewAssignments = args.attachAssignments && args.review?.review_status === "pending"
+    && (args.review.review_assignments ?? []).length === 0 ? args.candidate.reviewAssignments : [];
+
   if (starter && args.candidate.cardStatus === "published") {
     if (!args.review || !originalId || args.candidate.playerAssignments.length !== 1) {
       return { itemId: null, action: "protected_review" };
@@ -512,6 +440,7 @@ export async function persistAutomatedNewsItem(args: {
         updated_at: row.updated_at, review_text: row.review_text ?? null, raw_text: row.raw_text ?? null,
         enriched_text: row.enriched_text ?? null, quoted_text: row.quoted_text ?? null, metadata: row.metadata,
         team_id: row.team_id, team_abbreviation: row.team_abbreviation, source_created_at: row.source_created_at,
+        automatic_review_assignments: reviewAssignments,
       },
       p_card: { ...payload, source_url: originalSource, tweet_url: originalSource },
       p_players: args.candidate.playerAssignments.map(player => ({
@@ -520,73 +449,40 @@ export async function persistAutomatedNewsItem(args: {
     });
     if (error?.code === "PGRST202" || error?.code === "42883") return { itemId: null, action: "protected_review" };
     if (error) throw error;
-    return data as { itemId: string | null; action: PersistNewsItemAction };
+    return data as { itemId: string | null; action: PersistNewsItemAction; assignmentsSynced?: number };
   }
 
-  let itemId = args.existing?.id ?? null;
-  let action: PersistNewsItemAction = "updated";
-  if (args.existing && newsItemPayloadUnchanged(args.existing, payload)) {
-    action = "unchanged";
-  } else if (args.existing) {
-    const { error } = await args.supabase
-      .from("news_feed_items" as any)
-      .update(payload)
-      .eq("id", args.existing.id);
-    if (error?.code === "23505" && originalId) {
-      const holder = await findOriginalHolder();
-      if (holder) return { itemId: holder.id, action: "duplicate_original" };
-    }
-    if (error) throw error;
-  } else {
-    const { data, error } = await args.supabase
-      .from("news_feed_items" as any)
-      .insert({ ...payload, created_at: args.nowIso })
-      .select("id")
-      .single();
-    if (error?.code === "23505" && originalId) {
-      const winner = await args.supabase.from("news_feed_items").select("id").eq("original_tweet_id", originalId).single();
-      if (winner.error) throw winner.error;
-      return { itemId: winner.data.id, action: "duplicate_original" };
-    }
-    if (error) throw error;
-    itemId = data?.id ?? null;
-    action = "inserted";
+  const row = args.review;
+  if (!row?.updated_at || !row.source_row_key || row.metadata?.goalieNewsReviewCustody !== "source_only"
+    || row.review_status !== "pending") {
+    return { itemId: null, action: "protected_review" };
   }
-
-  if (!itemId) throw new Error("Unable to resolve saved news item id.");
-
-  const nextPlayers: ExistingNewsItemPlayer[] = args.candidate.playerAssignments.map((player) => ({
-    player_id: player.playerId,
-    player_name: player.playerName,
-    team_id: normalizeNewsTeamId(player.teamId, args.validTeamIds),
-    role: "subject",
-  }));
-  if (args.existing?.players && playerKeys(args.existing.players) === playerKeys(nextPlayers)) {
-    return { itemId, action };
-  }
-  if (action === "unchanged") action = "updated";
-
-  const { error: deleteError } = await args.supabase
-    .from("news_feed_item_players" as any)
-    .delete()
-    .eq("news_item_id", itemId);
-  if (deleteError) throw deleteError;
-
-  if (nextPlayers.length > 0) {
-    const { error: playerError } = await args.supabase
-      .from("news_feed_item_players" as any)
-      .insert(
-        nextPlayers.map((player) => ({
-          news_item_id: itemId,
-          ...player,
-          created_at: args.nowIso,
-          updated_at: args.nowIso,
-        })),
-      );
-    if (playerError) throw playerError;
-  }
-
-  return { itemId, action };
+  const existing = args.existing;
+  const { data, error } = await args.supabase.rpc("write_automatic_linked_news_v1", {
+    p_expected_review: {
+      id: row.id, updated_at: row.updated_at, review_status: row.review_status, reviewed_at: row.reviewed_at ?? null,
+      reviewed_category: row.reviewed_category ?? null, reviewed_subcategory: row.reviewed_subcategory ?? null,
+      notes: row.notes ?? null, review_assignments: row.review_assignments ?? null,
+      selected_highlights: row.selected_highlights ?? null, metadata: row.metadata,
+      source_row_key: row.source_row_key, source_created_at: row.source_created_at, team_id: row.team_id,
+      team_abbreviation: row.team_abbreviation, review_text: row.review_text, raw_text: row.raw_text,
+      enriched_text: row.enriched_text, quoted_text: row.quoted_text,
+    },
+    p_expected_existing: existing ? {
+      id: existing.id, source_review_item_id: existing.source_review_item_id, updated_at: existing.updated_at ?? null,
+      metadata: existing.metadata, card_status: existing.card_status, original_tweet_id: existing.original_tweet_id ?? null,
+      published_at: existing.published_at, category: existing.category ?? null, subcategory: existing.subcategory ?? null,
+    } : null,
+    p_card: payload,
+    p_players: args.candidate.playerAssignments.map(player => ({
+      player_id: player.playerId, player_name: player.playerName,
+      team_id: normalizeNewsTeamId(player.teamId, args.validTeamIds),
+    })),
+    p_review_assignments: reviewAssignments,
+  });
+  if (error?.code === "PGRST202" || error?.code === "42883") return { itemId: null, action: "protected_review" };
+  if (error) throw error;
+  return data as { itemId: string | null; action: PersistNewsItemAction; assignmentsSynced?: number };
 }
 
 export default withCronJobAudit(
@@ -605,7 +501,6 @@ export default withCronJobAudit(
       req.query.dryRun === undefined
         ? req.method === "GET" && isLocalDevRequest(req)
         : parseBooleanFlag(req.query.dryRun));
-    const reprocess = parseBooleanFlag(req.query.reprocess);
     const includeAmbiguous = req.query.includeAmbiguous
       ? parseBooleanFlag(req.query.includeAmbiguous)
       : true;
@@ -688,7 +583,6 @@ export default withCronJobAudit(
         if (
           !canUpdateExistingNewsItem({
             existing: existingByReviewItemId.get(entry.row.id) ?? null,
-            reprocess,
             candidate: entry.candidate,
           })
         ) {
@@ -752,7 +646,6 @@ export default withCronJobAudit(
     const writableCandidates = candidates.filter(({ row, candidate }) =>
       canUpdateExistingNewsItem({
         existing: existingByReviewItemId.get(row.id) ?? null,
-        reprocess,
         candidate,
       }),
     );
@@ -765,6 +658,7 @@ export default withCronJobAudit(
     let draftCount = 0;
     let assignmentsSynced = 0;
     let protectedStarterCount = 0;
+    let protectedOrdinaryCount = 0;
     const skippedExistingManual = candidates.length - writableCandidates.length;
     const sample = writableCandidates.slice(0, 12).map(({ candidate }) => ({
       ambiguityReason: getAutomationMetadata(candidate.metadata)
@@ -792,9 +686,12 @@ export default withCronJobAudit(
           validTeamIds,
           nowIso,
           review: row,
+          attachAssignments,
         });
+        const protectedStarter = isConfirmedStarter(candidate) && candidate.cardStatus === "published";
         if (result.action === "protected_review" || result.action === "protected_existing") {
-          protectedStarterCount += 1;
+          if (protectedStarter) protectedStarterCount += 1;
+          else protectedOrdinaryCount += 1;
           continue;
         }
         if (result.action === "inserted") insertedCount += 1;
@@ -802,43 +699,12 @@ export default withCronJobAudit(
         if (result.action === "unchanged") unchangedCount += 1;
         if (result.action === "duplicate_original") {
           duplicateOriginalCount += 1;
-          if (isConfirmedStarter(candidate)) continue;
+          continue;
         }
         if (candidate.cardStatus === "published") publishedCount += 1;
         if (candidate.cardStatus === "draft") draftCount += 1;
 
-        if (
-          attachAssignments &&
-          row.review_status === "pending" &&
-          row.updated_at &&
-          candidate.reviewAssignments.length > 0 &&
-          (row.review_assignments ?? []).length === 0
-        ) {
-          // Match the read version and the still-unreviewed row in a single write.
-          const { data: attached, error: assignmentError } = await req.supabase
-            .from("tweet_pattern_review_items" as any)
-            .update({
-              review_assignments: candidate.reviewAssignments,
-              selected_highlights: candidate.reviewAssignments.flatMap(
-                (assignment) => assignment.highlightPhrases,
-              ),
-              updated_at: new Date().toISOString(),
-            })
-            .eq("id", row.id)
-            .eq("updated_at", row.updated_at)
-            .eq("review_status", "pending")
-            .eq("review_assignments", "[]")
-            .eq("selected_highlights", "[]")
-            .is("reviewed_at", null)
-            .is("reviewed_category", null)
-            .is("reviewed_subcategory", null)
-            .is("notes", null)
-            .is("metadata->>answerKey", null)
-            .select("id");
-          if (assignmentError) throw assignmentError;
-          assignmentsSynced += (attached ?? []).length;
-        }
-
+        assignmentsSynced += result.assignmentsSynced ?? 0;
         const inferenceCompletion = pendingInferenceCompletions.get(row.id);
         if (inferenceCompletion) {
           await completeTweetNewsInference({
@@ -884,6 +750,7 @@ export default withCronJobAudit(
         draftCount,
         assignmentsSynced,
         protectedStarterCount,
+        protectedOrdinaryCount,
         inference: {
           enabled: inferenceEnabled,
           model: inferenceModel,
