@@ -1,3 +1,4 @@
+import { timestampMicros } from "lib/projections/evidenceTime";
 import { createHash } from "node:crypto";
 import type { ProtectedGoalieReadScope, ProjectionReport } from "lib/sources/projectedLineups";
 import { reportedNamedGoalieBackupPair } from "lib/sources/reportedGoalieStart";
@@ -62,7 +63,28 @@ function onlyGeneratedSkaterSuggestions(row: PairReviewRow, report: ProjectionRe
   });
 }
 
-function decision(row: PairReviewRow, report: ProjectionReport, scope: ProtectedGoalieReadScope, asOf: number): { at: number; permits: boolean } | null {
+function clubBulletinBody(row: PairReviewRow, report: ProjectionReport) {
+  const original = report.provenance?.originalTweetId;
+  const author = report.originalUrl?.split("/")[3]?.toLowerCase();
+  if (!original || !author) return false;
+  const normalize = (value: string) => value.trim().replace(/^RT @([A-Za-z0-9_]{1,15}):[ \t]*/i,
+    (prefix, handle: string) => handle.toLowerCase() === author ? "" : prefix)
+    .replace(/\s+(?:https?:\/\/t\.co\/|pic\.twitter\.com\/)\w+$/iu, "").trim();
+  const bodies = row.tweet_id === original ? [row.review_text, row.raw_text, row.enriched_text]
+    : row.quoted_tweet_id === original ? [row.quoted_text] : [];
+  return bodies.some(body => body && normalize(body) === normalize(report.text));
+}
+
+function matchingClubSuggestion(row: PairReviewRow, report: ProjectionReport) {
+  const starter = report.interpretation.events?.find(event => event.goalieClubMatchup);
+  return !!starter && row.review_status === "pending" && row.metadata?.goalieNewsReviewCustody === "source_only"
+    && row.team_id === report.teamId && clubBulletinBody(row, report) && !!row.review_assignments?.length
+    && row.review_assignments.every(claim => claim.id === "auto-goalie-start-confirmed" && claim.ruleId === "goalie-start-confirmed"
+      && claim.category === "GOALIE START" && claim.subcategory === "CONFIRMED STARTER"
+      && claim.playerIds?.length === 1 && claim.playerIds[0] === starter.playerId);
+}
+
+function decision(row: PairReviewRow, report: ProjectionReport, scope: ProtectedGoalieReadScope, asOf: number, matched: Map<string, bigint>): { at: number; permits: boolean } | null {
   const original = report.provenance?.originalTweetId;
   const at = Date.parse(row.reviewed_at ?? "");
   const created = Date.parse(row.created_at);
@@ -72,7 +94,7 @@ function decision(row: PairReviewRow, report: ProjectionReport, scope: Protected
   const direct = row.tweet_id === original;
   const quoted = row.quoted_tweet_id === original;
   if (!direct && !quoted) return null;
-  const exact = direct ? [row.review_text, row.raw_text, row.enriched_text].some(text => sameText(text, report.text))
+  const exact = report.interpretation.events?.some(event => event.goalieClubMatchup) ? clubBulletinBody(row, report) : direct ? [row.review_text, row.raw_text, row.enriched_text].some(text => sameText(text, report.text))
     : sameText(row.quoted_text, report.text);
   const answer = readAnswerKeyRecord(row.metadata);
   const answerText = answer?.input.text;
@@ -93,15 +115,15 @@ function decision(row: PairReviewRow, report: ProjectionReport, scope: Protected
   const directPriorKey = bodyDrift && direct && answer && typeof answerText === "string"
     && sameText(answerText, combined) && answer.textSha256 === stamp(answerText) && answer.tweetId === original;
   const events = report.interpretation.events ?? [];
-  const continuation = events.find(event => event.goalieObservationContinuation);
+  const singleStarter = events.find(event => event.goalieObservationContinuation || event.goalieClubMatchup);
   const standalone = Boolean(report.interpretation.clubGoalieGraphic) || reportedNamedGoalieBackupPair(report.text)?.standalone === true
-    || Boolean(continuation && !events.some(event => event.kind !== "goalie"));
+    || Boolean(singleStarter && !events.some(event => event.kind !== "goalie"));
   const claims = row.review_assignments ?? [];
   const goalieClaims = claims.filter(claim => claim.category === "GOALIE START");
   const onGoalies = (pinned || directPriorKey) && ((answer.expected.goalies?.length ?? 0) > 0
     || answer.expected.category === "GOALIE START" || answer.parsed.category === "GOALIE START");
-  const onStarter = continuation && (claims.some(claim => claim.playerIds?.includes(continuation.playerId))
-    || !!(pinned || directPriorKey) && answer?.expected.players?.some(player => player.playerId === continuation.playerId));
+  const onStarter = singleStarter && (claims.some(claim => claim.playerIds?.includes(singleStarter.playerId))
+    || !!(pinned || directPriorKey) && answer?.expected.players?.some(player => player.playerId === singleStarter.playerId));
   const knownOtherOnly = !standalone && !onGoalies && !onStarter && !goalieClaims.length
     && row.reviewed_category && row.reviewed_category !== "GOALIE START";
   if (!Number.isFinite(created) || !Number.isFinite(updated) || updated < created || updated > asOf) {
@@ -111,7 +133,9 @@ function decision(row: PairReviewRow, report: ProjectionReport, scope: Protected
   if (row.review_status === "pending") {
     const metadata = row.metadata;
     const sourceOnly = metadata?.goalieNewsReviewCustody === "source_only" && exact;
-    const machineSuggestions = sourceOnly && !standalone && onlyGeneratedSkaterSuggestions(row, report);
+    const receiptedClubSuggestion = matched.has(row.id) && matched.get(row.id) === timestampMicros(row.updated_at)
+      && matchingClubSuggestion(row, report);
+    const machineSuggestions = sourceOnly && (receiptedClubSuggestion || !standalone && onlyGeneratedSkaterSuggestions(row, report));
     const editorialFields = row.reviewed_at != null || row.reviewed_category != null || row.reviewed_subcategory != null
       || row.notes != null || metadata?.answerKey != null
       || !machineSuggestions && (!!row.review_assignments?.length || !!row.selected_highlights?.length);
@@ -131,16 +155,16 @@ function decision(row: PairReviewRow, report: ProjectionReport, scope: Protected
       ? { at, permits: false } : null;
   }
   const goalies = report.interpretation.events?.filter(event => event.goalieNamedBackupPair) ?? [];
-  const starter = continuation?.playerId ?? goalies.find(event => event.goalieRole === "starter")?.playerId;
+  const starter = singleStarter?.playerId ?? goalies.find(event => event.goalieRole === "starter")?.playerId;
   const backup = goalies.find(event => event.goalieRole === "backup")?.playerId;
-  if (!starter || (!continuation && !backup)) return { at, permits: false };
+  if (!starter || (!singleStarter && !backup)) return { at, permits: false };
   if (pinned && Math.floor(Date.parse(answer.labeledAt) / 1000) === Math.floor(at / 1000)) {
     const expected = answer.expected;
     const slots = expected.goalies ?? [];
     if (!onGoalies) return (onStarter || standalone && answer.verdict === "wrong") ? { at, permits: false } : null;
     const game = expected.game;
     const opponent = scope.game.homeTeamId === report.teamId ? scope.game.awayTeamId : scope.game.homeTeamId;
-    const permits = slots[0]?.playerId === starter && (continuation ? slots.length === 1 : slots.length === 2 && slots[1]?.playerId === backup)
+    const permits = slots[0]?.playerId === starter && (singleStarter ? slots.length === 1 : slots.length === 2 && slots[1]?.playerId === backup)
       && expected.category === "GOALIE START" && expected.subcategory === "CONFIRMED STARTER"
       && (expected.teamId === undefined || expected.teamId === report.teamId)
       && (expected.context == null || expected.context === "game" || expected.context === "warmup")
@@ -165,7 +189,7 @@ function decision(row: PairReviewRow, report: ProjectionReport, scope: Protected
  * quote siblings attached by the exact indexed quoted source ID.
  */
 export async function withheldProtectedGoalieReports(supabase: any, reports: ProjectionReport[], lineage: ProjectionReport[], scope: ProtectedGoalieReadScope) {
-  const candidates = reports.filter(report => report.interpretation.events?.some(event => event.goalieNamedBackupPair || event.goalieObservationContinuation));
+  const candidates = reports.filter(report => report.interpretation.events?.some(event => event.goalieNamedBackupPair || event.goalieObservationContinuation || event.goalieClubMatchup));
   const withheld = new Set<string>();
   if (!candidates.length) return withheld;
   const byOriginal = new Map<string, Set<string>>();
@@ -191,9 +215,35 @@ export async function withheldProtectedGoalieReports(supabase: any, reports: Pro
       .in("review_status", ["pending", "reviewed", "ignored"]).lte("created_at", scope.asOf)
       .order("id").limit(MAX_REVIEW_ROWS + 1);
     if (error || !Array.isArray(data) || data.length > MAX_REVIEW_ROWS) throw new Error("Incomplete goalie source review");
+    const rows = data as PairReviewRow[];
+    const targets = rows.filter(row => candidates.some(report => matchingClubSuggestion(row, report))).map(row => row.id);
+    const matched = new Map<string, bigint>();
+    if (targets.length) {
+      try {
+        const result = await supabase.from("matched_goalie_lineup_news_suggestions_v1").select("review_id,review_updated_at")
+          .in("review_id", targets).limit(targets.length + 1);
+        if (!result.error && Array.isArray(result.data) && result.data.length <= targets.length) {
+          for (const row of result.data) {
+            const revision = timestampMicros(row.review_updated_at ?? "");
+            if (revision == null || !targets.includes(row.review_id) || matched.has(row.review_id)) {
+              matched.clear();
+              break;
+            }
+            matched.set(row.review_id, revision);
+          }
+        }
+      } catch {
+        // Only this suggestion-dependent exception fails closed.
+        matched.clear();
+      }
+    }
     for (const report of candidates) {
       if (!byOriginal.has(report.provenance?.originalTweetId ?? "")) continue;
-      const decisions = (data as PairReviewRow[]).flatMap(row => decision(row, report, scope, at) ?? []);
+      if (report.interpretation.events?.some(event => event.goalieClubMatchup) && !rows.some(row => clubBulletinBody(row, report))) {
+        withheld.add(report.key);
+        continue;
+      }
+      const decisions = rows.flatMap(row => decision(row, report, scope, at, matched) ?? []);
       const newest = Math.max(...decisions.map(record => record.at));
       if (decisions.some(record => record.at === newest && !record.permits)) withheld.add(report.key);
     }

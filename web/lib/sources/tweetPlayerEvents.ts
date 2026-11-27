@@ -39,6 +39,7 @@ export type TweetPlayerEvent = {
   goalieRole?: "starter" | "backup";
   goalieNamedBackupPair?: true;
   goalieObservationContinuation?: true;
+  goalieClubMatchup?: true;
   effectiveDate?: string | null;
   /** Literal relative day. Calendar resolution requires original time and dated membership. */
   availabilityScope?: "game" | "unspecified";

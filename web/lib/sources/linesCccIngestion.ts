@@ -1,7 +1,8 @@
+import { compareInterpretationVersions } from "./interpretationVersion";
 import { reportedWarmupMatchup, warmupTeamLabelMatches } from "./reportedWarmupMatchup";
 import { reportedNamedGoalieBackupPair } from "./reportedGoalieStart";
 import { taggedGameTimeDecision } from "./reportedGameTimeDecision";
-import { AHL_CLUB_NAMES, bulletinNamesClub, readClubMedicalBulletin } from "./clubMedicalBulletin";
+import { AHL_CLUB_NAMES, bulletinNamesClub, datedClubByline, readClubMedicalBulletin } from "./clubMedicalBulletin";
 import { requiresRelativeGameDateReview } from "./tweetInterpretation";
 import { tweetPublicationFromUrl } from "./tweetPublicationTime";
 export { tweetPublicationFromUrl };
@@ -2217,6 +2218,7 @@ export function buildLinesCccSourceFromIftttEvent(args: TweetRosterContext & {
   };
 
   reviewDatedLineupReturn(source, args.teams, rosterEntries, args.gameIdByTeamId);
+  bindClubStarterBulletin(source, args);
 
   return {
     ...source,
@@ -2225,6 +2227,46 @@ export function buildLinesCccSourceFromIftttEvent(args: TweetRosterContext & {
       ...buildPrimaryTextMetadata(source),
     },
   };
+}
+
+/** An authenticated club's single-starter bulletin can name its opponent in a compound matchup tag. */
+function bindClubStarterBulletin(source: ParsedLinesCccSource, args: TweetRosterContext & {
+  teams: TeamDirectoryEntry[]; gameIdByTeamId?: Map<number, number>;
+}) {
+  const team = source.team;
+  const reading = source.metadata?.interpretation as TweetInterpretation | undefined;
+  if (!team || !source.gameId || source.nhlFilterStatus !== "accepted" || reading?.context !== "game"
+    || reading.lineContext?.phase !== "pregame" || reading.events?.length !== 1) return;
+  const event = reading.events[0]!;
+  if (event.kind !== "goalie" || event.goalieRole !== "starter" || event.teamId !== team.id || event.state !== "confirmed"
+    || event.modality !== "affirmative" || event.reviewReason || event.observation || event.effectiveDate || event.resolutionBasis !== "full_name") return;
+  const text = getPrimaryTextForSource(source);
+  const heading = /^(?:RT @([A-Za-z0-9_]{1,15}):\s*)?Lineup update for #([A-Z]{2,3})vs([A-Z]{2,3}):[ \t]+([^.!?\n]+\.)(?:\s+(?:https?:\/\/t\.co\/|pic\.twitter\.com\/)\w+)?\s*$/iu.exec(text);
+  if (!heading || heading[2]!.toUpperCase() !== team.abbreviation || heading[4] !== event.evidence.text
+    || text.slice(event.evidence.start, event.evidence.end) !== heading[4]
+    || ![event.playerName + " gets the start in net.", event.playerName + " gets the start between the pipes.",
+      event.playerName + " gets the nod in net."].includes(heading[4])) return;
+  const posted = normalizeTweetPostedAt(args.inferencePublishedAt);
+  if (!posted || source.tweetPostedAt !== posted || easternReportDate(posted) !== source.snapshotDate
+    || reading.identityContext?.basis !== "publication_roster" || reading.identityContext.sourcePublishedAt !== posted
+    || !source.observedAt || !(Date.parse(source.observedAt) >= Date.parse(posted))) return;
+  const roster = args.inferenceRosterByTeam?.get(team.id);
+  const players = roster?.filter(player => player.fullName === event.playerName && player.position === "G");
+  if (players?.length !== 1 || players[0]!.playerId !== event.playerId) return;
+  const attribution = tweetClaimAttribution(source);
+  const quote = source.primaryTextSource === "quoted_oembed";
+  const clocks = quote ? verifiedFxRelayQuoteClocks(source, text) : null;
+  if (quote && (!clocks || clocks.originalPublishedAt !== posted || clocks.originalIdentity !== attribution.originalTweetId)) return;
+  const original = quote ? source.quotedTweetUrl : verifiedFxSnapshotUrl(source);
+  if (!original || attribution.status !== "resolved" || original.toLowerCase() !== attribution.originalUrl?.toLowerCase()) return;
+  const handle = new URL(original).pathname.split("/")[1]!.toLowerCase();
+  if (!datedClubByline(handle, team.name, team.abbreviation, posted) || heading[1] && heading[1].toLowerCase() !== handle) return;
+  const sides = boundGameTeamIds(team, args.gameIdByTeamId);
+  const opponent = args.teams.find(other => other.id !== team.id && sides?.includes(other.id));
+  if (!opponent || args.gameIdByTeamId?.get(team.id) !== source.gameId || opponent.abbreviation !== heading[3]!.toUpperCase()) return;
+  const version = compareInterpretationVersions(reading.version, "2026-11-27.3") >= 0 ? reading.version : "2026-11-27.3";
+  source.metadata = { ...source.metadata, interpretation: { ...reading, version,
+    events: [{ ...event, goalieClubMatchup: true, effectiveDate: source.snapshotDate, times: { ...event.times, reference: source.snapshotDate } }] } };
 }
 
 /** Retain only the exact goalie relation attested by the selected native source. */
@@ -2394,6 +2436,7 @@ export function refreshLinesCccSourceFromPrimaryText(args: TweetRosterContext & 
   };
 
   reviewDatedLineupReturn(refreshedSource, args.teams, rosterEntries, args.gameIdByTeamId);
+  bindClubStarterBulletin(refreshedSource, args);
   retainNamedGoalieBackupPair(refreshedSource, args);
 
   return {

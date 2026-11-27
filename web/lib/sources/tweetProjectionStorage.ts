@@ -593,7 +593,14 @@ export async function fetchTweetProjectionReports(supabase: any, args: { teamId?
     const stored = timestampMicros(row.created_at ?? "");
     return stored == null || readAt == null || stored <= readAt;
   };
-  const readableRows = args.internal ? rows : rows.filter(recordedByRead);
+  const readableRows = args.internal ? rows : rows.filter(row => {
+    if (!row.payload.interpretation.events?.some(event => event.goalieClubMatchup)) return recordedByRead(row);
+    const created = timestampMicros(row.created_at ?? "");
+    const received = timestampMicros(row.payload.receivedAt);
+    const interpreted = timestampMicros(row.payload.interpretedAt ?? "");
+    return readAt != null && created != null && received != null && interpreted != null
+      && received <= interpreted && interpreted <= readAt && created <= readAt && received <= created;
+  });
   const reports = readableRows.map(({ payload }) => payload).sort((a, b) => Date.parse(b.interpretedAt ?? b.receivedAt) - Date.parse(a.interpretedAt ?? a.receivedAt)
     || a.key.localeCompare(b.key));
   // Publication must read the requested exact key and its own retained lineage.
@@ -682,8 +689,10 @@ export async function fetchTweetProjectionReports(supabase: any, args: { teamId?
   const scope = hasSelectedGoalie && selected?.loadActualStart
     ? { ...selected, game: { ...selected.game, actualStart: await selected.loadActualStart() } } : selected;
   const publicReports = visible.map(report => publicProjectionReport(report, scope, eligibleClocks.get(report.key)));
-  if (!scope) return publicReports;
-  const eligible = new Set(publicReports.filter(hasProtectedGoalieClaim)
+  if (!scope) return publicReports.map(report => report.interpretation.events?.some(event => event.goalieClubMatchup)
+    ? { ...report, interpretation: { ...report.interpretation, events: report.interpretation.events.filter(event => !event.goalieClubMatchup) } }
+    : report);
+  const eligible = new Set(publicReports.filter(report => hasProtectedGoalieClaim(report) || report.interpretation.events?.some(event => event.goalieClubMatchup))
     .map(report => report.key));
   const held = await withheldProtectedGoalieReports(supabase, visible.filter(report => eligible.has(report.key)), reports, scope);
   return publicReports.map(report => held.has(report.key) ? {
@@ -691,7 +700,7 @@ export async function fetchTweetProjectionReports(supabase: any, args: { teamId?
     ...(report.verifiedClubGoalieGraphic ? { verifiedClubGoalieGraphic: undefined } : {}),
     interpretation: {
       ...report.interpretation,
-      events: report.interpretation.events?.filter(event => !event.goalieNamedBackupPair && !event.goalieObservationContinuation),
+      events: report.interpretation.events?.filter(event => !event.goalieNamedBackupPair && !event.goalieObservationContinuation && !event.goalieClubMatchup),
     },
   } : report);
 }
