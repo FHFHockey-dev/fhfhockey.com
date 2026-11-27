@@ -249,6 +249,21 @@ function ClaimRow({ claim, games, selectedGameId }: { claim: LineClaim; games: L
 
 function captureTime(claims: LineClaim[]): number { return Date.parse(claims[0]!.time.originalPublishedAt ?? claims[0]!.time.ingestedAt) || 0; }
 
+function sourceOrderedUpdates(group: LineClaim[]): LineClaim[] {
+  if (group.length < 2) return group;
+  const first = group[0]!;
+  const positions = new Map<LineClaim, number>();
+  for (const claim of group) {
+    const span = claim.unit?.evidence?.[0];
+    if (claim.kind !== "iga" || claim.text !== first.text || claim.version !== first.version
+      || claim.time.interpretedAt !== first.time.interpretedAt || !span?.text
+      || !Number.isInteger(span.start) || !Number.isInteger(span.end) || span.start < 0
+      || span.end > claim.text.length || claim.text.slice(span.start, span.end) !== span.text) return group;
+    positions.set(claim, span.start);
+  }
+  return [...group].sort((a, b) => positions.get(a)! - positions.get(b)!);
+}
+
 /** Interpreted reports. Every report renders; the panel scrolls instead of paging. */
 function UpdateList({ team, games, selectedGameId }: { team: GameTeamLines; games: LineGame[]; selectedGameId: number | null }) {
   const [history, setHistory] = useState(false);
@@ -278,7 +293,7 @@ function UpdateList({ team, games, selectedGameId }: { team: GameTeamLines; game
         const claim = group[0]!;
         return <li key={claim.captureId} className={styles.report}>
           <p className={styles.itemTitle}><Source claim={claim} /> <ClaimTime claim={claim} /></p>
-          {group.map((item) => <ClaimRow key={item.id} claim={item} games={games} selectedGameId={selectedGameId} />)}
+          {sourceOrderedUpdates(group).map((item) => <ClaimRow key={item.id} claim={item} games={games} selectedGameId={selectedGameId} />)}
           {/* Arrival time only adds information when it differs from the post time shown above. */}
           {(!claim.time.originalPublishedAt || formatTime(claim.time.originalPublishedAt) !== formatTime(claim.time.ingestedAt))
             && <p className={styles.muted}>Received {formatTime(claim.time.ingestedAt)}</p>}
