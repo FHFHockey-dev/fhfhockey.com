@@ -105,6 +105,21 @@ describe("decision producer through the processor", () => {
     expect(db.tables.line_claim_revisions![0]!.payload).toMatchObject({ gameId: game.id, context: "warmup",
       binding: { status: "bound" }, kind: "entry" });
   });
+  it("binds a named away warmup only at the unique home opponent", () => {
+    const roadGame = { ...game, homeTeamId: BOS, homeAbbreviation: "BOS", awayTeamId: BUF, awayAbbreviation: "BUF" };
+    function binding(label: string, matchup: LineGame) {
+      const source = warmupSource(warmup.replace("before facing Bruins", "at " + label));
+      const receipt = produceLineEvidence(source, source.metadata.testReport, [matchup]);
+      return receipt.context.claimEvidence!["es_forward:1:main"]!.decisionEvidence?.binding;
+    }
+    for (const label of ["Bruins", "Boston"]) {
+      expect(binding(label, roadGame)).toContainEqual(expect.objectContaining({ text: "lines in warmups at " + label }));
+      expect(binding(label, game)).toEqual([]);
+    }
+    for (const label of ["practice", "home", "New York", "Sabres", "Rangers practice"]) {
+      expect(binding(label, roadGame)).toEqual([]);
+    }
+  });
   it("holds late arrivals, date or team conflicts, unknown clocks and non-unique matchups", () => {
     const check = (input: ReturnType<typeof warmupSource>, games = [game]) =>
       produceLineEvidence(input, input.metadata.testReport, games).context.claimEvidence!["es_forward:1:main"]!.decisionEvidence?.binding;

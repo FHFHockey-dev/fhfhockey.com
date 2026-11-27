@@ -106,6 +106,7 @@ function bindWarmupMatchup(args: {
 
   const opponents = games.filter(game => game.homeTeamId === teamId || game.awayTeamId === teamId).filter(game => {
     const home = game.homeTeamId === teamId;
+    if (heading.away && home) return false;
     const opponentId = home ? game.awayTeamId : game.homeTeamId;
     const club = Object.values(teamsInfo).find(team => team.id === opponentId);
     return warmupTeamLabelMatches(heading.opponent, club?.name, club?.shortName, home ? game.awayAbbreviation : game.homeAbbreviation);
