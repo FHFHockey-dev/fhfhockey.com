@@ -375,7 +375,10 @@ export function extractTweetPlayerEvents(args: {
     const expectation = !preservesReturnHedge && first === last ? reportedLineupExpectation(args.text, start, mentionEnd) : null;
     const omission = first === last && player.position !== "G" && player.teamId && args.publishedAt
       ? reportedLineupOmission(args.text, start, mentionEnd) : null;
-    const medicalText = withoutLineupOmission(text);
+    // These phrases name roster transactions. Keep the original evidence available for any separate medical statement.
+    const medicalText = withoutLineupOmission(text)
+      .replace(/\binjury[ -]conditioning (?:loan|assignment)\b/gi, "")
+      .replace(/\bactivated from (?:the )?(?:injured reserve|IR)\b(?=\s+and (?:loaned|assigned|sent)\b)/gi, "");
     if (omission) {
       events.push({ playerId: player.playerId, playerName: player.fullName, kind: "participation",
         state: omission.tentative ? "unknown" : "ruled_out", availability: omission.tentative ? "uncertain" : "out",

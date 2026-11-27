@@ -1684,3 +1684,18 @@ it("reserves the first defense row after F4 when one player is unresolved", () =
   const prose = "Kirby Dach joins #RedWings for practice. He’ll make his Wings debut tomorrow at home against the Canucks at 7:30 on @WatchDSN";
   expect(interpretTweetUnits(prose, roster).units).toEqual([]);
 });
+
+it("retains an independent medical claim when a player is assigned to an affiliate", () => {
+  const players = [{ playerId: 8476456, teamId: 20, fullName: "Jonathan Huberdeau", lastName: "Huberdeau", position: "L" }];
+  const read = (text: string) => extractTweetPlayerEvents({ text, players, publishedAt: "2026-11-23T19:17:50Z" });
+  for (const text of [
+    "Jonathan Huberdeau has been assigned to the Wranglers on an Injury Conditioning Loan.",
+    "Jonathan Huberdeau has been activated from injured reserve and loaned to Bakersfield.",
+    "The league extended Jonathan Huberdeau’s AHL injury conditioning loan.",
+  ]) expect(read(text)).toEqual([]);
+  const mixed = "Jonathan Huberdeau suffered a hip injury during his injury conditioning loan.";
+  const [event] = read(mixed);
+  expect(event).toMatchObject({ playerId: 8476456, kind: "injury", state: "new_injury", evidence: { text: mixed } });
+  expect(read("Jonathan Huberdeau remains out with a hip injury.")[0]).toMatchObject({ kind: "injury", availability: "out" });
+  expect(read("Jonathan Huberdeau was placed on injured reserve.")[0]).toMatchObject({ kind: "injury", availability: "out" });
+});
