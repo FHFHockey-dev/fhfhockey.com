@@ -92,6 +92,30 @@ describe("tweet news automation", () => {
   });
   afterEach(() => vi.unstubAllEnvs());
 
+  it("labels attributed skater warmups independently of a game and preserves other sessions and editor choices", () => {
+    const body = "\n\nGuentzel-Point-Kucherov\nHedman-McDonagh";
+    const units = [{ situation: "es_forward", complete: true }, { situation: "es_defense", complete: true }];
+    const rowFor = (heading: string, retained = units, context = "warmup") => buildRow({
+      review_text: heading + body, parser_classification: "lineup",
+      metadata: { retainedInterpretation: { lineContext: { context }, units: retained } },
+    });
+    const label = (row: TweetNewsAutomationReviewRow) => buildTweetNewsAutomationCandidate({row,players})?.subcategory;
+    const from = "RT @reporter: a look at the #Bolts lines and D pairings from warmups:";
+    const away = "Lightning warm-up line rushes 11/19 @ #GoAvsGo:";
+    for (const heading of [from, away]) expect(label(rowFor(heading))).toBe("WARMUP LINES");
+    for (const row of [rowFor(from, []), rowFor(from, units, "practice"), rowFor(from.replace("Bolts","Sabres")),
+      rowFor(away.replace("#GoAvsGo", "New York")), rowFor(away.replace("#GoAvsGo", "#GoBolts")),
+      rowFor("I think the Lightning warm-up line rushes 11/19 @ #GoAvsGo:"),
+      rowFor("Lightning lines from warmups yesterday:"), rowFor("Lightning practice lines before warmups:"),
+      rowFor(from, units.slice(0,1))]) expect(label(row)).not.toBe("WARMUP LINES");
+    const editor = rowFor(from);
+    editor.review_status = "reviewed";
+    editor.review_assignments = [{ id: "saved", category: "LINE COMBINATION", subcategory: "PRACTICE LINES",
+      playerIds: [], playerNames: [], highlightPhrases: [], notes: null }];
+    expect(label(editor)).toBe("PRACTICE LINES");
+  });
+
+
   it("uses the evidenced warmup label when the same original also matches generic line rushes", () => {
     const lineup = "\n\nGuentzel-Point-Kucherov\nHedman-McDonagh";
     const candidate = (heading: string) => buildTweetNewsAutomationCandidate({

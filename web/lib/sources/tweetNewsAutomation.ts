@@ -1,4 +1,4 @@
-import { reportedWarmupMatchup } from "./reportedWarmupMatchup";
+import { reportedSkaterWarmupTeam, reportedWarmupMatchup } from "./reportedWarmupMatchup";
 import { timestampMicros } from "lib/projections/evidenceTime";
 import { reportedPracticeDepth } from "./reportedPracticeDepth";
 import type { TweetInterpretation } from "./tweetInterpretation";
@@ -665,6 +665,18 @@ function buildAutomationContext(args: {
   const placements = moves.filter(m => m.move === "placed_on_ir");
   const exclusionRuleId = matchesExclusion(text, placements.length > 0);
   const phraseMatches = matchTweetNewsPhrases(text);
+  const units = interpretation?.units;
+  if (args.row.review_status === "pending" && !manualAssignments.length && args.row.team_id != null
+    && interpretation?.lineContext?.context === "warmup" && Array.isArray(units)
+    && units.some(unit => unit?.complete && unit.situation === "es_forward")
+    && units.some(unit => unit?.complete && unit.situation === "es_defense")
+    && reportedSkaterWarmupTeam(text) === args.row.team_id) {
+    for (const match of phraseMatches) {
+      if (match.ruleId === "line-combination-forward-lines" || match.ruleId === "line-combination-practice-warmup") {
+        match.subcategory = "WARMUP LINES";
+      }
+    }
+  }
   const matchedPlayers = roster?.players ?? resolveMentionedPlayers({
     row: args.row,
     players: args.players,
@@ -758,7 +770,7 @@ export function buildTweetNewsAutomationCandidate(args: {
       ? context.manualAssignments
       : context.ruleAssignments;
   const selected = choosePrimaryAssignment(reviewAssignments);
-  const primaryAssignment = !context.manualAssignments.length && selected?.ruleId === "line-combination-forward-lines"
+  const primaryAssignment = !context.manualAssignments.length && selected?.ruleId === "line-combination-forward-lines" && selected.subcategory !== "WARMUP LINES"
     ? reviewAssignments.find(assignment => assignment.ruleId === "line-combination-practice-warmup"
         && assignment.subcategory === "WARMUP LINES" && assignment.autoPublish === selected.autoPublish
         && assignment.confidence === selected.confidence) ?? selected

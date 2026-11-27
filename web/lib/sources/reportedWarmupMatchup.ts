@@ -11,6 +11,17 @@ function matchupClub(label: string) {
   return matches.length === 1 ? matches[0] : null;
 }
 
+/** These headings establish a lineup's session without supplying game-binding authority. */
+export function reportedSkaterWarmupTeam(text: string): number | null {
+  const firstLine = text.split(/\r?\n/, 1)[0]!.trim().replace(/^RT @[\w]{1,15}:\s+/i, "");
+  const fromWarmups = /^(?:a look at (?:the )?)?(#?[\p{L}\p{N} ]+?) lines(?: and (?:D|defense) pair(?:s|ings))? (?:in|from|during) warm[- ]?ups?[:.]?$/iu.exec(firstLine);
+  if (fromWarmups) return matchupClub(fromWarmups[1]!)?.id ?? null;
+  const datedRushes = /^(#?[\p{L}\p{N} ]+?) warm[- ]?up line rushes \d{1,2}\/\d{1,2} @ (#?[\p{L}\p{N} ]+?)[:.]?$/iu.exec(firstLine);
+  if (!datedRushes) return null;
+  const subject = matchupClub(datedRushes[1]!), opponent = matchupClub(datedRushes[2]!);
+  return subject && opponent && subject.id !== opponent.id ? subject.id : null;
+}
+
 function versusWarmup(text: string) {
   const firstLine = text.split(/\r?\n/, 1)[0]!;
   const heading = /^(?:RT @[\w]{1,15}:[ \t]+)?(#?[\p{L}\p{N} ]+?) ((?:line(?:s| rushes)? in warm[- ]?ups?|warm[- ]?up lines(?: and pairings)?) (?:vs\.?|versus) (?:the )?(#?[\p{L}\p{N} ]+?))(?:[ \t]+@[\w]{1,15})?[:.]?[ \t]*$/iu.exec(firstLine);
