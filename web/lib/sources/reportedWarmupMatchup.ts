@@ -1,9 +1,31 @@
-import { teamsInfo } from "lib/teamsInfo";
+import { NHL_TEXT_HINTS, teamHashtagsByAbbreviation, teamsInfo } from "lib/teamsInfo";
+
+// Match complete labels so a second club or an ambiguous city keeps the heading unresolved.
+function matchupClub(label: string) {
+  const key = label.replace(/^#/, "").toLowerCase();
+  const matches = Object.values(teamsInfo).filter(club =>
+    warmupTeamLabelMatches(label, club.name, club.shortName, club.abbrev, club.location)
+    || NHL_TEXT_HINTS[key] === club.abbrev
+    || (club.abbrev === "TOR" && key === "leafs")
+    || teamHashtagsByAbbreviation[club.abbrev]?.some(tag => tag.toLowerCase() === label.toLowerCase()));
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function versusWarmup(text: string) {
+  const firstLine = text.split(/\r?\n/, 1)[0]!;
+  const heading = /^(?:RT @[\w]{1,15}:[ \t]+)?(#?[\p{L}\p{N} ]+?) ((?:line(?:s| rushes)? in warm[- ]?ups?|warm[- ]?up lines(?: and pairings)?) (?:vs\.?|versus) (?:the )?(#?[\p{L}\p{N} ]+?))(?:[ \t]+@[\w]{1,15})?[:.]?[ \t]*$/iu.exec(firstLine);
+  if (!heading) return null;
+  const subject = matchupClub(heading[1]!), opponent = matchupClub(heading[3]!);
+  if (!subject || !opponent || subject.id === opponent.id) return null;
+  const matched = heading[2]!, start = firstLine.indexOf(matched, heading[0].indexOf(heading[1]!)+heading[1]!.length);
+  return { subject: subject.shortName, opponent: opponent.shortName, away: false,
+    span: { start, end: start + matched.length, text: matched } };
+}
 
 /** The team owning the lineup and the team it faces occupy different slots in this heading. */
 export function reportedWarmupMatchup(text: string) {
   const heading = /^(?:RT @[\w]{1,15}:[ \t]+)?(#?[\p{L}\p{N} ]+?) (lines? in warm[- ]?ups? (before facing|at) (?:the )?([^\r\n]+?))[.:]?[ \t]*(?:\r?\n|$)/iu.exec(text);
-  if (!heading) return null;
+  if (!heading) return versusWarmup(text);
   let subject = heading[1]!, opponent = heading[4]!.trim();
   const away = heading[3]!.toLowerCase() === "at";
   if (away) {

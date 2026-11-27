@@ -91,6 +91,15 @@ describe("tweet news automation", () => {
       .toMatchObject({ cardStatus: "published", sourceUrl: url });
   });
   afterEach(() => vi.unstubAllEnvs());
+
+  it("uses the evidenced warmup label when the same original also matches generic line rushes", () => {
+    const lineup = "\n\nGuentzel-Point-Kucherov\nHedman-McDonagh";
+    const candidate = (heading: string) => buildTweetNewsAutomationCandidate({
+      row: buildRow({ review_text: heading + lineup, parser_classification: "lineup" }), players });
+    expect(candidate("Lightning line rushes in warmup vs. Bruins:")?.subcategory).toBe("WARMUP LINES");
+    expect(candidate("Lightning line rushes:")?.subcategory).toBe("FORWARD LINES");
+  });
+
   it("separates Winnipeg's retroactive IR placement from the player recalled from Manitoba", () => {
     const id = "2122708840634581339", url = "https://x.com/WpgJetsPR/status/" + id;
     const text = "RT @WpgJetsPR: TRANSACTIONS: The #NHLJets have recalled forward Danny Zhilkin from the Manitoba Moose (AHL). The Jets also placed forward Isak Rosén on injured reserve retroactive to Nov. 12.";

@@ -757,7 +757,12 @@ export function buildTweetNewsAutomationCandidate(args: {
     context.manualAssignments.length > 0
       ? context.manualAssignments
       : context.ruleAssignments;
-  const primaryAssignment = choosePrimaryAssignment(reviewAssignments);
+  const selected = choosePrimaryAssignment(reviewAssignments);
+  const primaryAssignment = !context.manualAssignments.length && selected?.ruleId === "line-combination-forward-lines"
+    ? reviewAssignments.find(assignment => assignment.ruleId === "line-combination-practice-warmup"
+        && assignment.subcategory === "WARMUP LINES" && assignment.autoPublish === selected.autoPublish
+        && assignment.confidence === selected.confidence) ?? selected
+    : selected;
   if (!primaryAssignment) return null;
   const confirmedStarter = primaryAssignment.category === "GOALIE START" && primaryAssignment.subcategory === "CONFIRMED STARTER";
   if (confirmedStarter && pendingGoalieReviewRequiresHuman(args.row)) return null;

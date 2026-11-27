@@ -120,6 +120,26 @@ describe("decision producer through the processor", () => {
       expect(binding(label, roadGame)).toEqual([]);
     }
   });
+  it("binds both named clubs in a quoted warmup heading and keeps the atom's printed evidence span", () => {
+    for (const heading of ["Sabres lines in warmups vs Bruins:", "#Sabres line rushes in warmup vs. Boston",
+        "Sabres warmup lines versus #NHLBruins @reporter:"]) {
+      const input = warmupSource(warmup.replace("Sabres lines in warmups before facing Bruins:", heading));
+      const decision = produceLineEvidence(input, input.metadata.testReport, [game]).context.claimEvidence!["es_forward:1:main"]!;
+      const [span] = decision.decisionEvidence!.binding;
+      expect(span).toBeDefined();
+      expect(input.metadata.testReport.text.slice(span!.start, span!.end)).toBe(span!.text);
+      expect(decision.opponentId).toBe(BOS);
+    }
+  });
+  it("withholds opponent-free warmups, prose, a second opponent and a mismatched schedule", () => {
+    for (const heading of ["Sabres lines in warmups:", "Sabres plan for warmups vs Bruins:", "Sabres lines in warmups vs Sabres:",
+        "Sabres lines in warmups vs Bruins or Leafs:", "Sabres lines in warmups vs New York:", "Sabres lines in warmups vs Ducks:",
+        "Sabres lines in warmups vs Bruins tomorrow:", "Sabres lines in warmups vs Bruins?"]) {
+      const input = warmupSource(warmup.replace("Sabres lines in warmups before facing Bruins:", heading));
+      const decision = produceLineEvidence(input, input.metadata.testReport, [game]).context.claimEvidence!["es_forward:1:main"]!;
+      expect(decision.decisionEvidence!.sourceReferences).not.toContain("warmup_matchup_at_publication");
+    }
+  });
   it("holds late arrivals, date or team conflicts, unknown clocks and non-unique matchups", () => {
     const check = (input: ReturnType<typeof warmupSource>, games = [game]) =>
       produceLineEvidence(input, input.metadata.testReport, games).context.claimEvidence!["es_forward:1:main"]!.decisionEvidence?.binding;
