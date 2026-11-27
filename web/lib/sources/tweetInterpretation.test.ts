@@ -19,6 +19,25 @@ import claimContextCases from "./fixtures/claimContextCases.json";
 import iftttComparison from "./fixtures/iftttComparisonObservations.json";
 import { buildNewsLineupSnapshot, validatedNewsLineupRows } from "../newsLineupPresentation";
 
+it("distinguishes a second-period goalie change from the original game start", () => {
+  const goalies = [
+    { playerId: 101, teamId: 52, position: "G", fullName: "Nico Daws", lastName: "Daws" },
+    { playerId: 102, teamId: 52, position: "G", fullName: "Stuart Skinner", lastName: "Skinner" },
+  ];
+  const read = (text: string, players = goalies) => extractTweetPlayerEvents({ text, players, publishedAt: "2026-11-14T21:34:55Z" });
+  const change = "#NHLJets G Nico Daws has replaced Stuart Skinner to start the 2nd period.";
+  const events = read(change + " Skinner allowed three goals on 8 SOG in the first.");
+  expect(events.map(e => [e.playerId, e.kind, e.state, e.goalieSubstitution, e.goalieRole])).toEqual([
+    [101, "participation", "observed", "entered", undefined], [102, "participation", "observed", "left", undefined],
+  ]);
+  for (const e of events) expect(change.slice(e.evidence.start, e.evidence.end)).toBe(e.evidence.text);
+  for (const text of [change.replace("#NHLJets", "#GoKingsGo"), change + " Correction: the change never happened.", "If " + change, change.replace("has replaced", "may replace")]) {
+    expect(read(text).filter(e => e.goalieRole === "starter" || e.goalieSubstitution)).toEqual([]);
+  }
+  expect(read(change, goalies.map((p,i) => i ? {...p,teamId:19} : p)).some(e => e.goalieSubstitution || e.goalieRole === "starter")).toBe(false);
+  expect(read("Stuart Skinner gets the start for Winnipeg.")).toMatchObject([{ playerId: 102, goalieRole: "starter", state: "confirmed" }]);
+});
+
 it("keeps reported lineup omissions distinct from medical absence and preserves the subject's uncertainty", () => {
   const players = [
     { playerId: 8482511, teamId: 6, fullName: "Mason Lohrei", lastName: "Lohrei", position: "D" },

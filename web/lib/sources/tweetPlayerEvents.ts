@@ -4,7 +4,7 @@ import { lineupReturnCaveat, reportedLineupExpectation } from "./lineupReturnEvi
 import { gameAbsenceFields, reportedGameAbsence, reportedAbsenceDate } from "./reportedGameAbsence";
 import { reportedAbsenceDuration } from "./tweetAbsenceDuration";
 import { bilingualAbsenceBulletin, translatedAbsencePredicate } from "./bilingualAbsenceBulletin";
-import { reportedGoalieStart, reportedGoalieObservationConfirmation } from "./reportedGoalieStart";
+import { goalieReportTeamId, reportedGoalieStart, reportedGoalieObservationConfirmation } from "./reportedGoalieStart";
 import { currentStarterHeading, playingTonightSubjects, reportedLineupOmission, withoutLineupOmission } from "./reportedLineupEntry";
 import type { TweetInitialsEvidence } from "./tweetInterpretation";
 import type { TweetRosterScopedName } from "./tweetNameInference";
@@ -37,6 +37,7 @@ export type TweetPlayerEvent = {
   translatedEvidence?: { start: number; end: number; text: string };
   claimAnchor?: { subjectSpan: { start: number; end: number; text: string }; predicateSpan: { start: number; end: number; text: string } };
   goalieRole?: "starter" | "backup";
+  goalieSubstitution?: "entered" | "left";
   goalieNamedBackupPair?: true;
   goalieObservationContinuation?: true;
   goalieClubMatchup?: true;
@@ -151,6 +152,30 @@ function injuryEffectiveDate(text: string, publishedAt: string | null): string |
 const GOALIE_SLOT_AFTER = /^\s*(?:(?:is|will be)\s+)?(?:in (?:net|goal)|(?:will |to )?start(?:s|ing)?\s+(?:in (?:net|goal)|tonight|today|tomorrow|vs\.?|against)\b|gets? the (?:start|nod)|(?:is\s+)?(?:the\s+)?(?:starter|backup)\b|backs? (?:him|her|them) up)/i;
 const GOALIE_SLOT_BEFORE = /\b(?:in (?:net|goal)|starting goal(?:ie|tender)|starter|backup|goalies?)\s*(?:for [^:\n]{1,25})?\s*[:\-–—]?\s*$/i;
 
+type ResolvedGoalieMention = { player: PlayerIdentity; start: number; end: number; basis: string };
+
+/** A period change gives each goalie a participation observation under the same source sentence. */
+function periodGoalieChange(text: string, mentions: ResolvedGoalieMention[]) {
+  const [incoming, outgoing] = mentions;
+  if (!incoming || !outgoing || incoming.basis !== "full_name" || outgoing.basis !== "full_name"
+    || incoming.player.position !== "G" || outgoing.player.position !== "G" || !incoming.player.teamId
+    || incoming.player.teamId !== outgoing.player.teamId || incoming.player.playerId === outgoing.player.playerId) return null;
+  const lead = text.slice(0, incoming.start);
+  const prefix = /^(?:RT @\w+:\s*)?(?:(#\w+)\s+)?(?:G\s+)?$/iu.exec(lead);
+  if (!prefix || (prefix[1] && goalieReportTeamId(prefix[1]) !== incoming.player.teamId)
+    || !/^\s+(?:has replaced|replaces)\s+$/iu.test(text.slice(incoming.end, outgoing.start))) return null;
+  const period = /^\s+to start the (?:second|third|2nd|3rd) period(?:\.|$)/iu.exec(text.slice(outgoing.end));
+  if (!period) return null;
+  const end = outgoing.end + period[0].length;
+  const rest = text.slice(end).trim();
+  if (rest) {
+    // Allow a separate shot-count recap about the departing goalie.
+    const surname = outgoing.player.lastName;
+    if (!rest.startsWith(surname + " ") || !/^allowed (?:\d+|one|two|three|four|five|six|seven|eight|nine) goals? on \d+ (?:SOG|shots) in the (?:first|second)\.?$/iu.test(rest.slice(surname.length + 1))) return null;
+  }
+  return { incoming, outgoing, evidence: { start: incoming.start, end, text: text.slice(incoming.start, end) } };
+}
+
 export function extractTweetPlayerEvents(args: {
   text: string; players: PlayerIdentity[]; publishedAt: string | null;
   priorStatus?: Map<number, "injured" | "healthy">;
@@ -229,6 +254,8 @@ export function extractTweetPlayerEvents(args: {
   const heading = /returns for the first time since/iu.test(args.text) ? currentStarterHeading(args.text) : null;
   const headingGoalie = heading && mentions.find(m => m.player.position === "G" && m.player.fullName === heading.subject
     && m.end <= heading.end && m.basis === "full_name");
+  const goalieChange = !unresolvedStarts.length && args.publishedAt && Number.isFinite(Date.parse(args.publishedAt))
+    ? periodGoalieChange(args.text, mentions) : null;
   const extracted = mentions.flatMap(({ player, start, end: mentionEnd, basis }, index): TweetPlayerEvent[] => {
     if (bulletin && translatedAbsencePredicate.test(args.text.slice(mentionEnd))
       && !bulletin.reports.some(report => report.start === start && report.end === mentionEnd)) return [];
@@ -293,9 +320,15 @@ export function extractTweetPlayerEvents(args: {
     const evidence = { start: evidenceStart, end: evidenceStart + text.length, text };
     const tentativeOpener = claimAware && /\bnot optimistic\b/i.test(text) && /\b(?:able to play|play)\b/i.test(text);
     const events: TweetPlayerEvent[] = [];
+    if (goalieChange && (mentions[index] === goalieChange.incoming || mentions[index] === goalieChange.outgoing)) {
+      events.push({ playerId: player.playerId, playerName: player.fullName, kind: "participation", state: "observed",
+        goalieSubstitution: mentions[index] === goalieChange.incoming ? "entered" : "left", modality: "observation",
+        evidence: goalieChange.evidence, timeline: null, timelines: [], availability: "unknown" });
+    }
+    const periodStart = /^\s+(?:to |will )?starts? (?:the )?(?:second|third|2nd|3rd) (?:period|frame)\b/iu.test(args.text.slice(mentionEnd));
     const observation = continuation ? undefined : /\bfirst (?:goalie|goaltender) off|\bfirst off\b/i.test(text) ? "first_off" as const
       : /\bleads?\b[^.;\n]*\bout(?: for warmups)?\b|\bout for warmups\b/i.test(text) ? "warmup" as const : undefined;
-    if (player.position === "G" && (continuation || observation || (/\b(starts?|starting|starter|in net|in goal|backs? (?:him|her|them) up|backup|gets the nod|first off)\b/i.test(text) || (/\bconfirmed\b/i.test(text) && !/\b(injur\w*|out|surgery|return\w*)\b/i.test(text))))) {
+    if (player.position === "G" && !periodStart && (continuation || observation || (/\b(starts?|starting|starter|in net|in goal|backs? (?:him|her|them) up|backup|gets the nod|first off)\b/i.test(text) || (/\bconfirmed\b/i.test(text) && !/\b(injur\w*|out|surgery|return\w*)\b/i.test(text))))) {
       const suffix = args.text.slice(mentions[last]!.end, evidence.end);
       // Team annotations and status glyphs can separate a name from an explicit predicate.
       const teamTag = /^\s*\(([A-Z]{2,3})\)\s*(?:✅\s*)?/.exec(suffix);

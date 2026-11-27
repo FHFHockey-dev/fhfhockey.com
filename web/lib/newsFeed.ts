@@ -817,10 +817,15 @@ export function formatNewsClaimLabel(claim: {
   kind: string;
   state: string;
   goalieRole?: TweetPlayerEvent["goalieRole"] | null;
+  goalieSubstitution?: TweetPlayerEvent["goalieSubstitution"];
   observation?: string | null;
 } & Partial<Pick<TweetPlayerEvent, "playerId" | "playerName" | "evidence" | "times" | "modality" | "availability" | "availabilityScope" | "claimAnchor">>,
   item?: Pick<NewsFeedItem, "source_posted_at" | "blurb" | "reported_lineup_entries" | "reported_game_absences">, nextClaim?: TweetPlayerEvent): string {
   if (claim.kind === "participation") {
+    if (claim.state === "observed" && claim.modality === "observation" && !claim.goalieRole) {
+      if (claim.goalieSubstitution === "entered") return "Entered in relief";
+      if (claim.goalieSubstitution === "left") return "Replaced in goal";
+    }
     if (claim.state === "ruled_out" && claim.availabilityScope === "game" && claim.availability === "out") return "Out for this game";
     if (claim.state === "game_time_decision" && claim.modality === "tentative" && claim.availability === "uncertain") return "Game-time decision";
     if (claim.state === "will_play") return "Will play tonight";
