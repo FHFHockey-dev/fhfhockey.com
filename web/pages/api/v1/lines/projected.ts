@@ -1,4 +1,4 @@
-import { matchesReportedNamedGoalieBackupPair } from "lib/sources/reportedGoalieStart";
+import { matchesGoalieObservationConfirmation, matchesReportedNamedGoalieBackupPair } from "lib/sources/reportedGoalieStart";
 import { taggedGameTimeDecision } from "lib/sources/reportedGameTimeDecision";
 import type { NextApiRequest, NextApiResponse } from "next";
 import supabase from "lib/supabase/server";
@@ -29,9 +29,12 @@ function reportedStarter(report: ProjectionReport, game: Matchup) {
   const namedBackupPair = event.goalieNamedBackupPair && report.originalPublishedAt && !report.reviewReason
     && matchesReportedNamedGoalieBackupPair(report.text, goalies, report.teamId, game.date, report.originalPublishedAt);
   if (event.goalieNamedBackupPair && !namedBackupPair) return;
+  const continuation = event.goalieObservationContinuation
+    ? matchesGoalieObservationConfirmation(report.text, event, [game.homeTeamId, game.awayTeamId]) : null;
+  if (event.goalieObservationContinuation && !continuation) return;
   const evidence = event.evidence?.text;
-  if (!evidence || !report.text.includes(evidence) || !identityMentionPresent(evidence, event.playerName.split(" ").at(-1)!)
-    || !(namedBackupPair || /\b(starts?|starting|starter|in (?:goal|net)|gets? the nod)\b/i.test(evidence)) || evidence.includes("?")) return;
+  if (!evidence || (!continuation && !report.text.includes(evidence)) || !identityMentionPresent(evidence, event.playerName.split(" ").at(-1)!)
+    || !(namedBackupPair || continuation || /\b(starts?|starting|starter|in (?:goal|net)|gets? the nod)\b/i.test(evidence)) || evidence.includes("?")) return;
   const context = detectTweetLineContext(report.text);
   if (context.context === "practice" || requiresRelativeGameDateReview(report.text)
     || /\b(?:last (?:night|game|week|season)|previous game|next (?:game|week|\w+day))\b/i.test(report.text)) return;
@@ -43,7 +46,7 @@ function reportedStarter(report: ProjectionReport, game: Matchup) {
   // Older events leave their own applicability unresolved. The report can still identify
   // this scheduled matchup by its opponent or an explicit same-day reference.
   if (event.effectiveDate ? event.effectiveDate !== game.date
-    : !/\b(?:today|tonight|this (?:afternoon|evening))\b/i.test(report.text) && !opponentNames.some(name => name && identityMentionPresent(report.text, name))) return;
+    : !continuation && !/\b(?:today|tonight|this (?:afternoon|evening))\b/i.test(report.text) && !opponentNames.some(name => name && identityMentionPresent(report.text, name))) return;
   const url = verifiedOriginalTweetUrl(report.originalUrl);
   const posted = tweetPublicationFromUrl(url);
   const author = report.verifiedOriginalAuthor;

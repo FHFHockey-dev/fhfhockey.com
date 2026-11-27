@@ -1,5 +1,5 @@
 import { claimTweetEvents, finishTweetEvents, failTweetEvents } from "lib/sources/tweetProcessingJobs";
-import { persistTweetProjectionReports, enrichTweetInjuryHistory, retainedNamedGoaliePairIntakes } from "lib/sources/tweetProjectionStorage";
+import { persistTweetProjectionReports, enrichTweetInjuryHistory, retainedProtectedGoalieIntakes } from "lib/sources/tweetProjectionStorage";
 import { processLineSnapshotEvidence } from "lib/lines/processor";
 import { admitTweetClaimEvaluationIntake, tweetClaimEvaluationIntakeWindow } from "lib/sources/tweetClaimEvaluationIntake";
 import { processTweetClaimShadowBatch } from "lib/sources/tweetClaimRegistry";
@@ -438,8 +438,8 @@ export default withCronJobAudit(
     processingStage = "injury_history";
     await enrichTweetInjuryHistory(req.supabase, parsedCandidates);
     processingStage = "snapshot_storage";
-    const retainedPairIntakes = await retainedNamedGoaliePairIntakes(req.supabase, parsedCandidates);
-    const previouslyEstablished = (index: number) => retainedPairIntakes.get(parsedCandidates[index]!)?.state === "already_retained";
+    const retainedGoalieIntakes = await retainedProtectedGoalieIntakes(req.supabase, parsedCandidates);
+    const previouslyEstablished = (index: number) => retainedGoalieIntakes.get(parsedCandidates[index]!)?.state === "already_retained";
     const publishableCandidates = parsedCandidates.filter((_candidate, index) => !previouslyEstablished(index));
     const rowsToUpsert = parsedCandidates.map((candidate, index) =>
       toLinesCccRow({
@@ -484,7 +484,7 @@ export default withCronJobAudit(
       rowsToUpsert.length -
       new Set(rowsToUpsert.map((row) => row.capture_key)).size;
 
-    const captureRowsToWrite = rowsToUpsert.filter((_row, index) => !retainedPairIntakes.has(parsedCandidates[index]!));
+    const captureRowsToWrite = rowsToUpsert.filter((_row, index) => !retainedGoalieIntakes.has(parsedCandidates[index]!));
     for (const row of captureRowsToWrite) {
       await persistLinesCccRow({
         supabase: req.supabase,
@@ -502,7 +502,7 @@ export default withCronJobAudit(
     processingStage = "event_finalization";
     const processedEventUpdates = parsedCandidates.map((candidate, index) => {
       const event = parsedEvents[index]!;
-      const retained = retainedPairIntakes.get(candidate);
+      const retained = retainedGoalieIntakes.get(candidate);
       if (retained?.state === "already_retained") return {
         id: event.id,
         processing_status: retained.snapshot.nhl_filter_status === "accepted" ? "processed" : "rejected",

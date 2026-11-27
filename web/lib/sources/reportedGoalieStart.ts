@@ -1,4 +1,5 @@
 import type { TweetPlayerEvent } from "./tweetPlayerEvents";
+import { sourceLocalDate } from "../lines/binding";
 import { NHL_TEXT_HINTS, teamHashtagsByAbbreviation, teamsInfo } from "../teamsInfo";
 
 function teamId(label: string | undefined) {
@@ -81,4 +82,61 @@ export function matchesReportedNamedGoalieBackupPair(source: string, events: rea
     && event.modality === "affirmative" && !event.observation && !event.reviewReason
     && event.effectiveDate === date && event.times?.observation === sourceAt && event.evidence.text === pair.evidence.text
     && (event.evidence.offsetBasis === "unsanitized_source" || event.evidence.start === pair.evidence.start && event.evidence.end === pair.evidence.end));
+}
+
+/** An observation may identify the referent of a separate, explicit start sentence. */
+export function reportedGoalieObservationConfirmation(source: string, subject: { start: number; end: number; text: string },
+  club: number | null | undefined, publishedAt: string | null, gameSides?: readonly number[]) {
+  if (!club || (gameSides && (gameSides.length !== 2 || !gameSides.includes(club)))
+    || source.slice(subject.start, subject.end) !== subject.text || !/^(?:\s*RT @[A-Za-z0-9_]{1,15}:)?[\s\p{Extended_Pictographic}\uFE0F]*$/u.test(source.slice(0, subject.start))) return null;
+  const rest = source.slice(subject.end);
+  const sameNight = /^[ \t]+(?:is the first (?:goalie|goaltender) off the ice|leads? (?:the )?(#?[\p{L}][\p{L} .’'-]*?) (?:out for warm[- ]?ups?|onto the ice for warm[- ]?ups?)(?: in ([\p{L}][\p{L} ’'-]*?))?)[.!](?=\s)/iu.exec(rest);
+  const weekday = /^[ \t]+leads? (?:the )?(#?[\p{L}][\p{L} .’'-]*?) (?:on|in)to the ice (Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday) in ([\p{L}][\p{L} ’'-]*?)[.!](?=\s)/iu.exec(rest);
+  const observation = sameNight ?? weekday;
+  if (!observation || (observation[1] && teamId(observation[1]) !== club)) return null;
+  const afterObservation = subject.end + observation[0].length;
+  const predicate = weekday
+    ? /^(\s+)((?:he|she)(?:['’]ll| will) get the start @ (?:the )?(#?[\p{L}][\p{L} ’'-]*?))([.!]|$)(?=\s|$)/iu
+    : /^(\s+)((?:he|she)(?:['’]ll start| will start| starts|['’]s (?:your|the) starter| is (?:your|the) starter)(?: once again)? tonight (?:vs\.?|against) (?:the )?(#?[\p{L}][\p{L} ’'-]*?))([.!]|$)(?=\s|$)/iu;
+  const start = predicate.exec(source.slice(afterObservation));
+  if (!start) return null;
+  const opponentLabel = start[3]!;
+  const opponents = Object.values(teamsInfo).filter(team => team.shortName?.split(" ").at(-1)?.toLowerCase() === opponentLabel.toLowerCase());
+  const opponent = teamId(opponentLabel) ?? (opponents.length === 1 ? opponents[0]!.id : null);
+  if (!opponent || opponent === club || (gameSides && !gameSides.includes(opponent))) return null;
+  if (weekday) {
+    // Newark is New Jersey's arena city. A stated away venue must also name the rival.
+    const venue = weekday[3]!.toLowerCase() === "newark" ? teamsInfo.NJD.id : teamId(weekday[3]);
+    const date = sourceLocalDate(publishedAt, "America/New_York");
+    if (venue !== opponent || !date || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(publishedAt ?? "")
+      || new Date(date + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" }).toLowerCase() !== weekday[2]!.toLowerCase()) return null;
+  } else if (sameNight?.[2] && ![club, opponent].includes(teamId(sameNight[2]) ?? -1)) return null;
+  const end = afterObservation + start[0].length;
+  const trailing = source.slice(end).trim();
+  // A different named backup/scratch may follow. Other pronouns, an alternative
+  // starter or a correction make the continuation ineligible for automatic credit.
+  if (trailing && (trailing.toLowerCase().includes(subject.text.toLowerCase())
+    || !/^(?:(?:[\p{Lu}][\p{L}’'-]*[ \t]+){2,4}(?:backs up|is (?:the )?back[- ]?up|is (?:a healthy scratch|scratched))[.!](?:\s+|$))*(?:(?:[#@][\p{L}\d_]+|https:\/\/t\.co\/[A-Za-z0-9]+)\s*)*$/u.test(trailing))) return null;
+  const predicateStart = afterObservation + start[1]!.length;
+  return { opponentId: opponent, printedWeekday: Boolean(weekday), evidence: { start: subject.start, end, text: source.slice(subject.start, end) },
+    predicate: { start: predicateStart, end: predicateStart + start[2]!.length, text: start[2]! } };
+}
+
+export function matchesGoalieObservationConfirmation(source: string, event: TweetPlayerEvent, gameSides?: readonly number[]) {
+  if (!event.goalieObservationContinuation || event.kind !== "goalie" || event.state !== "confirmed" || event.goalieRole !== "starter"
+    || event.modality !== "affirmative" || event.observation || event.reviewReason || event.resolutionBasis !== "full_name"
+    || typeof event.playerName !== "string" || !event.playerName.trim() || !event.evidence) return null;
+  const { evidence, playerName } = event;
+  // Public text strips whitespace from each display line. Validate that copy
+  // without treating its visual offsets as offsets into the native original.
+  const display = evidence.offsetBasis === "unsanitized_source";
+  const start = display ? source.toLowerCase().indexOf(playerName.toLowerCase()) : evidence.start;
+  const end = start + playerName.length;
+  const subject = { start, end, text: source.slice(start, end) };
+  if (subject.text.toLowerCase() !== playerName.toLowerCase()) return null;
+  const read = reportedGoalieObservationConfirmation(source, subject, event.teamId, event.times?.observation ?? null, gameSides);
+  if (!read) return null;
+  const words = (text: string) => text.replace(/\s+/gu, " ").trim();
+  return (display ? words(read.evidence.text) === words(evidence.text)
+    : read.evidence.end === evidence.end && read.evidence.text === evidence.text) ? read : null;
 }

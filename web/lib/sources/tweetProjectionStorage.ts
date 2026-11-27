@@ -1,11 +1,11 @@
-import { withheldNamedGoaliePairs } from "./goaliePairReview";
+import { withheldProtectedGoalieReports } from "./goaliePairReview";
 import { verifiedFxSnapshotUrl } from "./tweetSourceDirectory";
 import { createHash } from "node:crypto";
 import { timestampMicros } from "lib/projections/evidenceTime";
 import type { ParsedLinesCccSource } from "./linesCccIngestion";
 import { getPrimaryTextForSource, isDisputedRetainedProjectionSubject, toLinesCccRow } from "./linesCccIngestion";
 import { tweetPipelineFlags, type TweetInterpretation } from "./tweetInterpretation";
-import { easternReportDate, explicitPracticeSession, publicProjectionReport, selectProjectedUnitSets, verifiedOriginalTweetUrl, type NamedGoaliePairReadScope, type ProjectionReport, type ProjectedUnitSet } from "./projectedLineups";
+import { easternReportDate, explicitPracticeSession, publicProjectionReport, selectProjectedUnitSets, verifiedOriginalTweetUrl, type ProtectedGoalieReadScope, type ProjectionReport, type ProjectedUnitSet } from "./projectedLineups";
 import { fetchAllSupabasePages } from "lib/supabase/pagination";
 import { classifyInjuryEvent } from "./tweetPlayerEvents";
 import { capturePlayerForecastSourceRows, type ForecastLineSourceRow } from "lib/player-forecasts/sourceObservations";
@@ -93,7 +93,7 @@ function retainedOriginalIdentityMatches(snapshot: any, report: ProjectionReport
 type ProjectedEvent = { report: ProjectionReport; kind: "goalie" | "injury" };
 
 function retainedEventRow({ report, kind }: ProjectedEvent, original: any): ForecastLineSourceRow {
-  const events = report.interpretation.events!.filter((event) => event.kind === kind && (event.teamId == null || event.teamId === report.teamId));
+  const events = report.interpretation.events!.filter((event) => !event.goalieObservationContinuation && event.kind === kind && (event.teamId == null || event.teamId === report.teamId));
   // Recreate the compatibility columns from the relay that won the immutable report.
   // A later relay of that original may have different wrapper text, labels, or matched names.
   const base = toLinesCccRow({ source: {
@@ -254,38 +254,38 @@ export function validatedEventReporter(source: Pick<ParsedLinesCccSource, "quote
   return handle && !isRelayAccount(handle) ? handle.toLowerCase() : null;
 }
 
-type PairIntakeSnapshot = Pick<ReturnType<typeof toLinesCccRow>, "capture_key" | "tweet_id" | "quoted_tweet_id"
+type ProtectedGoalieIntakeSnapshot = Pick<ReturnType<typeof toLinesCccRow>, "capture_key" | "tweet_id" | "quoted_tweet_id"
   | "tweet_url" | "source_url" | "quoted_tweet_url" | "quoted_author_handle" | "primary_text_source"
   | "tweet_posted_at" | "observed_at" | "snapshot_date" | "team_id" | "game_id" | "status" | "nhl_filter_status"
   | "raw_text" | "enriched_text" | "quoted_raw_text" | "quoted_enriched_text" | "metadata">;
-type RetainedPairIntake = { state: "already_retained" | "exact_retry"; snapshot: PairIntakeSnapshot };
+type RetainedGoalieIntake = { state: "already_retained" | "exact_retry"; snapshot: ProtectedGoalieIntakeSnapshot };
 
-function hasNamedGoaliePair(report: ProjectionReport) {
-  return report.interpretation.events?.some(event => event.goalieNamedBackupPair) ?? false;
+function hasProtectedGoalieClaim(report: ProjectionReport) {
+  return report.interpretation.events?.some(event => event.goalieNamedBackupPair || event.goalieObservationContinuation) ?? false;
 }
 
 /** Before changing any intake rows, retain the first physical source or authored original. */
-export async function retainedNamedGoaliePairIntakes(supabase: any, sources: ParsedLinesCccSource[]) {
-  const pairs = sources.flatMap(source => {
+export async function retainedProtectedGoalieIntakes(supabase: any, sources: ParsedLinesCccSource[]) {
+  const candidates = sources.flatMap(source => {
     const report = projectionReportFromSource(source);
-    return report && hasNamedGoaliePair(report) ? [{ source, report }] : [];
+    return report && hasProtectedGoalieClaim(report) ? [{ source, report }] : [];
   });
-  const held = new Map<ParsedLinesCccSource, RetainedPairIntake>();
-  if (!pairs.length) return held;
-  const originals = [...new Set(pairs.map(({ report }) => report.provenance?.originalTweetId).filter((id): id is string => Boolean(id)))];
-  const carriers = [...new Set([...originals, ...pairs.map(({ source }) => source.tweetId).filter((id): id is string => Boolean(id))])];
+  const held = new Map<ParsedLinesCccSource, RetainedGoalieIntake>();
+  if (!candidates.length) return held;
+  const originals = [...new Set(candidates.map(({ report }) => report.provenance?.originalTweetId).filter((id): id is string => Boolean(id)))];
+  const carriers = [...new Set([...originals, ...candidates.map(({ source }) => source.tweetId).filter((id): id is string => Boolean(id))])];
   const fields = "capture_key,tweet_id,quoted_tweet_id,tweet_url,source_url,quoted_tweet_url,quoted_author_handle,primary_text_source,tweet_posted_at,observed_at,snapshot_date,team_id,game_id,status,nhl_filter_status,raw_text,enriched_text,quoted_raw_text,quoted_enriched_text,metadata";
-  const bound = 12 * pairs.length;
+  const bound = 12 * candidates.length;
   const reads = ["line_source_snapshots", "lines_ccc"].flatMap(table =>
     ([["tweet_id", carriers], ["quoted_tweet_id", originals]] as const).map(([column, ids]) =>
-      fetchAllSupabasePages<PairIntakeSnapshot>(({ from, to }) => supabase.from(table).select(fields).in(column, ids)
+      fetchAllSupabasePages<ProtectedGoalieIntakeSnapshot>(({ from, to }) => supabase.from(table).select(fields).in(column, ids)
         .order("capture_key").range(from, to), { limit: bound + 1 }).then(rows => {
-          if (rows.length > bound) throw new Error("Named goalie pair intake history is incomplete.");
+          if (rows.length > bound) throw new Error("Protected goalie intake history is incomplete.");
           return rows.map(snapshot => ({ table, snapshot }));
         })));
   const snapshots = [...new Map((await Promise.all(reads)).flat().map(entry => [`${entry.table}:${entry.snapshot.capture_key}`, entry.snapshot])).values()];
 
-  for (const { source, report } of pairs) {
+  for (const { source, report } of candidates) {
     const matches = snapshots.filter(snapshot => snapshot.tweet_id === source.tweetId
       || (Date.parse(snapshot.tweet_posted_at ?? "") === Date.parse(report.originalPublishedAt ?? "")
         && retainedOriginalIdentityMatches(snapshot, report)))
@@ -327,12 +327,12 @@ export async function persistTweetProjectionReports(supabase: any, sources: Pars
     return sources;
   }
   if (!tweetPipelineFlags().publishing) return sources;
-  const retained = await retainedNamedGoaliePairIntakes(supabase, sources);
+  const retained = await retainedProtectedGoalieIntakes(supabase, sources);
   sources = sources.filter(source => retained.get(source)?.state !== "already_retained");
   const reports = sources.map(source => {
     const report = projectionReportFromSource(source);
-    if (report && hasNamedGoaliePair(report) && retained.get(source)?.state !== "exact_retry") {
-      throw new Error("Named goalie pair is missing its exact retained intake.");
+    if (report && hasProtectedGoalieClaim(report) && retained.get(source)?.state !== "exact_retry") {
+      throw new Error("Protected goalie report is missing its exact retained intake.");
     }
     return report;
   }).filter((report): report is ProjectionReport => report != null);
@@ -384,7 +384,8 @@ export async function persistTweetProjectionReports(supabase: any, sources: Pars
         throw new Error(`Projection source version conflict for ${report.key}.`);
       }
       for (const event of report.interpretation.events ?? []) {
-        if ((event.kind === "injury" || event.kind === "goalie") && (event.teamId == null || event.teamId === report.teamId)) {
+        // The new confirmation is qualified by the selected-game reader and its review lookup.
+        if (!event.goalieObservationContinuation && (event.kind === "injury" || event.kind === "goalie") && (event.teamId == null || event.teamId === report.teamId)) {
           events.set(`${report.key}:${event.kind}`, { report, kind: event.kind });
         }
       }
@@ -488,7 +489,7 @@ function currentProjectionReadings(reports: ProjectionReport[], otherVersions: P
 }
 
 export async function fetchTweetProjectionReports(supabase: any, args: { teamId?: number; gameId?: number; date: string; internal?: boolean; snapshotTeamIds?: number[];
-  games?: ReadonlyArray<Pick<LineGame, "id" | "date" | "homeTeamId" | "awayTeamId">>; selectedGoaliePair?: NamedGoaliePairReadScope & { loadActualStart?: () => Promise<string | null> } }): Promise<ProjectionReport[]> {
+  games?: ReadonlyArray<Pick<LineGame, "id" | "date" | "homeTeamId" | "awayTeamId">>; selectedGoaliePair?: ProtectedGoalieReadScope & { loadActualStart?: () => Promise<string | null> } }): Promise<ProjectionReport[]> {
   if (!tweetPipelineFlags().publishing) return [];
   // The polling snapshot page reads at most one page of team reports and one of
   // revision headers. An incomplete revision set cannot support a starter label.
@@ -517,8 +518,12 @@ export async function fetchTweetProjectionReports(supabase: any, args: { teamId?
       }, snapshotTeams ? { limit: 501 } : undefined)
     : [];
   if (snapshotTeams && otherVersions.length > 500) throw new Error("Game goalie report revisions are incomplete");
+  const readAt = Date.parse(args.selectedGoaliePair?.asOf ?? new Date().toISOString());
+  // A later interpretation cannot displace the retained observation at an earlier read.
+  const visibleRevisions = reports.filter(report => !report.interpretation.events?.some(event => event.goalieObservationContinuation)
+    || Date.parse(report.interpretedAt ?? "") <= readAt && Date.parse(report.receivedAt) <= readAt);
   const unique = new Map<string, ProjectionReport>();
-  for (let report of currentProjectionReadings(reports, otherVersions, true)) {
+  for (let report of currentProjectionReadings(visibleRevisions, otherVersions, true)) {
     const bulletin = report.gameId && expectedLineupBulletin(report.text);
     if (bulletin) {
       const game = args.games?.find(item => item.id === report.gameId);
@@ -538,20 +543,20 @@ export async function fetchTweetProjectionReports(supabase: any, args: { teamId?
   }
   const selected = args.selectedGoaliePair;
   const visible = [...unique.values()].slice(0, 1000);
-  const hasSelectedPair = selected?.loadActualStart && visible.some(report => report.gameId === selected.game.id
-    && report.date === selected.game.date && report.interpretation.events?.some(event => event.goalieNamedBackupPair));
-  const scope = hasSelectedPair && selected?.loadActualStart
+  const hasSelectedGoalie = selected?.loadActualStart && visible.some(report => report.gameId === selected.game.id
+    && report.date === selected.game.date && hasProtectedGoalieClaim(report));
+  const scope = hasSelectedGoalie && selected?.loadActualStart
     ? { ...selected, game: { ...selected.game, actualStart: await selected.loadActualStart() } } : selected;
   const publicReports = visible.map(report => publicProjectionReport(report, scope));
   if (!scope) return publicReports;
-  const eligible = new Set(publicReports.filter(report => report.interpretation.events?.some(event => event.goalieNamedBackupPair))
+  const eligible = new Set(publicReports.filter(hasProtectedGoalieClaim)
     .map(report => report.key));
-  const held = await withheldNamedGoaliePairs(supabase, visible.filter(report => eligible.has(report.key)), reports, scope);
+  const held = await withheldProtectedGoalieReports(supabase, visible.filter(report => eligible.has(report.key)), reports, scope);
   return publicReports.map(report => held.has(report.key) ? {
     ...report,
     interpretation: {
       ...report.interpretation,
-      events: report.interpretation.events?.filter(event => !event.goalieNamedBackupPair),
+      events: report.interpretation.events?.filter(event => !event.goalieNamedBackupPair && !event.goalieObservationContinuation),
     },
   } : report);
 }
