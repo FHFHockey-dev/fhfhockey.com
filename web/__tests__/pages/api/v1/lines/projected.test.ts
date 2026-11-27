@@ -3,11 +3,14 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 const mocks = vi.hoisted(() => ({ flags: { observations: false, entryServing: false, carryForward: false }, read: vi.fn(), navigation: vi.fn(), reports: vi.fn(), from: vi.fn() }));
 vi.mock("lib/lines/types", async (load) => ({ ...await load<object>(), lineSnapshotFlags: () => mocks.flags }));
-vi.mock("lib/lines/service", () => ({ readGameLines: mocks.read, readReportGames: mocks.navigation }));
+vi.mock("lib/lines/service", async (load) => ({
+  ...await load<typeof import("lib/lines/service")>(), readGameLines: mocks.read, readReportGames: mocks.navigation,
+}));
 vi.mock("lib/supabase/server", () => ({ default: { from: mocks.from } }));
 vi.mock("lib/sources/tweetProjectionStorage", () => ({ fetchTweetProjectionReports: mocks.reports }));
 import handler from "pages/api/v1/lines/projected";
 import { fixtureResponse, fixtureUnit } from "lib/lines/testFixtures";
+import type { LineGame } from "lib/lines/types";
 
 const request = async (query: Record<string, unknown> = {}, method = "GET") => {
   const res = { code: 200, body: undefined as any, headers: {} as Record<string, string>, status(code: number) { this.code = code; return this; }, json(body: unknown) { this.body = body; return this; }, setHeader(name: string, value: string) { this.headers[name] = value; }, end() {} };
@@ -59,6 +62,17 @@ describe("legacy team report recency", () => {
     chain.maybeSingle = vi.fn().mockResolvedValue({ data, error });
     mocks.from.mockReturnValue(chain); return chain;
   };
+  type NavigationGame = Pick<LineGame, "id" | "date" | "homeTeamId" | "awayTeamId" | "homeAbbreviation" | "awayAbbreviation">;
+  function scheduledGame(game: NavigationGame, scheduledStart = game.date + "T23:00:00Z"): LineGame {
+    return { ...game, scheduledStart, phase: "scheduled", actualStart: null, observedAt: null,
+      stateSource: "schedule", scheduleIdentity: `fixture:${game.id}:${scheduledStart}`, replacesGameId: null };
+  }
+  function selectGame(game: LineGame) {
+    const { id, date, homeTeamId, awayTeamId, homeAbbreviation, awayAbbreviation } = game;
+    mocks.navigation.mockResolvedValue({ selectedGame: game, selectedGameId: id,
+      games: [{ id, date, homeTeamId, awayTeamId, homeAbbreviation, awayAbbreviation }] });
+  }
+
   it("uses the latest retained day within seven prior days when today has no reports", async () => {
     const chain = query({ report_date: "2026-11-11" });
     const retained = { key: "older-report", publishedAt: null, text: "Retained source text" };
@@ -84,20 +98,21 @@ describe("legacy team report recency", () => {
   });
   it("preserves a complete unbound report in the source rail without selecting its units for the matchup", async () => {
     const date = "2026-11-12";
-    const game = { id: 2026020296, date, awayAbbreviation: "VGK", homeAbbreviation: "BUF" };
-    mocks.navigation.mockResolvedValue({ selectedGameId: game.id, games: [game] });
+    const game = { id: 2026020296, date, awayTeamId: 54, homeTeamId: 7, awayAbbreviation: "VGK", homeAbbreviation: "BUF" };
+    selectGame(scheduledGame(game));
     const report = { teamId: 54, key: "unbound", date, gameId: null, publishedAt: date + "T20:00:00Z",
       interpretation: { units: [fixtureUnit(["A","B","C","D","E"], "pp", 1), fixtureUnit(["F","G","H","I","J"], "pp", 2)] } };
     mocks.reports.mockResolvedValue([report]);
     const result = await request({ teamId: "54", view: "game" });
-    expect(result.body).toMatchObject({ reports: [report], sets: [], navigation: { selectedGameId: game.id } });
+    expect(result.body).toMatchObject({ reports: [report], sets: [] });
+    expect(result.body.navigation).toEqual({ selectedGameId: game.id, games: [game] });
     // Existing publication-date clients may still inspect the report's unbound practice units.
     expect((await request({ teamId: "54" })).body.sets).toHaveLength(1);
     expect(mocks.navigation).toHaveBeenCalledTimes(1);
   });
   it("retains both captured Saturday injury texts without assigning either to Anaheim or its Sunday game", async () => {
     const captured = JSON.parse(readFileSync(resolve(process.cwd(), "../tasks/artifacts/same-day-news-lines-2026-11-18/ANA-RELEASE-REPORTS.json"), "utf8"));
-    mocks.navigation.mockResolvedValue({ selectedGameId: captured.game.id, games: [captured.game] });
+    selectGame(scheduledGame(captured.game));
     mocks.reports.mockResolvedValue(captured.reports);
     const { body } = await request({ teamId: "24", gameId: String(captured.game.id), view: "game" });
     expect(body.reports).toHaveLength(5);
@@ -119,11 +134,12 @@ describe("legacy team report recency", () => {
   const captured = { ...JSON.parse(readFileSync(resolve(process.cwd(), "../tasks/artifacts/same-day-news-lines-2026-11-18/BUF-VGK-REPORT-ROWS.json"), "utf8"))[1].payload,
     verifiedOriginalAuthor: "ByMHarrington" };
   const matchup = { id: captured.gameId, date: captured.date, awayTeamId: 54, homeTeamId: 7, awayAbbreviation: "VGK", homeAbbreviation: "BUF" };
+  const selectedMatchup = scheduledGame(matchup, "2026-11-08T20:30:00Z");
   function useMatchupSnapshots() {
     mocks.flags.entryServing = true;
-    const snapshot = fixtureResponse();
-    mocks.read.mockResolvedValue({ ...snapshot, game: { ...snapshot.game, ...matchup },
-      teams: [54, 7].map(teamId => ({ ...snapshot.teams[0], teamId })) });
+    const fixture = fixtureResponse();
+    const snapshot = { ...fixture, game: selectedMatchup, teams: [54, 7].map(teamId => ({ ...fixture.teams[0], teamId })) };
+    mocks.read.mockResolvedValue(snapshot);
     return snapshot;
   }
   it("shows a named pregame decision after arrival and removes it when a newer ruling arrives", async () => {
@@ -159,7 +175,8 @@ describe("legacy team report recency", () => {
     const snapshot = useMatchupSnapshots();
     mocks.reports.mockResolvedValueOnce([captured]);
     const { body } = await request({ gameId: String(matchup.id) });
-    expect(mocks.reports).toHaveBeenCalledWith(expect.anything(), { snapshotTeamIds: [54, 7], gameId: matchup.id, date: matchup.date, games: [expect.objectContaining(matchup)] });
+    expect(mocks.reports).toHaveBeenCalledWith(expect.anything(), { snapshotTeamIds: [54, 7], gameId: matchup.id,
+      date: matchup.date, games: [selectedMatchup], selectedGoaliePair: { game: selectedMatchup, asOf: new Date().toISOString() } });
     expect(body.teams[0].goalieReports).toMatchObject([{ starter: { playerName: "Adin Hill", status: "confirmed" },
       originalUrl: captured.originalUrl, postedAt: captured.originalPublishedAt, receivedAt: captured.receivedAt }]);
     expect(body.teams[1].goalieReports).toEqual([]);
@@ -190,7 +207,7 @@ describe("legacy team report recency", () => {
   ] as const)("preserves source wording without a starter label for %s", async (_reason, edit) => {
     const report = structuredClone(captured);
     edit(report);
-    mocks.navigation.mockResolvedValue({ selectedGameId: matchup.id, games: [matchup] });
+    selectGame(selectedMatchup);
     mocks.reports.mockResolvedValue([report]);
     const result = await request({ teamId: "54", gameId: String(matchup.id), view: "game" });
     expect(result.body.reports[0].text).toBe(report.text);
@@ -206,11 +223,46 @@ describe("legacy team report recency", () => {
     report.text = "Adin Hill expected to start vs Colten Ellis tonight. #VGK #Sabres";
     Object.assign(report.interpretation.events[0], { state: "projected", modality: "tentative",
       evidence: { start: 0, end: 27, text: "Adin Hill expected to start" } });
-    mocks.navigation.mockResolvedValue({ selectedGameId: matchup.id, games: [matchup] });
+    selectGame(selectedMatchup);
     mocks.reports.mockResolvedValue([report]);
     const result = await request({ teamId: "54", gameId: String(matchup.id), view: "game" });
     expect(result.body.reports[0].reportedStarter).toEqual({ status: "projected", author: "ByMHarrington",
       playerId: 8478499, playerName: "Adin Hill", teamAbbreviation: "VGK" });
+  });
+  it("loads only the selected game's last stored state at the request clock", async () => {
+    const asOf = "2026-11-08T20:42:00.000Z";
+    const onTime = { ...selectedMatchup, phase: "live", actualStart: "2026-11-08T20:40:00Z", observedAt: "2026-11-08T20:41:00Z" };
+    const later = { ...onTime, actualStart: "2026-11-08T20:38:00Z", observedAt: "2026-11-08T20:45:00Z" };
+    const states = [later, onTime];
+    vi.setSystemTime(new Date(asOf));
+    selectGame(selectedMatchup);
+    let rows = states;
+    const query = {
+      select: vi.fn(() => query),
+      eq: vi.fn((_column, gameId) => { rows = rows.filter(row => row.id === gameId); return query; }),
+      lte: vi.fn((_column, cutoff) => { rows = rows.filter(row => Date.parse(row.observedAt) <= Date.parse(cutoff)); return query; }),
+      order: vi.fn(() => query),
+      limit: vi.fn(async limit => ({ data: rows.slice(0, limit).map(payload => ({ payload })), error: null })),
+    };
+    mocks.from.mockImplementation(table => {
+      expect(table).toBe("line_game_state_observations");
+      return query;
+    });
+    mocks.reports.mockImplementationOnce(async (_client, input) => {
+      expect(input).toMatchObject({ teamId: 54, gameId: matchup.id, date: matchup.date,
+        selectedGoaliePair: { game: selectedMatchup, asOf } });
+      expect(await input.selectedGoaliePair.loadActualStart()).toBe(onTime.actualStart);
+      return [captured];
+    });
+    const result = await request({ teamId: "54", gameId: String(matchup.id), view: "game" });
+    expect(result.code).toBe(200);
+    expect(result.body.reports[0].reportedStarter?.playerId).toBe(8478499);
+    expect(query.select).toHaveBeenCalledWith("payload");
+    expect(query.eq).toHaveBeenCalledWith("game_id", matchup.id);
+    expect(query.lte).toHaveBeenCalledWith("observed_at", asOf);
+    expect(query.order).toHaveBeenCalledWith("observed_at", { ascending: false });
+    expect(query.limit).toHaveBeenCalledWith(1);
+    expect(mocks.from).toHaveBeenCalledTimes(1);
   });
   it("does not broaden an exact game's empty report result", async () => {
     const game = { id: 2026020296, date: "2026-11-11", homeTeamId: 54, awayTeamId: 7 };
