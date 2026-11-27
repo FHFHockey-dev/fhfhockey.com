@@ -1,3 +1,5 @@
+import { clubGoalieGraphicWindowOpen } from "lib/sources/reportedClubGoalieGraphic";
+import type { TweetInterpretation } from "lib/sources/tweetInterpretation";
 import { claimTweetEvents, finishTweetEvents, failTweetEvents } from "lib/sources/tweetProcessingJobs";
 import { persistTweetProjectionReports, enrichTweetInjuryHistory, retainedProtectedGoalieIntakes } from "lib/sources/tweetProjectionStorage";
 import { admitTweetClaimEvaluationIntake, tweetClaimEvaluationIntakeWindow } from "lib/sources/tweetClaimEvaluationIntake";
@@ -241,6 +243,18 @@ async function persistLineSourceSnapshotRow(args: {
   supabase: any;
   row: ReturnType<typeof toLineSourceSnapshotRow>;
 }) {
+  const graphic = ((args.row.metadata as Record<string, unknown>)?.interpretation as TweetInterpretation | undefined)?.clubGoalieGraphic;
+  if (graphic) {
+    // A new graphic capture is insert-only and may be submitted only before puck drop.
+    // Exact existing captures are handled by retainedProtectedGoalieIntakes.
+    if (!clubGoalieGraphicWindowOpen(graphic, Date.now())) {
+      throw new Error("The club goalie graphic intake window closed before the raw write.");
+    }
+    const { error } = await args.supabase.from("line_source_snapshots")
+      .upsert([args.row], { onConflict: "capture_key", ignoreDuplicates: true });
+    if (error) throw error;
+    return;
+  }
   const claimTeamIds = (args.row.metadata as Record<string, unknown>)?.claimTeamIds;
   if (
     args.row.status === "observed" &&

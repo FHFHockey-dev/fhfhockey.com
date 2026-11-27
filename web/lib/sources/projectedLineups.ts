@@ -1,4 +1,5 @@
 import { timestampMicros } from "lib/projections/evidenceTime";
+import { matchesClubGoalieGraphic } from "./reportedClubGoalieGraphic";
 import type { LineGame } from "lib/lines/types";
 import { NO_CONFIRMATION_AUTHORS } from "lib/lines/authority";
 import { matchesGoalieObservationConfirmation, matchesReportedNamedGoalieBackupPair } from "./reportedGoalieStart";
@@ -25,6 +26,7 @@ export type ProjectionReport = {
   interpretedAt?: string;
   originalUrl: string | null;
   verifiedOriginalAuthor?: string;
+  verifiedClubGoalieGraphic?: true;
   reportedPracticeDepth?: TweetUnit[];
   reportedLineupExpectations?: Array<{ playerId: number; playerName: string; status: "possible_return" | "expected_in_lineup" }>;
   reportedInGamePP?: Array<{ number: number; players: TweetUnit["players"] }>;
@@ -186,6 +188,8 @@ export function publicProjectionReport(report: ProjectionReport, selectedGoalieP
   const scheduled = timestampMicros(game?.scheduledStart ?? "");
   const actual = timestampMicros(game?.actualStart ?? "");
   const stored = timestampMicros(storedAt ?? "");
+  const graphic = reading.clubGoalieGraphic;
+  const opponent = game?.homeTeamId === report.teamId ? game?.awayTeamId : game?.homeTeamId;
   const retainedPregame = received != null && interpreted != null && stored != null && asOf != null && scheduled != null
     && received <= interpreted && interpreted <= asOf && stored <= asOf && interpreted < scheduled && stored < scheduled
     && (!game?.actualStart || (actual != null && interpreted < actual && stored < actual));
@@ -193,7 +197,11 @@ export function publicProjectionReport(report: ProjectionReport, selectedGoalieP
     && report.gameId === game.id && report.date === game.date
     && [game.homeTeamId, game.awayTeamId].includes(report.teamId)
     && easternReportDate(validSourceClock) === report.date && retainedPregame
-    && matchesReportedNamedGoalieBackupPair(report.text, events?.filter(event => event.kind === "goalie") ?? [], report.teamId, report.date, validSourceClock);
+    && (graphic
+      ? !!opponent && timestampMicros(graphic.scheduledStart) === scheduled
+        && matchesClubGoalieGraphic(report.text, graphic, events?.filter(event => event.kind === "goalie") ?? [], report.teamId,
+          report.date, report.originalPublishedAt!, report.receivedAt, originalUrl, opponent)
+      : matchesReportedNamedGoalieBackupPair(report.text, events?.filter(event => event.kind === "goalie") ?? [], report.teamId, report.date, validSourceClock));
   const wrappedAuthor = /^\s*RT @([A-Za-z0-9_]{1,15}):/i.exec(report.text)?.[1];
   const continuationSides = game && decisionSource && validSourceClock && !noGame && !report.session && reading.context === "game"
     && report.gameId === game.id && report.date === game.date && easternReportDate(validSourceClock) === report.date
@@ -218,9 +226,10 @@ export function publicProjectionReport(report: ProjectionReport, selectedGoalieP
     ? reportedPracticeDepth(reading, report.teamId, report.text, originalUrl, report.originalPublishedAt) : [];
   return { ...report, reportedLineupExpectations: expectations?.length ? expectations : undefined, reportedPracticeDepth: practiceDepth.length ? practiceDepth.map(unit => ({ ...unit, evidence: [] })) : undefined, gameId: noGame ? null : report.gameId, provenance: undefined, originalUrl, verifiedOriginalAuthor,
     reportedInGamePP: reportedInGamePP.length ? reportedInGamePP : undefined,
+    ...(graphic && sameGameBackupPair ? { verifiedClubGoalieGraphic: true as const } : {}),
     text: report.text.split("\n").map((line) => sanitizePublicNewsText(line)).join("\n"),
     interpretation: { ...reading, ...(dated ? { reportedGoalieDates: undisputed } : {}), version: report.interpretation.version, context: noGame ? "unknown" : reading.context,
-      rosterRevision: undefined, identityContext: undefined, unresolved: [], relationships: undefined,
+      clubGoalieGraphic: undefined, rosterRevision: undefined, identityContext: undefined, unresolved: [], relationships: undefined,
       units: reading.units.map((unit) => ({ ...unit, number: unit.situation === "pp" && !unit.explicitNumber ? null : unit.number, evidence: [] })),
       events: events?.filter(event => !hasNonPlayerSubject(event, report.text)
         && (!event.goalieNamedBackupPair || sameGameBackupPair)

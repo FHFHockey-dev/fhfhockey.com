@@ -26,14 +26,15 @@ function reportedStarter(report: ProjectionReport, game: Matchup) {
   if (event.observation || event.reviewReason || event.modality === "negated" || event.modality === "observation"
     || side.some(other => other.playerId === event.playerId && (other.goalieRole === "backup" || other.state === "ruled_out"))
     || !Number.isSafeInteger(event.playerId) || event.playerId <= 0 || !event.playerName?.trim()) return;
+  const graphic = event.goalieNamedBackupPair && report.verifiedClubGoalieGraphic;
   const namedBackupPair = event.goalieNamedBackupPair && report.originalPublishedAt && !report.reviewReason
-    && matchesReportedNamedGoalieBackupPair(report.text, goalies, report.teamId, game.date, report.originalPublishedAt);
+    && (graphic || matchesReportedNamedGoalieBackupPair(report.text, goalies, report.teamId, game.date, report.originalPublishedAt));
   if (event.goalieNamedBackupPair && !namedBackupPair) return;
   const continuation = event.goalieObservationContinuation
     ? matchesGoalieObservationConfirmation(report.text, event, [game.homeTeamId, game.awayTeamId]) : null;
   if (event.goalieObservationContinuation && !continuation) return;
   const evidence = event.evidence?.text;
-  if (!evidence || (!continuation && !report.text.includes(evidence)) || !identityMentionPresent(evidence, event.playerName.split(" ").at(-1)!)
+  if (!evidence || (!graphic && !continuation && !report.text.includes(evidence)) || !identityMentionPresent(evidence, event.playerName.split(" ").at(-1)!)
     || !(namedBackupPair || continuation || /\b(starts?|starting|starter|in (?:goal|net)|gets? the nod)\b/i.test(evidence)) || evidence.includes("?")) return;
   const context = detectTweetLineContext(report.text);
   if (context.context === "practice" || requiresRelativeGameDateReview(report.text)

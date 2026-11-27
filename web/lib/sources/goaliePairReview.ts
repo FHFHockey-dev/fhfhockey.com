@@ -94,7 +94,7 @@ function decision(row: PairReviewRow, report: ProjectionReport, scope: Protected
     && sameText(answerText, combined) && answer.textSha256 === stamp(answerText) && answer.tweetId === original;
   const events = report.interpretation.events ?? [];
   const continuation = events.find(event => event.goalieObservationContinuation);
-  const standalone = reportedNamedGoalieBackupPair(report.text)?.standalone === true
+  const standalone = Boolean(report.interpretation.clubGoalieGraphic) || reportedNamedGoalieBackupPair(report.text)?.standalone === true
     || Boolean(continuation && !events.some(event => event.kind !== "goalie"));
   const claims = row.review_assignments ?? [];
   const goalieClaims = claims.filter(claim => claim.category === "GOALIE START");

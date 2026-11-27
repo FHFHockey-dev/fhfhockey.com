@@ -617,6 +617,8 @@ function buildAutomationContext(args: {
   players: TweetNewsAutomationPlayer[];
 }): AutomationContext | null {
   if (args.row.review_status === "ignored") return null;
+  const interpretation = args.row.metadata?.retainedInterpretation as Partial<TweetInterpretation> | undefined;
+  if (interpretation?.clubGoalieGraphic) return null;
 
   const roster = readTweetNewsRosterEvidence(args.row);
   const text = roster?.text ?? getReviewText(args.row);
