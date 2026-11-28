@@ -98,5 +98,6 @@ describe("same-surname teammates at the claimed event", () => {
     expect(resolveEventUnit(row("es_forward", [8477496], ["Lindholm"]), { ...base, aliases: [] }).reasons).toEqual(["identity:Lindholm:ambiguous"]);
     const sameName = { ...base, aliases: [], players: bruins.map(p => p.playerId === 8476854 ? { ...p, fullName: "Elias Lindholm" } : p) };
     expect(resolveEventUnit(line(), sameName).reasons).toEqual(["identity:Lindholm:ambiguous"]);
+    expect(resolveEventUnit({ ...line(), evidence: [] }, base).reasons).toEqual(["identity:Lindholm:interpretation_mismatch"]);
   });
 });

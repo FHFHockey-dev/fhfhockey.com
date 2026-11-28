@@ -2709,6 +2709,9 @@ describe("a club established only by full roster names", () => {
       expect(club("Bryan Rust is practicing in a white non-contact jersey today:")).toBe(5);
       expect(club("Bryan Rust and Kris Letang are both skating.")).toBe(5);
       expect(club("Bryan Rust and Connor Bedard both skated.")).toBeNull();
+      expect(club("Bryan Rust and CONNOR BEDARD both skated.")).toBeNull();
+      expect(club("Bryan Rust and Connor Bedardson skated. Connor Bedard also skated.")).toBeNull();
+      expect(club("BRYAN RUST is practicing in a white non-contact jersey today:")).toBe(5);
       expect(club("Bryan Rust is out against Chicago.")).not.toBe(5);
       expect(club("Bryan Rust is practicing.", [p(1, "Bryan Rust", 16)])).toBeNull();
       expect(club("Bryan Rust is practicing.", [p(1, "Bryan Rust", 5)])).toBeNull();

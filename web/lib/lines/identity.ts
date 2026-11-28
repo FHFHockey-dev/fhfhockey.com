@@ -42,7 +42,8 @@ export function resolveEventUnit(unit: TweetUnit, args: { teamId: number; effect
     // The printed row chooses between teammates who share the surname and play different positions.
     // A bare-surname alias held by one of them cannot move the other player's row.
     // Only a complete printed row is evidence of position: three forwards or two defensemen.
-    const row = unit.complete && (unit.situation === "es_forward" && unit.players.length === 3 || unit.situation === "es_defense" && unit.players.length === 2) ? unit.situation : null;
+    // The override needs its own source span; a stored row without one keeps the ordinary reading.
+    const row = span?.text && unit.complete && (unit.situation === "es_forward" && unit.players.length === 3 || unit.situation === "es_defense" && unit.players.length === 2) ? unit.situation : null;
     const namesakes = row ? roster.filter((entry) => entry.teamId === args.teamId && normalizeIdentityName(entry.lastName) === normalizeIdentityName(raw)) : [];
     const fit = namesakes.length > 1 && new Set(namesakes.map((entry) => normalizeIdentityName(entry.fullName))).size === namesakes.length ? breakIdentityTieByRole(namesakes, row) : null;
     if (fit && (result.status !== "matched" || result.player.playerId !== fit.playerId)) result = { status: "matched", player: fit, basis: "surname" };

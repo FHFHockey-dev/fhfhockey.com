@@ -2046,16 +2046,22 @@ function soleFullNameClub(text: string, teams: TeamDirectoryEntry[], dated: Map<
   review: TweetRosterNameMatch[]): TeamDirectoryEntry | null {
   const everyone = [...dated.values()].flat();
   const letter = /[\p{L}\p{N}]/u;
+  // Names are compared without case or accents, and every occurrence is inspected: a capitalised name from
+  // another club, or a valid mention after a longer look-alike token, must still be seen.
+  const fold = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase("en-US");
+  const body = fold(text);
   const printed = everyone.filter(player => {
-    const name = player.fullName?.trim();
-    if (!name || !name.includes(" ")) return false;
-    const at = text.indexOf(name);
-    return at >= 0 && !letter.test(text[at - 1] ?? "") && !letter.test(text[at + name.length] ?? "");
+    const name = fold(player.fullName?.trim() ?? "");
+    if (!name.includes(" ")) return false;
+    for (let at = body.indexOf(name); at >= 0; at = body.indexOf(name, at + 1)) {
+      if (!letter.test(body[at - 1] ?? "") && !letter.test(body[at + name.length] ?? "")) return true;
+    }
+    return false;
   });
   if (!printed.length) return null;
   const teamId = printed[0]!.teamId;
   if (teamId == null || printed.some(player => player.teamId !== teamId)) return null;
-  if (printed.some(player => everyone.some(other => other !== player && other.fullName === player.fullName))) return null;
+  if (printed.some(player => everyone.some(other => other !== player && fold(other.fullName ?? "") === fold(player.fullName ?? "")))) return null;
   if (findLabelMatchedTeams(text, teams).some(team => team.id !== teamId)) return null;
   if (review.some(hit => hit.teamId != null && hit.teamId !== teamId)) return null;
   return teams.find(team => team.id === teamId) ?? null;
