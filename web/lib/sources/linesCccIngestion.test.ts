@@ -2642,6 +2642,14 @@ describe("same-surname teammates in printed lineup rows", () => {
   };
   afterEach(() => vi.unstubAllEnvs());
 
+  it("keeps the prompts when the selected player would fill another row or shares a full name", () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    const aliased = bruins.filter(p => p.playerId !== 8482511).map(p => p.playerId === 8476854 ? { ...p, aliases: ["Lohrei"] } : p);
+    for (const out of read(lines, aliased)) expect(out.review.filter(r => r.rawName === "Lindholm")).toHaveLength(2);
+    const sameName = bruins.map(p => p.playerId === 8476854 ? { ...p, fullName: "Elias Lindholm" } : p);
+    for (const out of read(lines, sameName)) expect(out.review.filter(r => r.rawName === "Lindholm")).toHaveLength(2);
+  });
+
   it("lets the forward line and the defense pair each select their own Lindholm", () => {
     vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
     for (const out of read(lines)) {

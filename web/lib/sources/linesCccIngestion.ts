@@ -1838,7 +1838,8 @@ function reviewsSettledByLineupSlot(reviews: TweetRosterNameMatch[], text: strin
     const players = hit.candidatePlayerIds.map(id => members.filter(player => player.playerId === id));
     if (players.some(found => found.length !== 1 || found[0]!.teamId !== teamId || normalizeIdentityName(found[0]!.lastName) !== key(hit))) return false;
     const roles = players.map(found => playerPositionRole(found[0]!));
-    return roles.every(role => role === "es_forward" || role === "es_defense" || role === "goalie") && new Set(roles).size === roles.length;
+    return roles.every(role => role === "es_forward" || role === "es_defense" || role === "goalie") && new Set(roles).size === roles.length
+      && new Set(players.map(found => normalizeIdentityName(found[0]!.fullName))).size === players.length;
   });
   if (!eligible.length) return [];
   const units = interpretTweetUnits(text, scope(reviews.filter(hit => !eligible.includes(hit)))).units;
@@ -1854,7 +1855,8 @@ function reviewsSettledByLineupSlot(reviews: TweetRosterNameMatch[], text: strin
           && player != null && hit.candidatePlayerIds.includes(player.playerId) && playerPositionRole(player) === role ? [player.playerId] : [];
       });
     });
-    if (players.length === 1) settled.set(hit, players[0]!);
+    // The selected player may fill no other row of the same reading, by this spelling or by any alias.
+    if (players.length === 1 && units.flatMap(unit => unit.players).filter(player => player.playerId === players[0]).length === 1) settled.set(hit, players[0]!);
   }
   // One printed player cannot fill two rows. A repeated selection leaves the whole spelling for review.
   const proven = [...settled.keys()].filter(hit => [...settled].every(([other, id]) => other === hit || key(other) !== key(hit) || id !== settled.get(hit)));
