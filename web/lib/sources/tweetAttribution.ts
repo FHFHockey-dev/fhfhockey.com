@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { sanitizePublicNewsText } from "lib/newsFeed";
-import { easternReportDate, verifiedOriginalTweetUrl, type ProjectionReport } from "./projectedLineups";
+import { verifiedOriginalTweetUrl, type ProjectionReport } from "./projectedLineups";
 import { tweetPipelineFlags } from "./tweetInterpretation";
+import { withGoalieWriter } from "./goalieWriterConnection";
 
 /** An API retweeted reference is evidence of origin; an RT author's name alone is not. */
 export function verifiedRetweetFromPayload(payload: any, report: ProjectionReport) {
@@ -27,13 +28,14 @@ export async function retryTweetAttribution(supabase: any) {
   let resolved = 0, attempted = 0;
   for (const row of data ?? []) {
     const report = row.payload as ProjectionReport;
-    if (!report.provenance?.relayTweetId || attempted === 3) continue;
+    if (!report.provenance?.relayTweetId || attempted === 3 || report.interpretation.clubGoalieGraphic
+      || report.interpretation.events?.some(event => event.goalieNamedBackupPair || event.goalieObservationContinuation)) continue;
     const key = `attribution:${row.report_key}`, owner = randomUUID();
     const claim = await supabase.rpc("claim_tweet_pipeline_job", { p_key: key, p_owner: owner });
     if (claim.error) throw claim.error;
     if (!claim.data) continue;
     attempted++;
-    let complete = false;
+    let original: ReturnType<typeof verifiedRetweetFromPayload> = null;
     try {
       const url = new URL(`https://api.x.com/2/tweets/${report.provenance.relayTweetId}`);
       url.searchParams.set("expansions", "referenced_tweets.id,referenced_tweets.id.author_id");
@@ -41,19 +43,21 @@ export async function retryTweetAttribution(supabase: any) {
       url.searchParams.set("user.fields", "username");
       const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(8000), redirect: "error" });
       if (!response.ok) throw new Error("Original reference lookup unavailable");
-      const original = verifiedRetweetFromPayload(await response.json(), report);
-      if (original) {
-        const date = easternReportDate(original.publishedAt);
-        const updated: ProjectionReport = { ...report, originalUrl: original.url, publishedAt: original.publishedAt,
-          originalPublishedAt: original.publishedAt, date, gameId: date === report.date ? report.gameId : null,
-          provenance: { ...report.provenance, originalTweetId: original.id, attributionStatus: "resolved" } };
-        const write = await supabase.from("tweet_projection_reports").update({ payload: updated, published_at: updated.publishedAt, report_date: date, game_id: updated.gameId }).eq("report_key", row.report_key);
-        if (write.error) throw write.error;
-        resolved++; complete = true;
-      }
+      original = verifiedRetweetFromPayload(await response.json(), report);
     } catch { /* Keep the validated text card; retry source lookup separately. */ }
-    const retry = await supabase.from("tweet_projection_reports").update({ attribution_attempts: row.attribution_attempts + 1, attribution_next_attempt_at: new Date(Date.now() + 6 * 3600_000).toISOString() }).eq("report_key", row.report_key);
-    if (retry.error) throw retry.error;
+    const outcome = await withGoalieWriter("ingest", async (client) => {
+      const { rows } = await client.query<{ outcome: string }>(
+        "select fhfh_goalie_epoch_v1.settle_attribution_v1($1::text,$2::jsonb,$3::integer,$4::text,$5::text,$6::timestamptz) as outcome",
+        [row.report_key, JSON.stringify(report), row.attribution_attempts,
+          original?.url ?? null, original?.id ?? null, original?.publishedAt ?? null]);
+      const outcome = rows[0]?.outcome;
+      if (outcome !== "resolved" && outcome !== "scheduled" && outcome !== "stale" && outcome !== "protected") {
+        throw new Error("Unexpected retained attribution outcome.");
+      }
+      return outcome;
+    });
+    if (outcome === "resolved") resolved++;
+    const complete = outcome !== "scheduled";
     const finish = await supabase.from("tweet_pipeline_jobs").update({ status: complete ? "complete" : "failed",
       failure_stage: complete ? null : "original_attribution", lease_expires_at: null,
       next_attempt_at: new Date(Date.now() + 6 * 3600_000).toISOString(), updated_at: new Date().toISOString(),

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  matchTweetNewsPhrases,
   buildTweetNewsAmbiguousCandidate,
   buildTweetNewsAutomationCandidate,
   type TweetNewsAutomationPlayer,
@@ -63,7 +64,75 @@ function buildRow(
 }
 
 describe("tweet news automation", () => {
+  it("keeps uncredited starter suggestions private and holds unknown or protected review custody", () => {
+    const text = "Lightning Starting Goalie: Andrei Vasilevskiy";
+    const url = "https://x.com/TBLightning/status/2127076000000000000";
+    const raw = buildRow({
+      source_handle: "CcCMiddleton", source_account: "CcCMiddleton", tweet_id: "2127076000000000000",
+      source_url: "https://x.com/CcCMiddleton/status/2127076000000000000", review_text: text,
+      quoted_tweet_url: null, quoted_text: null, parser_classification: "goalie_start",
+    });
+    for (const row of [raw, { ...raw, source_account: "tweet_projection", source_handle: null, source_url: null, tweet_url: null }]) {
+      expect(buildTweetNewsAutomationCandidate({ row, players })).toMatchObject({
+        category: "GOALIE START", subcategory: "CONFIRMED STARTER", cardStatus: "draft",
+      });
+    }
+    const eligible = {
+      ...raw, source_handle: "TBLightning", source_url: url, tweet_url: url,
+      created_at: "2026-11-30T16:10:04.000000Z", updated_at: "2026-11-30T16:10:04.000000Z",
+    };
+    expect(buildTweetNewsAutomationCandidate({ row: eligible, players })).toMatchObject({ cardStatus: "published", sourceUrl: url });
+    const changed = { ...eligible, updated_at: "2026-11-30T16:10:04.000001Z" };
+    for (const row of [changed, { ...eligible, metadata: { goalieNewsReviewCustody: "protected_decision" } }]) {
+      expect(buildTweetNewsAutomationCandidate({ row, players })).toBeNull();
+      expect(buildTweetNewsAmbiguousCandidate({ row, players })).toBeNull();
+    }
+    expect(buildTweetNewsAutomationCandidate({ row: { ...changed, metadata: { goalieNewsReviewCustody: "source_only" } }, players }))
+      .toMatchObject({ cardStatus: "published", sourceUrl: url });
+  });
   afterEach(() => vi.unstubAllEnvs());
+
+  it("labels attributed skater warmups independently of a game and preserves other sessions and editor choices", () => {
+    const body = "\n\nGuentzel-Point-Kucherov\nHedman-McDonagh";
+    const units = [{ situation: "es_forward", complete: true }, { situation: "es_defense", complete: true }];
+    const rowFor = (heading: string, retained = units, context = "warmup") => buildRow({
+      review_text: heading + body, parser_classification: "lineup",
+      metadata: { retainedInterpretation: { lineContext: { context }, units: retained } },
+    });
+    const label = (row: TweetNewsAutomationReviewRow) => buildTweetNewsAutomationCandidate({row,players})?.subcategory;
+    const from = "RT @reporter: a look at the #Bolts lines and D pairings from warmups:";
+    const away = "Lightning warm-up line rushes 11/19 @ #GoAvsGo:";
+    for (const heading of [from, away]) expect(label(rowFor(heading))).toBe("WARMUP LINES");
+    for (const row of [rowFor(from, []), rowFor(from, units, "practice"), rowFor(from.replace("Bolts","Sabres")),
+      rowFor(away.replace("#GoAvsGo", "New York")), rowFor(away.replace("#GoAvsGo", "#GoBolts")),
+      rowFor("I think the Lightning warm-up line rushes 11/19 @ #GoAvsGo:"),
+      rowFor("Lightning lines from warmups yesterday:"), rowFor("Lightning practice lines before warmups:"),
+      rowFor(from, units.slice(0,1))]) expect(label(row)).not.toBe("WARMUP LINES");
+    for (const heading of ["Lightning lines during warmups against the Capitals:", "Lightning warmup lines:",
+      "#Bolts lines/pairs per warmups."]) expect(label(rowFor(heading))).toBe("WARMUP LINES");
+    const note = "Lightning lines in warmup: Point returns";
+    const withNames = rowFor(note);
+    const interpreted = withNames.metadata!.retainedInterpretation as {units: unknown[]};
+    interpreted.units = [{situation:"es_forward",complete:true,players:[{name:"Brayden Point"}]},units[1]];
+    expect(label(withNames)).toBe("WARMUP LINES");
+    expect(label(rowFor(note))).not.toBe("WARMUP LINES");
+    expect(label(rowFor("Lightning lines during warmups against the Rangers tomorrow:"))).not.toBe("WARMUP LINES");
+    const editor = rowFor(from);
+    editor.review_status = "reviewed";
+    editor.review_assignments = [{ id: "saved", category: "LINE COMBINATION", subcategory: "PRACTICE LINES",
+      playerIds: [], playerNames: [], highlightPhrases: [], notes: null }];
+    expect(label(editor)).toBe("PRACTICE LINES");
+  });
+
+
+  it("uses the evidenced warmup label when the same original also matches generic line rushes", () => {
+    const lineup = "\n\nGuentzel-Point-Kucherov\nHedman-McDonagh";
+    const candidate = (heading: string) => buildTweetNewsAutomationCandidate({
+      row: buildRow({ review_text: heading + lineup, parser_classification: "lineup" }), players });
+    expect(candidate("Lightning line rushes in warmup vs. Bruins:")?.subcategory).toBe("WARMUP LINES");
+    expect(candidate("Lightning line rushes:")?.subcategory).toBe("FORWARD LINES");
+  });
+
   it("separates Winnipeg's retroactive IR placement from the player recalled from Manitoba", () => {
     const id = "2122708840634581339", url = "https://x.com/WpgJetsPR/status/" + id;
     const text = "RT @WpgJetsPR: TRANSACTIONS: The #NHLJets have recalled forward Danny Zhilkin from the Manitoba Moose (AHL). The Jets also placed forward Isak Rosén on injured reserve retroactive to Nov. 12.";
@@ -839,4 +908,137 @@ Scratches: Colangelo, Vatrano, Mitchell`;
     expect(explicit.rows.filter((row) => row.kind === "goalie")).toHaveLength(2);
     expect(explicit.startingGoalie).toBe("Ville Husso");
   });
+});
+
+
+describe("mixed goalie continuation and scratch custody", () => {
+  const publishedAt = "2026-11-09T00:29:47.000Z";
+  const starter = "Laurent Brossoit leads the Ducks out for warmups. He starts tonight against the Penguins.";
+  const backup = "Ville Husso is the backup.";
+  const scratch = "Lukáš Dostál is a healthy scratch.";
+  const original = [starter, backup, scratch, "#FlyTogether"].join(" ");
+  const scratchFirst = [scratch, starter, backup, "#FlyTogether"].join(" ");
+  const players: TweetNewsAutomationPlayer[] = [
+    {id: 8476316, fullName: "Laurent Brossoit", lastName: "Brossoit", position: "G", team_id: 24},
+    {id: 8478024, fullName: "Ville Husso", lastName: "Husso", position: "G", team_id: 24},
+    {id: 8480843, fullName: "Lukas Dostal", lastName: "Dostal", position: "G", team_id: 24},
+  ];
+  const row = (text: string, source: "wrapper" | "quoted" = "wrapper") => buildRow({
+    source_handle: "Derek_Lee27", source_account: "DFOFantasy", tweet_id: "2119588224440107263",
+    source_url: "https://x.com/Derek_Lee27/status/2119588224440107263",
+    team_id: 24, team_abbreviation: "ANA", parser_classification: "goalie_start",
+    raw_text: source === "wrapper" ? text : "Laurent Brossoit will start on Sunday.",
+    quoted_text: source === "quoted" ? text : null,
+    review_text: text, source_created_at: "2026-11-09T00:32:03.432492Z",
+    metadata: { intakeRosterEvidence: { text, source, publishedAt, players, reviewSpans: [] } },
+  });
+  const held = (review: TweetNewsAutomationReviewRow) => {
+    const before = structuredClone(review);
+    expect(buildTweetNewsAutomationCandidate({row: review, players})).toBeNull();
+    expect(buildTweetNewsAmbiguousCandidate({row: review, players})).toBeNull();
+    expect(review).toEqual(before);
+  };
+
+  it("keeps both clause orders and direct or quoted native copies in the existing review", () => {
+    for(const body of [original, scratchFirst]) {
+      for(const source of ["wrapper", "quoted"] as const) held(row(body, source));
+    }
+  });
+
+  it("keeps the derived caption/quote review private, with or without eligible byline evidence", () => {
+    for(const body of [original, scratchFirst]) {
+      const projection = row(body, "quoted");
+      held({...projection, source_account: "tweet_projection", tweet_id: null, metadata: {},
+        review_text: `Wrapper text\n${projection.raw_text}\n\nQuoted text\n${body}`});
+      held({...projection, source_url: null, metadata: {}});
+    }
+  });
+
+  it("holds contradictory and unresolved scratch names without assigning the starter", () => {
+    held(row(original.replace("Lukáš Dostál", "Laurent Brossoit")));
+    held(row(original.replace("Lukáš Dostál", "Unsure who")));
+    held(row(original.replace("is a healthy scratch.", "might be a healthy scratch?")));
+  });
+
+  it("honors a retained typed starter when the lexical capitalization or metadata differs", () => {
+    const text = original.replace("Laurent Brossoit", "laurent brossoit");
+    const review = row(text);
+    const typed = extractTweetPlayerEvents({
+      text, publishedAt, gameTeamIds: [24, 5], claimAware: true,
+      players: players.map(p => ({playerId: p.id, fullName: p.fullName, lastName: p.lastName!, position: p.position, teamId: p.team_id})),
+    });
+    expect(typed.some(e => e.goalieObservationContinuation && e.playerId === 8476316)).toBe(true);
+    for (const name of ["retainedInterpretation", "interpretation"]) {
+      held({...review, metadata: {[name]: {events: typed}}});
+    }
+  });
+
+  it("retains ignored and requeued choices and does not route editor-saved claims back through automation", () => {
+    const saved = row(original);
+    held({...saved, review_status: "ignored", notes: "Hold source"});
+    held({...saved, created_at: "2026-11-09T00:32:03.432492Z", updated_at: "2026-11-09T00:33:00Z",
+      metadata: {...saved.metadata, goalieNewsReviewCustody: "protected_decision"}});
+    held({...saved, review_status: "reviewed", review_assignments: [{
+      id: "editor", category: "SCRATCHES", subcategory: "CONFIRMED SCRATCH", playerIds: [8480843],
+      playerNames: ["Lukas Dostal"], highlightPhrases: [scratch], notes: "Exact retained scratch",
+    }]});
+  });
+
+  it("keeps three exact rostered goalie roles for review without adding an automatic scratch card", () => {
+    const observation = "Laurent Brossoit leads the Ducks onto the ice for warm-ups against the Pittsburgh Penguins.";
+    const backup = "Ville Husso is the back-up.";
+    const scratch = "Lukáš Dostál is scratched.";
+    for (const roles of [[observation, backup, scratch], [scratch, backup, observation]]) {
+      const native = roles.join("\n\n") + "\n\n@SportingTrib | #FlyTogether";
+      held(row(native));
+      held(row(native, "quoted"));
+      const directUrl = "https://x.com/ZachCav/status/2119588249777913867";
+      held({...row("RT @ZachCav: " + native), source_handle: "ZachCav", source_account: "GameDayGoalies",
+        source_url: directUrl, tweet_url: directUrl, tweet_id: "2119588249777913867"});
+    }
+  });
+
+  it("keeps the new hold confined to complete same-club observed roles", () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");
+    const observation = "Laurent Brossoit leads the Ducks onto the ice for warm-ups against the Pittsburgh Penguins.";
+    const backup = "Ville Husso is the back-up.";
+    const scratch = "Lukáš Dostál is scratched.";
+    const body = [observation, backup, scratch].join(" ");
+    const valid = row(body);
+    const automation = (candidate: TweetNewsAutomationReviewRow) => buildTweetNewsAutomationCandidate({row: candidate, players});
+    const ineligible = [
+      row([observation, scratch].join(" ")),
+      row([backup, scratch].join(" ")),
+      row(body.replace("the Ducks onto", "the Kings onto")),
+      row(body.replace("Ville Husso", "Laurent Brossoit")),
+      row(body + " Jacob Trouba is back in the lineup."),
+      {...valid, metadata: {intakeRosterEvidence: {...(valid.metadata!.intakeRosterEvidence as object), players: players.slice(0, 2)}}},
+      {...valid, metadata: {intakeRosterEvidence: {...(valid.metadata!.intakeRosterEvidence as object),
+        players: players.map(player => player.id === 8478024 ? {...player, team_id: 5} : player)}}},
+    ];
+    for (const other of ineligible) expect(automation(other)?.category).toBe("SCRATCHES");
+    held(row(body.replace("is scratched", "is not a healthy scratch")));
+  });
+
+  it("leaves standalone scratches and observation-only mixed reports on the existing automation policy", () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");
+    for (const text of [scratch, `Laurent Brossoit leads the Ducks out for warmups. ${scratch}`]) {
+      const playerScope = row(text);
+      playerScope.metadata = {intakeRosterEvidence: {
+        text, source: "wrapper", publishedAt, players: players.filter(player => player.id === 8480843), reviewSpans: [],
+      }};
+      const result = buildTweetNewsAutomationCandidate({row: playerScope, players});
+      expect(result?.cardStatus).toBe("published");
+      expect(result?.category).toBe("SCRATCHES");
+      expect(result?.playerAssignments.map(player => player.playerId)).toEqual([8480843]);
+    }
+  });
+});
+
+it("labels reported warmups and morning practice using their own session", () => {
+  const read = (text: string) => matchTweetNewsPhrases(text).find(rule => rule.ruleId === "line-combination-practice-warmup")?.subcategory;
+  expect(read("#RedWings lines in warmups before facing Canucks:")).toBe("WARMUP LINES");
+  expect(read("#RedWings practice lines from morning skate")).toBe("PRACTICE LINES");
 });

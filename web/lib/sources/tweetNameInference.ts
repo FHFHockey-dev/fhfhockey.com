@@ -1,3 +1,4 @@
+import { reportedWarmupMatchup } from "./reportedWarmupMatchup";
 import { teamsInfo } from "lib/teamsInfo";
 import type { RosterNameEntry, TeamDirectoryEntry } from "./lineupSourceIngestion";
 import { normalizeIdentityName } from "./playerIdentity";
@@ -116,6 +117,7 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
   const clubMentions: Array<{ id: number; abbreviation: string; start: number; end: number }> = [];
   const lines: { items: Mention[]; blocked: boolean; opponentStart: number; labelSpans: [number, number][]; disputedSide: boolean }[] = [];
   let quoted = false, neutralMatchup = false;
+  const warmup = reportedWarmupMatchup(args.text);
   const body = args.text.replace(/“[^”]*”|"[^"]*"/g, quote => quote.replace(/[^\r\n]/g, " "));
 
   for (const line of body.matchAll(/[^\r\n]+/g)) {
@@ -127,7 +129,20 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
     const penaltyLead = penalty != null && penalizedTeam != null && line.index < penalty.firstUnitStart;
     const visible = line[0].replace(/(?:https?:\/\/|\bwww\.)\S+|\b(?:[\w-]+\.)+(?:com|ca|org|net|co|io|tv|news|hockey)\b(?:\/\S*)?/gi, mask);
     const playerText = visible.replace(/[@#][\p{L}\p{N}_]+/gu, mask);
-    const divide = opponent.exec(visible)?.index ?? Infinity;
+    // A lineup can close with "Tarasov starting. Merilainen for VAN." The second goalie
+    // belongs to the printed opponent. Use this boundary only after the heading named both sides.
+    const footer = /^([\p{L}’'-]+) starting\.[ \t]+([\p{L}’'-]+) for ([A-Z]{2,3})\.[ \t]*$/u.exec(visible.trimEnd());
+    let goalieOpponentAt = Infinity;
+    if (warmup && footer && anchors.size === 1 && opponents.size === 1 && !blocked) {
+      const [subject] = anchors, [rival] = opponents;
+      const goalieOn = (token: string, teamId: number) => (names.get(normalizeIdentityName(token)) ?? [])
+        .some(member => member.teamId === teamId && member.player.position === "G");
+      if (subject !== rival && args.teams.some(team => team.id === rival && team.abbreviation === footer[3])
+        && goalieOn(footer[1]!, subject!) && goalieOn(footer[2]!, rival!)) {
+        goalieOpponentAt = visible.lastIndexOf(footer[2]! + " for ");
+      }
+    }
+    const divide = Math.min(goalieOpponentAt, opponent.exec(visible)?.index ?? Infinity);
     const labelSpans: [number, number][] = [];
     for (const team of teamLabels) for (const label of visible.matchAll(team.pattern)) {
       // "Hamilton" in a numbered personnel list can be Dougie Hamilton. The historical
@@ -166,6 +181,7 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
       // A historical alias cannot establish the team if these same letters could name someone else.
       if (initialism.test(item.rawName) && members.some(m => m.player.playerId !== item.exact[0]!.player.playerId
         && canonicalAcronymMatches(item.rawName, m.player.fullName))) continue;
+      if (item.start >= line.index + goalieOpponentAt) continue;
       mentionedTeams.add(owners[0]!);
       if (penalizedTeam != null && penalty && line.index >= penalty.firstUnitStart) ppTeammates.add(anchorId);
       const namedAbsence = !disputedSide && item.start < line.index + divide

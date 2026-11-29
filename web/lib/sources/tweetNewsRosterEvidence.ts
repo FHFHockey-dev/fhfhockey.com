@@ -6,6 +6,8 @@ export type TweetNewsRosterEvidence = {
   publishedAt: string | null;
   players: TweetNewsAutomationPlayer[];
   reviewSpans: { start: number; end: number }[];
+  /** The club came only from full roster names in the text. Such a card waits for a reviewer. */
+  clubFromFullNames?: boolean;
 };
 
 type ReviewSource = Pick<TweetNewsAutomationReviewRow, "metadata" | "enriched_text" | "raw_text" | "quoted_text" | "parser_filter_status">;
@@ -44,5 +46,5 @@ export function readTweetNewsRosterEvidence(row: ReviewSource): TweetNewsRosterE
       && (!player.aliases || Array.isArray(player.aliases) && player.aliases.every(alias => typeof alias === "string")))) {
     return { source, text, publishedAt: null, players: [], reviewSpans: [] };
   }
-  return { source, text, publishedAt: evidence.publishedAt, players: evidence.players, reviewSpans: evidence.reviewSpans };
+  return { ...(evidence.clubFromFullNames === true ? { clubFromFullNames: true } : {}), source, text, publishedAt: evidence.publishedAt, players: evidence.players, reviewSpans: evidence.reviewSpans };
 }

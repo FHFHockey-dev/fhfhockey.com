@@ -6,6 +6,7 @@ export type LineGame = {
   id: number; date: string; homeTeamId: number; awayTeamId: number;
   homeAbbreviation: string; awayAbbreviation: string; scheduledStart: string | null;
   phase: GamePhase; actualStart: string | null; observedAt: string | null;
+  venueLocation?: string; venueUTCOffset?: string;
   stateSource: string | null; scheduleIdentity: string; replacesGameId: number | null;
 };
 export type SourceTime = {
@@ -19,7 +20,7 @@ export type ClaimContext = "warmup" | "game" | "practice" | "projected";
 /** Original-author authority. The relaying account never confers a tier; FHFHockey is excluded. */
 export type AuthorityTier = "team" | "beat" | "aggregator" | "unknown" | "excluded";
 export type ClaimDecisionEvidence = {
-  producerVersion: string; decisionId: string; sourceReferences: string[];
+  producerVersion: string; decisionId: string; bulletinReviewedAt?: string; bulletinDeliveryReview?: true; sourceReferences: string[];
   binding: EvidenceSpan[]; phase: EvidenceSpan[];
 };
 export type LineClaim = {

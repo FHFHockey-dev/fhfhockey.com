@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { publicProjectionReport, selectProjectedUnitSets, verifiedOriginalTweetUrl, type ProjectionReport } from "./projectedLineups";
 import type { TweetInterpretation, TweetUnit } from "./tweetInterpretation";
-import { enrichTweetInjuryHistory, fetchTweetProjectionReports, persistTweetProjectionReports, projectedSetsToForecastRows, projectionReportFromSource } from "./tweetProjectionStorage";
+import { enrichTweetInjuryHistory, fetchTweetProjectionReports, persistTweetProjectionReports as persistProjectionWithWriter, projectedSetsToForecastRows, projectionReportFromSource } from "./tweetProjectionStorage";
+import { testTweetProjectionWriter } from "./testTweetProjectionWriter";
 import { extractTweetPlayerEvents } from "./tweetPlayerEvents";
 import { interpretTweetUnits } from "./tweetInterpretation";
 import { verifiedRetweetFromPayload } from "./tweetAttribution";
@@ -66,9 +67,13 @@ function projectionDatabase(fixtures: ReturnType<typeof liveProjectionFixture>[]
       select: (columns?: string) => {
         const predicates: Array<(row: any) => boolean> = [];
         const result = () => {
-          const rows = [...(tables.get(table)?.values() ?? [])].filter((row) => predicates.every((filter) => filter(row)));
+          const receiptView = table === "tweet_projection_reports_with_goalie_receipts";
+          const source = receiptView ? "tweet_projection_reports" : table;
+          const rows = [...(tables.get(source)?.values() ?? [])].filter((row) => predicates.every((filter) => filter(row)));
           const data = columns?.startsWith("url:payload->>originalUrl") ? rows.map(row => ({
             url: row.payload.originalUrl, relay: row.payload.provenance?.relayTweetId ?? null, version: row.interpretation_version,
+            created_at: row.created_at, ...(receiptView ? { protected_goalie: row.protected_goalie,
+              goalie_acknowledged_at: row.goalie_acknowledged_at } : {}),
           })) : rows;
           return { data, count: data.length, error: null };
         };
@@ -129,6 +134,110 @@ describe("projected unit publishing", () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-04T16:00:00Z"));
     vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true"); vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");
   }
+  it.each([
+    ["older direct-original ignore after the body changes", "ignored", false],
+    ["fresh pending without an editorial decision", "pending", true],
+    ["unrelated skater-only review of the earlier version", "reviewed", true],
+    ["exact same-original quote with goalie veto", "ignored", false],
+    ["different body from same-original quote", "ignored", true],
+  ] as const)("keeps goalie pair authority for %s", async (reason, reviewStatus, permitted) => {
+    enableLivePublishing();
+    const originalId = "2119546766102004181";
+    const date = "2026-11-08";
+    const publishedAt = "2026-11-08T21:45:02.000Z";
+    const receivedAt = "2026-11-08T21:48:07.498Z";
+    const asOf = "2026-11-08T22:15:00.000Z";
+    const game = { id: 2026020279, date, homeTeamId: 10, awayTeamId: 1, scheduledStart: "2026-11-09T00:00:00Z", actualStart: null };
+    const skaterText = "Morgan Rielly will not play tonight.";
+    const goalieText = "Bobrovsky will back up Stolarz.";
+    const text = `${skaterText}\n${goalieText}`;
+    const fixture = report("named-pair", 1, {
+      teamId: 10, teamAbbreviation: "TOR", session: null, gameId: game.id, date, text, publishedAt, originalPublishedAt: publishedAt,
+      receivedAt, interpretedAt: receivedAt, originalUrl: `https://x.com/DavidAlter/status/${originalId}`,
+      provenance: { originalTweetId: originalId, relayTweetId: null, attributionStatus: "resolved" },
+      interpretation: {
+        version: "2026-11-25.16", context: "game", certainty: "reported", units: [], unresolved: [],
+        identityContext: { basis: "publication_roster", sourcePublishedAt: publishedAt, eventRosterRevision: "test" },
+        events: [
+          ...([{ playerId: 8476932, playerName: "Anthony Stolarz", goalieRole: "starter" },
+            { playerId: 8475683, playerName: "Sergei Bobrovsky", goalieRole: "backup" }] as const).map(player => ({
+            ...player, teamId: 10, kind: "goalie" as const, state: "confirmed" as const, modality: "affirmative" as const,
+            goalieNamedBackupPair: true as const, effectiveDate: date,
+            times: { observation: publishedAt, reference: date, applicability: "unresolved" as const },
+            availability: "unknown" as const, timeline: null, timelines: [],
+            evidence: { start: skaterText.length + 1, end: text.length, text: goalieText },
+          })),
+          { playerId: 8476853, playerName: "Morgan Rielly", teamId: 10, kind: "injury", state: "ruled_out",
+            modality: "affirmative", availability: "out", timeline: null, timelines: [],
+            evidence: { start: 0, end: skaterText.length, text: skaterText } },
+        ],
+      },
+    });
+    const database = projectionDatabase([]);
+    const initial = { payload: fixture, report_key: fixture.key, report_date: date, team_id: 10, game_id: game.id,
+      created_at: receivedAt, goalie_acknowledged_at: "2026-11-08T21:48:08.498Z" as string | null };
+    const setProjection = (row: Partial<typeof initial>) =>
+      database.tables.set("tweet_projection_reports", new Map([[fixture.key, { ...initial, ...row }]]));
+    setProjection({});
+    const reviewedAt = reviewStatus === "pending" ? null : "2026-11-08T22:02:00.000Z";
+    const earlierText = "Morgan Rielly is out.";
+    const quoteVeto = reason === "exact same-original quote with goalie veto" || reason === "different body from same-original quote";
+    const row = { id: "prior-review", tweet_id: quoteVeto ? "2119546766102004182" : originalId,
+      ...(quoteVeto ? { quoted_tweet_id: originalId, quoted_text: reason === "exact same-original quote with goalie veto" ? text : goalieText } : {}),
+      review_status: reviewStatus,
+      review_text: reviewStatus === "pending" ? text : earlierText,
+      raw_text: reviewStatus === "pending" ? text : earlierText,
+      created_at: receivedAt, updated_at: reviewedAt ?? receivedAt, reviewed_at: reviewedAt,
+      reviewed_category: reviewStatus === "reviewed" ? "INJURY" : null,
+      review_assignments: reviewStatus === "reviewed" ? [{ category: "INJURY", playerIds: [8476853] }] : [] };
+    const routeReviewQuery = {
+      or: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(), lte: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockResolvedValue({ data: [row], error: null }),
+    };
+    const projectionFrom = database.db.from;
+    database.db.from = (table: string) => table === "tweet_pattern_review_items"
+      ? { select: () => routeReviewQuery } : projectionFrom(table);
+
+    const [visible] = await fetchTweetProjectionReports(database.db, {
+      teamId: 10, gameId: game.id, date, games: [game], selectedGoaliePair: { game, asOf },
+    });
+
+    expect(routeReviewQuery.or).toHaveBeenCalledWith(expect.stringContaining(originalId));
+    expect(visible?.interpretation.events?.map(event => [event.playerId, event.goalieRole])).toEqual(permitted
+      ? [[8476932, "starter"], [8475683, "backup"], [8476853, undefined]] : [[8476853, undefined]]);
+    if (reviewStatus === "pending") {
+      const selected = { teamId: 10, gameId: game.id, date, games: [game] };
+      const read = (instant: string) => fetchTweetProjectionReports(database.db, {
+        ...selected, selectedGoaliePair: { game, asOf: instant },
+      });
+      for (const [acknowledged, instant, expected] of [
+        [null, asOf, [8476853]],
+        ["2026-11-08T22:15:00.000001Z", asOf, [8476853]],
+        ["2026-11-08T22:15:00.000000Z", asOf, [8476932, 8475683, 8476853]],
+        ["2026-11-09T00:00:00.000000Z", "2026-11-09T00:01:00Z", [8476853]],
+        ["2026-11-08T21:48:07.497999Z", asOf, [8476853]],
+      ] as const) {
+        setProjection({ goalie_acknowledged_at: acknowledged });
+        const [visible] = await read(instant);
+        expect(visible?.interpretation.events?.map(event => event.playerId)).toEqual(expected);
+        expect(visible).not.toHaveProperty("goalie_acknowledged_at");
+      }
+      const late = { ...fixture, interpretedAt: "2026-11-09T00:00:00.000001Z" };
+      setProjection({ payload: late, created_at: late.interpretedAt, goalie_acknowledged_at: late.interpretedAt });
+      expect(await fetchTweetProjectionReports(database.db, { ...selected, selectedGoaliePair: { game, asOf } })).toEqual([]);
+      const [postgame] = await fetchTweetProjectionReports(database.db, { ...selected,
+        selectedGoaliePair: { game, asOf: "2026-11-09T00:01:00Z" } });
+      expect(postgame?.interpretation.events?.filter(event => event.kind === "goalie")).toEqual([]);
+      expect(postgame?.interpretation.events?.some(event => event.playerId === 8476853)).toBe(true);
+      const storedLate = "2026-11-09T00:00:00.000001Z";
+      setProjection({ created_at: storedLate, goalie_acknowledged_at: storedLate });
+      expect(await fetchTweetProjectionReports(database.db, { ...selected, selectedGoaliePair: { game, asOf } })).toEqual([]);
+      const [storedAfterPuckDrop] = await fetchTweetProjectionReports(database.db, { ...selected,
+        selectedGoaliePair: { game, asOf: "2026-11-09T00:01:00Z" } });
+      expect(storedAfterPuckDrop?.interpretation.events?.map(event => event.playerId)).toEqual([8476853]);
+    }
+  });
+
   it.each(["goalie", "injury", "pp"] as const)("retains truthful %s derivation and reads parent before children", async (kind) => {
     enableLivePublishing();
     const fixtures = kind === "pp" ? [liveProjectionFixture(kind), liveProjectionFixture(kind, 2)] : [liveProjectionFixture(kind)];
@@ -548,6 +657,32 @@ describe("projected unit publishing", () => {
     rows.set(key, { report_key: key, team_id: 12, game_id: car.gameId, report_date: carDate, payload: car });
     expect(await fetchTweetProjectionReports(database.db, { teamId: 12, date: carDate })).toEqual([]);
   });
+  it("keeps a skater report on its original team until the cross-team correction is stored", async () => {
+    enableLivePublishing();
+    const database = projectionDatabase([]);
+    const date = "2026-11-12", gameId = 2026020309;
+    const originalUrl = "https://x.com/SeattleKraken/status/2120922005574922594";
+    const archive = (key: string, teamId: number, version: string, stored: string) => {
+      const payload = report(key, 1, { date, gameId, originalUrl, teamId, interpretedAt: stored });
+      payload.interpretation.version = version;
+      return { report_key: key, team_id: teamId, game_id: gameId, report_date: date,
+        interpretation_version: version, created_at: stored, payload };
+    };
+    const before = archive("opponent", 12, "2026-11-06.1", "2026-11-12T16:52:21.368518Z");
+    const after = archive("club", 55, "2026-11-22.14", "2026-11-27T16:00:00.000001Z");
+    database.tables.set("tweet_projection_reports", new Map([[after.report_key, after], [before.report_key, before]]));
+    const keys = async (teamId?: number, internal = false) =>
+      (await fetchTweetProjectionReports(database.db, { date, gameId, teamId, internal })).map(row => row.key);
+    vi.setSystemTime(new Date("2026-11-27T16:00:00.000Z"));
+    expect(await keys(12)).toEqual(["opponent"]);
+    expect(await keys(55)).toEqual([]);
+    expect(await keys()).toEqual(["opponent"]);
+    expect(await keys(55, true)).toEqual(["club"]);
+    vi.setSystemTime(new Date("2026-11-27T16:00:00.001Z"));
+    expect(await keys(12)).toEqual([]);
+    expect(await keys(55)).toEqual(["club"]);
+    expect(await keys()).toEqual(["club"]);
+  });
   it("selects corrected source versions before team/game scope while keeping both supported sides", async () => {
     enableLivePublishing();
     const database = projectionDatabase([]);
@@ -923,3 +1058,7 @@ describe("numbered power-play observations after a penalty", () => {
     }
   });
 });
+
+function persistTweetProjectionReports(db: any, sources: Parameters<typeof persistProjectionWithWriter>[1]) {
+  return persistProjectionWithWriter(db, sources, testTweetProjectionWriter(db));
+}

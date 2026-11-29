@@ -36,9 +36,10 @@ export async function fetchLineGames(supabase: any, args: { teamId?: number; gam
  * The latest stored state of each game, as stored (not aged by stateAtRead): one indexed single-row read per game
  * (line_game_state_history). A schedule amendment (a different scheduled start) invalidates the stored state.
  */
-export async function latestLineGameStates(supabase: any, games: LineGame[]): Promise<LineGame[]> {
+export async function latestLineGameStates(supabase: any, games: LineGame[], asOf?: string): Promise<LineGame[]> {
   return Promise.all(games.map(async (game) => {
-    const result = await supabase.from("line_game_state_observations").select("payload").eq("game_id", game.id).order("observed_at", { ascending: false }).limit(1);
+    const query = supabase.from("line_game_state_observations").select("payload").eq("game_id", game.id);
+    const result = await (asOf ? query.lte("observed_at", asOf) : query).order("observed_at", { ascending: false }).limit(1);
     if (result.error) throw result.error;
     const state = result.data?.[0]?.payload as LineGame | undefined;
     const sameStart = state && (state.scheduledStart === game.scheduledStart || instant(state.scheduledStart) != null && instant(state.scheduledStart) === instant(game.scheduledStart));
@@ -73,7 +74,8 @@ export async function readReportGames(supabase: any, args: { teamId?: number; ga
     // A scheduled matchup today stays identifiable after its start when live status is unknown.
     selected = primary?.phase === "live" ? primary : candidates.find(game => game.date === today && game.phase !== "final" && game.phase !== "postponed") ?? primary;
   }
-  return { selectedGameId: selected?.id ?? null, games: games.map(({ id, date, awayTeamId, homeTeamId, awayAbbreviation, homeAbbreviation }) =>
+  // Keep the selected game's clocks available to the legacy report reader.
+  return { selectedGame: selected, selectedGameId: selected?.id ?? null, games: games.map(({ id, date, awayTeamId, homeTeamId, awayAbbreviation, homeAbbreviation }) =>
     ({ id, date, awayTeamId, homeTeamId, awayAbbreviation, homeAbbreviation })) };
 }
 
@@ -112,7 +114,8 @@ export function publicClaim(claim: LineClaim): LineClaim {
   const originalUrl = consistent ? candidate : null;
   return { ...claim, provenance: undefined, text: scrubRelayHandles(claim.text).split("\n").map(sanitize).join("\n"), sourceUrl: originalUrl,
     relayAccount: null, reviewReasons: claim.reviewReasons.map(scrubRelayHandles), originalAuthor: isRelayAccount(claim.originalAuthor) ? null : claim.originalAuthor,
-    decisionEvidence: claim.decisionEvidence ? { ...claim.decisionEvidence, sourceReferences: claim.decisionEvidence.sourceReferences.map(scrubRelayHandles),
+    decisionEvidence: claim.decisionEvidence ? { producerVersion: claim.decisionEvidence.producerVersion, decisionId: claim.decisionEvidence.decisionId,
+      sourceReferences: claim.decisionEvidence.sourceReferences.filter(ref => !claim.decisionEvidence?.bulletinReviewedAt || !ref.startsWith("trainer:")).map(scrubRelayHandles),
       binding: claim.decisionEvidence.binding.map((span) => ({ ...span, text: sanitize(span.text) })), phase: claim.decisionEvidence.phase.map((span) => ({ ...span, text: sanitize(span.text) })) } : undefined,
     publicationEvidence: claim.publicationEvidence?.map(scrubRelayHandles),
     contextEvidence: claim.contextEvidence?.map((span) => ({ ...span, text: sanitize(span.text) })),

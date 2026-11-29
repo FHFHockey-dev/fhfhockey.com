@@ -10,7 +10,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { deliverTweetClaim, retainTweetClaimScope, type TweetClaimSink } from "./tweetClaimRegistry";
 import { extractDurableTweetClaims, type TweetClaimGame } from "./tweetClaimExtraction";
 import { extractTweetPlayerEvents } from "./tweetPlayerEvents";
-import { persistTweetProjectionReports } from "./tweetProjectionStorage";
+import { persistTweetProjectionReports as persistProjectionWithWriter } from "./tweetProjectionStorage";
+import { testTweetProjectionWriter } from "./testTweetProjectionWriter";
 
 const exec = promisify(execFile);
 function fixtureClocks(asOf: number) {
@@ -244,3 +245,7 @@ describe.runIf(Boolean(process.env.IFTTT_POSTGRES_BIN))("disposable Postgres cla
     await expect(sql("insert into public.tweet_claim_evaluation_cohorts(cohort_id,starts_at,extraction_version,registered_at) values('forged','2020-01-02','v1','2020-01-01')", [], true)).rejects.toThrow("permission denied");
   });
 });
+
+function persistTweetProjectionReports(db: any, sources: Parameters<typeof persistProjectionWithWriter>[1]) {
+  return persistProjectionWithWriter(db, sources, testTweetProjectionWriter(db));
+}

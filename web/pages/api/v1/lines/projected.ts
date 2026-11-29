@@ -1,3 +1,4 @@
+import { matchesGoalieObservationConfirmation, matchesReportedNamedGoalieBackupPair } from "lib/sources/reportedGoalieStart";
 import { taggedGameTimeDecision } from "lib/sources/reportedGameTimeDecision";
 import type { NextApiRequest, NextApiResponse } from "next";
 import supabase from "lib/supabase/server";
@@ -9,7 +10,7 @@ import { instant, lineSnapshotFlags, type GameGoalieReport, type GameTimeDecisio
 import { NO_CONFIRMATION_AUTHORS } from "lib/lines/authority";
 import { getTeamInfoById } from "lib/teamsInfo";
 import { injuryExitConflict } from "lib/sources/lineReportTime";
-import { readGameLines, readReportGames } from "lib/lines/service";
+import { latestLineGameStates, readGameLines, readReportGames } from "lib/lines/service";
 
 type Matchup = Pick<LineGame, "id" | "date" | "homeTeamId" | "awayTeamId" | "homeAbbreviation" | "awayAbbreviation">;
 
@@ -25,9 +26,16 @@ function reportedStarter(report: ProjectionReport, game: Matchup) {
   if (event.observation || event.reviewReason || event.modality === "negated" || event.modality === "observation"
     || side.some(other => other.playerId === event.playerId && (other.goalieRole === "backup" || other.state === "ruled_out"))
     || !Number.isSafeInteger(event.playerId) || event.playerId <= 0 || !event.playerName?.trim()) return;
+  const graphic = event.goalieNamedBackupPair && report.verifiedClubGoalieGraphic;
+  const namedBackupPair = event.goalieNamedBackupPair && report.originalPublishedAt && !report.reviewReason
+    && (graphic || matchesReportedNamedGoalieBackupPair(report.text, goalies, report.teamId, game.date, report.originalPublishedAt));
+  if (event.goalieNamedBackupPair && !namedBackupPair) return;
+  const continuation = event.goalieObservationContinuation
+    ? matchesGoalieObservationConfirmation(report.text, event, [game.homeTeamId, game.awayTeamId]) : null;
+  if (event.goalieObservationContinuation && !continuation) return;
   const evidence = event.evidence?.text;
-  if (!evidence || !report.text.includes(evidence) || !identityMentionPresent(evidence, event.playerName.split(" ").at(-1)!)
-    || !/\b(starts?|starting|starter|in (?:goal|net)|gets? the nod)\b/i.test(evidence) || evidence.includes("?")) return;
+  if (!evidence || (!graphic && !continuation && !report.text.includes(evidence)) || !identityMentionPresent(evidence, event.playerName.split(" ").at(-1)!)
+    || !(namedBackupPair || continuation || /\b(starts?|starting|starter|in (?:goal|net)|gets? the nod)\b/i.test(evidence)) || evidence.includes("?")) return;
   const context = detectTweetLineContext(report.text);
   if (context.context === "practice" || requiresRelativeGameDateReview(report.text)
     || /\b(?:last (?:night|game|week|season)|previous game|next (?:game|week|\w+day))\b/i.test(report.text)) return;
@@ -39,7 +47,7 @@ function reportedStarter(report: ProjectionReport, game: Matchup) {
   // Older events leave their own applicability unresolved. The report can still identify
   // this scheduled matchup by its opponent or an explicit same-day reference.
   if (event.effectiveDate ? event.effectiveDate !== game.date
-    : !/\b(?:today|tonight|this (?:afternoon|evening))\b/i.test(report.text) && !opponentNames.some(name => name && identityMentionPresent(report.text, name))) return;
+    : !continuation && !/\b(?:today|tonight|this (?:afternoon|evening))\b/i.test(report.text) && !opponentNames.some(name => name && identityMentionPresent(report.text, name))) return;
   const url = verifiedOriginalTweetUrl(report.originalUrl);
   const posted = tweetPublicationFromUrl(url);
   const author = report.verifiedOriginalAuthor;
@@ -115,7 +123,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       if (response.game && response.controls.observations && tweetPipelineFlags().publishing) {
         const game = response.game;
         try {
-          const reports = await fetchTweetProjectionReports(supabase, { snapshotTeamIds: response.teams.map(team => team.teamId), gameId: game.id, date: game.date, games: [game] });
+          const reports = await fetchTweetProjectionReports(supabase, { snapshotTeamIds: response.teams.map(team => team.teamId), gameId: game.id, date: game.date, games: [game], selectedGoaliePair: { game, asOf: new Date().toISOString() } });
           const now = Date.now();
           for (const team of response.teams) {
             team.goalieReports = gameGoalieReports(reports, game, team.teamId, now);
@@ -136,7 +144,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const gameView = req.query.view === "game" && !!(teamId || gameId);
     const navigation = gameView ? await readReportGames(supabase, { teamId, gameId, now }) : undefined;
     if (navigation === null) return res.status(404).json({ error: "Game not found for this team" });
-    const selected = navigation?.games.find(game => game.id === navigation.selectedGameId);
+    const selected = navigation?.selectedGame;
+    const selectedGoaliePair = selected ? { game: selected, asOf: now, loadActualStart: async () => {
+      try {
+        const [state] = await latestLineGameStates(supabase, [selected], now);
+        return state?.actualStart ?? null;
+      } catch (error) {
+        if (["42P01", "PGRST205"].includes((error as { code?: string }).code ?? "")) return null;
+        throw error;
+      }
+    } } : undefined;
     let games: ReadonlyArray<Pick<LineGame, "id" | "date" | "homeTeamId" | "awayTeamId">> | undefined = navigation?.games;
     let date = easternReportDate(now);
     if (gameId && selected) date = selected.date;
@@ -148,7 +165,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       games = [data];
     }
     const requestedDate = date;
-    let reports = await fetchTweetProjectionReports(supabase, { teamId, gameId, date, games });
+    let reports = await fetchTweetProjectionReports(supabase, { teamId, gameId, date, games,
+      selectedGoaliePair });
     // Team pages should not lose yesterday's source posts on a quiet day. Keep
     // this separate from exact-game selection and label the retained date.
     if (teamId && !gameId && reports.length === 0) {
@@ -170,7 +188,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
     // A game can remain live after Eastern midnight while newer, unrelated team posts arrive.
     if (!gameId && selected && selected.date < requestedDate && selected.date !== date) {
-      const gameReports = await fetchTweetProjectionReports(supabase, { teamId, gameId: selected.id, date: selected.date, games });
+      const gameReports = await fetchTweetProjectionReports(supabase, { teamId, gameId: selected.id, date: selected.date, games, selectedGoaliePair });
       reports = [...gameReports, ...reports];
     }
     const applicable: ProjectionReport[] = [];
@@ -188,7 +206,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return selected ? { ...report, reportedStarter: reportedStarter(report, selected) } : report;
     });
     res.setHeader("Cache-Control", "public, s-maxage=30, stale-while-revalidate=30");
-    return res.json({ enabled: true, reports: shown, sets: selectProjectedUnitSets(applicable), ...(navigation ? { navigation } : {}),
+    return res.json({ enabled: true, reports: shown, sets: selectProjectedUnitSets(applicable), ...(navigation ? { navigation: { selectedGameId: navigation.selectedGameId, games: navigation.games } } : {}),
       reportScope: { requestedDate, reportDate: date, fallback: date !== requestedDate } });
   } catch {
     return res.status(503).json({ error: "Projected lineups are temporarily unavailable" });

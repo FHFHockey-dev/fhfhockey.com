@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { resolveLinesCccTeam } from "./linesCccIngestion";
 import { describe, expect, it } from "vitest";
 import { buildTeamDirectory, type RosterNameEntry } from "./lineupSourceIngestion";
 import { inferTweetRosterNames, type TweetRosterNameInput } from "./tweetNameInference";
@@ -213,4 +214,26 @@ it("uses numbered skaters to distinguish an identical club label at publication"
   expect(infer(text, new Map(dated).set(59, [player(1, "Another Player", "Player", 59)])).establishedTeamId).toBeNull();
   expect(infer(text.replace("Utah's", "Utah Hockey Club's")).establishedTeamId).toBeNull();
   expect(infer(text.replace("Keller, Sergachev, ", "Keller, ")).establishedTeamId).toBeNull();
+});
+
+it("keeps the printed lineup team when the closing sentence names the opponent's goalie", () => {
+  const teams = buildTeamDirectory([
+    { id: 17, name: "Detroit Red Wings", abbreviation: "DET", logo: "" },
+    { id: 23, name: "Vancouver Canucks", abbreviation: "VAN", logo: "" },
+    { id: 16, name: "Chicago Blackhawks", abbreviation: "CHI", logo: "" },
+  ]);
+  const entry = (id: number, fullName: string, teamId: number, position: string) =>
+    ({ playerId: id, fullName, lastName: fullName.split(" ").at(-1)!, teamId, position });
+  const rosterByTeam = new Map([
+    [17, [entry(8475279, "Ben Chiarot", 17, "D"), entry(8481542, "Moritz Seider", 17, "D"), entry(8480193, "Daniil Tarasov", 17, "G")]],
+    [23, [entry(8482447, "Leevi Meriläinen", 23, "G")]],
+    [16, [entry(8485635, "Gabriel Chiarot", 16, "R")]],
+  ]);
+  const text = "#RedWings lines in warmups before facing Canucks:\nChiarot-Seider\nTarasov starting. Merilainen for VAN.";
+  const team = resolveLinesCccTeam({ text, teams, classification: "lineup" });
+  expect(team?.id).toBe(17);
+  const read = (input: string) => inferTweetRosterNames({ text: input, teams, rosterByTeam, postTeamId: team?.id });
+  expect(read(text).scopedNames).toContainEqual(expect.objectContaining({ rawName: "Chiarot", playerId: 8475279 }));
+  expect(read(text).review).toEqual([]);
+  expect(read(text.replace("for VAN.", "for CHI.")).review.some(row => row.rawName === "Chiarot")).toBe(true);
 });

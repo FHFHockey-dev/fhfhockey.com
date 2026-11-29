@@ -18,7 +18,10 @@ function sourceDb(table: string, retained: unknown) {
   return { db, writes, selects };
 }
 async function publicProjection(table: string, retained: unknown) {
-  const f = sourceDb(table, retained); await syncTweetPatternReviewItems({ supabase: f.db as any, perSourceLimit: 1 });
+  const f = sourceDb(table, retained); await syncTweetPatternReviewItems({ supabase: f.db as any, perSourceLimit: 1, writeSources: async (rows) => {
+      const result = await f.db.rpc("sync_tweet_review_sources_v1", { p_rows: rows });
+      if (result.error) throw result.error;
+    } });
   expect(f.writes).toHaveLength(1); const review = { ...f.writes[0], id: "review-fixture" };
   const candidate = buildTweetNewsAutomationCandidate({ row: review, players: [{ id: 8475167, fullName: "Victor Hedman", position: "D", team_id: 14 }], nowIso: "2026-10-22T12:00:00Z" }); expect(candidate).not.toBeNull();
   const item = { id: "news-fixture", source_review_item_id: review.id, source_tweet_id: candidate!.sourceTweetId, source_url: candidate!.sourceUrl, tweet_url: candidate!.tweetUrl, source_label: candidate!.sourceLabel, source_account: candidate!.sourceAccount, headline: candidate!.headline, blurb: candidate!.blurb, category: candidate!.category, subcategory: candidate!.subcategory, metadata: candidate!.metadata, team_id: 14, team_abbreviation: "TBL", card_status: "published", observed_at: candidate!.observedAt };

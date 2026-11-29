@@ -1793,6 +1793,7 @@ describe("lineup changes become player events (Owen Beck had 0 events, 2026-11-0
     vi.stubEnv("TWEET_CLAIMS_MODE", "");
     try {
       const { persistTweetProjectionReports } = await import("./tweetProjectionStorage");
+      const { testTweetProjectionWriter } = await import("./testTweetProjectionWriter");
       const teams = buildTeamDirectory([{ id: 8, name: "Montreal Canadiens", abbreviation: "MTL", logo: "/teamLogos/MTL.png" }]);
       const rosterByTeam = new Map([[8, [{ playerId: 8484838, fullName: "Owen Beck", lastName: "Beck", position: "C", teamId: 8 },
         { playerId: 8476981, fullName: "Josh Anderson", lastName: "Anderson", position: "R", teamId: 8 }]]]);
@@ -1811,7 +1812,7 @@ describe("lineup changes become player events (Owen Beck had 0 events, 2026-11-0
         upsert: async (values: any[]) => { if (table === "tweet_player_events") rows.push(...values); return { error: null }; },
         select: () => { const query: any = { eq: () => query, order: () => query, range: async () => ({ data: [], error: null }) }; return query; },
       }) };
-      await persistTweetProjectionReports(database, [source]);
+      await persistTweetProjectionReports(database, [source], testTweetProjectionWriter(database));
       expect(rows.map((row) => [row.player_id, row.availability, row.payload.kind])).toEqual(expect.arrayContaining([
         [8484838, "available", "participation"], [8476981, "out", "participation"]]));
       expect(rows.every((row) => row.event_key.endsWith(":participation"))).toBe(true);
@@ -2613,4 +2614,111 @@ it("clears only the native DFO occurrence review while retaining the original me
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+describe("same-surname teammates in printed lineup rows", () => {
+  const teams = buildTeamDirectory([{ id: 6, abbreviation: "BOS", name: "Boston Bruins", logo: "" }]);
+  const names: Array<[number, string, string]> = [[8482175, "JJ Peterka", "R"], [8478401, "Pavel Zacha", "C"], [8477956, "David Pastrnak", "R"],
+    [8479591, "Michael Eyssimont", "C"], [8483489, "Fraser Minten", "C"], [8479987, "Morgan Geekie", "C"], [8479999, "Casey Mittelstadt", "C"],
+    [8477496, "Elias Lindholm", "C"], [8482177, "Marat Khusnutdinov", "C"], [8479661, "Tanner Jeannot", "L"], [8483505, "Matthew Poitras", "C"],
+    [8480355, "Mark Kastelic", "C"], [8476854, "Hampus Lindholm", "D"], [8479325, "Charlie McAvoy", "D"], [8477507, "Nikita Zadorov", "D"],
+    [8478840, "Will Borgen", "D"], [8483017, "Frederic Brunet", "D"], [8482511, "Mason Lohrei", "D"], [8480280, "Jeremy Swayman", "G"]];
+  const bruins = names.map(([playerId, fullName, position]) => ({ playerId, fullName, lastName: fullName.split(" ").at(-1)!, position, teamId: 6 }));
+  const at = "2026-11-08T17:34:55.000Z";
+  const lines = "#NHLBruins Lines:\n\nPeterka - Zacha - Pastrnak\nEyssimont - Minten - Geekie\nMittelstadt - Lindholm - Khusnutdinov\nJeannot - Poitras - Kastelic\n\nLindholm - McAvoy\nZadorov - Borgen\nBrunet - Lohrei\n\nSwayman";
+  const read = (text: string, roster = bruins) => {
+    const rosterByTeam = new Map([[6, roster]]);
+    const context = { teams, rosterByTeam, inferenceRosterByTeam: rosterByTeam, inferencePublishedAt: at, snapshotDate: "2026-11-08" };
+    const source = buildLinesCccSourceFromIftttEvent({ ...context, event: { id: "example", source: "ifttt", username: "rustymac26",
+      source_account: "rustymac26", text, tweet_created_at: at, received_at: at, created_at_label: null, raw_payload: {}, tweet_id: null, link_to_tweet: null } });
+    const refreshed = refreshLinesCccSourceFromPrimaryText({ ...context, source });
+    return [source, refreshed].map(row => {
+      const reading = row.metadata?.interpretation as TweetInterpretation;
+      const slot = (situation: string, number: number) => reading.units.find(unit => unit.situation === situation && unit.number === number)?.players.map(p => p.playerId);
+      return { team: row.team?.id, review: (row.metadata?.name_inference_review ?? []) as Array<{ rawName: string; start: number }>,
+        f3: slot("es_forward", 3), d1: slot("es_defense", 1), units: reading.units.length, unresolved: reading.unresolved.length,
+        evidence: (row.metadata?.intakeRosterEvidence as { players: Array<{ id: number }>; reviewSpans: unknown[] }) };
+    });
+  };
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("keeps the prompts when the selected player would fill another row or shares a full name", () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    const aliased = bruins.filter(p => p.playerId !== 8482511).map(p => p.playerId === 8476854 ? { ...p, aliases: ["Lohrei"] } : p);
+    for (const out of read(lines, aliased)) expect(out.review.filter(r => r.rawName === "Lindholm")).toHaveLength(2);
+    const sameName = bruins.map(p => p.playerId === 8476854 ? { ...p, fullName: "Elias Lindholm" } : p);
+    for (const out of read(lines, sameName)) expect(out.review.filter(r => r.rawName === "Lindholm")).toHaveLength(2);
+  });
+
+  it("lets the forward line and the defense pair each select their own Lindholm", () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    for (const out of read(lines)) {
+      expect(out).toMatchObject({ team: 6, review: [], units: 8, unresolved: 0, f3: [8479999, 8477496, 8482177], d1: [8476854, 8479325] });
+      expect(out.evidence.reviewSpans).toEqual([]);
+      expect(out.evidence.players.map(p => p.id)).toEqual(expect.arrayContaining([8477496, 8476854]));
+    }
+  });
+
+  it("keeps both prompts when position cannot separate them or another mention has no row", () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    const twoForwards = bruins.map(p => p.playerId === 8476854 ? { ...p, position: "C" } : p);
+    const unknownPosition = bruins.map(p => p.playerId === 8476854 ? { ...p, position: "" } : p);
+    for (const out of [...read(lines, twoForwards), ...read(lines, unknownPosition)]) {
+      expect(out.review.map(hit => hit.rawName)).toEqual(["Lindholm", "Lindholm"]);
+      expect(out.f3).toBeUndefined();
+      expect(out.d1).toBeUndefined();
+    }
+    for (const out of read(lines + "\n\nLindholm took the morning off.")) {
+      expect(out.review.filter(hit => hit.rawName === "Lindholm").length).toBeGreaterThanOrEqual(3);
+      expect(out.f3).toBeUndefined();
+      expect(out.d1).toBeUndefined();
+    }
+    for (const extra of ["\n\n#Lindholm", "\n\nhttps://example.com/Lindholm", "\n\nLindholm_91 on the ice", "\n\nLindholms everywhere"]) {
+      for (const out of read(lines + extra)) {
+        expect(out.review.filter(hit => hit.rawName === "Lindholm").length).toBeGreaterThanOrEqual(2);
+        expect(out.f3).toBeUndefined();
+        expect(out.d1).toBeUndefined();
+      }
+    }
+    const swapped = lines.replace("Mittelstadt - Lindholm - Khusnutdinov", "Mittelstadt - Zadorov - Khusnutdinov").replace("Zadorov - Borgen", "Lindholm - Borgen");
+    for (const out of read(swapped)) expect(out.review.map(hit => hit.rawName)).toEqual(["Lindholm", "Lindholm"]);
+  });
+});
+
+describe("a club established only by full roster names", () => {
+  const teams = buildTeamDirectory([
+    { id: 5, abbreviation: "PIT", name: "Pittsburgh Penguins", logo: "" },
+    { id: 16, abbreviation: "CHI", name: "Chicago Blackhawks", logo: "" },
+  ]);
+  const p = (playerId: number, fullName: string, teamId: number, position = "C") =>
+    ({ playerId, fullName, lastName: fullName.split(" ").at(-1)!, position, teamId });
+  const rust = p(8475810, "Bryan Rust", 5, "R"), letang = p(8471724, "Kris Letang", 5, "D"), bedard = p(8484144, "Connor Bedard", 16);
+  const at = "2026-11-20T16:00:00.000Z";
+  const club = (text: string, extra: ReturnType<typeof p>[] = [], dated = true) => {
+    const all = [rust, letang, bedard, ...extra];
+    const table = new Map([5, 16].map(id => [id, all.filter(x => x.teamId === id)] as const));
+    const source = buildLinesCccSourceFromIftttEvent({ teams, snapshotDate: "2026-11-20", rosterByTeam: table,
+      inferenceRosterByTeam: dated ? table : undefined, inferencePublishedAt: at,
+      event: { id: "full-name", source: "fxtwitter", source_account: "GameDayNewsNHL", username: "GameDayNewsNHL", text,
+        link_to_tweet: null, tweet_id: null, tweet_created_at: at, created_at_label: null, received_at: at, raw_payload: {} } });
+    return source.team?.id ?? null;
+  };
+  it("binds the club when every full name printed belongs to it, and otherwise abstains", () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    try {
+      expect(club("Bryan Rust is practicing in a white non-contact jersey today:")).toBe(5);
+      expect(club("Bryan Rust and Kris Letang are both skating.")).toBe(5);
+      expect(club("Bryan Rust and Connor Bedard both skated.")).toBeNull();
+      expect(club("Bryan Rust and CONNOR BEDARD both skated.")).toBeNull();
+      expect(club("Bryan Rust and Connor Bedardson skated. Connor Bedard also skated.")).toBeNull();
+      expect(club("BRYAN RUST is practicing in a white non-contact jersey today:")).toBe(5);
+      expect(club("Bryan Rust is out against Chicago.")).not.toBe(5);
+      expect(club("Bryan Rust is practicing.", [p(1, "Bryan Rust", 16)])).toBeNull();
+      expect(club("Bryan Rust is practicing.", [p(1, "Bryan Rust", 5)])).toBeNull();
+      expect(club("Bryan Rustad is practicing.")).toBeNull();
+      expect(club("Bryan Rust is practicing.", [], false)).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

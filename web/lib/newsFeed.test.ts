@@ -1,3 +1,4 @@
+import { selectClubRosterMoves as selectDatedLoanMoves } from "./sources/reportedClubRosterMoves";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -538,4 +539,38 @@ it("removes an old injury attributed to a bare pronoun and keeps the named sourc
   expect(present("Day-to-day", [oldDay])).toEqual([]);
   const signed = "Kevin He will miss two games.";
   expect(present(signed, [{ ...old, evidence: { start: 0, end: signed.length, text: signed } }])).toEqual([8484864]);
+});
+
+it("only shows loan actions from the player's dated source and verified original", () => {
+  const url="https://x.com/reporterJD/status/2122404705137488080";
+  const text="Isaac Howard has been activated from injured reserve and loaned to Bakersfield.";
+  const player={id:8483455,fullName:"Isaac Howard",team_id:22,position:"L"};
+  const roster={publishedAt:"2026-11-16T19:01:28.000000Z",source:"wrapper" as const,text,players:[player],reviewSpans:[]};
+  const read=(r=roster,u=url,team=22)=>selectDatedLoanMoves(r,team,u,"2122404705137488080");
+  expect(read().map(m=>m.move)).toEqual(["activated_off_ir","loaned"]);
+  expect(read().every(m=>text.slice(m.evidence.start,m.evidence.end)===m.evidence.text)).toBe(true);
+  expect(read({...roster,text:text+" The move has been canceled."})).toEqual([]);
+  expect(read({...roster,text:"If "+text})).toEqual([]);
+  expect(read({...roster,text:"RT @OtherReporter: "+text})).toEqual([]);
+  expect(read({...roster,players:[player,{...player,id:1}]})).toEqual([]);
+  expect(read(roster,url.replace("reporterJD","NHL_Rosters"))).toEqual([]);
+  expect(read(roster,url,20)).toEqual([]);
+});
+
+it("joins a corresponding reserve move to the subject after the position prefix", async () => {
+  const { reportedClubRosterMoves, rosterMoveClub } = await import("./sources/reportedClubRosterMoves");
+  const report = "The #SJSharks have recalled D Libor Hajek from the @sjbarracuda.\n\nIn a corresponding move, F Kiefer Sherwood has been placed on injured reserve.";
+  for (const text of [report, "RT @SanJoseSharksPR: " + report]) {
+    const parsed = reportedClubRosterMoves(text, "SanJoseSharksPR")!;
+    expect(parsed.moves.map(m => [m.move, text.slice(m.subject.start, m.subject.end)])).toEqual([
+      ["recalled", "Libor Hajek"], ["placed_on_ir", "Kiefer Sherwood"],
+    ]);
+    expect(parsed.moves.map(m => text.slice(m.evidence.start, m.evidence.end))).toEqual([
+      report.split("\n\n")[0], report.split("\n\n")[1],
+    ]);
+    expect(rosterMoveClub(parsed, 28, "2026-11-23T18:00:00Z")).toBe(true);
+    expect(rosterMoveClub(parsed, 14, "2026-11-23T18:00:00Z")).toBe(false);
+  }
+  for (const text of [report.replace("has been placed", "could be placed"), report.replace("In a corresponding move,", "If necessary,"), report + " Confirmation is pending."])
+    expect(reportedClubRosterMoves(text, "SanJoseSharksPR")).toBeNull();
 });

@@ -2,6 +2,8 @@
 // Verdicts land in tweet_pattern_review_items (answer key in metadata.answerKey); name fixes are queued into
 // lineup_unresolved_player_names so the existing alias API resolves them.
 import { getCurrentSeason, getTeams } from "lib/NHL/server";
+import type { PoolClient } from "pg";
+import { withGoalieWriter } from "./goalieWriterConnection";
 import {
   applyPlayerNameAliasesToRosterMap,
   fetchPlayerNameAliases,
@@ -380,7 +382,7 @@ async function loadCardForWrite(supabase: any, card: { reviewItemId?: string | n
 }
 
 /** Inserts the review row for a shadow-only tweet (or finds the one a sync created since). */
-async function ensureReviewRowForShadow(supabase: any, shadow: ShadowRow, parse: TrainerParse): Promise<ReviewRow> {
+async function ensureReviewRowForShadow(client: PoolClient, shadow: ShadowRow, parse: TrainerParse): Promise<string> {
   const dedupeKey = buildTweetPatternReviewDedupeKey({
     sourceKey: shadow.source_key,
     sourceAccount: shadow.source_account,
@@ -388,42 +390,55 @@ async function ensureReviewRowForShadow(supabase: any, shadow: ShadowRow, parse:
     tweetUrl: shadow.link_to_tweet,
     sourceRowKey: shadow.id
   });
-  const { data: existing, error: existingError } = await supabase
-    .from("tweet_pattern_review_items")
-    .select(REVIEW_COLUMNS)
-    .eq("dedupe_key", dedupeKey)
-    .maybeSingle();
-  if (existingError) throw existingError;
-  if (existing) return existing as ReviewRow;
-  const { data, error } = await supabase
-    .from("tweet_pattern_review_items")
-    .insert({
-      dedupe_key: dedupeKey,
-      source_table: "x_timeline_shadow_posts",
-      source_row_key: shadow.id,
-      source_group: shadow.source_group,
-      source_key: shadow.source_key,
-      source_account: shadow.source_account,
-      source_handle: handleOf(shadow.original_author_handle ?? shadow.author_handle),
-      source_created_at: shadow.tweet_created_at,
-      tweet_id: shadow.tweet_id,
-      tweet_url: shadow.link_to_tweet,
-      source_url: shadow.link_to_tweet,
-      quoted_tweet_id: shadow.quoted_tweet_id,
-      team_id: parse.teamId,
-      team_abbreviation: parse.teamAbbreviation,
-      parser_classification: parse.classification,
-      parser_filter_status: parse.filterStatus,
-      parser_filter_reason: parse.filterReason,
-      review_text: shadow.full_text ?? shadow.text,
-      raw_text: shadow.text,
-      quoted_text: shadow.quoted_text,
-      metadata: { shadowPostId: shadow.id, shadowPostKind: shadow.post_kind }
-    })
-    .select(REVIEW_COLUMNS)
-    .single();
-  if (error) throw error;
-  return data as ReviewRow;
+  // A source sync may already have created the row. Keep its evidence and any editor metadata.
+  const row = {
+    dedupe_key: dedupeKey,
+    source_table: "x_timeline_shadow_posts",
+    source_row_key: shadow.id,
+    source_group: shadow.source_group,
+    source_key: shadow.source_key,
+    source_account: shadow.source_account,
+    source_handle: handleOf(shadow.original_author_handle ?? shadow.author_handle),
+    source_created_at: shadow.tweet_created_at,
+    tweet_id: shadow.tweet_id,
+    tweet_url: shadow.link_to_tweet,
+    source_url: shadow.link_to_tweet,
+    quoted_tweet_id: shadow.quoted_tweet_id,
+    team_id: parse.teamId,
+    team_abbreviation: parse.teamAbbreviation,
+    parser_classification: parse.classification,
+    parser_filter_status: parse.filterStatus,
+    parser_filter_reason: parse.filterReason,
+    review_text: shadow.full_text ?? shadow.text,
+    raw_text: shadow.text,
+    quoted_text: shadow.quoted_text,
+    metadata: { shadowPostId: shadow.id, shadowPostKind: shadow.post_kind },
+  };
+  const existing = await client.query<{ id: string }>(
+    "SELECT id FROM public.tweet_pattern_review_items WHERE dedupe_key = $1",
+    [dedupeKey],
+  );
+  if (existing.rows[0]?.id) return existing.rows[0].id;
+  const inserted = await client.query<{ id: string }>(
+    `INSERT INTO public.tweet_pattern_review_items
+      (dedupe_key, source_table, source_row_key, source_group, source_key, source_account, source_handle,
+       source_created_at, tweet_id, tweet_url, source_url, quoted_tweet_id, team_id, team_abbreviation,
+       parser_classification, parser_filter_status, parser_filter_reason, review_text, raw_text, quoted_text, metadata)
+    SELECT dedupe_key, source_table, source_row_key, source_group, source_key, source_account, source_handle,
+           source_created_at, tweet_id, tweet_url, source_url, quoted_tweet_id, team_id, team_abbreviation,
+           parser_classification, parser_filter_status, parser_filter_reason, review_text, raw_text, quoted_text, metadata
+      FROM jsonb_populate_record(NULL::public.tweet_pattern_review_items, $1::jsonb)
+    ON CONFLICT (dedupe_key) DO NOTHING
+    RETURNING id`,
+    [JSON.stringify(row)],
+  );
+  if (inserted.rows[0]?.id) return inserted.rows[0].id;
+  const concurrent = await client.query<{ id: string }>(
+    "SELECT id FROM public.tweet_pattern_review_items WHERE dedupe_key = $1",
+    [dedupeKey],
+  );
+  if (!concurrent.rows[0]?.id) throw new Error("Could not find the retained trainer review.");
+  return concurrent.rows[0].id;
 }
 
 /**
@@ -455,10 +470,9 @@ export async function saveTrainerVerdict(args: {
   const { row: loadedRow, shadow } = await loadCardForWrite(args.supabase, args);
   const input = inputFor(loadedRow, shadow);
   const parse = await cachedParse(args.supabase, input);
-  const row = loadedRow ?? (await ensureReviewRowForShadow(args.supabase, shadow!, parse));
   const record = buildAnswerKeyRecord({
     verdict: args.verdict,
-    tweetId: shadow?.tweet_id ?? row.tweet_id,
+    tweetId: shadow?.tweet_id ?? loadedRow?.tweet_id ?? null,
     input,
     parse,
     correction: args.correction ?? null,
@@ -466,22 +480,23 @@ export async function saveTrainerVerdict(args: {
   });
   const assignments = assignmentsFromExtraction(record.expected);
   const nowIso = new Date().toISOString();
-  const { error } = await args.supabase
-    .from("tweet_pattern_review_items")
-    .update({
-      review_status: "reviewed",
-      reviewed_category: record.expected.category,
-      reviewed_subcategory: record.expected.subcategory,
-      review_assignments: assignments,
-      selected_highlights: [],
-      notes: record.notes,
-      metadata: { ...(row.metadata ?? {}), answerKey: record },
-      reviewed_at: nowIso,
-      updated_at: nowIso
-    })
-    .eq("id", row.id);
-  if (error) throw error;
-  return { reviewItemId: row.id, record };
+  return withGoalieWriter("editor", async (client) => {
+    const reviewItemId = loadedRow?.id ?? await ensureReviewRowForShadow(client, shadow!, parse);
+    const saved = await client.query(
+      `UPDATE public.tweet_pattern_review_items
+          SET review_status = 'reviewed', reviewed_category = $1, reviewed_subcategory = $2,
+              review_assignments = $3::jsonb, selected_highlights = '[]'::jsonb, notes = $4,
+              metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('answerKey', $5::jsonb),
+              reviewed_at = $6::timestamptz, updated_at = $6::timestamptz
+        WHERE id = $7::uuid`,
+      [
+        record.expected.category, record.expected.subcategory, JSON.stringify(assignments),
+        record.notes, JSON.stringify(record), nowIso, reviewItemId,
+      ],
+    );
+    if (saved.rowCount !== 1) throw new Error("The trainer review changed. Reload it before saving.");
+    return { reviewItemId, record };
+  });
 }
 
 /**

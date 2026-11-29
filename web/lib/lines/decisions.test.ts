@@ -1,3 +1,4 @@
+import { buildSourceFeed, publicClaim } from "./service";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lineTestDatabase } from "./testDatabase";
@@ -62,6 +63,77 @@ describe("context and binding spans", () => {
   });
 });
 
+describe("pregame substitutions with a prior practice citation", () => {
+  const heading = "Pyotr Kochetkov is expected to start for the #Canes today in Helsinki.";
+  const omission = "Based on yesterday's practice, Eric Robinson may be the odd man out";
+  const swap = "Alexander Nikishin slots in for Juuso Välimäki";
+  const text = [heading, omission + ".", swap + "."].join("\n\n");
+  const span = (part: string) => ({ start: text.indexOf(part), end: text.indexOf(part) + part.length, text: part });
+  const interpretation = {
+    version: "test", units: [], relationships: [], unresolved: [], context: "practice", lineContext: detectTweetLineContext(text),
+    events: [{ kind: "goalie", goalieRole: "starter", state: "projected", teamId: 12, playerName: "Pyotr Kochetkov", evidence: span(heading) },
+      { kind: "participation", modality: "tentative", availability: "uncertain", teamId: 12, evidence: span(omission) }],
+    changes: [{ kind: "in_for", situation: "lineup", unresolved: [], evidence: span(swap),
+      playersIn: [{ playerId: 8482100, evidence: span("Alexander Nikishin") }],
+      playersOut: [{ playerId: 8479976, evidence: span("Juuso Välimäki") }] }],
+  };
+  const bulletin = source(text, { team: { id: 12, abbreviation: "CAR" }, snapshotDate: game.date,
+    sourceHandle: "pham1717", report: { interpretation, teamId: 12 } });
+  const scheduled: LineGame = { ...game, homeTeamId: 12, awayTeamId: 55, phase: "pregame", venueLocation: "Helsinki",
+    scheduledStart: "2026-11-06T18:00:00Z", venueUTCOffset: "+02:00", observedAt: "2026-11-06T16:57:00Z",
+    stateSource: `https://api-web.nhle.com/v1/gamecenter/${game.id}/landing` };
+
+  it("dates the swap from the original starter heading and keeps the practice reference with the omission", () => {
+    const result = produceLineEvidence(bulletin, bulletin.metadata.testReport, [scheduled]);
+    expect(result.contextDecision).toMatchObject({ context: "game", phase: "pregame", spans: [span(heading), span(swap)] });
+    expect(result.binding).toMatchObject({ fields: { date: game.date, opponentId: 55 }, spans: [span(heading)] });
+  });
+
+  it("lets a later reviewed practice decision retire the already bound automatic report", async () => {
+    const db = database({ games: [{ id: scheduled.id, date: scheduled.date, startTime: scheduled.scheduledStart, homeTeamId: 12, awayTeamId: 55,
+      home: { abbreviation: "CAR" }, away: { abbreviation: "SEA" } }], line_game_state_observations: [
+      { game_id: scheduled.id, observed_at: scheduled.observedAt, payload: scheduled }] });
+    const report = { ...bulletin.metadata.testReport, interpretation: { ...interpretation, version: "2026-11-25.16-line-date.2026-11-18.1" } };
+    const input = { ...bulletin, metadata: { ...bulletin.metadata, testReport: report } };
+    const feed = () => buildSourceFeed(db.tables.line_claim_revisions!.map(row => row.payload), scheduled, now);
+    await processLineSnapshotEvidence(db, [input], [12], now);
+    expect(feed()[0]).toMatchObject({context: "game", binding: {status: "bound", gameId: scheduled.id}});
+    const answerKey = { ...key(2, text, { context: "practice" }), labeledAt: "2026-11-06T17:10:00Z" };
+    db.tables.tweet_pattern_review_items!.push({ id: "r-bulletin", tweet_id: "900", metadata: { answerKey } });
+    await processLineSnapshotEvidence(db, [input], [12], now);
+    expect(feed()[0]).toMatchObject({context: "practice", binding: {status: "unresolved", gameId: null}});
+    expect(db.tables.tweet_pattern_review_items![0]!.metadata.answerKey).toEqual(answerKey);
+    const reviewed = db.tables.line_claim_revisions!.map(row => row.payload).find(claim => claim.decisionEvidence?.bulletinReviewedAt);
+    const published = publicClaim(reviewed);
+    expect(published.decisionEvidence).not.toHaveProperty("bulletinReviewedAt");
+    expect(published.decisionEvidence?.sourceReferences.some(ref => ref.startsWith("trainer:"))).toBe(false);
+    const row = db.tables.tweet_pattern_review_items![0]!;
+    row.metadata.answerKey = { ...key(2, text, { context: "game", game: { gameId: scheduled.id, date: scheduled.date, opponentTeamId: 55 } }), labeledAt: "2026-11-06T17:20:00Z" };
+    await processLineSnapshotEvidence(db, [input], [12], now);
+    expect(feed()[0]).toMatchObject({context: "game", binding: {status: "bound", gameId: scheduled.id}});
+    row.metadata.answerKey = { ...answerKey, labeledAt: "2026-11-06T17:30:00Z" };
+    await processLineSnapshotEvidence(db, [input], [12], now);
+    expect(feed()[0]).toMatchObject({context: "practice", binding: {status: "unresolved", gameId: null}});
+    const savedRows = db.tables.line_claim_revisions!.length;
+    await processLineSnapshotEvidence(db, [input], [12], now);
+    expect(db.tables.line_claim_revisions!.length).toBe(savedRows);
+    expect(feed()[0]).toMatchObject({context: "practice", binding: {status: "unresolved", gameId: null}});
+  });
+
+  it("preserves a reviewed decision and withholds binding on a conflicting or unavailable schedule", () => {
+    const report = bulletin.metadata.testReport;
+    expect(produceLineEvidence(bulletin, report, [scheduled], false).contextDecision.context).toBe("practice");
+    for (const games of [[], [scheduled, { ...scheduled, id: 123 }],
+      [{ ...scheduled, venueLocation: "Stockholm" }], [{ ...scheduled, venueUTCOffset: undefined }],
+      [{ ...scheduled, phase: "postponed" as const }], [{ ...scheduled, scheduledStart: bulletin.observedAt }],
+      [{ ...scheduled, observedAt: "2026-11-06T17:01:01Z" }]]) {
+      expect(produceLineEvidence(bulletin, report, games).binding.fields).toEqual({});
+    }
+    expect(produceLineEvidence({ ...bulletin, gameId: 123 }, report, [scheduled]).binding.fields).toEqual({});
+    expect(produceLineEvidence({ ...bulletin, team: { ...bulletin.team, abbreviation: "BOS" } }, report, [scheduled]).contextDecision.context).toBe("practice");
+  });
+});
+
 describe("original-author attribution", () => {
   it("takes the FxTwitter original author, never the relaying account", () => {
     const fx = source(SABRES, { sourceHandle: "GameDayLines", rawPayload: { provider: "fxtwitter", fx: { id: "900", author: { screen_name: "pham1717" }, reposted_by: { screen_name: "GameDayLines" }, repost_wrapper_id: "555" } } });
@@ -80,6 +152,86 @@ describe("original-author attribution", () => {
 });
 
 describe("decision producer through the processor", () => {
+  const warmup = "Sabres lines in warmups before facing Bruins:\nKulich-Krebs-McLeod";
+  function warmupSource(text = warmup, observedAt = "2026-11-06T23:58:00Z") {
+    const forward = { situation: "es_forward", number: 1, explicitNumber: false, complete: true, group: null,
+      players: players.slice(0, 3).map(player => ({ playerId: player.id, name: player.lastName })), evidence: players.slice(0, 3).map(player => {
+        const start = text.indexOf(player.lastName);
+        return { start, end: start + player.lastName.length, text: player.lastName };
+      }) };
+    return source(text, { sourceHandle: "pham1717", gameId: game.id, snapshotDate: game.date, tweetPostedAt: "2026-11-06T23:55:00Z", observedAt,
+      report: { gameId: game.id, date: game.date, receivedAt: observedAt, interpretedAt: observedAt,
+        publishedAt: "2026-11-06T23:55:00Z", originalPublishedAt: "2026-11-06T23:55:00Z",
+        interpretation: { version: "test", units: [forward], relationships: [], unresolved: [], certainty: "reported", context: "game" } } });
+  }
+  it("binds a source-verified structured warmup to the matching pregame team-local date and no other game", async () => {
+    const input = warmupSource();
+    const prior = { ...game, id: 2026020098, date: "2026-11-02", scheduledStart: "2026-11-03T00:00:00Z" };
+    const after = { ...game, id: 2026020104, date: "2026-11-08", scheduledStart: "2026-11-09T00:00:00Z" };
+    const decision = produceLineEvidence(input, input.metadata.testReport, [prior, game, after]).context.claimEvidence!["es_forward:1:main"]!;
+    expect(decision).toMatchObject({ opponentId: BOS, date: game.date, phase: "pregame", certainty: "reported",
+      decisionEvidence: { binding: [{ text: "lines in warmups before facing Bruins" }] } });
+
+    const db = database();
+    await processLineSnapshotEvidence(db, [input], [BUF], "2026-11-06T23:59:00Z");
+    expect(db.tables.line_claim_revisions![0]!.payload).toMatchObject({ gameId: game.id, context: "warmup",
+      binding: { status: "bound" }, kind: "entry" });
+  });
+  it("binds a named away warmup only at the unique home opponent", () => {
+    const roadGame = { ...game, homeTeamId: BOS, homeAbbreviation: "BOS", awayTeamId: BUF, awayAbbreviation: "BUF" };
+    function binding(label: string, matchup: LineGame) {
+      const source = warmupSource(warmup.replace("before facing Bruins", "at " + label));
+      const receipt = produceLineEvidence(source, source.metadata.testReport, [matchup]);
+      return receipt.context.claimEvidence!["es_forward:1:main"]!.decisionEvidence?.binding;
+    }
+    for (const label of ["Bruins", "Boston"]) {
+      expect(binding(label, roadGame)).toContainEqual(expect.objectContaining({ text: "lines in warmups at " + label }));
+      expect(binding(label, game)).toEqual([]);
+    }
+    for (const label of ["practice", "home", "New York", "Sabres", "Rangers practice"]) {
+      expect(binding(label, roadGame)).toEqual([]);
+    }
+  });
+  it("binds both named clubs in a quoted warmup heading and keeps the atom's printed evidence span", () => {
+    for (const heading of ["Sabres lines in warmups vs Bruins:", "#Sabres line rushes in warmup vs. Boston",
+        "Sabres warmup lines versus #NHLBruins @reporter:"]) {
+      const input = warmupSource(warmup.replace("Sabres lines in warmups before facing Bruins:", heading));
+      const decision = produceLineEvidence(input, input.metadata.testReport, [game]).context.claimEvidence!["es_forward:1:main"]!;
+      const [span] = decision.decisionEvidence!.binding;
+      expect(span).toBeDefined();
+      expect(input.metadata.testReport.text.slice(span!.start, span!.end)).toBe(span!.text);
+      expect(decision.opponentId).toBe(BOS);
+    }
+  });
+  it("withholds opponent-free warmups, prose, a second opponent and a mismatched schedule", () => {
+    for (const heading of ["Sabres lines in warmups:", "Sabres plan for warmups vs Bruins:", "Sabres lines in warmups vs Sabres:",
+        "Sabres lines in warmups vs Bruins or Leafs:", "Sabres lines in warmups vs New York:", "Sabres lines in warmups vs Ducks:",
+        "Sabres lines in warmups vs Bruins tomorrow:", "Sabres lines in warmups vs Bruins?"]) {
+      const input = warmupSource(warmup.replace("Sabres lines in warmups before facing Bruins:", heading));
+      const decision = produceLineEvidence(input, input.metadata.testReport, [game]).context.claimEvidence!["es_forward:1:main"]!;
+      expect(decision.decisionEvidence!.sourceReferences).not.toContain("warmup_matchup_at_publication");
+    }
+  });
+  it("holds late arrivals, date or team conflicts, unknown clocks and non-unique matchups", () => {
+    const check = (input: ReturnType<typeof warmupSource>, games = [game]) =>
+      produceLineEvidence(input, input.metadata.testReport, games).context.claimEvidence!["es_forward:1:main"]!.decisionEvidence?.binding;
+    const input = warmupSource();
+    expect(check(warmupSource(warmup, "2026-11-07T00:01:00Z"))).toEqual([]);
+    expect(check(input, [{ ...game, actualStart: "2026-11-06T23:57:00Z" }])).toEqual([]);
+    expect(check(input, [game, { ...game, id: 2026020101 }])).toEqual([]);
+    expect(check(input, [{ ...game, date: "2026-11-07" }])).toEqual([]);
+    expect(check(warmupSource(warmup.replace("Sabres", "Red Wings")))).toEqual([]);
+    expect(check(warmupSource(warmup + "\nThose were yesterday."))).not.toContainEqual(expect.objectContaining({text: "lines in warmups before facing Bruins"}));
+    expect(check({ ...input, metadata: { ...input.metadata, publicationTimeBasis: "tweet_id_or_unknown" } })).toEqual([]);
+  });
+  it("lets a trainer veto the inferred warmup game binding", async () => {
+    const answerKey = key(2, warmup, { context: "practice" });
+    const db = database({ tweet_pattern_review_items: [{ id: "r-warmup", tweet_id: "900", metadata: { answerKey } }] });
+    await processLineSnapshotEvidence(db, [warmupSource()], [BUF], "2026-11-06T23:59:00Z");
+    const claim = db.tables.line_claim_revisions![0]!.payload;
+    expect(claim).toMatchObject({ gameId: null, context: "practice", binding: { status: "unresolved" } });
+    expect(claim.decisionEvidence.binding).toEqual([]);
+  });
   it("keeps a timestamp-only tweet unbound even with a trusted provider clock", async () => {
     const db = database();
     await processLineSnapshotEvidence(db, [source("Power play units: Thompson Tuch Dahlin Benson Quinn")], [BUF], now);

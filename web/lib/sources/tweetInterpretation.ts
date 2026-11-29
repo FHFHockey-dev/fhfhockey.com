@@ -1,3 +1,4 @@
+import { reportedWarmupMatchup } from "./reportedWarmupMatchup";
 import { isNonPlayerNameUse } from "./playerNameInProse";
 import { resolveTweetRosterIdentity } from "./tweetNameLexicon";
 import type { TweetPlayerEvent } from "./tweetPlayerEvents";
@@ -48,7 +49,10 @@ export type TweetUnitChange = {
   unresolved: Array<EvidenceSpan & { side: "in" | "out"; reason: "missing_player" | "ambiguous"; candidates: number[] }>;
   evidence: EvidenceSpan;
 };
+import type { ClubGoalieGraphic } from "./reportedClubGoalieGraphic";
+
 export type TweetInterpretation = {
+  clubGoalieGraphic?: ClubGoalieGraphic;
   reportedGoalieDates?: import("./tweetGoalieStartDate").ReportedGoalieStart[];
   version: string;
   rosterRevision?: string;
@@ -193,7 +197,7 @@ const CHANGE_PATTERNS: Array<{ kind: "pp_replace" | "in_for" | "draws_in" | "dra
   // "X and Y replace A and B (on PP2)"
   { kind: "pp_replace", pattern: new RegExp(String.raw`(?<in>${NAME_LIST})\s+(?:replaces?|replacing|take over for|takes? over for)\s+(?<out>${NAME_LIST})(?:\s+on\s+(?<unit>${PP_UNIT.source}))?(?=[.!,;\n]|\s+(?:tonight|today|at|in)\b|$)`, "giu") },
   // "Jarvis in for Martinook tonight"
-  { kind: "in_for", pattern: new RegExp(String.raw`(?<in>${NAME_LIST})\s+(?:(?:is|will be|goes|comes|draws|slides|steps)\s+)?(?:back\s+)?in for\s+(?<out>${NAME_LIST})(?=[.!,;\n]|\s+(?:tonight|today|vs\.?|against|at|on)\b|$)`, "giu") },
+  { kind: "in_for", pattern: new RegExp(String.raw`(?<in>${NAME_LIST})\s+(?:(?:is|will be|will slot|slots?|goes|comes|draws|slides|steps)\s+)?(?:back\s+)?in for\s+(?<out>${NAME_LIST})(?=[.!,;\n]|\s*\(|\s+(?:in (?:tonight|today)['’]s game|up front|tonight|today|vs\.?|against|at|on)\b|$)`, "giu") },
   { kind: "draws_in", pattern: new RegExp(String.raw`(?<in>${NAME_LIST})\s+(?:(?<expected>(?:is|are)\s+(?:not\s+)?expected\s+to)\s+|will\s+)?(?:draws?|drawing|comes?|coming|goes|going|slides?)\s+(?:back\s+)?in(?:to)?\s+(?:the\s+)?(?:lineup|line-up)\b`, "giu") },
   { kind: "draws_out", pattern: new RegExp(String.raw`(?<out>${NAME_LIST})\s+(?:will\s+)?(?:draws?|drawing|comes?|coming|goes|going)\s+out\s+of\s+(?:the\s+)?(?:lineup|line-up)\b`, "giu") },
 ];
@@ -249,6 +253,15 @@ export function extractTweetUnitChanges(text: string, roster: PlayerIdentity[], 
     for (const match of text.matchAll(pattern)) {
       const start = match.index!, end = start + match[0].length;
       if (taken.some(([from, to]) => start < to && end > from)) continue;
+      if (kind === "in_for") {
+        const predicate = /\bin for\s/iu.exec(match[0]);
+        const pivot = start + (predicate?.index ?? 0);
+        const before = text.slice(0, pivot).split(/[.!?;\n]|\bwhile\b/iu).at(-1)!;
+        const after = text.slice(pivot).split(/[.!?;\n]/u, 1)[0]!;
+        if (/\b(?:who|whether|if|unless|might|may|would|could|should|not|never|expected to|looks? like|perhaps|possibly)\b/iu.test(before)
+            || /^\s*(?:\?|(?:,\s*)?(?:if|unless|depending on)\b)/iu.test(text.slice(end))
+            || /\b(?:if|unless)\b/iu.test(after)) continue;
+      }
       const groups = match.groups ?? {};
       const unitText = groups.unit;
       // "X replaces Y" is a PP change only when the tweet is about the power play; otherwise a lineup change.
@@ -315,8 +328,9 @@ export function lineupChangeEvents(text: string, changes: TweetUnitChange[] | un
 }
 
 export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): TweetInterpretation {
+  const warmupMatchup = reportedWarmupMatchup(text);
   const result: TweetInterpretation = {
-    version: TWEET_INTERPRETATION_VERSION,
+    version: warmupMatchup ? "2026-11-26.5" : TWEET_INTERPRETATION_VERSION,
     rosterRevision: roster.map((player) => [player.playerId, player.fullName, player.lastName, player.teamId, player.position, ...(player.aliases ?? [])].join(":")).sort().join("|"),
     units: [], unresolved: [],
     context: /\b(camp|practice groups?|split squad)\b/i.test(text) ? "camp" : /\b(practice|morning skate)\b/i.test(text) ? "practice" : /\b(tonight|today|this afternoon|vs\.?|against|warmups?|starting goal(?:ie|tender)|in (?:net|goal)|gets? the start|starts)\b/i.test(text) ? "game" : "unknown",
@@ -475,6 +489,14 @@ export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): Twe
     if (lineSituation !== "pp" && lineSituation !== "pk" && lineSituation !== "scratch" && lineSituation !== "injury") {
       if (explicitEsHeading) rowKind = sectionRole as EvenStrengthRow;
       else if (positiveRole === "es_forward" || positiveRole === "es_defense") rowKind = positiveRole;
+      // The first two-cell row after four forward lines can start the defense block
+      // even if one name is on hold. A positively identified defenseman anchors the
+      // slot; the usual identity checks still govern whether it can be published.
+      else if (warmupMatchup && sectionRole === "es_forward" && reviewShape === "es_defense" && ordinals.get(`${group}:es_forward`) === 4
+        && line.split(/[-–—/]/).some(token => {
+          const member = resolveTweetRosterIdentity(token.trim(), roster);
+          return member.status === "matched" && playerPositionRole(member.player) === "es_defense";
+        })) rowKind = "es_defense";
       else if (positiveRole !== "goalie") rowKind = sectionRole === "es_forward" || sectionRole === "es_defense" ? sectionRole : reviewShape;
     }
     const identityRow: PlayerSlotRole | null = lineSituation === "goalie" ? "goalie"
@@ -706,7 +728,12 @@ export function surnameMentionPresent(text: string, surname: string): boolean {
     .replace(/[‐‑–—−-]/g, " ").replace(/\./g, "").replace(/\s+/g, " ");
   const pattern = new RegExp(`(?<![\\p{L}])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "giu");
   for (const match of cased.matchAll(pattern)) {
-    if (surnameReadsAsPhrase(key, cased.slice(match.index! + match[0].length), cased.slice(0, match.index))) continue;
+    const before = cased.slice(0, match.index);
+    const after = cased.slice(match.index! + match[0].length);
+    // The lowercase pronoun in a forecast refers back to its subject.
+    if (match[0] === "he" && /\blook(?:s|ing)? like $/i.test(before)
+      && /^ (?:gets the (?:call|start)|starts)\b/i.test(after)) continue;
+    if (surnameReadsAsPhrase(key, after, before)) continue;
     return true;
   }
   return false;

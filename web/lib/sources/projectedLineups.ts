@@ -1,3 +1,8 @@
+import { timestampMicros } from "lib/projections/evidenceTime";
+import { matchesClubGoalieGraphic } from "./reportedClubGoalieGraphic";
+import type { LineGame } from "lib/lines/types";
+import { NO_CONFIRMATION_AUTHORS } from "lib/lines/authority";
+import { matchesGoalieObservationConfirmation, matchesReportedNamedGoalieBackupPair } from "./reportedGoalieStart";
 import { qualifyStoredReturn, reportedLineupExpectation } from "./lineupReturnEvidence";
 import { verifiedGameTimeDecision } from "./reportedGameTimeDecision";
 import { reportedPracticeDepth } from "./reportedPracticeDepth";
@@ -21,6 +26,7 @@ export type ProjectionReport = {
   interpretedAt?: string;
   originalUrl: string | null;
   verifiedOriginalAuthor?: string;
+  verifiedClubGoalieGraphic?: true;
   reportedPracticeDepth?: TweetUnit[];
   reportedLineupExpectations?: Array<{ playerId: number; playerName: string; status: "possible_return" | "expected_in_lineup" }>;
   reportedInGamePP?: Array<{ number: number; players: TweetUnit["players"] }>;
@@ -123,7 +129,12 @@ export function selectProjectedUnitSets(reports: ProjectionReport[]): ProjectedU
   return [...latest.values()].filter((set) => !conflicts.has(set.key));
 }
 
-export function publicProjectionReport(report: ProjectionReport): ProjectionReport {
+export type ProtectedGoalieReadScope = {
+  game: Pick<LineGame, "id" | "date" | "homeTeamId" | "awayTeamId" | "scheduledStart" | "actualStart">;
+  asOf: string;
+};
+
+export function publicProjectionReport(report: ProjectionReport, selectedGoaliePair?: ProtectedGoalieReadScope, storedAt?: string | null): ProjectionReport {
   // Old immutable reports can still contain another game's lineup. Retain the source and its actual parser version.
   const scope = lineReportTimeScope(report.text);
   const reading = scope?.historical ? scope.select(report.interpretation) : report.interpretation;
@@ -170,6 +181,35 @@ export function publicProjectionReport(report: ProjectionReport): ProjectionRepo
     && Math.floor(Date.parse(postTime) / 1000) === Math.floor(Date.parse(report.originalPublishedAt) / 1000)
     && Date.parse(report.receivedAt) >= Date.parse(report.originalPublishedAt);
   const events = reading.events?.flatMap(event => qualifyStoredReturn(event, report.text) ?? []);
+  const game = selectedGoaliePair?.game;
+  const received = timestampMicros(report.receivedAt);
+  const interpreted = timestampMicros(report.interpretedAt ?? "");
+  const asOf = timestampMicros(selectedGoaliePair?.asOf ?? "");
+  const scheduled = timestampMicros(game?.scheduledStart ?? "");
+  const actual = timestampMicros(game?.actualStart ?? "");
+  const stored = timestampMicros(storedAt ?? "");
+  const graphic = reading.clubGoalieGraphic;
+  const opponent = game?.homeTeamId === report.teamId ? game?.awayTeamId : game?.homeTeamId;
+  const retainedPregame = received != null && interpreted != null && stored != null && asOf != null && scheduled != null
+    && received <= interpreted && interpreted <= asOf && stored <= asOf && interpreted < scheduled && stored < scheduled
+    && (!game?.actualStart || (actual != null && interpreted < actual && stored < actual));
+  const sameGameBackupPair = selectedGoaliePair && decisionSource && game && validSourceClock && !noGame
+    && report.gameId === game.id && report.date === game.date
+    && [game.homeTeamId, game.awayTeamId].includes(report.teamId)
+    && easternReportDate(validSourceClock) === report.date && retainedPregame
+    && (graphic
+      ? !!opponent && timestampMicros(graphic.scheduledStart) === scheduled
+        && matchesClubGoalieGraphic(report.text, graphic, events?.filter(event => event.kind === "goalie") ?? [], report.teamId,
+          report.date, report.originalPublishedAt!, report.receivedAt, originalUrl, opponent)
+      : matchesReportedNamedGoalieBackupPair(report.text, events?.filter(event => event.kind === "goalie") ?? [], report.teamId, report.date, validSourceClock));
+  const wrappedAuthor = /^\s*RT @([A-Za-z0-9_]{1,15}):/i.exec(report.text)?.[1];
+  const continuationSides = game && decisionSource && validSourceClock && !noGame && !report.session && reading.context === "game"
+    && report.gameId === game.id && report.date === game.date && easternReportDate(validSourceClock) === report.date
+    && Date.parse(report.receivedAt) > Date.parse(validSourceClock) && retainedPregame
+    && (!wrappedAuthor || wrappedAuthor.toLowerCase() === verifiedOriginalAuthor.toLowerCase())
+    && !NO_CONFIRMATION_AUTHORS.includes(verifiedOriginalAuthor.toLowerCase())
+    && !/^(?:null|undefined|unknown|none|n_?a|source_account)$/i.test(verifiedOriginalAuthor)
+    ? [game.homeTeamId, game.awayTeamId] : null;
   const expectations = decisionSource ? events?.flatMap(event => {
     const anchor = event.claimAnchor;
     if (event.teamId !== report.teamId || !anchor || anchor.subjectSpan.text !== event.playerName || event.observation || event.reviewReason
@@ -186,11 +226,18 @@ export function publicProjectionReport(report: ProjectionReport): ProjectionRepo
     ? reportedPracticeDepth(reading, report.teamId, report.text, originalUrl, report.originalPublishedAt) : [];
   return { ...report, reportedLineupExpectations: expectations?.length ? expectations : undefined, reportedPracticeDepth: practiceDepth.length ? practiceDepth.map(unit => ({ ...unit, evidence: [] })) : undefined, gameId: noGame ? null : report.gameId, provenance: undefined, originalUrl, verifiedOriginalAuthor,
     reportedInGamePP: reportedInGamePP.length ? reportedInGamePP : undefined,
+    ...(graphic && sameGameBackupPair ? { verifiedClubGoalieGraphic: true as const } : {}),
     text: report.text.split("\n").map((line) => sanitizePublicNewsText(line)).join("\n"),
     interpretation: { ...reading, ...(dated ? { reportedGoalieDates: undisputed } : {}), version: report.interpretation.version, context: noGame ? "unknown" : reading.context,
-      rosterRevision: undefined, identityContext: undefined, unresolved: [], relationships: undefined,
+      clubGoalieGraphic: undefined, rosterRevision: undefined, identityContext: undefined, unresolved: [], relationships: undefined,
       units: reading.units.map((unit) => ({ ...unit, number: unit.situation === "pp" && !unit.explicitNumber ? null : unit.number, evidence: [] })),
-      events: events?.filter(event => !hasNonPlayerSubject(event, report.text) && (event.state !== "game_time_decision"
+      events: events?.filter(event => !hasNonPlayerSubject(event, report.text)
+        && (!event.goalieNamedBackupPair || sameGameBackupPair)
+        && (!event.goalieObservationContinuation || continuationSides && event.teamId === report.teamId
+          && [undefined, report.date].includes(event.effectiveDate ?? undefined) && !("offsetBasis" in event.evidence && event.evidence.offsetBasis != null)
+          && Date.parse(event.times?.observation ?? "") === Date.parse(validSourceClock!)
+          && matchesGoalieObservationConfirmation(report.text, event, continuationSides))
+        && (event.state !== "game_time_decision"
         || decisionSource && event.teamId === report.teamId && event.times?.observation && report.originalPublishedAt
           && Date.parse(event.times.observation) === Date.parse(report.originalPublishedAt) && verifiedGameTimeDecision(event, report.text))).map((event) => ({ ...event, evidence: { ...event.evidence, offsetBasis: "unsanitized_source" as const, text: sanitizePublicNewsText(event.evidence.text) } })),
     },

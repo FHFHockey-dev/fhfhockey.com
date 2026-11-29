@@ -9,6 +9,39 @@ import { tweetPublicationFromUrl } from "./tweetPublicationTime";
 
 export type ReportedLineupEntry = { playerId: number; playerName: string; evidence: EvidenceSpan };
 
+/** A game-day dispatch with a dated starter and a named venue in its opening sentence. */
+export function currentStarterHeading(text: string) {
+  const match = /^(?:RT @[\w]+:\s*)?(([\p{L}.'’ -]+?) (?:is expected to start|starts|will start) for (?:the )?#([\w]+) (today|tonight) in ([\p{L} -]+)\.)(?=\s|$)/iu.exec(text);
+  if (!match) return null;
+  return { text: match[1]!, subject: match[2]!, club: match[3]!, city: match[5]!, end: match[0].length };
+}
+
+/** The word "out" in this idiom describes lineup selection. Other predicates keep their literal wording. */
+export function withoutLineupOmission(text: string): string {
+  return text.replace(/\bodd[ -]+m(?:a|e)n[ -]+out\b/giu, "lineup omission");
+}
+
+/** Read an identified skater's own statement, including the qualifier before the name. */
+export function reportedLineupOmission(text: string, start: number, end: number) {
+  const match = /^\s+(?:(is|may be|might be|could be) (?:the )?)?odd[ -]man[ -]out(?: (tonight))?(?=\s|[.!?]|$)/iu.exec(text.slice(end));
+  if (!match || /\b(?:correction|retract(?:ed|ion)?|disregard|hypothetical)\b/iu.test(text)) return null;
+  const prefix = text.slice(0, start).split(/[.!?;\n]/u).at(-1)!.trim();
+  const basedOnPractice = /^based on yesterday['’]s practice,$/iu.test(prefix);
+  if (prefix && !basedOnPractice && !/^RT @[\w]+:$/u.test(prefix)) return null;
+  const rest = text.slice(end + match[0].length);
+  const ending = /^(?:\s+vs\.?\s+([\p{L} -]+))?(?:\.(?=\s|$)|\n|$)/iu.exec(rest);
+  if (!ending || (ending[1] && /\b(?:if|unless|perhaps|maybe|depending|provided|assuming|might|could)\b/iu.test(ending[1]))) return null;
+  const tentative = Boolean(match[1] && match[1].toLowerCase() !== "is");
+  if (!(tentative || match[2]) || (basedOnPractice && !tentative)) return null;
+  const predicateStart = end + match[0].search(/\S/u);
+  const predicateEnd = end + match[0].length;
+  const evidenceStart = basedOnPractice ? text.lastIndexOf(prefix, start) : start;
+  return { tentative, tonight: Boolean(match[2]),
+    evidence: { start: evidenceStart, end: predicateEnd, text: text.slice(evidenceStart, predicateEnd) },
+    subjectSpan: { start, end, text: text.slice(start, end) },
+    predicateSpan: { start: predicateStart, end: predicateEnd, text: text.slice(predicateStart, predicateEnd) } };
+}
+
 /** Read the player list from a direct, club-specific game participation report. */
 export function playingTonightSubjects(text: string, teamId: number | null | undefined): string[] {
   const match = /^([\p{L}\p{M}.'’ ,&-]+?) will play tonight for (?:the )?([\p{L} .'-]+?)[.!]?$/iu.exec(text);
