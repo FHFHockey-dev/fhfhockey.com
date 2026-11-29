@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { buildTeamDirectory, type RosterNameEntry } from "./lineupSourceIngestion";
 import { inferTweetRosterNames, type TweetRosterNameInput } from "./tweetNameInference";
 import { resolveTweetRosterIdentity } from "./tweetNameLexicon";
+import { interpretTweetUnits } from "./tweetInterpretation";
 
 it("holds only the reviewed spelling using the last roster entry for that player", () => {
   const ordinary = { playerId: 1, fullName: "Alex Smith", lastName: "Smith" };
@@ -18,8 +19,36 @@ const teams = buildTeamDirectory([
   { id: 5, name: "Pittsburgh Penguins", abbreviation: "PIT", logo: "" },
   { id: 9, name: "Ottawa Senators", abbreviation: "OTT", logo: "" },
 ]);
+
+it("reuses a confirmed dotted spelling without queuing its surname a second time", () => {
+  const club = buildTeamDirectory([{ id: 6, name: "Boston Bruins", abbreviation: "BOS", logo: "" }]);
+  const roster = [
+    { playerId: 8476854, teamId: 6, fullName: "Hampus Lindholm", lastName: "Lindholm", aliases: ["HLindholm"] },
+    { playerId: 8477496, teamId: 6, fullName: "Elias Lindholm", lastName: "Lindholm" },
+  ];
+  const text = "#Bruins lineup\nH.Lindholm - McAvoy\nLindholm";
+  const result = inferTweetRosterNames({ text, teams: club, rosterByTeam: new Map([[6, roster]]) });
+  expect(result.review.filter(hit => hit.rawName === "Lindholm").map(hit => hit.start)).toEqual([text.lastIndexOf("Lindholm")]);
+  expect(resolveTweetRosterIdentity("H.Lindholm", roster, 6)).toMatchObject({ status: "matched", basis: "alias", player: { playerId: 8476854 } });
+});
 const player = (playerId: number, fullName: string, lastName: string, teamId: number): RosterNameEntry =>
   ({ playerId, fullName, lastName, teamId });
+
+it("reviews the bare surname but reuses the printed initial in a complete dated lineup cell", () => {
+  const clubs = buildTeamDirectory([{ id: 6, name: "Boston Bruins", abbreviation: "BOS", logo: "" }]);
+  const hampus = player(8476854, "Hampus Lindholm", "Lindholm", 6);
+  const elias = player(8477496, "Elias Lindholm", "Lindholm", 6);
+  const text = "Bruins practice lines:\nGeekie-E. Lindholm-Pastrnak\nH. Lindholm-McAvoy\nLindholm";
+  const review = (roster: RosterNameEntry[], body = text) => inferTweetRosterNames({
+    text: body, teams: clubs, rosterByTeam: new Map([[6, roster]]),
+  }).review.filter(item => item.rawName === "Lindholm").map(item => item.start);
+  expect(review([hampus, elias])).toEqual([text.lastIndexOf("Lindholm")]);
+  expect(review([hampus, elias, player(123, "Henrik Lindholm", "Lindholm", 6)]))
+    .toEqual([text.indexOf("H. Lindholm") + 3, text.lastIndexOf("Lindholm")]);
+  expect(review([hampus, { ...elias, roleAliases: [{ alias: "H. Lindholm", role: "es_defense" }] }]))
+    .toContain(text.indexOf("H. Lindholm") + 3);
+  expect(review([hampus, elias], "H. Lindholm spoke this morning")).toHaveLength(1);
+});
 const det = [player(100, "Michael Brandsegg-Nygård", "Brandsegg-Nygård", 17), player(101, "Dylan Larkin", "Larkin", 17),
   player(102, "Lucas Raymond", "Raymond", 17), player(103, "Alex Smith", "Smith", 17)];
 const pit = [player(201, "Trevor van Riemsdyk", "van Riemsdyk", 5), player(202, "Jeff Smith", "Smith", 5)];
@@ -28,6 +57,38 @@ const rosterByTeam = new Map([[17, det], [5, pit], [9, ott]]);
 const read = (text: string, changes: Partial<TweetRosterNameInput> = {}) => inferTweetRosterNames({ text, teams, rosterByTeam, ...changes });
 
 describe("publication-roster inference", () => {
+  it("identifies a numbered PP five from the roster all five share, even when every surname has a namesake", () => {
+    const surnames = ["Smith", "Jones", "Miller", "Wilson", "Brown"];
+    const home = surnames.map((name, i) => ({ ...player(i + 1, "Alex " + name, name, 17), position: "C" }));
+    const rivals = home.map((p, i) => ({ ...p, playerId: 100 + i, fullName: "Other " + p.lastName, teamId: i < 3 ? 5 : 9 }));
+    const rosters = new Map([[17, home], [5, rivals.slice(0, 3)], [9, rivals.slice(3)]]);
+    const text = "PP2: Smith - Jones - Miller - Wilson - Brown";
+    const infer = (body: string) => read(body, { rosterByTeam: rosters, beatTeamIds: [5] });
+    const reading = infer(text);
+    expect(reading.establishedTeamId).toBe(17);
+    expect(reading.scopedNames.map(hit => hit.playerId)).toEqual(home.map(p => p.playerId));
+    expect(reading.review).toEqual([]);
+    for (const withheld of [text.replace("PP2:", "PP:"), text.replace(" - Brown", ""), text.replace("Brown", "Wilson"), "> " + text]) {
+      expect(infer(withheld).establishedTeamId).toBeNull();
+    }
+  });
+  it("keeps a speaker's surname from binding a lineup to a different player", () => {
+    const clubs = buildTeamDirectory([
+      { id: 6, name: "Boston Bruins", abbreviation: "BOS", logo: "" },
+      { id: 30, name: "Minnesota Wild", abbreviation: "MIN", logo: "" },
+    ]);
+    const rosters = new Map([
+      [6, [player(8478401, "Pavel Zacha", "Zacha", 6), player(8477956, "David Pastrnak", "Pastrnak", 6)]],
+      [30, [player(8481477, "Nico Sturm", "Sturm", 30)]],
+    ]);
+    const infer = (text: string) => inferTweetRosterNames({ text, teams: clubs, rosterByTeam: rosters });
+    const heading = "Marco Sturm gives update on tonight’s lineup:";
+    expect(infer(heading + "\nZacha-Pastrnak").establishedTeamId).toBe(6);
+    expect(infer("Marco Sturm confirms Zacha and Pastrnak are in tonight’s lineup.").establishedTeamId).toBe(6);
+    expect(infer(heading + "\nZacha-Sturm").establishedTeamId).toBeNull();
+    expect(infer("Nico Sturm says he will play.\nZacha-Pastrnak").establishedTeamId).toBeNull();
+  });
+
   it("keeps a sentence-opening 'Back at it.' out of a club's roster anchors", () => {
     const rosters = new Map(rosterByTeam).set(9, [...ott, player(302, "Oskar Bäck", "Bäck", 9)]);
     const lines = "Detroit practice, 11/18:\nRaymond-Larkin-MBN";
@@ -214,6 +275,144 @@ it("uses numbered skaters to distinguish an identical club label at publication"
   expect(infer(text, new Map(dated).set(59, [player(1, "Another Player", "Player", 59)])).establishedTeamId).toBeNull();
   expect(infer(text.replace("Utah's", "Utah Hockey Club's")).establishedTeamId).toBeNull();
   expect(infer(text.replace("Keller, Sergachev, ", "Keller, ")).establishedTeamId).toBeNull();
+});
+
+describe("complete even-strength rows with dated namesakes", () => {
+  const clubs = buildTeamDirectory([
+    { id: 23, name: "Vancouver Canucks", abbreviation: "VAN", logo: "" },
+    { id: 55, name: "Seattle Kraken", abbreviation: "SEA", logo: "" },
+    { id: 21, name: "Colorado Avalanche", abbreviation: "COL", logo: "" },
+  ]);
+  const forward = { ...player(8480012, "Elias Pettersson", "Pettersson", 23), position: "C" };
+  const defense = { ...player(8483678, "Elias Pettersson", "Pettersson", 23), position: "D", aliases: ["DPetey"] };
+  const roster = [forward, defense,
+    { ...player(8478498, "Jake DeBrusk", "DeBrusk", 23), position: "L" },
+    { ...player(8483476, "Jonathan Lekkerimäki", "Lekkerimäki", 23), position: "R" },
+    { ...player(8484240, "Tom Willander", "Willander", 23), position: "D" },
+  ];
+  const line = "DeBrusk-Pettersson-Lekkerimäki";
+  const pair = "DPetey-Willander";
+  const readRows = (body: string, rosters: Map<number, RosterNameEntry[]> = new Map([[23, roster]])) =>
+    inferTweetRosterNames({ text: body, teams: clubs, rosterByTeam: rosters });
+  const namesakeReviews = (body: string, rosters?: Map<number, RosterNameEntry[]>) =>
+    readRows(body, rosters).review.filter(hit => hit.rawName === "Pettersson");
+
+  it("accepts the Vancouver rush row and the separate named D pair using the normal parser's source spans", () => {
+    const text = "#Canucks took rushes with the following line, and this is your projected Thursday line @ SEA.\n\n" + line + "\n\n" + pair;
+    const datedVancouver = roster.map(member => member.playerId === defense.playerId
+      ? { ...defense, aliases: ["DPetey", "Pettersson"] } : member);
+    const datedSeattle = [{ ...player(8484767, "Oskar Pettersson", "Pettersson", 55), position: "R" }];
+    const rosters = new Map([[23, datedVancouver], [55, datedSeattle]]);
+    const result = readRows(text, rosters);
+    expect(result.establishedTeamId).toBe(23);
+    expect(result.autoMatches).toEqual([]);
+    expect(result.scopedNames).toEqual([]);
+    expect(namesakeReviews(text, rosters)).toEqual([]);
+    const units = interpretTweetUnits(text, datedVancouver).units;
+    const spans = units.flatMap(unit => unit.evidence.flatMap(({ start, end, text: spelling }, index) =>
+      ["Pettersson", "DPetey"].includes(spelling) ? [{ situation: unit.situation, spelling: text.slice(start, end), playerId: unit.players[index]?.playerId }] : []));
+    expect(spans).toEqual([
+      { situation: "es_forward", spelling: "Pettersson", playerId: 8480012 },
+      { situation: "es_defense", spelling: "DPetey", playerId: 8483678 },
+    ]);
+  });
+
+  it("admits an explicit forward triplet and keeps same-spelling prose and special-team mentions ambiguous", () => {
+    const text = "#Canucks lineup\nF1: " + line + "\nPettersson spoke.\nPP1: " + line;
+    const hits = namesakeReviews(text);
+    expect(hits.map(hit => [hit.start, hit.end, hit.candidatePlayerIds])).toEqual([
+      [text.indexOf("Pettersson spoke"), text.indexOf("Pettersson spoke") + "Pettersson".length, [8480012, 8483678]],
+      [text.lastIndexOf("Pettersson"), text.lastIndexOf("Pettersson") + "Pettersson".length, [8480012, 8483678]],
+    ]);
+  });
+
+  it("holds unlabelled or incomplete rows and never repurposes a named defenseman listed at forward", () => {
+    for (const text of [
+      "#Canucks lineup\n" + line,
+      "#Canucks lineup\nDeBrusk - Pettersson\n" + pair,
+      "#Canucks lineup\n" + line + "\nDeBrusk-DPetey-Lekkerimäki",
+      "#Canucks lineup\n" + line + "\nQuoted post:\n" + pair,
+      "#Canucks lineup\n" + line + "\n> " + pair,
+    ]) expect(namesakeReviews(text), text).toHaveLength(1);
+    const named = "#Canucks lineup\nF1: DeBrusk-DPetey-Lekkerimäki";
+    expect(readRows(named).autoMatches).toEqual([]);
+    const units = interpretTweetUnits(named, roster).units;
+    expect(units.flatMap(unit => unit.players).some(p => p.playerId === 8480012)).toBe(false);
+  });
+
+  it("keeps literal alias conflicts, same-position candidates and disputed dated memberships in review", () => {
+    const text = "#Canucks lineup\nF1: " + line;
+    for (const alternateRoster of [
+      [...roster, { ...player(300, "Emil Pettersson", "Pettersson", 23), position: "L", onOfficialRoster: false }],
+      roster.map(member => member.playerId === defense.playerId ? { ...defense, aliases: ["DPetey", "Pettersson"] } : member),
+      roster.map(member => member.playerId === defense.playerId ? { ...defense, position: null } : member),
+    ]) expect(namesakeReviews(text, new Map([[23, alternateRoster]]))).toHaveLength(1);
+    const roleConflict = roster.map(member => member.playerId === defense.playerId
+      ? { ...defense, roleAliases: [{ alias: "Pettersson", role: "es_forward" as const }] } : member);
+    expect(namesakeReviews(text + "\n" + pair, new Map([[23, roleConflict]]))).toHaveLength(1);
+    const unrelatedAlias = { ...player(301, "Alex Smith", "Smith", 23), position: "D", aliases: ["Pettersson"] };
+    expect(namesakeReviews(text + "\n" + pair, new Map([[23, [...roster, unrelatedAlias]]]))).toHaveLength(1);
+    expect(namesakeReviews(text, new Map([[23, roster], [55, [{ ...forward, teamId: 55 }]]]))).toHaveLength(1);
+    const unknownTeam = "Pettersson-Willander-Lekkerimäki";
+    const withoutAnchors = new Map([[23, [forward, defense]]]);
+    const beatOnly = inferTweetRosterNames({ text: unknownTeam, teams: clubs, rosterByTeam: withoutAnchors, beatTeamIds: [23] });
+    expect(beatOnly.establishedTeamId).toBeNull();
+    expect(beatOnly.review).toMatchObject([{ rawName: "Pettersson", reason: "ambiguous_name" }]);
+  });
+
+  it("honors a compatible saved defense-only Makar spelling in a complete pair", () => {
+    const makar = { ...player(8480069, "Cale Makar", "Makar", 21), position: "D", roleAliases: [{ alias: "Makar", role: "es_defense" as const }] };
+    const other = { ...player(8482808, "Taylor Makar", "Makar", 21), position: "L" };
+    const toews = { ...player(8478038, "Devon Toews", "Toews", 21), position: "D" };
+    const text = "Colorado lineup\nToews-Makar";
+    const roster = [makar, other, toews];
+    expect(readRows(text, new Map([[21, roster]])).review.filter(hit => hit.rawName === "Makar")).toEqual([]);
+    expect(interpretTweetUnits(text, roster).units).toMatchObject([{ situation: "es_defense", complete: true,
+      players: [{ playerId: toews.playerId }, { playerId: makar.playerId }] }]);
+    expect(readRows("Colorado power play\nPP1: Toews-Makar", new Map([[21, roster]])).review)
+      .toMatchObject([{ rawName: "Makar", reason: "ambiguous_name" }]);
+  });
+});
+
+it("keeps an independently established club when a defenseman's surname is a rosterless location", () => {
+  const clubs = buildTeamDirectory([
+    { id: 1, name: "New Jersey Devils", abbreviation: "NJD", logo: "" },
+    { id: 8, name: "Montreal Canadiens", abbreviation: "MTL", logo: "" },
+    { id: 37, name: "Hamilton Tigers", abbreviation: "HAM", logo: "" },
+  ]);
+  const devils = [
+    { ...player(8478399, "Jonas Siegenthaler", "Siegenthaler", 1), position: "D" },
+    { ...player(8476462, "Dougie Hamilton", "Hamilton", 1), position: "D" },
+    { ...player(8481559, "Jack Hughes", "Hughes", 1), position: "C" },
+    { ...player(8482684, "Luke Hughes", "Hughes", 1), position: "D" },
+  ];
+  const rosters = new Map<number, RosterNameEntry[]>([[1, devils]]);
+  const probe = (line: string, roster = rosters, heading = "New Jersey lineup vs. MTL") =>
+    inferTweetRosterNames({ text: heading + "\n" + line + "\nHughes", teams: clubs, rosterByTeam: roster });
+  for (const row of ["Siegenthaler - Hamilton", "Hamilton–Siegenthaler"]) {
+    const report = probe(row);
+    expect(report.establishedTeamId).toBe(1);
+    expect(report.review.find(hit => hit.rawName === "Hughes")).toMatchObject({
+      teamId: 1, reason: "ambiguous_name", candidatePlayerIds: [8481559, 8482684],
+    });
+  }
+  expect(probe("Siegenthaler - Hamilton", rosters, "Hamilton and New Jersey lineups").establishedTeamId).toBeNull();
+  expect(probe("Hamilton - Siegenthaler", rosters, "Tonight").establishedTeamId).not.toBe(1);
+  for (const line of ["The game is in Hamilton", "At Hamilton - Siegenthaler"]) {
+    const report = probe(line);
+    expect(report.establishedTeamId).toBe(1);
+    expect(report.scopedNames.some(hit => hit.rawName === "Hamilton")).toBe(false);
+  }
+  for (const line of ["Hamilton - Unidentified",
+    "Hamilton - Hamilton", "Hughes - Hamilton"]) {
+    expect(probe(line).establishedTeamId, line).not.toBe(1);
+  }
+  for (const other of [
+    new Map(rosters).set(37, [player(15, "Hamilton Tiger", "Tiger", 37)]),
+    new Map(rosters).set(8, [{ ...devils[0]!, teamId: 8 }]),
+    new Map(rosters).set(8, [{ ...player(20, "Other Player", "Player", 8), aliases: ["Hamilton"] }]),
+    new Map(rosters).set(1, devils.map(p => p.playerId === 8476462 ? { ...p, position: "F" } : p)),
+  ]) expect(probe("Siegenthaler - Hamilton", other).establishedTeamId).toBeNull();
 });
 
 it("keeps the printed lineup team when the closing sentence names the opponent's goalie", () => {

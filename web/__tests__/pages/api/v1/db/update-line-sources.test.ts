@@ -998,6 +998,66 @@ describe("/api/v1/db/update-line-sources", () => {
     expect(mocks.from.mock.calls.filter(([table]) => table === "rosters")).toHaveLength(1);
   });
 
+  it.each(["same batch", "stored lineup", "missing lineup", "conflicting native quote", "conflicting byline"])("keeps the Pittsburgh updates independently attributed with %s", async mode => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "false");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
+    mocks.getTeams.mockResolvedValue([{ id: 5, name: "Pittsburgh Penguins", abbreviation: "PIT" }]);
+    const author = "PensInsideScoop", relay = "GameDayLines", seen = "2026-11-13T18:14:13.213141Z";
+    const url = (id: string) => `https://x.com/${author}/status/${id}`;
+    const lineupId = "2121293761414398150", ppId = "2121297579862618392";
+    const lineup = "#LetsGoPens lines and D pairs:\n\nRakell-Crosby-Malkin";
+    const pp = "PP1) Karlsson, Crosby, Rakell, Novak, Kindel\nPP2) Letang, Malkin, Chinakhov, Lapierre, Brazeau";
+    function receipt(id: string, body: string, at: string, quote?: Record<string, unknown>) {
+      const event = buildEvent({ id, sourceKey: "gamedaylines", sourceAccount: relay, tweetId: id,
+        text: `RT @${author}: ${body}${quote ? " " + url(lineupId) : ""}`, receivedAt: "2026-11-13T18:14:13.345347Z" });
+      return { ...event, source: "fxtwitter", link_to_tweet: url(id), tweet_created_at: at, raw_payload: {
+        ...event.raw_payload, provider: "fxtwitter", first_seen_at: seen, quote: quote ?? null,
+        fx: { id, author: { id: "12001", screen_name: author },
+          quote: quote && { id: quote.id, url: quote.url, author: { screen_name: author }, raw_text: { text: mode === "conflicting native quote" ? "Different report" : lineup },
+            created_timestamp: Date.parse(String(quote.created_at)) / 1000 }, reposted_by: { screen_name: relay }, raw_text: { text: body }, created_timestamp: Date.parse(at) / 1000 },
+        data: { id, referenced_tweets: [{ type: "retweeted", id }] },
+        includes: { tweets: [{ id, text: body, author_id: "12001", created_at: at }], users: [{ id: "12001", username: mode === "conflicting byline" && quote ? "AnotherReporter" : author }] },
+      } };
+    }
+    const earlier = receipt(lineupId, lineup, "2026-11-13T17:26:59Z");
+    const later = receipt(ppId, pp, "2026-11-13T17:42:09Z", { id: lineupId, url: url(lineupId), text: lineup,
+      author_handle: author, created_at: earlier.tweet_created_at });
+    const db = createSupabaseMocks(mode === "same batch" ? [later, earlier] : [later]);
+    mocks.rpc.mockResolvedValue({ data: true, error: null });
+    const base = mocks.from.getMockImplementation()!;
+    const names = ["Erik Karlsson", "Sidney Crosby", "Rickard Rakell", "Tommy Novak", "Ben Kindel",
+      "Kris Letang", "Evgeni Malkin", "Egor Chinakhov", "Hendrix Lapierre", "Justin Brazeau"];
+    const prior = { team_id: 5, source_url: url(lineupId) + "?ref_src=twsrc", primary_text_source: "wrapper_oembed",
+      raw_text: earlier.text, enriched_text: lineup.replace("\n\n","\n"), nhl_filter_status: "accepted",
+      quoted_tweet_id: null, observed_at: earlier.received_at, tweet_posted_at: earlier.tweet_created_at };
+    const query: any = { eq: () => query, limit: vi.fn(async () => ({ data: mode === "stored lineup" ? [prior] : [], error: null })) };
+    mocks.from.mockImplementation((table: string) => {
+      if (table === "rosters") return { select: () => paginatedRoster({ data: names.map((fullName, i) => ({
+        teamId: 5, playerId: 1000 + i, players: { fullName, lastName: fullName.split(" ")[1], position: [0,5].includes(i) ? "D" : "C" } })), error: null }) };
+      if (["tweet_player_memberships", "fhfh_player_identities", "fhfh_player_identity_aliases"].includes(table)) return { select: () => paginatedRoster({ data: [], error: null }) };
+      if (table === "tweet_pipeline_jobs") return { update: matchedJobUpdate };
+      const original = base(table);
+      if (table === "line_source_snapshots") return { ...original, select: (cols: string) => cols.startsWith("team_id,source_url,primary_text_source") ? query : original.select(cols) };
+      return original;
+    });
+    const res = createMockRes();
+    await handler(createMockReq({ query: { date: "2026-11-13", limit: "10" } }), res);
+    expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
+    const rows = getUpsertedRows(db.lineSourceSnapshotsUpsertMock);
+    const carrier = rows.find(row => row.tweet_id === ppId);
+    const independentlyVerified = mode === "same batch" || mode === "stored lineup";
+    expect(carrier).toMatchObject({ quoted_tweet_id: lineupId, game_id: null, raw_text: later.text,
+      primary_text_source: independentlyVerified ? "ifttt_text" : "quoted_oembed" });
+    if (independentlyVerified) {
+      expect(carrier.source_url).toBe(url(ppId));
+      expect(Date.parse(carrier.tweet_posted_at)).toBe(Date.parse(later.tweet_created_at));
+      expect(carrier.metadata.interpretation.units.filter((u: any) => u.situation === "pp").map((u: any) => [u.number,u.players.length])).toEqual([[1,5],[2,5]]);
+    }
+    if (mode === "same batch") expect(rows.find(row => row.tweet_id === lineupId)).toMatchObject({ source_url: url(lineupId), primary_text_source: "ifttt_text" });
+    expect(query.limit).toHaveBeenCalledTimes(["missing lineup","stored lineup"].includes(mode) ? 1 : 0);
+  });
+
   it.each(["gdl", "ccc"])("retains both validated goalie teams and finalizes one raw receipt through %s", async (path) => {
     vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
     vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "false");

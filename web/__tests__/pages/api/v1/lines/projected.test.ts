@@ -218,6 +218,43 @@ describe("legacy team report recency", () => {
     if (_reason === "practice context") expect(snapshot.body.teams[0].goalieReports).toEqual([]);
     if (_reason === "mismatched byline") expect(snapshot.body.teams[0].goalieReports[0]).toMatchObject({ author: null, postedAt: null });
   });
+  it.each([
+    ["That indicates he should start tonight against Buffalo.", true, "dated opponent"],
+    ["That indicates he should start against Buffalo tonight.\n\n#Sabres", true, "matchup hashtag"],
+    ["", false, "observation only"],
+    ["That indicates he should start tonight against Vancouver.", false, "different opponent"],
+    ["That indicates he should start tomorrow against Buffalo.", false, "different day"],
+    ["That indicates he should not start tonight against Buffalo.", false, "negated"],
+    ["That indicates he should start tonight against Buffalo. Correction: he will back up.", false, "corrected"],
+    ["That indicates he should start tonight against Buffalo. #Correction", false, "qualified hashtag"],
+    ["That indicates he should start tonight against Buffalo.", false, "wrong author"],
+    ["That indicates he should start tonight against Buffalo.", false, "stale span"],
+    ["That indicates he should start tonight against Buffalo.", false, "late receipt"],
+    ["That indicates he should start tonight against Buffalo.", false, "conflicting report"],
+    ...["GameDayGoalies", "GameDayLines", "GameDayNewsNHL", "CcCMiddleton"].map(author =>
+      ["That indicates he should start tonight against Buffalo.", false, `relay ${author}`] as const),
+  ] as const)("reads the reporter's separate first-off projection: %s (%s, %s)", async (prediction, eligible, variation) => {
+    const report = structuredClone(captured);
+    const game = { ...matchup, scheduledStart: "2026-11-08T22:00:00Z" };
+    if (variation.startsWith("relay ")) {
+      report.verifiedOriginalAuthor = variation.slice(5);
+      report.originalUrl = report.originalUrl.replace("ByMHarrington", report.verifiedOriginalAuthor);
+    }
+    const prefix = variation === "wrong author" ? "RT @AnotherReporter: " : `RT @${report.verifiedOriginalAuthor}: `;
+    const observed = "Adin Hill is the first goaltender off the ice this morning.";
+    report.text = prefix + observed + "\n\n" + prediction;
+    Object.assign(report.interpretation.events[0], { state: "projected", observation: "first_off",
+      modality: "observation", resolutionBasis: "full_name",
+      evidence: { start: variation === "stale span" ? 0 : prefix.length, end: prefix.length + observed.length, text: observed } });
+    if (variation === "late receipt") report.receivedAt = game.scheduledStart;
+    if (variation === "conflicting report") report.reviewReason = "conflicting_claims";
+    mocks.navigation.mockResolvedValue({ selectedGameId: game.id, games: [game] });
+    mocks.reports.mockResolvedValue([report]);
+    const response = await request({ teamId: "54", gameId: String(game.id), view: "game" });
+    const shown = response.body.reports[0];
+    expect(shown.text).toBe(report.text);
+    expect(shown.reportedStarter?.status).toBe(eligible ? "projected" : undefined);
+  });
   it("attributes a written projection to its reporter and derives the side from the event independently of name order", async () => {
     const report = structuredClone(captured);
     report.text = "Adin Hill expected to start vs Colten Ellis tonight. #VGK #Sabres";

@@ -1,3 +1,5 @@
+import { datedSkaterEntries, directSkaterEntry } from "./reportedLineupEntry";
+import { reportedScratchOccurrences, selectReportedScratches } from "./reportedScratch";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -910,6 +912,43 @@ Scratches: Colangelo, Vatrano, Mitchell`;
   });
 });
 
+it("restricts a confirmed scratch to the reported player and respects a reviewed assignment", () => {
+  const text = "Looks like Zack MacEwen will play tonight. Brendan Brisson is not taking part in warmups and will be scratched.";
+  const players = [{ id: 8479772, team_id: 10, fullName: "Zack MacEwen", lastName: "MacEwen" },
+    { id: 8482153, team_id: 10, fullName: "Brendan Brisson", lastName: "Brisson" }];
+  const row = buildRow({ raw_text: text, review_text: text, team_id: 10, metadata: { intakeRosterEvidence: {
+    source: "wrapper", text, publishedAt: "2026-11-12T23:31:02Z", players, reviewSpans: [] } } });
+  const candidate = buildTweetNewsAutomationCandidate({ row, players: [] });
+  expect(candidate?.reviewAssignments.find(a => a.ruleId === "scratches-confirmed")?.playerIds).toEqual([8482153]);
+  const verdict = { id: "reviewer", category: "OTHER", subcategory: null, playerIds: [], playerNames: [], highlightPhrases: [], notes: "Source only" };
+  expect(buildTweetNewsAutomationCandidate({ row: { ...row, review_status: "reviewed", review_assignments: [verdict] }, players: [] })
+    ?.reviewAssignments).toMatchObject([{ id: "reviewer", notes: "Source only", playerIds: [] }]);
+  const mentions = reportedScratchOccurrences(text);
+  expect(selectReportedScratches(mentions, [...players, { ...players[1]!, id: 999 }], 10)).toEqual([]);
+  expect(selectReportedScratches(mentions, players, 21)).toEqual([]);
+  expect(selectReportedScratches(mentions, players, 10, [mentions[0]!.subject])).toEqual([]);
+  for (const prefix of ["Yesterday:\n", "If today's line rushes mean anything, ", "Looks like "])
+    expect(reportedScratchOccurrences(prefix + "Brendan Brisson is a healthy scratch.")).toEqual([]);
+});
+
+it("keeps a standalone skater entry distinct from a teammate's injury, a hedge and a substitution", () => {
+  const text = "Erik Gudbranson is in. Ryan Lomberg is out so #CBJ going 11-7 tonight.";
+  const name = "Erik Gudbranson", team = 29;
+  const expectEntry = (body: string) => directSkaterEntry(body, name, team);
+  expect(expectEntry(text)).toMatchObject({ subjectSpan: { text: name }, predicateSpan: { text: "is in" } });
+  expect(directSkaterEntry(text, "Ryan Lomberg", team)).toBeNull();
+  for (const changed of [text.replace("CBJ", "ANA"), text.replace("is in.", "is in for someone."),
+    "Yesterday: " + text, "If these lines hold, " + text, text + " He is out."]) expect(expectEntry(changed)).toBeNull();
+  const player = { playerId: 8475790, fullName: name, lastName: "Gudbranson", teamId: team, position: "D" };
+  const at = "2026-11-17T23:10:00Z", roster = [{ id: player.playerId, fullName: name, team_id: team, position: "D" }];
+  const read = (publicationRoster: boolean) => extractTweetPlayerEvents({ text, players: [player], publishedAt: at, publicationRoster });
+  expect(read(false).some(event => event.state === "will_play")).toBe(false);
+  const events = read(true);
+  expect(datedSkaterEntries(text, events, team, at, roster, [])).toMatchObject([{ playerId: player.playerId, playerName: name }]);
+  expect(datedSkaterEntries(text, events, team, at, [...roster, { ...roster[0]!, id: 999 }], [])).toEqual([]);
+  expect(datedSkaterEntries(text, events, team, at, roster, [{ start: 0, end: 4 }])).toEqual([]);
+});
+
 
 describe("mixed goalie continuation and scratch custody", () => {
   const publishedAt = "2026-11-09T00:29:47.000Z";
@@ -1013,11 +1052,15 @@ describe("mixed goalie continuation and scratch custody", () => {
       row(body.replace("the Ducks onto", "the Kings onto")),
       row(body.replace("Ville Husso", "Laurent Brossoit")),
       row(body + " Jacob Trouba is back in the lineup."),
-      {...valid, metadata: {intakeRosterEvidence: {...(valid.metadata!.intakeRosterEvidence as object), players: players.slice(0, 2)}}},
       {...valid, metadata: {intakeRosterEvidence: {...(valid.metadata!.intakeRosterEvidence as object),
         players: players.map(player => player.id === 8478024 ? {...player, team_id: 5} : player)}}},
     ];
     for (const other of ineligible) expect(automation(other)?.category).toBe("SCRATCHES");
+    // Decision, Nov. 27: when the dated roster evidence does not contain the scratched player, his identity is not
+    // established. The report stays in review and no scratch card is produced. (This row previously expected a card.)
+    const unidentified = {...valid, metadata: {intakeRosterEvidence: {...(valid.metadata!.intakeRosterEvidence as object), players: players.slice(0, 2)}}};
+    expect(automation(unidentified)?.category).not.toBe("SCRATCHES");
+    expect(automation(unidentified)?.cardStatus).not.toBe("published");
     held(row(body.replace("is scratched", "is not a healthy scratch")));
   });
 
@@ -1042,3 +1085,244 @@ it("labels reported warmups and morning practice using their own session", () =>
   expect(read("#RedWings lines in warmups before facing Canucks:")).toBe("WARMUP LINES");
   expect(read("#RedWings practice lines from morning skate")).toBe("PRACTICE LINES");
 });
+
+describe("automatic links need a mention in the credited text", () => {
+  const at = "2026-05-26T15:00:00Z";
+  const text = "RT @BeatWriter: PP1) Hedman, Point, Kucherov, Guentzel";
+  const named = players.slice(1, 5).map(player => ({ ...player, lastName: player.fullName.split(" ").at(-1)! }));
+  const goalie = { ...players[0]!, lastName: "Vasilevskiy" };
+  const row = (body: string, receipt: TweetNewsAutomationPlayer[], extra: Record<string, unknown> = {}, reviewSpans: { start: number; end: number }[] = []) =>
+    buildRow({ parser_classification: "power_play", raw_text: body, enriched_text: body, review_text: body,
+      metadata: { intakeRosterEvidence: { source: "wrapper", text: body, publishedAt: at, reviewSpans, players: receipt }, ...extra } });
+  const linked = (candidate: TweetNewsAutomationReviewRow) => buildTweetNewsAutomationCandidate({ row: candidate, players })?.playerAssignments.map(link => link.playerId);
+
+  it("does not link a receipt player the credited text never names, with or without a unit borrowed from another report", () => {
+    expect(linked(row(text, named))).toEqual([2, 3, 4, 5]);
+    expect(linked(row(text, [...named, goalie]))).toEqual([2, 3, 4, 5]);
+    const borrowed = { retainedInterpretation: { units: [{ situation: "es_defense", number: 1, complete: true,
+      players: [{ playerId: 1, name: "Andrei Vasilevskiy" }, { playerId: 2, name: "Victor Hedman" }] }] } };
+    expect(linked(row(text, [...named, goalie], borrowed))).toEqual([2, 3, 4, 5]);
+    // A shared surname written once settles nobody. The full name links its owner; a receipt-only namesake never rides along.
+    const brother = { id: 90, fullName: "Other Hedman", lastName: "Hedman", position: "D", team_id: 14 };
+    expect(linked(row(text, [...named, brother]))).toEqual([3, 4, 5]);
+    expect(linked(row(text + "\nVictor Hedman skated first.", [...named, brother]))).toEqual([2, 3, 4, 5]);
+    // Repetition is not a second player: the same surname twice may be one man named twice.
+    expect(linked(row(text + "\nHedman - Point", [...named, brother]))).toEqual([3, 4, 5]);
+    // Distinct initials settle each namesake; one initial settles only its owner.
+    expect(linked(row(text.replace("Hedman", "V. Hedman"), [...named, brother]))).toEqual([2, 3, 4, 5]);
+    expect(linked(row(text.replace("Hedman", "V. Hedman") + "\nO. Hedman - Point", [...named, brother]))).toEqual([2, 3, 4, 5, 90]);
+    // Full names settle both.
+    expect(linked(row(text + "\nVictor Hedman and Other Hedman skated first.", [...named, brother]))).toEqual([2, 3, 4, 5, 90]);
+    // An ordinary word in lower case is not a name.
+    const power = { id: 91, fullName: "Owen Power", lastName: "Power", position: "D", team_id: 14 };
+    expect(linked(row(text + "\n\nMore power to them.", [...named, power]))).toEqual([2, 3, 4, 5]);
+  });
+
+  it("links a player the credited text names in its own admitted sentence, and not one under review", () => {
+    const body = text + "\n\nAndrei Vasilevskiy was evaluated separately after practice.";
+    expect(linked(row(body, [...named, goalie]))).toEqual([2, 3, 4, 5, 1]);
+    const start = body.indexOf("Andrei Vasilevskiy");
+    expect(linked(row(body, [...named, goalie], {}, [{ start, end: start + 18 }]))).toEqual([2, 3, 4, 5]);
+    // With a name under review, a lower-case ordinary word in an admitted line is still not a name.
+    const power = { id: 91, fullName: "Owen Power", lastName: "Power", position: "D", team_id: 14 };
+    const wordy = text + ", more power to them.\n\nAndrei Vasilevskiy was evaluated separately after practice.";
+    const at = wordy.indexOf("Andrei Vasilevskiy");
+    expect(linked(row(wordy, [...named, goalie, power], {}, [{ start: at, end: at + 18 }]))).toEqual([2, 3, 4, 5]);
+  });
+
+  it("applies the same rule to the private draft for a report no rule matches", () => {
+    const body = "Hedman and Point were chatting by the bench.";
+    const draft = buildTweetNewsAmbiguousCandidate({ row: row(body, [...named.slice(0, 2), goalie]), players });
+    expect(draft).toMatchObject({ cardStatus: "draft", subcategory: "AMBIGUOUS" });
+    expect(draft?.playerAssignments.map(link => link.playerId)).toEqual([2, 3]);
+    // A name under review does not link; the teammate named beside it still does.
+    const held = buildTweetNewsAmbiguousCandidate({ row: row(body, [...named.slice(0, 2), goalie], {}, [{ start: 0, end: 6 }]), players });
+    expect(held?.playerAssignments.map(link => link.playerId)).toEqual([3]);
+  });
+
+  it("links namesakes on the private draft only through slots the source's own text proves", () => {
+    // The Boston shape: one namesake is a forward in a forward line, the other a defenceman in a defence pair.
+    const forward = { id: 90, fullName: "Other Hedman", lastName: "Hedman", position: "C", team_id: 14 };
+    const body = "Seen at the rink:\nHedman - Point - Kucherov\nHedman - Guentzel";
+    const span = (word: string, from = 0) => { const start = body.indexOf(word, from); return { start, end: start + word.length, text: word }; };
+    const second = body.lastIndexOf("Hedman");
+    const units = (complete: boolean) => ({ retainedInterpretation: { units: [
+      { situation: "es_forward", number: 1, complete: true, players: [{ playerId: 90, name: "Other Hedman" }, { playerId: 3, name: "Brayden Point" }, { playerId: 4, name: "Nikita Kucherov" }],
+        evidence: [span("Hedman"), span("Point"), span("Kucherov")] },
+      { situation: "es_defense", number: 1, complete, players: [{ playerId: 2, name: "Victor Hedman" }, { playerId: 5, name: "Jake Guentzel" }], evidence: [span("Hedman", second), span("Guentzel")] }] } });
+    const draft = (extra: Record<string, unknown>, held: { start: number; end: number }[] = [], other = forward) =>
+      buildTweetNewsAmbiguousCandidate({ row: row(body, [...named, other], extra, held), players })?.playerAssignments.map(link => link.playerId);
+    expect(buildTweetNewsAmbiguousCandidate({ row: row(body, [...named, forward], units(true)), players })).toMatchObject({ cardStatus: "draft", subcategory: "AMBIGUOUS" });
+    // The forward line names the forward and the defence pair names the defenceman.
+    expect(draft(units(true))).toEqual([2, 3, 4, 5, 90]);
+    // No slots: the surname twice is repetition, and neither namesake links.
+    expect(draft({})).toEqual([3, 4, 5]);
+    // An incomplete slot, or one whose name is under review, supports nobody.
+    expect(draft(units(false))).toEqual([3, 4, 5, 90]);
+    expect(draft(units(true), [{ start: second, end: second + 6 }])).toEqual([3, 4, 5, 90]);
+    // Two defencemen with the same surname: the printed word cannot say which is which, so neither links.
+    expect(draft(units(true), [], { ...forward, position: "D" })).toEqual([3, 4, 5]);
+  });
+
+  it("keeps a subject named in the admitted heading when a name in a lineup row is under review", () => {
+    // Retained original 2123450762999013829 (JamesonCoop, Nov. 19): heading, first line and the line under review.
+    const body = "RT @JamesonCoop: #FlaPanthers practice lines w/ M. Tkachuk and Bennett not skating.\n\nVerhaeghe - Barkov - Reinhart\nImama - Schwindt - Hathaway";
+    const florida: TweetNewsAutomationPlayer[] = [[8477935, "Sam Bennett", "C"], [8479314, "Matthew Tkachuk", "R"], [8480801, "Brady Tkachuk", "L"],
+      [8477409, "Carter Verhaeghe", "L"], [8477493, "Aleksander Barkov", "C"], [8477933, "Sam Reinhart", "R"], [8480185, "Eetu Luostarinen", "C"]]
+      .map(([id, fullName, position]) => ({ id: id as number, fullName: fullName as string, lastName: (fullName as string).split(" ").at(-1)!, position: position as string, team_id: 13 }));
+    const start = body.indexOf("Schwindt");
+    const candidate = buildTweetNewsAutomationCandidate({ players: florida, row: { ...row(body, florida, {}, [{ start, end: start + 8 }]),
+      team_id: 13, team_abbreviation: "FLA", parser_classification: "practice_lines" } });
+    // Bennett is the one name the heading settles. Neither Tkachuk is chosen, and Luostarinen is on the receipt only.
+    expect(candidate?.playerAssignments.map(link => link.playerId)).toEqual([8477935]);
+  });
+});
+
+describe("a lineup report that states no session", () => {
+  // Retained original 2124348484228886595 (Adamkblat, Nov. 21): no session or game is stated.
+  const VAN = 23, id = "2124348484228886595", url = `https://x.com/Adamkblat/status/${id}`;
+  const body = "RT @Adamkblat: #Canucks look to have switched up their defence pairs to:\nOleksiak-Hronek\nBuium-Willander\nPettersson-Schenn";
+  const span = (word: string) => ({ start: body.indexOf(word), end: body.indexOf(word) + word.length, text: word });
+  const pair = (number: number, a: [number, string, string], b: [number, string, string]) => ({ situation: "es_defense", number, explicitNumber: false, group: null, complete: true,
+    players: [{ playerId: a[0], name: a[1] }, { playerId: b[0], name: b[1] }], evidence: [span(a[2]), span(b[2])] });
+  const rosterRevision = "8476467:Jamie Oleksiak:Oleksiak:23:D|8479425:Filip Hronek:Hronek:23:D|8484798:Zeev Buium:Buium:23:D|8484240:Tom Willander:Willander:23:D|8474568:Luke Schenn:Schenn:23:D|8480012:Elias Pettersson:Pettersson:23:C|8483678:Elias Pettersson:Pettersson:23:D";
+  const interpretation = () => ({ version: "2026-11-26.1", context: "unknown", certainty: "reported", lineContext: { context: null, phase: "unknown", evidence: [] }, rosterRevision, events: [],
+    units: [pair(1, [8476467, "Jamie Oleksiak", "Oleksiak"], [8479425, "Filip Hronek", "Hronek"]), pair(2, [8484798, "Zeev Buium", "Buium"], [8484240, "Tom Willander", "Willander"])],
+    unresolved: [{ ...span("Pettersson"), number: 3, situation: "es_defense", candidates: [], reason: "missing_player" }] });
+  const receipt: TweetNewsAutomationPlayer[] = [[8474568, "Luke Schenn"], [8476467, "Jamie Oleksiak"], [8479425, "Filip Hronek"], [8484240, "Tom Willander"], [8484798, "Zeev Buium"]]
+    .map(([playerId, fullName]) => ({ id: playerId as number, fullName: fullName as string, lastName: (fullName as string).split(" ").at(-1)!, position: "D", team_id: VAN }));
+  const held = span("Pettersson");
+  const row = (retained: unknown = interpretation(), overrides: Partial<TweetNewsAutomationReviewRow> = {}) => buildRow({ tweet_id: id, tweet_url: url, source_url: url,
+    source_handle: "Adamkblat", team_id: VAN, team_abbreviation: "VAN", parser_classification: "lineup", raw_text: body, enriched_text: body, review_text: body,
+    metadata: { retainedGameId: null, retainedInterpretation: retained,
+      intakeRosterEvidence: { source: "wrapper", text: body, publishedAt: "2026-11-22T03:45:21.000Z", players: receipt, reviewSpans: [{ start: held.start, end: held.end }] } }, ...overrides });
+  const build = (candidate: TweetNewsAutomationReviewRow) => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");
+    try { return buildTweetNewsAutomationCandidate({ row: candidate, players: receipt, nowIso: "2026-11-22T03:48:15.000Z" })!; } finally { vi.unstubAllEnvs(); }
+  };
+  const shown = (card: ReturnType<typeof build>, sourceUrl: string | null = card.sourceUrl) =>
+    readNewsLineupPresentation({ metadata: card.metadata, subcategory: card.subcategory, teamId: VAN, sourceUrl });
+  const tiles = (lineup: ReturnType<typeof shown>) => lineup.rows.map(line => [line.label, line.players.join("-")]);
+
+  it("shows the two complete pairs as reported with the session unspecified, and links exactly their four players", () => {
+    const card = build(row());
+    expect(card).toMatchObject({ cardStatus: "published", subcategory: "DEFENSE PAIRS", sourceUrl: url, observedAt: "2026-05-27T12:00:00.000Z" });
+    const lineup = shown(card);
+    expect(tiles(lineup)).toEqual([["D1", "Jamie Oleksiak-Filip Hronek"], ["D2", "Zeev Buium-Tom Willander"]]);
+    expect(lineup.context).toBe("Reported · session unspecified");
+    expect(lineup.startingGoalie).toBeNull();
+    // The third pair stays unresolved: the card says it is partial, and neither Pettersson nor Schenn is linked.
+    expect(lineup.notice).toMatch(/^Partial snapshot/);
+    expect(card.playerAssignments.map(link => link.playerId).sort()).toEqual([8476467, 8479425, 8484240, 8484798]);
+    // No game is bound and no phase is inferred.
+    const snapshot = card.metadata.newsLineup as { binding: { gameId: number | null }; interpretation: { context: string; lineContext: { context: unknown; phase: string } } };
+    expect(snapshot.binding.gameId).toBeNull();
+    expect(snapshot.interpretation).toMatchObject({ context: "unknown", lineContext: { context: null, phase: "unknown" } });
+  });
+
+  it("does not promote a card that was a draft", () => {
+    const draft = build(row(interpretation(), { metadata: { ...row().metadata, intakeRosterEvidence: { ...(row().metadata!.intakeRosterEvidence as object), clubFromFullNames: true } } }));
+    expect(draft.cardStatus).toBe("draft");
+    expect(draft.publishedAt).toBeNull();
+  });
+
+  it("shows nothing when the snapshot is bound to a different post than the one credited", () => {
+    const card = build(row());
+    expect(shown(card, "https://x.com/GameDayLines/status/999").rows).toEqual([]);
+    expect(shown(card, null).rows).toEqual([]);
+    expect(shown(card, null).notice).toBe("Structured lineup unavailable for this report. See the source report.");
+    // A card credited to another post takes no slot link from this snapshot.
+    const other = "https://x.com/GameDayLines/status/999";
+    const relayed = build(row(interpretation(), { tweet_id: "999", source_url: other, tweet_url: other, source_handle: "GameDayLines" }));
+    // The relay's post is not the report's author, so the card carries no credited post at all: nothing shows or links.
+    expect(relayed.sourceUrl).toBeNull();
+    expect(shown(relayed).rows).toEqual([]);
+    expect(relayed.playerAssignments).toEqual([]);
+    // Presented against the original's address, the relay-bound snapshot still shows nothing.
+    expect(shown(relayed, url).rows).toEqual([]);
+    // A pair carried in from another report: its offsets do not hold the credited text, so it is neither shown nor linked.
+    const borrowed = interpretation();
+    borrowed.units.push({ ...pair(3, [8474568, "Luke Schenn", "Schenn"], [8484240, "Tom Willander", "Willander"]),
+      evidence: [{ start: 400, end: 406, text: "Schenn" }, { start: 407, end: 416, text: "Willander" }] });
+    borrowed.unresolved = [];
+    const mixed = build(row(borrowed));
+    expect(tiles(shown(mixed))).toEqual([["D1", "Jamie Oleksiak-Filip Hronek"], ["D2", "Zeev Buium-Tom Willander"]]);
+    expect(shown(mixed).notice).toMatch(/^Partial snapshot/);
+    expect(mixed.playerAssignments.map(link => link.playerId).sort()).toEqual([8476467, 8479425, 8484240, 8484798]);
+    // A pair whose printed name is under review is not source-verified either.
+    const disputed = interpretation();
+    disputed.units.push(pair(3, [8483678, "Elias Pettersson", "Pettersson"], [8474568, "Luke Schenn", "Schenn"]));
+    disputed.unresolved = [];
+    expect(tiles(shown(build(row(disputed))))).toEqual([["D1", "Jamie Oleksiak-Filip Hronek"], ["D2", "Zeev Buium-Tom Willander"]]);
+    expect(validatedNewsLineupRows(card.metadata.newsLineup, VAN)).toBeNull();
+    expect(validatedNewsLineupRows(card.metadata.newsLineup, VAN, "999")).toBeNull();
+  });
+
+  it("needs each slot's own printed name to be the exact player stored in that slot", () => {
+    const links = (card: ReturnType<typeof build>) => card.playerAssignments.map(link => link.playerId).sort();
+    const second = [["D2", "Zeev Buium-Tom Willander"]], valid = [8484240, 8484798];
+    // The first span still reads "Oleksiak" in the credited text, but the stored slot is another receipt player.
+    const mismatched = interpretation();
+    mismatched.units[0]!.players[0] = { playerId: 8474568, name: "Luke Schenn" };
+    expect(tiles(shown(build(row(mismatched))))).toEqual(second);
+    expect(links(build(row(mismatched)))).toEqual(valid);
+    expect(shown(build(row(mismatched))).notice).toMatch(/^Partial snapshot/);
+    // The right id under another player's name is no better.
+    const renamed = interpretation();
+    renamed.units[0]!.players[0] = { playerId: 8476467, name: "Luke Schenn" };
+    expect(tiles(shown(build(row(renamed))))).toEqual(second);
+    // Two slots swapped against their printed order.
+    const swapped = interpretation();
+    swapped.units[0]!.players.reverse();
+    expect(tiles(shown(build(row(swapped))))).toEqual(second);
+    expect(links(build(row(swapped)))).toEqual(valid);
+    // One span reused for both slots of a pair, and one span reused by a second pair: every unit that shares it fails.
+    const reused = interpretation();
+    reused.units[0]!.evidence[1] = reused.units[0]!.evidence[0]!;
+    expect(tiles(shown(build(row(reused))))).toEqual(second);
+    const shared = interpretation();
+    shared.units.push({ ...pair(3, [8476467, "Jamie Oleksiak", "Oleksiak"], [8474568, "Luke Schenn", "Schenn"]) });
+    shared.unresolved = [];
+    expect(tiles(shown(build(row(shared))))).toEqual(second);
+    expect(links(build(row(shared)))).toEqual(valid);
+    // A span whose offsets do not hold its text in the credited report.
+    const shifted = interpretation();
+    shifted.units[0]!.evidence[0] = { ...shifted.units[0]!.evidence[0]!, start: 0, end: 8 };
+    expect(tiles(shown(build(row(shifted))))).toEqual(second);
+    // Namesakes with the same full name are never told apart: with both Petterssons on the receipt and the name not
+    // under review, the third pair still does not show.
+    const petterssons = [...receipt, { id: 8480012, fullName: "Elias Pettersson", lastName: "Pettersson", position: "C", team_id: VAN },
+      { id: 8483678, fullName: "Elias Pettersson", lastName: "Pettersson", position: "D", team_id: VAN }];
+    const third = interpretation();
+    third.units.push(pair(3, [8483678, "Elias Pettersson", "Pettersson"], [8474568, "Luke Schenn", "Schenn"]));
+    third.unresolved = [];
+    const open = row(third);
+    (open.metadata!.intakeRosterEvidence as { players: unknown; reviewSpans: unknown }).players = petterssons;
+    (open.metadata!.intakeRosterEvidence as { reviewSpans: unknown }).reviewSpans = [];
+    expect(tiles(shown(build(open)))).toEqual([["D1", "Jamie Oleksiak-Filip Hronek"], ["D2", "Zeev Buium-Tom Willander"]]);
+  });
+
+  it("shows nothing when no row qualifies", () => {
+    const none = interpretation();
+    none.units = none.units.map(unit => ({ ...unit, complete: false }));
+    const unqualified = build(row(none));
+    expect(shown(unqualified).rows).toEqual([]);
+    expect(shown(unqualified).notice).toBe("Structured lineup unavailable for this report. See the source report.");
+    expect(unqualified.playerAssignments).toEqual([]);
+    // A power-play unit or a goalie in a session-unspecified report is not an even-strength row.
+    const mixed = interpretation();
+    mixed.units = [{ ...mixed.units[0]!, situation: "pp" }, { ...mixed.units[1]!, evidence: [] }];
+    mixed.unresolved = [];
+    expect(validatedNewsLineupRows(build(row(mixed)).metadata.newsLineup, VAN, id)).toBeNull();
+    // A reported power play keeps its own display: session-unspecified rows never displace it.
+    const pp = [{ number: 1, players: [{ name: "Filip Hronek" }] }] as never;
+    const withPP = readNewsLineupPresentation({ metadata: build(row()).metadata, subcategory: "POWER PLAY", teamId: VAN, sourceUrl: url, reportedUnboundPP: pp });
+    expect(withPP.rows.map(line => line.kind)).toEqual(["pp"]);
+    expect(withPP.context).toBe("Session unspecified · reported");
+    // A stated session is untouched by this path: a practice report still shows as a practice snapshot.
+    const practice = { ...interpretation(), context: "practice" };
+    expect(shown(build(row(practice))).context).toBe("Practice snapshot");
+  });
+});
+

@@ -1114,6 +1114,19 @@ describe("numbered power-play review drafts", () => {
     expect(unit?.players.map(p => p.playerId)).toEqual(ids);
     for (const player of unit!.players) expect(report.slice(player.span.start, player.span.end)).toBe(player.span.text);
   });
+  it("keeps a five attached to its printed number and abstains on unlabelled or qualified rows", () => {
+    const five = names.map(name => name.split(" ")[1]).join(", ");
+    const labelled = "PP2) " + five;
+    for (const text of [labelled, "1) Fox, Crosby, Hall, Stone, Hughes\n" + labelled,
+      "New look power plays with Dorofeyev and Bjorkstrand out:\nPP2 (2 D): " + five]) {
+      const units = draft(text);
+      expect(units).toHaveLength(1);
+      expect(units[0]).toMatchObject({ number: 2, teamId: 16, clubSpan: null, gameId: null, phase: "unspecified", canApply: false });
+      expect(units[0]!.players.map(p => p.playerId)).toEqual(ids);
+    }
+    for (const text of ["1) " + five, labelled + "\nIf available.", "Previous PP groups:\n" + labelled,
+      "PP2 (injured): " + five, labelled + "\n" + labelled]) expect(draft(text)).toEqual([]);
+  });
   it("joins spaced separators on the five names and preserves practice and penalty context", () => {
     const row = "PP1: Bertuzzi – Nazar – Kantserov – Kane – Rinzel";
     const game = "Nikita Nesterenko gets the call for high-sticking and the Blackhawks PP will get another look.\n\n" + row;
@@ -1187,6 +1200,13 @@ it("keeps a game-time decision tentative, dated and private through the worker",
   expect(result).toMatchObject({ status: "review_only", reportedGameTimeDecisions: [{ playerId: 8478499, teamId: 6, gameId: null,
     availability: "uncertain", status: "game_time_decision", canApply: false, originalPostId: id, sourceUrl: "https://x.com/Reporter/status/" + id,
     subjectSpan: { text: "Jeremy Swayman" }, predicateSpan: { text: "is a game-time decision" }, publishedAt: at, receivedAt: "2026-10-16T15:01:00Z" }] });
+  expect(await run("Jeremy Swayman is in. #NHLBruins going 11-7 tonight.")).not.toHaveProperty("reportedLineupEntries");
+  const scratched = await run("Jeremy Swayman is a healthy scratch.");
+  expect(scratched).toMatchObject({ status: "review_only", reportedScratches: [{ playerId: 8478499,
+    status: "reported_scratch", scratchReason: "healthy", availability: "out", gameId: null, canApply: false,
+    subjectSpan: { text: "Jeremy Swayman" }, predicateSpan: { text: "is a healthy scratch" }, originalPostId: id, publishedAt: at }] });
+  expect(scratched).not.toHaveProperty("reportedGameTimeDecisions");
+  expect(await run("Looks like Jeremy Swayman is a healthy scratch.")).not.toHaveProperty("reportedScratches");
   const outlook = "Looks like Jeremy Swayman will play tonight.";
   expect(await run(outlook)).toMatchObject({ status: "review_only", reportedLineupExpectations: [{
     playerId: 8478499, status: "expected_in_lineup", availability: "uncertain", gameId: null, canApply: false,

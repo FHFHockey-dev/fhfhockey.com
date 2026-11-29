@@ -522,6 +522,19 @@ describe("NewsCard", () => {
     expect(screen.queryByText("Unverified")).toBeNull();
   });
 
+  it("keeps the reporter’s game clock alongside an in-game unit in News and the expanded rail", () => {
+    const blurb = "Hooking at the 7:17 mark in the first. PP1 is Carlson, Point, O'Reilly, Kucherov, Guentzel.";
+    const players = ["Carlson", "Point", "O'Reilly", "Kucherov", "Guentzel"].map((name, i) => ({ playerId: i + 1, name }));
+    const item = makeItem({ category: "LINE COMBINATION", subcategory: "POWER PLAY", blurb,
+      reported_in_game_pp: [{ number: 1, players }], metadata: null });
+    const view = render(<NewsCard item={item} />);
+    expect(screen.getByText(blurb)).toBeTruthy();
+    expect(screen.getByText("In-game power play · reported")).toBeTruthy();
+    view.rerender(<NewsCard item={item} rail compact expanded onExpandedChange={() => {}} />);
+    expect(screen.getAllByText(blurb)).toHaveLength(1);
+    expect(screen.getByRole("group", { name: "PP1" })).toBeTruthy();
+  });
+
   it("labels a power play from a validated practice snapshot in the headline", () => {
     const item = makeItem({ category: "LINE COMBINATION", subcategory: "POWER PLAY", team_id: 13,
       metadata: lineupMeta([["pp", 1, ["A", "B", "C", "D", "E"]]], { context: "practice" }) });

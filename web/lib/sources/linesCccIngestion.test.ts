@@ -6,7 +6,8 @@ import { reduceTweetSemanticEvents } from "./tweetSemanticEvents";
 import { createHash } from "node:crypto";
 
 import { buildTeamDirectory } from "./lineupSourceIngestion";
-import { isVerifiedRelayQuoteSummary, quotedTweetFromFxtwitterPayload } from "./fxtwitterQueuePayload";
+import { buildNewsLineupSnapshot, validatedNewsLineupRows } from "../newsLineupPresentation";
+import { nativeWrapperParagraphStarts, isVerifiedRelayQuoteSummary, quotedTweetFromFxtwitterPayload } from "./fxtwitterQueuePayload";
 import { buildGoalieBlendFeatures, type LinesCccRow } from "../game-predictions/featureBuilder";
 import { edmontonSectionRoster, edmontonSectionText, explicit11F7DText, seattleSectionRoster, seattleSectionText } from "../../__tests__/fixtures/lineupSectionFixtures";
 import { completeEvenStrengthUnits, interpretTweetUnits, type TweetInterpretation } from "./tweetInterpretation";
@@ -89,6 +90,46 @@ it("selects Paterson's actual return report and keeps both publications on the r
     expect(isVerifiedRelayQuoteSummary(input.source, { ...input.quotedTweet, ...change })).toBe(false);
   }
   expect(isVerifiedRelayQuoteSummary({ ...input.source, sourceHandle: "other" }, input.quotedTweet)).toBe(false);
+});
+
+it("keeps an unresolved opening defense pair at D1 when the verified wrapper embed folds native paragraph breaks", () => {
+  vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+  const teams = buildTeamDirectory([{ id: 17, abbreviation: "DET", name: "Detroit Red Wings", logo: "" }]);
+  const roster = [
+    ["Rasmussen", 8479992, "C"], ["Dries", 8480326, "C"], ["Kolesar", 8478434, "R"],
+    ["Seider", 8481542, "D"], ["Chiarot", 8475279, "D"], ["Faulk", 8475753, "D"],
+    ["Englund", 8477971, "D"], ["Bernard-Docker", 8480879, "D"],
+  ].map(([name, id, pos]) => ({ playerId: Number(id), fullName: String(name), lastName: String(name), teamId: 17, position: String(pos) }));
+  const context = { teams, snapshotDate: "2026-11-18", rosterByTeam: new Map([[17, roster]]) };
+  const raw = "#LGRW Lineup vs. BOS\n\nRasmussen - Dries - Kolesar\n\nAn. Johansson - Seider\nChiarot - Faulk\nEnglund - Bernard-Docker";
+  const selected = raw.replace(/\n{2,}/g, "\n"), id = "2123206314331652489";
+  const url = "https://x.com/DFOFantasy/status/" + id;
+  const fx = { id, author: { screen_name: "DFOFantasy" }, raw_text: { text: raw }, created_timestamp: 1795046807 };
+  const source = buildLinesCccSourceFromIftttEvent({ ...context, event: {
+    id: "fixture", tweet_id: id, username: "DFOFantasy", source: "fxtwitter", source_account: "DFOFantasy",
+    text: raw, link_to_tweet: url, tweet_created_at: "2026-11-19T00:06:47Z", created_at_label: null,
+    received_at: "2026-11-19T00:08:03Z", raw_payload: { provider: "fxtwitter", fx },
+  } });
+  const embed = applyLinesCccWrapperOEmbed({ source, oembedData: { text: selected, sourceTweetUrl: url,
+    authorName: null, authorHandle: "DFOFantasy", postedLabel: null, postedAt: "2026-11-19T00:06:47Z" } });
+  const read = (input: typeof embed) => refreshLinesCccSourceFromPrimaryText({ ...context, source: input }).metadata!.interpretation as TweetInterpretation;
+  const checked = read(embed);
+  expect(checked.units.filter(unit => unit.situation === "es_defense").map(unit => [unit.number, unit.players.map(p => p.playerId)]))
+    .toEqual([[2, [8475279, 8475753]], [3, [8477971, 8480879]]]);
+  expect(checked.unresolved).toContainEqual(expect.objectContaining({ text: "An. Johansson", situation: "es_defense", number: 1 }));
+  for (const span of [...checked.units.flatMap(unit => unit.evidence), ...checked.unresolved]) expect(selected.slice(span.start, span.end)).toBe(span.text);
+  const flat = read({ ...embed, rawPayload: undefined });
+  for (const input of [
+    { ...embed, rawText: selected },
+    { ...embed, sourceUrl: url.replace("DFOFantasy", "AnotherAuthor") },
+    { ...embed, rawPayload: { provider: "fxtwitter", fx: { ...fx, id: "other" } } },
+    { ...embed, rawPayload: { provider: "fxtwitter", fx: { ...fx, raw_text: { text: raw.replace("Seider", "Another") } } } },
+    { ...embed, primaryTextSource: "quoted_oembed" as const, quotedEnrichedText: selected },
+  ]) {
+    const actual = read(input);
+    expect(actual.units).toEqual(flat.units);
+    expect(actual.unresolved).toEqual(flat.unresolved);
+  }
 });
 
 const canadiensRoster = [
@@ -1742,8 +1783,8 @@ describe("goalie slots in a listed lineup (tweet 2118850118849864168)", () => {
     { playerId: 8481551, fullName: "Colten Ellis", lastName: "Ellis", position: "G", teamId: 7 },
   ];
   const aliased = roster.map((player) => player.playerId === 8480045 ? { ...player, roleAliases: [{ alias: "UPL", role: "goalie" as const }] } : player);
-  const parse = (entries: typeof roster) => buildLinesCccSourceFromIftttEvent({
-    event: { id: "upl", source: "ifttt", source_account: "GameDayLines", username: "GameDayLines", text: TEXT, link_to_tweet: "https://x.com/GameDayLines/status/2118850118849864168",
+  const parse = (entries: typeof roster, text = TEXT) => buildLinesCccSourceFromIftttEvent({
+    event: { id: "upl", source: "ifttt", source_account: "GameDayLines", username: "GameDayLines", text, link_to_tweet: "https://x.com/GameDayLines/status/2118850118849864168",
       tweet_id: "2118850118849864168", tweet_created_at: "2026-11-06T23:36:49+00:00", created_at_label: null, raw_payload: {}, received_at: "2026-11-06T23:37:10Z" },
     snapshotDate: "2026-11-06", teams: [sabres!], rosterByTeam: new Map([[7, entries]]),
   });
@@ -1784,6 +1825,74 @@ describe("goalie slots in a listed lineup (tweet 2118850118849864168)", () => {
     expect(parsed.goalies).toEqual(["Ukko-Pekka Luukkonen", "Colten Ellis"]);
     expect(toLinesCccRow({ source: parsed, rosterEntries: aliased })).toMatchObject({ goalie_1_player_id: 8480045, goalie_2_player_id: 8481551 });
   });
+  it.each(["Luukkonenn (starter)\nEllis", "Ellis\nLuukkonenn (starter)"])("keeps the parenthetically labelled starter unresolved in G1 for %s", (goalies) => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    const text = TEXT.replace("UPL\nEllis", goalies);
+    const parsed = parse(roster, text);
+    const interpretation = parsed.metadata?.interpretation as TweetInterpretation;
+    const start = text.indexOf("Luukkonenn");
+    expect(interpretation.unresolved.filter(issue => issue.situation === "goalie")).toMatchObject([
+      { text: "Luukkonenn", start, end: start + "Luukkonenn".length, number: 1, reason: "missing_player", candidates: [] },
+    ]);
+    expect(interpretation.units.filter(unit => unit.situation === "goalie")).toMatchObject([{ number: 2, players: [{ playerId: 8481551 }] }]);
+    expect(interpretation.events?.filter(event => event.kind === "goalie")).toEqual([]);
+    const row = toLinesCccRow({ source: parsed, rosterEntries: roster });
+    expect(row).toMatchObject({ goalie_1_name: "Luukkonenn", goalie_1_player_id: null, goalie_2_player_id: 8481551 });
+    row.metadata = { ...row.metadata, name_inference_review: [{ rawName: "Luukkonenn", start,
+      end: start + "Luukkonenn".length, reason: "fuzzy_name", candidatePlayerIds: [8480045], teamId: 7 }] };
+    expect(collectUnresolvedNamesFromLineRows([row]).filter(intent => intent.raw_name === "Luukkonenn"))
+      .toMatchObject([{ metadata: { reason: "fuzzy_name" }, dedupe_key: expect.stringContaining(":name-inference:") }]);
+  });
+
+  it.each(["Luukkonen (Starter)\nEllis", "Ellis\nLuukkonen (Starter)"])("retains a canonical starter unit alongside the existing claim in %s", (goalies) => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    const parsed = parse(roster, TEXT.replace("UPL\nEllis", goalies));
+    const interpretation = parsed.metadata?.interpretation as TweetInterpretation;
+    expect(interpretation.units.filter(unit => unit.situation === "goalie").sort((a, b) => a.number! - b.number!)).toMatchObject([
+      { number: 1, players: [{ playerId: 8480045 }] }, { number: 2, players: [{ playerId: 8481551 }] },
+    ]);
+    expect(interpretation.events?.filter(event => event.kind === "goalie")).toMatchObject([{ playerId: 8480045, goalieRole: "starter", state: "confirmed" }]);
+    expect(toLinesCccRow({ source: parsed, rosterEntries: roster })).toMatchObject({ goalie_1_player_id: 8480045, goalie_2_player_id: 8481551 });
+  });
+
+  it("does not promote tentative goalie marks or change practice listings", () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    const practice = TEXT.replace("in warmups, ahead of Columbus:", "at practice:").replace("UPL\nEllis", "Luukkonen\nEllis");
+    expect(interpretTweetUnits(practice, roster).units.filter(unit => unit.situation === "goalie")).toMatchObject([
+      { number: 1, players: [{ playerId: 8480045 }] }, { number: 2, players: [{ playerId: 8481551 }] },
+    ]);
+    const projected = TEXT.replace("#Sabres lines", "Projected #Sabres lines");
+    const tentative = TEXT.replace("#Sabres lines", "Tentative #Sabres lines");
+    for (const text of [practice.replace("Luukkonen", "Luukkonen (starter)"), projected.replace("UPL", "Luukkonen (starter)"),
+      tentative.replace("UPL", "Luukkonen (starter)"), projected.replace("UPL", "Luukkonen (starter)") + "\nConfirmed skater change.",
+      TEXT.replace("UPL", "Luukkonen (likely starter)")]) {
+      const parsed = parse(roster, text);
+      const interpretation = parsed.metadata?.interpretation as TweetInterpretation;
+      expect(interpretation.units.filter(unit => unit.situation === "goalie")).toMatchObject([{ number: 1, players: [{ playerId: 8481551 }] }]);
+      expect(interpretation.unresolved.some(issue => issue.goalieStarterHold)).toBe(false);
+      const news = buildNewsLineupSnapshot({ interpretation, teamId: 7, gameId: 2026020230, sourceTweetId: null });
+      expect(validatedNewsLineupRows(news, 7)?.startingGoalie).toBeNull();
+    }
+  });
+
+  it.each(["Benson (starter)", "Luukkonen (starter)\nMiller (starter)"])("keeps G1 open and emits no alias intent for %s", (labels) => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    const goalieRoster = [...roster, { playerId: 8470594, fullName: "Ryan Miller", lastName: "Miller", position: "G", teamId: 7 }];
+    for (const text of [TEXT.replace("UPL", labels), TEXT.replace("UPL\nEllis", "Ellis\n" + labels)]) {
+      const parsed = parse(goalieRoster, text);
+      const interpretation = parsed.metadata?.interpretation as TweetInterpretation;
+      expect(interpretation.unresolved.filter(issue => issue.situation === "goalie")).toMatchObject([
+        { number: 1, reason: "invalid_extraction", goalieStarterHold: "conflict" },
+      ]);
+      expect(interpretation.units.filter(unit => unit.situation === "goalie")).toMatchObject([{ number: 2, players: [{ playerId: 8481551 }] }]);
+      const row = toLinesCccRow({ source: parsed, rosterEntries: goalieRoster });
+      expect(row).toMatchObject({ goalie_1_player_id: null, goalie_2_player_id: 8481551 });
+      expect(collectUnresolvedNamesFromLineRows([row])).not.toContainEqual(expect.objectContaining({ metadata: expect.objectContaining({ situation: "goalie" }) }));
+      const news = buildNewsLineupSnapshot({ interpretation, teamId: 7, gameId: 2026020230, sourceTweetId: null });
+      expect(validatedNewsLineupRows(news, 7)?.startingGoalie).toBeNull();
+    }
+  });
+
 });
 
 describe("lineup changes become player events (Owen Beck had 0 events, 2026-11-07)", () => {
@@ -2552,6 +2661,172 @@ it("keeps a confirmed goalie start out of identity review only for its exact dat
   }
 });
 
+it("uses a complete defense block to distinguish a surname on that printed row only", () => {
+  vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+  try {
+    const teams = buildTeamDirectory([{ id: 21, abbreviation: "COL", name: "Colorado Avalanche", logo: "" }]);
+    const entry = (playerId: number, fullName: string, position: string) => ({
+      playerId, fullName, lastName: fullName.split(" ").at(-1)!, position, teamId: 21,
+    });
+    const roster = [
+      entry(1,"Artturi Lehkonen","L"), entry(2,"Nathan MacKinnon","C"), entry(3,"Martin Necas","R"),
+      entry(4,"Jaden Schwartz","L"), entry(5,"Brock Nelson","C"), entry(6,"Jack Hughes","R"),
+      entry(8478038,"Devon Toews","D"), entry(8480069,"Cale Makar","D"), entry(8482953,"Taylor Makar","L"),
+      entry(8,"Brett Kulak","D"), entry(9,"Sam Malinski","D"), entry(10,"Josh Manson","D"), entry(11,"Brent Burns","D"),
+    ];
+    const prior = "Colorado Avalanche lineup\n\nLehkonen -- MacKinnon -- Necas\nSchwartz -- Nelson -- Hughes";
+    const pairs = "Toews -- Makar\nKulak -- Malinski\nManson -- Burns";
+    const at = "2026-11-01T00:00:00.000Z";
+    const read = (text: string, players = roster) => {
+      const dated = new Map([[21, players]]);
+      const source = buildLinesCccSourceFromIftttEvent({ teams, snapshotDate:"2026-10-31",
+        event:{id:"defense-case",source:"fxtwitter",source_account:"GameDayLines",username:"GameDayLines",text,
+          link_to_tweet:null,tweet_id:null,tweet_created_at:at,created_at_label:null,received_at:at,raw_payload:{}},
+        rosterByTeam:dated,inferenceRosterByTeam:dated,inferencePublishedAt:at });
+      const row = toLinesCccRow({source,rosterEntries:players});
+      return {row, reviews:collectUnresolvedNamesFromLineRows([row])};
+    };
+    const extended = [...roster, entry(13,"Logan O'Connor","R"), entry(14,"Parker Kelly","L")];
+    const both = prior + "\nMakar -- Kelly -- O'Connor\n\n" + pairs;
+    const mixed = read(both, extended);
+    expect(mixed.row.pair_1_player_ids).toEqual([8480069,8478038]);
+    const units = (mixed.row.metadata!.interpretation as TweetInterpretation).units;
+    expect(units.filter(u => u.complete && u.evidence.some(s => s.text === "Makar"))
+      .map(u => [u.situation, u.players[u.evidence.findIndex(s => s.text === "Makar")]!.playerId]))
+      .toEqual([["es_forward",8482953],["es_defense",8480069]]);
+    expect(mixed.reviews.some(hit => hit.raw_name === "Makar")).toBe(false);
+    const additional = read(both + "\n\nMakar discussed his season.", extended);
+    expect(additional.reviews.filter(hit => hit.raw_name === "Makar")).toHaveLength(1);
+    const extra = entry(8475455, "Brenden Dillon", "D");
+    const withExtra = [...roster, extra];
+    const sheet = prior + "\n\n" + pairs + "\nDillon";
+    const single = read(sheet, withExtra);
+    expect(single.reviews.map(hit => hit.raw_name)).not.toContain("Dillon");
+    const reading = single.row.metadata!.interpretation as TweetInterpretation;
+    expect(reading.excludedUnits).toContainEqual(expect.objectContaining({ situation:"es_defense", complete:false,
+      players:[{playerId:8475455,name:"Brenden Dillon"}] }));
+    expect(reading.units.flatMap(unit => unit.players.map(p => p.playerId))).not.toContain(8475455);
+    const metadata = single.row.metadata!;
+    const noProof = {...single.row, metadata: {...metadata, resolvedNameReviewFragments: []}};
+    expect(collectUnresolvedNamesFromLineRows([noProof]).map(hit => hit.raw_name)).toContain("Dillon");
+    const conflictingAlias = { ...entry(16, "Other Person", "D"), aliases: ["Dillon"] };
+    for (const sample of [
+      read(sheet, [...withExtra,entry(15,"Other Dillon","D")]),
+      read(sheet.replace("Manson -- Burns\n",""),withExtra),
+      read(sheet, [...withExtra, conflictingAlias]),
+    ]) expect(sample.row.metadata?.resolvedNameReviewFragments ?? []).not.toContainEqual(expect.objectContaining({text:"Dillon"}));
+    const source = prior+"\nMakar -- Kelly -- Roy -- O'Connor\n\n"+pairs;
+    const {row,reviews} = read(source);
+    expect(row.pair_1_player_ids).toEqual([8480069,8478038]);
+    const evidence = (row.metadata!.interpretation as TweetInterpretation).units.find(u=>u.situation==="es_defense" && u.number===1)?.evidence;
+    expect(evidence?.map(s=>source.slice(s.start,s.end))).toEqual(["Toews","Makar"]);
+    const holds = reviews.filter(r=>r.raw_name==="Makar");
+    expect(holds).toHaveLength(1);
+    expect(holds[0]?.metadata).toMatchObject({ evidence: { start: source.indexOf("Makar") } });
+    expect(read(prior+"\n\n"+pairs).reviews.map(r=>r.raw_name)).not.toContain("Makar");
+    for (const [text, players] of [
+      [prior+"\n\nToews -- Makar",roster],
+      [prior+"\n\n"+pairs,roster.map(p=>p.playerId===8482953 ? {...p,position:""} : p)],
+      [prior+"\n\n"+pairs,[...roster,entry(12,"Test Toews","F")]],
+      [prior+"\n\n"+pairs,roster.map(p=>p.playerId===8482953 ? {...p,position:"D"} : p)],
+      [prior+"\n\n"+pairs,roster.map(p=>p.playerId===8 ? {...p,aliases:["Makar"]} : p)],
+      [prior+"\n\nOpponents:\n\n"+prior+"\n\n"+pairs,roster],
+    ] as const) {
+      const probe = read(text, [...players]);
+      expect(probe.row.pair_1_player_ids??[]).not.toContain(8480069);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("maps only attested native paragraph boundaries to the selected wrapper's row offsets", () => {
+  const id = "2120304329550893549";
+  const url = "https://x.com/InStilettos_NHL/status/" + id;
+  const posted = "2026-11-10T23:55:20.000Z";
+  const raw = "Lineup\n  Forward A - Forward B\n \t\n   Hughes - Pesce   \nSiegenthaler - Hamilton";
+  const selected = "Lineup\nForward A - Forward B\nHughes - Pesce\nSiegenthaler - Hamilton";
+  const fx = { id, author: { screen_name: "InStilettos_NHL" }, raw_text: { text: raw },
+    created_timestamp: Date.parse(posted) / 1000, reposted_by: { screen_name: "GameDayLines" } };
+  const source = buildLinesCccSourceFromIftttEvent({ teams: [], snapshotDate: "2026-11-10", rosterByTeam: new Map(),
+    event: { id: "retained-shape-test", source: "fxtwitter", source_account: "GameDayLines", username: "GameDayLines",
+      text: "RT @InStilettos_NHL: " + raw, link_to_tweet: url, tweet_id: id, tweet_created_at: posted,
+      created_at_label: null, received_at: "2026-11-10T23:57:00.000Z", raw_payload: {provider: "fxtwitter", fx} } });
+  const embed = applyLinesCccWrapperOEmbed({source, oembedData:{text:selected,sourceTweetUrl:url,
+    authorName:null,authorHandle:"InStilettos_NHL",postedLabel:null,postedAt:posted}});
+  expect([...nativeWrapperParagraphStarts(embed, selected)!]).toEqual([selected.indexOf("Hughes")]);
+  for (const changed of [
+    selected.replace("Pesce", "Dillon"), selected.replace("Hughes - Pesce", "Pesce - Hughes"),
+    selected.replace("Forward A", "Forward  A"), selected.replace("Siegenthaler - Hamilton", "Hamilton\nSiegenthaler"),
+    selected.replace("\nForward", "\n\nForward"), selected.replace("Forward A - Forward B\n", ""),
+  ]) expect(nativeWrapperParagraphStarts(embed, changed)).toBeUndefined();
+  expect(nativeWrapperParagraphStarts({...embed, tweetPostedAt:"2026-11-10T23:55:21Z"}, selected)).toBeUndefined();
+  expect(nativeWrapperParagraphStarts({...embed, tweetId:"1"}, selected)).toBeUndefined();
+  expect(nativeWrapperParagraphStarts({...embed, sourceHandle:"AnotherReporter"}, selected)).toBeUndefined();
+  expect(nativeWrapperParagraphStarts({...embed, primaryTextSource:"quoted_oembed"}, selected)).toBeUndefined();
+});
+
+it("reviews a bare surname independently of unique printed initials in complete dated lineup rows", () => {
+  vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+  try {
+    const teams = buildTeamDirectory([{ id: 6, abbreviation: "BOS", name: "Boston Bruins", logo: "" }]);
+    const entry = (playerId: number, fullName: string, lastName: string, position: string) =>
+      ({ playerId, fullName, lastName, position, teamId: 6 });
+    const roster = [
+      entry(8479999, "Casey Mittelstadt", "Mittelstadt", "C"), entry(8477496, "Elias Lindholm", "Lindholm", "C"),
+      entry(8482177, "Marat Khusnutdinov", "Khusnutdinov", "C"), entry(8476854, "Hampus Lindholm", "Lindholm", "D"),
+      entry(8479325, "Charlie McAvoy", "McAvoy", "D"),
+    ];
+    const text = "Bruins warmup lines:\n\nMittelstadt-E. Lindholm-Khusnutdinov\n\nH. Lindholm-McAvoy\n\nLindholm is day-to-day.";
+    const at = "2026-11-14T23:35:41.000Z";
+    const review = (members: typeof roster) => {
+      const map = new Map([[6, members]]);
+      const source = buildLinesCccSourceFromIftttEvent({ teams, snapshotDate: "2026-11-14", rosterByTeam: map,
+        inferenceRosterByTeam: map, inferencePublishedAt: at, event: { id: "bruins-initials", source: "fxtwitter",
+          source_account: "GameDayLines", username: "GameDayLines", text, tweet_id: null, link_to_tweet: null,
+          tweet_created_at: at, received_at: at, created_at_label: null, raw_payload: {} } });
+      const row = toLinesCccRow({ source, rosterEntries: members });
+      return collectUnresolvedNamesFromLineRows([row]).filter(r => r.raw_name === "Lindholm")
+        .map(r => (r.metadata as { evidence: { start: number } }).evidence.start);
+    };
+    expect(review(roster)).toEqual([text.lastIndexOf("Lindholm")]);
+    const insideDefense = text.indexOf("Lindholm-McAvoy");
+    expect(review([...roster, entry(20, "Henrik Lindholm", "Lindholm", "F")])).toContain(insideDefense);
+    const competing = { ...entry(21, "Other Defender", "Defender", "D"), aliases: ["H. Lindholm"] };
+    expect(review([...roster, competing])).toContain(insideDefense);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("counts a skater slot alias in the report's player IDs only with evidence for that player in a lineup row", () => {
+  vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+  try {
+    const teams = buildTeamDirectory([{ id: 6, abbreviation: "BOS", name: "Boston Bruins", logo: "" }]);
+    const player = (playerId: number, fullName: string, lastName: string, position: string) =>
+      ({ playerId, fullName, lastName, position, teamId: 6 });
+    const text = "Bruins warmup lines:\n\nMittlestadt-E. Lindholm-Khusnutdinov\n\nH. Lindholm-McAvoy";
+    const at = "2026-11-14T23:35:41.000Z";
+    const result = (aliasRole: "es_forward" | "es_defense", thirdParty = false) => {
+      const candidate = thirdParty ? player(31, "Other Defender", "Defender", "D") : player(8479999, "Casey Mittelstadt", "Mittelstadt", "C");
+      const roster = [{ ...candidate, roleAliases: [{ alias: "Mittlestadt", role: aliasRole }] },
+        player(8477496, "Elias Lindholm", "Lindholm", "C"), player(8482177, "Marat Khusnutdinov", "Khusnutdinov", "C"),
+        player(8476854, "Hampus Lindholm", "Lindholm", "D"), player(8479325, "Charlie McAvoy", "McAvoy", "D")];
+      const table = new Map([[6, roster]]);
+      const source = buildLinesCccSourceFromIftttEvent({ teams, rosterByTeam: table, inferenceRosterByTeam: table,
+        inferencePublishedAt: at, snapshotDate: "2026-11-14", event: { id: "scoped-forward", source: "fxtwitter",
+          source_account: "GameDayLines", username: "GameDayLines", text, tweet_id: null, link_to_tweet: null,
+          tweet_created_at: at, received_at: at, created_at_label: null, raw_payload: {} } });
+      return toLinesCccRow({ source, rosterEntries: roster }).matched_player_ids;
+    };
+    expect(result("es_forward")).toContain(8479999);
+    expect(result("es_defense")).not.toContain(8479999);
+    expect(result("es_defense", true)).not.toContain(31);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it("clears only the native DFO occurrence review while retaining the original medical interpretation", () => {
   vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
   const at = "2026-11-20T17:15:20.000Z", id = "2123827547238789494";
@@ -2645,9 +2920,20 @@ describe("same-surname teammates in printed lineup rows", () => {
   it("keeps the prompts when the selected player would fill another row or shares a full name", () => {
     vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
     const aliased = bruins.filter(p => p.playerId !== 8482511).map(p => p.playerId === 8476854 ? { ...p, aliases: ["Lohrei"] } : p);
-    for (const out of read(lines, aliased)) expect(out.review.filter(r => r.rawName === "Lindholm")).toHaveLength(2);
+    for (const out of read(lines, aliased)) {
+      // Decision, Nov. 27, and Codex finding 1: on intake and on refresh the forward row is independently supported and
+      // stands; pair one ("Lindholm", offset 142) and the aliased pair three ("Lohrei", offset 186) are both held; Hampus
+      // Lindholm is assigned to neither.
+      expect(out.f3).toEqual([8479999, 8477496, 8482177]);
+      expect(out.d1).toBeUndefined();
+      expect(out.review.map(r => [r.rawName, r.start])).toEqual([["Lindholm", 142], ["Lohrei", 186]]);
+      expect(out.evidence.reviewSpans).toEqual([{ start: 142, end: 150 }, { start: 186, end: 192 }]);
+      expect(out.units).toBe(6);
+    }
+    // Decision, Nov. 27: two teammates with the same full name and different positions are separated by their printed
+    // rows. This is the verified Vancouver behaviour (two Elias Petterssons; Newton's rush-row and named-pair tests).
     const sameName = bruins.map(p => p.playerId === 8476854 ? { ...p, fullName: "Elias Lindholm" } : p);
-    for (const out of read(lines, sameName)) expect(out.review.filter(r => r.rawName === "Lindholm")).toHaveLength(2);
+    for (const out of read(lines, sameName)) expect(out).toMatchObject({ review: [], f3: [8479999, 8477496, 8482177], d1: [8476854, 8479325] });
   });
 
   it("lets the forward line and the defense pair each select their own Lindholm", () => {
@@ -2668,16 +2954,19 @@ describe("same-surname teammates in printed lineup rows", () => {
       expect(out.f3).toBeUndefined();
       expect(out.d1).toBeUndefined();
     }
-    for (const out of read(lines + "\n\nLindholm took the morning off.")) {
-      expect(out.review.filter(hit => hit.rawName === "Lindholm").length).toBeGreaterThanOrEqual(3);
-      expect(out.f3).toBeUndefined();
-      expect(out.d1).toBeUndefined();
+    // Decision, Nov. 27: a trailing mention with no row stays held on its own; it does not undo the supported rows.
+    const trailing = lines + "\n\nLindholm took the morning off.";
+    for (const out of read(trailing)) {
+      expect(out.review.map(hit => [hit.rawName, hit.start])).toEqual([["Lindholm", trailing.lastIndexOf("Lindholm")]]);
+      expect(out.f3).toEqual([8479999, 8477496, 8482177]);
+      expect(out.d1).toEqual([8476854, 8479325]);
     }
     for (const extra of ["\n\n#Lindholm", "\n\nhttps://example.com/Lindholm", "\n\nLindholm_91 on the ice", "\n\nLindholms everywhere"]) {
+      // Decision, Nov. 27: occurrences are judged one by one. A hashtag, link, handle or plural is not a player
+      // mention, so it neither needs a prompt nor undoes the two rows the lineup itself supports.
       for (const out of read(lines + extra)) {
-        expect(out.review.filter(hit => hit.rawName === "Lindholm").length).toBeGreaterThanOrEqual(2);
-        expect(out.f3).toBeUndefined();
-        expect(out.d1).toBeUndefined();
+        expect(out.f3).toEqual([8479999, 8477496, 8482177]);
+        expect(out.d1).toEqual([8476854, 8479325]);
       }
     }
     const swapped = lines.replace("Mittelstadt - Lindholm - Khusnutdinov", "Mittelstadt - Zadorov - Khusnutdinov").replace("Zadorov - Borgen", "Lindholm - Borgen");
@@ -2712,7 +3001,8 @@ describe("a club established only by full roster names", () => {
       expect(club("Bryan Rust and CONNOR BEDARD both skated.")).toBeNull();
       expect(club("Bryan Rust and Connor Bedardson skated. Connor Bedard also skated.")).toBeNull();
       expect(club("BRYAN RUST is practicing in a white non-contact jersey today:")).toBe(5);
-      expect(club("Bryan Rust is out against Chicago.")).not.toBe(5);
+      expect(club("Bryan Rust is out against Chicago.")).toBe(5);
+      expect(club("Bryan Rust has been traded to Chicago.")).not.toBe(5);
       expect(club("Bryan Rust is practicing.", [p(1, "Bryan Rust", 16)])).toBeNull();
       expect(club("Bryan Rust is practicing.", [p(1, "Bryan Rust", 5)])).toBeNull();
       expect(club("Bryan Rustad is practicing.")).toBeNull();
@@ -2722,3 +3012,91 @@ describe("a club established only by full roster names", () => {
     }
   });
 });
+
+describe("a club settled by the players a report names", () => {
+  const teams = buildTeamDirectory([
+    { id: 13, abbreviation: "FLA", name: "Florida Panthers", logo: "" },
+    { id: 15, abbreviation: "WSH", name: "Washington Capitals", logo: "" },
+    { id: 9, abbreviation: "OTT", name: "Ottawa Senators", logo: "" },
+    { id: 7, abbreviation: "BUF", name: "Buffalo Sabres", logo: "" },
+    { id: 12, abbreviation: "CAR", name: "Carolina Hurricanes", logo: "" },
+  ]);
+  const p = (playerId: number, fullName: string, teamId: number, position = "C") =>
+    ({ playerId, fullName, lastName: fullName.split(" ").at(-1)!, position, teamId });
+  const everyone = [p(8483771, "Sandis Vilmanis", 13, "L"), p(8476880, "Tom Wilson", 15, "R"), p(8482092, "Ridly Greig", 9), p(8482671, "Owen Power", 7, "D"), p(8475791, "Taylor Hall", 12, "L")];
+  const at = "2026-11-07T18:49:59.000Z";
+  const club = (text: string) => {
+    const table = new Map([13, 15, 9, 7, 12].map(id => [id, everyone.filter(x => x.teamId === id)] as const));
+    const source = buildLinesCccSourceFromIftttEvent({ teams, snapshotDate: "2026-11-07", rosterByTeam: table, inferenceRosterByTeam: table, inferencePublishedAt: at,
+      event: { id: "named", source: "fxtwitter", source_account: "GameDayNewsNHL", username: "GameDayNewsNHL", text,
+        link_to_tweet: null, tweet_id: null, tweet_created_at: at, created_at_label: null, received_at: at, raw_payload: {} } });
+    return { team: source.team?.id ?? null, held: (source.metadata?.intakeRosterEvidence as { clubFromFullNames?: boolean } | undefined)?.clubFromFullNames ?? false };
+  };
+  it("binds the club whose player is named when the opponent is also labelled, and holds the card for review", () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    try {
+      // Retained original 2119140325524410570 (darraghfla, Nov. 7).
+      expect(club("Per Panthers PR: Vilmanis will not return versus Washington")).toEqual({ team: 13, held: true });
+      // Retained original (opponent-club class): the only label is the opponent.
+      expect(club("Ridly Greig says he will play tomorrow vs Washington.")).toEqual({ team: 9, held: true });
+      // Both labelled clubs have a named player: no club.
+      expect(club("Per Panthers PR: Vilmanis will not return versus Washington. Wilson got a major.").team).toBeNull();
+      // The other club is not in opponent position.
+      expect(club("Ridly Greig has been traded to Washington.").team).not.toBe(9);
+      // A trade names two clubs for one player (retained original 2124689851362537639, Larkin): no club.
+      expect(club("The Panthers were open to a trade of Sandis Vilmanis to Washington for two months.").team).toBeNull();
+      // A waiver claim names the claiming club and the club the player leaves, in verb or noun form.
+      expect(club("Washington has put in a waiver claim on Vilmanis, per Panthers PR.").team).toBeNull();
+      expect(club("Per Panthers PR: Vilmanis was claimed on waivers by Washington").team).toBeNull();
+      // A surname in a phrase that is not about a player settles nothing.
+      expect(club("Hall of Fame night for the Hurricanes against Washington.").team).toBeNull();
+      expect(club("Per Hurricanes PR: Hall will not return versus Washington")).toEqual({ team: 12, held: true });
+      // An ordinary-word surname alone on a matchup line is still a player (holdout original 2121022583223001405).
+      expect(club("Warmups underway.\n\nVilmanis v Hall\n\nPanthers v Hurricanes").team).toBeNull();
+      // A surname that is an ordinary word settles nothing.
+      expect(club("Per Sabres PR: Power will not return versus Washington").team).toBeNull();
+      // A surname that is no ordinary word needs no status word (retained original 2119183649526702250).
+      expect(club("Is the Greig line now the second line for the Senators against Washington?")).toEqual({ team: 9, held: true });
+      // Clearing waivers moves no one (retained original 2121369666115473433); a pickup off waivers does.
+      expect(club("Vilmanis cleared waivers, per Panthers PR, before the game versus Washington")).toEqual({ team: 13, held: true });
+      expect(club("Washington picked Vilmanis up off waivers from the Panthers.").team).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe("initials that choose between same-surname teammates", () => {
+  const teams = buildTeamDirectory([{ id: 13, abbreviation: "FLA", name: "Florida Panthers", logo: "" }]);
+  const names: Array<[number, string, string]> = [[8477409, "Carter Verhaeghe", "L"], [8477493, "Aleksander Barkov", "C"], [8477933, "Sam Reinhart", "R"],
+    [8480801, "Brady Tkachuk", "L"], [8474189, "Lars Eller", "C"], [8483771, "Sandis Vilmanis", "L"], [8480185, "Eetu Luostarinen", "C"],
+    [8482113, "Anton Lundell", "C"], [8473419, "Brad Marchand", "L"], [8479314, "Matthew Tkachuk", "R"], [8477935, "Sam Bennett", "C"]];
+  const panthers = names.map(([playerId, fullName, position]) => ({ playerId, fullName, lastName: fullName.split(" ").at(-1)!, position, teamId: 13 }));
+  const at = "2026-11-19T16:18:08.000Z";
+  // Retained original 2123450762999013829 (JamesonCoop, Nov. 19), first three lines.
+  const text = "#FlaPanthers practice lines w/ M. Tkachuk and Bennett not skating. Have to think they'll be in the Eller/Vilmanis spots.\n\nVerhaeghe - Barkov - Reinhart\nB. Tkachuk - Eller - Vilmanis\nLuostarinen - Lundell - Marchand";
+  const evidence = (body: string) => {
+    const roster = new Map([[13, panthers]]);
+    const source = buildLinesCccSourceFromIftttEvent({ teams, snapshotDate: "2026-11-19", rosterByTeam: roster, inferenceRosterByTeam: roster, inferencePublishedAt: at,
+      event: { id: "florida", source: "fxtwitter", source_account: "GameDayNewsNHL", username: "GameDayNewsNHL", text: body,
+        link_to_tweet: null, tweet_id: null, tweet_created_at: at, created_at_label: null, received_at: at, raw_payload: {} } });
+    const reading = source.metadata?.interpretation as TweetInterpretation;
+    return { prose: ((source.metadata?.intakeRosterEvidence as { proseNamesakeInitials?: { start: number; end: number }[] } | undefined)?.proseNamesakeInitials ?? [])
+      .map(span => body.slice(span.start, span.end)),
+      second: reading.units.find(unit => unit.situation === "es_forward" && unit.number === 2)?.players.map(player => player.playerId) };
+  };
+  it("marks the heading's initials for review and leaves the lineup cell's initials as slot evidence", () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    try {
+      const read = evidence(text);
+      expect(read.second).toEqual([8480801, 8474189, 8483771]);
+      expect(read.prose).toHaveLength(1);
+      expect(read.prose[0]).toContain("Tkachuk");
+      // The same lineup without the prose mention carries no hold: a partial practice report stays eligible as before.
+      expect(evidence(text.replace("w/ M. Tkachuk and Bennett not skating", "this morning")).prose).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+

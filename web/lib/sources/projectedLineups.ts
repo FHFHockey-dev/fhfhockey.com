@@ -1,3 +1,7 @@
+import { unboundPowerPlayPersonnel } from "./reportedPowerPlay";
+import { reportedScratchOccurrences, selectReportedScratches } from "./reportedScratch";
+import { datedSkaterEntries, type ReportedLineupEntry } from "./reportedLineupEntry";
+import { capturedAliasReviewPlayers } from "./playerAliasReview";
 import { timestampMicros } from "lib/projections/evidenceTime";
 import { matchesClubGoalieGraphic } from "./reportedClubGoalieGraphic";
 import type { LineGame } from "lib/lines/types";
@@ -7,10 +11,12 @@ import { qualifyStoredReturn, reportedLineupExpectation } from "./lineupReturnEv
 import { verifiedGameTimeDecision } from "./reportedGameTimeDecision";
 import { reportedPracticeDepth } from "./reportedPracticeDepth";
 import { hasNonPlayerSubject } from "./playerNameInProse";
+import { truncatedGoalieProjection } from "./reportedGoalieStart";
 import { readGoalieStartDay, verifiedGoaliePostTime } from "./tweetGoalieStartDate";
 import { isNewsRelayAccount, sanitizePublicNewsText } from "lib/newsFeed";
 import { completeEvenStrengthUnits, detectTweetLineContext, fiveForwardWorkHeading, reportedPowerPlayPenalty, type TweetInterpretation, type TweetUnit } from "./tweetInterpretation";
 import { tweetPublicationFromUrl } from "./tweetPublicationTime";
+import { readGoalieWarmup } from "./tweetPlayerEvents";
 import { lineReportTimeScope } from "./lineReportTime";
 
 export type ProjectionReport = {
@@ -28,7 +34,9 @@ export type ProjectionReport = {
   verifiedOriginalAuthor?: string;
   verifiedClubGoalieGraphic?: true;
   reportedPracticeDepth?: TweetUnit[];
+  reportedLineupEntries?: ReportedLineupEntry[];
   reportedLineupExpectations?: Array<{ playerId: number; playerName: string; status: "possible_return" | "expected_in_lineup" }>;
+  reportedUnboundPP?: ReturnType<typeof unboundPowerPlayPersonnel>;
   reportedInGamePP?: Array<{ number: number; players: TweetUnit["players"] }>;
   reviewReason?: "conflicting_claims";
   text: string;
@@ -137,9 +145,12 @@ export type ProtectedGoalieReadScope = {
 export function publicProjectionReport(report: ProjectionReport, selectedGoaliePair?: ProtectedGoalieReadScope, storedAt?: string | null): ProjectionReport {
   // Old immutable reports can still contain another game's lineup. Retain the source and its actual parser version.
   const scope = lineReportTimeScope(report.text);
-  const reading = scope?.historical ? scope.select(report.interpretation) : report.interpretation;
+  const scoped = scope?.historical ? scope.select(report.interpretation) : report.interpretation;
+  const reading = scoped.events ? { ...scoped, events: scoped.events.map(event => readGoalieWarmup(event, report.text)) } : scoped;
   const sourceOnly = scope?.historical && !reading.units.length && !reading.events?.length;
-  const noGame = sourceOnly || (reading.context === "game" && fiveForwardWorkHeading(report.text)
+  const supportedEvents = reading.events?.filter(event => !truncatedGoalieProjection(event, report.text));
+  const lostGoalieMatchup = !reading.units.length && Boolean(reading.events?.length) && !supportedEvents?.length;
+  const noGame = sourceOnly || lostGoalieMatchup || (reading.context === "game" && fiveForwardWorkHeading(report.text)
     && !detectTweetLineContext(report.text).context);
   const originalUrl = verifiedOriginalTweetUrl(report.originalUrl);
   const original = originalUrl?.match(/^https:\/\/x\.com\/([^/]+)\/status\/(\d+)$/);
@@ -162,6 +173,9 @@ export function publicProjectionReport(report: ProjectionReport, selectedGoalieP
         && unit.evidence.every((span, i) => span.start >= (i ? unit.evidence[i - 1]!.end : first) && span.end > span.start
           && (lineEnd < 0 || span.end <= lineEnd) && report.text.slice(span.start, span.end) === span.text);
     }).map(unit => ({ number: unit.number!, players: unit.players })) : [];
+  const unboundPP = report.gameId == null && !report.reviewReason && !scope?.historical && postTime && report.originalPublishedAt
+    && Math.floor(Date.parse(postTime) / 1000) === Math.floor(Date.parse(report.originalPublishedAt) / 1000)
+    ? unboundPowerPlayPersonnel(report.text, reading, report.teamId, verifiedOriginalAuthor, report.originalPublishedAt, report.receivedAt) : [];
   const dated = reading.reportedGoalieDates;
   const validSourceClock = verifiedGoaliePostTime(originalUrl, report.originalPublishedAt);
   const starts = Array.isArray(dated) && verifiedOriginalAuthor && validSourceClock && !scope?.historical && !report.reviewReason && (reading.context === "game" || reading.context === "unknown")
@@ -180,7 +194,7 @@ export function publicProjectionReport(report: ProjectionReport, selectedGoalieP
     && Date.parse(reading.identityContext.sourcePublishedAt) === Date.parse(report.originalPublishedAt)
     && Math.floor(Date.parse(postTime) / 1000) === Math.floor(Date.parse(report.originalPublishedAt) / 1000)
     && Date.parse(report.receivedAt) >= Date.parse(report.originalPublishedAt);
-  const events = reading.events?.flatMap(event => qualifyStoredReturn(event, report.text) ?? []);
+  const events = supportedEvents?.flatMap(event => qualifyStoredReturn(event, report.text) ?? []);
   const game = selectedGoaliePair?.game;
   const received = timestampMicros(report.receivedAt);
   const interpreted = timestampMicros(report.interpretedAt ?? "");
@@ -221,14 +235,25 @@ export function publicProjectionReport(report: ProjectionReport, selectedGoalieP
         || event.kind === "injury" && event.state === "possible_return" && source.status === "possible_return")) return [];
     return [{ playerId: event.playerId, playerName: event.playerName, status: source.status }];
   }) : [];
+  const entries = decisionSource && reading.events?.some(event => event.state === "will_play") ? datedSkaterEntries(report.text, reading.events, report.teamId, report.originalPublishedAt!,
+    capturedAliasReviewPlayers(reading.identityContext?.eventRosterRevision), reading.unresolved ?? []) : [];
+  const savedScratches = reading.reportedScratches;
+  const scratchCandidates = decisionSource && Array.isArray(savedScratches) && savedScratches.length
+    ? selectReportedScratches(reportedScratchOccurrences(report.text), capturedAliasReviewPlayers(reading.identityContext?.eventRosterRevision),
+        report.teamId, reading.unresolved ?? []) : [];
+  const scratches = scratchCandidates.filter(s => savedScratches?.some(saved => saved?.playerId === s.playerId && saved.teamId === s.teamId
+    && saved.playerName === s.playerName && saved.reason === s.reason && saved.subject?.start === s.subject.start
+    && saved.subject.end === s.subject.end && saved.predicate?.start === s.predicate.start && saved.predicate.end === s.predicate.end
+    && saved.evidence?.text === s.evidence.text));
   const practiceDepth = verifiedOriginalAuthor && report.gameId == null && !report.reviewReason
     && report.originalPublishedAt && Date.parse(report.receivedAt) >= Date.parse(report.originalPublishedAt)
     ? reportedPracticeDepth(reading, report.teamId, report.text, originalUrl, report.originalPublishedAt) : [];
-  return { ...report, reportedLineupExpectations: expectations?.length ? expectations : undefined, reportedPracticeDepth: practiceDepth.length ? practiceDepth.map(unit => ({ ...unit, evidence: [] })) : undefined, gameId: noGame ? null : report.gameId, provenance: undefined, originalUrl, verifiedOriginalAuthor,
+  return { ...report, reportedLineupEntries: entries.length ? entries : undefined, reportedLineupExpectations: expectations?.length ? expectations : undefined, reportedPracticeDepth: practiceDepth.length ? practiceDepth.map(unit => ({ ...unit, evidence: [] })) : undefined, gameId: noGame ? null : report.gameId, provenance: undefined, originalUrl, verifiedOriginalAuthor,
+    reportedUnboundPP: unboundPP.length ? unboundPP : undefined,
     reportedInGamePP: reportedInGamePP.length ? reportedInGamePP : undefined,
     ...(graphic && sameGameBackupPair ? { verifiedClubGoalieGraphic: true as const } : {}),
     text: report.text.split("\n").map((line) => sanitizePublicNewsText(line)).join("\n"),
-    interpretation: { ...reading, ...(dated ? { reportedGoalieDates: undisputed } : {}), version: report.interpretation.version, context: noGame ? "unknown" : reading.context,
+    interpretation: { ...reading, ...(dated ? { reportedGoalieDates: undisputed } : {}), reportedScratches: scratches.length ? scratches : undefined, version: report.interpretation.version, context: noGame ? "unknown" : reading.context,
       clubGoalieGraphic: undefined, rosterRevision: undefined, identityContext: undefined, unresolved: [], relationships: undefined,
       units: reading.units.map((unit) => ({ ...unit, number: unit.situation === "pp" && !unit.explicitNumber ? null : unit.number, evidence: [] })),
       events: events?.filter(event => !hasNonPlayerSubject(event, report.text)

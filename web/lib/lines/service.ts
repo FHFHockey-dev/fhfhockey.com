@@ -1,9 +1,8 @@
 import { fetchAllSupabasePages } from "lib/supabase/pagination";
 import { sanitizePublicNewsText } from "lib/newsFeed";
 import { easternReportDate, verifiedOriginalTweetUrl } from "lib/sources/projectedLineups";
-import { tweetPublicationFromUrl } from "lib/sources/tweetPublicationTime";
 import { isRelayAccount, RELAY_ONLY_WEIGHT, scrubRelayHandles } from "./authority";
-import { activeLineClaims, captureIdentity, currentSourceReadings, eligibleClaim, reconcilePP } from "./reconcile";
+import { activeLineClaims, captureIdentity, currentSourceReadings, eligibleClaim, evidenceKey, reconcilePP } from "./reconcile";
 import { readOfficialPowerPlay } from "./officialPowerPlay";
 import { chooseDefaultGame, observeLineGame, stateAtRead, trustworthyState } from "./gameState";
 import { fetchCarryMemberships, fetchEntryHistory, fetchLineClaims, latestLineDecisions } from "./storage";
@@ -75,20 +74,12 @@ export async function readReportGames(supabase: any, args: { teamId?: number; ga
     selected = primary?.phase === "live" ? primary : candidates.find(game => game.date === today && game.phase !== "final" && game.phase !== "postponed") ?? primary;
   }
   // Keep the selected game's clocks available to the legacy report reader.
-  return { selectedGame: selected, selectedGameId: selected?.id ?? null, games: games.map(({ id, date, awayTeamId, homeTeamId, awayAbbreviation, homeAbbreviation }) =>
-    ({ id, date, awayTeamId, homeTeamId, awayAbbreviation, homeAbbreviation })) };
+  return { selectedGame: selected, selectedGameId: selected?.id ?? null, games: games.map(({ id, date, awayTeamId, homeTeamId, awayAbbreviation, homeAbbreviation, scheduledStart }) =>
+    ({ id, date, awayTeamId, homeTeamId, awayAbbreviation, homeAbbreviation, scheduledStart })) };
 }
 
 function publicQuoteEvidence(claim: LineClaim): LineClaim {
   const original = claim.provenance?.originalTweetId;
-  const relay = claim.provenance?.relayTweetId;
-  // Older selected quotes sometimes put the original status clock in the relay field.
-  if (relay && original && relay !== original && claim.time.relayPublishedAt && claim.reviewReasons.includes("quoted_publication_time_unresolved")) {
-    const carrierClock = tweetPublicationFromUrl(`https://x.com/i/web/status/${relay}`);
-    if (carrierClock && Math.floor(Date.parse(carrierClock) / 1000) !== Math.floor(Date.parse(claim.time.relayPublishedAt) / 1000)) {
-      claim = { ...claim, time: { ...claim.time, relayPublishedAt: null } };
-    }
-  }
   // A trailing link on the carrier's own lineup does not establish its byline.
   if (!original || original === claim.provenance?.relayTweetId || !isRelayAccount(claim.relayAccount)
     || claim.sourceUrl || claim.time.originalPublishedAt || claim.publicationEvidence?.length) return claim;
@@ -113,11 +104,11 @@ export function publicClaim(claim: LineClaim): LineClaim {
     && (claim.originalIdentity === id || identity?.toLowerCase() === candidate.toLowerCase());
   const originalUrl = consistent ? candidate : null;
   return { ...claim, provenance: undefined, text: scrubRelayHandles(claim.text).split("\n").map(sanitize).join("\n"), sourceUrl: originalUrl,
-    relayAccount: null, reviewReasons: claim.reviewReasons.map(scrubRelayHandles), originalAuthor: isRelayAccount(claim.originalAuthor) ? null : claim.originalAuthor,
+    relayAccount: null, time: { ...claim.time, relayPublishedAt: null }, reviewReasons: claim.reviewReasons.map(scrubRelayHandles), originalAuthor: isRelayAccount(claim.originalAuthor) ? null : claim.originalAuthor,
     decisionEvidence: claim.decisionEvidence ? { producerVersion: claim.decisionEvidence.producerVersion, decisionId: claim.decisionEvidence.decisionId,
-      sourceReferences: claim.decisionEvidence.sourceReferences.filter(ref => !claim.decisionEvidence?.bulletinReviewedAt || !ref.startsWith("trainer:")).map(scrubRelayHandles),
+      sourceReferences: claim.decisionEvidence.sourceReferences.filter(ref => !ref.startsWith("source:") || (originalUrl && ref === `source:${id}`)).filter(ref => !claim.decisionEvidence?.bulletinReviewedAt || !ref.startsWith("trainer:")).map(scrubRelayHandles),
       binding: claim.decisionEvidence.binding.map((span) => ({ ...span, text: sanitize(span.text) })), phase: claim.decisionEvidence.phase.map((span) => ({ ...span, text: sanitize(span.text) })) } : undefined,
-    publicationEvidence: claim.publicationEvidence?.map(scrubRelayHandles),
+    publicationEvidence: undefined,
     contextEvidence: claim.contextEvidence?.map((span) => ({ ...span, text: sanitize(span.text) })),
     author: originalUrl ? new URL(originalUrl).pathname.split("/")[1]! : "Original source pending",
     originalIdentity: originalUrl,
@@ -151,14 +142,11 @@ export function buildSourceFeed(claims: LineClaim[], game: LineGame, now: string
     const current = ordered.filter(claim => currentIds.has(claim.id));
     const representative = current[0]!, shown = publicClaim(representative);
     const bound = current.find((claim) => claim.binding.status === "bound") ?? representative;
-    const relays = new Map<string, SourceFeedItem["relays"][number]>();
-    for (const claim of ordered) if (claim.relayAccount) {
-      const key = `${claim.relayAccount}:${claim.provenance?.relayTweetId ?? ""}`;
-      if (!relays.has(key)) relays.set(key, { account: null, relayTweetId: claim.provenance?.relayTweetId ?? null, relayPublishedAt: claim.time.relayPublishedAt, ingestedAt: claim.time.ingestedAt });
-    }
-    return { id, originalIdentity: shown.originalIdentity, originalAuthor: ordered.find((claim) => claim.originalAuthor && !isRelayAccount(claim.originalAuthor))?.originalAuthor
+    // The internal grouping key can be a relay status ID when the original is unknown.
+    const publicId = shown.sourceUrl?.split("/").pop() ?? evidenceKey(["source-feed", id]);
+    return { id: publicId, originalIdentity: shown.originalIdentity, originalAuthor: ordered.find((claim) => claim.originalAuthor && !isRelayAccount(claim.originalAuthor))?.originalAuthor
         ?? (shown.sourceUrl && !isRelayAccount(shown.author) ? shown.author : null),
-      authorityTier: representative.authorityTier ?? "unknown", relays: [...relays.values()], text: shown.text,
+      authorityTier: representative.authorityTier ?? "unknown", relays: [], text: shown.text,
       publishedAt: ordered.find(claim => instant(claim.time.originalPublishedAt) != null)?.time.originalPublishedAt ?? null,
       ingestedAt: ordered.map((claim) => claim.time.ingestedAt).sort()[0]!,
       binding: { status: bound.binding.status, gameId: bound.gameId, evidence: bound.binding.evidence },

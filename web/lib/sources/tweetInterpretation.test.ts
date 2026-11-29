@@ -1,3 +1,4 @@
+import { unboundPowerPlayPersonnel } from "./reportedPowerPlay";
 import { lineReportTimeScope } from "./lineReportTime";
 import { reportedNamedGoalieBackupPair } from "./reportedGoalieStart";
 import { qualifyStoredReturn, reportedLineupExpectation } from "./lineupReturnEvidence";
@@ -18,6 +19,52 @@ import { edmontonSectionRoster, edmontonSectionText, explicit11F7DText, seattleS
 import claimContextCases from "./fixtures/claimContextCases.json";
 import iftttComparison from "./fixtures/iftttComparisonObservations.json";
 import { buildNewsLineupSnapshot, validatedNewsLineupRows } from "../newsLineupPresentation";
+
+it("reads a numbered in-game five without a scheduled game and respects unresolved player occurrences", () => {
+  const text = "Hyman to the box for hooking, so #GoBolts will get the first power play of the night.\nPP1 is Point, Guentzel, Kucherov, Carlson, O'Reilly";
+  const roster = ["Brayden Point", "Jake Guentzel", "Nikita Kucherov", "John Carlson", "Sam O'Reilly"].map((fullName, i) =>
+    ({ fullName, playerId: i + 1, lastName: fullName.split(" ")[1]!, teamId: 14, position: "C" }));
+  const reading = interpretTweetUnits(text, roster);
+  const posted = "2026-11-20T00:51:18Z", received = "2026-11-20T00:56:16Z";
+  reading.identityContext = { basis: "publication_roster", sourcePublishedAt: posted, eventRosterRevision: reading.rosterRevision! };
+  const review = { players: roster.map(p => ({ ...p, id: p.playerId, team_id: 14 })), reviewSpans: [] };
+  const pick = (value = reading, original = text, evidence: Parameters<typeof unboundPowerPlayPersonnel>[6] = review) =>
+    unboundPowerPlayPersonnel(original, value, 14, "EddieInTheYard", posted, received, evidence, "in_game");
+  expect(pick().map(unit => [unit.number, unit.players.map(p => p.playerId)])).toEqual([[1, [1, 2, 3, 4, 5]]]);
+  expect(pick({ ...reading, context: "unknown" })).toHaveLength(1);
+  expect(pick({ ...reading, context: "practice" })).toEqual([]);
+  expect(pick(reading, text.replace("PP1 is", "1)"))).toEqual([]);
+  expect(pick(reading, text.replace("#GoBolts", "#NJDevils"))).toEqual([]);
+  expect(pick(reading, text, { ...review, reviewSpans: [reading.units[0]!.evidence[2]!] })).toEqual([]);
+  expect(pick({ ...reading, lineContext: undefined })).toEqual([]);
+});
+
+it("reads only the complete printed Rangers unit with its own source spans and no session or game", () => {
+  const text = "RT @ColinSNewsday: New look power plays with Dorofeyev and Bjorkstrand out:\nPP1 -- Fox-Gabe-J.T.-Mika-Laf\nPP2 (2 D): Morrow-Durzi-Tolvanen-Cuylle-Kartye";
+  const posted = "2026-11-21T16:23:09Z", received = "2026-11-21T16:30:12Z";
+  const names = ["Scott Morrow", "Sean Durzi", "Eeli Tolvanen", "Will Cuylle", "Tye Kartye"];
+  const ids = [8482666, 8480434, 8480009, 8482157, 8481789];
+  const roster = names.map((name, i) => ({ playerId: ids[i]!, teamId: 3, fullName: name, lastName: name.split(" ")[1]!, position: i < 2 ? "D" : "L" }));
+  const reading = interpretTweetUnits(text, roster);
+  reading.identityContext = { basis: "publication_roster", sourcePublishedAt: posted, eventRosterRevision: reading.rosterRevision! };
+  const select = (original = text, author = "ColinSNewsday", club = 3, seen = received) => unboundPowerPlayPersonnel(original, reading, club, author, posted, seen);
+  expect(select()).toEqual([{ number: 2, players: names.map((name, i) => ({ playerId: ids[i], name })) }]);
+  expect(select(text, "OtherAuthor")).toEqual([]);
+  expect(select(text, "ColinSNewsday", 5)).toEqual([]);
+  expect(select(text, "ColinSNewsday", 3, "2026-11-15T12:00:00Z")).toEqual([]);
+  expect(select(text.replace("Morrow", "Hughes"))).toEqual([]);
+  const players = roster.map(p => ({ id: p.playerId, team_id: p.teamId, fullName: p.fullName, lastName: p.lastName, position: p.position }));
+  const fromReview = (evidence: Parameters<typeof unboundPowerPlayPersonnel>[6]) =>
+    unboundPowerPlayPersonnel(text, reading, 3, "ColinSNewsday", posted, received, evidence);
+  expect(fromReview({ players, reviewSpans: [] })).toEqual(select());
+  expect(fromReview({ players: players.slice(1), reviewSpans: [] })).toEqual([]);
+  const start = text.indexOf("Morrow");
+  expect(fromReview({ players, reviewSpans: [{ start, end: start + 6 }] })).toEqual([]);
+  const unit = reading.units.find(u => u.number === 2)!;
+  expect(unit.evidence.map(span => text.slice(span.start, span.end))).toEqual(roster.map(p => p.lastName));
+  reading.unresolved.push({ number: 2, situation: "pp", reason: "ambiguous", ...unit.evidence[0]! });
+  expect(select()).toEqual([]);
+});
 
 it("distinguishes a second-period goalie change from the original game start", () => {
   const goalies = [
@@ -264,6 +311,21 @@ describe("source sections and positive role admission", () => {
     expect(result.excludedUnits?.map((unit) => unit.players.map((player) => player.name))).toEqual([["Fixture Jones", "Fixture Hyman"], ["Fixture Walman"]]);
     checkSpans(edmontonSectionText, result);
   });
+  it.each(["The #GoBolts opt for the 11&amp;7 look tonight at WPG", "Tonight’s 11&7 lines for the #GoBolts"])(
+    "keeps the short forward and defense rows in a declared lineup: %s", (heading) => {
+      const text = explicit11F7DText.replace("11F 7D", heading);
+      const read = interpretTweetUnits(text, edmontonSectionRoster);
+      expect(completeEvenStrengthUnits(read).map(unit => unit.players.length)).toEqual([3, 3, 3, 2, 2, 2, 2, 1]);
+      checkSpans(text, read);
+    });
+
+  it.each(["Shots were 11 & 7", "Could the #GoBolts opt for the 11&7 look tonight?",
+    "Tonight’s 11&7 lines if Point sits", "Last week’s 11&7 lines", "Lines\nQuoted post: Tonight’s 11&7 lines"])(
+    "requires a current formation declaration in the heading: %s", (heading) => {
+      const read = interpretTweetUnits(explicit11F7DText.replace("11F 7D", heading), edmontonSectionRoster);
+      expect(read.formation).toBeUndefined();
+    });
+
   it("preserves the explicitly declared 11F-7D exception", () => {
     const result = interpretTweetUnits(explicit11F7DText, edmontonSectionRoster);
     expect(completeEvenStrengthUnits(result)).toHaveLength(8);
@@ -490,7 +552,8 @@ describe("structured tweet interpretation", () => {
       expect(events.some((event) => event.availability === "available" || event.availability === "out")).toBe(false);
       for (const event of events) expect(text.slice(event.evidence.start, event.evidence.end)).toBe(event.evidence.text);
       if (id === "2105434836500680857") {
-        expect(events).toMatchObject([{ kind: "goalie", observation: "warmup", state: "projected" }]);
+        expect(events).toMatchObject([{ kind: "goalie", observation: "warmup", state: "observed", modality: "observation" }]);
+        expect(events[0]!.goalieRole).toBeUndefined();
         expect(events[0]!.evidence.text).not.toContain("Stolarz");
       } else {
         expect(events.find((event) => event.playerName.includes("Sanderson"))).toMatchObject({ state: "possible_return", availability: "uncertain" });
@@ -1016,6 +1079,63 @@ describe("retained audit claim regressions", () => {
     expect(read(source, [8, 6])).toEqual([]);
     expect(read(source, [8, 30], { ...player, teamId: 30 })).toEqual([]);
     expect(read(source, [8, 30], { ...player, position: "C" })).toEqual([]);
+    for (const includeClaimAnchors of [false, true]) {
+      const fromDatedRoster = (gameTeamIds: number[]) => extractTweetPlayerEvents({
+        text: source, players: [player], includeClaimAnchors, publicationRoster: true, gameTeamIds,
+        publishedAt: "2026-11-10T16:12:29Z",
+      }).filter(e => e.kind === "goalie");
+      expect(fromDatedRoster([8, 30])).toMatchObject([{ state: "confirmed", evidence: { text: source } }]);
+      for (const sides of [[], [8], [8, 6]]) expect(fromDatedRoster(sides)).toEqual([]);
+    }
+  });
+  it("credits the same goalie's explicit start after a first-off observation only on its verified dated matchup", () => {
+    const hart = { playerId: 8479394, fullName: "Carter Hart", lastName: "Hart", teamId: 54, position: "G" };
+    const skinner = { playerId: 8479973, fullName: "Stuart Skinner", lastName: "Skinner", teamId: 52, position: "G" };
+    const source = "Carter Hart was the first goalie off for #VegasBorn and will start in goal vs #NHLJets who counter with Stuart Skinner.";
+    const read = (text: string, gameTeamIds: number[] = [54, 52], verifiedFirstOffDate: string | null = "2026-11-21", publicationRoster = true, subject = hart) =>
+      extractTweetPlayerEvents({ text, gameTeamIds, publicationRoster, verifiedFirstOffDate, players: [subject, skinner],
+        publishedAt: "2026-11-21T17:29:24Z" }).filter(e => e.kind === "goalie");
+    for (const text of [source, "RT @WiebesWorld: " + source]) {
+      const confirmed = read(text).filter(e => e.state === "confirmed");
+      expect(confirmed).toMatchObject([{ playerId: hart.playerId, teamId: 54, modality: "affirmative", goalieRole: "starter",
+        effectiveDate: "2026-11-21", claimAnchor: { subjectSpan: { text: "Carter Hart" }, predicateSpan: { text: "will start in goal vs #NHLJets" } } }]);
+      expect(confirmed[0]!.observation).toBeUndefined();
+      for (const span of [confirmed[0]!.evidence, confirmed[0]!.claimAnchor!.subjectSpan, confirmed[0]!.claimAnchor!.predicateSpan])
+        expect(text.slice(span.start, span.end)).toBe(span.text);
+      expect(confirmed[0]!.evidence.text).toBe(source.split(" who counter")[0]);
+    }
+    for (const sides of [[], [54], [54, 54], [52, 8]]) expect(read(source, sides)).toEqual([]);
+    expect(read(source, [54, 52], "2026-11-21", true, { ...hart, teamId: 52 })).toEqual([]);
+    for (const events of [read(source, [54, 52], null), read(source, [54, 52], "2026-11-21", false),
+      ...[source.split(" and will")[0]!, source.replace("and will", "and might"), source.replace("and will", "and Skinner will"),
+        source.replace("and will", "and tomorrow will"), source.replace("#NHLJets", "#VegasBorn"), source + " Correction: he is backing up.",
+        source.replace("who counter with Stuart Skinner.", "if healthy."), "Practice: " + source].map(text => read(text))]) {
+      expect(events.filter(e => e.playerId === hart.playerId && e.state === "confirmed")).toEqual([]);
+    }
+    expect(read(source.split(" and will")[0]!)).toMatchObject([{ playerId: hart.playerId, state: "projected", observation: "first_off" }]);
+  });
+  it("reports a goalie start with a career-record aside only when the dated sides match", () => {
+    const player = { playerId: 8481692, fullName: "Dustin Wolf", lastName: "Wolf", teamId: 20, position: "G" };
+    const sentence = "Dustin Wolf, 11-2 in his career versus his hometown team #SJSharks, will get the start in goal for #Flames in San Jose tonight.";
+    const source = sentence + " https://t.co/Rl7nDwuFOG";
+    const read = (text: string, gameTeamIds = [20, 28], publicationRoster = true, verifiedGoalieRepost = false) => extractTweetPlayerEvents({
+      text, players: [player], gameTeamIds, publicationRoster, verifiedGoalieRepost,
+      publishedAt: "2026-11-17T19:14:20Z", includeClaimAnchors: true,
+    }).filter(event => event.kind === "goalie" && event.state === "confirmed");
+    expect(read(source)).toMatchObject([{ playerId: 8481692, goalieRole: "starter", evidence: { start: 0, end: sentence.length, text: sentence },
+      claimAnchor: { subjectSpan: { text: "Dustin Wolf" }, predicateSpan: { text: "will get the start in goal for #Flames in San Jose tonight" } } }]);
+    const wrapper = "RT @dwillsnhl: ";
+    expect(read(wrapper + source, [20, 28], true, true)).toMatchObject([{ evidence: { start: wrapper.length, text: sentence },
+      claimAnchor: { subjectSpan: { start: wrapper.length, text: "Dustin Wolf" } } }]);
+    expect(read(wrapper + source)).toEqual([]);
+    expect(read(source, [20, 1])).toEqual([]);
+    expect(read(source, [20, 28], false)).toEqual([]);
+    for (const text of [
+      source.replace("tonight", "tomorrow"), source.replace("will get", "might get"), source.replace("will get", "is projected to get"),
+      source.replace("get the start", "back him up"), source.replace("#Flames", "#FlyTogether"),
+      "Warmup: " + source, "Dustin Wolf | Dan Vladar", sentence + " Correction: Wolf is backing up.",
+      sentence.replace("tonight.", "tonight if healthy."), sentence.replace("tonight.", "tonight?"),
+    ]) expect(read(text), text).toEqual([]);
   });
   it("binds a direct start announcement to its goalie and preserves the source span", () => {
     const player = { playerId: 8476914, fullName: "Joonas Korpisalo", lastName: "Korpisalo", position: "G", teamId: 3 };
@@ -1618,6 +1738,45 @@ it("keeps the reporter's hedge on a stored return and does not guess between rep
   }
 });
 
+
+it("credits the second confirmed starter sentence to the named goalie in the same dated team game", () => {
+  const source = "Travis Green says Carter Yakemchuk draws in for Nikolas Matinpalo in tonight’s game.\n\nAlso confirms Linus Ullmark gets the starting nod in this one.\n\n#Sens";
+  const player = { playerId: 8476999, teamId: 9, fullName: "Linus Ullmark", lastName: "Ullmark", position: "G" };
+  const read = (text: string, team = 9, publishedAt: string | null = "2026-11-14T16:20:00Z") => extractTweetPlayerEvents({
+    text, players: [player], publishedAt, creditedGameIds: new Map([[team, 2026020317]]), includeClaimAnchors: false,
+  }).filter(e => e.kind === "goalie" && e.state === "confirmed");
+  const [event] = read(source);
+  expect(event).toMatchObject({ playerId: 8476999, teamId: 9, goalieRole: "starter",
+    evidence: { text: "Also confirms Linus Ullmark gets the starting nod in this one." },
+    claimAnchor: { subjectSpan: { text: "Linus Ullmark" }, predicateSpan: { text: "gets the starting nod in this one" } } });
+  for (const s of [event!.evidence,event!.claimAnchor!.subjectSpan,event!.claimAnchor!.predicateSpan]) {
+    expect(source.slice(s.start,s.end)).toBe(s.text);
+  }
+  for (const text of [source.replace("confirms", "suggests"), source.replace("confirms", "does not confirm"),
+    source.replace("starting nod", "starting nod if healthy"), source.replace("Linus Ullmark", "Ullmark"),
+    source.replace("tonight’s game", "yesterday’s game"), source.replace("#Sens", "#Bruins"),
+    "At practice: " + source, source + "\nCorrection: Ullmark backs up.", source.replace("Linus Ullmark gets", "Linus Ullmark and another goalie get")]) {
+    expect(read(text),text).toEqual([]);
+  }
+  expect(read(source,6)).toEqual([]);
+  expect(read(source,9,null)).toEqual([]);
+});
+
+
+it("keeps a warmup net listing distinct from an explicitly reported start", () => {
+  const roster = [{ playerId: 8478435, fullName: "Dan Vladar", lastName: "Vladar", position: "G", teamId: 4 },
+    { playerId: 8479361, fullName: "Joseph Woll", lastName: "Woll", position: "G", teamId: 4 }];
+  const read = (text: string) => extractTweetPlayerEvents({ text, players: roster, publishedAt: "2026-11-17T23:37:07Z" });
+  for (const text of ["Flyers lines & pairs in warmups (Vladar in net):", "Flyers lines in warmups.\nFoerster-Zegras-Konecny\nSanheim-Drysdale\nVladar in net."]) {
+    expect(read(text)).toMatchObject([{ playerId: 8478435, kind: "participation", state: "observed", observation: "warmup" }]);
+    expect(read(text)[0]?.goalieRole).toBeUndefined();
+  }
+  const explicit = read("#Flyers warmup lines vs. BUF\n\nWoll starts in net, Vladar backs him up");
+  expect(explicit.map(e => [e.playerId, e.goalieRole, e.state])).toEqual([[8479361,"starter","confirmed"],[8478435,"backup","confirmed"]]);
+  const unrelated = read("They finished warmups. The coach then announced a change. Vladar in net.");
+  expect(unrelated[0]).toMatchObject({ kind: "goalie", state: "confirmed" });
+});
+
 describe("PP spot takeover with the five listed (Silber WSH PP1, 2026-11-25)", () => {
   const spots = JSON.parse(readFileSync(resolve(__dirname, "../lines/fixtures/pbp-2026020392.json"), "utf8")).rosterSpots as Array<{ teamId: number; playerId: number; positionCode: string; firstName: { default: string }; lastName: { default: string } }>;
   // The 0392 publication roster: no Kyrou (the replaced player), two Protas.
@@ -1698,4 +1857,39 @@ it("retains an independent medical claim when a player is assigned to an affilia
   expect(event).toMatchObject({ playerId: 8476456, kind: "injury", state: "new_injury", evidence: { text: mixed } });
   expect(read("Jonathan Huberdeau remains out with a hip injury.")[0]).toMatchObject({ kind: "injury", availability: "out" });
   expect(read("Jonathan Huberdeau was placed on injured reserve.")[0]).toMatchObject({ kind: "injury", availability: "out" });
+});
+
+import { segmentPlayerRow as segmentRowForHoldTest } from "./tweetInterpretation";
+
+describe("row holds are passed explicitly to segmentation", () => {
+  const p = (playerId: number, fullName: string, position: string) => ({ playerId, fullName, lastName: fullName.split(" ").at(-1)!, position, teamId: 6 });
+  const roster = [{ ...p(8477496, "Elias Lindholm", "C"), reviewOnlyNames: ["lindholm"] }, { ...p(8476854, "Hampus Lindholm", "D"), reviewOnlyNames: ["lindholm"] },
+    p(8479999, "Casey Mittelstadt", "C"), p(8482177, "Marat Khusnutdinov", "C"), p(8479325, "Charlie McAvoy", "D")];
+  const forward = "Mittelstadt - Lindholm - Khusnutdinov", pair = "Lindholm - McAvoy";
+  const spans = [{ start: 200, end: 208 }];
+  const ids = (hits: ReturnType<typeof segmentRowForHoldTest>) => hits?.map(hit => hit.player.playerId) ?? null;
+
+  it("reads an undisputed cell without the hold and keeps the disputed cell held", () => {
+    // Without a hold argument the spelling is held in every row, as before.
+    expect(ids(segmentRowForHoldTest(forward, roster, "es_forward"))).toBeNull();
+    // The forward row starts at offset 100. Only the pair's cell at 200 is in review.
+    expect(ids(segmentRowForHoldTest(forward, roster, "es_forward", { base: 100, spans }))).toEqual([8479999, 8477496, 8482177]);
+    expect(ids(segmentRowForHoldTest(pair, roster, "es_defense", { base: 200, spans }))).toBeNull();
+  });
+
+  it("keeps no state between calls, after an exception or inside a nested call", () => {
+    const failing = [...roster, { ...p(1, "Bad Entry", "C"), get lastName(): string { throw new Error("roster read failed"); } }];
+    expect(() => segmentRowForHoldTest(pair, failing as never, "es_defense", { base: 200, spans })).toThrow("roster read failed");
+    expect(ids(segmentRowForHoldTest(forward, roster, "es_forward"))).toBeNull();
+    expect(ids(segmentRowForHoldTest(forward, roster, "es_forward", { base: 100, spans }))).toEqual([8479999, 8477496, 8482177]);
+    let inner: number[] | null | undefined;
+    const nesting = roster.map(player => player.playerId !== 8479999 ? player : { ...player, get lastName(): string {
+      inner ??= ids(segmentRowForHoldTest(pair, roster, "es_defense", { base: 0, spans: [] }));
+      return "Mittelstadt";
+    } });
+    expect(ids(segmentRowForHoldTest(forward, nesting as never, "es_forward", { base: 100, spans }))).toEqual([8479999, 8477496, 8482177]);
+    expect(inner).toEqual([8476854, 8479325]);
+    // The outer hold did not leak into the nested call, and the nested one did not leak back.
+    expect(ids(segmentRowForHoldTest(pair, roster, "es_defense", { base: 200, spans }))).toBeNull();
+  });
 });

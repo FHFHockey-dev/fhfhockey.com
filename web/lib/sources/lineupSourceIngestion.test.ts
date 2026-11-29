@@ -292,6 +292,19 @@ Johansson - Hartman - N. Foligno`;
     });
   });
 
+  it("keeps the conjunction in a postgame quote separate from Daniil But", () => {
+    const roster = [
+      { playerId: 8478872, fullName: "Karel Vejmelka", lastName: "Vejmelka" },
+      { playerId: 8484388, fullName: "Daniil But", lastName: "But" },
+    ];
+    const match = (text: string) => matchRosterNamesInTweet(text, roster).matchedPlayerIds;
+    expect(match("Karel Vejmelka has to be better. Don't want to say that about any of our players, but, just, that's the way it is.")).toEqual([8478872]);
+    expect(match("I feel bad for him, but That's on the personal side.")).toEqual([]);
+    expect(match("But starts tonight, but that's the coach's decision.")).toEqual([8484388]);
+    expect(match("Vejmelka, But, and the rest of the team took the ice.")).toEqual([8478872, 8484388]);
+    expect(match("They recalled forward Daniil But from Tucson.")).toEqual([8484388]);
+  });
+
   it("detects keywordless structured lineup blocks with initials and compact separators", () => {
     const text = `Barbashev—Eichel—Dorofeyev
 Howden—Marner—Stone

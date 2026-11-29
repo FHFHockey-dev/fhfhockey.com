@@ -911,6 +911,19 @@ describe("projected unit publishing", () => {
     source.interpretation.events = extractTweetPlayerEvents({ text: "RT @reporter: Norris will play tonight.", players: [{ playerId: 2, fullName: "Josh Norris", lastName: "Norris" }], publishedAt: null });
     expect(publicProjectionReport(source).interpretation.events![0]!.evidence.offsetBasis).toBe("unsanitized_source");
   });
+  it("keeps a legacy goalie warmup on its selected game without assigning a starter or rewriting the saved row", () => {
+    const text = "Karel Vejmelka leads the @utahmammoth out for warmups.";
+    const source = report("warmup", 1, { text, teamId: 68, gameId: 2026020323, date: "2026-11-14", session: null });
+    source.interpretation = { ...source.interpretation, context: "game", units: [], events: [{
+      playerId: 8478872, teamId: 68, playerName: "Karel Vejmelka", kind: "goalie", state: "projected", goalieRole: "starter",
+      observation: "warmup", modality: "observation", availability: "unknown",
+      evidence: { start: 0, end: text.length, text }, timeline: null, timelines: [],
+    }] };
+    const shown = publicProjectionReport(source);
+    expect(shown).toMatchObject({ gameId: 2026020323, interpretation: { events: [{ playerId: 8478872, state: "observed", observation: "warmup" }] } });
+    expect(shown.interpretation.events![0]!.goalieRole).toBeUndefined();
+    expect(source.interpretation.events![0]!.goalieRole).toBe("starter");
+  });
   it("does not let a warmup or hopeful return clear prior injury history", async () => {
     vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
     const lessThan = vi.fn();

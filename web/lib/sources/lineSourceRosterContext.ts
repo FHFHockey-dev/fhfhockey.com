@@ -8,7 +8,7 @@ import { applyPlayerNameAliasesToRosterMap, extractTweetId, fetchPlayerNameAlias
 import { buildTweetSourceProvenance, refreshLinesCccSourceFromPrimaryText, type LinesCccIftttEventInput, type ParsedLinesCccSource } from "./linesCccIngestion";
 import type { RosterNameEntry, TeamDirectoryEntry } from "./lineupSourceIngestion";
 import type { PlayerNameAliasRow } from "./playerNameAliases";
-import { rosterSeasonForDate } from "./playerIdentity";
+import { normalizeIdentityName, positionSlotRole, PROSPECTIVE_PLAYER_ALIAS_SOURCE, rosterSeasonForDate } from "./playerIdentity";
 import { tweetPipelineFlags } from "./tweetInterpretation";
 import { qualifyClubGoalieGraphic } from "./reportedClubGoalieGraphic";
 import { tweetPublicationFromUrl } from "./tweetPublicationTime";
@@ -18,6 +18,7 @@ type SourceContext = {
   rosterByTeam: RosterMap;
   inferenceRosterByTeam?: RosterMap;
   inferencePublishedAt?: string;
+  prospectiveAliases?: PlayerNameAliasRow[];
 };
 
 type Membership = {
@@ -61,6 +62,20 @@ function primaryReport(event: LinesCccIftttEventInput, source?: ParsedLinesCccSo
     publishedAt = tweetPublicationFromUrl(`https://x.com/i/web/status/${id}`);
   }
   return { id, handle: provenance.originalAuthor, publishedAt };
+}
+
+/** Use the selected original status clock. A relay or receipt timestamp cannot open the alias window. */
+function prospectivePublication(event: LinesCccIftttEventInput, source: ParsedLinesCccSource | undefined, report: ReturnType<typeof primaryReport>) {
+  const url = source?.primaryTextSource === "quoted_oembed" ? source.quotedTweetUrl : event.link_to_tweet;
+  const native = timestampMicros(tweetPublicationFromUrl(url ?? null) ?? "");
+  const published = timestampMicros(report.publishedAt ?? "");
+  if (!report.id || !report.handle || extractTweetId(url ?? null) !== report.id
+    || native === null || published === null || native / BigInt(1_000_000) !== published / BigInt(1_000_000)) return null;
+  if (isRelayAccount(report.handle)) {
+    const provenance = buildTweetSourceProvenance(event);
+    if (provenance.provider !== "fxtwitter" || provenance.postKind !== "post") return null;
+  }
+  return native / BigInt(1000) === published / BigInt(1000) ? published : native;
 }
 
 function canInferBeat(handle: string) {
@@ -169,9 +184,53 @@ async function fetchSeason(supabase: any, teamIds: number[], season: number) {
   return { memberships, identities: registered };
 }
 
+function activeMembership(row: Membership, at: number): boolean {
+  return micros(row.start) <= at && (row.end == null || micros(row.end) > at);
+}
+
+function supportsProspectiveAlias(
+  alias: PlayerNameAliasRow, active: Membership[], names: Map<number, DatedName[]>, aliases: PlayerNameAliasRow[], at: number,
+): boolean {
+  const forward = alias.position_group === "F";
+  const match = /^([a-zA-Z]{2,})\. ([a-zA-Z][a-zA-Z'’-]*)$/.exec(alias.alias);
+  if (forward ? !/^\p{L}[\p{L}\p{M}]*$/u.test(alias.alias) : !match) return false;
+  const spelling = normalizeIdentityName(alias.alias);
+  // Recheck the same one-swap evidence after roster changes, including newly arrived namesakes.
+  const forwardSurnames = new Set<string>();
+  if (forward) {
+    for (let index = 1; index < spelling.length; index++) {
+      if (spelling[index - 1] !== spelling[index]) {
+        forwardSurnames.add(spelling.slice(0, index - 1) + spelling[index] + spelling[index - 1] + spelling.slice(index + 1));
+      }
+    }
+  }
+  const fitsForward = (member: Membership) => member.roster && positionSlotRole(member.players.position) === "es_forward"
+    && forwardSurnames.has(normalizeIdentityName(member.players.lastName));
+  const prefix = normalizeIdentityName(match?.[1] ?? "");
+  const surname = normalizeIdentityName(match?.[2] ?? "");
+  const fitsAbbreviation = (member: Membership) => {
+    const firstName = normalizeIdentityName(member.players.fullName).split(" ")[0]!;
+    return member.roster && positionSlotRole(member.players.position) === "es_defense"
+      && firstName.length > prefix.length && firstName.startsWith(prefix)
+      && normalizeIdentityName(member.players.lastName) === surname;
+  };
+  const target = active.filter((member) => member.playerId === alias.player_id);
+  if (!target.some(forward ? fitsForward : fitsAbbreviation)
+    || target.some((member) => member.teamId !== alias.team_id)) return false;
+  return !active.some((member) => {
+    if (member.teamId !== alias.team_id || member.playerId === alias.player_id) return false;
+    return (forward ? normalizeIdentityName(member.players.lastName) === spelling || fitsForward(member) : fitsAbbreviation(member))
+      || normalizeIdentityName(member.players.fullName) === spelling
+      || names.get(member.playerId)?.some((name) => name.availableAt <= at && normalizeIdentityName(name.name) === spelling)
+      || aliases.some((other) => other.source !== PROSPECTIVE_PLAYER_ALIAS_SOURCE && other.player_id === member.playerId
+        && (other.team_id == null || other.team_id === alias.team_id) && micros(other.updated_at) <= at
+        && normalizeIdentityName(other.alias) === spelling);
+  });
+}
+
 function rosterAt(season: Awaited<ReturnType<typeof fetchSeason>>, at: string) {
   const instant = micros(at);
-  const active = season.memberships.filter((row) => micros(row.start) <= instant && (row.end == null || micros(row.end) > instant));
+  const active = season.memberships.filter((row) => activeMembership(row, instant));
   const owners = new Map<number, Set<number>>();
   const latestOfficial = new Map<number, number>();
   for (const row of active) {
@@ -218,8 +277,10 @@ export function createLineSourceRosterContext(supabase: any, teams: TeamDirector
   let legacy: Promise<RosterMap> | undefined;
 
   async function forReport(event: LinesCccIftttEventInput, source?: ParsedLinesCccSource): Promise<SourceContext> {
-    const { publishedAt } = primaryReport(event, source);
-    const key = publishedAt ?? "unknown";
+    const report = primaryReport(event, source);
+    const { publishedAt } = report;
+    const prospectiveAt = prospectivePublication(event, source, report);
+    const key = JSON.stringify([publishedAt, prospectiveAt?.toString()]);
     const existing = contexts.get(key);
     if (existing) return existing;
     if (!teamIds.length) return { rosterByTeam: new Map() };
@@ -228,13 +289,25 @@ export function createLineSourceRosterContext(supabase: any, teams: TeamDirector
     if (publishedAt && Number.isFinite(micros(publishedAt))) {
       const season = rosterSeasonForDate(moment(publishedAt).tz("America/New_York").format("YYYY-MM-DD"));
       if (!seasons.has(season)) seasons.set(season, fetchSeason(supabase, teamIds, season));
-      const { ordinary, inference } = rosterAt(await seasons.get(season)!, publishedAt);
-      const aliasRows: (PlayerNameAliasRow & { updated_at?: string })[] = await aliases;
+      const seasonEvidence = await seasons.get(season)!;
+      const { ordinary, inference } = rosterAt(seasonEvidence, publishedAt);
+      const aliasRows = await aliases;
       const datedAliases = aliasRows.filter((row) => micros(row.updated_at) <= micros(publishedAt));
+      const prospectiveAliases = prospectiveAt === null ? [] : aliasRows.filter((row) => {
+        if (row.source !== PROSPECTIVE_PLAYER_ALIAS_SOURCE || !(row.position_group === "D" || row.position_group === "F")
+          || row.team_id == null) return false;
+        const effectiveAt = timestampMicros(row.created_at ?? "");
+        if (effectiveAt === null || effectiveAt !== timestampMicros(row.updated_at ?? "") || effectiveAt > prospectiveAt) return false;
+        const at = Number(prospectiveAt);
+        const active = seasonEvidence.memberships.filter((member) =>
+          (member.playerId === row.player_id || member.teamId === row.team_id) && activeMembership(member, at));
+        return supportsProspectiveAlias(row, active, seasonEvidence.identities, aliasRows, at);
+      });
       context = {
         rosterByTeam: applyPlayerNameAliasesToRosterMap({ rosterByTeam: ordinary, aliases: datedAliases }),
         inferenceRosterByTeam: applyPlayerNameAliasesToRosterMap({ rosterByTeam: inference, aliases: datedAliases }),
         inferencePublishedAt: publishedAt,
+        ...(prospectiveAliases.length ? { prospectiveAliases } : {}),
       };
     } else {
       // Preserve ordinary explicit name/alias parsing for legacy wrappers without an original publication clock.

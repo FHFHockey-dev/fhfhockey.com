@@ -1,5 +1,5 @@
 import type { RosterNameEntry } from "lib/sources/lineupSourceIngestion";
-import { positionGroupSlotRole } from "lib/sources/playerIdentity";
+import { positionGroupSlotRole, positionSlotRole, PROSPECTIVE_PLAYER_ALIAS_SOURCE, type PlayerSlotRole } from "lib/sources/playerIdentity";
 
 export type PlayerNameAliasRow = {
   alias: string;
@@ -7,6 +7,9 @@ export type PlayerNameAliasRow = {
   team_id: number | null;
   /** F, D or G: the alias applies only in that kind of slot. Null applies everywhere. */
   position_group?: string | null;
+  source?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 };
 
 export function normalizePlayerNameAlias(value: string): string {
@@ -34,6 +37,18 @@ export function buildUnresolvedPlayerNameDedupeKey(args: {
   ].join(":");
 }
 
+/** The caller has proved the report's publication and its subject team. Only the named slot parser gets these names. */
+export function prospectiveSlotRoster(
+  roster: RosterNameEntry[], aliases: PlayerNameAliasRow[], teamId: number, role: PlayerSlotRole,
+): RosterNameEntry[] {
+  return roster.map((entry) => {
+    if (entry.teamId !== teamId || positionSlotRole(entry.position) !== role) return entry;
+    const scoped = aliases.filter((alias) => alias.team_id === teamId && alias.player_id === entry.playerId
+      && positionGroupSlotRole(alias.position_group) === role);
+    return scoped.length ? { ...entry, roleAliases: [...(entry.roleAliases ?? []), ...scoped.map(({ alias }) => ({ alias, role }))] } : entry;
+  });
+}
+
 export function mergePlayerNameAliasesIntoRoster(args: {
   rosterEntries: RosterNameEntry[];
   aliases: PlayerNameAliasRow[];
@@ -43,6 +58,7 @@ export function mergePlayerNameAliasesIntoRoster(args: {
   const roleAliasesByPlayerId = new Map<number, NonNullable<RosterNameEntry["roleAliases"]>>();
 
   for (const alias of args.aliases) {
+    if (alias.source === PROSPECTIVE_PLAYER_ALIAS_SOURCE) continue;
     if (alias.team_id != null && alias.team_id !== args.teamId) continue;
     if (alias.position_group) {
       const role = positionGroupSlotRole(alias.position_group);

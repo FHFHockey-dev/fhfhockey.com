@@ -4,7 +4,7 @@ vi.mock("utils/adminOnlyMiddleware", () => ({ default: (handler: unknown) => han
 vi.mock("lib/cron/withCronJobAudit", () => ({ withCronJobAudit: (handler: unknown) => handler }));
 vi.mock("pages/api/v1/db/tweet-pattern-review", () => ({ syncTweetPatternReviewItems: vi.fn() }));
 
-import handler, { persistAutomatedNewsItem } from "pages/api/v1/db/auto-news-feed-items";
+import handler, { orderNewsOriginalCorrections, persistAutomatedNewsItem } from "pages/api/v1/db/auto-news-feed-items";
 import editor from "pages/api/v1/db/news-feed-items";
 
 vi.mock("lib/sources/automaticNewsWriter", () => ({ writeStarterNews: vi.fn(), writeOrdinaryNews: vi.fn() }));
@@ -78,6 +78,15 @@ function fakeDb(items: Row[], players: Row[] = []) {
   const rpc = vi.fn(() => { throw new Error("The legacy News RPC was called."); });
   return { db: { from, rpc }, writes, tables };
 }
+
+it("orders a correction of an existing card before the insertion of the original it wrongly holds", () => {
+  const earlier = "2121293761414398150", later = "2121297579862618392";
+  const card = (id: string) => candidate({ reviewItemId: id, sourceTweetId: id, sourceUrl: `https://x.com/PensInsideScoop/status/${id}` });
+  const legacy = storedCard({ source_review_item_id: later, original_tweet_id: earlier });
+  const entries = [earlier,later].map(id => ({ row: { id }, candidate: card(id) }));
+  expect(orderNewsOriginalCorrections(entries, new Map([[later,legacy]])).map(entry => entry.row.id)).toEqual([later,earlier]);
+  expect(orderNewsOriginalCorrections(entries, new Map())).toEqual(entries);
+});
 
 const ORIGINAL = "2119866822602494164";
 const metadata = (generatedAt: string) => ({ automation: { source: "tweet_news_phrase_dictionary", generatedAt, confidence: 0.9 } });
@@ -219,6 +228,36 @@ describe("persistAutomatedNewsItem", () => {
       p_players: [{ player_id: 8478009, player_name: "Ilya Sorokin", team_id: 12 }],
       p_review_assignments: [],
     }));
+    expect(writes).toEqual([]);
+  });
+
+  it("credits two independently reported originals separately on the automated path", async () => {
+    vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");
+    const earlier = "2121293761414398150", later = "2121297579862618392";
+    const url = (id: string) => `https://x.com/PensInsideScoop/status/${id}`;
+    const { db, writes } = fakeDb([]);
+    vi.mocked(writeOrdinaryNews).mockResolvedValue({ itemId: "written", action: "inserted" });
+    for (const id of [earlier, later]) {
+      await expect(persist(db, null, candidate({ reviewItemId: id, sourceTweetId: id, sourceUrl: url(id), tweetUrl: url(id) })))
+        .resolves.toMatchObject({ action: "inserted" });
+    }
+    const cards = vi.mocked(writeOrdinaryNews).mock.calls.map(([args]) => (args as { p_card: Row; p_expected_existing: unknown }));
+    expect(cards.map(call => call.p_card.original_tweet_id)).toEqual([earlier, later]);
+    expect(cards.map(call => call.p_card.source_url)).toEqual([url(earlier), url(later)]);
+    expect(cards.map(call => call.p_expected_existing)).toEqual([null, null]);
+    expect(writes).toEqual([]);
+  });
+
+  it("leaves a protected card that holds the wrong original unchanged and returns it for review", async () => {
+    vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");
+    const earlier = "2121293761414398150", later = "2121297579862618392";
+    const url = (id: string) => `https://x.com/PensInsideScoop/status/${id}`;
+    // No automatic-writer marker: the card may carry an editor's decision, so automation must not rewrite it.
+    const legacy = storedCard({ source_review_item_id: later, original_tweet_id: earlier, metadata: {} });
+    const { db, writes } = fakeDb([legacy]);
+    await expect(persist(db, legacy, candidate({ reviewItemId: later, sourceTweetId: later, sourceUrl: url(later), tweetUrl: url(later) })))
+      .resolves.toMatchObject({ itemId: legacy.id, action: "protected_existing" });
+    expect(writeOrdinaryNews).not.toHaveBeenCalled();
     expect(writes).toEqual([]);
   });
 

@@ -99,6 +99,8 @@ export type GameTeamLines = {
   fallback: { gameId: number; date: string; entry: EntryRevision } | null;
   officialPowerPlay?: OfficialPowerPlayObservation[] | null;
   gameTimeDecisionReports?: GameTimeDecisionReport[] | null;
+  lineupEntryReports?: GameTimeDecisionReport[] | null;
+  scratchReports?: (GameTimeDecisionReport & { reason: "healthy" | "unspecified" })[] | null;
   goalieReports?: GameGoalieReport[] | null;
   observations: LineClaim[]; history: LineClaim[]; ppDefaults: PPDecision[];
   unresolved: Array<{ claimId: string; reasons: string[] }>; conflicts: LineConflict[];

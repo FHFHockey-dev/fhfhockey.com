@@ -507,7 +507,7 @@ function findStructuredRosterHitsInLine(
   const normalizedLine = normalizeTeamLabel(line);
   const candidates = rosterEntries
     .flatMap((rosterEntry) =>
-      buildRosterSearchNeedles(rosterEntry).flatMap((needle) => {
+      buildRosterSearchNeedles(rosterEntry, true).flatMap((needle) => {
         const pattern = new RegExp(
           String.raw`(?<![a-z])${escapeRegExp(needle)}(?![a-z])`,
           "g"
@@ -691,7 +691,7 @@ function dedupeNames(names: string[]): string[] {
   return result;
 }
 
-function buildRosterSearchNeedles(rosterEntry: RosterNameEntry): string[] {
+function buildRosterSearchNeedles(rosterEntry: RosterNameEntry, includeSkaterSlotAliases: boolean): string[] {
   const needles = new Set<string>();
   const normalizedFullName = normalizeTeamLabel(rosterEntry.fullName);
   const normalizedLastName = normalizeTeamLabel(rosterEntry.lastName);
@@ -714,8 +714,9 @@ function buildRosterSearchNeedles(rosterEntry: RosterNameEntry): string[] {
   for (const alias of GDT_ALIAS_OVERRIDES[normalizedFullName] ?? []) {
     needles.add(normalizeTeamLabel(alias));
   }
-  for (const alias of [...(rosterEntry.aliases ?? []), ...(rosterEntry.roleAliases ?? []).map((scoped) => scoped.alias)]) {
-    needles.add(normalizeTeamLabel(alias));
+  for (const alias of rosterEntry.aliases ?? []) needles.add(normalizeTeamLabel(alias));
+  for (const { alias, role } of rosterEntry.roleAliases ?? []) {
+    if (includeSkaterSlotAliases || role === "goalie") needles.add(normalizeTeamLabel(alias));
   }
 
   return Array.from(needles.values()).filter(Boolean);
@@ -1122,14 +1123,16 @@ export function findGameDayTweetKeywordHits(text: string): string[] {
 
 export function matchRosterNamesInTweet(
   tweetText: string,
-  rosterEntries: RosterNameEntry[]
+  rosterEntries: RosterNameEntry[],
+  reportedSkaterIds?: ReadonlySet<number>
 ): NameValidationResult {
   const normalizedTweet = normalizeTeamLabel(tweetText);
   const matchedFullNames: string[] = [];
   const matchedLastNames: string[] = [];
 
   for (const rosterEntry of rosterEntries) {
-    const needles = buildRosterSearchNeedles(rosterEntry);
+    // A slot-only spelling can identify a skater in this report once the lineup reader placed that player.
+    const needles = buildRosterSearchNeedles(rosterEntry, reportedSkaterIds?.has(rosterEntry.playerId) === true);
     const normalizedLastName = normalizeTeamLabel(rosterEntry.lastName);
     const matchedSpecificNeedle = needles.find(
       (needle) => needle !== normalizedLastName && identityMentionPresent(normalizedTweet, needle)
@@ -1156,7 +1159,7 @@ export function extractOrderedRosterHitsFromTweet(
   const normalizedTweet = normalizeTeamLabel(tweetText);
   const matches = rosterEntries
     .map((rosterEntry) => {
-      const needles = buildRosterSearchNeedles(rosterEntry);
+      const needles = buildRosterSearchNeedles(rosterEntry, true);
       const indexes = needles
         .map((needle) => normalizedTweet.indexOf(needle))
         .filter((index) => index >= 0);

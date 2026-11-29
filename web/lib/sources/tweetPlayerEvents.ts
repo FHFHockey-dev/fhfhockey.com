@@ -4,8 +4,8 @@ import { lineupReturnCaveat, reportedLineupExpectation } from "./lineupReturnEvi
 import { gameAbsenceFields, reportedGameAbsence, reportedAbsenceDate } from "./reportedGameAbsence";
 import { reportedAbsenceDuration } from "./tweetAbsenceDuration";
 import { bilingualAbsenceBulletin, translatedAbsencePredicate } from "./bilingualAbsenceBulletin";
-import { goalieReportTeamId, reportedGoalieStart, reportedGoalieObservationConfirmation } from "./reportedGoalieStart";
-import { currentStarterHeading, playingTonightSubjects, reportedLineupOmission, withoutLineupOmission } from "./reportedLineupEntry";
+import { directGoalieMatchupStart, firstOffMatchupStart, reportedGoalieStart, continuedStartingNod, qualifyWarmupNetListing, goalieReportTeamId, reportedGoalieObservationConfirmation } from "./reportedGoalieStart";
+import { directSkaterEntry, playingTonightSubjects, currentStarterHeading, reportedLineupOmission, withoutLineupOmission } from "./reportedLineupEntry";
 import type { TweetInitialsEvidence } from "./tweetInterpretation";
 import type { TweetRosterScopedName } from "./tweetNameInference";
 import { teamsInfo } from "lib/teamsInfo";
@@ -152,6 +152,21 @@ function injuryEffectiveDate(text: string, publishedAt: string | null): string |
 const GOALIE_SLOT_AFTER = /^\s*(?:(?:is|will be)\s+)?(?:in (?:net|goal)|(?:will |to )?start(?:s|ing)?\s+(?:in (?:net|goal)|tonight|today|tomorrow|vs\.?|against)\b|gets? the (?:start|nod)|(?:is\s+)?(?:the\s+)?(?:starter|backup)\b|backs? (?:him|her|them) up)/i;
 const GOALIE_SLOT_BEFORE = /\b(?:in (?:net|goal)|starting goal(?:ie|tender)|starter|backup|goalies?)\s*(?:for [^:\n]{1,25})?\s*[:\-–—]?\s*$/i;
 
+/** Some retained readings gave a warmup lead a starter role even though the reporter only described the skate. */
+export function readGoalieWarmup(event: TweetPlayerEvent, source: string): TweetPlayerEvent {
+  if (event?.kind !== "goalie" || event.observation !== "warmup" || event.modality !== "observation" ||
+    !(event.state === "projected" && event.goalieRole === "starter" || event.state === "observed" && !event.goalieRole) ||
+    typeof event.playerName !== "string" || typeof event.evidence?.text !== "string") return event;
+  const excerpt = event.evidence.text;
+  if (event.state === "projected" && (event.claimAnchor || /\b(?:starts?|starting|starter|in (?:net|goal)|gets? the nod)\b/iu.test(excerpt))) return event;
+  const at = source.indexOf(excerpt);
+  const lead = /^(.+?) (?:(?:leads?|led) (?:the )?(?:team|@\w+|[\p{Lu}][\p{L}’'-]*(?: [\p{Lu}][\p{L}’'-]*){0,3}) out|is out) for warm[- ]?ups?(?: (?:in|at) (?:the )?[\p{Lu}][\p{L}’'-]*(?: [\p{Lu}][\p{L}’'-]*)*)?[.!]?$/u.exec(excerpt);
+  const observed = lead && [event.playerName, event.playerName.split(" ").at(-1)].includes(lead[1]) &&
+    at >= 0 && /^(?:RT @\w+:\s*)?$/iu.test(source.slice(0, at).trimStart()) && !/\b(?:correction|retracted|disregard)\b/iu.test(source);
+  const { goalieRole: _role, ...observation } = event;
+  return { ...observation, state: observed ? "observed" : "unknown" };
+}
+
 type ResolvedGoalieMention = { player: PlayerIdentity; start: number; end: number; basis: string };
 
 /** A period change gives each goalie a participation observation under the same source sentence. */
@@ -178,6 +193,9 @@ function periodGoalieChange(text: string, mentions: ResolvedGoalieMention[]) {
 
 export function extractTweetPlayerEvents(args: {
   text: string; players: PlayerIdentity[]; publishedAt: string | null;
+  publicationRoster?: boolean;
+  verifiedGoalieRepost?: boolean;
+  verifiedFirstOffDate?: string | null;
   priorStatus?: Map<number, "injured" | "healthy">;
   reviewSpans?: readonly { start: number; end: number }[];
   uniqueInitials?: readonly TweetInitialsEvidence[];
@@ -288,13 +306,23 @@ export function extractTweetPlayerEvents(args: {
     const preservesReturnHedge = lineupReturnCaveat(args.text.slice(mentionEnd, nextMention).split(/[.!?;\n]/, 1)[0]!, clausePrefix) === "tentative";
     const injuredReplacement = /\b(?:draws?|comes?) (?:back )?into the line[ -]?up for the injured\s*$/i.test(clausePrefix)
       ? clausePrefix.match(/\binjured(?=\s*$)/i) : null;
-    const credit = claimAware && player.position === "G" && first === last ? reportedGoalieStart(args.text, start, mentionEnd) : null;
+    const firstOffStart = args.verifiedFirstOffDate && args.publicationRoster && basis === "full_name" && player.position === "G" && first === last
+      ? firstOffMatchupStart(args.text, start, mentionEnd) : null;
+    const credit = (claimAware || args.publicationRoster) && player.position === "G" && first === last
+      ? firstOffStart ?? reportedGoalieStart(args.text, start, mentionEnd) ?? (args.publicationRoster && basis === "full_name"
+        ? directGoalieMatchupStart(args.text, start, mentionEnd, args.verifiedGoalieRepost === true) : null) : null;
     const creditedGame = credit?.teamId != null ? args.creditedGameIds?.get(credit.teamId) : null;
     const sides = args.gameTeamIds ?? (creditedGame != null && args.creditedGameIds
       ? [...args.creditedGameIds].filter(([, game]) => game === creditedGame).map(([id]) => id) : []);
     const creditedMatchup = credit?.teamId != null && credit.teamId === player.teamId && credit.opponentId != null && credit.opponentId !== player.teamId
       && sides.length === 2 && sides.includes(credit.opponentId) && sides.includes(credit.teamId);
-    const evidenceStart = creditedMatchup ? credit.evidence.start : legacyPrefixQualified || preservesReturnHedge ? start - clausePrefix.length
+    // A coach confirming a start against a named opponent cannot supply even a
+    // projected starter for a different or unverified matchup.
+    if (credit?.teamId != null && credit.opponentId != null && !creditedMatchup) return [];
+    const startingNod = player.position === "G" && first === last && basis === "full_name" && player.teamId
+      && args.publishedAt && Number.isFinite(Date.parse(args.publishedAt)) && args.creditedGameIds?.get(player.teamId)
+      ? continuedStartingNod(args.text, start, mentionEnd, player.teamId) : null;
+    const evidenceStart = startingNod ? startingNod.evidence.start : creditedMatchup ? credit.evidence.start : legacyPrefixQualified || preservesReturnHedge ? start - clausePrefix.length
       : injuredReplacement ? start - clausePrefix.length + injuredReplacement.index!
       : newQualifier ? start - clausePrefix.length + newQualifier.index! : start;
     // A sentence boundary also stops evidence before an unresolved subject.
@@ -314,7 +342,7 @@ export function extractTweetPlayerEvents(args: {
       ? reportedGoalieObservationConfirmation(args.text, { start, end: mentionEnd, text: args.text.slice(start, mentionEnd) }, player.teamId, args.publishedAt, args.gameTeamIds) : null;
     // A dated away observation can preserve an authored reading even before game binding.
     const continuation = args.gameTeamIds?.length === 2 || startReading?.printedWeekday ? startReading : null;
-    const end = creditedMatchup ? credit.evidence.end : weekdayMatchup ? mentionEnd + weekdayMatchup.length
+    const end = startingNod ? startingNod.evidence.end : creditedMatchup ? credit.evidence.end : weekdayMatchup ? mentionEnd + weekdayMatchup.length
       : continuation ? continuation.evidence.end : boundary < 0 ? nextMention : mentionEnd + boundary;
     const text = args.text.slice(evidenceStart, end).trimEnd();
     const evidence = { start: evidenceStart, end: evidenceStart + text.length, text };
@@ -326,7 +354,7 @@ export function extractTweetPlayerEvents(args: {
         evidence: goalieChange.evidence, timeline: null, timelines: [], availability: "unknown" });
     }
     const periodStart = /^\s+(?:to |will )?starts? (?:the )?(?:second|third|2nd|3rd) (?:period|frame)\b/iu.test(args.text.slice(mentionEnd));
-    const observation = continuation ? undefined : /\bfirst (?:goalie|goaltender) off|\bfirst off\b/i.test(text) ? "first_off" as const
+    const observation = continuation || creditedMatchup && firstOffStart ? undefined : /\bfirst (?:goalie|goaltender) off|\bfirst off\b/i.test(text) ? "first_off" as const
       : /\bleads?\b[^.;\n]*\bout(?: for warmups)?\b|\bout for warmups\b/i.test(text) ? "warmup" as const : undefined;
     if (player.position === "G" && !periodStart && (continuation || observation || (/\b(starts?|starting|starter|in net|in goal|backs? (?:him|her|them) up|backup|gets the nod|first off)\b/i.test(text) || (/\bconfirmed\b/i.test(text) && !/\b(injur\w*|out|surgery|return\w*)\b/i.test(text))))) {
       const suffix = args.text.slice(mentions[last]!.end, evidence.end);
@@ -344,7 +372,7 @@ export function extractTweetPlayerEvents(args: {
       const historical = /\b(yesterday|last (?:night|game|season|week)|this season)\b/i.test(text)
         && !/\b(tonight|today|tomorrow|this (?:afternoon|evening))\b/i.test(text);
       const directAnnouncement = claimAware && first === last && hasDirectStartAnnouncement(args.text, start, mentionEnd);
-      const affirmative = Boolean(creditedMatchup || continuation || weekdayMatchup || directAnnouncement) || /\b(confirmed|starting goal(?:ie|tender))\b/i.test(clausePrefix)
+      const affirmative = Boolean(startingNod || creditedMatchup || continuation || weekdayMatchup || directAnnouncement) || /\b(confirmed|starting goal(?:ie|tender))\b/i.test(clausePrefix)
         || /^\s*(?:(?:will|to)\s+start\b|(?:(?:is|will be)\s+)?(?:starting|(?:the\s+)?starter|in (?:net|goal))\b|gets? the (?:start|nod)\b|backs? (?:him|her|them) up\b|(?:is\s+)?(?:the\s+)?backup\b|confirmed\b|starts?(?:\s+in (?:net|goal)\b|\s+(?:tonight|today|tomorrow|this (?:afternoon|evening))\b|(?=\s*(?:[.!?]|$))))/i.test(predicate);
       const subject = mentions[index]!;
       const explicitDay = first === last ? readGoalieStartDay(args.text,
@@ -355,9 +383,11 @@ export function extractTweetPlayerEvents(args: {
         : /\b(likely|probable|first off)\b/i.test(text) ? "likely" : affirmative || explicitDay?.date ? "confirmed" : "projected";
       events.push({ playerId: player.playerId, playerName: player.fullName, kind: "goalie", state,
         ...(continuation ? { goalieObservationContinuation: true as const } : {}),
-        ...((creditedMatchup || continuation) && args.includeClaimAnchors ? { claimAnchor: {
+        ...(startingNod ? { claimAnchor: {
+          subjectSpan: { start, end: mentionEnd, text: args.text.slice(start, mentionEnd) }, predicateSpan: startingNod.predicate,
+        } } : {}), ...((creditedMatchup || continuation) && (args.includeClaimAnchors || firstOffStart) ? { claimAnchor: {
           subjectSpan: { start, end: mentionEnd, text: args.text.slice(start, mentionEnd) }, predicateSpan: continuation?.predicate ?? credit!.predicate,
-        } } : {}), ...(scheduledStart && !wrongDay && !wrongMatchup && publication
+        } } : {}), ...(firstOffStart ? { effectiveDate: args.verifiedFirstOffDate } : {}), ...(scheduledStart && !wrongDay && !wrongMatchup && publication
         ? { effectiveDate: weekdayMatchup?.date ?? publication.toLocaleDateString("en-CA", { timeZone: "America/New_York" }) } : {}), goalieRole: /\b(backs? (?:him|her|them) up|backup)\b/i.test(text) ? "backup" : "starter", observation, evidence, timeline: null, timelines: [], availability: state === "ruled_out" ? "out" : "unknown" });
     }
     const hasInjuryContext = events.length === 0 || /\b(injur\w*|surgery|recover\w*|re[ -]?evaluat\w*|setback)\b/i.test(text) || args.priorStatus?.get(player.playerId) === "injured";
@@ -373,6 +403,8 @@ export function extractTweetPlayerEvents(args: {
     const decision = claimAware && first === last && player.teamId && args.publishedAt
       ? reportedGameTimeDecision(args.text, start, mentionEnd) : null;
     const expectation = !preservesReturnHedge && first === last ? reportedLineupExpectation(args.text, start, mentionEnd) : null;
+    const entry = basis === "full_name" && player.position && player.position !== "G" && args.publishedAt
+      ? directSkaterEntry(args.text, player.fullName, player.teamId) : null;
     const omission = first === last && player.position !== "G" && player.teamId && args.publishedAt
       ? reportedLineupOmission(args.text, start, mentionEnd) : null;
     // These phrases name roster transactions. Keep the original evidence available for any separate medical statement.
@@ -392,6 +424,10 @@ export function extractTweetPlayerEvents(args: {
       && !/\b(?:practice return|correction|corrected|disregard|hypothetical|tomorrow)\b|\?/iu.test(args.text)) {
       events.push({ playerId: player.playerId, playerName: player.fullName, kind: "participation", state: "will_play",
         modality: "affirmative", availability: "available", availabilityScope: "unspecified", evidence, timeline: null, timelines: [] });
+    } else if (entry && entry.subjectSpan.start === start && entry.subjectSpan.end === mentionEnd) {
+      if (args.publicationRoster) events.push({ playerId: player.playerId, playerName: player.fullName, kind: "participation", state: "will_play", availabilityScope: "game",
+        modality: "affirmative", availability: "available", timeline: null, timelines: [], evidence: entry.evidence,
+        claimAnchor: { subjectSpan: entry.subjectSpan, predicateSpan: entry.predicateSpan } });
     } else if (expectation) {
       const { status, evidence, subjectSpan, predicateSpan } = expectation;
       events.push({ playerId: player.playerId, playerName: player.fullName,
@@ -463,7 +499,7 @@ export function extractTweetPlayerEvents(args: {
       if (initials) event.uniqueInitials = initials;
       event.times ??= { observation: args.publishedAt, reference: event.timeline?.targetDate ?? null, applicability: "unresolved" };
     }
-    return events;
+    return events.map(event => qualifyWarmupNetListing(event, args.text));
   });
   for (const playerId of new Set(extracted.map((event) => event.playerId))) {
     const claims = extracted.filter((event) => event.playerId === playerId && (event.kind === "injury" || (event.kind === "participation" && (event.state === "will_play" || event.state === "ruled_out"))));
@@ -478,5 +514,5 @@ export function extractTweetPlayerEvents(args: {
       event.availability = "uncertain"; event.state = "unknown"; event.reviewReason = "conflicting_claims";
     }
   }
-  return extracted;
+  return extracted.map(event => readGoalieWarmup(event, args.text));
 }

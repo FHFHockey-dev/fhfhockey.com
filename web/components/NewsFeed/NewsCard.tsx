@@ -1,3 +1,4 @@
+import { scratchLabel } from "lib/sources/reportedScratch";
 import { useEffect, useId, useState, type CSSProperties } from "react";
 import Image from "next/legacy/image";
 
@@ -37,8 +38,12 @@ type NewsCardProps = {
     | "published_at"
     | "source_posted_at"
     | "lineup_matchup"
+    | "reported_unbound_pp"
+    | "reported_in_game_pp"
+    | "reported_pp_matchup"
     | "reported_lineup_entries"
     | "reported_roster_moves"
+    | "reported_scratches"
     | "created_at"
     | "card_status"
     | "metadata"
@@ -232,13 +237,17 @@ export default function NewsCard({
   const lineup = isLineupNewsCategory(item.category, item.subcategory)
     // Only the internal review editor (which owns the goalie-slot handler) previews its own draft lineup.
     ? readNewsLineupPresentation({ metadata: item.metadata, subcategory: item.subcategory, teamId: item.team_id ?? null,
-        reviewDraft: Boolean(onLineupGoalieSlotClick) })
+        reviewDraft: Boolean(onLineupGoalieSlotClick), reportedUnboundPP: item.reported_unbound_pp, reportedInGamePP: item.reported_in_game_pp,
+        sourceUrl: item.source_url })
     : null;
   const presentation = getPublicNewsClaimPresentation(item);
   const entries = item.reported_lineup_entries ?? [];
   const playerChips = presentation.claims.flatMap((claim, index) =>
     claim.kind === "participation" && entries.some(entry => entry.playerId === claim.playerId && entry.evidence.start === claim.evidence.start)
       ? [] : [{ playerId: claim.playerId, playerName: claim.playerName, label: formatNewsClaimLabel(claim, item, presentation.claims[index + 1]) }]);
+  for (const scratch of item.reported_scratches ?? []) {
+    playerChips.push({ playerId: scratch.playerId, playerName: scratch.playerName, label: scratchLabel(scratch.reason) });
+  }
   for (const move of item.reported_roster_moves ?? []) {
     const chip = playerChips.find(c => c.playerId === move.playerId);
     const label = clubRosterMoveLabel(move);
@@ -264,7 +273,8 @@ export default function NewsCard({
   const teamLabel = team.abbreviation ?? item.team_abbreviation ?? "NHL";
   const HeadlineTag = rail ? "h3" : "h2";
   const railHeadline = details || originalHeadline || "News update";
-  const railDetail = lineup ?
+  const reportedPowerPlayPassage = item.reported_in_game_pp?.length ? details : null;
+  const railDetail = lineup && !reportedPowerPlayPassage ?
     [
       sanitizeRailText(item.blurb),
       originalHeadline,
@@ -356,6 +366,7 @@ export default function NewsCard({
               mini={rail}
               onGoalieSlotClick={onLineupGoalieSlotClick}
             />
+            {reportedPowerPlayPassage && <p className={styles.reportedPassage}>{reportedPowerPlayPassage}</p>}
           </div>
         ) : null}
 
@@ -395,6 +406,7 @@ export default function NewsCard({
         ) : null}
 
         <div className={styles.footer}>
+          {item.reported_pp_matchup && <span>Intake game link · {item.reported_pp_matchup.opponent} · {item.reported_pp_matchup.gameId}</span>}
           {item.source_posted_at ? (
             <time dateTime={item.source_posted_at} title={`${formatDate(item.source_posted_at)} ET`}>Source posted {formatNewsFanTime(item.source_posted_at, now)}</time>
           ) : null}

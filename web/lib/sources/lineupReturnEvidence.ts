@@ -1,3 +1,4 @@
+import { directSkaterEntry } from "./reportedLineupEntry";
 import type { TweetPlayerEvent } from "./tweetPlayerEvents";
 
 /** Limits on an announced return that must survive clipping a report to a player's clause. */
@@ -36,6 +37,8 @@ export function reportedLineupExpectation(text: string, start: number, end: numb
 /** Re-read a stored affirmative claim against its source before displaying it. */
 export function qualifyStoredReturn(event: TweetPlayerEvent, source: string) {
   if (event.kind !== "injury" || event.state !== "confirmed_return") return event;
+  const entry = directSkaterEntry(source, event.playerName, event.teamId);
+  if (entry && event.evidence?.text?.startsWith(entry.evidence.text + " and will play alongside")) return null;
   const excerpt = event.evidence?.text;
   if (!excerpt || !event.playerName) return event;
   const subject = event.claimAnchor?.subjectSpan;

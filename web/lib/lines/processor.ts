@@ -5,6 +5,7 @@ import type { ParsedLinesCccSource } from "lib/sources/linesCccIngestion";
 import { projectionReportFromSource } from "lib/sources/tweetProjectionStorage";
 import type { PlayerIdentity } from "lib/sources/playerIdentity";
 import { observeLineGame } from "./gameState";
+import { PROSPECTIVE_PLAYER_ALIAS_SOURCE } from "lib/sources/playerIdentity";
 import { resolveEventUnit, type ApprovedEventAlias, type EventMembership } from "./identity";
 import { claimsFromReport, relationshipClaimKey, type LineEvidenceContext } from "./sourceClaims";
 import { produceLineEvidence, WARMUP_MATCHUP, type PPSwap } from "./decisions";
@@ -68,19 +69,19 @@ export async function processLineSnapshotEvidence(supabase: any, sources: Parsed
     // Names the parser could not resolve can still match an approved alias, never a fuzzy guess.
     const unresolvedNames = [...new Set(changes.flatMap((change) => change.unresolved.map((item) => item.text)))];
     if (unresolvedNames.length) {
-      const rows = await fetchAllSupabasePages<any>(({ from, to }) => supabase.from("lineup_player_name_aliases").select("alias,player_id").in("alias", unresolvedNames).order("player_id").order("alias").range(from, to));
-      for (const row of rows) if (!ids.includes(row.player_id)) ids.push(row.player_id);
+      const rows = await fetchAllSupabasePages<any>(({ from, to }) => supabase.from("lineup_player_name_aliases").select("alias,player_id,source").in("alias", unresolvedNames).order("player_id").order("alias").range(from, to));
+      for (const row of rows) if (row.source !== PROSPECTIVE_PLAYER_ALIAS_SOURCE && !ids.includes(row.player_id)) ids.push(row.player_id);
     }
     let playerDirectory: PlayerIdentity[] = [], memberships: EventMembership[] = [], aliases: ApprovedEventAlias[] = [];
     if (ids.length) {
       const [rosters, directory, approved] = await Promise.all([
         fetchAllSupabasePages<any>(({ from, to }) => supabase.from("rosters").select("playerId,teamId,seasonId,created_at,ended_at").in("playerId", ids).order("playerId").order("teamId").order("created_at").range(from, to)),
         fetchAllSupabasePages<any>(({ from, to }) => supabase.from("players").select("id,fullName,lastName,position").in("id", ids).order("id").range(from, to)),
-        fetchAllSupabasePages<any>(({ from, to }) => supabase.from("lineup_player_name_aliases").select("alias,player_id,created_at,updated_at").in("player_id", ids).order("player_id").order("alias").range(from, to)),
+        fetchAllSupabasePages<any>(({ from, to }) => supabase.from("lineup_player_name_aliases").select("alias,player_id,created_at,updated_at,source").in("player_id", ids).order("player_id").order("alias").range(from, to)),
       ]);
       playerDirectory = directory.map((row) => ({ playerId: row.id, fullName: row.fullName, lastName: row.lastName, position: row.position }));
       memberships = rosters.map((row) => ({ playerId: row.playerId, teamId: row.teamId, seasonId: row.seasonId, from: row.created_at, until: row.ended_at, evidenceId: `roster:${row.playerId}:${row.teamId}:${row.created_at}:${row.ended_at ?? "open"}` }));
-      aliases = approved.map((row) => ({ raw: row.alias, playerId: row.player_id, approvedAt: row.created_at, revisedAt: row.updated_at, evidenceId: `approved_alias:${row.player_id}:${row.alias}:${row.created_at}` }));
+      aliases = approved.filter((row) => row.source !== PROSPECTIVE_PLAYER_ALIAS_SOURCE).map((row) => ({ raw: row.alias, playerId: row.player_id, approvedAt: row.created_at, revisedAt: row.updated_at, evidenceId: `approved_alias:${row.player_id}:${row.alias}:${row.created_at}` }));
     }
     const claims: LineClaim[] = [];
     for (const { source, report: candidate } of relevant) {

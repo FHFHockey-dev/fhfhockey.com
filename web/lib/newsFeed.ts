@@ -1,3 +1,6 @@
+import { unboundPowerPlayPersonnel } from "lib/sources/reportedPowerPlay";
+import { buildTweetPatternReviewText } from "./sources/tweetPatternReview";
+import { reportedScratchOccurrences, selectReportedScratches, type ReportedScratch } from "./sources/reportedScratch";
 import { verifiedGameTimeDecision } from "./sources/reportedGameTimeDecision";
 import { pendingNewsAssignments, readTweetNewsRosterEvidence } from "./sources/tweetNewsRosterEvidence";
 import { clubRosterMoveLabel, hasMixedMedicalMoves, isStandaloneLoan, selectClubRosterMoves } from "./sources/reportedClubRosterMoves";
@@ -9,13 +12,14 @@ import { tweetPublicationFromUrl } from "./sources/tweetPublicationTime";
 import { lineupReturnCaveat, qualifyStoredReturn, reportedLineupExpectation } from "./sources/lineupReturnEvidence";
 import { reportedGameAbsence, reportedAbsenceDate } from "./sources/reportedGameAbsence";
 import { reportedAbsenceDuration } from "./sources/tweetAbsenceDuration";
+import { qualifyWarmupNetListing, truncatedGoalieProjection } from "./sources/reportedGoalieStart";
 import { bilingualRosterPosition, bulletinFitsMatchup, pairedEventStatus, readBilingualGameReport } from "./sources/bilingualGameReport";
 import { bilingualAbsenceBulletin } from "./sources/bilingualAbsenceBulletin";
-import { expectedLineupBulletin, playingTonightSubjects } from "./sources/reportedLineupEntry";
+import { datedSkaterEntries, entryFromBilingualPair, expectedLineupBulletin, playingTonightSubjects } from "./sources/reportedLineupEntry";
 import { publishedLineupGameId, selectPublishedNewsLineup, selectReportedLineupEntries, selectReportedGameAbsences, type NewsMatchup, type NewsLineupGame } from "./newsLineupRead";
 import { getTeamMetaByAbbr } from "lib/dashboard/teamMetadata";
-import type { TweetPlayerEvent } from "lib/sources/tweetPlayerEvents";
-import type { TweetInterpretation } from "lib/sources/tweetInterpretation";
+import { readGoalieWarmup, type TweetPlayerEvent } from "lib/sources/tweetPlayerEvents";
+import { detectTweetLineContext, type TweetInterpretation } from "lib/sources/tweetInterpretation";
 
 export type NewsFeedItemPlayer = {
   id: string;
@@ -54,6 +58,10 @@ export type NewsFeedItem = NewsFeedItemRow & {
   source_posted_at?: string | null;
   lineup_matchup?: NewsMatchup | null;
   reported_game_absences?: ReturnType<typeof selectReportedGameAbsences>;
+  reported_unbound_pp?: ReturnType<typeof unboundPowerPlayPersonnel>;
+  reported_in_game_pp?: ReturnType<typeof unboundPowerPlayPersonnel>;
+  reported_pp_matchup?: NewsMatchup;
+  reported_scratches?: ReportedScratch[];
   reported_roster_moves?: ReturnType<typeof selectClubRosterMoves>;
   reported_lineup_entries?: ReturnType<typeof selectReportedLineupEntries>;
 };
@@ -107,14 +115,17 @@ function matchesAccentedSubject(event: TweetPlayerEvent, name: string, postedAt:
 
 export function getPublicNewsClaimPresentation(
   item: Pick<NewsFeedItem, "headline" | "blurb" | "metadata" | "source_attribution"> &
-    Partial<Pick<NewsFeedItem, "reported_game_absences" | "source_url" | "source_posted_at" | "source_tweet_id">> & { players?: Array<Partial<NewsFeedItemPlayer>> | null },
+    Partial<Pick<NewsFeedItem, "reported_game_absences" | "source_url" | "source_posted_at" | "source_tweet_id" |
+      "source_account" | "source_label" | "tweet_url">> & { players?: Array<Partial<NewsFeedItemPlayer>> | null },
 ) {
   const interpretation = item.metadata?.interpretation as Record<string, unknown> | undefined;
   const storedEvents = interpretation?.events;
-  const events = Array.isArray(storedEvents) ? storedEvents.filter(event => !hasNonPlayerSubject(event, item.blurb ?? "")) : storedEvents;
+  const events = Array.isArray(storedEvents) ? storedEvents.filter(event => !hasNonPlayerSubject(event, item.blurb ?? "")
+    && !truncatedGoalieProjection(event, item.blurb ?? "")) : storedEvents;
   const unresolved = interpretation?.unresolved;
   const sourceText = claimText(item.blurb);
   const claims: TweetPlayerEvent[] = [];
+  let unresolvedReason: string | null = null;
   const unverified = { headline: "Source report", claims: [] as TweetPlayerEvent[], unresolvedReason: "Subject-to-claim evidence unavailable" as string | null };
   // No interpretation: nothing was checked, so no claim and no "couldn't verify" line.
   if (!interpretation || typeof interpretation !== "object") return { ...unverified, unresolvedReason: null };
@@ -153,8 +164,14 @@ export function getPublicNewsClaimPresentation(
       nameKey(claimSurname(sanitizePublicNewsText(other.name)) ?? "") === nameKey(surname));
   };
   for (const candidate of events) {
-    const event = candidate as TweetPlayerEvent | null;
-    const states = event?.kind === "goalie" ? ["projected", "likely", "confirmed", "ruled_out"]
+    const event = candidate == null ? null : readGoalieWarmup(candidate, item.blurb ?? "");
+    if (event?.kind === "goalie" && event.state === "unknown" && event.observation === "warmup" && !event.goalieRole) {
+      unresolvedReason = "Warmup participation unverified";
+      continue;
+    }
+    const observedGoalie = event?.kind === "goalie" && event.state === "observed" && event.observation === "warmup"
+      && event.modality === "observation" && !event.goalieRole && event.availability === "unknown";
+    const states = observedGoalie ? ["observed"] : event?.kind === "goalie" ? ["projected", "likely", "confirmed", "ruled_out"]
       : event?.kind === "injury" ? ["new_injury", "ongoing", "setback", "possible_return", "confirmed_return", "unknown"]
       : event?.kind === "participation" ? ["observed", "projected", "will_play", "ruled_out", "game_time_decision"] : [];
     if (!event || !Number.isSafeInteger(event.playerId) || event.playerId <= 0 ||
@@ -168,6 +185,16 @@ export function getPublicNewsClaimPresentation(
       (["confirmed", "confirmed_return"].includes(event.state) && event.modality !== "affirmative")) {
       return unverified;
     }
+    if (event.kind === "goalie" && (event.goalieRole === "starter" || observedGoalie) && event.state !== "ruled_out") {
+      const source = resolvePublicNewsSourceDecision({ item: { source_account: null, source_label: null, source_url: null, tweet_url: null, ...item } });
+      const originalTime = tweetPublicationFromUrl(source.url);
+      // The carrier's words can name a starter while the linked club post says something else.
+      if (!originalTime || ((source.basis === "quote" || event.times?.observation != null) &&
+        !sameReportSecond(event.times?.observation, originalTime))) {
+        unresolvedReason = observedGoalie ? "Original warmup report unavailable" : "Original starter report unavailable";
+        continue;
+      }
+    }
     if (event.state === "game_time_decision" && (item.source_attribution?.state !== "resolved"
       || !sameReportSecond(event.times?.observation, item.source_posted_at)
       || !verifiedGameTimeDecision(event, item.blurb ?? "", true))) continue;
@@ -179,6 +206,7 @@ export function getPublicNewsClaimPresentation(
         || event.claimAnchor?.subjectSpan.text !== pair.name || event.claimAnchor?.predicateSpan.text !== pair.english.predicate.text) return unverified;
     } else if (event.kind === "participation" && event.state === "ruled_out") return unverified;
     else if (event.kind === "participation" && event.state === "will_play") {
+      if (/^(?:is in|draws in tonight)$/iu.test(event.claimAnchor?.predicateSpan.text ?? "")) continue;
       const subjects = playingTonightSubjects(event.evidence.text, event.teamId);
       const identifies = (subject: string, name: string) => subject === name || subject === claimSurname(name);
       if (event.availabilityScope !== "game" || event.modality !== "affirmative" || event.availability !== "available" || event.observation
@@ -252,7 +280,7 @@ export function getPublicNewsClaimPresentation(
   return {
     headline: claims.length === 1 ? `${claims[0].playerName} source report` : "Source report",
     claims,
-    unresolvedReason: null,
+    unresolvedReason,
   };
 }
 
@@ -681,10 +709,15 @@ export function sanitizePublicNewsFeedItem(
   provenance?: NewsFeedSourceProvenance | null,
 ): NewsFeedItem {
   const source = resolvePublicNewsSourceDecision({ item, provenance });
+  const retained = item.metadata?.interpretation as Partial<TweetInterpretation> | undefined;
+  const events = Array.isArray(retained?.events) ? retained.events.map(event => readGoalieWarmup(event, item.blurb ?? "")) : undefined;
+  const warmupOnly = item.category === "GOALIE START" && item.subcategory === "EXPECTED STARTER" && events?.length &&
+    events.every(event => event?.kind === "goalie" && event.observation === "warmup" && !event.goalieRole);
   return {
     ...item,
+    ...(warmupOnly ? { category: "OTHER", subcategory: null } : {}),
     source_attribution: source,
-    headline: sanitizePublicNewsText(item.headline),
+    headline: warmupOnly ? "Warmup report" : sanitizePublicNewsText(item.headline),
     blurb: sanitizePublicNewsText(item.blurb),
     source_label: source.displayName,
     source_account: source.account,
@@ -692,7 +725,7 @@ export function sanitizePublicNewsFeedItem(
     tweet_url: source.url,
     // Raw ingest lineage remains in storage, never in the public display DTO.
     metadata: sanitizePublicMetadataValue(item.metadata ? {
-      interpretation: item.metadata.interpretation,
+      interpretation: events ? { ...retained, events } : item.metadata.interpretation,
       // Validated at render; raw text-split lineupCard strings never reach the public DTO.
       newsLineup: item.metadata.newsLineup,
       automation: item.metadata.automation && typeof item.metadata.automation === "object"
@@ -755,13 +788,46 @@ function retainReviewedBilingualEvents(item: NewsFeedItemRow, publicItem: NewsFe
     if (!e?.translatedEvidence) return true;
     const players = evidence?.players.filter(p => p.fullName === e.playerName);
     const pair = paired && paired.pairs.find(p => p.name === e.playerName);
-    return allowed && pair && e.effectiveDate === game.date && e.teamId === team
+    const verified = allowed && pair && e.effectiveDate === game.date && e.teamId === team
       && players?.length === 1 && players[0]!.id === e.playerId && players[0]!.team_id === team
       && bilingualRosterPosition(pair, [players[0]!.position ?? ""])
       && pair.english.subject.start === e.claimAnchor?.subjectSpan.start && pair.english.predicate.start === e.claimAnchor?.predicateSpan.start
       && pair.french.evidence.start === e.translatedEvidence.start && pair.french.evidence.text === e.translatedEvidence.text
       && ![pair.french, pair.english].some(c => evidence!.reviewSpans.some(r => r.start < c.subject.end && c.subject.start < r.end));
+    if (verified && pair && players?.[0]?.position && players[0].position !== "G") {
+      const entry = entryFromBilingualPair(e, pair);
+      if (entry) (publicItem.reported_lineup_entries ??= []).push(entry);
+    }
+    return verified;
   });
+}
+
+const hasNumberedPowerPlay = (text: string) => /\bPP[ \t]*[12](?=[:)\s]|$)/i.test(text);
+const hasLineupAvailabilityText = (text: string) => /\bscratch(?:ed|es)?\b|\bis in(?=[.!]|\s*$)|\bdraws in tonight\b/iu.test(text);
+
+function cardAvailabilityRoster(item: NewsFeedItemRow, review: NewsFeedSourceProvenance | null, card: NewsFeedItem, allowPPRepost = false) {
+  if (!review || !card.source_url || card.source_attribution?.state !== "resolved" || !pendingNewsAssignments(item.metadata, review)
+    || !item.team_id || !(hasLineupAvailabilityText(item.blurb) || hasNumberedPowerPlay(item.blurb))) return null;
+  const roster = readTweetNewsRosterEvidence({ metadata: review.metadata ?? null, parser_filter_status: review.parser_filter_status ?? null,
+    raw_text: review.raw_text ?? null, enriched_text: review.enriched_text ?? null, quoted_text: review.quoted_text ?? null });
+  const url = roster?.source === "quoted" ? review.quoted_tweet_url : review.source_url;
+  const generatedReview = buildTweetPatternReviewText({ rawText: review.raw_text, enrichedText: review.enriched_text,
+    quotedRawText: review.quoted_text, primaryTextSource: typeof review.metadata?.primaryTextSource === "string" ? review.metadata.primaryTextSource : null });
+  const savedAssignments = (item.metadata?.automation as { rosterReportAssignments?: unknown[] } | null)?.rosterReportAssignments;
+  if (savedAssignments?.length && !review.review_assignments?.length) return null;
+  const originalId = parseTweetUrl(url).tweetId;
+  const carrierId = parseTweetUrl(review.tweet_url ?? review.source_url).tweetId;
+  // The review writer can retain the longer, original RT wrapper while oEmbed drops blank lines.
+  const wrapper = allowPPRepost && roster?.source === "wrapper" && review.metadata?.primaryTextSource === "wrapper_oembed"
+    && !review.quoted_text && !review.quoted_tweet_url && review.review_text === review.raw_text
+    ? /^RT @([A-Za-z0-9_]{1,15}):[ \t]+([\s\S]+)$/.exec(review.raw_text ?? "") : null;
+  const sameRepost = wrapper && wrapper[1]!.toLowerCase() === parseTweetUrl(card.source_url).handle?.toLowerCase()
+    && wrapper[2]!.trim().replace(/\r?\n(?:[ \t]*\r?\n)+/g, "\n") === roster?.text;
+  if (!roster?.publishedAt || !originalId || card.source_url !== url
+    || !(item.source_tweet_id === originalId || roster.source === "quoted" && carrierId === item.source_tweet_id)
+    || !sameReportSecond(roster.publishedAt, card.source_posted_at) || (review.review_text && review.review_text.trim() !== roster.text && review.review_text !== generatedReview && !sameRepost)
+    || sanitizePublicNewsText(newsReportBlurb(roster.text)) !== sanitizePublicNewsText(item.blurb)) return null;
+  return roster;
 }
 
 function readCardRosterMoves(item: Pick<NewsFeedItem, "blurb" | "source_tweet_id" | "team_id" | "metadata">,
@@ -837,6 +903,7 @@ export function formatNewsClaimLabel(claim: {
   if (missed) return `Out ${missed.relative} · day-to-day`;
   let label = NEWS_CLAIM_STATE_LABELS[claim.kind]?.[claim.state] ?? formatNewsFeedLabel(claim.state);
   if (claim.kind === "goalie" && claim.goalieRole !== "starter") {
+    if (claim.state === "observed" && claim.observation === "warmup") return "In warmups";
     // Older interpretations can have a certainty without a role.
     label = (claim.goalieRole === "backup" && NEWS_BACKUP_STATE_LABELS[claim.state]) || "Goalie status reported";
   }
@@ -1064,7 +1131,7 @@ export async function fetchNewsFeedItems(args: {
     .map((item) => item.source_review_item_id)
     .filter((id): id is string => Boolean(id));
   const provenanceByReviewItemId = await fetchReviewProvenance(args.supabase, reviewItemIds,
-    gameIds.length > 0 || items.some(item => hasMixedMedicalMoves(item.blurb)));
+    gameIds.length > 0 || items.some(item => hasMixedMedicalMoves(item.blurb) || hasLineupAvailabilityText(item.blurb) || hasNumberedPowerPlay(item.blurb)));
 
   const { data: playerRows, error: playerError } = await args.supabase
     .from("news_feed_item_players" as any)
@@ -1096,9 +1163,58 @@ export async function fetchNewsFeedItems(args: {
     }, review);
     publicItem.source_posted_at = tweetPublicationFromUrl(publicItem.source_url);
     retainReviewedBilingualEvents(item, publicItem, review, games.get(publishedLineupGameId(item) ?? -1));
+    const roster = cardAvailabilityRoster(item, review, publicItem);
+    const scratches = roster ? selectReportedScratches(reportedScratchOccurrences(roster.text), roster.players, item.team_id, roster.reviewSpans) : [];
+    const retained = item.metadata?.retainedInterpretation as Partial<TweetInterpretation> | undefined;
+    if (Array.isArray((item.metadata?.automation as { rosterReportAssignments?: unknown })?.rosterReportAssignments)
+      && hasNumberedPowerPlay(item.blurb) && review?.metadata && retained
+      && JSON.stringify(retained) === JSON.stringify(review.metadata.retainedInterpretation)) {
+      const inGame = retained.lineContext?.phase === "in_game";
+      const ppRoster = roster ?? (inGame ? cardAvailabilityRoster(item, review, publicItem, true) : null);
+      const gameId = item.metadata?.retainedGameId;
+      if (ppRoster && gameId === review.metadata.retainedGameId && (gameId === null || inGame && Number.isSafeInteger(gameId))) {
+        const units = unboundPowerPlayPersonnel(ppRoster.text, retained, item.team_id, parseTweetUrl(publicItem.source_url).handle,
+          publicItem.source_posted_at ?? null, item.observed_at, ppRoster, inGame ? "in_game" : "unspecified");
+        if (units.length) {
+          if (inGame) publicItem.reported_in_game_pp = units;
+          else publicItem.reported_unbound_pp = units;
+        }
+      }
+    }
+    const directEntries = roster?.publishedAt ? datedSkaterEntries(roster.text, retained?.events, item.team_id, roster.publishedAt, roster.players, roster.reviewSpans) : [];
+    publicItem.reported_scratches = scratches.length ? scratches : undefined;
     const moves = readCardRosterMoves(item, review, publicItem.source_url);
     if (moves.length) publicItem.reported_roster_moves = moves;
     const automation = item.metadata?.automation as { primaryRuleId?: string } | undefined;
+    if (automation?.primaryRuleId === "line-combination-practice-warmup" && publicItem.subcategory === "PRACTICE LINES"
+      && pendingAutomatedReview(review) && detectTweetLineContext(publicItem.blurb).context === "warmup") {
+      publicItem.subcategory = "WARMUP LINES";
+    }
+    if (automation?.primaryRuleId === "goalie-start-confirmed" && pendingAutomatedReview(review)) {
+      const stored = publicItem.metadata?.interpretation as Partial<TweetInterpretation> | undefined;
+      if (Array.isArray(stored?.events)) {
+        const events = stored.events.map(event => qualifyWarmupNetListing(event, publicItem.blurb));
+        if (events.some((event, i) => event !== stored.events![i])) {
+          publicItem.metadata = { ...publicItem.metadata, interpretation: { ...stored, events } };
+          if (!events.some(event => event?.kind === "goalie" && event.state === "confirmed" && event.goalieRole === "starter")) {
+            publicItem.category = "OTHER";
+            publicItem.subcategory = null;
+            publicItem.headline = "Warmup report";
+          }
+        }
+      }
+    }
+    if (automation?.primaryRuleId === "scratches-confirmed" && pendingAutomatedReview(review) && /\bscratch(?:ed|es)?\b/iu.test(item.blurb)) {
+      const attributed = getPublicNewsClaimPresentation(publicItem).claims;
+      publicItem.players = publicItem.players.filter(player => scratches.some(scratch => scratch.playerId === player.player_id)
+        || attributed.some(event => event.playerId === player.player_id && event.teamId === player.team_id));
+      publicItem.headline = scratches.length ? buildNewsFeedHeadline({ playerNames: scratches.map(s => s.playerName),
+        category: item.category, subcategory: item.subcategory, teamAbbreviation: item.team_abbreviation }) : "Source report";
+      if (!scratches.length) {
+        publicItem.category = "OTHER";
+        publicItem.subcategory = null;
+      }
+    }
     if (automation?.primaryRuleId === "transaction-roster-move" && hasMixedMedicalMoves(item.blurb) && pendingAutomatedReview(review)) {
       publicItem.players = publicItem.players.filter(p => moves.some(m => m.playerId === p.player_id));
       publicItem.headline = "Source report";
@@ -1109,7 +1225,8 @@ export async function fetchNewsFeedItems(args: {
       const selected = selectPublishedNewsLineup(item, game, review, originalId, publicItem.source_posted_at);
       if (game && selected.matchup && review && originalId && publicItem.source_url && publicItem.source_posted_at && publicItem.source_attribution?.state !== "conflict") {
         const entries = selectReportedLineupEntries(item, game, review, originalId, publicItem.source_url, publicItem.source_posted_at);
-        if (entries.length) publicItem.reported_lineup_entries = entries;
+        if (entries.length) publicItem.reported_lineup_entries = [...(publicItem.reported_lineup_entries ?? []),
+          ...entries.filter(entry => !publicItem.reported_lineup_entries?.some(other => other.playerId === entry.playerId))];
         const events = (item.metadata?.interpretation as Partial<TweetInterpretation> | null)?.events;
         if (Array.isArray(events)) {
           const absences = selectReportedGameAbsences(item, game, review, publicItem.source_url, publicItem.source_posted_at, events);
@@ -1121,7 +1238,10 @@ export async function fetchNewsFeedItems(args: {
       }
       if (publicItem.metadata) publicItem.metadata.newsLineup = sanitizePublicMetadataValue(selected.newsLineup);
       publicItem.lineup_matchup = selected.matchup;
+      if (publicItem.reported_in_game_pp?.length && selected.intakeMatchup) publicItem.reported_pp_matchup = selected.intakeMatchup;
     }
+    if (directEntries.length) publicItem.reported_lineup_entries = [...(publicItem.reported_lineup_entries ?? []),
+      ...directEntries.filter(entry => !publicItem.reported_lineup_entries?.some(other => other.playerId === entry.playerId))];
     return publicItem;
   });
 }
@@ -1173,7 +1293,7 @@ export async function fetchLatestPlayerNewsFlags(args: {
 
   const { data: itemRows, error: itemError } = await args.supabase
     .from("news_feed_items" as any)
-    .select("id, source_review_item_id, source_tweet_id, team_id, category, subcategory, headline, blurb, metadata, source_url, published_at, created_at, card_status")
+    .select("id, source_review_item_id, source_tweet_id, team_id, category, subcategory, headline, blurb, metadata, source_url, source_account, tweet_url, published_at, created_at, card_status")
     .in("id", itemIds)
     .eq("card_status", "published");
   if (itemError) throw itemError;
@@ -1214,7 +1334,7 @@ export async function fetchLatestPlayerNewsFlags(args: {
       }
       if (!source.url) continue;
     }
-    const presentation = getPublicNewsClaimPresentation(item);
+    const presentation = getPublicNewsClaimPresentation({ ...item, source_attribution: source });
     const claim = presentation.claims.find(event => event.playerId === row.player_id);
     if (!claim) continue;
     // These flags follow the player's latest article across games.

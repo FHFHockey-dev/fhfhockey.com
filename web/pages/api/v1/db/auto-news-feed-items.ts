@@ -362,6 +362,25 @@ async function fetchExistingNewsItems(args: {
 
 export type PersistNewsItemAction = "inserted" | "updated" | "unchanged" | "duplicate_original" | "protected_existing" | "protected_review";
 
+function originalIdForCard(sourceUrl: string | null) {
+  return verifiedOriginalTweetUrl(sourceUrl)?.match(/\/status\/(\d+)/)?.[1] ?? null;
+}
+
+/** Free a previously misattributed card's original ID before its own report needs that ID in this batch. */
+export function orderNewsOriginalCorrections<T extends { row: { id: string }; candidate: { sourceUrl: string | null } }>(
+  entries: T[], existing: ReadonlyMap<string, Pick<ExistingNewsItemRow, "original_tweet_id">>,
+): T[] {
+  const incoming = new Map(entries.map(entry => [entry.row.id, originalIdForCard(entry.candidate.sourceUrl)]));
+  const wanted = new Set(incoming.values());
+  const corrections: T[] = [], remaining: T[] = [];
+  for (const entry of entries) {
+    const prior = existing.get(entry.row.id)?.original_tweet_id, next = incoming.get(entry.row.id);
+    if (prior && next && prior !== next && wanted.has(prior)) corrections.push(entry);
+    else remaining.push(entry);
+  }
+  return [...corrections, ...remaining];
+}
+
 /**
  * Write one automated card. One card per original tweet (news_feed_items.original_tweet_id is unique): when another
  * card already holds this candidate's original, that card wins and nothing is written ("duplicate_original"), for a
@@ -383,7 +402,7 @@ export async function persistAutomatedNewsItem(args: {
     return { itemId: args.existing.id, action: "protected_existing" };
   }
   const originalSource = tweetPipelineFlags().publishing ? verifiedOriginalTweetUrl(args.candidate.sourceUrl) : null;
-  const originalId = originalSource?.match(/\/status\/(\d+)/)?.[1] ?? null;
+  const originalId = tweetPipelineFlags().publishing ? originalIdForCard(args.candidate.sourceUrl) : null;
   const findOriginalHolder = async (): Promise<ExistingNewsItemRow | null> => {
     const holder = await args.supabase.from("news_feed_items" as any).select(EXISTING_NEWS_ITEM_COLUMNS).eq("original_tweet_id", originalId).maybeSingle();
     if (holder.error) throw holder.error;
@@ -671,7 +690,8 @@ export default withCronJobAudit(
     }));
 
     if (!dryRun) {
-      for (const { row, candidate } of writableCandidates) {
+      const ordered = flags.publishing ? orderNewsOriginalCorrections(writableCandidates, existingByReviewItemId) : writableCandidates;
+      for (const { row, candidate } of ordered) {
         const existing = existingByReviewItemId.get(row.id) ?? null;
         const result = await persistAutomatedNewsItem({
           supabase: req.supabase,

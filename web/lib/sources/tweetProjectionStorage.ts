@@ -8,7 +8,7 @@ import { getPrimaryTextForSource, isDisputedRetainedProjectionSubject, toLinesCc
 import { tweetPipelineFlags, type TweetInterpretation } from "./tweetInterpretation";
 import { easternReportDate, explicitPracticeSession, publicProjectionReport, selectProjectedUnitSets, verifiedOriginalTweetUrl, type ProtectedGoalieReadScope, type ProjectionReport, type ProjectedUnitSet } from "./projectedLineups";
 import { fetchAllSupabasePages } from "lib/supabase/pagination";
-import { classifyInjuryEvent } from "./tweetPlayerEvents";
+import { classifyInjuryEvent, readGoalieWarmup } from "./tweetPlayerEvents";
 import { capturePlayerForecastSourceRows, type ForecastLineSourceRow } from "lib/player-forecasts/sourceObservations";
 import { persistTweetClaimSources } from "./tweetClaimRegistry";
 import { isRelayAccount } from "lib/lines/authority";
@@ -539,7 +539,7 @@ function currentProjectionReadings(reports: ProjectionReport[], otherVersions: P
     const identity = originalPostIdentity(report.originalUrl) ?? report.provenance?.relayTweetId;
     if (!identity || !report.gameId || report.interpretation.context !== "game") continue;
     const events = report.interpretation.events?.filter(e => (e.teamId == null || e.teamId === report.teamId)
-      && (!e.effectiveDate || e.effectiveDate === report.date)) ?? [];
+      && (!e.effectiveDate || e.effectiveDate === report.date)).map(event => readGoalieWarmup(event, report.text)) ?? [];
     if (!events.length) continue;
     const scope = `${identity}:${report.teamId}:${report.gameId}:${report.interpretation.version}`;
     const peers = claims.get(scope) ?? [];
@@ -683,24 +683,25 @@ export async function fetchTweetProjectionReports(supabase: any, args: { teamId?
     const side = report.reviewReason === "conflicting_claims" ? report.key : `${report.teamId}:${publicDisplayIdentity(report)}`;
     if (!unique.has(side)) unique.set(side, report);
   }
+  const forGame = <T extends { gameId?: number | null }>(rows: T[]) => args.gameId ? rows.filter(report => report.gameId === args.gameId) : rows;
   const visible = [...unique.values()].slice(0, 1000);
   const hasSelectedGoalie = selected?.loadActualStart && visible.some(report => report.gameId === selected.game.id
     && report.date === selected.game.date && hasProtectedGoalieClaim(report));
   const scope = hasSelectedGoalie && selected?.loadActualStart
     ? { ...selected, game: { ...selected.game, actualStart: await selected.loadActualStart() } } : selected;
   const publicReports = visible.map(report => publicProjectionReport(report, scope, eligibleClocks.get(report.key)));
-  if (!scope) return publicReports.map(report => report.interpretation.events?.some(event => event.goalieClubMatchup)
+  if (!scope) return forGame(publicReports.map(report => report.interpretation.events?.some(event => event.goalieClubMatchup)
     ? { ...report, interpretation: { ...report.interpretation, events: report.interpretation.events.filter(event => !event.goalieClubMatchup) } }
-    : report);
+    : report));
   const eligible = new Set(publicReports.filter(report => hasProtectedGoalieClaim(report) || report.interpretation.events?.some(event => event.goalieClubMatchup))
     .map(report => report.key));
   const held = await withheldProtectedGoalieReports(supabase, visible.filter(report => eligible.has(report.key)), reports, scope);
-  return publicReports.map(report => held.has(report.key) ? {
+  return forGame(publicReports.map(report => held.has(report.key) ? {
     ...report,
     ...(report.verifiedClubGoalieGraphic ? { verifiedClubGoalieGraphic: undefined } : {}),
     interpretation: {
       ...report.interpretation,
       events: report.interpretation.events?.filter(event => !event.goalieNamedBackupPair && !event.goalieObservationContinuation && !event.goalieClubMatchup),
     },
-  } : report);
+  } : report));
 }

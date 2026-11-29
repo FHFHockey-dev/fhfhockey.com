@@ -439,6 +439,7 @@ export function collectUnresolvedNamesFromLineRows(
       const verified = roster?.publishedAt && roster.source === (usesQuote ? "quoted" : "wrapper")
         && roster.publishedAt === interpretation.identityContext?.sourcePublishedAt && roster.text === primaryText && Array.isArray(proofs);
       for (const issue of interpretation.unresolved) {
+        if (issue.situation === "goalie" && issue.goalieStarterHold === "conflict") continue;
         if (verified && issue.reason === "invalid_extraction" && issue.situation === "es_forward"
           && issue.candidates?.length === 2 && primaryText!.slice(issue.start, issue.end) === issue.text
           && proofs.some(proof => proof?.publishedAt === roster.publishedAt && proof?.teamId === row.team_id

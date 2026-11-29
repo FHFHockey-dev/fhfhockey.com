@@ -1,10 +1,11 @@
+import type { ReportedLineupRows } from "./reportedDefensePair";
 import { reportedWarmupMatchup } from "./reportedWarmupMatchup";
 import { isNonPlayerNameUse } from "./playerNameInProse";
 import { resolveTweetRosterIdentity } from "./tweetNameLexicon";
 import type { TweetPlayerEvent } from "./tweetPlayerEvents";
 import { breakIdentityTie, normalizeIdentityName, positionSlotRole, type PlayerIdentity, type PlayerSlotRole } from "./playerIdentity";
 
-export const TWEET_INTERPRETATION_VERSION = "2026-11-25.16";
+export const TWEET_INTERPRETATION_VERSION = "2026-11-26.1";
 export type TweetInitialsEvidence = EvidenceSpan & { playerId: number; teamId: number };
 export type EvidenceSpan = { start: number; end: number; text: string };
 export type TweetUnit = {
@@ -54,6 +55,7 @@ import type { ClubGoalieGraphic } from "./reportedClubGoalieGraphic";
 export type TweetInterpretation = {
   clubGoalieGraphic?: ClubGoalieGraphic;
   reportedGoalieDates?: import("./tweetGoalieStartDate").ReportedGoalieStart[];
+  reportedScratches?: import("./reportedScratch").ReportedScratch[];
   version: string;
   rosterRevision?: string;
   identityContext?: { basis: "current_membership" | "publication_roster"; sourcePublishedAt: string | null; eventRosterRevision: string; uniqueInitials?: TweetInitialsEvidence[] };
@@ -71,7 +73,7 @@ export type TweetInterpretation = {
     evidence: EvidenceSpan;
     reviewReason: "incomplete_replacement" | "unresolved_reference" | "ambiguous_identity";
   }>;
-  unresolved: Array<EvidenceSpan & { reason: "missing_player" | "ambiguous" | "invalid_extraction"; number?: number | null; situation?: TweetUnit["situation"] | null; candidates?: number[]; listing?: TweetUnit["listing"] }>;
+  unresolved: Array<EvidenceSpan & { reason: "missing_player" | "ambiguous" | "invalid_extraction"; number?: number | null; situation?: TweetUnit["situation"] | null; candidates?: number[]; listing?: TweetUnit["listing"]; goalieStarterHold?: "identity" | "conflict" }>;
   changes?: TweetUnitChange[];
   /** Legacy binding context: only "game" lets a capture bind to a scheduled game. */
   context: "camp" | "practice" | "game" | "unknown";
@@ -108,9 +110,18 @@ function resolveRowIdentity(rawName: string, roster: PlayerIdentity[], row?: Pla
   return resolveTweetRosterIdentity(rawName, roster, undefined, row);
 }
 
+/**
+ * A name hold applies only to the cells of a row that are themselves in review. `base` is the offset of the row text in
+ * the post and `spans` are the occurrences in review. A cell of the same spelling outside those spans is read without the hold.
+ */
+export type RowHold = { base: number; spans: ReadonlyArray<{ start: number; end: number }> };
+
 /** Find a unique complete segmentation, retaining original offsets and compound names. */
-export function segmentPlayerRow(text: string, roster: PlayerIdentity[], row?: PlayerSlotRole | null): Array<EvidenceSpan & { player: PlayerIdentity }> | null {
+export function segmentPlayerRow(text: string, roster: PlayerIdentity[], row?: PlayerSlotRole | null, hold?: RowHold): Array<EvidenceSpan & { player: PlayerIdentity }> | null {
   const solutions: Array<Array<EvidenceSpan & { player: PlayerIdentity }>> = [];
+  const unheld = hold ? roster.map(player => "reviewOnlyNames" in player ? { ...player, reviewOnlyNames: undefined } : player) : roster;
+  const disputed = (start: number, end: number) => !hold
+    || hold.spans.some(span => span.start < hold.base + end && hold.base + start < span.end);
   const visit = (offset: number, hits: Array<EvidenceSpan & { player: PlayerIdentity }>) => {
     if (solutions.length > 1 || hits.length > 6) return;
     const separator = text.slice(offset).match(/^[\s,;/\\•–—−-]+/u)?.[0] ?? "";
@@ -120,7 +131,7 @@ export function segmentPlayerRow(text: string, roster: PlayerIdentity[], row?: P
       if (end < text.length && !/[\s,;/\\•–—−-]/u.test(text[end]!)) continue;
       const raw = text.slice(start, end).trimEnd();
       if (!raw || raw.length > 70) continue;
-      const result = resolveRowIdentity(raw, roster, row);
+      const result = resolveRowIdentity(raw, disputed(start, start + raw.length) ? roster : unheld, row);
       if (result.status !== "matched" || hits.some((hit) => hit.player.playerId === result.player.playerId)) continue;
       visit(start + raw.length, [...hits, { start, end: start + raw.length, text: raw, player: result.player }]);
     }
@@ -128,6 +139,16 @@ export function segmentPlayerRow(text: string, roster: PlayerIdentity[], row?: P
   if (text.length <= 200) visit(0, []);
   const unique = new Map(solutions.map((hits) => [hits.map((hit) => hit.player.playerId).join(","), hits]));
   return unique.size === 1 ? [...unique.values()][0]! : null;
+}
+
+/** One reviewed spelling may fill a forward row whose two other printed cells already resolve. */
+function prospectiveForwardCells(line: string, roster: PlayerIdentity[], forwardRoster: PlayerIdentity[], hold?: RowHold): ReturnType<typeof segmentPlayerRow> {
+  const hits = segmentPlayerRow(line, forwardRoster, "es_forward", hold);
+  if (hits?.length !== 3 || hits.some(hit => playerPositionRole(hit.player) !== "es_forward")) return null;
+  const ordinary = hits.map(hit => resolveRowIdentity(hit.text, roster, "es_forward"));
+  return ordinary.some(identity => identity.status === "missing_player")
+    && ordinary.filter((identity, i) => identity.status === "matched" && identity.player.playerId === hits[i]!.player.playerId).length === 2
+    ? hits : null;
 }
 
 const PERIOD = String.raw`(?:1st|2nd|3rd|first|second|third)`;
@@ -250,17 +271,21 @@ export function extractTweetUnitChanges(text: string, roster: PlayerIdentity[], 
   const mentionsPp = /\b(?:power[ -]?play|pp\s*[12]?|power unit)\b/i.test(text);
   const taken: Array<[number, number]> = [];
   for (const { kind, pattern } of CHANGE_PATTERNS) {
-    for (const match of text.matchAll(pattern)) {
+    // Prevent a comma-separated list from absorbing names in an earlier sentence. A semicolon
+    // already ends the pattern and takes the same space as the printed period, preserving offsets.
+    const input = kind === "in_for" ? text.replace(/(?<!\b\p{Lu})(?<!\b\p{Lu}\p{Ll})(?<!\b[Ss]te)(?<!\b[Vv]s)\.(?=\s|$)/gu, ";") : text;
+    for (const match of input.matchAll(pattern)) {
       const start = match.index!, end = start + match[0].length;
       if (taken.some(([from, to]) => start < to && end > from)) continue;
       if (kind === "in_for") {
-        const predicate = /\bin for\s/iu.exec(match[0]);
-        const pivot = start + (predicate?.index ?? 0);
-        const before = text.slice(0, pivot).split(/[.!?;\n]|\bwhile\b/iu).at(-1)!;
-        const after = text.slice(pivot).split(/[.!?;\n]/u, 1)[0]!;
-        if (/\b(?:who|whether|if|unless|might|may|would|could|should|not|never|expected to|looks? like|perhaps|possibly)\b/iu.test(before)
-            || /^\s*(?:\?|(?:,\s*)?(?:if|unless|depending on)\b)/iu.test(text.slice(end))
-            || /\b(?:if|unless)\b/iu.test(after)) continue;
+        // A possible or denied swap cannot supply a lineup change. Keep qualifiers on the same statement.
+        const predicateAt = start + match[0].toLowerCase().lastIndexOf("in for");
+        const boundary = /[!?;\n]/u;
+        const lead = input.slice(0, predicateAt).split(boundary).at(-1) ?? "";
+        const rest = input.slice(predicateAt);
+        const stop = rest.search(boundary);
+        const statement = lead + (stop < 0 ? rest : rest.slice(0, stop + 1));
+        if (/\b(?:if|unless|might|may|could|would|should|possibly|probably|expected|projected|unlikely|unconfirmed|unclear|denies|denied|not|never|doubt\w*)\b|\?/iu.test(statement)) continue;
       }
       const groups = match.groups ?? {};
       const unitText = groups.unit;
@@ -327,7 +352,19 @@ export function lineupChangeEvents(text: string, changes: TweetUnitChange[] | un
     })));
 }
 
-export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): TweetInterpretation {
+export const disputedPowerPlayText = /\b(?:correction|corrected|last game|prior game|retract\w*|ignore|instead|previous|yesterday|if|would|might|projected|expected|5[- ](?:on[- ])?3|five[- ]on[- ]three)\b|[?“”"]/i;
+export const printedPowerPlayListHeading = /^(pp)[ \t]*([12])[ \t]*(?:\)|--|\(2[ \t]+D\)[ \t]*:)[ \t]*/i;
+
+export function beginsSecondaryRosterBlock(line: string, offset: number): boolean {
+  return /^\s*(?:quoted (?:post|tweet)|opponents?\s*:|opponent(?:'s)? (?:lineup|lines)|around the league|elsewhere\s*:)/i.test(line)
+    || (offset > 0 && /^\s*RT\s+@/i.test(line));
+}
+
+export function interpretTweetUnits(
+  text: string, roster: PlayerIdentity[], defenseRoster = roster, paragraphStarts?: ReadonlySet<number>,
+  reportedRows?: ReportedLineupRows, forwardRoster?: PlayerIdentity[],
+  heldSpans?: ReadonlyArray<{ start: number; end: number }>,
+): TweetInterpretation {
   const warmupMatchup = reportedWarmupMatchup(text);
   const result: TweetInterpretation = {
     version: warmupMatchup ? "2026-11-26.5" : TWEET_INTERPRETATION_VERSION,
@@ -338,9 +375,13 @@ export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): Twe
     lineContext: detectTweetLineContext(text),
   };
   if (result.context === "game" && !result.lineContext?.context && fiveForwardWorkHeading(text)) result.context = "unknown";
-  if (/\b11\s*(?:f\b|forwards?\b)[^\n]{0,30}7\s*(?:d\b|defen[cs]emen\b)/i.test(text)) result.formation = { forwards: 11, defense: 7 };
   const introduction = text.split("\n", 1)[0] ?? "";
+  const heading = introduction.trim().replace(/^RT\s+@\w+:\s*/i, "");
+  const shorthand = /^(?:tonight['’]s\s+11\s*&(?:amp;)?\s*7\s+lines\b|(?:the\s+)?#?[\p{L}]+\s+opts? for the 11\s*&(?:amp;)?\s*7 look tonight\b)/iu.test(heading)
+    && !/\?|\b(?:if|unless|might|could|would|instead|correction|projected to change)\b/i.test(heading);
+  if (shorthand || /\b11\s*(?:f\b|forwards?\b)[^\n]{0,30}7\s*(?:d\b|defen[cs]emen\b)/i.test(text)) result.formation = { forwards: 11, defense: 7 };
   const initialSituation: TweetUnit["situation"] | null = /\b(power[ -]?play|pp(?:\s*[12])?)\b/i.test(introduction) ? "pp" : /\b(penalty kill|pk[12])\b/i.test(introduction) ? "pk" : null;
+  const allowPrintedPp = !disputedPowerPlayText.test(text);
   let situation: TweetUnit["situation"] | null = initialSituation;
   let number: number | null = null;
   let explicitNumber = false;
@@ -349,17 +390,32 @@ export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): Twe
   let explicitEsHeading = false;
   let pending: TweetUnit | null = null;
   let offset = 0;
+  let secondary = false;
   const ordinals = new Map<string, number>();
-  // Goalie rows are numbered slots in written order, counted even when a name in an earlier slot does not resolve.
-  // A slot is not a starter claim; that needs explicit words ("in goal", "starts").
-  const goalieSlots = new Map<string | null, number>();
-  const nextGoalieSlot = () => { const slot = (goalieSlots.get(group) ?? 0) + 1; goalieSlots.set(group, slot); return slot; };
+  // Keep all goalie positions until the group has been read. A sole explicit starter can appear after an unmarked name.
+  type GoalieSlot = Pick<TweetUnit, "number">;
+  type StarterRow = { evidence: EvidenceSpan; identity: ReturnType<typeof resolveRowIdentity> };
+  const goalieSlots = new Map<string | null, GoalieSlot[]>();
+  const labelledStarters = new Map<string | null, StarterRow[]>();
+  const numberGoalieSlot = <T extends GoalieSlot>(row: T): T => {
+    const slots = goalieSlots.get(group) ?? [];
+    row.number = slots.length + 1;
+    slots.push(row);
+    goalieSlots.set(group, slots);
+    return row;
+  };
+  const tentativeListing = result.certainty === "projected" || result.lineContext?.evidence.some(cue => cue.signal === "projected")
+    || /\b(tentative|likely|possible|probable|unconfirmed|projected|expected)\b/i.test(introduction);
   let sawStructure = /\b(lines?|lineup|pairings?|units?|rushes|camp|morning skate)\b/i.test(text)
     || text.split("\n").filter((line) => /^[\p{L}.'’\s–—/-]+$/u.test(line) && /[-–—/]/.test(line)).length > 1;
   const flush = () => { if (pending) result.units.push(pending); pending = null; };
   for (const rawLine of text.split("\n")) {
     const lineStart = offset;
     offset += rawLine.length + 1;
+    if ((defenseRoster !== roster || forwardRoster) && beginsSecondaryRosterBlock(rawLine, lineStart)) secondary = true;
+    const pairRoster = secondary || /^\s*>/.test(rawLine) ? roster : defenseRoster;
+    // Embeds can remove the blank line between forward and defense blocks. Keep evidence offsets in the selected text.
+    if (paragraphStarts?.has(lineStart) && !explicitEsHeading && (sectionRole === "es_forward" || sectionRole === "es_defense")) sectionRole = null;
     let line = rawLine.trim();
     if (!line) {
       flush(); number = null; explicitNumber = false; sectionRole = null; explicitEsHeading = false;
@@ -395,7 +451,9 @@ export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): Twe
     }
     const inlineHeading = line.match(/^(?:[\p{L}#@]+\s+)+(pp\s*[12]\s*:)/iu);
     if (inlineHeading) line = line.slice(inlineHeading[0].indexOf(inlineHeading[1]!));
-    const heading = line.match(/^(?:(pp|power[ -]?play|pk|penalty kill|forwards?|defen[cs]e(?: pairs?)?|goalies?|scratches?|extras?|injur(?:ed|ies)|even[ -]strength|[fdg](?=\s*\d?\s*:))\s*([1-9])?\s*[:–—-]?\s*)/i);
+    // Reporters put a closing parenthesis or a formation note between the printed unit number and its five.
+    const printedPp = allowPrintedPp ? line.match(printedPowerPlayListHeading) : null;
+    const heading = printedPp ?? line.match(/^(?:(pp|power[ -]?play|pk|penalty kill|forwards?|defen[cs]e(?: pairs?)?|goalies?|scratches?|extras?|injur(?:ed|ies)|even[ -]strength|[fdg](?=\s*\d?\s*:))\s*([1-9])?\s*[:–—-]?\s*)/i);
     if (heading && !/\b(?:rotation|rotating|correction|corrected|contradictory|contradicting)\b/i.test(line)) {
       flush(); sawStructure = true;
       const label = heading[1]!.toLowerCase();
@@ -413,6 +471,22 @@ export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): Twe
     if (isInOutRow(line)) { flush(); continue; }
     const extras = line.match(/^(.+?)\s+(?:are|is)\s+(?:the\s+)?extras?[.!]?$/i);
     if (extras) line = extras[1]!.trim();
+    // A clean parenthetical label in a structured lineup reserves a goalie slot even if the name does not resolve.
+    // This is positional evidence only; the event extractor still decides if a resolved goalie has a starter claim.
+    const starterRow = !extras && !sourceMarker && !tentativeListing && result.context !== "practice" && result.context !== "camp"
+      && (situation === "goalie" || situation == null && result.units.some(unit => unit.group === group && unit.complete
+        && (unit.situation === "es_forward" || unit.situation === "es_defense")))
+      ? /^([\p{L}.'’]+(?:[ -][\p{L}.'’]+){0,2})\s+\(starter\)$/iu.exec(line) : null;
+    if (starterRow) {
+      flush();
+      const name = starterRow[1]!;
+      const start = lineStart + rawLine.indexOf(line);
+      const evidence = { start, end: start + name.length, text: name };
+      const starters = labelledStarters.get(group) ?? [];
+      starters.push({ evidence, identity: resolveRowIdentity(name, roster, "goalie") });
+      labelledStarters.set(group, starters);
+      continue;
+    }
     // "Husso | Dostál" after the even-strength rows (or under a goalie heading) lists one goalie slot per side. A side
     // that is not a rostered goalie stays unresolved; a skater claims no slot. Order is never a starter claim.
     const pipeSides = !extras && line.includes("|") && line.length < 90 && !PROSE.test(line)
@@ -428,13 +502,14 @@ export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): Twe
           const name = side.trim(), start = at + side.indexOf(name);
           at += side.length + 1;
           if (resolution.status === "matched" && playerPositionRole(resolution.player) === "goalie") {
-            result.units.push({ situation: "goalie", number: nextGoalieSlot(), explicitNumber: false, players: [{ playerId: resolution.player.playerId, name: resolution.player.fullName }],
-              evidence: [{ start, end: start + name.length, text: name }], group, complete: true, listing: "pipe_pair" });
+            result.units.push(numberGoalieSlot<TweetUnit>({ situation: "goalie", number: null, explicitNumber: false, players: [{ playerId: resolution.player.playerId, name: resolution.player.fullName }],
+              evidence: [{ start, end: start + name.length, text: name }], group, complete: true, listing: "pipe_pair" }));
           } else if (resolution.status === "matched") {
             result.unresolved.push({ start, end: start + name.length, text: name, situation: "goalie", number: null, reason: "invalid_extraction", candidates: [resolution.player.playerId] });
           } else {
-            result.unresolved.push({ start, end: start + name.length, text: name, situation: "goalie", number: nextGoalieSlot(), reason: resolution.status === "missing_player" ? "missing_player" : "ambiguous",
-              candidates: resolution.candidates.map((candidate) => candidate.playerId), listing: "pipe_pair" });
+            result.unresolved.push(numberGoalieSlot<TweetInterpretation["unresolved"][number] & GoalieSlot>({ start, end: start + name.length,
+              text: name, situation: "goalie", number: null, reason: resolution.status === "missing_player" ? "missing_player" : "ambiguous",
+              candidates: resolution.candidates.map((candidate) => candidate.playerId), listing: "pipe_pair" }));
           }
         }
         continue;
@@ -453,7 +528,13 @@ export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): Twe
     // One resolved player per slash slot is a row delimiter. Multiple players in
     // one slot remain alternatives, rather than being merged into a full unit.
     const simpleSlash = slashParts?.every((part) => part?.length === 1);
-    let hits = !slashParts || simpleSlash ? segmentPlayerRow(line, roster) : null;
+    const rowHold: RowHold | undefined = heldSpans?.length ? { base: lineStart + rawLine.indexOf(line), spans: heldSpans } : undefined;
+    const reportedRow = lineSituation == null && line === rawLine.trim() && group == null ? reportedRows?.get(lineStart) : undefined;
+    let hits: ReturnType<typeof segmentPlayerRow> = reportedRow?.cells ?? (!slashParts || simpleSlash ? segmentPlayerRow(line, roster, undefined, rowHold) : null);
+    const provenForwardHits: ReturnType<typeof segmentPlayerRow> = !hits && forwardRoster && sawStructure && !secondary && !/^\s*>/.test(rawLine)
+      && !slashParts && sectionRole !== "es_defense" && (lineSituation == null || lineSituation === "es_forward")
+      && /[-–—−]/u.test(line) ? prospectiveForwardCells(line, roster, forwardRoster, rowHold) : null;
+    hits ??= provenForwardHits;
     if (!hits && heading && lineSituation === "pp" && explicitNumber && (number === 1 || number === 2)
       && !slashParts && (/^is\s+/i.test(line) || /\s&(?:amp;)?\s/.test(line)) && reportedPowerPlayPenalty(text)) {
       // Keep the original offsets across the copula and the provider's escaped ampersand.
@@ -469,12 +550,12 @@ export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): Twe
     if (!hits && !explicitEsHeading && (!slashParts || simpleSlash) && lineSituation !== "pp" && lineSituation !== "pk"
       && lineSituation !== "scratch" && lineSituation !== "injury" && lineSituation !== "goalie") {
       const fitting = (["es_forward", "es_defense"] as const).flatMap((role) => {
-        const roleHits = segmentPlayerRow(line, roster, role);
+        const roleHits = segmentPlayerRow(line, role === "es_defense" ? pairRoster : roster, role, rowHold);
         return roleHits?.length && roleHits.every((hit) => playerPositionRole(hit.player) === role) ? [roleHits] : [];
       });
       if (fitting.length === 1) hits = fitting[0]!;
     }
-    const roles = hits?.map((hit) => playerPositionRole(hit.player)) ?? [];
+    const roles: ReturnType<typeof playerPositionRole>[] = hits?.map((hit) => playerPositionRole(hit.player)) ?? [];
     const positiveRole = roles.length && roles.every((role) => role === roles[0]) ? roles[0] : null;
     // Only a row of names has a review shape: prose with a hyphen ("his 10-1 start") is not a pair and takes no slot.
     const nameRow = /^[\p{L}.'’\s–—/-]+$/u.test(line) && line.length < 90 && !PROSE.test(line);
@@ -501,11 +582,13 @@ export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): Twe
     }
     const identityRow: PlayerSlotRole | null = lineSituation === "goalie" ? "goalie"
       : rowKind ?? (lineSituation === "es_forward" || lineSituation === "es_defense" ? lineSituation : null);
-    if (identityRow && (!slashParts || simpleSlash)) hits = segmentPlayerRow(line, roster, identityRow);
+    if (identityRow && (!slashParts || simpleSlash)) hits = (reportedRow?.role === identityRow ? reportedRow.cells : undefined)
+      ?? (identityRow === "es_forward" ? provenForwardHits : null)
+      ?? segmentPlayerRow(line, identityRow === "es_defense" ? pairRoster : roster, identityRow, rowHold);
     if (lineSituation === "goalie") rowKind = null;
     // Positions and explicit sections govern admission; length only locates a
     // review row. Rejected short rows cannot consume the other section's slots.
-    const rowRole = hits?.length && hits.every((hit) => playerPositionRole(hit.player) === playerPositionRole(hits![0]!.player)) ? playerPositionRole(hits[0]!.player) : null;
+    const rowRole: PlayerSlotRole | null = hits?.length && hits.every((hit) => playerPositionRole(hit.player) === playerPositionRole(hits![0]!.player)) ? playerPositionRole(hits[0]!.player) : null;
     if (!explicitEsHeading && hits?.length === 1 && rowRole === "es_forward" && lineSituation !== "pp" && lineSituation !== "pk" && lineSituation !== "scratch" && lineSituation !== "injury") continue;
     const kind: EvenStrengthRow | "goalie" | null = lineSituation === "goalie" ? "goalie" : rowKind ?? (hits?.length === 1 && rowRole === "goalie" ? "goalie" : null);
     const scopedTeams = new Set(hits?.map((hit) => hit.player.teamId).filter((team) => team != null));
@@ -521,7 +604,8 @@ export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): Twe
       flush();
       if (sawStructure && lineSituation === "goalie" && /^[\p{L}.'’\s-]+$/u.test(line) && line.length < 90) {
         const start = lineStart + rawLine.indexOf(line);
-        result.unresolved.push({ start, end: start + line.length, text: line, situation: "goalie", number: nextGoalieSlot(), reason: "missing_player", candidates: [] });
+        result.unresolved.push(numberGoalieSlot<TweetInterpretation["unresolved"][number] & GoalieSlot>({ start, end: start + line.length,
+          text: line, situation: "goalie", number: null, reason: "missing_player", candidates: [] }));
       }
       if (sawStructure && slashParts && !simpleSlash && lineSituation !== "scratch" && line.length < 90) {
         result.relationships ??= [];
@@ -600,12 +684,31 @@ export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): Twe
     }
     sawStructure = true;
     if (!explicitEsHeading) sectionRole = kind;
-    result.units.push({ situation: kind, number: kind === "goalie" ? nextGoalieSlot() : rowKind === kind ? ordinals.get(`${group}:${kind}`)! : result.units.filter((unit) => unit.situation === kind && unit.group === group).length + 1,
-      explicitNumber, players, evidence, group, complete: true, ...(sourceMarker ? { sourceMarker } : {}) });
+    const unit: TweetUnit = { situation: kind, number: kind === "goalie" ? null : rowKind === kind ? ordinals.get(`${group}:${kind}`)! : result.units.filter((unit) => unit.situation === kind && unit.group === group).length + 1,
+      explicitNumber, players, evidence, group, complete: true, ...(sourceMarker ? { sourceMarker } : {}) };
+    result.units.push(kind === "goalie" ? numberGoalieSlot(unit) : unit);
     if (rowKind) { number = null; explicitNumber = false; }
   }
   flush();
-  if (!spotTakeoverDisputedText.test(text) && !result.units.some((unit) => unit.situation === "pp")) readSpotTakeoverUnit(text, roster, result);
+  for (const [starterGroup, starters] of labelledStarters) {
+    const { evidence, identity } = starters[0]!;
+    // Only one goalie can own G1. Contradictory or wrong-position labels hold the slot without asking for an alias.
+    for (const row of goalieSlots.get(starterGroup) ?? []) row.number! += 1;
+    const player = identity.status === "matched" ? identity.player : null;
+    const conflict = starters.length !== 1 || (player != null && playerPositionRole(player) !== "goalie");
+    if (player && !conflict) {
+      const unit: TweetUnit = { situation: "goalie", number: 1, explicitNumber: false,
+        players: [{ playerId: player.playerId, name: player.fullName }], evidence: [evidence], group: starterGroup, complete: true };
+      const firstGoalie = result.units.findIndex(row => row.group === starterGroup && row.situation === "goalie");
+      result.units.splice(firstGoalie < 0 ? result.units.length : firstGoalie, 0, unit);
+    } else {
+      result.unresolved.push({ ...evidence, situation: "goalie", number: 1,
+        reason: conflict ? "invalid_extraction" : identity.status === "ambiguous" ? "ambiguous" : "missing_player",
+        candidates: !conflict && identity.status === "ambiguous" ? identity.candidates.map(candidate => candidate.playerId) : [],
+        goalieStarterHold: conflict ? "conflict" : "identity" });
+    }
+  }
+  if (!disputedPowerPlayPersonnel.test(text) && !result.units.some((unit) => unit.situation === "pp")) readSpotTakeoverUnit(text, roster, result);
   const changes = extractTweetUnitChanges(text, roster, result.unresolved);
   if (changes.length) {
     result.changes = changes;
@@ -643,7 +746,7 @@ export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): Twe
   const exception = /\b(?:11\s*f\b|11\s*forwards?\b|7\s*d\b|7\s*defen[cs]emen\b|rotat(?:ion|ing|e|es)|correct(?:ion|ed)|contradict(?:ory|ing)|alternat(?:es?|ing))\b/i.test(text)
     || new Set(esIds).size !== esIds.length || esIds.some((id) => scratched.has(id))
     || result.relationships?.some((relation) => relation.situation === null);
-  if (result.context !== "camp" && !exception) {
+  if (result.context !== "camp" && !result.formation && !exception) {
     result.units = result.units.filter((unit) => {
       const limit = unit.situation === "es_forward" ? 4 : unit.situation === "es_defense" ? 3 : null;
       if (unit.group != null || limit == null || (unit.number ?? 0) <= limit) return true;
@@ -654,8 +757,7 @@ export function interpretTweetUnits(text: string, roster: PlayerIdentity[]): Twe
   return result;
 }
 
-// Refusals for the spot-takeover reader, kept here so it does not depend on other readers' guards.
-const spotTakeoverDisputedText = /\b(?:correction|corrected|last game|prior game|retract\w*|ignore|instead|previous|yesterday|if|would|might|projected|expected|5[- ](?:on[- ])?3|five[- ]on[- ]three)\b|[?“”"]/i;
+export const disputedPowerPlayPersonnel = /\b(?:correction|corrected|last game|prior game|retract\w*|ignore|instead|previous|yesterday|if|would|might|projected|expected|5[- ](?:on[- ])?3|five[- ]on[- ]three)\b|[?“”"]/i;
 const SPOT_TAKEOVER = /^(?:RT @\w{1,15}:[ \t]*)?[^\n]*?\btakes? [^\n]+?['’]s spot on (?:the )?PP ?([12])[.!]?[ \t]*\n(?:[ \t]*\n)?[ \t]*(?:So,?[ \t]+)?([^\n]+?)[ \t]+(?:are[ \t]+)?out there(?:[ \t]+now)?[.!]?[ \t]*$/iu;
 /**
  * "X takes Y's spot on PP1" followed by the five ("So A, B, C, D, E out there now"): the first line names the unit

@@ -1,3 +1,4 @@
+import { scratchLabel } from "lib/sources/reportedScratch";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { EntryRevision, EntryView, GameGoalieReport, GameLinesResponse, GameTeamLines, LineClaim, LineGame, PPDecision, PPEndReason, SelectedLineUnit } from "lib/lines/types";
 import type { TweetUnit } from "lib/sources/tweetInterpretation";
@@ -319,13 +320,17 @@ function GoalieReport({ report }: { report: GameGoalieReport }) {
 }
 
 function PregameDecisions({ team }: { team: GameTeamLines }) {
-  const reports = team.gameTimeDecisionReports;
-  if (reports === null) return <p role="status">Pregame availability reports are temporarily unavailable.</p>;
+  const reports = [
+    ...(team.gameTimeDecisionReports ?? []).map(report => ({ ...report, label: "Game-time decision" })),
+    ...(team.lineupEntryReports ?? []).map(report => ({ ...report, label: "Reported in lineup" })),
+    ...(team.scratchReports ?? []).map(report => ({ ...report, label: scratchLabel(report.reason) })),
+  ];
+  if (team.gameTimeDecisionReports === null || team.scratchReports === null || team.lineupEntryReports === null) return <p role="status">Pregame availability reports are temporarily unavailable.</p>;
   if (!reports?.length) return null;
   return <section aria-label={team.abbreviation + " pregame availability reports"} className={styles.group}>
     <h3>Pregame availability · {team.abbreviation}</h3>
     {reports.map(report => <article key={report.originalUrl + report.playerId}>
-      <strong>{report.playerName} · Game-time decision</strong>
+      <strong>{report.playerName} · {report.label}</strong>
       <p><a href={report.originalUrl} target="_blank" rel="noreferrer">@{report.author}</a> · Posted <time dateTime={report.postedAt}>{formatTime(report.postedAt)}</time>
         {" · Received "}<time dateTime={report.receivedAt}>{formatTime(report.receivedAt)}</time></p>
     </article>)}

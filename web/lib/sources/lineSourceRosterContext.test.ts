@@ -5,6 +5,7 @@ import { createLineSourceRosterContext } from "./lineSourceRosterContext";
 import { buildLinesCccSourceFromIftttEvent, type LinesCccIftttEventInput } from "./linesCccIngestion";
 import { buildTeamDirectory, type TeamDirectoryEntry } from "./lineupSourceIngestion";
 import type { TweetInterpretation } from "./tweetInterpretation";
+import { tweetPublicationFromUrl } from "./tweetPublicationTime";
 
 const teams = [
   { id: 4, abbreviation: "PHI", name: "Philadelphia Flyers", logo: "", slug: "philadelphia-flyers", hashtags: [], location: "Philadelphia", shortName: "Flyers" },
@@ -72,6 +73,108 @@ describe("line source publication-time context", () => {
       quotedTweetId: "2049560345441206272", quotedTweetUrl: "https://x.com/reporter/status/2108958735309865096",
     });
     expect(crossLinkedQuote.inferencePublishedAt).toBeUndefined();
+  });
+
+  it("uses a prospective alias only after the original clock and in its independently supported defense pair", async () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    const clubs = buildTeamDirectory([{ id: 17, name: "Detroit Red Wings", abbreviation: "DET", logo: "" }]);
+    const effective = "2026-11-19T00:06:47.259001Z";
+    const early = "2026-11-19T00:06:47.259000Z";
+    const text = "#LGRW Lineup\n\nDefense:\nAn. Johansson - Seider";
+    const db = lineTestDatabase({
+      rosters: [{ ...roster(17, 8483679, before), players: { fullName: "Anton Johansson", lastName: "Johansson", position: "D" } },
+        { ...roster(17, 8481542, before), players: { fullName: "Moritz Seider", lastName: "Seider", position: "D" } }],
+      lineup_player_name_aliases: [{ source: "prospective_review", alias: "An. Johansson", position_group: "D",
+        player_id: 8483679, team_id: 17, created_at: effective, updated_at: effective }],
+    });
+    const loader = createLineSourceRosterContext({ from(table: string) {
+      const q = db.from(table);
+      if (table === "lineup_player_name_aliases") q.or = () => q;
+      return q;
+    } }, clubs, "2026-11-18");
+    const id = "2123206314331652489", url = "https://x.com/DFOFantasy/status/" + id;
+    async function parse(posted: string, body: string) {
+      const report = { ...event(posted, "DFOFantasy"), text: body, link_to_tweet: url, tweet_id: id,
+        raw_payload: { provider: "fxtwitter", fx: { id, author: { screen_name: "DFOFantasy" }, raw_text: { text: body } } } };
+      const context = await loader.forReport(report);
+      const source = buildLinesCccSourceFromIftttEvent({event: report, teams: clubs, snapshotDate: "2026-11-18", ...context});
+      return (source.metadata?.interpretation as TweetInterpretation).units.filter(unit => unit.situation === "es_defense");
+    }
+    expect(await parse(early, text)).toEqual([]);
+    expect(await parse(effective, text)).toMatchObject([{ players: [{ playerId: 8483679 }, { playerId: 8481542 }] }]);
+    expect(await parse(effective, text.replace("Defense:", "Forwards:"))).toEqual([]);
+    expect(await parse(effective, text.replace("Defense:", "Opponents:"))).toEqual([]);
+  });
+
+  it("reads a saved prospective forward token only in an original, supported forward line", async () => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    const clubs = buildTeamDirectory([
+      { id: 6, name: "Boston Bruins", abbreviation: "BOS", logo: "" },
+      { id: 8, name: "Montréal Canadiens", abbreviation: "MTL", logo: "" },
+    ]);
+    const id = "2121748936939786378", url = "https://x.com/bellefraser1/status/" + id;
+    const posted = tweetPublicationFromUrl(url)!;
+    const text = "Bruins warmup lines:\n\nForwards:\nMittlestadt-E. Lindholm-Khusnutdinov";
+    const members = [
+      [8479999, "Casey Mittelstadt", "C"],
+      [8477496, "Elias Lindholm", "C"],
+      [8482177, "Marat Khusnutdinov", "C"],
+    ] as const;
+    const boston = members.map(([playerId, name, position]) => ({
+      ...roster(6, playerId, "2026-07-01T04:00:00Z"),
+      players: { fullName: name, lastName: name.split(" ").at(-1)!, position },
+    }));
+    const saved = { source: "prospective_review", alias: "Mittlestadt", position_group: "F", player_id: 8479999,
+      team_id: 6, created_at: posted, updated_at: posted };
+
+    async function parse({ body = text, when = posted as string | null, alias = saved, byline = "bellefraser1", conflictingTeam = false, extraSurname = "" } = {}) {
+      const db = lineTestDatabase({
+        rosters: [...boston, ...(conflictingTeam ? [{ ...boston[0]!, teamId: 8 }] : []),
+          ...(extraSurname ? [{ ...roster(6, 9456789, "2026-11-13T00:00:00Z"),
+            players: { fullName: "Test " + extraSurname, lastName: extraSurname, position: "C" } }] : [])],
+        lineup_player_name_aliases: [alias],
+      });
+      const report = { ...event(when, "bellefraser1"), text: body, link_to_tweet: url, tweet_id: id,
+        raw_payload: { provider: "fxtwitter", fx: { id, author: { screen_name: byline },
+          raw_text: { text: body }, created_timestamp: Math.floor(Date.parse(posted) / 1000) } } };
+      const loader = createLineSourceRosterContext({ from(table: string) {
+        const q = db.from(table);
+        if (table === "lineup_player_name_aliases") q.or = () => q;
+        return q;
+      } }, clubs, "2026-11-14");
+      const context = await loader.forReport(report);
+      expect(context.rosterByTeam.get(6)?.some(player => player.roleAliases?.some(name => name.alias === alias.alias))).toBe(false);
+      return buildLinesCccSourceFromIftttEvent({ event: report, teams: clubs, snapshotDate: "2026-11-14", ...context });
+    }
+    const valid = await parse();
+    const units = (valid.metadata?.interpretation as TweetInterpretation).units;
+    expect(units).toMatchObject([{ situation: "es_forward", complete: true, players: members.map(([playerId]) => ({ playerId })) }]);
+    expect(units[0]?.evidence.map(span => text.slice(span.start, span.end))).toEqual(["Mittlestadt", "E. Lindholm", "Khusnutdinov"]);
+    expect(valid.matchedPlayerIds).toContain(8479999);
+
+    const after = posted.replace(/Z$/, "001Z");
+    for (const options of [
+      { alias: { ...saved, created_at: after, updated_at: after } },
+      { alias: { ...saved, updated_at: after } },
+      { alias: { ...saved, team_id: 8 } },
+      { alias: { ...saved, position_group: "D" } },
+      { alias: { ...saved, alias: "Mittlestadt-E. Lindholm-Khusnutdinov" } },
+      { conflictingTeam: true },
+      { extraSurname: "Mittelstadt" },
+      { extraSurname: "Mittletsadt" },
+      { when: null },
+      { byline: "otherauthor" },
+      { body: text.replace("Forwards:", "Defense:") },
+      { body: text.replace("Forwards:", "Opponents:") },
+      { body: "Bruins: Mittlestadt is skating today." },
+      { body: text.replace("-Khusnutdinov", "") },
+    ]) {
+      const source = await parse(options);
+      const reading = source.metadata?.interpretation as TweetInterpretation;
+      expect(source.matchedPlayerIds).not.toContain(8479999);
+      expect([...reading.units, ...(reading.excludedUnits ?? [])].flatMap(unit => unit.players.map(player => player.playerId))).not.toContain(8479999);
+      expect(reading.events?.map(player => player.playerId)).not.toContain(8479999);
+    }
   });
 
   it("withholds future manual, role and registry names from ordinary injury events and initials", async () => {

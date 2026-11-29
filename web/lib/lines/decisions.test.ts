@@ -270,6 +270,13 @@ describe("decision producer through the processor", () => {
     expect(swap.ppSwap.names["101"]).toBe("Jiri Kulich");
     expect(swap.identityStatus).toBe("resolved_at_event");
     expect(swap.reviewReasons.some((reason: string) => reason.startsWith("identity:"))).toBe(false);
+    const prospective = database({ tweet_pattern_review_items: [{ id: "r1", tweet_id: "900", quoted_tweet_id: null, metadata: { answerKey } }],
+      lineup_player_name_aliases: [{ alias: "Kuluch", player_id: 101, team_id: BUF, position_group: "D",
+        created_at: "2026-11-01T00:00:00Z", updated_at: "2026-11-01T00:00:00Z", source: "prospective_review" }] });
+    await processLineSnapshotEvidence(prospective, [source(SABRES)], [BUF], now);
+    const held = prospective.tables.line_claim_revisions![0]!.payload;
+    expect(held.identityStatus).toBe("unresolved");
+    expect(held.reviewReasons).toContain("identity:Kuluch:missing_player");
   });
   it("ignores an answer key whose text hash does not match", async () => {
     const answerKey = { ...sabresV2(), textSha256: "0".repeat(64) };

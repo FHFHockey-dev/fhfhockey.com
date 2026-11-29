@@ -1,5 +1,7 @@
 import { fetchAllSupabasePages } from "lib/supabase/pagination";
 
+export const PROSPECTIVE_PLAYER_ALIAS_SOURCE = "prospective_review";
+
 export type PlayerIdentity = {
   playerId: number;
   fullName: string;
@@ -113,9 +115,10 @@ export async function fetchPlayerIdentityDirectory(supabase: any, registered?: R
   const rows = await fetchAllSupabasePages<any>(({ from, to }) => supabase
     .from("players").select("id, fullName, lastName, position, team_id")
     .order("id", { ascending: true }).range(from, to));
-  const aliases = process.env.TWEET_PIPELINE_INTERPRETATION_ENABLED === "true"
+  const aliasRows = process.env.TWEET_PIPELINE_INTERPRETATION_ENABLED === "true"
     ? await fetchAllSupabasePages<any>(({ from, to }) => supabase.from("lineup_player_name_aliases")
       .select("*").order("normalized_alias").order("player_id").range(from, to)) : [];
+  const aliases = aliasRows.filter((row) => row.source !== PROSPECTIVE_PLAYER_ALIAS_SOURCE);
   const registry = process.env.TWEET_PIPELINE_INTERPRETATION_ENABLED === "true"
     ? registered ?? await fetchRegisteredPlayerIdentities(supabase) : [];
   const byNhlId = new Map(registry.filter((row) => row.nhl_player_id).map((row) => [Number(row.nhl_player_id), row]));

@@ -2,11 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lineTestDatabase } from "./testDatabase";
 import { curtisFive, game0356, game0392, game0397, game0406, html0356, html0392, pbp0356, pbp0392, silberFive, silberPostedAt, silberText, silberUrl, url0356, url0392, wshFiveRosterRows, wshPublicationRoster } from "./testPpFixtures";
 import { interpretTweetUnits } from "lib/sources/tweetInterpretation";
+import { buildLinesCccSourceFromIftttEvent } from "lib/sources/linesCccIngestion";
+import { buildTeamDirectory } from "lib/sources/lineupSourceIngestion";
 import type { LineGame } from "./types";
 
 // Local evidence only: fixtures stand in for the intake source and NHL reports. Not raw-text or live acceptance.
 const state = vi.hoisted(() => ({ games: new Map<number, Partial<LineGame>>(), evidence: true, reads: [] as number[] }));
-vi.mock("lib/sources/tweetProjectionStorage", () => ({ projectionReportFromSource: vi.fn((source: any) => structuredClone(source.metadata.testReport)) }));
+vi.mock("lib/sources/tweetProjectionStorage", async (load) => {
+  const actual = await load<typeof import("lib/sources/tweetProjectionStorage")>();
+  return { projectionReportFromSource: (source: Parameters<typeof actual.projectionReportFromSource>[0]) =>
+    source.metadata?.testReport ? structuredClone(source.metadata.testReport) : actual.projectionReportFromSource(source) };
+});
 vi.mock("./gameState", async (load) => ({ ...await load<object>(),
   observeLineGame: async (game: LineGame, now: string) => ({ ...game, phase: "scheduled", observedAt: now, stateSource: "fixture:state",
     scheduleIdentity: `${game.id}:${game.scheduledStart}:OK`, ...state.games.get(game.id) }) }));
@@ -237,9 +243,49 @@ describe("PPCF intake binding (local evidence, not raw-text or live acceptance)"
       await processLineSnapshotEvidence(db, [silberSource(silberText.replace("Wilson", "Protas"))], [WSH], silberNow);
       expect((db.tables.line_claim_revisions ?? []).filter((row: any) => row.payload.kind === "pp" && row.payload.unit)).toEqual([]);
     });
-    it("carries to 0406 as PP1 Strome, Wilson, Sourdif, Chychrun, Ovechkin with Silber's URL and time; PP2 blank", async () => {
+    const teams = buildTeamDirectory([{ id: WSH, abbreviation: "WSH", name: "Washington Capitals", logo: "" },
+      { id: 4, abbreviation: "PHI", name: "Philadelphia Flyers", logo: "" }]);
+    // These comparison rosters exercise namesakes; the Washington roster is the retained publication roster.
+    const namesakes = wshFive.filter(player => ["Strome", "Wilson"].includes(player.lastName))
+      .map(player => ({ ...player, teamId: 4, playerId: player.playerId + 100, fullName: "Other " + player.lastName, aliases: [] as string[] }));
+    function ordinarySource(text = silberText, home = wshPublicationRoster, away = namesakes) {
+      vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+      const rosterByTeam = new Map([[WSH, home], [4, away]]);
+      const tweetId = "2125747628642336776";
+      return buildLinesCccSourceFromIftttEvent({ teams, rosterByTeam, inferenceRosterByTeam: rosterByTeam,
+        inferencePublishedAt: silberPostedAt, snapshotDate: "2026-11-25", event: { id: tweetId, source: "fxtwitter",
+          source_account: "GameDayLines", username: "GameDayLines", text: "RT @sammisilber: " + text, tweet_id: tweetId, link_to_tweet: silberUrl,
+          tweet_created_at: silberPostedAt, created_at_label: null, received_at: silberNow, raw_payload: { provider: "fxtwitter",
+            first_seen_at: silberNow, fx: { id: tweetId, raw_text: { text }, created_timestamp: Date.parse(silberPostedAt) / 1000,
+              author: { screen_name: "sammisilber" }, reposted_by: { screen_name: "GameDayLines" } } } } });
+    }
+    it("withholds a five with a local namesake, split membership, duplicate skater, or two fitting teams", () => {
+      const copies = wshFive.map(player => ({ ...player, teamId: 4, playerId: player.playerId + 100, fullName: "Other " + player.lastName, aliases: [] as string[] }));
+      for (const source of [
+        ordinarySource(silberText.replace("Wilson", "Protas")),
+        ordinarySource(silberText, wshPublicationRoster.filter(player => player.lastName !== "Ovechkin"),
+          copies.filter(player => ["Strome", "Wilson", "Ovechkin"].includes(player.lastName))),
+        ordinarySource(silberText.replace("Wilson", "Strome")),
+        ordinarySource(silberText, wshPublicationRoster, copies),
+      ]) {
+        expect((source.metadata?.interpretation as ReturnType<typeof interpretTweetUnits>)?.units ?? [])
+          .not.toContainEqual(expect.objectContaining({ situation: "pp", complete: true }));
+      }
+    });
+    it("carries the five from ordinary multi-team intake to 0406 with Silber's URL and time; PP2 blank", async () => {
       const db = wshDatabase();
-      await processLineSnapshotEvidence(db, [silberSource()], [WSH], silberNow);
+      const source = ordinarySource();
+      expect(source.team?.id).toBe(WSH);
+      expect(source.metadata?.name_inference_review ?? []).toEqual([]);
+      const reading = source.metadata!.interpretation as ReturnType<typeof interpretTweetUnits>;
+      expect(reading.units.find(unit => unit.situation === "pp")?.players.map(player => player.playerId)).toEqual(silberFive);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        vi.setSystemTime(new Date(silberNow));
+        await processLineSnapshotEvidence(db, [source], [WSH], silberNow);
+      } finally {
+        vi.useRealTimers();
+      }
       const response = await readGameLines(db, { gameId: game0406.id, teamId: WSH, now: "2026-11-27T19:00:00Z" });
       const [pp1, pp2] = response.teams[0]!.ppDefaults;
       expect(pp1!.selection).toMatchObject({ designation: "carried", originGameId: 2026020392 });

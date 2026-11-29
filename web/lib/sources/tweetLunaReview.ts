@@ -1,4 +1,6 @@
 import { isGoalieMatchupPhrase, readGoalieStartDay, verifiedGoaliePostTime } from "./tweetGoalieStartDate";
+import { directSkaterEntry } from "./reportedLineupEntry";
+import { reportedScratchOccurrences } from "./reportedScratch";
 import { reportedLineupExpectation } from "./lineupReturnEvidence";
 import { z } from "zod";
 import { timestampMicros } from "lib/projections/evidenceTime";
@@ -274,6 +276,7 @@ export function deriveLunaAvailabilityReports(request: FixtureIdentityRequest, i
     || /^\s*(?:RT|QT) @/iu.test(source.text) || projection.evidence.truncated || identity.requestHash !== request.hash
     || identity.directoryHash !== projection.snapshot.hash) return [];
   const decisions = identity.occurrences;
+  const scratches = reportedScratchOccurrences(source.text);
   return occurrences.flatMap(o => {
     const { candidateSet: set, span } = o;
     const selected = decisions.find(d => d.occurrenceId === o.id);
@@ -284,17 +287,23 @@ export function deriveLunaAvailabilityReports(request: FixtureIdentityRequest, i
     if (exact.length !== 1 || !candidate || candidate.row.canonicalId !== selected.canonicalId) return [];
     const decision = reportedGameTimeDecision(source.text, span.start, span.end);
     const expectation = reportedLineupExpectation(source.text, span.start, span.end);
-    const clause = decision ?? expectation;
-    if (!clause) return [];
+    const scratch = scratches.find(s => s.subject.start === span.start && s.subject.end === span.end && s.subject.text === span.text);
+    if (!decision && !expectation && !scratch && !/\b(?:is in|draws in tonight)\b/iu.test(source.text)) return [];
     const row = candidate.row, roster = reportRosterRecord(request, row.nhlPlayerId, projection);
     if (!roster || candidate.activeTeamIds.some(id => id !== roster.teamId)) return [];
     // A bare surname and a partial historical list alone cannot exclude a namesake.
     if (!(candidate.basis === "full_name" && span.text === row.fullName) && !candidate.activeTeamIds.length) return [];
+    const entry = candidate.basis === "full_name" && span.text === row.fullName && row.positions.length && !row.positions.includes("G")
+      ? directSkaterEntry(source.text, row.fullName, roster.teamId) : null;
+    const clause = decision ?? expectation ?? (scratch && { subjectSpan: scratch.subject, predicateSpan: scratch.predicate, evidence: scratch.evidence })
+      ?? (entry && entry.subjectSpan.start === span.start && entry.subjectSpan.end === span.end ? entry : null);
+    if (!clause) return [];
     const club = taggedGameTimeDecision(source.text);
     if (club && (club.teamId !== roster.teamId || club.name !== row.fullName)) return [];
-    const teamId = club || candidate.activeTeamIds.length === 1 ? roster.teamId : null;
+    const teamId = entry || club || candidate.activeTeamIds.length === 1 ? roster.teamId : null;
     return [{ playerId: row.nhlPlayerId, canonicalId: row.canonicalId, occurrenceId: o.id, teamId, roster,
-      gameId: null, status: expectation?.status ?? "game_time_decision" as const, availability: "uncertain" as const, ...clause,
+      gameId: null, status: entry ? "reported_in_lineup" as const : scratch ? "reported_scratch" as const : expectation?.status ?? "game_time_decision" as const,
+      availability: entry ? "available" as const : scratch ? "out" as const : "uncertain" as const, ...(scratch ? { scratchReason: scratch.reason } : {}), ...clause,
       originalPostId: source.originalPostId, sourceUrl: source.url, author: source.authorId, publishedAt: source.publishedAt,
       receivedAt: source.receivedAt, canApply: false as const }];
   });
@@ -314,23 +323,48 @@ export function deriveLunaReportedPowerPlays(request: FixtureIdentityRequest, id
   const report = readNumberedPowerPlayReport(source.text);
   if (!report) return [];
   const records = new Map(projection.snapshot.content.rows.map(row => [row.nhlPlayerId, reportRosterRecord(request, row.nhlPlayerId, projection)]));
-  const roster = projection.snapshot.content.rows.filter(row => report.teamId === null || records.get(row.nhlPlayerId)?.teamId === report.teamId)
-    .map(row => ({ playerId: row.nhlPlayerId, fullName: row.fullName, lastName: row.lastName, position: row.positions[0] }));
-  const reading = interpretTweetUnits(source.text, roster);
-  return printedPowerPlayUnits(source.text, reading, report).flatMap(({ unit, heading }) => {
+  const selectedById = new Map(identity.occurrences.map(choice => [choice.occurrenceId, choice]));
+  // Only independently unique, validated names in this numbered section can establish its team.
+  // An adjacent PP or an injury mentioned in the introduction may describe different players.
+  const readings = new Map<number | null, ReturnType<typeof interpretTweetUnits>>();
+  const sections = report.sections.flatMap(section => {
+    const anchors = new Map<number, number>();
+    if (report.teamId === null) for (const occurrence of occurrences) {
+      if (occurrence.kind !== "name" || occurrence.span.start < section.bodyStart || occurrence.span.end > section.end
+        || occurrence.candidateSet.truncated || occurrence.candidateSet.omittedCount !== 0) continue;
+      const exact = occurrence.candidateSet.candidates.filter(c => ["full_name", "surname", "alias"].includes(c.basis));
+      const [candidate] = exact, selected = selectedById.get(occurrence.id);
+      if (exact.length !== 1 || !candidate || candidate.basis === "alias"
+        || selected?.status !== "matched" || selected.canonicalId !== candidate.row.canonicalId) continue;
+      const team = records.get(candidate.row.nhlPlayerId)?.teamId;
+      if (team) anchors.set(candidate.row.nhlPlayerId, team);
+    }
+    const teams = new Set(anchors.values());
+    const sectionTeam = report.teamId ?? (anchors.size >= 2 && teams.size === 1 ? [...teams][0]! : null);
+    let reading = readings.get(sectionTeam);
+    if (!reading) {
+      const roster = projection.snapshot.content.rows.filter(row => sectionTeam === null || records.get(row.nhlPlayerId)?.teamId === sectionTeam)
+        .map(row => ({ playerId: row.nhlPlayerId, fullName: row.fullName, lastName: row.lastName, position: row.positions[0] }));
+      reading = interpretTweetUnits(source.text, roster);
+      readings.set(sectionTeam, reading);
+    }
+    return printedPowerPlayUnits(source.text, reading, { ...report, sections: [section] })
+      .map(printed => ({ ...printed, sectionTeam }));
+  });
+  return sections.flatMap(({ unit, heading, sectionTeam }) => {
     const players = unit.players.flatMap((player, index) => {
       const span = unit.evidence[index]!;
       const mention = occurrences.find(o => o.kind === "name" && o.span.start === span.start && o.span.end === span.end && o.span.text === span.text);
-      const selected = mention && identity.occurrences.find(o => o.occurrenceId === mention.id);
+      const selected = mention && selectedById.get(mention.id);
       const record = records.get(player.playerId);
       if (!record || !mention || !selected || mention.candidateSet.truncated || mention.candidateSet.omittedCount !== 0) return [];
       const exact = mention.candidateSet.candidates.filter(c => ["full_name", "surname", "alias"].includes(c.basis));
       if (!exact.some(c => c.row.nhlPlayerId === player.playerId && c.basis !== "alias")) return [];
-      const oneDatedMatch = exact.length > 1 && report.teamId === record.teamId && exact.every(c => records.get(c.row.nhlPlayerId))
+      const oneDatedMatch = exact.length > 1 && sectionTeam === record.teamId && exact.every(c => records.get(c.row.nhlPlayerId))
         && exact.filter(c => records.get(c.row.nhlPlayerId)?.teamId === record.teamId).length === 1;
       if (exact.length > 1 && !oneDatedMatch) return [];
       const matched = selected.status === "matched" && selected.canonicalId === `nhl:${player.playerId}`;
-      // A model abstention stays in the identity result. An independent report-only match needs a named club,
+      // A model abstention stays in the identity result. An independent report-only match needs an evidenced club,
       // a complete set of exact candidates with dated teams, and corroborating teammates in the same five.
       if (!matched && !(selected.status === "ambiguous" && selected.canonicalId === null && oneDatedMatch)) return [];
       return [{ ...player, occurrenceId: mention.id, span, roster: record,
@@ -555,8 +589,12 @@ export async function runRetainedTweetLunaReview(args: {
     }
     base.holds.push("human_review_required", "no_publication_authority");
     const gameTimeDecisions = availability.filter(report => report.status === "game_time_decision");
-    const expectations = availability.filter(report => report.status !== "game_time_decision");
+    const expectations = availability.filter(report => report.status === "possible_return" || report.status === "expected_in_lineup");
+    const entries = availability.filter(report => report.status === "reported_in_lineup");
+    const scratches = availability.filter(report => report.status === "reported_scratch");
     return { ...base,
+      ...(entries.length ? { reportedLineupEntries: entries } : {}),
+      ...(scratches.length ? { reportedScratches: scratches } : {}),
       ...(expectations.length ? { reportedLineupExpectations: expectations } : {}),
       ...(gameTimeDecisions.length ? { reportedGameTimeDecisions: gameTimeDecisions } : {}),
       ...(paired.length ? { reportedGameAssignments: paired } : {}),

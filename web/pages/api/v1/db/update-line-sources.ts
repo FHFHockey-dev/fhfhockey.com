@@ -1,5 +1,4 @@
 import { clubGoalieGraphicWindowOpen } from "lib/sources/reportedClubGoalieGraphic";
-import type { TweetInterpretation } from "lib/sources/tweetInterpretation";
 import { claimTweetEvents, finishTweetEvents, failTweetEvents } from "lib/sources/tweetProcessingJobs";
 import { persistTweetProjectionReports, enrichTweetInjuryHistory, retainedProtectedGoalieIntakes } from "lib/sources/tweetProjectionStorage";
 import { admitTweetClaimEvaluationIntake, tweetClaimEvaluationIntakeWindow } from "lib/sources/tweetClaimEvaluationIntake";
@@ -50,7 +49,12 @@ import {
   toLinesCccRow,
   type LinesCccIftttEventInput,
 } from "lib/sources/linesCccIngestion";
-import { quotedTweetFromFxtwitterPayload } from "lib/sources/fxtwitterQueuePayload";
+import { verifiedOriginalTweetUrl } from "lib/sources/projectedLineups";
+import { tweetPipelineFlags, type TweetInterpretation } from "lib/sources/tweetInterpretation";
+import { timestampMicros } from "lib/projections/evidenceTime";
+import { unboundPowerPlayPersonnel } from "lib/sources/reportedPowerPlay";
+import { verifiedFxSnapshotUrl } from "lib/sources/tweetSourceDirectory";
+import { quotedTweetFromFxtwitterPayload, selfQuotedPowerPlaySource } from "lib/sources/fxtwitterQueuePayload";
 import adminOnly from "utils/adminOnlyMiddleware";
 
 type LineSourceIftttEventInput = LinesCccIftttEventInput & {
@@ -331,6 +335,59 @@ async function persistLineSourceSnapshotRow(args: {
   if (updateError) throw updateError;
 }
 
+type IntakeRosters = ReturnType<typeof createLineSourceRosterContext>;
+type IntakeSource = ReturnType<typeof buildLinesCccSourceFromIftttEvent>;
+
+// Keep an earlier lineup on its own accepted receipt. A single carrier with no independent
+// copy keeps its existing selection. The same proof works when the carrier is retried alone.
+async function retainIndependentPowerPlayReports(args: {
+  supabase: any; candidates: IntakeSource[]; events: LineSourceIftttEventInput[]; rosters: Pick<IntakeRosters, "refresh">;
+  gameIdByTeamId: Map<number, number>; eventRosters: Map<string, Awaited<ReturnType<IntakeRosters["forReport"]>>>;
+}) {
+  if (!tweetPipelineFlags().interpretation) return;
+  for (const [i, selected] of args.candidates.entries()) {
+    const original = selfQuotedPowerPlaySource(selected);
+    if (!original) continue;
+    const event = args.events[i]!, quoteId = selected.quotedTweetId!, url = selected.quotedTweetUrl!;
+    const result = await args.rosters.refresh(event, original, args.gameIdByTeamId);
+    const source = result.candidate, team = source.team?.id;
+    if (!team || source.gameId != null || selected.team?.id !== team || !unboundPowerPlayPersonnel(getPrimaryTextForSource(source), source.metadata?.interpretation as Partial<TweetInterpretation> | undefined,
+      team, source.quotedAuthorHandle, source.tweetPostedAt ?? null, source.observedAt ?? null).length) continue;
+
+    const peers = args.candidates.filter((p, j) => p.tweetId === quoteId && args.events[j]!.source_key === event.source_key);
+    let captured;
+    if (peers.length) {
+      captured = peers.map(peer => ({ team_id: peer.team?.id, source_url: verifiedFxSnapshotUrl(peer) ?? peer.sourceUrl,
+        primary_text_source: peer.primaryTextSource, nhl_filter_status: peer.nhlFilterStatus, raw_text: peer.rawText,
+        enriched_text: peer.enrichedText, tweet_posted_at: peer.tweetPostedAt, observed_at: peer.observedAt, quoted_tweet_id: peer.quotedTweetId }));
+    } else {
+      const { data, error } = await args.supabase.from("line_source_snapshots")
+        .select("team_id,source_url,primary_text_source,nhl_filter_status,raw_text,enriched_text,tweet_posted_at,observed_at,quoted_tweet_id")
+        .eq("source_key", event.source_key).eq("tweet_id", quoteId).eq("team_id", team)
+        .eq("status", "observed").eq("nhl_filter_status", "accepted").limit(2);
+      if (error) throw error;
+      captured = data ?? [];
+    }
+    const sibling = captured.length === 1 ? captured[0] : null;
+    const at = timestampMicros(sibling?.observed_at ?? ""), received = timestampMicros(event.received_at ?? "");
+    const native = selected.quotedRawText;
+    if (!native || !sibling || sibling.team_id !== team || verifiedOriginalTweetUrl(sibling.source_url)?.toLowerCase() !== url.toLowerCase()
+      || sibling.quoted_tweet_id || !["ifttt_text", "wrapper_oembed"].includes(sibling.primary_text_source)
+      || sibling.nhl_filter_status !== "accepted" || at == null || received == null || at > received
+      || Math.floor(Date.parse(sibling.tweet_posted_at) / 1000) !== Math.floor(Date.parse(selected.metadata!.quotedPostedAt as string) / 1000)) continue;
+    const delivered = `RT @${selected.quotedAuthorHandle}: ${native}`;
+    if (sibling.raw_text !== native && sibling.raw_text !== delivered) continue;
+    if (sibling.enriched_text) {
+      // oEmbed may collapse blank lines. Every nonblank line must still match.
+      const lines = (v: string) => v.split(/\r?\n/).map(line => line.trim()).filter(Boolean).join("\n");
+      const rendered = lines(sibling.enriched_text);
+      if (rendered !== lines(native) && rendered !== lines(delivered)) continue;
+    }
+    args.candidates[i] = applyGdlSourceClassificationHint({ sourceKey: event.source_key, candidate: source });
+    args.eventRosters.set(event.id, result.context);
+  }
+}
+
 export default withCronJobAudit(
   adminOnly(async (req, res) => {
     const startedAt = Date.now();
@@ -564,6 +621,9 @@ export default withCronJobAudit(
         raw_payload: nextRawPayload,
       });
     }
+
+    await retainIndependentPowerPlayReports({ supabase: req.supabase, candidates: parsedCandidates, events: parsedEvents, rosters,
+      gameIdByTeamId, eventRosters });
 
     const claimSources = parsedCandidates.flatMap((source, index) => expandLinesCccGoalieClaims({ source, teams: teamDirectory, gameIdByTeamId })
       .map((candidate) => ({ candidate, event: parsedEvents[index]! })));

@@ -1,9 +1,9 @@
 import { reportedWarmupMatchup } from "./reportedWarmupMatchup";
 import { teamsInfo } from "lib/teamsInfo";
 import type { RosterNameEntry, TeamDirectoryEntry } from "./lineupSourceIngestion";
-import { normalizeIdentityName } from "./playerIdentity";
-import { boundedDistance, canonicalAcronymMatches } from "./tweetNameLexicon";
-import { reportedPowerPlayPenalty, surnameReadsAsPhrase } from "./tweetInterpretation";
+import { breakIdentityTieByRole, normalizeIdentityName } from "./playerIdentity";
+import { boundedDistance, canonicalAcronymMatches, resolveTweetRosterIdentity } from "./tweetNameLexicon";
+import { interpretTweetUnits, printedPowerPlayListHeading, beginsSecondaryRosterBlock, disputedPowerPlayPersonnel, reportedPowerPlayPenalty, surnameReadsAsPhrase } from "./tweetInterpretation";
 import { isNonPlayerNameUse } from "./playerNameInProse";
 import { reportedAbsenceDuration } from "./tweetAbsenceDuration";
 
@@ -39,7 +39,7 @@ const teammate = /\b(?:lines?|lineups?|pair(?:s|ed|ing)?|linemates?|rushes|along
 const historical = /\b(?:former(?:ly)?|previously|last (?:season|year))\b/i;
 const otherSide = /\b(?:opposing|opposition|collid(?:ed|es) with|fought|fights|fight with|hit by|checked by|injured by|elbowed|cross[- ]checked)\b/i;
 function isNameRow(row: string): boolean {
-  const cells = row.replace(/^(?:[LFD][1-9]|PP[12]|PK[12])\s*:\s*/i, "").split(/[-–—/+,\s]+/u);
+  const cells = row.replace(printedPowerPlayListHeading, "").replace(/^(?:[LFD][1-9]|PP[12]|PK[12])\s*:\s*/i, "").split(/[-–—/+,\s]+/u);
   return cells.length >= 2 && cells.length <= 6
     && /[-–—/+,]/u.test(row)
     && cells.every(cell => /^(?:[\p{Lu}][\p{L}\p{M}.'’]*|and|van|de|der|den|la)$/u.test(cell));
@@ -84,7 +84,12 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
       // Prefer the full canonical name over a substring, including multi-word surnames.
       for (let j = i; j < Math.min(i + 6, words.length); j++) {
         const item = words[j]!;
-        if (j > i && !/^[\s‐‑–—-]+$/u.test(line.slice(words[j - 1]!.index + words[j - 1]![0].length, item.index))) break;
+        if (j > i) {
+          const previous = words[j - 1]!;
+          const gap = line.slice(previous.index + previous[0].length, item.index);
+          const dottedInitial = j === i + 1 && /^\p{Lu}$/u.test(first[0]) && gap === ".";
+          if (!dottedInitial && !/^[\s‐‑–—-]+$/u.test(gap)) break;
+        }
         const raw = line.slice(first.index, item.index + item[0].length);
         const players = names.get(normalizeIdentityName(raw));
         if (players && !surnameReadsAsPhrase(raw, line.slice(item.index + item[0].length), line.slice(0, first.index))) {
@@ -115,20 +120,41 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
   const ppTeammates = new Set<number>();
   const numberedSkaters = new Set<number>();
   const clubMentions: Array<{ id: number; abbreviation: string; start: number; end: number }> = [];
-  const lines: { items: Mention[]; blocked: boolean; opponentStart: number; labelSpans: [number, number][]; disputedSide: boolean }[] = [];
+  const lines: { start: number; end: number; items: Mention[]; blocked: boolean; opponentStart: number; labelSpans: [number, number][]; disputedSide: boolean }[] = [];
   let quoted = false, neutralMatchup = false;
   const warmup = reportedWarmupMatchup(args.text);
   const body = args.text.replace(/“[^”]*”|"[^"]*"/g, quote => quote.replace(/[^\r\n]/g, " "));
 
+  // A rosterless club's location can also be the surname of a defenseman in a reported pair.
+  // Both printed surnames must independently identify distinct defensemen on the established club.
+  function isReportedDefensePair(line: string, location: string): boolean {
+    const cells = line.trim().split(/\s*(?:--|[-–—−])\s*/u).map(normalizeIdentityName);
+    if (cells.length !== 2 || !cells.includes(location) || names.has(normalizeIdentityName(line))) return false;
+    const players = cells.map(cell => {
+      const owners = names.get(cell);
+      if (owners?.length !== 1) return null;
+      const owner = owners[0]!;
+      if (owner.surname !== cell || owner.player.position !== "D" || memberships.get(owner.player.playerId)?.size !== 1
+        || roleAliases.get(cell)?.some(other => other.player.playerId !== owner.player.playerId)) return null;
+      return owner;
+    });
+    const [first, second] = players;
+    return !!first && !!second && first.teamId === second.teamId && first.player.playerId !== second.player.playerId
+      && (subjects.has(first.teamId) || anchors.has(first.teamId) || args.postTeamId === first.teamId);
+  }
+
   for (const line of body.matchAll(/[^\r\n]+/g)) {
-    if (/^\s*(?:quoted (?:post|tweet)|opponents?\s*:|opponent(?:'s)? (?:lineup|lines)|around the league|elsewhere\s*:)/i.test(line[0])
-      || (line.index > 0 && /^\s*RT\s+@/i.test(line[0]))) quoted = true;
+    if (beginsSecondaryRosterBlock(line[0], line.index)) quoted = true;
     const blocked = quoted || /^\s*>/.test(line[0]);
     // Only the numbered rows describe PP teammates. The lead can name the penalized skater,
     // the player who drew the penalty, or the opposing goalie who faced the shots.
     const penaltyLead = penalty != null && penalizedTeam != null && line.index < penalty.firstUnitStart;
     const visible = line[0].replace(/(?:https?:\/\/|\bwww\.)\S+|\b(?:[\w-]+\.)+(?:com|ca|org|net|co|io|tv|news|hockey)\b(?:\/\S*)?/gi, mask);
     const playerText = visible.replace(/[@#][\p{L}\p{N}_]+/gu, mask);
+    // A reporting verb identifies the speaker. A partial surname match there cannot identify another player.
+    const speaker = /^[ \t]*([\p{Lu}][\p{L}’'-]+[ \t]+[\p{Lu}][\p{L}’'-]+)(?=[ \t]+(?:says|confirms|gives (?:an? )?update on)\b)/u.exec(playerText);
+    const nameText = speaker && !names.has(normalizeIdentityName(speaker[1]!))
+      ? mask(speaker[0]) + playerText.slice(speaker[0].length) : playerText;
     // A lineup can close with "Tarasov starting. Merilainen for VAN." The second goalie
     // belongs to the printed opponent. Use this boundary only after the heading named both sides.
     const footer = /^([\p{L}’'-]+) starting\.[ \t]+([\p{L}’'-]+) for ([A-Z]{2,3})\.[ \t]*$/u.exec(visible.trimEnd());
@@ -147,8 +173,10 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
     for (const team of teamLabels) for (const label of visible.matchAll(team.pattern)) {
       // "Hamilton" in a numbered personnel list can be Dougie Hamilton. The historical
       // Hamilton club has no skaters on this date and contributes no competing team evidence.
-      if (penalty && line.index >= penalty.firstUnitStart && !args.rosterByTeam.get(team.id)?.length
-        && label[0].toLowerCase() === team.location?.toLowerCase() && names.has(normalizeIdentityName(label[0]))) continue;
+      if (!args.rosterByTeam.get(team.id)?.length && label[0].toLowerCase() === team.location?.toLowerCase()
+        && names.has(normalizeIdentityName(label[0]))
+        && ((penalty && line.index >= penalty.firstUnitStart)
+          || (!blocked && divide === Infinity && isReportedDefensePair(visible, normalizeIdentityName(label[0]))))) continue;
       const prefix = visible.slice(0, label.index);
       const penaltyVictim = penaltyLead && /\bwas called for [\w-]+ against\s+$/i.test(prefix);
       const place = !penaltyVictim && (label.index >= divide || /(?:\b(?:in|at|from|to|over|visit(?:s|ing)?|hosting|against|vs|versus)\.?\s+(?:the\s+)?|@\s*)$/i.test(prefix));
@@ -163,8 +191,8 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
     const pairedTeams = labelSpans.some(([start], index) => index > 0
       && /^\s*(?:at|@|in|vs\.?|versus|against)\s*$/i.test(args.text.slice(labelSpans[index - 1]![1], start)));
     if (pairedTeams || (divide !== Infinity && labelSpans.length >= 2 && !teammate.test(visible.slice(0, divide)))) neutralMatchup = true;
-    const items = mentions(playerText, line.index);
-    const row = visible.replace(/^\s*[^\p{L}\p{N}]+/u, "").trim();
+    const items = mentions(nameText, line.index);
+    const row = visible.replace(/^RT @[A-Za-z0-9_]{1,15}:[ \t]*(?=PP\s*[12]\))/i, "").replace(/^\s*[^\p{L}\p{N}]+/u, "").trim();
     const named = items.filter(item => item.exact.length);
     const disputedSide = otherSide.test(visible) || named.some((item, index) => index > 0
       && /^\s+(?:injured|hits?|checked|boarded|slashed|tripped)\s+$/i.test(args.text.slice(named[index - 1]!.end, item.start)));
@@ -187,10 +215,10 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
       const namedAbsence = !disputedSide && item.start < line.index + divide
         && normalizeIdentityName(item.rawName) === normalizeIdentityName(item.exact[0]!.player.fullName)
         && reportedAbsenceDuration(args.text, item.start, item.end);
-      if (sameTeam && /^PP\s*[12]\s*:/i.test(row)) numberedSkaters.add(anchorId);
+      if (sameTeam && (/^PP\s*[12]\s*:/i.test(row) || printedPowerPlayListHeading.test(row))) numberedSkaters.add(anchorId);
       if (sameTeam || namedAbsence) anchors.add(owners[0]!);
     }
-    lines.push({ items, blocked: blocked || penaltyLead, opponentStart: line.index + divide, labelSpans, disputedSide });
+    lines.push({ start: line.index, end: line.index + line[0].length, items, blocked: blocked || penaltyLead, opponentStart: line.index + divide, labelSpans, disputedSide });
   }
 
   // A shared label such as "Utah" can match both franchise records. Require independent
@@ -206,6 +234,49 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
     }
   }
   const proposed = args.postTeamId && teamIds.has(args.postTeamId) ? args.postTeamId : null;
+  // A numbered five can establish its own team before individual surnames are put on hold.
+  if (!proposed && !subjects.size && !anchors.size && !neutralMatchup && /\b(?:pp|power[ -]?play)\s*[12]\b/i.test(body)
+    && !disputedPowerPlayPersonnel.test(args.text)) {
+    const spellingsByTeam = new Map<number, Set<string>>();
+    const eligibleMentions = new Map<number, Mention>();
+    for (const line of lines) {
+      if (line.blocked || line.disputedSide || line.opponentStart < line.end) continue;
+      for (const item of line.items) {
+        if (!item.exact.length || line.labelSpans.some(([start, end]) => item.start < end && item.end > start)) continue;
+        eligibleMentions.set(item.start, item);
+        const key = normalizeIdentityName(item.rawName);
+        for (const member of item.exact) {
+          const spellings = spellingsByTeam.get(member.teamId) ?? new Set<string>();
+          spellings.add(key);
+          spellingsByTeam.set(member.teamId, spellings);
+        }
+      }
+    }
+    for (const [teamId, spellings] of spellingsByTeam) {
+      if (spellings.size < 5) continue;
+      const reading = interpretTweetUnits(body, [...args.rosterByTeam.get(teamId)!]);
+      for (const unit of reading.units) {
+        if (unit.situation !== "pp" || !unit.complete || !unit.explicitNumber || (unit.number !== 1 && unit.number !== 2)
+          || unit.group !== null || unit.evidence.length !== 5 || unit.players.length !== 5 || new Set(unit.players.map(player => player.playerId)).size !== 5
+          || reading.unresolved.some(hit => hit.situation === "pp" && hit.number === unit.number)) continue;
+        const slots = unit.evidence.map(span => {
+          const mention = eligibleMentions.get(span.start);
+          // A unit's evidence span can include the dash after a printed name.
+          if (!mention || mention.end > span.end || !/^[\s–—−-]*$/u.test(body.slice(mention.end, span.end))) return [];
+          return [...mention.exact, ...(roleAliases.get(normalizeIdentityName(mention.rawName)) ?? [])];
+        });
+        // A rival roster covering all five remains plausible even if it has a namesake of its own.
+        const otherTeamFits = slots[0]!.some(member => member.teamId !== teamId && slots.every(slot => slot.some(owner => owner.teamId === member.teamId)));
+        if (otherTeamFits) continue;
+        const exactFive = slots.every((slot, index) => {
+          const id = unit.players[index]!.playerId;
+          const local = slot.filter(owner => owner.teamId === teamId);
+          return local.length > 0 && local.every(owner => owner.player.playerId === id) && memberships.get(id)?.size === 1;
+        });
+        if (exactFive) anchors.add(teamId);
+      }
+    }
+  }
   const evidence = unique([...subjects, ...anchors, ...(proposed ? [proposed] : [])]);
   const team = evidence.length === 1 ? evidence[0]! : null;
   const conflict = neutralMatchup || evidence.length > 1 || mentionedTeams.size > 1 || (team !== null && [...mentionedTeams].some(id => id !== team))
@@ -267,12 +338,82 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
       if (!candidates.length) continue;
       reason = "fuzzy_name";
     }
+    // The lineup parser reads a complete "H. Lindholm" cell. A second pass
+    // over its surname must not queue a namesake the printed initial rules out.
+    if (reason === "ambiguous_name" && scoped !== null) {
+      const before = args.text.slice(args.text.lastIndexOf("\n", start - 1) + 1, start);
+      const prefix = /(?:^|[,:&|/–—−-])[ \t]*(?:and[ \t]+)?(\p{Lu}\.[ \t]*)$/u.exec(before)?.[1];
+      if (prefix && /^[ \t]*(?:$|[\r\n,:&|/–—−-]|and\b)/u.test(args.text.slice(end))) {
+        const qualified = normalizeIdentityName(prefix[0] + " " + rawName);
+        const spelling = normalizeIdentityName(prefix + rawName);
+        const named = candidates.filter(m => m.teamId === scoped && m.surname === key
+          && normalizeIdentityName(m.player.fullName[0] + " " + m.player.lastName) === qualified);
+        const aliases = [...(names.get(spelling) ?? []), ...(roleAliases.get(spelling) ?? [])];
+        const id = named[0]?.player.playerId;
+        if (id != null && named.every(m => m.player.playerId === id) && memberships.get(id)?.size === 1
+          && aliases.every(m => m.teamId !== scoped || m.player.playerId === id)) {
+          const match = resolveTweetRosterIdentity(prefix + rawName, [...(args.rosterByTeam.get(scoped) ?? [])], scoped);
+          if (match.status === "matched" && match.player.playerId === id) continue;
+        }
+      }
+    }
     const ids = unique(candidates.map(m => m.player.playerId)).sort((a, b) => a - b);
     const suggested = !unsafe && beats.size === 1 && candidates.some(m => beats.has(m.teamId) && !opponents.has(m.teamId));
     const teamId = scoped ?? (suggested ? [...beats][0]! : null);
     const reading = { rawName, start, end, teamId, candidatePlayerIds: ids, reason };
     if (reason === "unique_initials") result.autoMatches.push({ ...reading, reason, playerId: ids[0]! });
     else result.review.push(reading);
+  }
+
+  // A review hold applies to a spelling throughout intake. Avoid emitting it for an
+  // occurrence already proven by the ordinary ES parser, without teaching a post alias.
+  if (establishedTeamId !== null && result.review.some(hit => hit.reason === "ambiguous_name" && hit.teamId === establishedTeamId)) {
+    const roster = (args.rosterByTeam.get(establishedTeamId) ?? []).filter(player => player.teamId === establishedTeamId);
+    const units = interpretTweetUnits(body, roster).units.flatMap(unit => {
+      const role = unit.situation;
+      if (!unit.complete || unit.group !== null || (role !== "es_forward" && role !== "es_defense")) return [];
+      const size = role === "es_forward" ? 3 : 2;
+      if (unit.players.length !== size || unit.evidence.length !== size) return [];
+      const source = lines.find(line => line.start <= unit.evidence[0]!.start && line.end >= unit.evidence.at(-1)!.end);
+      if (!source || source.blocked || source.disputedSide || source.opponentStart < source.end) return [];
+      const printed = body.slice(source.start, source.end).trim();
+      if (/[\/|]/u.test(printed) || !/[-–—−]/u.test(printed)) return [];
+      const explicitRole = /^(?:F[1-9]?|Forwards?)\s*:/i.test(printed) ? "es_forward"
+        : /^(?:D[1-9]?|Defen[cs]e(?: pairs?)?)\s*:/i.test(printed) ? "es_defense" : null;
+      return [{ unit, role, explicitRole }];
+    });
+    result.review = result.review.filter(hit => {
+      if (hit.reason !== "ambiguous_name" || hit.teamId !== establishedTeamId) return true;
+      const key = normalizeIdentityName(hit.rawName);
+      const localIds = hit.candidatePlayerIds.filter(id => memberships.get(id)?.has(establishedTeamId));
+      const namesakes = roster.filter(player => normalizeIdentityName(player.lastName) === key);
+      if (namesakes.length !== localIds.length || namesakes.some(player =>
+        !localIds.includes(player.playerId) || memberships.get(player.playerId)?.size !== 1)) return true;
+      return !units.some(({ unit, role, explicitRole }) => {
+        const index = unit.evidence.findIndex(span => span.start === hit.start && span.end === hit.end
+          && span.text === hit.rawName && args.text.slice(span.start, span.end) === span.text);
+        if (index < 0) return false;
+        const selected = breakIdentityTieByRole(namesakes, role);
+        if (!selected || selected.playerId !== unit.players[index]!.playerId) return false;
+        const otherOwners = roster.filter(player => player.playerId !== selected.playerId);
+        if (otherOwners.some(player => player.roleAliases?.some(alias => alias.role === role && normalizeIdentityName(alias.alias) === key))) return false;
+        const otherAliasOwners = otherOwners.filter(player => player.aliases?.some(alias => normalizeIdentityName(alias) === key));
+        if (otherAliasOwners.some(player => normalizeIdentityName(player.lastName) !== key)) return false;
+        const approvedForSlot = selected.roleAliases?.some(alias => alias.role === role && normalizeIdentityName(alias.alias) === key);
+        if (!otherAliasOwners.length && (explicitRole === role || approvedForSlot)) return true;
+        // An unlabelled row or a rival's unrestricted alias for the shared surname
+        // requires that the post separately names the rival in a complete opposite unit.
+        return namesakes.every(player => player.playerId === selected.playerId || units.some(({ unit: other, role: otherRole }) =>
+          otherRole !== role && other.players.some((member, otherIndex) => {
+            if (member.playerId !== player.playerId) return false;
+            const spelling = normalizeIdentityName(other.evidence[otherIndex]!.text);
+            if (spelling === key) return false;
+            const owners = [...(names.get(spelling) ?? []), ...(roleAliases.get(spelling) ?? [])]
+              .filter(owner => owner.teamId === establishedTeamId);
+            return owners.length > 0 && owners.every(owner => owner.player.playerId === player.playerId);
+          })));
+      });
+    });
   }
 
   // Downstream aliases apply to the entire post. Every equivalent spelling in the original
