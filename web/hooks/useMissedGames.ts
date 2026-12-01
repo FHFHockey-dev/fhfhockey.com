@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import supabase from "lib/supabase";
 import { getTeamAbbreviationById } from "lib/teamsInfo";
-import { fetchTeamBoxScoreDates } from "components/PlayerStats/boxScoreCoverage";
+import { fetchTeamBoxScoreIds } from "components/PlayerStats/boxScoreCoverage";
 import {
   leagueDateKey,
   seasonDateWindow
@@ -190,21 +190,19 @@ export function useMissedGames(
         // A past game only counts as missed when the team's box score has
         // been loaded (regular season; playoff dates stay unconfirmed here).
         const teamAbbrev = getTeamAbbreviationById(numericTeamId);
-        const pastRegularDates = missed
-          .filter((game) => !game.isFuture && !game.isPlayoff)
-          .map((game) => game.date);
+        const pastRegularGames = missed.filter((game) => !game.isFuture && !game.isPlayoff);
         const covered =
-          pastRegularDates.length > 0
-            ? await fetchTeamBoxScoreDates(
+          pastRegularGames.length > 0
+            ? await fetchTeamBoxScoreIds(
                 supabase,
                 "wgo_skater_stats",
                 "team_abbrev",
                 teamAbbrev,
-                pastRegularDates
+                pastRegularGames
               )
             : null;
         missed.forEach((game) => {
-          if (!game.isFuture && (game.isPlayoff || !covered?.has(game.date))) {
+          if (!game.isFuture && (game.isPlayoff || !covered?.has(game.gameId))) {
             game.isUnconfirmed = true;
           }
         });

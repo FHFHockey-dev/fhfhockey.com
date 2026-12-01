@@ -30,7 +30,7 @@ const { calls, fromMock } = vi.hoisted(() => {
       const dates = call.ops.find(([m]) => m === "in")?.[2] as string[];
       return dates
         .filter((date) => date !== teamDates[11])
-        .map((date) => ({ date }));
+        .map((date) => ({ date, game_id: 2025020000 + teamDates.indexOf(date) }));
     }
     return [];
   };

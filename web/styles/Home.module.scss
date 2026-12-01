@@ -5874,6 +5874,8 @@
 
   .mobileGamesSlate[data-slate-mode="medium"],
   .mobileGamesSlate[data-slate-mode="heavy"] {
+    --compact-team-logo-size: 19px;
+
     .mobileGameLink {
       grid-template-areas: "state time away divider home analytics broadcast chevron";
       grid-template-columns:
@@ -5921,8 +5923,8 @@
       justify-self: stretch;
 
       img {
-        width: 19px;
-        height: 19px;
+        width: var(--compact-team-logo-size);
+        height: var(--compact-team-logo-size);
       }
 
       strong {
@@ -5974,6 +5976,7 @@
   }
 
   .mobileGamesSlate[data-slate-mode="heavy"] {
+    --compact-team-logo-size: 17px;
     gap: 3px;
 
     .mobileGameGroup {
@@ -6020,11 +6023,6 @@
 
     .mobileTeam {
       gap: v.$space-xxs;
-
-      img {
-        width: 17px;
-        height: 17px;
-      }
 
       strong {
         font-size: v.$font-size-xxs;
@@ -6247,23 +6245,6 @@
   .mobileGamesSlate[data-slate-mode="light"] .mobileGameLink[data-game-state="scheduled"] {
     grid-template-rows: minmax(20px, auto) minmax(var(--game-matchup-height, 140px), 1fr) auto auto auto;
   }
-
-  .mobileGamesSlate[data-slate-mode="medium"],
-  .mobileGamesSlate[data-slate-mode="heavy"] {
-    .mobileGameLink[data-game-state="scheduled"] {
-      grid-template-rows: auto auto;
-
-      > * {
-        grid-row: 2;
-      }
-
-      .mobileGameTime {
-        grid-row: 1;
-        grid-column: 1 / -1;
-        justify-self: start;
-      }
-    }
-  }
 }
 
 // Phones: a 4- or 5-game light slate stacked ~1,000px of 140px logo art
@@ -6343,6 +6324,166 @@
     left: 50%;
     width: min(320px, calc(100vw - 24px));
     transform: translate(-50%, -50%);
+  }
+}
+
+// Short scheduled cards use the dark centre for the time and TV line.
+@media (max-width: #{v.$breakpoint-desktop - 1px}) {
+  .mobileGamesSlate[data-slate-mode="medium"],
+  .mobileGamesSlate[data-slate-mode="heavy"] {
+    .mobileGameLink[data-game-state="scheduled"] {
+      // The upper line meets the diagonal earlier than the matchup line.
+      --time-gutter: calc(var(--jersey-stripe-width) * 0.55);
+      --matchup-gutter: calc(var(--jersey-stripe-width) * 0.65);
+      --group-gap: 0px;
+      grid-template-areas:
+        ". . . . . . . . . . ."
+        "state awayProbability . away divider home . homeProbability . analytics chevron";
+      grid-template-columns:
+        var(--matchup-gutter) max-content var(--group-gap)
+        max-content auto max-content var(--group-gap)
+        max-content minmax(1px, 1fr) max-content var(--matchup-gutter);
+      grid-template-rows: auto auto;
+      column-gap: 0;
+
+      &[data-has-probabilities="true"] {
+        --group-gap: minmax(1px, 1fr);
+      }
+
+      .mobileGameTime,
+      .mobileBroadcast {
+        grid-area: 1 / 1 / 2 / -1;
+        margin-inline: var(--time-gutter);
+      }
+
+      .mobileMatchupDivider {
+        margin-inline: 2px;
+      }
+
+      .mobileGameTime {
+        justify-self: start;
+      }
+
+      .mobileBroadcast {
+        display: block;
+        justify-self: end;
+        // Leave room for the local start time even for unusually long networks.
+        max-width: calc(100% - 2 * var(--time-gutter) - 4rem);
+      }
+
+      .mobileWinProbability,
+      .mobileAnalytics > span {
+        border-radius: 2px;
+        background-color: v.$surface-1;
+      }
+
+      .mobileAnalytics {
+        justify-self: end;
+      }
+
+      .mobileAnalytics:has(> :nth-child(2)) {
+        display: grid;
+        grid-auto-rows: 1em;
+        align-content: center;
+        justify-items: end;
+        gap: 0;
+        // The two compact metric lines share the matchup's existing height.
+        height: 1rem;
+        overflow: visible;
+        line-height: 1;
+
+        [data-analytics-metric="edge"] {
+          font-family: v.$font-family-primary;
+        }
+      }
+
+      @media (max-width: 440px) {
+        &[data-has-probabilities="true"] .mobileAnalytics {
+          font-family: v.$font-family-primary;
+          font-variant-numeric: tabular-nums;
+        }
+      }
+
+      // At 360px and below the existing slate omits secondary metric labels.
+      @media (360px < width <= 440px) {
+        &[data-has-probabilities="true"]:has(.mobileAnalytics > :nth-child(2)) {
+          // Keep each probability with its team when the second metric needs the space.
+          --group-gap: 0px;
+
+          .mobileTeam {
+            align-self: start;
+
+            strong {
+              align-self: start;
+              margin-block-start: -3px;
+              line-height: 1;
+            }
+          }
+
+          .mobileAwayProbability {
+            grid-area: away;
+          }
+
+          .mobileHomeProbability {
+            grid-area: home;
+            // Align the stacked odds with the abbreviation before the trailing logo.
+            margin-inline-end: calc(var(--compact-team-logo-size) + #{v.$space-xxs});
+          }
+
+          .mobileWinProbability {
+            align-self: end;
+            justify-self: end;
+            margin-block-end: -1px;
+            line-height: 1;
+          }
+
+          [data-analytics-metric="edge"] small {
+            text-transform: none;
+            letter-spacing: normal;
+          }
+        }
+      }
+
+      .mobileAwayTeam,
+      .mobileHomeTeam {
+        justify-self: center;
+      }
+
+      .mobileHomeTeam img,
+      .mobileHomeTeam strong {
+        order: 0;
+      }
+
+      .mobileGameChevron {
+        justify-self: end;
+      }
+    }
+  }
+
+  .mobileGamesSlate[data-slate-mode="medium"] .mobileGameLink[data-game-state="scheduled"] {
+    .mobileTeam {
+      gap: v.$space-xxs;
+    }
+
+    .mobileMatchupDivider {
+      margin-inline: 3px;
+    }
+
+    &[data-has-probabilities="false"]:has(.mobileAnalytics) {
+      // Share the spare width before, between and after the matchup and metrics.
+      --group-gap: minmax(0, 1fr);
+      grid-template-areas:
+        ". . . . . . . . . . ."
+        "state . . away divider home . analytics . . chevron";
+
+      .mobileMatchupDivider {
+        margin-inline: v.$space-xs-plus;
+      }
+
+      .mobileAnalytics > span {
+        gap: v.$space-xs;
+      }
+    }
   }
 }
 

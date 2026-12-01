@@ -17,6 +17,7 @@ export const ForgeServingSection: React.FC<{ health: ForgeServingHealth }> = ({ 
   <div style={{ margin: "16px 0", fontSize: 13 }}>
     <h2 style={{ fontSize: 16, margin: "22px 0 6px" }}>
       FORGE projections for {health.date}: <span style={{ color: STATUS_COLOR[health.status] }}>{STATUS_LABEL[health.status]}</span>
+      {` as of ${new Date(health.checkedAt).toLocaleTimeString("en-US", { timeZone: "America/New_York", timeZoneName: "short" })}`}
     </h2>
     {health.status === "not_applicable" ? <div style={muted}>Off season; no slate to serve.</div> : <>
       <div style={muted}>

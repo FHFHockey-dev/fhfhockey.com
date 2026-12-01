@@ -180,9 +180,11 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
       <div style={muted}>{localOf(formatReportTime(sinceDate))}{untilDate ? ` through ${localOf(formatReportTime(untilDate))}` : ""}</div>
     </div>
     {summary.scheduledJobs != null ? <div style={{ margin: "14px 0", fontSize: 14 }}>
-      <strong>{`${summary.jobsFailingLast ?? 0} failed · ${summary.jobsMissingLast ?? 0} missing · ${summary.jobsUnknownLast ?? 0} unknown${summary.jobsSkippedLast ? ` · ${summary.jobsSkippedLast} skipped` : ""}`}</strong>
-      <span style={muted}>{` · ${summary.jobsOkLast ?? 0}/${summary.scheduledJobs} jobs recorded success`}</span>
+      <strong>{`Due pg_cron jobs at the required slot — ${summary.jobsFailingLast ?? 0} of ${summary.scheduledJobs} failed`}</strong>
+      <span style={muted}>{` · ${summary.jobsMissingLast ?? 0} missing · ${summary.jobsUnknownLast ?? 0} unknown${summary.jobsSkippedLast ? ` · ${summary.jobsSkippedLast} skipped` : ""} · ${summary.jobsOkLast ?? 0} succeeded`}</span>
     </div> : null}
+    <div>{totalsComplete ? "Past 24 hours" : "Past 24 hours (observed counts only, totals unknown)"} — {summary.auditFailures} failed audit receipt{summary.auditFailures === 1 ? "" : "s"}
+      {summary.cronFailures == null ? " · failed scheduler receipt count unknown" : ` · ${summary.cronFailures} failed scheduler receipt${summary.cronFailures === 1 ? "" : "s"}`}</div>
     {globalWarnings.length > 0 || !totalsComplete ? <div style={{ margin: "16px 0", padding: "10px 14px", borderLeft: "3px solid #B45309", backgroundColor: "#FFF5DE", borderRadius: 6, color: "#783F10" }}>
       <strong style={{ fontSize: 13 }}>Telemetry coverage incomplete; totals unknown.</strong>
       {globalWarnings.map((warning, index) => <div key={index} style={{ fontSize: 12, marginTop: 4 }}>{concise(warning)}</div>)}
@@ -211,7 +213,7 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
       {openFailures.map(renderFailure)}
       <div style={muted}><a href="https://vercel.com/fhfhockeydevs-projects/fhfhockey/logs" style={{ color: "#1D4ED8" }}>Inspect execution logs (sign in)</a> · search by route and the time shown.</div>
     </> : null}
-    {(summary.omittedFailureObservations ?? 0) > 0 ? <p style={{ color: red, fontSize: 13 }}>{summary.omittedFailureObservations} additional failed observations are not listed; they remain in the counts.</p> : null}
+    {(summary.omittedFailureObservations ?? 0) > 0 ? <p style={{ color: red, fontSize: 13 }}>The 24-hour counts include {summary.omittedFailureObservations} failed observation{summary.omittedFailureObservations === 1 ? "" : "s"} omitted from the job groups. Recovery status unknown.</p> : null}
 
     {recovered.length > 0 ? <>
       {sectionTitle("Recovered since failing")}
@@ -246,9 +248,8 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
     {audits.length === 0 ? <p>No job observations available.</p> : null}
 
     <div style={{ ...muted, borderTop: "1px solid #D9DDD4", paddingTop: 14, marginTop: 16 }}>
-      <div>{summary.auditRuns} audit runs · {summary.auditSuccesses} successful · {totalsComplete ? `${summary.auditFailures} failed receipts` : `Failure total unknown (${summary.auditFailures} observed)`}
+      <div>{summary.auditRuns} audit runs · {summary.auditSuccesses} successful
         {` · ${summary.auditSkipped ?? 0} skipped`}
-        {summary.cronFailures ? ` · ${summary.cronFailures} cron execution failure receipts` : ""}
         {` · Upserts: ${summary.metricRowsKnown === 0 ? "total unknown (0 confirmed observations)" : `${summary.totalRowsUpserted.toLocaleString("en-US")}${writeTotalKnown ? "" : " observed; total unknown"}`}`}
         {` · Error rows: ${errorTotalKnown ? `${summary.totalFailedRows.toLocaleString("en-US")} explicitly reported` : `total unknown (${summary.totalFailedRows.toLocaleString("en-US")} observed in ${summary.metricErrorsKnown ?? 0}/${metricJobs ?? "unknown"} applicable job receipts)`}`}
       </div>

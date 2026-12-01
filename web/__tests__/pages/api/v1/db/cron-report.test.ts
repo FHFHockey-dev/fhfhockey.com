@@ -185,8 +185,8 @@ describe("/api/v1/db/cron-report", () => {
     expect(html).toContain(">SKIPPED</strong>");
     expect(html).toContain("no_production_model");
     expect(html).toContain("1 skipped");
-    expect(html).toContain("<strong>0 failed · 0 missing · 0 unknown · 1 skipped</strong>");
-    expect(html).toContain("0/1 jobs recorded success");
+    expect(html).toContain("Due pg_cron jobs at the required slot — 0 of 1 failed");
+    expect(html).toContain("0 missing · 0 unknown · 1 skipped · 0 succeeded");
     const document = new DOMParser().parseFromString(html, "text/html");
     const skippedLabel = Array.from(document.querySelectorAll("strong")).find((node) => node.textContent === "SKIPPED");
     expect(skippedLabel?.parentElement?.textContent).toContain("no_production_model");
@@ -387,7 +387,7 @@ SELECT cron.schedule('daily','0 8 * * *',$$SELECT 1;$$);`);
     expect(html).toContain("Read stopped after 3,000 rows; totals unknown");
     expect(html).toContain("the database cancelled the read (statement timeout)");
     expect(html).toContain("configured Vercel schedules; activation unverified");
-    expect(html).toContain("Failure total unknown (0 observed)");
+    expect(html).toContain("Past 24 hours (observed counts only, totals unknown) — 0 failed audit receipts");
     expect(html).not.toContain("Runs look healthy");
   });
 
@@ -2511,7 +2511,7 @@ ${JSON.stringify(jobs)}
     const baseline = audits.find((row: any) => row.jobName === "rebuild-sustainability-baselines");
     expect(baseline).toMatchObject({ status: "failure", durationMs: 69221 });
     expect(baseline.reason).toContain("canceling statement due to statement timeout");
-    expect(resendSendMock.mock.calls[0][0].subject).toBe(`❌ Daily Cron Report — 1 failing, ${missing} missing`);
+    expect(resendSendMock.mock.calls[0][0].subject).toBe(`❌ Daily Cron Report — 1 of ${reportJobActive ? 3 : 2} due pg_cron jobs failed at the required slot, ${missing} missing`);
   });
 
   it("computes UTC daily slots across midnight and the report hour regardless of process timezone", async () => {

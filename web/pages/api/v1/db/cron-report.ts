@@ -2548,9 +2548,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           (auditErr || runErr)
             ? "⚠️ Daily Cron Report — incomplete telemetry; totals unknown"
             : counts.jobsFailingLast > 0 || counts.jobsMissingLast > 0
-              ? `❌ Daily Cron Report — ${counts.jobsFailingLast} failing, ${counts.jobsMissingLast} missing`
+              ? `❌ Daily Cron Report — ${counts.jobsFailingLast} of ${counts.scheduledJobs} due pg_cron job${counts.scheduledJobs === 1 ? "" : "s"} failed at the required slot, ${counts.jobsMissingLast} missing`
               : counts.auditFailures + counts.cronFailures > 0
-                ? `❌ Daily Cron Report — ${counts.auditFailures + counts.cronFailures} observed execution failure receipts`
+                ? `❌ Daily Cron Report — failed receipts in 24 hours (${counts.auditFailures} audit, ${counts.cronFailures} scheduler)`
               : counts.jobsUnknownLast > 0
                 ? `⚠️ Daily Cron Report — ${counts.jobsUnknownLast} unknown`
                 : counts.jobsDisabledLast > 0

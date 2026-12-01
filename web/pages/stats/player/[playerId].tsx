@@ -46,8 +46,10 @@ import {
 import { fetchAllSupabasePages } from "lib/supabase/pagination";
 import { getTeamAbbreviationById, getTeamInfoById } from "lib/teamsInfo";
 import {
-  fetchTeamBoxScoreDates,
-  resolveSeasonTeamId
+  appearanceFromRow,
+  fetchTeamBoxScoreIds,
+  resolveTeamSchedule,
+  type Appearance
 } from "components/PlayerStats/boxScoreCoverage";
 import {
   leagueDateKey,
@@ -427,13 +429,6 @@ export default function PlayerStatsPage({
   );
 }
 
-/**
- * Team regular-season/playoff games the player has no appearance for, split by
- * the league-local as-of date: earlier games are absences, games on or after it
- * are flagged isFuture. Appearances come from the already-loaded game logs
- * (skater or goalie tables). Returns null when the schedule is unavailable so
- * the page reports availability as unknown instead of 100%.
- */
 // Provider table and team column that prove a box score was loaded.
 type BoxScoreSource = {
   table: "wgo_skater_stats" | "wgo_goalie_stats";
@@ -441,98 +436,69 @@ type BoxScoreSource = {
   teamColumn: "team_abbrev" | "team_abbreviation";
 };
 
-/**
- * Dates (from `dates`) on which the provider has at least one row for the
- * team. Unknown coverage (no abbreviation, query error) returns null, so the
- * caller treats those games as unconfirmed rather than missed.
- */
-async function fetchBoxScoreCoverage(
-  table: string,
-  teamColumn: string,
-  teamAbbrev: string | undefined,
-  dates: string[]
-): Promise<Set<string> | null> {
-  try {
-    return await fetchTeamBoxScoreDates(supabase, table, teamColumn, teamAbbrev, dates);
-  } catch (error) {
-    console.warn(`[SSR] Box score coverage unavailable for ${table}:`, error);
-    return null;
-  }
-}
-
 async function fetchMissedGames(
-  seasonId: number | undefined,
+  playerId: number,
+  seasonId: number,
   seasonWindow: { start: string; end: string } | null,
-  teamId: number | undefined,
-  playedDates: Set<string>,
+  currentTeam: number | null,
+  appearances: Appearance[],
   asOfDate: string,
-  includePlayoffs: boolean,
   source: BoxScoreSource
 ): Promise<MissedGame[] | null> {
-  if (!seasonId || !seasonWindow || !teamId) return null;
-
+  if (!seasonWindow || !seasonId) return null;
+  const clubs = new Set(appearances.flatMap(row => row.teamId ? [row.teamId] : []));
+  if (currentTeam) clubs.add(currentTeam);
   try {
-    const { data: teamGames, error: teamGamesError } = await supabase
-      .from("games")
+    const { data: roster } = await supabase.from("rosters")
+      .select("teamId,created_at,ended_at").eq("playerId", playerId).eq("seasonId", seasonId);
+    for (const period of roster ?? []) clubs.add(period.teamId);
+    if (!clubs.size) return null;
+    const games = await supabase.from("games")
       .select("id, date, seasonId, type, homeTeamId, awayTeamId")
       .eq("seasonId", seasonId)
       .gte("date", seasonWindow.start)
       .lte("date", seasonWindow.end)
-      .or(`homeTeamId.eq.${teamId},awayTeamId.eq.${teamId}`)
+      .or(Array.from(clubs, id => `homeTeamId.eq.${id},awayTeamId.eq.${id}`).join(","))
       .order("date", { ascending: true });
+    if (games.error || !games.data?.length) return null;
+    const completedSeason = asOfDate > seasonWindow.end;
+    const regular = appearances.filter(row => row.type === 2);
+    const regularTenure = resolveTeamSchedule(regular, games.data, currentTeam, completedSeason, roster ?? []);
+    if (!regularTenure) return null;
+    const playoffTenure = appearances.length === regular.length ? regularTenure :
+      resolveTeamSchedule(appearances, games.data, currentTeam, completedSeason, roster ?? []);
 
-    if (teamGamesError) {
-      console.error("[SSR] Error fetching team games:", teamGamesError.message);
-      return null;
+    const result: MissedGame[] = [];
+    const coverageGroups = new Map<string, { table: string; team: number; games: MissedGame[] }>();
+    for (const game of games.data) {
+      const isPlayoff = game.type === 3;
+      const table = isPlayoff ? source.playoffTable : source.table;
+      const tenure = isPlayoff ? playoffTenure : regularTenure;
+      if (!table || (game.type !== 2 && !isPlayoff) || tenure?.played.has(game.id)) continue;
+      const isFuture = game.date >= asOfDate;
+      const team = isFuture ? currentTeam : tenure?.elapsedTeam(game.date);
+      if (!team || (team !== game.homeTeamId && team !== game.awayTeamId)) continue;
+      const row = {
+        date: game.date, gameId: game.id, seasonId, homeTeamId: game.homeTeamId,
+        awayTeamId: game.awayTeamId, isPlayoff, isFuture
+      };
+      result.push(row);
+      if (!isFuture) {
+        const key = `${table}:${team}`;
+        const group = coverageGroups.get(key) ?? { table, team, games: [] };
+        group.games.push(row);
+        coverageGroups.set(key, group);
+      }
     }
-    if (!teamGames || teamGames.length === 0) return null;
-
-    const scheduleGames: MissedGame[] = [];
-    for (const teamGame of teamGames) {
-      const isPlayoff = teamGame.type === 3;
-      if (teamGame.type !== 2 && !(includePlayoffs && isPlayoff)) continue;
-      const gameDate = String(teamGame.date).slice(0, 10);
-      if (playedDates.has(gameDate)) continue;
-      scheduleGames.push({
-        date: gameDate,
-        gameId: teamGame.id,
-        homeTeamId: teamGame.homeTeamId,
-        awayTeamId: teamGame.awayTeamId,
-        isPlayoff,
-        seasonId: teamGame.seasonId,
-        isFuture: gameDate >= asOfDate
-      });
-    }
-
-    // A past game only counts as missed when the box score for the player's
-    // team has been loaded; otherwise the absent row is an ingestion gap.
-    const teamAbbrev = getTeamAbbreviationById(teamId);
-    const pastDates = (playoff: boolean) =>
-      scheduleGames
-        .filter((game) => !game.isFuture && game.isPlayoff === playoff)
-        .map((game) => game.date);
-    const [regularCoverage, playoffCoverage] = await Promise.all([
-      fetchBoxScoreCoverage(
-        source.table,
-        source.teamColumn,
-        teamAbbrev,
-        pastDates(false)
-      ),
-      source.playoffTable
-        ? fetchBoxScoreCoverage(
-            source.playoffTable,
-            source.teamColumn,
-            teamAbbrev,
-            pastDates(true)
-          )
-        : Promise.resolve(new Set<string>())
-    ]);
-    for (const game of scheduleGames) {
-      if (game.isFuture) continue;
-      const coverage = game.isPlayoff ? playoffCoverage : regularCoverage;
-      if (!coverage || !coverage.has(game.date)) game.isUnconfirmed = true;
-    }
-    return scheduleGames;
+    await Promise.all(Array.from(coverageGroups.values(), async group => {
+      const covered = await fetchTeamBoxScoreIds(
+        supabase, group.table, source.teamColumn, getTeamAbbreviationById(group.team), group.games
+      );
+      for (const game of group.games) {
+        if (!covered?.has(game.gameId)) game.isUnconfirmed = true;
+      }
+    }));
+    return result;
   } catch (error) {
     console.error("[SSR] Error fetching missed games:", error);
     return null;
@@ -550,7 +516,7 @@ async function fetchSkaterPlayoffLog(
     let playoffQuery = supabase
       .from("wgo_skater_stats_playoffs")
       .select(
-        `date, games_played, goals, assists, points, plus_minus, shots, shooting_percentage, pp_points, gw_goals, fow_percentage, total_fow, total_fol, toi_per_game, blocked_shots, hits, takeaways, giveaways, sat_pct, zone_start_pct`
+        `date, game_id, team_abbrev, games_played, goals, assists, points, plus_minus, shots, shooting_percentage, pp_points, gw_goals, fow_percentage, total_fow, total_fol, toi_per_game, blocked_shots, hits, takeaways, giveaways, sat_pct, zone_start_pct`
       )
       .eq("player_id", playerId)
       .order("date", { ascending: true });
@@ -763,7 +729,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     gameLog = await fetchSeasonLogRows(
       "wgo_goalie_stats",
       "goalie_id",
-      `date, team_abbreviation, games_played, games_started, wins, losses, ot_losses, save_pct, goals_against_avg, shutouts, saves, shots_against, goals_against`
+      `date, game_id, team_abbreviation, games_played, games_started, wins, losses, ot_losses, save_pct, goals_against_avg, shutouts, saves, shots_against, goals_against`
     );
 
     // Fallback: fetch 10 most recent games if empty
@@ -810,7 +776,7 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     gameLog = await fetchSeasonLogRows(
       "wgo_skater_stats",
       "player_id",
-      `date, team_abbrev, games_played, goals, assists, points, plus_minus, shots, shooting_percentage, pp_points, gw_goals, fow_percentage, total_fow, total_fol, toi_per_game, blocked_shots, hits, takeaways, giveaways, sat_pct, zone_start_pct`
+      `date, game_id, team_abbrev, games_played, goals, assists, points, plus_minus, shots, shooting_percentage, pp_points, gw_goals, fow_percentage, total_fow, total_fol, toi_per_game, blocked_shots, hits, takeaways, giveaways, sat_pct, zone_start_pct`
     );
 
     // Fetch NST advanced stats for skaters
@@ -927,11 +893,10 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
   // Team schedule rows without an appearance, classified as of today in the
   // league's time zone. Fallback logs come from another season, so skip them.
   const asOfDate = leagueDateKey();
-  const playedDates = new Set(
-    [...gameLog, ...playoffGameLog]
-      .filter((game) => Number(game.games_played) > 0)
-      .map((game) => String(game.date).slice(0, 10))
-  );
+  const appearances = [
+    ...gameLog.filter(game => Number(game.games_played) > 0).map(game => appearanceFromRow(game, 2)),
+    ...playoffGameLog.filter(game => Number(game.games_played) > 0).map(game => appearanceFromRow(game, 3))
+  ];
   // Missed games and deployment tallies are independent reads.
   const fetchDeploymentTallies = async (): Promise<PlayerLineupDeploymentTally[]> => {
     if (isGoalie || !selectedSeason) return [];
@@ -956,28 +921,16 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     return (deploymentRows ?? []) as PlayerLineupDeploymentTally[];
   };
 
-  // A past season spent with another team is judged against that team's
-  // schedule, not the current team's (which would list every game as missed).
-  const seasonTeamId = resolveSeasonTeamId(
-    player.team_id,
-    player.team_id ? getTeamAbbreviationById(player.team_id) : undefined,
-    gameLog
-      .filter((game) => Number(game.games_played) > 0)
-      .map((game) => {
-        const row = game as { team_abbrev?: string; team_abbreviation?: string };
-        return isGoalie ? row.team_abbreviation : row.team_abbrev;
-      })
-  );
   const [missedGamesData, lineupDeploymentTallies] = await Promise.all([
     usedGameLogFallback
       ? Promise.resolve(null)
       : fetchMissedGames(
+          playerIdNum,
           Number(selectedSeason),
           seasonWindow,
-          seasonTeamId ?? undefined,
-          playedDates,
+          player.team_id,
+          appearances,
           asOfDate,
-          !isGoalie,
           isGoalie
             ? {
                 table: "wgo_goalie_stats",

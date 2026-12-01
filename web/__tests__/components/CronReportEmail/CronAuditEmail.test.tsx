@@ -195,7 +195,7 @@ describe("CronAuditEmail", () => {
       totalsComplete={false} fetchErrors={["statement timeout"]} audits={[]}
       summary={{ auditRuns: 0, auditSuccesses: 0, auditFailures: 0, auditUnknown: 0, totalRowsUpserted: 0, totalFailedRows: 0 }}
     />);
-    expect(markup).toContain("Failure total unknown (0 observed)");
+    expect(markup).toContain("Past 24 hours (observed counts only, totals unknown) — 0 failed audit receipts · failed scheduler receipt count unknown");
     expect(markup).toContain("EDT");
     expect(markup).not.toContain("No scheduled audit failures");
     expect(markup).toContain("statement timeout");
@@ -219,7 +219,7 @@ describe("CronAuditEmail", () => {
     const markup = renderToStaticMarkup(<CronAuditEmail sinceDate="2026-03-20T12:00:00.000Z" audits={[]}
       summary={{ auditRuns: 3, auditSuccesses: 1, auditFailures: 1, auditUnknown: 1, omittedFailureObservations: 1, totalRowsUpserted: 1, totalFailedRows: 0 }} />);
     expect(markup).not.toContain("No scheduled audit failures");
-    expect(markup).toContain("1 additional failed observations");
+    expect(markup).toContain("1 failed observation omitted from the job groups. Recovery status unknown.");
     expect(markup).toContain("not a transactional snapshot");
   });
 
@@ -227,7 +227,7 @@ describe("CronAuditEmail", () => {
     const markup = renderToStaticMarkup(<CronAuditEmail sinceDate="2026-03-20T12:00:00.000Z" audits={[]}
       summary={{ auditRuns: 1, auditSuccesses: 1, auditFailures: 0, cronFailures: 1, auditUnknown: 0, totalRowsUpserted: 1, totalFailedRows: 0 }} />);
     expect(markup).not.toContain("No scheduled audit failures");
-    expect(markup).toContain("1 cron execution failure receipts");
+    expect(markup).toContain("0 failed audit receipts · 1 failed scheduler receipt");
   });
 
   it("drops per-row timing boilerplate, keeps readable failure metrics and unknown overall row totals", async () => {
