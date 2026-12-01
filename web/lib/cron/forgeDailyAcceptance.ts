@@ -94,11 +94,16 @@ export function evaluateDailyAcceptance(ev: DailyAcceptanceEvidence, runDate: st
 
   const sc = isObj(ev.startChart) ? ev.startChart : {};
   const scGames = new Set<number>(), chartKeys = new Set<string>();
+  const goalieKeys = new Set<string>();
   let validChart = true;
   for (const player of Array.isArray(sc.players) ? sc.players : []) {
     if (!isObj(player) || !isInt(player.game_id) || !isInt(player.player_id)) { validChart = false; continue; }
     const suffix = [player.game_id, player.player_id, 1].join(":");
-    if (player.row_key === "goalie:" + suffix && want.has(player.game_id)) continue;
+    if (player.row_key === "goalie:" + suffix && want.has(player.game_id)) {
+      if (goalieKeys.has(suffix)) validChart = false;
+      goalieKeys.add(suffix);
+      continue;
+    }
     if (player.row_key !== runId + ":" + suffix || chartKeys.has(player.row_key)) { validChart = false; continue; }
     scGames.add(player.game_id);
     chartKeys.add(player.row_key);
@@ -133,7 +138,7 @@ export function evaluateDailyAcceptance(ev: DailyAcceptanceEvidence, runDate: st
     const key = [runId, row[1], nhlId, 1].join(":");
     if (bridgeKeys.has(key)) validWire = false;
     bridgeKeys.add(key);
-    if (bridgeRuns[row[2]] !== target) continue;
+    if (bridgeRuns[row[2]] !== target) { validWire = false; continue; }
     rsoGames.add(Number(row[1]));
     runKeys.add(key);
   }

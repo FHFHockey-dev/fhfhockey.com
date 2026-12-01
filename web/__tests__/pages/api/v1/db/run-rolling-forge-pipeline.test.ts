@@ -1842,9 +1842,9 @@ describe("/api/v1/db/run-rolling-forge-pipeline", () => {
           verifiedOffDates: kind === "offday" ? ["2026-10-18"] : [], missingScheduleDates: [],
           planned: kind === "offday" ? 0 : 20, networkAttempts: kind === "offday" ? 0 : 20 }],
         runs: [{ run_id: RUN_ID, status: "succeeded", created_at: "2026-10-19T10:25:02+00:00", scope: { mode: "full_slate" } }],
-        playerRowKeys: GAMES.map((game_id) => ({ run_id: RUN_ID, game_id })),
-        startChart: { projectionRunId: RUN_ID, players: GAMES.map((game_id) => ({ row_key: `${RUN_ID}:${game_id}:8478402:1`, game_id })) },
-        dailyRso: { bridgeForecasts: { runs: [[`forge-daily-bridge-v1:${RUN_ID}`, "x"]],
+        playerRowKeys: GAMES.map((game_id) => ({ run_id: RUN_ID, game_id, player_id: 8478402, horizon_games: 1 })),
+        startChart: { projectionRunId: RUN_ID, players: GAMES.map((game_id) => ({ row_key: `${RUN_ID}:${game_id}:8478402:1`, game_id, player_id: 8478402 })) },
+        dailyRso: { data: { players: [{ id: "10028", nhlId: 8478402 }] }, bridgeForecasts: { runs: [[`forge-daily-bridge-v1:${RUN_ID}`, "x"]],
           rows: GAMES.map((game) => ["10028", String(game), 0, "t", {}]) } },
         startChartHttp: 200, dailyRsoHttp: 200
       }, "2026-10-19", "2026-10-18", kind);

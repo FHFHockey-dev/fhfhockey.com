@@ -65,7 +65,7 @@ describe("daily FORGE acceptance: false passes the first local checker allowed",
       rejected(ev, "control", fault === "extra game" ? "writer_rows_cover_expected" : "start_chart_exact_writer_skaters");
     });
 
-  it.each(["missing skater", "extra game", "duplicate", "mixed edition"])(
+  it.each(["missing skater", "extra game", "duplicate", "mixed edition", "older reserve"])(
     "rejects Daily RSO %s when all games still appear", fault => {
       const ev = base("control"), body = ev.dailyRso as any;
       const row = body.bridgeForecasts.rows[0];
@@ -76,8 +76,20 @@ describe("daily FORGE acceptance: false passes the first local checker allowed",
         body.bridgeForecasts.runs.push(["forge-daily-bridge-v1:older"]);
         body.bridgeForecasts.rows.push([row[0], row[1], 1]);
       }
+      if (fault === "older reserve") {
+        body.data.data.players.push({ id: "reserve", nhlId: 4242 });
+        body.bridgeForecasts.runs.push(["forge-daily-bridge-v1:older"]);
+        body.bridgeForecasts.rows.push(["reserve", row[1], 1]);
+      }
       rejected(ev, "control", "daily_rso_writer_skaters_present_once");
     });
+
+  it("rejects duplicate legacy goalie rows in Start Chart", () => {
+    const ev = base("control");
+    const goalie = { row_key: `goalie:${GAMES[0]}:42:1`, game_id: GAMES[0], player_id: 42 };
+    (ev.startChart as any).players.push(goalie, goalie);
+    rejected(ev, "control", "start_chart_exact_writer_skaters");
+  });
 
   it("rejects partial stage evidence", () => {
     const ev = base("control");
