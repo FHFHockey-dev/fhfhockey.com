@@ -86,7 +86,14 @@ function responseOutcome(body: unknown, jobName: string) {
   ], 2000);
   Object.assign(outcome, outcomeFields(record, ["skipped", "outcome", "reason"]));
   if (jobName === "/api/v1/db/update-rolling-player-averages") {
-    Object.assign(outcome, outcomeFields(record, ["rankingSourceDate", "rankingSourceSeason"]));
+    Object.assign(outcome, outcomeFields(record, ["rankingSourceDate", "rankingSourceSeason", "dryRunUpsert"]));
+    if (record.executionScope) outcome.executionScope = outcomeFields(record.executionScope,
+      ["startDate", "endDate", "implicitDailyWindowApplied"]);
+    if (record.runSummary) outcome.runSummary = outcomeFields(record.runSummary,
+      ["processedPlayers", "rowsUpserted", "remainingPlayerCount", "nextResumeFrom", "stoppedReason", "freshnessBlockers", "abandonedPlayerCount"]);
+    if (record.resumeCursor) outcome.resumeCursor = outcomeFields(record.resumeCursor,
+      ["v", "windowStartDate", "windowEndDate", "strengths", "status", "nextResumeFrom"]);
+
   }
   if (jobName === "/api/v1/db/update-games" && record.rankingsCalendar &&
       typeof record.rankingsCalendar === "object" && JSON.stringify(record.rankingsCalendar).length <= 4000) {
@@ -304,7 +311,7 @@ export function withCronJobAudit(
     jobName?: string;
     // Opt into a required persistence acknowledgement. An unconfirmed audit
     // returns 503 with a no-retry receipt; ordinary routes keep their outcome.
-    includeFinalAuditReceipt?: boolean;
+    includeFinalAuditReceipt?: boolean | "after_authorization";
     recordRowMetrics?: boolean;
     // Limit persisted response data to safe primitive summary fields. The API
     // response and outcome inference still use the complete handler result.
@@ -366,6 +373,8 @@ export function withCronJobAudit(
         };
     const durationMs = timing.durationMs;
     const statusCode = res.statusCode;
+    const requireFinalAudit = opts?.includeFinalAuditReceipt === true ||
+      (opts?.includeFinalAuditReceipt === "after_authorization" && statusCode !== 401 && statusCode !== 403);
     const recordRowMetrics = opts?.recordRowMetrics !== false;
     const rowsUpserted = recordRowMetrics
       ? inferRowsAffected(capturedBody)
@@ -387,7 +396,7 @@ export function withCronJobAudit(
       (capturedBody as Record<string, unknown>).reason !== "nhl_off_season";
 
     if (
-      opts?.includeFinalAuditReceipt &&
+      requireFinalAudit &&
       capturedBody &&
       typeof capturedBody === "object" &&
       !Array.isArray(capturedBody)
@@ -418,7 +427,7 @@ export function withCronJobAudit(
     let finalAuditStatus: "persisted" | "failed" | "unverified" = "unverified";
     // A final-audit receipt promises a persisted row, so it never skips.
     const auditSkipped = thrown == null && !plannedContinuation && !inferredFailure &&
-      statusCode >= 200 && statusCode < 300 && !opts?.includeFinalAuditReceipt &&
+      statusCode >= 200 && statusCode < 300 && !requireFinalAudit &&
       opts?.skipAuditWhenNoOp?.(capturedBody) === true;
 
     const auditBody = opts?.responsePreviewKeys == null
@@ -444,7 +453,7 @@ export function withCronJobAudit(
         timing,
         rowsUpserted,
         failedRows,
-        finalAudit: opts?.includeFinalAuditReceipt
+        finalAudit: requireFinalAudit
           ? {
               owner: "withCronJobAudit",
               status: "persisted",
@@ -506,14 +515,14 @@ export function withCronJobAudit(
       }
       if (auditSkipped) {
         // No receipt was promised or written; flush the handler response as is.
-      } else if (opts?.includeFinalAuditReceipt && finalAuditStatus !== "persisted") {
+      } else if (requireFinalAudit && finalAuditStatus !== "persisted") {
         // Only routes promising a durable final receipt couple their response
         // to audit persistence. Other routes retain the handler's status/body;
         // audit failures are still logged above without retrying the write.
         res.status(503);
         pendingResponse = { kind: "json", body: cronAuditFailureResponse(
           responseToFlush?.body ?? capturedBody, statusCode, finalAuditStatus, "withCronJobAudit") };
-      } else if (opts?.includeFinalAuditReceipt && responseToFlush?.body &&
+      } else if (requireFinalAudit && responseToFlush?.body &&
           typeof responseToFlush.body === "object" && !Array.isArray(responseToFlush.body)) {
         pendingResponse = { ...responseToFlush, body: { ...responseToFlush.body,
           finalAudit: { owner: "withCronJobAudit", status: "persisted" } } };

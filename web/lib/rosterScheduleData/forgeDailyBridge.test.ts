@@ -64,6 +64,26 @@ const inputs = () => ({
 });
 
 describe("FORGE daily bridge", () => {
+  it("uses the last issued game edition at the exact observation instant", () => {
+    const data = inputs();
+    const date = "2026-10-19";
+    const slate = { ...data.runs[1], run_id: "a-slate", created_at: date + "T18:00:00.000000Z" };
+    const overlay = { ...slate, run_id: "z-overlay", created_at: date + "T14:00:00.000001-04:00",
+      execution_scope: { mode: "selected_games", requested_game_ids: [1] }, scope_key: "h1:selected" };
+    const source = { ...data, runs: [overlay, slate], goalies: [], skaters: [skater(slate.run_id, date, 1, 101, 10),
+      { ...skater(overlay.run_id, date, 1, 101, 10), proj_goals_es: 0.9 }] };
+    const read = (clock: Date) => buildForgeDailyBridgeForecasts(source, players, games, clock, 20262027, policy)
+      .forecasts.filter(row => row.gameId === "1" && row.playerId === "s1");
+    const first = read(now);
+    expect(first).toHaveLength(1);
+    expect(first[0].revisionId).toBe(FORGE_DAILY_BRIDGE_VERSION + ":a-slate");
+    const next = read(new Date(now.getTime() + 1));
+    expect(next).toHaveLength(1);
+    expect(next[0]).toMatchObject({ revisionId: FORGE_DAILY_BRIDGE_VERSION + ":z-overlay",
+      issuedAt: date + "T18:00:00.000001Z", cutoffAt: date + "T18:00:00.000001Z", stats: { GOALS: 1 } });
+    expect(read(now)).toEqual(first);
+  });
+
   it("reuses each skater's latest line for his team's upcoming games only", () => {
     const { forecasts } = buildForgeDailyBridgeForecasts(inputs(), players, games, now, 20262027, policy);
     const s1 = forecasts.filter(row => row.playerId === "s1");

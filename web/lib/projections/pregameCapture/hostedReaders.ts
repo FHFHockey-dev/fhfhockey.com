@@ -144,7 +144,7 @@ export async function readHostedRsoConsumers(db: SupabaseClient, target: HostedR
         .abortSignal(signal).maybeSingle());
       const createdAt = (run.data as { created_at?: string } | null)?.created_at;
       if (run.error || !createdAt || parseInstantMicros(createdAt) > observed
-        || Date.parse(row.issuedAt) !== Date.parse(new Date(createdAt).toISOString())) return deny("publication_mismatch");
+        || parseInstantMicros(row.issuedAt) !== parseInstantMicros(createdAt)) return deny("publication_mismatch");
       return score(row, proof.runId);
     };
     const detailed = async () => {

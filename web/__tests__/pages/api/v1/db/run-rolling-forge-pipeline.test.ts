@@ -271,7 +271,9 @@ const {
     updateWgoAveragesMock: vi.fn(successResponder),
     updateLineCombinationsMock: vi.fn(successResponder),
     updatePowerPlayCombinationsMock: vi.fn(successResponder),
-    updateRollingPlayerAveragesMock: vi.fn(successResponder),
+    updateRollingPlayerAveragesMock: vi.fn(async (_req: any, res: any) => res.status(200).json({
+      success: true, finalAudit: { status: "persisted" }, runSummary: { stoppedReason: "complete", remainingPlayerCount: 0, nextResumeFrom: null }
+    })),
     ingestProjectionInputsMock: vi.fn(successResponder),
     shiftChartsMock: vi.fn(successResponder),
     buildProjectionDerivedMock: vi.fn(successResponder),
@@ -893,6 +895,8 @@ describe("/api/v1/db/run-rolling-forge-pipeline", () => {
           res.status(207).json({
             success: false,
             operationStatus: "partial",
+            finalAudit: { status: "persisted" },
+            runSummary: { stoppedReason: "runtime_budget", remainingPlayerCount: 3, nextResumeFrom: 8478402 },
             resume: {
               required: true,
               nextResumeFrom: 8478402,
@@ -1456,6 +1460,7 @@ describe("/api/v1/db/run-rolling-forge-pipeline", () => {
         res.status(200).json({
           success: true,
           operationStatus: "success",
+          finalAudit: { status: "persisted" },
           runSummary: {
             processedPlayers: args.processedPlayers,
             nextResumeFrom: args.nextResumeFrom,
@@ -1464,6 +1469,21 @@ describe("/api/v1/db/run-rolling-forge-pipeline", () => {
           }
         });
       };
+
+    it.each([null, { success: true },
+      { success: true, runSummary: { stoppedReason: "complete", remainingPlayerCount: 0, nextResumeFrom: null } },
+      { success: true, finalAudit: { status: "persisted" }, runSummary: { stoppedReason: "complete", remainingPlayerCount: 2 } }])(
+      "holds an unacknowledged rolling write and never repeats it on the next slot (%j)", async body => {
+        updateRollingPlayerAveragesMock.mockImplementationOnce(async (_req: any, res: any) => res.status(200).json(body));
+        await invokeScheduled("2026-10-19T10:05:00.000Z");
+        await invokeScheduled("2026-10-19T10:10:00.000Z");
+        expect(updateRollingPlayerAveragesMock).toHaveBeenCalledTimes(1);
+        expect(ingestProjectionInputsMock).not.toHaveBeenCalled();
+        expect(pipelineStateRows.get(stageKey("rolling_player_recompute"))).toMatchObject({
+          status: "failed", last_error: "stage_handoff_unconfirmed"
+        });
+      }
+    );
 
     it("runs the rolling step in chunks and stores the cursor after every chunk", async () => {
       const at = "2026-10-19T10:05:00.000Z";
@@ -2022,6 +2042,15 @@ describe("/api/v1/db/run-rolling-forge-pipeline", () => {
           .toEqual([["wgo-skater-readiness", "partial"]]);
         expect(nstStageRow()).toMatchObject({ status: "failed", last_error: "stage_handoff" });
       };
+
+      it("holds when the producer and live digests agree on an additional row outside the required slate", async () => {
+        const original = wgo.liveDigest;
+        wgo.liveDigest = date => ({ ...original(date), rows: original(date).rows + 1 });
+        const [first] = await fireThree();
+        expect(first.body.wgoReadiness.ready).toBe(false);
+        expect(first.body.wgoReadiness.gaps).toContainEqual({ kind: "unexpected_rows" });
+        expect(updateNstGamelogMock).not.toHaveBeenCalled();
+      });
 
       it("consumes complete standalone inputs: one downstream run, zero WGO calls, receipt and cutoff recorded", async () => {
         const [first, second, third] = await fireThree();
@@ -2705,6 +2734,9 @@ describe("NST acquisition and uncertain-persistence regressions", () => {
       shiftChartsMock, buildProjectionDerivedMock, updateGoalieProjectionsV2Mock, runProjectionV2Mock, runProjectionAccuracyMock]) {
       mock.mockReset().mockImplementation(success);
     }
+    updateRollingPlayerAveragesMock.mockImplementation(async (_req: any, res: any) => res.status(200).json({
+      success: true, finalAudit: { status: "persisted" }, runSummary: { stoppedReason: "complete", remainingPlayerCount: 0, nextResumeFrom: null }
+    }));
     seed("core_entity_freshness");
     seed("upstream_skater_sources", { status: "failed", last_error: "stage_handoff", cursor_game_id: 7 });
   });

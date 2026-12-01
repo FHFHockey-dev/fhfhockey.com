@@ -105,6 +105,7 @@ import adminOnly from "utils/adminOnlyMiddleware";
 
 type ResponseBody = {
   resumeCursor?: RollingDailyResumeCursor;
+  dryRunUpsert?: boolean;
   message: string;
   success?: boolean;
   operationStatus?: "success" | "warning" | "blocked" | "partial";
@@ -448,6 +449,7 @@ export async function handler(
     "rolling_player_recompute"
   );
   let runSummary: RollingPlayerRunSummary | undefined;
+  let failedWriteCursor: RollingDailyResumeCursor | undefined;
   logEndpointPhase({
     phase: "request",
     status: "start",
@@ -678,6 +680,9 @@ export async function handler(
         windowEndDate: implicitDailyWindow.endDate,
         strengths: dailyStrengthKey
       });
+      if (dailyResumeState.state === "blocked") return res.status(409).json({
+        success: false, operationStatus: "blocked", message: "The prior rolling write requires reconciliation before continuation."
+      });
       if (dailyResumeState.state === "complete") {
         return res.status(200).json({
           resumeCursor: buildResumeCursor(undefined, false),
@@ -693,6 +698,10 @@ export async function handler(
       if (dailyResumeState.state === "resume") {
         effectiveResumeFrom = dailyResumeState.resumeFrom;
       }
+    }
+    if (implicitDailyWindow && !dryRunUpsert) {
+      failedWriteCursor = { v: 1, windowStartDate: implicitDailyWindow.startDate, windowEndDate: implicitDailyWindow.endDate,
+        strengths: dailyStrengthKey, status: "blocked", nextResumeFrom: null };
     }
     const playerClaimBudgetMs = disableRuntimeBudget
       ? null
@@ -966,12 +975,16 @@ export async function handler(
             : "Send resume.request to continue after nextResumeFrom."
         }
       : undefined;
-    const resumeCursor = buildResumeCursor(
+    const resumeCursor = dryRunUpsert ? undefined : buildResumeCursor(
       runSummary,
       stoppedAtRuntimeBudget || nextResumeFrom != null
     );
     // Players refused because an appearance has no known game id wrote nothing: the run is partial, never a success.
     const identityRefused = runSummary?.identityRefusals?.length ?? 0;
+    if (resumeCursor && identityRefused > 0) {
+      resumeCursor.status = "blocked";
+      resumeCursor.nextResumeFrom = null;
+    }
     const partial = stoppedAtRuntimeBudget || identityRefused > 0;
     const freshnessBlocked =
       (runSummary?.freshnessBlockers ?? 0) > 0 &&
@@ -1067,6 +1080,7 @@ export async function handler(
     // The resume cursor goes first so the cron audit's response preview keeps it.
     res.status(partial ? 207 : 200).json({
       ...(resumeCursor ? { resumeCursor } : {}),
+      dryRunUpsert,
       ...(identityRefused ? { identityRefusals: runSummary!.identityRefusals!.slice(0, 20) } : {}),
       message: stoppedAtRuntimeBudget
         ? "Rolling player averages stopped at the runtime budget before every player was processed; resume required."
@@ -1133,6 +1147,7 @@ export async function handler(
       }
     });
     res.status(500).json({
+      ...(failedWriteCursor ? { resumeCursor: failedWriteCursor } : {}),
       message:
         error?.message ?? "Unknown error updating rolling player averages.",
       dependencyContract,
@@ -1141,4 +1156,4 @@ export async function handler(
   }
 }
 
-export default withCronJobAudit(adminOnly(withNhlOffSeasonSkip(handler as any)));
+export default withCronJobAudit(adminOnly(withNhlOffSeasonSkip(handler as any)), { includeFinalAuditReceipt: "after_authorization" });

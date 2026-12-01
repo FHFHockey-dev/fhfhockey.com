@@ -17,9 +17,9 @@ function base(kind: DailyAcceptanceKind): DailyAcceptanceEvidence {
       : [{ run_time: "2026-11-21T10:06:00+00:00", status: "success", state: "attempts_finished_coverage_unverified", verifiedOffDates: [],
         missingScheduleDates: [], planned: 20, networkAttempts: 20 }],
     runs: [{ run_id: RUN_ID, status: "succeeded", created_at: "2026-11-21T10:20:00+00:00", scope: { mode: "full_slate" } }],
-    playerRowKeys: GAMES.map(game_id => ({ run_id: RUN_ID, game_id })),
-    startChart: { projectionRunId: RUN_ID, players: GAMES.map(game_id => ({ row_key: `${RUN_ID}:${game_id}:8478402:1`, game_id })) },
-    dailyRso: { bridgeForecasts: { runs: [[`forge-daily-bridge-v1:${RUN_ID}`, "x"]], rows: GAMES.map(game => ["10028", String(game), 0, "t", {}]) } },
+    playerRowKeys: GAMES.map(game_id => ({ run_id: RUN_ID, game_id, player_id: 8478402, horizon_games: 1 })),
+    startChart: { projectionRunId: RUN_ID, players: GAMES.map(game_id => ({ row_key: `${RUN_ID}:${game_id}:8478402:1`, game_id, player_id: 8478402 })) },
+    dailyRso: { data: { data: { players: [{ id: "10028", nhlId: 8478402 }] } }, bridgeForecasts: { runs: [[`forge-daily-bridge-v1:${RUN_ID}`, "x"]], rows: GAMES.map(game => ["10028", String(game), 0, "t", {}]) } },
     startChartHttp: 200, dailyRsoHttp: 200,
   };
 }
@@ -49,6 +49,36 @@ describe("daily FORGE acceptance: false passes the first local checker allowed",
     ev.scheduleRun = { gameWeek: [{ date: "2026-11-23", numberOfGames: 1, games: [{ id: 2026020380 }] }] };
     rejected(ev, "control", "run_schedule_explicit_nonempty");
   });
+  it.each(["missing", "duplicate", "foreign run", "extra game", "different player"])(
+    "rejects %s even when every scheduled game is still represented", fault => {
+      const ev = base("control"), rows = (ev.startChart as any).players;
+      const second = { ...rows[0], player_id: 42, row_key: [RUN_ID, GAMES[0], 42, 1].join(":") };
+      (ev.playerRowKeys as any[]).push({ run_id: RUN_ID, game_id: GAMES[0], horizon_games: 1, player_id: 42 });
+      const planning = ev.dailyRso as any;
+      planning.data.data.players.push({ id: "second", nhlId: 42 });
+      planning.bridgeForecasts.rows.push(["second", String(GAMES[0]), 0, "t", {}]);
+      if (fault !== "missing") rows.push(second);
+      if (fault === "duplicate") rows.push(second);
+      if (fault === "foreign run") rows.push({ ...second, row_key: "old:" + GAMES[0] + ":42:1" });
+      if (fault === "extra game") (ev.playerRowKeys as any[]).push({ run_id: RUN_ID, game_id: 123, player_id: 42, horizon_games: 1 });
+      if (fault === "different player") second.player_id = 43;
+      rejected(ev, "control", fault === "extra game" ? "writer_rows_cover_expected" : "start_chart_exact_writer_skaters");
+    });
+
+  it.each(["missing skater", "extra game", "duplicate", "mixed edition"])(
+    "rejects Daily RSO %s when all games still appear", fault => {
+      const ev = base("control"), body = ev.dailyRso as any;
+      const row = body.bridgeForecasts.rows[0];
+      if (fault === "missing skater") row[0] = "999";
+      if (fault === "extra game") body.bridgeForecasts.rows.push([row[0], "9", 0]);
+      if (fault === "duplicate") body.bridgeForecasts.rows.push(row);
+      if (fault === "mixed edition") {
+        body.bridgeForecasts.runs.push(["forge-daily-bridge-v1:older"]);
+        body.bridgeForecasts.rows.push([row[0], row[1], 1]);
+      }
+      rejected(ev, "control", "daily_rso_writer_skaters_present_once");
+    });
+
   it("rejects partial stage evidence", () => {
     const ev = base("control");
     ev.pipeline = [{ scope: `daily_incremental:${RUN_DATE}`, stage: "core_entity_freshness", status: "complete" }];

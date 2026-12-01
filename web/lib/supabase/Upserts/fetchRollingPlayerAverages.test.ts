@@ -23,6 +23,8 @@ let buildGameRecords: typeof import("./fetchRollingPlayerAverages").__testables.
 let buildRunSummary: typeof import("./fetchRollingPlayerAverages").__testables.buildRunSummary;
 let summarizeSourceTracking: typeof import("./fetchRollingPlayerAverages").__testables.summarizeSourceTracking;
 let getGoalsPer60ToiSeconds: typeof import("./fetchRollingPlayerAverages").__testables.getGoalsPer60ToiSeconds;
+let fetchLineCombinations: typeof import("./fetchRollingPlayerAverages").__testables.fetchLineCombinations;
+let fetchPowerPlayCombinations: typeof import("./fetchRollingPlayerAverages").__testables.fetchPowerPlayCombinations;
 let getToiSeconds: typeof import("./fetchRollingPlayerAverages").__testables.getToiSeconds;
 let normalizeNumericFields: typeof import("./fetchRollingPlayerAverages").__testables.normalizeNumericFields;
 let didPlayerCountAsAppearance: typeof import("./fetchRollingPlayerAverages").__testables.didPlayerCountAsAppearance;
@@ -50,6 +52,8 @@ beforeAll(async () => {
   ({
     __testables: {
       fetchCounts,
+      fetchLineCombinations,
+      fetchPowerPlayCombinations,
       buildGameRecords,
       buildRunSummary,
       summarizeSourceTracking,
@@ -3166,4 +3170,21 @@ describe("fetchRollingPlayerAverages resume behavior", () => {
       filterPlayerIdsForResume([8478398, 8478402, 8478403, 8485702], 8478402)
     ).toEqual([8478403, 8485702]);
   });
+});
+
+it("reads late line combinations and revised PP minutes on a later invocation in the same process", async () => {
+  const player = 8470001, game = 2026020430;
+  let revised = false;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const rows = url.includes("/lineCombinations?")
+      ? revised ? [{ gameId: game, teamId: 3, forwards: [player], defensemen: [], goalies: [] }] : []
+      : [{ gameId: game, playerId: player, PPTOI: revised ? 172 : 48 }];
+    return new Response(JSON.stringify(rows), { status: 200, headers: { "content-type": "application/json" } });
+  }));
+  expect(await fetchLineCombinations([game])).toEqual([]);
+  expect((await fetchPowerPlayCombinations(player, [game]))[0].PPTOI).toBe(48);
+  revised = true;
+  expect(await fetchLineCombinations([game])).toMatchObject([{ gameId: game, forwards: [player] }]);
+  expect((await fetchPowerPlayCombinations(player, [game]))[0].PPTOI).toBe(172);
 });

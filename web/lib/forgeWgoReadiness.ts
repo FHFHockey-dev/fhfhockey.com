@@ -51,6 +51,7 @@ export type WgoGapKind =
   | "game_missing"
   | "side_missing"
   | "side_partial"
+  | "unexpected_rows"
   | "row_date_mismatch"
   | "duplicate_player"
   | "read_failed";
@@ -304,6 +305,10 @@ export async function checkWgoSkaterReadiness(args: {
           detail: `Only ${players.size} ${side} skater rows for team ${teamId} in game ${game.id} (fewer than ${WGO_MIN_SKATERS_PER_SIDE}).` });
       }
     }
+  }
+  const coveredRows = coverage.reduce((count, game) => count + game.homeSkaters + game.roadSkaters, 0);
+  if (receipt?.liveDigest && receipt.liveDigest.rows !== coveredRows) {
+    gaps.push({ kind: "unexpected_rows", detail: `The date digest contains ${receipt.liveDigest.rows} rows; ${coveredRows} belong to unique skaters on required game sides.` });
   }
   return result({ requiredGameIds, receipt, dataCutoff: receipt?.runTime ?? null, coverage });
 }

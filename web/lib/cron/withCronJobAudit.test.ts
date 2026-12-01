@@ -60,6 +60,18 @@ function createMockRes() {
 }
 
 describe("withCronJobAudit", () => {
+  it("keeps the rolling scope and write outcome readable when the verbose audit preview is truncated", async () => {
+    const runSummary = { processedPlayers: 7, rowsUpserted: 24, nextResumeFrom: 8470007, remainingPlayerCount: 8, stoppedReason: "max_players" };
+    const executionScope = { startDate: "2026-11-29", endDate: "2026-11-29", implicitDailyWindowApplied: false };
+    const res = createMockRes();
+    await withCronJobAudit(async (_req, out) => out.status(200).json({
+      padding: "x".repeat(5000), success: true, runSummary, executionScope, dryRunUpsert: false
+    }), { jobName: "/api/v1/db/update-rolling-player-averages", includeFinalAuditReceipt: "after_authorization" })(createMockReq(), res);
+    expect(insertMock.mock.calls[0][0].details).toMatchObject({ responseTruncated: true,
+      responseOutcome: { runSummary, executionScope, dryRunUpsert: false } });
+    expect(res.body.finalAudit.status).toBe("persisted");
+  });
+
   it("persists an intentional no-model skip and compact reason without changing HTTP", async () => {
     const body = { success: true, padding: "x".repeat(5000), skipped: true,
       outcome: "skipped", reason: "no_production_model", status: "no_production_model" };

@@ -80,30 +80,66 @@ export function evaluateDailyAcceptance(ev: DailyAcceptanceEvidence, runDate: st
   const want = new Set(expected ?? []);
   const covers = (have: Set<number>) => want.size > 0 && [...want].every(id => have.has(id));
   const missing = (have: Set<number>) => [...want].filter(id => !have.has(id)).sort((a, b) => a - b);
-  const writer = new Set<number>();
+  const writer = new Set<number>(), writerKeys = new Set<string>();
+  let validWriter = true;
   for (const key of Array.isArray(ev.playerRowKeys) ? ev.playerRowKeys : []) {
-    if (isObj(key) && runId && key.run_id === runId && isInt(key.game_id)) writer.add(key.game_id);
+    if (!isObj(key) || key.run_id !== runId || key.horizon_games !== 1) continue;
+    const rowKey = [runId, key.game_id, key.player_id, 1].join(":");
+    if (!isInt(key.game_id) || !isInt(key.player_id) || !want.has(key.game_id) || writerKeys.has(rowKey)) validWriter = false;
+    if (isInt(key.game_id)) writer.add(key.game_id);
+    writerKeys.add(rowKey);
   }
   facts.writerMissing = missing(writer);
-  checks.writer_rows_cover_expected = covers(writer);
+  checks.writer_rows_cover_expected = validWriter && covers(writer);
 
   const sc = isObj(ev.startChart) ? ev.startChart : {};
-  const scGames = new Set<number>();
+  const scGames = new Set<number>(), chartKeys = new Set<string>();
+  let validChart = true;
   for (const player of Array.isArray(sc.players) ? sc.players : []) {
-    if (isObj(player) && runId && typeof player.row_key === "string" && player.row_key.startsWith(`${runId}:`) && isInt(player.game_id)) scGames.add(player.game_id);
+    if (!isObj(player) || !isInt(player.game_id) || !isInt(player.player_id)) { validChart = false; continue; }
+    const suffix = [player.game_id, player.player_id, 1].join(":");
+    if (player.row_key === "goalie:" + suffix && want.has(player.game_id)) continue;
+    if (player.row_key !== runId + ":" + suffix || chartKeys.has(player.row_key)) { validChart = false; continue; }
+    scGames.add(player.game_id);
+    chartKeys.add(player.row_key);
   }
   facts.startChartMissing = missing(scGames);
   checks.start_chart_http_200 = ev.startChartHttp === 200;
   checks.start_chart_selects_run = !!runId && sc.projectionRunId === runId;
   checks.start_chart_covers_expected_under_run = covers(scGames);
+  checks.start_chart_exact_writer_skaters = validChart && chartKeys.size === writerKeys.size
+    && [...writerKeys].every(key => chartKeys.has(key));
+  facts.writerSkaterKeys = writerKeys.size;
+  facts.startChartSkaterKeys = chartKeys.size;
 
   const bridge = isObj(ev.dailyRso) && isObj(ev.dailyRso.bridgeForecasts) ? ev.dailyRso.bridgeForecasts : {};
   const bridgeRuns = (Array.isArray(bridge.runs) ? bridge.runs : []).map(entry => (Array.isArray(entry) ? entry[0] : null));
   const target = runId ? `${BRIDGE_PREFIX}${runId}` : null, rsoGames = new Set<number>();
-  for (const row of Array.isArray(bridge.rows) ? bridge.rows : []) {
-    if (Array.isArray(row) && row.length > 2 && isInt(row[2]) && row[2] >= 0 && row[2] < bridgeRuns.length
-      && bridgeRuns[row[2]] === target && /^\d+$/.test(String(row[1]))) rsoGames.add(Number(row[1]));
+  const transport = isObj(ev.dailyRso) && isObj(ev.dailyRso.data) ? ev.dailyRso.data : {};
+  const data = isObj(transport.data) ? transport.data : transport;
+  const identities = new Map<string, number | null>();
+  for (const player of Array.isArray(data.players) ? data.players : []) {
+    if (isObj(player) && typeof player.id === "string" && isInt(player.nhlId)) {
+      identities.set(player.id, identities.has(player.id) ? null : player.nhlId);
+    }
   }
+  let validWire = true;
+  const bridgeKeys = new Set<string>(), runKeys = new Set<string>();
+  for (const row of Array.isArray(bridge.rows) ? bridge.rows : []) {
+    if (!Array.isArray(row) || !isInt(row[2]) || typeof bridgeRuns[row[2]] !== "string"
+      || !/^\d+$/.test(String(row[1])) || !want.has(Number(row[1]))) { validWire = false; continue; }
+    const nhlId = identities.get(row[0]);
+    if (!isInt(nhlId)) { validWire = false; continue; }
+    const key = [runId, row[1], nhlId, 1].join(":");
+    if (bridgeKeys.has(key)) validWire = false;
+    bridgeKeys.add(key);
+    if (bridgeRuns[row[2]] !== target) continue;
+    rsoGames.add(Number(row[1]));
+    runKeys.add(key);
+  }
+  checks.daily_rso_writer_skaters_present_once = validWire && writerKeys.size > 0
+    && [...writerKeys].every(key => runKeys.has(key));
+  facts.dailyRsoMissingWriterSkaters = [...writerKeys].filter(key => !runKeys.has(key)).length;
   facts.dailyRsoMissing = missing(rsoGames);
   checks.daily_rso_http_200 = ev.dailyRsoHttp === 200;
   checks.daily_rso_covers_expected_under_run = !!target && bridgeRuns.includes(target) && covers(rsoGames);
