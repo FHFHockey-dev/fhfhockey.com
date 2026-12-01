@@ -275,6 +275,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "November 26 shift corroboration on d2a484e74: a non-empty shiftcharts feed whose only defects are clock/duration mismatch rows (covered, or for a player with boxscore TOI 00:00) and exact duplicate intervals is stored as the strict htmlreports envelope when the HTML report and boxscore corroborate it, by both shift writers (new nhlShiftCorroboration.mjs). The verifier found no excluded projection inputs in the 245-module producer closure.",
   },
+  {
+    closureSha256: "16a9dd31fafccf645f77e36c85ea0e316ecf7fd239ffba88195f2dd26079d11e",
+    commit: "d9232374cc0cf42e840fce336ffbd4b5b9df5a4b",
+    receipt: "tasks/artifacts/projection-table-audit-2026-10-26/release-verification/d9232374cc0cf42e840fce336ffbd4b5b9df5a4b.json",
+    receiptSha256: "a5a6205fcdc3da43b8525eeede6949eccf40292ac4f8a7c1272224ef7fe0f065",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "Daily FORGE rolling recompute and WGO readiness fixes. The verifier found no excluded inputs in the 245-module producer closure.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
