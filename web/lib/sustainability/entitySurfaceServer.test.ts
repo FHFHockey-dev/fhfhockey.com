@@ -37,6 +37,11 @@ vi.mock("lib/supabase/server", () => ({
   },
 }));
 
+vi.mock("lib/supabase/public-client", async () => {
+  const { default: fixture } = await import("lib/supabase/server");
+  return { default: fixture };
+});
+
 import { fetchSandboxBands, fetchSandboxScoreHistory, fetchSandboxScores } from "./entitySurfaceServer";
 import { readUsualRange } from "./usualRange";
 

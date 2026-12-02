@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("utils/adminOnlyMiddleware", () => ({
-  default: (handler: any) => handler
+  default: (handler: any) => handler,
+  invokedByCron: (header: string) => header === "Bearer fixture-cron",
 }));
+
+const { runQualification } = vi.hoisted(() => ({ runQualification: vi.fn() }));
+vi.mock("lib/sustainability/naturalScoreCycle", () => ({ runNaturalScoreCyclePage: runQualification }));
 
 vi.mock("lib/cron/withCronJobAudit", () => ({
   withCronJobAudit: (handler: any) => handler
@@ -127,7 +131,36 @@ describe("/api/v1/sustainability/rebuild-score", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     restoreConsoleInfo();
+  });
+
+  it("uses the qualification writer only for the opt-in natural cron page", async () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const release = "a".repeat(40);
+    vi.stubEnv("SUSTAINABILITY_QUALIFICATION_DATE", today);
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("VERCEL_GIT_COMMIT_SHA", release);
+    runQualification.mockResolvedValue({ success: true, qualification_generation: "fixture" });
+    const scheduled = {
+      method: "GET", query: { season: "current", limit: "250", offset: "250" },
+      headers: { "user-agent": "vercel-cron/1.0", authorization: "Bearer fixture-cron" },
+    } as any;
+    const cronRes = createMockRes();
+    await rebuildScoreHandler(scheduled, cronRes);
+    expect(cronRes.statusCode).toBe(200);
+    expect(runQualification).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ snapshot: today, season: 20252026, offset: 250, release }));
+    expect(loadPlayersForSnapshotMock).not.toHaveBeenCalled();
+
+    for (const manual of [
+      { ...scheduled, query: { ...scheduled.query, snapshot_date: today, force: "true" } },
+      { ...scheduled, headers: {} },
+    ]) {
+      const blocked = createMockRes();
+      await rebuildScoreHandler(manual, blocked);
+      expect(blocked.statusCode).toBe(409);
+    }
+    expect(runQualification).toHaveBeenCalledTimes(1);
   });
 
   function prepareSuccessfulPopulation() {
@@ -346,6 +379,47 @@ describe("/api/v1/sustainability/rebuild-score", () => {
     // The first chunk stays written: the handler does not roll back or delete.
     expect(scoreUpsertMock).toHaveBeenCalledTimes(2);
     expect(scoreUpsertMock.mock.calls[0][0]).toHaveLength(400);
+    error.mockRestore();
+  });
+
+  it("names the prerequisite read and its timings when a prerequisite statement times out (Dec 3 shape)", async () => {
+    assertScorePrerequisitesMock.mockRejectedValue(Object.assign(
+      { code: "57014", message: "canceling statement due to statement timeout" },
+      { prerequisite_read: "sustainability_window_z",
+        prerequisite_timings_ms: { player_baselines: 40, sustainability_priors: 30, sustainability_window_z: 8000 } }
+    ));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = createMockRes();
+
+    await rebuildScoreHandler({ query: { season: "current", snapshot_date: "2026-12-03", offset: "0", limit: "250" } } as any, res);
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toMatchObject({
+      error_source: "thrown",
+      last_completed_phase: "incremental_source",
+      score_writes_started: false,
+      error_code: "57014",
+      prerequisite_read: "sustainability_window_z",
+      prerequisite_timings_ms: { player_baselines: 40, sustainability_priors: 30, sustainability_window_z: 8000 }
+    });
+    expect(error).toHaveBeenCalledWith("rebuild-score error", expect.objectContaining({ prerequisite_read: "sustainability_window_z" }));
+    expect(upsertScoresMock).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it("reports prerequisite timings on success and no prerequisite read on unrelated failures", async () => {
+    prepareSuccessfulPopulation();
+    assertScorePrerequisitesMock.mockResolvedValue({ player_baselines: 5, sustainability_priors: 4, sustainability_window_z: 6 });
+    const ok = createMockRes();
+    await rebuildScoreHandler({ query: { snapshot_date: "2026-10-19", offset: "0", limit: "250", verify_sample: "0" } } as any, ok);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body.prerequisite_timings_ms).toEqual({ player_baselines: 5, sustainability_priors: 4, sustainability_window_z: 6 });
+
+    loadPlayersForSnapshotMock.mockRejectedValue(new Error(""));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failed = createMockRes();
+    await rebuildScoreHandler({ query: { snapshot_date: "2026-10-19", offset: "0", limit: "250" } } as any, failed);
+    expect(failed.body).toMatchObject({ prerequisite_read: null, prerequisite_timings_ms: null });
     error.mockRestore();
   });
 

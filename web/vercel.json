@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "ignoreCommand": "s=$(git show HEAD:forge-rso-build-gate.sh 2>/dev/null)&&[ \"$s\" ]&&sh -c \"$s\"&&exit 1;p=$VERCEL_GIT_PREVIOUS_SHA;[ -n \"$p\" ]&&git cat-file -e \"$p^{commit}\" 2>/dev/null||exit 1;git diff --quiet \"$p\" HEAD -- . ../tasks/TASKS/cron-operations/cron-schedule.md",
+  "ignoreCommand": "f(){ git show HEAD:$1.sh 2>&-;};s=$(f sust-mirror||f forge-rso-build-gate)&&[ \"$s\" ]&&n=$(sh -c \"$s\" w)&&exit \"${n:-1}\";p=$VERCEL_GIT_PREVIOUS_SHA;[ \"$p\" ]&&git diff --quiet \"$p^{commit}\" HEAD -- . ../tasks/TASKS/cron-operations/cron-schedule.md||exit 1",
   "functions": {
     "pages/api/**/*.ts": {
       "maxDuration": 240

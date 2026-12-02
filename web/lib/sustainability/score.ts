@@ -18,6 +18,19 @@ import { buildSustainabilityExtremeMetadata } from "./observability";
 
 // Skill stabilizer codes
 export type SkillCode = "ixg60" | "icf60" | "hdcf60";
+type SkillLeagueRow = {
+  nst_ixg_per_60: unknown;
+  nst_icf_per_60: unknown;
+  nst_hdcf_per_60: unknown;
+};
+export type ScoreGameInput = {
+  date: string | null;
+  nst_ixg: unknown;
+  nst_icf: unknown;
+  nst_hdcf: unknown;
+  nst_toi: unknown;
+};
+type ScoreLuckInput = { stat_code: string; eb_z: unknown };
 
 // League references (mu, sigma) for each stabilizer stat per season x position group
 export async function fetchSkillLeagueRef(
@@ -39,6 +52,10 @@ export async function fetchSkillLeagueRef(
         .range(from, to),
     { pageSize: options.pageSize }
   );
+  return summarizeSkillLeagueReference(data ?? []);
+}
+
+export function summarizeSkillLeagueReference(data: readonly SkillLeagueRow[]) {
   const vals = {
     ixg60: [] as number[],
     icf60: [] as number[],
@@ -48,7 +65,7 @@ export async function fetchSkillLeagueRef(
   const push = (arr: number[], value: unknown) => {
     if (value != null && Number.isFinite(Number(value))) arr.push(Number(value));
   };
-  for (const r of data ?? []) {
+  for (const r of data) {
     push(vals.ixg60, r.nst_ixg_per_60);
     push(vals.icf60, r.nst_icf_per_60);
     push(vals.hdcf60, r.nst_hdcf_per_60);
@@ -89,10 +106,14 @@ export async function fetchSkillWindowRates(
     .order("date", { ascending: false })
     .limit(nGames);
   if (error) throw error;
+  return summarizeScoreGameInputs(data ?? []);
+}
+
+function summarizeScoreGameInputs(data: readonly ScoreGameInput[]) {
   // Each count is pooled over the games where both it and NST ice time are
   // known (W2-1 F2): a missing count is unknown, never zero events.
   const pooled = { ixg: [0, 0], icf: [0, 0], hdcf: [0, 0] };
-  for (const r of data ?? []) {
+  for (const r of data) {
     const rowToi = Number(r.nst_toi);
     if (r.nst_toi == null || !Number.isFinite(rowToi) || rowToi <= 0) continue;
     (
@@ -115,8 +136,8 @@ export async function fetchSkillWindowRates(
     icf60: per60(pooled.icf),
     hdcf60: per60(pooled.hdcf),
     sourceDate:
-      data?.[0]?.date == null ? null : String(data[0].date).slice(0, 10),
-    appearanceCount: data?.length ?? 0
+      data[0]?.date == null ? null : String(data[0].date).slice(0, 10),
+    appearanceCount: data.length
   };
 }
 
@@ -202,10 +223,43 @@ export async function buildScoreForPlayerWindow(
     .eq("window_code", window.code)
     .in("stat_code", ["shp", "oishp", "ipp", "ppshp"]);
   if (error) throw error;
+  const rates = await fetchSkillWindowRates(player_id, snapshot_date, window.n);
+  return scoreWindow({ season_id, player_id, snapshot_date, pg, window: window.code,
+    leagueSkill, weights, provenance, luck: zrows ?? [], rates });
+}
+
+export function scoreFrozenPlayerWindow(args: {
+  season_id: number;
+  player_id: number;
+  snapshot_date: string;
+  pg: PosGroup;
+  window: WindowCode;
+  leagueSkill: ReturnType<typeof summarizeSkillLeagueReference>;
+  weights: WeightConfig;
+  provenance: { modelVersion: string; configHash: string };
+  luck: readonly ScoreLuckInput[];
+  games: readonly ScoreGameInput[];
+}) {
+  return scoreWindow({ ...args, rates: summarizeScoreGameInputs(args.games) });
+}
+
+function scoreWindow(args: {
+  season_id: number;
+  player_id: number;
+  snapshot_date: string;
+  pg: PosGroup;
+  window: WindowCode;
+  leagueSkill: ReturnType<typeof summarizeSkillLeagueReference>;
+  weights: WeightConfig;
+  provenance?: { modelVersion: string; configHash: string };
+  luck: readonly ScoreLuckInput[];
+  rates: ReturnType<typeof summarizeScoreGameInputs>;
+}) {
+  const { season_id, player_id, snapshot_date, pg, window, leagueSkill, weights, provenance, rates } = args;
   const zmap: Record<string, number> = {};
   const rawZMap: Record<string, number> = {};
   const guardrailWarnings: string[] = [];
-  for (const r of zrows ?? []) {
+  for (const r of args.luck) {
     // A null or non-numeric window z is a missing input, not z = 0.
     if (r.eb_z == null || !Number.isFinite(Number(r.eb_z))) {
       guardrailWarnings.push(`guardrail_invalid_window_z_${r.stat_code}`);
@@ -223,7 +277,6 @@ export async function buildScoreForPlayerWindow(
   );
 
   // skill z's
-  const rates = await fetchSkillWindowRates(player_id, snapshot_date, window.n);
   const z_ixg = zClip(rates.ixg60, leagueSkill.ixg60.mu, leagueSkill.ixg60.sig);
   const z_icf = zClip(rates.icf60, leagueSkill.icf60.mu, leagueSkill.icf60.sig);
   const z_hdc = zClip(
@@ -285,7 +338,11 @@ export async function buildScoreForPlayerWindow(
   // Insufficient inputs (no luck or no skill component known): no score is
   // written, so no reader can show a fabricated neutral 50 (BC W1-9 A2).
   if (guardedScore.state === "blocked") {
-    return { row: null, skipped: guardedScore.warnings, sample: { rates, zmap } };
+    const noLuck = missingLuckStats.length === 4;
+    const noSkill = missingSkillStats.length === 3;
+    const exclusion = noLuck && noSkill ? "missing_luck_and_skill" :
+      noLuck ? "missing_luck" : noSkill ? "missing_skill" : null;
+    return { row: null, skipped: guardedScore.warnings, exclusion, sample: { rates, zmap } };
   }
 
   return {
@@ -294,7 +351,7 @@ export async function buildScoreForPlayerWindow(
       season_id,
       snapshot_date,
       position_group: pg,
-      window_code: window.code,
+      window_code: window,
       s_raw: guardedScore.sRaw,
       s_100: guardedScore.s100,
       components: guardedScore.components,
@@ -302,6 +359,7 @@ export async function buildScoreForPlayerWindow(
       config_hash: configHash
     },
     skipped: null,
+    exclusion: null,
     sample: { rates, zmap }
   };
 }

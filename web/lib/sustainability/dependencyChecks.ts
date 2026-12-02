@@ -39,8 +39,59 @@ async function countRows(
   return count ?? 0;
 }
 
-function throwMissing(issue: SustainabilityDependencyIssue): never {
-  throw new SustainabilityDependencyError(issue);
+// The three score-prerequisite reads, named so a failure receipt says which
+// statement failed and how long each read took.
+export type SustainabilityPrerequisiteRead =
+  | "player_baselines"
+  | "sustainability_priors"
+  | "sustainability_window_z";
+export type SustainabilityPrerequisiteTimings = Partial<
+  Record<SustainabilityPrerequisiteRead, number>
+>;
+
+function labelFailure<T>(
+  error: T,
+  read: SustainabilityPrerequisiteRead,
+  timings: SustainabilityPrerequisiteTimings
+): T {
+  if (typeof error !== "object" || error === null) return error;
+  return Object.assign(error, {
+    prerequisite_read: read,
+    prerequisite_timings_ms: { ...timings }
+  });
+}
+
+// Zero versus nonzero is all the callers need. A one-row read keeps the same
+// filters without an exact count over every matching row. Database errors,
+// including statement timeouts, still propagate unchanged.
+async function rowExists(
+  read: SustainabilityPrerequisiteRead,
+  column: string,
+  applyBuilder: (query: any) => any,
+  timings: SustainabilityPrerequisiteTimings
+): Promise<boolean> {
+  const started = Date.now();
+  let result: { data: unknown[] | null; error: any };
+  try {
+    result = await applyBuilder(
+      (supabase as any).from(read).select(column)
+    ).limit(1);
+  } catch (error) {
+    timings[read] = Date.now() - started;
+    throw labelFailure(error, read, timings);
+  }
+  timings[read] = Date.now() - started;
+  if (result.error) throw labelFailure(result.error, read, timings);
+  return (result.data?.length ?? 0) > 0;
+}
+
+function throwMissing(
+  issue: SustainabilityDependencyIssue,
+  read?: SustainabilityPrerequisiteRead,
+  timings?: SustainabilityPrerequisiteTimings
+): never {
+  const error = new SustainabilityDependencyError(issue);
+  throw read && timings ? labelFailure(error, read, timings) : error;
 }
 
 export async function assertBaselinesPrerequisites(snapshotDate: string) {
@@ -97,12 +148,16 @@ export async function assertPriorsPrerequisites(seasonId: number) {
 
 export async function assertWindowZPrerequisites(
   seasonId: number,
-  snapshotDate: string
-) {
-  const baselineCount = await countRows("player_baselines", (query) =>
-    query.eq("snapshot_date", snapshotDate)
+  snapshotDate: string,
+  timings: SustainabilityPrerequisiteTimings = {}
+): Promise<SustainabilityPrerequisiteTimings> {
+  const baselineExists = await rowExists(
+    "player_baselines",
+    "player_id",
+    (query) => query.eq("snapshot_date", snapshotDate),
+    timings
   );
-  if (baselineCount === 0) {
+  if (!baselineExists) {
     throwMissing({
       code: "missing_player_baselines_snapshot",
       message:
@@ -110,13 +165,16 @@ export async function assertWindowZPrerequisites(
       detail: `No player_baselines rows were found for snapshot ${snapshotDate}.`,
       action:
         "Run /api/v1/db/sustainability/rebuild-baselines for the snapshot before rebuilding window-z."
-    });
+    }, "player_baselines", timings);
   }
 
-  const priorCount = await countRows("sustainability_priors", (query) =>
-    query.eq("season_id", seasonId)
+  const priorsExist = await rowExists(
+    "sustainability_priors",
+    "season_id",
+    (query) => query.eq("season_id", seasonId),
+    timings
   );
-  if (priorCount === 0) {
+  if (!priorsExist) {
     throwMissing({
       code: "missing_sustainability_priors",
       message:
@@ -124,24 +182,24 @@ export async function assertWindowZPrerequisites(
       detail: `No sustainability_priors rows were found for season ${seasonId}.`,
       action:
         "Run /api/v1/sustainability/rebuild-priors for the requested season before rebuilding window-z."
-    });
+    }, "sustainability_priors", timings);
   }
+  return timings;
 }
 
 export async function assertScorePrerequisites(
   seasonId: number,
   snapshotDate: string
-) {
-  await assertWindowZPrerequisites(seasonId, snapshotDate);
+): Promise<SustainabilityPrerequisiteTimings> {
+  const timings = await assertWindowZPrerequisites(seasonId, snapshotDate);
 
-  const { data, error } = await supabase
-    .from("sustainability_window_z")
-    .select("player_id")
-    .eq("season_id", seasonId)
-    .eq("snapshot_date", snapshotDate)
-    .limit(1);
-  if (error) throw error;
-  if (!data?.length) {
+  const windowZExists = await rowExists(
+    "sustainability_window_z",
+    "player_id",
+    (query) => query.eq("season_id", seasonId).eq("snapshot_date", snapshotDate),
+    timings
+  );
+  if (!windowZExists) {
     throwMissing({
       code: "missing_sustainability_window_z",
       message:
@@ -149,8 +207,9 @@ export async function assertScorePrerequisites(
       detail: `No sustainability_window_z rows were found for season ${seasonId} and snapshot ${snapshotDate}.`,
       action:
         "Run /api/v1/sustainability/rebuild-window-z for the requested season and snapshot before rebuilding scores."
-    });
+    }, "sustainability_window_z", timings);
   }
+  return timings;
 }
 
 export async function assertTrendBandPrerequisites() {

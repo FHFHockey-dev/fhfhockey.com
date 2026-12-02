@@ -1,4 +1,5 @@
 import supabase from "lib/supabase/server";
+import publicSupabase from "lib/supabase/public-client";
 import type { Database, Json } from "lib/supabase/database-generated.types";
 import { teamsInfo } from "lib/teamsInfo";
 import {
@@ -568,7 +569,7 @@ async function resolveLegacySnapshotDate(args: {
   windowCode: string;
   entityId?: number | null;
 }) {
-  let query = supabase
+  let query = publicSupabase
     .from("sustainability_scores")
     .select("snapshot_date")
     .eq("window_code", args.windowCode)
@@ -589,7 +590,7 @@ async function resolveLegacySnapshotDate(args: {
     return String(data[0].snapshot_date);
   }
 
-  const latest = await supabase
+  const latest = await publicSupabase
     .from("sustainability_scores")
     .select("snapshot_date")
     .eq("window_code", args.windowCode)
@@ -931,7 +932,7 @@ export async function fetchSandboxScores(args: {
       };
     }
 
-    const { data, error, count } = await supabase
+    const { data, error, count } = await publicSupabase
       .from("sustainability_scores")
       .select("*", { count: "exact" })
       .eq("snapshot_date", snapshotDate)
@@ -972,7 +973,7 @@ export async function fetchSandboxScores(args: {
         : null;
 
     if (args.entityId != null && !selectedRow) {
-      const selectedResult = await supabase
+      const selectedResult = await publicSupabase
         .from("sustainability_scores")
         .select("*")
         .eq("snapshot_date", snapshotDate)
@@ -1366,7 +1367,7 @@ export async function fetchSandboxScoreHistory(args: {
       };
     }
 
-    const { data, error } = await supabase
+    const { data, error } = await publicSupabase
       .from("sustainability_scores")
       .select("*")
       .eq("player_id", args.entityId)
