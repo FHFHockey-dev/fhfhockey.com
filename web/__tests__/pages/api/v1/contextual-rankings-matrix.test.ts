@@ -271,6 +271,8 @@ describe("/api/v1/contextual-rankings/matrix", () => {
     { label: "snapshot", routeHandler: snapshotHandler, selection: { player_id: "97" }, version: "contextual_ranking_snapshot_v1" },
     { label: "comparison", routeHandler: comparisonHandler, selection: { player_ids: "97" }, version: "contextual_ranking_comparison_v1" },
   ])("$label team-filter parity with Matrix", ({ label, routeHandler, selection, version }) => {
+    // Comparison selects its subjects inside one Matrix build (second argument).
+    const selectedIds = label === "comparison" ? [new Set([97])] : [];
     it.each([
       { team: "EDM", matchedBy: "abbreviation" },
       { team: " eDm ", matchedBy: "abbreviation" },
@@ -339,6 +341,7 @@ describe("/api/v1/contextual-rankings/matrix", () => {
           page: 1,
           pageSize: 50,
         }),
+        ...selectedIds,
       );
     });
 
@@ -354,6 +357,7 @@ describe("/api/v1/contextual-rankings/matrix", () => {
       expect(res.statusCode).toBe(200);
       expect(buildMatrixMock).toHaveBeenCalledWith(
         expect.objectContaining({ teamId: null, peerGroupType: "all_skaters" }),
+        ...selectedIds,
       );
     });
 
