@@ -142,6 +142,8 @@ export interface NativeCaptureRunInputV6 {
   runId: string;
   routeBundlePath: string | null;
   invocationOrdinal: number;
+  /** The claim's dispatch UUID; RUNTIME.json repeats it so the manifest binds the dispatch. */
+  dispatchId?: string;
 }
 export type CaptureResultV6 = { state: "packet_complete_pending_review" | "no_slate"; retained: Group[]; operationCount: number; lifecycleMode: "disabled";
   independentlyAccepted: false; advancedAdmission: false; score: null };
@@ -396,7 +398,7 @@ export async function runNativeCaptureV6(input: NativeCaptureRunInputV6, adapter
     need(DISPATCHER_AT_RUNNER_LOAD !== undefined && dispatcherAtStart === DISPATCHER_AT_RUNNER_LOAD && dispatcherName(dispatcherAtStart) === "Agent",
       "global_dispatcher_not_runner_load_default");
     runtime = buildRuntimeReceiptV6({ startedAtUTC: new Date(start).toISOString(), supabaseOrigin: ORIGIN, routeBundlePath: input.routeBundlePath,
-      instance: { invocationOrdinal: input.invocationOrdinal }, dispatcher: { present: true, constructorName: dispatcherName(dispatcherAtStart), sameAsRunnerLoad: true } });
+      instance: { invocationOrdinal: input.invocationOrdinal, ...(input.dispatchId ? { dispatchId: input.dispatchId } : {}) }, dispatcher: { present: true, constructorName: dispatcherName(dispatcherAtStart), sameAsRunnerLoad: true } });
     deploymentBinding = { deploymentId: runtime.deployment.deploymentId, gitCommitSha: runtime.deployment.gitCommitSha, routeBundleSHA256: runtime.deployment.routeBundleSHA256 };
     need(remainingRunMs() > 0, "capture_deadline");
     writeJson("STARTED.json", { version: "fhfh.blsh.native-capture-run.v6", startedAtUTC: new Date(start).toISOString(), supabaseOrigin: ORIGIN,

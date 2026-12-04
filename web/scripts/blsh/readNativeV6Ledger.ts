@@ -19,6 +19,7 @@ import { NATIVE_PACKET_FILES as FILES, matches, nativeObjectLimit, need, object,
 const GROUPS = ["individual", "onIce"];
 const MIB = 1024 * 1024;
 const SHA256 = /^[0-9a-f]{64}$/;
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const COMPLETE = "packet_complete_pending_review";
 const ORIGIN = "https://fyhftlxokyjtpndbkfse.supabase.co";
 
@@ -89,6 +90,8 @@ export function readNativeV6Ledger(runValue: unknown, objectRows: unknown, pinVa
     && deployment.gitCommitSha === claimDeployment.gitCommitSha && (deployment.routeBundleSHA256 === null || matches(deployment.routeBundleSHA256, SHA256))
     && deployment.region === claimDeployment.region && Number.isSafeInteger(instance.invocationOrdinal)
     && Number(instance.invocationOrdinal) >= 1 && instance.invocationOrdinal === claimDeployment.invocationOrdinal, "runtime_deployment_mismatch");
+  need((instance.dispatchId ?? null) === (claimDeployment.dispatchId ?? null)
+    && (instance.dispatchId === undefined || matches(instance.dispatchId, UUID)), "runtime_dispatch_mismatch");
   for (const record of [started, ...["schedule", ...GROUPS].map(group => json(`${group}.TRANSPORT-OBSERVATION.json`))]) {
     const binding = object(record.deploymentBinding);
     need(binding.deploymentId === deploymentId && binding.gitCommitSha === deployment.gitCommitSha

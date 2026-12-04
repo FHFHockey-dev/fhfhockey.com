@@ -128,9 +128,12 @@ const res = () => {
 };
 async function trigger(scenario: string, at = "2026-11-20T12:05:00.000Z") {
   vi.setSystemTime(at); fetches = [];
-  const r = res();
-  const pending = route({ method: "POST", headers: { authorization: `Bearer ${CRON}` }, query: {}, body: {} } as never, r as never);
+  const r = res(), dispatchId = randomUUID();
+  const pending = route({ method: "POST", headers: { authorization: `Bearer ${CRON}`, "x-blsh-dispatch-id": dispatchId }, query: {}, body: {} } as never, r as never);
   await vi.runAllTimersAsync(); await pending;
+  // The route's audit row (withCronJobAudit) keeps the response, which names this trigger's dispatch.
+  const audit = fakeSupabase.state.audits.at(-1) as { row: { details: { response: string } } } | undefined;
+  expect(r.body).toMatchObject({ dispatchId }); expect(audit && JSON.parse(audit.row.details.response).dispatchId).toBe(dispatchId);
   const run = [...fakeSupabase.state.runs.values()].find(item => item.sourceDate === DATE) ?? null;
   const entry = { scenario, status: r.statusCode, body: r.body, fetches: [...fetches], runState: run?.state ?? null,
     objects: fakeSupabase.state.objects.filter(o => o.runId === run?.runId).length, ok: true };
