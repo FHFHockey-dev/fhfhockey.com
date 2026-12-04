@@ -281,6 +281,9 @@ export async function refreshPlayerUnderlyingSummarySnapshotsForGameIds(args: {
     summaryWriteBusyRetries: summaryWrite.busyRetries,
     migratedGameIds: [...migratedGameIds],
     rawBuildGameIds,
+    // Games that produced at least one summary partition; a requested game
+    // without parity data builds nothing and is absent here.
+    summaryGameIds: [...new Set(snapshots.map((row) => row.game_id))],
   };
 }
 

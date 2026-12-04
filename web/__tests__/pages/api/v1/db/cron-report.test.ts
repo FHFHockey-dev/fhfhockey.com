@@ -210,6 +210,30 @@ describe("/api/v1/db/cron-report", () => {
     expect(res.body.counts.auditSkipped).toBe(expected === "skipped" ? 1 : 0);
   });
 
+  it("reports a lineCombinations-triggered per-game skip as skipped, never as a failure", async () => {
+    // Unscheduled trigger call (migration 20261205120000): the game was already current.
+    const url = "/api/v1/db/update-player-underlying-stats?gameId=2026020456&warmLandingCache=true&skipIfComplete=true";
+    readFileMock.mockResolvedValue(`SELECT cron.schedule('forecast','0 12 * * *',$$select net.http_post(url:='https://fhfhockey.com/api/v1/game-predictions/forecast');$$);`);
+    cronJobReportSelectMock.mockResolvedValue({ data: [], error: null });
+    const receipt = { success: true, skipped: true, reason: "underlying_stats_current", gameIds: [2026020456],
+      rowsUpserted: 0, ingestGate: { check: "current" } };
+    await withCronJobAudit(async (_req, res) => res.status(200).json(receipt), {
+      jobName: "/api/v1/db/update-player-underlying-stats" })({ method: "POST", url } as any, createMockRes());
+    const persisted = cronJobAuditInsertMock.mock.calls.at(-1)![0];
+    expect(persisted.status).toBe("skipped");
+    cronJobAuditSelectMock.mockResolvedValue({ data: [{ ...persisted, run_time: "2026-03-20T10:06:20.000Z" }], error: null });
+    const { CronAuditEmail } = await vi.importActual<typeof import("components/CronReportEmail/CronAuditEmail")>("components/CronReportEmail/CronAuditEmail");
+    cronAuditEmailMock.mockImplementationOnce((props: any) => createElement(CronAuditEmail, props));
+    const res = createMockRes(); await handler({ method: "GET" } as any, res);
+    expect(res.body.counts).toMatchObject({ auditFailures: 0, auditSkipped: 1 });
+    const rows = cronAuditEmailMock.mock.calls.at(-1)![0].audits
+      .filter((row: any) => row.jobName === "/api/v1/db/update-player-underlying-stats");
+    expect(rows.map((row: any) => row.status)).toEqual(["skipped"]);
+    const html = renderToStaticMarkup(resendSendMock.mock.calls.at(-1)![0].react);
+    expect(html).not.toContain(">FAIL</strong>");
+    expect(html).toContain("underlying_stats_current");
+  });
+
   it.each(["success", "skipped"])("excludes a later %s skip from durable success history", async (status) => {
     const route = "/api/v1/game-predictions/forecast";
     readFileMock.mockResolvedValue(`SELECT cron.schedule('forecast','0 12 * * *',$$select net.http_post(url:='https://fhfhockey.com${route}');$$);`);

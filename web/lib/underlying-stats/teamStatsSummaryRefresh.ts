@@ -1310,6 +1310,7 @@ export async function refreshTeamUnderlyingSummaryRowsForGameIds(args: {
       rowsUpserted: 0,
       rowsGenerated: 0,
       gameIdsProcessed: [],
+      gameIdsWithRows: [] as number[],
       staleKeys: [] as TeamSummaryKey[],
       diffs: [] as TeamSummaryRowDiff[],
     };
@@ -1358,6 +1359,8 @@ export async function refreshTeamUnderlyingSummaryRowsForGameIds(args: {
     rowsUpserted,
     rowsGenerated: rows.length,
     gameIdsProcessed: games.map((game) => game.id),
+    // Games that built at least one team row (a looked-up game can build none).
+    gameIdsWithRows: [...new Set(rows.map((row) => row.game_id))],
     staleKeys,
     diffs,
   };
