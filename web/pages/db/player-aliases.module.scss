@@ -61,3 +61,29 @@
 .context pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: v.$text-secondary; line-height: 1.55; }
 .emptyState { color: v.$text-secondary; }
 @media (max-width: v.$breakpoint-mobile-max) { .page { padding: 16px 12px 32px; } .header { align-items: flex-start; padding: 16px; } .header h1 { font-size: 1.35rem; } .layout { grid-template-columns: minmax(0, 1fr); } .queueList { max-height: 220px; } }
+
+.groupedPage { display: grid; align-content: start; gap: v.$space-md; }
+.groupedPage .layout { margin-top: 0; }
+.groupedPage .queueList button { gap: v.$space-sm; flex-wrap: wrap; overflow-wrap: anywhere; }
+.groupedPage .queueList button[aria-pressed="true"] { border-color: v.$primary-color; background: rgba(v.$primary-color, .12); }
+.groupedPage .reviewPanel button { white-space: normal; text-align: left; }
+.groupedPage h2, .groupedPage h3 { margin: 0 0 v.$space-sm; color: v.$color-white; }
+.groupedPage p, .groupedPage dd, .groupedPage li { overflow-wrap: anywhere; }
+.groupedPage summary { cursor: pointer; color: v.$text-primary; }
+.groupedPage summary:focus-visible, .groupedPage input[type="checkbox"]:focus-visible { outline: 2px solid v.$primary-color; outline-offset: 2px; }
+.groupedDetails, .progressDetails { display: grid; gap: v.$space-md; min-width: 0; }
+.progressDetails { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
+.progressDetails p { margin: 0; }
+.progressDetails progress { grid-column: 1; grid-row: 2; width: 100%; accent-color: v.$primary-color; }
+.reviewPanelControls { display: flex; flex-wrap: wrap; gap: v.$space-sm; align-items: center; }
+.reviewPanelControls button { min-height: v.$control-height-sm; padding: 0 14px; border-radius: v.$radius-control; cursor: pointer; @include v.button-tint; }
+.reviewPanelControls button[aria-pressed="true"] { background: v.$primary-color-opaque; color: v.$color-white; }
+.reviewPanelControls button:focus-visible { outline: 2px solid v.$primary-color; outline-offset: 2px; }
+.evidenceFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: v.$space-sm v.$space-md; }
+.evidenceFields dt { font-weight: 700; }
+.evidenceFields dd { margin: 0; color: v.$text-secondary; }
+.groupedPage mark { padding: 0 2px; background: v.$color-gold-400; color: v.$background-dark; }
+@media (max-width: v.$breakpoint-mobile-max) {
+  .groupedPage .header { flex-wrap: wrap; }
+  .progressDetails, .evidenceFields { grid-template-columns: minmax(0, 1fr); }
+}

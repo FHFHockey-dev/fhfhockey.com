@@ -10,6 +10,7 @@ import { lineReportTimeScope } from "./lineReportTime";
 
 export type ProjectionReport = {
   key: string;
+  aliasCorrectionIds?: string[];
   teamId: number;
   teamAbbreviation: string;
   gameId: number | null;

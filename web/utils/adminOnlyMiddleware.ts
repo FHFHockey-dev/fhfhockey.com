@@ -8,16 +8,24 @@ import { Database } from "lib/supabase/database-generated.types";
 
 interface ApiRequest extends NextApiRequest {
   supabase: SupabaseClient<Database>;
+  adminUserId?: string;
 }
 
 type Handler = (req: ApiRequest, res: NextApiResponse) => Promise<any>;
 
-export default function adminOnly(handler: Handler): Handler {
+export default function adminOnly(
+  handler: Handler,
+  options: { requireUser?: (req: ApiRequest) => boolean } = {},
+): Handler {
   return async (req, res) => {
     const authHeader = req.headers.authorization ?? "";
     let client: SupabaseClient<Database>;
-    // check if this is invoked by cron
-    if (invokedByCron(authHeader) || invokedByLocalDev(req)) {
+    const needsUser = options.requireUser?.(req) === true;
+    const cron = invokedByCron(authHeader);
+    if (needsUser && cron) {
+      return res.status(403).json({ message: "An authenticated editor is required.", success: false });
+    }
+    if (!needsUser && (cron || invokedByLocalDev(req))) {
       client = serviceRoleClient;
     } else {
       // authentication check
@@ -53,6 +61,7 @@ export default function adminOnly(handler: Handler): Handler {
         });
       }
 
+      req.adminUserId = userId;
       client = serviceRoleClient;
     }
 

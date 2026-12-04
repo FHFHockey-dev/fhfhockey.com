@@ -1,3 +1,8 @@
+import { groupedAliasApi } from "lib/sources/aliasReview/api";
+import { groupedAliasWritesReady } from "lib/sources/aliasReview/flags";
+import { groupedAliasReviewEnabled, queuePage, validReviewId } from "lib/sources/aliasReview/service";
+import { ReviewError, readReviewRows, reviewRpc } from "lib/sources/aliasReview/dependencies";
+import { bindAliasOriginal } from "lib/sources/aliasReview/original";
 import { fetchNhlPlayerIdentity, importNhlIdentity } from "lib/sources/nhlProspectIdentity";
 import type { NextApiResponse } from "next";
 import { timestampMicros } from "lib/projections/evidenceTime";
@@ -8,7 +13,7 @@ import { fetchRosterEntriesByTeam } from "lib/sources/lineSourceProcessing";
 import { tweetPipelineFlags } from "lib/sources/tweetInterpretation";
 import { normalizePlayerNameAlias } from "lib/sources/playerNameAliases";
 import { verifyPlayerAliasReviewToken } from "lib/sources/playerAliasReviewToken";
-import { aliasReviewNameCandidates, capturedAliasReviewPlayers, getAliasReviewOccurrence, preferredAliasReviewCandidate } from "lib/sources/playerAliasReview";
+import { aliasReviewNameCandidates, capturedAliasReviewPlayers, findAliasReviewOccurrences, getAliasReviewOccurrence, preferredAliasReviewCandidate } from "lib/sources/playerAliasReview";
 import serviceRoleClient from "lib/supabase/server";
 import adminOnly from "utils/adminOnlyMiddleware";
 
@@ -172,10 +177,10 @@ async function handleGet(req: any, res: NextApiResponse) {
 
   return res.json({
     success: true,
-    unlinkedProspects: registered.filter((identity) => !identity.nhl_player_id),
+    unlinkedProspects: req.hasValidReviewToken ? [] : registered.filter((identity) => !identity.nhl_player_id),
     unresolvedNames: (unresolvedRows ?? []).map((row: any, index: number) => ({ ...row, review: reviews[index] })),
     membershipReviewEnabled: tweetPipelineFlags().interpretation,
-    players
+    players: req.hasValidReviewToken ? players.filter(player => reviews.some(review => review.candidates.some((candidate: any) => candidate.id === player.id))) : players
   });
 }
 
@@ -390,6 +395,12 @@ async function handlePost(req: any, res: NextApiResponse) {
 }
 
 async function playerNameAliasesHandler(req: any, res: NextApiResponse) {
+  if (req.method === "POST" && groupedAliasReviewEnabled()) {
+    const message = groupedAliasWritesReady()
+      ? "Preview and confirm the current review revisions."
+      : "Review is read-only until the scheduled replay handoff is ready.";
+    return res.status(409).json({ success: false, message });
+  }
   try {
     if (req.method === "GET") {
       return await handleGet(req, res);
@@ -407,7 +418,93 @@ async function playerNameAliasesHandler(req: any, res: NextApiResponse) {
   }
 }
 
-const adminHandler = adminOnly(playerNameAliasesHandler);
+const adminHandler = adminOnly(playerNameAliasesHandler, { requireUser: () => true });
+const groupedAdmin = adminOnly(async (req, res) => {
+  if (!req.adminUserId) return res.status(403).json({ success: false, message: "A signed-in admin is required." });
+  return groupedAliasApi(req, res, { kind: "admin", id: req.adminUserId });
+}, { requireUser: () => true });
+
+const advancedAdmin = adminOnly(async (req: any, res: NextApiResponse) => {
+  if (!req.adminUserId) return res.status(403).json({ success: false, message: "A signed-in admin is required." });
+  if (!groupedAliasReviewEnabled()) return res.status(409).json({ success: false, message: "Advanced grouped review is disabled." });
+  const reading = req.method === "GET";
+  if (!reading && !groupedAliasWritesReady()) return res.status(409).json({ success: false, message: "Review is read-only until the scheduled replay handoff is ready." });
+  const input = reading ? req.query : req.body;
+  const { unresolvedId, expectedUpdatedAt } = input;
+  if (!validReviewId(unresolvedId) || typeof expectedUpdatedAt !== "string" || timestampMicros(expectedUpdatedAt) === null || reading && input.advancedLookup !== "1") {
+    return res.status(400).json({ success: false, message: "Choose one mention and its exact revision." });
+  }
+  try {
+    const { items } = await queuePage(req.supabase, "mention", null, null, 0, 1, unresolvedId);
+    const row = items[0];
+    if (!row || row.status !== "pending" || row.outstanding || timestampMicros(row.updated_at) !== timestampMicros(expectedUpdatedAt)) {
+      throw new ReviewError(409, "The selected mention changed. Refresh its evidence before continuing.");
+    }
+    const record = (operation: string, payload: Record<string, unknown>, guards: object[] = []) => reviewRpc<Record<string, unknown>>(req.supabase, "alias_review_record_advanced", {
+      p_queue_id: unresolvedId, p_expected_updated_at: expectedUpdatedAt, p_actor: req.adminUserId,
+      p_operation: operation, p_payload: payload, p_guards: guards,
+    });
+
+    if (input.action === "split") {
+      const parts: Array<{ playerId: number; alias: string; group: PlayerPositionGroup | null | undefined }> = Array.isArray(input.parts)
+        ? input.parts.map((part: { playerId?: unknown; alias?: unknown; positionGroup?: unknown } | null) => ({
+        playerId: typeof part?.playerId === "number" ? part.playerId : Number.NaN,
+        alias: typeof part?.alias === "string" ? part.alias.trim() : "", group: parsePositionGroup(part?.positionGroup) })) : [];
+      if (parts.length !== 2 || parts.some(part => !Number.isSafeInteger(part.playerId) || part.playerId <= 0 || part.alias.length > 120 ||
+        !normalizePlayerNameAlias(part.alias) || part.group === undefined) || parts[0].playerId === parts[1].playerId) {
+        throw new ReviewError(400, "Choose two different players and provide both exact printed names.");
+      }
+      if (row.metadata?.occurrenceOnly || row.metadata?.groupedSplit || row.resolved_player_id || row.resolved_alias_id) {
+        throw new ReviewError(409, "This mention already has a single bound identity or a recorded split.");
+      }
+      const [proof, players] = await Promise.all([
+        bindAliasOriginal(req.supabase, row),
+        readReviewRows(req.supabase, { table: "players", where: { id: parts.map(part => part.playerId) }, columns: ["id", "position"] }),
+      ]);
+      const original = proof.original;
+      if (!original || proof.held) throw new ReviewError(409, proof.reason);
+      if (players.rows.length !== 2 || parts.some(part => groupContradictsPosition(part.group ?? null, players.rows.find(player => Number(player.id) === part.playerId)?.position))) {
+        throw new ReviewError(400, "Both players must exist, and any position group must match the selected player.");
+      }
+      const spans = parts.map(({ playerId, alias }) => {
+        const matches = findAliasReviewOccurrences(alias, original.body).filter(hit => hit.start >= original.start && hit.end <= original.end &&
+          normalizePlayerNameAlias(hit.text) === normalizePlayerNameAlias(alias));
+        if (matches.length !== 1) throw new ReviewError(409, `“${alias}” does not identify one exact span in this mention.`);
+        const { start, end, text } = matches[0];
+        return { playerId, start, end, literal: text, normalizedName: normalizePlayerNameAlias(text),
+          characterStart: Array.from(original.body.slice(0, start)).length, characterEnd: Array.from(original.body.slice(0, end)).length };
+      }).sort((a, b) => a.start - b.start);
+      if (spans[0].end > spans[1].start) throw new ReviewError(409, "The two selected spans overlap. Enter two separate printed names.");
+      const receipt = await record("split", { original, parts: spans }, [...proof.guards, players.guard]);
+      return res.json({ success: true, receipt, message: "Two exact spans are pending independent review. The original remains open." });
+    }
+
+    if (!tweetPipelineFlags().interpretation) throw new ReviewError(409, "Membership and identity imports require the identity pipeline.");
+    const playerId = reading ? Number(input.nhlId) : input.playerId;
+    if (!Number.isSafeInteger(playerId) || playerId < 1_000_000 || playerId > 9_999_999) throw new ReviewError(400, "Enter a seven-digit NHL player ID.");
+    if (reading) return res.json({ success: true, lookup: await fetchNhlPlayerIdentity(playerId) });
+    const seasonId = rosterSeasonForDate();
+    const hasCamp = typeof input.membershipSourceUrl === "string" && Boolean(input.membershipSourceUrl.trim());
+    if (input.importNhlIdentity === true && hasCamp) throw new ReviewError(400, "Record the NHL identity and camp evidence as separate actions.");
+    if (input.importNhlIdentity === true) {
+      const official = await fetchNhlPlayerIdentity(playerId);
+      const receipt = await record("import", { seasonId, playerId, profile: official });
+      return res.json({ success: true, receipt, message: "Official NHL identity recorded. This mention still requires review." });
+    }
+    if (!hasCamp || !row.team_id) throw new ReviewError(400, "Provide camp evidence for the recorded team or choose an NHL identity import.");
+    let camp: URL;
+    try { camp = new URL(input.membershipSourceUrl); } catch { throw new ReviewError(400, "Enter a valid NHL roster or camp source URL."); }
+    if (camp.protocol !== "https:" || camp.username || camp.password || camp.port ||
+      !(camp.hostname === "nhl.com" || camp.hostname.endsWith(".nhl.com") || camp.hostname === "api-web.nhle.com")) {
+      throw new ReviewError(400, "Camp membership needs an HTTPS NHL.com or NHL API source.");
+    }
+    const receipt = await record("membership", { seasonId, playerId, campUrl: camp.toString() });
+    return res.json({ success: true, receipt, message: "Camp membership recorded separately. This mention still requires review." });
+  } catch (error) {
+    const status = error instanceof ReviewError ? error.status : 503;
+    return res.status(status).json({ success: false, message: error instanceof Error ? error.message : "Advanced alias review is unavailable." });
+  }
+}, { requireUser: () => true });
 
 function getStringValue(value: unknown): string | null {
   if (Array.isArray(value)) return typeof value[0] === "string" ? value[0] : null;
@@ -415,27 +512,40 @@ function getStringValue(value: unknown): string | null {
 }
 
 export default async function handler(req: any, res: NextApiResponse) {
-  const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body ?? {};
-  const unresolvedId =
-    req.method === "GET"
-      ? getStringValue(req.query.unresolvedId)
-      : getStringValue(body.unresolvedId);
-  const reviewToken =
-    req.method === "GET"
-      ? getStringValue(req.query.reviewToken)
-      : getStringValue(body.reviewToken);
-
-  if (
-    verifyPlayerAliasReviewToken({
-      token: reviewToken,
-      unresolvedId,
-    })
-  ) {
-    req.body = body;
-    req.supabase = serviceRoleClient;
-    req.hasValidReviewToken = true;
-    return playerNameAliasesHandler(req, res);
+  let body;
+  try { body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body ?? {}; }
+  catch { return res.status(400).json({ success: false, message: "Invalid review request." }); }
+  req.body = body;
+  const grouped = req.method === "GET" ? typeof req.query.view === "string" :
+    ["preview","continue_preview","confirm","retry","fill_history"].includes(body.action);
+  const id = getStringValue(req.method === "GET" ? req.query.unresolvedId : body.unresolvedId ?? body.queueId);
+  const token = getStringValue(req.method === "GET" ? req.query.reviewToken : body.reviewToken);
+  if (grouped) {
+    if (!req.headers?.authorization && id && verifyPlayerAliasReviewToken({ token, unresolvedId: id, exactRowOnly: true })) {
+      req.supabase = serviceRoleClient;
+      return groupedAliasApi(req, res, { kind: "link", id });
+    }
+    return groupedAdmin(req, res);
   }
-
+  if (req.method === "POST" && (body.action === "advanced_membership" || body.action === "split" && groupedAliasReviewEnabled())
+    || req.method === "GET" && groupedAliasReviewEnabled() && req.query.nhlId != null) {
+    return advancedAdmin(req, res);
+  }
+  if (!req.headers?.authorization && token && id && verifyPlayerAliasReviewToken({ token, unresolvedId: id, exactRowOnly: true })) {
+    // Legacy links keep their row. The grouped handler owns every new decision.
+    if (groupedAliasReviewEnabled()) {
+      if (req.method !== "GET") return res.status(409).json({ success: false, message: "Preview and confirm this mention before applying." });
+      req.query.view = "mention";
+      req.supabase = serviceRoleClient;
+      return groupedAliasApi(req, res, { kind: "link", id });
+    }
+    if (req.method === "GET" || (req.method === "POST" && ["assign_occurrence", "ignore"].includes(body.action))) {
+      if (req.method === "GET" && req.query.nhlId != null) return res.status(403).json({ success: false, message: "This link covers one mention." });
+      req.supabase = serviceRoleClient;
+      req.hasValidReviewToken = true;
+      return playerNameAliasesHandler(req, res);
+    }
+    return res.status(403).json({ success: false, message: "Sign in for this action." });
+  }
   return adminHandler(req, res);
 }
