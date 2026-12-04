@@ -263,6 +263,53 @@ describe("/api/v1/db/build-projection-derived-v2", () => {
     );
   });
 
+  it("reports an empty scheduled queue as an explicit skip, not a zero-row write", async () => {
+    // Every queue row is already derived-current (the coordinator's stage 7 drained it first).
+    derivedQueueRows.push({
+      game_id: game.id,
+      input_status: "complete",
+      input_fingerprint: "a".repeat(64),
+      relationship_status: "complete",
+      relationship_input_fingerprint: "a".repeat(64),
+      relationship_algorithm_version: SHIFT_RELATIONSHIP_ALGORITHM_VERSION,
+      derived_status: "complete",
+      derived_input_fingerprint: "a".repeat(64),
+      derived_algorithm_version: "projection-derived-materialization-v1",
+      games: { id: game.id, date: "2026-03-10" },
+    });
+    const req: any = { method: "POST", query: {}, body: {} };
+    const res = createMockRes();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(gamesFetchMock).not.toHaveBeenCalled();
+    expect(persistMock).not.toHaveBeenCalled();
+    expect(res.body).toMatchObject({
+      success: true,
+      skipped: true,
+      reason: "derived_queue_empty",
+      processedDates: [],
+      rowsAffected: 0,
+      gamesVerified: 0,
+    });
+    expect(auditInsertMock).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "skipped" }),
+    );
+  });
+
+  it("does not mark an explicit date request with no games as a queue skip", async () => {
+    gamesFetchMock.mockResolvedValue([]);
+    const req: any = { method: "POST", query: { startDate: "2026-03-10" }, body: {} };
+    const res = createMockRes();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.skipped).toBeUndefined();
+    expect(res.body.processedDates).toEqual(["2026-03-10"]);
+  });
+
   it("recovers the oldest relationship-ready derived slate across date boundaries", async () => {
     derivedQueueRows.push(
       {
