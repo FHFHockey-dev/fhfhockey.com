@@ -2,9 +2,12 @@ import { prepareDailyRankingPair, publishDailyRankingPair } from "./dailyRanking
 import { createDailyPublicationClients } from "./dailyPublicationClient";
 import { DAILY_RANKINGS_SEASON, dailyPublicationWindow } from "./dailyPublicationPolicy";
 import {
-  claimRankingDispatch, latestRankingPublicationCutoff, recordRankingDispatch,
+  claimManualRankingPair, claimRankingDispatch, latestRankingPublicationCutoff, recordRankingDispatch,
+  type RankingDispatchClaim,
 } from "./publicationDispatchLedger";
 import { readRankingPublicationReadiness, type RankingPublicationReadiness } from "./publicationReadiness";
+
+type Clients = ReturnType<typeof createDailyPublicationClients>;
 
 export async function runDailyRankingPublication() {
   const started = Date.now();
@@ -23,13 +26,38 @@ export async function runDailyRankingPublication() {
   const season = DAILY_RANKINGS_SEASON;
   const date = window.target;
   const claim = await claimRankingDispatch(clients.work, { season, date });
+  return runClaimedRankingPair({
+    clients, season, date, claim, started, late: window.status === "late",
+    evidence: { releaseSha, mode },
+  });
+}
+
+// Manual catch-up of one date: the same readiness, build, staging and atomic
+// five-marker publish as K1, under a protected manual_pair claim. No trigger
+// surface calls this yet; adding one needs its own approval.
+export async function runManualRankingPairCatchUp(args: { date: string; deadline: number }) {
+  const started = Date.now();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(args.date)) throw new Error("Manual Rankings pair date must be YYYY-MM-DD.");
+  const clients = createDailyPublicationClients(args.deadline);
+  const season = DAILY_RANKINGS_SEASON;
+  const claim = await claimManualRankingPair(clients.work, { season, date: args.date });
+  return runClaimedRankingPair({
+    clients, season, date: args.date, claim, started, late: false, evidence: { mode: "manual_pair" },
+  });
+}
+
+async function runClaimedRankingPair(args: {
+  clients: Clients; season: number; date: string; claim: RankingDispatchClaim; started: number;
+  late: boolean; evidence: Record<string, unknown>;
+}) {
+  const { clients, season, date, claim, started } = args;
   if (claim.outcome !== "claimed" || !claim.id) {
     return { status: claim.outcome, date, id: claim.id, reason: claim.reason };
   }
   const id = claim.id;
   let stage = "admission";
   let publishing = false;
-  let evidence: Record<string, unknown> = { priorCutoff: claim.priorCutoff, releaseSha, mode };
+  let evidence: Record<string, unknown> = { priorCutoff: claim.priorCutoff, ...args.evidence };
 
   async function finish(status: "blocked" | "complete" | "ambiguous" | "failed", reason?: string) {
     await recordRankingDispatch(clients.terminal, {
@@ -47,7 +75,7 @@ export async function runDailyRankingPublication() {
   }
 
   try {
-    if (window.status === "late") return finish("blocked", "late_dispatch");
+    if (args.late) return finish("blocked", "late_dispatch");
     if (!claim.priorCutoff) return finish("blocked", "missing_previous_marked_pair");
     if (claim.priorCutoff >= date) return finish("blocked", "already_served");
     const input = { client: clients.work, season, lastServedDate: claim.priorCutoff, cutoffDate: date };
@@ -69,12 +97,13 @@ export async function runDailyRankingPublication() {
     stage = "publishing";
     await recordRankingDispatch(clients.work, { id, stage, status: "running", evidence });
     publishing = true;
-    const result = await publishDailyRankingPair(clients.work, pair);
+    const result = await publishDailyRankingPair(clients.work, pair, id);
     stage = "readback";
     const durable = await latestRankingPublicationCutoff(clients.work, season);
     if (durable !== date) throw new Error("The verified five-marker cutoff differs from the target.");
     evidence = { ...evidence, durableCutoff: durable, rankingRows: result.rankings.dbWrittenRows,
-      compositeRows: result.composites.dbWrittenRows, windows: result.rankings.windows };
+      compositeRows: result.composites.dbWrittenRows, windows: result.rankings.windows,
+      publishToken: result.pair.publishToken };
   } catch (error) {
     const reason = error instanceof Error ? error.message.slice(0, 600) : "Rankings dispatch failed.";
     return finish(publishing ? "ambiguous" : "failed", reason);

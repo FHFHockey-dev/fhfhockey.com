@@ -83,31 +83,39 @@ describe("/api/v1/db/update-entity-metric-rankings", () => {
 
   afterEach(() => vi.unstubAllEnvs());
 
-  it.each([[{ min_gp: "3" }, true], [{ position: "D" }, false]] as const)(
-    "protects colliding all-skater keys while allowing independent keys under the same lock", async (filters, protect) => {
+  it.each([{}, { min_gp: "3" }, { min_gp: "3", limit: "2", metrics: "points_per_60" }, { windows: "last10" }])(
+    "refuses current paired 5v5 all-skater writes before any claim or row: they publish only atomically", async (filters) => {
       vi.stubEnv("RANKINGS_DAILY_PUBLICATION", "daily");
       const res = createMockRes();
       await handler({ method: "POST", query: { season: "20262027", dryRun: "false", ...filters } } as any, res);
-      expect(fakeSupabase.rpc).toHaveBeenCalledWith("claim_ranking_publication_dispatch",
-        expect.objectContaining({ p_protect: protect }));
-      expect(upsertRowsMock).toHaveBeenCalledOnce();
-    },
-  );
-
-  it.each([{}, { min_gp: "3", limit: "2", metrics: "points_per_60" }])(
-    "guards default and custom current 5v5 writes while a scheduled pair is active", async (filters) => {
-      fakeSupabase.rpc.mockResolvedValueOnce({
-        data: { outcome: "busy", id: null, priorCutoff: "2026-11-14", reason: "Active writer" },
-        error: null,
-      });
-      const res = createMockRes();
-      await handler({ method: "POST", query: { season: "20262027", dryRun: "false", ...filters } } as any, res);
-      expect(fakeSupabase.rpc).toHaveBeenCalledWith("claim_ranking_publication_dispatch",
-        expect.objectContaining({ p_season: 20262027, p_mode: "manual_rankings" }));
       expect(res.statusCode).toBe(409);
+      expect(res.body.error).toMatch(/atomic pair path/);
+      expect(fakeSupabase.rpc).not.toHaveBeenCalled();
       expect(upsertRowsMock).not.toHaveBeenCalled();
     },
   );
+
+  it("keeps unpaired current keys under the shared lock without protection", async () => {
+    vi.stubEnv("RANKINGS_DAILY_PUBLICATION", "daily");
+    const res = createMockRes();
+    await handler({ method: "POST", query: { season: "20262027", dryRun: "false", position: "D" } } as any, res);
+    expect(fakeSupabase.rpc).toHaveBeenCalledWith("claim_ranking_publication_dispatch",
+      expect.objectContaining({ p_protect: false, p_mode: "manual_rankings" }));
+    expect(upsertRowsMock).toHaveBeenCalledOnce();
+  });
+
+  it("guards unpaired current 5v5 writes while another writer is active", async () => {
+    fakeSupabase.rpc.mockResolvedValueOnce({
+      data: { outcome: "busy", id: null, priorCutoff: "2026-11-14", reason: "Active writer" },
+      error: null,
+    });
+    const res = createMockRes();
+    await handler({ method: "POST", query: { season: "20262027", dryRun: "false", position: "D" } } as any, res);
+    expect(fakeSupabase.rpc).toHaveBeenCalledWith("claim_ranking_publication_dispatch",
+      expect.objectContaining({ p_season: 20262027, p_mode: "manual_rankings" }));
+    expect(res.statusCode).toBe(409);
+    expect(upsertRowsMock).not.toHaveBeenCalled();
+  });
 
   it("keeps a current-season dry run free of ledger writes", async () => {
     const res = createMockRes();
@@ -218,7 +226,7 @@ describe("/api/v1/db/update-entity-metric-rankings", () => {
       windows: [{ windowType: "season", status: "writing", blockers: ["short"] }],
     });
     const res = createMockRes();
-    await handler({ method: "POST", query: { season: "20262027", dryRun: "false" } } as any, res);
+    await handler({ method: "POST", query: { season: "20252026", dryRun: "false" } } as any, res);
     expect(res.statusCode).toBe(409);
     expect(res.body).toMatchObject({ success: false, publication: { complete: false } });
   });
@@ -226,7 +234,7 @@ describe("/api/v1/db/update-entity-metric-rankings", () => {
   it("returns 409 when the marker table is not deployed", async () => {
     upsertRowsMock.mockRejectedValueOnce(new RankingPublicationTableMissingError());
     const res = createMockRes();
-    await handler({ method: "POST", query: { season: "20262027", dryRun: "false" } } as any, res);
+    await handler({ method: "POST", query: { season: "20252026", dryRun: "false" } } as any, res);
     expect(res.statusCode).toBe(409);
     expect(res.body.error).toMatch(/not deployed/);
   });

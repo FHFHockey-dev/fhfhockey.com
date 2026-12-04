@@ -52,3 +52,13 @@ it("serializes non-overlapping manual scopes without protecting their own indepe
   await withManualRankingDispatch({rpc} as any,{...args,touchesPublishedScope:false,dates:[...args.dates]},async ()=>result);
   expect(rpc.mock.calls[0][1]).toMatchObject({p_mode:"manual_rankings",p_protect:false});
 });
+
+it("preserves the manual writer outside the K1 season", async () => {
+  const rpc = vi.fn();
+  const publish = vi.fn().mockResolvedValue(result);
+  await withManualRankingDispatch({ rpc } as any, {
+    ...args, season: 20272028, dates: ["2027-11-14"], touchesPairedScope: true,
+  }, publish);
+  expect(publish).toHaveBeenCalledOnce();
+  expect(rpc).not.toHaveBeenCalled();
+});

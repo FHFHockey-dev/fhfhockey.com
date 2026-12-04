@@ -1,0 +1,51 @@
+Offline rehearsal only. Synthetic Nov 19 / Nov 29 data, distinct sessions, PostgreSQL Unix sockets.
+Inputs (SHA-256)
+4c3fa11d483bc970a872e14112f829cde68a948946b3f8cab6d57ca327bc1c95  supabase/migrations/20261201150000_rankings_atomic_pair_publication.sql
+4164539c3f8795007eccbbb6804152b551bff1c5c89c0aefd81632d3b311c3ff  supabase/tests/rankings_atomic_pair.sh
+eb65cec1a8556af2fc2b0b1337b72d4b28b0270ab8e69d217ae7924cd5629b8b  supabase/tests/rankings_atomic_pair_helpers.sql
+
+PGBIN=/opt/homebrew/opt/postgresql@15/bin bash supabase/tests/rankings_atomic_pair.sh
+NOTICE:  FX observe [seed]: served 2026-11-19, at 2026-11-19 5 public markers (5 complete)
+NOTICE:  FX public markers unchanged [after four staged windows]: 6:86fd57f33b60a8fa8446ccaedfb79b94
+NOTICE:  FX observe [staged, no composite]: served 2026-11-19, at 2026-11-29 0 public markers (0 complete)
+NOTICE:  FX public markers unchanged [after injected failure]: 6:86fd57f33b60a8fa8446ccaedfb79b94
+NOTICE:  FX observe [after injected failure]: served 2026-11-19, at 2026-11-29 0 public markers (0 complete)
+NOTICE:  FX public markers unchanged [after full staging]: 6:86fd57f33b60a8fa8446ccaedfb79b94
+NOTICE:  FX public markers unchanged [after drift refusals]: 6:86fd57f33b60a8fa8446ccaedfb79b94
+NOTICE:  FX observe [after drift refusals]: served 2026-11-19, at 2026-11-29 0 public markers (0 complete)
+NOTICE:  FX public markers unchanged [publish transaction open, not committed]: 6:86fd57f33b60a8fa8446ccaedfb79b94
+NOTICE:  FX observe [publish uncommitted]: served 2026-11-19, at 2026-11-29 0 public markers (0 complete)
+{"cohort": 796, "metrics": 17, "published": "2026-11-29", "priorCutoff": "2026-11-19", "rankingRows": {"last_5": 13532, "season": 13532, "last_10": 13532, "last_20": 13532}, "publishToken": "2026-12-01T15:48:00.405679+00:00", "compositeRows": 796}
+NOTICE:  FX observe [published]: served 2026-11-29, at 2026-11-29 5 public markers (5 complete)
+NOTICE:  FX public markers unchanged [after refused rollbacks]: 11:7af1520485199ae32a922b3e631c6108
+NOTICE:  FX public markers unchanged [rollback transaction open, not committed]: 11:7af1520485199ae32a922b3e631c6108
+NOTICE:  FX observe [rollback uncommitted]: served 2026-11-29, at 2026-11-29 5 public markers (5 complete)
+{"id": "e7342ab9-984c-4808-b686-965b9310a83f", "rolledBack": "2026-11-29", "servedCutoff": "2026-11-19"}
+NOTICE:  FX observe [rolled back]: served 2026-11-19, at 2026-11-29 5 public markers (0 complete)
+NOTICE:  FX public markers unchanged [restaged after rollback]: 11:86f86c4be63c8033da39e6de2421845d
+{"cohort": 796, "metrics": 17, "published": "2026-11-29", "priorCutoff": "2026-11-19", "rankingRows": {"last_5": 13532, "season": 13532, "last_10": 13532, "last_20": 13532}, "publishToken": "2026-12-01T15:48:00.725364+00:00", "compositeRows": 796}
+NOTICE:  FX observe [republished]: served 2026-11-29, at 2026-11-29 5 public markers (5 complete)
+Rankings atomic pair rehearsal passed on postgres (PostgreSQL) 15.19 (Homebrew).
+
+PGBIN=/opt/homebrew/opt/postgresql@17/bin bash supabase/tests/rankings_atomic_pair.sh
+NOTICE:  FX observe [seed]: served 2026-11-19, at 2026-11-19 5 public markers (5 complete)
+NOTICE:  FX public markers unchanged [after four staged windows]: 6:cb732c5cbc8ebb5ce6c88f7e6eedb3c6
+NOTICE:  FX observe [staged, no composite]: served 2026-11-19, at 2026-11-29 0 public markers (0 complete)
+NOTICE:  FX public markers unchanged [after injected failure]: 6:cb732c5cbc8ebb5ce6c88f7e6eedb3c6
+NOTICE:  FX observe [after injected failure]: served 2026-11-19, at 2026-11-29 0 public markers (0 complete)
+NOTICE:  FX public markers unchanged [after full staging]: 6:cb732c5cbc8ebb5ce6c88f7e6eedb3c6
+NOTICE:  FX public markers unchanged [after drift refusals]: 6:cb732c5cbc8ebb5ce6c88f7e6eedb3c6
+NOTICE:  FX observe [after drift refusals]: served 2026-11-19, at 2026-11-29 0 public markers (0 complete)
+NOTICE:  FX public markers unchanged [publish transaction open, not committed]: 6:cb732c5cbc8ebb5ce6c88f7e6eedb3c6
+NOTICE:  FX observe [publish uncommitted]: served 2026-11-19, at 2026-11-29 0 public markers (0 complete)
+{"cohort": 796, "metrics": 17, "published": "2026-11-29", "priorCutoff": "2026-11-19", "rankingRows": {"last_5": 13532, "season": 13532, "last_10": 13532, "last_20": 13532}, "publishToken": "2026-12-01T15:48:00.318798+00:00", "compositeRows": 796}
+NOTICE:  FX observe [published]: served 2026-11-29, at 2026-11-29 5 public markers (5 complete)
+NOTICE:  FX public markers unchanged [after refused rollbacks]: 11:e2f1ba2485479e694c28656cfe7ed20d
+NOTICE:  FX public markers unchanged [rollback transaction open, not committed]: 11:e2f1ba2485479e694c28656cfe7ed20d
+NOTICE:  FX observe [rollback uncommitted]: served 2026-11-29, at 2026-11-29 5 public markers (5 complete)
+{"id": "5f48067b-567b-442d-b946-757e157b9d45", "rolledBack": "2026-11-29", "servedCutoff": "2026-11-19"}
+NOTICE:  FX observe [rolled back]: served 2026-11-19, at 2026-11-29 5 public markers (0 complete)
+NOTICE:  FX public markers unchanged [restaged after rollback]: 11:62341c3503ec93d6ef3a9b437ac29a06
+{"cohort": 796, "metrics": 17, "published": "2026-11-29", "priorCutoff": "2026-11-19", "rankingRows": {"last_5": 13532, "season": 13532, "last_10": 13532, "last_20": 13532}, "publishToken": "2026-12-01T15:48:00.623836+00:00", "compositeRows": 796}
+NOTICE:  FX observe [republished]: served 2026-11-29, at 2026-11-29 5 public markers (5 complete)
+Rankings atomic pair rehearsal passed on postgres (PostgreSQL) 17.11 (Homebrew).

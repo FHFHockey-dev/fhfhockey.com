@@ -21,6 +21,7 @@ import {
   type RankingPublicationInsert,
 } from "./rankingPublications";
 import { loadSkaterCompositeSeasonSources, type PreparedRankingSources } from "./skaterCompositeSourceCoverage";
+import { recordRankingPairStageReceipt, type RankingPairStage } from "./publicationDispatchLedger";
 import type {
   ContextualRankingsDeploymentFilter,
   ContextualRankingsPositionFilter,
@@ -580,7 +581,7 @@ export type EntityMetricRankingPublishResult = {
     windowType: string;
     windowSize: number;
     snapshotDate: string | null;
-    status: "writing" | "complete" | "unmarked";
+    status: "writing" | "complete" | "unmarked" | "staged";
     expectedRows: number;
     dbWrittenRows: number | null;
     writtenEntities: number;
@@ -598,7 +599,10 @@ export type EntityMetricRankingPublishResult = {
 export async function publishEntityMetricRankingRows(
   client: SupabaseClient<Database>,
   built: EntityMetricRankingBuildResult,
-  options: { chunkSize?: number; stopOnFailure?: boolean } = {},
+  // stage: the atomic pair path. Rows are written and verified as usual, but no
+  // public marker is created or changed; each verified window records a private
+  // staging receipt under the running claim, and any blocker throws.
+  options: { chunkSize?: number; stopOnFailure?: boolean; stage?: RankingPairStage } = {},
 ): Promise<EntityMetricRankingPublishResult> {
   const plan = buildPublicationWindows(built);
   if (!plan.marked) {
@@ -633,18 +637,20 @@ export async function publishEntityMetricRankingRows(
   }
 
   const startedAt = new Date().toISOString();
-  await upsertPublicationMarkers(
-    client,
-    plan.windows.map((window) =>
-      publicationMarker(built, window, {
-        status: "writing",
-        db_written_rows: null,
-        written_entities: null,
-        started_at: startedAt,
-        completed_at: null,
-      }),
-    ),
-  );
+  if (!options.stage) {
+    await upsertPublicationMarkers(
+      client,
+      plan.windows.map((window) =>
+        publicationMarker(built, window, {
+          status: "writing",
+          db_written_rows: null,
+          written_entities: null,
+          started_at: startedAt,
+          completed_at: null,
+        }),
+      ),
+    );
+  }
 
   let rowsUpserted = 0;
   let dbWrittenRows: number | null = 0;
@@ -680,7 +686,21 @@ export async function publishEntityMetricRankingRows(
         blockers.push(`Expected ${window.rows.length} persisted Rankings rows for ${window.windowType}; found ${error?.message ?? count ?? "unknown"}.`);
       }
     }
-    if (options.stopOnFailure && blockers.length) throw new Error(blockers.join(" "));
+    if ((options.stopOnFailure || options.stage) && blockers.length) throw new Error(blockers.join(" "));
+    if (options.stage) {
+      await recordRankingPairStageReceipt(client, options.stage, {
+        surface: "entity_metric_rankings", windowType: window.windowType, windowSize: window.windowSize,
+        methodologyVersion: METHODOLOGY_VERSION, metricSet: [...new Set(built.request.metricKeys)].sort(),
+        expectedRows: window.rows.length, dbWrittenRows: counted.dbWrittenRows,
+        expectedEntities: built.expectedEntities, writtenEntities: window.writtenEntities,
+      });
+      windows.push({
+        windowType: window.windowType, windowSize: window.windowSize, snapshotDate: window.snapshotDate,
+        status: "staged", expectedRows: window.rows.length, dbWrittenRows: counted.dbWrittenRows,
+        writtenEntities: window.writtenEntities, blockers,
+      });
+      continue;
+    }
     const complete = blockers.length === 0;
     await upsertPublicationMarkers(client, [
       publicationMarker(built, window, {

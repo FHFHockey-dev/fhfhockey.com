@@ -329,6 +329,67 @@ describe("entityMetricRankingReader", () => {
       const served = async (window: ContextualRankingsRequest["window"] = "season", metric: ContextualRankingMetricKey = "points_per_60") =>
         (await buildEntityMetricRankingSurfaces(seasonRequest(window), [metric])).get(metric)?.meta.snapshotDate;
 
+      it("reads all four windows and the season composite through catch-up, failure and rollback", async () => {
+        const { default: matrix } = await import("../../pages/api/v1/contextual-rankings/matrix");
+        const { default: comparison } = await import("../../pages/api/v1/contextual-rankings/comparison");
+        const { clearPlayerMatrixSurfaceCachesForTests } = await import("./playerMatrix");
+        const previous = "2026-11-19";
+        const candidate = "2026-11-29";
+        const windows = [["season", "season", 0], ["last5", "last_5", 5],
+          ["last10", "last_10", 10], ["last20", "last_20", 20]] as const;
+        scenario.rows = [previous, candidate].flatMap(date => windows.flatMap(([, type, size]) =>
+          seasonRows(date).map(row => ({ ...row, window_type: type, window_size: size }))));
+        scenario.composites = [previous, candidate].flatMap(date => [1, 2, 3].map(id =>
+          ({ ...compositeRow(date), player_id: id, offense_rating_overall: date === previous ? 40 : 65 })));
+        const priorMarkers = pair(previous);
+        const nextMarkers = pair(candidate);
+        const query = { season: "20262027", strength: "5v5", ranking_source: "entity_metric_rankings",
+          sort_metric: "points_per_60", min_gp: "1", min_toi: "300", page_size: "10" };
+        const read = async (handler: typeof matrix, params: Record<string, string>) => {
+          const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() };
+          await handler({ method: "GET", query: params } as any, res as any);
+          expect(res.status).toHaveBeenCalledWith(200);
+          return res.json.mock.calls[0][0];
+        };
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+        try {
+          const verify = async (expected: string) => {
+            for (const [window] of windows) {
+              const payload = await read(matrix, { ...query, window });
+              expect(payload.meta.snapshotDate).toBe(expected);
+              expect(payload.rows.map((row: { entity: { id: number } }) => row.entity.id).sort()).toEqual([1, 2, 3]);
+              if (window === "season") {
+                for (const row of payload.rows) expect(row.composite).toMatchObject({
+                  snapshotDate: expected, offenseRating: expected === previous ? 40 : 65,
+                });
+              }
+            }
+            const sideBySide = await read(comparison, { ...query, window: "season", player_ids: "1,2,3" });
+            expect(sideBySide.source.snapshotDate).toBe(expected);
+            expect(sideBySide.status).toBe("available");
+            for (const subject of sideBySide.subjects) expect(subject.row.composite.snapshotDate).toBe(expected);
+          };
+          const expire = () => vi.setSystemTime(new Date(Date.now() + 31_000));
+          scenario.markers = [...priorMarkers, ...nextMarkers.filter(row => row.surface === "entity_metric_rankings")];
+          await verify(previous);
+          scenario.markers = [...priorMarkers, ...nextMarkers.map(row => row.window_size === 10 ? { ...row, status: "writing" } : row)];
+          expire();
+          await verify(previous);
+          scenario.markers = [...priorMarkers, ...nextMarkers];
+          expire();
+          await verify(candidate);
+          scenario.markers = [...priorMarkers, ...pair(candidate, "complete", "writing")];
+          await verify(candidate); // A previously warmed response lives until its TTL.
+          expire();
+          await verify(previous);
+        } finally {
+          vi.useRealTimers();
+          clearPlayerMatrixSurfaceCachesForTests();
+          clearEntityMetricRankingReaderCachesForTests();
+        }
+      });
+
       it("serves the newest date where Rankings and composites are both complete", async () => {
         scenario.rows = [...seasonRows("2026-11-11"), ...seasonRows("2026-11-14")];
         scenario.composites = [compositeRow("2026-11-11"), compositeRow("2026-11-14")];

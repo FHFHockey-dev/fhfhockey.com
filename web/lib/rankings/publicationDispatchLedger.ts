@@ -3,7 +3,7 @@ import type { Database } from "lib/supabase/database-generated.types";
 import { DAILY_RANKINGS_SEASON, rankingCadenceEnabled } from "./dailyPublicationPolicy";
 
 type Client = SupabaseClient<Database>;
-type Mode = "scheduled" | "manual_rankings" | "manual_composites";
+type Mode = "scheduled" | "manual_rankings" | "manual_composites" | "manual_pair";
 type Status = "running" | "complete" | "blocked" | "failed" | "ambiguous";
 
 export type RankingDispatchClaim = {
@@ -44,6 +44,67 @@ export function claimRankingDispatch(client: Client, args: { season: number; dat
   return claim(client, { ...args, mode: "scheduled", protect: true, dates: [args.date] });
 }
 
+// Manual catch-up of one paired date through the same atomic path as K1. Always
+// protected: the date must be newer than the served cutoff and never scheduled.
+export function claimManualRankingPair(client: Client, args: { season: number; date: string }) {
+  return claim(client, { ...args, mode: "manual_pair", protect: true, dates: [args.date] });
+}
+
+// Private staging for the atomic pair. None of these touch public
+// ranking_publications; only publish_ranking_pair creates or changes the five
+// public markers, in one transaction.
+export type RankingPairStage = { dispatchId: string };
+
+export async function freezeRankingPair(client: Client, args: {
+  id: string; playerIds: readonly number[]; metricKeys: readonly string[];
+}): Promise<void> {
+  const data = await rpc(client, "freeze_ranking_pair", {
+    p_dispatch: args.id, p_player_ids: args.playerIds, p_metric_keys: args.metricKeys,
+  }) as { cohort?: unknown; metrics?: unknown } | null;
+  if (data?.cohort !== args.playerIds.length || data?.metrics !== args.metricKeys.length) {
+    throw new Error("Invalid atomic Rankings pair freeze receipt.");
+  }
+}
+
+export type RankingPairStageReceipt = {
+  surface: "entity_metric_rankings" | "skater_composite_ratings";
+  windowType: string; windowSize: number; methodologyVersion: string; metricSet: readonly string[];
+  expectedRows: number; dbWrittenRows: number | null; expectedEntities: number; writtenEntities: number;
+};
+
+export async function recordRankingPairStageReceipt(
+  client: Client, stage: RankingPairStage, receipt: RankingPairStageReceipt,
+): Promise<void> {
+  await rpc(client, "stage_ranking_pair_receipt", {
+    p_dispatch: stage.dispatchId, p_surface: receipt.surface, p_window_type: receipt.windowType,
+    p_window_size: receipt.windowSize, p_methodology_version: receipt.methodologyVersion,
+    p_metric_set: receipt.metricSet, p_expected_rows: receipt.expectedRows,
+    p_db_written_rows: receipt.dbWrittenRows, p_expected_entities: receipt.expectedEntities,
+    p_written_entities: receipt.writtenEntities,
+  });
+}
+
+export type RankingPairPublication = {
+  published: string; priorCutoff: string; publishToken: string; cohort: number; metrics: number;
+  rankingRows: Record<string, number>; compositeRows: number;
+};
+
+// One RPC = one transaction: the five public markers are created or changed
+// together or not at all, from the frozen scope, five staging receipts and the
+// physical rows, after the database rechecks the claim and served cutoff.
+export async function publishRankingPair(client: Client, args: {
+  id: string; season: number; date: string; cohort: number; metrics: number;
+}): Promise<RankingPairPublication> {
+  const data = await rpc(client, "publish_ranking_pair", {
+    p_dispatch: args.id, p_season: args.season, p_date: args.date,
+  }) as RankingPairPublication | null;
+  if (!data || data.published !== args.date || data.cohort !== args.cohort ||
+      data.metrics !== args.metrics || data.compositeRows !== args.cohort || typeof data.publishToken !== "string") {
+    throw new Error("Invalid atomic Rankings pair receipt.");
+  }
+  return data;
+}
+
 export async function latestRankingPublicationCutoff(client: Client, season: number, through?: string | null): Promise<string | null> {
   const data = await rpc(client, "latest_ranking_publication_cutoff", { p_season: season, p_through: through ?? null });
   if (data !== null && typeof data !== "string") throw new Error("Invalid Rankings ledger cutoff.");
@@ -66,15 +127,23 @@ type ManualReceipt = {
 export async function withManualRankingDispatch<T extends ManualReceipt>(
   client: Client,
   args: {
-    mode: Exclude<Mode, "scheduled">;
+    mode: Exclude<Mode, "scheduled" | "manual_pair">;
     season: number;
     strength: string;
     touchesPublishedScope: boolean;
+    // Writes a 5v5 all-skater paired window (season/last 5/10/20 Rankings or
+    // season composites). Those rows and markers belong to the atomic pair path.
+    touchesPairedScope?: boolean;
     dates: (string | null)[];
     knownPrewriteFailure?: (error: unknown) => boolean;
   },
   publish: () => Promise<T>,
 ): Promise<T> {
+  if (args.season === DAILY_RANKINGS_SEASON && args.strength === "5v5" && args.touchesPairedScope) {
+    throw new RankingDispatchConflict(
+      "Paired 5v5 all-skater windows publish only through the atomic pair path (K1 or manual pair catch-up).",
+    );
+  }
   // Only the 2026-27 5v5 writers can touch the scheduled pair. This includes
   // custom/unmarked requests because the row primary keys omit sample floors.
   if (args.season !== DAILY_RANKINGS_SEASON || args.strength !== "5v5") return publish();

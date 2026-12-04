@@ -11,6 +11,7 @@ import {
 } from "./publicationReadiness";
 import { loadSkaterCompositeSeasonSources } from "./skaterCompositeSourceCoverage";
 import { buildSkaterCompositeRatingRows, publishSkaterCompositeRatingRows } from "./skaterCompositeWriter";
+import { freezeRankingPair, publishRankingPair } from "./publicationDispatchLedger";
 
 export async function prepareDailyRankingPair(
   client: SupabaseClient<Database>, season: number, readiness: RankingPublicationReady,
@@ -55,19 +56,37 @@ export async function prepareDailyRankingPair(
       [...compositeIds].some(id => !expected.has(id))) {
     throw new Error(`Daily season composites disagree with the readiness cutoff or cohort. ${composites.publication.blockers.join(" ")}`);
   }
-  return { cutoffDate, expectedPlayerCount: expected.size, expectedRankingRows, rankings, composites };
+  return {
+    season, cutoffDate, expectedPlayerCount: expected.size, expectedRankingRows, rankings, composites,
+    playerIds: [...expected].sort((a, b) => a - b), metricKeys: [...metricKeys],
+  };
 }
 
+// The claim freezes its cohort and metrics, then rows are written with private
+// staging receipts only: public ranking_publications is untouched until
+// publish_ranking_pair creates or changes all five markers in one transaction.
+// A stop before that leaves every public marker exactly as it was.
 export async function publishDailyRankingPair(
   client: SupabaseClient<Database>, prepared: Awaited<ReturnType<typeof prepareDailyRankingPair>>,
+  dispatchId: string,
 ) {
-  const rankings = await publishEntityMetricRankingRows(client, prepared.rankings, { chunkSize: 100, stopOnFailure: true });
-  if (!rankings.complete || rankings.dbWrittenRows !== prepared.expectedRankingRows) {
-    throw new Error("Daily Rankings did not confirm all four windows.");
+  const stage = { dispatchId };
+  await freezeRankingPair(client, { id: dispatchId, playerIds: prepared.playerIds, metricKeys: prepared.metricKeys });
+  const rankings = await publishEntityMetricRankingRows(client, prepared.rankings,
+    { chunkSize: 100, stopOnFailure: true, stage });
+  if (rankings.dbWrittenRows !== prepared.expectedRankingRows || rankings.windows.length !== 4 ||
+      rankings.windows.some(window => window.status !== "staged" || window.blockers.length)) {
+    throw new Error("Daily Rankings did not stage all four windows.");
   }
-  const composites = await publishSkaterCompositeRatingRows(client, prepared.composites, { stopOnFailure: true });
-  if (composites.status !== "complete" || composites.dbWrittenRows !== prepared.expectedPlayerCount) {
-    throw new Error(`Daily composite publication incomplete. ${composites.blockers.join(" ")}`);
+  const composites = await publishSkaterCompositeRatingRows(client, prepared.composites,
+    { stopOnFailure: true, stage });
+  if (composites.status !== "staged" || composites.blockers.length ||
+      composites.dbWrittenRows !== prepared.expectedPlayerCount) {
+    throw new Error(`Daily composites did not stage. ${composites.blockers.join(" ")}`);
   }
-  return { rankings, composites };
+  const pair = await publishRankingPair(client, {
+    id: dispatchId, season: prepared.season, date: prepared.cutoffDate,
+    cohort: prepared.playerIds.length, metrics: prepared.metricKeys.length,
+  });
+  return { rankings, composites, pair };
 }

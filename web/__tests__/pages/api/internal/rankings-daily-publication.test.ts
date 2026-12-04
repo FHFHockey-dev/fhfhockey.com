@@ -9,6 +9,7 @@ const m = vi.hoisted(() => ({
 vi.mock("lib/rankings/dailyPublicationClient", () => ({ createDailyPublicationClients: m.clients }));
 vi.mock("lib/rankings/publicationDispatchLedger", () => ({
   claimRankingDispatch: m.claim, recordRankingDispatch: m.record, latestRankingPublicationCutoff: m.latest,
+  claimManualRankingPair: vi.fn(),
 }));
 vi.mock("lib/rankings/publicationReadiness", () => ({ readRankingPublicationReadiness: m.read }));
 vi.mock("lib/rankings/dailyRankingPair", () => ({ prepareDailyRankingPair: m.prepare, publishDailyRankingPair: m.publish }));
@@ -39,7 +40,8 @@ describe("gated daily Rankings route", () => {
     m.claim.mockResolvedValue({ outcome: "claimed", id: "attempt", priorCutoff: "2026-11-14" });
     m.read.mockResolvedValue(readiness);
     m.prepare.mockResolvedValue({ expectedRankingRows: 136 });
-    m.publish.mockResolvedValue({ rankings: { dbWrittenRows: 136, windows: [] }, composites: { dbWrittenRows: 2 } });
+    m.publish.mockResolvedValue({ rankings: { dbWrittenRows: 136, windows: [] }, composites: { dbWrittenRows: 2 },
+      pair: { published: cutoff, publishToken: "2026-11-18T13:46:40.000000+00:00" } });
     m.latest.mockResolvedValue(cutoff);
   });
   afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
@@ -89,8 +91,10 @@ describe("gated daily Rankings route", () => {
       ["building", "running"], ["publishing", "running"], ["readback", "complete"],
     ]);
     expect(m.record).toHaveBeenLastCalledWith(terminal, expect.objectContaining({
-      evidence: expect.objectContaining({ sourceDigest: "qualified revision", cohortCount: 2, durableCutoff: cutoff, releaseSha }),
+      evidence: expect.objectContaining({ sourceDigest: "qualified revision", cohortCount: 2, durableCutoff: cutoff, releaseSha,
+        publishToken: "2026-11-18T13:46:40.000000+00:00" }),
     }));
+    expect(m.publish).toHaveBeenCalledWith(work, { expectedRankingRows: 136 }, "attempt");
   });
   it.each(["busy", "duplicate", "protected"])("exits on a %s durable claim", async outcome => {
     m.claim.mockResolvedValue({ outcome, id: null, priorCutoff: cutoff });
