@@ -1,0 +1,63 @@
+{
+  "receiptVersion": 1,
+  "taskIds": ["11.1", "11.2"],
+  "checkoutHead": "ad7892843f2455fbe4fe28761d11ad4e12355c74",
+  "seasonId": 20262027,
+  "combinedRetainedVerdict": "held-two-real-row-claim",
+  "scope": "Existing local evidence only. No provider calls, hosted database reads, queue changes or production replay.",
+  "search": {
+    "method": "ripgrep fixed-string filename results for each exact UUID and each exact status ID, including hidden and ignored local artifact files. Credential/config locations, Git objects, dependency trees and build outputs were excluded. A targeted filename pass distinguished schema definitions from source-data exports.",
+    "anchorDocuments": [
+      "tasks/TASKS/prd-player-alias-grouped-review-and-replay.md",
+      "tasks/tasks-prd-player-alias-grouped-review-and-replay.md"
+    ],
+    "searchedArtifactRoots": [
+      "/Users/tim/Code/fhfhockey.com/tasks/artifacts",
+      "/Users/tim/Code/fhfhockey.com/web/__tests__/fixtures",
+      "/Users/tim/Documents/Codex/2026-11-23/alias-coordinated-cutover",
+      "/Users/tim/Documents/Codex/2026-11-25/silber-assisted",
+      "/Users/tim/Documents/Codex/2026-12-01",
+      "/Users/tim/Documents/Codex/2026-12-02",
+      "/Users/tim/.codex/visualizations/2026/12/04"
+    ],
+    "queueRowsLocated": 0,
+    "matchedOriginalsLocated": 0,
+    "otherExactEvidenceMatches": []
+  },
+  "rows": [
+    {
+      "reviewUuid": "52de086e-6a40-4ae3-bc14-dd2d373e0c2c",
+      "alertSource": "dfofantasy",
+      "alertStatusId": "2128895358356934913",
+      "snowflakeClockUtc": "2026-12-04T16:53:01.052Z",
+      "disposition": "unqualified",
+      "failedJoin": { "table": "lineup_unresolved_player_names", "column": "id", "value": "52de086e-6a40-4ae3-bc14-dd2d373e0c2c", "reason": "exact record absent from searched local artifacts" },
+      "joins": { "queueRecord": "absent-from-searched-artifacts", "snapshotOrCccCapture": "unbound-without-queue-capture-key", "rawEventOrOriginal": "unbound-without-source-and-role-keys", "datedMembership": "unbound-without-original-publication-and-team-proof" },
+      "proof": { "queueRevision": null, "captureTable": null, "captureKey": null, "captureRevision": null, "rawEventId": null, "creditedOriginalStatusId": null, "creditedAuthor": null, "creditedRole": null, "primaryTextSelector": null, "carrierStatusId": null, "carrierAuthor": null, "actualOriginalPublishedAtUtc": null, "actualCarrierPublishedAtUtc": null, "eventReceivedAtUtc": null, "snapshotObservedAtUtc": null, "originalUtf8ByteLength": null, "originalSha256": null, "utf16Span": null, "datedCaseyEvidence": null, "datedLukeEvidence": null }
+    },
+    {
+      "reviewUuid": "503a9670-9784-46b9-a522-8645c29ce5eb",
+      "alertSource": "gamedaynewsnhl",
+      "alertStatusId": "2128894258883219906",
+      "snowflakeClockUtc": "2026-12-04T16:48:38.917Z",
+      "disposition": "unqualified",
+      "failedJoin": { "table": "lineup_unresolved_player_names", "column": "id", "value": "503a9670-9784-46b9-a522-8645c29ce5eb", "reason": "exact record absent from searched local artifacts" },
+      "joins": { "queueRecord": "absent-from-searched-artifacts", "snapshotOrCccCapture": "unbound-without-queue-capture-key", "rawEventOrOriginal": "unbound-without-source-and-role-keys", "datedMembership": "unbound-without-original-publication-and-team-proof" },
+      "proof": { "queueRevision": null, "captureTable": null, "captureKey": null, "captureRevision": null, "rawEventId": null, "creditedOriginalStatusId": null, "creditedAuthor": null, "creditedRole": null, "primaryTextSelector": null, "carrierStatusId": null, "carrierAuthor": null, "actualOriginalPublishedAtUtc": null, "actualCarrierPublishedAtUtc": null, "eventReceivedAtUtc": null, "snapshotObservedAtUtc": null, "originalUtf8ByteLength": null, "originalSha256": null, "utf16Span": null, "datedCaseyEvidence": null, "datedLukeEvidence": null }
+    }
+  ],
+  "minimumRetainedExportRequest": {
+    "authorization": "Supply the retained export locally. If the sole retained copy is hosted, obtain separate approval for an exact-key, read-only export before querying it.",
+    "selectors": [
+      { "seasonId": 20262027, "reviewUuid": "52de086e-6a40-4ae3-bc14-dd2d373e0c2c", "alertSource": "dfofantasy", "alertStatusId": "2128895358356934913" },
+      { "seasonId": 20262027, "reviewUuid": "503a9670-9784-46b9-a522-8645c29ce5eb", "alertSource": "gamedaynewsnhl", "alertStatusId": "2128894258883219906" }
+    ],
+    "queue": { "table": "lineup_unresolved_player_names", "match": "Exact id. Return a separate missing result for each unmatched UUID.", "fields": ["id", "source", "tweet_id", "raw_name", "team_id", "status", "created_at", "updated_at at stored precision", "metadata.captureKey", "metadata.sourceGroup", "metadata.primaryTweetId", "metadata.quotedTweetId", "metadata.sourcePublishedAt", "metadata.evidence exact offsets and text", "metadata.candidates", "metadata relevant stored role or context proof"] },
+    "capture": { "tableAlternatives": ["line_source_snapshots", "lines_ccc"], "match": "Use the resolved capture key and family. Validate source and original/carrier status pointers independently before accepting the row.", "fields": ["capture_key", "immutable source revision or archival version witness", "source family and source key/account", "tweet_id", "quoted_tweet_id", "source_handle", "quoted_author_handle", "primary_text_source", "tweet_posted_at and the credited original publication clock with basis", "observed_at", "selected credited original UTF-8 bytes as base64 or a separate exact-byte file", "relevant original/relay identity and roster evidence metadata"] },
+    "rawEvent": { "tableAlternatives": ["line_source_ifttt_events", "lines_ccc_ifttt_events"], "match": "Use the matching source key/account and post or event/capture identifiers proven by the queue and capture. Export original and carrier roles separately if the retained records differ.", "fields": ["id", "source and source account/key", "tweet_id", "username or credited author fields", "tweet_created_at", "received_at", "record revision", "only the raw payload fields linking original, quote and carrier or proving publication and body custody"] },
+    "datedIdentity": { "tableAlternatives": ["players", "rosters", "tweet_player_memberships"], "match": "Exact Casey and competing Luke player IDs established by the dated evidence, season 20262027, clubs that determine qualification at each credited original publication time.", "fields": ["NHL player ID and name/role proof", "team ID", "season ID", "membership interval or verification and expiry", "membership kind and provenance/revision when applicable"] },
+    "excluded": ["review and email capability tokens", "signed URLs or credentials", "unrelated rows", "complete raw provider payloads", "any write or replay"]
+  },
+  "clockProvenance": "The two UTC timestamps are recalculated from the status IDs using (id >> 22) + 1288834974657 milliseconds. They do not establish which role the alert ID represents, the selected original's actual publication, relay publication, receipt or archive capture time.",
+  "syntheticEvidence": "The PRD body hashes and spans refer to synthetic controls. No synthetic body, hash, role, membership or revision was assigned to either actual row."
+}
