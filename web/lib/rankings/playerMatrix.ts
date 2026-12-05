@@ -213,6 +213,7 @@ type QueryValue = string | string[] | undefined;
 
 const DEFAULT_PAGE_SIZE = 10;
 const MAX_PAGE_SIZE = 50;
+const MAX_PAGE_NUMBER = 100;
 const COMPOSITE_IN_FILTER_CHUNK_SIZE = 500;
 const COMPOSITE_QUERY_PAGE_SIZE = 1000;
 const ALL_STRENGTH_TOI_QUERY_CONCURRENCY = 6;
@@ -228,7 +229,7 @@ const COMPOSITE_METRIC_KEYS = [
 
 const playerMatrixResponseCache = new Map<
   string,
-  { expiresAt: number; response: PlayerMatrixResponse }
+  { expiresAt: number; response: PlayerMatrixResponse; comparisonIds?: string }
 >();
 
 export function clearPlayerMatrixSurfaceCachesForTests() {
@@ -540,7 +541,7 @@ export function parsePlayerMatrixRequest(
       parseInteger(query.page, "page", {
         defaultValue: 1,
         min: 1,
-        max: 100,
+        max: MAX_PAGE_NUMBER,
       }) ?? 1,
     pageSize: parsePageSize(query.page_size),
     selectedPlayerId: parseInteger(query.selected_player, "selected_player", {
@@ -1024,11 +1025,18 @@ function sampleConfidenceMatches(
 
 export async function buildPlayerMatrixSurface(
   request: PlayerMatrixRequest,
+  comparisonPlayerIds?: ReadonlySet<number>,
 ): Promise<PlayerMatrixResponse> {
-  const cacheKey = JSON.stringify(request);
+  // Keep one comparison selection per filter alongside the ordinary Matrix page.
+  const comparisonIds = comparisonPlayerIds
+    ? [...comparisonPlayerIds].sort((left, right) => left - right).join(",")
+    : undefined;
+  const cacheKey = (comparisonPlayerIds ? "comparison:" : "") + JSON.stringify(request);
   const now = Date.now();
   const cached = playerMatrixResponseCache.get(cacheKey);
-  if (cached && cached.expiresAt > now) return cached.response;
+  if (cached && cached.expiresAt > now && cached.comparisonIds === comparisonIds) {
+    return cached.response;
+  }
 
   const generatedAt = new Date().toISOString();
   const allColumns = getMatrixMetricColumns();
@@ -1189,9 +1197,14 @@ export async function buildPlayerMatrixSurface(
       ? Math.floor(selectedIndex / request.pageSize) + 1
       : request.page;
   const start = (page - 1) * request.pageSize;
-  const pageRows = selectedPlayerAbsent
-    ? []
-    : sortedRows.slice(start, start + request.pageSize);
+  // A comparison selects its subjects from one ranked cohort, within the original scan limit.
+  const pageRows = comparisonPlayerIds
+    ? sortedRows
+        .slice(0, MAX_PAGE_NUMBER * request.pageSize)
+        .filter((row) => comparisonPlayerIds.has(row.entity.id))
+    : selectedPlayerAbsent
+      ? []
+      : sortedRows.slice(start, start + request.pageSize);
   const pagePlayerIds = pageRows.map((row) => row.entity.id);
   const overallPeerRequest: PlayerMatrixRequest = {
     ...request,
@@ -1543,6 +1556,7 @@ export async function buildPlayerMatrixSurface(
   playerMatrixResponseCache.set(cacheKey, {
     expiresAt: now + PLAYER_MATRIX_RESPONSE_CACHE_TTL_MS,
     response,
+    comparisonIds,
   });
   return response;
 }

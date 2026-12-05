@@ -284,3 +284,70 @@ export function finishRollingForgeStage(args: {
         : undefined
   });
 }
+
+/**
+ * Source stages that a day's scheduled run finishes for the previous day's
+ * scope before starting its own (K1 E-R1b). A stage handed off at the last
+ * daily slot is otherwise never resumed: only the same scope resumes it, and
+ * the next day's run is a new scope (2026-12-01: upstream_skater_sources
+ * handed off at 10:55Z, so Nov 30 NST was never fetched).
+ */
+export const ROLLING_FORGE_CARRY_FORWARD_STAGE_IDS: readonly RollingForgePipelineStageId[] = [
+  "core_entity_freshness",
+  "upstream_skater_sources",
+  "contextual_builders",
+  "rolling_player_recompute"
+];
+
+export type RollingForgeCarryForwardStatus =
+  | "not_needed"
+  | "resume"
+  | "running"
+  | "held"
+  | "not_started"
+  | "unread";
+
+/**
+ * Pure: whether the previous day's source stages need this invocation.
+ * `resume` only for a stage the normal resumable run would take again (a
+ * handoff, a stage never started after a completed one, a failure under the
+ * attempt limit, or a replay-safe stage whose lease expired). Anything an
+ * operator must reconcile is `held` and reported, never taken.
+ */
+export function assessRollingForgeCarryForward(
+  states: Map<string, RollingForgeStageState> | null,
+  limits: { maxBlockingAttempts: number; maxKills: number },
+  nowMs = Date.now()
+): { status: RollingForgeCarryForwardStatus; stageId: RollingForgePipelineStageId | null; detail: string } {
+  if (!states) {
+    return { status: "unread", stageId: null, detail: "The previous day's run state could not be read; the next invocation checks again." };
+  }
+  if (!ROLLING_FORGE_CARRY_FORWARD_STAGE_IDS.some(stageId => states.has(stageId))) {
+    return { status: "not_started", stageId: null, detail: "The previous day's run never started its source stages; nothing was resumed. Backfill that day explicitly." };
+  }
+  for (const stageId of ROLLING_FORGE_CARRY_FORWARD_STAGE_IDS) {
+    const state = states.get(stageId);
+    if (state?.status === "complete") continue;
+    if (!state) return { status: "resume", stageId, detail: `${stageId} was never started after the previous stage completed.` };
+    if (state.status === "failed" && ROLLING_FORGE_REVIEW_HOLD_CODES.includes(state.lastError ?? "")) {
+      return { status: "held", stageId, detail: `${stageId} holds ${state.lastError}; manual review is required before it is retried.` };
+    }
+    if (readRollingForgeStageKills(states, stageId) >= limits.maxKills) {
+      return { status: "held", stageId, detail: `${stageId} was killed ${limits.maxKills} or more times; not retried.` };
+    }
+    if (state.status === "failed") {
+      if (state.lastError === HANDOFF_CODE) return { status: "resume", stageId, detail: `${stageId} was handed off and no invocation of its own day resumed it.` };
+      const attempts = readRollingForgeStageFailedAttempts(state);
+      return attempts >= limits.maxBlockingAttempts
+        ? { status: "held", stageId, detail: `${stageId} failed ${attempts} time(s); not retried.` }
+        : { status: "resume", stageId, detail: `${stageId} failed ${attempts} time(s), under the limit of ${limits.maxBlockingAttempts}.` };
+    }
+    if (!isRollingForgeStageLeaseDead(state, nowMs)) {
+      return { status: "running", stageId, detail: `${stageId} is still leased by another invocation; this one does not contend for it.` };
+    }
+    return isRollingForgeStageRetakeable(stageId)
+      ? { status: "resume", stageId, detail: `${stageId}'s lease expired; the stage is replay-safe.` }
+      : { status: "held", stageId, detail: `${stageId} ended without an acknowledged handoff; reconcile before an operator authorizes resumption.` };
+  }
+  return { status: "not_needed", stageId: null, detail: "The previous day's source stages are complete." };
+}

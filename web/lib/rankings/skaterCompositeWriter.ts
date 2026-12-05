@@ -21,6 +21,7 @@ import {
   type RankingPublicationInsert,
 } from "./rankingPublications";
 import { buildContextualRankingsSurfaces } from "./rankingQueries";
+import { recordRankingPairStageReceipt, type RankingPairStage } from "./publicationDispatchLedger";
 import type {
   ContextualRankingApiRow,
   ContextualRankingsDeploymentFilter,
@@ -842,11 +843,32 @@ export type SkaterCompositePublishResult = {
   rowsUpserted: number;
   dbWrittenRows: number | null;
   marked: boolean;
-  status: "writing" | "complete" | "unmarked";
+  status: "writing" | "complete" | "unmarked" | "staged";
   snapshotDate: string | null;
   writtenEntities: number;
   blockers: string[];
 };
+
+type StagedRankingsReceipt = {
+  expected_rows: number; db_written_rows: number; expected_entities: number; written_entities: number;
+};
+
+// The running claim's private receipt for one Rankings window (atomic pair path).
+async function fetchStagedRankingsReceipt(
+  client: SupabaseClient<Database>, stage: RankingPairStage,
+  window: { window_type: string; window_size: number },
+): Promise<StagedRankingsReceipt | null> {
+  // The private staging table is not in the generated schema; keep the untyped boundary here.
+  const untyped = client as unknown as { from(table: string): any };
+  const { data, error } = await untyped.from("ranking_pair_stage_receipts")
+    .select("expected_rows,db_written_rows,expected_entities,written_entities")
+    .eq("dispatch_id", stage.dispatchId).eq("surface", "entity_metric_rankings")
+    .eq("window_type", window.window_type).eq("window_size", window.window_size)
+    .limit(2);
+  if (error) throw new Error(`Unable to read staged Rankings receipts: ${error.message}`);
+  const rows = (data ?? []) as StagedRankingsReceipt[];
+  return rows.length === 1 ? rows[0] : null;
+}
 
 // Composites publish second, at the date of a complete Rankings publication
 // for the same season, strength and window (all-skater cohort, default
@@ -857,7 +879,10 @@ export type SkaterCompositePublishResult = {
 export async function publishSkaterCompositeRatingRows(
   client: SupabaseClient<Database>,
   built: SkaterCompositeBuildResult,
-  options: { stopOnFailure?: boolean } = {},
+  // stage: the atomic pair path. Rankings evidence is the running claim's
+  // private staging receipts, not public markers; no public marker is created
+  // or changed; a verified write records this surface's private receipt.
+  options: { stopOnFailure?: boolean; stage?: RankingPairStage } = {},
 ): Promise<SkaterCompositePublishResult> {
   const playerIds = new Set(built.rows.map((row) => row.player_id));
   const writtenEntities = playerIds.size;
@@ -903,10 +928,20 @@ export async function publishSkaterCompositeRatingRows(
   const startedAt = new Date().toISOString();
   for (const window of requiredWindows) {
     const rankingKey = { ...key, window_type: window.window_type, window_size: window.window_size };
-    const rankings = await fetchPublicationMarker(client, { surface: "entity_metric_rankings", ...rankingKey });
-    if (rankings?.status !== "complete" || rankings.min_gp !== PUBLICATION_MIN_GP ||
-        rankings.min_toi_seconds !== PUBLICATION_MIN_TOI_SECONDS ||
-        (pairedSeason && completePublicationCount(rankings) !== writtenEntities)) {
+    let ready: boolean;
+    if (options.stage) {
+      if (!pairedSeason) throw new RankingsNotCompleteError("Only paired 5v5 season composites stage.");
+      const receipt = await fetchStagedRankingsReceipt(client, options.stage, window);
+      ready = receipt != null && receipt.expected_entities === writtenEntities &&
+        receipt.written_entities === writtenEntities && receipt.expected_rows >= writtenEntities &&
+        receipt.db_written_rows === receipt.expected_rows;
+    } else {
+      const rankings = await fetchPublicationMarker(client, { surface: "entity_metric_rankings", ...rankingKey });
+      ready = rankings?.status === "complete" && rankings.min_gp === PUBLICATION_MIN_GP &&
+        rankings.min_toi_seconds === PUBLICATION_MIN_TOI_SECONDS &&
+        (!pairedSeason || completePublicationCount(rankings) === writtenEntities);
+    }
+    if (!ready) {
       throw new RankingsNotCompleteError(
         `Rankings at ${built.snapshotDate} (${key.strength_state}, ${window.window_type}) are not a complete publication for the expected ${writtenEntities} players.`,
       );
@@ -940,15 +975,17 @@ export async function publishSkaterCompositeRatingRows(
       expected_entities: built.sourceCoverage.expectedPlayerCount,
       ...fields,
     }) as RankingPublicationInsert;
-  await upsertPublicationMarkers(client, [
-    marker({
-      status: "writing",
-      db_written_rows: null,
-      written_entities: null,
-      started_at: startedAt,
-      completed_at: null,
-    }),
-  ]);
+  if (!options.stage) {
+    await upsertPublicationMarkers(client, [
+      marker({
+        status: "writing",
+        db_written_rows: null,
+        written_entities: null,
+        started_at: startedAt,
+        completed_at: null,
+      }),
+    ]);
+  }
   const counted = await upsertSkaterCompositeRatingRowsCounted(client, built.rows);
   const blockers = publicationCompletionBlockers({
     expectedRows: built.rows.length,
@@ -964,7 +1001,16 @@ export async function publishSkaterCompositeRatingRows(
       blockers.push(`Expected ${writtenEntities} persisted season composite rows; found ${error?.message ?? count ?? "unknown"}.`);
     }
   }
-  if (options.stopOnFailure && blockers.length) throw new Error(blockers.join(" "));
+  if ((options.stopOnFailure || options.stage) && blockers.length) throw new Error(blockers.join(" "));
+  if (options.stage) {
+    await recordRankingPairStageReceipt(client, options.stage, {
+      surface: "skater_composite_ratings", windowType: key.window_type, windowSize: key.window_size,
+      methodologyVersion: METHODOLOGY_VERSION, metricSet: [], expectedRows: built.rows.length,
+      dbWrittenRows: counted.dbWrittenRows, expectedEntities: built.sourceCoverage.expectedPlayerCount,
+      writtenEntities,
+    });
+    return { ...counted, marked: true, status: "staged", snapshotDate: built.snapshotDate, writtenEntities, blockers };
+  }
   const complete = blockers.length === 0;
   await upsertPublicationMarkers(client, [
     marker({

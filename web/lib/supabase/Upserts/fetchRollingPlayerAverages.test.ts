@@ -2898,6 +2898,16 @@ describe("fetchRollingPlayerAverages upsertRollingPlayerMetricsBatch", () => {
     await expect(upsertRollingPlayerMetricsBatch(batch)).resolves.toBeUndefined();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    // No writer given: both requests say manual, so the stamp-integrity triggers treat them as non-receipt.
+    for (const call of fetchMock.mock.calls) {
+      expect(call[1].headers).toMatchObject({ "x-fhfh-rolling-writer": "manual", "x-fhfh-run-id": "unspecified" });
+    }
+    fetchMock.mockClear();
+    await upsertRollingPlayerMetricsBatch(batch, { tag: "scoped_repair", runId: "run-1" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const call of fetchMock.mock.calls) {
+      expect(call[1].headers).toMatchObject({ "x-fhfh-rolling-writer": "scoped_repair", "x-fhfh-run-id": "run-1" });
+    }
     const updatedAt = JSON.parse(fetchMock.mock.calls[0][1].body)[0].updated_at;
     expect(updatedAt).toBe(new Date(updatedAt).toISOString());
     expect(fetchMock).toHaveBeenCalledWith(

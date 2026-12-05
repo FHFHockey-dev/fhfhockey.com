@@ -31,6 +31,35 @@ function ready(): RankingPublicationReady {
   };
 }
 
+// The fake has no database functions. These stubs stand in for freeze/stage/publish: staging
+// receipts land in the private table the composite writer reads. The publish RPC's atomicity and
+// checks are proven against PostgreSQL in supabase/tests/rankings_atomic_pair.sh.
+function stagingClient(from: (table: string) => any) {
+  const markersAtPublish: number[] = [];
+  let metrics = 0;
+  const rpc = vi.fn(async (name: string, args: Record<string, any>) => {
+    if (name === "freeze_ranking_pair") {
+      metrics = args.p_metric_keys.length;
+      return { data: { cohort: args.p_player_ids.length, metrics }, error: null };
+    }
+    if (name === "stage_ranking_pair_receipt") {
+      db.tables.ranking_pair_stage_receipts.push({
+        dispatch_id: args.p_dispatch, surface: args.p_surface, window_type: args.p_window_type,
+        window_size: args.p_window_size, expected_rows: args.p_expected_rows, db_written_rows: args.p_db_written_rows,
+        expected_entities: args.p_expected_entities, written_entities: args.p_written_entities,
+      });
+      return { data: null, error: null };
+    }
+    if (name === "publish_ranking_pair") {
+      markersAtPublish.push(db.tables.ranking_publications.length);
+      return { data: { published: args.p_date, priorCutoff: "2026-11-15", publishToken: "2026-11-17T13:46:30+00:00",
+        cohort: 3, metrics, rankingRows: {}, compositeRows: 3 }, error: null };
+    }
+    throw new Error(`Unexpected RPC ${name}`);
+  });
+  return { client: { from, rpc } as unknown as SupabaseClient<Database>, rpc, markersAtPublish };
+}
+
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchSpy);
   fetchSpy.mockClear();
@@ -38,7 +67,7 @@ beforeEach(() => {
   db.calls = [];
   db.tables = {
     wgo_skater_stats: [], rolling_player_game_metrics: [], rolling_player_metric_support_payloads: [],
-    entity_metric_rankings: [], skater_composite_ratings: [], ranking_publications: [],
+    entity_metric_rankings: [], skater_composite_ratings: [], ranking_publications: [], ranking_pair_stage_receipts: [],
     players: [1, 2, 3].map(id => ({ id, fullName: "Skater " + id, position: "C" })),
     teams: [{ id: 22, abbreviation: "EDM" }, { id: 10, abbreviation: "TOR" }],
   };
@@ -65,10 +94,21 @@ describe("daily paired Rankings", () => {
     expect(prepared.rankings.rows).toEqual(manualRankings.rows);
     expect(prepared.composites.rows).toEqual(manual.rows);
     manualFrom.mockReset().mockImplementation(() => { throw new Error("Unexpected default client read"); });
-    const published = await publishDailyRankingPair(client, prepared);
+    const { client: atomic, rpc, markersAtPublish } = stagingClient(memory.from);
+    const published = await publishDailyRankingPair(atomic, prepared, "fixture-claim");
     expect(published.rankings.dbWrittenRows).toBe(204);
     expect(published.composites.dbWrittenRows).toBe(3);
-    expect(db.tables.ranking_publications.map(row => row.status)).toEqual(Array(5).fill("complete"));
+    expect(rpc.mock.calls.map(call => call[0])).toEqual(["freeze_ranking_pair",
+      ...Array(5).fill("stage_ranking_pair_receipt"), "publish_ranking_pair"]);
+    expect(rpc.mock.calls[0][1]).toEqual({ p_dispatch: "fixture-claim", p_player_ids: [1, 2, 3],
+      p_metric_keys: prepared.metricKeys });
+    expect(db.tables.ranking_pair_stage_receipts.map(row => [row.surface, row.window_type, row.db_written_rows]))
+      .toEqual([...["season", "last_5", "last_10", "last_20"].map(w => ["entity_metric_rankings", w, 51]),
+        ["skater_composite_ratings", "season", 3]]);
+    // Staging never touched the public markers: the five are created only inside the publish RPC.
+    expect(markersAtPublish).toEqual([0]);
+    expect(db.tables.ranking_publications).toEqual([]);
+    expect(rpc.mock.calls.at(-1)?.[1]).toEqual({ p_dispatch: "fixture-claim", p_season: season, p_date: cutoffDate });
     expect(manualFrom).not.toHaveBeenCalled();
   });
 
@@ -102,25 +142,26 @@ describe("daily paired Rankings", () => {
     expect(db.tables.skater_composite_ratings).toEqual([]);
   });
 
-  it("stops on a short composite upsert without marking the pair complete or reissuing the write", async () => {
+  it("stops on a short composite upsert with public markers untouched and no composite receipt or publish", async () => {
     const prepared = await prepareDailyRankingPair(client, season, ready());
     db.calls = [];
-    const interrupted = { from(table: string) {
+    const { client: interrupted, rpc } = stagingClient((table: string) => {
       const query = memory.from(table);
       if (table === "skater_composite_ratings") query.upsert = () => ({ count: 2, error: null });
       return query;
-    } };
-    await expect(publishDailyRankingPair(interrupted as unknown as SupabaseClient<Database>, prepared))
+    });
+    await expect(publishDailyRankingPair(interrupted, prepared, "fixture-claim"))
       .rejects.toThrow(/reported 2 written rows/);
-    expect(db.calls.at(-1)?.table).toBe("skater_composite_ratings");
     expect(db.calls.filter(call => call.table === "skater_composite_ratings")).toHaveLength(1);
-    expect(db.tables.ranking_publications.map(row => row.status)).toEqual(["complete", "complete", "complete", "complete", "writing"]);
+    expect(db.tables.ranking_publications).toEqual([]);
+    expect(db.tables.ranking_pair_stage_receipts).toHaveLength(4);
+    expect(rpc.mock.calls.map(call => call[0])).not.toContain("publish_ranking_pair");
   });
 
   it.each(["error", "short count"])("makes no split, later-window or composite writes after a Rankings chunk %s", async failure => {
     const prepared = await prepareDailyRankingPair(client, season, ready());
     const writes: number[] = [];
-    const interrupted = { from(table: string) {
+    const { client: interrupted, rpc } = stagingClient((table: string) => {
       const query = memory.from(table);
       if (table === "entity_metric_rankings") {
         const write = query.upsert;
@@ -131,10 +172,12 @@ describe("daily paired Rankings", () => {
         };
       }
       return query;
-    } };
-    await expect(publishDailyRankingPair(interrupted as unknown as SupabaseClient<Database>, prepared)).rejects.toThrow();
+    });
+    await expect(publishDailyRankingPair(interrupted, prepared, "fixture-claim")).rejects.toThrow();
     expect(writes).toEqual([51, 51]);
-    expect(db.tables.ranking_publications.map(row => row.status)).toEqual(["complete", "writing", "writing", "writing"]);
+    expect(db.tables.ranking_publications).toEqual([]);
+    expect(db.tables.ranking_pair_stage_receipts).toHaveLength(1);
     expect(db.tables.skater_composite_ratings).toEqual([]);
+    expect(rpc.mock.calls.map(call => call[0])).not.toContain("publish_ranking_pair");
   });
 });

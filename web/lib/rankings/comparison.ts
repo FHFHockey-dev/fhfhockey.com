@@ -328,23 +328,12 @@ export async function buildContextualRankingComparisonSurface(
     entity: "skaters",
     page_size: "50",
   });
-  const wanted = new Set(playerIds);
-  const result = await scanPages(
-    (page) => buildPlayerMatrixSurface({ ...request, page, pageSize: 50 }),
-    (payload) => payload.rows.filter((row) => wanted.has(row.entity.id)),
-    (rows) =>
-      new Set(
-        rows.map((row) => (row as PlayerMatrixResponse["rows"][number]).entity.id),
-      ).size >= wanted.size,
+  const sourcePayload = await buildPlayerMatrixSurface(
+    { ...request, page: 1, pageSize: 50 },
+    new Set(playerIds),
   );
-  const rowsById = new Map(
-    result.rows.map((row) => [
-      (row as PlayerMatrixResponse["rows"][number]).entity.id,
-      row as PlayerMatrixResponse["rows"][number],
-    ]),
-  );
+  const rowsById = new Map(sourcePayload.rows.map((row) => [row.entity.id, row]));
   const subjects = playerIds.map((id) => playerSubject(rowsById.get(id) ?? null, id));
-  const sourcePayload = result.sourcePayload as PlayerMatrixResponse | null;
   return {
     success: true,
     version: "contextual_ranking_comparison_v1",
@@ -356,11 +345,11 @@ export async function buildContextualRankingComparisonSurface(
       metric: request.sortMetric,
       subjectCount: subjects.length,
     },
-    source: sourcePayload ? playerSource(sourcePayload) : null,
+    source: playerSource(sourcePayload),
     metricColumns: metricColumns(sourcePayload),
     subjects,
-    caveats: sourcePayload?.meta.unavailableMetrics.map(
+    caveats: sourcePayload.meta.unavailableMetrics.map(
       (metric) => `${metric.label}: ${metric.reason}`,
-    ) ?? [],
+    ),
   };
 }

@@ -271,7 +271,8 @@ describe("/api/v1/db/update-rolling-player-averages", () => {
       upsertConcurrency: 4,
       skipDiagnostics: true,
       dryRunUpsert: true,
-      debugUpsertPayload: true
+      debugUpsertPayload: true,
+      writer: { tag: "manual", runId: expect.any(String) }
     });
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({
@@ -323,7 +324,8 @@ describe("/api/v1/db/update-rolling-player-averages", () => {
       upsertConcurrency: 2,
       skipDiagnostics: true,
       dryRunUpsert: undefined,
-      debugUpsertPayload: undefined
+      debugUpsertPayload: undefined,
+      writer: { tag: "manual", runId: expect.any(String) }
     });
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({
@@ -409,7 +411,8 @@ describe("/api/v1/db/update-rolling-player-averages", () => {
       dryRunUpsert: undefined,
       debugUpsertPayload: undefined,
       stopClaimingPlayersAtMs: expect.any(Number),
-      abortInFlightAtMs: expect.any(Number)
+      abortInFlightAtMs: expect.any(Number),
+      writer: { tag: "manual", runId: expect.any(String) }
     });
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({
@@ -423,6 +426,46 @@ describe("/api/v1/db/update-rolling-player-averages", () => {
         smokeTestGuidance:
           "This run is not a one-day smoke test. Use explicit startDate=endDate for a true one-day operational probe."
       }
+    });
+  });
+
+  describe("stamp-integrity writer tag (K1 E-R1a)", () => {
+    const run = async (query: Record<string, string>, headers: Record<string, string> = {}) => {
+      mainMock.mockClear();
+      const res = createMockRes();
+      await handler({ method: "GET", query, headers, url: "/api/v1/db/update-rolling-player-averages" } as any, res);
+      return { writer: mainMock.mock.calls[0]?.[0]?.writer, body: res.body };
+    };
+    const repair = { executionProfile: "targeted_repair", startDate: "2026-11-21", endDate: "2026-11-21", season: "20262027", strengths: "5v5" };
+
+    it("tags the bare weekly call (job 278) as maintenance", async () => {
+      expect((await run({})).writer).toEqual({ tag: "maintenance", runId: expect.any(String) });
+    });
+
+    it("tags only the pipeline's dated daily recompute as daily", async () => {
+      const daily = { executionProfile: "daily_incremental", startDate: "2026-12-03", endDate: "2026-12-03", fastMode: "true" };
+      expect((await run(daily, { "x-fhfh-rolling-writer": "daily" })).writer.tag).toBe("daily");
+      expect((await run(daily)).writer.tag).toBe("manual");
+      expect((await run({}, { "x-fhfh-rolling-writer": "daily" })).writer.tag).toBe("maintenance");
+      expect((await run({ ...daily, executionProfile: "targeted_repair", playerId: "1" }, { "x-fhfh-rolling-writer": "daily" })).writer.tag).toBe("manual");
+    });
+
+    it("tags only a receipt-shaped targeted repair as scoped_repair", async () => {
+      const first = await run(repair);
+      expect(first.writer.tag).toBe("scoped_repair");
+      expect(first.body).toMatchObject({ rollingWriter: first.writer });
+      const extras: Record<string, string>[] = [{ playerId: "8478402" }, { endDate: "2026-11-22" }, { strengths: "5v5,pp" },
+        { bypassFreshnessBlockers: "true" }, { maxPlayers: "5" }, { resumeFrom: "10" }, { autoResume: "true" }];
+      for (const extra of extras) {
+        expect((await run({ ...repair, ...extra })).writer.tag).toBe("manual");
+      }
+      const { season: _season, ...noSeason } = repair;
+      expect((await run(noSeason)).writer.tag).toBe("manual");
+    });
+
+    it("gives every request its own run id", async () => {
+      const a = (await run(repair)).writer.runId, b = (await run(repair)).writer.runId;
+      expect(a).not.toBe(b);
     });
   });
 

@@ -98,14 +98,18 @@ import {
 import supabaseServer from "lib/supabase/server";
 import type {
   RollingPlayerRunSummary,
+  RollingWriter,
+  RollingWriterTag,
   StrengthState
 } from "lib/supabase/Upserts/fetchRollingPlayerAverages";
+import { randomUUID } from "crypto";
 import type { NextApiRequest, NextApiResponse } from "next";
 import adminOnly from "utils/adminOnlyMiddleware";
 
 type ResponseBody = {
   resumeCursor?: RollingDailyResumeCursor;
   dryRunUpsert?: boolean;
+  rollingWriter?: RollingWriter;
   message: string;
   success?: boolean;
   operationStatus?: "success" | "warning" | "blocked" | "partial";
@@ -435,6 +439,50 @@ function mergeRollingRunSummaries(
   };
 }
 
+/**
+ * Writer tag for the stamp-integrity triggers (migration 20261207100000).
+ * Only the two receipt-bearing writers always stamp:
+ * - `daily`: the rolling-forge pipeline's dated recompute stage, which marks
+ *   its in-process request with `x-fhfh-rolling-writer: daily`;
+ * - `scoped_repair`: a request shaped like the Rankings scoped-repair receipt
+ *   (targeted_repair, one date, whole cohort, 5v5 only, no overrides).
+ * A bare call (weekly job 278) is `maintenance`; anything else is `manual`.
+ */
+export function resolveRollingWriterTag(args: {
+  pipelineWriterHeader: string | undefined;
+  explicitExecutionProfile: RollingExecutionProfile | undefined;
+  shouldApplyImplicitDailyWindow: boolean;
+  requestedStartDate: string | undefined;
+  requestedEndDate: string | undefined;
+  season: number | undefined;
+  playerId: number | undefined;
+  strengths: StrengthState[] | undefined;
+  fullRefresh: boolean | undefined;
+  autoResume: boolean;
+  bypassFreshnessBlockers: boolean | undefined;
+  resumeFrom: number | undefined;
+  maxPlayers: number | undefined;
+}): RollingWriterTag {
+  const dated = args.requestedStartDate != null && args.requestedEndDate != null;
+  if (
+    args.explicitExecutionProfile === "targeted_repair" &&
+    dated && args.requestedStartDate === args.requestedEndDate &&
+    args.season != null && args.playerId == null &&
+    args.strengths?.length === 1 && args.strengths[0] === "5v5" &&
+    !args.fullRefresh && !args.autoResume && !args.bypassFreshnessBlockers &&
+    args.resumeFrom == null && args.maxPlayers == null
+  ) {
+    return "scoped_repair";
+  }
+  if (
+    args.pipelineWriterHeader === "daily" && dated &&
+    (args.explicitExecutionProfile === "daily_incremental" || args.explicitExecutionProfile === "overnight")
+  ) {
+    return "daily";
+  }
+  return args.shouldApplyImplicitDailyWindow ? "maintenance" : "manual";
+}
+
 function getAuditJobName(req: NextApiRequest): string {
   // Matches withCronJobAudit's default job name, so this route reads its own rows.
   return (req.url ?? "").split("?")[0]?.trim() || "unknown";
@@ -566,6 +614,25 @@ export async function handler(
     const profileDefaults = executionProfile
       ? ROLLING_EXECUTION_PROFILE_DEFAULTS[executionProfile]
       : undefined;
+    const pipelineWriterHeader = req.headers?.["x-fhfh-rolling-writer"];
+    const rollingWriter: RollingWriter = {
+      tag: resolveRollingWriterTag({
+        pipelineWriterHeader: typeof pipelineWriterHeader === "string" ? pipelineWriterHeader : undefined,
+        explicitExecutionProfile,
+        shouldApplyImplicitDailyWindow,
+        requestedStartDate,
+        requestedEndDate,
+        season,
+        playerId,
+        strengths,
+        fullRefresh,
+        autoResume,
+        bypassFreshnessBlockers,
+        resumeFrom,
+        maxPlayers
+      }),
+      runId: randomUUID()
+    };
     const effectiveMaxPlayers =
       autoResume && maxPlayers === undefined
         ? DEFAULT_AUTO_RESUME_MAX_PLAYERS
@@ -857,7 +924,8 @@ export async function handler(
             dryRunUpsert,
             debugUpsertPayload,
             stopClaimingPlayersAtMs,
-            abortInFlightAtMs
+            abortInFlightAtMs,
+            writer: rollingWriter
           });
 
           aggregateSummary = mergeRollingRunSummaries(
@@ -924,7 +992,8 @@ export async function handler(
           dryRunUpsert,
           debugUpsertPayload,
           stopClaimingPlayersAtMs,
-          abortInFlightAtMs
+          abortInFlightAtMs,
+          writer: rollingWriter
         });
       }
       const executeDurationMs = Date.now() - executeStartedAt;
@@ -1118,6 +1187,7 @@ export async function handler(
       dependencyContract,
       runSummary,
       autoResume: autoResumeSummary,
+      rollingWriter,
       freshnessGate: {
         status:
           (runSummary?.freshnessBlockers ?? 0) > 0 ? "FAIL" : "PASS",

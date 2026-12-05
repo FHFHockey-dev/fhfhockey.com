@@ -161,6 +161,7 @@ async function handler(req: RequestWithSupabase, res: NextApiResponse) {
       : await withManualRankingDispatch(req.supabase, {
           mode: "manual_composites", season: request.season, strength: request.strength,
           touchesPublishedScope: request.peerGroupType === "all_skaters" && request.window === "season",
+          touchesPairedScope: request.peerGroupType === "all_skaters" && request.window === "season",
           dates: [built.snapshotDate, ...built.rows.map(row => row.snapshot_date)],
           knownPrewriteFailure: error => error instanceof RankingsNotCompleteError,
         }, () => publishSkaterCompositeRatingRows(req.supabase, built));

@@ -140,65 +140,43 @@ describe("buildContextualRankingComparisonSurface", () => {
     );
   });
 
-  it("scans skater matrix pages until requested subjects are found", async () => {
+  it("reads both selected skaters from one Matrix result and preserves request order", async () => {
     parsePlayerMatrixRequestWithResolvedTeamMock.mockResolvedValue({
-      season: 20252026,
-      window: "last10",
+      season: 20262027,
+      window: "season",
       sortMetric: "points_per_60",
       page: 1,
-      pageSize: 10,
+      pageSize: 50,
     });
-    buildPlayerMatrixSurfaceMock
-      .mockResolvedValueOnce({
-        rows: [],
-        meta: {
-          generatedAt: "2026-06-13T12:00:00.000Z",
-          pageCount: 2,
-          sourceTable: "rolling_player_game_metrics",
-          snapshotDate: "2026-06-13",
-          latestAvailableSnapshotDate: "2026-06-13",
-          unavailableMetrics: [],
-          metricColumns: [],
-        },
-      })
-      .mockResolvedValueOnce({
-        rows: [
-          {
-            entity: { id: 97, name: "Connor McDavid" },
-            warnings: [],
-          },
-        ],
-        meta: {
-          generatedAt: "2026-06-13T12:00:00.000Z",
-          pageCount: 2,
-          sourceTable: "rolling_player_game_metrics",
-          snapshotDate: "2026-06-13",
-          latestAvailableSnapshotDate: "2026-06-13",
-          unavailableMetrics: [],
-          metricColumns: [],
-        },
-      });
+    const rows = [
+      { entity: { id: 8470001, name: "Fixture Alder" }, warnings: [] },
+      { entity: { id: 8470002, name: "Fixture Birch" }, warnings: [] },
+    ];
+    buildPlayerMatrixSurfaceMock.mockResolvedValueOnce({
+      rows,
+      meta: {
+        generatedAt: "2026-11-29T18:00:00.000Z",
+        pageCount: 2,
+        sourceTable: "entity_metric_rankings",
+        snapshotDate: "2026-11-29",
+        latestAvailableSnapshotDate: "2026-11-29",
+        unavailableMetrics: [],
+        metricColumns: [],
+      },
+    });
 
     const response = await buildContextualRankingComparisonSurface({
       entity: "skaters",
-      player_ids: "97",
-      season: "20252026",
-      window: "last10",
+      player_ids: "8470002,8470001",
+      season: "20262027",
     });
 
     expect(response.status).toBe("available");
-    expect(response.subjects[0]).toMatchObject({
-      key: "97",
-      label: "Connor McDavid",
-      status: "available",
-    });
-    expect(buildPlayerMatrixSurfaceMock).toHaveBeenNthCalledWith(
-      1,
+    expect(response.subjects.map((subject) => subject.row)).toEqual([rows[1], rows[0]]);
+    expect(buildPlayerMatrixSurfaceMock).toHaveBeenCalledTimes(1);
+    expect(buildPlayerMatrixSurfaceMock).toHaveBeenCalledWith(
       expect.objectContaining({ page: 1, pageSize: 50 }),
-    );
-    expect(buildPlayerMatrixSurfaceMock).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ page: 2, pageSize: 50 }),
+      new Set([8470002, 8470001]),
     );
   });
 });

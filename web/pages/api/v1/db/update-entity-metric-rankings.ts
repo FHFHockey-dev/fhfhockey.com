@@ -222,6 +222,9 @@ async function handler(req: RequestWithSupabase, res: NextApiResponse) {
       : await withManualRankingDispatch(req.supabase, {
           mode: "manual_rankings", season: request.season, strength: request.strength,
           touchesPublishedScope: request.peerGroupType === "all_skaters",
+          // The durable row key omits sample floors, so any all-skater write to a paired window collides.
+          touchesPairedScope: request.peerGroupType === "all_skaters" && request.windows.some(window =>
+            ["season", "last5", "last10", "last20"].includes(window)),
           dates: built.rows.map(row => row.snapshot_date),
         }, () => publishEntityMetricRankingRows(req.supabase, built, {
           chunkSize: upsertChunkSize ?? undefined,
