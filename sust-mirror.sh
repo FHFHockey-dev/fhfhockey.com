@@ -1,19 +1,17 @@
 #!/bin/sh
-# At exactly this sealed commit, the ordinary Git event builds web once (native VERCEL_GIT_COMMIT_SHA) and
-# skips the companions. Any other commit fails the seal and falls back to each root's diff rules.
+# Post-S2G release R′: build web once from this commit's own Git event; skip CMS and Functions.
+# The seal binds this exact commit (tree, parent B′, identity, message) and every top-level tree entry.
+# Any other commit fails it, so each project falls back to its diff rule in its vercel.json.
 set -eu
-if prior=$(git show HEAD:forge-rso-build-gate.sh 2>/dev/null) && [ "$prior" ] && sh -c "$prior"; then
-    exit 0
-fi
-seal=c34bfbb2d5765c76ad03dda2a3cfc60fa1cc8ed2
+seal=4cb2c19fc39471de0a612e755ce942aa750cb6f5
 name=sust-mirror.sh
 tree=$(git rev-parse --verify 'HEAD^{tree}')
 head=$(git rev-parse --verify HEAD)
 expected=$(printf '%s\n' "tree $tree" \
-    'parent 5631aa41b7c4edc5d94e25a5c071294cbba18030' \
-    'author Sustainability Release <release@localhost> 1796190000 +0000' \
-    'committer Sustainability Release <release@localhost> 1796190000 +0000' \
-    '' 'Build web once from Git and synchronize the sealed Sustainability release' | git hash-object -t commit --stdin)
+    'parent 7f0b1cd836fcbcce7e579fb110c0fbc63be08e6d' \
+    'author FHFH Release <release@localhost> 1796428860 +0000' \
+    'committer FHFH Release <release@localhost> 1796428860 +0000' \
+    '' 'Register FORGE producer closure 04f996f8 and seal the post-S2G web release' | git hash-object -t commit --stdin)
 [ "$expected" = "$head" ]
 entries=$(git ls-tree --full-tree HEAD)
 helper=$(git show "HEAD:$name")
