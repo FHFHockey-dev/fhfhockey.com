@@ -291,6 +291,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "Post-S2G release on 023b3ed1: FORGE D4 (an empty derived-v2 queue reports an intentional skip, af96c06c2) with D3, BLSH dispatch attribution, the WiGO pilot route and the Window Z index migration. The verifier found no excluded projection inputs in the 245-module producer closure.",
   },
+  {
+    closureSha256: "5be7537cb914f3de62d9cec3785d616378b0cb2b8348b151c765e1124bacfc85",
+    commit: "abf64898755efbd77d74ea2b8d6e5047fa0c0680",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/abf64898755efbd77d74ea2b8d6e5047fa0c0680.json",
+    receiptSha256: "9e216c42435360c626317070812aafab384ac05a96c8951be8c1a1ea4dd5254a",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "K1 A-R0 on R′ 40e8ce1d: K1's E-R1 rolling-writer stamp headers and previous-day carry-forward (capped at the 10:05–10:15Z slots) change four rolling-pipeline modules (rollingForgePipelineRunState, fetchRollingPlayerAverages, run-rolling-forge-pipeline, update-rolling-player-averages), and the atomic ranking pair, the Comparison matrix fix and the one-time re-baseline code ship alongside, outside the producer closure. The verifier found no excluded projection inputs in the 245-module producer closure.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
