@@ -34,6 +34,10 @@ describe("v6 runtime receipt", () => {
       gitCommitRef: "master", routeBundleUnavailable: null });
     expect(receipt.deployment.routeBundleSHA256).toMatch(/^[0-9a-f]{64}$/);
     expect(receipt.instance).toMatchObject({ coldStart: true, invocationOrdinal: 1 });
+    expect(receipt.instance).not.toHaveProperty("dispatchId");
+    const dispatched = buildRuntimeReceiptV6({ startedAtUTC: "2026-11-20T12:05:00.000Z", supabaseOrigin: ORIGIN, routeBundlePath: bundle, dispatcher,
+      instance: { invocationOrdinal: 2, dispatchId: "0c0d1e2f-3a4b-4c5d-8e6f-7a8b9c0d1e2f" } });
+    expect(dispatched.instance).toMatchObject({ invocationOrdinal: 2, dispatchId: "0c0d1e2f-3a4b-4c5d-8e6f-7a8b9c0d1e2f" });
     expect(receipt.tls).toMatchObject({ rootCertificateCount: 1, defaultCACertificateCount: 1 });
     expect(receipt.lifecycleMode).toBe("disabled"); expect(receipt.valuesRecorded).toBe(false);
     expect(JSON.stringify(receipt)).not.toContain(SECRET);

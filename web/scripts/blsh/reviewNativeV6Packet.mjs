@@ -10,9 +10,12 @@ import { GROUPS, MIB, canonicalNstUrl, isHash, need, parseJson, sha, stamp } fro
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const ORIGIN = "https://fyhftlxokyjtpndbkfse.supabase.co";
 const ADMISSION = ORIGIN + "/rest/v1/rpc/nst_admit_attempt_v1";
-// Reviewed producer profile from release 5c42cb14f. The external deployment
-// mapping selects the commit. Changed source requires its own review.
-const SOURCE_PINS = {
+// Reviewed producer profiles. The external deployment mapping selects the commit; its files must match ONE
+// profile exactly (no mixing). Changed source requires its own review.
+//   v6-5c42cb14f: release 5c42cb14f. Its packets carry no RUNTIME.json instance.dispatchId, so they keep reading.
+//   v6-dispatch-receipt: the same files with core.ts, runtimeReceipt.ts and handler.ts re-pinned for the
+//   scheduler dispatch receipt (instance.dispatchId allowed).
+const BASE_PINS = {
   "web/lib/blsh/nativeCaptureV6/core.ts": "27c8168ca4f0b3ba7759ab55ed2c5b70c70fb729105c5fa2e8509a2d1d8f6a72",
   "web/lib/blsh/nativeCaptureV6/adapter.ts": "9b4df0df724943367a69e2b4fb6fe10d5fd16f804b5a6aef46bf001b0610dc93",
   "web/lib/blsh/nativeCaptureV6/tlsObservation.ts": "fb163bee31d483fe6476f5578dc3be15a84dd414d8b6ffce3d19e610e43d7282",
@@ -24,14 +27,23 @@ const SOURCE_PINS = {
   "web/scripts/blsh/nativeProcessCapturePreparation.ts": "7f562056c16f446641917c90b41425c8c13ae97f11d6383f38e5c3cf12c3b0a7",
   "web/lib/nst/client.ts": "1a568c28f43e7a716677bc6d47eea47cbe86942cce376f95162fe3740cab738d",
 };
+const SOURCE_PROFILES = [
+  { name: "v6-5c42cb14f", dispatchId: false, pins: BASE_PINS },
+  { name: "v6-dispatch-receipt", dispatchId: true, pins: { ...BASE_PINS,
+    "web/lib/blsh/nativeCaptureV6/core.ts": "d88c89265f39941f48bc90ab5b432366885399d11a3fc7b72100a4bd874179e9",
+    "web/lib/blsh/nativeCaptureV6/runtimeReceipt.ts": "56b005728359da4c03ce47c49fe131377ec6d20a477fd88e2529112698ddf033",
+    "web/lib/blsh/nativeCaptureV6/handler.ts": "e07cfc12f5e7e93b15368d2f02a7b50f4abd3ebd96b7dd1a41d23e0185b466c9" } },
+];
 
+/** Returns the one profile whose every pinned file matches the commit's bytes. */
 function verifySourcePins(commit) {
   need(/^[0-9a-f]{40}$/.test(commit), "release_commit_invalid");
-  for (const [path, digest] of Object.entries(SOURCE_PINS)) {
-    const bytes = execFileSync("git", ["--no-replace-objects", "--no-lazy-fetch", "cat-file", "blob", commit + ":" + path],
-      { cwd: ROOT, maxBuffer: MIB, stdio: ["ignore", "pipe", "ignore"] });
-    need(sha(bytes) === digest, "release_source_profile_changed");
-  }
+  const digests = new Map(Object.keys(BASE_PINS).map(path => [path, sha(execFileSync("git",
+    ["--no-replace-objects", "--no-lazy-fetch", "cat-file", "blob", commit + ":" + path],
+    { cwd: ROOT, maxBuffer: MIB, stdio: ["ignore", "pipe", "ignore"] }))]));
+  const profile = SOURCE_PROFILES.find(candidate => Object.entries(candidate.pins).every(([path, digest]) => digests.get(path) === digest));
+  need(profile, "release_source_profile_changed");
+  return profile;
 }
 
 const OVERRIDES = ["NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_OPTIONS", "NODE_USE_SYSTEM_CA", "NODE_USE_ENV_PROXY",
@@ -56,7 +68,9 @@ function reviewRuntime(rt) {
     && isDeepStrictEqual(rt.globalDispatcher, RUNTIME_DISPATCHER), "runtime_trust_profile");
   need(keysAre(deployment, "provider deploymentId env region gitCommitSha gitCommitRef routeBundleSHA256 routeBundleUnavailable")
     && hasDigestOrReason(deployment.routeBundleSHA256, deployment.routeBundleUnavailable)
-    && keysAre(instance, "coldStart invocationOrdinal processUptimeMs") && instance.coldStart === (instance.invocationOrdinal === 1)
+    && (keysAre(instance, "coldStart invocationOrdinal processUptimeMs")
+      || (keysAre(instance, "coldStart invocationOrdinal processUptimeMs dispatchId") && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(instance.dispatchId)))
+    && instance.coldStart === (instance.invocationOrdinal === 1)
     && Number.isSafeInteger(instance.processUptimeMs) && instance.processUptimeMs >= 0, "runtime_instance_profile");
 }
 
@@ -143,8 +157,10 @@ export function reviewNativeV6Packet({ receipt, files }) {
     bodies[group] = { file: filename, sha256: obs.sha256, bytes: body.length, retrievedAtUTC: obs.retrievedAtUTC };
   }
   verifyTlsChain(ops, observations, rt.tls.defaultCACertificatesSHA256, rt.globalDispatcher);
-  verifySourcePins(receipt.gitCommitSha);
+  const profile = verifySourcePins(receipt.gitCommitSha);
+  // A release-5c42cb14f producer cannot write a dispatch UUID: one in its RUNTIME.json is not its own.
+  need(profile.dispatchId || !("dispatchId" in rt.instance), "runtime_instance_profile");
   return { ...receipt, status: "v6_packet_profile_checked_pending_independent_review",
-    profileVersion: "fhfh.blsh.offline-v6-packet-review.v1", sourceFiles: SOURCE_PINS, bodies, completedGameIds: observations.schedule.completedGameIds,
+    profileVersion: "fhfh.blsh.offline-v6-packet-review.v1", sourceFiles: profile.pins, bodies, completedGameIds: observations.schedule.completedGameIds,
     completeLatestFiveEstablished: false, currentUseQualified: false, score: null, independentlyAccepted: false, advancedAdmission: false };
 }

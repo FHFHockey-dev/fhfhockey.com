@@ -13,7 +13,7 @@
  * Nothing here can reach a live table: the token's role has no grant outside blsh_replay_api, and the transports refuse any
  * URL other than the sandbox RPCs and the two sandbox storage shapes. */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -278,7 +278,9 @@ export async function runReplayNative(ctx: ReplayContext) {
       selfTest: observerSelfTest,
       routeBundlePath: null,
     });
-    const native = await invokeHandler(nativeHandler, { method: "POST", query: {}, headers: { authorization: ctx.cronAuthorization } } as unknown as NextApiRequest);
+    // No scheduler dispatches a replay: a replay-local dispatch UUID satisfies gate 4.5 and is recorded in the sandbox claim and RUNTIME.json.
+    const native = await invokeHandler(nativeHandler, { method: "POST", query: {},
+      headers: { authorization: ctx.cronAuthorization, "x-blsh-dispatch-id": randomUUID() } } as unknown as NextApiRequest);
     mark("native");
     return { fixture: checks, native, summary: summarize(await exportSandbox(ctx.api)) };
   });

@@ -125,6 +125,11 @@ type Result = {
   errors: string[];
   failedRows: number;
   failedStages: number;
+  // Set only when the scheduled queue had no relationship-ready, derived-stale
+  // game: nothing was eligible, so zero rows is the correct outcome and the
+  // audit wrapper records an intentional skip instead of a zero-row write.
+  skipped?: true;
+  reason?: "derived_queue_empty";
   // Games left out because ingest never produced their projection inputs
   // (for example an NHL shift feed that failed validation); they do not
   // block the rest of their date.
@@ -531,6 +536,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse<Result>) {
   }
 
   return res.status(errors.length ? 207 : 200).json({
+    ...(scheduledDates?.length === 0
+      ? { skipped: true as const, reason: "derived_queue_empty" as const }
+      : {}),
     success: errors.length === 0 && !timedOut,
     startDate: effectiveStartDate,
     endDate: effectiveEndDate,

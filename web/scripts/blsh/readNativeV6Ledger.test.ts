@@ -38,7 +38,33 @@ function replace(f: Fixture, file: string, transform: (text: string) => string) 
   });
 }
 
+const DISPATCH = "0c0d1e2f-3a4b-4c5d-8e6f-7a8b9c0d1e2a";
+const RELEASE_5C42CB14F = "5c42cb14fb4e4ef1ff1cdaf64db1c668319b019c";
+const withDispatch = (f: Fixture, id: string) => replace(f, "RUNTIME.json", text => {
+  const runtime = JSON.parse(text);
+  runtime.instance.dispatchId = id;
+  return json(runtime).toString("utf8");
+});
+
 describe("native v6 offline ledger", () => {
+  it("accepts a packet whose RUNTIME.json and claim row name the same dispatch", () => {
+    const f = fixture();
+    withDispatch(f, DISPATCH);
+    (f.run.deployment as Record<string, unknown>).dispatchId = DISPATCH;
+    expect(read(f).receipt).toMatchObject({ ...f.pins, objectCount: 20 });
+    expect(reviewNativeV6Packet(read(f))).toMatchObject({ status: "v6_packet_profile_checked_pending_independent_review" });
+  });
+
+  it("still reviews a release-5c42cb14f packet, and refuses a dispatch UUID that producer could not have written", () => {
+    const f = fixture();
+    f.pins.gitCommitSha = RELEASE_5C42CB14F;
+    expect(reviewNativeV6Packet(read(f))).toMatchObject({ status: "v6_packet_profile_checked_pending_independent_review",
+      sourceFiles: { "web/lib/blsh/nativeCaptureV6/handler.ts": "f55ad209af2cd246a8e36bdeb63f71022826acec63603d72dcc8ea56775765dd" } });
+    withDispatch(f, DISPATCH);
+    (f.run.deployment as Record<string, unknown>).dispatchId = DISPATCH;
+    expect(() => reviewNativeV6Packet(read(f))).toThrow("runtime_instance_profile");
+  });
+
   it("uses stored ordinals, checks the complete real packet and preserves exact original bytes", () => {
     const f = fixture();
     f.objects.reverse();
@@ -76,6 +102,9 @@ describe("native v6 offline ledger", () => {
     ["wrong deployment on one observation", (f: Fixture) => replace(f, "onIce.TRANSPORT-OBSERVATION.json", text => text.replace(deploymentId, "other")), "packet_deployment_binding_mismatch"],
     ["wrong capture day", (f: Fixture) => replace(f, "PLAN.json", text => text.replace(now, "2026-11-20T12:05:00.000Z")), "packet_time_or_source_date_mismatch"],
     ["plan after the ingress window", (f: Fixture) => replace(f, "PLAN.json", text => text.replace(now, "2026-11-21T12:30:00.100Z")), "capture_ingress_window_unconfirmed"],
+    ["claim dispatch absent from RUNTIME.json", (f: Fixture) => { (f.run.deployment as Record<string, unknown>).dispatchId = DISPATCH; }, "runtime_dispatch_mismatch"],
+    ["RUNTIME.json names another dispatch", (f: Fixture) => { withDispatch(f, DISPATCH); (f.run.deployment as Record<string, unknown>).dispatchId = DISPATCH.replace("a", "b"); }, "runtime_dispatch_mismatch"],
+    ["RUNTIME.json dispatch the claim lacks", (f: Fixture) => withDispatch(f, DISPATCH), "runtime_dispatch_mismatch"],
     ["ambiguous duplicate key", (f: Fixture) => replace(f, "MANIFEST.json", text => text.replace('"state":', '"st\\u0061te":"failed","state":')), "duplicate_json_member"],
   ] as const)("rejects %s", (_label, mutate, code) => {
     const f = fixture();

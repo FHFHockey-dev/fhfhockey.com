@@ -8,6 +8,14 @@ import {
 } from "lib/underlying-stats/playerStatsSummaryRefresh";
 import { resolvePlayerStatsIncrementalSelection } from "lib/underlying-stats/playerStatsRefreshWindow";
 import { refreshTeamUnderlyingSummaryRowsForGameIds } from "lib/underlying-stats/teamStatsSummaryRefresh";
+import {
+  UNDERLYING_STATS_CURRENT_REASON,
+  acquireUnderlyingStatsIngestLease,
+  readUnderlyingStatsGameGate,
+  recordUnderlyingStatsSummaryStatus,
+  releaseUnderlyingStatsIngestLease,
+  type IngestLeaseOutcome,
+} from "lib/underlying-stats/underlyingStatsIngestGate";
 import { resolveRequestedGameIds } from "lib/supabase/Upserts/nhlRawGamecenterRoute";
 import { ingestNhlApiRawGamesBestEffort } from "lib/supabase/Upserts/nhlRawGamecenter.mjs";
 import { summarizeNhlRawGamecenterIngestResults } from "lib/supabase/Upserts/nhlRawGamecenterTelemetry";
@@ -18,6 +26,11 @@ type RawIngestOutcome = Awaited<ReturnType<typeof ingestNhlApiRawGamesBestEffort
 type RawIngestFailure = RawIngestOutcome["failures"][number];
 
 type UnderlyingStatsStage = "selection" | "raw_ingest" | "player_summary_refresh" | "team_summary_refresh";
+type IngestGateReceipt = {
+  check: "current" | "stale" | "unavailable";
+  lease?: IngestLeaseOutcome;
+};
+
 type UnderlyingStatsSqlState = "57014" | "55P03" | "40P01" | "40001";
 type UnderlyingStatsFailure = {
   stage: UnderlyingStatsStage;
@@ -49,6 +62,13 @@ function describeStageFailure(stage: UnderlyingStatsStage, error: unknown): Unde
 type UpdatePlayerUnderlyingStatsResponse =
   | {
       success: true;
+      // Set only for a trigger call (skipIfComplete=true) whose game is already
+      // current: nothing ran and nothing was written.
+      skipped?: true;
+      reason?: typeof UNDERLYING_STATS_CURRENT_REASON;
+      normalizationFingerprint?: string | null;
+      ingestGate?: IngestGateReceipt;
+      summaryStatus?: { written: number; error?: string };
       route: string;
       mode: "game" | "date_range" | "backfill_batch" | "incremental";
       seasonId: number;
@@ -162,6 +182,8 @@ async function handler(
   }
 
   let stage: UnderlyingStatsStage = "selection";
+  // Owner of the trigger fan-out lease, released in `finally`.
+  let leaseOwner: string | null = null;
   try {
     const incrementalSelectionRequested = isTruthyQueryFlag(req.query.incremental);
     const catchUpRequested =
@@ -216,6 +238,39 @@ async function handler(
       });
     }
 
+    // Only the lineCombinations trigger sends skipIfComplete=true (migration
+    // 20261205120000). Scheduled, incremental and manual calls are unchanged.
+    let ingestGate: IngestGateReceipt | undefined;
+    if (isTruthyQueryFlag(req.query.skipIfComplete) && selection.mode === "game" &&
+      selection.gameIds.length === 1) {
+      const gate = await readUnderlyingStatsGameGate(serviceRoleClient, selection.gameIds[0]!);
+      if (gate.check === "current") {
+        return res.status(200).json({
+          success: true,
+          skipped: true,
+          reason: UNDERLYING_STATS_CURRENT_REASON,
+          normalizationFingerprint: gate.normalizationFingerprint,
+          ingestGate: { check: "current" },
+          route: "/api/v1/db/update-player-underlying-stats",
+          mode: selection.mode,
+          seasonId: selection.seasonId,
+          requestedGameCount: 1,
+          gameIds: selection.gameIds,
+          rawRowsUpserted: 0,
+          summaryRowsUpserted: 0,
+          teamSummaryRowsUpserted: 0,
+          rowsUpserted: 0,
+          warmedLandingCache: false,
+          results: [],
+          message: "Game is already ingested and summarized for its current normalization; nothing to do.",
+        });
+      }
+      const owner = `per-game:${selection.gameIds[0]}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
+      const lease = await acquireUnderlyingStatsIngestLease(serviceRoleClient, { owner });
+      if (lease === "claimed") leaseOwner = owner;
+      ingestGate = { check: gate.check, lease };
+    }
+
     const gameIdBatches = catchUpRequested
       ? chunkGameIds(selection.gameIds, batchSize)
       : [selection.gameIds];
@@ -233,6 +288,7 @@ async function handler(
     let summaryRowsUpserted = 0;
     let teamSummaryRowsUpserted = 0;
     let summaryWriteBusyRetries = 0;
+    const summaryStatus = { written: 0 } as { written: number; error?: string };
 
     for (let batchIndex = 0; batchIndex < gameIdBatches.length; batchIndex += 1) {
       const batchGameIds = gameIdBatches[batchIndex] ?? [];
@@ -282,6 +338,26 @@ async function handler(
       });
 
       teamSummaryRowsUpserted += teamSummaryRefresh.rowsUpserted;
+
+      // Record only games for which both summary phases actually built rows,
+      // against the fingerprint their normalization receipt returned; only
+      // those may be skipped by a later trigger call.
+      const playerSummaryGameIds = new Set<number>(summaryRefresh.summaryGameIds ?? []);
+      const teamSummaryGameIds = new Set<number>(teamSummaryRefresh.gameIdsWithRows ?? []);
+      const summarizedResults = rawResults.filter((result: any) =>
+        playerSummaryGameIds.has(Number(result.gameId)) && teamSummaryGameIds.has(Number(result.gameId)));
+      if (summarizedResults.length > 0) {
+        const recorded = await recordUnderlyingStatsSummaryStatus(
+          serviceRoleClient,
+          summarizedResults.map((result: any) => ({
+            gameId: Number(result.gameId),
+            normalizationFingerprint: result.normalizationFingerprint,
+            normalizationVersion: result.normalizationVersion,
+          })),
+        );
+        summaryStatus.written += recorded.written;
+        if (recorded.error) summaryStatus.error = recorded.error;
+      }
     }
 
     if (processedGameIds.length === 0 && failures.length > 0) {
@@ -326,6 +402,8 @@ async function handler(
       summaryRowsUpserted,
       teamSummaryRowsUpserted,
       ...(summaryWriteBusyRetries > 0 ? { summaryWriteBusyRetries } : {}),
+      ...(ingestGate ? { ingestGate } : {}),
+      ...(summaryStatus.written > 0 || summaryStatus.error ? { summaryStatus } : {}),
       rowsUpserted: rawRowsUpserted + summaryRowsUpserted + teamSummaryRowsUpserted,
       warmedLandingCache: shouldWarmLandingCache && failures.length === 0,
       results: aggregatedResults,
@@ -361,6 +439,8 @@ async function handler(
       issues: [message],
       stageFailure,
     });
+  } finally {
+    if (leaseOwner) await releaseUnderlyingStatsIngestLease(serviceRoleClient, leaseOwner);
   }
 }
 

@@ -42,7 +42,8 @@ export interface RuntimeReceiptInput {
   /** Path of this route's compiled server file, when the bundle exposes one. */
   routeBundlePath: string | null;
   dispatcher: DispatcherFacts;
-  instance: { invocationOrdinal: number };
+  /** dispatchId: the scheduler dispatch UUID (x-blsh-dispatch-id) this invocation claimed under. */
+  instance: { invocationOrdinal: number; dispatchId?: string };
 }
 
 /** Builds RUNTIME.json. Throws runtime_ca_store_unavailable when the default CA store cannot be hashed. */
@@ -74,7 +75,7 @@ export function buildRuntimeReceiptV6(input: RuntimeReceiptInput) {
       routeBundleUnavailable: route.unavailable,
     },
     instance: { coldStart: input.instance.invocationOrdinal === 1, invocationOrdinal: input.instance.invocationOrdinal,
-      processUptimeMs: Math.round(process.uptime() * 1000) },
+      processUptimeMs: Math.round(process.uptime() * 1000), ...(input.instance.dispatchId ? { dispatchId: input.instance.dispatchId } : {}) },
     globalDispatcher: input.dispatcher,
     valuesRecorded: false as const,
   };

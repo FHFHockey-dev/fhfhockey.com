@@ -50,6 +50,21 @@ vi.mock("lib/underlying-stats/teamStatsSummaryRefresh", () => ({
     refreshTeamUnderlyingSummaryRowsForGameIdsMock,
 }));
 
+const gateMocks = vi.hoisted(() => ({
+  readGate: vi.fn(),
+  acquireLease: vi.fn(),
+  releaseLease: vi.fn(),
+  recordStatus: vi.fn(),
+}));
+
+vi.mock("lib/underlying-stats/underlyingStatsIngestGate", async (importOriginal) => ({
+  ...await importOriginal<typeof import("lib/underlying-stats/underlyingStatsIngestGate")>(),
+  readUnderlyingStatsGameGate: gateMocks.readGate,
+  acquireUnderlyingStatsIngestLease: gateMocks.acquireLease,
+  releaseUnderlyingStatsIngestLease: gateMocks.releaseLease,
+  recordUnderlyingStatsSummaryStatus: gateMocks.recordStatus,
+}));
+
 import handler from "../../../../../pages/api/v1/db/update-player-underlying-stats";
 import { PlayerStatsSummaryWriteBusyError } from "lib/underlying-stats/playerStatsSummaryRefresh";
 
@@ -121,6 +136,11 @@ describe("/api/v1/db/update-player-underlying-stats", () => {
       rowsUpserted: 0,
       gameIdsProcessed: [],
     });
+    gateMocks.readGate.mockResolvedValue({ check: "stale", normalizationStatus: "complete",
+      normalizationFingerprint: "b".repeat(64), summaryFingerprint: null });
+    gateMocks.acquireLease.mockResolvedValue("claimed");
+    gateMocks.releaseLease.mockResolvedValue(undefined);
+    gateMocks.recordStatus.mockResolvedValue({ written: 0 });
   });
 
   it("rebuilds team summaries for the same successfully ingested games", async () => {
@@ -737,6 +757,169 @@ describe("/api/v1/db/update-player-underlying-stats", () => {
       ],
       message:
         "Player underlying stats ingest completed with partial failures. Successful games were refreshed and summarized; failed games can be retried with the same URL.",
+    });
+  });
+
+  describe("lineCombinations trigger gate (skipIfComplete=true)", () => {
+    const fingerprint = "a".repeat(64);
+    const triggerQuery = { gameId: "2026020456", warmLandingCache: "true", skipIfComplete: "true" };
+
+    beforeEach(() => {
+      resolveRequestedGameIdsMock.mockResolvedValue({ mode: "game", seasonId: 20262027, gameIds: [2026020456] });
+      ingestNhlApiRawGamesBestEffortMock.mockResolvedValue({
+        results: [{ gameId: 2026020456, rosterCount: 40, eventCount: 340, shiftCount: 779, rawEndpointsStored: 4,
+          idempotent: true, normalizationVersion: 1, normalizationFingerprint: fingerprint }],
+        failures: [],
+      });
+      refreshPlayerUnderlyingSummarySnapshotsForGameIdsMock.mockResolvedValue({
+        rowsUpserted: 137, migratedGameIds: [], rawBuildGameIds: [2026020456], summaryGameIds: [2026020456] });
+      refreshTeamUnderlyingSummaryRowsForGameIdsMock.mockResolvedValue({
+        rowsUpserted: 140, gameIdsProcessed: [2026020456], gameIdsWithRows: [2026020456] });
+    });
+
+    it("returns an explicit skip and writes nothing when the game is already current", async () => {
+      gateMocks.readGate.mockResolvedValue({ check: "current", normalizationStatus: "complete",
+        normalizationFingerprint: fingerprint, summaryFingerprint: fingerprint });
+      const { req, res } = createMockApiContext({ query: triggerQuery });
+
+      await handler(req as never, res as never);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toMatchObject({ success: true, skipped: true, reason: "underlying_stats_current",
+        normalizationFingerprint: fingerprint, gameIds: [2026020456], rowsUpserted: 0, ingestGate: { check: "current" } });
+      expect(gateMocks.readGate).toHaveBeenCalledWith({}, 2026020456);
+      expect(ingestNhlApiRawGamesBestEffortMock).not.toHaveBeenCalled();
+      expect(refreshPlayerUnderlyingSummarySnapshotsForGameIdsMock).not.toHaveBeenCalled();
+      expect(gateMocks.acquireLease).not.toHaveBeenCalled();
+      expect(gateMocks.recordStatus).not.toHaveBeenCalled();
+    });
+
+    it("ingests a stale or late game under the lease, records its fingerprint and releases the lease", async () => {
+      gateMocks.recordStatus.mockResolvedValue({ written: 1 });
+      const { req, res } = createMockApiContext({ query: triggerQuery });
+
+      await handler(req as never, res as never);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toMatchObject({ success: true, ingestGate: { check: "stale", lease: "claimed" },
+        summaryStatus: { written: 1 } });
+      expect((res.body as any).skipped).toBeUndefined();
+      expect(ingestNhlApiRawGamesBestEffortMock).toHaveBeenCalledWith({}, [2026020456]);
+      expect(gateMocks.recordStatus).toHaveBeenCalledWith({}, [
+        { gameId: 2026020456, normalizationFingerprint: fingerprint, normalizationVersion: 1 }]);
+      const owner = gateMocks.acquireLease.mock.calls[0]![1].owner;
+      expect(owner).toMatch(/^per-game:2026020456:/);
+      expect(gateMocks.releaseLease).toHaveBeenCalledWith({}, owner);
+    });
+
+    it("records no marker for a game whose team phase built no rows, so the next trigger ingests it again", async () => {
+      refreshTeamUnderlyingSummaryRowsForGameIdsMock.mockResolvedValue({
+        rowsUpserted: 0, gameIdsProcessed: [2026020456], gameIdsWithRows: [] });
+      const { req, res } = createMockApiContext({ query: triggerQuery });
+
+      await handler(req as never, res as never);
+
+      expect(res.statusCode).toBe(200);
+      expect(gateMocks.recordStatus).not.toHaveBeenCalled();
+      expect((res.body as any).summaryStatus).toBeUndefined();
+    });
+
+    it("records no marker for a game whose player phase built no summary partitions", async () => {
+      refreshPlayerUnderlyingSummarySnapshotsForGameIdsMock.mockResolvedValue({
+        rowsUpserted: 0, migratedGameIds: [], rawBuildGameIds: [2026020456], summaryGameIds: [] });
+      const { req, res } = createMockApiContext({ query: triggerQuery });
+
+      await handler(req as never, res as never);
+
+      expect(res.statusCode).toBe(200);
+      expect(gateMocks.recordStatus).not.toHaveBeenCalled();
+    });
+
+    it("still ingests when the gate or the lease is unavailable (fail open)", async () => {
+      gateMocks.readGate.mockResolvedValue({ check: "unavailable" });
+      gateMocks.acquireLease.mockResolvedValue("unavailable");
+      const { req, res } = createMockApiContext({ query: triggerQuery });
+
+      await handler(req as never, res as never);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toMatchObject({ success: true, ingestGate: { check: "unavailable", lease: "unavailable" } });
+      expect(ingestNhlApiRawGamesBestEffortMock).toHaveBeenCalledTimes(1);
+      expect(gateMocks.releaseLease).not.toHaveBeenCalled();
+    });
+
+    it("releases the lease when the summary write fails", async () => {
+      refreshPlayerUnderlyingSummarySnapshotsForGameIdsMock.mockRejectedValueOnce(
+        new PlayerStatsSummaryWriteBusyError([2026020456], 1));
+      const { req, res } = createMockApiContext({ query: triggerQuery });
+
+      await handler(req as never, res as never);
+
+      expect(res.statusCode).toBe(500);
+      expect(gateMocks.releaseLease).toHaveBeenCalledTimes(1);
+      expect(gateMocks.recordStatus).not.toHaveBeenCalled();
+    });
+
+    it("leaves scheduled and manual calls ungated but records their completed games", async () => {
+      resolveRequestedGameIdsMock.mockResolvedValue({ mode: "date_range", seasonId: 20262027, gameIds: [2026020456] });
+      const { req, res } = createMockApiContext({ method: "GET",
+        query: { startDate: "2026-12-03", endDate: "2026-12-03", warmLandingCache: "true" } });
+
+      await handler(req as never, res as never);
+
+      expect(res.statusCode).toBe(200);
+      expect(gateMocks.readGate).not.toHaveBeenCalled();
+      expect(gateMocks.acquireLease).not.toHaveBeenCalled();
+      expect(gateMocks.recordStatus).toHaveBeenCalledTimes(1);
+      expect((res.body as any).ingestGate).toBeUndefined();
+    });
+
+    it("serializes a 12-game trigger fan-out so no invocation fails on writer contention", async () => {
+      // A writer that fails BUSY whenever another ingest overlaps it, like the statement-global try-lock.
+      let inFlight = 0;
+      let overlaps = 0;
+      ingestNhlApiRawGamesBestEffortMock.mockImplementation(async (_client: unknown, ids: number[]) => {
+        if (inFlight > 0) {
+          overlaps += 1;
+          return { results: [], failures: [{ gameId: ids[0], message: "NHL_NORMALIZATION_WRITER_BUSY", code: "P0001",
+            stage: "capture_raw_sources", endpoint: "boxscore", attempts: 2 }] };
+        }
+        inFlight += 1;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight -= 1;
+        return { results: [{ gameId: ids[0], rosterCount: 40, eventCount: 300, shiftCount: 700, rawEndpointsStored: 4,
+          idempotent: true, normalizationVersion: 1, normalizationFingerprint: fingerprint }], failures: [] };
+      });
+      const runFanOut = async () => {
+        const games = Array.from({ length: 12 }, (_, index) => 2026020448 + index);
+        resolveRequestedGameIdsMock.mockImplementation(async (query: any) =>
+          ({ mode: "game", seasonId: 20262027, gameIds: [Number(query.gameId)] }));
+        const contexts = games.map((gameId) => createMockApiContext({ query: { ...triggerQuery, gameId: String(gameId) } }));
+        await Promise.all(contexts.map(({ req, res }) => handler(req as never, res as never)));
+        return contexts.map(({ res }) => res.statusCode);
+      };
+
+      // Control: no lease (unavailable) reproduces the Dec 4 pattern.
+      gateMocks.acquireLease.mockResolvedValue("unavailable");
+      const unserialized = await runFanOut();
+      expect(unserialized.filter((code) => code === 502).length).toBeGreaterThan(0);
+
+      // With the singleton lease every invocation waits its turn.
+      overlaps = 0;
+      let holder: string | null = null;
+      const waiters: Array<() => void> = [];
+      gateMocks.acquireLease.mockImplementation(async (_client: unknown, { owner }: { owner: string }) => {
+        while (holder !== null) await new Promise<void>((resolve) => waiters.push(resolve));
+        holder = owner;
+        return "claimed";
+      });
+      gateMocks.releaseLease.mockImplementation(async (_client: unknown, owner: string) => {
+        if (holder === owner) holder = null;
+        waiters.splice(0).forEach((wake) => wake());
+      });
+      const serialized = await runFanOut();
+      expect(serialized).toEqual(Array(12).fill(200));
+      expect(overlaps).toBe(0);
     });
   });
 });

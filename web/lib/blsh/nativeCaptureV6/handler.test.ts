@@ -12,8 +12,10 @@ vi.mock("node:tls", () => ({ rootCertificates: ["fixture-bundled-root"], getCACe
 import { CaptureRunError, type CaptureResultV6 } from "./core";
 import { createFakeCaptureStore } from "./fakeCaptureStore.testHelper";
 import { createBlshNativeCaptureHandler, type BlshNativeCaptureDeps } from "./handler";
+import { CaptureStoreError } from "./writer";
 
 const ORIGIN = "https://fyhftlxokyjtpndbkfse.supabase.co", CRON = "fixture-cron-secret";
+const PRIMARY_DISPATCH = "0c0d1e2f-3a4b-4c5d-8e6f-7a8b9c0d1e2f", BACKUP_DISPATCH = "9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a";
 const okResult: CaptureResultV6 = { state: "packet_complete_pending_review", retained: ["individual", "onIce"], operationCount: 5, lifecycleMode: "disabled",
   independentlyAccepted: false, advancedAdmission: false, score: null };
 let now: number, fake: ReturnType<typeof createFakeCaptureStore>, run: ReturnType<typeof vi.fn>, precheck: string | null, storesCreated: number;
@@ -23,13 +25,13 @@ const response = () => {
     status(code: number) { res.statusCode = code; return res; }, json(value: unknown) { res.body = value; return res; }, setHeader(name: string, value: unknown) { res.headers[name] = value; } };
   return res;
 };
-const call = async (authorization = `Bearer ${CRON}`, method = "POST") => {
+const call = async (authorization = `Bearer ${CRON}`, method = "POST", dispatch: string | null = PRIMARY_DISPATCH) => {
   const deps: BlshNativeCaptureDeps = { now: () => now, precheck: () => precheck, createStore: () => { storesCreated++; return fake.store; },
     createAdapter: sourceDate => ({ supabaseOrigin: ORIGIN, sourceDate, schedule: vi.fn(), nst: vi.fn() }),
     createSink: (_store, runId, sourceDate) => ({ runId, sourceDate, write: vi.fn(), checkpoint: vi.fn(), intent: vi.fn(), publishManifest: vi.fn(), close: vi.fn(), dispose: vi.fn() }),
     run: run as unknown as BlshNativeCaptureDeps["run"], selfTest: () => { selfTestCalls++; return selfTest(); }, routeBundlePath: null };
   const res = response();
-  await createBlshNativeCaptureHandler(deps)({ method, headers: { authorization }, query: {} } as never, res as never);
+  await createBlshNativeCaptureHandler(deps)({ method, headers: { authorization, ...(dispatch === null ? {} : { "x-blsh-dispatch-id": dispatch }) }, query: {} } as never, res as never);
   return res;
 };
 
@@ -111,6 +113,46 @@ describe("v6 route handler gates", () => {
     fake.store.enabled = async () => { throw new Error("down"); };
     expect(await call()).toMatchObject({ statusCode: 503, body: { error: "kill_switch_unreadable" } });
     fake = createFakeCaptureStore(); fake.store.claim = async () => { throw new Error("timeout"); };
+    expect(await call()).toMatchObject({ statusCode: 503, body: { error: "claim_unacknowledged" } });
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe("dispatch attribution", () => {
+  it("echoes the dispatch UUID on every response after the bearer gate, so the audit row names its dispatch", async () => {
+    fake.setEnabled(false);
+    expect(await call()).toMatchObject({ statusCode: 200, body: { skipped: "disabled", dispatchId: PRIMARY_DISPATCH } });
+    expect(await call(undefined, undefined, null)).toMatchObject({ statusCode: 200, body: { skipped: "disabled", dispatchId: null } });
+    expect(await call(undefined, undefined, "not-a-uuid")).toMatchObject({ statusCode: 200, body: { skipped: "disabled", dispatchId: null } });
+    now = Date.parse("2026-11-17T12:05:00.000Z");
+    expect(await call()).toMatchObject({ statusCode: 200, body: { skipped: "pilot_fence", dispatchId: PRIMARY_DISPATCH } });
+    expect((await call("Bearer some-admin-jwt")).body).toEqual({ success: false, error: "cron_bearer_required" });
+  });
+
+  it("refuses to claim without a valid dispatch UUID (409, date not burned)", async () => {
+    for (const dispatch of [null, "", "0C0D1E2F-3A4B-4C5D-8E6F-7A8B9C0D1E2F", PRIMARY_DISPATCH + "0"]) {
+      expect(await call(undefined, undefined, dispatch)).toMatchObject({ statusCode: 409, body: { success: false, error: "dispatch_required", sourceDate: "2026-11-19", dispatchId: null } });
+    }
+    expect(fake.runs.size).toBe(0); expect(run).not.toHaveBeenCalled(); expect(selfTestCalls).toBe(0);
+  });
+
+  it("carries the dispatch UUID into the claim row and the run (RUNTIME.json); the backup's skip names its own dispatch", async () => {
+    const claim = vi.spyOn(fake.store, "claim");
+    expect(await call()).toMatchObject({ statusCode: 200, body: { state: "packet_complete_pending_review", dispatchId: PRIMARY_DISPATCH } });
+    expect(claim.mock.calls[0][0].deployment).toMatchObject({ deploymentId: "dpl_Fixture", dispatchId: PRIMARY_DISPATCH });
+    expect(run.mock.calls[0][0]).toMatchObject({ dispatchId: PRIMARY_DISPATCH, runId: [...fake.runs.keys()][0] });
+    now = Date.parse("2026-11-20T12:20:00.000Z"); vi.setSystemTime(now);
+    expect(await call(undefined, undefined, BACKUP_DISPATCH)).toMatchObject({ statusCode: 200, body: { skipped: "already_claimed", sourceDate: "2026-11-19", dispatchId: BACKUP_DISPATCH } });
+    expect(claim.mock.calls[1][0].deployment).toMatchObject({ dispatchId: BACKUP_DISPATCH });
+    expect(fake.runs.size).toBe(1); expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("dispatch binding refusal", () => {
+  it("reports the claim trigger's dispatch refusal (HTTP 428) as 409 claim_dispatch_unbound, not the generic 503", async () => {
+    fake.store.claim = async () => { throw new CaptureStoreError("store_blsh_capture_claim_v1_http_428"); };
+    expect(await call()).toMatchObject({ statusCode: 409, body: { success: false, error: "claim_dispatch_unbound", sourceDate: "2026-11-19", dispatchId: PRIMARY_DISPATCH } });
+    fake.store.claim = async () => { throw new CaptureStoreError("store_blsh_capture_claim_v1_http_409"); };
     expect(await call()).toMatchObject({ statusCode: 503, body: { error: "claim_unacknowledged" } });
     expect(run).not.toHaveBeenCalled();
   });
