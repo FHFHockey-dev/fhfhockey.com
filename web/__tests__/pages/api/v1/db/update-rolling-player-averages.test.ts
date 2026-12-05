@@ -646,6 +646,35 @@ describe("/api/v1/db/update-rolling-player-averages", () => {
     });
   });
 
+  it("holds a failed legacy receipt with unknown writes instead of continuing an older cursor", async () => {
+    const url = "/api/v1/db/update-rolling-player-averages";
+    auditSelectMock.mockResolvedValueOnce({ data: [{ status: "failure", details: {
+      method: "POST", url, statusCode: 500, response: "{broken…", responseTruncated: true
+    }}], error: null });
+    const res = createMockRes();
+    await handler({ method: "POST", query: {}, body: { continueDailyWindow: true }, url } as any, res);
+    expect(res.statusCode).toBe(409);
+    expect(mainMock).not.toHaveBeenCalled();
+  });
+
+  it("preserves an unknown partial write across duplicate delivery using the structured receipt", async () => {
+    const url = "/api/v1/db/update-rolling-player-averages";
+    const req: any = { method: "POST", query: {}, body: { continueDailyWindow: true }, url };
+    auditSelectMock.mockResolvedValue({ data: [], error: null });
+    mainMock.mockRejectedValueOnce(new Error("connection lost after write"));
+    const first = createMockRes();
+    await handler(req, first);
+    expect(first.statusCode).toBe(500);
+    expect(first.body.resumeCursor.status).toBe("blocked");
+    auditSelectMock.mockResolvedValue({ data: [{ status: "failure", details: {
+      response: "truncated…", responseOutcome: { resumeCursor: first.body.resumeCursor }
+    } }], error: null });
+    const second = createMockRes();
+    await handler(req, second);
+    expect(second.statusCode).toBe(409);
+    expect(mainMock).toHaveBeenCalledTimes(1);
+  });
+
   it("passes an explicit deadlineAt to the writer and drops it with disableRuntimeBudget", async () => {
     mainMock.mockResolvedValue(createRollingRunSummary({ stoppedReason: "complete" }));
     const invoke = async (query: Record<string, string>) => {

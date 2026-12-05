@@ -1,74 +1,113 @@
 import { teamsInfo } from "lib/teamsInfo";
+import { leagueDateKey } from "./playerStatsContract";
 
-/**
- * Dates per coverage request. Without a (team, date) index every listed date
- * reads the whole league's rows for that day (~450 skater rows), so a
- * season-long IN list ran past the 3 s statement timeout. Small sequential
- * chunks keep each statement bounded.
- */
 export const COVERAGE_DATE_CHUNK = 8;
-// A team has well under 40 skater rows on one date.
 const MAX_TEAM_ROWS_PER_DATE = 40;
 
-type CoverageQueryResult = PromiseLike<{
-  data: Array<{ date: string | null }> | null;
-  error: { message?: string } | null;
-}>;
+type CoverageGame = { date: string; gameId: number };
+export type CoverageClient = { from: (table: string) => any };
 
-export type CoverageClient = {
-  from: (table: string) => any;
-};
-
-/**
- * Dates (from `dates`) on which `table` has at least one row for the team.
- * Returns null when coverage is unknown (no abbreviation or a failed read);
- * the first failure stops further reads.
- */
-export async function fetchTeamBoxScoreDates(
+/** Use the indexed date filter in small chunks, but certify the exact team/game. */
+export async function fetchTeamBoxScoreIds(
   client: CoverageClient,
   table: string,
   teamColumn: string,
   teamAbbrev: string | undefined,
-  dates: string[]
-): Promise<Set<string> | null> {
+  games: CoverageGame[]
+): Promise<Set<number> | null> {
   if (!teamAbbrev) return null;
-  const uniqueDates = Array.from(new Set(dates)).sort();
-  const covered = new Set<string>();
-  for (let i = 0; i < uniqueDates.length; i += COVERAGE_DATE_CHUNK) {
-    const chunk = uniqueDates.slice(i, i + COVERAGE_DATE_CHUNK);
-    const { data, error } = await (client
-      .from(table)
-      .select("date")
+  const dates = Array.from(new Set(games.map(game => game.date))).sort();
+  const gameDates = new Map(games.map(game => [game.gameId, game.date]));
+  const covered = new Set<number>();
+  for (let i = 0; i < dates.length; i += COVERAGE_DATE_CHUNK) {
+    const chunk = dates.slice(i, i + COVERAGE_DATE_CHUNK);
+    const { data, error } = await client.from(table)
+      .select("date,game_id")
       .eq(teamColumn, teamAbbrev)
+      .gt("games_played", 0)
       .in("date", chunk)
-      .limit(chunk.length * MAX_TEAM_ROWS_PER_DATE) as CoverageQueryResult);
+      .limit(chunk.length * MAX_TEAM_ROWS_PER_DATE);
     if (error) return null;
     for (const row of data ?? []) {
-      if (row.date) covered.add(String(row.date).slice(0, 10));
+      const id = Number(row.game_id);
+      if (row.date && gameDates.get(id) === row.date) covered.add(id);
     }
   }
   return covered;
 }
 
-/**
- * Team whose schedule defines the player's missed games in a season. The
- * current team applies when the season log is empty or includes it; a season
- * spent with exactly one other team uses that team; otherwise null (unknown).
- */
-export function resolveSeasonTeamId(
-  currentTeamId: number | null | undefined,
-  currentTeamAbbrev: string | undefined,
-  seasonLogTeamAbbrevs: Iterable<string | null | undefined>
-): number | null {
-  const abbrevs = new Set(
-    Array.from(seasonLogTeamAbbrevs).filter(
-      (abbrev): abbrev is string => typeof abbrev === "string" && abbrev !== ""
-    )
-  );
-  if (abbrevs.size === 0 || (currentTeamAbbrev && abbrevs.has(currentTeamAbbrev))) {
-    return currentTeamId ?? null;
+export type Appearance = { date: string; gameId: number | null; teamId: number | null; type: number };
+type ScheduledGame = { id: number; date: string; type: number | null; homeTeamId: number; awayTeamId: number };
+type RosterPeriod = { teamId: number; created_at: string; ended_at: string | null };
+
+export function appearanceFromRow(row: Record<string, any>, type: number): Appearance {
+  const club = row.team_abbrev ?? row.team_abbreviation;
+  return {
+    date: row.date,
+    gameId: row.game_id == null ? null : Number(row.game_id),
+    teamId: teamsInfo[club]?.id ?? null,
+    type
+  };
+}
+
+/** Consecutive appearances for one club bound a stint. A gap between clubs
+ * needs separate dated roster evidence. The first game in a new jersey does
+ * not establish the trade date, and a return to a former club is a new stint. */
+export function resolveTeamSchedule(
+  appearances: Appearance[],
+  schedule: ScheduledGame[],
+  currentTeam: number | null,
+  completedSeason: boolean,
+  roster: RosterPeriod[]
+) {
+  const played = new Set<number>();
+  const stints: { team: number; first: string; last: string }[] = [];
+  const ordered = [...appearances].sort((a, b) => a.date.localeCompare(b.date));
+  for (const row of ordered) {
+    if (!row.teamId) return null;
+    // Older rows may lack a provider ID. Only a unique schedule match for
+    // this club, date and competition identifies the appearance.
+    const matches = schedule.filter(g =>
+      g.date === row.date && g.type === row.type &&
+      (g.homeTeamId === row.teamId || g.awayTeamId === row.teamId) &&
+      (row.gameId === null || row.gameId === g.id)
+    );
+    if (matches.length !== 1 || played.has(matches[0].id)) return null;
+    played.add(matches[0].id);
+    const prev = stints[stints.length - 1];
+    if (prev?.team === row.teamId) prev.last = row.date;
+    else {
+      if (prev?.last === row.date) return null;
+      stints.push({ team: row.teamId, first: row.date, last: row.date });
+    }
   }
-  if (abbrevs.size !== 1) return null;
-  const [abbrev] = Array.from(abbrevs);
-  return (teamsInfo as Record<string, { id: number }>)[abbrev]?.id ?? null;
+  const last = stints[stints.length - 1];
+  // Roster import clocks can be late or stale. Only use uncontested periods
+  // consistent with every dated appearance, and exclude the boundary day.
+  const rosterDate = (value: string) =>
+    value.length === 10 ? value : leagueDateKey(new Date(value));
+  const periods = roster.map(row => ({
+    team: row.teamId,
+    start: rosterDate(row.created_at),
+    end: row.ended_at ? rosterDate(row.ended_at) : null
+  })).filter(p =>
+    (p.end || completedSeason || p.team === currentTeam) &&
+    !ordered.some(a => a.teamId !== p.team && a.date > p.start && (!p.end || a.date < p.end))
+  );
+  function elapsedTeam(date: string): number | null {
+    if (!last || periods.some(p => p.start === date || p.end === date)) return null;
+    const clubs = new Set(periods.filter(p =>
+      date > p.start && (!p.end || date < p.end)
+    ).map(p => p.team));
+    if (clubs.size > 1) return null;
+    if (clubs.size === 1) return Array.from(clubs)[0];
+
+    const stint = stints.find(s => s.first <= date && date <= s.last);
+    if (stint) return stint.team;
+    if (periods.length) return null;
+    if (stints.length === 1 && (completedSeason || last.team === currentTeam)) return last.team;
+    if (date > last.last && last.team === currentTeam && !completedSeason) return currentTeam;
+    return null;
+  }
+  return { played, elapsedTeam };
 }

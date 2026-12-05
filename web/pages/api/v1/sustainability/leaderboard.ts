@@ -1,19 +1,13 @@
 import { createHash } from "node:crypto";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import type { NextApiRequest, NextApiResponse } from "next";
 
 import supabase from "lib/supabase/public-client";
-import type { Database } from "lib/supabase/database-generated.types";
 import {
   getSustainabilityLeaderboardPayload,
   type SustainabilityLeaderboardOptions
 } from "lib/sustainability/read";
 import { SUSTAINABILITY_SCORE_WINDOW_CODES } from "lib/sustainability/runtimeContract";
 import adminOnly from "utils/adminOnlyMiddleware";
-
-type AuthorizedRequest = NextApiRequest & {
-  supabase?: SupabaseClient<Database>;
-};
 
 function first(value: string | string[] | undefined): string | null {
   return Array.isArray(value) ? value[0] ?? null : value ?? null;
@@ -78,7 +72,7 @@ export function buildLeaderboardEtag(payload: unknown) {
 }
 
 async function handleLeaderboard(
-  req: AuthorizedRequest,
+  req: NextApiRequest,
   res: NextApiResponse
 ) {
   const options = parseLeaderboardOptions(req.query);
@@ -91,7 +85,7 @@ async function handleLeaderboard(
 
   try {
     const payload = await getSustainabilityLeaderboardPayload({
-      client: req.supabase ?? supabase,
+      client: supabase,
       options
     });
     if (!payload) {
@@ -124,7 +118,7 @@ async function handleLeaderboard(
 const handleAuthorizedComponents = adminOnly(handleLeaderboard as any);
 
 export default async function handler(
-  req: AuthorizedRequest,
+  req: NextApiRequest,
   res: NextApiResponse
 ) {
   if (req.method !== "GET") {

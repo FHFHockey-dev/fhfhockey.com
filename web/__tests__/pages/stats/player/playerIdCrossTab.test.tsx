@@ -19,6 +19,8 @@ vi.mock("components/PlayerStats/PlayerStatsChart", () => ({ PlayerStatsChart: ()
 
 import PlayerStatsPage, { getServerSideProps } from "pages/stats/player/[playerId]";
 
+import dach from "./fixtures/dach-2026-11-29.json";
+
 type Row = Record<string, unknown> & { date: string };
 
 const day = (month: number, d: number, year = 2026) =>
@@ -119,6 +121,46 @@ function snapshotAllTabs() {
   };
 
   return { overview, advanced, trends, calendar, gamelog };
+}
+
+function mockTables(tables: Record<string, Record<string, any>[]>) {
+  const fakeQuery = (rows: Record<string, any>[]) => {
+    let out = [...rows];
+    let single = false;
+    let columns = "*";
+    const q: any = {
+      select: (fields: string) => ((columns = fields), q),
+      eq: (c: string, v: unknown) => ((out = out.filter((r) => String(r[c]) === String(v))), q),
+      gt: (c: string, v: any) => ((out = out.filter((r) => r[c] > v)), q),
+      gte: (c: string, v: any) => ((out = out.filter((r) => r[c] >= v)), q),
+      lt: (c: string, v: any) => ((out = out.filter((r) => r[c] < v)), q),
+      lte: (c: string, v: any) => ((out = out.filter((r) => r[c] <= v)), q),
+      in: (c: string, vs: unknown[]) => ((out = out.filter((r) => vs.map(String).includes(String(r[c])))), q),
+      or: (expr: string) => {
+        const parts = expr.split(",").map((p) => p.split(".eq."));
+        out = out.filter((r) => parts.some(([c, v]) => String(r[c]) === v));
+        return q;
+      },
+      order: (c: string, opts?: { ascending?: boolean }) => {
+        const dir = opts?.ascending === false ? -1 : 1;
+        out.sort((a, b) => (a[c] > b[c] ? dir : a[c] < b[c] ? -dir : 0));
+        return q;
+      },
+      range: (from: number, to: number) => ((out = out.slice(from, to + 1)), q),
+      limit: (n: number) => ((out = out.slice(0, n)), q),
+      maybeSingle: () => ((single = true), q),
+      single: () => ((single = true), q),
+      then: (resolve: (v: unknown) => void, reject?: (e: unknown) => void) =>
+        {
+          const projected = columns === "*" ? out : out.map(row =>
+            Object.fromEntries(columns.split(",").map(c => c.trim()).map(c => [c, row[c]]))
+          );
+          return Promise.resolve({ data: single ? (projected[0] ?? null) : projected, error: null }).then(resolve, reject);
+        }
+    };
+    return q;
+  };
+  fromMock.mockImplementation((table: string) => fakeQuery(tables[table] ?? []));
 }
 
 describe("player page cross-tab contract", () => {
@@ -269,15 +311,15 @@ describe("player page cross-tab contract", () => {
     // route uses and nothing else.
     const tables: Record<string, Record<string, any>[]> = {
       players: [{ id: 8485406, fullName: "Window Skater", position: "C", team_id: 1 }],
-      wgo_skater_stats_totals: [{ season: "20242025", games_played: 3 }],
+      wgo_skater_stats_totals: [{ player_id: 8485406, season: "20242025", games_played: 3 }],
       wgo_skater_stats: [
-        skaterRow("2024-10-10", 1, 3, { player_id: 8485406, season_id: 20242025 }),
-        skaterRow("2024-10-12", 0, 2, { player_id: 8485406, season_id: 20242025 }),
-        skaterRow("2024-10-15", 1, 2, { player_id: 8485406, season_id: 20242025 }),
+        skaterRow("2024-10-10", 1, 3, { player_id: 8485406, season_id: 20242025, team_abbrev: "NJD", game_id: 1 }),
+        skaterRow("2024-10-12", 0, 2, { player_id: 8485406, season_id: 20242025, team_abbrev: "NJD", game_id: 2 }),
+        skaterRow("2024-10-15", 1, 2, { player_id: 8485406, season_id: 20242025, team_abbrev: "NJD", game_id: 5 }),
         // Mislabelled provider row from another era.
         skaterRow("2012-03-01", 3, 3, { player_id: 8485406, season_id: 20242025 }),
         // A teammate's row proves the 2024-10-13 box score was loaded.
-        skaterRow("2024-10-13", 0, 1, { player_id: 999, season_id: 20242025, team_abbrev: "NJD" })
+        skaterRow("2024-10-13", 0, 1, { player_id: 999, season_id: 20242025, team_abbrev: "NJD", game_id: 3 })
       ],
       wgo_skater_stats_playoffs: [],
       nst_gamelog_as_counts: [],
@@ -294,37 +336,7 @@ describe("player page cross-tab contract", () => {
         { id: 99, date: "2012-03-02", seasonId: 20242025, type: 2, homeTeamId: 1, awayTeamId: 2 }
       ]
     };
-    const fakeQuery = (rows: Record<string, any>[]) => {
-      let out = [...rows];
-      let single = false;
-      const q: any = {
-        select: () => q,
-        eq: (c: string, v: unknown) => ((out = out.filter((r) => String(r[c]) === String(v))), q),
-        gt: (c: string, v: any) => ((out = out.filter((r) => r[c] > v)), q),
-        gte: (c: string, v: any) => ((out = out.filter((r) => r[c] >= v)), q),
-        lt: (c: string, v: any) => ((out = out.filter((r) => r[c] < v)), q),
-        lte: (c: string, v: any) => ((out = out.filter((r) => r[c] <= v)), q),
-        in: (c: string, vs: unknown[]) => ((out = out.filter((r) => vs.map(String).includes(String(r[c])))), q),
-        or: (expr: string) => {
-          const parts = expr.split(",").map((p) => p.split(".eq."));
-          out = out.filter((r) => parts.some(([c, v]) => String(r[c]) === v));
-          return q;
-        },
-        order: (c: string, opts?: { ascending?: boolean }) => {
-          const dir = opts?.ascending === false ? -1 : 1;
-          out.sort((a, b) => (a[c] > b[c] ? dir : a[c] < b[c] ? -dir : 0));
-          return q;
-        },
-        range: (from: number, to: number) => ((out = out.slice(from, to + 1)), q),
-        limit: (n: number) => ((out = out.slice(0, n)), q),
-        maybeSingle: () => ((single = true), q),
-        single: () => ((single = true), q),
-        then: (resolve: (v: unknown) => void, reject?: (e: unknown) => void) =>
-          Promise.resolve({ data: single ? (out[0] ?? null) : out, error: null }).then(resolve, reject)
-      };
-      return q;
-    };
-    fromMock.mockImplementation((table: string) => fakeQuery(tables[table] ?? []));
+    mockTables(tables);
 
     const result: any = await getServerSideProps({
       query: { playerId: "8485406", season: "20242025" }
@@ -356,5 +368,177 @@ describe("player page cross-tab contract", () => {
     // 2 goals on 7 shots; the 2012 row's 3-for-3 would make it 5/10.
     expect(tabs.overview.shooting).toBe("28.6%");
     expect(tabs.trends.shooting).toBe("28.6%");
+  });
+});
+
+// The schedule and positive box-score keys are projected from the retained
+// season snapshot. Appearance provenance is recorded alongside the offline receipt.
+const season = 20262027;
+const dachId = 8481523;
+function dachTables() {
+  const games = dach.schedule.map(([id, date, homeTeamId, awayTeamId]) =>
+    ({ id: Number(id), date: String(date), homeTeamId, awayTeamId, seasonId: season, type: 2 })
+  );
+  const gameRow = (id: number, team: string, player: number) => {
+    const game = games.find(g => g.id === id)!;
+    return skaterRow(game.date, 0, 0, {
+      player_id: player, season_id: season, game_id: id, team_abbrev: team
+    });
+  };
+  return {
+    // The retained Montréal roster row was still open after the trade.
+    rosters: [{
+      playerId: dachId, seasonId: season, teamId: 8,
+      created_at: "2026-09-19T00:57:29.601322+00:00", ended_at: null as string | null
+    }],
+    players: [{ id: dachId, fullName: "Kirby Dach", position: "C", team_id: 17, sweater_number: 17 }],
+    seasons: [{ id: season, startDate: "2026-09-29", endDate: "2027-06-30" }],
+    // Distinct sentinel scoring totals catch accidental recomputation from the fixture log.
+    wgo_skater_stats_totals: [{ player_id: dachId, season: String(season), games_played: 25, goals: 6, assists: 8, points: 14 }],
+    wgo_skater_stats_playoffs: [] as Row[],
+    wgo_skater_stats: [
+      ...dach.montrealAppearances.map(id => gameRow(id, "MTL", dachId)),
+      ...dach.detroitAppearances.map(id => gameRow(id, "DET", dachId)),
+      ...dach.boxScores.map(([id, team]) => gameRow(Number(id), String(team), 999))
+    ],
+    games
+  };
+}
+
+async function readDach(tables = dachTables()) {
+  mockTables(tables);
+  // A game on the as-of date is upcoming. Freeze just after Nov 29 ET.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-30T12:00:00Z"));
+  try {
+    const result: any = await getServerSideProps({ query: { playerId: String(dachId), season: String(season) } } as any);
+    return result.props;
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+describe("traded player availability through the page reader", () => {
+  afterEach(cleanup);
+
+  it("counts Dach's eligible regular-season games by NHL game ID through Nov 29", async () => {
+    const props = await readDach();
+    const missed = props.missedGames.filter((g: any) => !g.isFuture && !g.isUnconfirmed);
+    const ids = missed.map((g: any) => g.gameId).sort();
+    renderPage(props);
+    const overview = screen.getByText(/of .* possible games/).textContent;
+    expect(screen.getByText("92.6%")).toBeTruthy();
+    openTab("Calendar");
+    const calendar = { played: valueBefore("Games Played"), missed: valueBefore("Missed Games") };
+
+    expect({ overview, calendar, ids }).toEqual({
+      overview: "25 of 27 possible games (2 missed)", calendar: { played: "25", missed: "2" },
+      ids: [2026020223, 2026020237]
+    });
+    expect(props.gameLog.map((g: any) => g.game_id).sort()).toEqual([...dach.montrealAppearances, ...dach.detroitAppearances].sort());
+    expect(props.gameLog.filter((g: any) => g.team_abbrev === "MTL")).toHaveLength(22);
+    expect(props.gameLog.filter((g: any) => g.team_abbrev === "DET")).toHaveLength(3);
+    expect(missed.every((g: any) => [g.homeTeamId, g.awayTeamId].includes(8))).toBe(true);
+    const markers = screen.getAllByLabelText(/: Missed game$/);
+    const tooltipIds = (cells: HTMLElement[]) => cells.map(cell => {
+      fireEvent.focus(cell);
+      const id = Number(valueAfter("Game ID:"));
+      fireEvent.blur(cell);
+      return id;
+    });
+    // Both the season activity graph and the monthly calendar expose the game ID.
+    expect(tooltipIds(markers.filter(cell => cell.getAttribute("role") === "img")).sort()).toEqual(ids);
+    expect(tooltipIds(markers.filter(cell => !cell.hasAttribute("role"))).sort()).toEqual(ids);
+    for (const preTrade of [2026020218, 2026020238]) {
+      expect(props.missedGames.map((g: any) => g.gameId)).not.toContain(preTrade);
+    }
+    const elapsed = [...props.gameLog.map((g: any) => g.game_id), ...ids];
+    const eligible = dach.schedule.filter(([, date, home, away]) => {
+      const team = String(date) < "2026-11-22" ? 8 : 17;
+      return String(date) <= "2026-11-29" && (home === team || away === team);
+    });
+    expect(elapsed.sort()).toEqual(eligible.map(([id]) => id).sort());
+    expect(eligible.filter(([, date]) => String(date) < "2026-11-22")).toHaveLength(24);
+    expect(eligible).toHaveLength(27);
+    expect(props.seasonTotals).toMatchObject([{ games_played: 25, goals: 6, assists: 8, points: 14 }]);
+  });
+
+  it("keeps an unresolved playoff ID and a preseason game out of regular-season availability", async () => {
+    const tables = dachTables();
+    const first = tables.wgo_skater_stats[0];
+    tables.games.push({ id: 9010, date: first.date, homeTeamId: 8, awayTeamId: 17, type: 1, seasonId: season });
+    tables.wgo_skater_stats_playoffs.push({ ...first, date: "2027-04-30", game_id: 9999, team_abbrev: null });
+    const { missedGames } = await readDach(tables);
+    expect(missedGames.filter((g: any) => !g.isFuture).map((g: any) => g.gameId)).toEqual([2026020223, 2026020237]);
+  });
+
+  it("preserves a single historical club and resolves legacy rows through a unique club/date game", async () => {
+    const tables = dachTables();
+    // The selected season is Montréal-only. The profile has since moved to Detroit.
+    tables.seasons[0].endDate = "2026-11-21";
+    tables.wgo_skater_stats = tables.wgo_skater_stats.filter(row => row.date <= "2026-11-21");
+    const legacy = tables.wgo_skater_stats.find(row => row.player_id === dachId)!;
+    delete legacy.game_id;
+    const props = await readDach(tables);
+    renderPage(props);
+    expect(screen.getByText("22 of 24 possible games (2 missed)")).toBeTruthy();
+    expect(props.missedGames.map((g: any) => g.gameId).sort()).toEqual([2026020223, 2026020237]);
+  });
+
+  it("keeps only the current club's future games even before its first appearance", async () => {
+    const tables = dachTables();
+    tables.wgo_skater_stats = tables.wgo_skater_stats.filter(row =>
+      row.player_id !== dachId || row.team_abbrev === "MTL");
+    const { missedGames } = await readDach(tables);
+    const upcoming = missedGames.filter((g: any) => g.isFuture).map((g: any) => g.gameId);
+    expect(upcoming).toEqual(tables.games.filter(g =>
+      g.date >= "2026-11-30" && [g.homeTeamId, g.awayTeamId].includes(17)
+    ).map(g => g.id));
+    expect(upcoming.length).toBeGreaterThan(0);
+    expect(missedGames.filter((g: any) => !g.isFuture).every((g: any) => g.date <= "2026-11-21")).toBe(true);
+  });
+
+  it("leaves availability unknown when an appearance ID belongs to the other same-day game", async () => {
+    const tables = dachTables();
+    const game = tables.wgo_skater_stats.find(g => g.player_id === dachId &&
+      tables.games.some(other => other.date === g.date && other.id !== g.game_id &&
+        [other.homeTeamId, other.awayTeamId].includes(17)))!;
+    game.game_id = tables.games.find(other => other.date === game.date && other.id !== game.game_id)!.id;
+    const props = await readDach(tables);
+    expect(props.missedGames).toBeNull();
+    renderPage(props);
+    expect(screen.getByText("25 games played (schedule unavailable)")).toBeTruthy();
+  });
+
+  it("needs a box score for the same team and game ID to mark a miss", async () => {
+    const tables = dachTables();
+    const box = tables.wgo_skater_stats.find(r => r.game_id === 2026020237 && r.team_abbrev === "MTL")!;
+    // Wrong game on the right date plus the right game for the opponent.
+    tables.wgo_skater_stats.push({ ...box, team_abbrev: "WPG" }, { ...box, games_played: 0 });
+    box.game_id = 2026020238;
+    const props = await readDach(tables);
+    expect(props.missedGames.find((g: any) => g.gameId === 2026020237)?.isUnconfirmed).toBe(true);
+    renderPage(props);
+    expect(screen.getByText("25 of 26 possible games (1 missed) · 1 awaiting box score")).toBeTruthy();
+    openTab("Calendar");
+    expect(valueBefore("Missed Games")).toBe("1");
+    expect(screen.queryByLabelText(/Nov 3, 2026: Missed game/)).toBeNull();
+  });
+
+  it.each([true, false])("resolves an inter-stint game only with uncontested dated membership (overlap %s)", async overlap => {
+    const tables = dachTables();
+    const probe = 9001;
+    tables.games.push({ id: probe, date: "2026-11-23", homeTeamId: 17, awayTeamId: 1, type: 2, seasonId: season });
+    tables.wgo_skater_stats.push(skaterRow("2026-11-23", 0, 1, {
+      player_id: 999, team_abbrev: "DET", game_id: probe, season_id: season
+    }));
+    tables.rosters = [
+      { playerId: dachId, seasonId: season, teamId: 8, created_at: "2026-09-19", ended_at: overlap ? "2026-11-25" : "2026-11-22" },
+      { playerId: dachId, seasonId: season, teamId: 17, created_at: "2026-11-21", ended_at: null }
+    ];
+    const { missedGames } = await readDach(tables);
+    const misses = missedGames.filter((g: any) => !g.isFuture && !g.isUnconfirmed).map((g: any) => g.gameId);
+    expect(misses.includes(probe)).toBe(!overlap);
+    expect(misses).not.toContain(2026020379); // Montréal played on that same date.
   });
 });

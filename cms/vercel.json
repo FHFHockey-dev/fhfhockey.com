@@ -1,5 +1,5 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "ignoreCommand": "p=$VERCEL_GIT_PREVIOUS_SHA;if [ -n \"$p\" ]&&git cat-file -e \"$p^{commit}\" 2>/dev/null;then git diff --quiet \"$p\" HEAD ./;elif [ -n \"$p\" ]&&git cat-file -e HEAD~1 2>/dev/null;then git diff --quiet HEAD~1 HEAD ./;else exit 1;fi",
+  "ignoreCommand": "f(){ git show HEAD:$1.sh 2>&-;};s=$(f sust-mirror||f forge-rso-build-gate)&&[ \"$s\" ]&&n=$(sh -c \"$s\" c)&&exit \"${n:-0}\";p=$VERCEL_GIT_PREVIOUS_SHA;[ \"$p\" ]||exit 1;git cat-file -e \"$p^{commit}\" 2>&-||p=HEAD~1;git diff --quiet \"$p\" HEAD -- .||exit 1",
   "rewrites": [{ "source": "/studio/:match*", "destination": "/:match*" }]
 }

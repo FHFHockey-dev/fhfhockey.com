@@ -6,7 +6,7 @@ import { withNhlOffSeasonSkip } from "lib/cron/nhlOffSeason";
 import { normalizeDependencyError } from "lib/cron/normalizeDependencyError";
 import { sanitizeCronDiagnostic } from "lib/cron/statsUpdateSafety";
 import { CronTimedResponse, withCronJobTiming } from "lib/cron/timingContract";
-import adminOnly from "utils/adminOnlyMiddleware";
+import adminOnly, { invokedByCron } from "utils/adminOnlyMiddleware";
 import { loadPlayersForSnapshot } from "lib/sustainability/windows";
 import {
   fetchSkillLeagueRef,
@@ -34,6 +34,7 @@ import {
   toSustainabilityDistributionSnapshotRows
 } from "lib/sustainability/distribution";
 import { loadActiveSustainabilityConfig } from "lib/sustainability/config";
+import { runNaturalScoreCyclePage } from "lib/sustainability/naturalScoreCycle";
 
 export async function rebuildScoreHandler(
   req: NextApiRequest,
@@ -47,18 +48,23 @@ export async function rebuildScoreHandler(
   // Failure receipts name the last phase that finished and whether score
   // writes began, so a 500 shows where it stopped and if rows may be partial.
   let lastCompletedPhase: string | null = null;
-  let scoreWritesStarted = false;
+  let scoreWritesStarted: boolean | null = false;
+  // Per-read timings from the score prerequisites; a failed read also names itself.
+  let prerequisiteTimingsMs: Record<string, number> | null = null;
   const finishPhase = (phase: string) => {
     const ended = Date.now();
     phaseTimingsMs[phase] = ended - phaseStarted;
     phaseStarted = ended;
     lastCompletedPhase = phase;
   };
-  const failureReceipt = (errorSource: "thrown" | "structured_dependency") => ({
+  const prerequisiteReads = ["player_baselines", "sustainability_priors", "sustainability_window_z"];
+  const failureReceipt = (errorSource: "thrown" | "structured_dependency", e?: any) => ({
     error_source: errorSource,
     last_completed_phase: lastCompletedPhase,
     score_writes_started: scoreWritesStarted,
     phase_timings_ms: phaseTimingsMs,
+    prerequisite_read: prerequisiteReads.includes(e?.prerequisite_read) ? e.prerequisite_read : null,
+    prerequisite_timings_ms: e?.prerequisite_timings_ms ?? prerequisiteTimingsMs,
   });
   // Short, scrubbed identifiers only: a PostgREST error can arrive with an
   // empty message and only its code to say what failed.
@@ -89,6 +95,27 @@ export async function rebuildScoreHandler(
       req.query.runAll === "true" ||
       req.query.run_all === "1" ||
       req.query.run_all === "true";
+
+    if (snapshot === process.env.SUSTAINABILITY_QUALIFICATION_DATE) {
+      const release = process.env.VERCEL_GIT_COMMIT_SHA;
+      const cronQuery = Object.keys(req.query).every(key => ["season", "limit", "offset"].includes(key));
+      if (process.env.VERCEL_ENV !== "production" || !release || !/^[0-9a-f]{40}$/.test(release)
+          || !cronQuery || req.method !== "GET" || req.headers?.["user-agent"] !== "vercel-cron/1.0"
+          || !invokedByCron(req.headers?.authorization ?? "") || req.query.season !== "current"
+          || req.query.limit !== "250" || req.query.offset !== String(offset) || ![0, 250, 500, 750].includes(offset)) {
+        return res.status(409).json(withTiming({ success: false, message: "Qualification requires its scheduled score page" }));
+      }
+      const receipt = await runNaturalScoreCyclePage({
+        client: supabase, snapshot, season, offset, release,
+        onWriteAttempt: () => { scoreWritesStarted = null; },
+        onPageRecorded: (written) => {
+          scoreWritesStarted = written > 0;
+          finishPhase("qualification_page_recorded");
+        },
+      });
+      finishPhase("qualification_complete");
+      return res.status(receipt.success ? 200 : 409).json(withTiming({ ...receipt, phase_timings_ms: phaseTimingsMs }));
+    }
 
     const { ids, posMap } = await loadPlayersForSnapshot(snapshot);
     finishPhase("load_players");
@@ -129,7 +156,7 @@ export async function rebuildScoreHandler(
         }),
       );
     }
-    await assertScorePrerequisites(season, snapshot);
+    prerequisiteTimingsMs = { ...(await assertScorePrerequisites(season, snapshot)) };
     finishPhase("prerequisites");
     const activeConfig = await loadActiveSustainabilityConfig(supabase);
     finishPhase("active_config");
@@ -285,6 +312,7 @@ export async function rebuildScoreHandler(
       distribution_snapshot: distributionSnapshot,
       distribution_snapshots_persisted: persistedDistributionSnapshots,
       phase_timings_ms: phaseTimingsMs,
+      prerequisite_timings_ms: prerequisiteTimingsMs,
     });
     return res.status(200).json(
       withTiming({
@@ -309,6 +337,7 @@ export async function rebuildScoreHandler(
         distribution_snapshot: distributionSnapshot,
         distribution_snapshots_persisted: persistedDistributionSnapshots,
         phase_timings_ms: phaseTimingsMs,
+        prerequisite_timings_ms: prerequisiteTimingsMs,
         batches_processed: batchOffsets.length,
         sample: rows.slice(0, 5),
         duration_s,
@@ -329,12 +358,12 @@ export async function rebuildScoreHandler(
             detail: e.issue.detail,
             htmlLike: false,
           },
-          ...failureReceipt("structured_dependency"),
+          ...failureReceipt("structured_dependency", e),
         }),
       );
     }
     const dependencyError = normalizeDependencyError(e);
-    const receipt = { ...failureReceipt("thrown"), ...errorIdentity(e) };
+    const receipt = { ...failureReceipt("thrown", e), ...errorIdentity(e) };
     console.error("rebuild-score error", {
       message: dependencyError.message,
       classification: dependencyError.classification,
@@ -343,6 +372,7 @@ export async function rebuildScoreHandler(
       error_message_empty: receipt.error_message_empty,
       last_completed_phase: receipt.last_completed_phase,
       score_writes_started: receipt.score_writes_started,
+      prerequisite_read: receipt.prerequisite_read,
     });
     return res.status(500).json(
       withTiming({

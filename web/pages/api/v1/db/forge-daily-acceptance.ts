@@ -53,8 +53,6 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
     // Readers last and one at a time, as the local check does.
     const startChart = await getJson(`${SITE}/api/v1/start-chart?date=${runDate}`, 30000);
     const dailyRso = await getJson(`${SITE}/api/v1/roster-schedule-optimizer/data?seasonId=20262027&startDate=${runDate}&endDate=${runDate}`, 30000);
-    const pairs = new Map<string, { run_id: string; game_id: number }>();
-    for (const row of playerRows) pairs.set(`${row.run_id}:${row.game_id}`, { run_id: String(row.run_id), game_id: Number(row.game_id) });
     const result = evaluateDailyAcceptance({
       scheduleRun: scheduleRun.status === 200 ? scheduleRun.body : null,
       scheduleSource: scheduleSource.status === 200 ? scheduleSource.body : null,
@@ -63,7 +61,7 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
         verifiedOffDates: row.nst?.verifiedOffDates ?? null, missingScheduleDates: row.nst?.missingScheduleDates ?? null,
         planned: row.nst?.plannedRequestCount ?? null, networkAttempts: row.nst?.networkAttempts ?? null })),
       runs: (runs as any[]).map(row => ({ run_id: row.run_id, status: row.status, git_sha: row.git_sha, created_at: row.created_at, scope: row.scope })),
-      playerRowKeys: [...pairs.values()],
+      playerRowKeys: playerRows,
       startChart: startChart.body, dailyRso: dailyRso.body, startChartHttp: startChart.status, dailyRsoHttp: dailyRso.status,
     }, runDate, sourceDate, kind as DailyAcceptanceKind);
     return res.status(result.pass ? 200 : 422).json({

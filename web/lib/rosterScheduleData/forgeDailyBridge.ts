@@ -5,6 +5,8 @@ import { buildSkaterModeledHeadTotals, resolveSkaterPkBasis } from "lib/projecti
 import { excludeOffReleaseRuns, restrictRunsToHorizon } from "lib/projections/releasedRunFence";
 import { forgeRunScopedGameIds, keepRowsOfServingRun, loadExternalInputProof, RUN_SCOPE_COLUMNS, runProofDiagnostics, selectRunsByGame,
   type RunsByGame } from "lib/projections/externalInputProof";
+import { timestampMicros } from "lib/projections/evidenceTime";
+import { formatMicros } from "lib/projections/pregameCapture/time";
 import { forgeReservePassEnabled } from "lib/projections/reserveProjections";
 import { computeTeamStrengthContextAdjustment } from "lib/projections/calculators/team-context-adjustments";
 import { computeSkaterRestScheduleAdjustments } from "lib/projections/calculators/skater-adjustments";
@@ -17,7 +19,7 @@ import { abortableReads, concurrentPages, pages, withinDeadline } from "./planni
 import { bridgeAllowedUses, bridgeWireRowBytes, FORGE_DAILY_BRIDGE_VERSION, jsonUtf8Bytes, isReserveLine, RESERVE_FORECAST_NOTES, reserveAppearanceProbability, reserveCodeOf, type BridgeRunProof, type ReserveCode } from "./bridgeForecastWire";
 
 type Row = Record<string, any>;
-type Run = { runId: string; asOfDate: string; issuedAt: string; gitSha: string | null; proof: BridgeRunProof | null };
+type Run = { runId: string; asOfDate: string; orderKey: string; issuedAt: string; gitSha: string | null; proof: BridgeRunProof | null };
 
 /** Interim RSO source until native forecasts are activated (TJ, 2026-10-19). Each player's
  * latest FORGE v2 daily projection stands in for his remaining games in the planning window. */
@@ -382,16 +384,19 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
   expandedByteBudget = inputs.reserves === undefined ? FORGE_DAILY_BRIDGE_EXPANDED_BYTE_BUDGET : FORGE_RESERVE_EXPANDED_BYTE_BUDGET): ForgeDailyBridgeResult {
   const runs = new Map<string, Run>();
   let withheldRuns = 0;
-  for (const row of inputs.runs) if (typeof row.run_id === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.as_of_date)
-    && Date.parse(row.created_at) <= now.getTime()) {
+  const observation = BigInt(now.getTime()) * BigInt(1000);
+  for (const row of inputs.runs) {
+    const clock = timestampMicros(row.created_at);
+    if (typeof row.run_id !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.as_of_date) || clock === null || clock > observation) continue;
     if (row.external_input_proven !== true) { withheldRuns++; continue; }
+    const instant = formatMicros(clock);
     runs.set(row.run_id, { runId: row.run_id, asOfDate: row.as_of_date,
-      issuedAt: new Date(row.created_at).toISOString(), gitSha: row.git_sha ?? null, proof: row.proof ?? null });
+      orderKey: row.as_of_date + "|" + instant, issuedAt: instant.replace(/(\.\d{3})000Z$/, "$1Z"), gitSha: row.git_sha ?? null, proof: row.proof ?? null });
   }
   if (!runs.size) return { forecasts: [], teamWins: [], runProofs: [], limitations: [withheldRuns
     ? `Interim FORGE projections: no FORGE run in the last week can prove it excluded third-party fantasy projections (${withheldRuns} withheld), so planning is schedule-only.`
     : "Interim FORGE projections: no successful FORGE run in the last week, so planning is schedule-only."] };
-  const order = (row: Row) => `${row.as_of_date}|${runs.get(row.run_id)!.issuedAt}`;
+  const order = (row: Row) => runs.get(row.run_id)!.orderKey;
   const latest = <K>(rows: Row[], key: (row: Row) => K) => {
     const result = new Map<K, Row>();
     for (const row of rows) { const previous = result.get(key(row)); if (!previous || order(row) > order(previous)) result.set(key(row), row); }
@@ -402,7 +407,7 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
   const servingByDate = new Map<string, RunsByGame>();
   for (const date of new Set([...runs.values()].map(run => run.asOfDate))) servingByDate.set(date, selectRunsByGame(inputs.runs
     .filter(row => runs.has(row.run_id) && row.as_of_date === date)
-    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || String(a.run_id).localeCompare(String(b.run_id)))
+    .sort((a, b) => order(b).localeCompare(order(a)) || String(a.run_id).localeCompare(String(b.run_id)))
     .map(row => ({ run_id: row.run_id as string, execution_scope: row.execution_scope, scope_key: row.scope_key }))));
   const servingRows = (rows: Row[]) => [...servingByDate].flatMap(([date, serving]) =>
     keepRowsOfServingRun(rows.filter(row => runs.get(row.run_id)?.asOfDate === date), serving));
@@ -911,7 +916,11 @@ export async function loadForgeDailyBridgeForecasts(db: SupabaseClient<any>, pla
   const runRows = await timed("runs", () => pages(() => restrictRunsToHorizon(excludeOffReleaseRuns(db.from("forge_runs").select(`run_id,as_of_date,created_at,git_sha,${RUN_SCOPE_COLUMNS}`, { count: "exact" })
     .eq("status", "succeeded"))).gte("as_of_date", from).lte("as_of_date", to)
     .order("as_of_date", { ascending: false }).order("created_at", { ascending: false }).order("run_id"), readDeadline, 500, row => row.run_id));
-  const issued = runRows.filter(row => Date.parse(row.created_at) <= now.getTime());
+  const observation = BigInt(now.getTime()) * BigInt(1000);
+  const issued = runRows.filter(row => {
+    const clock = timestampMicros(row.created_at);
+    return clock !== null && clock <= observation;
+  });
   // The proof and board-evidence readers take a client, not a signal: their queries carry the deadline's signal instead.
   const proof = issued.length ? await timed("proof", () => withinDeadline(readDeadline,
     signal => loadExternalInputProof(abortableReads(db, signal), issued.map(row => row.run_id)))) : new Map();

@@ -1033,8 +1033,6 @@ export type RollingPlayerRunSummary = {
   identityRefusals?: Array<{ playerId: number; gameDate: string; wgoGameId: number | null; reason: RollingGameIdentityReason }>;
 };
 
-const cachedPowerPlayCombos = new Map<string, PowerPlayCombinationRow>();
-const cachedLineCombosByGame = new Map<number, LineCombinationRow[]>();
 
 function getPowerPlayCacheKey(playerId: number, gameId: number): string {
   return `${playerId}:${gameId}`;
@@ -3277,9 +3275,8 @@ async function fetchPowerPlayCombinations(
   if (gameIds.length === 0) return [];
   const rows: PowerPlayCombinationRow[] = [];
   const chunkSize = 100;
-  const missing = gameIds.filter(
-    (id) => !cachedPowerPlayCombos.has(getPowerPlayCacheKey(playerId, id))
-  );
+  const cachedPowerPlayCombos = new Map<string, PowerPlayCombinationRow>();
+  const missing = [...new Set(gameIds)];
   for (let i = 0; i < missing.length; i += chunkSize) {
     const chunk = missing.slice(i, i + chunkSize);
     const data = await executeWithRetry<PowerPlayCombinationRow[]>(
@@ -3322,7 +3319,8 @@ async function fetchServedPpClocks(gameIds: number[]): Promise<Map<string, PpTea
 }
 
 async function fetchLineCombinations(
-  gameIds: number[]
+  gameIds: number[],
+  cachedLineCombosByGame = new Map<number, LineCombinationRow[]>()
 ): Promise<LineCombinationRow[]> {
   if (gameIds.length === 0) return [];
   const rows: LineCombinationRow[] = [];
@@ -3694,7 +3692,8 @@ async function processPlayer(
   ledger: TeamGameLedger,
   knownGameIds: Set<number>,
   canonicalGames: GameRow[],
-  options: FetchOptions
+  options: FetchOptions,
+  lineCache?: Map<number, LineCombinationRow[]>
 ): Promise<ProcessPlayerResult> {
   const historyReadOptions = buildPlayerHistoryReadOptions(options);
   const canonicalGameById = new Map(canonicalGames.map((game) => [game.id, game]));
@@ -3721,7 +3720,7 @@ async function processPlayer(
     .filter((id): id is number => typeof id === "number");
   const ppRows = await fetchPowerPlayCombinations(playerId, gameIds);
   const ppClocks = await fetchServedPpClocks(gameIds);
-  const lineRows = await fetchLineCombinations(gameIds);
+  const lineRows = await fetchLineCombinations(gameIds, lineCache);
 
   const outputs: any[] = [];
   const diagnostics: PlayerProcessingDiagnostics = {
@@ -4670,13 +4669,16 @@ async function runMain(
   };
   // Runs one claimed player to completion. Throws RollingInFlightDeadlineError
   // (from a phase check or a retry that ran out of time) to abandon it.
+  // Players in one recompute share game reads. The next run sees corrections and late rows.
+  const lineCache = new Map<number, LineCombinationRow[]>();
   const processClaimedPlayer = async (playerId: number) => {
         const { rows, diagnostics } = await processPlayer(
           playerId,
           ledger,
           knownGameIds,
           games,
-          options
+          options,
+          lineCache
         );
         coverageWarnings += diagnostics.coverageWarningCount;
         suspiciousOutputWarnings += diagnostics.suspiciousOutputCount;
@@ -4909,6 +4911,8 @@ async function runMain(
 }
 
 export const __testables = {
+  fetchLineCombinations,
+  fetchPowerPlayCombinations,
   rollingIdentityDecision,
   fetchCounts,
   fetchGames,

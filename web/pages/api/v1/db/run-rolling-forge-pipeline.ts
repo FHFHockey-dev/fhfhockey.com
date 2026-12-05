@@ -1140,10 +1140,30 @@ async function runStage(args: {
           ...(cursor != null ? { resumeFrom: String(cursor) } : {})
         });
         steps.push(step);
-        if (step.status === "failed") break;
         const summary = (step.summary as Record<string, any> | null)?.runSummary as
           | Record<string, any>
           | undefined;
+        // After dispatch, a missing result cannot distinguish a failed write from a lost reply.
+        if (args.persistRollingCursor && step.statusCode !== 0 && !step.requiresReview) {
+          const body = step.summary as Record<string, any> | null;
+          const next = summary?.nextResumeFrom;
+          const left = summary?.remainingPlayerCount;
+          const finished = step.statusCode === 200 && body?.success === true &&
+            summary?.stoppedReason === "complete" && left === 0 && next === null;
+          const more = Number.isSafeInteger(left) && left > 0;
+          const advanced = Number.isSafeInteger(next) && next > (cursor ?? 0);
+          const chunk = step.statusCode === 200 && body?.success === true &&
+            summary?.stoppedReason === "max_players" && more && advanced;
+          const budget = step.status === "partial" && summary?.stoppedReason === "runtime_budget" &&
+            more && body?.resume?.nextResumeFrom === next && (advanced || next === cursor);
+          if (body?.finalAudit?.status !== "persisted" || !(finished || chunk || budget) ||
+              body?.identityRefusals?.length || summary?.identityRefusals?.length) {
+            step.status = "failed";
+            step.requiresReview = STAGE_HANDOFF_UNCONFIRMED;
+            step.reason = "The dispatched rolling chunk did not return a consistent completion or continuation. Inspect durable rows before retrying.";
+          }
+        }
+        if (step.status === "failed") break;
         const processedPlayers = readNumeric(summary?.processedPlayers) ?? 0;
         if (processedPlayers > 0) {
           msPerPlayer = Math.max(1, step.durationMs / processedPlayers);
@@ -1155,8 +1175,10 @@ async function runStage(args: {
             try {
               await args.persistRollingCursor(next);
             } catch (error) {
-              // The chunk's rows are written; only the stored cursor lags.
-              step.reason = `Cursor ${next} not stored: ${errorMessage(error)}`;
+              step.status = "failed";
+              step.requiresReview = STAGE_HANDOFF_UNCONFIRMED;
+              step.reason = `Could not confirm rolling cursor ${next}: ${errorMessage(error)}`;
+              break;
             }
           }
         }
@@ -1550,7 +1572,7 @@ async function runResumablePipeline(args: {
     }
     if (state?.status === "failed" && ROLLING_FORGE_REVIEW_HOLD_CODES.includes(state.lastError ?? "")) {
       stageResults.push(notRunStage(stage, "failed", state.lastError === STAGE_HANDOFF_UNCONFIRMED
-        ? "A child step was abandoned at the deadline and may still have written; manual review is required before retrying."
+        ? "A child step may have written without a confirmed handoff; manual review is required before retrying."
         : "Persistence is unconfirmed; manual review is required before retrying.", true));
       termination = {
         state: "stopped_on_blocking_failure", resumeRequired: false, nextStartDate: null,

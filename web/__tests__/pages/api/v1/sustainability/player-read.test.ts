@@ -208,7 +208,7 @@ describe("sustainability read routes", () => {
     expect(authorized.headers["Cache-Control"]).toBe("private, no-store");
     expect(leaderboardReadMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        client: { authorized: true },
+        client: { publicRead: true },
         options: expect.objectContaining({ includeComponents: true })
       })
     );

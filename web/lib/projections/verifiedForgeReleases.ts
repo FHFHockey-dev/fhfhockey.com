@@ -275,6 +275,22 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "November 26 shift corroboration on d2a484e74: a non-empty shiftcharts feed whose only defects are clock/duration mismatch rows (covered, or for a player with boxscore TOI 00:00) and exact duplicate intervals is stored as the strict htmlreports envelope when the HTML report and boxscore corroborate it, by both shift writers (new nhlShiftCorroboration.mjs). The verifier found no excluded projection inputs in the 245-module producer closure.",
   },
+  {
+    closureSha256: "16a9dd31fafccf645f77e36c85ea0e316ecf7fd239ffba88195f2dd26079d11e",
+    commit: "d9232374cc0cf42e840fce336ffbd4b5b9df5a4b",
+    receipt: "tasks/artifacts/projection-table-audit-2026-10-26/release-verification/d9232374cc0cf42e840fce336ffbd4b5b9df5a4b.json",
+    receiptSha256: "a5a6205fcdc3da43b8525eeede6949eccf40292ac4f8a7c1272224ef7fe0f065",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "Daily FORGE rolling recompute and WGO readiness fixes. The verifier found no excluded inputs in the 245-module producer closure.",
+  },
+  {
+    closureSha256: "04f996f87f9c497ef182aec815269280e2ab46b46042a626c4f55b5874e1504d",
+    commit: "7f0b1cd836fcbcce7e579fb110c0fbc63be08e6d",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/7f0b1cd836fcbcce7e579fb110c0fbc63be08e6d.json",
+    receiptSha256: "d258ef200cd911d59404dcf1368a36f410a0037b1038d57ca86f3344cc4ec0c9",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "Post-S2G release on 023b3ed1: FORGE D4 (an empty derived-v2 queue reports an intentional skip, af96c06c2) with D3, BLSH dispatch attribution, the WiGO pilot route and the Window Z index migration. The verifier found no excluded projection inputs in the 245-module producer closure.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
