@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { claimRankingDispatch, latestRankingPublicationCutoff, recordRankingDispatch, withManualRankingDispatch } from "./publicationDispatchLedger";
+import {
+  claimRankingDispatch, latestRankingPublicationCutoff, readAtomicRankingPairState, recordRankingDispatch, withManualRankingDispatch,
+} from "./publicationDispatchLedger";
 
 const args = { mode: "manual_rankings", season: 20262027, strength: "5v5", touchesPublishedScope: true, dates: ["2026-11-14","2026-11-15"] } as const;
 const claim = { outcome: "claimed", id: "owner", priorCutoff: "2026-11-13" };
@@ -61,4 +63,27 @@ it("preserves the manual writer outside the K1 season", async () => {
   }, publish);
   expect(publish).toHaveBeenCalledOnce();
   expect(rpc).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["an empty table", { data: [], error: null }, "ready"],
+  ["a staged claim", { data: [{ dispatch_id: "x" }], error: null }, "ready"],
+  ["the absent table, PostgREST (before 20261201150000 or after its rollback)", { data: null, error: { code: "PGRST205", message: "missing" } }, "absent"],
+  ["the absent relation", { data: null, error: { code: "42P01", message: "missing" } }, "absent"],
+  ["a timeout", { data: null, error: { code: "57014", message: "timeout" } }, "unreadable"],
+  ["an error without a code", { data: null, error: { message: "fetch failed" } }, "unreadable"],
+  ["a non-array answer", { data: null, error: null }, "unreadable"],
+])("opens the atomic pair path only on a successful read of ranking_pair_stages: %s", async (_label, answer, state) => {
+  const limit = vi.fn().mockResolvedValue(answer);
+  const select = vi.fn(() => ({ limit }));
+  const from = vi.fn(() => ({ select }));
+  expect(await readAtomicRankingPairState({ from } as any)).toBe(state);
+  expect(from).toHaveBeenCalledWith("ranking_pair_stages");
+  expect(select).toHaveBeenCalledWith("dispatch_id");
+  expect(limit).toHaveBeenCalledWith(1);
+});
+
+it("keeps the atomic pair path shut when the read throws", async () => {
+  const from = vi.fn(() => { throw new Error("fetch failed"); });
+  expect(await readAtomicRankingPairState({ from } as any)).toBe("unreadable");
 });

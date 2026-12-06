@@ -380,6 +380,24 @@ export type RollingPlayerDryRunBatch = {
   supportRows: ReadonlyArray<RollingPlayerMetricSupportPayloadRow>;
 };
 
+/**
+ * Who is writing rolling rows. Sent to PostgREST as `x-fhfh-rolling-writer`
+ * (with `x-fhfh-run-id`) so the stamp-integrity triggers can tell receipt-bearing
+ * writes (`daily`, `scoped_repair`), which always stamp, from the rest, which
+ * keep the old stamp when a row's values are unchanged.
+ */
+export type RollingWriterTag = "daily" | "scoped_repair" | "maintenance" | "manual";
+
+export interface RollingWriter {
+  tag: RollingWriterTag;
+  runId: string;
+}
+
+export function rollingWriterHeaders(writer: RollingWriter | undefined): Record<string, string> {
+  const resolved = writer ?? { tag: "manual" as const, runId: "unspecified" };
+  return { "x-fhfh-rolling-writer": resolved.tag, "x-fhfh-run-id": resolved.runId };
+}
+
 export interface FetchOptions {
   playerId?: number;
   season?: number;
@@ -411,6 +429,8 @@ export interface FetchOptions {
    * is the last player of the contiguous completed prefix, so they are redone.
    */
   abortInFlightAtMs?: number;
+  /** Writer tag for the stamp-integrity triggers; absent means `manual`. */
+  writer?: RollingWriter;
 }
 
 type RollingUpsertRow = Record<string, unknown>;
@@ -695,7 +715,8 @@ function summarizeUpsertBatch(batch: RollingUpsertRow[]) {
 
 async function postPostgrestUpsert(
   url: string,
-  batch: Array<Record<string, unknown>>
+  batch: Array<Record<string, unknown>>,
+  writer?: RollingWriter
 ): Promise<void> {
   const response = await fetch(url, {
     method: "POST",
@@ -703,7 +724,8 @@ async function postPostgrestUpsert(
       apikey: supabaseServiceRoleKey,
       Authorization: `Bearer ${supabaseServiceRoleKey}`,
       "Content-Type": "application/json",
-      Prefer: "resolution=merge-duplicates,return=minimal"
+      Prefer: "resolution=merge-duplicates,return=minimal",
+      ...rollingWriterHeaders(writer)
     },
     body: JSON.stringify(batch)
   });
@@ -752,12 +774,13 @@ function isStatementTimeoutError(error: unknown): boolean {
 async function postPostgrestUpsertWithAdaptiveSplit(
   url: string,
   batch: Array<Record<string, unknown>>,
-  label: string
+  label: string,
+  writer?: RollingWriter
 ): Promise<void> {
   if (batch.length === 0) return;
 
   try {
-    await postPostgrestUpsert(url, batch);
+    await postPostgrestUpsert(url, batch, writer);
     return;
   } catch (error) {
     if (!isStatementTimeoutError(error) || batch.length === 1) {
@@ -777,13 +800,14 @@ async function postPostgrestUpsertWithAdaptiveSplit(
         error: getErrorMessage(error)
       })
     );
-    await postPostgrestUpsertWithAdaptiveSplit(url, firstHalf, label);
-    await postPostgrestUpsertWithAdaptiveSplit(url, secondHalf, label);
+    await postPostgrestUpsertWithAdaptiveSplit(url, firstHalf, label, writer);
+    await postPostgrestUpsertWithAdaptiveSplit(url, secondHalf, label, writer);
   }
 }
 
 async function upsertRollingPlayerMetricsBatch(
-  batch: RollingUpsertRow[]
+  batch: RollingUpsertRow[],
+  writer?: RollingWriter
 ): Promise<void> {
   const { rankingRows, supportRows } =
     splitRollingUpsertBatchForDurableStorage(batch);
@@ -795,14 +819,16 @@ async function upsertRollingPlayerMetricsBatch(
     await postPostgrestUpsertWithAdaptiveSplit(
       rollingPlayerMetricSupportRestUrl,
       supportRows.map((row) => ({ ...row, updated_at: updatedAt })),
-      "rolling_player_metric_support_payloads"
+      "rolling_player_metric_support_payloads",
+      writer
     );
   }
 
   await postPostgrestUpsertWithAdaptiveSplit(
     rollingPlayerMetricsRestUrl,
     rankingRows.map((row) => ({ ...row, updated_at: updatedAt })),
-    "rolling_player_game_metrics"
+    "rolling_player_game_metrics",
+    writer
   );
 }
 
@@ -4757,7 +4783,8 @@ async function runMain(
                     `upsert player:${playerId} batch:${batchNumber}/${totalBatches}`,
                     async () => {
                       await upsertRollingPlayerMetricsBatch(
-                        batch as RollingUpsertRow[]
+                        batch as RollingUpsertRow[],
+                        options.writer
                       );
                     }
                   )

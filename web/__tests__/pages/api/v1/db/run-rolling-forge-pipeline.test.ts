@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withCronJobAudit } from "lib/cron/withCronJobAudit";
 import { persistManualCronAudit, withManualCronAuditResponse } from "lib/cron/manualCronAudit";
+import { assessRollingForgeCarryForward } from "lib/rollingForgePipelineRunState";
 
 vi.mock("utils/adminOnlyMiddleware", () => ({
   default: (handler: any) => handler,
@@ -468,6 +469,8 @@ describe("/api/v1/db/run-rolling-forge-pipeline", () => {
       fastMode: "true",
       executionProfile: "daily_incremental"
     });
+    // The dated daily recompute is the receipt-bearing writer for the stamp-integrity triggers.
+    expect(updateRollingPlayerAveragesMock.mock.calls[0]?.[0]?.headers).toMatchObject({ "x-fhfh-rolling-writer": "daily" });
     expect(ingestProjectionInputsMock.mock.calls[0]?.[0]?.query).toMatchObject({
       startDate: "2026-02-28",
       endDate: "2026-03-14"
@@ -757,6 +760,7 @@ describe("/api/v1/db/run-rolling-forge-pipeline", () => {
       fastMode: "true",
       executionProfile: "overnight"
     });
+    expect(updateRollingPlayerAveragesMock.mock.calls[0]?.[0]?.headers).toMatchObject({ "x-fhfh-rolling-writer": "daily" });
     expect(res.body).toMatchObject({
       mode: "overnight",
       runtimeBudget: {
@@ -1000,6 +1004,100 @@ describe("/api/v1/db/run-rolling-forge-pipeline", () => {
       });
       expect(updateGamesMock).toHaveBeenCalledTimes(1);
       expect(runProjectionV2Mock).toHaveBeenCalledTimes(2);
+    });
+
+    describe("carry-forward of the previous day's source stages (K1 E-R1b, 2026-12-01 stall)", () => {
+      const priorKey = "daily_incremental:2026-10-18";
+      const seedPrior = (operation: string, row: Record<string, unknown>) =>
+        pipelineStateRows.set(`rolling_forge_pipeline|${priorKey}|${operation}`, {
+          pipeline_key: "rolling_forge_pipeline", scope_key: priorKey, operation_key: operation, revision: 2,
+          status: "complete", cursor_game_id: null, cursor_date: "2026-10-18", range_start_date: "2026-10-18",
+          range_end_date: "2026-10-18", lease_owner: null, lease_expires_at: null, last_error: null,
+          updated_at: "2026-10-18T10:55:30.000Z", ...row
+        });
+      const scopeOps = (scope: string) => [...pipelineStateRows.values()]
+        .filter(row => row.scope_key === scope && !String(row.operation_key).includes(":")).map(row => row.operation_key).sort();
+
+      it("resumes a stage handed off at the previous day's last slot, source stages only, then runs today", async () => {
+        seedPrior("core_entity_freshness", {});
+        seedPrior("upstream_skater_sources", { status: "failed", last_error: "stage_handoff" });
+
+        const first = await invokeScheduled("2026-10-19T10:05:00.000Z");
+        expect(first.body.carryForward).toMatchObject({ scopeKey: priorKey, status: "resume", stageId: "upstream_skater_sources" });
+        expect(first.body.termination).toMatchObject({ state: "continuation_required", resumeRequired: true,
+          runKey: "daily_incremental:2026-10-19", reason: "carry_forward", stagesRun: 0 });
+        // The previous day's source date is Oct 17.
+        expect(updateNstGamelogMock.mock.calls[0]?.[0]?.query).toMatchObject({ startDate: "2026-10-17", endDate: "2026-10-17" });
+        expect(updateRollingPlayerAveragesMock.mock.calls[0]?.[0]?.query).toMatchObject({ startDate: "2026-10-17", endDate: "2026-10-17" });
+        // No projection or downstream work for a past day, and today's scope has not started.
+        expect(ingestProjectionInputsMock).not.toHaveBeenCalled();
+        expect(runProjectionV2Mock).not.toHaveBeenCalled();
+        expect(scopeOps(priorKey)).toEqual(["contextual_builders", "core_entity_freshness", "rolling_player_recompute", "upstream_skater_sources"]);
+        expect(scopeOps("daily_incremental:2026-10-19")).toEqual([]);
+        expect(first.body.carryForward.termination).toMatchObject({ state: "completed", runKey: priorKey });
+
+        // The next slot finds the previous day complete and runs today's scope.
+        const second = await invokeScheduled("2026-10-19T10:10:00.000Z");
+        expect(second.body.carryForward).toMatchObject({ scopeKey: priorKey, status: "not_needed" });
+        expect(second.body.carryForward.termination).toBeUndefined();
+        expect(second.body.termination).toMatchObject({ state: "completed", runKey: "daily_incremental:2026-10-19" });
+        expect(updateNstGamelogMock.mock.calls.at(-1)?.[0]?.query).toMatchObject({ startDate: "2026-10-18", endDate: "2026-10-18" });
+      });
+
+      it.each([
+        ["a review hold", { status: "failed", last_error: "nst_persistence_unconfirmed" }, "held"],
+        ["exhausted attempts", { status: "failed", last_error: "stage_failed:attempt-2" }, "held"],
+        ["an unacknowledged expired lease (review-only stage)", { status: "running", lease_owner: "dead", lease_expires_at: "2026-10-18T10:59:00.000Z" }, "held"],
+        ["a live lease held by another invocation", { status: "running", lease_owner: "other", lease_expires_at: "2026-10-19T10:09:00.000Z" }, "running"]
+      ])("leaves the previous day alone on %s and runs today", async (_label, row, status) => {
+        seedPrior("core_entity_freshness", {});
+        seedPrior("upstream_skater_sources", row);
+        const res = await invokeScheduled("2026-10-19T10:05:00.000Z");
+        expect(res.body.carryForward).toMatchObject({ scopeKey: priorKey, status, stageId: "upstream_skater_sources" });
+        expect(res.body.carryForward.termination).toBeUndefined();
+        expect(updateNstGamelogMock.mock.calls.every((call: any[]) => call[0].query.startDate === "2026-10-18")).toBe(true);
+        expect(pipelineStateRows.get(`rolling_forge_pipeline|${priorKey}|upstream_skater_sources`)).toMatchObject(row);
+        expect(res.body.termination.runKey).toBe("daily_incremental:2026-10-19");
+      });
+
+      it.each([
+        ["10:15Z, the last slot before the cut-off", "2026-10-19T10:15:00.000Z", "resume"],
+        ["10:20Z, the cut-off", "2026-10-19T10:20:00.000Z", "cutoff"],
+        ["10:55Z, the last daily slot", "2026-10-19T10:55:00.000Z", "cutoff"],
+      ])("caps carry-forward at the first three daily slots (F-7): %s", async (_label, at, status) => {
+        seedPrior("core_entity_freshness", {});
+        seedPrior("upstream_skater_sources", { status: "failed", last_error: "stage_handoff" });
+        const res = await invokeScheduled(at);
+        expect(res.body.carryForward).toMatchObject({ scopeKey: priorKey, status, stageId: "upstream_skater_sources" });
+        if (status === "resume") {
+          expect(res.body.termination).toMatchObject({ reason: "carry_forward", stagesRun: 0 });
+          return;
+        }
+        // Past the cut-off the previous day is reported and left alone; today runs as on R'.
+        expect(res.body.carryForward.detail).toContain("Backfill 2026-10-18 explicitly");
+        expect(res.body.carryForward.termination).toBeUndefined();
+        expect(pipelineStateRows.get(`rolling_forge_pipeline|${priorKey}|upstream_skater_sources`))
+          .toMatchObject({ status: "failed", last_error: "stage_handoff" });
+        expect(updateNstGamelogMock.mock.calls.every((call: any[]) => call[0].query.startDate === "2026-10-18")).toBe(true);
+        expect(res.body.termination.runKey).toBe("daily_incremental:2026-10-19");
+      });
+
+      it("reports a previous day that never started instead of backfilling it", async () => {
+        const res = await invokeScheduled("2026-10-19T10:05:00.000Z");
+        expect(res.body.carryForward).toMatchObject({ scopeKey: priorKey, status: "not_started" });
+        expect(scopeOps(priorKey)).toEqual([]);
+      });
+
+      it("counts a failed carry-forward against the previous day's attempt limit, so it stops after two", async () => {
+        seedPrior("core_entity_freshness", {});
+        seedPrior("upstream_skater_sources", { status: "failed", last_error: "stage_failed:attempt-1" });
+        updateNstGamelogMock.mockImplementationOnce(async (_req: any, res: any) => res.status(500).json({ success: false, error: "synthetic" }));
+        const first = await invokeScheduled("2026-10-19T10:05:00.000Z");
+        expect(first.body.carryForward).toMatchObject({ status: "resume" });
+        const second = await invokeScheduled("2026-10-19T10:10:00.000Z");
+        expect(second.body.carryForward).toMatchObject({ status: "held", stageId: "upstream_skater_sources" });
+        expect(second.body.carryForward.termination).toBeUndefined();
+      });
     });
 
     // The scheduled run's NST deadline: its 180 s budget less 20 s of audit headroom.
@@ -2625,6 +2723,31 @@ describe("/api/v1/db/run-rolling-forge-pipeline", () => {
         stageStatus(second, "contextual_builders").steps.find((step: any) => step.id === "verify-line-context").reason
       ).toContain("degraded");
       expect(updateRollingPlayerAveragesMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("assessRollingForgeCarryForward (pure)", () => {
+    const limits = { maxBlockingAttempts: 2, maxKills: 3 };
+    const st = (status: "running" | "complete" | "failed", extra: Record<string, unknown> = {}) =>
+      ({ status, cursorGameId: null, lastError: null, leaseExpiresAt: null, updatedAt: null, ...extra });
+    it("needs nothing when every source stage is complete, even if projections are not", () => {
+      const states = new Map(["core_entity_freshness", "upstream_skater_sources", "contextual_builders", "rolling_player_recompute"]
+        .map(id => [id, st("complete")] as const));
+      states.set("projection_execution", st("failed", { lastError: "stage_handoff" }));
+      expect(assessRollingForgeCarryForward(states, limits).status).toBe("not_needed");
+    });
+    it("resumes the first unfinished source stage after a completed one", () => {
+      const states = new Map([["core_entity_freshness", st("complete")], ["upstream_skater_sources", st("complete")]]);
+      expect(assessRollingForgeCarryForward(states, limits)).toMatchObject({ status: "resume", stageId: "contextual_builders" });
+    });
+    it("is unread on a failed read and not_started with no source rows", () => {
+      expect(assessRollingForgeCarryForward(null, limits).status).toBe("unread");
+      expect(assessRollingForgeCarryForward(new Map([["monitoring", st("complete")]]), limits).status).toBe("not_started");
+    });
+    it("holds a stage killed up to the limit", () => {
+      const states = new Map<string, any>([["core_entity_freshness", st("complete")],
+        ["upstream_skater_sources", st("failed", { lastError: "stage_handoff" })], ["upstream_skater_sources:kills", st("complete", { cursorGameId: 3 })]]);
+      expect(assessRollingForgeCarryForward(states, limits).status).toBe("held");
     });
   });
 

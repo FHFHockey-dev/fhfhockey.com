@@ -24,6 +24,9 @@ import {
 import {
   acquireRollingForgeStage,
   advanceRollingForgeStage,
+  assessRollingForgeCarryForward,
+  ROLLING_FORGE_CARRY_FORWARD_STAGE_IDS,
+  type RollingForgeCarryForwardStatus,
   buildRollingForgeRunScopeKey,
   finishRollingForgeStage,
   isRollingForgeStageLeaseDead,
@@ -112,7 +115,8 @@ type TerminationReceipt = {
     | "state_error"
     | "retry_on_next_invocation"
     | "attempts_exhausted"
-    | "manual_review_required";
+    | "manual_review_required"
+    | "carry_forward";
   rollingResumeFrom?: number | null;
   detail?: string;
 };
@@ -161,6 +165,8 @@ type ResponseBody = {
   stages: StageResult[];
   // Scheduled runs: the read-only check of standalone WGO skater data.
   wgoReadiness?: ReturnType<typeof compactWgoReadiness>;
+  // Scheduled daily runs: the previous day's source stages (K1 E-R1b).
+  carryForward?: CarryForwardReceipt;
   failureSummary?: {
     failedStepCount: number;
     // stepId is null when the run stopped on a stage it did not run (terminalStop).
@@ -175,6 +181,17 @@ type ResponseBody = {
 };
 
 type RouteHandler = (req: any, res: any) => Promise<void>;
+
+type CarryForwardReceipt = {
+  scopeKey: string;
+  // cutoff: the previous day needed this invocation, but it started at or after the carry-forward cut-off.
+  status: RollingForgeCarryForwardStatus | "cutoff";
+  stageId: RollingForgePipelineStageId | null;
+  detail: string;
+  // Set when this invocation ran the previous day's stages.
+  termination?: TerminationReceipt;
+  stages?: Array<{ id: RollingForgePipelineStageId; status: StageStatus }>;
+};
 
 type TerminalStopCode = "attempts_exhausted" | "stage_killed" | "nst_persistence_unconfirmed" | "audit_persistence_unconfirmed" | "stage_handoff_unconfirmed";
 
@@ -608,6 +625,8 @@ async function invokeRouteStep(args: {
   handler: RouteHandler;
   method?: "GET" | "POST";
   query?: Record<string, string>;
+  // Extra in-process request headers (never sent over the network).
+  headers?: Record<string, string>;
   // Epoch ms: the step is abandoned if it has not answered by then, and not
   // started at all once it has passed.
   deadlineAtMs?: number;
@@ -631,6 +650,7 @@ async function invokeRouteStep(args: {
     method: args.method ?? "GET",
     query,
     headers: {
+      ...args.headers,
       authorization: `Bearer ${process.env.CRON_SECRET ?? ""}`
     },
     url: `${args.route}${buildQueryString(query)}`
@@ -1096,7 +1116,10 @@ async function runStage(args: {
           id: "update-rolling-player-averages",
           route: "/api/v1/db/update-rolling-player-averages",
           handler: updateRollingPlayerAveragesHandler,
-          query: { ...baseQuery, ...query }
+          query: { ...baseQuery, ...query },
+          // The dated daily/overnight recompute is the receipt-bearing writer
+          // for the stamp-integrity triggers (migration 20261207100000).
+          ...(args.mode === "targeted_repair" ? {} : { headers: { "x-fhfh-rolling-writer": "daily" } })
         });
       if (args.rollingClaimUntilMs == null) {
         steps.push(
@@ -1494,6 +1517,8 @@ function describeStepFailure(step: StepResult) {
 async function runResumablePipeline(args: {
   startedAt: number;
   stageArgs: StageArgs;
+  // Carry-forward: only these stages of the scope are considered.
+  stageIds?: readonly RollingForgePipelineStageId[];
 }): Promise<{
   stageResults: StageResult[];
   termination: TerminationReceipt;
@@ -1553,7 +1578,9 @@ async function runResumablePipeline(args: {
     ...(detail ? { detail } : {})
   });
 
-  for (const stage of getRollingForgeStagesForMode(mode)) {
+  const stages = getRollingForgeStagesForMode(mode)
+    .filter(stage => !args.stageIds || args.stageIds.includes(stage.id));
+  for (const stage of stages) {
     if (termination) {
       stageResults.push(
         termination.state === "stopped_on_blocking_failure" && !startDeferred
@@ -1905,6 +1932,57 @@ async function settleBy<T>(work: Promise<T>, deadlineAtMs: number): Promise<{ va
   }
 }
 
+// The previous day's state read must not eat today's start window.
+const CARRY_FORWARD_READ_MS = 10_000;
+// F-7 slot cap: carry-forward starts only in the first three daily slots (10:05, 10:10 and 10:15Z), so a
+// long previous-day stage cannot spend the slots day D needs for its projection stage (10:05-10:55Z).
+const CARRY_FORWARD_CUTOFF_UTC_MINUTE = 10 * 60 + 20;
+
+/**
+ * K1 E-R1b. The scheduled daily run first checks the previous day's scope
+ * (`daily_incremental:<date - 1>`). If one of its source stages was handed off
+ * or left resumable, this invocation runs that scope's source stages only
+ * (no projections or downstream work for a past day), with the same lease,
+ * cursor and attempt limits, and returns. Anything that needs an operator is
+ * reported and left alone. Only one day back: a scope two days old is never
+ * taken automatically.
+ */
+async function runCarryForward(args: { startedAt: number; date: string; stageArgs: StageArgs }): Promise<CarryForwardReceipt> {
+  const priorDate = addDays(args.date, -1);
+  const scopeKey = buildRollingForgeRunScopeKey("daily_incremental", priorDate);
+  const read = supabase
+    ? await settleBy(readRollingForgeRunState({ supabase, scopeKey }).catch(() => null), args.startedAt + CARRY_FORWARD_READ_MS)
+    : null;
+  const assessment = assessRollingForgeCarryForward(read?.value ?? null,
+    { maxBlockingAttempts: MAX_BLOCKING_STAGE_ATTEMPTS, maxKills: MAX_KILLED_STAGE_ATTEMPTS });
+  const receipt: CarryForwardReceipt = { scopeKey, ...assessment };
+  if (assessment.status !== "resume") return receipt;
+  const started = new Date(args.startedAt);
+  if (started.getUTCHours() * 60 + started.getUTCMinutes() >= CARRY_FORWARD_CUTOFF_UTC_MINUTE) {
+    return { ...receipt, status: "cutoff", detail: `${assessment.detail} Not resumed: carry-forward starts ` +
+      `only before 10:20Z, so today's stages keep their slots. Backfill ${priorDate} explicitly if it stays incomplete.` };
+  }
+  const completedPriorDate = addDays(priorDate, -1);
+  const prior = await runResumablePipeline({
+    startedAt: args.startedAt,
+    stageIds: ROLLING_FORGE_CARRY_FORWARD_STAGE_IDS,
+    stageArgs: {
+      ...args.stageArgs,
+      date: priorDate,
+      startDate: priorDate,
+      endDate: priorDate,
+      rollingStartDate: completedPriorDate,
+      rollingEndDate: completedPriorDate,
+      sourceStartDate: completedPriorDate,
+      sourceEndDate: completedPriorDate,
+      includeDownstream: false,
+      includeAccuracy: false
+    }
+  });
+  return { ...receipt, termination: prior.termination,
+    stages: prior.stageResults.map(stage => ({ id: stage.id, status: stage.status })) };
+}
+
 async function handler(req: NextApiRequest, res: NextApiResponse<ResponseBody>) {
   // Request arrival: the off-season gate stamps it before its season lookup.
   const arrivedAt = (req as unknown as Record<symbol, unknown>)[GATE_ENTERED_AT_KEY];
@@ -2010,7 +2088,22 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ResponseBody>) 
   let termination: TerminationReceipt;
   let terminalStopCode: TerminalStopCode | null = null;
 
-  if (useDurableProjectionBacklog) {
+  let carryForward: CarryForwardReceipt | undefined;
+  if (useDurableProjectionBacklog && mode === "daily_incremental") {
+    carryForward = await runCarryForward({ startedAt, date, stageArgs });
+  }
+
+  if (carryForward?.termination) {
+    // This invocation spent its budget on the previous day; today's scope
+    // starts in a later slot.
+    const todayKey = buildRollingForgeRunScopeKey(mode, date);
+    const stages = getRollingForgeStagesForMode(mode);
+    stageResults = stages.map(stage => notRunStage(stage, "pending",
+      `Waiting: this invocation resumed ${carryForward!.scopeKey}'s source stages first.`));
+    termination = { state: "continuation_required", resumeRequired: true, nextStartDate: null,
+      runKey: todayKey, nextStageId: stages[0].id, reason: "carry_forward", stagesRun: 0,
+      detail: `Resumed ${carryForward.scopeKey} (${carryForward.detail}); today's stages start in the next invocation.` };
+  } else if (useDurableProjectionBacklog) {
     ({ stageResults, termination, terminalStopCode } = await runResumablePipeline({
       startedAt,
       stageArgs
@@ -2156,6 +2249,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse<ResponseBody>) 
   return res.status(success ? 200 : 207).json({
     success,
     failureSummary,
+    ...(carryForward ? { carryForward } : {}),
     ...(wgoReadiness ? { wgoReadiness } : {}),
     mode,
     dateWindow: {

@@ -1,6 +1,7 @@
 // @vitest-environment node
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDailyPublicationClients } from "./dailyPublicationClient";
+import { readAtomicRankingPairState } from "./publicationDispatchLedger";
 import { MAX_DISPATCH_REQUESTS } from "./dailyPublicationPolicy";
 
 beforeEach(() => {
@@ -39,4 +40,25 @@ it("uses the writer's signal and blocks new requests when only the receipt budge
   vi.setSystemTime(start + 10_001);
   expect((await clients.terminal.from("teams").select("id")).error).toBeTruthy();
   expect(clients.requestCount()).toBe(2);
+});
+
+describe("the K-16 atomic pair probe through the real publication client", () => {
+  it.each([
+    ["200 []", () => new Response("[]", { status: 200 }), "ready"],
+    ["404 PGRST205", () => new Response(JSON.stringify({ code: "PGRST205", message: "Could not find the table" }), { status: 404 }), "absent"],
+    ["500", () => new Response(JSON.stringify({ code: "XX000", message: "internal" }), { status: 500 }), "unreadable"],
+    ["a transport failure", () => { throw new TypeError("fetch failed"); }, "unreadable"],
+  ] as const)("reads ranking_pair_stages with one GET: %s", async (_label, respond, state) => {
+    const transport = vi.fn(async (_input: unknown, _init?: RequestInit) => respond());
+    vi.stubGlobal("fetch", transport);
+    const clients = createDailyPublicationClients(Date.now() + 220_000);
+    expect(await readAtomicRankingPairState(clients.work)).toBe(state);
+    expect(transport).toHaveBeenCalledTimes(1);
+    const url = new URL(String(transport.mock.calls[0][0]));
+    expect(url.pathname).toBe("/rest/v1/ranking_pair_stages");
+    expect(url.searchParams.get("select")).toBe("dispatch_id");
+    expect(url.searchParams.get("limit")).toBe("1");
+    expect(transport.mock.calls[0][1]?.method ?? "GET").toBe("GET");
+    expect(clients.requestCount()).toBe(1);
+  });
 });

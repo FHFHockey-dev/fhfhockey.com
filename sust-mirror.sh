@@ -1,17 +1,17 @@
 #!/bin/sh
-# Post-S2G release R′: build web once from this commit's own Git event; skip CMS and Functions.
-# The seal binds this exact commit (tree, parent B′, identity, message) and every top-level tree entry.
+# K1 A-R0 release RK′ on R′ (K-16): build web once from this commit's own Git event; skip CMS and Functions.
+# The seal binds this exact commit (tree, parent BK′, identity, message) and every top-level tree entry.
 # Any other commit fails it, so each project falls back to its diff rule in its vercel.json.
 set -eu
-seal=4cb2c19fc39471de0a612e755ce942aa750cb6f5
+seal=981a7d8c3b78d0afd4428728b12b8bfe53549067
 name=sust-mirror.sh
 tree=$(git rev-parse --verify 'HEAD^{tree}')
 head=$(git rev-parse --verify HEAD)
 expected=$(printf '%s\n' "tree $tree" \
-    'parent 7f0b1cd836fcbcce7e579fb110c0fbc63be08e6d' \
-    'author FHFH Release <release@localhost> 1796428860 +0000' \
-    'committer FHFH Release <release@localhost> 1796428860 +0000' \
-    '' 'Register FORGE producer closure 04f996f8 and seal the post-S2G web release' | git hash-object -t commit --stdin)
+    'parent abf64898755efbd77d74ea2b8d6e5047fa0c0680' \
+    'author FHFH Release <release@localhost> 1796429100 +0000' \
+    'committer FHFH Release <release@localhost> 1796429100 +0000' \
+    '' 'Register FORGE producer closure 5be7537c and seal the K1 A-R0 web release' | git hash-object -t commit --stdin)
 [ "$expected" = "$head" ]
 entries=$(git ls-tree --full-tree HEAD)
 helper=$(git show "HEAD:$name")

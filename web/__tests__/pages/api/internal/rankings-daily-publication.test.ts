@@ -4,12 +4,12 @@ import { dailyPublicationWindow } from "lib/rankings/dailyPublicationPolicy";
 
 const m = vi.hoisted(() => ({
   clients: vi.fn(), claim: vi.fn(), record: vi.fn(), latest: vi.fn(),
-  read: vi.fn(), prepare: vi.fn(), publish: vi.fn(),
+  read: vi.fn(), prepare: vi.fn(), publish: vi.fn(), pair: vi.fn(),
 }));
 vi.mock("lib/rankings/dailyPublicationClient", () => ({ createDailyPublicationClients: m.clients }));
 vi.mock("lib/rankings/publicationDispatchLedger", () => ({
   claimRankingDispatch: m.claim, recordRankingDispatch: m.record, latestRankingPublicationCutoff: m.latest,
-  claimManualRankingPair: vi.fn(),
+  claimManualRankingPair: vi.fn(), readAtomicRankingPairState: m.pair,
 }));
 vi.mock("lib/rankings/publicationReadiness", () => ({ readRankingPublicationReadiness: m.read }));
 vi.mock("lib/rankings/dailyRankingPair", () => ({ prepareDailyRankingPair: m.prepare, publishDailyRankingPair: m.publish }));
@@ -37,6 +37,7 @@ describe("gated daily Rankings route", () => {
     vi.stubEnv("VERCEL_GIT_COMMIT_SHA", releaseSha);
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-18T13:46:05Z"));
     m.clients.mockReturnValue({ work, terminal, requestCount: () => 7 });
+    m.pair.mockResolvedValue("ready");
     m.claim.mockResolvedValue({ outcome: "claimed", id: "attempt", priorCutoff: "2026-11-14" });
     m.read.mockResolvedValue(readiness);
     m.prepare.mockResolvedValue({ expectedRankingRows: 136 });
@@ -85,6 +86,8 @@ describe("gated daily Rankings route", () => {
   it("checks the pinned source again after preparing both outputs, then verifies durable admission", async () => {
     expect((await invoke()).body).toMatchObject({ status: "complete", date: cutoff });
     expect(m.claim).toHaveBeenCalledWith(work, { date: cutoff, season: 20262027 });
+    expect(m.pair).toHaveBeenCalledWith(work);
+    expect(m.pair.mock.invocationCallOrder[0]).toBeLessThan(m.claim.mock.invocationCallOrder[0]);
     expect(m.read.mock.calls).toEqual(Array(2).fill([{ client: work, season: 20262027,
       cutoffDate: cutoff, lastServedDate: "2026-11-14" }]));
     expect(m.record.mock.calls.map(c => [c[1].stage, c[1].status])).toEqual([
@@ -96,6 +99,26 @@ describe("gated daily Rankings route", () => {
     }));
     expect(m.publish).toHaveBeenCalledWith(work, { expectedRankingRows: 136 }, "attempt");
   });
+  it.each([
+    ["absent, pinned canary", false, "absent", 200, "blocked", "atomic_pair_absent"],
+    ["absent, daily mode under another release", true, "absent", 200, "blocked", "atomic_pair_absent"],
+    ["unreadable, daily mode under another release", true, "unreadable", 503, "failed", "atomic_pair_check_failed"],
+  ] as const)(
+    "refuses before claiming while the atomic pair is %s", async (_label, daily, state, code, status, reason) => {
+      if (daily) {
+        vi.stubEnv("RANKINGS_DAILY_PUBLICATION", "daily");
+        vi.stubEnv("RANKINGS_DAILY_PUBLICATION_RELEASE", "");
+        vi.stubEnv("VERCEL_GIT_COMMIT_SHA", "b".repeat(40));
+        vi.setSystemTime(new Date("2026-12-05T13:46:05Z"));
+      }
+      m.pair.mockResolvedValue(state);
+      expect(await invoke()).toEqual({ code, body: { status, date: daily ? "2026-12-04" : cutoff, reason } });
+      expect(m.pair).toHaveBeenCalledWith(work);
+      expect(m.claim).not.toHaveBeenCalled();
+      expect(m.record).not.toHaveBeenCalled();
+      expect(m.read).not.toHaveBeenCalled();
+      expect(m.publish).not.toHaveBeenCalled();
+    });
   it.each(["busy", "duplicate", "protected"])("exits on a %s durable claim", async outcome => {
     m.claim.mockResolvedValue({ outcome, id: null, priorCutoff: cutoff });
     expect((await invoke()).body.status).toBe(outcome);

@@ -40,6 +40,24 @@ async function claim(client: Client, args: {
   return result;
 }
 
+// Whether the atomic pair (migration 20261201150000) is live. Read before any pair claim, so an application
+// released ahead of that migration, or left in place after its rollback, refuses without a ledger row and
+// never reaches freeze_ranking_pair with a running claim. ranking_pair_stages is created and dropped with
+// freeze_ranking_pair (the seal-only rollback keeps both). Only a successful read answers "ready"; an absent
+// table is "absent"; any other error, a throw or an unexpected answer is "unreadable". Neither opens the path.
+export type AtomicRankingPairState = "ready" | "absent" | "unreadable";
+export async function readAtomicRankingPairState(client: Client): Promise<AtomicRankingPairState> {
+  try {
+    const stages = client as unknown as { from(table: "ranking_pair_stages"): { select(columns: string): {
+      limit(count: number): PromiseLike<{ data: unknown; error: { code?: string } | null }> } } };
+    const { data, error } = await stages.from("ranking_pair_stages").select("dispatch_id").limit(1);
+    if (error) return error.code === "42P01" || error.code === "PGRST205" ? "absent" : "unreadable";
+    return Array.isArray(data) ? "ready" : "unreadable";
+  } catch {
+    return "unreadable";
+  }
+}
+
 export function claimRankingDispatch(client: Client, args: { season: number; date: string }) {
   return claim(client, { ...args, mode: "scheduled", protect: true, dates: [args.date] });
 }
