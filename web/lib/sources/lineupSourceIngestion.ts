@@ -23,7 +23,7 @@ export type RosterNameEntry = {
   lastName: string;
   aliases?: string[];
   /** Aliases that apply only in one kind of slot (scoped team + position-group aliases). */
-  roleAliases?: Array<{ alias: string; role: PlayerSlotRole }>;
+  roleAliases?: Array<{ alias: string; role: PlayerSlotRole; exact?: boolean }>;
   position?: string | null;
   teamId?: number | null;
   /** Listed on the team's latest official NHL roster refresh; see PlayerIdentity.onOfficialRoster. */
