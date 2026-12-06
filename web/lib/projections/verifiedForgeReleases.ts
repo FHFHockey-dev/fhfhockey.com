@@ -299,6 +299,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "Player Alias pending-queue pilot on S2G. The identity resolver and admin middleware changed in the 245-module producer. The verifier found no excluded projection inputs.",
   },
+  {
+    closureSha256: "2c18f72f061adb25e80f9800291eb2978d845e8d1bac723d0f72ccb2673365fc",
+    commit: "c42b9ee758f68d0856fca19b5d785389bb1db6ca",
+    receipt: "tasks/artifacts/projection-table-audit-2026-10-26/release-verification/c42b9ee758f68d0856fca19b5d785389bb1db6ca.json",
+    receiptSha256: "0a97b50e327eb03354099ad94911e2f6bf97e0eb18541ef4ad8801f134f0dbc1",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "Player Alias pending-queue pilot on release 40e8ce1d. The verifier found no excluded projection inputs in the combined 245-module producer.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
