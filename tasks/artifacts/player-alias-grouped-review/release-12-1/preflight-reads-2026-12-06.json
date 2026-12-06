@@ -1,0 +1,27 @@
+{
+  "authority": "TJ pop-up 2026-12-06 ~15:30Z: 3 Vercel reads now (env names only, CMS/Functions last READY prod SHA); Supabase read-only A (1 statement) and B (<=4 statements).",
+  "candidate": "e1b0df27658506be84657b67bc2666753a2eab79",
+  "vercel": {
+    "used": 3, "retries": 0, "budgetRemainingForReleaseDay": 7,
+    "V1_env_names": {
+      "call": "filter_project_envs prj_LV0wbwH5gRjOsZlowzEFNGRuX7Lw (no decrypt)",
+      "returned": "100 of 105 entries; connector omitted 5 entries created 2026-09-09 (list sorted by createdAt desc; marker at index 50)",
+      "playerAliasSwitchesPresent": [],
+      "basis": "All entries created on/after 2026-11-23 (when the PLAYER_ALIAS_* switch names first appear in code) are visible with full names; none is PLAYER_ALIAS_GROUPED_REVIEW_ENABLED, _GROUPED_REPLAY_POST_READY, _PENDING_PILOT_ONLY, _DAILY_DIGEST_ENABLED, _DAILY_DIGEST_POST_ONLY, _PROJECTED_READER_ORIGIN.",
+      "relatedPresent": ["TWEET_PIPELINE_INTERPRETATION_ENABLED (production, sensitive)", "TWEET_PIPELINE_PUBLISHING_ENABLED (production, sensitive)", "PLAYER_ALIAS_REVIEW_EMAIL (preview, production, sensitive)"]
+    },
+    "V2_cms_last_ready_production": {"deployment": "dpl_DUTYf6zgEbid8rDqr5AGdLM3Hsuc", "sha": "98614484431d9360f9a08679f57bdfc57b297a8f", "firstParentCommitsBehindCandidate": 1705},
+    "V3_functions_last_ready_production": {"deployment": "dpl_CXvsoZfWmg8mgUsKKZui1HX8cfFS", "sha": "d66408de3a0d1ccea1daaadfce8a3a9ae20cb680", "firstParentCommitsBehindCandidate": 821},
+    "ignoreRuleEvaluation": {
+      "web": "build (web/ changed since any previous SHA)",
+      "cms": "prev object outside shallow clone -> HEAD~1 fallback -> tip touches no cms/ -> skip. If Vercel ever cloned deep enough: cms/vercel.json differs since 98614484 -> build.",
+      "functions": "same as cms (functions/vercel.json differs since d66408de) -> skip via fallback",
+      "root": "ignoreCommand exit 0 -> skip",
+      "evidence": "tasks/artifacts/release-r7-2026-10-20/IGNORECOMMAND-PROPOSAL.md (R5: previous SHA a few commits behind already left the clone)"
+    }
+  },
+  "supabase": {
+    "project": "fyhftlxokyjtpndbkfse",
+    "A": {"observed_at": "2026-12-06 15:26:59.020742+00", "digest_table_exists": false, "grouped_or_prospective_alias_rows": 0, "alias_rows_by_source": {"manual": 93}, "verdict": "PASS: alias mail stays legacy; candidate's unconditional grouped/prospective alias filters drop zero live rows"}
+  }
+}
