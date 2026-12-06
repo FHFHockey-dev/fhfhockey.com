@@ -30,7 +30,7 @@ import { teamsInfo } from "lib/teamsInfo";
 import styles from "styles/Home.module.scss";
 import HomepagePlayoffBracket from "./HomepagePlayoffBracket";
 import HomepagePulse from "./HomepagePulse";
-import type { HomepagePulsePoint } from "lib/homepagePulse";
+import type { HomepageAccuracyPoint, HomepagePulsePoint } from "lib/homepagePulse";
 import {
   formatLocalStartTime,
   formatPeriodText,
@@ -70,6 +70,7 @@ type HomepageGamesSectionProps = {
     caption: string;
   }>;
   pulsePoints?: HomepagePulsePoint[];
+  accuracyPoints?: HomepageAccuracyPoint[];
   openingNightDate?: string | null;
   openingNightStartTime?: string | null;
 };
@@ -504,6 +505,7 @@ export default function HomepageGamesSection({
   playoffWeekGames = [],
   heroMetrics = [],
   pulsePoints = [],
+  accuracyPoints = [],
   openingNightDate = null,
   openingNightStartTime = null,
 }: HomepageGamesSectionProps) {
@@ -1047,7 +1049,7 @@ export default function HomepageGamesSection({
           </div>
 
           <div className={styles.edgePanel}>
-            <HomepagePulse initialPoints={pulsePoints} />
+            <HomepagePulse initialPoints={pulsePoints} accuracyPoints={accuracyPoints} />
             <div className={styles.edgeCopy}>
               <strong>
                 Today&apos;s <span>Edge</span>

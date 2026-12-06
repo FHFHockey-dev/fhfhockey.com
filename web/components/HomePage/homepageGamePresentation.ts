@@ -67,8 +67,6 @@ export const formatHomepageEdge = (percentagePoints: number) =>
 /** The edge is the FHFH model's probability minus the de-vigged market's. */
 export const HOMEPAGE_EDGE_LABEL = "Model vs market";
 
-// The hero already says "Model odds unavailable"; this is the short follow-up
-// under the slate (TJ, 2026-11-15).
 export const HOMEPAGE_PREDICTIONS_UNAVAILABLE_NOTICE =
   "Win odds return once the model is validated.";
 

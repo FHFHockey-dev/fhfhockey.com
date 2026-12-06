@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ season: vi.fn(), injuries: vi.fn(), news: vi.fn(), pulse: vi.fn(), bracket: vi.fn() }));
+const mocks = vi.hoisted(() => ({ season: vi.fn(), injuries: vi.fn(), news: vi.fn(), pulse: vi.fn(), accuracy: vi.fn(), bracket: vi.fn() }));
 vi.mock("lib/NHL/server", () => ({ getCurrentSeason: mocks.season }));
 vi.mock("lib/NHL/server/playoffBracket", () => ({ getPlayoffBracket: mocks.bracket }));
 vi.mock("lib/newsFeed", () => ({ fetchNewsFeedItems: mocks.news }));
 vi.mock("components/NewsFeed/NewsCard", () => ({ default: () => null }));
-vi.mock("lib/homepagePulse", () => ({ fetchHomepagePulse: mocks.pulse }));
+vi.mock("lib/homepagePulse", () => ({ fetchHomepagePulse: mocks.pulse, fetchHomepageAccuracyPoints: mocks.accuracy }));
 vi.mock("lib/homepageGameAnalytics", () => ({ enrichHomepageGames: async ({ games }: any) => games }));
 vi.mock("lib/sources/injuryStatusIngestion", () => ({
   fetchCurrentHomepagePlayerStatuses: mocks.injuries,
@@ -18,6 +18,7 @@ vi.mock("lib/supabase/server", () => ({ default: { from: (table: string) => {
   }; return q;
 } } }));
 import { getServerSideProps } from "../../pages/index";
+import { isSerializableProps } from "next/dist/lib/is-serializable-props";
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -26,6 +27,7 @@ beforeEach(() => {
   mocks.injuries.mockResolvedValue([{ date: "2026-11-10" }]);
   mocks.news.mockResolvedValue([]);
   mocks.pulse.mockResolvedValue([]);
+  mocks.accuracy.mockResolvedValue([{ timestamp: "2026-11-09", value: 0.62 }]);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => ({ ok: true, text: async () => JSON.stringify(
     url.includes("standings") ? { standings: [] } : { gameWeek: [{ date: "2026-11-10", games: [{ id: 1 }] }] }
   ) })));
@@ -38,6 +40,7 @@ describe("homepage loading", () => {
     expect(mocks.season).toHaveBeenCalledTimes(1);
     expect(vi.mocked(fetch).mock.calls.every(([url]) => !String(url).includes("/api/v1/season"))).toBe(true);
     expect(result.props).toMatchObject({ isOffseason: false, homepagePlayerCount: 10, nextGameDate: "2026-11-10" });
+    expect(result.props.homepageAccuracyPoints).toEqual([{ timestamp: "2026-11-09", value: 0.62 }]);
   });
   it("starts independent sections while injuries are still pending", async () => {
     let resolve!: (rows: any[]) => void;
@@ -54,6 +57,20 @@ describe("homepage loading", () => {
     expect(result.props.latestNews).toEqual([]);
     expect(result.props.recentInjuryNews).toEqual([{ id: "injury" }]);
     vi.restoreAllMocks();
+  });
+  it("omits undefined scratches from all SSR news lists without losing real reports", async () => {
+    const scratches = [{ playerId: 123, playerName: "Test Player" }];
+    const absent = { id: "absent", category: "TRADE", reported_scratches: undefined };
+    const reported = { id: "reported", category: "TRADE", reported_scratches: scratches };
+    mocks.news.mockResolvedValue([absent, reported]);
+
+    const { props } = await run();
+    for (const key of ["latestNews", "recentTransactions", "recentInjuryNews"] as const) {
+      expect(isSerializableProps("/", "getServerSideProps", { [key]: props[key] })).toBe(true);
+      expect(props[key][0]).not.toHaveProperty("reported_scratches");
+      expect(props[key][1]).toHaveProperty("reported_scratches", scratches);
+    }
+    expect(absent).toHaveProperty("reported_scratches", undefined);
   });
   it("omits the unused weekly schedule from regular-season SSR data", async () => {
     const today = { id: 1, gameState: "FUT", homeTeam: { abbrev: "NJD" }, awayTeam: { abbrev: "PHI" } };
