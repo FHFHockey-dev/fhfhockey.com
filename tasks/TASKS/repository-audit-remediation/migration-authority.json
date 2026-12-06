@@ -1571,6 +1571,466 @@
       "migrationClass": "performance",
       "rolloutGate": "FORGE pregame capture lane (Claude Chef; TJ 2026-11-16 'Check, then propose'). Per-table insert-triggered autovacuum on wgo_skater_stats (autovacuum_vacuum_insert_threshold 1000, autovacuum_vacuum_insert_scale_factor 0), merged with order 93's options, so the visibility map stays current for order 155's index-only scan. Apply only with TJ's own pop-up approval through tasks/artifacts/forge-pregame-capture-2026-11-14/operator/apply-visibility-156.sh --reloptions (one transaction, lock_timeout 5 s, exact readback); its one-off VACUUM companion (--vacuum) is a separate approval.",
       "stateEvidence": "Production schema_migrations version 20261116020000 (wgo_skater_stats_insert_autovacuum); applied 2026-11-16 01:50:53.061Z by the FORGE capture Chef with TJ's pop-up approval ('Both, vacuum first'), via apply-visibility-156.sh --reloptions; readback reloptions {autovacuum_analyze_scale_factor=0.002,autovacuum_vacuum_scale_factor=0.01,autovacuum_vacuum_insert_threshold=1000,autovacuum_vacuum_insert_scale_factor=0}. Companion one-off VACUUM (VERBOSE) 01:50:28-01:50:30Z: all-visible 97.57% -> 98.63%, capture-read heap fetches 9,592 -> 3,270 (index cleanup bypassed: 3,814 pages with dead items). Receipt: tasks/artifacts/forge-pregame-capture-2026-11-14/physical-totals/VISIBILITY-156-RECEIPT.md."
+    },
+    {
+      "order": 157,
+      "path": "supabase/migrations/20261117215012_forge_pregame_hosted_dispatch.sql",
+      "sha256": "704cfa38661376edb7a59e13e858f844a7257cc699a89ac0ccf5b5b32268048d",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "FORGE pregame hosted dispatch state for the pregame-native-v1 custody policy; creates no approval, Vault secret, extension or Cron job. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Also listed in the 2026-11-21T22:58:54Z read-only ledger name read (tasks/artifacts/blsh-replay-2026-11-20/live-pilot-20261121/evidence-ledger-20261121/ledger-names.out:8)."
+    },
+    {
+      "order": 158,
+      "path": "supabase/migrations/20261118131414_blsh_request_context_custody.sql",
+      "sha256": "db35ba0993d110a10dc2a7eb9e54b5b39cf7ed7415d14b3522283b2cb62b8e9f",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "BLSH request/context custody: one-shot ledger for the human-gated request/context reader and Storage policy restriction. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-18 16:39:22Z with TJ's approval of the BLSH deploy (tasks/artifacts/blsh-shipping-2026-11-18/PRODUCTION-DEPLOY-RECEIPT.md:19, \"Both ledger versions and names matched\")."
+    },
+    {
+      "order": 159,
+      "path": "supabase/migrations/20261118135813_forge_pregame_publication.sql",
+      "sha256": "4a70657ae3e0841f6fac1e66ee608ed866c5152b83a23dd10a83f5b435373f97",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "FORGE pregame publication: links published output to immutable private input custody. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied as postgres 2026-11-19 ~23:44Z after TJ confirmed the revised batch (tasks/diaries/2026-11-19-claude-forge-blsh-chef.md:31)."
+    },
+    {
+      "order": 160,
+      "path": "supabase/migrations/20261118151903_rankings_publication_readiness.sql",
+      "sha256": "a553fbd65ffad72e71888f41b42372f0745fd6e95d49c7d86cd6537e8a96f8b3",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "Rankings publication readiness: one database snapshot for a forward all-skater 5v5 publication. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-22 14:19:19Z, TJ \"Apply migrations now\" (tasks/artifacts/rankings-daily-publisher-release-2026-11-21/PACKET.md:113,117). Listed again in the 2026-12-05 01:06-01:10Z K1 A1 ledger read (~/fhfh-release-evidence-20261204/k1/dec3-packet/A1-run-chef/outputs.json:49)."
+    },
+    {
+      "order": 161,
+      "path": "supabase/migrations/20261118155445_blsh_official_pilot.sql",
+      "sha256": "dd204d114dd83befab28cc17477f77a80ab8f40c96edbcdf27eb9759a2adc220",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "BLSH official pilot: durable custody for one hosted official slate; dispatch needs a separate signed authorization. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-18 16:40:12Z with TJ's approval of the BLSH deploy (tasks/artifacts/blsh-shipping-2026-11-18/PRODUCTION-DEPLOY-RECEIPT.md:20)."
+    },
+    {
+      "order": 162,
+      "path": "supabase/migrations/20261118160000_rankings_daily_dispatch.sql",
+      "sha256": "f64cc60f468a8c7bcb65e0e3d05afe83957f738a9a1abd24e48bffe971aa8e11",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "Rankings daily dispatch: one durable owner across both HTTP writers and the daily dispatch. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-22 14:19:50Z, TJ \"Apply migrations now\" (tasks/artifacts/rankings-daily-publisher-release-2026-11-21/PACKET.md:113,118). Listed again in the 2026-12-05 K1 A1 ledger read (~/fhfh-release-evidence-20261204/k1/dec3-packet/A1-run-chef/outputs.json:49)."
+    },
+    {
+      "order": 163,
+      "path": "supabase/migrations/20261118162126_homepage_yahoo_ownership_page.sql",
+      "sha256": "cfab2ea584c3887028fbd7b6b0b36e48338181852b3794e50e2a7a2c168d1eaa",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Homepage Yahoo ownership page RPC: pages source rows before reading history. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations: listed in release_only (repository versions with no ledger row) of the Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also parent_only (absent from the hosted ledger) in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json; file on disk, uncommitted)."
+    },
+    {
+      "order": 164,
+      "path": "supabase/migrations/20261119230000_forge_live_pregame_run.sql",
+      "sha256": "b546ea3e6fb8622fe9c60c043bb67e4b85e01f2e5b23602fd90e776b8c2f3619",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "FORGE live pregame run: one approved, game-scoped run (capture, independent verdict, one publication, both RSO readers); nothing is approved or armed by the file. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied as postgres 2026-11-19 ~23:44Z after TJ confirmed the revised batch (tasks/diaries/2026-11-19-claude-forge-blsh-chef.md:31)."
+    },
+    {
+      "order": 165,
+      "path": "supabase/migrations/20261120000100_forge_live_signed_verdict.sql",
+      "sha256": "964b8ad9a87655ca14dba6b14de98fba257f98d721dcb661eb4c17ceaa709a8e",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "FORGE live signed-verdict gate (Track A), additive over 20261119230000. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-20 ~00:3xZ after TJ approved the signed batch (tasks/diaries/2026-11-19-claude-forge-blsh-chef.md:32)."
+    },
+    {
+      "order": 166,
+      "path": "supabase/migrations/20261120140104_nst_explicit_scope_audit_lookup.sql",
+      "sha256": "bd7ee082d7bfb710c080042e8c5a1b88488bbbb24233d73e22863dc98685af6d",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "performance",
+      "rolloutGate": "NST explicit scope audit lookup index (live rollout builds the same index CONCURRENTLY). Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-20 14:16Z by the approved online-index procedure; independent catalog readback verified the ledger (tasks/diaries/2026-11-20-codex-independent-forge-prod-audit.md:21,23)."
+    },
+    {
+      "order": 167,
+      "path": "supabase/migrations/20261120143000_blsh_official_pilot_redate_20261121.sql",
+      "sha256": "ce14c532f1b9169e52a310e7a3affb29c27b37a00f0bcf08e022de539e7f0f7b",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Re-date of the single hosted BLSH official pilot (TJ 2026-11-20); refuses if any official run exists. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations: listed in release_only (repository versions with no ledger row) of the Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also parent_only (absent from the hosted ledger) in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json; file on disk, uncommitted)."
+    },
+    {
+      "order": 168,
+      "path": "supabase/migrations/20261121173000_sync_tweet_review_sources_v1.sql",
+      "sha256": "640fc6016d87b00ef7abcdb0826dff0c391b3cfd83e7058a82b66c7801620644",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Tweet review source sync v1 (superseded in body by 20261121190000, which is applied). Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations: listed in release_only (repository versions with no ledger row) of the Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also parent_only (absent from the hosted ledger) in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json; file on disk, uncommitted)."
+    },
+    {
+      "order": 169,
+      "path": "supabase/migrations/20261121184000_yahoo_players_with_trend_history.sql",
+      "sha256": "1c139f23865b1925319c52b5043c776cf7c5d25f7fd2b90dfb1497e7b13ae67e",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "Yahoo players with trend history: keeps predecessors for both rendering dates of the cached route. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Committed 2026-11-21 20:05:19Z with an exact ledger row after TJ authorized 2236ecb7 migration-first (tasks/diaries/2026-11-21-codex-yahoo-trends-release.md:17,21); listed in the 2026-11-21T22:58:54Z ledger read (tasks/artifacts/blsh-replay-2026-11-20/live-pilot-20261121/evidence-ledger-20261121/ledger.out:8)."
+    },
+    {
+      "order": 170,
+      "path": "supabase/migrations/20261121190000_sync_tweet_review_sources_keep_delivery_time.sql",
+      "sha256": "963955d3331df80b44bdc018e151696732a092376d272bf93c611d9941a56893",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "Tweet review source sync, keeping the delivery time (supersedes 20261121173000's body). Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Committed 2026-11-21 20:16Z after TJ approved the exact SHA; verified 20:16:51Z, ledger_rows 1 (tasks/artifacts/auto-news-review-guard-2026-11-21/compatibility/RELEASE.md:48; live/migration.json)."
+    },
+    {
+      "order": 171,
+      "path": "supabase/migrations/20261121205959_luna_fxtwitter_receipts.sql",
+      "sha256": "d6cb0fd036e7385ea784daaa2b9a8e63541e3d549832f7f960bf29eb73a05935",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "Luna FxTwitter receipts: private, unconfigured one-call pilot; no policy, schedule or job. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Default-off production installation accepted 2026-11-21 21:52Z after TJ approved replacement 523ba010 (tasks/diaries/2026-11-21-codex-luna-backlog-replay.md:68-69); listed in the 2026-11-21T22:58:54Z ledger read (evidence-ledger-20261121/ledger.out:10)."
+    },
+    {
+      "order": 172,
+      "path": "supabase/migrations/20261122001000_luna_fxtwitter_empty_rollover.sql",
+      "sha256": "8e1ad440e1e503dcdc550372bfb87eb6efe1bdd01fbdf716a99cfd8e1a088e1b",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "Luna FxTwitter empty rollover: keeps the previous policy when an approved capture expired without a job. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied ~2026-11-22 00:17Z in transaction 15064555 after TJ approved the migration only, with an independent 00:17:55Z readback (tasks/diaries/2026-11-21-codex-luna-backlog-replay.md:90)."
+    },
+    {
+      "order": 173,
+      "path": "supabase/migrations/20261122145409_rankings_readiness_standalone_wgo.sql",
+      "sha256": "e7eeabe34a0d88207ca4cbe40b0188e5f27f933da0e61fff31c5994c0994220f",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "Rankings readiness accepts the standalone scheduled WGO run as a WGO receipt. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-22 15:40:22-15:40:33Z in one transaction (exit 0) after TJ approved the full release sequence; readback ledger version 20261122145409 rankings_readiness_standalone_wgo n=1 (tasks/artifacts/wgo-handoff-fix-2026-11-22/release/readback.json; tasks/diaries/2026-11-21-claude-chef-offday-release.md:161). Listed again in the 2026-12-05 K1 A1 ledger read (~/fhfh-release-evidence-20261204/k1/dec3-packet/A1-run-chef/outputs.json:49)."
+    },
+    {
+      "order": 174,
+      "path": "supabase/migrations/20261123134136_player_alias_daily_digest.sql",
+      "sha256": "eb84f9ca456ce380b9a5a27a0dd71b950e684719cf7894b376bd677e53d73beb",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Player alias daily digest: installs alongside the legacy sender; the delivery switch is a separate step. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). A later production read at 2026-12-06 15:26:59Z found the digest table absent (tasks/artifacts/player-alias-grouped-review/release-12-1/preflight-reads-2026-12-06.json: supabase.A.digest_table_exists false)."
+    },
+    {
+      "order": 175,
+      "path": "supabase/migrations/20261123200000_forge_v2_goalie_h10.sql",
+      "sha256": "9fcdcdecb77ad546fe9e5c9166130c394a9b2cfec9c704dc9d414beae54746cf",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "FORGE v2 goalie H10: two private tables for goalie if-starts vintages and receipts (the file header still says NOT APPLIED; the ledger says otherwise). Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied with 20261029235656 in one transaction 2026-11-23 22:41Z (exit 0), readback 4 ledger rows, TJ approved steps 1-4 by pop-up (tasks/diaries/2026-11-21-claude-chef-offday-release.md:259,262)."
+    },
+    {
+      "order": 176,
+      "path": "supabase/migrations/20261123210000_forge_v2_h10_partitions_archive.sql",
+      "sha256": "7dbd193ff549be35f4e705bbab313a5e87a29ea7177dae70b8ed5ba14c1e01c0",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "FORGE v2 H10 monthly partitions and archive (the file header still says NOT APPLIED; the ledger says otherwise). Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied with 20261029235656 in one transaction 2026-11-23 22:41Z (exit 0), readback 4 ledger rows, TJ approved steps 1-4 by pop-up (tasks/diaries/2026-11-21-claude-chef-offday-release.md:259,262)."
+    },
+    {
+      "order": 177,
+      "path": "supabase/migrations/20261123220000_forge_h10_hosted_dispatch.sql",
+      "sha256": "01ab0f8e21271f852405af1c90b0bcf59cbaa7abb254dae0b0b487c6f3d5dd30",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "FORGE H10 hosted dispatch with per-dispatch HMAC; Vault secret and cron jobs are separate approved steps (the file header still says NOT APPLIED; the ledger says otherwise). Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied with 20261029235656 in one transaction 2026-11-23 22:41Z (exit 0), readback 4 ledger rows, TJ approved steps 1-4 by pop-up (tasks/diaries/2026-11-21-claude-chef-offday-release.md:259,262)."
+    },
+    {
+      "order": 178,
+      "path": "supabase/migrations/20261123235647_pbp_plays_public_read.sql",
+      "sha256": "63c054cf0e0a86bf7b5fe2d72275cfafa38605e3b16d3aaa7255837e11a46061",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "security",
+      "rolloutGate": "pbp_plays public read policy (anon SELECT for game-end proof; writes stay blocked). Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-23 as a remote migration after TJ chose all rows (tasks/diaries/2026-11-23-claude-social-share-goalie-cards.md:27-28); highest hosted version in the 2026-11-28 preflight (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/MIGRATION-PREFLIGHT-2026-11-28.md:11)."
+    },
+    {
+      "order": 179,
+      "path": "supabase/migrations/20261124000000_forge_h10_interval_editions.sql",
+      "sha256": "c2925770eeeefd4901558cde9c24056283518b38e64796054e209011001086a7",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "FORGE H1-H10 predictive interval editions; additive, applies after 20261123210000. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations: listed in release_only (repository versions with no ledger row) of the Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also parent_only (absent from the hosted ledger) in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json; file on disk, uncommitted)."
+    },
+    {
+      "order": 180,
+      "path": "supabase/migrations/20261126190000_atomic_confirmed_goalie_news.sql",
+      "sha256": "931615da01a8bf20c06ba9d3c9efdeb22791343844b9624e64df82238337db90",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Atomic confirmed goalie news: preserves stored custody across source sync; serialises linked editorial saves with automatic starter publication. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Earlier scoped production reads by the season-originals lane also found these goalie-news keys absent on 2026-11-27 (tasks/diaries/2026-11-26-codex-season-originals.md:95, :118, :134); no later apply is recorded."
+    },
+    {
+      "order": 181,
+      "path": "supabase/migrations/20261126232912_goalie_review_quoted_source_index.sql",
+      "sha256": "49b5984a1674b6d0b6ca1fa22b850cc885b83ffea04f40b6a00813502265e0c1",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "performance",
+      "rolloutGate": "Goalie review quoted-source index. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Earlier scoped production reads by the season-originals lane also found these goalie-news keys absent on 2026-11-27 (tasks/diaries/2026-11-26-codex-season-originals.md:95, :118, :134); no later apply is recorded."
+    },
+    {
+      "order": 182,
+      "path": "supabase/migrations/20261127011133_goalie_projection_commit_receipts.sql",
+      "sha256": "e25a10bbf00c3c591f68b62f6f88ad628f2fc6069e2aa9228718da2cc8c7d09b",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Goalie projection commit receipts: receipt time bounds an acknowledged projection write. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Earlier scoped production reads by the season-originals lane also found these goalie-news keys absent on 2026-11-27 (tasks/diaries/2026-11-26-codex-season-originals.md:95, :118, :134); no later apply is recorded."
+    },
+    {
+      "order": 183,
+      "path": "supabase/migrations/20261127032200_ordinary_news_editor_ownership.sql",
+      "sha256": "bc117c1846b6941206b38c39c99241f38733415909131fc110b5151e14d2382a",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Ordinary news editor ownership: only the ordinary writer creates ownership; existing rows start unowned. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Earlier scoped production reads by the season-originals lane also found these goalie-news keys absent on 2026-11-27 (tasks/diaries/2026-11-26-codex-season-originals.md:95, :118, :134); no later apply is recorded."
+    },
+    {
+      "order": 184,
+      "path": "supabase/migrations/20261127042647_goalie_writer_epoch.sql",
+      "sha256": "e099cd29dea48b558519fccba8cda9e0a6dd8c07be451c8c204ec6d8c23c0f03",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Goalie writer epoch: disposable qualification candidate; the NOLOGIN request roles need a separately provisioned native binding before any real activation. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Earlier scoped production reads by the season-originals lane also found these goalie-news keys absent on 2026-11-27 (tasks/diaries/2026-11-26-codex-season-originals.md:95, :118, :134); no later apply is recorded."
+    },
+    {
+      "order": 185,
+      "path": "supabase/migrations/20261127101500_matched_lineup_goalie_news_suggestions.sql",
+      "sha256": "13d6b791a9b808b4c046bc7b5d62486729d829b0854077bf339f7b82dbc4acfd",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Matched-lineup goalie news suggestions: server-verified machine suggestions. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Earlier scoped production reads by the season-originals lane also found these goalie-news keys absent on 2026-11-27 (tasks/diaries/2026-11-26-codex-season-originals.md:95, :118, :134); no later apply is recorded."
+    },
+    {
+      "order": 186,
+      "path": "supabase/migrations/20261128000000_sustainability_natural_score_cycle.sql",
+      "sha256": "e8f5321d98c7aba106bdf2e05aad6b2306119b96739ea8705042bf269e2850b8",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "Sustainability natural score cycle: one dated qualification generation; historical readers and score writers keep their contracts. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations version 20261128000000 (sustainability_natural_score_cycle); applied 2026-11-28 19:40:06.471-19:40:07.077Z as one atomic DDL and exact-version ledger transaction, commit_acknowledged, source sha256 e8f5321d... equals this row (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/MIGRATION-APPLY-RECEIPT.json; ledger readback 19:40:34Z in MIGRATION-CATALOG-READBACK.json; files on disk, uncommitted; tasks/diaries/2026-11-28-codex-sustainability-natural-cycle.md:36-37). Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files)."
+    },
+    {
+      "order": 187,
+      "path": "supabase/migrations/20261201010000_sustainability_date_wide_score_comparison.sql",
+      "sha256": "e5ec20a9f05eab50d16faa28a5b18eff1a6f66a702df74a8d81a0e1b0eaa3bca",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "Sustainability date-wide score comparison: replaces public.sustainability_score_cycle_diff(date,text); creates no object (S2 P4). Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations version 20261201010000 (sustainability_date_wide_score_comparison); applied 2026-12-05 00:45:44Z by Chef under TJ's S2 decision (~/fhfh-release-evidence-20261204/sustainability/p5/TJ-DECISIONS-S2-20261205.md:4); after read 00:46:03Z: ledger has 20261201010000 (e5ec20a9, equals this row), body b421d6b7 (~/fhfh-release-evidence-20261204/sustainability/p5/p4/run-chef/P4-RUN-RECEIPT.md:12-15, sha256 0893457e...). Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files)."
+    },
+    {
+      "order": 188,
+      "path": "supabase/migrations/20261201150000_rankings_atomic_pair_publication.sql",
+      "sha256": "d87f1e9020770c9d48a12840d84f4095cf8bd2355de57d8dbe6e0b8cc6418d4d",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Rankings K1 atomic five-marker pair publication and guarded rollback. K1 plan: apply Thu 2026-12-10, before 20261207100000 and 20261207090000, with TJ's own approval. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations: the K1 A1 read 2026-12-05 01:06-01:10Z (read-only, repeatable read, as postgres) found it absent (~/fhfh-release-evidence-20261204/k1/dec3-packet/A1-run-chef/A1-RUN-RECEIPT.md:22 \"S0: 20261201150000 is absent, as expected\"; outputs.json:49). Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). K1 prestage receipts are local PG15/PG17 rehearsals only."
+    },
+    {
+      "order": 189,
+      "path": "supabase/migrations/20261204194448_player_alias_grouped_review.sql",
+      "sha256": "59c468067cbb3a2b62b181e80e762c031e8c378cb79ea46b6b3873ff105ceb6a",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "Player alias 12.1 release migration, one of six installed together in order; the pilot keeps zero permits and grouped review stays off until separately approved. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations version 20261204194448 (player_alias_grouped_review); installed 2026-12-06 04:32:27-04:32:34Z by the Codex player-alias lane (12.1 release, candidate 5a5bab1b6, linked supabase db push of the six reviewed files in order, lock_timeout 5 s / statement_timeout 90 s). Verification read 2026-12-06 04:32:34.695085Z: recorded true, name_matches true, both timeouts recorded; reviewed sha256 59c46806... equals this row. Receipts ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/install/RESULT.json and verification-stdout.private (outside this repository); summary tasks/tasks-prd-player-alias-grouped-review-and-replay.md (\"Production database, Dec. 5 at 11:32 p.m. Eastern. One approved install applied all six staged files\"). Before the install the version was absent (feature_present [] in the 04:04Z ledger read)."
+    },
+    {
+      "order": 190,
+      "path": "supabase/migrations/20261204194623_player_alias_review_reader_editions.sql",
+      "sha256": "10dd6109da1d63c176f1d34bb60baac7ad7eeee233387f93350712f83b79d7c4",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "Player alias 12.1 release migration, one of six installed together in order; the pilot keeps zero permits and grouped review stays off until separately approved. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations version 20261204194623 (player_alias_review_reader_editions); installed 2026-12-06 04:32:27-04:32:34Z by the Codex player-alias lane (12.1 release, candidate 5a5bab1b6, linked supabase db push of the six reviewed files in order, lock_timeout 5 s / statement_timeout 90 s). Verification read 2026-12-06 04:32:34.695085Z: recorded true, name_matches true, both timeouts recorded; reviewed sha256 10dd6109... equals this row. Receipts ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/install/RESULT.json and verification-stdout.private (outside this repository); summary tasks/tasks-prd-player-alias-grouped-review-and-replay.md (\"Production database, Dec. 5 at 11:32 p.m. Eastern. One approved install applied all six staged files\"). Before the install the version was absent (feature_present [] in the 04:04Z ledger read)."
+    },
+    {
+      "order": 191,
+      "path": "supabase/migrations/20261204201000_player_alias_advanced_review.sql",
+      "sha256": "91e9e227a040579566089952515de6da832177c4c35e2bf7cecd65c0c0ced463",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "Player alias 12.1 release migration, one of six installed together in order; the pilot keeps zero permits and grouped review stays off until separately approved. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations version 20261204201000 (player_alias_advanced_review); installed 2026-12-06 04:32:27-04:32:34Z by the Codex player-alias lane (12.1 release, candidate 5a5bab1b6, linked supabase db push of the six reviewed files in order, lock_timeout 5 s / statement_timeout 90 s). Verification read 2026-12-06 04:32:34.695085Z: recorded true, name_matches true, both timeouts recorded; reviewed sha256 91e9e227... equals this row. Receipts ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/install/RESULT.json and verification-stdout.private (outside this repository); summary tasks/tasks-prd-player-alias-grouped-review-and-replay.md (\"Production database, Dec. 5 at 11:32 p.m. Eastern. One approved install applied all six staged files\"). Before the install the version was absent (feature_present [] in the 04:04Z ledger read)."
+    },
+    {
+      "order": 192,
+      "path": "supabase/migrations/20261204202000_player_alias_preview_pages.sql",
+      "sha256": "3d2ccd1aa7962ecf1b0fbca7efb6824e33349eb25a31c7dd531eb194f316ec46",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "Player alias 12.1 release migration, one of six installed together in order; the pilot keeps zero permits and grouped review stays off until separately approved. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations version 20261204202000 (player_alias_preview_pages); installed 2026-12-06 04:32:27-04:32:34Z by the Codex player-alias lane (12.1 release, candidate 5a5bab1b6, linked supabase db push of the six reviewed files in order, lock_timeout 5 s / statement_timeout 90 s). Verification read 2026-12-06 04:32:34.695085Z: recorded true, name_matches true, both timeouts recorded; reviewed sha256 3d2ccd1a... equals this row. Receipts ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/install/RESULT.json and verification-stdout.private (outside this repository); summary tasks/tasks-prd-player-alias-grouped-review-and-replay.md (\"Production database, Dec. 5 at 11:32 p.m. Eastern. One approved install applied all six staged files\"). Before the install the version was absent (feature_present [] in the 04:04Z ledger read)."
+    },
+    {
+      "order": 193,
+      "path": "supabase/migrations/20261204214627_sustainability_window_z_season_snapshot_index.sql",
+      "sha256": "7c26203a815d2e73634e1034a086a4288b45dd6eee423a177dd1360250799883",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "unknown",
+      "migrationClass": "performance",
+      "rolloutGate": "Sustainability Window Z (season_id, snapshot_date) index for the rebuild-score prerequisite read; the file is a guarded no-op where the index exists. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "No production ledger row: listed in release_only of the Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). The index was built out of band as the P1 index (2026-12-04 21:46Z) with no ledger row by Chef's choice (P1b) (~/fhfh-release-evidence-20261204/release-bundle/RELEASE-PACKET.md:124; sustainability/REPORT.md:550). As with order 112, the file's effect may be present without a ledger row, so the state is not 'applied'; a history-only repair needs its own approval."
+    },
+    {
+      "order": 194,
+      "path": "supabase/migrations/20261205000000_blsh_capture_dispatch_v1.sql",
+      "sha256": "f9eeb4a077a92631f3778de3de5371577fecdfedf59a71f49f0c6f4c3f8bb2ee",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "BLSH capture dispatch v1: durable dispatch attribution; inert while blsh_capture_control.enabled is false; the pg_cron invoker is a separate reviewed artifact. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations version 20261205000000 (blsh_capture_dispatch_v1); installed 2026-12-06 ~12:37:52Z by Chef with run-kit files I1 and I2 under TJ's \"BLSH: migration and invoker approved.\" (~/fhfh-release-evidence-20261204/blsh/TJ-DECISION-BLSH-INSTALL-20261205.md:3); read C 2026-12-06 12:38:54.996706Z lists ledger rows blsh_native_capture_v6 20261116000000 and blsh_capture_dispatch_v1 20261205000000 (~/fhfh-release-evidence-20261204/blsh/hosted-20261206/C.txt, sha256 92911d0c...; CALLS.log). Absent before the install (release_only in the 2026-12-06 04:04Z ledger read)."
+    },
+    {
+      "order": 195,
+      "path": "supabase/migrations/20261205011124_player_alias_pending_dispatch.sql",
+      "sha256": "86d65721f4f1def57c536d9a27e76235cac4fac49bf0f570427d0203e80be828",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "Player alias 12.1 release migration, one of six installed together in order; the pilot keeps zero permits and grouped review stays off until separately approved. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations version 20261205011124 (player_alias_pending_dispatch); installed 2026-12-06 04:32:27-04:32:34Z by the Codex player-alias lane (12.1 release, candidate 5a5bab1b6, linked supabase db push of the six reviewed files in order, lock_timeout 5 s / statement_timeout 90 s). Verification read 2026-12-06 04:32:34.695085Z: recorded true, name_matches true, both timeouts recorded; reviewed sha256 86d65721... equals this row. Receipts ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/install/RESULT.json and verification-stdout.private (outside this repository); summary tasks/tasks-prd-player-alias-grouped-review-and-replay.md (\"Production database, Dec. 5 at 11:32 p.m. Eastern. One approved install applied all six staged files\"). Before the install the version was absent (feature_present [] in the 04:04Z ledger read)."
+    },
+    {
+      "order": 196,
+      "path": "supabase/migrations/20261205021000_player_alias_pilot_dispatch.sql",
+      "sha256": "227842a8c185812fa5bf5cdfa6362c9393697dc8fa2ff8a14f24b060b3f24b61",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "Player alias 12.1 release migration, one of six installed together in order; the pilot keeps zero permits and grouped review stays off until separately approved. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations version 20261205021000 (player_alias_pilot_dispatch); installed 2026-12-06 04:32:27-04:32:34Z by the Codex player-alias lane (12.1 release, candidate 5a5bab1b6, linked supabase db push of the six reviewed files in order, lock_timeout 5 s / statement_timeout 90 s). Verification read 2026-12-06 04:32:34.695085Z: recorded true, name_matches true, both timeouts recorded; reviewed sha256 227842a8... equals this row. Receipts ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/install/RESULT.json and verification-stdout.private (outside this repository); summary tasks/tasks-prd-player-alias-grouped-review-and-replay.md (\"Production database, Dec. 5 at 11:32 p.m. Eastern. One approved install applied all six staged files\"). Before the install the version was absent (feature_present [] in the 04:04Z ledger read)."
+    },
+    {
+      "order": 197,
+      "path": "supabase/migrations/20261205120000_underlying_stats_trigger_skip_if_current.sql",
+      "sha256": "1743dbc65f9448d7710b13c074db97780e6c2e05c729b3001f982685db496ac7",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "unknown",
+      "migrationClass": "performance",
+      "rolloutGate": "Underlying-stats trigger skips the per-game ingest when stats are current (D3, Chef F-2). Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "No production ledger row: listed in release_only of the Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). The same SQL (sha256 1743dbc6...6ac7, equals this row) was applied 2026-12-04 ~21:29:30Z by Chef through the connector's execute_sql, outside the ledger (tasks/tasks-prd-forge-rso-natural-verification.md, Production half and Migration history items; ~/fhfh-release-evidence-20261204/forge-rso/D3-run/). As with order 112, the change is live without a ledger row, so the state is not 'applied'; a history-only repair (supabase migration repair --status applied 20261205120000) needs its own approval."
+    },
+    {
+      "order": 198,
+      "path": "supabase/migrations/20261206150000_player_alias_archive_discovery.sql",
+      "sha256": "6dca8da6c9dde39575c6f2df77b882fbd30aa892ea297e01ce4c47d173704da4",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Player alias archive discovery (history stack); files only, install is a later approved step. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). No later install receipt is recorded."
+    },
+    {
+      "order": 199,
+      "path": "supabase/migrations/20261206150100_player_alias_history_dispatch.sql",
+      "sha256": "6fa9daa7d21f34e8873e07be0def0ea5307b399b79eaab765f3632004aead1c2",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Player alias history dispatch: scope-checked confirm, retry and exact-decision claim for archive decisions; files only, install is a later approved step. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). No later install receipt is recorded."
+    },
+    {
+      "order": 200,
+      "path": "supabase/migrations/20261207090000_rankings_k1_one_time_rebaseline.sql",
+      "sha256": "b203457dfffe5e9975c75bf4dbf0662ac2516e76f627487466f59655e247f002",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Rankings K1 one-time re-baseline of the 14-day readiness rule (TJ 2026-12-05). K1 plan: apply Thu 2026-12-10 after 20261201150000 and 20261207100000. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). File header: \"PROPOSED; not applied\". K1 prestage receipts are local PG15/PG17 rehearsals only."
+    },
+    {
+      "order": 201,
+      "path": "supabase/migrations/20261207100000_rolling_stamp_integrity.sql",
+      "sha256": "63d4578c5ad276b8419dc853bb383c4c585015d0052f7aec630fdc85a9d26a46",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Rolling stamp integrity (K1 durable fix): writer-tagged stamps and rolling_rewrite_ledger. K1 plan: apply Thu 2026-12-10 after 20261201150000 and before 20261207090000, released together with the writer header. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). File header: \"PROPOSED; not applied\". K1 prestage receipts are local PG15/PG17 rehearsals only."
+    },
+    {
+      "order": 202,
+      "path": "supabase/migrations/20261209000000_forge_served_capture.sql",
+      "sha256": "73536bddf8ef26fdd41b4574512d43163a02de6c808a964365e67648f02ef8f5",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "FORGE served capture (forge-rso F-12): Supabase Cron to one pg_net POST to the capture route; applying it on the hosted project needs TJ's own yes/no after the P6 freeze, as does the release carrying the route. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). The FORGE lane states it is not applied anywhere hosted (forge-rso message to the release-bundle lane, 2026-12-06); its only evidence is the disposable-Postgres rehearsal ~/fhfh-release-evidence-20261204/forge-rso/f12/rehearsal-capture-migration.txt (sha256 0c3dd461..., REHEARSAL OK)."
     }
   ],
   "sourceExtensionApproval": {
