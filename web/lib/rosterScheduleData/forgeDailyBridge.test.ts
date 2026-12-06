@@ -1278,6 +1278,34 @@ describe("FORGE reserve lines in the bridge", () => {
       const game1 = forecasts.find(row => row.playerId === "s2" && row.gameId === "1")!;
       expect([reserveCodeOf(game1), game1.revisionId.split(":").at(-1), (game1.stats.GOALS ?? 0) > 0]).toEqual([null, "r2", true]);
     });
+
+    // O9 (forge-rso F-15 probe P1): r3 dresses s2 for game 2, but r2, the run that projected game 1, lists him as a
+    // reserve for it. His game-1 row is r2's reserve row, never r3's lineup line moved back and counted.
+    const laterLineup = (reserves: Record<string, unknown>[] | undefined): ForgeDailyBridgeInputs => {
+      const base = forward(reserves ?? []);
+      return { ...base, reserves, skaters: [...base.skaters, skater("r3", "2026-10-21", 2, 102, 10)] };
+    };
+    const served = (data: ForgeDailyBridgeInputs) => {
+      const result = buildForgeDailyBridgeForecasts(data, players, games, now, 20262027, policy);
+      return { rows: result.forecasts.filter(row => row.playerId === "s2").map(row => ({ game: row.gameId, run: row.revisionId.split(":").at(-1),
+        ifDresses: row.conditionalStats?.GOALS ?? null, goals: row.stats.GOALS, totals: row.allowedUses?.totals, code: reserveCodeOf(row) })),
+        limitations: result.limitations };
+    };
+
+    it("keeps a game's own reserve row over a later run's lineup line moved to that game (O9)", () => {
+      const { rows, limitations } = served(laterLineup([exact1]));
+      expect(rows).toEqual([
+        { game: "1", run: "r2", ifDresses: 0.2, goals: null, totals: false, code: "skater:no_lineup_evidence" },
+        { game: "2", run: "r3", ifDresses: null, goals: 0.35, totals: true, code: null }]);
+      expect(limitations.find(text => text.startsWith("FORGE reserve lines:"))).toContain("1 skaters outside FORGE's projected lineup carry an \"if he dresses\" line (1 player-games)");
+    });
+
+    it("still moves the later lineup line to a game with no row of its own, and changes nothing with the reserve pass off", () => {
+      const moved = [{ game: "1", run: "r3", ifDresses: null, goals: 0.35, totals: true, code: null },
+        { game: "2", run: "r3", ifDresses: null, goals: 0.35, totals: true, code: null }];
+      expect(served(laterLineup([])).rows).toEqual(moved);
+      expect(served(laterLineup(undefined)).rows).toEqual(moved);
+    });
   });
 
   it("settles dressing only on confirmed news for that game, and names every other state", () => {

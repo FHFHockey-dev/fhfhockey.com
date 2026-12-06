@@ -490,8 +490,9 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
   // AF-05: lineup lines with no PK bucket (ES holds all non-PP time); reserve lines never carry one.
   const pkUnmodelledSkaters = new Set<number>();
   const reserveSkaters = new Set<number>();
-  // Reserve rows count only from the team's latest lineup run, so a player is either in that run's lineup or its reserve,
-  // never both; a lineup line always wins.
+  // Lines moved to other games come only from the team's latest lineup run, where a player is in the lineup or the
+  // reserve, never both. For a game's own row, a lineup row for that game beats a reserve row for it, and either beats a
+  // line moved from another game (exactReserve below; forge-rso O9).
   const admittedReserves = servingRows(inputs.reserves ?? []).filter(row => row.horizon_games === 1 && finite(row.player_id)
     && finite(row.team_id)
     && (row.player_class === "skater" && row.conditioning === "if_dressed" || row.player_class === "goalie" && row.conditioning === "if_starts"));
@@ -619,6 +620,15 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
         if (ownStats) { emitLineup(player, game, runs.get(own.run_id)!, ownStats, own); continue; }
       }
       if (!stats) continue;
+      // With no lineup row of his own for this game, the game's own reserve row (from the run that projected it) outranks
+      // this later run's lineup line moved here, as in the reserve loop above (forge-rso O9).
+      const exact = own && own.team_id === player.nhlTeamId ? undefined : exactReserve.get(`skater:${game.id}:${player.nhlId}`);
+      if (exact && exact.team_id === player.nhlTeamId) {
+        const line = skaterStats(withPowerPlayZeros(exact).row, playerRates), before = forecasts.length;
+        if (line) emitReserve(player, game, runs.get(exact.run_id)!, line, reserveState(game, player, exact));
+        if (forecasts.length > before) { reserveSkaters.add(player.nhlId!); reserveSkaterGames += forecasts.length - before; }
+        continue;
+      }
       const row = latestRow;
       const facing = String(row.game_id) === game.id ? null : context(player.teamAbbreviation, game.opponent);
       const scale = projectedAgainst && facing ? (1 + facing.goalsFor) / (1 + projectedAgainst.goalsFor) : 1;
