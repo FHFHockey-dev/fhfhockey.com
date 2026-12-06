@@ -1,4 +1,4 @@
-import { runAliasDecisionJob, runApprovedAliasDecisionJob } from "lib/sources/aliasReview/worker";
+import { runAliasDecisionJob, runApprovedAliasDecisionJob, runHistoryDecisionJob } from "lib/sources/aliasReview/worker";
 import { withCronJobAudit } from "lib/cron/withCronJobAudit";
 import { retryTweetAttribution } from "lib/sources/tweetAttribution";
 import { aliasDigestQueueUrl, aliasMailDeliveryMode } from "lib/sources/playerAliasDailyDigest";
@@ -10,7 +10,7 @@ import { resolvePlayerIdentity, rosterSeasonForDate } from "lib/sources/playerId
 import { easternReportDate } from "lib/sources/projectedLineups";
 import { tweetPublicationFromUrl } from "lib/sources/linesCccIngestion";
 import { iftttIntakePilotConfigured } from "lib/sources/iftttIntakePolicy";
-import { groupedAliasWritesReady } from "lib/sources/aliasReview/flags";
+import { aliasHistoryReviewEnabled, groupedAliasWritesReady } from "lib/sources/aliasReview/flags";
 import { validReviewId } from "lib/sources/aliasReview/service";
 
 const auditedReplay = withCronJobAudit(async (req, res) => {
@@ -137,6 +137,26 @@ export default adminOnly(async (req, res) => {
   if (req.method === "POST" && !req.adminUserId && !invokedByCron(req.headers.authorization ?? "")) {
     res.setHeader("Cache-Control", "private, no-store");
     return res.status(403).json({ success: false, message: "Alias replay requires an authenticated scheduler or administrator." });
+  }
+  // One signed-in admin request services one exact archive decision. With the history scope off,
+  // this action takes the pending-release path unchanged.
+  if (req.method === "POST" && req.body?.action === "dispatch_history_decision" && aliasHistoryReviewEnabled()) {
+    res.setHeader("Cache-Control", "private, no-store");
+    if (!req.adminUserId) return res.status(403).json({ claimed: false, message: "Archive dispatch requires a signed-in administrator.", verifiedClears: 0 });
+    if (!groupedAliasWritesReady() || !tweetPipelineFlags().interpretation) {
+      return res.status(409).json({ claimed: false, disposition: "unavailable", verifiedClears: 0 });
+    }
+    const { decisionId } = req.body;
+    if (Object.keys(req.body).length !== 2 || !validReviewId(decisionId)) {
+      return res.status(400).json({ claimed: false, message: "Supply the exact archive decision ID.", verifiedClears: 0 });
+    }
+    try {
+      const result = await runHistoryDecisionJob(req.supabase, decisionId.toLowerCase());
+      if (result.disposition === "not_history") return res.status(409).json(result);
+      return res.json(result);
+    } catch {
+      return res.status(503).json({ disposition: "unverified", message: "Inspect the archive decision receipt before retrying." });
+    }
   }
   if (pilotOnly || requestedPilot) {
     res.setHeader("Cache-Control", "private, no-store");
