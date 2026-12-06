@@ -6,7 +6,8 @@ import { ReviewError, reviewRpc } from "./dependencies";
 import { bindAliasOriginal } from "./original";
 import { groupedAliasWritesReady } from "./flags";
 import { qualifyAliasTarget } from "./identity";
-import { pendingReleaseScopeMessage } from "./flags";
+import { aliasHistoryReviewEnabled, pendingReleaseScopeMessage } from "./flags";
+import { discoverAliasHistory, fillAliasHistory } from "./history";
 import {
   continueReviewPreview,
   groupedAliasReviewEnabled,
@@ -25,9 +26,27 @@ function integer(x: unknown, fallback: number, max: number) {
   if (!Number.isSafeInteger(n) || n < 0 || n > max) throw new ReviewError(400, "Invalid page or player.");
   return n;
 }
+// Pending-only deployments omit the field, so their responses stay byte-identical.
+function historyFlag(actor: ReviewActor) {
+  return aliasHistoryReviewEnabled() && actor.kind === "admin" ? { historyEnabled: true } : {};
+}
+async function storedPreviewScope(db: any, id: string) {
+  const { data, error } = await db.from("player_alias_review_previews").select("request").eq("id", id).maybeSingle();
+  if (error) throw error;
+  return data?.request?.scope;
+}
+// Pending targets always carry their queue mention. The history RPC rechecks the decision scope.
+async function archivedTarget(db: any, id: string) {
+  const { data, error } = await db.from("player_alias_review_targets").select("queue_id").eq("id", id).maybeSingle();
+  if (error) throw error;
+  return Boolean(data) && data.queue_id === null;
+}
 export async function groupedAliasApi(req: any, res: NextApiResponse, actor: ReviewActor) {
   res.setHeader("Cache-Control", "private, no-store");
-  if (!groupedAliasReviewEnabled())
+  const historyEnabled = aliasHistoryReviewEnabled();
+  // An admin may advance an archive partition before grouped review opens, but only in the history scope.
+  const explicitFill = historyEnabled && req.method === "POST" && req.body?.action === "fill_history" && actor.kind === "admin";
+  if (!explicitFill && !groupedAliasReviewEnabled())
     return res
       .status(409)
       .json({ success: false, groupedReviewEnabled: false, message: "Grouped review is disabled." });
@@ -39,8 +58,10 @@ export async function groupedAliasApi(req: any, res: NextApiResponse, actor: Rev
       const link = actor.kind === "link";
       if (link && body.unresolvedId !== actor.id && body.queueId !== actor.id)
         throw new ReviewError(403, "This link covers one mention.");
-      if (body.action === "fill_history" && !link)
-        throw new ReviewError(409, pendingReleaseScopeMessage);
+      if (body.action === "fill_history" && !link) {
+        if (!historyEnabled) throw new ReviewError(409, pendingReleaseScopeMessage);
+        return res.json({ success: true, coverage: await fillAliasHistory(db, body as any) });
+      }
       if (!groupedAliasWritesReady())
         throw new ReviewError(409, "Review is read-only until the scheduled replay handoff is ready.");
       if (body.action === "preview") return res.json({ success: true, ...(await startReviewPreview(db, actor, body)) });
@@ -58,7 +79,8 @@ export async function groupedAliasApi(req: any, res: NextApiResponse, actor: Rev
         if (Object.keys(body).some((field) => !confirmationFields.has(field))) {
           throw new ReviewError(409, "Confirmation is bound to the saved preview. Preview any changed intent.");
         }
-        const receipt = await reviewRpc<object>(db, "alias_review_confirm_pending", {
+        const history = historyEnabled && !link && (await storedPreviewScope(db, body.previewId)) === "history";
+        const receipt = await reviewRpc<object>(db, history ? "alias_review_confirm_history" : "alias_review_confirm_pending", {
           p_id: body.previewId,
           p_actor: actor,
           p_key: body.idempotencyKey,
@@ -66,7 +88,8 @@ export async function groupedAliasApi(req: any, res: NextApiResponse, actor: Rev
         return res.json({ success: true, ...receipt });
       }
       if (!link && body.action === "retry" && validReviewId(body.targetId) && typeof body.reason === "string") {
-        const retried = await reviewRpc(db, "alias_review_retry_pending", {
+        const history = historyEnabled && (await archivedTarget(db, body.targetId));
+        const retried = await reviewRpc(db, history ? "alias_review_retry_history" : "alias_review_retry_pending", {
           p_target: body.targetId,
           p_actor: actor,
           p_reason: body.reason.slice(0, 1000),
@@ -99,7 +122,19 @@ export async function groupedAliasApi(req: any, res: NextApiResponse, actor: Rev
     }
     if (view === "decision" && validReviewId(query.decisionId))
       return res.json({ success: true, ...(await readDecision(db, actor, query.decisionId)) });
-    if (view === "discovery") throw new ReviewError(409, pendingReleaseScopeMessage);
+    if (view === "discovery" && !historyEnabled) throw new ReviewError(409, pendingReleaseScopeMessage);
+    if (view === "discovery" && spelling && actor.kind === "admin") {
+      const discovery = await discoverAliasHistory(db, {
+        spelling,
+        playerId: integer(query.playerId, 0, 2_147_483_647),
+        offset,
+        limit: Math.min(100, limit),
+        queueId: id,
+        decisionId: str(query.decisionId),
+        revision: str(query.revision),
+      });
+      return res.json({ success: true, ...discovery });
+    }
     if (view === "related" && spelling)
       return res.json({
         success: true,
@@ -149,12 +184,13 @@ export async function groupedAliasApi(req: any, res: NextApiResponse, actor: Rev
     if (view === "mention" && validReviewId(id)) {
       const page = await queuePage(db, "mention", null, snap ?? null, 0, 1, id);
       if (!page.items[0]) throw new ReviewError(404, "Mention not found.");
-      return res.json({ success: true, writesReady: groupedAliasWritesReady(), item: page.items[0] });
+      return res.json({ success: true, writesReady: groupedAliasWritesReady(), ...historyFlag(actor), item: page.items[0] });
     }
     if (view === "groups" || view === "mentions" || view === "history")
       return res.json({
         success: true,
         writesReady: groupedAliasWritesReady(),
+        ...historyFlag(actor),
         ...(await queuePage(db, view, spelling ?? null, snap ?? null, offset, limit, undefined, str(query.originalId))),
       });
     throw new ReviewError(400, "Unknown alias review view.");

@@ -232,6 +232,93 @@ describe("alias replay cron", () => {
     });
   });
 
+  describe("archive decision dispatch", () => {
+    const decisionId = "d2000000-0000-4000-8000-000000000002";
+    const dispatch = { action: "dispatch_history_decision", decisionId };
+
+    function historyRequest(body: unknown = dispatch, adminUserId: string | null = "archive-admin") {
+      const f = fixture();
+      f.req.method = "POST";
+      f.req.headers.authorization = "Bearer fixture";
+      f.req.adminUserId = adminUserId ?? undefined;
+      f.req.body = body;
+      return f;
+    }
+
+    beforeEach(() => {
+      vi.stubEnv("PLAYER_ALIAS_HISTORY_REVIEW_ENABLED", "true");
+      vi.stubEnv("PLAYER_ALIAS_GROUPED_REVIEW_ENABLED", "true");
+      vi.stubEnv("PLAYER_ALIAS_GROUPED_REPLAY_POST_READY", "true");
+      mocks.auditInsert.mockClear();
+    });
+
+    it.each([undefined, "false", "TRUE"])("leaves the request on the pending pilot path when the history scope is %s", async setting => {
+      vi.stubEnv("PLAYER_ALIAS_HISTORY_REVIEW_ENABLED", setting);
+      vi.stubEnv("PLAYER_ALIAS_PENDING_PILOT_ONLY", "true");
+      const { req, res, writes } = historyRequest();
+      const rpc = vi.fn();
+      mocks.supabase.rpc = rpc;
+      await handler(req, res);
+      expect(res.statusCode).toBe(409);
+      expect(res.body).toEqual({ claimed: false, disposition: "unavailable", verifiedClears: 0 });
+      expect(rpc).not.toHaveBeenCalled();
+      expect(writes).toEqual([]);
+      expect(mocks.auditInsert).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a scheduler", dispatch, null, 403],
+      ["extra fields", { ...dispatch, targets: [] }, "archive-admin", 400],
+      ["an invalid decision", { ...dispatch, decisionId: "bad" }, "archive-admin", 400],
+      ["a missing decision", { action: dispatch.action }, "archive-admin", 400],
+    ])("rejects %s before any audit, RPC or writer", async (_name, body, admin, code) => {
+      const { req, res, writes, fetchMock } = historyRequest(body, admin);
+      const rpc = vi.fn();
+      mocks.supabase.rpc = rpc;
+      await handler(req, res);
+      expect(res.statusCode).toBe(code);
+      expect(rpc).not.toHaveBeenCalled();
+      expect(writes).toEqual([]);
+      expect(mocks.auditInsert).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each(["TWEET_PIPELINE_INTERPRETATION_ENABLED", "PLAYER_ALIAS_GROUPED_REVIEW_ENABLED", "PLAYER_ALIAS_GROUPED_REPLAY_POST_READY"])(
+      "stays closed when %s is disabled", async flag => {
+        vi.stubEnv(flag, "false");
+        const { req, res } = historyRequest();
+        const rpc = vi.fn();
+        mocks.supabase.rpc = rpc;
+        await handler(req, res);
+        expect(res.statusCode).toBe(409);
+        expect(rpc).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([[{ status: "not_history" }, 409], [{ status: "idle" }, 200]])("claims only the named decision and reports %j", async (claim, code) => {
+      const { req, res, writes } = historyRequest({ ...dispatch, decisionId: decisionId.toUpperCase() });
+      const rpc = vi.fn(async () => ({ data: claim, error: null }));
+      mocks.supabase.rpc = rpc;
+      await handler(req, res);
+      expect(res.statusCode).toBe(code);
+      expect(res.body).toEqual({ disposition: claim.status, claimed: false, decisionId, examined: 0, verifiedClears: 0 });
+      expect(rpc).toHaveBeenCalledTimes(1);
+      expect(rpc).toHaveBeenCalledWith("alias_review_claim_history", { p_owner: expect.any(String), p_decision: decisionId });
+      expect(writes).toEqual([]);
+      expect(mocks.auditInsert).not.toHaveBeenCalled();
+    });
+
+    it("refuses an unverifiable claim result without retrying", async () => {
+      const { req, res } = historyRequest();
+      const rpc = vi.fn(async () => ({ data: { status: "claimed", job: { key: "alias-decision:other", decision: { id: "other", scope: "pending" }, targets: [] } }, error: null }));
+      mocks.supabase.rpc = rpc;
+      await handler(req, res);
+      expect(res.statusCode).toBe(503);
+      expect(res.body).toMatchObject({ disposition: "unverified" });
+      expect(rpc).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("reads grouped replay capability without an audit write, claim or provider call", async () => {
     vi.stubEnv("PLAYER_ALIAS_GROUPED_REVIEW_ENABLED", "true");
     vi.stubEnv("PLAYER_ALIAS_GROUPED_REPLAY_POST_READY", "true");

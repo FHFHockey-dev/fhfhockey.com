@@ -11,9 +11,12 @@ import type {
 import { createAliasIdentityQualifier } from "./identity";
 import { declareAliasReaders, prepareAliasCorrection } from "./readers";
 import { readReviewRows, ReviewError, reviewRpc } from "./dependencies";
-import { pendingReleaseScopeMessage } from "./flags";
+import { aliasHistoryReviewEnabled, pendingReleaseScopeMessage } from "./flags";
+import { prepareArchiveTargets } from "./history";
 
 export { groupedAliasReviewEnabled } from "./flags";
+// History decisions and drafts open only when the separately released history scope is enabled.
+const scopeAvailable = (scope: unknown) => scope === "pending" || (scope === "history" && aliasHistoryReviewEnabled());
 export const validReviewId = (s: unknown): s is string =>
   typeof s === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(s);
 export type QueuePage = { items: any[]; snapshot: string; total: number; nextOffset: number | null };
@@ -48,7 +51,7 @@ export async function readDecision(db: any, actor: ReviewActor, id: string) {
   if (error) throw error;
   if (!decision || (actor.kind === "link" && (decision.actor.kind !== "link" || decision.actor.id !== actor.id)))
     throw new ReviewError(404, "Decision not found.");
-  if (decision.scope !== "pending") throw new ReviewError(409, pendingReleaseScopeMessage);
+  if (!scopeAvailable(decision.scope)) throw new ReviewError(409, pendingReleaseScopeMessage);
   const fetchAll = async (table: string, columns: string, order: string) => {
     const rows: any[] = [];
     for (let start = 0; ; start += 200) {
@@ -138,7 +141,7 @@ async function loadDraft(db: any, id: string, actor: ReviewActor, offset = 0, li
   });
   if (!data || data.actor.kind !== actor.kind || data.actor.id !== actor.id)
     throw new ReviewError(404, "Preview not found.");
-  if (data.request.scope !== "pending") throw new ReviewError(409, pendingReleaseScopeMessage);
+  if (!scopeAvailable(data.request.scope)) throw new ReviewError(409, pendingReleaseScopeMessage);
   if (Date.parse(data.expires_at) <= Date.now()) throw new ReviewError(409, "Preview expired. Start a fresh preview.");
   return data;
 }
@@ -202,6 +205,8 @@ export async function continueReviewPreview(db: any, actor: ReviewActor, id: str
         t.reason = error instanceof Error ? error.message : "The original reader effect could not be verified.";
       }
     }
+  } else if (req.scope === "history") {
+    targets = await prepareArchiveTargets(db, req.references!.slice(offset, offset + 50), req.playerId!, req.spelling!);
   } else {
     const exact = ["mention", "ignore", "defer", "save", "replace"].includes(req.mode);
     const page = await queuePage(
@@ -314,7 +319,7 @@ export async function startReviewPreview(db: any, actor: ReviewActor, body: Reco
     (!["mention", "ignore", "defer"].includes(mode) || actor.id !== body.queueId || body.scope !== "pending")
   )
     throw new ReviewError(403, "This link covers one mention.");
-  if (body.scope !== "pending") throw new ReviewError(409, pendingReleaseScopeMessage);
+  if (!scopeAvailable(body.scope)) throw new ReviewError(409, pendingReleaseScopeMessage);
   if (exact && !validReviewId(body.queueId)) throw new ReviewError(400, "Choose an exact occurrence.");
   if (mode === "ignore" || mode === "undo" || mode === "replace") {
     if (typeof body.reason !== "string" || !body.reason.trim()) throw new ReviewError(400, "A reason is required.");
@@ -338,6 +343,19 @@ export async function startReviewPreview(db: any, actor: ReviewActor, body: Reco
     req.scope = summary.decision.scope;
     req.playerId = summary.decision.player_id;
     total = summary.targets.length;
+  } else if (req.scope === "history") {
+    if (
+      mode !== "apply" ||
+      typeof req.spelling !== "string" ||
+      !Array.isArray(body.references) ||
+      !body.references.length ||
+      body.references.length > 100 ||
+      body.references.some((ref: unknown) => typeof ref !== "string" || ref.length > 300) ||
+      new Set(body.references).size !== body.references.length
+    )
+      throw new ReviewError(400, "Select up to 100 distinct covered historical spans.");
+    req.references = body.references;
+    total = body.references.length;
   } else {
     if (!exact && typeof req.spelling !== "string") throw new ReviewError(400, "Choose a spelling.");
     const page = await queuePage(

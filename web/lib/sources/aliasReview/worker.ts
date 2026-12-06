@@ -48,6 +48,21 @@ export async function runApprovedAliasDecisionJob(db: any, approvalId: string, d
   return { disposition: "claimed" as const, ...await processClaimedAliasDecision(db, clock, owner, job) };
 }
 
+type HistoryClaim = { status: "claimed"; job: ClaimedJob } | { status: "not_history" | "idle" };
+
+/** Services one explicitly named archive decision. It never claims pending or pilot work. */
+export async function runHistoryDecisionJob(db: any, decisionId: string, clock = Date.now) {
+  const owner = randomUUID();
+  const claim = await reviewRpc<HistoryClaim>(db, "alias_review_claim_history", { p_owner: owner, p_decision: decisionId });
+  if (claim?.status !== "claimed") {
+    if (claim?.status !== "not_history" && claim?.status !== "idle") {
+      throw new ReviewError(503, "The historical claim result could not be verified.");
+    }
+    return { disposition: claim.status, claimed: false, decisionId, examined: 0, verifiedClears: 0 };
+  }
+  return { disposition: "claimed" as const, ...await processClaimedAliasDecision(db, clock, owner, claim.job, decisionId) };
+}
+
 export async function runAliasDecisionJob(db: any, clock = Date.now): Promise<DecisionJobResult> {
   const owner = randomUUID();
   const job = await reviewRpc<ClaimedJob | null>(db, "alias_review_claim_pending", { p_owner: owner });
@@ -58,8 +73,14 @@ export async function runAliasDecisionJob(db: any, clock = Date.now): Promise<De
   return processClaimedAliasDecision(db, clock, owner, job);
 }
 
-async function processClaimedAliasDecision(db: any, clock: () => number, owner: string, job: ClaimedJob) {
-  if (job.decision.scope !== "pending" || job.key !== `alias-decision:${job.decision.id}` ||
+async function processClaimedAliasDecision(db: any, clock: () => number, owner: string, job: ClaimedJob, historyDecision?: string) {
+  if (historyDecision !== undefined) {
+    if (job?.decision?.id !== historyDecision || job.decision.scope !== "history" || job.key !== `alias-decision:${historyDecision}` ||
+      !Array.isArray(job.targets) || job.targets.some(target => target.decision_id !== historyDecision || target.queue_id !== null ||
+        target.frozen.queueId != null)) {
+      throw new ReviewError(409, "The historical claim contains work outside the approved archive decision.");
+    }
+  } else if (job.decision.scope !== "pending" || job.key !== `alias-decision:${job.decision.id}` ||
     job.targets.some(target => !target.queue_id || target.frozen.queueId !== target.queue_id)) {
     throw new ReviewError(409, "The replay claim contains work outside the pending queue.");
   }

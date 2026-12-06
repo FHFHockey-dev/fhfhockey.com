@@ -1,4 +1,4 @@
-"""Run pending-review suites or the digest in a fresh Unix-socket-only PostgreSQL fixture."""
+"""Run pending-review suites, history (archive) suites or the digest in a fresh Unix-socket-only PostgreSQL fixture."""
 import hashlib
 import json
 import os
@@ -27,6 +27,14 @@ PENDING_SQL = [
     MIGRATIONS / "20261204201000_player_alias_advanced_review.sql",
     MIGRATIONS / "20261204202000_player_alias_preview_pages.sql",
     MIGRATIONS / "20261205011124_player_alias_pending_dispatch.sql",
+]
+# Production shape for the history release: the six installed alias files in order, then the archive index and
+# the history-only dispatch functions. Pass --history first to use it.
+HISTORY_SQL = [
+    *PENDING_SQL,
+    MIGRATIONS / "20261205021000_player_alias_pilot_dispatch.sql",
+    MIGRATIONS / "20261206150000_player_alias_archive_discovery.sql",
+    MIGRATIONS / "20261206150100_player_alias_history_dispatch.sql",
 ]
 DEFAULT_PG = Path("/opt/homebrew/opt/postgresql@17/bin")
 SANDBOX = Path("/usr/bin/sandbox-exec")
@@ -72,7 +80,10 @@ def network_guard(fixture_path):
 
 def main(tests):
     digest = tests == ["--digest"]
-    sql_files = [DIGEST] if digest else PENDING_SQL
+    history = bool(tests) and tests[0] == "--history"
+    if history:
+        tests = tests[1:] or ["__tests__/pages/api/v1/db/player-alias-archive.pg.test.ts"]
+    sql_files = [DIGEST] if digest else HISTORY_SQL if history else PENDING_SQL
     inputs = [DIGEST, MIGRATIONS / "20261123134136_player_alias_daily_digest.sql"] if digest else sql_files
     if not all(path.is_file() for path in inputs):
         sys.exit("Incomplete fixture schema: " + ", ".join(path.name for path in inputs if not path.is_file()))
@@ -82,7 +93,7 @@ def main(tests):
     if not all((pg / name).is_file() for name in ("initdb", "pg_ctl", "psql", "postgres")):
         sys.exit("A local PostgreSQL server and client are required.")
     receipt_path = os.environ.get("FHFH_ALIAS_LAB_RECEIPT")
-    receipt = {"mode": "digest" if digest else "pending", "sqlInputs": file_receipt(inputs), "sqlLoaded": [],
+    receipt = {"mode": "digest" if digest else "history" if history else "pending", "sqlInputs": file_receipt(inputs), "sqlLoaded": [],
                "cleanShutdown": False, "dataRemoved": False}
     fixture_path = None
     try:
@@ -99,6 +110,8 @@ def main(tests):
                 "PGHOST": name, "PGDATABASE": "postgres", "PGUSER": "review_fixture", "PGPORT": "5432",
                 "FHFH_ALIAS_PG_FIXTURE": name,
             })
+            if history:
+                env.update({"FHFH_ALIAS_HISTORY_FIXTURE": "1", "FHFH_ALIAS_ARCHIVE_PSQL": str(pg / "psql")})
             pg_opts = f"-h '' -k {shlex.quote(name)} -p 5432 -c unix_socket_permissions=0700"
             psql = (*guard, pg / "psql", "-XqAt", "-v", "ON_ERROR_STOP=1")
             run(*guard, pg / "initdb", "-D", data, "--no-locale", "-E", "UTF8", "--auth=trust", "-U", "review_fixture",
@@ -129,7 +142,17 @@ def main(tests):
                       + (select count(*) from pg_proc where pronamespace='public'::regnamespace and proname like 'alias_review_archive_%')""",
                       env=env, text=True, stdout=subprocess.PIPE).stdout.strip()
                     receipt["archiveObjects"] = int(archive)
-                    assert archive == "0", "Pending fixture must omit archive DDL."
+                    if history:
+                        installed = run(*psql, "-c", """select
+                          (select count(*) from pg_class where relnamespace='public'::regnamespace and relkind='r' and relname like 'player_alias_archive_%')
+                          || '/' || (select count(*) from pg_proc where pronamespace='public'::regnamespace and proname like 'alias_review_archive_%')
+                          || '/' || (select count(*) from pg_proc where pronamespace='public'::regnamespace and proname in
+                            ('alias_review_history_decision','alias_review_confirm_history','alias_review_retry_history','alias_review_claim_history'))""",
+                          env=env, text=True, stdout=subprocess.PIPE).stdout.strip()
+                        receipt["historyObjects"] = installed
+                        assert installed == "5/6/4", "History fixture must install five archive tables, six archive and four history routines."
+                    else:
+                        assert archive == "0", "Pending fixture must omit archive DDL."
                     run(*guard, ROOT / "web/node_modules/.bin/vitest", "run", "--no-file-parallelism", *tests,
                         cwd=ROOT / "web", env=env)
             finally:

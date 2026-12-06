@@ -3,7 +3,7 @@ import Head from "next/head";
 
 import AuthModal from "components/auth/AuthModal";
 import { useAuth } from "contexts/AuthProviderContext";
-import type { IdentityProof, ReaderWitness, ReviewMode, ReviewPreview, ReviewQueueRow } from "lib/sources/aliasReview/contracts";
+import type { IdentityProof, ReaderWitness, ReviewMode, ReviewPreview, ReviewQueueRow, ReviewScope } from "lib/sources/aliasReview/contracts";
 import supabase from "lib/supabase";
 import styles from "pages/db/player-aliases.module.scss";
 
@@ -27,12 +27,18 @@ type Mention = ReviewQueueRow & { open: boolean; disposition: string; publishedA
   outstanding?: { decisionId: string; state: string; reason: string | null } | null };
 type Player = { id: number; fullName: string; team_id?: number | null; position?: string | null };
 type Evidence = IdentityProof & { players?: Player[] };
-type Page<T> = { items: T[]; total: number; snapshot: string; nextOffset: number | null; writesReady?: boolean };
+type Page<T> = { items: T[]; total: number; snapshot: string; nextOffset: number | null; writesReady?: boolean; historyEnabled?: boolean };
 type MentionResponse = { item: Mention; writesReady?: boolean };
 type Progress = {
   available: boolean; windowStart: string; windowEnd: string; asOf: string;
   opening: number; closed: number; cleared: number; ignored: number;
   liveMentions: number; liveGroups: number; arrivals: number; reopens: number; decisions: number; mentions: number;
+};
+type Discovery = {
+  coverage: { complete: boolean; partitions: Array<{ partition: string; watermark: string | null; checked: number | null; matched: number | null; reason: string | null }> };
+  items: Array<{ reference: string; originalId: string; revision: string; literal: string; reason: string; eligible: boolean }>;
+  nextOffset: number | null;
+  revision?: string;
 };
 type DecisionTarget = {
   id?: string; target_key?: string; queue_id?: string | null; queueId?: string | null;
@@ -384,6 +390,55 @@ function DecisionPanel({ receipt, decisionId, error, busy, writesReady, onRefres
   </section>;
 }
 
+function HistoryCoverage({ playerId, name, busy, writesReady, onPreview }: { playerId: string; name: string | null; busy: boolean; writesReady: boolean; onPreview: (references: string[]) => void }) {
+  const [discovery, setDiscovery] = useState<Discovery | null>(null);
+  const [references, setReferences] = useState<string[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const active = useRef<AbortController | null>(null);
+  const missingPageRevision = discovery?.nextOffset != null && !discovery.revision;
+  useEffect(() => () => active.current?.abort(), []);
+  async function read(more = false) {
+    const revision = more ? discovery?.revision ?? null : null;
+    const params = { name, playerId: playerId || null, offset: more ? discovery?.nextOffset ?? null : null, limit: pageSize, revision };
+    const controller = new AbortController();
+    active.current?.abort();
+    active.current = controller;
+    setLoading(true);
+    setError("");
+    if (!more) setReferences([]);
+    try {
+      const result = await get<Discovery>("discovery", params, controller.signal);
+      if (more && result.revision !== revision) throw new ReviewRequestError("The archive history changed. Read from page one to continue.", 409);
+      if (!controller.signal.aborted) setDiscovery({ ...result, items: more ? [...(discovery?.items ?? []), ...result.items] : result.items });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setError(errorText(error));
+        if (!more || error instanceof ReviewRequestError && error.status === 409) {
+          setDiscovery(null);
+          setReferences([]);
+        }
+      }
+    } finally { if (!controller.signal.aborted) setLoading(false); }
+  }
+  return <section className={styles.reviewNotes} aria-label="History coverage">
+    <h3>History coverage</h3>
+    <p>Older archive-only corrections require their own preview and approval.</p>
+    <button type="button" disabled={!playerId || loading || busy} onClick={() => void read()}>{loading ? "Checking history…" : error || missingPageRevision ? "Refresh older corrections" : "Find older corrections"}</button>
+    {(error || missingPageRevision || discovery && !discovery.coverage.complete) && <p role="status"><strong>History coverage incomplete</strong>{error ? ` · ${error}` : missingPageRevision ? " · Archive revision unavailable. Read from page one to continue." : ""}</p>}
+    {discovery && <>
+      {discovery.coverage.complete && !missingPageRevision && <p>History coverage complete for the ranges below.</p>}
+      <ul>{discovery.coverage.partitions.map(partition => <li key={partition.partition}>{partition.partition} · {partition.checked == null ? "Unknown originals checked" : count(partition.checked, "original checked", "originals checked")} · {partition.matched == null ? "Unknown match count" : count(partition.matched, "match", "matches")}{partition.watermark ? ` · Watermark ${partition.watermark}` : ""}{partition.reason ? ` · ${label(partition.reason)}` : ""}</li>)}</ul>
+      {discovery.items.length > 0 && <ul>{discovery.items.map(item => <li key={item.reference}>
+        <label><input type="checkbox" disabled={!item.eligible || busy || loading} checked={references.includes(item.reference)} onChange={event => { const checked = event.currentTarget.checked; setReferences(previous => checked ? [...previous, item.reference] : previous.filter(reference => reference !== item.reference)); }} /> {item.literal} · {item.originalId} · {item.revision}</label>
+        <p>{item.eligible ? "Unapproved" : label(item.reason)}{item.eligible && item.reason ? ` · ${label(item.reason)}` : ""}</p>
+      </li>)}</ul>}
+      {discovery.nextOffset != null && !missingPageRevision && <button type="button" disabled={busy || loading} onClick={() => void read(true)}>Load more older matches</button>}
+      <button type="button" disabled={busy || loading || !writesReady || !references.length} onClick={() => onPreview(references)}>Preview selected older corrections</button>
+    </>}
+  </section>;
+}
+
 function signInContinuation(setSignIn: (open: boolean) => void) {
   return () => {
     storeSelection(fromUrl(), true);
@@ -424,6 +479,7 @@ function GroupedReview({ admin, initialGroups, initialRow, initialWritesReady, r
   if (selection.view === "name" && activeName !== null) mentionQuery.set("name", activeName);
   const list = useReviewPage<Mention>(admin && (selection.view === "tweet" || activeName !== null) ? mentionQuery.toString() : null, refresh);
   const writesReady = groups.page?.writesReady !== false && list.page?.writesReady !== false && mentionWritesReady !== false;
+  const historyEnabled = groups.page?.historyEnabled === true || list.page?.historyEnabled === true;
   const historyQuery = activeName === null ? null : new URLSearchParams({ view: "history", name: activeName }).toString();
   const history = useReviewPage<Mention>(admin && showHistory ? historyQuery : null, refresh);
   const originalQuery = selection.view === "tweet" && selected?.originalId ? new URLSearchParams({ view: "mentions", originalId: selected.originalId }).toString() : null;
@@ -621,12 +677,12 @@ function GroupedReview({ admin, initialGroups, initialRow, initialWritesReady, r
     }
   }
 
-  function startPreview(mode: ReviewAction) {
+  function startPreview(mode: ReviewAction, scope: ReviewScope = "pending", references?: string[]) {
     if (locked.current) return;
     setPreview(null);
     setPreparing(undefined);
-    void act({ action: "preview", scope: "pending", mode, spelling: activeName ?? (selected ? spelling(selected) : undefined), queueId: selection.id ?? undefined,
-      playerId: playerId ? Number(playerId) : undefined, reason: actionReason || undefined, decisionId: mode === "undo" ? selection.decisionId : undefined });
+    void act({ action: "preview", scope, mode, spelling: activeName ?? (selected ? spelling(selected) : undefined), queueId: selection.id ?? undefined,
+      playerId: playerId ? Number(playerId) : undefined, reason: actionReason || undefined, decisionId: mode === "undo" ? selection.decisionId : undefined, references });
   }
 
   async function loadMorePreviewTargets() {
@@ -735,7 +791,9 @@ function GroupedReview({ admin, initialGroups, initialRow, initialWritesReady, r
           {preview && <>{!preview.idempotencyKey && <p role="alert">Confirmation key unavailable. Generate a fresh preview.</p>}<PreviewPanel preview={preview} busy={busy} writesReady={writesReady} onConfirm={() => void act({ action: "confirm", previewId: preview.id, idempotencyKey: preview.idempotencyKey })} onClose={() => setPreview(null)} onLoadMore={() => void loadMorePreviewTargets()} onReplace={admin ? () => {
             if (actionReason) startPreview("replace"); else setActionError("Enter a reason before previewing the scope replacement.");
           } : undefined} /></>}
-          {admin && current && <p>Older archive posts have not been checked in this pending-queue release.</p>}
+          {admin && current && (historyEnabled
+            ? <HistoryCoverage key={`${playerId}:${activeName ?? ""}`} playerId={playerId} name={activeName ?? spelling(current)} busy={busy} writesReady={writesReady} onPreview={references => startPreview("apply", "history", references)} />
+            : <p>Older archive posts have not been checked in this pending-queue release.</p>)}
           {admin && current?.status === "pending" && !current.outstanding && <>
             <button type="button" disabled={busy || !writesReady} aria-expanded={writesReady && advancedRowId === current.id} onClick={() => setAdvancedRowId(advancedRowId === current.id ? null : current.id)}>Split or verify membership</button>
             {writesReady && advancedRowId === current.id && <section aria-label="Advanced review for this mention">{renderAdvanced(current, message => {
