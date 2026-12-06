@@ -6,6 +6,7 @@ import {
 } from "lib/skoElement/contract";
 import { FIXTURE_DISCLAIMER, FIXTURE_CONFIG, fixtureRecords } from "lib/skoElement/fixtures";
 import { formatMeasured, perTeamGameUnit, percent, reasonText } from "./format";
+import RetainedVuDuPreview from "./RetainedVuDuPreview";
 import styles from "./SkoElement.module.scss";
 
 export type SkoViewState = {
@@ -135,7 +136,7 @@ function GoalieTable({ records }: { records: InterpretationRecord[] }) {
     <div className={styles.tableWrap}>
       <table className={styles.table} aria-label="VuDu goalie context">
         <thead><tr><th>Goalie and evidence window</th><th>Recent SV% (saves / shots)</th><th>Recent GAA (60 × GA / min)</th><th>Personal prior block</th><th>Observed job share</th>
-          <th>Expected SV% (ratio of expected totals)</th><th>Expected GAA</th><th>Expected starts</th><th>Gap status</th></tr></thead>
+          <th>Forward SV% (ratio of expected totals)</th><th>Forward GAA</th><th>Expected starts</th><th>Matched stopping gap</th></tr></thead>
         <tbody>{records.map(record => {
           const goalie = record.goalie!;
           return (
@@ -151,7 +152,7 @@ function GoalieTable({ records }: { records: InterpretationRecord[] }) {
               <td className={styles.num}>{percent(goalie.expected.savePercentage.value)}</td>
               <td className={styles.num}>{formatMeasured(goalie.expected.goalsAgainstAverage)}</td>
               <td className={styles.num}>{formatMeasured(goalie.expected.expectedStarts)}</td>
-              <td className={styles.warn}>Pending goalie adapter: {goalie.gap.reason}</td>
+              <td className={styles.warn}>Unavailable. This fixture outlook has no matched shot probabilities.</td>
             </tr>);
         })}</tbody>
       </table>
@@ -178,7 +179,6 @@ export default function SkoElementPreview({ state, onStateChange, invalid = [] }
         <h1 className={styles.title}>The Sko Element</h1>
         <p className={styles.subtitle}>Current production versus the player’s own prior block, with opportunity and evidence quality shown separately. FORGE provides an additional forecast comparison. No predictive score is shown.</p>
       </header>
-      <p className={styles.fixtureBanner} role="note">{FIXTURE_DISCLAIMER}</p>
       {invalid.length ? <p className={styles.warn} role="alert">Ignored invalid link settings: {invalid.join(", ")}.</p> : null}
 
       <nav className={styles.tabs} aria-label="Player class">
@@ -187,6 +187,8 @@ export default function SkoElementPreview({ state, onStateChange, invalid = [] }
         ))}
       </nav>
 
+      {state.view === "G" && <><RetainedVuDuPreview /><h2>Fixture goalie windows and forward outlook</h2></>}
+      <p className={styles.fixtureBanner} role="note">{FIXTURE_DISCLAIMER}</p>
       <div className={styles.controls}>
         <label className={styles.control}>Future horizon (scheduled team games)
           <select value={state.horizon} onChange={event => set({ horizon: Number(event.target.value) as HorizonGames })}>
