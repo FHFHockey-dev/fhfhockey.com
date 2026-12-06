@@ -520,7 +520,8 @@ export function interpretPlayer(input: InterpretInput): InterpretationRecord {
     horizon: {
       requestedGames: horizon, scheduledGames: player?.scheduledOpportunities ?? 0, complete: !!player && horizonOk && player.horizonComplete,
       gameIds: player?.games.map(game => game.gameId) ?? [], startDate: player?.games[0]?.date ?? null, endDate: player?.games.at(-1)?.date ?? null,
-      expectedAppearances: player?.expectedAppearances ?? null, expectedStarts: player?.expectedStarts ?? null, reason: horizonReason,
+      expectedAppearances: notAdmitted ? null : player?.expectedAppearances ?? null,
+      expectedStarts: player?.expectedStarts ?? null, reason: horizonReason,
     },
     recentWindow: {
       requestedTeamGames: k, teamGames: recentGames.length, appearances, unknownGames,

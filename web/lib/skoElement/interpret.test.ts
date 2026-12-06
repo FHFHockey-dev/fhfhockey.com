@@ -405,6 +405,7 @@ describe("A1: forecast admission (information time, permitted use, coverage)", (
     expect(metric(record, "POINTS").gapPerTeamGame.value).toBeNull();
     expect(metric(record, "POINTS").expectedPerTeamGame.reason).toBe("forecast_read_after_as_of");
     expect(record.freshness.forecastStatus).toBe("not_admitted");
+    expect(record.horizon.expectedAppearances).toBeNull();
     expect(record.forecastTotals.POINTS.expected).toBeNull();
     expect(forecastQualification(record).status).toBe("unavailable");
     const records = fixtureRecords(10).filter(item => item.identity.playerId !== "fx-f1");
