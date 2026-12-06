@@ -635,15 +635,11 @@ export async function getServerSideProps({ req, res }) {
 
   const [injuriesResult, standingsResult, publishedNews, recentInjuryNews,
     homepagePlayerCount, homepagePulsePoints, homepageAccuracyPoints] = await secondaryData;
-  // Next rejects explicit undefined fields in getServerSideProps, even on optional properties.
-  const serializeNewsItem = ({ reported_scratches, ...item }: (typeof publishedNews)[number]) =>
-    reported_scratches === undefined ? item : { ...item, reported_scratches };
-  const latestNews = publishedNews.slice(0, 8).map(serializeNewsItem);
+  const latestNews = publishedNews.slice(0, 8);
   const recentTransactions = publishedNews
     .filter((item) => ["TRANSACTION", "TRADE", "SIGNING", "ROSTER MOVE", "WAIVER", "NEWS UPDATE", "RETIREMENT"]
       .includes(String(item.category ?? "").trim().toUpperCase()))
-    .slice(0, 32)
-    .map(serializeNewsItem);
+    .slice(0, 32);
 
   return {
     props: {
@@ -663,7 +659,7 @@ export async function getServerSideProps({ req, res }) {
       injuriesLoadError: injuriesResult.error,
       latestNews,
       recentTransactions,
-      recentInjuryNews: recentInjuryNews.map(serializeNewsItem),
+      recentInjuryNews,
       homepagePlayerCount,
       homepagePulsePoints,
       homepageAccuracyPoints,

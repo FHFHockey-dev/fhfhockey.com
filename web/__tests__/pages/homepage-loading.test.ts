@@ -58,11 +58,10 @@ describe("homepage loading", () => {
     expect(result.props.recentInjuryNews).toEqual([{ id: "injury" }]);
     vi.restoreAllMocks();
   });
-  it("omits undefined scratches from all SSR news lists without losing real reports", async () => {
+  it("serializes all SSR news lists and keeps real scratch reports", async () => {
+    // fetchNewsFeedItems leaves reported_scratches off when empty (see news-serialization.test.ts).
     const scratches = [{ playerId: 123, playerName: "Test Player" }];
-    const absent = { id: "absent", category: "TRADE", reported_scratches: undefined };
-    const reported = { id: "reported", category: "TRADE", reported_scratches: scratches };
-    mocks.news.mockResolvedValue([absent, reported]);
+    mocks.news.mockResolvedValue([{ id: "absent", category: "TRADE" }, { id: "reported", category: "TRADE", reported_scratches: scratches }]);
 
     const { props } = await run();
     for (const key of ["latestNews", "recentTransactions", "recentInjuryNews"] as const) {
@@ -70,7 +69,6 @@ describe("homepage loading", () => {
       expect(props[key][0]).not.toHaveProperty("reported_scratches");
       expect(props[key][1]).toHaveProperty("reported_scratches", scratches);
     }
-    expect(absent).toHaveProperty("reported_scratches", undefined);
   });
   it("omits the unused weekly schedule from regular-season SSR data", async () => {
     const today = { id: 1, gameState: "FUT", homeTeam: { abbrev: "NJD" }, awayTeam: { abbrev: "PHI" } };

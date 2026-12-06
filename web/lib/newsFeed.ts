@@ -1210,7 +1210,9 @@ export async function fetchNewsFeedItems(args: {
       }
     }
     const directEntries = roster?.publishedAt ? datedSkaterEntries(roster.text, retained?.events, item.team_id, roster.publishedAt, roster.players, roster.reviewSpans) : [];
-    publicItem.reported_scratches = scratches.length ? scratches : undefined;
+    // Leave the key off when empty: Next rejects undefined values in SSR props.
+    if (scratches.length) publicItem.reported_scratches = scratches;
+    else delete publicItem.reported_scratches;
     const moves = readCardRosterMoves(item, review, publicItem.source_url);
     if (moves.length) publicItem.reported_roster_moves = moves;
     const automation = item.metadata?.automation as { primaryRuleId?: string } | undefined;
