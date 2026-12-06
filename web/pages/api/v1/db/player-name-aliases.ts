@@ -150,7 +150,7 @@ async function handleGet(req: any, res: NextApiResponse) {
   let unresolvedQuery = req.supabase
     .from("lineup_unresolved_player_names" as any)
     .select(
-      "id, raw_name, normalized_name, team_id, team_abbreviation, source, source_url, tweet_id, context_text, status, metadata, resolved_player_id, resolved_alias_id, created_at"
+      "id, raw_name, normalized_name, team_id, team_abbreviation, source, source_url, tweet_id, context_text, status, metadata, resolved_player_id, resolved_alias_id, created_at, updated_at"
     );
 
   if (typeof unresolvedId === "string" && unresolvedId.trim()) {
@@ -196,18 +196,24 @@ async function handlePost(req: any, res: NextApiResponse) {
     });
   }
 
+  const linkRevision = req.hasValidReviewToken ? body.expectedUpdatedAt : undefined;
+  if (req.hasValidReviewToken && (typeof linkRevision !== "string" || timestampMicros(linkRevision) === null)) {
+    return res.status(409).json({ success: false, message: "Reload the linked mention before reviewing it." });
+  }
+
   if (action === "ignore") {
-    const { data, error } = await req.supabase
+    let update = req.supabase
       .from("lineup_unresolved_player_names" as any)
       .update({
         status: "ignored",
         updated_at: new Date().toISOString()
       })
-      .eq("id", unresolvedId)
-      .or("metadata->>occurrenceOnly.is.null,metadata->>occurrenceOnly.neq.true,status.eq.pending")
-      .select("id").maybeSingle();
+      .eq("id", unresolvedId);
+    update = linkRevision ? update.eq("status", "pending").eq("updated_at", linkRevision)
+      : update.or("metadata->>occurrenceOnly.is.null,metadata->>occurrenceOnly.neq.true,status.eq.pending");
+    const { data, error } = await update.select("id").maybeSingle();
     if (error) throw error;
-    if (!data) return res.status(409).json({ success: false, message: "This occurrence has already been reviewed." });
+    if (!data) return res.status(409).json({ success: false, message: linkRevision ? "This mention changed or was already reviewed. Reload the linked mention." : "This occurrence has already been reviewed." });
     return res.json({ success: true, message: "Name ignored." });
   }
 
@@ -304,10 +310,12 @@ async function handlePost(req: any, res: NextApiResponse) {
     const metadata = { ...unresolved.metadata, ...(occurrenceOnly ? { reviewedTeamId: candidate?.team_id, reviewedSourcePublishedAt: review.sourcePublishedAt } : {}), resolutionScope: "occurrence", identityResolved: true, savedAlias: null, reviewKind: supported ? null : "missing_membership" };
     delete metadata.splitPlayerIds; delete metadata.splitAliases;
     const update = req.supabase.from("lineup_unresolved_player_names").update({ status: supported ? "resolved" : "pending", resolved_player_id: playerId, resolved_alias_id: null, metadata, updated_at: new Date().toISOString() }).eq("id", unresolvedId);
-    if (occurrenceOnly) {
-      const { data, error } = await update.eq("status", "pending").select("id").maybeSingle();
+    if (occurrenceOnly || linkRevision) {
+      const pending = update.eq("status", "pending");
+      const guarded = linkRevision ? pending.eq("updated_at", linkRevision) : pending;
+      const { data, error } = await guarded.select("id").maybeSingle();
       if (error) throw error;
-      if (!data) return res.status(409).json({ success: false, message: "This occurrence has already been reviewed." });
+      if (!data) return res.status(409).json({ success: false, message: linkRevision ? "This mention changed or was already reviewed. Reload the linked mention." : "This occurrence has already been reviewed." });
     } else {
       const { error } = await update;
       if (error) throw error;

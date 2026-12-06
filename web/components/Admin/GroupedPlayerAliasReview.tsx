@@ -49,6 +49,7 @@ type PreparedPreview = Omit<ReviewPreview, "mode"> & { mode: ReviewAction; idemp
   targetOffset?: number; nextTargetOffset?: number | null };
 type Preparation = { preview?: PreparedPreview; pendingPreview?: { id: string; nextOffset: number; total: number } };
 type Selection = { view: "name" | "tweet"; name: string | null; id: string | null; decisionId: string | null };
+export type MentionLink = { id: string; token: string };
 type RenderAdvanced = (row: ReviewQueueRow, onFinished: (message: string) => void) => ReactNode;
 
 class ReviewRequestError extends Error {
@@ -56,8 +57,8 @@ class ReviewRequestError extends Error {
 }
 
 async function request<T>(query: URLSearchParams, body?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
-  const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
+  const linkOnly = query.has("reviewToken") || Boolean(body?.reviewToken);
+  const token = linkOnly ? undefined : (await supabase.auth.getSession()).data.session?.access_token;
   const serializedQuery = query.toString();
   const suffix = serializedQuery ? `?${serializedQuery}` : "";
   const response = await fetch(`${endpoint}${suffix}`, {
@@ -754,14 +755,14 @@ function GroupedReview({ admin, initialGroups, initialRow, initialWritesReady, r
   </main>;
 }
 
-export default function GroupedPlayerAliasEntry({ legacy, renderAdvanced }: { legacy: ReactNode; renderAdvanced: RenderAdvanced }) {
+export default function GroupedPlayerAliasEntry({ renderLegacy, renderAdvanced }: { renderLegacy: (link?: MentionLink) => ReactNode; renderAdvanced: RenderAdvanced }) {
   const { user, isLoading, isRoleLoading } = useAuth();
   const admin = user?.role === "admin";
   const userId = user?.id;
   const [signIn, setSignIn] = useState(false);
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{ admin: boolean; userId: string | undefined; groups?: Page<Group>; row?: Mention;
-    writesReady?: boolean; token?: string; disabled?: boolean; error?: string } | null>(null);
+    writesReady?: boolean; token?: string; disabled?: boolean; legacyLink?: MentionLink; error?: string } | null>(null);
   useEffect(() => {
     if (isLoading || userId && !admin && isRoleLoading) return;
     const controller = new AbortController();
@@ -780,12 +781,22 @@ export default function GroupedPlayerAliasEntry({ legacy, renderAdvanced }: { le
       return { admin, userId, row, token, writesReady };
     }
     load().then(value => { if (!controller.signal.aborted) setResult(value); }).catch(error => {
-      if (!controller.signal.aborted) setResult({ admin, userId, disabled: error instanceof ReviewRequestError && error.disabled, error: errorText(error) });
+      if (controller.signal.aborted) return;
+      const disabled = error instanceof ReviewRequestError && error.disabled;
+      const legacyLink = disabled && !admin && token && unresolvedId ? { id: unresolvedId, token } : undefined;
+      setResult({ admin, userId, disabled, legacyLink, error: errorText(error) });
     });
     return () => controller.abort();
   }, [admin, isLoading, isRoleLoading, retry, userId]);
   if (!result || result.admin !== admin || result.userId !== userId) return <main className={styles.page}><p role="status">Opening player alias review…</p></main>;
-  if (result.disabled && admin) return <>{legacy}</>;
+  if (result.disabled && admin) return <>{renderLegacy()}</>;
+  if (result.disabled && result.legacyLink) return <>
+    {renderLegacy(result.legacyLink)}
+    <div className={styles.reviewPanelControls}>
+      <button type="button" onClick={signInContinuation(setSignIn)}>Sign in to review the queue</button>
+      <AuthModal open={signIn} onClose={() => setSignIn(false)} />
+    </div>
+  </>;
   if (result.error) return <main className={styles.page}>
     <Head><title>Player alias review | FHFHockey</title><meta name="referrer" content="no-referrer" /></Head>
     <h1>Player alias review</h1><p role="alert">{result.error}</p>

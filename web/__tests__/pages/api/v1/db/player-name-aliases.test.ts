@@ -318,6 +318,59 @@ describe("player alias and membership review", () => {
     expect(mocks.admin).not.toHaveBeenCalled();
     expect(writes).toEqual([]);
   });
+  it.each(["assign_occurrence", "ignore"])("guards a feature-off row-link %s against the displayed revision", async action => {
+    vi.stubEnv("PLAYER_ALIAS_GROUPED_REVIEW_ENABLED", "false");
+    const { req, res, unresolved } = fixture();
+    const shown = "2026-12-01T12:00:00.000001Z";
+    const changed = "2026-12-01T12:00:00.000002Z";
+    Object.assign(unresolved, { status: "pending", updated_at: changed, context_text: "Trocheck returns." });
+    req.headers = {};
+    req.body = { unresolvedId: unresolved.id, action, reviewToken: "review-fixture", playerId: 8476389 };
+    mocks.verifyReviewToken.mockImplementation(({ token, unresolvedId, exactRowOnly }) =>
+      token === "review-fixture" && unresolvedId === unresolved.id && exactRowOnly);
+    let affected = 0;
+    const writtenFilters: Array<Record<string, string>> = [];
+    const fixtureClient = req.supabase;
+    mocks.reviewClient = { from: (table: string) => {
+      const query = fixtureClient.from(table);
+      if (table !== "lineup_unresolved_player_names") return query;
+      query.update = (changes: Record<string, unknown>) => {
+        const filters: Record<string, string> = {};
+        const update = {
+          eq(key: string, value: string) { filters[key] = value; return update; },
+          select() { return update; },
+          async maybeSingle() {
+            writtenFilters.push(filters);
+            const matches = Object.entries(filters).every(([key, value]) => unresolved[key] === value);
+            if (matches) { Object.assign(unresolved, changes); affected++; }
+            return { data: matches ? { id: unresolved.id } : null, error: null };
+          }
+        };
+        return update;
+      };
+      return query;
+    } };
+
+    await handler(req, res);
+    expect(res.statusCode).toBe(409);
+    expect(writtenFilters).toEqual([]);
+
+    req.body.expectedUpdatedAt = shown;
+    await handler(req, res);
+    expect(res.statusCode).toBe(409);
+    expect(writtenFilters).toEqual([{ id: unresolved.id, status: "pending", updated_at: shown }]);
+    expect(affected).toBe(0);
+
+    req.body.expectedUpdatedAt = changed;
+    res.statusCode = 200;
+    await handler(req, res);
+    expect(res.statusCode).toBe(200);
+    expect(affected).toBe(1);
+    await handler(req, res);
+    expect(res.statusCode).toBe(409);
+    expect(affected).toBe(1);
+  });
+
   it("clears old split metadata when explicitly reassigned to one identity", async () => {
     const { req, res, writes, unresolved } = fixture();
     unresolved.metadata = { splitPlayerIds: [8476389, 8478047], splitAliases: ["Troch", "Bunts"], reason: "invalid_extraction" };
