@@ -1,0 +1,8 @@
+{
+  "query": "one read-only SELECT on public.line_source_snapshots, observed_at 2026-11-24..26, raw_text ilike makar and rawal; run 2026-11-25 with TJ approval",
+  "rows": [
+    { "capture_key": "nhl_rosters:2026-11-24:21:no-game:2125291937347567773:no-quoted-tweet:practice_lines:accepted", "observed_at": "2026-11-24T18:18:06.354535Z", "raw_text": "RT @evanrawal: Cale Makar is taking regular reps with Brett Kulak at practice today in a full contact jersey.", "publicationTimeBasis": "provider_timestamp" },
+    { "capture_key": "gamedaylines:2026-11-24:21:no-game:2125298833580339606:no-quoted-tweet:power_play:accepted", "observed_at": "2026-11-24T18:46:15.221279Z", "raw_text": "RT @evanrawal: New PP units at Avs practice today. \n\nPP1: Makar, Necas, Kadri, Roy, Landeskog\n\nPP2: Toews, Nelson, Schwartz, Hughes, Lehkonen", "publicationTimeBasis": "provider_timestamp" },
+    { "capture_key": "gamedaynewsnhl:2026-11-24:21:no-game:2125307278677180490:2125291937347567773:practice_lines:accepted", "observed_at": "2026-11-24T19:22:21.66151Z", "raw_text": "RT @evanrawal: Makar says he feels good today. Will skate again tomorrow to make sure he’s fully cleared to play. https://x.com/evanrawal/status/2125291937347567773", "publicationTimeBasis": "tweet_id_or_unknown" }
+  ]
+}
