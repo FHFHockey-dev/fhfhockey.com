@@ -78,6 +78,7 @@ describe("retained report date disclosure", () => {
     ], tweet_projection_reports: [...retained, { ...retained[0], report_key: pp.key, payload: pp }] });
     db.from.mockImplementation(store.from);
     const requests: URLSearchParams[] = [];
+    const responses: unknown[] = [];
     vi.stubGlobal("fetch", async (url: string) => {
       const request = new URL(url, "http://localhost");
       expect(request.pathname).toBe("/api/v1/lines/projected");
@@ -85,6 +86,7 @@ describe("retained report date disclosure", () => {
       let payload: unknown;
       await projected({ method: "GET", query: Object.fromEntries(request.searchParams) } as NextApiRequest,
         { setHeader() {}, json(value: unknown) { payload = value; } } as unknown as NextApiResponse);
+      responses.push(payload);
       return { ok: true, json: () => payload };
     });
     const onGameChange = vi.fn();
@@ -101,6 +103,10 @@ describe("retained report date disclosure", () => {
     expect(requests[0]?.get("gameId")).toBeNull();
     fireEvent.change(screen.getByRole("combobox", { name: "Game" }), { target: { value: String(prior.gameId) } });
     await screen.findByRole("heading", { name: /Projected line combinations · Nov 8 · VGK at BUF/ });
+    expect(responses.at(-1)).toMatchObject({ navigation: { selectedGameId: prior.gameId },
+      reports: expect.arrayContaining([expect.objectContaining({ reportedStarter: expect.objectContaining({ status: "confirmed", playerName: "Adin Hill" }) })]),
+      sets: expect.arrayContaining([expect.objectContaining({ reports: expect.arrayContaining([expect.objectContaining({ key: pp.key })]) })]),
+    });
     expect(screen.getByText("A — B — C — D — E")).toBeTruthy();
     expect(screen.getAllByText(/Colten Ellis vs Adin Hill in goal/)).toHaveLength(1);
     expect(screen.getByText("VGK confirmed starter · Adin Hill").parentElement?.textContent).toContain("Reported by @ByMHarrington");

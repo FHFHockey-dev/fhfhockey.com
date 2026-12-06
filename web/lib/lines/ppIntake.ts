@@ -4,6 +4,7 @@ import { corroborateInGamePP, qualifiesForPPCorroboration } from "./ppCorroborat
 import { evidenceKey, isBindingUpgrade } from "./reconcile";
 import { fetchLineClaims } from "./storage";
 import { instant, LINE_SELECTOR_VERSION, type LineClaim, type LineGame } from "./types";
+import { aliasReaderEditionsEnabled } from "lib/sources/aliasReview/readerEditions";
 
 const BINDING_REASONS = new Set(["no_game_binding_evidence", "binding_decision_unverified"]);
 const HOUR_MS = 3_600_000;
@@ -29,6 +30,17 @@ export async function bindInGamePPClaims(supabase: any, claims: LineClaim[], arg
   const published = targets.map(({ claim }) => instant(claim.time.originalPublishedAt)!);
   const evidence = new Map<number, OfficialPowerPlayEvidence | null>();
   for (const game of games) if (couldContain(game, published)) evidence.set(game.id, await read(game));
+  if (aliasReaderEditionsEnabled()) {
+    const receipts = games.flatMap(game => {
+      const official = evidence.get(game.id);
+      return official ? [{ id: evidenceKey([game.id, game.scheduleIdentity, game.phase, game.actualStart, official]), game_id: game.id,
+        schedule_identity: game.scheduleIdentity, observed_at: args.now, payload: { game, evidence: official } }] : [];
+    });
+    if (receipts.length) {
+      const { error } = await supabase.from("line_alias_pp_corroboration").upsert(receipts, { onConflict: "id", ignoreDuplicates: true });
+      if (error) console.warn("Official PP evidence was unavailable for grouped review", error.code);
+    }
+  }
   const output = [...claims];
   let stored: LineClaim[] | null = null;
   for (const { claim, index } of targets) {

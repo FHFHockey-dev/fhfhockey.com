@@ -4,7 +4,7 @@ import { NextSeo } from "next-seo";
 
 import Container from "components/Layout/Container";
 import NewsCard from "components/NewsFeed/NewsCard";
-import { fetchNewsFeedItems, getTeamOptions, type NewsFeedItem } from "lib/newsFeed";
+import { fetchNewsFeedItems, getTeamOptions, NEWS_PAGE_FEED_LIMIT, type NewsFeedItem } from "lib/newsFeed";
 import serverClient from "lib/supabase/server";
 
 import styles from "./index.module.scss";
@@ -126,7 +126,7 @@ export const getServerSideProps: GetServerSideProps<NewsPageProps> = async () =>
   const items = await fetchNewsFeedItems({
     supabase: serverClient,
     status: "published",
-    limit: 150,
+    limit: NEWS_PAGE_FEED_LIMIT,
   });
 
   return {

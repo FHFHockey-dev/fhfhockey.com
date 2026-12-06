@@ -12,7 +12,9 @@ export type TweetBacklogCounts = {
 
 export type TweetBacklogItem = { key: string; label: string; count: number | null; previous: number | null; delta: number | null };
 
+export type AliasReviewBriefing = { windowStart: string; liveMentions: number; liveGroups: number; decisions: number; verifiedMentions: number; readerChanges: number; workerAttempts: number; awaiting: number; failed: number };
 export type TweetBacklog = {
+  aliasReview?: AliasReviewBriefing;
   status: "ok" | "partial" | "unknown";
   snapshotDate: string;
   previousDate: string | null;

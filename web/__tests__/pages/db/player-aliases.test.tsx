@@ -65,7 +65,12 @@ describe("player alias selection across searches", () => {
       ok: true,
       json: async () => ({ success: true, unresolvedNames, players: [lomberg, heinen] })
     });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", (url: string, options?: RequestInit) => {
+      if (new URL(url, window.location.origin).searchParams.get("view") === "groups") {
+        return Promise.resolve({ ok: false, status: 409, json: async () => ({ success: false, groupedReviewEnabled: false }) });
+      }
+      return fetchMock(url, options);
+    });
   });
 
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -144,7 +149,7 @@ describe("player alias selection across searches", () => {
     selectPlayer("Player 1", lomberg.id);
     selectPlayer("Player 2", heinen.id);
     fireEvent.click(screen.getByRole("button", { name: "Save as two players" }));
-    await expectPost({ unresolvedId: "pending-0", action: "split", reviewToken: "review-fixture", parts: [
+    await expectPost({ unresolvedId: "pending-0", action: "split", parts: [
       { alias: "Zucker", playerId: lomberg.id }, { alias: "Grzelcyk", playerId: heinen.id },
     ] });
   });
