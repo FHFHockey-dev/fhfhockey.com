@@ -49,6 +49,19 @@ describe("complete acquisition card presentation", () => {
     fireEvent.click(screen.getByRole("button", swap));
     expect(props.selectPlan).toHaveBeenLastCalledWith(plan.steps);
   });
+  it("shows a swap ranked under an unknown add allowance, but keeps it unusable until the adds are set (F-24)", () => {
+    const { rerender } = render(<CandidateCard {...props} plan={{ ...plan, budgetVerified: false }} />);
+    const button = screen.getByRole("button", swap) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    const note = screen.getByText("Adds left for these dates are unknown. Set them in League rules to use this swap.");
+    expect(button.getAttribute("aria-describedby")).toBe(note.id);
+    expect(screen.getByText("+4")).toBeTruthy();
+    // The panel's own gate already explains a disabled selection: no repeated card note then.
+    rerender(<CandidateCard {...props} plan={{ ...plan, budgetVerified: false }} canSelectPlan={false} selectPlanReasonId="gate" />);
+    expect(screen.queryByText(/Adds left for these dates are unknown/)).toBeNull();
+    expect(screen.getByRole("button", swap).getAttribute("aria-describedby")).toBe("gate");
+  });
+
   it("asks a free agent's conditional add to be rechecked before adding, not claiming", () => {
     render(<CandidateCard {...props} player={{ ...player, availability: "free_agent" }} />);
     expect(screen.getByText("Recheck availability before adding")).toBeTruthy();

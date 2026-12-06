@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import CandidateBrowser, { alternativeShown, noAddsRemain } from "./CandidateBrowser";
+import CandidateBrowser, { alternativeShown, noAddsRemain, noRankingReason } from "./CandidateBrowser";
 import { defaultWorkspace } from "lib/rosterScheduleOptimizer/workspace";
 import type { PlanningPlayer, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { CandidateComparison, CandidateDiagnostic } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
@@ -418,6 +418,31 @@ it("knows no add plan can exist only when every period in the range has a known 
   expect(noAddsRemain(snapshot([{ ...period, end: "2026-10-29T04:00:00Z" }, { ...period, id: "next", start: "2026-10-29T04:00:00Z", remaining: 2 }]))).toBe(false);
   // An ended period does not count.
   expect(noAddsRemain(snapshot([{ ...period, id: "past", start: "2026-10-19T04:00:00Z", end: "2026-10-26T04:00:00Z", remaining: 3 }, period]))).toBe(true);
+});
+// F-24 (TJ 2026-12-06): with projections loaded and free agents present, an empty ranking names its cause; the
+// "appear once projections load" line is kept for when they really haven't loaded.
+it("names why nothing ranked once projections have loaded, instead of saying they are still loading", () => {
+  const props = discoveryFixture();
+  props.players.forEach(player => { player.availability = "free_agent"; });
+  const reason = (playerId: string, status: CandidateDiagnostic["status"], reasons: string[]): CandidateDiagnostic =>
+    ({ playerId, status, stopReason: "exhausted", generated: 1, skipped: 0, evaluated: 1, illegal: 1, unverifiedBudget: 0, retained: 0, reasons });
+  fixture.candidates = props.players.map(player => ({ playerId: player.id, complete: true, plans: [] }));
+  fixture.diagnostics = [reason("alpha", "rejected", ["Drop conflicts with locked assignment for x."]),
+    reason("zulu", "rejected", ["Drop conflicts with locked assignment for x.", "Other"]), reason("missing", "filtered", ["Player is already on the original roster."])];
+  const view = render(<CandidateBrowser {...props} projectionsLoaded={false} />);
+  expect(screen.getByRole("status").textContent).toBe("Rankings appear once projections and schedules load.");
+  view.rerender(<CandidateBrowser {...props} projectionsLoaded />);
+  expect(screen.getByRole("status").textContent).toBe("No swap could be ranked for these dates. Drop conflicts with locked assignment for x.");
+});
+it("picks the most common compared reason, then a filter that applies to real candidates", () => {
+  const row = (status: CandidateDiagnostic["status"], reasons: string[]): CandidateDiagnostic =>
+    ({ playerId: reasons.join(), status, stopReason: "exhausted", generated: 0, skipped: 0, evaluated: 0, illegal: 0, unverifiedBudget: 0, retained: 0, reasons });
+  expect(noRankingReason(undefined)).toBeNull();
+  expect(noRankingReason([row("not_selected", ["Outside the bounded candidate evaluation set."])])).toBeNull();
+  expect(noRankingReason([row("filtered", ["Player is already on the original roster."]), row("filtered", ["League availability is not verified for acquisition."]),
+    row("filtered", ["No scheduled team game is in the selected range."])])).toBe("No scheduled team game is in the selected range.");
+  expect(noRankingReason([row("filtered", ["No scheduled team game is in the selected range."]), row("no_proposals", ["Acquisition effective timing is unverified."])]))
+    .toBe("Acquisition effective timing is unverified.");
 });
 it("keeps the loading message when adds remain and names the spent budget when they don't (VORP S4)", () => {
   const props = discoveryFixture();

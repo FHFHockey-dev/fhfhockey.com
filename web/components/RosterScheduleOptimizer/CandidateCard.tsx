@@ -82,7 +82,9 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   const gain = plan && plan.netAGP !== null && (plan.netAGP > 0 || plan.netPoints !== null && plan.netPoints > 0);
   // An Out player's swap is never the recommendation, in points or categories (TJ, 2026-11-16).
   const selectionAvailable = plan && injuryDisplay(player) !== "out" && plan.netAGP !== null && (categories ? plan.categoryComparisonVerified === true
-    : (plan.dropped.length === 0 || plan.netPoints !== null) && gain);
+    : (plan.dropped.length === 0 || plan.netPoints !== null) && gain) && plan.budgetVerified !== false;
+  // F-24: ranked under an unknown add allowance; the swap is shown but can't be used until the league's adds are set.
+  const allowanceReasonId = canSelectPlan && plan?.budgetVerified === false ? `rso-allowance-${player.id}` : undefined;
   const [showAllDays, setShowAllDays] = useState(false);
   const start = snapshot?.context?.startDate, end = snapshot?.context?.endDate;
   const dates = useMemo(() => start && end ? datesBetween(start, end) : [], [start, end]);
@@ -200,9 +202,10 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
           {excluded && <p className={styles.warning}>Excluded from suggestions</p>}
           {conditional && <p className={styles.warning}>Recheck availability before {player.availability === "waivers" ? "claiming" : "adding"}</p>}
           {reserves.map(step => <p key={step.id} className={styles.warning}>Move {nameOf(step.playerId)} to {step.reservePosition} first</p>)}
+          {allowanceReasonId && <p id={allowanceReasonId} className={styles.warning}>Adds left for these dates are unknown. Set them in League rules to use this swap.</p>}
         </div>
         {plan && selectPlan ? <button className={styles.action} disabled={!canSelectPlan || !selectionAvailable}
-          aria-describedby={!canSelectPlan ? selectPlanReasonId : undefined}
+          aria-describedby={!canSelectPlan ? selectPlanReasonId : allowanceReasonId}
           aria-label={`Use this swap: add ${player.name}${drops.length ? `, drop ${drops.map(nameOf).join(", ")}` : ""}`}
           onClick={() => selectPlan(plan.steps)}>Use this swap</button> : null}
       </div>

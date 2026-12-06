@@ -93,6 +93,24 @@ it("carries the652known197unknown pool through the worker and keeps browsing sep
   expectNoExternalInteractions();
 });
 
+// F-24 (TJ 2026-12-06): a Yahoo range past the current week arrives with no add period. The real solver still ranks
+// "By more starts", and each swap waits on the league's add rules before it can be used.
+it("ranks swaps by net AGP when the dates have no known add allowance, without making them usable", async () => {
+  const props = fixture();
+  props.snapshot.rules.periods = []; props.snapshot.rules.acquisitionCost = null;
+  render(<CandidateBrowser {...props} />);
+  await screen.findAllByLabelText(/^Result /);
+  const cards = screen.getAllByRole("article");
+  expect(cards.map(card => card.getAttribute("data-rso-candidate-id"))).toEqual(["c", "d"]);
+  expect(within(cards[0]).getByLabelText("Net plan comparison").textContent).toBe("unknownNet Pts+1Net AGP");
+  expect(within(cards[0]).getByText("Adds left for these dates are unknown. Set them in League rules to use this swap.")).toBeTruthy();
+  const use = within(cards[0]).getByRole("button", { name: /^Use this swap/ }) as HTMLButtonElement;
+  expect(use.disabled).toBe(true);
+  fireEvent.click(use);
+  expect(props.selectPlan).not.toHaveBeenCalled();
+  expectNoExternalInteractions();
+});
+
 it("automatically renders full-roster schedule-only swaps before any plan selection, ordered by net AGP", async () => {
   const props = fixture();
   const before = JSON.stringify({ snapshot: props.snapshot, intent: props.intent });

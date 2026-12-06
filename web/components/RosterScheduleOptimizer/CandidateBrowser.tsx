@@ -80,6 +80,20 @@ export function noAddsRemain(snapshot: PlanningSnapshot | null) {
   return periods.length > 0 && periods.every(period => period.source !== "unknown" && period.remaining !== null && Math.floor(period.remaining / cost) < 1);
 }
 
+/** F-24: the most common reason the compared candidates have no plan (else the most common filter), so an empty
+ * ranking names its cause instead of implying projections are still loading. */
+export function noRankingReason(diagnostics: CandidateDiagnostic[] | undefined): string | null {
+  // Owned and rostered-elsewhere players are filtered too, but they were never candidates.
+  const notCandidates = ["Player is already on the original roster.", "League availability is not verified for acquisition."];
+  const count = (rows: CandidateDiagnostic[]) => {
+    const tally = new Map<string, number>();
+    for (const row of rows) for (const reason of row.reasons) if (!notCandidates.includes(reason)) tally.set(reason, (tally.get(reason) ?? 0) + 1);
+    return [...tally].sort(([a, left], [b, right]) => right - left || a.localeCompare(b))[0]?.[0] ?? null;
+  };
+  const rows = diagnostics ?? [];
+  return count(rows.filter(row => !["filtered", "not_selected"].includes(row.status))) ?? count(rows.filter(row => row.status === "filtered"));
+}
+
 export default function CandidateBrowser({ readOnly = false, emptyRoster = false, projectionsLoaded, projections, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf }: Props) {
   const [view, setView] = useState<"team" | "all">("all");
   const [localQuery, setLocalQuery] = useState("");
@@ -228,7 +242,9 @@ export default function CandidateBrowser({ readOnly = false, emptyRoster = false
           // After load, an empty ranking usually means nobody is available yet (a manual roster marks free agents itself).
           : snapshot && (projectionsLoaded ?? snapshot.forecasts.length > 0) && !players.some(row => ["free_agent", "manager_available", "waivers"].includes(row.availability))
             ? manual ? "No one is marked available yet. Mark available on a card, or import your Yahoo league." : "No available players came back from your league yet."
-            : "Rankings appear once projections and schedules load."}</p>}
+            : snapshot && (projectionsLoaded ?? snapshot.forecasts.length > 0) && metrics
+              ? `No swap could be ranked for these dates. ${noRankingReason(metrics.diagnostics) ?? "No legal add/drop was found for your roster."}`
+              : "Rankings appear once projections and schedules load."}</p>}
       {error && <p aria-live="polite">{error}</p>}
     </div>
     {filtered.length === 0 ? <p>No candidates match these filters.</p> : view === "all" ? lists(filtered) : grouped.map(group => <details key={group.name} className={styles.alternative}><summary>{group.name} · {group.rows.length} players</summary>{lists(group.rows)}</details>)}

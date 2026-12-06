@@ -4,6 +4,7 @@ import { candidateAcquisitionSteps, candidateHorizonPoints, evaluatePlan, player
 import { comparablePointsDelta } from "./pointsComparison";
 import { dropContribution, droppedOwnership, knownDropOrder, providerListsOut } from "./retention";
 import { expandActiveSlots } from "./slots";
+import { nextLocalMidnight, zonedMidnight } from "./planningDates";
 import type { PlanEvaluation, PlanIntent, PlanningSnapshot, PlanStep } from "./planningTypes";
 
 export type CandidatePlan = {
@@ -12,6 +13,8 @@ export type CandidatePlan = {
   /** Expected goalie starts added against the original roster; null when a start probability is missing. */
   netGoalieStarts?: number | null;
   categoryComparisonVerified?: boolean;
+  /** False when ranked under an unknown add allowance (F-24): the card shows it, but the swap can't be used yet. */
+  budgetVerified?: false;
   dropped: Array<{ playerId: string; lostAGP: number | null; lostPoints: number | null }>;
   displacedPlayerIds: string[];
   /** Highest known fresh ownership among dropped players; null when nobody is dropped or any drop's ownership is unknown. */
@@ -86,8 +89,21 @@ export function ownershipBrokeTie(plans: CandidatePlan[], plan: CandidatePlan) {
     && group.some(row => row.droppedOwnership! > plan.droppedOwnership!) && group.every(row => row.droppedOwnership! >= plan.droppedOwnership!);
 }
 
+export const RANKING_ALLOWANCE_PERIOD = "ranking-allowance-unknown";
+/** Ranking only (F-24): dates the league's periods don't cover, such as a range past the current Yahoo week whose
+ * counter describes only that week, fall back to one period with an unknown allowance. Plans that use it rank as
+ * budget-unverified, and selecting one stays gated on the league's add rules. */
+export function rankingSnapshot(snapshot: PlanningSnapshot): PlanningSnapshot {
+  const { asOf, startDate, endDate, timeZone } = snapshot.context;
+  const start = Math.min(Date.parse(asOf), Date.parse(zonedMidnight(startDate, timeZone))), end = nextLocalMidnight(endDate, timeZone);
+  if (!Number.isFinite(start) || !Number.isFinite(Date.parse(end))) return snapshot;
+  return { ...snapshot, rules: { ...snapshot.rules, periods: [...snapshot.rules.periods,
+    { id: RANKING_ALLOWANCE_PERIOD, start: new Date(start).toISOString(), end, remaining: null, source: "unknown" }] } };
+}
+
 /** One acquisition with its necessary reserve/drop, not an unbounded sequence search. */
-export function candidatePlanMetrics(snapshot: PlanningSnapshot, intent: PlanIntent, options: CandidatePlanOptions = {}) {
+export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanIntent, options: CandidatePlanOptions = {}) {
+  const snapshot = rankingSnapshot(source);
   const bounded = (value: number | undefined, fallback: number, cap: number) =>
     Number.isFinite(value) ? Math.max(0, Math.min(cap, Math.floor(value!))) : fallback;
   const maxCandidates = bounded(options.maxCandidates, 40, 40);
@@ -181,8 +197,9 @@ export function candidatePlanMetrics(snapshot: PlanningSnapshot, intent: PlanInt
     state.evaluated++;
     if (!evaluation.legal) state.illegal++;
     if (!evaluation.budgetVerified) state.unverifiedBudget++;
-    if (!evaluation.legal || !evaluation.budgetVerified) addReasons(state, evaluation.limitations);
-    if (!evaluation.legal || !evaluation.budgetVerified) return;
+    if (!evaluation.legal) { addReasons(state, evaluation.limitations); return; }
+    // An unknown allowance still ranks (F-24); the plan is marked and its selection stays gated.
+    if (!evaluation.budgetVerified) addReasons(state, ["Adds left for these dates are unknown; set them in League rules before using a swap."]);
     // Difference-based (TJ, 2026-11-12): known when both are priced, or when their unknown active plays are identical.
     const pointsDelta = scheduleKnown && snapshot.rules.scoring.mode === "points" ? comparablePointsDelta(evaluation, baseline) : null;
     const categoryComparisonVerified = snapshot.rules.scoring.mode === "categories" && scheduleKnown
@@ -196,6 +213,7 @@ export function candidatePlanMetrics(snapshot: PlanningSnapshot, intent: PlanInt
           && before.result !== "unknown" && after.result !== "unknown";
       });
     const plan: CandidatePlan = { objective: evaluation.objective, steps: evaluation.steps,
+      ...(evaluation.budgetVerified ? {} : { budgetVerified: false as const }),
       ...(snapshot.rules.scoring.mode === "categories" ? { categoryComparisonVerified } : {}),
       netAGP: scheduleKnown ? evaluation.activeGames - baseline.activeGames : null,
       netPoints: pointsDelta,

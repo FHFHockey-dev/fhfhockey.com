@@ -243,7 +243,7 @@ export default function RosterScheduleOptimizer() {
   const workspaceElement = useRef<HTMLDivElement>(null);
   const providerAbort = useRef<AbortController | null>(null);
   const providerPending = useRef<{ key: string; userId: string; promise: Promise<boolean> } | null>(null);
-  const yahooSelection = useRef<{ key: string; userId: string; attempted: boolean } | null>(null);
+  const yahooSelection = useRef<{ key: string; userId: string; attempted: boolean; settled?: boolean } | null>(null);
   const providerSchedule = useRef<ProviderRefreshSchedule | null>(null);
   const scheduleFor = useCallback((key: string, userId: string | undefined) => {
     if (providerSchedule.current?.key !== key || providerSchedule.current.userId !== userId) providerSchedule.current = { key, userId, nextAutoAt: 0, cooldownUntil: 0, delay: PROVIDER_REFRESH_INTERVAL, blocked: false };
@@ -519,7 +519,7 @@ export default function RosterScheduleOptimizer() {
     return () => { active = false; };
   }, [user?.id]);
   useEffect(() => {
-    if (!hydrated || networkSuspended) return;
+    if (!hydrated || networkSuspended || workspace.context.startDate > workspace.context.endDate) return;
     const controller = new AbortController(); setAccount(null);
     const { provider, seasonId, leagueId, teamId, startDate, endDate } = workspace.context;
     const params = new URLSearchParams({ provider, seasonId: String(seasonId), leagueId, teamId, startDate, endDate });
@@ -538,6 +538,8 @@ export default function RosterScheduleOptimizer() {
   workspaceRef.current = workspace;
   const refreshProvider = useCallback((signal?: AbortSignal): Promise<boolean> => {
     const { context, userId } = providerRef.current;
+    // A crossed range (From moved past Through mid-edit) is no request; the corrected range loads once.
+    if (context.startDate > context.endDate) return Promise.resolve(false);
     if (!["idle", "testing"].includes(preservationRef.current.phase) || viewingSaved || context.provider === "manual" || !canSync || !userId || !context.teamId.trim() || context.teamId === "manual" || signal?.aborted) return Promise.resolve(false);
     const requestKey = workspaceContextKey(context);
     const selection = context.provider === "yahoo" && yahooSelection.current?.key === requestKey
@@ -565,6 +567,7 @@ export default function RosterScheduleOptimizer() {
       if (selection) selection.attempted = true;
       const response = await trackedFetch("/api/v1/roster-schedule-optimizer/provider", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ provider: context.provider, teamId: context.teamId, startDate: context.startDate, endDate: context.endDate, timeZone: context.timeZone, refresh: signal ? "auto" : "manual" }), signal: controller.signal });
       const body = await response.json(); if (!currentRequest()) return false;
+      if (selection) selection.settled = true;
       if (typeof body.retryAfterSeconds === "number" && Number.isFinite(body.retryAfterSeconds) && body.retryAfterSeconds >= 0) schedule.cooldownUntil = Math.max(schedule.cooldownUntil, Date.now() + body.retryAfterSeconds * 1000);
       else if (response.status === 429 || body.code === "yahoo_rate_limited") schedule.cooldownUntil = Math.max(schedule.cooldownUntil, Date.now() + PROVIDER_REFRESH_INTERVAL);
       schedule.blocked = response.status === 401 || response.status === 403 || body.code === "yahoo_reauth_required" || body.code === "yahoo_access_denied";
@@ -602,6 +605,7 @@ export default function RosterScheduleOptimizer() {
       return complete;
     } catch (error) {
       if (currentRequest()) {
+        if (selection) selection.settled = true;
         if (context.provider !== "yahoo") {
           schedule.delay = Math.max(PROVIDER_REFRESH_INTERVAL, Math.min(schedule.delay * 2, 30 * 60_000));
           schedule.nextAutoAt = Math.max(Date.now() + schedule.delay, schedule.cooldownUntil);
@@ -632,8 +636,10 @@ export default function RosterScheduleOptimizer() {
     }
     if (networkSuspended || viewingSaved || !canSync || !workspace.context.teamId.trim() || workspace.context.teamId === "manual") return;
     const controller = new AbortController();
-    if (!yahooSelection.current.attempted) void refreshProvider(controller.signal);
-    return () => { controller.abort(); providerAbort.current?.abort(); };
+    const selection = yahooSelection.current;
+    if (!selection.attempted) void refreshProvider(controller.signal);
+    // A re-run that aborts the initial read before it settles must not use up the one automatic attempt.
+    return () => { controller.abort(); providerAbort.current?.abort(); if (!selection.settled) selection.attempted = false; };
   }, [accountKey, user?.id, loadedScope, workspace.context.provider, workspace.context.teamId, canSync, viewingSaved, refreshProvider, networkSuspended]);
   useEffect(() => {
     if (networkSuspended || viewingSaved || workspace.context.provider === "manual" || workspace.context.provider === "yahoo" || !canSync || !user?.id || !workspace.context.teamId.trim() || workspace.context.teamId === "manual") return;
@@ -905,6 +911,7 @@ export default function RosterScheduleOptimizer() {
     edit(current => ({ ...current, context: { ...current.context, startDate: currentRange.startDate, endDate: currentRange.endDate } }), "current");
   }, [hydrated, networkSuspended, readOnlySaved, workspace.intent.steps.length, workspace.context.startDate, workspace.context.endDate,
     currentRange.source, currentRange.startDate, currentRange.endDate, edit]);
+  const rangeCrossed = workspace.context.startDate > workspace.context.endDate;
   const rangeTooLong = Date.parse(workspace.context.endDate) - Date.parse(workspace.context.startDate) > 366 * 86_400_000;
   const matchupWeeks = data?.matchupWeeks ?? [];
   const weekIndex = matchupWeeks.findIndex(week => week.startDate === workspace.context.startDate && week.endDate === workspace.context.endDate);
@@ -1288,7 +1295,7 @@ export default function RosterScheduleOptimizer() {
     {usingRetainedRoster && workspace.context.provider === "yahoo" && !yahooEligibility.loading && (yahooEligibility.error || yahooEligibility.receipt?.status === "error") && <div className={styles.notice} role="status">Saved Yahoo positions could not be read; refresh Yahoo to update them.</div>}
     {snapshot && result && !scheduleComplete && <div className={styles.notice} role="status">Some team schedules for these dates aren&apos;t confirmed yet, so a few game counts are estimates.</div>}
     {data && !loadingData && !data.games.length && <div className={styles.notice}>No regular-season games were found in the shared schedule for these dates.</div>}
-    {rangeTooLong && <div className={styles.notice} role="alert">Planning range must be at most 367 days.</div>}{(notice || planningError) && <div className={styles.notice} role="status">{notice || planningError}</div>}{loadingData && <div className={styles.notice} role="status">Loading schedule and forecasts…</div>}
+    {rangeCrossed && <div className={styles.notice} role="alert">Start date must be on or before end date.</div>}{rangeTooLong && <div className={styles.notice} role="alert">Planning range must be at most 367 days.</div>}{(notice || planningError) && <div className={styles.notice} role="status">{notice || planningError}</div>}{loadingData && <div className={styles.notice} role="status">Loading schedule and forecasts…</div>}
     {activeProposal?.issues.length ? <div className={styles.notice} role="status">Provider refresh found {activeProposal.issues.length} item(s) to review. Selected moves were kept. {activeProposal.issues.map((issue, index) => <span key={`${issue.stepId}-${index}`}>{issue.message} </span>)}{activeProposal.suggestedSteps && <button disabled={readOnlySaved || !!expiredPlanning} onClick={() => { const steps = activeProposal.suggestedSteps; if (!steps || !guardPlanSelection()) return; editIntent((intent) => ({ ...intent, steps })); setProposal(null); }}>Accept suggested repair</button>}</div> : null}
     {accessError && <div className={styles.notice} role="alert">{accessError} <button type="button" disabled={checkingAccess || networkSuspended || planHeld} onClick={() => setAccessCheckRevision(value => value + 1)}>{checkingAccess ? "Checking access…" : "Retry access check"}</button></div>}
     {healthItems.length || capabilities?.diagnostics?.length ? <details className={styles.dataHealth}><summary><strong>Data health</strong><span>{healthItems.length ? `${healthItems.length} ${healthItems.length === 1 ? "item" : "items"} to review` : "No items to review"} · {partialProviderInputs ? "Planning uses partial provider inputs" : "Provider inputs complete"}</span></summary><ul>{healthItems.map((limitation, index) => <li key={index}>{limitation}{limitation === timeZoneItem && <> <button type="button" onClick={() => confirmTimeZone(true)}>Confirm {workspace.context.timeZone}</button></>}{confirmableNote(limitation) && <> <button type="button" onClick={() => confirmRuleNote(limitation)}>Confirm</button></>}</li>)}</ul>{capabilities?.diagnostics?.length ? <details><summary>Provider diagnostics</summary><ul>{capabilities.diagnostics.map((line, index) => <li key={index}>{line}</li>)}</ul></details> : null}</details> : null}{(viewingSaved || (workspace.context.provider !== "manual" && !canSync)) && <div className={styles.notice}>{readOnlySaved || workspace.roster.length ? "Saved inputs are read-only and may be stale." : accessError ? "Provider refresh is disabled until access can be verified." : checkingAccess && user?.id ? "Checking access for provider synchronization…" : user?.id ? PROVIDER_SYNC_UPSELL + " Your account connection is unchanged." : "Sign in to check access for provider synchronization."} <button aria-describedby={!continuationSnapshot && !workspace.roster.length ? "rso-manual-continuation-reason" : undefined} disabled={!continuationSnapshot && !workspace.roster.length} onClick={() => { history.current = []; setViewingSaved(false); setWorkspace((current) => { const recovered = continuationSnapshot ? retainProviderInputs(current, continuationSnapshot) : current; return { ...recovered, managerRuleOverrides: {}, rules: { ...recovered.rules, periods: recovered.rules.periods.map((period) => period.source === "provider" ? { ...period, remaining: null, source: "unknown" as const } : period), goalieMinimum: { ...recovered.rules.goalieMinimum, credited: null } }, context: { ...recovered.context, provider: "manual", leagueId: "manual", teamId: "manual", asOf: new Date().toISOString() } }; }); }}>Continue manually</button>{!continuationSnapshot && !workspace.roster.length && <small id="rso-manual-continuation-reason"> No snapshot or roster inputs to continue from. Select Manual to start a plan.</small>}</div>}

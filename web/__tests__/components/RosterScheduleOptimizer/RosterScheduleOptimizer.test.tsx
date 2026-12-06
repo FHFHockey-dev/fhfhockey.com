@@ -2659,6 +2659,82 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(screen.getByText(warning)).toBeTruthy();
   });
 
+  // F-24 (TJ 2026-12-06): moving From past Through mid-edit sent a crossed range (workspace 400, provider 503).
+  it("sends no workspace read or provider load while From is after Through, then loads the corrected range once", async () => {
+    authState.user = { id: "manager" };
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, provider: "yahoo", teamId: "team", leagueId: "league", startDate: "2026-10-12", endDate: "2026-10-18" };
+    workspace.roster = [{ playerId: player.id, position: "bench" }];
+    workspace.manualPlayers = [player];
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    const ranges: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url.endsWith("/provider")) {
+        const body = JSON.parse(String(init?.body));
+        ranges.push(`provider ${body.startDate}..${body.endDate}`);
+        const snapshot: PlanningSnapshot = { id: `provider-${body.startDate}`, context: { ...workspace.context, startDate: body.startDate, endDate: body.endDate, asOf: "2026-10-12T12:00:00Z" },
+          players: [player], roster: workspace.roster, rules: workspace.rules, lockedAssignments: [], games: [], forecasts: [], realized: {}, opponent: null, evidence: {} };
+        return Promise.resolve({ ok: true, json: async () => ({ success: true, snapshot,
+          capabilities: { roster: true, availability: true, rules: true, matchup: false, acquisitions: false, limitations: [] } }) });
+      }
+      if (url.includes("/workspace?")) { const query = new URL(url, "http://local").searchParams; ranges.push(`workspace ${query.get("startDate")}..${query.get("endDate")}`); }
+      return Promise.resolve({ ok: true, json: async () => url.includes("/data?") ? { success: true, data }
+        : url.endsWith("/access") ? { data: { eligible: true, capabilities: ["rso_sync"] } } : { data: null } });
+    }));
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(ranges).toContain("provider 2026-10-12..2026-10-18"));
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-10-19" } });
+    const crossedAlert = () => screen.queryAllByRole("alert").some(alert => alert.textContent === "Start date must be on or before end date.");
+    await waitFor(() => expect(crossedAlert()).toBe(true));
+    await act(async () => {});
+    expect(ranges.filter(range => range.endsWith("2026-10-19..2026-10-18"))).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Through"), { target: { value: "2026-10-25" } });
+    await waitFor(() => expect(ranges).toContain("provider 2026-10-19..2026-10-25"));
+    expect(ranges.filter(range => range === "provider 2026-10-19..2026-10-25")).toHaveLength(1);
+    expect(ranges).toContain("workspace 2026-10-19..2026-10-25");
+    expect(crossedAlert()).toBe(false);
+  });
+
+  // F-24 (TJ 2026-12-06): the one automatic Yahoo load must not be used up by a re-run that aborts it mid-request.
+  it("retries the initial Yahoo load when an access re-check aborts it before it settles, and admits that load", async () => {
+    authState.user = { id: "manager" };
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, provider: "yahoo", teamId: "team", leagueId: "league" };
+    workspace.roster = [{ playerId: player.id, position: "bench" }];
+    workspace.manualPlayers = [player];
+    const loaded: PlanningSnapshot = { id: "provider-retried", context: { ...workspace.context, asOf: "2026-10-08T12:34:00Z" },
+      players: [player], roster: workspace.roster, rules: { ...workspace.rules, acquisitionCost: 1 }, lockedAssignments: [],
+      games: [], forecasts: [], realized: {}, opponent: null, evidence: {} };
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    const signals: AbortSignal[] = [];
+    let accessReads = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url.endsWith("/provider")) {
+        signals.push(init!.signal!);
+        // The first load hangs until the re-run aborts it; the retry answers.
+        if (signals.length === 1) return new Promise((_, reject) => init!.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+        return Promise.resolve({ ok: true, json: async () => ({ success: true, snapshot: loaded,
+          capabilities: { roster: true, availability: true, rules: true, matchup: false, acquisitions: false, limitations: [] } }) });
+      }
+      if (url.endsWith("/access")) {
+        // The second check fails (sync access drops), the third restores it.
+        const ok = ++accessReads !== 2;
+        return Promise.resolve({ ok, status: ok ? 200 : 503, json: async () => ({ data: { eligible: true, capabilities: ["rso_sync"] } }) });
+      }
+      return Promise.resolve({ ok: true, json: async () => url.includes("/data?") ? { success: true, data } : { data: null } });
+    }));
+    const saved = () => JSON.parse(window.localStorage.getItem(activeKey())!);
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(signals).toHaveLength(1));
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(signals[0].aborted).toBe(true));
+    fireEvent(document, new Event("visibilitychange"));
+    await waitFor(() => expect(signals).toHaveLength(2));
+    await waitFor(() => expect(saved().context.asOf).toBe(loaded.context.asOf));
+    expect(signals[1].aborted).toBe(false);
+  });
+
   it("shows provider refresh feedback immediately, prevents duplicate requests and reports unchanged inputs", async () => {
     authState.user = { id: "manager" };
     const workspace = defaultWorkspace();
@@ -3053,10 +3129,12 @@ describe("RosterScheduleOptimizer workspace", () => {
     { label: "Team ID", value: "second-team", field: "teamId" as const },
     { label: "Through", value: "2026-11-10", field: "endDate" as const },
     { label: "Time zone", value: "America/Chicago", field: "timeZone" as const },
-  ])("refreshes the selected $field and ignores a late response for the previous scope", async ({ label, value, field }) => {
+  ])("refreshes the selected $field and ignores a late response for the previous scope", async ({ label, value: listed, field }) => {
     authState.user = { id: "manager" };
     const workspace = defaultWorkspace();
     workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "first-league", teamId: "team", timeZone: "UTC" };
+    // The default range follows today's clock; a fixed Through date can fall before it, and a crossed range sends nothing (F-24).
+    const value = field === "endDate" ? new Date(Date.parse(`${workspace.context.endDate}T12:00:00Z`) + 3 * 86_400_000).toISOString().slice(0, 10) : listed;
     window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
     const pending: { init?: RequestInit; resolve: (response: unknown) => void }[] = [];
     vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
@@ -3510,10 +3588,12 @@ describe("RosterScheduleOptimizer workspace", () => {
     render(<RosterScheduleOptimizer />);
     fireEvent.click(await screen.findByRole("button", { name: "Save to account" }));
     await waitFor(() => expect(savingFetch.mock.calls.some(([url, init]) => url.endsWith("/workspace") && init?.method === "PUT")).toBe(true));
-    fireEvent.change(screen.getByLabelText("Through"), { target: { value: "2026-11-10" } });
-    await waitFor(() => expect(savingFetch.mock.calls.some(([url]) => url.includes("/workspace?") && url.includes("endDate=2026-11-10"))).toBe(true));
+    // Later than the clock-based default range: a crossed range sends no workspace read (F-24).
+    const through = new Date(Date.parse(`${defaultWorkspace().context.endDate}T12:00:00Z`) + 3 * 86_400_000).toISOString().slice(0, 10);
+    fireEvent.change(screen.getByLabelText("Through"), { target: { value: through } });
+    await waitFor(() => expect(savingFetch.mock.calls.some(([url]) => url.includes("/workspace?") && url.includes(`endDate=${through}`))).toBe(true));
     await act(async () => releaseSave({ ok: true, status: 200, json: async () => ({ data: { version: 7 } }) }));
-    expect(JSON.parse(window.localStorage.getItem(activeKey())!).context.endDate).toBe("2026-11-10");
+    expect(JSON.parse(window.localStorage.getItem(activeKey())!).context.endDate).toBe(through);
     expect(screen.queryByText("Saved to account.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save to account" }));
     await waitFor(() => expect(savingFetch.mock.calls.filter(([url, init]) => url.endsWith("/workspace") && init?.method === "PUT")).toHaveLength(2));
