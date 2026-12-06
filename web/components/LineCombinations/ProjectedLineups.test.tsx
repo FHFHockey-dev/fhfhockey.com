@@ -72,10 +72,13 @@ describe("retained report date disclosure", () => {
       text: "PP1: A-B-C-D-E. PP2: F-G-H-I-J.", interpretation: { ...prior.interpretation, units: [
         fixtureUnit(["A", "B", "C", "D", "E"], "pp", 1), fixtureUnit(["F", "G", "H", "I", "J"], "pp", 2),
       ] } };
+    // The exact-game reader queries the left-joined receipt view over these same physical reports.
+    const projectionRows = [...retained, { ...retained[0], report_key: pp.key, payload: pp }]
+      .map(row => ({ ...row, protected_goalie: false, goalie_acknowledged_at: null }));
     const store = lineTestDatabase({ games: [
       { id: prior.gameId, date: prior.date, startTime: prior.date + "T22:00:00Z", awayTeamId: 54, homeTeamId: 7, away: { abbreviation: "VGK" }, home: { abbreviation: "BUF" } },
       { id: nextId, date: "2026-11-10", startTime: "2026-11-10T23:00:00Z", awayTeamId: 54, homeTeamId: 3, away: { abbreviation: "VGK" }, home: { abbreviation: "NYR" } },
-    ], tweet_projection_reports: [...retained, { ...retained[0], report_key: pp.key, payload: pp }] });
+    ], tweet_projection_reports: projectionRows, tweet_projection_reports_with_goalie_receipts: projectionRows });
     db.from.mockImplementation(store.from);
     const requests: URLSearchParams[] = [];
     const responses: unknown[] = [];
