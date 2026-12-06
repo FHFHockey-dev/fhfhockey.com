@@ -942,7 +942,7 @@ describe("/api/v1/db/update-line-sources", () => {
         }
       }
     }
-  });
+  }, 15_000); // replays 35 records through both parsers; ~2.6 s alone, over 5 s under full-suite load
 
   it.each(["gdl", "ccc"])("serializes post-trade and earlier quoted lineups with each original's roster through %s", async (path) => {
     vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");

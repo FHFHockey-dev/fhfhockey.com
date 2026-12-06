@@ -395,7 +395,7 @@ describe("optional retained binding workflow", () => {
     expect(JSON.parse(saved).content).toMatchObject({ canApply: false, candidateHash: result.candidate!.hash, reviewerId: "synthetic-reviewer" });
     expect(run().status).toBe(1); expect(readFileSync(paths.output!, "utf8")).toBe(saved);
     expect(h.fetcher).toHaveBeenCalledTimes(1);
-  });
+  }, 15_000); // spawns the CLI; ~2.6 s alone, over 5 s under full-suite load
 
   it.each(["existing_candidate", "ledger_alias"])("reserves a distinct new candidate file before admission: %s", kind => {
     const h = bindingHarness(), dir = mkdtempSync(join(tmpdir(), "luna-binding-paths-")); dirs.push(dir);
