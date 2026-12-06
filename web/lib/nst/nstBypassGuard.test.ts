@@ -20,6 +20,7 @@ const CLIENTS = new Set(["web/lib/nst/client.ts", "functions/lib/nst_admission.p
 const REVIEWED_NO_FETCH = new Map([
   ["web/lib/buyLowSellHigh/currentProcessEvidence.server.ts", "validates retained provider URLs; no network call"],
   ["web/scripts/blsh/nativeProcessCapturePreparation.ts", "offline plan builder; execution refuses and names client.ts for any future call"],
+  ["web/scripts/blsh/prepareV6ObservationEvidence.mjs", "parses saved NST HTML from the evidence packet; the host is only the base URL for player-link validation; no network call"],
 ]);
 const TS_CLIENT_IMPORT = /import\s*\{[^}]*\b(fetchNstText|fetchNstTextByUrl|fetchNstTextWithCache|fetchNstTextWithCacheByUrl|nstRequest)\b[^}]*\}\s*from\s*["'](lib\/nst\/client|(\.\.?\/)+(lib\/)?nst\/client|\.\/client)["']/;
 const PY_CLIENT_IMPORT = /from\s+lib\.nst_admission\s+import\s+[^\n]*\bnst_get\b/;
