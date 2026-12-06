@@ -1,4 +1,4 @@
-"""Run pending-review suites, history (archive) suites or the digest in a fresh Unix-socket-only PostgreSQL fixture."""
+"""Run pending-review suites (optionally on the installed pilot schema), history (archive) suites or the digest in a fresh Unix-socket-only PostgreSQL fixture."""
 import hashlib
 import json
 import os
@@ -35,6 +35,13 @@ HISTORY_SQL = [
     MIGRATIONS / "20261205021000_player_alias_pilot_dispatch.sql",
     MIGRATIONS / "20261206150000_player_alias_archive_discovery.sql",
     MIGRATIONS / "20261206150100_player_alias_history_dispatch.sql",
+]
+# Production shape after the pilot-outcomes migration: the six installed alias files, then 20261207120000.
+# Pass --pilot first to run the given pending suites on it.
+PILOT_SQL = [
+    *PENDING_SQL,
+    MIGRATIONS / "20261205021000_player_alias_pilot_dispatch.sql",
+    MIGRATIONS / "20261207120000_player_alias_pilot_outcomes.sql",
 ]
 DEFAULT_PG = Path("/opt/homebrew/opt/postgresql@17/bin")
 SANDBOX = Path("/usr/bin/sandbox-exec")
@@ -83,7 +90,10 @@ def main(tests):
     history = bool(tests) and tests[0] == "--history"
     if history:
         tests = tests[1:] or ["__tests__/pages/api/v1/db/player-alias-archive.pg.test.ts"]
-    sql_files = [DIGEST] if digest else HISTORY_SQL if history else PENDING_SQL
+    pilot = bool(tests) and tests[0] == "--pilot"
+    if pilot:
+        tests = tests[1:]
+    sql_files = [DIGEST] if digest else HISTORY_SQL if history else PILOT_SQL if pilot else PENDING_SQL
     inputs = [DIGEST, MIGRATIONS / "20261123134136_player_alias_daily_digest.sql"] if digest else sql_files
     if not all(path.is_file() for path in inputs):
         sys.exit("Incomplete fixture schema: " + ", ".join(path.name for path in inputs if not path.is_file()))
@@ -93,7 +103,7 @@ def main(tests):
     if not all((pg / name).is_file() for name in ("initdb", "pg_ctl", "psql", "postgres")):
         sys.exit("A local PostgreSQL server and client are required.")
     receipt_path = os.environ.get("FHFH_ALIAS_LAB_RECEIPT")
-    receipt = {"mode": "digest" if digest else "history" if history else "pending", "sqlInputs": file_receipt(inputs), "sqlLoaded": [],
+    receipt = {"mode": "digest" if digest else "history" if history else "pilot" if pilot else "pending", "sqlInputs": file_receipt(inputs), "sqlLoaded": [],
                "cleanShutdown": False, "dataRemoved": False}
     fixture_path = None
     try:
@@ -153,6 +163,11 @@ def main(tests):
                         assert installed == "5/6/4", "History fixture must install five archive tables, six archive and four history routines."
                     else:
                         assert archive == "0", "Pending fixture must omit archive DDL."
+                    if pilot:
+                        receipt["pilotObjects"] = run(*psql, "-c", """select (select count(*) from pg_proc where pronamespace='public'::regnamespace
+                          and proname in ('alias_review_claim_pilot','alias_review_lock_pilot_epoch','alias_review_guard_pilot_job'))
+                          || '/' || encode(sha256(convert_to((select prosrc from pg_proc where proname='alias_review_claim_pilot'),'UTF8')),'hex')""",
+                          env=env, text=True, stdout=subprocess.PIPE).stdout.strip()
                     run(*guard, ROOT / "web/node_modules/.bin/vitest", "run", "--no-file-parallelism", *tests,
                         cwd=ROOT / "web", env=env)
             finally:

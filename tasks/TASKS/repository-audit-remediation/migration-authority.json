@@ -2024,6 +2024,16 @@
     },
     {
       "order": 202,
+      "path": "supabase/migrations/20261207120000_player_alias_pilot_outcomes.sql",
+      "sha256": "6e73655c78283d7477cf03b96987646ee07ef103e9faf4f45c58de9261b9bece",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Player alias pending pilot outcomes (12.2): replaces only alias_review_claim_pilot so the pilot also accepts verified 'publication withheld' and 'no applicable reader' outcomes with zero public changes; rollback file de63f21f... restores the installed body. Install is a scoped installer run (lock_timeout 5s, statement_timeout 30s, 0 retries) with a P0 preflight and one verification read, scheduled right after the Friday Dec 11 alias release if it starts by 16:00Z, else Mon Dec 14 from 13:10Z; each step needs TJ's own yes. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not applied anywhere hosted: the file was written Dec 6 offline (tip 6443be29aba63e86aeff41d5f6668ed563aaadfb on ee4fa7b0), after the Production ledger read of 2026-12-06T04:04Z, and no install of it has been approved or run. Only evidence is offline: the 12.2 packet ~/fhfh-release-evidence-20261204/player-alias-pilot-outcomes/ (README.md, ACTIVATION-PACKET-DRAFT.md, SHA256SUMS all OK): DDL rehearsal on the six installed alias files plus this file (catalog change is the function body only; prosrc c24657b2... from e3b4ca39...; rollback restores it exactly), PG matrix evidence/matrix-6443be29 (17 suites, exit 0), and the alias-lane vet CHEF-VET.md."
+    },
+    {
+      "order": 203,
       "path": "supabase/migrations/20261209000000_forge_served_capture.sql",
       "sha256": "73536bddf8ef26fdd41b4574512d43163a02de6c808a964365e67648f02ef8f5",
       "sourceStatus": "source-authorized",
