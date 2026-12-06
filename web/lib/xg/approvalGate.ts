@@ -32,8 +32,6 @@ export const XG_APPROVAL_MAX_RELATIVE_STANDARD_ERROR = 0.05;
 export const XG_APPROVAL_CALIBRATION_Z_LIMIT = 1.959964;
 /** Validation choice: a subgroup cell is judged only when its own relative SE is at most 20%. */
 export const XG_APPROVAL_SUBGROUP_MAX_RELATIVE_STANDARD_ERROR = 0.2;
-/** Features that use information from after the shot within its sequence. */
-export const XG_FORWARD_LOOKING_FEATURE_KEYS: readonly string[] = ["isFlurryShot"];
 
 export type XgApprovalScore = {
   label: 0 | 1;
@@ -305,14 +303,7 @@ export function evaluateXgApprovalGate(input: XgApprovalGateInput): XgApprovalEl
   }
   const subgroupCalibration = judged.every((cell) => cell.passed === true);
 
-  const forbiddenFeatures = Array.from(
-    new Set([
-      ...findForbiddenBaselineFeatureKeys(input.featureKeys),
-      ...input.featureKeys.filter((key) =>
-        XG_FORWARD_LOOKING_FEATURE_KEYS.some((forward) => key === forward || key.startsWith(`${forward}:`))
-      ),
-    ])
-  ).sort();
+  const forbiddenFeatures = findForbiddenBaselineFeatureKeys(input.featureKeys).sort();
   const noOutcomeLeakage = forbiddenFeatures.length === 0;
   if (!noOutcomeLeakage) {
     blockingReasons.push(

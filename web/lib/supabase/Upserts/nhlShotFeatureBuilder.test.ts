@@ -5,6 +5,9 @@ import {
   NHL_SHOT_FEATURE_VERSION,
 } from "./nhlShotFeatureBuilder";
 import { parseNhlPlayByPlayEvents } from "./nhlPlayByPlayParser";
+import { predictBinaryLogisticProbability } from "../../xg/binaryLogistic";
+import { predictWithSerializedCalibrator } from "../../xg/calibration";
+import { CURRENT_XG_FEATURE_VERSION } from "../../xg/featureVersion";
 
 function createShiftRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -59,6 +62,48 @@ function parseEvents(plays: Record<string, unknown>[]) {
 }
 
 describe("nhlShotFeatureBuilder", () => {
+  it("preserves shot-time geometry and calibrated test scores under future and outcome mutations", () => {
+    const shot = {
+      eventId: 80, sortOrder: 2, periodDescriptor: { number: 1, periodType: "REG" },
+      timeInPeriod: "02:00", timeRemaining: "18:00", situationCode: "1451",
+      homeTeamDefendingSide: "left", typeCode: 506, typeDescKey: "shot-on-goal",
+      details: { eventOwnerTeamId: 10, shootingPlayerId: 91, goalieInNetId: 31, xCoord: 72, yCoord: 4 },
+    };
+    // Deliberately reverse the IDs at the same clock. Only the provider order is chronological.
+    const prior = { ...shot, eventId: 99, sortOrder: 1, typeCode: 502, typeDescKey: "faceoff" };
+    const later = { ...shot, eventId: 8, sortOrder: 3 };
+    const replay = (plays: Record<string, unknown>[], endSeconds = 140) => {
+      const events = parseEvents(plays);
+      const current = events.find((e) => e.event_id === shot.eventId)!;
+      expect(current.previous_event_id).toBe(prior.eventId);
+      const shifts = [createShiftRow({ player_id: 91, start_seconds: 100,
+        end_seconds: endSeconds, duration_seconds: endSeconds - 100 })];
+      const rows = buildShotFeatureRows(events, shifts, 10, 20, { featureVersion: CURRENT_XG_FEATURE_VERSION });
+      const row = rows.find((r) => r.eventId === shot.eventId)!;
+      const features = [row.shotDistanceFeet!, row.shotAngleDegrees!];
+      expect(features.every(Number.isFinite)).toBe(true);
+      // Fixed nonzero weights exercise the inference and calibration paths without fitting.
+      const raw = predictBinaryLogisticProbability({ featureCount: 2, weights: [-0.04, -0.02], bias: -1 }, features);
+      const probability = predictWithSerializedCalibrator({
+        method: "platt", model: { featureCount: 1, weights: [0.9], bias: 0.3 },
+      }, raw);
+      return { features, probability };
+    };
+    const prefix = replay([prior, shot]);
+    expect(replay([later, shot, prior])).toEqual(prefix);
+    const laterGoal = { ...later, typeCode: 505, typeDescKey: "goal",
+      details: { ...later.details, homeScore: 3, awayScore: 1 } };
+    expect(replay([prior, shot, laterGoal])).toEqual(prefix);
+    expect(replay([prior, shot, { ...laterGoal, details: { ...laterGoal.details, homeScore: 7 } }]))
+      .toEqual(prefix);
+    expect(replay([prior, shot, laterGoal], 280)).toEqual(prefix);
+    expect(replay([prior, { ...shot, typeCode: 505, typeDescKey: "goal",
+      details: { ...shot.details, scoringPlayerId: 91, homeScore: 1, awayScore: 0 } }, later])).toEqual(prefix);
+    expect(replay([prior, { ...shot, typeCode: 507, typeDescKey: "missed-shot" }, later])).toEqual(prefix);
+    expect(replay([prior, { ...shot, details: { ...shot.details, xCoord: 55 } }]).probability)
+      .not.toBe(prefix.probability);
+  });
+
   it("builds versioned shot rows from normalized events and derived helpers without parity aggregation", () => {
     const events = parseEvents([
       {

@@ -260,11 +260,11 @@ describe("baselineDataset", () => {
       "shotDistanceFeet",
       "isReboundShot",
       "shotType:wrist",
-      "previousEventTypeDescKey:faceoff",
       "previousEventTypeDescKey:giveaway",
       "previousEventTypeDescKey:shot-on-goal",
-      "previousEventTypeDescKey:takeaway",
     ]);
+    expect(dataset.examples[2]!.features.slice(-2)).toEqual([0, 0]);
+    expect(dataset.examples[3]!.features.slice(-2)).toEqual([0, 0]);
     expect(dataset.splitAssignments).toEqual([
       { gameId: 2025021001, split: "train" },
       { gameId: 2025021002, split: "train" },
@@ -280,7 +280,7 @@ describe("baselineDataset", () => {
       rowId: "2025021001:1",
       split: "train",
       label: 1,
-      features: [70, 19, 1, 1, 0, 0, 1, 0],
+      features: [70, 19, 1, 1, 0, 1],
     });
   });
 
@@ -379,6 +379,26 @@ describe("baselineDataset", () => {
     );
   });
 
+  it("rejects retrospective flurry membership even when explicitly selected", () => {
+    expect(() =>
+      buildEncodedBaselineDataset([createShotRow({ isFlurryShot: true })], {
+        featureSelection: { booleanKeys: ["isFlurryShot"] },
+      })
+    ).toThrow("Forbidden baseline feature inputs were requested: isFlurryShot.");
+  });
+
+  it("rejects raw and encoded flurry sequence overrides", () => {
+    for (const key of [
+      "isFlurryShot:true", "flurrySequenceId", "flurryShotIndex", "flurryShotCount:3",
+      "flurrySequenceStartEventId", "flurrySequenceEndEventId", "flurrySequenceDurationSeconds",
+      "isFlurrySequenceStarter:true", "is_flurry_sequence_finisher:true", "flurryGapSeconds",
+    ]) {
+      expect(() => buildEncodedBaselineDataset([createShotRow()], {
+        featureSelection: { categoricalKeys: [key as never] },
+      })).toThrow(`Forbidden baseline feature inputs were requested: ${key}.`);
+    }
+  });
+
   it("defaults to the first_pass_v1 feature family when no explicit subset is provided", () => {
     const dataset = buildEncodedBaselineDataset([createShotRow()]);
 
@@ -448,6 +468,7 @@ describe("baselineDataset", () => {
         }),
       ],
       {
+        splitConfig: { trainRatio: 1, validationRatio: 0 },
         featureSelection: {
           numericKeys: ["normalizedX"],
           booleanKeys: ["isReboundShot"],
@@ -490,6 +511,7 @@ describe("baselineDataset", () => {
         }),
       ],
       {
+        splitConfig: { trainRatio: 1, validationRatio: 0 },
         featureSelection: {
           numericKeys: ["normalizedX"],
           booleanKeys: ["isDefensemanShooter"],
@@ -539,6 +561,7 @@ describe("baselineDataset", () => {
         }),
       ],
       {
+        splitConfig: { trainRatio: 1, validationRatio: 0 },
         featureSelection: {
           numericKeys: [
             "ownerForwardCountOnIce",
@@ -633,6 +656,7 @@ describe("baselineDataset", () => {
         }),
       ],
       {
+        splitConfig: { trainRatio: 1, validationRatio: 0 },
         featureSelection: {
           numericKeys: ["ownerScoreDiffBeforeEvent"],
           booleanKeys: ["isLateGameLeading", "isFinalFiveMinutes", "isFinalTwoMinutes"],

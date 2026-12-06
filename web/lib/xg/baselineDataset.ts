@@ -158,7 +158,7 @@ export type BaselineDatasetBuildOptions = {
 };
 
 // isFlurryShot is not a default: it flags a shot using later shots in the
-// same sequence (forward-looking), and the approval gate rejects it.
+// same sequence (forward-looking), and the shared input guard rejects it.
 export const DEFAULT_BOOLEAN_FEATURE_KEYS = [
   "previousEventSameTeam",
   "isReboundShot",
@@ -237,12 +237,22 @@ export const BASELINE_FEATURE_FAMILY_PRESETS = {
   }
 >;
 
-// Post-event/outcome fields that must never feed an xG model. Shared by the
+// Outcome fields and post-shot sequence metadata must never feed xG. Shared by the
 // dataset builder, the training approval gate, and the artifact feature audit.
 export const FORBIDDEN_BASELINE_FEATURE_INPUT_KEYS: ReadonlySet<string> = new Set([
   "shotEventType",
   "missReasonBucket",
   "isShortSideMiss",
+  "isFlurryShot",
+  "flurrySequenceId",
+  "flurryShotIndex",
+  "flurryShotCount",
+  "flurrySequenceStartEventId",
+  "flurrySequenceEndEventId",
+  "flurrySequenceDurationSeconds",
+  "isFlurrySequenceStarter",
+  "isFlurrySequenceFinisher",
+  "flurryGapSeconds",
 ]);
 // Encoded categorical keys take the form `${feature}:${level}`.
 export const FORBIDDEN_BASELINE_FEATURE_KEY_PREFIXES: readonly string[] = Array.from(
@@ -253,9 +263,10 @@ export const FORBIDDEN_BASELINE_FEATURE_KEY_PREFIXES: readonly string[] = Array.
 export function findForbiddenBaselineFeatureKeys(keys: Iterable<string>): string[] {
   const forbidden = new Set<string>();
   for (const key of keys) {
+    const normalized = key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
     if (
-      FORBIDDEN_BASELINE_FEATURE_INPUT_KEYS.has(key) ||
-      FORBIDDEN_BASELINE_FEATURE_KEY_PREFIXES.some((prefix) => key.startsWith(prefix))
+      FORBIDDEN_BASELINE_FEATURE_INPUT_KEYS.has(normalized) ||
+      FORBIDDEN_BASELINE_FEATURE_KEY_PREFIXES.some((prefix) => normalized.startsWith(prefix))
     ) {
       forbidden.add(key);
     }
@@ -490,11 +501,12 @@ export function buildEncodedBaselineDataset(
     splitAssignments.map((assignment) => [assignment.gameId, assignment.split])
   );
 
+  const trainRows = eligibleRows.filter((row) => splitByGameId.get(row.gameId) === "train");
   const categoricalLevels = Object.fromEntries(
     categoricalKeys.map((key) => {
       const levels = Array.from(
         new Set(
-          eligibleRows
+          trainRows
             .map((row) => normalizeCategoricalValue(row[key]))
             .filter((value): value is string => value != null)
         )
