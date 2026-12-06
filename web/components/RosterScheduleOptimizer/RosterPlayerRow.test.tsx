@@ -52,7 +52,7 @@ describe("injured players (TJ, 2026-11-16)", () => {
     expect(container.firstElementChild!.getAttribute("data-injury")).toBe("out");
     expect(screen.getByText("OUT")).toBeTruthy();
     const points = screen.getByLabelText("Active points: Injured · not counted while he's listed Injured Reserve - Long Term: 11.6 projected points this week. It counts again once he's cleared.");
-    expect(points.querySelector("strong")!.textContent).toBe("11.6");
+    expect(points.querySelector("strong")!.textContent).toBe("0.0");
     expect(points.querySelector("strong")!.hasAttribute("data-excluded")).toBe(true);
   });
 

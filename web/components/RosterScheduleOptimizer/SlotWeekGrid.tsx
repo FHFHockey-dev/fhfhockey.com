@@ -56,11 +56,11 @@ function InjuryFlag({ player }: { player: PlanningPlayer }) {
   const text = `${player.injury.label}${player.injury.note ? ` · ${player.injury.note}` : ""}`;
   return <Image className={styles.injuryIcon} src="/pictures/injured.png" alt={text} title={text} width={12} height={12} />;
 }
-/** An Out player's game: his projection greyed and struck through, never counted (TJ, 2026-11-16). */
+/** An Out player contributes zero. The tooltip retains his underlying projection. */
 function NotCountedPoints({ player, value }: { player: PlanningPlayer; value: InjuredOutValue }) {
   const text = notCountedText(player, value);
   return <span className={styles.forecastPoints}>
-    <span className={styles.points} data-excluded="" title={text} aria-label={text}>{value.points === null ? "—" : value.points.toFixed(1)}</span>
+    <span className={styles.points} data-excluded="" title={text} aria-label={text}>0.0</span>
   </span>;
 }
 
@@ -240,6 +240,32 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
     );
   }
 
+  function inactiveCell(player: PlanningPlayer | undefined, date: string, position: string) {
+    if (!player || skipped(date) || (position !== "bench" && pastByDate.has(date))) return <td key={date} role="cell" {...columnAttrs(date)} />;
+    const game = gameFor(player, date);
+    const out = injuryDisplay(player) === "out";
+    const futureGame = game?.status === "scheduled" && !pastByDate.has(date);
+    const value = futureGame && out ? injuredFor?.(player.id, game.id) : null;
+    const points = futureGame && !out ? pointsFor?.(player.id, game.id) : null;
+    const mark = game && yahooStartMark(player, date, forecastAt.get(`${player.id}|${game.id}`));
+    const label = `${player.name}, ${position}, ${game ? "has a game" : "no game"}, ${date}${value ? `, ${notCountedText(player, value)}` : ""}`;
+    return <td key={date} role="cell" {...columnAttrs(date)}>
+      {wrap(player.id, label, <>
+        <span className={styles.nameLine}>
+          <Logo abbr={player.teamAbbreviation} />
+          <span className={styles.name}>{lastName(player.name)}</span>
+          <InjuryFlag player={player} />
+          {game && !out && position === "bench" && <span className={styles.dust} title="Game on the bench" aria-label="Bench game" />}
+          {mark && <span className={styles.start} data-out={mark.out ? "" : undefined} title={mark.text} aria-label={mark.text}>{mark.glyph}</span>}
+        </span>
+        {game ? <span className={styles.opp}>{game.home ? `vs${game.opponent}` : `@${game.opponent}`}</span>
+          : <span className={styles.noGameTag} data-quiet="">No game</span>}
+        {value && <NotCountedPoints player={player} value={value} />}
+        {points && <ForecastPoints points={points} goalie={player.playerClass === "goalie"} />}
+      </>, !game, position === "bench" ? game ? "playing" : "idle" : undefined)}
+    </td>;
+  }
+
   // High / mid / low thirds of this week's lineup values; goalies are ranked apart because their scoring runs on another scale.
   const cutoffs = new Map<string, [number, number]>();
   if (pointsFor) {
@@ -268,7 +294,7 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
             <td role="cell" className={styles.sliderCell}><PlanFromSlider days={dates} {...planFrom} /></td>
           </tr>}
           <tr role="row" className={`${styles.row} ${styles.headRow}`}>
-            <th scope="col" role="columnheader" className={styles.corner}><InfoTooltip label="About the lineup grid"><span className={styles.legend}>Numbers are each player&apos;s projected fantasy points for that game, using your league&apos;s scoring: <span className={styles.points} data-tier="high">high</span> <span className={styles.points} data-tier="mid">mid</span> <span className={styles.points} data-tier="low">low</span> for your lineup this week. Goalie expected FP includes participation probability; if-starts FP assumes a start. These are alternative views of the same game, not values to add. — means complete approved scoring inputs are unavailable. <b>✓</b> confirmed starter · <b>✗</b> not starting (Yahoo) · <b>~</b> likely starter · <span className={styles.dust} aria-hidden="true" /> game on the bench · grey: no game that night. Injured and listed out (IR, O): <span className={styles.points} data-excluded="">2.4</span> his projection, shown but not counted until he&apos;s cleared. Day-to-day players still count. Past days show the lineup Yahoo recorded and each player&apos;s <span className={styles.points} data-actual="">actual</span> points.</span></InfoTooltip></th>
+            <th scope="col" role="columnheader" className={styles.corner}><InfoTooltip label="About the lineup grid"><span className={styles.legend}>Numbers are each player&apos;s projected fantasy points for that game, using your league&apos;s scoring: <span className={styles.points} data-tier="high">high</span> <span className={styles.points} data-tier="mid">mid</span> <span className={styles.points} data-tier="low">low</span> for your lineup this week. Goalie expected FP includes participation probability; if-starts FP assumes a start. These are alternative views of the same game, not values to add. — means complete approved scoring inputs are unavailable. <b>✓</b> confirmed starter · <b>✗</b> not starting (Yahoo) · <b>~</b> likely starter · <span className={styles.dust} aria-hidden="true" /> game on the bench · grey: no game that night. Injured and listed out (IR, O): <span className={styles.points} data-excluded="">0.0</span> counted while out. The tooltip shows his underlying projection. “If dressed” gives projected points when participation is unconfirmed. Day-to-day players still count. Past days show the lineup Yahoo recorded and each player&apos;s <span className={styles.points} data-actual="">actual</span> points.</span></InfoTooltip></th>
             {dates.map(date => {
               const { weekday, label } = dateParts(date);
               return <th key={date} scope="col" role="columnheader" {...columnAttrs(date)}>
@@ -295,41 +321,17 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
                 const list = benchLists.get(date)!, folded = list.length > benchRows ? list.length - benchRows + 1 : 0;
                 if (folded && index === benchRows - 1) return <td key={date} role="cell" {...columnAttrs(date)}>
                   <span className={styles.offChip} title={list.slice(index).map(item => item.player.name).join(", ")}>+{folded} off</span></td>;
-                const item = list[index];
-                const game = item?.playing ? gameFor(item.player, date) : undefined;
-                // An Out player's bench game is no lineup decision: no bench-game mark, his projection greyed and not counted.
-                const out = item && injuryDisplay(item.player) === "out";
-                const value = game && out && injuredFor ? injuredFor(item.player.id, game.id) : null;
-                return <td key={date} role="cell" {...columnAttrs(date)}>
-                  {item && wrap(item.player.id, `${item.player.name}, bench, ${item.playing ? "has a game" : "no game"}, ${date}${out && item.playing ? `, ${notCountedText(item.player, value ?? { points: null, basis: "none" })}` : ""}`, <>
-                    <span className={styles.nameLine}>
-                      <Logo abbr={item.player.teamAbbreviation} />
-                      <span className={styles.name}>{lastName(item.player.name)}</span>
-                      <InjuryFlag player={item.player} />
-                      {item.playing && !out && <span className={styles.dust} title="Game on the bench" aria-label="Bench game" />}
-                      {item.playing && (() => {
-                        const mark = yahooStartMark(item.player, date, game ? forecastAt.get(`${item.player.id}|${game.id}`) : undefined);
-                        return mark && <span className={styles.start} data-out={mark.out ? "" : undefined} title={mark.text} aria-label={mark.text}>{mark.glyph}</span>;
-                      })()}
-                    </span>
-                    {item.playing ? game ? <span className={styles.opp}>{game.home ? `vs${game.opponent}` : `@${game.opponent}`}</span> : null
-                      : <span className={styles.noGameTag} data-quiet="">No game</span>}
-                    {value && <NotCountedPoints player={item.player} value={value} />}
-                  </>, !item.playing, item.playing ? "playing" : "idle")}
-                </td>;
+                return inactiveCell(list[index]?.player, date, "bench");
               })}
             </>))}
           </tbody>
         )}
         {reserve.length > 0 && (
-          <tbody role="rowgroup" className={`${styles.group} ${styles.reserve}`} data-position="BENCH">
-            {row("ir", <>
-              <th scope="row" role="rowheader" className={styles.band}><span>IR</span></th>
-              <td role="cell" className={styles.reserveList}>{reserve.map(entry => {
-                const player = playerById.get(entry.playerId);
-                return player ? `${lastName(player.name)} (${entry.position})` : null;
-              }).filter(Boolean).join(", ")}</td>
-            </>)}
+          <tbody role="rowgroup" className={styles.group} aria-label="Reserve slots" data-position="BENCH">
+            {reserve.map(entry => row(`reserve-${entry.playerId}`, <>
+              <th scope="row" role="rowheader" className={styles.band}><span>{entry.position}</span></th>
+              {dates.map(date => inactiveCell(playerById.get(entry.playerId), date, entry.position))}
+            </>))}
           </tbody>
         )}
         <tfoot role="rowgroup">

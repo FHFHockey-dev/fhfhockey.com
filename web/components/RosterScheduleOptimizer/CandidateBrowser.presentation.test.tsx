@@ -6,7 +6,7 @@ import type { PlanningPlayer, PlanningSnapshot } from "lib/rosterScheduleOptimiz
 import type { CandidateComparison, CandidateDiagnostic } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
 
 const fixture = vi.hoisted(() => ({ candidates: undefined as CandidateComparison[] | undefined, diagnostics: undefined as CandidateDiagnostic[] | undefined, goalieBoost: undefined as boolean | undefined, retained: false }));
-vi.mock("hooks/useCandidateMetrics", () => ({ useCandidateMetrics: () => ({ metrics: fixture.candidates ? { candidates: fixture.candidates, diagnostics: fixture.diagnostics, goalieBoost: fixture.goalieBoost } : undefined, loading: false, error: null, retained: fixture.retained }) }));
+vi.mock("hooks/useCandidateMetrics", () => ({ useCandidateMetrics: () => ({ metrics: fixture.candidates ? { candidates: fixture.candidates, diagnostics: fixture.diagnostics, goalieBoost: fixture.goalieBoost } : undefined, loading: false, error: null, retained: fixture.retained, expired: false, isExpired: () => false }) }));
 afterEach(() => { cleanup(); fixture.candidates = undefined; fixture.diagnostics = undefined; fixture.goalieBoost = undefined; fixture.retained = false; vi.useRealTimers(); });
 it("starts with individual cards and respects the selected result count when filtering and expanding", () => {
   const workspace = defaultWorkspace();

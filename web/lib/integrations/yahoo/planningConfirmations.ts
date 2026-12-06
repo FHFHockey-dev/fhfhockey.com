@@ -76,7 +76,13 @@ export async function loadYahooPlanningConfirmations(args: {
   if (rows.length > 100) throw unavailable();
   const keys = rows.map(row => String(row.player_key ?? ""));
   if (new Set(keys).size !== keys.length || keys.some(key => !new RegExp(`^${context.gameKey}\\.p\\.\\d+$`).test(key))) throw unavailable();
-  if (!keys.length) return { data, expiresAt: new Date(expires).toISOString() };
+  if (!keys.length) return { data, expiresAt: null };
+  const confirmedData = (marked: PlanningPlayer[]) => {
+    const forecasts = applyProviderGoalieStarts(data.forecasts, { marked, catalog: data.players, games: data.games,
+      bridgeRevisionIds: new Set(data.forecastManifest?.rsoUsePolicy?.bridgeRevisionIds ?? []), now: completed });
+    // Only a forecast that relies on a Yahoo start mark inherits that mark's short lifetime.
+    return forecasts === data.forecasts ? { data, expiresAt: null } : { data: { ...data, forecasts }, expiresAt: new Date(expires).toISOString() };
+  };
   if (diet) {
     // D8: two-way unique through verified fhfh_player_external_identities, straight to the catalog player id.
     const identities = await loadVerifiedYahooIdentitiesForKeys(db, context, keys);
@@ -89,9 +95,7 @@ export async function loadYahooPlanningConfirmations(args: {
       if (!player || player.playerClass !== "goalie" || !status || teamAbbreviation(row.editorial_team_abbr) !== player.teamAbbreviation || games?.length !== 1) continue;
       verifiedMarks.push({ ...player, startingStatus: status });
     }
-    const forecasts = applyProviderGoalieStarts(data.forecasts, { marked: verifiedMarks, catalog: data.players, games: data.games,
-      bridgeRevisionIds: new Set(data.forecastManifest?.rsoUsePolicy?.bridgeRevisionIds ?? []), now: completed });
-    return { data: { ...data, forecasts }, expiresAt: new Date(expires).toISOString() };
+    return confirmedData(verifiedMarks);
   }
   // Two bounded identity reads check both directions. A second Yahoo ID for the
   // same NHL identity is ambiguous even if that other ID is absent from the roster.
@@ -121,7 +125,5 @@ export async function loadYahooPlanningConfirmations(args: {
       || teamAbbreviation(row.editorial_team_abbr) !== player.teamAbbreviation || games?.length !== 1) continue;
     marked.push({ ...player, startingStatus: status });
   }
-  const forecasts = applyProviderGoalieStarts(data.forecasts, { marked, catalog: data.players, games: data.games,
-    bridgeRevisionIds: new Set(data.forecastManifest?.rsoUsePolicy?.bridgeRevisionIds ?? []), now: completed });
-  return { data: { ...data, forecasts }, expiresAt: new Date(expires).toISOString() };
+  return confirmedData(marked);
 }

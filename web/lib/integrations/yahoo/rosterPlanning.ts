@@ -354,7 +354,7 @@ export async function readRequiredPlanningResource<T>(read: () => Promise<T>): P
 
 export async function loadYahooPlanningSnapshot(args: {
   db: SupabaseClient<any>; userId: string; teamId: string; startDate: string; endDate: string; timeZone?: string; now?: Date;
-  /** "manual" (Refresh provider) bypasses every diet cache; timed upkeep is "auto". */
+  /** "manual" (Refresh provider) bypasses every diet cache; the initial snapshot uses "auto". */
   refresh?: "auto" | "manual";
   /** Receives the served bridge runs' proofs for the response wire (as data.ts does); never stored on the snapshot. */
   onBridgeRunProofs?: (proofs: BridgeRunProof[]) => void;
@@ -487,7 +487,7 @@ export async function loadYahooPlanningSnapshot(args: {
   const limitations: string[] = [];
   limitations.push(...acquisitionEvidence.limitations);
   if (cachedSettings) limitations.push(`League settings were read from Yahoo at ${settingsReadAt.toISOString()} and are reused for up to 6 hours; Refresh provider reads them again.`);
-  if (cachedTeamCurrent || cachedLeague) limitations.push(`Yahoo's weekly add counter and current week were read at ${(cachedTeamCurrent ? teamReadAt : leagueReadAt).toISOString()}; they refresh every 30 minutes, when league rosters change, or on Refresh provider.`);
+  if (cachedTeamCurrent || cachedLeague) limitations.push(`Yahoo's weekly add counter and current week were read at ${(cachedTeamCurrent ? teamReadAt : leagueReadAt).toISOString()}; Refresh provider reads them again.`);
   if (!fresh) limitations.push("Yahoo roster/settings freshness could not be verified; affected lock and availability claims remain unknown.");
   // Yahoo league settings carry no time zone; the client reviews a supplied zone with the manager.
   if (!providerTimeZone && !args.timeZone) limitations.push("League time zone is unknown; UTC is a display fallback and timing requires verification.");

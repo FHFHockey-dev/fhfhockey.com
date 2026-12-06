@@ -1,5 +1,9 @@
+import { apiResolver } from "next/dist/server/api-utils/node/api-resolver";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { Writable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ load: vi.fn(), select: vi.fn(), db: {} }));
+const mocks = vi.hoisted(() => ({ load: vi.fn(), select: vi.fn(), confirm: vi.fn(), snapshot: vi.fn(), db: {} }));
 vi.mock("lib/supabase/server", () => ({ default: mocks.db }));
 vi.mock("lib/rosterScheduleData/planning", async importOriginal => ({
   ...await importOriginal<typeof import("lib/rosterScheduleData/planning")>(), loadPlanningData: mocks.load,
@@ -7,9 +11,15 @@ vi.mock("lib/rosterScheduleData/planning", async importOriginal => ({
 vi.mock("lib/player-forecasts/forecastServingSource", async importOriginal => ({
   ...await importOriginal<typeof import("lib/player-forecasts/forecastServingSource")>(), selectForecastServingSource: mocks.select,
 }));
+vi.mock("lib/api/requireApiUser", () => ({ requireApiUser: vi.fn(async () => ({ id: "fixture-owner" })) }));
+vi.mock("lib/integrations/providerSyncAccessServer", () => ({ requireProviderSyncAccess: vi.fn(async () => undefined) }));
+vi.mock("lib/integrations/yahoo/planningConfirmations", () => ({ loadYahooPlanningConfirmations: mocks.confirm }));
+vi.mock("lib/integrations/yahoo/rosterPlanning", () => ({ loadYahooPlanningSnapshot: mocks.snapshot }));
+import * as publicRoute from "pages/api/v1/roster-schedule-optimizer/data";
+import * as currentRoute from "pages/api/v1/roster-schedule-optimizer/yahoo-current-data";
+import * as providerRoute from "pages/api/v1/roster-schedule-optimizer/provider";
 import { decodePlanningDataTransport } from "lib/rosterScheduleData/planningDataTransport";
-import { bridgeRunProofs, expandBridgeForecasts } from "lib/rosterScheduleData/bridgeForecastWire";
-import handler from "pages/api/v1/roster-schedule-optimizer/data";
+import { bridgeRunProofs, expandBridgeForecasts, PLANNING_RESPONSE_BYTE_BUDGET, PLANNING_STREAM_BYTE_LIMIT } from "lib/rosterScheduleData/bridgeForecastWire";
 import { ForgeBridgeReadUnavailableError } from "lib/rosterScheduleData/planning";
 
 const query = { seasonId: "20262027", startDate: "2026-10-15", endDate: "2026-10-21" };
@@ -22,7 +32,7 @@ function response() {
   return res;
 }
 async function request(changes = {}) {
-  const res = response(); await handler({ method: "GET", query, ...changes } as any, res); return res;
+  const res = response(); await publicRoute.default({ method: "GET", query, ...changes } as any, res); return res;
 }
 beforeEach(async () => {
   vi.clearAllMocks(); vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-15T12:00:00Z"));
@@ -145,7 +155,11 @@ describe("/api/v1/roster-schedule-optimizer/data", () => {
     expect(JSON.parse(JSON.stringify((await request()).body)).bridgeForecasts).not.toHaveProperty("proofs");
   });
 
-  it("fits the whole response, bridge siblings included, in exact UTF-8 bytes by trimming the latest bridge rows", async () => {
+  it.each([
+    ["public", "gzip", publicRoute], ["public", "gzip;q=0, identity", publicRoute],
+    ["current", "gzip", currentRoute], ["provider", "gzip", providerRoute],
+  ] as const)("streams the complete oversized %s envelope over HTTP with Accept-Encoding %s", async (kind, encoding, route) => {
+    vi.useRealTimers();
     const utf8 = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
     // Non-ASCII names: about 3.7 MB of UTF-8 in the strict transport but only about 2 M characters.
     const players = Array.from({ length: 3600 }, (_, index) => ({ id: String(index + 1), nhlId: 8470000 + index, nhlTeamId: 10,
@@ -158,19 +172,44 @@ describe("/api/v1/roster-schedule-optimizer/data", () => {
       rows: games.flatMap(game => players.map(player => [player.id, game.id, 0, game.startsAt, { GOALS: 0.3, ASSISTS: 0.4, SHOTS: 2.7 }, null, false, null])) };
     const forecasts = expandBridgeForecasts(wire, { players, games } as never);
     expect(forecasts).toHaveLength(7200);
-    mocks.load.mockResolvedValue({ ...data, players, games, forecasts });
-    const res = await request();
-    expect(res.code).toBe(200);
-    expect(JSON.stringify(res.body).length).toBeLessThan(4_000_000);
-    expect(utf8(res.body)).toBeLessThanOrEqual(4_000_000);
-    const sent = JSON.parse(JSON.stringify(res.body));
-    const kept = sent.bridgeForecasts.rows.length;
-    expect(kept).toBeGreaterThan(0);
-    expect(kept).toBeLessThan(7200);
-    expect(sent.bridgeForecasts.rows).toEqual(wire.rows.slice(0, kept));
-    const rebuilt = expandBridgeForecasts(sent.bridgeForecasts, decodePlanningDataTransport(sent.data));
-    expect(rebuilt).toHaveLength(kept);
-    expect(rebuilt[0].limitations.at(-1)).toBe(`Interim projections were trimmed to the first ${kept} of 7200 player-games to fit the planning response; later games stay schedule-only.`);
+    const loaded = { ...data, players, games, forecasts };
+    const nonce = "12345678-1234-4123-8123-123456789012";
+    mocks.load.mockResolvedValue(loaded);
+    mocks.confirm.mockResolvedValue({ data: loaded, expiresAt: null });
+    mocks.snapshot.mockResolvedValue({ snapshot: { ...loaded, context: { seasonId: 20262027 } }, capabilities: { roster: true } });
+    const server = createServer((req, res) => {
+      void apiResolver(req, res, query, route, { dev: false, previewModeId: "", previewModeEncryptionKey: "", previewModeSigningKey: "" }, false);
+    });
+    server.listen(0, "127.0.0.1");
+    try {
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Missing fixture port");
+      const response = await fetch(`http://127.0.0.1:${address.port}`, { method: kind === "public" ? "GET" : "POST",
+        headers: { "Accept-Encoding": encoding, "Content-Type": "application/json" },
+        ...(kind === "public" ? {} : { body: JSON.stringify({ ...query, provider: "yahoo", teamId: "team", leagueId: "league", nonce }) }) });
+      expect(response.status).toBe(200);
+      const sent = await response.json();
+      expect(sent.bridgeForecasts.rows).toHaveLength(7200);
+      expect(utf8(sent)).toBeGreaterThan(4_000_000);
+      expect(response.headers.get("content-encoding")).toBe(encoding === "gzip" ? "gzip" : null);
+      expect(response.headers.get("transfer-encoding")).toBe("chunked");
+      expect(sent.bridgeForecasts.rows).toEqual(wire.rows);
+      const decoded = kind === "provider" ? sent.snapshot : decodePlanningDataTransport(sent.data);
+      expect(expandBridgeForecasts(sent.bridgeForecasts, decoded)).toEqual(forecasts);
+      expect(mocks.load).toHaveBeenCalledTimes(kind === "provider" ? 0 : 1);
+      expect(mocks.confirm).toHaveBeenCalledTimes(kind === "current" ? 1 : 0);
+      expect(mocks.snapshot).toHaveBeenCalledTimes(kind === "provider" ? 1 : 0);
+      if (kind !== "public") {
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
+        expect(response.headers.get("vary")).toMatch(/Authorization, Cookie, Accept-Encoding/i);
+      }
+      if (kind === "provider") expect(sent.capabilities).toEqual({ roster: true });
+      if (kind === "current") expect(sent.read).toMatchObject({ nonce, principalId: "fixture-owner", teamId: "team" });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
   });
   it("echoes the exact current generation and server evaluation instant without shared caching", async () => {
     const firstNonce = "00000000-0000-4000-8000-000000000001", secondNonce = "00000000-0000-4000-8000-000000000002";
@@ -181,6 +220,26 @@ describe("/api/v1/roster-schedule-optimizer/data", () => {
     const second = await request({ headers: { "x-rso-read-nonce": secondNonce } });
     expect(second.body.read).toEqual({ nonce: secondNonce, evaluatedAt: "2026-10-15T12:00:05.000Z" });
     expect(mocks.load).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops writing when a client disconnects during a forecast stream", async () => {
+    mocks.load.mockResolvedValue({ ...data, evidence: { schedule: { source: "fixture", asOf: null, seasonId: null,
+      completeness: "complete", limitations: ["x".repeat(PLANNING_RESPONSE_BYTE_BUDGET)] } } });
+    const res = Object.assign(new Writable({ write(_chunk, _encoding, done) { done(new Error("Connection closed")); } }),
+      { getHeader: vi.fn(), setHeader: vi.fn(), json: vi.fn() });
+    await publicRoute.default({ method: "GET", headers: {}, query } as never, res as never);
+    expect(res.destroyed).toBe(true);
+    expect(res.json).not.toHaveBeenCalled();
+    expect(mocks.load).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a whole provider envelope above the decoded ceiling before sending data", async () => {
+    mocks.snapshot.mockResolvedValue({ snapshot: null, capabilities: {}, limitations: ["x".repeat(PLANNING_STREAM_BYTE_LIMIT)] });
+    const res = response();
+    await providerRoute.default({ method: "POST", headers: {}, body: { ...query, provider: "yahoo", teamId: "team" } } as never, res);
+    expect(res.code).toBe(503);
+    expect(res.body).toMatchObject({ success: false, code: "planning_range_too_large" });
+    expect(res.body).not.toHaveProperty("snapshot");
   });
   it.each(["bad", ["00000000-0000-4000-8000-000000000001"]])("rejects malformed read correlation before selecting sources: %j", async nonce => {
     const res = await request({ headers: { "x-rso-read-nonce": nonce } });

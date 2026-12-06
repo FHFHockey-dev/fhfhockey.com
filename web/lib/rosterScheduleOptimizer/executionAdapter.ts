@@ -2,25 +2,37 @@ import { currentRsoUsePolicy, resolveRsoTargetUse } from "../player-forecasts/rs
 import { resolvePlanningContributions } from "../player-forecasts/planningContributions";
 import { candidatePlanMetrics, type CandidatePlanOptions } from "./candidatePlanMetrics";
 import { forecastAllows, planRoster, sanitizeForecastInputs } from "./planning";
-import { capacityPlanningSnapshot, currentPlanningTime, currentPrivatePlanningDeadline, forecastInputExpiry, planningMonotonicNow, withCurrentPlanningRead, type CurrentPlanningOptions } from "./currentPlanningRead";
+import { capacityPlanningSnapshot, currentPlanningTime, currentPrivatePlanningDeadline, forecastInputExpiry, planningMonotonicNow, withCurrentPlanningRead, type CurrentPlanningOptions, type CurrentPlanningReadSession } from "./currentPlanningRead";
 import { healthyReserves } from "./healthyReserves";
 import type { PlanIntent, PlanningSnapshot } from "./planningTypes";
+import { cachedYahooPlayer, yahooEligibilityCycle } from "./yahooEligibility";
 
 /** One current read feeds the plan, bounded candidate search and display view. */
 export async function executeRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIntent,
-  options: CurrentPlanningOptions = {}, candidateOptions: CandidatePlanOptions = {}, signal = new AbortController().signal, privatePort?: MessagePort) {
-  return withCurrentPlanningRead(snapshot, options, currentRsoUsePolicy().revision, signal, (input, data, readError) => {
-    const policy = currentRsoUsePolicy(), startedAt = new Date(currentPlanningTime()).toISOString();
+  options: CurrentPlanningOptions = {}, candidateOptions: CandidatePlanOptions = {}, signal = new AbortController().signal,
+  privatePort?: MessagePort, session?: CurrentPlanningReadSession) {
+  return withCurrentPlanningRead(snapshot, options, currentRsoUsePolicy().revision, signal, (input, data, readError, readExpired) => {
+    const policy = currentRsoUsePolicy(), startedAt = new Date(currentPlanningTime()), startedAtIso = startedAt.toISOString();
+    const { seasonId, provider } = input.context;
+    const suppliedReceipt = options.yahooEligibility;
+    const receipt = options.publicContext && provider === "yahoo" && suppliedReceipt?.source === "yahoo_players"
+      && suppliedReceipt.scope === "Yahoo default positions" && suppliedReceipt.seasonId === seasonId
+      && suppliedReceipt.expiresAt === yahooEligibilityCycle(startedAt).expiresAt ? suppliedReceipt : null;
+    const players = receipt && data ? input.players.map(player => cachedYahooPlayer(player, receipt, seasonId, startedAt)) : input.players;
+    const eligibilityDeadline = receipt && players.some((player, index) => player !== input.players[index]) ? Date.parse(receipt.expiresAt) : null;
+    const roster = input.evidence.roster;
+    const evidence = receipt?.limitations.length && roster ? { ...input.evidence, roster: { ...roster,
+      limitations: [...roster.limitations, ...receipt.limitations] } } : input.evidence;
     const reviewIds = new Set(input.forecasts.flatMap(row => Object.values(row.rsoTargetBindings ?? {})
-      .map(binding => resolveRsoTargetUse(binding, startedAt, policy).reviewId)).filter(Boolean));
+      .map(binding => resolveRsoTargetUse(binding, startedAtIso, policy).reviewId)).filter(Boolean));
     // Capture applicable deadlines before computation. An expired deadline must
     // invalidate the result, not disappear from a future-only list afterward.
-    const publicDeadlines = [forecastInputExpiry(input), ...policy.reviews.filter(review => reviewIds.has(review.id))
+    const publicDeadlines = [eligibilityDeadline, forecastInputExpiry(input), ...policy.reviews.filter(review => reviewIds.has(review.id))
       .map(review => Date.parse(review.expiresAt))].filter((value): value is number => value !== null && Number.isFinite(value));
     const privateDeadline = currentPrivatePlanningDeadline();
     const deadlines = privateDeadline === null || !Number.isFinite(privateDeadline) ? publicDeadlines : [...publicDeadlines, privateDeadline];
     const deadline = deadlines.length ? Math.min(...deadlines) : null;
-    // The Yahoo confirmation window, not a public input, ends this plan: a public-only plan can stand in after it.
+    // Record when the Yahoo confirmation is the earliest evidence deadline.
     const privateLapsesFirst = deadline !== null && deadline === privateDeadline && !publicDeadlines.some(value => value <= deadline);
     const evaluate = (current: PlanningSnapshot) => {
       const resolved = resolvePlanningContributions(sanitizeForecastInputs(current), { consumer: "rso", usePolicy: policy });
@@ -37,15 +49,16 @@ export async function executeRosterPlanning(snapshot: PlanningSnapshot, intent: 
       return { result: planRoster(current, intent), metrics: candidatePlanMetrics(current, intent, candidateOptions), displaySnapshot,
         healthyReserves: healthyReserves(current, intent) };
     };
-    let evaluated = evaluate(input);
+    let evaluated = evaluate({ ...input, players, evidence });
     const publishedMonotonic = planningMonotonicNow(), publishedServer = currentPlanningTime();
     let remaining = deadline === null ? null : deadline - publishedServer;
     if (remaining !== null && remaining <= 0) {
+      readExpired = Boolean(session);
       evaluated = evaluate(capacityPlanningSnapshot(input)); remaining = null;
     }
-    return { ...evaluated, data, readError, privateLapsesFirst: remaining !== null && privateLapsesFirst,
+    return { ...evaluated, data: readExpired ? null : data, readError, readExpired, privateLapsesFirst: remaining !== null && privateLapsesFirst,
       expiresAt: remaining === null ? null : Date.now() + remaining,
       expiresAtMonotonic: remaining === null ? null : publishedMonotonic + remaining };
-  }, privatePort);
+  }, privatePort, session);
 }
 export type RosterPlanningExecution = Awaited<ReturnType<typeof executeRosterPlanning>>;

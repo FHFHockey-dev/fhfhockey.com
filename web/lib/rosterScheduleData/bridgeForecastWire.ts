@@ -37,9 +37,8 @@ export const RESERVE_FORECAST_NOTES = {
 export type ReserveCode = keyof typeof RESERVE_FORECAST_NOTES;
 const RESERVE_CODE_BY_NOTE = new Map(Object.entries(RESERVE_FORECAST_NOTES).map(([code, note]) => [note as string, code as ReserveCode]));
 const isReserveCode = (value: unknown): value is ReserveCode => typeof value === "string" && value in RESERVE_FORECAST_NOTES;
-/** Codes that mark a reserve line (withheld all together when they do not fit); "goalie:team_line" only labels a
- * regular forecast and is never withheld. */
-export function isReserveLine(code: ReserveCode | null | undefined): boolean {
+/** "goalie:team_line" labels an ordinary forecast, rather than a reserve line. */
+function isReserveLine(code: ReserveCode | null | undefined): boolean {
   return !!code && code !== "goalie:team_line";
 }
 /** A reserve skater's chance to dress as the evidence states it: 1 or 0 only when accepted news confirms it. Goalies
@@ -177,74 +176,10 @@ export function jsonUtf8Bytes(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value) ?? "").byteLength;
 }
 
-/** Wire size of one forecast as the bridge budget counts it. */
-export function bridgeWireRowBytes(forecast: GameForecast): number {
-  const reserve = reserveCodeOf(forecast);
-  return jsonUtf8Bytes([forecast.playerId, forecast.gameId, 0, forecast.expiresAt, forecast.stats, forecast.startProbability,
-    forecast.confirmedStart, forecast.conditionalStats ?? null, ...(reserve ? [reserve] : [])]) + 1;
-}
-
-/** Whole planning response body, bridge wire included: inside Vercel's 4.5 MB response limit with room for headers. */
+/** Ordinary JSON responses fit below the platform's buffered payload limit. Larger envelopes use HTTP streaming. */
 export const PLANNING_RESPONSE_BYTE_BUDGET = 4_000_000;
-const reservesWithheldNote = (count: number) =>
-  `FORGE reserve lines for ${count} player-games were withheld to fit the planning response, so players outside FORGE's projected lineups are not covered and a pickup search here is not complete.`;
-const trimmedNote = (kept: number, total: number) =>
-  `Interim projections were trimmed to the first ${kept} of ${total} player-games to fit the planning response; later games stay schedule-only.`;
-
-/** Keep proof metadata only for revisions represented by these rows. Run indices are stable across trims. */
-function withBridgeRows(wire: BridgeForecastWire, rows: WireRow[]): BridgeForecastWire {
-  if (!wire.proofs?.length) return { ...wire, rows };
-  const revisions = new Set(rows.map(row => wire.runs[row[2]][0]));
-  const proofs = wire.proofs.filter(proof => revisions.has(`${FORGE_DAILY_BRIDGE_VERSION}:${proof.runId}`));
-  return { ...wire, rows, proofs: proofs.length ? proofs : undefined };
-}
-
-// The optional field's encoded size inside the wire object, including its separating comma.
-const proofFieldBytes = (proofs: BridgeForecastWire["proofs"]) =>
-  proofs === undefined ? 0 : jsonUtf8Bytes({ proofs }) - 1;
-
-/**
- * Fits a whole response body within `budget` exact UTF-8 bytes. `envelope` must embed the wire as given. When the full
- * body is too large, it keeps the earliest wire rows (they are in game-time order) and says so in the wire's
- * limitations; with no row fitting it sends no wire. Null when even the body without a wire does not fit.
- */
-export function fitBridgeWire<T>(wire: BridgeForecastWire | null, envelope: (wire: BridgeForecastWire | null) => T, budget: number): T | null {
-  const full = envelope(wire);
-  if (jsonUtf8Bytes(full) <= budget) return full;
-  // Reserve rows go first and all together, so a trim never keeps reserves for early games only.
-  const reserves = wire ? wire.rows.filter(row => isReserveLine(row[8])).length : 0;
-  if (wire && reserves) return fitBridgeWire({
-    ...withBridgeRows(wire, wire.rows.filter(row => !isReserveLine(row[8]))),
-    limitations: [...wire.limitations, reservesWithheldNote(reserves)],
-  }, envelope, budget);
-  if (wire && wire.rows.length > 1) {
-    const total = wire.rows.length, prefix = [0];
-    for (const row of wire.rows) prefix.push(prefix[prefix.length - 1] + jsonUtf8Bytes(row));
-    // Exact: each kept row adds its bytes and, after the first, a comma; the note likewise after any limitation.
-    const empty = jsonUtf8Bytes(envelope({ ...wire, rows: [] })) + (wire.limitations.length ? 1 : 0);
-    const originalProofBytes = wire.proofs?.length ? proofFieldBytes(wire.proofs) : 0;
-    const size = (kept: number) => {
-      const proofDelta = originalProofBytes
-        ? proofFieldBytes(withBridgeRows(wire, wire.rows.slice(0, kept)).proofs) - originalProofBytes
-        : 0;
-      return empty + jsonUtf8Bytes(trimmedNote(kept, total)) + prefix[kept] + kept - 1 + proofDelta;
-    };
-    let low = 0, high = total - 1;
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2);
-      if (size(mid) <= budget) low = mid; else high = mid - 1;
-    }
-    if (low > 0) {
-      const fitted = envelope({
-        ...withBridgeRows(wire, wire.rows.slice(0, low)),
-        limitations: [...wire.limitations, trimmedNote(low, total)],
-      });
-      if (jsonUtf8Bytes(fitted) <= budget) return fitted;
-    }
-  }
-  const bare = envelope(null);
-  return jsonUtf8Bytes(bare) <= budget ? bare : null;
-}
+/** Maximum decoded JSON bytes for one planning generation, regardless of HTTP compression. */
+export const PLANNING_STREAM_BYTE_LIMIT = 64 * 1024 * 1024;
 
 const PACKED_KEY = "bridgeForecastWire";
 type SnapshotLike = Inputs & { forecasts: GameForecast[]; context: { seasonId: number } };

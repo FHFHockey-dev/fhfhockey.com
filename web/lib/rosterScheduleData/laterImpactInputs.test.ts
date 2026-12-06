@@ -6,7 +6,7 @@ import { laterImpactScenarioSchema, saveWorkspaceSchema, snapshotSchema, WORKSPA
 import { LATER_IMPACT_CONTRACT, type LeaguePeriod } from "lib/rosterScheduleOptimizer/futureImpact";
 import type { PlanIntent, PlanStep, PlanningData, PlanningPlayer, PlanningSnapshot, PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
 import { compactBridgeForecasts, jsonUtf8Bytes, packPlanningSnapshots, PLANNING_RESPONSE_BYTE_BUDGET, unpackPlanningSnapshots } from "./bridgeForecastWire";
-import { buildForgeDailyBridgeForecasts, FORGE_DAILY_BRIDGE_BYTE_BUDGET, FORGE_RESERVE_EXPANDED_BYTE_BUDGET, forgeNativeLine, type ForgeBridgeCapture } from "./forgeDailyBridge";
+import { buildForgeDailyBridgeForecasts, forgeNativeLine, type ForgeBridgeCapture } from "./forgeDailyBridge";
 import { league, now as fixtureNow, seasonId as fixtureSeason } from "./forgeReservePayload.fixture";
 import { assembleLaterImpactScenario, buildBasis, fitLaterImpactScenario, LATER_IMPACT_CAPTURE_SOURCE, LATER_IMPACT_SCENARIO_BYTE_BUDGET,
   LATER_IMPACT_SCENARIO_ENVELOPE_MARGIN, laterImpactFromScenario, laterImpactInputFromScenario, laterImpactScenarioEnabled, laterPeriodSource, laterSchedule,
@@ -446,7 +446,7 @@ describe("§8 schema, storage and byte budgets", () => {
   it("fits a production-shaped full catalog beside the bridge wire inside every limit, measured", () => {
     const { players, games: weekGames, inputs } = league(7, "typical");
     const policy = forecastCalendarPolicy(14);
-    const bridge = buildForgeDailyBridgeForecasts(inputs, players, weekGames, fixtureNow, fixtureSeason, policy, FORGE_DAILY_BRIDGE_BYTE_BUDGET, FORGE_RESERVE_EXPANDED_BYTE_BUDGET);
+    const bridge = buildForgeDailyBridgeForecasts(inputs, players, weekGames, fixtureNow, fixtureSeason, policy);
     const run: Record<string, any> = { ...inputs.runs[0], proof: { runId: inputs.runs[0].run_id, basis: "verified_release", releaseSha: "a".repeat(40), closureSha256: null } };
     const timings = new Map([[run.run_id as string, { inputCutoff: "2026-10-26T09:00:00.000Z", reconstruction: false }]]);
     // F's schedule shaped like two later weeks of the same league (about 48 games a week, both sides).
@@ -474,8 +474,6 @@ describe("§8 schema, storage and byte budgets", () => {
     console.info(`LATER_IMPACT_SCENARIO_BYTES ${JSON.stringify(measured)}`);
     expect(payload.basis.rows.length).toBe(32 * 34);
     expect(scenarioBytes).toBeLessThanOrEqual(LATER_IMPACT_SCENARIO_BYTE_BUDGET);
-    expect(measured.bridgeWireBytes).toBeLessThanOrEqual(FORGE_DAILY_BRIDGE_BYTE_BUDGET);
-    expect(expanded).toBeLessThanOrEqual(FORGE_RESERVE_EXPANDED_BYTE_BUDGET);
     expect(fitted).toBe(payload);
     expect(measured.combinedBodyBytes + LATER_IMPACT_SCENARIO_ENVELOPE_MARGIN).toBeLessThanOrEqual(PLANNING_RESPONSE_BYTE_BUDGET);
     expect(measured.packedSnapshotBytes + LATER_IMPACT_SCENARIO_ENVELOPE_MARGIN).toBeLessThanOrEqual(WORKSPACE_SAVE_BYTE_BUDGET);

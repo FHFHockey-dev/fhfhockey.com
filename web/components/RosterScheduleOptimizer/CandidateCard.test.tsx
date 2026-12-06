@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import CandidateCard from "./CandidateCard";
 import type { CandidateDiagnostic, CandidatePlan } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
 import type { PlanningPlayer } from "lib/rosterScheduleOptimizer/planningTypes";
+import { defaultWorkspace } from "lib/rosterScheduleOptimizer/workspace";
 
 afterEach(cleanup);
 const player: PlanningPlayer = { id: "add", nhlId: null, name: "Available Wing", teamAbbreviation: "CAR", eligiblePositions: ["RW"],
@@ -17,6 +18,27 @@ const props = { player, plan, rank: 1, snapshot: null, categories: false, exclud
 const swap = { name: "Use this swap: add Available Wing, drop drop" };
 
 describe("complete acquisition card presentation", () => {
+  it("shows a free agent's game and projection beyond the first week of the range", () => {
+    const workspace = defaultWorkspace(new Date("2026-10-13T12:00:00Z"));
+    const game = { id: "late", date: "2026-10-25", startsAt: "2026-10-25T19:00:00Z", teamAbbreviation: "CAR", opponent: "OTT", home: true, status: "scheduled" as const };
+    const snapshot = { ...workspace, context: { ...workspace.context, startDate: "2026-10-13", endDate: game.date },
+      id: "range", players: [player], games: [game], forecasts: [], lockedAssignments: [], evidence: {}, opponent: null, realized: {} };
+    render(<CandidateCard {...props} snapshot={snapshot} projection={{ total: 4, knownGames: 1, games: [{ game, points: { expected: 4, ifStarts: null } }] }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show remaining 6 days" }));
+    const last = screen.getByLabelText("2026-10-25: vs OTT");
+    expect(last.textContent).toContain("Sun 25");
+    expect(last.contains(screen.getByLabelText("Expected fantasy points: 4.0"))).toBe(true);
+  });
+
+  it("shows the range subtotal for reserve games with an issued conditional line", () => {
+    const game = { id: "reserve", date: "2026-10-25", startsAt: "2026-10-25T19:00:00Z", teamAbbreviation: "CAR", opponent: "OTT", home: true, status: "scheduled" as const };
+    render(<CandidateCard {...props} plan={undefined} projection={{ total: null, knownGames: 0,
+      games: [{ game, points: { expected: null, ifDresses: 2.4, ifStarts: null } }] }} />);
+    const range = screen.getByLabelText("Projected fantasy points for the range");
+    expect(range.textContent).toContain("2.4FP if dressed");
+    expect(range.textContent).not.toContain("Projected FP");
+  });
+
   it("keeps conditional status visible and previews the exact compared steps", () => {
     render(<CandidateCard {...props} />);
     expect(screen.getByText("Recheck availability before claiming")).toBeTruthy();

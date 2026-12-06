@@ -7,6 +7,15 @@ const formatted = (value: number | null) => typeof value === "number" && Number.
 export default function ForecastPoints({ points, goalie, tier }: Props) {
   const expected = formatted(points.expected);
   const ifStarts = formatted(points.ifStarts);
+  if (!goalie && typeof points.ifDresses === "number" && Number.isFinite(points.ifDresses)) {
+    const value = formatted(points.ifDresses);
+    return <span className={styles.forecastPoints}>
+      <span className={styles.conditionalPoints} aria-label={`Fantasy points if dressed: ${value}`}
+        title="Projected fantasy points if he plays. His participation is unconfirmed, so these points do not count in the lineup total.">
+        {value}<small> if dressed</small>
+      </span>
+    </span>;
+  }
   return <span className={styles.forecastPoints} data-goalie={goalie ? "" : undefined}>
     <span className={styles.points} data-tier={expected === "—" ? undefined : tier}
       title={expected === "—" ? "Expected fantasy points unavailable: an applicable weighted stat or its approved use is missing."

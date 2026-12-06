@@ -1,4 +1,4 @@
-import type { CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
+import { capacityPlanningSnapshot, createCurrentPlanningReadSession, type CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import type { RosterPlanningExecution } from "lib/rosterScheduleOptimizer/executionAdapter";
 import type { PlanIntent, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import { yahooPlanningReadBroker } from "./yahooPlanningReadBroker";
@@ -6,14 +6,98 @@ import { yahooPlanningReadBroker } from "./yahooPlanningReadBroker";
 type Execution = { promise: Promise<RosterPlanningExecution>; users: number; cancel: () => void };
 const generations = new WeakMap<PlanningSnapshot, Map<string, Execution>>();
 
+/** Gives the mounted workspace one realm-local reader and independent, cancellable computations. */
+export function createRosterPlanningSession() {
+  const entries = new WeakMap<PlanningSnapshot, Map<string, Execution>>();
+  const scope = new AbortController();
+  const localRead = createCurrentPlanningReadSession();
+  let worker: Worker | null = null, broker: ReturnType<typeof yahooPlanningReadBroker> | null = null;
+  let owners = 0, nextJob = 0, readStarted = false;
+  let activeJob: number | null = null, previousData: RosterPlanningExecution["data"] = null;
+  const waiting = new Map<number, (worker: Worker) => void>();
+  const jobs = new Map<number, (execution?: RosterPlanningExecution, error?: Error) => void>();
+  const postNext = () => queueMicrotask(() => {
+    if (!worker || activeJob !== null || !waiting.size) return;
+    const [id, post] = waiting.entries().next().value!;
+    waiting.delete(id); activeJob = id; post(worker);
+  });
+  const workerFailure = () => new Error("Planning worker could not complete. Retry after reviewing the inputs.");
+  scope.signal.addEventListener("abort", () => {
+    worker?.terminate(); worker = null;
+    broker?.close(); broker = null;
+    localRead.close();
+    waiting.clear(); previousData = null;
+    for (const finish of jobs.values()) finish(undefined, workerFailure());
+  }, { once: true });
+
+  const run = async (snapshot: PlanningSnapshot, intent: PlanIntent, options: CurrentPlanningOptions, ids: string[], signal: AbortSignal) => {
+    if (scope.signal.aborted || signal.aborted) throw new DOMException("Obsolete planning generation", "AbortError");
+    const requestId = ++nextJob;
+    const openRead = () => {
+      if (readStarted) return undefined;
+      readStarted = true;
+      if (snapshot.context?.provider === "yahoo" && options.yahooPrincipalId && options.allowRead !== false)
+        broker = yahooPlanningReadBroker(snapshot.context, options.yahooPrincipalId, scope);
+      return broker?.port;
+    };
+    const candidateOptions = { requestedPlayerIds: ids };
+    if (typeof Worker === "undefined") {
+      const { executeRosterPlanning } = await import("lib/rosterScheduleOptimizer/executionAdapter");
+      if (scope.signal.aborted || signal.aborted) throw new DOMException("Obsolete planning generation", "AbortError");
+      return executeRosterPlanning(snapshot, intent, options, candidateOptions, signal, openRead(), localRead);
+    }
+    if (!worker) {
+      worker = new Worker(new URL("./rosterPlanning.worker.ts", import.meta.url));
+      worker.onmessage = (event: MessageEvent<RosterPlanningExecution & { requestId: number; reuseData?: boolean; cancelled?: boolean; error?: string }>) => {
+        const { requestId, error, cancelled, reuseData, ...execution } = event.data;
+        if (activeJob !== requestId) return;
+        activeJob = null;
+        if (execution.data) previousData = execution.data;
+        if (!cancelled) jobs.get(requestId)?.(error ? undefined : { ...execution, data: reuseData ? previousData : execution.data }, error ? new Error(error) : undefined);
+        postNext();
+      };
+      worker.onerror = () => scope.abort();
+    }
+    return new Promise<RosterPlanningExecution>((resolve, reject) => {
+      const finish = (execution?: RosterPlanningExecution, error?: Error) => {
+        signal.removeEventListener("abort", cancel);
+        jobs.delete(requestId);
+        if (execution) resolve(execution); else reject(error ?? workerFailure());
+      };
+      const cancel = () => {
+        waiting.delete(requestId);
+        if (activeJob === requestId) worker?.postMessage({ cancelId: requestId });
+        finish(undefined, new DOMException("Obsolete planning generation", "AbortError"));
+      };
+      jobs.set(requestId, finish);
+      signal.addEventListener("abort", cancel, { once: true });
+      const request = { snapshot, intent, options, candidateOptions, requestId };
+      waiting.set(requestId, worker => {
+        try { const port = openRead(); if (port) worker.postMessage(request, [port]); else worker.postMessage(request); }
+        catch (error) {
+          activeJob = null; finish(undefined, error instanceof Error ? error : workerFailure()); postNext();
+        }
+      });
+      postNext();
+    });
+  };
+
+  return { entries, run,
+    retain: () => { owners++; },
+    release: () => { owners--; queueMicrotask(() => { if (owners === 0) scope.abort(); }); },
+  };
+}
+export type RosterPlanningSession = ReturnType<typeof createRosterPlanningSession>;
+
 /** Both hooks share one worker/read for identical current input generations.
  * No response or authority is accepted from snapshots or worker request options. */
 export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIntent,
-  options: CurrentPlanningOptions, requestedPlayerIds: string[] = [], previousView?: PlanningSnapshot) {
+  options: CurrentPlanningOptions, requestedPlayerIds: string[] = [], previousView?: PlanningSnapshot, session?: RosterPlanningSession) {
   const ids = [...new Set(requestedPlayerIds)].sort();
   const key = JSON.stringify([intent, options, ids]);
-  const entries = generations.get(snapshot) ?? new Map<string, Execution>();
-  generations.set(snapshot, entries);
+  const scope = session?.entries ?? generations;
+  const entries = scope.get(snapshot) ?? new Map<string, Execution>();
+  scope.set(snapshot, entries);
   let execution = entries.get(key);
   if (!execution) {
     const sameRange = previousView && (["seasonId", "startDate", "endDate", "timeZone", "provider", "leagueId", "teamId"] as const)
@@ -24,11 +108,12 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
       players: [...new Map([...previousView!.players, ...snapshot.players].map(row => [row.id, row])).values()],
       games: previousView!.games, evidence: { ...previousView!.evidence, ...snapshot.evidence } } : snapshot;
     const controller = new AbortController();
-    const broker = input.context?.provider === "yahoo" && options.yahooPrincipalId && options.allowRead !== false
+    const broker = !session && input.context?.provider === "yahoo" && options.yahooPrincipalId && options.allowRead !== false
       ? yahooPlanningReadBroker(input.context, options.yahooPrincipalId, controller) : null;
     let worker: Worker | null = null;
     controller.signal.addEventListener("abort", () => { worker?.terminate(); worker = null; }, { once: true });
-    const promise = new Promise<RosterPlanningExecution>((resolve, reject) => {
+    // The session's reader provides the entire forecast graph. Repeated jobs send only planning inputs.
+    const promise = session?.run(capacityPlanningSnapshot(input), intent, options, ids, controller.signal) ?? new Promise<RosterPlanningExecution>((resolve, reject) => {
       if (typeof Worker !== "undefined") {
         try {
           worker = new Worker(new URL("./rosterPlanning.worker.ts", import.meta.url));

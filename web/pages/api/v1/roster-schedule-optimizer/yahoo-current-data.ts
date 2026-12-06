@@ -3,11 +3,14 @@ import { requireApiUser } from "lib/api/requireApiUser";
 import { requireProviderSyncAccess } from "lib/integrations/providerSyncAccessServer";
 import { loadYahooPlanningConfirmations } from "lib/integrations/yahoo/planningConfirmations";
 import { loadPlanningData, parsePlanningDataQuery } from "lib/rosterScheduleData/planning";
-import { compactBridgeForecasts, fitBridgeWire, PLANNING_RESPONSE_BYTE_BUDGET, type BridgeRunProof } from "lib/rosterScheduleData/bridgeForecastWire";
+import { compactBridgeForecasts, type BridgeRunProof } from "lib/rosterScheduleData/bridgeForecastWire";
 import { encodePlanningDataTransport, PlanningDataTransportLimitError } from "lib/rosterScheduleData/planningDataTransport";
+import { sendPlanningResponse } from "lib/rosterScheduleData/sendPlanningResponse";
 import serviceRoleClient from "lib/supabase/server";
 
 /** Fresh private planning generation; never a cacheable public data response. */
+export const config = { api: { responseLimit: false } };
+
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   res.setHeader("Cache-Control", "private, no-store");
   res.setHeader("Vary", "Authorization, Cookie");
@@ -29,12 +32,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const { data, expiresAt } = await loadYahooPlanningConfirmations({ db: serviceRoleClient, userId: user.id, teamId, leagueId, query, data: current, now });
     const bridge = compactBridgeForecasts(data.forecasts, data, query.seasonId, proofs);
     const transport = encodePlanningDataTransport({ ...data, forecasts: bridge.forecasts });
-    const body = fitBridgeWire(bridge.wire, wire => ({ success: true, data: transport, ...(wire ? { bridgeForecasts: wire } : {}),
+    return await sendPlanningResponse(req, res, { success: true, data: transport, ...(bridge.wire ? { bridgeForecasts: bridge.wire } : {}),
       read: { nonce, evaluatedAt: now.toISOString(), expiresAt, principalId: user.id, teamId, leagueId,
-        seasonId: query.seasonId, startDate: query.startDate, endDate: query.endDate, timeZone: query.timeZone ?? "UTC" } }), PLANNING_RESPONSE_BYTE_BUDGET);
-    if (!body) throw new PlanningDataTransportLimitError();
-    return res.json(body);
+        seasonId: query.seasonId, startDate: query.startDate, endDate: query.endDate, timeZone: query.timeZone ?? "UTC" } });
   } catch (error) {
+    if (res.headersSent || res.destroyed) return;
+    if (error instanceof PlanningDataTransportLimitError) return res.status(503).json({ success: false, code: "planning_range_too_large", error: error.message });
     const status = error && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number" ? error.statusCode : 503;
     return res.status(status).json({ success: false, error: "Current Yahoo planning inputs could not be verified. Your saved plan is preserved." });
   }

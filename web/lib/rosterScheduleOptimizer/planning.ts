@@ -1,3 +1,4 @@
+import { reserveCodeOf, reserveParticipationUnknown } from "../rosterScheduleData/bridgeForecastWire";
 import { weightedAssignment } from "../projections/weightedAssignment";
 import { resolvePlanningContributions } from "../player-forecasts/planningContributions";
 import { currentRsoUsePolicy } from "../player-forecasts/rsoUsePolicy";
@@ -119,36 +120,79 @@ export function forecastAllows(forecast: GameForecast | null, key: string, use: 
 export function assignmentStats(forecast: GameForecast): StatLine {
   return forecast.assignmentStats ?? forecast.stats;
 }
-export type GameForecastPoints = { expected: number | null; ifStarts: number | null };
+export type GameForecastPoints = { expected: number | null; ifStarts: number | null; ifDresses?: number };
 /** Readback of an already admitted forecast. This does not resolve or approve sources. */
-export function gameForecastPoints(snapshot: PlanningSnapshot, forecast: GameForecast): GameForecastPoints {
+export function gameForecastPoints(snapshot: PlanningSnapshot, forecast: GameForecast, applicability = statApplicability(snapshot),
+  player = snapshot.players.find(row => row.id === forecast.playerId)): GameForecastPoints {
   const unavailable: GameForecastPoints = { expected: null, ifStarts: null };
-  const player = snapshot.players.find(row => row.id === forecast.playerId);
   if (!player || snapshot.rules.scoring.mode !== "points") return unavailable;
-  const applicability = statApplicability(snapshot);
   const weights = Object.entries(snapshot.rules.scoring.weights)
     .filter(([key, weight]) => weight !== 0 && applies(key, player.playerClass, applicability));
   if (!weights.length || weights.some(([, weight]) => !finite(weight))) return unavailable;
   const sum = (valueFor: (key: string) => number | null | undefined): number | null => {
     let total = 0;
     for (const [key, weight] of weights) {
-      if (!forecastAllows(forecast, key, "totals")) return null;
       const value = valueFor(key);
       if (!finite(value)) return null;
       total += value * weight;
     }
     return finite(total) ? total : null;
   };
-  return {
-    // stats already includes participation; multiplying or dividing by start probability changes its meaning.
-    expected: sum(key => forecast.stats[key]),
-    ifStarts: player.playerClass === "goalie" ? sum(key => {
-      const contribution = forecast.contributions?.[key];
-      // Resolved forecasts replace raw conditionalStats. A per-appearance mean is not a per-start mean.
-      if (forecast.contributions) return contribution?.basis === "per_start" ? contribution.conditionalMean : null;
-      return forecast.conditionalStats?.[key];
-    }) : null,
+  const totalsApproved = weights.every(([key]) => forecastAllows(forecast, key, "totals"));
+  // An admitted FORGE reserve line can describe a player's game conditional on participation.
+  // Rejected rows lose conditionalStats. A target review on a non-bridge row governs its own values.
+  const reserve = !forecast.targetAllowedUses && !forecast.contributions && forecast.issuedContext
+    && reserveParticipationUnknown(reserveCodeOf(forecast));
+  const conditional = reserve ? sum(key => forecast.conditionalStats?.[key]) : null;
+  const expected = totalsApproved ? sum(key => forecast.stats[key]) : null;
+  if (player.playerClass === "skater") {
+    return conditional === null ? { expected, ifStarts: null } : { expected, ifStarts: null, ifDresses: conditional };
+  }
+  if (reserve || !totalsApproved) return { expected, ifStarts: conditional };
+  const ifStarts = sum(key => {
+    const contribution = forecast.contributions?.[key];
+    if (forecast.contributions) return contribution?.basis === "per_start" ? contribution.conditionalMean : null;
+    return forecast.conditionalStats?.[key];
+  });
+  return { expected, ifStarts };
+}
+/** Read each displayed game from the admitted snapshot, including games outside the selected lineup. */
+export function gameForecastPointsReader(snapshot: PlanningSnapshot): (playerId: string, gameId: string) => GameForecastPoints {
+  const applicability = statApplicability(snapshot);
+  const players = new Map(snapshot.players.map(player => [player.id, player]));
+  const forecasts = new Map(snapshot.forecasts.filter(row => !row.expiresAt || time(row.expiresAt) > time(snapshot.context.asOf))
+    .map(row => [`${row.playerId}:${row.gameId}`, row]));
+  return (playerId, gameId) => {
+    const forecast = forecasts.get(`${playerId}:${gameId}`);
+    return forecast ? gameForecastPoints(snapshot, forecast, applicability, players.get(playerId)) : { expected: null, ifStarts: null };
   };
+}
+
+export type PlayerRangeProjection = {
+  games: { game: PlanningGame; points: GameForecastPoints }[];
+  knownGames: number;
+  total: number | null;
+};
+
+/** A player's own remaining NHL games, independent of fantasy slots, availability and swap search limits. */
+export function playerRangeProjections(snapshot: PlanningSnapshot, read = gameForecastPointsReader(snapshot)) {
+  const projections = new Map<string, PlayerRangeProjection>();
+  if (snapshot.rules.scoring.mode !== "points") return projections;
+  const schedule = new Map<string, PlanningGame[]>();
+  for (const game of snapshot.games) {
+    if (game.status !== "scheduled" || game.date < snapshot.context.startDate || game.date > snapshot.context.endDate || !eligibleGame(game, snapshot)) continue;
+    const games = schedule.get(game.teamAbbreviation) ?? [];
+    games.push(game);
+    schedule.set(game.teamAbbreviation, games);
+  }
+  for (const player of snapshot.players) {
+    const games = (schedule.get(player.teamAbbreviation ?? "") ?? []).map(game => ({ game, points: read(player.id, game.id) }));
+    const known = games.flatMap(({ points }) => points.expected === null ? [] : [points.expected]);
+    const out = providerListsOut(player);
+    projections.set(player.id, { games, knownGames: out ? games.length : known.length,
+      total: out && games.length ? 0 : known.length ? known.reduce((sum, points) => sum + points, 0) : null });
+  }
+  return projections;
 }
 /** `gameForecastPoints(...).expected` for many player-games of one resolved snapshot (applicability read once). */
 export function forecastPointsReader(snapshot: PlanningSnapshot): (playerId: string, gameId: string) => number | null {

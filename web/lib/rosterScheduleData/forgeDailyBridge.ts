@@ -16,7 +16,7 @@ import { DEFENSE_B2B_FATIGUE_BOOST, OPPONENT_AWAY_PENALTY, OPPONENT_B2B_PENALTY,
 import type { TeamStrengthPrior } from "lib/projections/types/run-forge-projections.types";
 import type { GameForecast, PlanningGame, PlanningPlayer, StatLine } from "lib/rosterScheduleOptimizer/planningTypes";
 import { abortableReads, concurrentPages, pages, withinDeadline } from "./planningInputs";
-import { bridgeAllowedUses, bridgeWireRowBytes, FORGE_DAILY_BRIDGE_VERSION, jsonUtf8Bytes, isReserveLine, RESERVE_FORECAST_NOTES, reserveAppearanceProbability, reserveCodeOf, type BridgeRunProof, type ReserveCode } from "./bridgeForecastWire";
+import { bridgeAllowedUses, FORGE_DAILY_BRIDGE_VERSION, RESERVE_FORECAST_NOTES, reserveAppearanceProbability, type BridgeRunProof, type ReserveCode } from "./bridgeForecastWire";
 
 type Row = Record<string, any>;
 type Run = { runId: string; asOfDate: string; orderKey: string; issuedAt: string; gitSha: string | null; proof: BridgeRunProof | null };
@@ -28,16 +28,6 @@ export const FORGE_DAILY_BRIDGE_LOOKBACK_DAYS = 7;
 /** Runs are read through this many days ahead: a run projects the games on its own date, so RSO's seven-day horizon
  * needs the runs dated through today + 6 (written by FORGE_PROJECTION_DAYS_AHEAD or a manual range run). */
 export const FORGE_DAILY_BRIDGE_AHEAD_DAYS = 7;
-/** Compact wire bytes (see bridgeForecastWire) the projections may take beside players, games and evidence. */
-export const FORGE_DAILY_BRIDGE_BYTE_BUDGET = 2_500_000;
-/** Bytes the projections may take once the client rebuilds them. Every identified player now has a row for every game
- * (a real line, a reserve line or the labelled "no FORGE line" 0), measured for a production-shaped week in
- * forgeReservePayload.test.ts. The stored snapshot is unpacked, so this plus players and games must stay under the
- * tightest unpacked check, the 8 MiB preservation backup, with room for workspace copies; packed, it stays inside
- * every 4.5 MB request and response. Raised from 4 MB with the "no FORGE line" rows (TJ, option B, 2026-10-26). */
-export const FORGE_DAILY_BRIDGE_EXPANDED_BYTE_BUDGET = 6_000_000;
-/** The same budget with the FORGE reserve pass on. */
-export const FORGE_RESERVE_EXPANDED_BYTE_BUDGET = FORGE_DAILY_BRIDGE_EXPANDED_BYTE_BUDGET;
 /** Source run/game pairs named in the "reserve lines moved" note before it summarises the rest as a count. */
 const MOVED_RESERVE_SOURCES_LISTED = 12;
 /** Yahoo skater stats FORGE does not project: per-game season rates stand in, and the evidence says so. */
@@ -380,8 +370,7 @@ export type ForgeBridgeCapture = { startedAt: string; completedAt: string; runs:
 
 /** Pure: no reads. Rows from runs not in `inputs.runs`, or from runs without external-input exclusion proof, are ignored. */
 export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, players: PlanningPlayer[], games: PlanningGame[],
-  now: Date, seasonId: number, calendarPolicy: AnyForecastCalendarPolicy, byteBudget = FORGE_DAILY_BRIDGE_BYTE_BUDGET,
-  expandedByteBudget = inputs.reserves === undefined ? FORGE_DAILY_BRIDGE_EXPANDED_BYTE_BUDGET : FORGE_RESERVE_EXPANDED_BYTE_BUDGET): ForgeDailyBridgeResult {
+  now: Date, seasonId: number, calendarPolicy: AnyForecastCalendarPolicy): ForgeDailyBridgeResult {
   const runs = new Map<string, Run>();
   let withheldRuns = 0;
   const observation = BigInt(now.getTime()) * BigInt(1000);
@@ -811,18 +800,6 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
     }
   }
   forecasts.sort((a, b) => (a.issuedContext!.scheduledAt).localeCompare(b.issuedContext!.scheduledAt) || a.playerId.localeCompare(b.playerId) || a.gameId.localeCompare(b.gameId));
-  const size = (rows: GameForecast[]) => rows.reduce((total, row) => ({ wire: total.wire + bridgeWireRowBytes(row),
-    expanded: total.expanded + jsonUtf8Bytes(row) + 1 }), { wire: 0, expanded: 0 });
-  // Reserve lines are all or nothing: when the full set does not fit, every one is withheld (never the late games
-  // only) and the limitations say so, before lineup lines are trimmed as before.
-  const total = size(forecasts), reservesFit = total.wire <= byteBudget && total.expanded <= expandedByteBudget;
-  const reservesWithheld = reservesFit ? 0 : forecasts.filter(row => isReserveLine(reserveCodeOf(row))).length;
-  if (reservesWithheld) forecasts.splice(0, forecasts.length, ...forecasts.filter(row => !isReserveLine(reserveCodeOf(row))));
-  let bytes = 0, expandedBytes = 0, kept = forecasts.length;
-  for (const [index, forecast] of forecasts.entries()) {
-    bytes += bridgeWireRowBytes(forecast); expandedBytes += jsonUtf8Bytes(forecast) + 1;
-    if (bytes > byteBudget || expandedBytes > expandedByteBudget) { kept = index; break; }
-  }
   const coveredTeams = new Set(forecasts.map(row => row.issuedContext!.teamId)).size;
   const teamCount = new Set(identified.map(player => player.nhlTeamId)).size;
   const dates = [...runs.values()].map(run => run.asOfDate).sort();
@@ -853,19 +830,17 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
     ...(withheldLinePlayers.size ? [`${withheldLinePlayers.size} players have no proven FORGE line because a newer run for their team cannot prove it excluded third-party fantasy projections; they get no forecast rather than a 0.`] : []),
     ...(inputs.reserves === undefined ? [] : inputs.reserves ? [`FORGE reserve lines: ${reserveSkaters.size} skaters outside FORGE's projected lineup carry an "if he dresses" line (${reserveSkaterGames} player-games); accepted news confirming the lineup lets that line count. Confirmed out or same-game FORGE roster evidence that the skater is out counts 0 for known values; otherwise the contribution stays unknown.${reserveGoalieGames ? ` ${reserveGoalieGames} goalie-games use an "if he starts" line with an unknown start chance.` : ""}`]
       : ["FORGE reserve lines could not be read, so players outside FORGE's projected lineups have no \"if he dresses\" line."]),
-    ...(movedReserves.size && !reservesWithheld ? [(() => {
+    ...(movedReserves.size ? [(() => {
       const sources = [...movedReserves].sort(([a], [b]) => a.localeCompare(b));
       const shown = sources.slice(0, MOVED_RESERVE_SOURCES_LISTED).map(([source]) => source).join("; ");
       const games = sources.reduce((sum, [, count]) => sum + count, 0);
       return `FORGE reserve lines moved: ${games} player-games have no FORGE row for their own game, so each uses that player's latest reserve line, moved from ${shown}${sources.length > MOVED_RESERVE_SOURCES_LISTED ? ` and ${sources.length - MOVED_RESERVE_SOURCES_LISTED} more source games` : ""}.`;
     })()] : []),
     ...(priors.size && missingPriors.size ? [`${missingPriors.size} opponents have no team-strength prior, so lines projected against or moved to them skip the opponent adjustment.`] : []),
-    ...(reservesWithheld ? [`FORGE reserve lines for ${reservesWithheld} player-games were withheld because full coverage exceeds the planning transport budget, so players outside FORGE's projected lineups are not covered and a pickup search here is not complete; "no FORGE line" rows are withheld with them.`] : []),
-    ...(kept < forecasts.length ? [`Interim projections were trimmed to the first ${kept} of ${forecasts.length} player-games to fit the planning transport; later games stay schedule-only.`] : []),
   ];
-  const servedTeams = new Set(forecasts.slice(0, kept).map(row => `${row.gameId}:${row.issuedContext!.teamId}`));
-  const servedRuns = new Set(forecasts.slice(0, kept).map(row => row.revisionId));
-  return { forecasts: forecasts.slice(0, kept), limitations,
+  const servedTeams = new Set(forecasts.map(row => `${row.gameId}:${row.issuedContext!.teamId}`));
+  const servedRuns = new Set(forecasts.map(row => row.revisionId));
+  return { forecasts, limitations,
     teamWins: [...teamWins].flatMap(([key, win]) => win && servedTeams.has(key) ? [win] : []),
     runProofs: [...runs.values()].flatMap(run => run.proof && servedRuns.has(`${FORGE_DAILY_BRIDGE_VERSION}:${run.runId}`) ? [run.proof] : []) };
 }

@@ -82,11 +82,11 @@ test("connected refresh fixtures preserve nonzero intent through offline, cooldo
   await openPlanningSetup(page); await page.getByRole("combobox", { name: "Goalie choice" }).selectOption("cover"); const p2 = (await saved()).intent;
   await visibility("hidden"); await visibility("visible"); expect(reads).toBe(1);
   await page.getByRole("button", { name: "Refresh provider" }).click(); await expect(page.getByText(/Provider inputs partly refreshed/)).toBeVisible(); expect(reads).toBe(2); expect((await saved()).intent).toEqual(p2);
-  // A false navigator.onLine pauses timed polling but never blocks an explicit refresh (the flag can be wrong).
+  // A false navigator.onLine alone never blocks an explicit refresh.
   await network(false); await page.clock.fastForward(5 * 60_000); await expect(page.getByRole("button", { name: "Refresh provider" })).toBeEnabled(); expect(reads).toBe(2);
   await network(true); await visibility("hidden"); await visibility("visible"); await page.getByRole("button", { name: "Refresh provider" }).click(); await expect(page.getByText(/Provider refresh is paused until/)).toBeVisible(); expect(reads).toBe(2);
-  // Yahoo upkeep with the diet flag off runs every 30 minutes (FULL_SNAPSHOT_REFRESH_INTERVAL, 10-29).
-  await page.clock.fastForward(30 * 60_000 + 1000); await expect.poll(() => reads).toBe(3);
+  await page.clock.fastForward(30 * 60_000 + 1000); expect(reads).toBe(2);
+  await page.getByRole("button", { name: "Refresh provider" }).click(); await expect.poll(() => reads).toBe(3);
   await page.getByRole("button", { name: "Undo" }).click(); await expect.poll(async () => (await saved()).intent.goalieCoverage).toBe(workspace.intent.goalieCoverage); expect((await saved()).intent).toMatchObject({ steps: workspace.intent.steps, protectedPlayerIds: workspace.intent.protectedPlayerIds, goalieCoverage: workspace.intent.goalieCoverage });
   await page.reload(); await expect.poll(() => reads).toBe(4); expect((await saved()).intent.steps).toEqual(workspace.intent.steps); expect((await saved()).context.asOf).toBe("2026-10-11T12:01:00Z");
   await page.screenshot({ path: testInfo.outputPath("rso-refresh-fixture.png") });
@@ -1483,6 +1483,42 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   expect(saved.manualPlayers.find((member: PlanningPlayer) => member.id === missing.id).availability).toBe("unknown");
 });
 
+test("keeps the full forecast pool through searching and replanning until reload", async ({ page }) => {
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.fallback() : route.abort());
+  await page.route("**/api/**", route => route.fulfill({ status: 503, json: { error: "Offline fixture" } }));
+  await setPlanningTime(page, "2026-10-04T12:00:00Z");
+  const owned = fixturePlayer(1, "Roster center", "MIN");
+  const pool = Array.from({ length: 60 }, (_, index) => ({ ...fixturePlayer(index + 2, `Free agent ${index}`, "MIN"), eligibilityVerified: false }));
+  const game = fixtureGame("oct5", 5, "MIN");
+  const members = [owned, ...pool];
+  await seedWorkspace(page, fixtureWorkspace([owned]));
+  let reads = 0;
+  await routeCurrentPlanning(page, route => {
+    reads++;
+    const forecasts = members.map((player, index) => fixtureForecast(player, game, index === 0 ? 1 : index - 1));
+    return route.fulfill({ json: { success: true, data: { players: members, games: [game], forecasts, evidence: {} } } });
+  });
+  await page.goto("/roster-schedule-optimizer");
+  const browser = page.getByRole("region", { name: "Candidate browser" });
+  await openDisclosure(page, "Find & filter");
+  const search = browser.getByRole("searchbox", { name: "Find candidate" });
+  await search.fill("Free agent 59");
+  const score = browser.getByLabel("Projected fantasy points for the range");
+  await expect(score).toContainText("59.0");
+  await openPlanningSetup(page);
+  await page.getByRole("combobox", { name: "Goalie choice", exact: true }).selectOption("cover");
+  await expect(browser).toHaveAttribute("aria-busy", "false");
+  await expect(score).toContainText("59.0");
+  await search.fill("Free agent 0");
+  await expect(score).toContainText("0.0");
+  expect(reads).toBe(1);
+  await page.reload();
+  await openDisclosure(page, "Find & filter");
+  await search.fill("Free agent 59");
+  await expect(score).toContainText("59.0");
+  expect(reads).toBe(2);
+});
+
 test("projected candidate fit values usable points above schedule quantity", async ({ page }, testInfo) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -1530,7 +1566,7 @@ test("projected candidate fit values usable points above schedule quantity", asy
 test("planning worker measures the full typical workload and cancels superseded edits", async ({ page }, testInfo) => {
   await setPlanningTime(page, new Date("2026-10-04T00:00:00Z"));
   await page.addInitScript(() => {
-    const receipt = (window as any).__planningPerformance = { workers: [] as any[], edits: [] as any[], clearAt: null as number | null, ticks: 0, maxGapMs: 0 };
+    const receipt = (window as any).__planningPerformance = { workers: [] as any[], edits: [] as any[], holdRevision: null as number | null, held: false, ticks: 0, maxGapMs: 0 };
     let previous = performance.now();
     setInterval(() => { const now = performance.now(); receipt.ticks++; receipt.maxGapMs = Math.max(receipt.maxGapMs, now - previous); previous = now; }, 10);
     const NativeWorker = window.Worker;
@@ -1538,22 +1574,33 @@ test("planning worker measures the full typical workload and cancels superseded 
       record: any;
       constructor(url: string | URL, options?: WorkerOptions) {
         super(url, options);
-        this.record = { index: receipt.workers.length, url: String(url) };
+        this.record = { index: receipt.workers.length, url: String(url), jobs: [] as any[] };
         receipt.workers.push(this.record);
         this.addEventListener("message", event => {
           if (!event.data.result) return;
-          this.record.finishedAt = performance.now();
-          this.record.activeGames = event.data.result.selected.activeGames;
-          this.record.dates = [...new Set(event.data.result.selected.assignments.map((row: any) => row.date))];
-          this.record.search = event.data.result.search;
+          const job = this.record.jobs.find((row: any) => row.requestId === event.data.requestId);
+          if (!job) return;
+          job.finishedAt = performance.now();
+          job.activeGames = event.data.result.selected.activeGames;
+          job.dates = [...new Set(event.data.result.selected.assignments.map((row: any) => row.date))];
+          job.search = event.data.result.search;
         });
       }
+      set onmessage(handler: Worker["onmessage"]) {
+        super.onmessage = event => {
+          const job = this.record.jobs.find((row: any) => row.requestId === event.data.requestId);
+          if (receipt.holdRevision !== null && job?.revision === receipt.holdRevision && event.data.result) {
+            receipt.held = true;
+            (window as any).__releasePlanning = () => { receipt.holdRevision = null; handler?.call(this, event); };
+          } else handler?.call(this, event);
+        };
+      }
       postMessage(message: any, options?: Transferable[] | StructuredSerializeOptions) {
-        this.record.role = message.players ? "candidates" : "planner";
-        this.record.postedAt = performance.now();
-        this.record.roster = message.snapshot?.roster?.length;
-        this.record.context = message.snapshot?.context;
-        this.record.revision = message.intent?.revision;
+        if (message.cancelId !== undefined) {
+          const job = this.record.jobs.find((row: any) => row.requestId === message.cancelId);
+          if (job) job.cancelledAt = performance.now();
+        } else this.record.jobs.push({ requestId: message.requestId, revision: message.intent?.revision,
+          postedAt: performance.now(), roster: message.snapshot?.roster?.length, context: message.snapshot?.context });
         if (Array.isArray(options)) super.postMessage(message, options); else super.postMessage(message, options);
       }
       terminate() { this.record.terminatedAt = performance.now(); super.terminate(); }
@@ -1572,39 +1619,44 @@ test("planning worker measures the full typical workload and cancels superseded 
     return { ...forecast, cutoffAt: workspace.context.asOf, issuedAt: workspace.context.asOf, issuedContext: { ...forecast.issuedContext!, observedAt: workspace.context.asOf } };
   }));
   await seedWorkspace(page, workspace);
-  await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players: members, games, forecasts, evidence: {} } } }));
+  let reads = 0;
+  await routeCurrentPlanning(page, route => {
+    reads++;
+    return route.fulfill({ json: { success: true, data: { players: members, games, forecasts, evidence: {} } } });
+  });
   await page.goto("/roster-schedule-optimizer");
   await openPlanningSetup(page);
   const goalieChoice = page.getByRole("combobox", { name: "Goalie choice", exact: true });
   await goalieChoice.evaluate(element => element.addEventListener("change", () => (window as any).__planningPerformance.edits.push({ at: performance.now(), value: (element as HTMLSelectElement).value })));
-  const planner = (revision: number) => page.evaluate(revision => (window as any).__planningPerformance.workers.find((row: any) => row.role === "planner" && row.roster === 25 && row.context.endDate === "2026-10-11" && row.revision === revision), revision);
-  await expect.poll(() => planner(1)).toMatchObject({ role: "planner", roster: 25 });
+  const planner = (revision: number) => page.evaluate(revision => (window as any).__planningPerformance.workers
+    .flatMap((worker: any) => worker.jobs).find((row: any) => row.roster === 25 && row.context.endDate === "2026-10-11" && row.revision === revision), revision);
+  await expect.poll(() => planner(1)).toMatchObject({ activeGames: 70, dates });
+  await page.evaluate(() => { (window as any).__planningPerformance.holdRevision = 2; });
   await goalieChoice.selectOption("cover");
-  await expect.poll(() => planner(2)).toMatchObject({ activeGames: 70, dates });
-  const outcome = page.getByRole("region", { name: "Plan summary" }).locator("article").filter({ has: page.getByText("Projected points", { exact: true }) }).locator("strong");
-  await outcome.evaluate(element => {
-    const observer = new MutationObserver(() => { if (element.textContent === "—") { (window as any).__planningPerformance.clearAt = performance.now(); observer.disconnect(); } });
-    observer.observe(element, { childList: true, characterData: true, subtree: true });
-  });
+  await expect.poll(() => planner(2)).toMatchObject({ roster: 25 });
   await goalieChoice.selectOption("accept_risk");
-  await expect(outcome).toHaveText("—");
-  await expect.poll(() => planner(3)).toMatchObject({ role: "planner", roster: 25 });
   await goalieChoice.selectOption("cover");
+  await expect.poll(() => page.evaluate(() => (window as any).__planningPerformance.held)).toBe(true);
+  expect(await planner(3)).toBeUndefined();
+  expect(await planner(4)).toBeUndefined();
+  await page.evaluate(() => (window as any).__releasePlanning());
+  await expect.poll(() => planner(4)).toMatchObject({ activeGames: 70, dates });
   const receipt = await page.evaluate(() => (window as any).__planningPerformance);
-  const first = receipt.workers.find((row: any) => row.role === "planner" && row.roster === 25 && row.revision === 1);
-  const finished = receipt.workers.find((row: any) => row.role === "planner" && row.roster === 25 && row.revision === 2);
-  const canceled = receipt.workers.find((row: any) => row.role === "planner" && row.roster === 25 && row.revision === 3);
-  expect(first.finishedAt).toBeUndefined();
-  expect(canceled.finishedAt).toBeUndefined();
-  expect(first.terminatedAt).toBeGreaterThanOrEqual(receipt.edits[0].at);
-  expect(canceled.terminatedAt).toBeGreaterThanOrEqual(receipt.edits[2].at);
+  const [busyWorker] = receipt.workers.filter((worker: any) => worker.jobs.some((job: any) => job.roster === 25));
+  const initial = await planner(1), superseded = await planner(2), finished = await planner(4);
+  expect(superseded.cancelledAt).toBeGreaterThanOrEqual(receipt.edits[1].at);
+  expect(busyWorker.jobs.map((job: any) => job.revision)).toEqual([1, 2, 4]);
+  expect(busyWorker.terminatedAt).toBeUndefined();
+  expect(reads).toBe(1);
   await writeFile(testInfo.outputPath("planning-performance.json"), JSON.stringify({ profile: { roster: 25, candidates: 300, days: 7, games: 70, forecasts: forecasts.length, positions: "C only", input: "fictional complete forecasts, default worker search quotas" },
-    fullPlanMs: finished.finishedAt - finished.postedAt, cancellationMs: [first.terminatedAt - receipt.edits[0].at, canceled.terminatedAt - receipt.edits[2].at],
-    editToStaleResultClearMs: receipt.clearAt - receipt.edits[1].at, dates: finished.dates, activeGames: finished.activeGames, search: finished.search,
-    mainThread: { ticks: receipt.ticks, maxGapMs: receipt.maxGapMs }, scope: "Native headless planner workers; event-to-termination and DOM invalidation; development observation, no latency guarantee" }, null, 2));
+    fullPlanMs: initial.finishedAt - initial.postedAt, latestPlanMs: finished.finishedAt - finished.postedAt,
+    supersededJobCancelledMs: superseded.cancelledAt - receipt.edits[1].at, supersededQueuedRevision: 3,
+    sourceReads: reads, dates: finished.dates, activeGames: finished.activeGames, search: finished.search,
+    mainThread: { ticks: receipt.ticks, maxGapMs: receipt.maxGapMs }, scope: "Native headless planning worker and scoped read reuse, development observation without a latency guarantee" }, null, 2));
 });
 
 test("candidate worker ranks the complete population without blocking filters and retains zero AGP", async ({ page }, testInfo) => {
+  await setPlanningTime(page, "2026-10-05T12:00:00Z");
   await page.route("**/*", route => ["127.0.0.1", "localhost"].includes(new URL(route.request().url()).hostname)
     ? route.fallback() : route.abort());
   await page.addInitScript(() => {
@@ -1612,19 +1664,23 @@ test("candidate worker ranks the complete population without blocking filters an
     (window as any).__candidatePerformance = [];
     window.Worker = class extends NativeWorker {
       postMessage(message: any, options?: any) {
+        if (message.cancelId !== undefined) { super.postMessage(message, options); return; }
         const started = performance.now();
         let ticks = 0, previous = started, maxGapMs = 0;
         const timer = window.setInterval(() => { const now = performance.now(); maxGapMs = Math.max(maxGapMs, now - previous); previous = now; ticks++; }, 20);
-        this.addEventListener("message", event => {
+        const finish = (event: MessageEvent) => {
+          if (event.data.requestId !== message.requestId) return;
           window.clearInterval(timer);
+          this.removeEventListener("message", finish);
           if (event.data.metrics) (window as any).__candidatePerformance.push({ elapsedMs: performance.now() - started, ticks, maxGapMs, search: event.data.metrics.search,
             evaluated: event.data.metrics.activePoints.filter((row: any[]) => row[1] !== null).length });
-        }, { once: true });
+        };
+        this.addEventListener("message", finish);
         super.postMessage(message, options);
       }
     };
   });
-  const owned = fixturePlayer(1, "Owned Center", "NJD");
+  const owned = { ...fixturePlayer(1, "Owned Center", "NJD"), ownership: 5 };
   const candidates = Array.from({ length: 999 }, (_, index) => fixturePlayer(index + 2, index === 998 ? "Last Candidate Best Quality" : `Candidate ${index}`, "CAR"));
   const members = [owned, ...candidates];
   const games = [5, 6].flatMap(day => [fixtureGame(`NJD${day}`, day, "NJD"), fixtureGame(`CAR${day}`, day, "CAR")]);
@@ -2483,10 +2539,18 @@ test("plans tonight's goalie from Yahoo's Starting and Not Starting marks and sh
   const grid = page.getByRole("table", { name: "Lineup by position" });
   const starter = grid.getByRole("button", { name: `Starting Goalie, G, ${date(5)}` });
   await expect(starter.getByLabel(/^Starting \(Yahoo, read .+\); start chance 100% for this game$/)).toHaveText("✓");
-  // The grid holds forecast rows for the chosen lineup only, so a benched goalie's mark names no effect.
-  await expect(grid.getByRole("button", { name: `Sitting Goalie, bench, has a game, ${date(5)}` })
-    .getByLabel(/^Not starting \(Yahoo, read .+\)$/)).toHaveText("✗");
+  const bench = grid.getByRole("button", { name: `Sitting Goalie, bench, has a game, ${date(5)}` });
+  await expect(bench.getByLabel(/^Not starting \(Yahoo, read .+\); start chance 0% for this game$/)).toHaveText("✗");
+  await expect(bench.getByLabel(/Expected fantasy points:/)).toContainText("0.0");
+  await expect(bench.getByLabel(/Fantasy points if starts:/)).toContainText("5.0");
   await expect(starter.getByLabel(/Expected fantasy points:/)).toContainText("5.0");
-  expect(privateReads).toBeGreaterThan(0);
+  expect(privateReads).toBe(1);
   await page.screenshot({ path: testInfo.outputPath("yahoo-goalie-marks-1440x900.png") });
+  // The real planning Worker publishes its deadline against the host clock.
+  await page.clock.setSystemTime(new Date());
+  await page.clock.fastForward(125_000);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText(/Planning evidence expired/).first()).toBeVisible();
+  await expect(starter.getByLabel(/Expected fantasy points:/)).toContainText("5.0");
+  expect(privateReads).toBe(1);
 });

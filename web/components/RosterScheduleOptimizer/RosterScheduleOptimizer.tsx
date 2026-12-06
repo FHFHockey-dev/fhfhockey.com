@@ -3,22 +3,22 @@ import { expandBridgeForecasts, packPlanningSnapshots, unpackPlanningSnapshots }
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fromZonedTime } from "date-fns-tz";
 import { useAuth } from "contexts/AuthProviderContext";
-import { useRosterPlanning } from "hooks/useRosterPlanning";
+import { useRosterPlanning, useRosterPlanningSession, type RosterPlanningOptions } from "hooks/useRosterPlanning";
 import { useYahooEligibility, YAHOO_ELIGIBILITY_READ_LIMIT } from "hooks/useYahooEligibility";
-import { cachedYahooPlayer, withCachedYahooEligibility } from "lib/rosterScheduleOptimizer/yahooEligibility";
+import { cachedYahooPlayer } from "lib/rosterScheduleOptimizer/yahooEligibility";
 import { comparePlanSensitivity } from "lib/player-forecasts/planComparison";
-import { capacityPlanningSnapshot, type CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
+import { capacityPlanningSnapshot } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import { contributionLedger } from "lib/rosterScheduleOptimizer/contributionLedger";
-import { gameForecastPoints, hasKnownPointsComparison, injuredOutPointsReader, injuredOutWeek, latestEquivalentActionAt, type GameForecastPoints } from "lib/rosterScheduleOptimizer/planning";
+import { gameForecastPointsReader, hasKnownPointsComparison, injuredOutPointsReader, injuredOutWeek, latestEquivalentActionAt, playerRangeProjections } from "lib/rosterScheduleOptimizer/planning";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
-import { localDate } from "lib/rosterScheduleOptimizer/planningDates";
+import { datesBetween, localDate } from "lib/rosterScheduleOptimizer/planningDates";
 import { acquisitionEffectiveAt } from "lib/rosterScheduleOptimizer/planningTimeline";
 import { reconcileIntent } from "lib/rosterScheduleOptimizer/reconciliation";
 import { supplementProviderRules } from "lib/rosterScheduleOptimizer/providerRules";
 import { planningInputIssues, rememberInputConfirmation, type PlanningInputIssue } from "lib/rosterScheduleOptimizer/inputReadiness";
 import { comparablePointsDelta } from "lib/rosterScheduleOptimizer/pointsComparison";
 import type { LeagueRules, LockedAssignment, ManagerRuleOverrides, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningData, PlanningGame, PlanningPlayer, PlanningSnapshot, PlanningWorkspace, ProviderCapabilities, RevisionProposal } from "lib/rosterScheduleOptimizer/planningTypes";
-import { acquirePreservationWriter, assertPreservedKeys, capturePreservation, preservationChecksum, preservationJson, preservationKeys, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, WORKSPACE_PRESERVATION_JOURNAL, type PreservedKey, type PreservationProvider, type WorkspacePreservation, currentPlanningRange, currentProviderPeriod, anonymousWorkspace, defaultWorkspace, migrateLegacyWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, workspaceContextKey, writeWorkspace, WORKSPACE_HISTORY_LIMIT } from "lib/rosterScheduleOptimizer/workspace";
+import { acquirePreservationWriter, assertPreservedKeys, capturePreservation, preservationChecksum, preservationJson, preservationKeys, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, WORKSPACE_PRESERVATION_JOURNAL, type PreservedKey, type PreservationProvider, type WorkspacePreservation, currentPlanningRange, currentProviderPeriod, anonymousWorkspace, defaultWorkspace, migrateLegacyWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, workspaceContextKey, writeWorkspace, WORKSPACE_HISTORY_LIMIT, prepareAccountWorkspaceSave, SHARED_FORECAST_SAVE_NOTE } from "lib/rosterScheduleOptimizer/workspace";
 import supabase from "lib/supabase/client";
 import styles from "./RosterScheduleOptimizer.module.scss";
 import ForecastEvidence, { forecastSummary } from "./ForecastEvidence";
@@ -41,22 +41,11 @@ import InfoTooltip from "./InfoTooltip";
 import TeamScheduleContext from "./TeamScheduleContext";
 import PlanFromSlider, { type PlanFrom } from "./PlanFromSlider";
 import { useCanonicalSchedule } from "./canonicalSchedule";
-import { claimRsoUpkeepLease, releaseRsoUpkeepLease, rsoUpkeepLeaseKey } from "lib/rosterScheduleOptimizer/upkeepLease";
 
 type Access = { eligible: boolean; capabilities: string[]; expiresAt?: string | null; grantingSources?: string[] };
 type RequestFeedback = NonNullable<PreservationProvider["refresh"]>;
 const PROVIDER_REFRESH_INTERVAL = 5 * 60_000;
-/** Stopgap while the Yahoo diet flag is off (TJ 10-29): each tick is a full snapshot (~65 Yahoo reads), so upkeep
- * runs every 30 minutes and stops after an hour without interaction. Diet-on ticks are 1–3 reads and keep 5 minutes. */
-const FULL_SNAPSHOT_REFRESH_INTERVAL = 30 * 60_000;
-const FULL_SNAPSHOT_IDLE_STOP_MS = 60 * 60_000;
-const fullSnapshotUpkeep = (provider: string, yahooDiet: boolean) => provider === "yahoo" && !yahooDiet;
-const upkeepInterval = (provider: string, yahooDiet: boolean) => fullSnapshotUpkeep(provider, yahooDiet) ? FULL_SNAPSHOT_REFRESH_INTERVAL : PROVIDER_REFRESH_INTERVAL;
-// Captured on window, "focus" covers focus moving within the page and the window itself regaining focus.
-const INTERACTION_EVENTS = ["pointerdown", "keydown", "focus", "wheel"] as const;
 const ACCESS_CHECK_TIMEOUT = 15_000;
-/** A tab denied the upkeep lease checks again after this long; never immediately (Astra F6). */
-const UPKEEP_LEASE_RETRY_MS = 60_000;
 const OFFLINE_TEXT = "You are offline. Reconnect to refresh provider inputs; your selected plan is preserved.";
 /** A request that never reached the server. Browsers can misreport navigator.onLine, so only this means offline. */
 class NetworkFailure extends Error { constructor() { super(OFFLINE_TEXT); this.name = "NetworkFailure"; } }
@@ -131,14 +120,6 @@ export function grossAcquisitionGames(steps: PlanStep[], snapshot: PlanningSnaps
   }
   return gross;
 }
-function datesBetween(start: string, end: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || start > end) return [];
-  const dates: string[] = [];
-  const cursor = new Date(`${start}T12:00:00Z`);
-  for (let i = 0; i < 367 && cursor.toISOString().slice(0, 10) <= end; i++, cursor.setUTCDate(cursor.getUTCDate() + 1)) dates.push(cursor.toISOString().slice(0, 10));
-  return dates;
-}
-
 /** Alternates for each new toast message so its fade restarts without remounting the live region. */
 function useToastRun(message: object | null) {
   const run = useRef<{ message: object | null; odd: boolean }>({ message: null, odd: false });
@@ -178,7 +159,7 @@ export default function RosterScheduleOptimizer() {
   const [loadedScope, setLoadedScope] = useState<string | null | undefined>(undefined);
   const loadedScopeRef = useRef(loadedScope);
   loadedScopeRef.current = loadedScope;
-  const [loadedData, setLoadedData] = useState<{ contextKey: string; data: PlanningData } | null>(null);
+  const [loadedData, setLoadedData] = useState<{ contextKey: string; principalId: string | null; data: PlanningData } | null>(null);
   const [access, setAccess] = useState<Access | null>(null);
   const [accessError, setAccessError] = useState<string | null>(null);
   const [checkingAccess, setCheckingAccess] = useState(true);
@@ -262,11 +243,7 @@ export default function RosterScheduleOptimizer() {
   const workspaceElement = useRef<HTMLDivElement>(null);
   const providerAbort = useRef<AbortController | null>(null);
   const providerPending = useRef<{ key: string; userId: string; promise: Promise<boolean> } | null>(null);
-  // Set when the server reports the RSO Yahoo diet flag; only then does timed upkeep need the single-tab lease.
-  const yahooDietUpkeep = useRef(false);
-  // Last pointer, key, focus or wheel input in the page; diet-off timed upkeep stops after an hour without one.
-  const lastInteraction = useRef(0);
-  const upkeepTabId = useRef(typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : String(Math.random()));
+  const yahooSelection = useRef<{ key: string; userId: string; attempted: boolean } | null>(null);
   const providerSchedule = useRef<ProviderRefreshSchedule | null>(null);
   const scheduleFor = useCallback((key: string, userId: string | undefined) => {
     if (providerSchedule.current?.key !== key || providerSchedule.current.userId !== userId) providerSchedule.current = { key, userId, nextAutoAt: 0, cooldownUntil: 0, delay: PROVIDER_REFRESH_INTERVAL, blocked: false };
@@ -290,8 +267,6 @@ export default function RosterScheduleOptimizer() {
   // stays changeable; every other control keeps the lock. A goal changed under that lock replans from the public
   // read (no private Yahoo read) until access returns; an untouched page reads exactly as before.
   const accessOnlyLock = readOnlySaved && !planHeld && !viewingSaved;
-  const [goalChangedWhileLocked, setGoalChangedWhileLocked] = useState(false);
-  useEffect(() => { if (!accessOnlyLock) setGoalChangedWhileLocked(false); }, [accessOnlyLock]);
   const readOnlyInert = readOnlySaved ? { inert: "true" as unknown as boolean } : {};
 
   useEffect(() => {
@@ -448,7 +423,9 @@ export default function RosterScheduleOptimizer() {
   };
   const contextKey = `${workspace.context.seasonId}:${workspace.context.startDate}:${workspace.context.endDate}:${workspace.context.timeZone}`;
   const accountKey = workspaceContextKey(workspace.context);
-  const data = loadedData?.contextKey === contextKey ? loadedData.data : null;
+  const principalId = user?.id ?? null;
+  const workspaceReady = hydrated && loadedScope === principalId;
+  const data = workspaceReady && loadedData?.contextKey === contextKey && loadedData.principalId === principalId ? loadedData.data : null;
   useEffect(() => {
     const held = preservationRef.current;
     if (held.backup && (held.backup.principalId !== user?.id || held.backup.contextKey !== accountKey)) {
@@ -563,13 +540,16 @@ export default function RosterScheduleOptimizer() {
     const { context, userId } = providerRef.current;
     if (!["idle", "testing"].includes(preservationRef.current.phase) || viewingSaved || context.provider === "manual" || !canSync || !userId || !context.teamId.trim() || context.teamId === "manual" || signal?.aborted) return Promise.resolve(false);
     const requestKey = workspaceContextKey(context);
+    const selection = context.provider === "yahoo" && yahooSelection.current?.key === requestKey
+      && yahooSelection.current.userId === userId ? yahooSelection.current : null;
+    if (context.provider === "yahoo" && !selection) return Promise.resolve(false);
     if (providerAbort.current && !providerAbort.current.signal.aborted && providerPending.current?.key === requestKey && providerPending.current.userId === userId) return providerPending.current.promise;
     const schedule = scheduleFor(requestKey, userId);
     if (Date.now() < schedule.cooldownUntil) {
       setProviderRefresh({ key: requestKey, userId, state: "error", text: `Provider refresh is paused until ${new Date(schedule.cooldownUntil).toLocaleTimeString()}. Your selected plan is preserved.` });
       return Promise.resolve(false);
     }
-    if (signal && schedule.blocked) return Promise.resolve(false);
+    if (signal && (schedule.blocked || selection?.attempted)) return Promise.resolve(false);
     providerAbort.current?.abort();
     const controller = new AbortController();
     providerAbort.current = controller;
@@ -580,11 +560,11 @@ export default function RosterScheduleOptimizer() {
     const busy: RequestFeedback = { key: requestKey, userId, state: "busy", text: "Refreshing provider inputs…" };
     providerAuthorityRef.current.refresh = busy; setProviderRefresh(busy);
     const pending = (async () => { try {
-      const headers = await authHeaders(); if (controller.signal.aborted || userId !== providerRef.current.userId) return false;
+      const headers = await authHeaders(); if (!currentRequest()) return false;
+      // Record the attempt at dispatch so effect cleanup before authentication can safely restart the initial read.
+      if (selection) selection.attempted = true;
       const response = await trackedFetch("/api/v1/roster-schedule-optimizer/provider", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ provider: context.provider, teamId: context.teamId, startDate: context.startDate, endDate: context.endDate, timeZone: context.timeZone, refresh: signal ? "auto" : "manual" }), signal: controller.signal });
       const body = await response.json(); if (!currentRequest()) return false;
-      yahooDietUpkeep.current = body.yahooDiet === true;
-      const interval = upkeepInterval(context.provider, yahooDietUpkeep.current);
       if (typeof body.retryAfterSeconds === "number" && Number.isFinite(body.retryAfterSeconds) && body.retryAfterSeconds >= 0) schedule.cooldownUntil = Math.max(schedule.cooldownUntil, Date.now() + body.retryAfterSeconds * 1000);
       else if (response.status === 429 || body.code === "yahoo_rate_limited") schedule.cooldownUntil = Math.max(schedule.cooldownUntil, Date.now() + PROVIDER_REFRESH_INTERVAL);
       schedule.blocked = response.status === 401 || response.status === 403 || body.code === "yahoo_reauth_required" || body.code === "yahoo_access_denied";
@@ -611,16 +591,21 @@ export default function RosterScheduleOptimizer() {
       setProposal(nextProposal); setNotice(null); setLastUpdated(refreshedAt);
       const complete = !body.code && body.capabilities?.roster !== false && body.capabilities?.availability !== false;
       schedule.key = workspaceContextKey(next.context);
-      schedule.delay = complete ? interval : Math.max(interval, Math.min(schedule.delay * 2, 30 * 60_000));
-      schedule.nextAutoAt = Math.max(Date.now() + schedule.delay, schedule.cooldownUntil);
+      if (selection) selection.key = schedule.key;
+      else {
+        schedule.delay = complete ? PROVIDER_REFRESH_INTERVAL : Math.max(PROVIDER_REFRESH_INTERVAL, Math.min(schedule.delay * 2, 30 * 60_000));
+        schedule.nextAutoAt = Math.max(Date.now() + schedule.delay, schedule.cooldownUntil);
+      }
       const feedback: RequestFeedback = { key: schedule.key, userId, state: complete ? "success" : "partial", text: complete ? unchanged ? "Provider refresh completed. Inputs are unchanged; selected moves were kept." : "Provider inputs refreshed. Selected moves were kept." : "Provider inputs partly refreshed. Selected moves were kept; some provider facts remain unverified." };
       providerAuthorityRef.current = { ...providerAuthorityRef.current, connected: next, capabilities: body.capabilities, proposal: nextProposal, refresh: feedback, schedule, lastUpdated: refreshedAt };
       setProviderRefresh(feedback);
       return complete;
     } catch (error) {
       if (currentRequest()) {
-        schedule.delay = Math.max(upkeepInterval(context.provider, yahooDietUpkeep.current), Math.min(schedule.delay * 2, 30 * 60_000));
-        schedule.nextAutoAt = Math.max(Date.now() + schedule.delay, schedule.cooldownUntil);
+        if (context.provider !== "yahoo") {
+          schedule.delay = Math.max(PROVIDER_REFRESH_INTERVAL, Math.min(schedule.delay * 2, 30 * 60_000));
+          schedule.nextAutoAt = Math.max(Date.now() + schedule.delay, schedule.cooldownUntil);
+        }
         const feedback: RequestFeedback = { key: requestKey, userId, state: "error", text: message(error) };
         providerAuthorityRef.current = { ...providerAuthorityRef.current, refresh: feedback, schedule }; setProviderRefresh(feedback);
       }
@@ -638,11 +623,23 @@ export default function RosterScheduleOptimizer() {
     return pending;
   }, [canSync, viewingSaved, scheduleFor, trackedFetch]);
   useEffect(() => {
-    if (networkSuspended || viewingSaved || workspace.context.provider === "manual" || !canSync || !user?.id || !workspace.context.teamId.trim() || workspace.context.teamId === "manual") return;
+    if (workspace.context.provider !== "yahoo" || !user?.id || loadedScope !== user.id) {
+      yahooSelection.current = null;
+      return;
+    }
+    if (yahooSelection.current?.key !== accountKey || yahooSelection.current.userId !== user.id) {
+      yahooSelection.current = { key: accountKey, userId: user.id, attempted: false };
+    }
+    if (networkSuspended || viewingSaved || !canSync || !workspace.context.teamId.trim() || workspace.context.teamId === "manual") return;
+    const controller = new AbortController();
+    if (!yahooSelection.current.attempted) void refreshProvider(controller.signal);
+    return () => { controller.abort(); providerAbort.current?.abort(); };
+  }, [accountKey, user?.id, loadedScope, workspace.context.provider, workspace.context.teamId, canSync, viewingSaved, refreshProvider, networkSuspended]);
+  useEffect(() => {
+    if (networkSuspended || viewingSaved || workspace.context.provider === "manual" || workspace.context.provider === "yahoo" || !canSync || !user?.id || !workspace.context.teamId.trim() || workspace.context.teamId === "manual") return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | null = null;
-    let refreshing = false, idleStopped = false;
-    if (!lastInteraction.current) lastInteraction.current = Date.now();
+    let refreshing = false;
     const clearTimer = () => { if (timer) clearTimeout(timer); timer = null; };
     const scheduleNext = () => {
       clearTimer();
@@ -651,8 +648,6 @@ export default function RosterScheduleOptimizer() {
       if (!canAutoUpkeep || schedule.blocked || document.visibilityState !== "visible" || navigator.onLine === false) return;
       timer = setTimeout(() => void refresh(), Math.min(2_147_483_647, Math.max(0, Math.max(schedule.nextAutoAt, schedule.cooldownUntil) - Date.now())));
     };
-    const leaseKey = rsoUpkeepLeaseKey(user.id, workspace.context.leagueId);
-    const leaseStorage = () => { try { return window.localStorage; } catch { return null; } };
     // Timed and event-driven upkeep stays conservative offline; the first load always attempts (onLine can be wrong).
     const refresh = async (initial = false) => {
       clearTimer();
@@ -660,14 +655,6 @@ export default function RosterScheduleOptimizer() {
       const schedule = scheduleFor(accountKey, providerRef.current.userId);
       if (schedule.blocked) return;
       if (Date.now() < Math.max(schedule.nextAutoAt, schedule.cooldownUntil)) { scheduleNext(); return; }
-      // After the first load, diet-off upkeep waits for the next interaction once the page has sat idle for an hour.
-      if (schedule.nextAutoAt && fullSnapshotUpkeep(workspace.context.provider, yahooDietUpkeep.current) && Date.now() - lastInteraction.current >= FULL_SNAPSHOT_IDLE_STOP_MS) { idleStopped = true; return; }
-      // With the diet flag on, another visible tab holding the lease does the timed upkeep for this league.
-      if (!initial && yahooDietUpkeep.current && !claimRsoUpkeepLease(leaseStorage(), leaseKey, upkeepTabId.current)) {
-        // Rescheduling at the same due time would spin; wait a bounded interval before checking the lease again.
-        schedule.nextAutoAt = Math.max(schedule.nextAutoAt, Date.now() + UPKEEP_LEASE_RETRY_MS);
-        scheduleNext(); return;
-      }
       refreshing = true;
       await refreshProvider(controller.signal);
       refreshing = false;
@@ -677,27 +664,13 @@ export default function RosterScheduleOptimizer() {
     const availability = () => {
       clearTimer();
       if (document.visibilityState === "visible" && navigator.onLine !== false) void refresh();
-      else releaseRsoUpkeepLease(leaseStorage(), leaseKey, upkeepTabId.current);
-    };
-    // Interaction resumes idle-stopped upkeep; refresh() still waits for the cadence.
-    const interacted = () => {
-      lastInteraction.current = Date.now();
-      if (idleStopped) { idleStopped = false; void refresh(); }
     };
     document.addEventListener("visibilitychange", availability);
     window.addEventListener("online", availability); window.addEventListener("offline", availability);
-    for (const type of INTERACTION_EVENTS) window.addEventListener(type, interacted, { capture: true, passive: true });
     return () => {
       controller.abort(); providerAbort.current?.abort(); clearTimer(); document.removeEventListener("visibilitychange", availability); window.removeEventListener("online", availability); window.removeEventListener("offline", availability);
-      for (const type of INTERACTION_EVENTS) window.removeEventListener(type, interacted, { capture: true });
     };
-  }, [accountKey, user?.id, workspace.context.provider, workspace.context.teamId, workspace.context.leagueId, canSync, canAutoUpkeep, viewingSaved, refreshProvider, scheduleFor, settledProviderRefresh, networkSuspended]);
-  // The upkeep lease outlives refreshes (the effect above re-runs on each one); give it up on leaving this league or page.
-  useEffect(() => {
-    if (!user?.id) return;
-    const leaseKey = rsoUpkeepLeaseKey(user.id, workspace.context.leagueId), tabId = upkeepTabId.current;
-    return () => { try { releaseRsoUpkeepLease(window.localStorage, leaseKey, tabId); } catch { /* storage unavailable */ } };
-  }, [user?.id, workspace.context.leagueId]);
+  }, [accountKey, user?.id, workspace.context.provider, workspace.context.teamId, canSync, canAutoUpkeep, viewingSaved, refreshProvider, scheduleFor, settledProviderRefresh, networkSuspended]);
   useEffect(() => {
     const current = connected?.context;
     const connectedKey = current ? workspaceContextKey(current) : null;
@@ -707,11 +680,12 @@ export default function RosterScheduleOptimizer() {
 
   const connectedInput = [connected, workspace.context.provider !== "manual" ? account?.snapshot : null].find(input => input && ["provider", "leagueId", "teamId", "seasonId", "startDate", "endDate", "timeZone"].every(key => input.context[key as keyof typeof input.context] === workspace.context[key as keyof typeof workspace.context])) ?? null;
   const usingRetainedRoster = workspace.context.provider !== "manual" && !connectedInput && !viewingSaved && !!workspace.roster.length;
+  const sharedRefreshToken = scheduleReadRevision?.contextKey === contextKey ? scheduleReadRevision.token : null;
   const yahooEligibilityIds = useMemo(() => [...new Set([...workspace.roster.map(entry => entry.playerId),
     ...(data?.players ?? []).map(player => player.id), ...workspace.manualPlayers.map(player => player.id)])]
     .filter(id => /^[1-9]\d{0,14}$/.test(id)), [workspace.roster, data?.players, workspace.manualPlayers]);
   const yahooEligibility = useYahooEligibility(workspace.context.seasonId, yahooEligibilityIds.slice(0, YAHOO_ELIGIBILITY_READ_LIMIT),
-    workspace.context.provider === "yahoo" && usingRetainedRoster && !!data && !networkSuspended, settledProviderRefresh);
+    workspace.context.provider === "yahoo" && usingRetainedRoster && !!data && !networkSuspended, settledProviderRefresh, sharedRefreshToken);
   const players = useMemo(() => [...new Map([...(data?.players ?? []), ...workspace.manualPlayers, ...(connectedInput?.players ?? []), ...(viewingSaved ? account?.snapshot?.players ?? [] : [])].map((player) => {
     const canonical = data?.players.find(row => row.id === player.id);
     const sameTeam = canonical?.nhlId === player.nhlId && canonical?.teamAbbreviation === player.teamAbbreviation;
@@ -722,7 +696,7 @@ export default function RosterScheduleOptimizer() {
   })).values()], [data?.players, workspace.manualPlayers, connectedInput?.players, viewingSaved, account?.snapshot?.players, usingRetainedRoster, yahooEligibility.receipt, workspace.context.seasonId]);
   const supplemented = useMemo(() => connectedInput ? supplementProviderRules(connectedInput, workspace.managerRuleOverrides ?? {}, workspace.lockedAssignments) : null, [connectedInput, workspace.managerRuleOverrides, workspace.lockedAssignments]);
   const inputSnapshot = useMemo<PlanningSnapshot | null>(() => {
-    if (!hydrated) return null;
+    if (!workspaceReady) return null;
     if (viewingSaved) return account?.snapshot ?? null;
     if (workspace.context.provider !== "manual") {
       if (supplemented) {
@@ -739,34 +713,89 @@ export default function RosterScheduleOptimizer() {
         return combined;
       }
       const retained = retainedScheduleSnapshot(workspace, { players: workspace.manualPlayers, games: [], forecasts: [], evidence: {} }, workspace.context.asOf);
-      return retained ? withCachedYahooEligibility({ ...retained, id: `${retained.id}:${fingerprint(planningIdentity(workspace))}` }, yahooEligibility.receipt) : null;
+      if (retained) return { ...retained, id: `${retained.id}:${fingerprint(planningIdentity(workspace))}` };
     }
-    return { id: `manual:${fingerprint(planningIdentity(workspace))}`, context: workspace.context, players: workspace.manualPlayers,
+    // Load the public player pool even while a newly selected team's first roster is unavailable.
+    return { id: `${workspace.context.provider === "manual" ? "manual" : "pool"}:${fingerprint(planningIdentity(workspace))}`, context: workspace.context, players: workspace.manualPlayers,
       roster: workspace.roster, games: [], forecasts: [], rules: workspace.rules,
-      lockedAssignments: workspace.lockedAssignments ?? [], realized: workspace.realized, opponent: workspace.opponent, evidence: {} };
-  }, [hydrated, workspace, supplemented, viewingSaved, account, yahooEligibility.receipt]);
+      lockedAssignments: workspace.lockedAssignments ?? [], realized: workspace.realized, opponent: workspace.opponent,
+      evidence: workspace.context.provider === "manual" ? {} : { roster: { source: "Provider roster unavailable", completeness: "unknown",
+        seasonId: workspace.context.seasonId, asOf: null, limitations: ["The provider roster has not loaded."] } } };
+  }, [workspaceReady, workspace, supplemented, viewingSaved, account]);
+  // Keep the planning range anchored until context changes or the manager reloads shared inputs.
+  const scheduleToday = useMemo(() => leagueDate(new Date().toISOString(), workspace.context.timeZone),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [accountKey, contextKey, workspace.context.timeZone, sharedRefreshToken]);
   // Plan from a later day: the slider narrows only the snapshot planning runs on (its start date), so the workspace
   // context, provider upkeep and account reads are untouched and a slider move reads nothing new from Yahoo. With
   // today outside the narrowed range the private Yahoo read has nothing to confirm, so planning uses the public read.
   const [planFromChoice, setPlanFromChoice] = useState<{ key: string; date: string } | null>(null);
-  const planFromToday = leagueDate(new Date().toISOString(), workspace.context.timeZone);
-  const planFromDate = planFromChoice?.key === accountKey && planFromChoice.date > planFromToday
+  const planFromDate = planFromChoice?.key === accountKey && planFromChoice.date > scheduleToday
     && planFromChoice.date > workspace.context.startDate && planFromChoice.date <= workspace.context.endDate ? planFromChoice.date : null;
   const planningSnapshot = useMemo(() => inputSnapshot && planFromDate ? { ...inputSnapshot, id: `${inputSnapshot.id}:from:${planFromDate}`,
     context: { ...inputSnapshot.context, startDate: planFromDate } } : inputSnapshot, [inputSnapshot, planFromDate]);
-  const executionOptions: CurrentPlanningOptions = {
-    allowRead: !networkSuspended && !planHeld,
+  const yahooPrincipalId = workspace.context.provider === "yahoo" ? user?.id ?? null : null;
+  const yahooPlanningScope = yahooPrincipalId ? JSON.stringify([accountKey, yahooPrincipalId]) : null;
+  const [yahooPlanningElection, setYahooPlanningElection] = useState<{ scope: string; provider: PlanningSnapshot; receipt: RequestFeedback;
+    revision: number; sharedRefreshToken: string | null; request: { snapshot: PlanningSnapshot; intent: PlanIntent; sharedRefreshToken: string | null } | null } | null>(null);
+  const acceptedProviderRead = refreshFeedback?.state === "success" || refreshFeedback?.state === "partial" ? refreshFeedback : null;
+  const yahooPlanningRequest = yahooPlanningElection?.request;
+  const readYahoo = Boolean(yahooPlanningElection?.scope === yahooPlanningScope && yahooPlanningElection.provider === connected
+    && yahooPlanningRequest && yahooPlanningRequest.snapshot === planningSnapshot && yahooPlanningRequest.intent === workspace.intent
+    && yahooPlanningRequest.sharedRefreshToken === sharedRefreshToken && canSync && !viewingSaved && !networkSuspended && !planHeld);
+  // An accepted provider refresh comes from the first connected load or the manager's Refresh action.
+  // Shared reloads, range narrowing, and planning edits can still use the public reader.
+  if (canSync && !viewingSaved && !networkSuspended && !planHeld && yahooPlanningScope && acceptedProviderRead
+    && connected && connectedInput === connected && planningSnapshot && yahooPlanningElection?.receipt !== acceptedProviderRead) {
+    setYahooPlanningElection({ scope: yahooPlanningScope, provider: connected, receipt: acceptedProviderRead, sharedRefreshToken,
+      revision: (yahooPlanningElection?.revision ?? 0) + 1,
+      request: planFromDate ? null : { snapshot: planningSnapshot, intent: workspace.intent, sharedRefreshToken } });
+  } else if (yahooPlanningElection && yahooPlanningRequest && !readYahoo) {
+    setYahooPlanningElection({ ...yahooPlanningElection, request: null });
+  }
+  const allowRead = !networkSuspended && !planHeld;
+  const yahooReusePrincipalId = allowRead && canSync && !viewingSaved && !planFromDate && workspaceReady
+    && yahooPlanningScope && yahooPlanningElection?.scope === yahooPlanningScope && yahooPlanningElection.provider === connected
+    && connectedInput === connected && yahooPlanningElection.sharedRefreshToken === sharedRefreshToken ? yahooPrincipalId : null;
+  const refreshKey = JSON.stringify([accountKey, principalId, viewingSaved, sharedRefreshToken, yahooPlanningElection?.revision]);
+  const session = useRosterPlanningSession(JSON.stringify([refreshKey, allowRead, planFromDate, yahooReusePrincipalId]));
+  const executionOptions: RosterPlanningOptions = {
+    allowRead, session, yahooReusePrincipalId,
     publicContext: !viewingSaved && (workspace.context.provider === "manual" || !supplemented),
     yahooEligibility: usingRetainedRoster ? yahooEligibility.receipt : null,
-    yahooPrincipalId: workspace.context.provider === "yahoo" && !planFromDate && !(accessOnlyLock && goalChangedWhileLocked) ? user?.id ?? null : null,
-    refreshKey: JSON.stringify([accountKey, user?.id, viewingSaved, scheduleReadRevision?.contextKey === contextKey ? scheduleReadRevision.token : null]),
+    yahooPrincipalId,
+    readYahoo,
+    refreshKey,
   };
-  const { result: rawResult, error: planningError, loading: planningLoading, displaySnapshot, data: currentData, healthyReserves, retained: planRetained } = useRosterPlanning(planningSnapshot, workspace.intent, executionOptions);
-  // Only this generation's admitted view reaches numeric/evidence consumers.
-  // The original saved/provider snapshot remains available for preservation.
-  const snapshot = useMemo(() => displaySnapshot ?? (planningSnapshot ? capacityPlanningSnapshot(planningSnapshot) : null), [displaySnapshot, planningSnapshot]);
+  const { result: rawResult, error: planningError, loading: planningLoading, displaySnapshot: admittedSnapshot,
+    data: currentData, healthyReserves: liveReserves, retained: planRetained, expired: expiredPlanning, retainedDisplaySnapshot,
+    isExpired: planningIsExpired } = useRosterPlanning(planningSnapshot, workspace.intent, executionOptions);
+  const heldDisplay = planningLoading || expiredPlanning ? retainedDisplaySnapshot : null;
+  const displaySnapshot = useMemo(() => {
+    if (admittedSnapshot) return admittedSnapshot;
+    const shown = expiredPlanning?.displaySnapshot ?? heldDisplay;
+    return shown && planningSnapshot ? { ...shown, rules: planningSnapshot.rules } : shown;
+  }, [admittedSnapshot, expiredPlanning?.displaySnapshot, heldDisplay, planningSnapshot]);
+  // A daily position lookup can inform this plan, but cannot become permanent league eligibility in an account save.
+  const withoutCachedPositions = useCallback((input: PlanningSnapshot) => {
+    if (!usingRetainedRoster || !data || !yahooEligibility.receipt?.players.length) return input;
+    const retained = retainedScheduleSnapshot(workspace, data, input.context.asOf);
+    return retained ? { ...input, players: retained.players } : input;
+  }, [usingRetainedRoster, data, yahooEligibility.receipt, workspace]);
+  const expiredSnapshot = expiredPlanning?.displaySnapshot;
+  const currentSnapshot = useMemo(() => admittedSnapshot ?? (planningSnapshot
+    ? capacityPlanningSnapshot(expiredSnapshot ? withoutCachedPositions(expiredSnapshot) : planningSnapshot) : null),
+    [admittedSnapshot, expiredSnapshot, planningSnapshot, withoutCachedPositions]);
+  const snapshot = displaySnapshot ?? currentSnapshot;
+  // The public pool placeholder holds no provider roster, so it gives manual continuation nothing to recover.
+  const continuationSnapshot = inputSnapshot?.id.startsWith("pool:") ? null : snapshot;
+  const displayedResult = rawResult ?? expiredPlanning?.result;
   // A protection-only edit keeps the previous plan (its own revision) on screen while the quiet re-plan runs.
-  const result = rawResult && rawResult.snapshotId === planningSnapshot?.id && (rawResult.intentRevision === workspace.intent.revision || planRetained) ? rawResult : null;
+  const result = displayedResult && displayedResult.snapshotId === planningSnapshot?.id
+    && (displayedResult.intentRevision === workspace.intent.revision || planRetained) ? displayedResult : null;
+  const healthyReserves = expiredPlanning?.healthyReserves ?? liveReserves;
+  const expiredPlanningNotice = expiredPlanning ? "Planning evidence expired. Refresh before selecting or following moves." : null;
+  const reloadSharedInputs = () => setScheduleReadRevision({ contextKey, token: crypto.randomUUID() });
   const pointsGoalAvailable = result?.noMoveOutcome.recommendation?.eligible === true || hasKnownPointsComparison(result?.noMoveOutcome);
   // A viewed saved plan or a preservation hold locks the goal too; that lock is not a projection gap, so it says so.
   const goalReadOnly = !readOnlySaved || accessOnlyLock ? null : viewingSaved ? "Saved inputs are read-only. Continue manually to change the lineup goal."
@@ -774,39 +803,39 @@ export default function RosterScheduleOptimizer() {
   const pointsGoalUnavailable = goalReadOnly ?? (pointsGoalAvailable ? null : "Needs usable projections for at least part of your lineup");
   const chooseGoal = (objective: PlanIntent["objective"]) => {
     if (!accessOnlyLock) { editIntent(intent => ({ ...intent, objective })); return; }
-    setGoalChangedWhileLocked(true);
     setWorkspace(current => current.intent.objective === objective ? current : { ...current, intent: { ...current.intent, objective, revision: current.intent.revision + 1 } });
   };
   useEffect(() => {
     setLoadingData(planningLoading);
     if (currentData && !networkSuspended) {
-      setLoadedData({ contextKey, data: currentData });
-      setLastUpdated(displaySnapshot?.context.asOf ?? null);
+      setLoadedData({ contextKey, principalId, data: currentData });
+      setLastUpdated(admittedSnapshot?.context.asOf ?? null);
       if (sharedReadNotice.current?.contextKey === contextKey && sharedReadNotice.current.revision === noticeRevision.current) setNotice(null);
       sharedReadNotice.current = null;
     }
-  }, [currentData, contextKey, displaySnapshot, planningLoading, networkSuspended, setNotice]);
+  }, [currentData, contextKey, principalId, admittedSnapshot, planningLoading, networkSuspended, setNotice]);
   const activeProposal = useMemo(() => {
-    if (!snapshot || !connected || connectedInput !== connected || viewingSaved) return null;
-    const current = reconcileIntent(snapshot, workspace.intent);
-    const changes = proposal?.snapshotId === snapshot.id ? proposal.issues.filter(issue => issue.stepId === null) : [];
+    if (!currentSnapshot || !connected || connectedInput !== connected || viewingSaved) return null;
+    const current = reconcileIntent(currentSnapshot, workspace.intent);
+    const changes = proposal?.snapshotId === currentSnapshot.id ? proposal.issues.filter(issue => issue.stepId === null) : [];
     return { ...current, issues: [...changes, ...current.issues] };
-  }, [snapshot, connected, connectedInput, workspace.intent, proposal, viewingSaved]);
+  }, [currentSnapshot, connected, connectedInput, workspace.intent, proposal, viewingSaved]);
   const sensitivity = useMemo(() => snapshot && result ? comparePlanSensitivity(snapshot, result.baseline, result.selected) : null, [snapshot, result]);
   const roster = workspace.context.provider !== "manual" && connectedInput ? connectedInput.roster : workspace.roster;
   const rules = workspace.context.provider !== "manual" && supplemented ? supplemented.snapshot.rules : workspace.rules;
   // The requested goal and the plan shown can differ: points requested, schedule fallback shown. Never call it points.
   const goalFallback = rules.scoring.mode === "points" && workspace.intent.objective === "outcome" && result?.selected.objective === "agp"
     ? "You chose Best projected points. This is a Most starts schedule plan until projections are usable for at least part of your lineup; missing projections are not counted as zero." : null;
-  const inputIssues = planningInputIssues(snapshot, workspace.managerRuleOverrides, { retainedProvider: usingRetainedRoster });
-  const acquisitionIssues = planningInputIssues(snapshot, workspace.managerRuleOverrides, { acquisitions: true, retainedProvider: usingRetainedRoster });
+  const inputIssues = planningInputIssues(currentSnapshot, workspace.managerRuleOverrides, { retainedProvider: usingRetainedRoster });
+  const acquisitionIssues = planningInputIssues(currentSnapshot, workspace.managerRuleOverrides, { acquisitions: true, retainedProvider: usingRetainedRoster });
   const inputsReady = (workspace.intent.steps.some(step => step.type === "add") ? acquisitionIssues : inputIssues).length === 0;
   const scoringEntered = rules.scoring.mode === "points"
     ? Object.entries(rules.scoring.weights).length > 0 && Object.entries(rules.scoring.weights).every(([key, weight]) => key.trim() && Number.isFinite(weight))
     : rules.scoring.categories.length > 0 && rules.scoring.categories.every(category => category.key.trim());
-  const actionableInputsReady = inputsReady && scoringEntered;
+  const actionableInputsReady = !expiredPlanning && inputsReady && scoringEntered;
   const selectionUnavailable = (acquisitions = true) => readOnlySaved ? "Saved inputs are read-only."
-    : (acquisitions ? acquisitionIssues : inputIssues)[0]?.message ?? null;
+    : expiredPlanningNotice ?? (acquisitions ? acquisitionIssues : inputIssues)[0]?.message ?? null;
+  const guardPlanSelection = () => !planningIsExpired();
   const reachIssue = (issue: PlanningInputIssue) => {
     if (issue.target === "timezone") setSetupExpanded(true);
     reachInput("roster", issue.target === "timezone" ? "#rso-time-zone"
@@ -832,11 +861,11 @@ export default function RosterScheduleOptimizer() {
   const earliestSelectedTime = Math.min(...workspace.intent.steps.map(step => Date.parse(step.at)));
   const nextSelectedStep = workspace.intent.steps.find(step => Date.parse(step.at) === earliestSelectedTime && step.dependsOn.length === 0);
   const nextSelectedReview = readOnlySaved ? "Saved plan: continue manually before changing or following these steps."
-    : !nextSelectedStep ? "Review action times and prerequisites to identify the next move."
+    : expiredPlanningNotice ?? (!nextSelectedStep ? "Review action times and prerequisites to identify the next move."
       : earliestSelectedTime < Date.now() ? "Selected action time has passed; review the plan before acting."
         : !actionableInputsReady || rules.unsupported.length > 0 || !result?.selected.legal || !result.selected.budgetVerified ? "Review inputs and rule checks before acting."
           : nextSelectedStep.conditional ? "Recheck availability and clearance before this conditional move."
-            : "Confirm this selected move with your provider.";
+            : "Confirm this selected move with your provider.");
   const categoryComparisonAvailable = rules.scoring.mode === "categories" && result?.selected.comparisonEligible === true;
   const lineupSuggestionReady = actionableInputsReady && Boolean(result?.selected.legal && result.selected.recommendation?.eligible
     && (!workspace.intent.steps.length || result.selected.budgetVerified));
@@ -862,15 +891,10 @@ export default function RosterScheduleOptimizer() {
     const start = around(first)?.startDate ?? scheduleWeek(first)[0], end = around(last)?.endDate ?? scheduleWeek(last)[6];
     return datesBetween(start < first ? start : first, end > last ? end : last);
   }, [dates, readMatchupWeeks]);
-  const canonicalRefreshToken = scheduleReadRevision?.contextKey === contextKey ? scheduleReadRevision.token : 0;
-  const scheduleToday = useMemo(() => leagueDate(new Date().toISOString(), workspace.context.timeZone),
-    // Context changes and explicit reloads advance this clock; expiry renders must not.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [accountKey, contextKey, workspace.context.timeZone, canonicalRefreshToken]);
   const remainingDates = dates.filter(date => date >= scheduleToday);
   const calendar = useCanonicalSchedule(remainingDates, workspace.context.seasonId, workspace.context.timeZone,
     hydrated && !networkSuspended, { source: "cache", weeks: data?.matchupWeeks ?? [] },
-    canonicalRefreshToken);
+    sharedRefreshToken ?? 0);
   const scheduleComplete = snapshot?.evidence.schedule?.completeness === "complete";
   const gameSubtotal = (value: number | undefined) => value == null ? "—" : scheduleComplete ? number(value) : `${number(value)}+ known`;
   const currentRange = currentPlanningRange(new Date(), workspace.context.timeZone, currentProviderPeriod(connected, workspace.context, new Date()));
@@ -1081,13 +1105,10 @@ export default function RosterScheduleOptimizer() {
   const gapReport = useMemo(() => snapshot && result ? lineupGapReport(snapshot, workspace.intent, result.baseline) : null, [snapshot, result, workspace.intent]);
   // The healthy-reserve alert already names those players and the move; the drop notice keeps every other blocker.
   const dropBlockers = gapReport ? withoutHealthyReserves(gapReport.projectionBlockers, healthyReserves) : [];
-  const pointsFor = useMemo(() => {
-    if (rules.scoring.mode !== "points" || !displaySnapshot || !result) return undefined;
-    const byGame = new Map((result.selected.forecastInputs ?? []).map(row =>
-      [`${row.playerId}:${row.gameId}`, gameForecastPoints(displaySnapshot, row)]));
-    return (playerId: string, gameId: string): GameForecastPoints =>
-      byGame.get(`${playerId}:${gameId}`) ?? { expected: null, ifStarts: null };
-  }, [result, rules.scoring, displaySnapshot]);
+  const pointsFor = useMemo(() => rules.scoring.mode === "points" && displaySnapshot
+    ? gameForecastPointsReader(displaySnapshot) : undefined, [rules.scoring.mode, displaySnapshot]);
+  const playerProjections = useMemo(() => displaySnapshot && pointsFor ? playerRangeProjections(displaySnapshot, pointsFor) : undefined,
+    [displaySnapshot, pointsFor]);
   // TJ 2026-11-16: Out players' projections, display only (greyed, never counted), from the same display snapshot.
   const injuredFor = useMemo(() => rules.scoring.mode === "points" && displaySnapshot ? injuredOutPointsReader(displaySnapshot) : undefined, [rules.scoring.mode, displaySnapshot]);
   const injuredWeekOf = useCallback((playerId: string) => displaySnapshot && injuredFor ? injuredOutWeek(displaySnapshot, playerId, injuredFor) : null, [displaySnapshot, injuredFor]);
@@ -1145,12 +1166,12 @@ export default function RosterScheduleOptimizer() {
   };
   const chooseCandidate = (player: PlanningPlayer) => {
     selectPlayer(player.id);
-    if (rosterIds.has(player.id) || !["free_agent", "manager_available", "waivers"].includes(player.availability)) return;
+    if (readOnlySaved || !guardPlanSelection() || rosterIds.has(player.id) || !["free_agent", "manager_available", "waivers"].includes(player.availability)) return;
     // Same deadline as a card's "now" move, so the add stays legal on later reads. Puck drops are only known from a
     // complete schedule; without one, keep the one-minute lead.
     const now = new Date().toISOString();
-    const at = (snapshot?.evidence.schedule?.completeness === "complete"
-      ? latestEquivalentActionAt({ context: { ...workspace.context, asOf: now }, games: snapshot.games, rules }) : null)
+    const at = (currentSnapshot?.evidence.schedule?.completeness === "complete"
+      ? latestEquivalentActionAt({ context: { ...workspace.context, asOf: now }, games: currentSnapshot.games, rules }) : null)
       ?? new Date(Date.parse(now) + 60_000).toISOString();
     const effectiveAt = acquisitionEffectiveAt({ context: workspace.context, rules }, player, at);
     if (!effectiveAt) {
@@ -1171,13 +1192,17 @@ export default function RosterScheduleOptimizer() {
     const sameContext = () => accountSaveRequest.current === request && userId === providerRef.current.userId && contextIdentity === workspaceContextKey(providerRef.current.context);
     setAccountSave({ ...request, state: "busy", text: "Saving to account…" });
     try {
-      if (snapshot && workspaceContextKey(snapshot.context) !== contextIdentity) throw new Error("Provider context changed. Refresh this workspace before saving.");
-      // A statistical reload advances evaluation time, not workspace identity or provider observation clocks.
-      const submittedWorkspace = snapshot ? { ...workspace, context: { ...workspace.context, asOf: snapshot.context.asOf } } : workspace;
+      if (currentSnapshot && workspaceContextKey(currentSnapshot.context) !== contextIdentity) throw new Error("Provider context changed. Refresh this workspace before saving.");
       const headers = await authHeaders();
       if (!sameContext()) return;
+      const originalPositions = currentSnapshot && withoutCachedPositions(currentSnapshot);
+      const snapshotToSave = originalPositions && planningIsExpired() ? capacityPlanningSnapshot(originalPositions) : originalPositions;
+      // A statistical reload advances evaluation time, not workspace identity or provider observation clocks.
+      const submittedWorkspace = snapshotToSave ? { ...workspace, context: { ...workspace.context, asOf: snapshotToSave.context.asOf } } : workspace;
       const suffix = backup ? `?preservation=write&receipt=${encodeURIComponent(backup.remote.receiptId)}` : "";
-      const response = await trackedFetch(`/api/v1/roster-schedule-optimizer/workspace${suffix}`, { method: "PUT", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(packPlanningSnapshots({ workspace: submittedWorkspace, snapshot, expectedVersion: account?.version ?? null })) });
+      const input = { workspace: submittedWorkspace, snapshot: snapshotToSave, expectedVersion: account?.version ?? null };
+      const serialized = backup ? { body: JSON.stringify(packPlanningSnapshots(input)), reloadsSharedForecasts: false } : prepareAccountWorkspaceSave(input);
+      const response = await trackedFetch(`/api/v1/roster-schedule-optimizer/workspace${suffix}`, { method: "PUT", headers: { ...headers, "Content-Type": "application/json" }, body: serialized.body });
       const body = unpackPlanningSnapshots(await response.json()); if (!sameContext()) return;
       if (response.status === 409) throw new Error("Another device saved this workspace. Your local plan is intact; review the other version before saving again.");
       if (!response.ok) throw new Error(requestErrorMessage(body.error, "Account save failed."));
@@ -1186,7 +1211,9 @@ export default function RosterScheduleOptimizer() {
           || body.data?.version !== (account?.version ?? 0) + 1) { uncertainRequest.current = true; throw new Error("Protected save acknowledgement does not match the admitted writer."); }
         await preservationRequest("ack", backup, { version: String(body.data.version) });
       }
-      setAccount(body.data as AccountRecord); setAccountSave({ ...request, state: "success", text: JSON.stringify(workspaceRef.current) === JSON.stringify(workspace) ? "Saved to account." : "Submitted inputs saved to account. Newer local changes still need saving." });
+      const savedMessage = JSON.stringify(workspaceRef.current) === JSON.stringify(workspace) ? "Saved to account." : "Submitted inputs saved to account. Newer local changes still need saving.";
+      setAccount(body.data as AccountRecord); setAccountSave({ ...request, state: "success",
+        text: serialized.reloadsSharedForecasts ? `${savedMessage} ${SHARED_FORECAST_SAVE_NOTE}` : savedMessage });
     } catch (error) { if (sameContext()) { setAccountSave({ ...request, state: "error", text: message(error) }); if (backup) preservationFailure(error); } }
     finally { if (accountSaveRequest.current === request) accountSaveRequest.current = null; }
   };
@@ -1262,9 +1289,9 @@ export default function RosterScheduleOptimizer() {
     {snapshot && result && !scheduleComplete && <div className={styles.notice} role="status">Some team schedules for these dates aren&apos;t confirmed yet, so a few game counts are estimates.</div>}
     {data && !loadingData && !data.games.length && <div className={styles.notice}>No regular-season games were found in the shared schedule for these dates.</div>}
     {rangeTooLong && <div className={styles.notice} role="alert">Planning range must be at most 367 days.</div>}{(notice || planningError) && <div className={styles.notice} role="status">{notice || planningError}</div>}{loadingData && <div className={styles.notice} role="status">Loading schedule and forecasts…</div>}
-    {activeProposal?.issues.length ? <div className={styles.notice} role="status">Provider refresh found {activeProposal.issues.length} item(s) to review. Selected moves were kept. {activeProposal.issues.map((issue, index) => <span key={`${issue.stepId}-${index}`}>{issue.message} </span>)}{activeProposal.suggestedSteps && <button disabled={readOnlySaved} onClick={() => { const steps = activeProposal.suggestedSteps; if (!steps) return; editIntent((intent) => ({ ...intent, steps })); setProposal(null); }}>Accept suggested repair</button>}</div> : null}
+    {activeProposal?.issues.length ? <div className={styles.notice} role="status">Provider refresh found {activeProposal.issues.length} item(s) to review. Selected moves were kept. {activeProposal.issues.map((issue, index) => <span key={`${issue.stepId}-${index}`}>{issue.message} </span>)}{activeProposal.suggestedSteps && <button disabled={readOnlySaved || !!expiredPlanning} onClick={() => { const steps = activeProposal.suggestedSteps; if (!steps || !guardPlanSelection()) return; editIntent((intent) => ({ ...intent, steps })); setProposal(null); }}>Accept suggested repair</button>}</div> : null}
     {accessError && <div className={styles.notice} role="alert">{accessError} <button type="button" disabled={checkingAccess || networkSuspended || planHeld} onClick={() => setAccessCheckRevision(value => value + 1)}>{checkingAccess ? "Checking access…" : "Retry access check"}</button></div>}
-    {healthItems.length || capabilities?.diagnostics?.length ? <details className={styles.dataHealth}><summary><strong>Data health</strong><span>{healthItems.length ? `${healthItems.length} ${healthItems.length === 1 ? "item" : "items"} to review` : "No items to review"} · {partialProviderInputs ? "Planning uses partial provider inputs" : "Provider inputs complete"}</span></summary><ul>{healthItems.map((limitation, index) => <li key={index}>{limitation}{limitation === timeZoneItem && <> <button type="button" onClick={() => confirmTimeZone(true)}>Confirm {workspace.context.timeZone}</button></>}{confirmableNote(limitation) && <> <button type="button" onClick={() => confirmRuleNote(limitation)}>Confirm</button></>}</li>)}</ul>{capabilities?.diagnostics?.length ? <details><summary>Provider diagnostics</summary><ul>{capabilities.diagnostics.map((line, index) => <li key={index}>{line}</li>)}</ul></details> : null}</details> : null}{(viewingSaved || (workspace.context.provider !== "manual" && !canSync)) && <div className={styles.notice}>{readOnlySaved || workspace.roster.length ? "Saved inputs are read-only and may be stale." : accessError ? "Provider refresh is disabled until access can be verified." : checkingAccess && user?.id ? "Checking access for provider synchronization…" : user?.id ? PROVIDER_SYNC_UPSELL + " Your account connection is unchanged." : "Sign in to check access for provider synchronization."} <button aria-describedby={!snapshot && !workspace.roster.length ? "rso-manual-continuation-reason" : undefined} disabled={!snapshot && !workspace.roster.length} onClick={() => { history.current = []; setViewingSaved(false); setWorkspace((current) => { const recovered = snapshot ? retainProviderInputs(current, snapshot) : current; return { ...recovered, managerRuleOverrides: {}, rules: { ...recovered.rules, periods: recovered.rules.periods.map((period) => period.source === "provider" ? { ...period, remaining: null, source: "unknown" as const } : period), goalieMinimum: { ...recovered.rules.goalieMinimum, credited: null } }, context: { ...recovered.context, provider: "manual", leagueId: "manual", teamId: "manual", asOf: new Date().toISOString() } }; }); }}>Continue manually</button>{!snapshot && !workspace.roster.length && <small id="rso-manual-continuation-reason"> No snapshot or roster inputs to continue from. Select Manual to start a plan.</small>}</div>}
+    {healthItems.length || capabilities?.diagnostics?.length ? <details className={styles.dataHealth}><summary><strong>Data health</strong><span>{healthItems.length ? `${healthItems.length} ${healthItems.length === 1 ? "item" : "items"} to review` : "No items to review"} · {partialProviderInputs ? "Planning uses partial provider inputs" : "Provider inputs complete"}</span></summary><ul>{healthItems.map((limitation, index) => <li key={index}>{limitation}{limitation === timeZoneItem && <> <button type="button" onClick={() => confirmTimeZone(true)}>Confirm {workspace.context.timeZone}</button></>}{confirmableNote(limitation) && <> <button type="button" onClick={() => confirmRuleNote(limitation)}>Confirm</button></>}</li>)}</ul>{capabilities?.diagnostics?.length ? <details><summary>Provider diagnostics</summary><ul>{capabilities.diagnostics.map((line, index) => <li key={index}>{line}</li>)}</ul></details> : null}</details> : null}{(viewingSaved || (workspace.context.provider !== "manual" && !canSync)) && <div className={styles.notice}>{readOnlySaved || workspace.roster.length ? "Saved inputs are read-only and may be stale." : accessError ? "Provider refresh is disabled until access can be verified." : checkingAccess && user?.id ? "Checking access for provider synchronization…" : user?.id ? PROVIDER_SYNC_UPSELL + " Your account connection is unchanged." : "Sign in to check access for provider synchronization."} <button aria-describedby={!continuationSnapshot && !workspace.roster.length ? "rso-manual-continuation-reason" : undefined} disabled={!continuationSnapshot && !workspace.roster.length} onClick={() => { history.current = []; setViewingSaved(false); setWorkspace((current) => { const recovered = continuationSnapshot ? retainProviderInputs(current, continuationSnapshot) : current; return { ...recovered, managerRuleOverrides: {}, rules: { ...recovered.rules, periods: recovered.rules.periods.map((period) => period.source === "provider" ? { ...period, remaining: null, source: "unknown" as const } : period), goalieMinimum: { ...recovered.rules.goalieMinimum, credited: null } }, context: { ...recovered.context, provider: "manual", leagueId: "manual", teamId: "manual", asOf: new Date().toISOString() } }; }); }}>Continue manually</button>{!continuationSnapshot && !workspace.roster.length && <small id="rso-manual-continuation-reason"> No snapshot or roster inputs to continue from. Select Manual to start a plan.</small>}</div>}
     {supplemented?.conflicts.length ? <div className={styles.notice} role="status">Provider inputs changed. Manager inputs were kept for review: {supplemented.conflicts.join(" ")}</div> : null}
     </div></div>
       <div className={styles.commandActions} role="group" aria-label="Workspace actions"><button onClick={undo} disabled={Boolean(undoUnavailable)} aria-describedby={undoUnavailable ? "rso-undo-reason" : undefined}>Undo</button>{undoUnavailable && <small id="rso-undo-reason" className={styles.scheduleSrOnly}>{undoUnavailable}</small>}<button className={styles.matchupToggle} disabled={planHeld} onClick={() => setTab(tab === "matchup" ? "candidates" : "matchup")}>{tab === "matchup" ? "Candidates" : "Matchup"}</button>{account?.snapshot && <button disabled={planHeld} onClick={() => { dateRangeOrigin.current = "restored"; setWorkspace(account.workspace); setViewingSaved(true); }}>View account save</button>}{access?.capabilities.includes("rso_account_save") && !readOnlySaved && <button className={styles.primaryAction} onClick={() => void saveAccount()} disabled={saveBusy} aria-busy={saveBusy} aria-describedby="rso-account-save-status">Save to account{saveBusy && <span aria-hidden="true"> · Saving…</span>}</button>}</div>
@@ -1274,15 +1301,16 @@ export default function RosterScheduleOptimizer() {
         <button className={styles.commandControl} aria-controls="rso-planning-setup" aria-expanded={setupExpanded} onClick={() => setSetupExpanded(value => !value)}><strong>Planning preferences</strong><small>Goalies: {workspace.intent.goalieCoverage === "cover" ? "Cover minimum" : "Accept risk"} · {workspace.intent.goalieWindow}</small></button>
         <button className={styles.commandControl} onClick={() => reachInput("candidates", "#rso-candidate-search")}><strong>Filters &amp; options</strong><small>Availability · teams · positions</small></button>
         {!viewingSaved && (workspace.context.provider === "manual" || usingRetainedRoster) && <>
-      <button disabled={!hydrated || loadingData || networkSuspended} onClick={() => setScheduleReadRevision({ contextKey, token: crypto.randomUUID() })}>Reload schedule data</button>
+      <button disabled={!hydrated || loadingData || networkSuspended} onClick={reloadSharedInputs}>Reload schedule data</button>
       
     </>}
         {!viewingSaved && connectedInput && <>
-      <button disabled={!hydrated || loadingData || networkSuspended} onClick={() => setScheduleReadRevision({ contextKey, token: crypto.randomUUID() })}>Reload shared forecasts</button>
+      <button disabled={!hydrated || loadingData || networkSuspended} onClick={reloadSharedInputs}>Reload shared forecasts</button>
       
     </>}
       </div></details>
     </header>
+    {expiredPlanningNotice && <div className={styles.notice} role="status">{expiredPlanningNotice}{!viewingSaved && <button type="button" disabled={loadingData || networkSuspended || planHeld} onClick={reloadSharedInputs}>Reload projections</button>}</div>}
     <fieldset id="rso-planning-setup" className={`${styles.controls} ${setupExpanded ? styles.controlsExpanded : ""}`} aria-label="Planning setup" disabled={readOnlySaved}>
       <label>Source<select value={workspace.context.provider} onChange={(event) => { edit((current) => ({ ...current, context: { ...current.context, provider: event.target.value as PlanningWorkspace["context"]["provider"] } })); setConnected(null); }}><option value="manual">Manual</option><option value="yahoo">Yahoo{!access?.capabilities.includes("rso_sync") ? " saved view" : ""}</option><option value="fantrax">Fantrax{!access?.capabilities.includes("rso_sync") ? " saved view" : ""}</option></select></label>
       <label>Season<input type="number" value={workspace.context.seasonId} onChange={(event) => edit((current) => ({ ...current, context: { ...current.context, seasonId: Number(event.target.value) } }))} /></label>
@@ -1333,8 +1361,8 @@ export default function RosterScheduleOptimizer() {
         <details id="rso-rule-settings" className={styles.settings}><summary>League rules and scoring</summary><p>Check these against your league settings.</p><p>Provider facts and manager inputs keep their sources. Saved confirmations are reused until the relevant settings change.</p>{inputQuestions(inputIssues)}<AcquisitionRules rules={rules} startDate={workspace.context.startDate} endDate={workspace.context.endDate} timeZone={workspace.context.timeZone} updateRules={updateRules} /><div className={styles.settingsGrid}><label>Lineup mode<select value={rules.lineupMode} onChange={(event) => updateRules((rules) => ({ ...rules, lineupMode: event.target.value as LeagueRules["lineupMode"] }))}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="unsupported">Other / unknown</option></select></label><label>Scoring<select value={rules.scoring.mode} onChange={(event) => updateRules((rules) => ({ ...rules, scoring: { ...rules.scoring, mode: event.target.value as LeagueRules["scoring"]["mode"] } }))}><option value="points">Points</option><option value="categories">Categories</option></select></label><label>Goalie minimum<input type="number" min="0" value={rules.goalieMinimum.required ?? ""} onChange={(event) => updateRules((rules) => ({ ...rules, goalieMinimum: { ...rules.goalieMinimum, required: event.target.value ? Number(event.target.value) : null } }))} /></label><label>Goalie credited<input type="number" min="0" value={rules.goalieMinimum.credited ?? ""} onChange={(event) => updateRules((rules) => ({ ...rules, goalieMinimum: { ...rules.goalieMinimum, credited: event.target.value ? Number(event.target.value) : null } }))} /></label>{Object.entries(rules.rosterSlots).map(([slot, count]) => <label key={slot}>{slot}<input type="number" min="0" value={count} onChange={(event) => updateRules((rules) => ({ ...rules, rosterSlots: { ...rules.rosterSlots, [slot]: Number(event.target.value) } }))} /></label>)}</div></details><ExtraRules rules={rules} startDate={workspace.context.startDate} endDate={workspace.context.endDate} timeZone={workspace.context.timeZone} updateRules={updateRules} showAcquisitionRules={() => reachInput("roster", "#rso-acquisition-rules select")} />{workspace.context.provider === "manual" && <ManualLocks workspace={workspace} players={players} edit={edit} />}
       </div><div className={styles.rosterSummary} aria-label="Week summary"><section className={styles.metrics} aria-label="Plan summary"><Metric label="Active games" value={result ? `${number(result.selected.activeGames)}${utilizationCapacity ? ` / ${utilizationCapacity}` : ""}` : "—"} detail={result && utilizationCapacity ? `${Math.round(100 * result.selected.activeGames / utilizationCapacity)}% of slots used` : "Starts in active slots"} /><Metric label="Bench games" value={number(result?.selected.benchGames)} detail={result?.selected.scheduledGames ? `${Math.round(100 * result.selected.benchGames / result.selected.scheduledGames)}% on bench` : "Games on bench"} /><Metric label={rules.scoring.mode === "categories" ? "Category outcomes" : "Projected points"} value={tally?.value ?? number(result?.selected.projectedValue ?? result?.selected.knownComparison?.knownValue)} detail={tally?.detail ?? incompleteTotalDetail(result?.selected) ?? (result?.selected.projectedValue == null ? "No projections" : "Active games only")}
       note={unknownDropNote(result?.selected, result?.baseline, nameOf) ?? (result?.selected.selectionMethod === "schedule_capacity" ? `Lineup by schedule capacity${result.selected.projectedValue == null ? "" : "; totals priced from approved projections"}` : null)} /></section><div className={styles.summaryFoot} hidden={roster.length === 0}>{goalieMinimum ? <button className={styles.goalieChip} onClick={() => reachInput("roster", "#rso-rule-settings > summary")} title="Goalie starts so far this week / league minimum">Goalie starts {result?.selected.goalie.credited ?? "?"}/{goalieMinimum}</button> : null}{result && rules.scoring.mode !== "categories" && <div className={styles.comparison} aria-label="Lineup comparison"><span>Compare</span><p data-selected={result.selected.objective === "agp"}>Most starts <b>{number(result.noMoveAgp.activeGames)} GP · {number(result.noMoveAgp.projectedValue)} pts</b></p><p data-selected={result.selected.objective === "outcome"}>Best projected points <b>{number(result.noMoveOutcome.activeGames)} GP · {number(result.noMoveOutcome.projectedValue)} pts</b></p></div>}</div></div></section>
-      <section className={`${styles.panel} ${styles.itineraryPanel} ${tab === "itinerary" ? styles.mobileActive : ""}`} aria-label="Week"><div className={styles.panelHead}><h2 id="rso-itinerary-heading" tabIndex={-1}><span className={styles.panelNumber} aria-hidden="true">2</span>{desktop ? "Optimized Week" : "Week"}</h2><span className={styles.panelSub}>{planningLoading ? "Updating…" : !result ? "Waiting for roster and schedule" : rules.scoring.mode === "categories" ? "Category lineup · tradeoffs need your call" : "Best lineup for each day"}</span>{rules.scoring.mode === "points" && <div className={styles.objectiveSwitch} role="group" aria-label="Lineup goal"><button aria-pressed={result?.selected.objective === "agp"} disabled={(readOnlySaved && !accessOnlyLock) || !result} title={goalReadOnly ?? undefined} aria-describedby={goalReadOnly ? "rso-goal-reason" : undefined} onClick={() => chooseGoal("agp")}><span className={styles.headLong}>Most starts</span><span className={styles.headShort} aria-hidden="true">Starts</span></button><button aria-pressed={result?.selected.objective === "outcome"} disabled={(readOnlySaved && !accessOnlyLock) || !pointsGoalAvailable} title={pointsGoalUnavailable ?? undefined} aria-describedby={pointsGoalUnavailable ? "rso-goal-reason" : undefined} onClick={() => chooseGoal("outcome")}><span className={styles.headLong}>Best projected points</span><span className={styles.headShort} aria-hidden="true">Points</span></button>{pointsGoalUnavailable && <small id="rso-goal-reason" className={styles.scheduleSrOnly}>{pointsGoalUnavailable}</small>}</div>}{goalFallback && <p className={styles.planFromNote} role="status">{goalFallback}</p>}<button className={styles.optimizeButton} aria-pressed={optimizeOpen} onClick={() => { setTab("itinerary"); setPlanTab(false); setShowLineup(true); setLineupView("position"); setOptimizeOpen(true); setOptimizeRuns(count => count + 1); }}><span className={styles.headLong}>Optimize lineup</span><span className={styles.headShort} aria-hidden="true">Optimize</span></button><div className={styles.viewSwitch} role="group" aria-label="Schedule view"><button aria-pressed={!planTab && showLineup && lineupView === "position"} onClick={() => { setPlanTab(false); setShowLineup(true); setLineupView("position"); }}><ViewLabel icon="position" full="By position" short="Position" tiny="Pos" /></button><button aria-pressed={!planTab && showLineup && lineupView === "player"} aria-label={categoryComparisonAvailable ? "Show category lineup comparison" : "Show lineup by player"} onClick={() => { setPlanTab(false); setShowLineup(true); setLineupView("player"); }}><ViewLabel icon="player" full="By player" short="Player" tiny="Player" /></button><button aria-pressed={!planTab && !showLineup} aria-label="Streaming itinerary" onClick={() => { setPlanTab(false); setShowLineup(false); }}><ViewLabel icon="streaming" full="Streaming" short="Streaming" tiny="Stream" /></button><button aria-pressed={planTab} onClick={() => setPlanTab(true)}><ViewLabel icon="details" full="Plan details" short="Details" tiny="Details" /></button></div></div>{optimizeOpen && rules.acquisitionTiming === "unknown" && <OptimizeLineup readOnly={readOnlySaved} setTiming={(timing) => updateRules((rules) => ({ ...rules, acquisitionTiming: timing }))} />}<div className={`${styles.panelBody} ${showLineup && !planTab ? styles.lineupBody : ""}`}>{!planTab && <>{roster.length === 0 && workspace.context.provider === "manual" && <div className={styles.emptyRoster}><strong>Add your roster to plan the week</strong><span>Find players or paste names; the lineup grid fills in as you add them.</span><button type="button" onClick={() => { setTab("roster"); requestAnimationFrame(() => document.getElementById("rso-roster-input")?.focus()); }}>Add or import roster</button></div>}{partialWeek && <p className={styles.planFromNote} role="status">Planning from {dateLabel(planStart)}; earlier days are greyed and left out. <button type="button" disabled={readOnlySaved || planHeld} aria-describedby="rso-full-week-detail" onClick={planFullWeek}>Full week</button><small id="rso-full-week-detail">{fullWeekStart === today ? `Full week plans from today (${dateLabel(today)}): days already played keep their recorded lineups and can't be re-planned.` : `Full week plans from ${dateLabel(fullWeekStart)}, the week's first day.`}</small></p>}<StreamingItinerary dropFacts={id => dropFactsFor(id).detail} defaultOpen={false} onReviewRules={() => reachInput("roster", "#rso-rule-settings > summary")} plan={result?.streaming} dates={weekDates} from={planStart} through={rangeEnd} today={today} nameOf={nameOf} teamOf={(id) => players.find((player) => player.id === id)?.teamAbbreviation ?? null} selectDisabled={selectionUnavailable()} confirm={acquisitionQuestions} onSelect={(steps) => { editIntent((intent) => ({ ...intent, steps: steps.map((step) => ({ ...step, dependsOn: [...step.dependsOn] })) })); setActionFeedback({ key: accountKey, userId: user?.id, intentRevision: workspace.intent.revision + 1, text: "Streaming plan selected. Confirm roster changes with your provider." }); }} />{!showLineup && <div className={styles.dateStrip} role="group" aria-label="Choose a date">{plannableDates.map((date) => <button key={date} className={focusedDate === date ? styles.selectedDate : ""} onClick={() => focusDate(date)}><span className={styles.headLong}>{dateLabel(date)}</span><span className={styles.headShort} aria-hidden="true">{dateLabel(date).replace(/,? [A-Z][a-z]{2} /, " ")}</span></button>)}</div>}{!showLineup && <div className={styles.dateSummary}><strong>{focusedDate ? dateLabel(focusedDate) : "Choose valid dates"}</strong><span>{assignments.filter((assignment) => assignment.date === focusedDate).length} planned starts · {new Set(snapshot?.games.filter((game) => game.date === focusedDate && game.status !== "cancelled" && game.status !== "postponed").map((game) => game.id) ?? []).size} NHL games</span></div>}{!showLineup && <StreamingGrid dates={weekDates} planFrom={planFrom} assignments={assignments} games={snapshot?.games ?? []} players={players} steps={workspace.intent.steps} timeZone={workspace.context.timeZone} />}{showLineup && lineupView === "position" && <SlotWeekGrid dates={weekDates} planFrom={planFrom} slots={activeSlots} assignments={assignments} games={snapshot?.games ?? []} players={players} roster={roster} forecasts={result?.selected.forecastInputs} pointsFor={pointsFor} injuredFor={injuredFor} focusedDate={focusedDate} onSelectPlayer={selectPlayer} animationToken={optimizeRuns} today={today} benchCapacity={slotExpansion.benchCapacity} pastLineups={snapshot?.pastLineups} />}{showLineup && lineupView === "player" && focusedDate && <CompactSchedule admittedSnapshot={displaySnapshot} key={contextKey} snapshot={snapshot} roster={roster} rules={rules} players={players} assignments={assignments} intent={workspace.intent} dates={plannableDates} date={focusedDate} today={today} ready={Boolean(result)} selectDate={focusDate} selectPlayer={selectPlayer} benchOpen={benchOpen} onBenchChange={setBenchOpen} contributions={contributions} planFrom={planFrom} />}</>}<section id="rso-plan-details" className={styles.planView} hidden={!planTab} aria-label="Plan details"><ForecastEvidence forecasts={result?.selected.forecastInputs} scoring={rules.scoring} nameOf={nameOf} timeZone={workspace.context.timeZone} label="Selected lineup" /><CategoryGains baseline={result?.baseline} plan={result?.selected} scoring={rules.scoring} label="Selected plan" reviewed={actionableInputsReady} snapshot={snapshot} /><div className={styles.itineraryLegs}><h3>Selected steps</h3><p aria-label="Planned adds">Planned adds: {workspace.intent.steps.filter((step) => step.type === "add").length} · {acquisitionDetail(rules, snapshot?.acquisitionEvidence)}</p>{workspace.intent.steps.length > 0 && <p className={styles.limitation}>{nextSelectedStep && <><strong>Next selected action: {nextSelectedStep.type.toUpperCase()} {nameOf(nextSelectedStep.playerId)}</strong> · {actionTime(nextSelectedStep.at, workspace.context.timeZone)}. </>}{nextSelectedReview}</p>}{workspace.intent.steps.length ? workspace.intent.steps.map((step) => <SelectedStep key={step.id} step={step} name={nameOf(step.playerId)} dropName={step.dropPlayerId ? nameOf(step.dropPlayerId) : null} prerequisites={step.dependsOn.map(id => { const prior = workspace.intent.steps.find(item => item.id === id); return prior ? `${prior.type.toUpperCase()} ${nameOf(prior.playerId)}` : "Unresolved prerequisite"; })} timeZone={workspace.context.timeZone} rules={rules} readOnly={readOnlySaved} continuation={result?.noClaimContinuations?.find((row) => row.claimStepId === step.id)?.evaluation.activeGames} update={(patch) => editIntent((intent) => ({ ...intent, steps: intent.steps.map((item) => item.id === step.id ? { ...item, ...patch } : item) }))} remove={() => editIntent((intent) => ({ ...intent, steps: intent.steps.filter((item) => item.id !== step.id) }))} setNotice={setNotice} />) : <p>No acquisition selected. The no-move lineup is the comparison.</p>}</div>{<BenchDecisions decisions={result?.selected.recommendation?.exclusions} nameOf={nameOf} date={focusedDate} />}{result?.selected.limitations.filter(limit => /conditional ability|baseline estimates/i.test(limit)).map(limit => <p key={limit} className={styles.limitation}>{limit}</p>)}{result?.search.limitations.length ? <p className={styles.limitation}>{result.search.limitations.join(" ")}</p> : null}</section></div></section>
-      <section {...readOnlyInert} className={`${styles.panel} ${styles.candidatePanel} ${tab === "matchup" ? styles.desktopHidden : ""} ${tab === "candidates" ? styles.mobileActive : ""}`} aria-label="Candidates and detail"><div className={styles.panelHead}><h2><span className={styles.panelNumber} aria-hidden="true">3</span>Best Fit Available</h2><label className={styles.headerShowCount}>Show<select value={workspace.intent.alternativeCount} onChange={(event) => editIntent((intent) => ({ ...intent, alternativeCount: Number(event.target.value) as PlanIntent["alternativeCount"] }))}><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label></div><div className={styles.panelBody}>{swapUnavailable && <div className={styles.confirmGate}><span id="rso-swap-reason">{swapUnavailable}</span>{acquisitionQuestions}</div>}{selectedPlayer && <div id="rso-player-detail" className={styles.detail} role="region" aria-label={`Player details for ${nameOf(selectedPlayer)}`} data-player-id={selectedPlayer} tabIndex={-1}><strong>{nameOf(selectedPlayer)}</strong><span>{players.find((player) => player.id === selectedPlayer)?.availability.replaceAll("_", " ") ?? "Unknown"}</span><label className={styles.check}><input type="checkbox" checked={workspace.intent.excludedPlayerIds.includes(selectedPlayer)} disabled={readOnlySaved} title={readOnlySaved ? "Saved inputs are read-only. Continue manually to change exclusions." : undefined} onChange={(event) => { const excluded = event.currentTarget.checked; editIntent((intent) => ({ ...intent, excludedPlayerIds: excluded ? [...intent.excludedPlayerIds.filter(id => id !== selectedPlayer), selectedPlayer] : intent.excludedPlayerIds.filter(id => id !== selectedPlayer) })); }} />Exclude from suggestions</label>{workspace.intent.excludedPlayerIds.includes(selectedPlayer) && <span>Excluded from suggestions</span>}<span>{ownershipLabel(players.find((player) => player.id === selectedPlayer))}</span>{players.find((player) => player.id === selectedPlayer)?.form && <span className={styles.formChip}>{players.find((player) => player.id === selectedPlayer)!.form!.label} · {players.find((player) => player.id === selectedPlayer)!.form!.points} points / {players.find((player) => player.id === selectedPlayer)!.form!.games} games · forecast inclusion unknown</span>}{opponentDemandHint(snapshot, players.find((player) => player.id === selectedPlayer)) && <span className={styles.demandHint}>{opponentDemandHint(snapshot, players.find((player) => player.id === selectedPlayer))}</span>}{selectedManualCandidate && <ManualPlayerInputs key={`${user?.id ?? "guest"}:${accountKey}:${selectedManualCandidate.id}`} player={selectedManualCandidate} edit={edit} />}</div>}<CandidateBrowser emptyRoster={roster.length === 0} preferredSort={result?.selected.objective === "agp" ? "schedule" : "points"} searchQuery={candidateSearch} changeSearch={setCandidateSearch} calendar={calendar} key={`${user?.id ?? "guest"}:${accountKey}`} players={players} rosterIds={rosterIds} alternativeCount={workspace.intent.alternativeCount} onAlternativeCount={(count) => editIntent((intent) => ({ ...intent, alternativeCount: count }))} projectionsLoaded={Boolean(displaySnapshot?.forecasts.length)} snapshot={planningSnapshot} injuredWeekOf={injuredWeekOf} executionOptions={executionOptions} intent={workspace.intent} fits={result?.scheduleFits} manual={workspace.context.provider === "manual"} select={selectPlayer} add={chooseCandidate} canSelectPlan={!swapUnavailable} selectPlanReasonId={swapUnavailable ? "rso-swap-reason" : undefined} selectPlan={steps => { editIntent(intent => ({ ...intent, steps: steps.map(step => ({ ...step, dependsOn: [...step.dependsOn] })) })); setActionFeedback({ key: accountKey, userId: user?.id, intentRevision: workspace.intent.revision + 1, text: "Compared plan selected. Confirm roster changes with your provider." }); }} markAvailable={player => edit(current => ({ ...current, manualPlayers: [...current.manualPlayers.filter(row => row.id !== player.id), { ...player, availability: "manager_available" }] }))} /><details className={styles.settings}><summary>Plan alternatives ({result?.alternatives.length ?? 0})</summary>{result?.alternatives.slice(0, workspace.intent.alternativeCount).map((alternative, index) => { const first = alternative.steps[0]; const planUnavailable = readOnlySaved ? "Saved inputs are read-only." : !first ? "This plan keeps the roster unchanged; there are no moves to select." : selectionUnavailable(alternative.steps.some(step => step.type === "add")) ? selectionUnavailable(alternative.steps.some(step => step.type === "add")) : !alternative.legal ? `Plan rule checks failed. ${alternative.limitations.join(" ")}` : !alternative.budgetVerified ? "Acquisition budget is unverified. Review acquisition periods and remaining moves." : null; return <div className={styles.alternative} key={index}><div><strong>{first ? alternative.steps.map((step) => `${step.type.toUpperCase()} ${nameOf(step.playerId)}${step.dropPlayerId ? ` · DROP ${nameOf(step.dropPlayerId)}` : ""}`).join(" → ") : "Hold roster"}</strong><small>{alternative.objective === "agp" ? "Starts objective" : rules.scoring.mode === "categories" ? "Category outcome analysis" : "Projected outcome objective"} · Gross games {grossAcquisitionGames(alternative.steps, snapshot)} · displaced {result?.baseline.assignments.filter((assignment) => !alternative.assignments.some((next) => next.date === assignment.date && next.playerId === assignment.playerId && next.gameId === assignment.gameId)).length ?? 0} · net active games {alternative.activeGames - (result?.baseline.activeGames ?? 0)} · {alternative.steps.filter((step) => step.type === "add").length} adds</small><small>{rules.scoring.mode === "points" && <>Contribution {result && comparablePointsDelta(alternative, result.baseline) != null ? number(comparablePointsDelta(alternative, result.baseline)) : "unavailable"} · </>}{actionableInputsReady && alternative.legal && alternative.budgetVerified ? "Rule checks passed" : "Needs review"}</small>{unknownDropNote(alternative, result?.baseline, nameOf) && <small>{unknownDropNote(alternative, result?.baseline, nameOf)}</small>}{alternative.recommendation?.mode === "schedule_capacity" && !alternative.recommendation.eligible && alternative.steps.some(step => step.dropPlayerId || step.type === "drop") && <small>Hypothetical schedule comparison only. Net fantasy points and drop cost are unknown; additional games do not establish a better roster.</small>}<CategoryGains baseline={result?.baseline} plan={alternative} scoring={rules.scoring} label={`Alternative ${index + 1}`} reviewed={actionableInputsReady} snapshot={snapshot} />{planUnavailable && <small id={`rso-plan-reason-${index}`}>{planUnavailable}</small>}</div><button disabled={Boolean(planUnavailable)} aria-describedby={planUnavailable ? `rso-plan-reason-${index}` : "rso-action-status"} onClick={() => { editIntent((intent) => ({ ...intent, steps: alternative.steps })); setActionFeedback({ key: accountKey, userId: user?.id, intentRevision: workspace.intent.revision + 1, text: `Alternative ${index + 1} selected. Confirm roster changes with your provider.` }); }}>Select plan</button></div>; })}</details></div></section>
+      <section className={`${styles.panel} ${styles.itineraryPanel} ${tab === "itinerary" ? styles.mobileActive : ""}`} aria-label="Week"><div className={styles.panelHead}><h2 id="rso-itinerary-heading" tabIndex={-1}><span className={styles.panelNumber} aria-hidden="true">2</span>{desktop ? "Optimized Week" : "Week"}</h2><span className={styles.panelSub}>{planningLoading ? "Updating…" : !result ? "Waiting for roster and schedule" : rules.scoring.mode === "categories" ? "Category lineup · tradeoffs need your call" : "Best lineup for each day"}</span>{rules.scoring.mode === "points" && <div className={styles.objectiveSwitch} role="group" aria-label="Lineup goal"><button aria-pressed={result?.selected.objective === "agp"} disabled={(readOnlySaved && !accessOnlyLock) || !result} title={goalReadOnly ?? undefined} aria-describedby={goalReadOnly ? "rso-goal-reason" : undefined} onClick={() => chooseGoal("agp")}><span className={styles.headLong}>Most starts</span><span className={styles.headShort} aria-hidden="true">Starts</span></button><button aria-pressed={result?.selected.objective === "outcome"} disabled={(readOnlySaved && !accessOnlyLock) || !pointsGoalAvailable} title={pointsGoalUnavailable ?? undefined} aria-describedby={pointsGoalUnavailable ? "rso-goal-reason" : undefined} onClick={() => chooseGoal("outcome")}><span className={styles.headLong}>Best projected points</span><span className={styles.headShort} aria-hidden="true">Points</span></button>{pointsGoalUnavailable && <small id="rso-goal-reason" className={styles.scheduleSrOnly}>{pointsGoalUnavailable}</small>}</div>}{goalFallback && <p className={styles.planFromNote} role="status">{goalFallback}</p>}<button className={styles.optimizeButton} aria-pressed={optimizeOpen} onClick={() => { setTab("itinerary"); setPlanTab(false); setShowLineup(true); setLineupView("position"); setOptimizeOpen(true); setOptimizeRuns(count => count + 1); }}><span className={styles.headLong}>Optimize lineup</span><span className={styles.headShort} aria-hidden="true">Optimize</span></button><div className={styles.viewSwitch} role="group" aria-label="Schedule view"><button aria-pressed={!planTab && showLineup && lineupView === "position"} onClick={() => { setPlanTab(false); setShowLineup(true); setLineupView("position"); }}><ViewLabel icon="position" full="By position" short="Position" tiny="Pos" /></button><button aria-pressed={!planTab && showLineup && lineupView === "player"} aria-label={categoryComparisonAvailable ? "Show category lineup comparison" : "Show lineup by player"} onClick={() => { setPlanTab(false); setShowLineup(true); setLineupView("player"); }}><ViewLabel icon="player" full="By player" short="Player" tiny="Player" /></button><button aria-pressed={!planTab && !showLineup} aria-label="Streaming itinerary" onClick={() => { setPlanTab(false); setShowLineup(false); }}><ViewLabel icon="streaming" full="Streaming" short="Streaming" tiny="Stream" /></button><button aria-pressed={planTab} onClick={() => setPlanTab(true)}><ViewLabel icon="details" full="Plan details" short="Details" tiny="Details" /></button></div></div>{optimizeOpen && rules.acquisitionTiming === "unknown" && <OptimizeLineup readOnly={readOnlySaved} setTiming={(timing) => updateRules((rules) => ({ ...rules, acquisitionTiming: timing }))} />}<div className={`${styles.panelBody} ${showLineup && !planTab ? styles.lineupBody : ""}`}>{!planTab && <>{roster.length === 0 && workspace.context.provider === "manual" && <div className={styles.emptyRoster}><strong>Add your roster to plan the week</strong><span>Find players or paste names; the lineup grid fills in as you add them.</span><button type="button" onClick={() => { setTab("roster"); requestAnimationFrame(() => document.getElementById("rso-roster-input")?.focus()); }}>Add or import roster</button></div>}{partialWeek && <p className={styles.planFromNote} role="status">Planning from {dateLabel(planStart)}; earlier days are greyed and left out. <button type="button" disabled={readOnlySaved || planHeld} aria-describedby="rso-full-week-detail" onClick={planFullWeek}>Full week</button><small id="rso-full-week-detail">{fullWeekStart === today ? `Full week plans from today (${dateLabel(today)}): days already played keep their recorded lineups and can't be re-planned.` : `Full week plans from ${dateLabel(fullWeekStart)}, the week's first day.`}</small></p>}<StreamingItinerary dropFacts={id => dropFactsFor(id).detail} defaultOpen={false} onReviewRules={() => reachInput("roster", "#rso-rule-settings > summary")} plan={result?.streaming} dates={weekDates} from={planStart} through={rangeEnd} today={today} nameOf={nameOf} teamOf={(id) => players.find((player) => player.id === id)?.teamAbbreviation ?? null} selectDisabled={selectionUnavailable()} confirm={acquisitionQuestions} onSelect={(steps) => { if (!guardPlanSelection()) return; editIntent((intent) => ({ ...intent, steps: steps.map((step) => ({ ...step, dependsOn: [...step.dependsOn] })) })); setActionFeedback({ key: accountKey, userId: user?.id, intentRevision: workspace.intent.revision + 1, text: "Streaming plan selected. Confirm roster changes with your provider." }); }} />{!showLineup && <div className={styles.dateStrip} role="group" aria-label="Choose a date">{plannableDates.map((date) => <button key={date} className={focusedDate === date ? styles.selectedDate : ""} onClick={() => focusDate(date)}><span className={styles.headLong}>{dateLabel(date)}</span><span className={styles.headShort} aria-hidden="true">{dateLabel(date).replace(/,? [A-Z][a-z]{2} /, " ")}</span></button>)}</div>}{!showLineup && <div className={styles.dateSummary}><strong>{focusedDate ? dateLabel(focusedDate) : "Choose valid dates"}</strong><span>{assignments.filter((assignment) => assignment.date === focusedDate).length} planned starts · {new Set(snapshot?.games.filter((game) => game.date === focusedDate && game.status !== "cancelled" && game.status !== "postponed").map((game) => game.id) ?? []).size} NHL games</span></div>}{!showLineup && <StreamingGrid dates={weekDates} planFrom={planFrom} assignments={assignments} games={snapshot?.games ?? []} players={players} steps={workspace.intent.steps} timeZone={workspace.context.timeZone} />}{showLineup && lineupView === "position" && <SlotWeekGrid dates={weekDates} planFrom={planFrom} slots={activeSlots} assignments={assignments} games={snapshot?.games ?? []} players={players} roster={roster} forecasts={displaySnapshot?.forecasts} pointsFor={pointsFor} injuredFor={injuredFor} focusedDate={focusedDate} onSelectPlayer={selectPlayer} animationToken={optimizeRuns} today={today} benchCapacity={slotExpansion.benchCapacity} pastLineups={snapshot?.pastLineups} />}{showLineup && lineupView === "player" && focusedDate && <CompactSchedule admittedSnapshot={displaySnapshot} key={contextKey} snapshot={snapshot} roster={roster} rules={rules} players={players} assignments={assignments} intent={workspace.intent} dates={plannableDates} date={focusedDate} today={today} ready={Boolean(result)} selectDate={focusDate} selectPlayer={selectPlayer} benchOpen={benchOpen} onBenchChange={setBenchOpen} contributions={contributions} planFrom={planFrom} />}</>}<section id="rso-plan-details" className={styles.planView} hidden={!planTab} aria-label="Plan details"><ForecastEvidence forecasts={result?.selected.forecastInputs} scoring={rules.scoring} nameOf={nameOf} timeZone={workspace.context.timeZone} label="Selected lineup" /><CategoryGains baseline={result?.baseline} plan={result?.selected} scoring={rules.scoring} label="Selected plan" reviewed={actionableInputsReady} snapshot={snapshot} /><div className={styles.itineraryLegs}><h3>Selected steps</h3><p aria-label="Planned adds">Planned adds: {workspace.intent.steps.filter((step) => step.type === "add").length} · {acquisitionDetail(rules, snapshot?.acquisitionEvidence)}</p>{workspace.intent.steps.length > 0 && <p className={styles.limitation}>{nextSelectedStep && <><strong>Next selected action: {nextSelectedStep.type.toUpperCase()} {nameOf(nextSelectedStep.playerId)}</strong> · {actionTime(nextSelectedStep.at, workspace.context.timeZone)}. </>}{nextSelectedReview}</p>}{workspace.intent.steps.length ? workspace.intent.steps.map((step) => <SelectedStep key={step.id} step={step} name={nameOf(step.playerId)} dropName={step.dropPlayerId ? nameOf(step.dropPlayerId) : null} prerequisites={step.dependsOn.map(id => { const prior = workspace.intent.steps.find(item => item.id === id); return prior ? `${prior.type.toUpperCase()} ${nameOf(prior.playerId)}` : "Unresolved prerequisite"; })} timeZone={workspace.context.timeZone} rules={rules} readOnly={readOnlySaved} continuation={result?.noClaimContinuations?.find((row) => row.claimStepId === step.id)?.evaluation.activeGames} update={(patch) => editIntent((intent) => ({ ...intent, steps: intent.steps.map((item) => item.id === step.id ? { ...item, ...patch } : item) }))} remove={() => editIntent((intent) => ({ ...intent, steps: intent.steps.filter((item) => item.id !== step.id) }))} setNotice={setNotice} />) : <p>No acquisition selected. The no-move lineup is the comparison.</p>}</div>{<BenchDecisions decisions={result?.selected.recommendation?.exclusions} nameOf={nameOf} date={focusedDate} />}{result?.selected.limitations.filter(limit => /conditional ability|baseline estimates/i.test(limit)).map(limit => <p key={limit} className={styles.limitation}>{limit}</p>)}{result?.search.limitations.length ? <p className={styles.limitation}>{result.search.limitations.join(" ")}</p> : null}</section></div></section>
+      <section {...(planHeld ? readOnlyInert : {})} className={`${styles.panel} ${styles.candidatePanel} ${tab === "matchup" ? styles.desktopHidden : ""} ${tab === "candidates" ? styles.mobileActive : ""}`} aria-label="Candidates and detail"><div className={styles.panelHead}><h2><span className={styles.panelNumber} aria-hidden="true">3</span>Best Fit Available</h2><label className={styles.headerShowCount}>Show<select disabled={readOnlySaved} value={workspace.intent.alternativeCount} onChange={(event) => editIntent((intent) => ({ ...intent, alternativeCount: Number(event.target.value) as PlanIntent["alternativeCount"] }))}><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label></div><div className={styles.panelBody}>{swapUnavailable && <div className={styles.confirmGate}><span id="rso-swap-reason">{swapUnavailable}</span>{acquisitionQuestions}</div>}{selectedPlayer && <div id="rso-player-detail" className={styles.detail} role="region" aria-label={`Player details for ${nameOf(selectedPlayer)}`} data-player-id={selectedPlayer} tabIndex={-1}><strong>{nameOf(selectedPlayer)}</strong><span>{players.find((player) => player.id === selectedPlayer)?.availability.replaceAll("_", " ") ?? "Unknown"}</span><label className={styles.check}><input type="checkbox" checked={workspace.intent.excludedPlayerIds.includes(selectedPlayer)} disabled={readOnlySaved} title={readOnlySaved ? "Saved inputs are read-only. Continue manually to change exclusions." : undefined} onChange={(event) => { const excluded = event.currentTarget.checked; editIntent((intent) => ({ ...intent, excludedPlayerIds: excluded ? [...intent.excludedPlayerIds.filter(id => id !== selectedPlayer), selectedPlayer] : intent.excludedPlayerIds.filter(id => id !== selectedPlayer) })); }} />Exclude from suggestions</label>{workspace.intent.excludedPlayerIds.includes(selectedPlayer) && <span>Excluded from suggestions</span>}<span>{ownershipLabel(players.find((player) => player.id === selectedPlayer))}</span>{players.find((player) => player.id === selectedPlayer)?.form && <span className={styles.formChip}>{players.find((player) => player.id === selectedPlayer)!.form!.label} · {players.find((player) => player.id === selectedPlayer)!.form!.points} points / {players.find((player) => player.id === selectedPlayer)!.form!.games} games · forecast inclusion unknown</span>}{opponentDemandHint(snapshot, players.find((player) => player.id === selectedPlayer)) && <span className={styles.demandHint}>{opponentDemandHint(snapshot, players.find((player) => player.id === selectedPlayer))}</span>}{selectedManualCandidate && <ManualPlayerInputs key={`${user?.id ?? "guest"}:${accountKey}:${selectedManualCandidate.id}`} player={selectedManualCandidate} edit={edit} />}</div>}<CandidateBrowser readOnly={readOnlySaved} emptyRoster={roster.length === 0} preferredSort={result?.selected.objective === "agp" ? "schedule" : "points"} searchQuery={candidateSearch} changeSearch={setCandidateSearch} calendar={calendar} key={`${user?.id ?? "guest"}:${accountKey}`} players={players} rosterIds={rosterIds} alternativeCount={workspace.intent.alternativeCount} onAlternativeCount={(count) => editIntent((intent) => ({ ...intent, alternativeCount: count }))} projections={playerProjections} projectionsLoaded={Boolean(displaySnapshot?.forecasts.length)} snapshot={planningSnapshot} injuredWeekOf={injuredWeekOf} executionOptions={executionOptions} intent={workspace.intent} fits={result?.scheduleFits} manual={workspace.context.provider === "manual"} select={selectPlayer} add={chooseCandidate} canSelectPlan={!swapUnavailable} planningExpired={!!expiredPlanning} selectPlanReasonId={swapUnavailable ? "rso-swap-reason" : undefined} selectPlan={steps => { if (!guardPlanSelection()) return; editIntent(intent => ({ ...intent, steps: steps.map(step => ({ ...step, dependsOn: [...step.dependsOn] })) })); setActionFeedback({ key: accountKey, userId: user?.id, intentRevision: workspace.intent.revision + 1, text: "Compared plan selected. Confirm roster changes with your provider." }); }} markAvailable={player => edit(current => ({ ...current, manualPlayers: [...current.manualPlayers.filter(row => row.id !== player.id), { ...player, availability: "manager_available" }] }))} /><details className={styles.settings}><summary>Plan alternatives ({result?.alternatives.length ?? 0})</summary>{result?.alternatives.slice(0, workspace.intent.alternativeCount).map((alternative, index) => { const first = alternative.steps[0]; const planUnavailable = readOnlySaved ? "Saved inputs are read-only." : !first ? "This plan keeps the roster unchanged; there are no moves to select." : selectionUnavailable(alternative.steps.some(step => step.type === "add")) ? selectionUnavailable(alternative.steps.some(step => step.type === "add")) : !alternative.legal ? `Plan rule checks failed. ${alternative.limitations.join(" ")}` : !alternative.budgetVerified ? "Acquisition budget is unverified. Review acquisition periods and remaining moves." : null; return <div className={styles.alternative} key={index}><div><strong>{first ? alternative.steps.map((step) => `${step.type.toUpperCase()} ${nameOf(step.playerId)}${step.dropPlayerId ? ` · DROP ${nameOf(step.dropPlayerId)}` : ""}`).join(" → ") : "Hold roster"}</strong><small>{alternative.objective === "agp" ? "Starts objective" : rules.scoring.mode === "categories" ? "Category outcome analysis" : "Projected outcome objective"} · Gross games {grossAcquisitionGames(alternative.steps, snapshot)} · displaced {result?.baseline.assignments.filter((assignment) => !alternative.assignments.some((next) => next.date === assignment.date && next.playerId === assignment.playerId && next.gameId === assignment.gameId)).length ?? 0} · net active games {alternative.activeGames - (result?.baseline.activeGames ?? 0)} · {alternative.steps.filter((step) => step.type === "add").length} adds</small><small>{rules.scoring.mode === "points" && <>Contribution {result && comparablePointsDelta(alternative, result.baseline) != null ? number(comparablePointsDelta(alternative, result.baseline)) : "unavailable"} · </>}{actionableInputsReady && alternative.legal && alternative.budgetVerified ? "Rule checks passed" : "Needs review"}</small>{unknownDropNote(alternative, result?.baseline, nameOf) && <small>{unknownDropNote(alternative, result?.baseline, nameOf)}</small>}{alternative.recommendation?.mode === "schedule_capacity" && !alternative.recommendation.eligible && alternative.steps.some(step => step.dropPlayerId || step.type === "drop") && <small>Hypothetical schedule comparison only. Net fantasy points and drop cost are unknown; additional games do not establish a better roster.</small>}<CategoryGains baseline={result?.baseline} plan={alternative} scoring={rules.scoring} label={`Alternative ${index + 1}`} reviewed={actionableInputsReady} snapshot={snapshot} />{planUnavailable && <small id={`rso-plan-reason-${index}`}>{planUnavailable}</small>}</div><button disabled={Boolean(planUnavailable)} aria-describedby={planUnavailable ? `rso-plan-reason-${index}` : "rso-action-status"} onClick={() => { if (!guardPlanSelection()) return; editIntent((intent) => ({ ...intent, steps: alternative.steps })); setActionFeedback({ key: accountKey, userId: user?.id, intentRevision: workspace.intent.revision + 1, text: `Alternative ${index + 1} selected. Confirm roster changes with your provider.` }); }}>Select plan</button></div>; })}</details></div></section>
       <section className={`${styles.panel} ${styles.matchupPanel} ${tab === "matchup" ? `${styles.desktopMatchup} ${styles.mobileActive}` : ""}`} aria-label="Matchup"><div className={styles.panelHead}><h2 id="rso-matchup-heading" tabIndex={-1}>Matchup</h2><span>{rules.scoring.mode}</span></div><div className={styles.panelBody}><p>{snapshot?.opponent ? "Opponent data present. Review category and goalie results below." : "Opponent inputs are missing. Matchup strategy is unavailable; schedule planning remains usable."}</p><div className={styles.compare}><strong>{rules.scoring.mode === "categories" ? "No-move category lineup" : "Optimized no move"} · {result?.baseline.objective === "outcome" ? "Outcome" : "Active games"}</strong><span>{number(result?.baseline.activeGames)} active · {number(result?.baseline.projectedValue)} projected</span><strong>Selected plan</strong><span>{number(result?.selected.activeGames)} active · {number(result?.selected.projectedValue)} projected</span></div>{result?.selected.categoryResults.map((category) => <div key={category.key} className={styles.categoryRow}><strong>{category.key}</strong><span>{number(category.own)} vs {number(category.opponent)}</span><span>{category.result}</span></div>)}<div className={styles.sensitivity}><h3>Plan sensitivity · provisional</h3>{sensitivity?.scenarios.map((scenario) => <div key={scenario.id}><span>{scenario.label}</span><span>{number(scenario.baseline)} → {number(scenario.candidate)} · Δ {number(scenario.difference)}</span></div>)}<p>{sensitivity?.direction === "sensitive" ? "Plan ranking changes across stress scenarios." : sensitivity?.direction === "unavailable" ? categoryComparisonAvailable ? "Overall category sensitivity is withheld; category tradeoffs need your choice." : "Full comparison unavailable with current forecast or opponent coverage." : "Fixed-lineup stress comparison only."} These are not win probabilities.</p></div><ForecastEvidence forecasts={result?.baseline.forecastInputs} scoring={rules.scoring} nameOf={nameOf} timeZone={workspace.context.timeZone} label={rules.scoring.mode === "categories" ? "No-move category lineup" : "Optimized no-move plan"} /><ForecastEvidence forecasts={result?.selected.forecastInputs} scoring={rules.scoring} nameOf={nameOf} timeZone={workspace.context.timeZone} label="Selected lineup" /><ForecastCoverage coverage={result?.selected.recommendation?.coverage} nameOf={nameOf} /><div {...readOnlyInert}><MatchupSetup workspace={workspace} edit={edit} /></div><h3>Goalie evidence</h3><p>Projected and confirmed upcoming starts do not count as credited minimum progress.</p><GoalieEvidence snapshot={snapshot} admittedSnapshot={displaySnapshot} goalieSplit={workspace.intent.goalieSplit} /><p>Credited: {number(result?.selected.goalie.credited)} · Confirmed upcoming: {number(result?.selected.goalie.confirmed)} · Projected: {number(result?.selected.goalie.projected)}</p>{Object.entries(snapshot?.evidence ?? {}).map(([source, evidence]) => <p key={source} className={styles.evidence}>{source}: {evidence.completeness}{evidence.limitations.length ? ` · ${evidence.limitations.join(" ")}` : ""}</p>)}{result?.selected.limitations.map((limit, index) => <p key={index} className={styles.limitation}>{limit}</p>)}</div></section>
     </div>
     <footer className={styles.workspaceFooter}><details className={styles.moreTools}><summary>More tools</summary>{healthStrip}{result && <details className={styles.settings}><summary>Why add/drop plans may be unavailable</summary>{result.search.limitations.filter(limit => /Add\/drop plans|Safe drop recommendations/.test(limit)).map(limit => <p key={limit}>{limit}</p>)}</details>}

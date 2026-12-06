@@ -7,9 +7,9 @@ import type { PlanningData, PlanningGame, PlanningPlayer, PlanningSnapshot } fro
 import { runHorizonFilter } from "lib/projections/releasedRunFence";
 import { goalieWinPopulations, STARTER_DECISION_SHARE, teamWinProbability } from "lib/projections/goalie/goalieOutcomes";
 import { buildGoalieCandidatesContract, type GoalieCandidateLine } from "lib/projections/goalie/goalieCandidates";
-import { buildForgeDailyBridgeForecasts, FORGE_DAILY_BRIDGE_BYTE_BUDGET, FORGE_DAILY_BRIDGE_EXPANDED_BYTE_BUDGET, FORGE_DAILY_BRIDGE_SEASON_RATED, FORGE_DAILY_BRIDGE_VERSION, FORGE_RESERVE_EXPANDED_BYTE_BUDGET, forgeBridgeTimingSummary, loadForgeDailyBridgeForecasts, opponentTilts, teamStrengthPriors, teamWinProbability as ledgerTeamWin, type ForgeBridgeTiming, type ForgeDailyBridgeInputs } from "./forgeDailyBridge";
+import { buildForgeDailyBridgeForecasts, FORGE_DAILY_BRIDGE_SEASON_RATED, FORGE_DAILY_BRIDGE_VERSION, forgeBridgeTimingSummary, loadForgeDailyBridgeForecasts, opponentTilts, teamStrengthPriors, teamWinProbability as ledgerTeamWin, type ForgeBridgeTiming, type ForgeDailyBridgeInputs } from "./forgeDailyBridge";
 import { league, now as weekNow, seasonId as weekSeasonId, type Shape } from "./forgeReservePayload.fixture";
-import { bridgeRunProofs, compactBridgeForecasts, expandBridgeForecasts, fitBridgeWire, jsonUtf8Bytes, packPlanningSnapshots, RESERVE_FORECAST_NOTES, reserveCodeOf, unpackPlanningSnapshots, type BridgeForecastWire } from "./bridgeForecastWire";
+import { bridgeRunProofs, compactBridgeForecasts, expandBridgeForecasts, packPlanningSnapshots, RESERVE_FORECAST_NOTES, reserveCodeOf, unpackPlanningSnapshots } from "./bridgeForecastWire";
 import { preservationJson } from "lib/rosterScheduleOptimizer/workspace";
 import { resolveDailyBoardEvidence, type BoardGoalieEvidence } from "lib/projections/dailyBoardEvidence";
 import { provenSnapshotRow, unprovenSnapshotRow } from "lib/projections/externalInputProof.fixtures";
@@ -530,13 +530,9 @@ describe("FORGE daily bridge", () => {
     });
   });
 
-  it("is empty with a plain reason when no run exists, and trims to the byte budget", () => {
+  it("is empty with a plain reason when no run exists", () => {
     expect(buildForgeDailyBridgeForecasts({ runs: [], skaters: [], goalies: [] }, players, games, now, 20262027, policy))
       .toEqual({ forecasts: [], teamWins: [], runProofs: [], limitations: [expect.stringContaining("no successful FORGE run")] });
-    // The budget counts compact wire bytes, the size the projections actually travel at.
-    const trimmed = buildForgeDailyBridgeForecasts(withGameTwo(inputs()), players, games, now, 20262027, policy, 1000);
-    expect(trimmed.forecasts.length).toBeGreaterThan(0);
-    expect(trimmed.limitations.at(-1)).toMatch(/trimmed to the first \d+ of 6 player-games/);
   });
 
   it("travels compactly and is rebuilt exactly, leaving anything it cannot rebuild as it is", () => {
@@ -580,13 +576,6 @@ describe("FORGE daily bridge", () => {
     const broken = JSON.parse(JSON.stringify(packPlanningSnapshots(save)));
     broken.snapshot.players = [];
     expect(() => unpackPlanningSnapshots(broken)).toThrow("could not be restored");
-  });
-
-  it("also caps the bytes projections take once rebuilt", () => {
-    const capped = buildForgeDailyBridgeForecasts(withGameTwo(inputs()), players, games, now, 20262027, policy, 1_000_000, 3000);
-    expect(capped.forecasts.length).toBeGreaterThan(0);
-    expect(JSON.stringify(capped.forecasts).length).toBeLessThanOrEqual(3000);
-    expect(capped.limitations.at(-1)).toMatch(/trimmed to the first \d+ of 6 player-games/);
   });
 
   describe("blank power-play heads", () => {
@@ -1106,116 +1095,7 @@ describe("FORGE daily bridge", () => {
     if (!expected.length) expect(result.limitations[0]).toContain("no successful FORGE run");
   });
 
-  describe("fitting the full response envelope in exact UTF-8 bytes", () => {
-    const jsonUtf8Bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
-    const wireOf = (rows: number, limitations = ["Interim FORGE projection."]): BridgeForecastWire => ({
-      version: "forge-daily-bridge-wire-v1", seasonId: 20262027, limitations,
-      runs: [["forge-daily-bridge-v1:r", "forge-daily-bridge-v1:r", "forge-daily-bridge-v1:abc", "2026-10-19T12:00:00.000Z", "2026-10-19T12:00:00.000Z"]],
-      rows: Array.from({ length: rows }, (_, index) => [`p${index}`, "2026020101", 0, "2026-10-20T23:00:00.000Z", { GOALS: 0.25, SHOTS: 2.5 }, null, false, null]) });
-    const envelopeWith = (metadata: unknown) => (wire: BridgeForecastWire | null) => ({ success: true, data: metadata, ...(wire ? { bridgeForecasts: wire } : {}) });
-    const rowsOnly = (wire: BridgeForecastWire) => wire.rows.reduce((sum, row) => sum + JSON.stringify(row).length + 1, 0);
-    const expectMaximalTrim = (wire: BridgeForecastWire, envelope: ReturnType<typeof envelopeWith>, budget: number) => {
-      const body = fitBridgeWire(wire, envelope, budget) as any;
-      expect(jsonUtf8Bytes(body)).toBeLessThanOrEqual(budget);
-      const kept = body.bridgeForecasts.rows.length;
-      expect(kept).toBeGreaterThan(0);
-      expect(body.bridgeForecasts.rows).toEqual(wire.rows.slice(0, kept));
-      expect(body.bridgeForecasts.limitations).toEqual([...wire.limitations,
-        `Interim projections were trimmed to the first ${kept} of ${wire.rows.length} player-games to fit the planning response; later games stay schedule-only.`]);
-      // One more row would not have fit.
-      const next = envelope({ ...wire, rows: wire.rows.slice(0, kept + 1), limitations: [...wire.limitations,
-        `Interim projections were trimmed to the first ${kept + 1} of ${wire.rows.length} player-games to fit the planning response; later games stay schedule-only.`] });
-      expect(jsonUtf8Bytes(next)).toBeGreaterThan(budget);
-      return body;
-    };
 
-    it("counts envelope metadata and wire limitations that a row-only tally leaves out", () => {
-      const wire = wireOf(60, Array.from({ length: 40 }, (_, index) => `Limitation ${index}: ${"metadata ".repeat(20)}`));
-      const envelope = envelopeWith({ evidence: { forge: { limitations: Array.from({ length: 50 }, () => "evidence ".repeat(20)) } } });
-      const budget = 20_000;
-      expect(rowsOnly(wire)).toBeLessThan(budget);
-      expect(jsonUtf8Bytes(envelope(wire))).toBeGreaterThan(budget);
-      expectMaximalTrim(wire, envelope, budget);
-    });
-
-    it("measures non-ASCII names in UTF-8 bytes, not string length", () => {
-      const wire = wireOf(80);
-      const envelope = envelopeWith({ players: Array.from({ length: 30 }, (_, index) => ({ id: String(index), name: "Žigmund Pálffy Ståhlberg Łukasz ".repeat(4) })) });
-      const budget = JSON.stringify(envelope(wire)).length;
-      expect(jsonUtf8Bytes(envelope(wire))).toBeGreaterThan(budget);
-      expectMaximalTrim(wire, envelope, budget);
-    });
-
-    it("keeps a full payload exactly at the limit and trims one byte past it", () => {
-      const wire = wireOf(100), envelope = envelopeWith({ players: [{ name: "Örjan Lindström" }] });
-      const exact = jsonUtf8Bytes(envelope(wire));
-      expect(fitBridgeWire(wire, envelope, exact)).toEqual(envelope(wire));
-      const body = expectMaximalTrim(wire, envelope, exact - 1);
-      expect(expandBridgeForecasts(body.bridgeForecasts, { players: [], games: [] })).toEqual([]);
-    });
-
-    const proofWire = (): BridgeForecastWire => {
-      const wire = wireOf(0);
-      wire.runs.push(["forge-daily-bridge-v1:r2", ...wire.runs[0].slice(1)] as BridgeForecastWire["runs"][number]);
-      wire.proofs = [
-        { runId: "r", basis: "captured_snapshot", releaseSha: null, closureSha256: null },
-        { runId: "r2", basis: "verified_producer_closure", releaseSha: "a".repeat(40), closureSha256: "b".repeat(64) },
-      ];
-      wire.rows = [
-        ["s1", "1", 0, "2026-10-20T23:00:00.000Z", { GOALS: 0.25 }, null, false, null],
-        ["s1", "2", 0, "2026-10-21T23:00:00.000Z", { GOALS: 0.25 }, null, false, null],
-        ["s2", "2", 1, "2026-10-21T23:00:00.000Z", { GOALS: 0.25 }, null, false, null],
-      ];
-      return wire;
-    };
-
-    it("drops the proof of a reserve-only run when trimming all reserves", () => {
-      const wire = proofWire(), envelope = envelopeWith({ name: "Åsa" });
-      wire.rows[2].push("skater:no_forge_line");
-      const keptRows = wire.rows.slice(0, 2);
-      const expected = {
-        ...wire, rows: keptRows, proofs: wire.proofs!.slice(0, 1),
-        limitations: [...wire.limitations,
-          "FORGE reserve lines for 1 player-games were withheld to fit the planning response, so players outside FORGE's projected lineups are not covered and a pickup search here is not complete."],
-      };
-      const budget = jsonUtf8Bytes(envelope(expected));
-      expect(jsonUtf8Bytes(envelope(wire))).toBeGreaterThan(budget);
-
-      const body = fitBridgeWire(wire, envelope, budget);
-      expect(body).toEqual(envelope(expected));
-      expect(jsonUtf8Bytes(body)).toBe(budget);
-      expect(expandBridgeForecasts(body?.bridgeForecasts, { players, games })).toEqual(
-        expandBridgeForecasts(expected, { players, games }),
-      );
-    });
-
-    it.each([true, false])("drops the proof of the later run at the exact UTF-8 prefix limit (keep earlier proof: %s)", keepEarlierProof => {
-      const wire = proofWire(), envelope = envelopeWith({ name: "Örjan Lindström" });
-      if (!keepEarlierProof) wire.proofs = wire.proofs!.slice(1);
-      const expected = {
-        ...wire, rows: wire.rows.slice(0, 2), proofs: keepEarlierProof ? wire.proofs!.slice(0, 1) : undefined,
-        limitations: [...wire.limitations,
-          "Interim projections were trimmed to the first 2 of 3 player-games to fit the planning response; later games stay schedule-only."],
-      };
-      const budget = jsonUtf8Bytes(envelope(expected));
-      expect(jsonUtf8Bytes(envelope(wire))).toBeGreaterThan(budget);
-
-      const body = fitBridgeWire(wire, envelope, budget);
-      expect(body).toEqual(envelope(expected));
-      expect(jsonUtf8Bytes(body)).toBe(budget);
-      expect(expandBridgeForecasts(body?.bridgeForecasts, { players, games })).toEqual(
-        expandBridgeForecasts(expected, { players, games }),
-      );
-    });
-
-    it("drops the bridge when no row fits, and rejects an envelope that cannot fit at all", () => {
-      const wire = wireOf(5), envelope = envelopeWith({ players: [{ name: "Ведерников" }] });
-      const bare = jsonUtf8Bytes(envelope(null));
-      expect(fitBridgeWire(wire, envelope, bare)).toEqual(envelope(null));
-      expect(fitBridgeWire(wire, envelope, bare - 1)).toBeNull();
-      expect(fitBridgeWire(null, envelope, bare - 1)).toBeNull();
-    });
-  });
 });
 
 describe("No FORGE line: labelled unknown (decisions 3, 47; supersedes TJ's option B 0)", () => {
@@ -1535,25 +1415,12 @@ describe("FORGE reserve lines in the bridge", () => {
     expect(confirmed.active.get("s2")).toBeCloseTo(16);
   });
 
-  it("round-trips reserve rows through the compact wire exactly, and withholds all of them together when they do not fit", () => {
+  it("round-trips reserve rows through the compact wire exactly", () => {
     const built = buildForgeDailyBridgeForecasts(reserveInputs(), [...players, g3], games, now, 20262027, policy);
     const { forecasts: left, wire } = compactBridgeForecasts(built.forecasts, { players: [...players, g3], games }, 20262027);
     expect(left).toEqual([]);
     expect(wire!.rows.filter(row => row.length === 9).length).toBe(built.forecasts.filter(row => reserveCodeOf(row)).length);
     expect(expandBridgeForecasts(wire, { players: [...players, g3], games })).toEqual(built.forecasts);
-    // A response budget that fits the lineup rows but not the reserves drops every reserve row, not the late games.
-    const envelope = (value: BridgeForecastWire | null) => ({ bridgeForecasts: value });
-    const lineupOnly = { ...wire!, rows: wire!.rows.filter(row => row.length !== 9) };
-    const fitted = fitBridgeWire(wire, envelope, JSON.stringify(envelope(lineupOnly)).length + 400)!;
-    expect(fitted.bridgeForecasts!.rows).toEqual(lineupOnly.rows);
-    expect(fitted.bridgeForecasts!.limitations.at(-1)).toMatch(/^FORGE reserve lines for \d+ player-games were withheld/);
-    // The same rule in the bridge's own transport budget.
-    const full = built.forecasts.reduce((sum, row) => sum + jsonUtf8Bytes(row) + 1, 0);
-    const lineupBytes = built.forecasts.filter(row => !reserveCodeOf(row)).reduce((sum, row) => sum + jsonUtf8Bytes(row) + 1, 0);
-    const tight = buildForgeDailyBridgeForecasts(reserveInputs(), [...players, g3], games, now, 20262027, policy, undefined, Math.floor((full + lineupBytes) / 2));
-    expect(tight.forecasts.some(row => reserveCodeOf(row))).toBe(false);
-    expect(tight.forecasts.length).toBe(built.forecasts.filter(row => !reserveCodeOf(row)).length);
-    expect(tight.limitations.find(text => /^FORGE reserve lines for \d+ player-games were withheld/.test(text))).toMatch(/; "no FORGE line" rows are withheld with them\.$/);
   });
 
   describe("a week of runs, one per date (FORGE_PROJECTION_DAYS_AHEAD = 6)", () => {
@@ -1577,17 +1444,13 @@ describe("FORGE reserve lines in the bridge", () => {
         goalies: inputs.goalies.map(row => ({ ...row, run_id: `run-${gameDate.get(row.game_id)}`, as_of_date: gameDate.get(row.game_id) })),
         reserves: withReserves ? perGame(inputs.reserves ?? []) : undefined };
       const result = buildForgeDailyBridgeForecasts(week, weekPlayers, weekGames, weekNow, weekSeasonId, forecastCalendarPolicy(days + 1));
-      const opportunities = (withReserves ? weekPlayers.filter(player => player.teamAbbreviation)
-        : weekPlayers.filter(player => player.teamAbbreviation && week.skaters.concat(week.goalies)
-          .some(row => (row.player_id ?? row.goalie_id) === player.nhlId)))
+      const opportunities = weekPlayers.filter(player => player.teamAbbreviation)
         .reduce((sum, player) => sum + weekGames.filter(game => game.teamAbbreviation === player.teamAbbreviation).length, 0);
-      return { result, dates, opportunities, weekPlayers, weekGames,
-        bytes: { wire: jsonUtf8Bytes(compactBridgeForecasts(result.forecasts, { players: weekPlayers, games: weekGames }, weekSeasonId).wire),
-          expanded: result.forecasts.reduce((sum, row) => sum + jsonUtf8Bytes(row) + 1, 0) } };
+      return { result, dates, opportunities, weekPlayers };
     }
 
     it.each([["typical", false], ["typical", true], ["maximal", false], ["maximal", true]] as const)(
-      "fits a %s week (reserve pass %s) inside the existing budgets with every game's exact line, no lineup line trimmed", (shape, withReserves) => {
+      "covers a %s week with every game's exact line and every rostered player (reserve pass: %s)", (shape, withReserves) => {
         const week = weekOfRuns(7, shape, withReserves);
         expect(week.dates).toHaveLength(7);
         // Lineup skaters and each game's projected starter get the exact line from their own date's run. Reserve lines
@@ -1598,18 +1461,10 @@ describe("FORGE reserve lines in the bridge", () => {
         expect(lineup.length).toBeGreaterThan(0);
         for (const row of lineup) expect(row.revisionId).toBe(`${FORGE_DAILY_BRIDGE_VERSION}:run-${row.issuedContext!.scheduledAt.slice(0, 10)}`);
         for (const row of week.result.forecasts) expect(row.revisionId >= `${FORGE_DAILY_BRIDGE_VERSION}:run-${row.issuedContext!.scheduledAt.slice(0, 10)}`).toBe(true);
-        // No lineup line is ever trimmed. Reserve lines are all or nothing (the existing rule): a maximal week with the
-        // pass on withholds all of them together, never the late games only.
-        expect(week.result.limitations.some(text => /trimmed/.test(text))).toBe(false);
-        const reservesWithheld = week.result.limitations.some(text => /^FORGE reserve lines for \d+ player-games were withheld/.test(text));
-        // "No FORGE line" zeros join the same all-or-nothing group, so a maximal week withholds them with the pass off too.
-        expect(reservesWithheld).toBe(shape === "maximal");
-        if (reservesWithheld) expect(week.result.forecasts.some(row => reserveCodeOf(row))).toBe(false);
+        expect(week.result.forecasts).toHaveLength(week.opportunities);
         const byDate = new Map<string, number>();
         for (const row of week.result.forecasts) byDate.set(row.issuedContext!.scheduledAt.slice(0, 10), (byDate.get(row.issuedContext!.scheduledAt.slice(0, 10)) ?? 0) + 1);
         expect([...byDate.keys()].sort()).toEqual(week.dates);
-        expect(week.bytes.wire).toBeLessThanOrEqual(FORGE_DAILY_BRIDGE_BYTE_BUDGET);
-        expect(week.bytes.expanded).toBeLessThanOrEqual(withReserves ? FORGE_RESERVE_EXPANDED_BYTE_BUDGET : FORGE_DAILY_BRIDGE_EXPANDED_BYTE_BUDGET);
       });
   });
 });

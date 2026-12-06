@@ -74,14 +74,24 @@ it("does not read for manual/paused or empty rosters and distinguishes a cache e
   expect(result.current.loading).toBe(false); expect(result.current.receipt).toBeNull();
   expect(fetch).toHaveBeenCalledOnce();
 });
-it("expires the admitted cache at the next source cycle and rechecks it once", async () => {
+it("keeps the mounted receipt across the next source cycle until an explicit shared reload", async () => {
   vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-14T08:39:59Z"));
-  const fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, receipt: receipt() }) })
+  const fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, receipt: { ...receipt(), status: "ready" } }) })
     .mockResolvedValue({ ok: true, json: async () => ({ success: true, receipt: { ...receipt(), expiresAt: "2026-10-15T08:40:00Z" } }) });
   vi.stubGlobal("fetch", fetch);
-  const { result } = renderHook(() => useYahooEligibility(20262027, ["9857"], true));
-  await act(async () => { await vi.advanceTimersByTimeAsync(0); }); expect(result.current.receipt).toBeTruthy();
+  const { result, rerender } = renderHook(({ token }) => useYahooEligibility(20262027, ["9857"], true, 0, token),
+    { initialProps: { token: null as string | null } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  const displayed = result.current.receipt;
+  expect(displayed?.expiresAt).toBe("2026-10-14T08:40:00Z");
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  act(() => document.dispatchEvent(new Event("visibilitychange")));
+  rerender({ token: null });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(result.current.receipt).toBe(displayed);
+  expect(result.current.loading).toBe(false);
+  rerender({ token: "reload-shared" });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   expect(fetch).toHaveBeenCalledTimes(2); expect(result.current.receipt?.expiresAt).toBe("2026-10-15T08:40:00Z");
 });
 it("rechecks a partial or failed source on a completed refresh rather than caching absence until tomorrow", async () => {

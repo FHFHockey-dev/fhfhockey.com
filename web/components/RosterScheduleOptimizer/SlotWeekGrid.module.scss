@@ -48,8 +48,6 @@ td[data-focused] .cellButton, td[data-focused] .cellBody, td[data-focused] .empt
 .opp { align-self: flex-start; padding: 0 4px; border-radius: s.$radius-small; background: v.$draft-input; color: s.$ink-muted; font-size: s.$text-micro; line-height: 14px; }
 .dust { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: v.$color-coral-500; }
 
-.reserve .row { grid-template-columns: 1fr; }
-.reserveList { padding: 6px 4px !important; color: s.$ink-muted; }
 .footer { color: s.$ink-muted; font: s.$text-xs v.$font-family-numbers; text-align: center !important; }
 .legend { margin: v.$space-xs 0 0; color: s.$ink-muted; font-size: s.$text-xs; line-height: 1.5; }
 .legend b { color: s.$good; }
@@ -108,10 +106,9 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 .injuryIcon { flex: none; }
 .grid [data-injured] { border-color: v.$color-coral-500; background: color-mix(in srgb, #{v.$color-coral-500} 16%, #{v.$draft-surface}); }
 .grid [data-injured][data-bench="idle"] { filter: none; opacity: .8; }
-// TJ 2026-11-16: Out keeps the red highlight and shows its projection greyed and struck through (not counted; the
-// tooltip says why); any other designation (day-to-day) still counts, so it gets an amber caution instead of red.
+// An Out player contributes zero. Day-to-day still counts and has an amber caution.
 .grid [data-injured][data-injury="caution"] { border-color: v.$warning-color; background: color-mix(in srgb, #{v.$warning-color} 10%, #{v.$draft-surface}); }
-.points[data-excluded] { border: 1px dashed color-mix(in srgb, #{v.$color-coral-500} 55%, transparent); background: transparent; color: s.$ink-muted; text-decoration: line-through; text-decoration-thickness: 1px; }
+.points[data-excluded] { border: 1px dashed color-mix(in srgb, #{v.$color-coral-500} 55%, transparent); background: transparent; color: s.$ink-muted; }
 
 .srOnly { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .headRow .corner { overflow: visible; }

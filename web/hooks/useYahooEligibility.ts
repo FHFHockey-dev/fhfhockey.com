@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { YahooEligibilityReceipt } from "lib/rosterScheduleOptimizer/yahooEligibility";
+import { yahooEligibilityCycle, type YahooEligibilityReceipt } from "lib/rosterScheduleOptimizer/yahooEligibility";
 const reads = new Map<string, Promise<YahooEligibilityReceipt>>();
 export const YAHOO_ELIGIBILITY_READ_LIMIT = 240;
 
@@ -27,33 +27,30 @@ async function readEligibility(season: number, ids: string[]): Promise<YahooElig
       : receipts.every(receipt => receipt.status === "error") ? "error" : "partial" };
 }
 
-export function useYahooEligibility(seasonId: number, playerIds: string[], enabled: boolean, refreshRevision = 0) {
+export function useYahooEligibility(seasonId: number, playerIds: string[], enabled: boolean, refreshRevision = 0, sharedRefreshToken: string | null = null) {
   const key = JSON.stringify([seasonId, [...new Set(playerIds)].sort()]);
   const [state, setState] = useState<{ key: string; receipt: YahooEligibilityReceipt | null; error: string | null } | null>(null);
-  const [cycle, setCycle] = useState(0);
   useEffect(() => {
     if (!enabled || !playerIds.length) return;
     let cancelled = false;
     const [season, ids] = JSON.parse(key) as [number, string[]];
-    let read = reads.get(key);
+    // Look up the current source cycle only when a new scope or explicit reload requests a read.
+    const readKey = JSON.stringify([key, yahooEligibilityCycle(new Date()).expiresAt]);
+    let read = reads.get(readKey);
     if (!read) {
       read = readEligibility(season, ids);
-      reads.set(key, read);
+      reads.set(readKey, read);
       const owned = read;
+      const evict = () => { if (reads.get(readKey) === owned) reads.delete(readKey); };
       void read.then(receipt => {
-        if (receipt.status !== "ready") { if (reads.get(key) === owned) reads.delete(key); return; }
-        const timer = setTimeout(() => { if (reads.get(key) === owned) reads.delete(key); }, Math.max(0, Date.parse(receipt.expiresAt) - Date.now()));
-      }, () => { if (reads.get(key) === owned) reads.delete(key); });
+        if (receipt.status === "ready") setTimeout(evict, Math.max(0, Date.parse(receipt.expiresAt) - Date.now()));
+        else evict();
+      }, evict);
     }
     void read.then(receipt => { if (!cancelled) setState({ key, receipt, error: null }); },
       () => { if (!cancelled) setState({ key, receipt: null, error: "Stored Yahoo positions unavailable; provider verification remains pending." }); });
     return () => { cancelled = true; };
-  }, [key, enabled, playerIds.length, cycle, refreshRevision]);
-  useEffect(() => {
-    if (!enabled || state?.key !== key || !state.receipt) return;
-    const timer = setTimeout(() => { reads.delete(key); setState(null); setCycle(value => value + 1); }, Math.max(0, Date.parse(state.receipt.expiresAt) - Date.now()));
-    return () => clearTimeout(timer);
-  }, [state, key, enabled]);
+  }, [key, enabled, playerIds.length, refreshRevision, sharedRefreshToken]);
   const current = enabled && state?.key === key ? state : null;
   return { receipt: current?.receipt ?? null, error: current?.error ?? null, loading: enabled && playerIds.length > 0 && !current };
 }

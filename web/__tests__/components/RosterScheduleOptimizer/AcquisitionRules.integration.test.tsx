@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PlanIntent, PlanningData, PlanningSnapshot, PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
 import { executeRosterPlanning } from "lib/rosterScheduleOptimizer/executionAdapter";
+import { createCurrentPlanningReadSession } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
 import { defaultWorkspace, readWorkspace, readWorkspaceHistory, writeWorkspace } from "lib/rosterScheduleOptimizer/workspace";
 
@@ -19,21 +20,34 @@ import RosterScheduleOptimizer from "components/RosterScheduleOptimizer/RosterSc
 
 const scrollDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
 type Packet = { snapshot: PlanningSnapshot; intent: PlanIntent; options?: Parameters<typeof executeRosterPlanning>[2];
-  candidateOptions?: Parameters<typeof executeRosterPlanning>[3] };
-// Runs the real worker body: one current read feeds the plan and its candidate comparisons.
+  candidateOptions?: Parameters<typeof executeRosterPlanning>[3]; requestId?: number };
+// Runs the real worker body: one current read feeds the plan and its candidate comparisons. Like the worker,
+// it keeps one read session, echoes each requestId and answers a cancel so the session's queue moves on.
 class LocalPlanningWorker {
   static packets: Array<{ packet: Packet }> = [];
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onerror: (() => void) | null = null;
   stopped = false;
+  private session = createCurrentPlanningReadSession();
+  private running = new Map<number, AbortController>();
   constructor(private url: URL) {}
-  postMessage(packet: Packet) {
-    const copied = structuredClone(packet);
+  postMessage(message: Packet | { cancelId: number }) {
+    if ("cancelId" in message) {
+      const controller = this.running.get(message.cancelId);
+      if (controller) { controller.abort(); this.onmessage?.({ data: { requestId: message.cancelId, cancelled: true } }); }
+      return;
+    }
+    const copied = structuredClone(message), { requestId } = copied, controller = new AbortController();
+    if (requestId !== undefined) this.running.set(requestId, controller);
     LocalPlanningWorker.packets.push({ packet: copied });
-    void executeRosterPlanning(copied.snapshot, copied.intent, copied.options, copied.candidateOptions)
-      .then(result => { if (!this.stopped) this.onmessage?.({ data: structuredClone(result) }); });
+    const reply = (data: unknown) => { if (!this.stopped && !controller.signal.aborted) this.onmessage?.({ data: structuredClone(data) }); };
+    void executeRosterPlanning(copied.snapshot, copied.intent, copied.options, copied.candidateOptions, controller.signal, undefined,
+      requestId === undefined ? undefined : this.session)
+      .then(result => reply(requestId === undefined ? result : { ...result, requestId }),
+        error => reply({ requestId, error: error instanceof Error ? error.message : "Planning failed." }))
+      .finally(() => { if (requestId !== undefined) this.running.delete(requestId); });
   }
-  terminate() { this.stopped = true; }
+  terminate() { this.stopped = true; this.session.close(); }
 }
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-04T12:00:00Z"));

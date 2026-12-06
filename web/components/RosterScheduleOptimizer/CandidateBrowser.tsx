@@ -1,10 +1,10 @@
-import type { CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
+import type { RosterPlanningOptions } from "hooks/useRosterPlanning";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useCandidateMetrics } from "hooks/useCandidateMetrics";
 import { normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
 import { candidateAlternativeForSort, candidatePlanForSort, type CandidateComparison, type CandidateDiagnostic, type CandidatePlan } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
 import type { PlanIntent, PlanningPlayer, PlanningResult, PlanningSnapshot, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
-import type { InjuredOutWeek } from "lib/rosterScheduleOptimizer/planning";
+import type { InjuredOutWeek, PlayerRangeProjection } from "lib/rosterScheduleOptimizer/planning";
 import { providerListsOut } from "lib/rosterScheduleOptimizer/retention";
 import { nextLocalMidnight, zonedMidnight } from "lib/rosterScheduleOptimizer/planningDates";
 import styles from "./RosterScheduleOptimizer.module.scss";
@@ -13,12 +13,13 @@ import CandidateCard from "./CandidateCard";
 import type { CanonicalSchedule } from "./canonicalSchedule";
 
 type Candidate = { player: PlanningPlayer; activeGames: number | null; points: number | null; activePoints: number | null;
+  projection?: PlayerRangeProjection;
   eligibilityKnown?: boolean; availabilityKnown?: boolean;
   plan?: CandidatePlan; comparison?: CandidateComparison;
   /** The best plan with a different drop (VORP S1): shown under the card, never ranked. */
   alternative?: CandidatePlan; diagnostic?: CandidateDiagnostic; upcomingGames?: number | null };
 type Props = {
-  executionOptions?: CurrentPlanningOptions;
+  executionOptions?: RosterPlanningOptions;
   /** Follows the lineup goal (most starts → schedule, best projected points → points); the manager can still switch. */
   preferredSort?: "points" | "schedule";
   searchQuery?: string;
@@ -30,6 +31,7 @@ type Props = {
   emptyRoster?: boolean;
   /** The current read's projections have arrived (the planning snapshot passed here never carries them for a manual roster). */
   projectionsLoaded?: boolean;
+  projections?: ReadonlyMap<string, PlayerRangeProjection>;
   /** Phones show the planner's alternatives count inside Filters (TJ 2026-11-23); the panel header keeps it on desktop. */
   alternativeCount?: 5 | 10 | 20;
   onAlternativeCount?: (count: 5 | 10 | 20) => void;
@@ -41,6 +43,8 @@ type Props = {
   add: (player: PlanningPlayer) => void;
   selectPlan?: (steps: PlanStep[]) => void;
   canSelectPlan?: boolean;
+  planningExpired?: boolean;
+  readOnly?: boolean;
   /** Element explaining why Preview swap is disabled. */
   selectPlanReasonId?: string;
   markAvailable: (player: PlanningPlayer) => void;
@@ -76,7 +80,7 @@ export function noAddsRemain(snapshot: PlanningSnapshot | null) {
   return periods.length > 0 && periods.every(period => period.source !== "unknown" && period.remaining !== null && Math.floor(period.remaining / cost) < 1);
 }
 
-export default function CandidateBrowser({ emptyRoster = false, projectionsLoaded, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, canSelectPlan, selectPlanReasonId, markAvailable, injuredWeekOf }: Props) {
+export default function CandidateBrowser({ readOnly = false, emptyRoster = false, projectionsLoaded, projections, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf }: Props) {
   const [view, setView] = useState<"team" | "all">("all");
   const [localQuery, setLocalQuery] = useState("");
   const query = searchQuery ?? localQuery;
@@ -96,7 +100,9 @@ export default function CandidateBrowser({ emptyRoster = false, projectionsLoade
   const [requested, setRequested] = useState<{ snapshotId: string | null; ids: string[] }>({ snapshotId: null, ids: [] });
   const requestedIds = requested.snapshotId === (snapshot?.id ?? null) ? requested.ids : [];
   const compare = (id: string) => setRequested({ snapshotId: snapshot?.id ?? null, ids: [...new Set([...requestedIds, id])] });
-  const { metrics, loading, error, retained } = useCandidateMetrics(snapshot, intent, requestedIds, executionOptions);
+  const { metrics, loading, error, retained, expired, isExpired } = useCandidateMetrics(snapshot, intent, requestedIds, executionOptions);
+  const actionsExpired = planningExpired || expired;
+  const expiredReasonId = expired && !planningExpired ? "rso-candidate-evidence-expired" : selectPlanReasonId;
   const goalieBoost = metrics?.goalieBoost === true;
   // Net Pts is a known-part total when the no-move lineup itself can't be priced in full (decision 132.1; TJ 2026-11-23).
   const pointsPartial = !categories && metrics?.baseline != null && metrics.baseline.projectedPoints === null;
@@ -121,9 +127,9 @@ export default function CandidateBrowser({ emptyRoster = false, projectionsLoade
         const statesKnown = teamGames.every(game => typeof game.gameState === "string" && game.gameState.trim().length > 0);
         const upcomingGames = calendar?.complete && clocksKnown && statesKnown && teamKnown && Number.isFinite(discoveryAsOf)
           ? teamGames.filter(game => Date.parse(game.startTimeUTC ?? "") > discoveryAsOf && !["LIVE", "CRIT", "OFF", "FINAL", "CNCL", "POST"].includes(game.gameState ?? "")).length : null;
-        return { player, eligibilityKnown, availabilityKnown, comparison, plan, alternative, diagnostic: diagnostics.get(player.id), upcomingGames, activeGames: plan?.netAGP ?? null, points: plan?.netPoints ?? null, activePoints: plan?.netPoints ?? null };
+        return { player, projection: projections?.get(player.id), eligibilityKnown, availabilityKnown, comparison, plan, alternative, diagnostic: diagnostics.get(player.id), upcomingGames, activeGames: plan?.netAGP ?? null, points: plan?.netPoints ?? null, activePoints: plan?.netPoints ?? null };
       });
-  }, [players, rosterIds, metrics, sort, categories, calendar, discoveryAsOf]);
+  }, [players, rosterIds, projections, metrics, sort, categories, calendar, discoveryAsOf]);
   const teams = [...new Set(candidates.map(row => row.player.teamAbbreviation).filter((value): value is string => Boolean(value)))].sort();
   const positions = [...new Set(candidates.flatMap(row => normalizeEligibility(row.player.eligiblePositions).positions))].sort();
   const filtered = candidates.filter(({ player }) => (!team || player.teamAbbreviation === team)
@@ -152,8 +158,10 @@ export default function CandidateBrowser({ emptyRoster = false, projectionsLoade
     const out = filtered.filter(row => providerListsOut(row.player)).length;
     if (out) unrankedReasons.push(`${out} player${out === 1 ? " is" : "s are"} listed out (IR or O), so ${out === 1 ? "his projection isn't" : "their projections aren't"} counted or ranked. Find one to see it greyed.`);
   }
+  const fullPoints = ({ projection }: Candidate) => projection && projection.knownGames === projection.games.length ? projection.total ?? -Infinity : -Infinity;
+  const poolOrder = (a: Candidate, b: Candidate) => (!categories && sort === "points" ? fullPoints(b) - fullPoints(a) : 0) || compareDiscovery(a, b);
   const compareGroups = (a: Candidate, b: Candidate) => a.activeGames !== null || a.activePoints !== null || b.activeGames !== null || b.activePoints !== null
-    ? compareCandidateFits(a, b, categories ? "schedule" : sort) : compareDiscovery(a, b);
+    ? compareCandidateFits(a, b, categories ? "schedule" : sort) : poolOrder(a, b);
   const grouped = [...new Set(filtered.map(row => row.player.teamAbbreviation ?? "Team unknown"))]
     .map(name => ({ name, rows: filtered.filter(row => (row.player.teamAbbreviation ?? "Team unknown") === name) }))
     .sort((a, b) => compareGroups([...a.rows].sort(compareGroups)[0], [...b.rows].sort(compareGroups)[0]) || a.name.localeCompare(b.name));
@@ -162,12 +170,14 @@ export default function CandidateBrowser({ emptyRoster = false, projectionsLoade
   const alternativeLine = (name: string, alternative: CandidatePlan) => <p className={styles.limitation} aria-label={`Alternative for ${name}`}>
     Alternative: {alternativeDrops(alternative).length ? `drop ${alternativeDrops(alternative).map(nameOf).join(", ")}` : "no drop"}
     {!categories && ` · Net Pts ${signed(alternative.netPoints)}${pointsPartial && alternative.netPoints !== null ? " (partial)" : ""}`} · Net AGP {signed(alternative.netAGP)}</p>;
-  const row = ({ player, plan, alternative, comparison, diagnostic, upcomingGames }: Candidate, index: number, ranked = true) => <Fragment key={player.id}><CandidateCard
+  const row = ({ player, projection, plan, alternative, comparison, diagnostic, upcomingGames }: Candidate, index: number, ranked = true) => <Fragment key={player.id}><CandidateCard
     player={player} rank={ranked ? index + 1 : null} calendar={calendar} upcomingGames={upcomingGames} plan={plan} comparison={comparison} snapshot={snapshot} categories={categories}
     diagnostic={diagnostic} evaluationState={loading ? "loading" : error ? "error" : !snapshot ? "no_snapshot" : "completed"}
     excluded={intent.excludedPlayerIds.includes(player.id)} nameOf={nameOf} players={players} goalieBoost={goalieBoost}
-    select={select} add={add} selectPlan={selectPlan} canSelectPlan={canSelectPlan} selectPlanReasonId={selectPlanReasonId} manual={manual} markAvailable={markAvailable} compare={compare}
-    injuredWeek={injuredWeekOf?.(player.id)} pointsPartial={pointsPartial} />
+    select={select} add={player => { if (!isExpired()) add(player); }}
+    selectPlan={selectPlan && (steps => { if (!isExpired()) selectPlan(steps); })}
+    canSelectPlan={canSelectPlan && !actionsExpired} selectPlanReasonId={expiredReasonId} actionsExpired={actionsExpired || readOnly} manual={manual && !readOnly} markAvailable={markAvailable} compare={compare}
+    projection={projection} injuredWeek={injuredWeekOf?.(player.id)} pointsPartial={pointsPartial} />
     {alternative && plan && (alternativeShown(plan, alternative, categories) ? alternativeLine(player.name, alternative)
       : <details className={cardStyles.otherDrop}><summary>Other drop</summary>{alternativeLine(player.name, alternative)}</details>)}</Fragment>;
   // A goalie minimum at risk lists goalie options that add expected starts first.
@@ -180,7 +190,7 @@ export default function CandidateBrowser({ emptyRoster = false, projectionsLoade
     const schedule = healthy.filter(item => item.activeGames !== null && (!pointsFirst || item.activePoints === null)).sort((a, b) => boosted(b) - boosted(a) || byFit(a, b));
     const ranked = new Set([...forecasted, ...schedule]);
     const unranked = rows.filter(item => !ranked.has(item))
-      .sort((a, b) => Number(providerListsOut(a.player)) - Number(providerListsOut(b.player)) || compareDiscovery(a, b));
+      .sort((a, b) => Number(providerListsOut(a.player)) - Number(providerListsOut(b.player)) || poolOrder(a, b));
     const visibleForecasted = forecasted.slice(0, limit);
     const visibleSchedule = schedule.slice(0, limit - visibleForecasted.length);
     const visibleUnranked = unranked.slice(0, limit - visibleForecasted.length - visibleSchedule.length);
@@ -200,7 +210,7 @@ export default function CandidateBrowser({ emptyRoster = false, projectionsLoade
         <label className={styles.field}>Find candidate<input id="rso-candidate-search" type="search" value={query} onChange={event => { setQuery(event.target.value); resetExpansion(); }} /></label>
         <label className={styles.field}>Team<select value={team} onChange={event => { setTeam(event.target.value); resetExpansion(); closePhoneFilters(); }}><option value="">All teams</option>{teams.map(value => <option key={value}>{value}</option>)}</select></label>
         <label className={styles.field}>Position<select value={position} onChange={event => { setPosition(event.target.value); resetExpansion(); closePhoneFilters(); }}><option value="">All positions</option>{positions.map(value => <option key={value}>{value}</option>)}</select></label>
-        {alternativeCount && onAlternativeCount && <label className={`${styles.field} ${styles.phoneOnly}`}>Plans to compare<select value={alternativeCount} onChange={event => onAlternativeCount(Number(event.target.value) as 5 | 10 | 20)}><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label>}
+        {alternativeCount && onAlternativeCount && <label className={`${styles.field} ${styles.phoneOnly}`}>Plans to compare<select disabled={readOnly} value={alternativeCount} onChange={event => onAlternativeCount(Number(event.target.value) as 5 | 10 | 20)}><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label>}
         <div className={styles.candidateViews} role="group" aria-label="Candidate views">
           <button aria-pressed={view === "team"} onClick={() => setView("team")}>By Team</button>
           <button aria-pressed={view === "all"} onClick={() => setView("all")}>All players</button>
@@ -209,6 +219,7 @@ export default function CandidateBrowser({ emptyRoster = false, projectionsLoade
       </details>
     </div>
     <div className={styles.candidateStatus}>
+      {expired && !planningExpired && <p id="rso-candidate-evidence-expired" className={styles.limitation} role="status">Candidate evidence expired. Reload before selecting moves.</p>}
       {categories && <p className={styles.limitation}>Ranked by more starts. Each card shows the category gains and losses for the whole swap.</p>}
       {goalieBoost && <p className={styles.limitation}>Your goalie minimum may be missed, so goalies who add starts are listed first.</p>}
       {retained && <p className={styles.limitation} role="status" aria-live="polite">Updating swaps for your protected players…</p>}

@@ -1,5 +1,13 @@
 import type { LeagueRules } from "./planningTypes";
 
+export function datesBetween(start: string, end: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) return [];
+  const first = Date.parse(`${start}T12:00:00Z`), last = Date.parse(`${end}T12:00:00Z`);
+  const dates: string[] = [];
+  for (let day = first; day <= last && dates.length < 367; day += 86_400_000) dates.push(new Date(day).toISOString().slice(0, 10));
+  return dates;
+}
+
 /** Resolve the existing independent lineup window in league-local time. */
 export function lineupPeriodAtDate(date: string, periods: LeagueRules["lineupPeriods"], zone: string) {
   const midnight = Date.parse(zonedMidnight(date, zone));

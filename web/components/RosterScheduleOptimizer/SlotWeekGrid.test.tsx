@@ -73,7 +73,7 @@ describe("SlotWeekGrid", () => {
     expect(screen.getByText("3 NHL")).toBeTruthy();
     expect(screen.getByText("0 NHL")).toBeTruthy();
     expect(screen.getByText("Crosby")).toBeTruthy();
-    expect(screen.getAllByText("@PHI")).toHaveLength(2);
+    expect(screen.getAllByText("@PHI")).toHaveLength(3);
     expect(screen.getAllByText("vsMTL")).toHaveLength(1);
     expect(screen.getAllByText("Empty")).toHaveLength(2);
     expect(screen.getAllByText("—").filter(node => !node.hasAttribute("aria-label"))).toHaveLength(3);
@@ -87,11 +87,16 @@ describe("SlotWeekGrid", () => {
     expect(screen.getByLabelText("Confirmed starter").textContent).toBe("✓");
     expect(screen.getAllByLabelText("Locked")).toHaveLength(1);
     expect(screen.getAllByText("2.3").length).toBeGreaterThan(0);
-    expect(screen.getByText(/Guy \(IR\)/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Hurt Guy, IR, has a game, 2026-10-19" })).toBeTruthy();
     expect(screen.getByText("3/3")).toBeTruthy();
     expect(screen.getByText("1/3")).toBeTruthy();
     // Point values carry a high/mid/low tier for the lineup that week.
-    expect(screen.getAllByText("2.3").every(node => ["high", "mid", "low"].includes(node.getAttribute("data-tier") ?? ""))).toBe(true);
+    const benchPoints = within(cells[0]).getByLabelText("Expected fantasy points: 2.3");
+    expect(benchPoints.hasAttribute("data-tier")).toBe(false);
+    const reservePoints = within(screen.getByRole("rowgroup", { name: "Reserve slots" })).getByLabelText("Expected fantasy points: 2.3");
+    expect(reservePoints.hasAttribute("data-tier")).toBe(false);
+    expect(screen.getAllByText("2.3").filter(node => node !== benchPoints && node !== reservePoints)
+      .every(node => ["high", "mid", "low"].includes(node.getAttribute("data-tier") ?? ""))).toBe(true);
     fireEvent.focus(screen.getByRole("button", { name: "About the lineup grid" }));
     expect(screen.getByText(/projected fantasy points for that game/)).toBeTruthy();
     expect(screen.getByText(/if-starts FP assumes a start/)).toBeTruthy();
@@ -153,7 +158,8 @@ describe("SlotWeekGrid", () => {
       // Later days wait, dimmed, in the current lineup: Crosby (C) and Jarry (G) hold slots on a night PIT doesn't play,
       // and Hughes sits greyed on the bench with no game.
       expect(document.querySelector('td[data-date="2026-10-20"][data-pending]')).toBeTruthy();
-      expect(screen.getAllByText("No game")).toHaveLength(3);
+      const activeOff = () => screen.queryAllByText("No game").filter(cell => !cell.closest('[aria-label="Reserve slots"]'));
+      expect(activeOff()).toHaveLength(3);
       expect(document.querySelector('td[data-date="2026-10-20"] [data-bench="idle"]')).toBeTruthy();
       act(() => { vi.advanceTimersByTime(280); });
       expect(document.querySelector('td[data-date="2026-10-19"][data-pulse]')).toBeTruthy();
@@ -161,7 +167,7 @@ describe("SlotWeekGrid", () => {
       expect(screen.getByText(/Optimizing Tue Oct 20/)).toBeTruthy();
       act(() => { vi.advanceTimersByTime(280); });
       // 10-20 settles: Suzuki takes the C slot and the idle chip is gone.
-      expect(screen.queryByText("No game")).toBeNull();
+      expect(activeOff()).toHaveLength(0);
       act(() => { vi.advanceTimersByTime(620); });
       expect(screen.queryByText(/Optimizing/)).toBeNull();
       expect(document.querySelector("[data-pending], [data-pulse]")).toBeNull();
@@ -186,7 +192,7 @@ describe("SlotWeekGrid", () => {
     expect(screen.getByRole("button", { name: /Nick Suzuki, C, 2026-10-19/ }).hasAttribute("data-injured")).toBe(false);
   });
 
-  it("shows an Out bench player's projection greyed and not counted, keeps day-to-day as a caution, and leaves the IR row as names", () => {
+  it("counts zero on Out bench and IR games, keeps their underlying projections, and counts day-to-day players", () => {
     // TJ 2026-11-16. Hughes (O) sits on the bench with a game; Hurt Guy (IR) is in the IR slot; Crosby is day-to-day.
     const out = (status: string, label: string) => ({ injury: { status, label, note: null } });
     const cast = [{ ...players[0], ...out("DTD", "Day-to-Day") }, players[1], { ...players[2], ...out("O", "Out") }, players[3], { ...players[4], ...out("IR", "Injured Reserve") }];
@@ -197,7 +203,8 @@ describe("SlotWeekGrid", () => {
       pointsFor={pointsFor} injuredFor={injuredFor} onSelectPlayer={vi.fn()} />);
     const hughes = screen.getByRole("button", { name: /Jack Hughes, bench, has a game, 2026-10-19, Injured · not counted while he's listed Out: 2\.9 projected points this game\. It counts again once he's cleared\./ });
     expect(hughes.getAttribute("data-injury")).toBe("out");
-    const value = within(hughes).getByText("2.9");
+    const value = within(hughes).getByText("0.0");
+    expect(value.title).toContain("2.9 projected points");
     expect(value.hasAttribute("data-excluded")).toBe(true);
     expect(value.hasAttribute("data-tier")).toBe(false);
     expect(within(hughes).queryByLabelText("Bench game")).toBeNull();
@@ -205,8 +212,8 @@ describe("SlotWeekGrid", () => {
     const crosby = screen.getByRole("button", { name: /Sidney Crosby, C, 2026-10-19/ });
     expect(crosby.getAttribute("data-injury")).toBe("caution");
     expect(within(crosby).getByText("3.0").getAttribute("data-tier")).toBe("high");
-    // Only Hughes's game: the IR-slot player shows no value (the legend sample stays in its closed tooltip).
-    expect(container.querySelectorAll("[data-excluded]")).toHaveLength(1);
-    expect(screen.getByText("Guy (IR)").textContent).toBe("Guy (IR)");
+    const reserve = screen.getByRole("button", { name: /Hurt Guy, IR, has a game, 2026-10-19/ });
+    expect(within(reserve).getByText("0.0").title).toContain("2.9 projected points");
+    expect(container.querySelectorAll("[data-excluded]")).toHaveLength(2);
   });
 });

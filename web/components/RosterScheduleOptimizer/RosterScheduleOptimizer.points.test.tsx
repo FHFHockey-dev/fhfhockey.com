@@ -15,7 +15,7 @@ vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async original =
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 const now = "2026-10-22T12:00:00.000Z";
-type Scenario = { weights?: Record<string, number>; goalie?: boolean; stats: StatLine; conditional?: StatLine; probability?: number | null; native?: boolean };
+type Scenario = { weights?: Record<string, number>; goalie?: boolean; stats: StatLine; conditional?: StatLine; probability?: number | null; native?: boolean; reserve?: boolean; benchStats?: StatLine; freeAgents?: boolean };
 async function mount(scenario: Scenario) {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(now)); vi.stubGlobal("Worker", undefined);
   const workspace = defaultWorkspace(new Date(now));
@@ -34,7 +34,7 @@ async function mount(scenario: Scenario) {
       rsoUsePolicy: { version: "rso-target-use-v1", revision: currentRsoUsePolicy().revision, bridgeRevisionIds: scenario.native ? [] : [revision] } } };
   const wire = { version: "forge-daily-bridge-wire-v1", seasonId: 20262027, limitations: ["Synthetic display fixture"],
     runs: [[revision, revision, scenario.native ? "unreviewed-native" : "forge-daily-bridge-v1:fixture", now, now]],
-    rows: [["7", "30", 0, "2026-10-24T00:00:00Z", scenario.stats, scenario.probability ?? null, false, scenario.conditional ?? null]] };
+    rows: [["7", "30", 0, "2026-10-24T00:00:00Z", scenario.stats, scenario.probability ?? null, false, scenario.conditional ?? null, ...(scenario.reserve ? ["skater:no_lineup_evidence"] : [])]] };
   workspace.context = { provider: "manual", seasonId: 20262027, leagueId: "fixture-league", teamId: "fixture-team",
     startDate: game.date, endDate: game.date, timeZone: "UTC", asOf: now };
   workspace.roster = [{ playerId: player.id, position: "active" }]; workspace.manualPlayers = [player];
@@ -43,6 +43,24 @@ async function mount(scenario: Scenario) {
     periods: [{ id: "p", start: now, end: "2026-10-25T00:00:00Z", remaining: 2, source: "manager" }],
     scoring: { mode: "points", weights: scenario.weights ?? (scenario.goalie ? { SAVES_GOALIE: 0.2 } : { GOALS: 3, ASSISTS: 2 }), categories: [] } };
   workspace.lockedAssignments = [{ date: game.date, playerId: player.id, slotId: scenario.goalie ? "G#1" : "C#1", source: "manager" }];
+  if (scenario.benchStats) {
+    const bench = { ...player, id: "8", nhlId: 88, name: "Benched player" };
+    data.players.push(bench);
+    wire.rows.push([bench.id, game.id, 0, "2026-10-24T00:00:00Z", scenario.benchStats, null, false, null]);
+    data.forecastManifest!.requiredOpportunities = data.forecastManifest!.forecastedOpportunities = 2;
+    workspace.manualPlayers.push(bench);
+    workspace.roster.push({ playerId: bench.id, position: "bench" });
+    workspace.rules.rosterSlots.BN = 1;
+  }
+  if (scenario.freeAgents) {
+    for (let i = 0; i < 25; i++) {
+      const candidate = { ...player, id: String(100 + i), nhlId: 1000 + i, name: `Free agent ${i}`,
+        availability: "free_agent" as const, eligibilityVerified: false };
+      data.players.push(candidate);
+      wire.rows.push([candidate.id, game.id, 0, "2026-10-24T00:00:00Z", { GOALS: i, ASSISTS: 0 }, null, false, null]);
+    }
+    data.forecastManifest!.requiredOpportunities = data.forecastManifest!.forecastedOpportunities = wire.rows.length;
+  }
   writeWorkspace(localStorage, workspace);
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith("/access")) return { ok: true, json: async () => ({ data: { eligible: false, capabilities: [] } }) } as Response;
@@ -55,11 +73,35 @@ async function mount(scenario: Scenario) {
   render(<RosterScheduleOptimizer />);
   fireEvent.click(screen.getByRole("button", { name: "By position" }));
   const cell = await screen.findByRole("button", { name: `Synthetic player, ${scenario.goalie ? "G" : "C"}, ${game.date}` });
-  await waitFor(() => expect(within(cell).getByLabelText(/Expected fantasy points:/)).toBeTruthy());
+  await waitFor(() => expect(within(cell).getByLabelText(/Expected fantasy points:|Fantasy points if dressed:/)).toBeTruthy());
   return { cell: within(cell), fetcher };
 }
 
 describe("RSO live grid points callback", () => {
+  it("shows individual projections across the entire free-agent pool before comparing or selecting anyone", async () => {
+    const { fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 0 }, freeAgents: true });
+    const browser = screen.getByRole("region", { name: "Candidate browser" });
+    fireEvent.click(within(browser).getByRole("button", { name: /By projected points/ }));
+    const top = await within(browser).findByRole("article", { name: "Free agent 24 compared acquisition" });
+    expect(within(top).getByLabelText("Projected fantasy points for the range").textContent).toContain("72.0");
+    expect(within(top).getByLabelText("Expected fantasy points: 72.0")).toBeTruthy();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search candidate players" }), { target: { value: "Free agent 0" } });
+    const last = within(browser).getByRole("article", { name: "Free agent 0 compared acquisition" });
+    expect(within(last).getByLabelText("Expected fantasy points: 0.0")).toBeTruthy();
+    expect(fetcher.mock.calls.filter(([url]) => url.includes("/data?"))).toHaveLength(1);
+  });
+  it("shows an admitted reserve projection after an injury clears, with participation still unknown", async () => {
+    const { cell } = await mount({ stats: { GOALS: null, ASSISTS: null }, conditional: { GOALS: 1, ASSISTS: 2 },
+      weights: { GOALS: 3, ASSISTS: 2 }, reserve: true });
+    expect(cell.getByLabelText("Fantasy points if dressed: 7.0")).toBeTruthy();
+    expect(cell.queryByLabelText("Expected fantasy points: 7.0")).toBeNull();
+  });
+
+  it("withholds a reserve estimate outside the admitted bridge", async () => {
+    const { cell } = await mount({ stats: { GOALS: null }, conditional: { GOALS: 1 }, weights: { GOALS: 3 }, reserve: true, native: true });
+    expect(cell.queryByLabelText(/Fantasy points if dressed/)).toBeNull();
+  });
+
   it.each(["WINS_GOALIE", "LOSSES_GOALIE", "GOALS_AGAINST_GOALIE", "SHOTS_AGAINST_GOALIE", "SAVES_GOALIE", "SHUTOUTS_GOALIE", "GAMES_STARTED"])(
     "does not require goalie-only weighted %s to complete a skater game", async key => {
       const { cell } = await mount({ stats: { GOALS: 1, ASSISTS: 2 }, weights: { GOALS: 3, ASSISTS: 2, [key]: -2 } });
@@ -69,6 +111,14 @@ describe("RSO live grid points callback", () => {
   it("renders complete FP from the current admitted read", async () => {
     const { cell, fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 2 } });
     expect(cell.getByLabelText("Expected fantasy points: 7.0")).toBeTruthy();
+    expect(fetcher.mock.calls.filter(([url]) => url.includes("/data?"))).toHaveLength(1);
+  });
+
+  it("displays an admitted bench game's own points alongside the selected starter", async () => {
+    const { cell, fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 2 }, benchStats: { GOALS: 2, ASSISTS: 2 } });
+    expect(cell.getByLabelText("Expected fantasy points: 7.0")).toBeTruthy();
+    const bench = screen.getByRole("button", { name: "Benched player, bench, has a game, 2026-10-23" });
+    expect(within(bench).getByLabelText("Expected fantasy points: 10.0")).toBeTruthy();
     expect(fetcher.mock.calls.filter(([url]) => url.includes("/data?"))).toHaveLength(1);
   });
 

@@ -128,8 +128,8 @@ const benchReceipt: NonNullable<BenchDecision["evidence"]> = { startDate: "2026-
 const rulesConfirm = () => within(document.getElementById("rso-rule-settings")!).getByRole("button", { name: "Confirm manual lineup settings" });
 afterEach(() => { cleanup(); window.localStorage.clear(); window.sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); fetchMock.mockClear(); authState.user = null; authState.teams = []; planningState.evaluate = null; planningState.metrics = undefined; });
 
-describe("active provider refresh scheduling", () => {
-  // Generic scheduler tests run at the diet-on 5-minute cadence; the diet-off stopgap has its own tests below.
+describe("connected provider refresh lifecycle", () => {
+  // Exercise both server cache configurations independently of the browser’s refresh policy.
   let dietBodies = false;
   beforeEach(() => { dietBodies = false; });
   const withDiet = async (response: Promise<unknown>) => {
@@ -213,6 +213,7 @@ describe("active provider refresh scheduling", () => {
       planningState.evaluate = (snapshot, intent) => { seen.push(intent.objective); return evaluate(snapshot, intent); };
       const view = setup(undefined, true, false, () => data, false, null, true);
       await advance();
+      const brokers = vi.mocked(yahooPlanningReadBroker).mock.calls.length;
       const compare = () => screen.getByLabelText("Lineup comparison");
       const selected = () => compare().querySelector("p[data-selected='true']")!.textContent;
       const matchup = () => screen.getByRole("region", { name: "Matchup" }).textContent ?? "";
@@ -231,6 +232,7 @@ describe("active provider refresh scheduling", () => {
         expect(storedObjective()).toBe(objective);
         expectPlan(objective);
       }
+      expect(vi.mocked(yahooPlanningReadBroker).mock.calls).toHaveLength(brokers);
       view.unmount();
       render(<RosterScheduleOptimizer />); // reload: saved on Most starts, then the same round trip
       await advance();
@@ -351,7 +353,7 @@ describe("active provider refresh scheduling", () => {
       await advance();
       expect(storedObjective()).toBe("outcome");
     });
-    it("an access-granted reload makes the same planning reads as before the goal unlock", async () => {
+    it("uses one authenticated planning read on reload and clears its election when access is lost", async () => {
       await realPlanner();
       const view = setup(undefined, true, false, () => data, false, null, true);
       await advance();
@@ -359,8 +361,23 @@ describe("active provider refresh scheduling", () => {
       const fetches = vi.mocked(fetch).mock.calls.length, brokers = vi.mocked(yahooPlanningReadBroker).mock.calls.length;
       render(<RosterScheduleOptimizer />);
       await advance();
-      // Baseline from HEAD 3ee9e7dea: two shared /data reads and two private Yahoo planning reads per reload.
+      // The adapter fixture serves both modes from /data; the broker counts authenticated reads.
       expect(vi.mocked(fetch).mock.calls.slice(fetches).filter(([url]) => String(url).includes("/data?")).length).toBe(2);
+      expect(vi.mocked(yahooPlanningReadBroker).mock.calls.length - brokers).toBe(1);
+      const previousFetch = vi.mocked(fetch).getMockImplementation()!;
+      let eligible = false;
+      vi.mocked(fetch).mockImplementation((url, init) => String(url).endsWith("/access")
+        ? Promise.resolve({ ok: true, json: async () => ({ data: { eligible, capabilities: eligible ? ["rso_sync"] : [] } }) } as Response)
+        : previousFetch(url, init));
+      const refresh = () => screen.getByRole("button", { name: "Refresh provider" }) as HTMLButtonElement;
+      await returned();
+      expect(refresh().disabled).toBe(true);
+      eligible = true;
+      await returned();
+      expect(refresh().disabled).toBe(false);
+      expect(vi.mocked(yahooPlanningReadBroker).mock.calls.length - brokers).toBe(1);
+      fireEvent.click(refresh());
+      await advance();
       expect(vi.mocked(yahooPlanningReadBroker).mock.calls.length - brokers).toBe(2);
     });
     it("with access locked and no usable projections, Most starts stays available and points stays blocked with the projection reason", async () => {
@@ -433,9 +450,13 @@ describe("active provider refresh scheduling", () => {
     expect(view.reads()).toBe(2);
   });
 
-  it("rechecks an expired catalog with one shared read while preserving provider state and saved intent", async () => {
+  it("retains the displayed plan after catalog expiry until one explicit shared read", async () => {
     const evaluated: PlanningSnapshot[] = [];
-    planningState.evaluate = (snapshot, intent) => { evaluated.push(snapshot); return planRoster(snapshot, intent); };
+    planningState.evaluate = (snapshot, intent) => {
+      evaluated.push(snapshot);
+      const result = planRoster(snapshot, intent);
+      return { ...result, selected: { ...result.selected, projectedValue: snapshot.baselineSources?.length ? 22 : null } };
+    };
     const rate = { kind: "baseline" as const, sourceId: "original-rate", policyVersion: "fixture", released: true,
       playerId: 1, nhlPlayerId: 1, seasonId: 20262027, teamId: 1, targetKey: "GOALS", unit: "count" as const,
       basis: "per_appearance" as const, mean: 1, participationIntegrated: false, cutoffAt: "2026-10-11T10:00:00Z",
@@ -445,12 +466,25 @@ describe("active provider refresh scheduling", () => {
     await advance();
     const saved = window.localStorage.getItem(activeKey()), calls = vi.mocked(fetch).mock.calls.length;
     expect(evaluated.at(-1)?.baselineSources).toEqual([rate]);
+    const summary = screen.getByRole("region", { name: "Plan summary" }).textContent;
+    expect(summary).toContain("Projected points22");
+    const brokers = vi.mocked(yahooPlanningReadBroker).mock.calls.length;
     await advance(1000);
+    expect(evaluated.at(-1)?.baselineSources).toEqual([rate]);
+    expect(screen.getByRole("region", { name: "Plan summary" }).textContent).toBe(summary);
+    const reload = screen.getByRole("button", { name: "Reload projections" });
+    expect(reload.closest('[role="status"]')?.textContent).toContain("Planning evidence expired. Refresh before selecting or following moves.");
+    expect(vi.mocked(fetch).mock.calls).toHaveLength(calls);
+    fireEvent.click(reload);
+    await advance();
     expect(evaluated.at(-1)?.context.asOf).toBe("2026-10-11T12:00:01.000Z");
     expect(evaluated.at(-1)?.baselineSources).toEqual([]);
+    expect(screen.getByRole("region", { name: "Plan summary" }).textContent).not.toContain("Projected points22");
+    expect(screen.queryByText("Planning evidence expired. Refresh before selecting or following moves.")).toBeNull();
     expect(view.snapshot.context.asOf).toBe("2026-10-11T12:00:00.000Z");
     expect(window.localStorage.getItem(activeKey())).toBe(saved);
     expect(vi.mocked(fetch).mock.calls).toHaveLength(calls + 1);
+    expect(vi.mocked(yahooPlanningReadBroker).mock.calls).toHaveLength(brokers);
     expect(view.reads()).toBe(1);
   });
 
@@ -481,6 +515,9 @@ describe("active provider refresh scheduling", () => {
     const saved = JSON.stringify(state.saved()), originalReads = sharedReads;
     failRead = true;
     await advance(1000);
+    expect(sharedReads).toBe(originalReads);
+    fireEvent.click(screen.getByRole("button", { name: "Reload projections" }));
+    await advance();
     expect(sharedReads).toBe(originalReads + 1);
     expect(evaluated.at(-1)?.baselineSources).toEqual([]);
     expect(evaluated.at(-1)?.forecasts).toEqual([]);
@@ -737,6 +774,52 @@ describe("active provider refresh scheduling", () => {
     expect(saveWorkspaceSchema.safeParse(submitted).success).toBe(true);
   });
 
+  it("saves an oversized connected workspace without changing the live pool or private forecast evidence", async () => {
+    const goalie = { ...player, id: "fhfh:2", nhlId: 2, name: "Fixture Goalie", playerClass: "goalie" as const,
+      eligiblePositions: ["G"], providerId: "fixture-provider-key", startingStatus: {
+        source: "yahoo" as const, date: "2026-10-11", isStarting: true, observedAt: "2026-10-11T12:00:00Z" } };
+    const candidates = Array.from({ length: 24 }, (_, index) => ({ ...player, id: `fhfh:${10 + index}`, nhlId: 10 + index, name: `Fixture player ${index}` }));
+    const players = [player, goalie, ...candidates];
+    const game = { id: "1", date: "2026-10-11", startsAt: "2026-10-11T23:00:00Z", teamAbbreviation: "CAR",
+      opponent: "NJD", home: true, status: "scheduled" as const };
+    const sharedLine: GameForecast = { playerId: player.id, gameId: game.id, stats: { GOALS: 1 }, startProbability: null,
+      confirmedStart: false, conditioning: "unconditional", revisionId: "shared-line", modelVersion: "fixture",
+      issuedAt: "2026-10-11T12:00:00Z", expiresAt: game.startsAt, limitations: [] };
+    const privateLine: GameForecast = { ...sharedLine, playerId: goalie.id, stats: { SAVES_GOALIE: 20 }, startProbability: 1,
+      confirmedStart: true, limitations: ["Yahoo lists Fixture Goalie as starting on 2026-10-11 (read 12:00 UTC); start chances for that game follow it."] };
+    const descriptions = Array.from({ length: 200 }, (_, index) => `${index} ${"forecast source detail ".repeat(40)}`);
+    const forecasts = [sharedLine, privateLine, ...candidates.map(candidate => ({ ...sharedLine, playerId: candidate.id, limitations: descriptions }))];
+    const evaluated: PlanningSnapshot[] = [];
+    planningState.evaluate = (snapshot, intent) => { evaluated.push(snapshot); return planRoster({ ...snapshot, forecasts: [] }, intent); };
+    const state = setup(async snapshot => {
+      snapshot.players = players; snapshot.games = [game]; snapshot.realized = { GOALS: 2 };
+      snapshot.evidence.roster = { source: "Yahoo fixture roster", asOf: snapshot.context.asOf,
+        seasonId: snapshot.context.seasonId, completeness: "complete", limitations: ["Private roster evidence"] };
+      return success(snapshot);
+    }, true, false, () => ({ players, games: [game], forecasts, evidence: {}, forecastManifest: {
+      version: "planning-forecasts-v1", id: "fixture-current-read", seasonId: 20262027, asOf: "2026-10-11T12:00:00Z",
+      scheduleRevision: "fixture", rosterRevision: "fixture", issuedRevisionIds: [sharedLine.revisionId], baselineChecksum: null,
+      requiredOpportunities: forecasts.length, forecastedOpportunities: forecasts.length, exclusionCounts: {},
+    } }), true);
+    await advance();
+    const live = evaluated.at(-1)!;
+    expect(live.forecasts).toEqual(forecasts);
+    const local = state.saved();
+    fireEvent.click(screen.getByRole("button", { name: "Save to account" }));
+    await advance();
+    const saves = vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url).endsWith("/workspace") && init?.method === "PUT");
+    expect(saves).toHaveLength(1);
+    const saved = saveWorkspaceSchema.parse(JSON.parse(String(saves[0][1]?.body)));
+    expect(saved.workspace.intent).toEqual(local.intent);
+    expect(saved.snapshot).toMatchObject({ players, games: [game], roster: live.roster, realized: live.realized,
+      forecasts: [privateLine], forecastManifest: live.forecastManifest, evidence: { roster: live.evidence.roster } });
+    expect(saved.snapshot?.evidence.sharedForecastSave.limitations[0]).toMatch(/loaded separately when you reopen/);
+    expect(screen.getByText(/Saved to account\. Current shared forecasts are loaded separately/)).toBeTruthy();
+    expect(evaluated.at(-1)?.forecasts).toEqual(forecasts);
+    expect(evaluated.at(-1)?.players).toEqual(players);
+    expect(state.saved()).toEqual(local);
+  });
+
   it("keeps connected and saved snapshot schedules outside the shared-cache reload action", async () => {
     const state = setup(undefined, false, true);
     await advance();
@@ -749,173 +832,61 @@ describe("active provider refresh scheduling", () => {
     expect(state.saved().intent).toEqual(state.workspace.intent);
   });
 
-  it("attempts the first load despite a misreported offline flag, keeps timed polling conservative and refreshes only a stale return", async () => {
-    dietBodies = true;
+  it.each([false, true])("loads Yahoo once, then waits for explicit refresh (diet: %s)", async diet => {
+    dietBodies = diet;
     const state = setup(undefined, false); await advance(); expect(state.reads()).toBe(1);
     state.network.mockReturnValue(true); fireEvent(window, new Event("online")); await advance(); expect(state.reads()).toBe(1);
     await returned(); await returned(); expect(state.reads()).toBe(1);
     state.visibility.mockReturnValue("hidden"); await returned(); await advance(60 * 60_000); expect(state.reads()).toBe(1);
-    state.visibility.mockReturnValue("visible"); await returned(); expect(state.reads()).toBe(2);
-    state.network.mockReturnValue(false); fireEvent(window, new Event("offline")); await advance(10 * 60_000); expect(state.reads()).toBe(2);
+    state.visibility.mockReturnValue("visible"); await returned();
+    fireEvent.focus(window); fireEvent.pointerDown(document.body); fireEvent.keyDown(window, { key: "Tab" }); fireEvent.wheel(window);
+    await advance(2 * 60 * 60_000); expect(state.reads()).toBe(1);
+    state.network.mockReturnValue(false); fireEvent(window, new Event("offline")); await advance(10 * 60_000); expect(state.reads()).toBe(1);
     // The flag alone neither claims offline nor blocks an explicit refresh.
     const refresh = screen.getByRole("button", { name: "Refresh provider" }) as HTMLButtonElement;
     expect(refresh.disabled).toBe(false);
     expect(screen.queryByText(/You are offline/)).toBeNull();
-    fireEvent.click(refresh); await advance(); expect(state.reads()).toBe(3);
-    state.network.mockReturnValue(true); fireEvent(window, new Event("online")); await advance();
-    expect(state.reads()).toBe(3); expect(state.saved().intent).toEqual(state.workspace.intent);
+    fireEvent.click(refresh); await advance(); expect(state.reads()).toBe(2);
+    state.network.mockReturnValue(true); fireEvent(window, new Event("online")); await advance(60 * 60_000);
+    const kinds = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/provider")).map(([, init]) => JSON.parse(String(init?.body)).refresh);
+    expect(kinds).toEqual(["auto", "manual"]); expect(state.saved().intent).toEqual(state.workspace.intent);
   });
-  it("honors a Retry-After longer than the backoff across explicit refresh and visibility returns", async () => {
-    dietBodies = true;
+  it("honors Retry-After for manual refresh without automatically retrying", async () => {
     const state = setup(async (snapshot, read) => read === 1 ? { ok: false, status: 429,
       json: async () => ({ success: false, code: "yahoo_rate_limited", retryAfterSeconds: 3600, error: "Yahoo asked us to slow down." }) } : success(snapshot));
     await advance(); expect(state.reads()).toBe(1);
-    fireEvent.click(screen.getByRole("button", { name: "Refresh provider" })); await advance();
+    const refresh = screen.getByRole("button", { name: "Refresh provider" });
+    fireEvent.click(refresh); await advance();
     expect(screen.getByText(/Provider refresh is paused until/)).toBeTruthy();
     await returned(); await advance(3_599_999); expect(state.reads()).toBe(1);
-    await advance(1); expect(state.reads()).toBe(2);
-    await advance(5 * 60_000); expect(state.reads()).toBe(3); expect(state.saved().intent).toEqual(state.workspace.intent);
+    await advance(1); expect(state.reads()).toBe(1);
+    fireEvent.click(refresh); await advance(); expect(state.reads()).toBe(2);
+    expect(state.saved().intent).toEqual(state.workspace.intent);
   });
-  it("keeps partial facts and nonzero intent without treating a throttled partial response as fresh", async () => {
-    dietBodies = true;
+  it.each([false, true])("keeps partial facts and checks a manual retry against the stated cooldown (throttled: %s)", async throttled => {
     const state = setup(async (snapshot, read) => read === 1 ? { ok: true, status: 200,
       json: async () => ({ success: true, snapshot, capabilities: { roster: true, availability: false, limitations: [] },
-        code: "yahoo_rate_limited", retryAfterSeconds: 1200 }) } : success(snapshot));
+        ...(throttled ? { code: "yahoo_rate_limited", retryAfterSeconds: 1200 } : {}) }) } : success(snapshot));
     await advance(); expect(screen.getByText(/Provider inputs partly refreshed/)).toBeTruthy();
     expect(state.saved().intent).toEqual(state.workspace.intent);
-    await advance(5 * 60_000); await returned(); expect(state.reads()).toBe(1);
-    await advance(15 * 60_000); expect(state.reads()).toBe(2);
-    await advance(5 * 60_000); expect(state.reads()).toBe(3);
+    const refresh = screen.getByRole("button", { name: "Refresh provider" });
+    if (throttled) {
+      fireEvent.click(refresh); await advance(); expect(state.reads()).toBe(1);
+      await advance(20 * 60_000); await returned(); expect(state.reads()).toBe(1);
+    }
+    fireEvent.click(refresh); await advance(); expect(state.reads()).toBe(2);
   });
-  it("backs off partial discovery without inventing a rate-limit value", async () => {
-    dietBodies = true;
-    const state = setup(async (snapshot, read) => read === 1 ? { ok: true, status: 200,
-      json: async () => ({ success: true, snapshot, capabilities: { roster: true, availability: false, limitations: [] } }) } : success(snapshot));
-    await advance(); await advance(5 * 60_000); await returned(); expect(state.reads()).toBe(1);
-    await advance(5 * 60_000); expect(state.reads()).toBe(2);
-  });
-  it("with the Yahoo diet flag, leaves timed upkeep to the tab holding the lease and marks manual refreshes", async () => {
-    const leaseKey = "fhfh:rso:upkeep:v1:fixture-refresh-manager:fixture-league";
-    const state = setup(async snapshot => ({ ok: true, status: 200, json: async () => ({ success: true, snapshot, yahooDiet: true,
-      capabilities: { roster: true, availability: true, limitations: [] } }) }));
+  it.each([
+    { reason: "permission denial", reply: async () => ({ ok: false, status: 403,
+      json: async () => ({ success: false, code: "yahoo_access_denied", error: "Reconnect Yahoo and verify league access." }) }) },
+    { reason: "network failure", reply: async () => { throw new TypeError("Network error"); } },
+  ])("requires explicit retry after an initial $reason", async ({ reply }) => {
+    const state = setup(async (snapshot, read) => read === 1 ? reply() : success(snapshot));
     await advance(); expect(state.reads()).toBe(1);
-    const bodies = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/provider")).map(([, init]) => JSON.parse(String(init?.body)).refresh);
-    expect(bodies()).toEqual(["auto"]);
-    window.localStorage.setItem(leaseKey, JSON.stringify({ tabId: "other-tab", until: Date.now() + 60 * 60_000 }));
-    await advance(5 * 60_000); expect(state.reads()).toBe(1);
-    fireEvent.click(screen.getByRole("button", { name: "Refresh provider" })); await advance();
-    expect(state.reads()).toBe(2); expect(bodies()).toEqual(["auto", "manual"]);
-    window.localStorage.removeItem(leaseKey);
-    await advance(5 * 60_000); expect(state.reads()).toBe(3);
-    expect(JSON.parse(window.localStorage.getItem(leaseKey)!).tabId).not.toBe("other-tab");
-    state.visibility.mockReturnValue("hidden"); fireEvent(document, new Event("visibilitychange")); await advance();
-    expect(window.localStorage.getItem(leaseKey)).toBeNull();
-  });
-  describe("Yahoo diet upkeep lease (F6)", () => {
-    const leaseKey = "fhfh:rso:upkeep:v1:fixture-refresh-manager:fixture-league";
-    const diet = async (snapshot: PlanningSnapshot) => ({ ok: true, status: 200, json: async () => ({ success: true, snapshot, yahooDiet: true,
-      capabilities: { roster: true, availability: true, limitations: [] } }) });
-    const leaseReads = () => vi.mocked(Storage.prototype.getItem).mock.calls.filter(([key]) => key === leaseKey).length;
-    it("backs a lease-denied tab off to a bounded retry instead of spinning, and never fetches Yahoo while another tab holds it", async () => {
-      const state = setup(diet);
-      await advance(); expect(state.reads()).toBe(1);
-      window.localStorage.setItem(leaseKey, JSON.stringify({ tabId: "other-tab", until: Date.now() + 2 * 60 * 60_000 }));
-      vi.spyOn(Storage.prototype, "getItem");
-      // 30 minutes of denied upkeep: at most one lease check per retry interval, and no provider reads.
-      await advance(30 * 60_000);
-      expect(state.reads()).toBe(1);
-      expect(leaseReads()).toBeGreaterThan(0);
-      expect(leaseReads()).toBeLessThanOrEqual(2 * 26);
-      const before = leaseReads();
-      await advance(0); await advance(0); await advance(0);
-      expect(leaseReads()).toBe(before);
-    });
-    it("takes over within a bounded delay once the holder's lease lapses", async () => {
-      const state = setup(diet);
-      await advance(); expect(state.reads()).toBe(1);
-      window.localStorage.setItem(leaseKey, JSON.stringify({ tabId: "other-tab", until: Date.now() + 7 * 60_000 }));
-      await advance(6 * 60_000 + 30_000); expect(state.reads()).toBe(1);
-      // The lease lapses at 7 minutes; the next bounded retry (within a minute) takes over.
-      await advance(2 * 60_000); expect(state.reads()).toBe(2);
-      expect(JSON.parse(window.localStorage.getItem(leaseKey)!).tabId).not.toBe("other-tab");
-    });
-    it("takes over after the clock jumps past the holder's lease (sleep or clock change)", async () => {
-      const state = setup(diet);
-      await advance(); window.localStorage.setItem(leaseKey, JSON.stringify({ tabId: "other-tab", until: Date.now() + 60 * 60_000 }));
-      await advance(6 * 60_000); expect(state.reads()).toBe(1);
-      vi.setSystemTime(Date.now() + 2 * 60 * 60_000);
-      await advance(60_000); expect(state.reads()).toBe(2);
-    });
-    it("stops retrying after unmount and releases a held lease", async () => {
-      const state = setup(diet);
-      await advance(); window.localStorage.setItem(leaseKey, JSON.stringify({ tabId: "other-tab", until: Date.now() + 60 * 60_000 }));
-      await advance(6 * 60_000);
-      state.unmount();
-      vi.spyOn(Storage.prototype, "getItem");
-      await advance(30 * 60_000);
-      expect(leaseReads()).toBe(0); expect(state.reads()).toBe(1);
-    });
-  });
-  describe("diet-off upkeep stopgap (TJ 10-29)", () => {
-    const MINUTE = 60_000;
-    const kinds = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/provider")).map(([, init]) => JSON.parse(String(init?.body)).refresh);
-    it("runs one full snapshot every 30 minutes while visible and active: 1 initial + 4 timed over 2 hours", async () => {
-      const state = setup();
-      await advance(); expect(state.reads()).toBe(1);
-      for (let tick = 1; tick <= 4; tick++) {
-        await advance(29 * MINUTE); fireEvent.pointerDown(document.body); expect(state.reads()).toBe(tick);
-        await advance(MINUTE); expect(state.reads()).toBe(tick + 1);
-      }
-      expect(kinds()).toEqual(["auto", "auto", "auto", "auto", "auto"]);
-    });
-    it("stops after 60 idle minutes and resumes on the next interaction", async () => {
-      const state = setup();
-      await advance(); await advance(30 * MINUTE); expect(state.reads()).toBe(2);
-      // The 60-minute tick finds an hour without interaction and stops.
-      await advance(30 * MINUTE); expect(state.reads()).toBe(2);
-      await advance(2 * 60 * MINUTE); expect(state.reads()).toBe(2);
-      // Returning to a visible tab is not interaction; the next key press is, and the snapshot is overdue.
-      await returned(); expect(state.reads()).toBe(2);
-      fireEvent.keyDown(window, { key: "Tab" }); await advance(); expect(state.reads()).toBe(3);
-      // Further interaction does not snapshot sooner than the 30-minute cadence.
-      fireEvent.pointerDown(document.body); fireEvent.focus(window); await advance(29 * MINUTE); expect(state.reads()).toBe(3);
-      await advance(MINUTE); expect(state.reads()).toBe(4);
-      expect(kinds()).toEqual(["auto", "auto", "auto", "auto"]);
-    });
-    it("keeps the 5-minute cadence without an idle stop when the diet flag is on", async () => {
-      dietBodies = true;
-      const state = setup();
-      await advance(); await advance(5 * MINUTE); expect(state.reads()).toBe(2);
-      await advance(5 * MINUTE); expect(state.reads()).toBe(3);
-      await advance(60 * MINUTE); expect(state.reads()).toBe(15);
-    });
-    it("keeps manual Refresh provider immediate", async () => {
-      const state = setup();
-      await advance(); await advance(10 * MINUTE); expect(state.reads()).toBe(1);
-      fireEvent.click(screen.getByRole("button", { name: "Refresh provider" })); await advance();
-      expect(state.reads()).toBe(2); expect(kinds()).toEqual(["auto", "manual"]);
-      // The timed cadence restarts from the manual refresh.
-      fireEvent.pointerDown(document.body); await advance(29 * MINUTE); expect(state.reads()).toBe(2);
-      await advance(MINUTE); expect(state.reads()).toBe(3);
-    });
-    it("adds no snapshot for a hide/show or reconnect inside the 30-minute window", async () => {
-      const state = setup();
-      await advance(); await advance(10 * MINUTE);
-      state.visibility.mockReturnValue("hidden"); fireEvent(document, new Event("visibilitychange")); await advance(5 * MINUTE);
-      state.visibility.mockReturnValue("visible"); await returned(); fireEvent.focus(window); await advance();
-      fireEvent(window, new Event("online")); await advance();
-      expect(state.reads()).toBe(1);
-      await advance(14 * MINUTE); expect(state.reads()).toBe(1);
-      await advance(MINUTE); expect(state.reads()).toBe(2);
-    });
-  });
-  it("pauses automatic permission retries and resumes polling after an explicit successful retry", async () => {
-    dietBodies = true;
-    const state = setup(async (snapshot, read) => read === 1 ? { ok: false, status: 403,
-      json: async () => ({ success: false, code: "yahoo_access_denied", error: "Reconnect Yahoo and verify league access." }) } : success(snapshot));
-    await advance(); await advance(60 * 60_000); await returned(); expect(state.reads()).toBe(1);
+    state.network.mockReturnValue(true); fireEvent(window, new Event("online")); await returned();
+    await advance(60 * 60_000); expect(state.reads()).toBe(1);
     fireEvent.click(screen.getByRole("button", { name: "Refresh provider" })); await advance(); expect(state.reads()).toBe(2);
-    await advance(5 * 60_000); expect(state.reads()).toBe(3);
+    await advance(5 * 60_000); expect(state.reads()).toBe(2);
   });
   it("shares one in-flight request across return events and keeps deliberate Undo intent", async () => {
     let release!: (response: unknown) => void;
@@ -932,7 +903,6 @@ describe("active provider refresh scheduling", () => {
     expect(state.saved().context.asOf).toBe("2026-10-11T12:01:00Z");
   });
   it("does not let an old account response impose a cooldown on the current account", async () => {
-    dietBodies = true;
     let release!: (response: unknown) => void;
     const state = setup(async (snapshot, read) => read === 1 ? new Promise(resolve => { release = resolve; }) : success(snapshot));
     await advance(); expect(state.reads()).toBe(1);
@@ -941,16 +911,15 @@ describe("active provider refresh scheduling", () => {
     authState.user = { id: "fixture-other-manager" }; state.rerender(<RosterScheduleOptimizer />); await advance();
     expect(state.reads()).toBe(2);
     await act(async () => release({ ok: false, status: 429, json: async () => ({ success: false, code: "yahoo_rate_limited", retryAfterSeconds: 3600, error: "Old account response." }) }));
-    await advance(); await advance(5 * 60_000); expect(state.reads()).toBe(3);
+    await advance(5 * 60_000); expect(state.reads()).toBe(2);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh provider" })); await advance(); expect(state.reads()).toBe(3);
     expect(screen.queryByText("Old account response.")).toBeNull();
   });
-  it.each(["", "   "])("does not schedule zero-delay refreshes after clearing the team to %j", async teamId => {
+  it.each(["", "   "])("does not request provider inputs after clearing the team to %j", async teamId => {
     const state = setup(); await advance(); expect(state.reads()).toBe(1);
-    const timers = vi.getTimerCount();
     fireEvent.change(screen.getByRole("textbox", { name: "Team ID" }), { target: { value: teamId } });
-    await advance(10);
+    await advance(5 * 60_000);
     expect(state.reads()).toBe(1);
-    expect(vi.getTimerCount()).toBeLessThan(timers);
     expect(screen.getByText("Select an owned team before refreshing provider inputs.")).toBeTruthy();
     expect(state.saved().intent).toEqual({ ...state.workspace.intent, steps: [], protectedPlayerIds: [], excludedPlayerIds: [] });
   });
@@ -959,7 +928,6 @@ describe("active provider refresh scheduling", () => {
     { status: 401, code: "yahoo_reauth_required", retryAfterSeconds: undefined },
     { status: 403, code: "yahoo_access_denied", retryAfterSeconds: undefined },
   ])("keeps the current context's $status block when a retired refresh settles", async ({ status, code, retryAfterSeconds }) => {
-    dietBodies = true;
     let release!: (response: unknown) => void;
     const state = setup(async (snapshot, read) => read === 1 ? new Promise(resolve => { release = resolve; })
       : read === 2 ? { ok: false, status, json: async () => ({ success: false, code, retryAfterSeconds, error: "Current context is paused." }) }
@@ -969,14 +937,13 @@ describe("active provider refresh scheduling", () => {
     await advance(); expect(state.reads()).toBe(2);
     await act(async () => release(success(state.snapshot))); await advance();
     await returned(); expect(state.reads()).toBe(2);
+    const refresh = screen.getByRole("button", { name: "Refresh provider" });
     if (status === 429) {
-      await advance(3_599_999); expect(state.reads()).toBe(2);
-      await advance(1); expect(state.reads()).toBe(3);
-    } else {
-      await advance(60 * 60_000); await returned(); expect(state.reads()).toBe(2);
-      fireEvent.click(screen.getByRole("button", { name: "Refresh provider" })); await advance();
-      expect(state.reads()).toBe(3);
+      fireEvent.click(refresh); await advance(); expect(state.reads()).toBe(2);
+      expect(screen.getByText(/Provider refresh is paused until/)).toBeTruthy();
     }
+    await advance(60 * 60_000); await returned(); expect(state.reads()).toBe(2);
+    fireEvent.click(refresh); await advance(); expect(state.reads()).toBe(3);
     expect(state.saved().context.teamId).toBe("fixture-next-team");
     expect(state.saved().intent).toEqual({ ...state.workspace.intent, steps: [], protectedPlayerIds: [], excludedPlayerIds: [] });
   });
@@ -1544,11 +1511,13 @@ describe("RosterScheduleOptimizer workspace", () => {
   });
 
   it("reads and selects the exact compared timed swap, keeping AGP/points tradeoffs paired", async () => {
+    vi.useFakeTimers();
     let worker: { onmessage?: (event: { data: unknown }) => void };
+    const postMessage = vi.fn();
     vi.stubGlobal("Worker", class {
       onmessage?: (event: { data: unknown }) => void;
       constructor() { worker = this; }
-      postMessage() {}
+      postMessage = postMessage;
       terminate() {}
     });
     const candidate = { ...player, availability: "free_agent" as const };
@@ -1561,7 +1530,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     render(<CandidateBrowser players={[candidate, { ...player, id: "drop", name: "Dropped Player" }]} rosterIds={new Set(["drop"])}
       snapshot={{ id: "compared-plan", context: { ...defaultWorkspace().context, timeZone: "UTC" }, evidence: {}, games: [], players: [], roster: [], forecasts: [], lockedAssignments: [], realized: {}, opponent: null, rules: { ...defaultWorkspace().rules, scoring: { mode: "points", weights: {}, categories: [] } } } as PlanningSnapshot}
       intent={defaultWorkspace().intent} fits={[]} manual select={vi.fn()} add={vi.fn()} markAvailable={vi.fn()} selectPlan={selectPlan} canSelectPlan />);
-    await act(async () => { worker.onmessage?.({ data: { metrics: { candidates: [{ playerId: candidate.id, plans: [agp, points], complete: false }] } } }); });
+    await act(async () => { worker.onmessage?.({ data: { metrics: { candidates: [{ playerId: candidate.id, plans: [agp, points], complete: false }] }, expiresAt: Date.now() + 1000 } }); });
     fireEvent.click(screen.getByRole("button", { name: "All players" }));
     expect(netPlan()).toBe("Net Pts +5 Net AGP 0");
     expect(screen.getByRole("button", { name: "Use this swap: add Alpha Center, drop Dropped Player" })).toBeTruthy();
@@ -1572,6 +1541,10 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(screen.getByLabelText("Net plan comparison").textContent).not.toContain("+5");
     fireEvent.click(screen.getByRole("button", { name: /^Use this swap/ }));
     expect(selectPlan).toHaveBeenLastCalledWith(agp.steps);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(netPlan()).toBe("Net Pts -3 Net AGP +2");
+    expect(screen.getByRole("button", { name: /^Use this swap/ })).toHaveProperty("disabled", true);
+    expect(postMessage).toHaveBeenCalledOnce();
   });
 
   it.each(["no gain", "missing points"])("keeps compared-drop selection disabled for %s", async mode => {
@@ -4364,6 +4337,20 @@ describe("stored Yahoo eligibility while provider verification is pending", () =
     expect(within(health).getByText("No items to review · Provider inputs complete")).toBeTruthy();
     expect(fetch.mock.calls.filter(([url]) => url.endsWith("/provider"))).toHaveLength(1);
   });
+  it("loads the shared player pool while a newly selected Yahoo team has no roster", async () => {
+    authState.user = { id: "pending-yahoo-roster" };
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "league", teamId: "pending-team" };
+    writeWorkspace(localStorage, workspace, [], authState.user.id);
+    const fetch = vi.fn(async (url: string) => ({ ok: true, json: async () => url.includes("/data?") ? { success: true, data }
+      : url.endsWith("/access") ? { data: { eligible: false, capabilities: [] } } : { data: null } }));
+    vi.stubGlobal("fetch", fetch);
+    render(<RosterScheduleOptimizer />);
+    await screen.findByRole("article", { name: `${player.name} compared acquisition` });
+    expect(fetch.mock.calls.filter(([url]) => url.includes("/data?"))).toHaveLength(1);
+    expect(fetch.mock.calls.filter(([url]) => url.endsWith("/provider"))).toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem(activeKey())!).roster).toEqual([]);
+  });
   it.each([1, 241])("requests stored positions for a %i-candidate catalogue and retained roster without promoting availability", async count => {
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-13T12:00:00Z"));
     authState.user = { id: "candidate-cache-manager" };
@@ -4415,11 +4402,18 @@ describe("stored Yahoo eligibility while provider verification is pending", () =
     const inputs: PlanningData = { players: [cachedPlayer], games: [{ id: "game", date: workspace.context.startDate, startsAt: "2026-10-13T20:00:00Z", status: "scheduled", teamAbbreviation: "OTT", opponent: "STL", home: true }], forecasts: [], evidence: { schedule } };
     writeWorkspace(window.localStorage, workspace, [], authState.user?.id ?? null);
     let releaseCache!: (body: unknown) => void, releaseProvider!: (body: unknown) => void;
+    let savedSnapshot: PlanningSnapshot | undefined;
     const response = (body: unknown) => ({ ok: true, json: async () => body });
-    const fetch = vi.fn((url: string) => url.endsWith("/provider") ? new Promise(resolve => { releaseProvider = resolve; })
+    const fetch = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        savedSnapshot = JSON.parse(String(init.body)).snapshot;
+        return Promise.resolve(response({ data: null }));
+      }
+      return url.endsWith("/provider") ? new Promise(resolve => { releaseProvider = resolve; })
       : url.includes("/eligibility?") ? new Promise(resolve => { releaseCache = resolve; })
         : Promise.resolve(response(url.includes("/data?") ? { success: true, data: inputs }
-          : url.endsWith("/access") ? { data: { eligible: true, capabilities: ["rso_sync"] } } : { data: null })));
+          : url.endsWith("/access") ? { data: { eligible: true, capabilities: ["rso_sync", "rso_account_save"] } } : { data: null }));
+    });
     vi.stubGlobal("fetch", fetch);
     let evaluated: PlanningSnapshot | null = null;
     planningState.evaluate = (snapshot, intent) => { evaluated = snapshot; return planRoster(snapshot, intent); };
@@ -4435,6 +4429,11 @@ describe("stored Yahoo eligibility while provider verification is pending", () =
     expect(screen.queryByText(/Yahoo default positions: 1\/1/)).toBeNull();
     expect(fetch.mock.calls.filter(([url]) => url.endsWith("/provider"))).toHaveLength(1);
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).manualPlayers[0].eligibilityVerified).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Save to account" }));
+    await waitFor(() => expect(savedSnapshot?.players.find(row => row.id === cachedPlayer.id)).toMatchObject({
+      eligiblePositions: cachedPlayer.eligiblePositions, eligibilityVerified: false,
+    }));
+    expect(savedSnapshot!.games).toEqual(inputs.games);
     const live = { ...evaluated!, id: "yahoo:live", players: [{ ...cachedPlayer, eligiblePositions: ["C"], eligibilityVerified: true, availability: "rostered" as const }], roster: workspace.roster };
     await act(async () => releaseProvider(response({ success: true, snapshot: live, capabilities: { roster: true, availability: true, limitations: [] } })));
     await waitFor(() => expect(evaluated!.id).toBe("yahoo:live"));
