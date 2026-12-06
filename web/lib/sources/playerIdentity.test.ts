@@ -86,11 +86,13 @@ describe("player identity", () => {
   it("applies position-group aliases only in their kind of slot", () => {
     const fla = [
       { playerId: 8479314, fullName: "Matthew Tkachuk", lastName: "Tkachuk", position: "L", teamId: 13 },
-      { playerId: 9, fullName: "Gus Forsling", lastName: "Forsling", position: "D", teamId: 13, roleAliases: [{ alias: "Goose", role: "es_defense" as const }] },
+      { playerId: 9, fullName: "Gus Forsling", lastName: "Forsling", position: "D", teamId: 13, roleAliases: [{ alias: "Goose", role: "es_defense" as const }, { alias: "Goose-9", role: "es_defense" as const, exact: true }] },
     ];
     expect(resolvePlayerIdentity("Goose", fla, undefined, "es_defense")).toMatchObject({ status: "matched", basis: "alias", player: { playerId: 9 } });
     expect(resolvePlayerIdentity("Goose", fla, undefined, "es_forward").status).toBe("missing_player");
     expect(resolvePlayerIdentity("Goose", fla).status).toBe("missing_player");
+    expect(resolvePlayerIdentity("goose-9", fla, 13, "es_defense")).toMatchObject({ status: "matched", basis: "alias", player: { playerId: 9 } });
+    expect(resolvePlayerIdentity("Goose 9", fla, 13, "es_defense").status).toBe("missing_player");
   });
   it("preserves compound surnames and distinguishes membership conflicts", () => {
     expect(resolvePlayerIdentity("Dower Nilsson", players)).toMatchObject({ status: "matched", player: { playerId: 3 } });
@@ -114,6 +116,8 @@ describe("player identity", () => {
     vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
     const tables: Record<string, any[]> = {
       players: [{ id: 8485689, fullName: "Jacob Cloutier", lastName: "Cloutier", team_id: null }],
+      lineup_player_name_aliases: ["manual", "prospective_review", "grouped_review", "grouped_review_retired"]
+        .map((source) => ({ alias: source, source, player_id: 8485689, team_id: 52, position_group: null })),
       fhfh_player_identities: [{ id: 77, nhl_player_id: 8485689, canonical_name: "Jacob Cloutier" }, { id: 88, nhl_player_id: null, canonical_name: "Unlinked Prospect" }],
       fhfh_player_identity_aliases: [...Array.from({ length: 1000 }, (_, i) => ({ fhfh_player_id: i + 100, alias: `Other ${i}` })), { fhfh_player_id: 77, alias: "J. Cloutier" }],
       tweet_player_memberships: [{ player_id: 8485689, team_id: 52, expires_at: "2099-01-01" }, { player_id: 8485689, team_id: 68, expires_at: "2000-01-01" }],
@@ -125,6 +129,10 @@ describe("player identity", () => {
     expect(directory).toHaveLength(1);
     expect(directory[0]).toMatchObject({ playerId: 8485689, registryId: 77, teamId: 52, aliases: expect.arrayContaining(["J. Cloutier"]) });
     expect(resolvePlayerIdentity("Cloutier", directory, 52).status).toBe("matched");
+    expect(directory[0]?.aliases).toContain("manual");
+    for (const physical of ["prospective_review", "grouped_review", "grouped_review_retired"]) {
+      expect(directory[0]?.aliases).not.toContain(physical);
+    }
     tables.tweet_player_memberships.push({ player_id: 8485689, team_id: 68 });
     expect(resolvePlayerIdentity("Cloutier", await fetchPlayerIdentityDirectory(supabase), 52).status).toBe("conflicting_membership");
   });

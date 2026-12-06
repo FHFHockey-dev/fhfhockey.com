@@ -8,7 +8,8 @@ import { applyPlayerNameAliasesToRosterMap, extractTweetId, fetchPlayerNameAlias
 import { buildTweetSourceProvenance, refreshLinesCccSourceFromPrimaryText, type LinesCccIftttEventInput, type ParsedLinesCccSource } from "./linesCccIngestion";
 import type { RosterNameEntry, TeamDirectoryEntry } from "./lineupSourceIngestion";
 import type { PlayerNameAliasRow } from "./playerNameAliases";
-import { normalizeIdentityName, positionSlotRole, PROSPECTIVE_PLAYER_ALIAS_SOURCE, rosterSeasonForDate } from "./playerIdentity";
+import { GROUPED_PLAYER_ALIAS_SOURCE, isGroupedAliasSource, normalizeIdentityName, positionGroupSlotRole, positionSlotRole, PROSPECTIVE_PLAYER_ALIAS_SOURCE, rosterSeasonForDate } from "./playerIdentity";
+import { aliasCanonicalBasis, aliasCompactInitial } from "./aliasReview/claim";
 import { tweetPipelineFlags } from "./tweetInterpretation";
 import { qualifyClubGoalieGraphic } from "./reportedClubGoalieGraphic";
 import { tweetPublicationFromUrl } from "./tweetPublicationTime";
@@ -19,6 +20,7 @@ type SourceContext = {
   inferenceRosterByTeam?: RosterMap;
   inferencePublishedAt?: string;
   prospectiveAliases?: PlayerNameAliasRow[];
+  groupedAliases?: PlayerNameAliasRow[];
 };
 
 type Membership = {
@@ -76,6 +78,21 @@ function prospectivePublication(event: LinesCccIftttEventInput, source: ParsedLi
     if (provenance.provider !== "fxtwitter" || provenance.postKind !== "post") return null;
   }
   return native / BigInt(1000) === published / BigInt(1000) ? published : native;
+}
+
+/** Use the selected original status clock. A relay or receipt timestamp cannot open the alias window. */
+function groupedAliasPublication(event: LinesCccIftttEventInput, source: ParsedLinesCccSource | undefined, report: ReturnType<typeof primaryReport>) {
+  const url = source?.primaryTextSource === "quoted_oembed" ? source.quotedTweetUrl : event.link_to_tweet;
+  const nativePublishedAt = tweetPublicationFromUrl(url ?? null);
+  const native = timestampMicros(nativePublishedAt ?? "");
+  const published = timestampMicros(report.publishedAt ?? "");
+  if (!report.id || !report.handle || extractTweetId(url ?? null) !== report.id
+    || native === null || published === null || native / BigInt(1_000_000) !== published / BigInt(1_000_000)) return null;
+  if (isRelayAccount(report.handle)) {
+    const provenance = buildTweetSourceProvenance(event);
+    if (provenance.provider !== "fxtwitter" || provenance.postKind !== "post") return null;
+  }
+  return native / BigInt(1000) === published / BigInt(1000) ? report.publishedAt : nativePublishedAt;
 }
 
 function canInferBeat(handle: string) {
@@ -228,6 +245,28 @@ function supportsProspectiveAlias(
   });
 }
 
+function supportsGroupedAlias(
+  alias: PlayerNameAliasRow, active: Membership[], names: Map<number, DatedName[]>, aliases: PlayerNameAliasRow[], at: number,
+): boolean {
+  const role = positionGroupSlotRole(alias.position_group);
+  if (alias.position_group != null && !role) return false;
+  const target = active.filter(member => member.playerId === alias.player_id);
+  if (!target.some(member => member.roster && member.teamId === alias.team_id && (!role || positionSlotRole(member.players.position) === role))
+    || target.some(member => member.teamId !== alias.team_id)) return false;
+  const spelling = normalizeIdentityName(alias.alias);
+  return !active.some(member => {
+    if (member.teamId !== alias.team_id || member.playerId === alias.player_id) return false;
+    const competingRole = positionSlotRole(member.players.position);
+    if (role && competingRole && competingRole !== role) return false;
+    const player = { ...member.players, playerId: member.playerId, teamId: member.teamId };
+    return aliasCanonicalBasis(alias.alias, player) || aliasCompactInitial(alias.alias, player)
+      || names.get(member.playerId)?.some(name => name.availableAt <= at && normalizeIdentityName(name.name) === spelling)
+      || aliases.some(other => other.player_id === member.playerId && (other.team_id == null || other.team_id === alias.team_id)
+        && (!role || !other.position_group || positionGroupSlotRole(other.position_group) === role)
+        && micros(other.updated_at) <= at && normalizeIdentityName(other.alias) === spelling);
+  });
+}
+
 function rosterAt(season: Awaited<ReturnType<typeof fetchSeason>>, at: string) {
   const instant = micros(at);
   const active = season.memberships.filter((row) => activeMembership(row, instant));
@@ -280,7 +319,9 @@ export function createLineSourceRosterContext(supabase: any, teams: TeamDirector
     const report = primaryReport(event, source);
     const { publishedAt } = report;
     const prospectiveAt = prospectivePublication(event, source, report);
-    const key = JSON.stringify([publishedAt, prospectiveAt?.toString()]);
+    const rulePublishedAt = process.env.PLAYER_ALIAS_GROUPED_REVIEW_ENABLED === "true" && tweetPipelineFlags().interpretation
+      ? groupedAliasPublication(event, source, report) : null;
+    const key = JSON.stringify([publishedAt, prospectiveAt?.toString(), ...(rulePublishedAt ? [rulePublishedAt] : [])]);
     const existing = contexts.get(key);
     if (existing) return existing;
     if (!teamIds.length) return { rosterByTeam: new Map() };
@@ -303,11 +344,23 @@ export function createLineSourceRosterContext(supabase: any, teams: TeamDirector
           (member.playerId === row.player_id || member.teamId === row.team_id) && activeMembership(member, at));
         return supportsProspectiveAlias(row, active, seasonEvidence.identities, aliasRows, at);
       });
+      let groupedAliases: PlayerNameAliasRow[] = [];
+      if (rulePublishedAt) {
+        // A physical alias can be retired or reused. The rule version belongs to this original's clock.
+        const versionRows = await fetchAllSupabasePages<PlayerNameAliasRow>(({ from, to }) =>
+          supabase.rpc("alias_review_rules_at", { p_teams: teamIds, p_at: rulePublishedAt, p_offset: from, p_limit: to - from + 1 }));
+        const comparison = [...datedAliases.filter((row) => !isGroupedAliasSource(row.source)), ...versionRows];
+        const at = micros(rulePublishedAt);
+        const active = seasonEvidence.memberships.filter((member) => activeMembership(member, at));
+        groupedAliases = versionRows.filter((alias) => alias.source === GROUPED_PLAYER_ALIAS_SOURCE && alias.team_id != null
+          && micros(alias.updated_at) <= at && supportsGroupedAlias(alias, active, seasonEvidence.identities, comparison, at));
+      }
       context = {
         rosterByTeam: applyPlayerNameAliasesToRosterMap({ rosterByTeam: ordinary, aliases: datedAliases }),
         inferenceRosterByTeam: applyPlayerNameAliasesToRosterMap({ rosterByTeam: inference, aliases: datedAliases }),
         inferencePublishedAt: publishedAt,
         ...(prospectiveAliases.length ? { prospectiveAliases } : {}),
+        ...(groupedAliases.length ? { groupedAliases } : {}),
       };
     } else {
       // Preserve ordinary explicit name/alias parsing for legacy wrappers without an original publication clock.

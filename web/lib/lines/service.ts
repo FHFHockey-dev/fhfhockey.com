@@ -1,6 +1,7 @@
 import { fetchAllSupabasePages } from "lib/supabase/pagination";
 import { sanitizePublicNewsText } from "lib/newsFeed";
 import { easternReportDate, verifiedOriginalTweetUrl } from "lib/sources/projectedLineups";
+import { aliasReaderEditionsEnabled, applySnapshotAliasEditions, readAliasReaderEditions } from "lib/sources/aliasReview/readerEditions";
 import { isRelayAccount, RELAY_ONLY_WEIGHT, scrubRelayHandles } from "./authority";
 import { activeLineClaims, captureIdentity, currentSourceReadings, eligibleClaim, evidenceKey, reconcilePP } from "./reconcile";
 import { readOfficialPowerPlay } from "./officialPowerPlay";
@@ -195,16 +196,26 @@ export async function readGameLines(supabase: any, args: { teamId?: number; game
     for (const candidate of await fetchLineGames(supabase, { teamId, dateFrom: window.from, dateTo: window.to })) if (!games.some((known) => known.id === candidate.id)) games.push(candidate);
   }
   const started = game.phase === "live" || game.phase === "final";
-  const [claims, entries, official] = await Promise.all([fetchLineClaims(supabase, teamIds, args.now, `${window.from}T00:00:00Z`),
+  const aliasEditionsEnabled = aliasReaderEditionsEnabled();
+  const [nativeClaims, entries, official, parents] = await Promise.all([fetchLineClaims(supabase, teamIds, args.now, `${window.from}T00:00:00Z`),
     fetchEntryHistory(supabase, teamIds, games.map((candidate) => candidate.id)),
-    controls.observations && started ? readOfficialPowerPlay(game) : undefined]);
+    controls.observations && started ? readOfficialPowerPlay(game) : undefined,
+    aliasEditionsEnabled ? Promise.all(teamIds.map(teamId => latestLineDecisions(supabase, game.id, teamId))) : undefined]);
+  const previousByTeam = parents && new Map(teamIds.map((teamId, index) => [teamId, parents[index]!]));
+  const editions = aliasEditionsEnabled ? await readAliasReaderEditions(supabase, "lines", nativeClaims.filter(claim => claim.gameId != null &&
+    claim.kind === "pp" && claim.phase === "in_game").map(claim => `claim:${claim.id}`), args.now) : null;
+  const claims = editions?.size ? nativeClaims.map(claim => {
+    const previous = previousByTeam?.get(claim.teamId);
+    return applySnapshotAliasEditions(claim, game, { entryId: previous?.entry?.id ?? null,
+      ppId: previous?.pp.find(decision => decision.unitNumber === claim.unit?.number)?.id ?? null }, editions.get(`claim:${claim.id}`) ?? []);
+  }) : nativeClaims;
   // Carry-forward origin games a windowed claim names but the window missed: one batched read.
   const neededGames = [...new Set(claims.flatMap((claim) => claim.gameId != null && !games.some((candidate) => candidate.id === claim.gameId) ? [claim.gameId] : []))];
   games.push(...await fetchLineGames(supabase, { gameIds: neededGames }));
   const memberships = controls.carryForward ? await fetchCarryMemberships(supabase, claims) : [];
   const teams = await Promise.all(teamIds.map(async (teamId) => {
     const scoped = claims.filter((claim) => claim.gameId === game.id && claim.teamId === teamId);
-    const previous = await latestLineDecisions(supabase, game.id, teamId);
+    const previous = previousByTeam?.get(teamId) ?? await latestLineDecisions(supabase, game.id, teamId);
     const entry = previous.entry;
     const history = entries.filter((entry) => entry.teamId === teamId && entry.gameId !== game.id && entry.status !== "expected" && games.find((candidate) => candidate.id === entry.gameId)?.date! < game.date)
       .sort((a, b) => games.find((candidate) => candidate.id === b.gameId)!.date.localeCompare(games.find((candidate) => candidate.id === a.gameId)!.date) || b.revision - a.revision);

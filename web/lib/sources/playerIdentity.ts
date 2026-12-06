@@ -1,6 +1,8 @@
 import { fetchAllSupabasePages } from "lib/supabase/pagination";
 
 export const PROSPECTIVE_PLAYER_ALIAS_SOURCE = "prospective_review";
+export const GROUPED_PLAYER_ALIAS_SOURCE = "grouped_review";
+export function isGroupedAliasSource(source: unknown) { return source === GROUPED_PLAYER_ALIAS_SOURCE || source === "grouped_review_retired"; }
 
 export type PlayerIdentity = {
   playerId: number;
@@ -10,7 +12,7 @@ export type PlayerIdentity = {
   teamId?: number | null;
   aliases?: string[];
   /** Aliases that apply only when the tweet puts the name in this kind of slot. */
-  roleAliases?: Array<{ alias: string; role: PlayerSlotRole }>;
+  roleAliases?: Array<{ alias: string; role: PlayerSlotRole; exact?: boolean }>;
   registryId?: number;
   /** Listed on the team's latest official NHL roster refresh (rosters.official_seen_at). Breaks same-name ties only. */
   onOfficialRoster?: boolean;
@@ -95,7 +97,9 @@ export function resolvePlayerIdentity(
     const candidates = unique.filter((player) => {
       if (basis === "full_name") return normalizeIdentityName(player.fullName) === key;
       if (basis === "alias") return player.aliases?.some((alias) => normalizeIdentityName(alias) === key)
-        || Boolean(role && player.roleAliases?.some((alias) => alias.role === role && normalizeIdentityName(alias.alias) === key));
+        || Boolean(role && player.roleAliases?.some((alias) => alias.role === role && (alias.exact
+          ? alias.alias.normalize("NFC").toLowerCase() === rawName.trim().normalize("NFC").toLowerCase()
+          : normalizeIdentityName(alias.alias) === key)));
       if (basis === "surname") return normalizeIdentityName(player.lastName) === key;
       return normalizeIdentityName(`${player.fullName[0]} ${player.lastName}`) === initialKey;
     });
@@ -118,7 +122,7 @@ export async function fetchPlayerIdentityDirectory(supabase: any, registered?: R
   const aliasRows = process.env.TWEET_PIPELINE_INTERPRETATION_ENABLED === "true"
     ? await fetchAllSupabasePages<any>(({ from, to }) => supabase.from("lineup_player_name_aliases")
       .select("*").order("normalized_alias").order("player_id").range(from, to)) : [];
-  const aliases = aliasRows.filter((row) => row.source !== PROSPECTIVE_PLAYER_ALIAS_SOURCE);
+  const aliases = aliasRows.filter((row) => row.source !== PROSPECTIVE_PLAYER_ALIAS_SOURCE && !isGroupedAliasSource(row.source));
   const registry = process.env.TWEET_PIPELINE_INTERPRETATION_ENABLED === "true"
     ? registered ?? await fetchRegisteredPlayerIdentities(supabase) : [];
   const byNhlId = new Map(registry.filter((row) => row.nhl_player_id).map((row) => [Number(row.nhl_player_id), row]));

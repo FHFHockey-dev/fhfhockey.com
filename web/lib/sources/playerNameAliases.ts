@@ -1,5 +1,5 @@
 import type { RosterNameEntry } from "lib/sources/lineupSourceIngestion";
-import { positionGroupSlotRole, positionSlotRole, PROSPECTIVE_PLAYER_ALIAS_SOURCE, type PlayerSlotRole } from "lib/sources/playerIdentity";
+import { isGroupedAliasSource, positionGroupSlotRole, positionSlotRole, PROSPECTIVE_PLAYER_ALIAS_SOURCE, type PlayerSlotRole } from "lib/sources/playerIdentity";
 
 export type PlayerNameAliasRow = {
   alias: string;
@@ -49,6 +49,18 @@ export function prospectiveSlotRoster(
   });
 }
 
+/** Exact aliases admitted for this original belong only to the printed slot parser. */
+export function groupedSlotRoster(roster: RosterNameEntry[], aliases: PlayerNameAliasRow[], teamId: number): RosterNameEntry[] {
+  return roster.map((entry) => {
+    const role = positionSlotRole(entry.position);
+    if (entry.teamId !== teamId || !role) return entry;
+    const scoped = aliases.filter((alias) => alias.team_id === teamId && alias.player_id === entry.playerId
+      && positionGroupSlotRole(alias.position_group) === role);
+    return scoped.length ? { ...entry, roleAliases: [...(entry.roleAliases ?? []),
+      ...scoped.map(({ alias }) => ({ alias, role, exact: true }))] } : entry;
+  });
+}
+
 export function mergePlayerNameAliasesIntoRoster(args: {
   rosterEntries: RosterNameEntry[];
   aliases: PlayerNameAliasRow[];
@@ -58,7 +70,7 @@ export function mergePlayerNameAliasesIntoRoster(args: {
   const roleAliasesByPlayerId = new Map<number, NonNullable<RosterNameEntry["roleAliases"]>>();
 
   for (const alias of args.aliases) {
-    if (alias.source === PROSPECTIVE_PLAYER_ALIAS_SOURCE) continue;
+    if (alias.source === PROSPECTIVE_PLAYER_ALIAS_SOURCE || isGroupedAliasSource(alias.source)) continue;
     if (alias.team_id != null && alias.team_id !== args.teamId) continue;
     if (alias.position_group) {
       const role = positionGroupSlotRole(alias.position_group);

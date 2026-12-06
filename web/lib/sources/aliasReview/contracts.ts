@@ -2,7 +2,7 @@
 // Timings and revisions from PostgreSQL stay strings, including fractional microseconds.
 export type ReviewActor = { kind: "admin" | "link" | "system"; id: string };
 export type ReviewScope = "pending" | "history";
-export type ReviewMode = "mention" | "apply" | "save" | "save_apply" | "ignore" | "defer" | "undo";
+export type ReviewMode = "mention" | "apply" | "save" | "save_apply" | "ignore" | "defer" | "undo" | "replace";
 export type ReviewClass = "eligible" | "held" | "unchanged" | "unavailable";
 export type FilterValue = string | number | boolean | null | Array<string | number>;
 export type ReviewDependency = {
@@ -46,9 +46,21 @@ export type ReviewQueueRow = {
   metadata: Record<string, any> | null;
 };
 export type ReusableRule = {
-  alias: string; normalized: string; playerId: number; playerName: string;
-  teamId: number | null; positionGroup: "F" | "D" | "G" | null;
-  basis: string; guards: ReviewGuard[];
+  alias: string;
+  normalized: string;
+  playerId: number;
+  playerName: string;
+  teamId: number | null;
+  positionGroup: "F" | "D" | "G" | null;
+  basis: string;
+  guards: ReviewGuard[];
+  existing?: {
+    aliasId: string;
+    teamId: number | null;
+    positionGroup: string | null;
+    source: string;
+    updatedAt: string;
+  };
 };
 export type IdentityProof = {
   classification: ReviewClass;
@@ -79,20 +91,39 @@ export type ReviewTarget = {
   role: string | null;
   guards: ReviewGuard[];
   readers: ReaderExpectation[];
+  supersedesTarget?: { id: string; generation: number; state: string; correctionId: string | null };
 };
 export type ReviewPreviewRequest = {
-  scope: ReviewScope; mode: ReviewMode; spelling?: string; queueId?: string;
-  playerId?: number; decisionId?: string; reason?: string; references?: string[];
+  scope: ReviewScope;
+  mode: ReviewMode;
+  spelling?: string;
+  queueId?: string;
+  playerId?: number;
+  decisionId?: string;
+  reason?: string;
+  references?: string[];
 };
 export type ReviewPreview = {
-  id: string; snapshot: string; scope: ReviewScope; mode: ReviewMode;
-  playerId: number | null; targets: ReviewTarget[]; reusable: ReusableRule | null;
-  total: number; counts: Record<ReviewClass, number>; expiresAt: string;
+  id: string;
+  snapshot: string;
+  scope: ReviewScope;
+  mode: ReviewMode;
+  playerId: number | null;
+  targets: ReviewTarget[];
+  reusable: ReusableRule | null;
+  total: number;
+  counts: Record<ReviewClass, number>;
+  expiresAt: string;
 };
 export type ReviewConfirmation = { previewId: string; idempotencyKey: string };
 export type ReaderWitness = {
-  surface: "news" | "lines"; key: string;
+  surface: "news" | "lines";
+  key: string;
   state: "verified" | "stale" | "conflict" | "unavailable";
-  revision: string | null; correctionId: string; changes: number; reason: string;
+  revision: string | null;
+  correctionId: string;
+  changes: number;
+  reason: string;
   observed: Record<string, unknown>;
+  guards?: ReviewGuard[];
 };

@@ -2,12 +2,13 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
+const viewer = vi.hoisted(() => ({ signedIn: true, member: false }));
 vi.mock("next/head", () => ({ default: () => null }));
 vi.mock("contexts/AuthProviderContext", () => ({
-  useAuth: () => ({ isLoading: false, user: { id: "admin", role: "admin" } })
+  useAuth: () => ({ isLoading: false, user: viewer.signedIn ? { id: "admin", role: "admin" } : viewer.member ? { id: "member", role: "member" } : null })
 }));
 vi.mock("lib/supabase", () => ({
-  default: { auth: { getSession: async () => ({ data: { session: null } }) } }
+  default: { auth: { getSession: async () => ({ data: { session: viewer.member ? { access_token: "fixture-member-session" } : null } }) } }
 }));
 
 import PlayerAliasesPage from "pages/db/player-aliases";
@@ -59,13 +60,19 @@ async function expectPost(body: Record<string, unknown>) {
 
 describe("player alias selection across searches", () => {
   beforeEach(() => {
+    viewer.signedIn = true;
     window.history.replaceState({}, "", "/db/player-aliases");
     fetchMock.mockReset();
     fetchMock.mockResolvedValue({
       ok: true,
       json: async () => ({ success: true, unresolvedNames, players: [lomberg, heinen] })
     });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", (url: string, options?: RequestInit) => {
+      if (new URL(url, window.location.origin).searchParams.get("view") === "groups") {
+        return Promise.resolve({ ok: false, status: 409, json: async () => ({ success: false, groupedReviewEnabled: false }) });
+      }
+      return fetchMock(url, options);
+    });
   });
 
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -144,7 +151,7 @@ describe("player alias selection across searches", () => {
     selectPlayer("Player 1", lomberg.id);
     selectPlayer("Player 2", heinen.id);
     fireEvent.click(screen.getByRole("button", { name: "Save as two players" }));
-    await expectPost({ unresolvedId: "pending-0", action: "split", reviewToken: "review-fixture", parts: [
+    await expectPost({ unresolvedId: "pending-0", action: "split", parts: [
       { alias: "Zucker", playerId: lomberg.id }, { alias: "Grzelcyk", playerId: heinen.id },
     ] });
   });
@@ -301,5 +308,79 @@ describe("player alias selection across searches", () => {
     const mark = screen.getByLabelText("Selected unresolved occurrence");
     expect(mark.previousSibling?.textContent).toBe("Lineup\nMantha - Hughes - Bratt\n\n");
     expect(screen.getByText(/Contextual row fallback/)).toBeTruthy();
+  });
+});
+
+
+describe("exact email links while grouped review is disabled", () => {
+  const id = "66f6baa4-b687-4ecf-94e3-07f5452bb06c";
+  const token = "synthetic-row-token";
+  const revision = "2026-12-01T12:00:00.000001Z";
+
+  beforeEach(() => {
+    viewer.signedIn = false;
+    viewer.member = false;
+    window.history.replaceState({}, "", "/db/player-aliases?" + new URLSearchParams({ unresolvedId: id, reviewToken: token }));
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    viewer.member = false;
+    viewer.signedIn = true;
+    window.history.replaceState({}, "", "/");
+  });
+
+  it.each([["assign_occurrence", false], ["ignore", false], ["assign_occurrence", true]] as const)("sends only %s for the displayed mention and revision (member session %s)", async (action, member) => {
+    viewer.member = member;
+    const gets: string[] = [];
+    const posts: Record<string, unknown>[] = [];
+    let status = "pending";
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      const url = new URL(input, window.location.origin);
+      expect(url.pathname).toBe("/api/v1/db/player-name-aliases");
+      expect(init?.referrerPolicy).toBe("no-referrer");
+      expect(new Headers(init?.headers).has("authorization")).toBe(false);
+      if (init?.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        status = action === "ignore" ? "ignored" : "resolved";
+        return { ok: true, json: async () => ({ success: true }) };
+      }
+      expect(url.searchParams.get("unresolvedId")).toBe(id);
+      expect(url.searchParams.get("reviewToken")).toBe(token);
+      const view = url.searchParams.get("view");
+      gets.push(view ?? "linked row");
+      if (view === "mention") return { ok: false, status: 409, json: async () => ({ groupedReviewEnabled: false }) };
+      expect(view).toBeNull();
+      const linkedRow = { ...unresolvedNames[0], id, raw_name: "Lomberg", normalized_name: "lomberg",
+        context_text: "Lomberg returns.", metadata: {}, status, updated_at: revision };
+      return { ok: true, json: async () => ({ success: true, unresolvedNames: [unresolvedNames[1], linkedRow], players: [lomberg] }) };
+    });
+    render(<PlayerAliasesPage />);
+    await screen.findByRole("heading", { name: "Lomberg" });
+    expect(screen.getByLabelText("Selected unresolved occurrence").textContent).toBe("Lomberg");
+    expect(screen.queryByLabelText("Alias review queue")).toBeNull();
+    expect(screen.queryByLabelText("Pending name")).toBeNull();
+    expect(screen.queryByText(unresolvedNames[1].raw_name)).toBeNull();
+    expect(screen.queryByRole("button", { name: /save alias|assign two players|look up nhl/i })).toBeNull();
+    expect(screen.getByRole("button", { name: "Sign in to review the queue" })).toBeTruthy();
+
+    if (action === "assign_occurrence") selectPlayer("Match player", lomberg.id);
+    fireEvent.click(screen.getByRole("button", { name: action === "ignore" ? "Ignore" : "Assign this occurrence" }));
+    await screen.findByText(/This name is already (ignored|resolved)/);
+    expect(posts).toEqual([{ unresolvedId: id, expectedUpdatedAt: revision, reviewToken: token, action,
+      ...(action === "assign_occurrence" ? { playerId: lomberg.id } : {}) }]);
+    expect(gets).toEqual(["mention", "linked row", "linked row"]);
+  });
+
+  it.each([403, 503])("never falls back on a denied or failed mention lookup (%s)", async status => {
+    const gets: Array<string | null> = [];
+    vi.stubGlobal("fetch", async (input: string) => {
+      gets.push(new URL(input, window.location.origin).searchParams.get("view"));
+      return { ok: false, status, json: async () => ({ message: "Review unavailable." }) };
+    });
+    render(<PlayerAliasesPage />);
+    await screen.findByRole("button", { name: "Sign in to continue" });
+    expect(gets).toEqual(["mention"]);
+    expect(screen.queryByRole("button", { name: "Assign this occurrence" })).toBeNull();
   });
 });

@@ -1,156 +1,112 @@
-import { createHash, randomUUID } from "node:crypto";
-import { tweetPipelineFlags } from "lib/sources/tweetInterpretation";
-import type { NextApiResponse } from "next";
 import { Resend } from "resend";
-
+import { withCronJobAudit } from "lib/cron/withCronJobAudit";
 import {
-  createPlayerAliasQueueReviewToken,
-  createPlayerAliasReviewToken
-} from "lib/sources/playerAliasReviewToken";
-import adminOnly from "utils/adminOnlyMiddleware";
+  aliasDigestMessage,
+  aliasDigestQueueUrl,
+  aliasDigestRecipientKey,
+  aliasDigestRecipients,
+  aliasMailDeliveryMode,
+} from "lib/sources/playerAliasDailyDigest";
+import { deliverLegacyPlayerAliasReview } from "lib/sources/playerAliasLegacyDigest";
+import { tweetPipelineFlags } from "lib/sources/tweetInterpretation";
+import adminOnly, { invokedByCron } from "utils/adminOnlyMiddleware";
 
 const resend = new Resend(process.env.RESEND_API_KEY ?? "");
 
-function escapeHtml(value: string | null | undefined): string {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function resolveBaseUrl(req: any): string {
-  const configured = process.env.NEXT_PUBLIC_SITE_URL ?? process.env.SITE_URL;
-  if (configured) return configured.replace(/\/$/, "");
-  const protocol = req.headers["x-forwarded-proto"] ?? "https";
-  const host = req.headers.host ?? "fhfhockey.com";
-  return `${protocol}://${host}`;
-}
-
-export default adminOnly(async (req: any, res: NextApiResponse) => {
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
-    return res.status(405).json({
-      success: false,
-      message: "Method not allowed."
-    });
+const deliverDailyDigest = withCronJobAudit(async (req, res) => {
+  if (process.env.PLAYER_ALIAS_DAILY_DIGEST_ENABLED !== undefined && process.env.PLAYER_ALIAS_DAILY_DIGEST_ENABLED !== "true") {
+    return res.json({ success: true, skipped: true, message: "Daily alias digest is disabled." });
   }
-
-  const recipient =
-    process.env.PLAYER_ALIAS_REVIEW_EMAIL ?? process.env.CRON_REPORT_EMAIL_RECIPIENT;
-  if (!recipient) {
-    return res.status(500).json({
-      success: false,
-      message: "Set PLAYER_ALIAS_REVIEW_EMAIL or CRON_REPORT_EMAIL_RECIPIENT."
-    });
-  }
-
   const flags = tweetPipelineFlags();
-  if (flags.interpretation && !flags.publishing) return res.json({ success: true, skipped: true, message: "Shadow interpretation does not send review mail." });
-  const digestOwner = randomUUID();
-  const recipientLock = `alias-mail:${createHash("sha256").update(recipient).digest("hex")}`;
-  const releaseRecipient = async () => {
-    if (!flags.interpretation) return;
-    const result = await req.supabase.from("tweet_pipeline_jobs").update({ status: "complete", lease_expires_at: null, updated_at: new Date().toISOString() }).eq("job_key", recipientLock).eq("owner", digestOwner);
-    if (result.error) throw result.error;
-  };
-  if (flags.interpretation) {
-    const claim = await req.supabase.rpc("claim_tweet_pipeline_job", { p_key: recipientLock, p_owner: digestOwner, p_reprocess: true });
-    if (claim.error) throw claim.error;
-    if (!claim.data) return res.json({ success: true, skipped: true, message: "A review digest is already being prepared." });
+  if (flags.interpretation && !flags.publishing) {
+    return res.json({ success: true, skipped: true, message: "Shadow interpretation does not send review mail." });
   }
 
-  let pendingQuery = req.supabase
-    .from("lineup_unresolved_player_names" as any)
-    .select("id, raw_name, team_abbreviation, source, tweet_id, context_text, created_at, metadata")
-    .eq("status", "pending");
-  if (tweetPipelineFlags().interpretation) pendingQuery = pendingQuery.is("metadata->>aliasReviewNotifiedAt", null);
-  const { data, error } = await pendingQuery
-    .order("created_at", { ascending: false })
-    .limit(25);
-  if (error) throw error;
-
-  const pending = data ?? [];
-  if (pending.length === 0) {
-    await releaseRecipient();
-    return res.json({
-      success: true,
-      message: "No pending unresolved player names."
+  const recipients = aliasDigestRecipients(process.env.PLAYER_ALIAS_REVIEW_EMAIL ?? process.env.CRON_REPORT_EMAIL_RECIPIENT);
+  const queueUrl = aliasDigestQueueUrl();
+  let sent = 0;
+  let quarantined = 0;
+  let dayClosed = 0;
+  const unconfirmed: string[] = [];
+  for (const recipient of recipients) {
+    const { data: batch, error } = await req.supabase.rpc("claim_player_alias_digest", {
+      p_recipient: aliasDigestRecipientKey(recipient)
     });
-  }
+    if (error) throw error;
+    if (batch?.status === "paused") {
+      return res.json({ success: true, skipped: true, message: "Daily alias delivery has not cut over." });
+    }
+    quarantined += batch?.quarantined ?? 0;
+    if (batch?.status === "no_changes") continue;
+    if (batch?.status === "day_closed") { dayClosed++; continue; }
+    if (batch?.status === "unconfirmed") {
+      unconfirmed.push(batch.id);
+      continue;
+    }
+    if (batch?.status !== "claimed" || !batch.id || !batch.cases?.length || !Number.isSafeInteger(batch.total) || batch.total < batch.cases.length) {
+      throw new Error("Missing alias digest claim.");
+    }
 
-  const digestKey = `alias-digest:${createHash("sha256").update(recipient + ":" + pending.map((row: any) => row.id).sort().join(":" )).digest("hex")}`;
-  if (tweetPipelineFlags().interpretation) {
-    const { data: claimed, error: claimError } = await req.supabase.rpc("claim_tweet_pipeline_job", { p_key: digestKey, p_owner: digestOwner });
-    if (claimError) throw claimError;
-    if (!claimed) {
-      await releaseRecipient();
-      return res.json({ success: true, skipped: true, message: "This digest was already sent or is being sent." });
+    // A claim is never automatically retried, even after the provider key expires.
+    // The receipt and its frozen cases stay available if either acknowledgement is lost.
+    try {
+      const result = await resend.emails.send({
+        from: "player-aliases@fhfhockey.com",
+        to: recipient,
+        ...aliasDigestMessage(batch.cases, batch.total, queueUrl)
+      }, { idempotencyKey: `alias-digest:${batch.id}` });
+      if (result.error || !result.data?.id) {
+        unconfirmed.push(batch.id);
+        continue;
+      }
+      const confirmation = await req.supabase.rpc("confirm_player_alias_digest", {
+        p_batch: batch.id, p_provider_id: result.data.id
+      });
+      if (confirmation.error) unconfirmed.push(batch.id);
+      else sent++;
+    } catch {
+      unconfirmed.push(batch.id);
     }
   }
-  const baseUrl = resolveBaseUrl(req);
-  const queueToken = createPlayerAliasQueueReviewToken();
-  const reviewAllUrl = new URL("/db/player-aliases", baseUrl);
-  if (queueToken) reviewAllUrl.searchParams.set("reviewToken", queueToken);
-  const rowsHtml = pending
-    .map((row: any) => {
-      const token = createPlayerAliasReviewToken({ unresolvedId: row.id });
-      const resolveUrl = new URL("/db/player-aliases", baseUrl);
-      resolveUrl.searchParams.set("unresolvedId", row.id);
-      if (token) resolveUrl.searchParams.set("reviewToken", token);
-      return `
-        <tr>
-          <td style="padding:8px;border-bottom:1px solid #ddd;"><strong>${escapeHtml(row.raw_name)}</strong></td>
-          <td style="padding:8px;border-bottom:1px solid #ddd;">${escapeHtml(row.team_abbreviation)}</td>
-          <td style="padding:8px;border-bottom:1px solid #ddd;">${escapeHtml(row.tweet_id)}</td>
-          <td style="padding:8px;border-bottom:1px solid #ddd;"><a href="${escapeHtml(resolveUrl.toString())}">Resolve</a></td>
-        </tr>`;
-    })
-    .join("");
 
-  const { data: emailData, error: emailError } = await resend.emails.send({
-    from: "player-aliases@fhfhockey.com",
-    to: recipient,
-    subject: `FHFH: ${pending.length} unresolved player names`,
-    html: `
-      <div style="font-family:Arial,sans-serif;">
-        <h1>Unresolved player names</h1>
-        <p>These names were captured from tweet-derived lineup parsing and need a manual player alias.</p>
-        <p><a href="${escapeHtml(reviewAllUrl.toString())}">Review all pending names</a></p>
-        <table style="border-collapse:collapse;width:100%;">
-          <thead>
-            <tr>
-              <th align="left" style="padding:8px;border-bottom:2px solid #333;">Name</th>
-              <th align="left" style="padding:8px;border-bottom:2px solid #333;">Team</th>
-              <th align="left" style="padding:8px;border-bottom:2px solid #333;">Tweet</th>
-              <th align="left" style="padding:8px;border-bottom:2px solid #333;">Action</th>
-            </tr>
-          </thead>
-          <tbody>${rowsHtml}</tbody>
-        </table>
-      </div>`
-  }, { idempotencyKey: digestKey });
-
-  if (emailError) {
-    return res.status(500).json({
-      success: false,
-      message: emailError.message
-    });
+  if (unconfirmed.length) {
+    return res.status(503).json({ success: false, message: "Reconcile unconfirmed alias digest submissions.", unconfirmed, quarantined, sent });
   }
+  return res.json({ success: true, sent, skipped: sent === 0, dayClosed, quarantined });
+}, {
+  jobName: "/api/v1/db/send-player-name-alias-review",
+  recordRowMetrics: false,
+  responsePreviewKeys: ["success", "sent", "skipped", "message", "dayClosed", "quarantined"],
+});
 
-  if (tweetPipelineFlags().interpretation) {
-    const notifiedAt = new Date().toISOString();
-    for (const row of pending) {
-      const { error: updateError } = await req.supabase.from("lineup_unresolved_player_names").update({ metadata: { ...(row.metadata ?? {}), aliasReviewNotifiedAt: notifiedAt } }).eq("id", row.id);
-      if (updateError) throw updateError;
+export default adminOnly(async (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  if (req.method !== "GET" && req.method !== "POST") {
+    res.setHeader("Allow", "GET, POST");
+    return res.status(405).json({ success: false, message: "Method not allowed." });
+  }
+  if (req.method === "POST" && !req.adminUserId && !invokedByCron(req.headers.authorization ?? "")) {
+    return res.status(403).json({ success: false, message: "Alias delivery requires an authenticated scheduler or administrator." });
+  }
+  if (await aliasMailDeliveryMode(req.supabase) === "legacy") {
+    if (req.method !== "POST") {
+      res.setHeader("Allow", "POST");
+      return res.status(405).json({ success: false, message: "Legacy alias delivery uses POST." });
     }
-    const { error: finishError } = await req.supabase.from("tweet_pipeline_jobs").update({ status: "complete", lease_expires_at: null, updated_at: notifiedAt }).eq("job_key", digestKey).eq("owner", digestOwner);
-    if (finishError) throw finishError;
+    if (req.body?.action === "deliver_daily_digest") {
+      return res.json({ success: true, skipped: true, message: "Daily alias delivery has not cut over." });
+    }
+    if (req.body?.action != null) return res.status(400).json({ success: false, message: "Unknown legacy delivery action." });
+    return deliverLegacyPlayerAliasReview(req, res, resend);
   }
-  await releaseRecipient();
-  return res.json({
-    success: true,
-    message: `Sent ${pending.length} unresolved names for review.`,
-    emailId: emailData?.id ?? null
-  });
+  if (req.method === "GET" && process.env.PLAYER_ALIAS_DAILY_DIGEST_POST_ONLY === "true") {
+    return res.json({ success: true, readOnly: true, method: "POST", message: "Daily delivery uses an authenticated POST." });
+  }
+  if (req.method === "POST") {
+    // Intake and legacy replay previously issued bodyless POSTs with the same credential.
+    if (req.body?.action !== "deliver_daily_digest") {
+      return res.status(400).json({ success: false, message: "The daily delivery action is required." });
+    }
+  }
+  return deliverDailyDigest(req, res);
 });

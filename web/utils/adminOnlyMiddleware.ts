@@ -8,6 +8,7 @@ import { Database } from "lib/supabase/database-generated.types";
 
 interface ApiRequest extends NextApiRequest {
   supabase: SupabaseClient<Database>;
+  adminUserId?: string;
 }
 
 type Handler = (req: ApiRequest, res: NextApiResponse) => Promise<any>;
@@ -60,6 +61,7 @@ export default function adminOnly(
         });
       }
 
+      req.adminUserId = userId;
       client = serviceRoleClient;
     }
 

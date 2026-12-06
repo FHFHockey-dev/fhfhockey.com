@@ -37,14 +37,22 @@ export async function readTweetBacklog(input: { client: SupabaseClient; now: Dat
     return count ?? 0;
   };
 
+  const useLedger = process.env.PLAYER_ALIAS_GROUPED_REVIEW_ENABLED === "true";
+  const ledger = useLedger ? settle("Alias review ledger", async () => {
+    const { data, error } = await db.rpc("alias_review_briefing", { p_at: input.now.toISOString() });
+    if (error || !data) throw error ?? new Error("Missing alias ledger summary");
+    const metrics = ["decisions", "workerAttempts", "verifiedMentions", "readerChanges", "awaiting", "failed", "liveMentions", "liveGroups"];
+    if (metrics.some(field => !Number.isSafeInteger(data[field]) || data[field] < 0)) throw new Error("Incomplete alias ledger summary");
+    return data as NonNullable<TweetBacklog["aliasReview"]>;
+  }) : undefined;
   const [trainer, answerKeyLabels, unresolvedRows, unresolvedNames, previousRow] = await Promise.all([
     // Loaded lazily: the trainer module pulls in the parser and rosters, which the rest of the report does not need.
     settle("Swipe-trainer queue", async () => (await import("lib/sources/tweetSwipeTrainerServer")).countRemainingByType(db)),
     settle("Answer-key labels", () => headCount(db.from("tweet_pattern_review_items")
       .select("id", { count: "exact", head: true }).not("metadata->answerKey", "is", null))),
-    settle("Unresolved names", () => headCount(db.from("lineup_unresolved_player_names")
+    ledger ? ledger.then(result => result?.liveMentions) : settle("Unresolved names", () => headCount(db.from("lineup_unresolved_player_names")
       .select("id", { count: "exact", head: true }).eq("status", "pending"))),
-    settle("Distinct unresolved names", async () => {
+    ledger ? ledger.then(result => result?.liveGroups) : settle("Distinct unresolved names", async () => {
       const rows: Array<{ normalized_name: string | null; raw_name: string | null }> = [];
       for (let page = 0; page < NAME_MAX_PAGES; page++) {
         const { data, error } = await db.from("lineup_unresolved_player_names").select("normalized_name, raw_name")
@@ -78,6 +86,7 @@ export async function readTweetBacklog(input: { client: SupabaseClient; now: Dat
     warnings,
   });
 
+  if (ledger) backlog.aliasReview = await ledger;
   const counts = snapshotCounts(backlog);
   if (input.writeSnapshot && counts && snapshotsInstalled) {
     try {

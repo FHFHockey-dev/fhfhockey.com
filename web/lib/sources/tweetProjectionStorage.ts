@@ -7,6 +7,7 @@ import type { ParsedLinesCccSource } from "./linesCccIngestion";
 import { getPrimaryTextForSource, isDisputedRetainedProjectionSubject, toLinesCccRow } from "./linesCccIngestion";
 import { tweetPipelineFlags, type TweetInterpretation } from "./tweetInterpretation";
 import { easternReportDate, explicitPracticeSession, publicProjectionReport, selectProjectedUnitSets, verifiedOriginalTweetUrl, type ProtectedGoalieReadScope, type ProjectionReport, type ProjectedUnitSet } from "./projectedLineups";
+import { applyLegacyAliasEditions, readAliasReaderEditions } from "./aliasReview/readerEditions";
 import { fetchAllSupabasePages } from "lib/supabase/pagination";
 import { classifyInjuryEvent, readGoalieWarmup } from "./tweetPlayerEvents";
 import { capturePlayerForecastSourceRows, type ForecastLineSourceRow } from "lib/player-forecasts/sourceObservations";
@@ -665,7 +666,9 @@ export async function fetchTweetProjectionReports(supabase: any, args: { teamId?
     }
   }
   const unique = new Map<string, ProjectionReport>();
+  const aliasEditions = await readAliasReaderEditions(supabase, "lines", readings.map(report => `report:${report.key}`), new Date().toISOString());
   for (let report of readings) {
+    report = applyLegacyAliasEditions(report, aliasEditions.get(`report:${report.key}`) ?? []);
     const bulletin = report.gameId && expectedLineupBulletin(report.text);
     if (bulletin) {
       const game = args.games?.find(item => item.id === report.gameId);
