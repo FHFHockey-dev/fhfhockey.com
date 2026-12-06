@@ -570,7 +570,16 @@ export function classifyVercelCronSource(source: string, routePath: string) {
       res.setHeader("Allow", "GET");
       return res.status(405).json({ error: "Method Not Allowed" });
     }`, 1, patreonHandler) && returnsAuditDelegate(patreonHandler, 1));
-  audited = audited || delegatedAudit || yahooIdleAudit;
+  // Player Alias pending pilot: pin the reviewed replay route. Scheduled replay
+  // returns the withCronJobAudit delegate while the pilot is off. Pilot
+  // capability reads and approved pilot dispatches keep their own durable
+  // receipts and intentionally write no cron audit row. Any semantic change
+  // needs a new review/pin.
+  const aliasReplayAudit = routePath === "/api/v1/db/replay-player-aliases" && admin &&
+    imported("withCronJobAudit", "lib/cron/withCronJobAudit") &&
+    createHash("sha256").update(sourceSignature(source)).digest("hex") ===
+      "d0e124f348ed990c7dfcaf719ad312a4778cb3879eb41f1c7cb556ff0b3a925a";
+  audited = audited || delegatedAudit || yahooIdleAudit || aliasReplayAudit;
   return {
     authMode: admin ? "admin-or-cron" as const : bespoke ? "cron-secret-only" as const : "unqualified" as const,
     auditMode: audited ? "shared-wrapper" as const : "unqualified" as const,
@@ -578,6 +587,7 @@ export function classifyVercelCronSource(source: string, routePath: string) {
       ? "Reviewed route-specific nonempty-secret rejection and exact bearer guard precede work."
       : "No supported reviewed authorization source contract matched.",
     auditReason: yahooIdleAudit ? "Reviewed polling audit plus a 12:00 UTC idle heartbeat; other disabled/suspended exits intentionally write no row."
+      : aliasReplayAudit ? "Reviewed scheduled-replay audit delegate; pilot capability reads and approved pilot dispatches intentionally write no cron audit row."
       : delegatedAudit ? "Reviewed withCronJobAudit delegate is returned immediately after the exact admission/method prefix."
       : audited ? "Reviewed withCronJobAudit import occurs in the exported wrapper chain."
       : "No direct reviewed audit wrapper; manual/helper-owned auditing remains unqualified (not an exemption).",
