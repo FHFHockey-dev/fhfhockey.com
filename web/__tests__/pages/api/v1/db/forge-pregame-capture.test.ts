@@ -87,6 +87,13 @@ describe("scheduled private FORGE capture endpoint", () => {
     vi.stubEnv("VERCEL_ENV", "production");
     vi.stubEnv("FORGE_PREGAME_CAPTURE_ENABLED", "");
     expect((await call()).code).toBe(503);
+    vi.stubEnv("FORGE_PREGAME_CAPTURE_ENABLED", "true");
+    // A CLI archive (no native SHA) stays refused even with a GIT_SHA label: capture accepts only the native SHA.
+    vi.stubEnv("GIT_SHA", sha);
+    for (const native of ["", undefined]) {
+      vi.stubEnv("VERCEL_GIT_COMMIT_SHA", native);
+      expect(await call()).toMatchObject({ code: 503, body: { status: "capture_disabled" } });
+    }
     expect(rpc).not.toHaveBeenCalled();
     expect(runGame).not.toHaveBeenCalled();
   });

@@ -32,6 +32,7 @@ import { targetKey } from "./identity";
 import { appearanceSnapshots, moveEvidence, OfficialMove, OverlayKey, planRecheck } from "./h10News";
 import { FetchRoster, H10NewsReadOverflow, newsStep, officialStep, overlayStep, readAppearances, ReadNews, storedMoves } from "./h10NewsRoute.server";
 import { resolveMembership } from "./denominator";
+import { resolveDeploymentCommitSha } from "../projections/deploymentCommitSha";
 
 export interface H10RouteConfig {
   enabled: boolean; approvalEvidenceId: string; approvedAt: Instant; codeVersion: string; seasonId: number;
@@ -51,7 +52,7 @@ export interface H10RouteConfig {
 const NEWS_DEFAULTS = { newsLookbackHours: 72, maximumRecheckTeams: 4, reportExpiryHours: 72, movesWindowDays: 30, overlayLookbackDays: 14 } as const;
 export function h10RouteConfig(env: Record<string, string | undefined>): H10RouteConfig | { error: string } {
   if (env.FORGE_H10_SHADOW_ENABLED !== "true") return { error: "disabled" };
-  const approvalEvidenceId = env.FORGE_H10_SHADOW_APPROVAL_ID?.trim(), approvedAt = env.FORGE_H10_SHADOW_APPROVED_AT?.trim(), codeVersion = env.VERCEL_GIT_COMMIT_SHA?.trim();
+  const approvalEvidenceId = env.FORGE_H10_SHADOW_APPROVAL_ID?.trim(), approvedAt = env.FORGE_H10_SHADOW_APPROVED_AT?.trim(), codeVersion = resolveDeploymentCommitSha(env).sha;
   if (!approvalEvidenceId || !approvedAt || !Number.isFinite(Date.parse(approvedAt)) || !codeVersion) return { error: "approval_or_code_version_missing" };
   return { enabled: true, approvalEvidenceId, approvedAt: new Date(approvedAt).toISOString(), codeVersion, seasonId: Number(env.FORGE_H10_SEASON_ID ?? 20262027),
     logIngestUtcMinute: 7 * 60 + 30, gameHours: 3.5, rosterMaxAgeHours: 36, maximumTrainingExamples: 2000, budgetMs: 200_000, logsWindowDays: 60, minimumPlayers: 700, expectedTeams: 32,

@@ -178,6 +178,19 @@ describe("run writer provenance", () => {
       { version: "forge-producer-closure-v1", invocations: [null], code_versions: ["local:deadbeef"] }]);
   });
 
+  it.each([[undefined], [""]])("stamps a CLI archive's GIT_SHA when the native SHA is absent (%j)", async (native) => {
+    const S2 = "ffd09acb9081947b4de14f51c6d354cd5da8b675", global = globalThis as Record<string, unknown>;
+    if (native === undefined) delete process.env.VERCEL_GIT_COMMIT_SHA; else process.env.VERCEL_GIT_COMMIT_SHA = native;
+    process.env.GIT_SHA = S2;
+    global.__FORGE_BUILD_COMMIT_SHA__ = S2; // the archive build was admitted with the same SHA
+    try {
+      await createRun("2026-10-18");
+    } finally {
+      delete global.__FORGE_BUILD_COMMIT_SHA__;
+    }
+    expect(db.inserted).toEqual([expect.objectContaining({ git_sha: S2 })]);
+  });
+
   it("stamps the deployment commit SHA when one is set", async () => {
     process.env.VERCEL_GIT_COMMIT_SHA = "c".repeat(40);
     await createRun("2026-10-18");

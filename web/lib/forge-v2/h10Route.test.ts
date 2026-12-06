@@ -53,6 +53,31 @@ describe("h10 route configuration", () => {
     expect(h10RouteConfig({ FORGE_H10_SHADOW_ENABLED: "true", VERCEL_GIT_COMMIT_SHA: "abc" })).toEqual({ error: "approval_or_code_version_missing" });
     expect(h10RouteConfig({ FORGE_H10_SHADOW_ENABLED: "true", FORGE_H10_SHADOW_APPROVAL_ID: "tj-2026-11-24", FORGE_H10_SHADOW_APPROVED_AT: "2026-11-24T12:00:00Z" })).toEqual({ error: "approval_or_code_version_missing" });
   });
+
+  it("records the native SHA on a Git build and a CLI archive's GIT_SHA only when the build was admitted with it", () => {
+    const S2 = "ffd09acb9081947b4de14f51c6d354cd5da8b675", H = "5631aa41b7c4edc5d94e25a5c071294cbba18030";
+    const approved = { FORGE_H10_SHADOW_ENABLED: "true", FORGE_H10_SHADOW_APPROVAL_ID: "tj-2026-11-24", FORGE_H10_SHADOW_APPROVED_AT: "2026-11-24T12:00:00Z" };
+    const global = globalThis as Record<string, unknown>;
+    const codeVersion = (env: Record<string, string | undefined>) => {
+      const config = h10RouteConfig({ ...approved, ...env });
+      return "error" in config ? config.error : config.codeVersion;
+    };
+    try {
+      expect(codeVersion({ VERCEL_GIT_COMMIT_SHA: H })).toBe(H); // Git-built, unbuilt code (tests): as before
+      global.__FORGE_BUILD_COMMIT_SHA__ = S2; // as the production build's DefinePlugin supplies it
+      expect(codeVersion({ VERCEL_GIT_COMMIT_SHA: S2 })).toBe(S2);
+      expect(codeVersion({ VERCEL_GIT_COMMIT_SHA: "", GIT_SHA: S2 })).toBe(S2);
+      expect(codeVersion({ GIT_SHA: S2 })).toBe(S2);
+      for (const env of [{ VERCEL_GIT_COMMIT_SHA: "", GIT_SHA: H }, { VERCEL_GIT_COMMIT_SHA: H, GIT_SHA: S2 }, { VERCEL_GIT_COMMIT_SHA: H },
+        { VERCEL_GIT_COMMIT_SHA: "" }]) {
+        expect(codeVersion(env)).toBe("approval_or_code_version_missing");
+      }
+      delete global.__FORGE_BUILD_COMMIT_SHA__;
+      expect(codeVersion({ VERCEL_GIT_COMMIT_SHA: "", GIT_SHA: S2 })).toBe("approval_or_code_version_missing"); // unbound label
+    } finally {
+      delete global.__FORGE_BUILD_COMMIT_SHA__;
+    }
+  });
 });
 
 const exec = promisify(execFile);
