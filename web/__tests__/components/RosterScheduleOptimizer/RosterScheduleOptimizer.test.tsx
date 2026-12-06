@@ -15,8 +15,9 @@ import { saveWorkspaceSchema } from "lib/in-season/workspaceSchema";
 import { useCanonicalSchedule } from "components/RosterScheduleOptimizer/canonicalSchedule";
 import { yahooPlanningReadBroker } from "hooks/yahooPlanningReadBroker";
 import { INFERRED_ACQUISITION_TIMING_KEY, INFERRED_ACQUISITION_TIMING_SOURCE } from "lib/rosterScheduleOptimizer/providerRules";
+import { leagueConfirmationsKey, readLeagueConfirmations, writeLeagueConfirmations } from "lib/rosterScheduleOptimizer/leagueConfirmations";
 
-const { authState, planningState } = vi.hoisted(() => ({ authState: { user: null as { id: string } | null, teams: [] as unknown[] }, planningState: { evaluate: null as null | ((snapshot: PlanningSnapshot, intent: PlanIntent) => PlanningResult), metrics: undefined as unknown } }));
+const { authState, planningState } = vi.hoisted(() => ({ authState: { user: null as { id: string } | null, teams: [] as unknown[], preferences: [] as unknown[] }, planningState: { evaluate: null as null | ((snapshot: PlanningSnapshot, intent: PlanIntent) => PlanningResult), metrics: undefined as unknown } }));
 vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async importOriginal => ({ ...await importOriginal<typeof import("components/RosterScheduleOptimizer/canonicalSchedule")>(), useCanonicalSchedule: vi.fn(() => ({ games: [], teams: [], complete: false, error: "Isolated canonical calendar fixture" })) }));
 vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => authState }));
 // Pass-through: counts the private Yahoo planning reads the page sets up.
@@ -24,7 +25,7 @@ vi.mock("hooks/yahooPlanningReadBroker", async importOriginal => {
   const actual = await importOriginal<typeof import("hooks/yahooPlanningReadBroker")>();
   return { yahooPlanningReadBroker: vi.fn(actual.yahooPlanningReadBroker) };
 });
-vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession: async () => ({ data: { session: authState.user ? { access_token: `token-${authState.user.id}` } : null } }) }, from: () => ({ select: () => ({ eq: async () => ({ data: authState.teams }) }) }) } }));
+vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession: async () => ({ data: { session: authState.user ? { access_token: `token-${authState.user.id}` } : null } }) }, from: (table: string) => ({ select: () => ({ eq: async () => ({ data: table === "user_provider_preferences" ? authState.preferences : authState.teams }) }) }) } }));
 // Component tests stub the execution boundary, whose real GET/provenance/worker
 // behavior is covered by executionAdapter.test.ts and the hook tests. Keep actual
 // hook generation/coalescing behavior and existing UI/provider assertions.
@@ -126,7 +127,7 @@ const benchReceipt: NonNullable<BenchDecision["evidence"]> = { startDate: "2026-
     participation: [{ gameId: "game", basis: "appearance", probability: 0.5, confirmed: false }] }] };
 // The rules section's confirmation; an inline prompt may also offer one where selection is blocked.
 const rulesConfirm = () => within(document.getElementById("rso-rule-settings")!).getByRole("button", { name: "Confirm manual lineup settings" });
-afterEach(() => { cleanup(); window.localStorage.clear(); window.sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); fetchMock.mockClear(); authState.user = null; authState.teams = []; planningState.evaluate = null; planningState.metrics = undefined; });
+afterEach(() => { cleanup(); window.localStorage.clear(); window.sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); fetchMock.mockClear(); authState.user = null; authState.teams = []; authState.preferences = []; planningState.evaluate = null; planningState.metrics = undefined; });
 
 describe("connected provider refresh lifecycle", () => {
   // Exercise both server cache configurations independently of the browser’s refresh policy.
@@ -2168,6 +2169,59 @@ describe("RosterScheduleOptimizer workspace", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "My team" }), { target: { value: "team-1" } });
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).context).toMatchObject({ teamId: "team-1", leagueId: "league-1" });
   });
+  // F-25 (TJ 2026-12-06): choosing a provider preloads that provider's default team from Account settings.
+  it.each([
+    { label: "an owned default", yahoo: "team-1", expected: { yahoo: "team-1", fantrax: "fx-0" } },
+    { label: "a default that is no longer an owned team", yahoo: "sold-team", expected: { yahoo: "manual", fantrax: "fx-0" } },
+  ])("preselects each provider's default team when it is chosen, with $label", async ({ yahoo, expected }) => {
+    authState.user = { id: "owner" };
+    authState.teams = [...["Dummy League", "Drafted League"].map((league, index) => ({ id: `team-${index}`, external_league_id: `league-${index}`, team_name: "Same team", provider: "yahoo", team_metadata: { is_owned: true }, external_leagues: { league_name: league } })),
+      { id: "fx-0", external_league_id: "fx-league", team_name: "Fantrax team", provider: "fantrax", team_metadata: { is_owned: true }, external_leagues: { league_name: "Fantrax League" } }];
+    authState.preferences = [{ provider: "yahoo", default_external_team_id: yahoo }, { provider: "fantrax", default_external_team_id: "fx-0" }];
+    vi.stubGlobal("fetch", fetchMock);
+    render(<RosterScheduleOptimizer />);
+    await act(async () => {});
+    const team = () => (screen.getByRole("combobox", { name: "My team" }) as HTMLSelectElement).value;
+    fireEvent.change(screen.getByRole("combobox", { name: "Source" }), { target: { value: "yahoo" } });
+    await waitFor(() => expect(team()).toBe(expected.yahoo));
+    if (expected.yahoo !== "manual") expect(JSON.parse(window.localStorage.getItem(activeKey())!).context).toMatchObject({ teamId: "team-1", leagueId: "league-1" });
+    fireEvent.change(screen.getByRole("combobox", { name: "Source" }), { target: { value: "fantrax" } });
+    await waitFor(() => expect(team()).toBe(expected.fantrax));
+    expect(JSON.parse(window.localStorage.getItem(activeKey())!).context).toMatchObject({ teamId: "fx-0", leagueId: "fx-league" });
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  });
+
+  // F-25: a league's confirmations carry into a new week as already confirmed, in this browser only.
+  it("carries a league's earlier confirmations into a new week, shows them as confirmed, and never saves them to the account itself", async () => {
+    authState.user = { id: "manager" };
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "league", teamId: "team" };
+    workspace.managerRuleOverrides = { goalieMinimum: { counts: "appearances" } };
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    const key = leagueConfirmationsKey("manager", workspace.context);
+    writeLeagueConfirmations(window.localStorage, key, { version: 1, timeZone: workspace.context.timeZone, confirmedRuleNotes: ["rso-input:add-timing:same_day"] });
+    const requests = vi.fn((url: string, init?: RequestInit) => { void init; return Promise.resolve({ ok: true, json: async () => url.includes("/data?") ? { success: true, data }
+      : url.endsWith("/access") ? { data: { eligible: true, capabilities: [] } } : { data: null } }); });
+    vi.stubGlobal("fetch", requests);
+    const saved = () => JSON.parse(window.localStorage.getItem(activeKey())!);
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(saved().managerRuleOverrides).toEqual({ goalieMinimum: { counts: "appearances" },
+      timeZone: workspace.context.timeZone, confirmedRuleNotes: ["rso-input:add-timing:same_day"] }));
+    const notice = await screen.findByText(/^Already confirmed for this league in an earlier week:/);
+    expect(notice.textContent).toContain(`${workspace.context.timeZone} day boundary; Adds take effect same-day.`);
+    expect(within(notice).getByRole("button", { name: "Change in League rules" })).toBeTruthy();
+    // This week's own answer joins the league record.
+    await waitFor(() => expect(readLeagueConfirmations(window.localStorage, key)).toMatchObject({ goalieCounts: "appearances", timeZone: workspace.context.timeZone }));
+    const list = within(document.getElementById("rso-league-confirmations")!);
+    expect(list.getByText(/Goalie minimum counts appearances/).textContent).not.toContain("earlier week");
+    expect(list.getByText(/day boundary/).textContent).toContain("confirmed in an earlier week");
+    fireEvent.click(list.getByRole("button", { name: `Ask again: ${workspace.context.timeZone} day boundary` }));
+    await waitFor(() => expect(saved().managerRuleOverrides.timeZone).toBeUndefined());
+    expect(readLeagueConfirmations(window.localStorage, key)?.timeZone).toBeUndefined();
+    expect(screen.getByText(/^Already confirmed for this league in an earlier week:/).textContent).not.toContain("day boundary");
+    expect(requests.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  });
+
   it("counts only acquired players' future games before their next drop", () => {
     const workspace = defaultWorkspace(new Date("2026-09-26T12:00:00Z"));
     const snapshot: PlanningSnapshot = { id: "gross", context: workspace.context, players: [player], roster: [], games: ["2026-09-27", "2026-09-29", "2026-10-01"].map((date, index) => ({ id: `g${index}`, date, startsAt: `${date}T23:00:00Z`, teamAbbreviation: "CAR", opponent: "NJD", home: true, status: "scheduled" })), forecasts: [], rules: workspace.rules, lockedAssignments: [], realized: {}, opponent: null, evidence: {} };
