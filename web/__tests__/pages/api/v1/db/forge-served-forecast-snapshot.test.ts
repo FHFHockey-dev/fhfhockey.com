@@ -1,13 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { provenSnapshotRow, unprovenSnapshotRow } from "lib/projections/externalInputProof.fixtures";
 
-const { tables, fromMock, upsertMock, bridgeMock, planningMock, flags, stalled, signals } = vi.hoisted(() => ({
+const { tables, fromMock, upsertMock, bridgeMock, planningMock, flags, stalled, delayed, signals } = vi.hoisted(() => ({
   // buildDelayMs / marketBuildDelayMs: wall-clock time the ledger or market build appears to take (Date is faked).
   flags: { market: undefined as boolean | undefined, basis: undefined as boolean | undefined, buildDelayMs: 0, marketBuildDelayMs: 0 },
   fromMock: vi.fn(),
   tables: {} as Record<string, Record<string, any>[]>,
   // Reads of these tables settle only when their abort signal fires, as fetch does; each table's signals are kept.
   stalled: new Set<string>(),
+  // Reads of these tables settle after this many ms (fake timers), unless their abort signal fires first.
+  delayed: {} as Record<string, number>,
   signals: {} as Record<string, AbortSignal[]>,
   upsertMock: vi.fn(async (..._args: any[]) => ({ error: null as null | { message: string } })),
   bridgeMock: vi.fn(),
@@ -40,11 +42,19 @@ vi.mock("lib/supabase/server", () => ({
           const abort = () => resolve({ data: null, count: null, error: { message: "AbortError: This operation was aborted" } });
           if (signal?.aborted) abort(); else signal?.addEventListener("abort", abort, { once: true });
         });
+        if (delayed[table]) {
+          const aborted = await new Promise<boolean>(resolve => {
+            const timer = setTimeout(() => resolve(false), delayed[table]);
+            const abort = () => { clearTimeout(timer); resolve(true); };
+            if (signal?.aborted) abort(); else signal?.addEventListener("abort", abort, { once: true });
+          });
+          if (aborted) return { data: null, count: null, error: { message: "AbortError: This operation was aborted" } };
+        }
         const data = (tables[table] ?? []).filter(row => filters.every(filter => filter(row)));
         return { data, count: data.length, error: null };
       };
       const builder: any = {
-        select: () => builder, order: () => builder, range: () => builder,
+        select: () => builder, order: () => builder, range: () => builder, not: () => builder, or: () => builder,
         eq: (column: string, value: unknown) => { filters.push(row => row[column] === value); return builder; },
         in: (column: string, values: unknown[]) => { filters.push(row => values.includes(row[column])); return builder; },
         lt: (column: string, value: string) => { filters.push(row => row[column] < value); return builder; },
@@ -80,6 +90,7 @@ describe("forge-served-forecast-snapshot", () => {
     flags.buildDelayMs = 0;
     flags.marketBuildDelayMs = 0;
     stalled.clear();
+    for (const table of Object.keys(delayed)) delete delayed[table];
     for (const table of Object.keys(signals)) delete signals[table];
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-21T12:30:00Z"));
@@ -311,6 +322,81 @@ describe("forge-served-forecast-snapshot", () => {
       expect(out.statusCode).toBe(207);
       expect(out.body).toMatchObject({ success: false, rowsUpserted: 3, marketError: "Planning read deadline exceeded" });
       expect(upsertMock.mock.calls.map(call => call[0])).toEqual(["forge_served_forecast_ledger", "forge_served_forecast_universe"]);
+    });
+  });
+
+  describe("bridge required-read budget (12:40 snapshot timeout)", () => {
+    // The real bridge runs here against the table fakes; Date and the deadline timers run on one fake clock.
+    const runBridge = async () => {
+      const actual = await vi.importActual<any>("lib/rosterScheduleData/forgeDailyBridge");
+      bridgeMock.mockImplementation(actual.loadForgeDailyBridgeForecasts);
+      vi.useRealTimers();
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(new Date("2026-10-21T12:30:00Z"));
+      tables.forge_runs = [{ run_id: "run-today", as_of_date: "2026-10-21", status: "succeeded", created_at: "2026-10-21T10:30:00Z",
+        git_sha: "a".repeat(40), execution_scope: { mode: "full_slate", requested_game_ids: [] } }];
+      tables.forge_player_projections = [{ run_id: "run-today", as_of_date: "2026-10-21", horizon_games: 1, game_id: 100, player_id: 11, team_id: 1,
+        opponent_team_id: 2, proj_goals_es: 0.3, proj_goals_pp: 0.1, proj_goals_pk: 0, proj_assists_es: 0.3, proj_assists_pp: 0.1, proj_assists_pk: 0,
+        proj_shots_es: 2.5, proj_shots_pp: 0.5, proj_shots_pk: 0, proj_toi_es_seconds: 900, proj_toi_pp_seconds: 120, proj_toi_pk_seconds: 0,
+        proj_hits: 1, proj_blocks: 0.5, proj_pim: 0.2, proj_plus_minus: 0 }];
+      tables.forge_goalie_projections = [];
+      const out = res();
+      const done = handler({ method: "POST", query: { date: "2026-10-21" } } as any, out);
+      await vi.advanceTimersByTimeAsync(60000);
+      await done;
+      return { out, timing: bridgeMock.mock.calls[0][8] as { startedAt: Record<string, number>; ms: Record<string, number> } };
+    };
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("passes a 10,000 ms required-read budget at this route's bridge call", async () => {
+      const { SNAPSHOT_BRIDGE_READ_BUDGET_MS } = await import("pages/api/v1/db/forge-served-forecast-snapshot");
+      expect(SNAPSHOT_BRIDGE_READ_BUDGET_MS).toBe(10000);
+      const out = res();
+      await handler({ method: "POST", query: { date: "2026-10-21" } } as any, out);
+      expect(bridgeMock.mock.calls[0][9]).toBe(10000);
+    });
+
+    it("succeeds when a required read takes just over 6 s", async () => {
+      delayed.forge_player_projections = 6001;
+      const { out, timing } = await runBridge();
+      expect(out.statusCode).toBe(200);
+      expect(out.body).toMatchObject({ success: true, countsBySource: { bridge_exact: 1 } });
+      expect(timing.ms.skaters).toBe(6001);
+      expect(signals.forge_player_projections.map(signal => signal.aborted)).toEqual([true]); // released in `finally`, after settling
+      expect(upsertMock.mock.calls[0][1].find((row: any) => row.source === "bridge_exact")).toMatchObject({ player_id: 11, game_id: 100, run_id: "run-today" });
+    });
+
+    it("still times out at 10 s and writes nothing when a required read takes longer", async () => {
+      delayed.forge_player_projections = 10001;
+      const { out, timing } = await runBridge();
+      expect(out.statusCode).toBe(500);
+      expect(out.body).toMatchObject({ success: false, error: "Planning read deadline exceeded", stage: "forge_bridge",
+        bridge: { slowest: "skaters" } });
+      expect(timing.ms.skaters).toBe(10000);
+      expect(upsertMock).not.toHaveBeenCalled();
+    });
+
+    it("lets the route's 45 s overall deadline win over the 10 s budget", async () => {
+      // Planning inputs leave 5 s of the route's 45 s: the bridge's 10 s budget is cut to that.
+      const planning = await planningMock();
+      planningMock.mockClear();
+      planningMock.mockImplementationOnce(async () => { vi.setSystemTime(Date.now() + 40000); return planning; });
+      delayed.forge_player_projections = 6001;
+      const { out, timing } = await runBridge();
+      expect(out.statusCode).toBe(500);
+      expect(out.body).toMatchObject({ success: false, error: "Planning read deadline exceeded", stage: "forge_bridge",
+        stageMs: expect.objectContaining({ planning_inputs: 40000, forge_bridge: 5000 }) });
+      expect(timing.ms.skaters).toBe(5000);
+      expect(upsertMock).not.toHaveBeenCalled();
+    });
+
+    it("keeps optional reads capped at 6 s", async () => {
+      stalled.add("wgo_skater_stats_totals");
+      const { out, timing } = await runBridge();
+      expect(out.statusCode).toBe(200);
+      expect(out.body).toMatchObject({ success: true, countsBySource: { bridge_exact: 1 } });
+      expect(timing.ms.season_totals).toBe(6000);
+      expect(signals.wgo_skater_stats_totals.map(signal => signal.aborted)).toEqual([true]);
     });
   });
 
