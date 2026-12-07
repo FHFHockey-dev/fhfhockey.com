@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { carryLeagueConfirmations, forgetInLeagueRecord, forgetLeagueConfirmation, leagueConfirmationItems, leagueConfirmationsFrom,
-  leagueConfirmationsKey, mergeLeagueConfirmations, readLeagueConfirmations, writeLeagueConfirmations } from "./leagueConfirmations";
+import { carryLeagueConfirmations, carryLeagueSetup, forgetInLeagueRecord, forgetLeagueConfirmation, leagueConfirmationItems, leagueConfirmationsFrom,
+  leagueConfirmationsKey, mergeLeagueConfirmations, parseLeagueConfirmations, readLeagueConfirmations, rememberLeagueSetup, writeLeagueConfirmations } from "./leagueConfirmations";
+import { defaultIntent } from "./workspace";
 import type { ManagerRuleOverrides } from "./planningTypes";
 
 const context = { provider: "yahoo" as const, seasonId: 20262027, leagueId: "league", teamId: "team" };
@@ -93,5 +94,44 @@ describe("per-league confirmations (F-25)", () => {
       "America/New_York day boundary", "Adds take effect next-day", "Goalie minimum counts starts", "Goalie minimum penalty: none",
       "Add timing inferred from Yahoo's weekly deadline", "League rules Yahoo doesn't report (add timing, goalie minimum counting and penalty)",
       "Adds take effect same-day", "Weekly add reset at midnight, America/New_York"]);
+  });
+});
+
+describe("account-saved league settings (TJ 2026-12-06)", () => {
+  const setup = { goalieCoverage: "cover", goalieWindow: "late", goalieSplit: "mon_wed" } as const;
+
+  it("parses a stored or posted record through the same filter, keeping a valid goalie setup only", () => {
+    const record = { ...leagueConfirmationsFrom(confirmed), setup };
+    expect(parseLeagueConfirmations(JSON.parse(JSON.stringify(record)))).toEqual(record);
+    expect(parseLeagueConfirmations({ version: 1, confirmedRuleNotes: ["ok"], setup: { ...setup, goalieWindow: "never" }, credited: 3, user_id: "other" }))
+      .toEqual({ version: 1, confirmedRuleNotes: ["ok"] });
+    expect(parseLeagueConfirmations({ version: 1, confirmedRuleNotes: [], timeZone: "x".repeat(65) })).toEqual({ version: 1, confirmedRuleNotes: [] });
+    expect(parseLeagueConfirmations({ version: 2, confirmedRuleNotes: [] })).toBeNull();
+    expect(parseLeagueConfirmations("record")).toBeNull();
+    expect(parseLeagueConfirmations(null)).toBeNull();
+  });
+
+  it("keeps the setup through answer merges and Ask again, and stores a setup-only record", () => {
+    const record = { ...leagueConfirmationsFrom(confirmed), setup };
+    expect(mergeLeagueConfirmations(record, { timeZone: "America/Chicago" }).setup).toEqual(setup);
+    expect(forgetInLeagueRecord(record, "timeZone")!.setup).toEqual(setup);
+    const storage = memoryStorage(), key = leagueConfirmationsKey("user-1", context);
+    writeLeagueConfirmations(storage, key, rememberLeagueSetup(null, { ...defaultIntent(), ...setup }));
+    expect(readLeagueConfirmations(storage, key)).toEqual({ version: 1, confirmedRuleNotes: [], setup });
+  });
+
+  it("fills an untouched plan's goalie setup only, and records the choice without week values", () => {
+    const edited = { ...defaultIntent(), ...setup, revision: 4 };
+    const record = rememberLeagueSetup(leagueConfirmationsFrom(confirmed), edited);
+    expect(record.setup).toEqual(setup);
+    expect(record).not.toHaveProperty("revision");
+    const fresh = carryLeagueSetup(defaultIntent(), record);
+    expect(fresh.carried).toBe(true);
+    expect(fresh.intent).toMatchObject({ ...setup, revision: 1 });
+    // A plan the manager has edited keeps its own setup, and a setup that already matches is left alone.
+    expect(carryLeagueSetup({ ...defaultIntent(), revision: 2 }, record)).toEqual({ intent: { ...defaultIntent(), revision: 2 }, carried: false });
+    expect(carryLeagueSetup({ ...defaultIntent(), ...setup }, record).carried).toBe(false);
+    expect(carryLeagueSetup(defaultIntent(), leagueConfirmationsFrom(confirmed)).carried).toBe(false);
+    expect(carryLeagueSetup(defaultIntent(), null).carried).toBe(false);
   });
 });

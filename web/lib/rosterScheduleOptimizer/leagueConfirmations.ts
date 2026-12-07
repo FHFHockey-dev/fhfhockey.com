@@ -1,4 +1,4 @@
-import type { LeagueRules, ManagerRuleOverrides, PlanningContext } from "./planningTypes";
+import type { LeagueRules, ManagerRuleOverrides, PlanIntent, PlanningContext } from "./planningTypes";
 
 /**
  * F-25 (TJ 2026-12-06): a manager confirms a league's unreported rules once, not every week. Each workspace is stored
@@ -7,6 +7,8 @@ import type { LeagueRules, ManagerRuleOverrides, PlanningContext } from "./plann
  * input key by its value (`rso-input:add-timing:same_day`), the day boundary by its zone. A changed Yahoo deadline,
  * rule or zone therefore no longer matches and is asked again. This record lives in this browser only; the carried
  * answers reach the account only through the manager's own "Save to account".
+ * Account save (TJ 2026-12-06): for a signed-in manager the same record is also kept on the account, per league team,
+ * with the goalie setup choices (`leagueSettingsAccount.ts`); this browser record stays the offline fallback.
  */
 export type LeagueConfirmations = {
   version: 1;
@@ -15,7 +17,10 @@ export type LeagueConfirmations = {
   acquisitionTiming?: Exclude<LeagueRules["acquisitionTiming"], "unknown">;
   goalieCounts?: Exclude<LeagueRules["goalieMinimum"]["counts"], "unknown">;
   goaliePenalty?: Exclude<LeagueRules["goalieMinimum"]["penalty"], "unknown">;
+  /** The goalie setup the manager last chose for this league (account save, TJ 2026-12-06). */
+  setup?: LeagueSetup;
 };
+export type LeagueSetup = Pick<PlanIntent, "goalieCoverage" | "goalieWindow" | "goalieSplit">;
 /** One remembered answer, named for display and removable on its own. */
 export type LeagueConfirmationItem = { id: string; label: string };
 
@@ -43,20 +48,30 @@ export function leagueConfirmationsFrom(overrides: ManagerRuleOverrides = {}): L
   return record;
 }
 
-const empty = (record: LeagueConfirmations) => !record.confirmedRuleNotes.length && !record.timeZone && !record.acquisitionTiming && !record.goalieCounts && !record.goaliePenalty;
+const empty = (record: LeagueConfirmations) => !record.confirmedRuleNotes.length && !record.timeZone && !record.acquisitionTiming && !record.goalieCounts && !record.goaliePenalty && !record.setup;
+const withSetup = (record: LeagueConfirmations, setup: LeagueSetup | undefined): LeagueConfirmations => setup ? { ...record, setup } : record;
+
+function parseSetup(value: any): LeagueSetup | undefined {
+  return value && ["accept_risk", "cover"].includes(value.goalieCoverage) && ["early", "late", "any"].includes(value.goalieWindow)
+    && ["mon_thu", "mon_wed"].includes(value.goalieSplit)
+    ? { goalieCoverage: value.goalieCoverage, goalieWindow: value.goalieWindow, goalieSplit: value.goalieSplit } : undefined;
+}
+
+/** A stored record (browser or account) re-derived through the same filter, so a hand-edited or foreign value can
+ * only carry the supported fields and values. Null when it is not a record at all. */
+export function parseLeagueConfirmations(value: unknown): LeagueConfirmations | null {
+  const raw = value as any;
+  if (!raw || typeof raw !== "object" || raw.version !== 1 || !Array.isArray(raw.confirmedRuleNotes)) return null;
+  return withSetup(leagueConfirmationsFrom({ confirmedRuleNotes: raw.confirmedRuleNotes.filter((note: unknown) => typeof note === "string"),
+    ...(typeof raw.timeZone === "string" && raw.timeZone.length <= 64 ? { timeZone: raw.timeZone } : {}),
+    ...(["same_day", "next_day"].includes(raw.acquisitionTiming) ? { acquisitionTiming: raw.acquisitionTiming } : {}),
+    goalieMinimum: { ...(["starts", "appearances"].includes(raw.goalieCounts) ? { counts: raw.goalieCounts } : {}),
+      ...(["lose_goalie_categories", "none"].includes(raw.goaliePenalty) ? { penalty: raw.goaliePenalty } : {}) } }), parseSetup(raw.setup));
+}
 
 export function readLeagueConfirmations(storage: Pick<Storage, "getItem">, key: string | null): LeagueConfirmations | null {
   if (!key) return null;
-  try {
-    const value = JSON.parse(storage.getItem(key) ?? "null");
-    if (!value || value.version !== 1 || !Array.isArray(value.confirmedRuleNotes)) return null;
-    // Re-derive through the same filter, so a hand-edited record can only carry the supported fields and values.
-    return leagueConfirmationsFrom({ confirmedRuleNotes: value.confirmedRuleNotes.filter((note: unknown) => typeof note === "string"),
-      ...(typeof value.timeZone === "string" ? { timeZone: value.timeZone } : {}),
-      ...(["same_day", "next_day"].includes(value.acquisitionTiming) ? { acquisitionTiming: value.acquisitionTiming } : {}),
-      goalieMinimum: { ...(["starts", "appearances"].includes(value.goalieCounts) ? { counts: value.goalieCounts } : {}),
-        ...(["lose_goalie_categories", "none"].includes(value.goaliePenalty) ? { penalty: value.goaliePenalty } : {}) } });
-  } catch { return null; }
+  try { return parseLeagueConfirmations(JSON.parse(storage.getItem(key) ?? "null")); } catch { return null; }
 }
 
 /** Replaces the record with the current answers (an empty set removes it). Returns false when the browser refused. */
@@ -81,14 +96,31 @@ export function mergeLeagueConfirmations(record: LeagueConfirmations | null, ove
   if (!record) return answers;
   const families = new Set(answers.confirmedRuleNotes.map(family).filter(Boolean));
   const kept = record.confirmedRuleNotes.filter(note => !answers.confirmedRuleNotes.includes(note) && !families.has(family(note)));
-  return leagueConfirmationsFrom({ ...asOverrides(record), confirmedRuleNotes: [...kept, ...answers.confirmedRuleNotes],
+  return withSetup(leagueConfirmationsFrom({ ...asOverrides(record), confirmedRuleNotes: [...kept, ...answers.confirmedRuleNotes],
     ...(answers.timeZone ? { timeZone: answers.timeZone } : {}), ...(answers.acquisitionTiming ? { acquisitionTiming: answers.acquisitionTiming } : {}),
     goalieMinimum: { ...(answers.goalieCounts ?? record.goalieCounts ? { counts: answers.goalieCounts ?? record.goalieCounts } : {}),
-      ...(answers.goaliePenalty ?? record.goaliePenalty ? { penalty: answers.goaliePenalty ?? record.goaliePenalty } : {}) } });
+      ...(answers.goaliePenalty ?? record.goaliePenalty ? { penalty: answers.goaliePenalty ?? record.goaliePenalty } : {}) } }), record.setup);
 }
 
 export function forgetInLeagueRecord(record: LeagueConfirmations | null, id: string): LeagueConfirmations | null {
-  return record && leagueConfirmationsFrom(forgetLeagueConfirmation(asOverrides(record), id));
+  return record && withSetup(leagueConfirmationsFrom(forgetLeagueConfirmation(asOverrides(record), id)), record.setup);
+}
+
+const setupOf = (intent: LeagueSetup): LeagueSetup => ({ goalieCoverage: intent.goalieCoverage, goalieWindow: intent.goalieWindow, goalieSplit: intent.goalieSplit });
+const sameSetup = (a: LeagueSetup, b: LeagueSetup) => a.goalieCoverage === b.goalieCoverage && a.goalieWindow === b.goalieWindow && a.goalieSplit === b.goalieSplit;
+
+/** The goalie setup always holds a value, so "lacks" means an untouched plan (intent revision 0, as a new device or a
+ * fresh workspace starts): only then does the league's last choice fill it. A plan the manager has edited keeps its
+ * own setup. The carry is an edit, so the revision moves on and the next load does not carry again. */
+export function carryLeagueSetup(intent: PlanIntent, record: LeagueConfirmations | null): { intent: PlanIntent; carried: boolean } {
+  if (!record?.setup || intent.revision !== 0 || sameSetup(setupOf(intent), record.setup)) return { intent, carried: false };
+  return { intent: { ...intent, ...record.setup, revision: intent.revision + 1 }, carried: true };
+}
+
+/** Records the manager's own setup choice. Call it on a real change only, never when a range opens, so opening an
+ * older week cannot push its setup over a newer choice. */
+export function rememberLeagueSetup(record: LeagueConfirmations | null, intent: LeagueSetup): LeagueConfirmations {
+  return { ...(record ?? { version: 1, confirmedRuleNotes: [] }), setup: setupOf(intent) };
 }
 
 /** Fills the answers this range lacks from the league record; the range's own answers win. Returns the ids carried. */
