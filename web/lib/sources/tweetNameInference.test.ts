@@ -453,8 +453,9 @@ describe("historical cue scoped to its own sentence (Dec 4 2026 Bruins injury po
     + "Marco Sturm says he’s hoping Pastrnak and Mittelstadt play tomorrow.\nSwayman will start in net.\n\n#NHLBruins";
   const gdn = dfo.replace("net.\n\n#", "net.#");
   const afterCue = dfo.slice(dfo.indexOf("\n") + 1);
-  const infer = (text: string, rosters: Map<number, RosterNameEntry[]> = dated) =>
-    inferTweetRosterNames({ text, teams: clubs, rosterByTeam: rosters });
+  // Intake passes the club its text resolver reads from the whole post, cue sentence included.
+  const infer = (text: string, rosters: Map<number, RosterNameEntry[]> = dated) => inferTweetRosterNames({ text, teams: clubs,
+    rosterByTeam: rosters, postTeamId: resolveLinesCccTeam({ text, teams: clubs, classification: "injury" })?.id });
   const resolved = (text: string, rosters?: Map<number, RosterNameEntry[]>) =>
     infer(text, rosters).scopedNames.filter(hit => hit.rawName === "Mittelstadt").map(hit => hit.playerId);
   const expectHeld = (text: string) => {
@@ -513,6 +514,26 @@ describe("historical cue scoped to its own sentence (Dec 4 2026 Bruins injury po
     expect(tie.scopedNames).toEqual([]);
     expect(tie.review).toMatchObject([{ rawName: "Mittelstadt", reason: "ambiguous_name", teamId: 6,
       candidatePlayerIds: [8479999, 9000001, 9000002] }]);
+  });
+
+  it("binds names outside a cue sentence of ordinary prose with intake's arguments and holds the sentence's own names", () => {
+    // linesCccIngestion passes the dated roster, the author's beat clubs and the club its text resolver reads.
+    const rosters = new Map([[6, [...boston, player(8476854, "Hampus Lindholm", "Lindholm", 6)]],
+      [8, [...montreal, player(9000003, "Other Lindholm", "Lindholm", 8)]]]);
+    const text = "Mittelstadt dealt with a groin injury last year.\n"
+      + "Marco Sturm says he’s hoping Pastrnak and Lindholm play tomorrow.\nSwayman will start in net.\n\n#NHLBruins";
+    const lindholm = text.indexOf("Lindholm");
+    for (const classification of ["lineup", "practice_lines", "power_play", "goalie_start", "injury", "other", null] as const) {
+      for (const beatTeamIds of [[], [6]]) {
+        const result = inferTweetRosterNames({ text, teams: clubs, rosterByTeam: rosters, beatTeamIds,
+          postTeamId: resolveLinesCccTeam({ text, teams: clubs, classification })?.id });
+        expect(result.establishedTeamId).toBe(6);
+        expect(result.scopedNames).toEqual([{ rawName: "Lindholm", start: lindholm, end: lindholm + "Lindholm".length, teamId: 6, playerId: 8476854 }]);
+        expect(result.autoMatches).toEqual([]);
+        expect(result.review).toEqual([{ rawName: "Mittelstadt", start: 0, end: "Mittelstadt".length, teamId: null,
+          candidatePlayerIds: [8479999, 9000001], reason: "ambiguous_name" }]);
+      }
+    }
   });
 
   it("keeps the post-wide hold when the cue frames a list, opens a heading, names no player or is unpunctuated", () => {

@@ -274,7 +274,9 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
       if (duplicate) subjects.delete(id);
     }
   }
-  const proposed = args.postTeamId && teamIds.has(args.postTeamId) ? args.postTeamId : null;
+  // A caller's club read only from a historical claim is no evidence for the rest of the post.
+  const proposed = args.postTeamId && teamIds.has(args.postTeamId) && (subjects.has(args.postTeamId)
+    || anchors.has(args.postTeamId) || !historicalTeams.has(args.postTeamId)) ? args.postTeamId : null;
   // A numbered five can establish its own team before individual surnames are put on hold.
   if (!proposed && !subjects.size && !anchors.size && !neutralMatchup && /\b(?:pp|power[ -]?play)\s*[12]\b/i.test(body)
     && !disputedPowerPlayPersonnel.test(args.text)) {
