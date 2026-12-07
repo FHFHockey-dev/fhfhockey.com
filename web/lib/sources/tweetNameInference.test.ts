@@ -436,3 +436,92 @@ it("keeps the printed lineup team when the closing sentence names the opponent's
   expect(read(text).review).toEqual([]);
   expect(read(text.replace("for VAN.", "for CHI.")).review.some(row => row.rawName === "Chiarot")).toBe(true);
 });
+
+describe("historical cue scoped to its own sentence (Dec 4 2026 Bruins injury posts)", () => {
+  const clubs = buildTeamDirectory([
+    { id: 6, name: "Boston Bruins", abbreviation: "BOS", logo: "" },
+    { id: 8, name: "Montréal Canadiens", abbreviation: "MTL", logo: "" },
+  ]);
+  const casey = player(8479999, "Casey Mittelstadt", "Mittelstadt", 6);
+  // Synthetic id. Luke Mittelstadt on Montréal is the dated namesake control.
+  const luke = player(9000001, "Luke Mittelstadt", "Mittelstadt", 8);
+  const boston = [player(8477956, "David Pastrnak", "Pastrnak", 6), casey, player(8480280, "Jeremy Swayman", "Swayman", 6)];
+  const montreal = [luke, player(8480018, "Nick Suzuki", "Suzuki", 8)];
+  const dated = new Map([[6, boston], [8, montreal]]);
+  // Tweet 2128895358356934913 (dfofantasy). Tweet 2128894258883219906 (gamedaynewsnhl) glues the hashtag to the last sentence.
+  const dfo = "David Pastrnak says the injury was not a groin injury, which is what he dealt with last year.\n"
+    + "Marco Sturm says he’s hoping Pastrnak and Mittelstadt play tomorrow.\nSwayman will start in net.\n\n#NHLBruins";
+  const gdn = dfo.replace("net.\n\n#", "net.#");
+  const afterCue = dfo.slice(dfo.indexOf("\n") + 1);
+  const infer = (text: string, rosters: Map<number, RosterNameEntry[]> = dated) =>
+    inferTweetRosterNames({ text, teams: clubs, rosterByTeam: rosters });
+  const resolved = (text: string, rosters?: Map<number, RosterNameEntry[]>) =>
+    infer(text, rosters).scopedNames.filter(hit => hit.rawName === "Mittelstadt").map(hit => hit.playerId);
+  const expectHeld = (text: string) => {
+    const result = infer(text);
+    expect(result.scopedNames.filter(hit => hit.rawName === "Mittelstadt"), text).toEqual([]);
+    expect(result.autoMatches, text).toEqual([]);
+    expect(result.review.filter(hit => hit.rawName === "Mittelstadt"), text).toContainEqual(expect.objectContaining({
+      reason: "ambiguous_name", teamId: null, candidatePlayerIds: [8479999, 9000001] }));
+  };
+
+  it.each([["dfofantasy", dfo], ["gamedaynewsnhl", gdn]])("resolves Mittelstadt to Casey in the %s post", (_, text) => {
+    const result = infer(text);
+    const start = text.indexOf("Mittelstadt");
+    expect(result.establishedTeamId).toBe(6);
+    expect(result.scopedNames).toEqual([{ rawName: "Mittelstadt", start, end: start + "Mittelstadt".length, teamId: 6, playerId: 8479999 }]);
+    expect(result.autoMatches).toEqual([]);
+    expect(result.review).toEqual([]);
+  });
+
+  it("holds a mention whose own sentence or player carries the cue, or whose club only the cue sentence supports", () => {
+    expect(resolved(dfo)).toEqual([8479999]);
+    for (const text of [
+      dfo.replace("David Pastrnak says", "Mittelstadt says").replace("Pastrnak and Mittelstadt play", "Pastrnak plays"),
+      "Mittelstadt played here last season.\n" + afterCue,
+      dfo.replace("Swayman will start in net.", "Mittelstadt was formerly a Sabre."),
+      dfo.replace("\n\n#NHLBruins", ""),
+      "Boston’s David Pastrnak dealt with a groin injury last year.\nMarco Sturm says he’s hoping Mittelstadt plays tomorrow.",
+    ]) expectHeld(text);
+  });
+
+  it("holds Mittelstadt when opponent or mixed-club context contradicts the Boston hashtag", () => {
+    expect(resolved(dfo)).toEqual([8479999]);
+    for (const text of [
+      dfo.replace("Pastrnak and Mittelstadt play tomorrow", "Pastrnak plays tomorrow against Mittelstadt"),
+      dfo.replace("#NHLBruins", "#NHLBruins #GoHabsGo"),
+      dfo.replace("Swayman will start in net.", "Suzuki skated this morning."),
+      dfo.replace("dealt with last year.", "dealt with in Montréal last year."),
+    ]) expectHeld(text);
+  });
+
+  it("holds Mittelstadt when Casey's dated Boston membership is missing or disputed", () => {
+    expect(resolved(dfo)).toEqual([8479999]);
+    const missing = infer(dfo, new Map([[6, boston.filter(member => member !== casey)], [8, montreal]]));
+    expect(missing.establishedTeamId).toBeNull();
+    expect(missing.scopedNames).toEqual([]);
+    expect(missing.autoMatches).toEqual([]);
+    const disputed = infer(dfo, new Map([[6, boston], [8, [...montreal, { ...casey, teamId: 8 }]]]));
+    expect(disputed.scopedNames).toEqual([]);
+    expect(disputed.review).toMatchObject([{ rawName: "Mittelstadt", reason: "conflicting_context", teamId: 6,
+      candidatePlayerIds: [8479999, 9000001] }]);
+  });
+
+  it("keeps a genuine Boston namesake tie in review", () => {
+    expect(resolved(dfo)).toEqual([8479999]);
+    const tie = infer(dfo, new Map([[6, [...boston, player(9000002, "Other Mittelstadt", "Mittelstadt", 6)]], [8, montreal]]));
+    expect(tie.scopedNames).toEqual([]);
+    expect(tie.review).toMatchObject([{ rawName: "Mittelstadt", reason: "ambiguous_name", teamId: 6,
+      candidatePlayerIds: [8479999, 9000001, 9000002] }]);
+  });
+
+  it("keeps the post-wide hold when the cue frames a list, opens a heading, names no player or is unpunctuated", () => {
+    const rows = "David Pastrnak skated with these two tonight.\nPastrnak - Mittelstadt\n#NHLBruins";
+    expect(resolved(rows)).toEqual([8479999]);
+    expect(resolved(dfo)).toEqual([8479999]);
+    for (const text of [
+      rows.replace("tonight.", "last year."), rows.replace("tonight.", "last year:"), "Last season:\n" + afterCue,
+      "What a difference from last year.\n" + afterCue, dfo.replace("last year.", "last year"),
+    ]) expectHeld(text);
+  });
+});

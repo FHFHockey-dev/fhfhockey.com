@@ -37,6 +37,10 @@ const transaction = /\b(?:trade[ds]?|trading|acquir\w*|recall(?:ed|s)?|assign(?:
 const opponent = /\b(?:vs\b\.?|versus|against|fac(?:e[sd]?|ing)|(?:takes?|taking) on|(?:lost|loses?) to|hosts?|hosting|visiting|opposing)\s+|(?:^|\s)@\s+/i;
 const teammate = /\b(?:lines?|lineups?|pair(?:s|ed|ing)?|linemates?|rushes|alongside|skating with|skates with|with|replaces?|centers?|centres?)\b/i;
 const historical = /\b(?:former(?:ly)?|previously|last (?:season|year))\b/i;
+// A sentence ends at a line break or at terminal punctuation before a capital or hashtag,
+// never after an initial or a common abbreviation such as "vs." or "St.".
+const sentenceEnd = /[.!?]+["'”’)\]]*(?=\s*#\p{L}|\s+["'“‘(@]?\p{Lu}|\s*$)/gu;
+const abbreviated = /(?:^|[^\p{L}])(?:\p{Lu}|[Vv][Ss]?|St|Ste|Mt|Ft|Dr|Jr|Sr|Mr|Mrs|Ms)$/u;
 const otherSide = /\b(?:opposing|opposition|collid(?:ed|es) with|fought|fights|fight with|hit by|checked by|injured by|elbowed|cross[- ]checked)\b/i;
 function isNameRow(row: string): boolean {
   const cells = row.replace(printedPowerPlayListHeading, "").replace(/^(?:[LFD][1-9]|PP[12]|PK[12])\s*:\s*/i, "").split(/[-–—/+,\s]+/u);
@@ -120,10 +124,30 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
   const ppTeammates = new Set<number>();
   const numberedSkaters = new Set<number>();
   const clubMentions: Array<{ id: number; abbreviation: string; start: number; end: number }> = [];
-  const lines: { start: number; end: number; items: Mention[]; blocked: boolean; opponentStart: number; labelSpans: [number, number][]; disputedSide: boolean }[] = [];
+  const lines: { start: number; end: number; items: Mention[]; blocked: boolean; historical: boolean; opponentStart: number; labelSpans: [number, number][]; disputedSide: boolean }[] = [];
   let quoted = false, neutralMatchup = false;
   const warmup = reportedWarmupMatchup(args.text);
   const body = args.text.replace(/“[^”]*”|"[^"]*"/g, quote => quote.replace(/[^\r\n]/g, " "));
+  // A historical cue ("last season") withdraws team context from its own sentence. The rest of the post
+  // keeps its evidence only if that sentence is a closed claim that names a player and frames no list.
+  const claims: { start: number; end: number; closed: boolean }[] = [];
+  for (const line of body.matchAll(/[^\r\n]+/g)) {
+    let from = 0;
+    for (const stop of line[0].matchAll(sentenceEnd)) {
+      if (abbreviated.test(line[0].slice(0, stop.index))) continue;
+      claims.push({ start: line.index + from, end: line.index + stop.index + stop[0].length, closed: true });
+      from = stop.index + stop[0].length;
+    }
+    if (line[0].slice(from).trim()) claims.push({ start: line.index + from, end: line.index + line[0].length, closed: false });
+  }
+  const cues = claims.filter(claim => historical.test(body.slice(claim.start, claim.end)));
+  const inCue = (start: number, end: number) => cues.some(cue => start < cue.end && end > cue.start);
+  let framedHistory = cues.some(cue => {
+    const next = claims[claims.indexOf(cue) + 1];
+    return !cue.closed || (next != null && isNameRow(body.slice(next.start, next.end)
+      .replace(/[@#][\p{L}\p{N}_]+/gu, "").replace(/^\s*[^\p{L}\p{N}]+/u, "").trim()));
+  });
+  const historicalTeams = new Set<number>();
 
   // A rosterless club's location can also be the surname of a defenseman in a reported pair.
   // Both printed surnames must independently identify distinct defensemen on the established club.
@@ -146,6 +170,7 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
   for (const line of body.matchAll(/[^\r\n]+/g)) {
     if (beginsSecondaryRosterBlock(line[0], line.index)) quoted = true;
     const blocked = quoted || /^\s*>/.test(line[0]);
+    const historicalLine = inCue(line.index, line.index + line[0].length);
     // Only the numbered rows describe PP teammates. The lead can name the penalized skater,
     // the player who drew the penalty, or the opposing goalie who faced the shots.
     const penaltyLead = penalty != null && penalizedTeam != null && line.index < penalty.firstUnitStart;
@@ -183,6 +208,11 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
       if (!place && !label[0].startsWith("#") && label[0].toUpperCase() === team.abbreviation && label[0] !== team.abbreviation) continue;
       labelSpans.push([line.index + label.index, line.index + label.index + label[0].length]);
       if (blocked) continue;
+      // A club named inside a historical claim is no subject, but a different club there still conflicts.
+      if (inCue(line.index + label.index, line.index + label.index + label[0].length)) {
+        historicalTeams.add(team.id);
+        continue;
+      }
       (place ? opponents : subjects).add(team.id);
       if (!place) clubMentions.push({ id: team.id, abbreviation: team.abbreviation, start: line.index + label.index,
         end: line.index + label.index + label[0].length });
@@ -211,6 +241,7 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
         && canonicalAcronymMatches(item.rawName, m.player.fullName))) continue;
       if (item.start >= line.index + goalieOpponentAt) continue;
       mentionedTeams.add(owners[0]!);
+      if (historicalLine) continue;
       if (penalizedTeam != null && penalty && line.index >= penalty.firstUnitStart) ppTeammates.add(anchorId);
       const namedAbsence = !disputedSide && item.start < line.index + divide
         && normalizeIdentityName(item.rawName) === normalizeIdentityName(item.exact[0]!.player.fullName)
@@ -218,8 +249,18 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
       if (sameTeam && (/^PP\s*[12]\s*:/i.test(row) || printedPowerPlayListHeading.test(row))) numberedSkaters.add(anchorId);
       if (sameTeam || namedAbsence) anchors.add(owners[0]!);
     }
-    lines.push({ start: line.index, end: line.index + line[0].length, items, blocked: blocked || penaltyLead, opponentStart: line.index + divide, labelSpans, disputedSide });
+    lines.push({ start: line.index, end: line.index + line[0].length, items, blocked: blocked || penaltyLead, historical: historicalLine,
+      opponentStart: line.index + divide, labelSpans, disputedSide });
   }
+  // The cue's own named players stay held wherever else the post mentions them.
+  const cueNames = lines.flatMap(line => line.items).filter(item => inCue(item.start, item.end) && /^\p{Lu}/u.test(item.rawName)
+    && (item.exact.length > 0 || initialism.test(item.rawName)) && !ignored.has(normalizeIdentityName(item.rawName)));
+  framedHistory ||= lines.some(line => line.blocked && inCue(line.start, line.end))
+    || cues.some(cue => !cueNames.some(item => item.exact.length > 0 && item.start < cue.end && item.end > cue.start));
+  const heldSpellings = new Set(cueNames.map(item => normalizeIdentityName(item.rawName)));
+  const heldPlayers = new Set(cueNames.flatMap(item => [...item.exact, ...(roleAliases.get(normalizeIdentityName(item.rawName)) ?? []),
+    ...(initialism.test(item.rawName) ? members.filter(m => canonicalAcronymMatches(item.rawName, m.player.fullName)) : [])])
+    .map(member => member.player.playerId));
 
   // A shared label such as "Utah" can match both franchise records. Require independent
   // PP skaters on one club and identical source spans before dropping a rosterless duplicate.
@@ -240,7 +281,7 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
     const spellingsByTeam = new Map<number, Set<string>>();
     const eligibleMentions = new Map<number, Mention>();
     for (const line of lines) {
-      if (line.blocked || line.disputedSide || line.opponentStart < line.end) continue;
+      if (line.blocked || line.historical || line.disputedSide || line.opponentStart < line.end) continue;
       for (const item of line.items) {
         if (!item.exact.length || line.labelSpans.some(([start, end]) => item.start < end && item.end > start)) continue;
         eligibleMentions.set(item.start, item);
@@ -281,7 +322,7 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
   const team = evidence.length === 1 ? evidence[0]! : null;
   const conflict = neutralMatchup || evidence.length > 1 || mentionedTeams.size > 1 || (team !== null && [...mentionedTeams].some(id => id !== team))
     || (penalizedTeam != null && (team === penalizedTeam || ppTeammates.size < 2))
-    || transaction.test(args.text) || league.test(args.text) || historical.test(body);
+    || transaction.test(args.text) || league.test(args.text) || framedHistory || [...historicalTeams].some(id => id !== team);
   const establishedTeamId = !conflict && team !== null && (!opponents.has(team) || subjects.has(team)) ? team : null;
   const beats = new Set(args.beatTeamIds?.filter(id => teamIds.has(id)));
   const teammateTeamId = establishedTeamId !== null && anchors.has(establishedTeamId) ? establishedTeamId : null;
@@ -293,7 +334,10 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
       || ignored.has(key) || labelSpans.some(([a, b]) => start < b && end > a)) continue;
     const nonPlayerUse = /\b(?:via|according to|presented by|sponsored by)\s*$/i.test(args.text.slice(0, start))
       || /^\s+(?:network|television|TV|broadcast|foundation|agency|media)\b/i.test(args.text.slice(end));
-    const unsafe = blocked || start >= opponentStart || conflict || nonPlayerUse || disputedSide;
+    const historyHeld = inCue(start, end) || heldSpellings.has(key)
+      || [...item.exact, ...(roleAliases.get(key) ?? [])].some(m => heldPlayers.has(m.player.playerId))
+      || (initialism.test(rawName) && members.some(m => heldPlayers.has(m.player.playerId) && canonicalAcronymMatches(rawName, m.player.fullName)));
+    const unsafe = blocked || start >= opponentStart || conflict || nonPlayerUse || disputedSide || historyHeld;
     const scoped = unsafe ? null : establishedTeamId;
     let candidates: Member[], reason: TweetRosterNameMatch["reason"];
     const roles = roleAliases.get(key) ?? [];
@@ -375,7 +419,7 @@ export function inferTweetRosterNames(args: TweetRosterNameInput): TweetRosterNa
       const size = role === "es_forward" ? 3 : 2;
       if (unit.players.length !== size || unit.evidence.length !== size) return [];
       const source = lines.find(line => line.start <= unit.evidence[0]!.start && line.end >= unit.evidence.at(-1)!.end);
-      if (!source || source.blocked || source.disputedSide || source.opponentStart < source.end) return [];
+      if (!source || source.blocked || source.historical || source.disputedSide || source.opponentStart < source.end) return [];
       const printed = body.slice(source.start, source.end).trim();
       if (/[\/|]/u.test(printed) || !/[-–—−]/u.test(printed)) return [];
       const explicitRole = /^(?:F[1-9]?|Forwards?)\s*:/i.test(printed) ? "es_forward"
