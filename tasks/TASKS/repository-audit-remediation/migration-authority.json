@@ -2041,6 +2041,16 @@
       "migrationClass": "feature",
       "rolloutGate": "FORGE served capture (forge-rso F-12): Supabase Cron to one pg_net POST to the capture route; applying it on the hosted project needs TJ's own yes/no after the P6 freeze, as does the release carrying the route. Source authorization is not permission to apply; any hosted change needs its own approval.",
       "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). The FORGE lane states it is not applied anywhere hosted (forge-rso message to the release-bundle lane, 2026-12-06); its only evidence is the disposable-Postgres rehearsal ~/fhfh-release-evidence-20261204/forge-rso/f12/rehearsal-capture-migration.txt (sha256 0c3dd461..., REHEARSAL OK)."
+    },
+    {
+      "order": 204,
+      "path": "supabase/migrations/20261209010000_rso_league_settings.sql",
+      "sha256": "8216916944e272385b4aa4cb7f46e48dc2b41c72d55c9d90e670b04254897df0",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "RSO league settings saved to the account (TJ 2026-12-06): one new table, public.rso_league_settings (RLS on, owner-only auth.uid() policies, no anon/authenticated grants, service_role select/insert/update), read and written only by the authenticated /api/v1/roster-schedule-optimizer/league-settings route. No existing object changes; rollback is drop table public.rso_league_settings. Applying it on the hosted project needs TJ's own yes and a Chef production slot (expected after the Thu Dec 10 K1 steps); it ships in a release candidate only together with this row, its test pins and the route. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not applied anywhere hosted: written Dec 6 offline and never run against Supabase, local or remote. Only evidence is a throwaway PostgreSQL 17.11 initdb rehearsal (Unix socket only, stub auth/roles, cluster deleted): tasks/artifacts/rso-league-settings-2026-12-06/REHEARSAL.txt, REHEARSAL OK."
     }
   ],
   "sourceExtensionApproval": {

@@ -65,8 +65,8 @@ describe("supported Supabase schema-baseline reconciliation", () => {
     ).toEqual(activeMigrationNames);
 
     expect(migrationAuthority.schemaVersion).toBe(1);
-    expect(migrationAuthorityRows).toHaveLength(203);
-    expect(new Set(activeMigrationNames)).toHaveLength(203);
+    expect(migrationAuthorityRows).toHaveLength(204);
+    expect(new Set(activeMigrationNames)).toHaveLength(204);
     expect(
       migrationAuthorityRows.map((row) => row.order),
     ).toEqual(migrationAuthorityRows.map((_row, index) => index + 1));
@@ -85,7 +85,7 @@ describe("supported Supabase schema-baseline reconciliation", () => {
       migrationAuthorityRows.filter(
         (row) => row.deploymentState === "pending",
       ),
-    ).toHaveLength(24);
+    ).toHaveLength(25);
 
     for (const row of migrationAuthorityRows) {
       expect(row.path).toBe(
