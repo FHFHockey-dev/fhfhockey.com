@@ -2051,6 +2051,16 @@
       "migrationClass": "feature",
       "rolloutGate": "RSO league settings saved to the account (TJ 2026-12-06): one new table, public.rso_league_settings (RLS on, owner-only auth.uid() policies, no anon/authenticated grants, service_role select/insert/update), read and written only by the authenticated /api/v1/roster-schedule-optimizer/league-settings route. No existing object changes; rollback is drop table public.rso_league_settings. Applying it on the hosted project needs TJ's own yes and a Chef production slot (expected after the Thu Dec 10 K1 steps); it ships in a release candidate only together with this row, its test pins and the route. Source authorization is not permission to apply; any hosted change needs its own approval.",
       "stateEvidence": "Not applied anywhere hosted: written Dec 6 offline and never run against Supabase, local or remote. Only evidence is a throwaway PostgreSQL 17.11 initdb rehearsal (Unix socket only, stub auth/roles, cluster deleted): tasks/artifacts/rso-league-settings-2026-12-06/REHEARSAL.txt, REHEARSAL OK."
+    },
+    {
+      "order": 205,
+      "path": "supabase/migrations/20261211120000_player_alias_review_cron.sql",
+      "sha256": "8267482c01c003794a90ddda5e76ef594ce2f08686b9c347ab1c01b0c833d988",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Player Alias day-1 wiring (Friday decision memo Q3/Q4, TJ Dec 7 Option A): three Supabase Cron jobs POST the alias decision worker (every minute, only when an alias-decision job is due), attribution retries (every 10 minutes) and the legacy alias review mail (every 10 minutes, only when un-emailed pending names exist) with the Vault cron bearer. Apply only after the switches-on deployment is verified (on a switches-off build, POST {} runs the legacy replay), with the apply form APPLY-ALIAS-CRON.sql and TJ's own yes (Friday step 4). Rollback: unschedule the three jobs first, then promote the previous deployment. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not applied anywhere hosted: written Dec 7 offline after the Production ledger read of 2026-12-06T04:04Z, and no apply has been approved or run. Only evidence is offline: ~/fhfh-release-evidence-20261204/player-alias-pending/cron-wiring/ (README.md, SHA256SUMS), whose rehearsal on a throwaway PostgreSQL 15.19 cluster with stubbed pg_cron/pg_net and verbatim production helpers (REHEARSAL-20261207.txt, REHEARSAL OK) ran the apply form, its refusals, the gates, the grants, the readback and the rollback."
     }
   ],
   "sourceExtensionApproval": {
