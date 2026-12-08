@@ -63,8 +63,18 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - APPROVAL.md now opens with STATUS: APPLIED; SHA256SUMS 74a2a70f (69 files).
 - Register text corrected (01390e8f2, local); be5378696 stays local/unpushed; recording is a later decision.
 
+## Replay packet (16:47Z, offline only, nothing run)
+- ~/fhfh-release-evidence-20261204/lines-replay-20261208/ (SHA256SUMS 7800e1c9…, APPROVAL.md f29869b1…).
+- B1 pass (24 rows), B2: 293 exhausted items (292 projection_storage, 1 interpretation). Items sha 3179a209….
+- Mechanism: temporary Supabase Cron job + tick fn posts each item once to its route with reprocess=true&tweetId,
+  Vault cron bearer, ET receipt date; one pilot per route, 3/min, 6 unsettled cap, self-stop rules, P6 10-15Z
+  excluded, P3 guard, drifted items skipped. 20-status post-check; 90 stop; 91 cleanup; 92 data rollback.
+- Rehearsal 41/41 on PG15 + PG17 (route simulated as the writer).
+- Gotchas: first historical-date run through publishing routes; new Player Alias queue rows (digest email) possible;
+  processLineSnapshotEvidence uses now-relative windows (P3 guard).
+
 ## Next
-- Chef runs B1 (30) ~16:25Z and later runs + B2 tonight. Replay is TJ's separate decision.
+- Replay waits for TJ's decision; Chef relays. No further drafting until then.
 
 ## Blockers / approvals
 - Pending Chef: can the connector run a write? (else TJ runs 10-grant in the Supabase SQL editor as postgres).
