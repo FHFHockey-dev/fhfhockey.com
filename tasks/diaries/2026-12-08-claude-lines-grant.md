@@ -1,0 +1,62 @@
+# Lines writer permission error — function-only grant (Claude, Dec 8)
+
+## Scope
+TJ via Chef (local_8cce1e02): find the live Lines (DFO/CCC) writer permission failure, reproduce it in disposable
+PG15 as the real writer role, prepare the smallest function-only GRANT, prove it on PG15 + PG17, and write one
+bounded production approval packet under `~/fhfh-release-evidence-20261204/lines-grant-20261208/`.
+Separate from Player Alias. No production reads/writes, migrations, deploys or pushes.
+
+## Where
+- Live master 40e8ce1d9; octoberBranch 6144be4e3 (working tree has other lanes' dirty files, untouched).
+- Packet dir: `~/fhfh-release-evidence-20261204/lines-grant-20261208/`.
+- Scratch: `/private/tmp/claude-501/s/796186886872/scratchpad/` (short dirs for sockets).
+
+## Findings (08:52–09:40 CST)
+- Writer: `/api/v1/db/update-lines-ccc` (CCC) and `/api/v1/db/update-line-sources` (DFO etc.) run with
+  `serviceRoleClient` (adminOnly), so the DB role is `service_role` via PostgREST. With
+  `TWEET_PIPELINE_INTERPRETATION_ENABLED`+`TWEET_PIPELINE_PUBLISHING_ENABLED` true and `TWEET_CLAIMS_MODE` not
+  `shadow`, `persistTweetProjectionReports` upserts `tweet_projection_reports` (onConflict report_key, ignoreDuplicates).
+- Prime suspect (hypothesis until a prod catalog read): alias migration `20261204194623` (installed in prod
+  2026-12-06 04:32:27Z by `supabase db push --linked`, CLI v2.90.0 login role → postgres) creates
+  `public.alias_review_projection_original(jsonb)` and an EXPRESSION INDEX on `tweet_projection_reports` using it,
+  with no grant. Prod default ACLs (since 20261101183548 = repo 20261020224500): postgres global function default is
+  `postgres=X` only → service_role has no EXECUTE. Index-expression EXECUTE is checked at INSERT time
+  (ExecInitFunc) → every new projection row as service_role should fail 42501.
+- Grouped-review grant loop (20261204194448) ran before this function existed, so it never covered it. Codex's
+  alias PG15 fixture lacked 20261020224500, so its expected catalog showed service_role 'allow'.
+- Executed alias SQL = repo files + only `set local lock_timeout/statement_timeout` lines (diffed).
+- Not on master: alias migrations (prod has them), goalie epoch migrations (octoberBranch only; prod absent per
+  Nov 27 reads). 20261020224600 is pending in prod (register row 90).
+
+## Confirmed (Q0 15:11Z, Q1 15:13Z, read-only, TJ-approved via Chef)
+- Cause confirmed: function ACL `{postgres=X/postgres}`; service_role has no EXECUTE; the expression index on
+  tweet_projection_reports is the only blocked function on 21 Lines/forecast tables. Audit: 1,058 line-sources and
+  191 CCC failures with the permission error; 0 projection rows since the install. Pilot off (0 permits, epoch 0).
+- Q1: prod grants service_role USAGE on fhfh_internal (repo revokes it), so forecast-capture triggers work in prod.
+  The fixture's prod-deltas.sql adds it.
+
+## Proof (offline, socket-only, PG15.19 + PG17.11; prod is 15.1)
+- build.py: stubs + master migrations (register-pending skipped) + six alias files as executed (hash-checked).
+- proof.py 37/37 on 4 builds (migrations-only, prod-shaped): repro 42501 as authenticator→service_role; dup = OK
+  with 0 rows; grant adds exactly `service_role=X/postgres`; post-grant insert/dup/attribution/branch all pass;
+  anon/authenticated/PUBLIC/default ACLs unchanged; rollback restores the exact snapshot.
+- validate-post-fix.py 26/26 on PG15 + PG17: 05 preflight go/no-go, 20 readback, 30 output check, 40 still-missing
+  (baseline + post-grant), relay calibration, attribution count.
+
+## Packet (done, 15:5x Z)
+- `APPROVAL.md` (sha 07a15ae0…), `SHA256SUMS` (sha a0d672f7…, 43 files), sql/05,10,20,30,40,90.
+- Approval A: 05 + 40 baseline + 10-grant + 20 readback. Approval B: 30 (≤3 runs: +1/+3/+6 h) + 40 once.
+- Earliest slot Wed Dec 9 12:00Z (6:00 a.m. CST); preflight blocks Wed 10:00–12:00Z (P6 ticks), not earlier days.
+
+## Next
+- Report to Chef. Chef relays approvals A/B to TJ; after B2, a separate bounded replay packet if TJ wants one.
+
+## Blockers / approvals
+- Pending Chef: can the connector run a write? (else TJ runs 10-grant in the Supabase SQL editor as postgres).
+- Pending Chef: repo follow-up owner (migration recording the grant; alias files ship Friday).
+
+## Gotchas
+- macOS socket path ≤104 bytes: keep scratch dir names short.
+- An OK/200 is not proof: ON CONFLICT DO NOTHING on an existing key never evaluates the index function.
+- Natural retries skip stale (earlier-ET-day line-source) and exhausted (8 attempts) items.
+- Master's attribution retry swallows a failed payload write but still counts the attempt.
