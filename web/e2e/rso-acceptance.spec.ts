@@ -264,8 +264,9 @@ test("returning to the tab keeps the page mounted, its view and selection (hide,
   await visibility("hidden"); await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await page.clock.fastForward(2 * 60 * 60_000);
   await visibility("visible"); await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect.poll(() => reads).toBeGreaterThan(1);
+  // One Yahoo read per accepted load (b7b76eb45): returning to the tab doesn't read Yahoo again.
   await page.waitForTimeout(1500);
+  expect(reads).toBe(1);
   const kept = await page.evaluate(() => (document.querySelector('[aria-label="Planning command bar"]') as HTMLElement | null)?.dataset.mountProbe ?? null);
   await page.screenshot({ path: testInfo.outputPath("tab-return.png") });
   console.log("PROBE result", JSON.stringify({ kept, reads, dataReads, events }));

@@ -8,7 +8,7 @@ import { saveWorkspaceSchema, snapshotSchema } from "../lib/in-season/workspaceS
 import { forecastCalendarPolicy } from "../lib/player-forecasts/contributions";
 import { currentRsoUsePolicy } from "../lib/player-forecasts/rsoUsePolicy";
 import { applyProviderGoalieStarts } from "../lib/rosterScheduleOptimizer/providerGoalieStarts";
-import { compactBridgeForecasts } from "../lib/rosterScheduleData/bridgeForecastWire";
+import { compactBridgeForecasts, unpackPlanningSnapshots } from "../lib/rosterScheduleData/bridgeForecastWire";
 import { workspaceStorageKey } from "../lib/rosterScheduleOptimizer/workspace";
 
 const player = { id: "fhfh:1", nhlId: 1, name: "Alpha Center", teamAbbreviation: "CAR", eligiblePositions: ["C"], playerClass: "skater" as const, availability: "unknown" as const, ownership: null, canDrop: null, holdValue: null, reserveEligibility: [] };
@@ -646,8 +646,9 @@ test("provider refresh adopts the authoritative league timezone and keeps the se
   });
   await expect(page.locator("#rso-time-zone")).toHaveValue("America/New_York");
   await expect(page.getByText(/Provider inputs do not match/)).toHaveCount(0);
-  await expect.poll(() => requestedZones).toEqual(["UTC", "America/New_York"]);
   await expect.poll(() => dataZones).toContain("America/New_York");
+  // One Yahoo read per accepted load (b7b76eb45): the reply adopts the league zone, so no second read follows.
+  expect(requestedZones).toEqual(["UTC"]);
   await page.reload();
   await openPlanDetails(page);
   await expect(page.locator("#rso-time-zone")).toHaveValue("America/New_York");
@@ -1245,8 +1246,9 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
       capabilities: { roster: true, availability: true, rules: true, matchup: false, acquisitions: true, limitations: [] } } }));
     await page.route("**/api/v1/roster-schedule-optimizer/workspace**", async route => {
       if (route.request().method() === "PUT") {
-        const request = route.request().postDataJSON();
-        expect(snapshotSchema.safeParse(request.snapshot).success).toBe(true);
+        // The route restores packed forecasts before it validates (b7b76eb45); so does this fixture.
+        const request = unpackPlanningSnapshots(route.request().postDataJSON());
+        expect(snapshotSchema.safeParse(request.snapshot).error?.issues ?? []).toEqual([]);
         saved = { workspace: request.workspace, snapshot: request.snapshot, version: 1, updatedAt: responseAsOf };
         await writeFile(testInfo.outputPath("saved-native-inputs.json"), JSON.stringify(saved, null, 2));
       }
@@ -1426,20 +1428,19 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   await browser.getByText("CAR · 2 players", { exact: true }).click();
   await expect(browser.getByText("CAR · C/Util", { exact: true })).toBeVisible();
   await expect(browser.locator("button").filter({ hasText: /^(Zeta Free Agent|Alpha Unknown)/ }).first()).toContainText("Zeta Free Agent");
-  // Gross fixture ability is not an authorized net plan when the allowance is unknown.
+  // An unknown allowance still ranks (fdd393195), but the swap can't be used until the league's adds are set.
   expect(forecasts.filter(row => row.playerId === high.id).reduce((sum, row) => sum + row.stats.GOALS!, 0)).toBe(20);
-  await expect(browser.getByRole("region", { name: "Net plan comparison" })).toHaveCount(0);
-  await expect(browser.getByText("Net Pts", { exact: true })).toHaveCount(0);
+  await expect(browser.getByRole("button", { name: /^Use this swap: add Zeta Free Agent/ })).toBeDisabled();
   await openDisclosure(page, /^Why some players aren't ranked$/);
   await expect(browser.getByRole("list", { name: "Why some players aren't ranked" })).toContainText("Your league's add rules (timing or moves left) aren't set yet.");
-  await browser.getByRole("button", { name: /Zeta Free Agent/ }).scrollIntoViewIfNeeded();
+  await browser.getByRole("button", { name: /^Zeta Free Agent/ }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("rso-feedback-by-team.png"), fullPage: true });
   await openDisclosure(page, "Find & filter");
   await browser.getByRole("button", { name: "All players", exact: true }).click();
-  await expect(browser.getByRole("button", { name: /Zeta Free Agent/ })).toHaveCount(1);
+  await expect(browser.getByRole("button", { name: /^Zeta Free Agent/ })).toHaveCount(1);
   await page.screenshot({ path: testInfo.outputPath("rso-feedback-all-players.png"), fullPage: true });
   await browser.getByRole("combobox", { name: "Position", exact: true }).selectOption("UTIL");
-  await expect(browser.getByRole("button", { name: /Alpha Unknown/ })).toHaveCount(0);
+  await expect(browser.getByRole("button", { name: /^Alpha Unknown/ })).toHaveCount(0);
   await browser.getByRole("combobox", { name: "Position", exact: true }).selectOption("");
   await browser.getByRole("combobox", { name: "Team", exact: true }).selectOption("SEA");
   await expect(browser.getByText("Net Pts", { exact: true })).toHaveCount(0);
@@ -1448,7 +1449,7 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   await browser.getByRole("combobox", { name: "Team", exact: true }).selectOption("CAR");
   await browser.getByRole("searchbox", { name: "Find candidate" }).fill("Alpha");
   await expect(browser.getByRole("button", { name: "Select add", exact: true })).toHaveCount(0);
-  await browser.getByRole("button", { name: /Alpha Unknown/ }).focus();
+  await browser.getByRole("button", { name: /^Alpha Unknown/ }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("region", { name: "Candidates and detail" }).getByText("Alpha Unknown", { exact: true }).first()).toBeVisible();
   // Mark available lives in the card's ⋯ menu (TJ 2026-12-06).
@@ -1483,14 +1484,16 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   await openDisclosure(page, "Find & filter");
   await page.getByRole("button", { name: "All players", exact: true }).click();
   await browser.getByRole("searchbox", { name: "Find candidate" }).fill("Alpha");
-  await browser.getByRole("button", { name: /Alpha Unknown/ }).click();
+  await browser.getByRole("button", { name: /^Alpha Unknown/ }).click();
   await detail.getByText("Edit player details", { exact: true }).click();
   await expect(detail.getByLabel("Eligible positions", { exact: true })).toHaveValue("C, LW");
   await expect(detail.getByRole("checkbox", { name: "Positions match my league" })).toBeChecked();
   expect((await stored()).intent).toEqual(selectedIntent);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("navigation", { name: "Workspace views" }).getByRole("button", { name: "Candidates", exact: true }).click();
-  await expect(browser.getByRole("searchbox", { name: "Find candidate" })).toBeVisible();
+  // Since the restyle (12bf4fde2) phone search sits in the Filters dropdown of the panel head, outside the list region.
+  await openDisclosure(page, "Find & filter");
+  await expect(page.getByRole("searchbox", { name: "Find candidate" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({ path: testInfo.outputPath("rso-feedback-mobile.png"), fullPage: true });
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!));
