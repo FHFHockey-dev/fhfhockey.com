@@ -48,6 +48,13 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - Approval A: 05 + 40 baseline + 10-grant + 20 readback. Approval B: 30 (≤3 runs: +1/+3/+6 h) + 40 once.
 - Earliest slot Wed Dec 9 12:00Z (6:00 a.m. CST); preflight blocks Wed 10:00–12:00Z (P6 ticks), not earlier days.
 
+## Packet v2 (15:38Z, per Chef's queued messages)
+- Ledgered both ways: migration 20261208153500_lines_writer_alias_original_grant.sql on octoberBranch (be5378696,
+  registered pending; register test 21/21). 10-grant = apply form: exact migration bytes + ledger row, one txn.
+  90-rollback revokes + deletes the ledger row. Proof 37/37 x4 and validation 29/29 x2 re-run on it.
+- 40 gained briefing anchors (Dec 7 05:32:18Z/13:00:16Z, Dec 8 02:08:24Z/12:59:31Z) via cron_job_audit details.url.
+- APPROVAL.md 041df298…, SHA256SUMS 3401e4ed… (44 files). Today possible before TJ leaves ~16:50Z.
+
 ## Next
 - Report to Chef. Chef relays approvals A/B to TJ; after B2, a separate bounded replay packet if TJ wants one.
 
