@@ -8,6 +8,7 @@ import type { PlayerForecastCalendarScope } from "./schedule";
 import { forecastCalendarPolicy, startMassExceedsOne, type ContributionParticipation, type ContributionSource } from "./contributions";
 import type { GameForecast, PlanningSnapshot } from "../rosterScheduleOptimizer/planningTypes";
 import { buildForgeCalendarManifest, parseForgeCalendarArgs } from "../../scripts/run-forge-calendar-local";
+import { snapshotSchema } from "../in-season/workspaceSchema";
 
 const now = "2026-09-29T00:00:00Z";
 const rate: ContributionSource = {
@@ -247,6 +248,23 @@ describe("local calendar scope manifest", () => {
 });
 
 describe("planning contribution adapter", () => {
+  // The account save validates the evaluated snapshot strictly. Resolved inputs carry the game's schedule date
+  // (decision 127), so a saved snapshot with detailed and participation inputs must parse as produced.
+  it("produces contribution inputs that the account-save snapshot schema accepts, and round-trips them", () => {
+    const resolved = resolvePlanningContributions(fixture([rate], [detailed()]));
+    const inputs = resolved.forecasts[0].contributions?.GOALS.inputs;
+    expect(inputs?.detailed).toMatchObject({ kind: "detailed", scheduleDate: "2026-10-08" });
+    expect(inputs?.participation).toMatchObject({ basis: "appearance", scheduleDate: "2026-10-08" });
+    const rules = { lineupMode: "daily", rosterSlots: { LW: 1 }, acquisitionTiming: "unknown", acquisitionCost: null, periods: [],
+      scoring: { mode: "points", weights: { GOALS: 1 }, categories: [] }, unsupported: [],
+      goalieMinimum: { required: null, credited: null, periodStart: "2026-10-08", periodEnd: "2026-10-09", counts: "unknown", penalty: "unknown" } };
+    const saved = JSON.parse(JSON.stringify({ ...resolved, rules }));
+    const parsed = snapshotSchema.safeParse(saved);
+    expect(parsed.error?.issues ?? []).toEqual([]);
+    expect(parsed.data?.forecasts[0].contributions?.GOALS.inputs).toEqual(saved.forecasts[0].contributions.GOALS.inputs);
+    expect(resolvePlanningContributions(parsed.data!).forecasts[0].stats).toEqual(resolved.forecasts[0].stats);
+  });
+
   it.each([7, 14, 21])("uses the manifest's %i-day policy with and without a baseline", (days) => {
     const manifest: NonNullable<PlanningSnapshot["forecastManifest"]> = { version: "planning-forecasts-v1",
       id: `policy-${days}`, calendarPolicy: forecastCalendarPolicy(days), seasonId: 20262027, asOf: now,
