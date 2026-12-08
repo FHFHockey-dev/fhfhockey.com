@@ -55,8 +55,16 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - 40 gained briefing anchors (Dec 7 05:32:18Z/13:00:16Z, Dec 8 02:08:24Z/12:59:31Z) via cron_job_audit details.url.
 - APPROVAL.md 041df298…, SHA256SUMS 3401e4ed… (44 files). Today possible before TJ leaves ~16:50Z.
 
+## Applied (Chef, TJ's yes, 15:45:10Z): v1 grant only, no ledger row
+- A1 preflight v2, A2 baseline v2 (303 missing, 293 exhausted, calibration 1004/1004), A3 v1 grant 40c7f0e3,
+  A4 v1 readback. Receipt: results/live/GRANT-RECEIPT.md. Rollback = results/live/packet-v1/90-rollback.sql.
+- Lesson: don't rewrite a packet after reporting its hashes; Chef vets and sends the reported bytes.
+- Offline applied-v1 validation 30/30 on PG15 + PG17. B2 file f09dd1f8 (A2 file + grant_at line).
+- APPROVAL.md now opens with STATUS: APPLIED; SHA256SUMS 74a2a70f (69 files).
+- Register text corrected (01390e8f2, local); be5378696 stays local/unpushed; recording is a later decision.
+
 ## Next
-- Report to Chef. Chef relays approvals A/B to TJ; after B2, a separate bounded replay packet if TJ wants one.
+- Chef runs B1 (30) ~16:25Z and later runs + B2 tonight. Replay is TJ's separate decision.
 
 ## Blockers / approvals
 - Pending Chef: can the connector run a write? (else TJ runs 10-grant in the Supabase SQL editor as postgres).
