@@ -1066,7 +1066,7 @@ details.alternative .candidateRow button { width: auto; }
 .workspace .candidatePanel .confirmGate button { position: relative; z-index: 1; min-height: v.$control-height-xs; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: v.$color-neutral-950; font-weight: s.$weight-bold; text-decoration: underline; text-underline-offset: 2px; }
 .workspace .candidatePanel .confirmGate button:focus-visible { @include s.focus-ring(2px, v.$color-neutral-950); }
 // The first Edit button's hit area covers the whole banner; the gate's other buttons stay above it.
-.workspace .candidatePanel .confirmGate button[data-banner-action] { position: static; }
+.workspace .candidatePanel .confirmGate button[data-banner-action] { position: static; z-index: auto; }
 .workspace .candidatePanel .confirmGate button[data-banner-action]::after { content: ""; position: absolute; inset: 0; }
 // The banner already says it; the list's own empty-roster line would repeat it, and with that line gone its empty
 // status row would still leave a gap above the first card.
