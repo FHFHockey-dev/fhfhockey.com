@@ -124,7 +124,7 @@ test("2. account and league switches never leak another principal's or context's
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.steps).toEqual(workspace.intent.steps);
 
   // Sign-out shows the anonymous manual slot, never a principal's plan.
-  await page.evaluate(() => { for (const key of Object.keys(localStorage)) if (/^sb-.*-auth-token$/.test(key)) localStorage.removeItem(key); });
+  await auth.signOut();
   await page.reload();
   await expect(rosterPanel.getByText("Alpha Private")).toHaveCount(0);
   await expect(main.getByText("ADD Bravo Private", { exact: true })).toHaveCount(0);
