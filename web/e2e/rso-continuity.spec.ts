@@ -58,8 +58,9 @@ test("1. a nonzero selected-move refresh, Undo and reopen keep moves, locks, rev
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent).toMatchObject(kept);
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).lockedAssignments).toEqual(workspace.lockedAssignments);
 
-  // A second edit leaves Undo history to carry across the reopen.
-  await page.getByRole("combobox", { name: "Window" }).selectOption({ index: 1 });
+  // A second edit leaves Undo history to carry across the reopen. Goalie timing only shows while covering the minimum.
+  await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
+  await page.getByRole("combobox", { name: "Goalie starts" }).selectOption({ index: 1 });
   // Local persistence is asynchronous; wait for the edit to land before reading it.
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieWindow).not.toBe("any");
   const edited = (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieWindow;
@@ -97,14 +98,14 @@ test("2. account and league switches never leak another principal's or context's
 
   // League switch: the new context starts without league-a's moves, roster or locks.
   await openPlanningSetup(page);
-  await page.getByLabel("My team", { exact: true }).selectOption("team-b");
+  await page.getByRole("combobox", { name: "My team", exact: true }).selectOption("team-b");
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).context.leagueId).toBe("league-b");
   const leagueB = await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL);
   expect(leagueB.roster).toEqual([]); expect(leagueB.lockedAssignments).toEqual([]);
   expect(leagueB.manualPlayers.map(row => row.name)).not.toContain("Alpha Private");
   expect(leagueB.intent.steps, "league-a selected moves leaked into league-b").toEqual([]);
   expect(leagueB.intent.protectedPlayerIds, "league-a protections leaked into league-b").toEqual([]);
-  await page.getByLabel("My team", { exact: true }).selectOption("team-a");
+  await page.getByRole("combobox", { name: "My team", exact: true }).selectOption("team-a");
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.steps).toEqual(workspace.intent.steps);
 
   // Account switch on the same device: principal B never sees A's provider roster or plan.
@@ -258,7 +259,8 @@ test("6b. missing and failed planning reads show their state instead of a plan",
   await setPlanningTime(page, new Date("2026-10-11T12:00:00Z"));
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/roster-schedule-optimizer");
-  await expect(page.getByText("Add your players to start.")).toBeAttached();
+  // The checklist and the Matchup panel's "If projections are off" both name this next step.
+  await expect(page.getByText("Add your players to start.").first()).toBeAttached();
   await expect(page.getByText("0 players", { exact: true })).toBeVisible();
   // The roster form's "+ Add roster" row hangs from My Roster's head (the Week panel no longer repeats it, TJ 2026-12-06).
   await expect(page.locator("summary").filter({ hasText: "Add roster" }).first()).toBeVisible();
@@ -294,7 +296,7 @@ test("6c. an edit during a running plan supersedes it: one shared read, latest i
   await expect(page.getByText("Loading schedule and projections…")).toBeVisible();
   await openPlanningSetup(page);
   await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
-  await page.getByRole("combobox", { name: "Window" }).selectOption({ index: 1 });
+  await page.getByRole("combobox", { name: "Goalie starts" }).selectOption({ index: 1 });
   await expect.poll(async () => (await savedWorkspace(page)).intent.goalieCoverage).toBe("cover");
   release();
   await expect(page.getByText("Loading schedule and projections…")).toHaveCount(0);

@@ -142,6 +142,12 @@
 .streamingGrid .planFromTable td, .streamingGrid .planFromTable th { overflow: hidden; text-overflow: ellipsis; }
 .streamingGrid td :is(strong, small) { overflow: hidden; text-overflow: ellipsis; } // block lines need their own ellipsis
 .streamingGrid .planFromSlotColumn { width: 96px; }
+@media (max-width: 640px) {
+  // Phones (TJ 2026-12-07): a slider with no slot rows fits the screen, so its stops line up with the day tabs above.
+  .streamingGrid .planFromOnly { min-width: 0; }
+  .streamingGrid .planFromOnly .planFromSlotColumn { width: 0; }
+  .streamingGrid .planFromOnly .planFromRow th { padding: 0; border-right: 0; }
+}
 .streamingGrid .planFromRow td, .streamingGrid .planFromRow th { padding-block: 0; }
 .streamingGrid .greyedDay { opacity: .4; }
 .planFromNote { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs; margin: 0 0 v.$space-xs; color: s.$ink-muted; font-size: s.$text-sm; }
@@ -841,6 +847,13 @@ details.alternative .candidateRow button { width: auto; }
 // The step row (SetupSteps) is the bar's second line, above the setup fields when they are open.
 .navBar > nav[aria-label="Setup steps"] { order: 10; flex: 1 0 100%; padding: v.$space-xxs 0; border-top: 1px solid v.$draft-border; }
 @media (max-width: 640px) { .navBar > nav[aria-label="Setup steps"] { padding: 0; } } // the steps carry their own top padding on phones
+// Wide screens (TJ 2026-12-07): the steps sit in the bar's top row, between the status and the actions, and each summary
+// tile is one line, so a 20-slot lineup fits under the bar at 1920x1080.
+@media (min-width: 1800px) {
+  // A small basis lets the row fit beside the status; the step lines shrink to share what is left.
+  .navBar > nav[aria-label="Setup steps"] { order: 0; flex: 1 1 360px; min-width: 0; padding: 0; border-top: 0; }
+  .navBar > .commandActions, .navBar > .navMenu { order: 1; }
+}
 .navBar > .controls { order: 20; flex: 1 0 100%; margin: 0; padding: v.$space-sm 0 v.$space-xs; border: 0; border-top: 1px solid v.$draft-border; border-radius: 0; background: transparent; }
 @media (min-width: 641px) {
   .navContext .navStepper { display: flex; align-items: stretch; }
@@ -873,9 +886,9 @@ details.alternative .candidateRow button { width: auto; }
 // so the roster panel gets that height back. Active, bench and projected keep their colours; the drop candidate and
 // the opponent slot are neutral.
 .summaryBar { flex-shrink: 0; display: flex; align-items: stretch; gap: v.$space-xs; min-width: 0; }
-.summaryBar .metrics article:nth-child(1) { --position-color: #{v.$warning-color}; }
-.summaryBar .metrics article:nth-child(2) { --position-color: #{v.$color-coral-500}; }
-.summaryBar .metrics article:nth-child(3) { --position-color: #{v.$success-color}; }
+// Brand-blue rails on the three plan totals, grey on Drop candidate and Opponent (often empty; TJ 2026-12-07). Warning,
+// danger and success colours are kept for state, and these tiles show none (superstyle pass 7).
+.summaryBar .metrics article { --position-color: #{v.$primary-color}; }
 .summaryBar .metrics article:nth-child(n + 4) { --position-color: #{v.$color-neutral-400}; }
 .summaryBar .metrics article:nth-child(4) strong { font-family: v.$font-family-primary; }
 .summaryBar .summaryFoot { flex: 0 0 auto; display: flex; align-items: center; gap: v.$space-xs; min-width: 0; }
@@ -1120,3 +1133,11 @@ details.alternative .candidateRow button { width: auto; }
 // The time-zone checkbox (Yahoo only) sat in a 32px input box as a giant square: an 18px box beside its words.
 .workspace .navBar > .controls label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; gap: v.$space-xs-plus; align-self: center; }
 .workspace .navBar > .controls label > input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; }
+
+// Wide screens (TJ 2026-12-07): each summary tile is one line, label then value then detail. After the two-line tile rules.
+@media (min-width: 1800px) {
+  .summaryBar .metrics article { grid-template-columns: auto auto minmax(0, 1fr); align-items: center; padding-block: v.$space-xxs; }
+  .summaryBar .metrics article .metricLabel { grid-column: auto; }
+  .summaryBar .comparison { grid-template-columns: auto auto auto; }
+  .summaryBar .comparison > span { grid-column: auto; }
+}

@@ -56,11 +56,12 @@ export default function TeamScheduleContext({ dates, seasonId, timeZone, enabled
     <h2 id="rso-team-schedules-title" className={styles.contextTitle}>Top 5 team schedules <span>{dates.length > 1 ? `${labelDate(dates[0])} – ${labelDate(dates.at(-1)!)}` : labelDate(dates[0])}</span></h2>
     <div className={styles.contextToolbar}>
       <button type="button" className={styles.contextToggle} aria-expanded={open} aria-controls="rso-team-schedules" aria-labelledby="rso-team-schedules-title" onClick={() => setOpen(value => !value)}><span aria-hidden="true" /></button>
-      <InfoTooltip label="About team schedule scores">Verified schedule metadata and Game Grid schedule score for the displayed {timeZone} range. In the optimizer this is the remaining selected date range; earlier dates stay outside this context. OFF and underlined H/A mean games on league slates of eight or fewer. Missing matchup odds contribute neutrally. GP includes completed games on displayed dates; this is team schedule context, not net roster fit or confirmed participation.</InfoTooltip>
+      <InfoTooltip label="About team schedule scores">Teams ranked by their Game Grid schedule score for these dates. Green days are off-nights: 8 or fewer NHL games that day, so more free agents are worth starting. OFF counts them; GP counts every game, including ones already played. Games without matchup odds score as average. This shows each team&apos;s schedule, not how a player fits your roster.</InfoTooltip>
     </div>
+    {open && <p className={styles.phoneKey} aria-hidden="true"><i />Off-night: 8 or fewer NHL games that day</p>}
     <div id="rso-team-schedules" className={styles.cards} role="group" aria-label="Top team schedule cards" tabIndex={0} hidden={!open}>
       {/* Desktop rows share one weekday header; phone cards keep their own labels (each day cell names its date). */}
-      <div className={styles.dayHeads} aria-hidden="true"><span /><div style={{ gridTemplateColumns: `repeat(${dates.length}, minmax(0, 1fr))` }}>{dates.map(date => <small key={date}>{weekday(date)}</small>)}</div><span /></div>
+      <div className={styles.dayHeads} aria-hidden="true"><span /><div style={{ gridTemplateColumns: `repeat(${dates.length}, minmax(0, 1fr))` }}>{dates.map(date => <small key={date}>{weekday(date)}</small>)}</div><span className={styles.key}><i />Off-night</span></div>
       {context.teams.map(team => {
         const colors = teamsInfo[team.abbreviation];
         // Team band: primary colour, inner outline in the jersey colour, and the abbreviation in the

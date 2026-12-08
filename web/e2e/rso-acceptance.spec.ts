@@ -218,7 +218,9 @@ test("FR18 continuity: refresh, Undo and reopen keep the selected move, locks an
   await expect.poll(() => reads).toBe(2);
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieCoverage).toBe("accept_risk");
-  await page.getByRole("combobox", { name: "Window" }).selectOption({ index: 1 });
+  // Goalie timing only shows while covering the minimum.
+  await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
+  await page.getByRole("combobox", { name: "Goalie starts" }).selectOption({ index: 1 });
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieWindow).not.toBe("any");
   await page.reload();
   await expect.poll(() => reads).toBe(3);
@@ -291,6 +293,8 @@ const logosLoaded = (page: Page) => expect.poll(() => page.getByRole("group", { 
 async function expectTeamCards(page: Page, layout: "rows" | "cards") {
   const cards = page.getByRole("group", { name: "Top team schedule cards" });
   await expect(cards.locator("article")).toHaveCount(5);
+  // The strip sits below the panels, so its lazy logos load only once it is on screen.
+  await cards.scrollIntoViewIfNeeded();
   await logosLoaded(page);
   const first = await cards.locator("article").first().evaluate(card => {
     const band = card.querySelector("[data-team-band]") as HTMLElement;
@@ -338,7 +342,8 @@ test("UI batch 1 desktop: team schedule cards, Bench days tab and goalie cell he
   await expect(page.locator('[aria-label="Roster and setup"] [class*="rosterRow"]')).toHaveCount(0);
   await page.getByRole("group", { name: "My Roster views" }).getByRole("button", { name: "Roster list" }).click();
   await expect(page.locator('[aria-label="Roster and setup"] [class*="rosterRow"]')).toHaveCount(20);
-  // Goalie cells are the same height as every other cell in the slot/week grid.
+  // Every cell in a row group shares one height; goalie rows are taller (58 px vs 40 px) since 0c07fd538 (2026-11-23)
+  // gave the "if starts" points their own line.
   await showScheduleView(page, "position");
   const heights = await page.evaluate(() => {
     const height = (position: string) => [...document.querySelectorAll(`[data-position="${position}"] [class*="cellButton"], [data-position="${position}"] [class*="cellBody"]`)]
@@ -347,7 +352,8 @@ test("UI batch 1 desktop: team schedule cards, Bench days tab and goalie cell he
   });
   expect(heights.goalie.length).toBeGreaterThan(0);
   expect(heights.center.length).toBeGreaterThan(0);
-  expect(new Set([...heights.goalie, ...heights.center]).size).toBe(1);
+  expect(new Set(heights.goalie)).toEqual(new Set([58]));
+  expect(new Set(heights.center)).toEqual(new Set([40]));
   // The goalie name keeps room beside the stacked expected / if-starts points.
   const goalieName = await page.locator('[data-position="G"] [class*="cellButton"] [class*="_name__"]').first().evaluate(node => node.getBoundingClientRect().width);
   expect(goalieName).toBeGreaterThan(20);

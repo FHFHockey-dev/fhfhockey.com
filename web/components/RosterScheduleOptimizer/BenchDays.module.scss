@@ -15,18 +15,23 @@ $off-day: rgba(v.$color-neutral-400, .35);
 .benchDays ol { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; list-style: none; }
 // Name | day strip (takes the spare width) | count | split, all fixed but the strip, so the label row above lines up.
 .benchDays li, .dayLabels { display: grid; grid-template-columns: minmax(0, 92px) minmax(0, 1fr) 34px 66px; align-items: center; gap: v.$space-xs-plus; min-height: 20px; }
-.dayLabels { min-height: 0; color: s.$ink-muted; font-size: s.$text-micro; text-transform: uppercase; letter-spacing: .02em; }
+.dayLabels { min-height: 0; color: s.$ink-muted; font-size: s.$text-micro; } // one-letter days (TJ 2026-12-07) sit inside the ~14px columns (pass 7)
 .dayLabels .strip b { overflow: hidden; font-weight: s.$weight-bold; text-align: center; white-space: nowrap; }
-.name { overflow: hidden; padding: 0; border: 0; background: none; color: s.$ink; font: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+// (0,2,0) beats `.workspace button`, whose border, padding and 32px height boxed the names (pass 7).
+.benchDays .name { min-height: v.$control-height-xs; overflow: hidden; padding: 0; border: 0; background: none; color: s.$ink; font: inherit; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 button.name { cursor: pointer; }
 button.name:hover, button.name:focus-visible { color: s.$accent; }
 .strip { display: grid; gap: v.$space-xxs; min-width: 0; }
-.strip i { display: block; height: 9px; border-radius: s.$radius-round; background: $off-day; }
-.strip i[data-kind="active"] { background: v.$success-color; }
-.strip i[data-kind="sat"] { background: v.$warning-color; }
-.strip i[data-kind="off"] { background: $off-day; }
+// The colour key under the help line (pass 7), in the strip's own words: in lineup, sat, off, not known.
+.key { display: flex; flex-wrap: wrap; gap: v.$space-xxs v.$space-sm; margin: 0 0 v.$space-xxs; color: s.$ink-muted; font-size: s.$text-micro; }
+.key span { display: inline-flex; align-items: center; gap: v.$space-xxs; }
+.key i { width: 14px; }
+.strip i, .key i { display: block; height: 9px; border-radius: s.$radius-round; background: $off-day; }
+.strip i[data-kind="active"], .key i[data-kind="active"] { background: v.$success-color; }
+.strip i[data-kind="sat"], .key i[data-kind="sat"] { background: v.$warning-color; }
+.strip i[data-kind="off"], .key i[data-kind="off"] { background: $off-day; }
 .strip i[data-kind="none"] { background: transparent; }
-.strip i[data-kind="unknown"] { background: transparent; outline: 1px dashed v.$text-secondary; outline-offset: -1px; }
+.strip i[data-kind="unknown"], .key i[data-kind="unknown"] { background: transparent; outline: 1px dashed v.$text-secondary; outline-offset: -1px; }
 .count { color: s.$ink-strong; font: s.$weight-bold s.$text-sm v.$font-family-numbers; text-align: right; }
 .count small { color: s.$ink-muted; font-size: s.$text-micro; font-weight: s.$weight-regular; }
 .split { color: s.$ink-muted; font-size: s.$text-micro; white-space: nowrap; }

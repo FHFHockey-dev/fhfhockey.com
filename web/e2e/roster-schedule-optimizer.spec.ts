@@ -241,7 +241,7 @@ test("readiness controls reach existing inputs across the required viewports", a
     await expect(page.locator("#rso-rule-settings > summary")).toBeFocused();
     await expect(page.getByText("Your answers here are remembered until your league's settings change.", { exact: false })).toBeVisible();
     await expect(page.getByRole("combobox", { name: "Lineup mode", exact: true })).toHaveValue("daily");
-    await page.getByRole("button", { name: "Review coverage", exact: true }).focus();
+    await page.getByRole("button", { name: "See matchup", exact: true }).focus();
     await page.keyboard.press("Enter");
     await expect(page.locator("#rso-matchup-heading")).toBeFocused();
     await page.getByRole("button", { name: "View plan", exact: true }).focus();
@@ -287,9 +287,10 @@ test("streams A to B to C through successive conditional acquisitions and keeps 
   await page.goto("/roster-schedule-optimizer");
   await showScheduleView(page, "itinerary");
   const stream = page.getByRole("region", { name: "Week" }).getByRole("table").first();
-  await expect(stream).toContainText("Alpha Center");
-  await expect(stream).toContainText("Bravo Center");
-  await expect(stream).toContainText("Charlie Center");
+  // The grid shows initial + surname ("A. Center"), full name in the title (2026-11-23).
+  await expect(stream).toContainText("A. Center");
+  await expect(stream).toContainText("B. Center");
+  await expect(stream).toContainText("C. Center");
   await expect(stream.getByRole("row", { name: /C#1/ }).getByRole("cell").nth(0)).toContainText("Hold");
   await expect(stream.getByRole("row", { name: /C#1/ }).getByRole("cell").nth(1)).toContainText("Conditional add");
   await expect(stream.getByRole("row", { name: /C#1/ }).getByRole("cell").nth(2)).toContainText("Conditional add");
@@ -302,7 +303,7 @@ test("streams A to B to C through successive conditional acquisitions and keeps 
   await expect(page.getByText("Review inputs and rule checks before acting.", { exact: false })).toBeVisible();
   await showScheduleView(page, "player");
   await openPlanningSetup(page);
-  await page.getByText("League rules and scoring").click();
+  await page.getByText("League rules and scoring", { exact: true }).click();
   await page.getByRole("region", { name: "Roster and setup" }).getByRole("button", { name: "Confirm manual lineup settings", exact: true }).click();
   await openPlanDetails(page);
   await expect(page.getByText("Confirm this selected move with your provider.", { exact: false })).toBeVisible();
@@ -314,7 +315,7 @@ test("streams A to B to C through successive conditional acquisitions and keeps 
   await page.reload();
   await openPlanDetails(page);
   await openPlanningSetup(page);
-  await page.getByText("League rules and scoring").click();
+  await page.getByText("League rules and scoring", { exact: true }).click();
   await expect(page.getByRole("region", { name: "Roster and setup" }).getByRole("button", { name: "Confirm manual lineup settings", exact: true })).toHaveCount(0);
   await expect(page.getByText("Review inputs and rule checks before acting.", { exact: false })).toBeVisible();
   await expect(page.getByText("Confirm this selected move with your provider.", { exact: false })).toHaveCount(0);
@@ -347,9 +348,9 @@ test("weekly lock keeps one fixed occupant across a window, including a confirme
   await page.goto("/roster-schedule-optimizer");
   await showScheduleView(page, "itinerary");
   const row = page.getByRole("region", { name: "Week" }).getByRole("table").first().getByRole("row", { name: /C#1/ });
-  await expect(row.getByRole("cell").nth(0)).toContainText("Alpha Center");
-  await expect(row.getByRole("cell").nth(1)).toContainText("Alpha Center");
-  await expect(row).not.toContainText("Bravo Center");
+  await expect(row.getByRole("cell").nth(0)).toContainText("A. Center");
+  await expect(row.getByRole("cell").nth(1)).toContainText("A. Center");
+  await expect(row).not.toContainText("B. Center");
 });
 
 for (const { candidateShots, candidateLock, label } of [
@@ -494,6 +495,9 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
   // Local persistence is asynchronous; capture the intent once the selected add is stored.
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!).intent.steps.length)).toBe(1);
   const selected = await page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!).intent);
+  // The seeded protect list predates the Drop boxes: it reads as Locked Player ticked. The refresh drops him from the
+  // roster, so his tick leaves with him and the planner picks again (dropMarks carry rule, approved 2026-12-06).
+  const refreshed = { ...selected, protectedPlayerIds: [] };
   await openPlanningSetup(page);
   holdRefresh = true;
   await page.getByRole("button", { name: "Refresh provider" }).click();
@@ -508,7 +512,7 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
   await expect(page.locator("#rso-provider-refresh-status")).toHaveText("Provider inputs refreshed. Selected moves were kept.");
   await expect(page.getByText("ADD Alpha Center", { exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!))).toMatchObject({
-    intent: selected, lockedAssignments: retained.lockedAssignments,
+    intent: refreshed, lockedAssignments: retained.lockedAssignments,
     manualPlayers: expect.arrayContaining([expect.objectContaining({ id: lockedPlayer.id, name: "Locked Player", availability: "unknown" })]),
   });
   await page.getByRole("button", { name: "Refresh provider" }).click();
@@ -528,7 +532,7 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
   await expect(page.getByRole("button", { name: /Save to account|Saving/ })).toBeDisabled();
   await expect(page.getByRole("status").filter({ hasText: /Saving/ })).toBeVisible();
   await expect.poll(() => saves).toBe(1);
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!).intent)).toEqual(selected);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!).intent)).toEqual(refreshed);
   releaseSave();
   await expect(page.getByText("Saved to account.")).toBeVisible();
   await page.getByRole("button", { name: "View account save" }).click();
@@ -538,7 +542,7 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
   await page.getByRole("button", { name: "Continue manually" }).click();
   await expect(page.locator("#rso-rule-settings").getByRole("button", { name: "Confirm manual lineup settings", exact: true })).toBeEnabled();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!))).toMatchObject({
-    context: { provider: "manual" }, intent: selected, lockedAssignments: retained.lockedAssignments,
+    context: { provider: "manual" }, intent: refreshed, lockedAssignments: retained.lockedAssignments,
   });
   expect(reads).toBeGreaterThanOrEqual(2);
   expect(authenticatedRequests.length).toBeGreaterThanOrEqual(3);
@@ -640,13 +644,13 @@ test("provider refresh adopts the authoritative league timezone and keeps the se
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!))).toMatchObject({
     context, roster: snapshot.roster, rules: snapshot.rules, intent: retained.intent,
   });
-  await expect(page.getByLabel("League time zone", { exact: true })).toHaveValue("America/New_York");
+  await expect(page.locator("#rso-time-zone")).toHaveValue("America/New_York");
   await expect(page.getByText(/Provider inputs do not match/)).toHaveCount(0);
   await expect.poll(() => requestedZones).toEqual(["UTC", "America/New_York"]);
   await expect.poll(() => dataZones).toContain("America/New_York");
   await page.reload();
   await openPlanDetails(page);
-  await expect(page.getByLabel("League time zone", { exact: true })).toHaveValue("America/New_York");
+  await expect(page.locator("#rso-time-zone")).toHaveValue("America/New_York");
   await expect(page.getByText("ADD Alpha Center", { exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!))).toMatchObject({
     context, intent: retained.intent,
@@ -675,11 +679,11 @@ test("shows sequential stream occupants with real games and retains workspace la
   await openRosterEntry(page);
   await page.getByRole("textbox", { name: "Paste roster names" }).fill("Alpha Center\nBravo Center");
   await page.getByRole("button", { name: "Review pasted names" }).click();
-  await page.getByText("League rules and scoring").click();
+  await page.getByText("League rules and scoring", { exact: true }).click();
   await page.getByLabel("C", { exact: true }).fill("1");
   await showScheduleView(page, "itinerary");
-  await expect(page.getByRole("region", { name: "Week" }).getByRole("table").first()).toContainText("Alpha Center");
-  await expect(page.getByRole("region", { name: "Week" }).getByRole("table").first()).toContainText("Bravo Center");
+  await expect(page.getByRole("region", { name: "Week" }).getByRole("table").first()).toContainText("A. Center");
+  await expect(page.getByRole("region", { name: "Week" }).getByRole("table").first()).toContainText("B. Center");
   await showScheduleView(page, "player");
   await page.getByText("Scoring, waiver budget and lineup locks", { exact: true }).click({ timeout: 10000 });
   await expectDesktopFrameVisible(page);
@@ -699,7 +703,7 @@ test("dense roster keeps schedule views and their scrollbars inside the desktop 
   await page.goto("/roster-schedule-optimizer");
   const itinerary = page.getByRole("region", { name: "Week", exact: true });
   await showScheduleView(page, "itinerary");
-  await expect(itinerary.getByRole("table")).toContainText("Roster Player 1");
+  await expect(itinerary.getByRole("table").locator('strong[title="Roster Player 1"]').first()).toBeVisible();
   for (const [width, height] of [[1440, 900], [1920, 1080]]) {
     await page.setViewportSize({ width, height });
     await showScheduleView(page, "itinerary");
@@ -742,7 +746,7 @@ test("Yahoo timeout retains schedule analysis and matchup-week navigation withou
   await expect(page.getByText("Yahoo roster/settings reads timed out after retrying.")).toBeVisible();
   await expect(page.getByText("Retained roster · roster, locks & availability unverified.", { exact: true })).toBeVisible();
   await showScheduleView(page, "itinerary");
-  await expect(page.getByRole("region", { name: "Week", exact: true }).getByRole("table")).toContainText("Alpha Center");
+  await expect(page.getByRole("region", { name: "Week", exact: true }).getByRole("table")).toContainText("A. Center");
   await openDisclosure(page, "Find & filter");
   await page.getByRole("button", { name: "All players", exact: true }).click();
   const candidateBrowser = page.getByRole("region", { name: "Candidate browser" });
@@ -755,10 +759,10 @@ test("Yahoo timeout retains schedule analysis and matchup-week navigation withou
   await page.getByRole("button", { name: "Previous matchup week" }).click();
   await expect(page.getByLabel("From", { exact: true })).toHaveValue("2026-09-29");
   await expect(page.getByLabel("Through", { exact: true })).toHaveValue("2026-10-04");
-  await expect(page.getByRole("region", { name: "Week", exact: true }).getByRole("table")).toContainText("Alpha Center");
+  await expect(page.getByRole("region", { name: "Week", exact: true }).getByRole("table")).toContainText("A. Center");
   await page.getByRole("button", { name: "Next matchup week" }).click();
   await expect(page.getByLabel("From", { exact: true })).toHaveValue("2026-10-05");
-  await expect(page.getByRole("region", { name: "Week", exact: true }).getByRole("table")).toContainText("Alpha Center");
+  await expect(page.getByRole("region", { name: "Week", exact: true }).getByRole("table")).toContainText("A. Center");
   await openDisclosure(page, "Find & filter");
   await page.getByRole("button", { name: "All players", exact: true }).click();
   await expect(candidateBrowser.getByRole("button", { name: /^Use this swap/ })).toHaveCount(0);
@@ -896,7 +900,7 @@ test("manual league eligibility must be confirmed and survives a reload", async 
   }
   await expectQualityReadiness(page, true);
   await showScheduleView(page, "itinerary");
-  await expect(page.getByRole("region", { name: "Week" }).getByRole("table").first()).toContainText("Alpha Center");
+  await expect(page.getByRole("region", { name: "Week" }).getByRole("table").first()).toContainText("A. Center");
   await page.reload();
   await expectQualityReadiness(page, true);
   const retained = await page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!).manualPlayers);
@@ -940,7 +944,7 @@ test("goalie competition stays unresolved across the worker and evidence view", 
   await expect(early).toContainText("0.4 projected in 1 of 1 game");
   await expect(late).toContainText("projected starts not known");
   await openPlanningSetup(page);
-  await page.getByRole("combobox", { name: "Split", exact: true }).selectOption("mon_wed");
+  await page.getByRole("combobox", { name: "Early week", exact: true }).selectOption("mon_wed");
   await expect(early).toContainText("No remaining scheduled games in this window.");
   await expect(late).toContainText("Late · Thu–Sun");
   await expect(late).toContainText("0.4 projected in 1 of 2 games");
@@ -1128,7 +1132,7 @@ test("conflicting forecasts keep capacity planning and show the affected target"
   await page.goto("/roster-schedule-optimizer");
   await expectQualityReadiness(page, false);
   await showScheduleView(page, "itinerary");
-  await expect(page.getByRole("region", { name: "Week" }).getByRole("table").first()).toContainText(/Alpha Center|Bravo Center/);
+  await expect(page.getByRole("region", { name: "Week" }).getByRole("table").first()).toContainText(/A\. Center|B\. Center/);
   await page.getByRole("button", { name: "Matchup", exact: true }).click();
   await page.getByText(/Forecast coverage ·/).click();
   await expect(page.getByText(/Alpha Center · game alpha · GOALS: conflicting forecast/)).toBeVisible();
@@ -1169,7 +1173,7 @@ test("points goalie coverage survives worker reload and benches harmful starts o
     const explanation = page.getByText("Why some players sit", { exact: true }).locator("..");
     if (!await explanation.evaluate(node => (node as HTMLDetailsElement).open)) await explanation.locator("summary").click();
     const bench = explanation.getByRole("article", { name: "Lower Penalty Goalie bench decision" });
-    await expect(bench).toContainText("favors projected goalie coverage");
+    await expect(bench).toContainText("favors reaching your goalie minimum");
     await expect(bench).toContainText("selected -1; with Lower Penalty Goalie -0.5");
     await expect(bench).toContainText("selected 1; with Lower Penalty Goalie 0.25");
     await expect(bench).toContainText("Expected starts or appearances do not establish a satisfied minimum");
@@ -1182,7 +1186,7 @@ test("points goalie coverage survives worker reload and benches harmful starts o
   await page.getByText("League rules and scoring", { exact: true }).click();
   await page.getByLabel("Goalie credited", { exact: true }).fill("1");
   await expect(minimum).toHaveText("Goalie starts 1/1");
-  await expect(itinerary).toContainText("Benching this appearance avoids a negative scoring contribution");
+  await expect(itinerary).toContainText("Starting him would lower your score.");
   await showScheduleView(page, "position");
   await expect(page.getByRole("table", { name: "Lineup by position" }).getByRole("button", { name: /^Coverage Goalie, G,/ })).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -1285,7 +1289,7 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
   }
 
   await showScheduleView(page, "itinerary");
-  await expect(page.getByRole("region", { name: "Week" }).getByRole("table").first()).toContainText("Alpha Center");
+  await expect(page.getByRole("region", { name: "Week" }).getByRole("table").first()).toContainText("A. Center");
   await page.reload();
   await openPlanDetails(page);
   await expectQualityReadiness(page, false);
@@ -1905,7 +1909,7 @@ for (const count of [19, 20, 29]) test(`compact layout accounts for ${count} slo
     expect(group.before).toBe("none"); expect(group.after).toBe("none");
     expect(group.renderedLabel?.text).toContain(group.label);
     expect(group.renderedLabel?.width).toBeGreaterThan(0); expect(group.renderedLabel?.height).toBeGreaterThanOrEqual(11);
-    expect(group.renderedLabel?.fontSize).toBe("12px");
+    expect(group.renderedLabel?.fontSize).toBe("13px");
     expect(group.renderedLabel?.transform).toBe(["UTIL", "BENCH"].includes(group.position!) ? "matrix(0, -1, 1, 0, 0, 0)" : "none");
     // Band labels use $on-accent (neutral-950) since the 10-29 UI pass, not the panel surface.
     expect(group.renderedLabel!.color).toBe("rgb(16, 18, 20)");
@@ -1928,7 +1932,8 @@ for (const count of [19, 20, 29]) test(`compact layout accounts for ${count} slo
     accentWidth: getComputedStyle(node, "::before").width, accentColor: getComputedStyle(node, "::before").backgroundColor,
     before: getComputedStyle(node, "::before").content, after: getComputedStyle(node, "::after").content,
   })));
-  expect(articleBorders).toHaveLength(3);
+  // Active, Bench and Projected (the pinned contract), plus Drop candidate and Opponent since the full-width summary bar (TJ 2026-12-06).
+  expect(articleBorders).toHaveLength(5);
   for (const border of articleBorders) {
     expect(border.width).toBe("1px"); expect(border.style).toBe("solid"); expect(border.topLeftRadius).toBe("10px"); expect(border.bottomLeftRadius).toBe("10px");
     expect(border.outlineColors).toEqual([border.band, border.band, border.band]); expect(border.outlineWidths).toEqual(["1px", "1px", "1px"]);

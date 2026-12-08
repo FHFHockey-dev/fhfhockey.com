@@ -1,0 +1,22 @@
+/** The planner explains gaps in engineer text ("acquisition-effective timing", "conditional ability"). Fans see one plain
+ * line per known note; the raw notes stay in development builds (superstyle rule 9). Unknown notes have no plain line. */
+const PLAIN: [RegExp, string][] = [
+  [/acquisition-effective timing/, "Set when adds take effect in League rules and scoring."],
+  [/acquisition cost and remaining allowance/, "Set adds used per pickup and your add limits in League rules and scoring."],
+  [/^Streaming chains need a daily lineup league/, "Streaming plans need a league with daily lineups."],
+  [/^Streaming chains need acquisition timing and cost/, "To plan pickups, set when adds take effect and adds used per pickup."],
+  [/^Streaming chains need the period's remaining adds/, "To plan pickups, set how many adds you have left this week."],
+  [/conditional ability/i, "Players with the same games are ordered by their per-game projections. That isn't a start or sit call."],
+  [/baseline estimates/i, "Some projections are early estimates."],
+];
+
+export const plainPlanNote = (note: string) => PLAIN.find(([pattern]) => pattern.test(note))?.[1] ?? null;
+
+export default function PlanNotes({ notes, className }: { notes: string[]; className?: string }) {
+  const showDiagnostics = process.env.NODE_ENV !== "production";
+  const lines = [...new Set(notes.map(plainPlanNote).filter((line): line is string => line !== null))];
+  return <>
+    {lines.map(line => <p key={line} className={className}>{line}</p>)}
+    {showDiagnostics && notes.length > 0 && <p className={className} data-diagnostics="">{notes.join(" ")}</p>}
+  </>;
+}

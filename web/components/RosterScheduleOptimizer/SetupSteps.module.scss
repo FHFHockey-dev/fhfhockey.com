@@ -116,4 +116,11 @@
   .steps li + li { flex: 1 1 0; }
   .steps li + li::before { flex: 1 1 auto; width: auto; min-width: v.$space-xs; margin: 15px v.$space-xxs 0; }
   .steps .trigger { flex-direction: column; gap: v.$space-xxs; min-height: v.$touch-target-min; padding: v.$space-xs-plus 0 0; font-size: s.$text-micro; }
+  // Every step gets the same width, so the lines between them match however long the names are (TJ 2026-12-07).
+  .item { width: 60px; justify-content: center; }
+  .steps .trigger { width: 100%; text-align: center; } // a name a little wider than its slot stays on one line, centred
+  .steps li:first-child .item, .steps li:last-child .item { width: 40px; }
+  // Each step grows from its own width by the same amount, so the leftover space (the lines) splits evenly.
+  .steps li + li { flex: 1 1 60px; }
+  .steps li:last-child { flex-basis: 40px; }
 }

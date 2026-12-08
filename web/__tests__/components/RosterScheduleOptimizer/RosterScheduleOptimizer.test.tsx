@@ -1349,7 +1349,10 @@ describe("RosterScheduleOptimizer workspace", () => {
     { method: "schedule_capacity" as const, projected: null, drop: false, detail: "No projections" },
     { method: "quality" as const, projected: 12.5, drop: false, detail: "Active games only" },
     { method: "quality" as const, projected: 12.5, drop: true, detail: `No projection for dropped ${player.name}` },
-  ])("shows one plain detail under the plan totals, with no hidden note ($method, projected $projected, unknown drop $drop; TJ 2026-12-06)", async ({ method, projected, drop, detail }) => {
+    // A known subtotal reads as the total with its gap named; a subtotal of 0 with players unknown is not a 0 (pass 7).
+    { method: "quality" as const, projected: null, drop: false, known: 4, detail: "Partial: 2 players have no projection" },
+    { method: "quality" as const, projected: null, drop: false, known: 0, detail: "No projection for 2 players" },
+  ])("shows one plain detail under the plan totals, with no hidden note ($method, projected $projected, unknown drop $drop; TJ 2026-12-06)", async ({ method, projected, drop, detail, known }: { method: "quality" | "schedule_capacity"; projected: number | null; drop: boolean; detail: string; known?: number }) => {
     const workspace = defaultWorkspace();
     workspace.roster = [{ playerId: player.id, position: "active" }];
     workspace.manualPlayers = [{ ...player, eligibilityVerified: true }];
@@ -1358,12 +1361,13 @@ describe("RosterScheduleOptimizer workspace", () => {
       const result = planRoster(snapshot, intent);
       result.selected = { ...result.selected, selectionMethod: method, projectedValue: projected, ...(drop ? { steps: [{ id: "drop", type: "drop" as const, playerId: player.id, at: "2026-10-11T12:00:00Z", effectiveAt: "2026-10-11T12:00:00Z", conditional: false, dependsOn: [] }] } : {}) };
       if (drop) result.baseline = { ...result.baseline, valueUnknownPlayerIds: [player.id] };
+      if (known !== undefined) result.selected = { ...result.selected, knownComparison: { knownValue: known, unknownActive: [], unknownPlayerIds: ["a", "b"] } };
       return result;
     };
     vi.stubGlobal("fetch", fetchMock);
     render(<RosterScheduleOptimizer />);
     const summary = screen.getByLabelText("Plan summary");
-    const points = await waitFor(() => { const card = within(summary).getByText("Projected points").closest("article")!; expect(card.querySelector("strong")!.textContent).toBe(projected === null ? "—" : "12.5"); return card; });
+    const points = await waitFor(() => { const card = within(summary).getByText("Projected points").closest("article")!; expect(card.querySelector("strong")!.textContent).toBe(known ? String(known) : projected === null ? "—" : "12.5"); return card; });
     expect(points.querySelector("small")!.textContent).toBe(detail);
     expect(points.querySelector("em")).toBeNull();
     expect(summary.textContent!.includes("schedule capacity")).toBe(false);
@@ -1819,8 +1823,8 @@ describe("RosterScheduleOptimizer workspace", () => {
     screen.getByRole("searchbox", { name: "Find a player" }).scrollIntoView = vi.fn();
     screen.getByText("League rules and scoring").scrollIntoView = vi.fn();
     fireEvent.click(screen.getByText("Setup checklist"));
-    expect(screen.getByText(/Add your players to start\./)).toBeTruthy();
-    expect(screen.getByText(/Some league rules are missing/)).toBeTruthy();
+    expect(within(screen.getByText("Setup checklist").closest("details")!).getByText(/Add your players to start\./)).toBeTruthy();
+    expect(within(screen.getByText("Setup checklist").closest("details")!).getByText(/Some league rules are missing/)).toBeTruthy();
     await screen.findByText(/Add players to see projections for your lineup/);
     expect(screen.queryByText(/Projections are ready for your lineup/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Review roster" }));
@@ -1892,13 +1896,13 @@ describe("RosterScheduleOptimizer workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove GOALS weight", hidden: true }));
 
     expect(screen.queryByText(/Your chosen moves fit your league rules/)).toBeNull();
-    expect(screen.getByText(/Some league rules are missing/)).toBeTruthy();
+    expect(within(screen.getByText("Setup checklist").closest("details")!).getByText(/Some league rules are missing/)).toBeTruthy();
     expect((select()?.hasAttribute("disabled") ?? true)).toBe(true);
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).rules.scoring.weights).toEqual({});
     fireEvent.click(screen.getByText("Add point weight", { selector: "button" }));
     fireEvent.change(screen.getByLabelText("Adds used per pickup"), { target: { value: "" } });
 
-    expect(screen.getByText(/Some league rules are missing/)).toBeTruthy();
+    expect(within(screen.getByText("Setup checklist").closest("details")!).getByText(/Some league rules are missing/)).toBeTruthy();
     expect((select()?.hasAttribute("disabled") ?? true)).toBe(true);
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).rules.acquisitionCost).toBeNull();
   });
@@ -2779,8 +2783,8 @@ describe("RosterScheduleOptimizer workspace", () => {
   });
 
   it.each([
-    { timing: "unknown" as const, availability: "manager_available" as const, warning: /Verify acquisition timing/ },
-    { timing: "same_day" as const, availability: "waivers" as const, warning: /Verify waiver clearance/ },
+    { timing: "unknown" as const, availability: "manager_available" as const, warning: /Set when adds take effect in League rules before adding a player/ },
+    { timing: "same_day" as const, availability: "waivers" as const, warning: /We can't tell when this waiver claim would clear/ },
   ])("leaves acquisition intent unresolved for $timing/$availability", async ({ timing, availability, warning }) => {
     const workspace = defaultWorkspace();
     workspace.rules.acquisitionTiming = timing;

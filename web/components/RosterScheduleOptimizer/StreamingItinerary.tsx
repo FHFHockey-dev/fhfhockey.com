@@ -3,6 +3,7 @@ import { STREAMING_NO_DROP, streamingChainSteps, type StreamingAlternative, type
 import { HIGH_DEMAND_OWNERSHIP_PCT } from "lib/rosterScheduleOptimizer/retention";
 import type { PlanStep, StreamingChain, StreamingGoalieMinimum, StreamingLeg } from "lib/rosterScheduleOptimizer/planningTypes";
 import styles from "./StreamingItinerary.module.scss";
+import { plainPlanNote } from "./PlanNotes";
 
 const dateLabel = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 const number = (value: number | null) => value === null ? "—" : Number.isInteger(value) ? String(value) : value.toFixed(1);
@@ -93,11 +94,12 @@ export default function StreamingItinerary({ dropFacts, plan, dates, from, throu
     const reason = plan.limitations[0] === STREAMING_NO_DROP
       ? `No streaming plan: nobody on your roster can be dropped (out, in a reserve slot, ${HIGH_DEMAND_OWNERSHIP_PCT}%+ owned, no projection, or kept by your Drop ticks).`
       : plan.limitations[0] ?? "No streaming plan adds games this week.";
+    const plain = plainPlanNote(reason);
     // The planner ends some reasons with a rules-review prompt; make it the action.
     if (onReviewRules && reason.endsWith(REVIEW_RULES)) {
-      return section(<p className={styles.note}>{reason.slice(0, -REVIEW_RULES.length).trim()}{" "}<button type="button" className={styles.noteAction} onClick={onReviewRules}>Review league rules and scoring</button></p>);
+      return section(<p className={styles.note}>{plain ?? reason.slice(0, -REVIEW_RULES.length).trim()}{" "}<button type="button" className={styles.noteAction} onClick={onReviewRules}>Review league rules and scoring</button></p>);
     }
-    return section(<p className={styles.note}>{reason}</p>);
+    return section(<p className={styles.note}>{plain ?? reason}</p>);
   }
   const playerFor = (index: number) => state.overrides[index] ?? chain.legs[index].playerId;
   const ordered = chain.legs.map((leg, index) => ({ leg, index })).sort((a, b) => a.leg.startDate.localeCompare(b.leg.startDate) || a.leg.spot - b.leg.spot);

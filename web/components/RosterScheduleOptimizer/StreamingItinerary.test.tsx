@@ -33,14 +33,15 @@ describe("StreamingItinerary empty state", () => {
     const onReviewRules = vi.fn();
     render(<StreamingItinerary {...props} onReviewRules={onReviewRules} />);
 
-    expect(screen.getByText(/Streaming chains need acquisition timing and cost\./)).toBeTruthy();
+    expect(screen.getByText(/^To plan pickups, set when adds take effect and adds used per pickup\./)).toBeTruthy();
+    expect(screen.queryByText(/acquisition/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Review league rules and scoring" }));
     expect(onReviewRules).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the plain sentence when no handler is given", () => {
     render(<StreamingItinerary {...props} />);
-    expect(screen.getByText(plan.limitations[0])).toBeTruthy();
+    expect(screen.getByText("To plan pickups, set when adds take effect and adds used per pickup.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Review league rules/ })).toBeNull();
   });
 });

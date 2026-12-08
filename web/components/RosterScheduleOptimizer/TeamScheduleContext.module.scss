@@ -111,3 +111,9 @@
   .context[data-open="true"] .cards { padding-block: v.$space-xxs v.$space-xs; }
 }
 
+// The green-day key (pass 7): on desktop in the weekday header above Score/GP/OFF, clear of the toolbar; below that,
+// the first line of the open list (the phone header has about 50px free; TJ asked for the key on phones too).
+.key, .phoneKey { display: flex; align-items: center; gap: v.$space-xs; color: s.$ink-muted; font-size: s.$text-xs; line-height: 14px; }
+.key i, .phoneKey i { flex: none; width: 12px; height: 12px; border-radius: 2px; background: color-mix(in srgb, #{v.$success-color} 24%, transparent); box-shadow: inset 0 0 0 1px v.$success-color; }
+.context .phoneKey { margin: 0 v.$space-sm v.$space-xs; }
+@media (min-width: 1101px) { .context .phoneKey { display: none; } }
