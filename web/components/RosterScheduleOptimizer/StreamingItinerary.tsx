@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { streamingChainSteps, type StreamingAlternative, type StreamingPlanWithAlternatives } from "lib/rosterScheduleOptimizer/streamingChain";
+import { STREAMING_NO_DROP, streamingChainSteps, type StreamingAlternative, type StreamingPlanWithAlternatives } from "lib/rosterScheduleOptimizer/streamingChain";
+import { HIGH_DEMAND_OWNERSHIP_PCT } from "lib/rosterScheduleOptimizer/retention";
 import type { PlanStep, StreamingChain, StreamingGoalieMinimum, StreamingLeg } from "lib/rosterScheduleOptimizer/planningTypes";
 import styles from "./StreamingItinerary.module.scss";
 
@@ -53,7 +54,7 @@ function goalieStatus(minimum: StreamingGoalieMinimum, chain: StreamingChain, ch
  * `confirm` contains the relevant input questions beside the disabled reason. */
 const REVIEW_RULES = "Review League rules and scoring.";
 
-export default function StreamingItinerary({ dropFacts, plan, dates, from, through, today, nameOf, teamOf, selectDisabled, confirm, onSelect, onReviewRules, defaultOpen = true }: {
+export default function StreamingItinerary({ dropFacts, plan, dates, from, through, today, nameOf, teamOf, selectDisabled, confirm, onSelect, onReviewRules, defaultOpen = true, title = "Streaming plan", collapsible = true }: {
   plan: StreamingPlanWithAlternatives | undefined; dates: string[]; from?: string; through?: string; today: string; nameOf: (id: string) => string;
   teamOf: (id: string) => string | null; selectDisabled: string | null; confirm?: ReactNode; onSelect: (steps: PlanStep[]) => void;
   /** Opens the League rules panel when the empty state asks for a rules review. */
@@ -62,6 +63,10 @@ export default function StreamingItinerary({ dropFacts, plan, dates, from, throu
   dropFacts?: (playerId: string) => string;
   /** Open state until the manager toggles it; their last choice (stored) wins. */
   defaultOpen?: boolean;
+  /** The section's heading and accessible name. */
+  title?: string;
+  /** False in the Plan tab (TJ 2026-12-06): the plan is the tab's content, so it is always shown and never toggles. */
+  collapsible?: boolean;
 }) {
   const [choice, setChoice] = useState<{ key: string; chain: number; overrides: Record<number, string> }>({ key: "", chain: 0, overrides: {} });
   const [open, setOpen] = useState(defaultOpen);
@@ -74,16 +79,20 @@ export default function StreamingItinerary({ dropFacts, plan, dates, from, throu
     setOpen(!open);
     try { window.localStorage.setItem(STREAMING_PLAN_OPEN_KEY, open ? "0" : "1"); } catch { /* storage unavailable */ }
   };
-  const section = (body: ReactNode) => <section className={styles.itinerary} aria-label="Streaming plan">
-    <h3><button type="button" className={styles.toggle} aria-expanded={open} aria-controls={bodyId} onClick={toggle}>Streaming plan</button></h3>
-    <div id={bodyId} className={styles.body} hidden={!open}>{open && body}</div>
+  const shown = open || !collapsible;
+  const section = (body: ReactNode) => <section className={styles.itinerary} aria-label={title} data-fixed={!collapsible || undefined}>
+    <h3>{collapsible ? <button type="button" className={styles.toggle} aria-expanded={open} aria-controls={bodyId} onClick={toggle}>{title}</button> : title}</h3>
+    <div id={bodyId} className={styles.body} hidden={!shown}>{shown && body}</div>
   </section>;
   const chains = [...plan.chains, ...plan.alternatives ?? []];
   const key = chains.map(chain => chain.steps.map(step => step.id).join("|")).join("/");
   const state = choice.key === key ? choice : { key, chain: 0, overrides: {} };
   const chain = chains[state.chain], alternative = state.chain >= plan.chains.length;
   if (!chain) {
-    const reason = plan.limitations[0] ?? "No streaming chain adds active games this week.";
+    // The planner's no-drop reason predates the Drop boxes; say it plainly here (TJ 2026-12-06).
+    const reason = plan.limitations[0] === STREAMING_NO_DROP
+      ? `No streaming plan: nobody on your roster can be dropped (out, in a reserve slot, ${HIGH_DEMAND_OWNERSHIP_PCT}%+ owned, no projection, or kept by your Drop ticks).`
+      : plan.limitations[0] ?? "No streaming plan adds games this week.";
     // The planner ends some reasons with a rules-review prompt; make it the action.
     if (onReviewRules && reason.endsWith(REVIEW_RULES)) {
       return section(<p className={styles.note}>{reason.slice(0, -REVIEW_RULES.length).trim()}{" "}<button type="button" className={styles.noteAction} onClick={onReviewRules}>Review league rules and scoring</button></p>);

@@ -68,6 +68,7 @@ vi.mock("lib/rosterScheduleOptimizer/executionAdapter", async () => {
       expiresAt: expiry !== null && expiry > Date.now() ? expiry : null };
   } };
 });
+import { DROP_MARKS } from "components/RosterScheduleOptimizer/dropMarks";
 import RosterScheduleOptimizer, { GoalieEvidence as AdmittedGoalieEvidence, grossAcquisitionGames, requestErrorMessage, acquisitionDetail, scheduleFreshnessWarning } from "components/RosterScheduleOptimizer/RosterScheduleOptimizer";
 import ForecastEvidence, { forecastSummary } from "components/RosterScheduleOptimizer/ForecastEvidence";
 import BenchDecisions from "components/RosterScheduleOptimizer/BenchDecisions";
@@ -127,7 +128,9 @@ const benchReceipt: NonNullable<BenchDecision["evidence"]> = { startDate: "2026-
     participation: [{ gameId: "game", basis: "appearance", probability: 0.5, confirmed: false }] }] };
 // The rules section's confirmation; an inline prompt may also offer one where selection is blocked.
 const rulesConfirm = () => within(document.getElementById("rso-rule-settings")!).getByRole("button", { name: "Confirm manual lineup settings" });
-afterEach(() => { cleanup(); window.localStorage.clear(); window.sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); fetchMock.mockClear(); authState.user = null; authState.teams = []; authState.preferences = []; planningState.evaluate = null; planningState.metrics = undefined; });
+afterEach(() => { cleanup(); window.localStorage.clear(); window.sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); fetchMock.mockClear(); authState.user = null; authState.teams = []; authState.preferences = []; planningState.evaluate = null; planningState.metrics = undefined; });
+/** An owned Yahoo team as Supabase returns it, for the My team list (the League ID and Team ID boxes are gone, TJ 2026-12-06). */
+const ownedTeam = (id: string, league: string) => ({ id, external_league_id: league, team_name: id, provider: "yahoo", team_metadata: { is_owned: true }, external_leagues: { league_name: league } });
 
 describe("connected provider refresh lifecycle", () => {
   // Exercise both server cache configurations independently of the browser’s refresh policy.
@@ -224,7 +227,7 @@ describe("connected provider refresh lifecycle", () => {
         expect(compare().textContent).toContain("Most starts 4 GP · -3 pts");
         expect(compare().textContent).toContain("Best projected points 2 GP · 3 pts");
         expect(selected()).toBe(objective === "agp" ? "Most starts 4 GP · -3 pts" : "Best projected points 2 GP · 3 pts");
-        expect(matchup()).toContain(objective === "agp" ? "Selected plan4 active · -3 projected" : "Selected plan2 active · 3 projected");
+        expect(matchup()).toContain(objective === "agp" ? "Selected plan4 active games · -3 projected" : "Selected plan2 active games · 3 projected");
         expect(document.body.textContent).not.toContain("Lineup by schedule capacity");
       };
       for (const objective of ["agp", "outcome", "agp"] as const) {
@@ -474,14 +477,14 @@ describe("connected provider refresh lifecycle", () => {
     expect(evaluated.at(-1)?.baselineSources).toEqual([rate]);
     expect(screen.getByRole("region", { name: "Plan summary" }).textContent).toBe(summary);
     const reload = screen.getByRole("button", { name: "Reload projections" });
-    expect(reload.closest('[role="status"]')?.textContent).toContain("Planning evidence expired. Refresh before selecting or following moves.");
+    expect(reload.closest('[role="status"]')?.textContent).toContain("Out of date. Reload projections before using this plan.");
     expect(vi.mocked(fetch).mock.calls).toHaveLength(calls);
     fireEvent.click(reload);
     await advance();
     expect(evaluated.at(-1)?.context.asOf).toBe("2026-10-11T12:00:01.000Z");
     expect(evaluated.at(-1)?.baselineSources).toEqual([]);
     expect(screen.getByRole("region", { name: "Plan summary" }).textContent).not.toContain("Projected points22");
-    expect(screen.queryByText("Planning evidence expired. Refresh before selecting or following moves.")).toBeNull();
+    expect(screen.queryByText("Out of date. Reload projections before using this plan.")).toBeNull();
     expect(view.snapshot.context.asOf).toBe("2026-10-11T12:00:00.000Z");
     expect(window.localStorage.getItem(activeKey())).toBe(saved);
     expect(vi.mocked(fetch).mock.calls).toHaveLength(calls + 1);
@@ -525,13 +528,13 @@ describe("connected provider refresh lifecycle", () => {
     expect(screen.getAllByText("Synthetic shared replacement unavailable").length).toBeGreaterThan(0);
     failRead = false;
     fireEvent.click(screen.getByRole("button", { name: "Reload shared forecasts" }));
-    if (newerNotice) fireEvent.blur(screen.getByLabelText("Time zone"), { target: { value: "Invalid/Zone" } });
+    if (newerNotice) { fireEvent.click(screen.getByText("Download planning data")); fireEvent.click(screen.getByRole("button", { name: "Download data" })); }
     await advance();
     expect(sharedReads).toBe(originalReads + 2);
     expect(evaluated.at(-1)?.baselineSources).toEqual([replacement]);
     expect(evaluated.at(-1)?.forecastManifest?.id).toBe("synthetic-replacement-manifest");
     expect(screen.queryByText("Synthetic shared replacement unavailable")).toBeNull();
-    if (newerNotice) expect(screen.getByText("Enter a valid IANA time zone, such as America/New_York.")).toBeTruthy();
+    if (newerNotice) expect(screen.getByText(/^(Download started|Couldn't download the data)/)).toBeTruthy();
     const replacementId = evaluated.at(-1)?.id;
     await advance(1);
     expect(evaluated.at(-1)?.id).toBe(replacementId);
@@ -582,8 +585,8 @@ describe("connected provider refresh lifecycle", () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     const before = JSON.stringify(view.saved());
     const calls = vi.mocked(fetch).mock.calls.length;
-    fireEvent.click(screen.getByText("Download planning evidence"));
-    fireEvent.click(screen.getByRole("button", { name: "Download loaded inputs" }));
+    fireEvent.click(screen.getByText("Download planning data"));
+    fireEvent.click(screen.getByRole("button", { name: "Download data" }));
     const payload = JSON.parse(await exported!.text());
     expect(payload.version).toBe("rso-planning-evidence-v1");
     expect(payload.providerSnapshot).toEqual(view.snapshot);
@@ -594,7 +597,7 @@ describe("connected provider refresh lifecycle", () => {
     expect(JSON.stringify(view.saved())).toBe(before);
     expect(click).toHaveBeenCalledTimes(1);
     expect(revoke).toHaveBeenCalledWith("blob:planning-evidence");
-    expect(screen.getByText("Planning evidence download requested. Verify the file was saved.")).toBeTruthy();
+    expect(screen.getByText("Download started. Check that the file saved.")).toBeTruthy();
   });
 
   it.each([null, { GOALS: 3 }])("preserves provider remaining %j when manual opponent remaining has no override", async remaining => {
@@ -638,25 +641,25 @@ describe("connected provider refresh lifecycle", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Matchup" })[0]);
     const matchup = screen.getByRole("region", { name: /^Matchup$/ });
     expect(within(matchup).getByText("1 vs 5")).toBeTruthy();
-    expect(within(matchup).getByText("loss")).toBeTruthy();
-    fireEvent.click(screen.getByText("Manual matchup totals"));
+    expect(within(matchup).getByText("losing")).toBeTruthy();
+    fireEvent.click(screen.getByText("Matchup totals"));
     fireEvent.click(screen.getByRole("button", { name: "Add opponent totals" }));
     fireEvent.click(screen.getAllByRole("button", { name: "Add statistic" })[0]);
-    const ownKey = screen.getByLabelText("Own realized statistic STAT");
+    const ownKey = screen.getByLabelText("Your totals so far statistic STAT");
     fireEvent.change(ownKey, { target: { value: "GOALS" } }); fireEvent.blur(ownKey);
     await advance();
-    fireEvent.change(screen.getByLabelText("Own realized GOALS total"), { target: { value: "8" } });
+    fireEvent.change(screen.getByLabelText("Your totals so far GOALS total"), { target: { value: "8" } });
     await advance();
     expect(within(matchup).getByText("9 vs 5")).toBeTruthy();
-    expect(within(matchup).getByText("win")).toBeTruthy();
+    expect(within(matchup).getByText("winning")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Add statistic" })[1]);
-    const opponentKey = screen.getByLabelText("Opponent realized statistic STAT");
+    const opponentKey = screen.getByLabelText("Opponent totals so far statistic STAT");
     fireEvent.change(opponentKey, { target: { value: "GOALS" } }); fireEvent.blur(opponentKey);
     await advance();
-    fireEvent.change(screen.getByLabelText("Opponent realized GOALS total"), { target: { value: "9" } });
+    fireEvent.change(screen.getByLabelText("Opponent totals so far GOALS total"), { target: { value: "9" } });
     await advance();
     expect(within(matchup).getByText("9 vs 12")).toBeTruthy();
-    expect(within(matchup).getByText("loss")).toBeTruthy();
+    expect(within(matchup).getByText("losing")).toBeTruthy();
     expect(evaluated.at(-1)?.realized).toEqual({ GOALS: 8 });
     expect(evaluated.at(-1)?.opponent).toEqual({ roster: state.snapshot.opponent!.roster,
       realized: { GOALS: 9 }, remaining: { GOALS: 3 } });
@@ -892,7 +895,7 @@ describe("connected provider refresh lifecycle", () => {
   it("shares one in-flight request across return events and keeps deliberate Undo intent", async () => {
     let release!: (response: unknown) => void;
     const state = setup(async (snapshot, read) => read === 1 ? success(snapshot) : new Promise(resolve => { release = resolve; }));
-    await advance(); fireEvent.change(screen.getByRole("combobox", { name: "Goalie choice" }), { target: { value: "cover" } });
+    await advance(); fireEvent.change(screen.getByRole("combobox", { name: "Goalie minimum" }), { target: { value: "cover" } });
     const p2 = state.saved().intent;
     fireEvent.click(screen.getByRole("button", { name: "Refresh provider" })); await advance();
     await returned(); await returned(); expect(state.reads()).toBe(2);
@@ -916,13 +919,11 @@ describe("connected provider refresh lifecycle", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh provider" })); await advance(); expect(state.reads()).toBe(3);
     expect(screen.queryByText("Old account response.")).toBeNull();
   });
-  it.each(["", "   "])("does not request provider inputs after clearing the team to %j", async teamId => {
-    const state = setup(); await advance(); expect(state.reads()).toBe(1);
-    fireEvent.change(screen.getByRole("textbox", { name: "Team ID" }), { target: { value: teamId } });
-    await advance(5 * 60_000);
-    expect(state.reads()).toBe(1);
-    expect(screen.getByText("Select an owned team before refreshing provider inputs.")).toBeTruthy();
-    expect(state.saved().intent).toEqual({ ...state.workspace.intent, steps: [], protectedPlayerIds: [], excludedPlayerIds: [] });
+  it("has no League ID or Team ID box without an owned team, only the link to connect one (TJ 2026-12-06)", async () => {
+    setup(); await advance();
+    expect(screen.queryByLabelText("League ID")).toBeNull();
+    expect(screen.queryByLabelText("Team ID")).toBeNull();
+    expect(screen.getByText(/Connect your league in Account settings/).closest("a")?.getAttribute("href")).toBe("/account");
   });
   it.each([
     { status: 429, code: "yahoo_rate_limited", retryAfterSeconds: 3600 },
@@ -930,11 +931,12 @@ describe("connected provider refresh lifecycle", () => {
     { status: 403, code: "yahoo_access_denied", retryAfterSeconds: undefined },
   ])("keeps the current context's $status block when a retired refresh settles", async ({ status, code, retryAfterSeconds }) => {
     let release!: (response: unknown) => void;
+    authState.teams = [ownedTeam("fixture-team", "fixture-league"), ownedTeam("fixture-next-team", "fixture-league")];
     const state = setup(async (snapshot, read) => read === 1 ? new Promise(resolve => { release = resolve; })
       : read === 2 ? { ok: false, status, json: async () => ({ success: false, code, retryAfterSeconds, error: "Current context is paused." }) }
         : success({ ...snapshot, context: { ...snapshot.context, teamId: "fixture-next-team" } }));
     await advance(); expect(state.reads()).toBe(1);
-    fireEvent.change(screen.getByRole("textbox", { name: "Team ID" }), { target: { value: "fixture-next-team" } });
+    fireEvent.change(screen.getByLabelText("My team"), { target: { value: "fixture-next-team" } });
     await advance(); expect(state.reads()).toBe(2);
     await act(async () => release(success(state.snapshot))); await advance();
     await returned(); expect(state.reads()).toBe(2);
@@ -1002,12 +1004,20 @@ describe("provisional similar projected points display", () => {
   ])("compares startable plan totals %s and %s safely", (before, after, similar) => {
     render(<CategoryGains baseline={evaluated(before as number)} plan={evaluated(after as number)}
       scoring={scoring} label="Selected plan" reviewed />);
-    expect(Boolean(screen.queryByText(/Similar projected points · provisional 5% display rule/))).toBe(similar);
-    expect(screen.getByText(/Absolute point difference/)).toBeTruthy();
+    expect(Boolean(screen.queryByText("About the same (within 5%)"))).toBe(similar);
+    expect(screen.getByText(/^No moves .+ → with plan /)).toBeTruthy();
     expect(screen.getByText(/larger absolute plan total/)).toBeTruthy();
     expect(screen.getByText(/not a confidence interval or an automatic decision/)).toBeTruthy();
     expect(screen.queryByText(/Infinity|NaN|9,999/)).toBeNull();
-    if (before === 1e-300) expect(screen.getByText(/Absolute point difference/).textContent).toMatch(/E-30[12]/);
+    if (before === 1e-300) expect(screen.getByText(/^No moves/).textContent).toMatch(/E-30[12]\)$/);
+  });
+  it("keeps the 5% method note out of production, with the plain comparison (TJ 2026-12-06)", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    render(<CategoryGains baseline={evaluated(40.5)} plan={evaluated(44)} scoring={scoring} label="Selected plan" reviewed={false} />);
+    expect(screen.getByText("Selected plan: points vs. no moves")).toBeTruthy();
+    expect(screen.getByText("No moves 40.5 → with plan 44 (+3.5)")).toBeTruthy();
+    expect(screen.getByText("Fill in the missing league rules before acting on this.")).toBeTruthy();
+    expect(screen.queryByText(/larger absolute plan total|Actual startable plan totals/)).toBeNull();
   });
   it.each([
     [null, 0, {}], [NaN, 0, {}], [Infinity, 0, {}],
@@ -1015,8 +1025,8 @@ describe("provisional similar projected points display", () => {
   ])("withholds unsupported or mismatched comparison %s / %s", (before, after, overrides) => {
     render(<CategoryGains baseline={evaluated(before as number | null)}
       plan={evaluated(after as number, overrides as Partial<PlanEvaluation>)} scoring={scoring} label="Selected plan" reviewed />);
-    expect(screen.getByText(/Projected points comparison unavailable/)).toBeTruthy();
-    expect(screen.queryByText(/Similar projected points|Absolute point difference/)).toBeNull();
+    expect(screen.getByText("Can't compare points yet: some projections or league rules are missing.")).toBeTruthy();
+    expect(screen.queryByText(/About the same|No moves/)).toBeNull();
   });
 });
 
@@ -1173,13 +1183,13 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(compare().textContent).toContain("Most starts 4 GP · -3 pts");
     expect(compare().textContent).toContain("Best projected points 2 GP · 3 pts");
     expect(within(compare()).getByText(/Most starts/).closest("p")!.getAttribute("data-selected")).toBe("true");
-    expect(matchup()).toContain("Selected plan4 active · -3 projected");
+    expect(matchup()).toContain("Selected plan4 active games · -3 projected");
     fireEvent.click(points);
     await waitFor(() => expect(points.getAttribute("aria-pressed")).toBe("true"));
     expect(seen.at(-1)).toBe("outcome");
     expect(within(compare()).getByText(/Best projected points/).closest("p")!.getAttribute("data-selected")).toBe("true");
-    expect(matchup()).toContain("Selected plan2 active · 3 projected");
-    fireEvent.click(screen.getByRole("button", { name: "Plan details" }));
+    expect(matchup()).toContain("Selected plan2 active games · 3 projected");
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
     console.log("PLAN-DETAILS", screen.getByRole("region", { name: "Plan details" }).textContent);
     console.log("UI-OBJECTIVES", JSON.stringify(seen), "COMPARE", compare().textContent);
   });
@@ -1213,15 +1223,15 @@ describe("RosterScheduleOptimizer workspace", () => {
       expect(JSON.parse(window.localStorage.getItem(activeKey())!).intent.objective).toBe("outcome");
     }
   });
-  it("keeps Bench days as its own Current Roster tab, with Players shown by default", async () => {
+  it("keeps Active/Bench (bench days) as its own My Roster tab, with the roster list shown by default", async () => {
     const workspace = defaultWorkspace();
     workspace.roster = [{ playerId: player.id, position: "active" }];
     workspace.manualPlayers = [{ ...player, eligibilityVerified: true }];
     window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
     vi.stubGlobal("fetch", fetchMock);
     render(<RosterScheduleOptimizer />);
-    const tab = within(screen.getByRole("group", { name: "Current Roster views" })).getByRole("button", { name: "Bench days" });
-    const playersTab = within(screen.getByRole("group", { name: "Current Roster views" })).getByRole("button", { name: "Players" });
+    const tab = within(screen.getByRole("group", { name: "My Roster views" })).getByRole("button", { name: "Active/Bench" });
+    const playersTab = within(screen.getByRole("group", { name: "My Roster views" })).getByRole("button", { name: "Roster list" });
     expect(tab.getAttribute("aria-pressed")).toBe("false");
     expect(playersTab.getAttribute("aria-pressed")).toBe("true");
     expect(document.getElementById("rso-bench-days")).toBeNull();
@@ -1247,9 +1257,9 @@ describe("RosterScheduleOptimizer workspace", () => {
     vi.stubGlobal("fetch", fetchMock);
     const view = render(<RosterScheduleOptimizer />);
     await screen.findByLabelText("Plan summary");
-    fireEvent.click(screen.getByRole("button", { name: "Plan details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
     const bar = screen.getByRole("group", { name: "Planning command bar" });
-    const details = screen.getByRole("button", { name: "Plan details" });
+    const details = screen.getByRole("button", { name: "Plan" });
     expect(details.getAttribute("aria-pressed")).toBe("true");
     const visibility = vi.spyOn(document, "visibilityState", "get");
     visibility.mockReturnValue("hidden"); fireEvent(document, new Event("visibilitychange")); fireEvent(window, new Event("blur"));
@@ -1258,7 +1268,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     authState.user = { id: "manager" }; view.rerender(<RosterScheduleOptimizer />);
     await act(async () => {});
     expect(screen.getByRole("group", { name: "Planning command bar" })).toBe(bar);
-    expect(screen.getByRole("button", { name: "Plan details" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Plan" }).getAttribute("aria-pressed")).toBe("true");
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).intent.protectedPlayerIds).toEqual([player.id]);
   });
 
@@ -1297,8 +1307,8 @@ describe("RosterScheduleOptimizer workspace", () => {
       expect(article.querySelector("small")!.textContent).toBe("Categories projected won · lost · tied (a count, not a score)");
     });
     it.each([
-      { opponent: null, reason: "Add opponent totals under Manual matchup totals to compare categories." },
-      { opponent: { roster: [], realized: { GOALS: 10 }, remaining: {} }, reason: "Opponent remaining totals are missing; enter 0 where nothing remains." },
+      { opponent: null, reason: "Add opponent totals under Matchup totals to compare categories." },
+      { opponent: { roster: [], realized: { GOALS: 10 }, remaining: {} }, reason: "Opponent's rest-of-week totals are missing; enter 0 where nothing is left." },
     ])("shows Unknown with the reason when every category is unknown ($reason)", async ({ opponent, reason }) => {
       categoryWorkspace(opponent);
       withResults([{ key: "GOALS", own: null, opponent: null, result: "unknown" }, { key: "SV_PCT", own: null, opponent: null, result: "unknown" }]);
@@ -1325,7 +1335,7 @@ describe("RosterScheduleOptimizer workspace", () => {
       categoryWorkspace({ roster: [], realized: { GOALS: 10, ASSISTS: 14 }, remaining: { GOALS: 3 } });
       vi.stubGlobal("fetch", fetchMock);
       render(<RosterScheduleOptimizer />);
-      fireEvent.click(screen.getByText("Manual matchup totals"));
+      fireEvent.click(screen.getByText("Matchup totals"));
       expect(screen.getByText("Enter every opponent remaining total, using 0 when nothing remains. A missing remaining total leaves that category unknown.")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "No games remaining" }));
       await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).opponent.remaining)
@@ -1335,28 +1345,28 @@ describe("RosterScheduleOptimizer workspace", () => {
   });
 
   it.each([
-    { method: "schedule_capacity" as const, projected: 12.5, note: "Lineup by schedule capacity; totals priced from approved projections" },
-    { method: "schedule_capacity" as const, projected: null, note: "Lineup by schedule capacity" },
-    { method: "quality" as const, projected: 12.5, note: null },
-  ])("labels the plan totals when the lineup was chosen by $method (projected $projected)", async ({ method, projected, note }) => {
+    { method: "schedule_capacity" as const, projected: 12.5, drop: false, detail: "Active games only" },
+    { method: "schedule_capacity" as const, projected: null, drop: false, detail: "No projections" },
+    { method: "quality" as const, projected: 12.5, drop: false, detail: "Active games only" },
+    { method: "quality" as const, projected: 12.5, drop: true, detail: `No projection for dropped ${player.name}` },
+  ])("shows one plain detail under the plan totals, with no hidden note ($method, projected $projected, unknown drop $drop; TJ 2026-12-06)", async ({ method, projected, drop, detail }) => {
     const workspace = defaultWorkspace();
     workspace.roster = [{ playerId: player.id, position: "active" }];
     workspace.manualPlayers = [{ ...player, eligibilityVerified: true }];
     window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
     planningState.evaluate = (snapshot, intent) => {
       const result = planRoster(snapshot, intent);
-      result.selected = { ...result.selected, selectionMethod: method, projectedValue: projected };
+      result.selected = { ...result.selected, selectionMethod: method, projectedValue: projected, ...(drop ? { steps: [{ id: "drop", type: "drop" as const, playerId: player.id, at: "2026-10-11T12:00:00Z", effectiveAt: "2026-10-11T12:00:00Z", conditional: false, dependsOn: [] }] } : {}) };
+      if (drop) result.baseline = { ...result.baseline, valueUnknownPlayerIds: [player.id] };
       return result;
     };
     vi.stubGlobal("fetch", fetchMock);
     render(<RosterScheduleOptimizer />);
     const summary = screen.getByLabelText("Plan summary");
     const points = await waitFor(() => { const card = within(summary).getByText("Projected points").closest("article")!; expect(card.querySelector("strong")!.textContent).toBe(projected === null ? "—" : "12.5"); return card; });
-    // The existing detail text stays; the selection note is extra.
-    expect(points.querySelector("small")!.textContent).toBe(projected === null ? "No projections" : "Active games only");
-    if (note) expect(points.querySelector("em")!.textContent).toBe(note);
-    else expect(points.querySelector("em")).toBeNull();
-    expect(summary.textContent!.includes("schedule capacity")).toBe(note !== null);
+    expect(points.querySelector("small")!.textContent).toBe(detail);
+    expect(points.querySelector("em")).toBeNull();
+    expect(summary.textContent!.includes("schedule capacity")).toBe(false);
   });
   it.each(["partial", "complete"] as const)("qualifies plan aggregate counters and ratios under %s schedule coverage", async completeness => {
     const workspace = defaultWorkspace();
@@ -1426,6 +1436,24 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(summary.closest("details")!.open).toBe(false);
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).intent).toEqual(workspace.intent));
   });
+  // Superstyle rule 9 (TJ 2026-12-06): the shared evidence readout is debugging output; production keeps one plain warning.
+  it("keeps the schedule evidence readout out of a production build and says the schedule may be out of date", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-10T15:00:00Z"));
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, startDate: "2026-10-10", endDate: "2026-10-10" };
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: {
+      ...data, games: [{ id: "near-game", date: "2026-10-10", startsAt: "2026-10-10T16:00:00Z", teamAbbreviation: "CAR", opponent: "NJD", home: true, status: "scheduled" }],
+      evidence: { schedule: { source: "roster_optimizer_team_games", asOf: "2026-10-10T12:00:00Z", seasonId: 20262027, completeness: "complete", limitations: [] } },
+    } }) })));
+    render(<RosterScheduleOptimizer />);
+    expect(await screen.findByText("The game schedule may be out of date. Check game status before you set your lineup.")).toBeTruthy();
+    expect(screen.queryByText(/^Shared schedule:/)).toBeNull();
+    expect(screen.queryByText(/Schedule cache receipt time is separate/)).toBeNull();
+    expect(screen.queryByText(/^schedule: complete/)).toBeNull();
+  });
   it.each([
     { hours: 2, now: "2026-10-10T15:00:00Z", startsAt: "2026-10-10T16:00:00Z" },
     { hours: 6, now: "2026-10-10T19:00:00Z", startsAt: "2026-10-10T23:00:00Z" },
@@ -1466,9 +1494,9 @@ describe("RosterScheduleOptimizer workspace", () => {
       limit: { present: false, reportedValue: null, verified: false },
       period: { week: 1, startDate: "2026-09-29", endDate: "2026-10-04", containsHorizon: true }, remaining: null, limitations: [],
     };
-    expect(acquisitionDetail(defaultWorkspace().rules, evidence)).toBe("Allowance unknown · Week 1: 0 used (Yahoo)");
-    expect(acquisitionDetail(defaultWorkspace().rules, { ...evidence, counter: { ...evidence.counter, used: null } })).toBe("Allowance unknown");
-    expect(acquisitionDetail(defaultWorkspace().rules, { ...evidence, period: { ...evidence.period, containsHorizon: false } })).toBe("Allowance unknown");
+    expect(acquisitionDetail(defaultWorkspace().rules, evidence)).toBe("Adds left unknown · 0 used in week 1 (Yahoo)");
+    expect(acquisitionDetail(defaultWorkspace().rules, { ...evidence, counter: { ...evidence.counter, used: null } })).toBe("Adds left unknown");
+    expect(acquisitionDetail(defaultWorkspace().rules, { ...evidence, period: { ...evidence.period, containsHorizon: false } })).toBe("Adds left unknown");
   });
   it("distinguishes projected fit from schedule-first order for unequal games and quality", () => {
     const low = { player: { ...player, id: "low", name: "Four low-value games" }, activeGames: 2, points: 4, activePoints: 2 };
@@ -1476,9 +1504,9 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect([low, high].sort((a, b) => compareCandidateFits(a, b, "points")).map(row => row.player.id)).toEqual(["high", "low"]);
     expect([low, high].sort((a, b) => compareCandidateFits(a, b, "schedule")).map(row => row.player.id)).toEqual(["low", "high"]);
   });
-  it.each([{ remaining: 0, source: "manager" as const, detail: "Week: 0 remaining (manager)" },
-    { remaining: null, source: "provider" as const, detail: "Week: Allowance unknown" },
-    { remaining: 0, source: "unknown" as const, detail: "Week: Allowance unknown" }])("separates planned adds from allowance $detail", async ({ remaining, source, detail }) => {
+  it.each([{ remaining: 0, source: "manager" as const, detail: "0 adds left (manager)" },
+    { remaining: null, source: "provider" as const, detail: "Adds left unknown" },
+    { remaining: 0, source: "unknown" as const, detail: "Adds left unknown" }])("separates planned adds from allowance $detail", async ({ remaining, source, detail }) => {
     pinMidweek();
     const workspace = defaultWorkspace();
     workspace.rules.periods = [{ id: "Week", start: workspace.context.asOf, end: `${workspace.context.endDate}T23:59:59Z`, remaining, source }];
@@ -1635,8 +1663,8 @@ describe("RosterScheduleOptimizer workspace", () => {
     const selectedIntent = structuredClone(stored().intent);
     const panel = screen.getByRole("region", { name: "Candidates and detail" });
     expect(within(panel).getAllByText("Excluded from suggestions")).toHaveLength(1);
-    fireEvent.click(within(panel).getByText("Review evidence", { exact: true }));
-    fireEvent.click(within(panel).getByRole("checkbox", { name: "Manager confirms league positions" }));
+    fireEvent.click(within(panel).getByText("Edit player details", { exact: true }));
+    fireEvent.click(within(panel).getByRole("checkbox", { name: "Positions match my league" }));
     await waitFor(() => expect(stored().manualPlayers.find((row: PlanningPlayer) => row.id === candidate.id)).toMatchObject({ eligiblePositions: ["RW"], eligibilityVerified: true, ownership: null, canDrop: null }));
     expect(stored().intent).toEqual(selectedIntent);
     fireEvent.change(within(panel).getByLabelText("Eligible positions"), { target: { value: "RW, LW" } });
@@ -1644,9 +1672,9 @@ describe("RosterScheduleOptimizer workspace", () => {
     await waitFor(() => expect(stored().manualPlayers.find((row: PlanningPlayer) => row.id === candidate.id).eligiblePositions).toEqual(["RW", "LW"]));
     fireEvent.click(screen.getByRole("button", { name: /Other Wing.*LW/ }));
     expect(within(panel).getAllByText("Excluded from suggestions")).toHaveLength(2);
-    fireEvent.click(within(panel).getByText("Review evidence", { exact: true }));
+    fireEvent.click(within(panel).getByText("Edit player details", { exact: true }));
     expect((within(panel).getByLabelText("Eligible positions") as HTMLInputElement).value).toBe("LW");
-    expect((within(panel).getByRole("checkbox", { name: "Manager confirms league positions" }) as HTMLInputElement).checked).toBe(false);
+    expect((within(panel).getByRole("checkbox", { name: "Positions match my league" }) as HTMLInputElement).checked).toBe(false);
     expect(stored().intent).toEqual(selectedIntent);
     expect(stored().manualPlayers.some((row: PlanningPlayer) => row.id === other.id)).toBe(false);
     const excludedChoice = within(panel).getByRole("checkbox", { name: "Exclude from suggestions" });
@@ -1726,25 +1754,36 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(screen.getByText(/selected 777/)).toBeTruthy();
     expect(screen.queryByLabelText("Drake Batherson bench decision")).toBeNull();
   });
+  it.each(["test", "production"])("keeps bench scores, slots and source assumptions to development in %s", mode => {
+    vi.stubEnv("NODE_ENV", mode);
+    const row: BenchDecision = { date: "2026-10-05", gameId: "game", playerId: "batherson", reason: "lower_lineup_value",
+      value: 7, competingPlayerIds: ["knies"], evidence: benchReceipt };
+    render(<BenchDecisions decisions={[row]} nameOf={() => "Drake Batherson"} />);
+    expect(screen.getByText("Why some players sit")).toBeTruthy();
+    expect(screen.getByText(/Your lineup scores more with others starting/)).toBeTruthy();
+    const dev = mode !== "production";
+    expect(screen.queryAllByText(/Complete-plan start\/sit score|provisional means|placement window/)).toHaveLength(dev ? 3 : 0);
+    expect(screen.queryByRole("list", { name: "Changed assignments" })).toBe(dev ? screen.getByRole("list", { name: "Changed assignments" }) : null);
+  });
   it("keeps unsupported bench decisions unresolved and separates locks from scoring reasons", () => {
     const row: BenchDecision = { date: "2026-10-05", gameId: "game", playerId: "one", reason: "lower_lineup_value",
       value: 999, competingPlayerIds: ["two"] };
     const props = { decisions: [row], nameOf: (id: string) => id };
     const view = render(<BenchDecisions {...props} />);
-    expect(screen.getByText(/Start\/sit unresolved: scoring explanation unavailable/)).toBeTruthy();
+    expect(screen.getByText(/Can't tell yet why he sits/)).toBeTruthy();
     expect(document.body.textContent).not.toContain("999");
-    for (const [reason, text] of [["unresolved_quality", /comparable forecast evidence is missing/],
-      ["locked_bench", /Preserved bench lock/], ["locked_capacity", /Eligible active slots are locked/],
-      ["weekly_lock", /Not eligible at this weekly lineup lock/],
-      ["explanation_incomplete", /placement checking reached its work or time limit/]] as const) {
+    for (const [reason, text] of [["unresolved_quality", /projections to compare him are missing/],
+      ["locked_bench", /You locked him on the bench/], ["locked_capacity", /The lineup spots he can play are locked/],
+      ["weekly_lock", /Not eligible when your weekly lineup locks/],
+      ["explanation_incomplete", /the lineup check ran out of time/]] as const) {
       view.rerender(<BenchDecisions {...props} decisions={[{ ...row, reason }]} />);
       expect(screen.getByText(text)).toBeTruthy();
       expect(screen.queryByText(/Complete-plan start\/sit score/)).toBeNull();
     }
     view.rerender(<BenchDecisions {...props} decisions={[{ ...row, reason: "equal_lineup_value", evidence: { ...benchReceipt, withPlayerScore: 27 } }]} />);
-    expect(screen.getByText(/does not resolve the tie/)).toBeTruthy();
+    expect(screen.getByText(/either choice works/)).toBeTruthy();
     view.rerender(<BenchDecisions {...props} decisions={[{ ...row, reason: "negative_value", evidence: { ...benchReceipt, selectedScore: 0, withPlayerScore: -10 } }]} />);
-    expect(screen.getByText(/avoids a negative scoring contribution/)).toBeTruthy();
+    expect(screen.getByText(/Starting him would lower your score/)).toBeTruthy();
   });
   it("shows category results and projected goalie assumptions without claiming a satisfied minimum", () => {
     const row: BenchDecision = { date: "2026-10-05", gameId: "game", playerId: "goalie", reason: "category_tradeoff",
@@ -1760,7 +1799,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(screen.getByText(/GA: 0 \(win\) → 2 \(loss\)/)).toBeTruthy();
     expect(screen.getByText(/Start assumption: 40% · projected, not confirmed/)).toBeTruthy();
     view.rerender(<BenchDecisions {...props} decisions={[{ ...row, reason: "minimum_priority" }]} />);
-    expect(screen.getByText(/Expected starts do not satisfy a minimum/)).toBeTruthy();
+    expect(screen.getByText(/Projected starts don't count until they're played/)).toBeTruthy();
     view.rerender(<BenchDecisions {...props} decisions={[{ ...row, reason: "decision_unresolved", evidence: {
       ...row.evidence!, goalie: { counts: "starts", credited: 0, required: 1, selectedProjected: 0.4, withPlayerProjected: 1 },
     } }]} />);
@@ -1779,17 +1818,37 @@ describe("RosterScheduleOptimizer workspace", () => {
     await screen.findByRole("searchbox", { name: "Find a player" });
     screen.getByRole("searchbox", { name: "Find a player" }).scrollIntoView = vi.fn();
     screen.getByText("League rules and scoring").scrollIntoView = vi.fn();
-    fireEvent.click(screen.getByText("Planning readiness"));
-    expect(screen.getByText(/Add your players to begin schedule analysis/)).toBeTruthy();
-    expect(screen.getByText(/Acquisition legality, budget or scoring is unresolved/)).toBeTruthy();
-    await screen.findByText(/Add roster players to assess player-quality coverage/);
-    expect(screen.queryByText(/Player-quality assignment evidence available/)).toBeNull();
+    fireEvent.click(screen.getByText("Setup checklist"));
+    expect(screen.getByText(/Add your players to start\./)).toBeTruthy();
+    expect(screen.getByText(/Some league rules are missing/)).toBeTruthy();
+    await screen.findByText(/Add players to see projections for your lineup/);
+    expect(screen.queryByText(/Projections are ready for your lineup/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Review roster" }));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Find a player" })));
     fireEvent.click(screen.getByRole("button", { name: "Review rules" }));
     await waitFor(() => expect(document.activeElement?.textContent).toBe("League rules and scoring"));
     expect(document.activeElement?.closest("details")?.open).toBe(true);
     expect(screen.getByText("Check these against your league settings.")).toBeTruthy();
+  });
+  // TJ 2026-12-06: with the rules in and no swap chosen, the checklist says so instead of "Some league rules are missing".
+  it("tells a ready league with no chosen swap to pick one, not that rules are missing", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-14T16:00:00Z"));
+    const workspace = defaultWorkspace();
+    workspace.manualPlayers = [player];
+    workspace.roster = [{ playerId: player.id, position: "active" }];
+    workspace.rules = { ...workspace.rules, rosterSlots: { C: 1, BN: 1 }, acquisitionTiming: "same_day", acquisitionCost: 1,
+      periods: [{ id: "Week", start: `${workspace.context.startDate}T00:00:00Z`, end: `${workspace.context.endDate}T23:59:59Z`, remaining: 2, source: "manager" }],
+      scoring: { mode: "points", weights: { GOALS: 1 }, categories: [] } };
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<RosterScheduleOptimizer />);
+    fireEvent.click(await screen.findByText("League rules and scoring"));
+    const confirm = await waitFor(rulesConfirm);
+    await waitFor(() => expect(confirm.hasAttribute("disabled")).toBe(false));
+    expect(screen.queryByText(/Your league rules are in/)).toBeNull();
+    fireEvent.click(confirm);
+    expect(await screen.findByText(/Your league rules are in\. Pick a swap to check it against them\./)).toBeTruthy();
+    expect(screen.queryByText(/Some league rules are missing/)).toBeNull();
   });
   it("remembers manual lineup confirmation through unrelated edits without certifying missing scoring or budgets", async () => {
     // Mid-week clock: "tomorrow" must stay inside the current Mon–Sun week (it does not on Sundays).
@@ -1815,15 +1874,15 @@ describe("RosterScheduleOptimizer workspace", () => {
     fireEvent.click(await screen.findByText("League rules and scoring"));
     const confirm = await waitFor(rulesConfirm);
     await waitFor(() => expect(confirm.hasAttribute("disabled")).toBe(false));
-    expect(screen.queryByText(/Selected plan passes the current rule checks/)).toBeNull();
+    expect(screen.queryByText(/Your chosen moves fit your league rules/)).toBeNull();
     const select = () => screen.queryByRole("button", { name: "Select plan" });
     expect((select()?.hasAttribute("disabled") ?? true)).toBe(true);
-    expect(screen.queryByText(/Rule checks passed/)).toBeNull();
+    expect(screen.queryByText(/Fits your league rules/)).toBeNull();
     fireEvent.click(confirm);
     await waitFor(() => expect(select()).not.toBeNull());
-    expect(screen.getByText(/Selected plan passes the current rule checks/)).toBeTruthy();
+    expect(screen.getByText(/Your chosen moves fit your league rules/)).toBeTruthy();
     expect((select()?.hasAttribute("disabled") ?? true)).toBe(false);
-    expect(screen.getByText(/Rule checks passed/)).toBeTruthy();
+    expect(screen.getByText(/Fits your league rules/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Weight"), { target: { value: "2" } });
     await waitFor(() => expect((select()?.hasAttribute("disabled") ?? true)).toBe(false));
     expect(screen.queryByRole("button", { name: "Confirm manual lineup settings" })).toBeNull();
@@ -1832,14 +1891,14 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(screen.queryByRole("button", { name: "Confirm manual lineup settings" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Remove GOALS weight", hidden: true }));
 
-    expect(screen.queryByText(/Selected plan passes the current rule checks/)).toBeNull();
-    expect(screen.getByText(/Acquisition legality, budget or scoring is unresolved/)).toBeTruthy();
+    expect(screen.queryByText(/Your chosen moves fit your league rules/)).toBeNull();
+    expect(screen.getByText(/Some league rules are missing/)).toBeTruthy();
     expect((select()?.hasAttribute("disabled") ?? true)).toBe(true);
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).rules.scoring.weights).toEqual({});
     fireEvent.click(screen.getByText("Add point weight", { selector: "button" }));
-    fireEvent.change(screen.getByLabelText("Acquisition cost"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Adds used per pickup"), { target: { value: "" } });
 
-    expect(screen.getByText(/Acquisition legality, budget or scoring is unresolved/)).toBeTruthy();
+    expect(screen.getByText(/Some league rules are missing/)).toBeTruthy();
     expect((select()?.hasAttribute("disabled") ?? true)).toBe(true);
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).rules.acquisitionCost).toBeNull();
   });
@@ -1866,39 +1925,39 @@ describe("RosterScheduleOptimizer workspace", () => {
       <AdmittedCompactSchedule snapshot={snapshot} roster={snapshot.roster} rules={snapshot.rules} players={goalies}
         assignments={[]} intent={workspace.intent} dates={games.map(game => game.date)} date={games[0].date}
         today={games[0].date} ready selectDate={vi.fn()} selectPlayer={vi.fn()} /></>);
-    expect(screen.getAllByText(/projected starts unknown/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/projected starts not known/).length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toContain("projected across");
     expect(screen.getAllByLabelText(/Starter unknown/).length).toBeGreaterThan(0);
     expect(screen.queryByLabelText(/Projected goalie starter|Confirmed goalie starter/)).toBeNull();
     raw.unmount();
     const view = render(<GoalieEvidence snapshot={snapshot} />);
-    const pairs = () => within(screen.getByRole("group", { name: "Back-to-back goalie evidence" }));
-    expect(pairs().getByText(/Starter evidence is incompatible/).textContent).toContain("projected starts unknown");
-    expect(pairs().getByText(/Starter evidence is incompatible/).textContent).toContain("0 confirmed starts");
+    const pairs = () => within(screen.getByRole("group", { name: "Back-to-back goalie games" }));
+    expect(pairs().getByText(/Starter reports conflict/).textContent).toContain("projected starts not known");
+    expect(pairs().getByText(/Starter reports conflict/).textContent).toContain("0 confirmed starts");
     const valid = forecasts.map(row => ({ ...row, startProbability: 0.4 }));
     view.rerender(<GoalieEvidence snapshot={{ ...snapshot, forecasts: valid }} />);
-    expect(pairs().getByText(/0.4 projected across 1\/2 evidenced games/)).toBeTruthy();
-    expect(screen.queryByText(/Starter evidence is incompatible/)).toBeNull();
+    expect(pairs().getByText(/0.4 projected in 1 of 2 games/)).toBeTruthy();
+    expect(screen.queryByText(/Starter reports conflict/)).toBeNull();
     const late = within(screen.getByRole("group", { name: "Late goalie window" }));
-    expect(late.getByText(/1 unique known goalie option/)).toBeTruthy();
+    expect(late.getByText(/1 goalie option/)).toBeTruthy();
     expect(late.getByText(/0 confirmed starts/)).toBeTruthy();
-    expect(late.getByText(/0.4 projected across 1\/2 evidenced games/)).toBeTruthy();
-    expect(late.getByText(/1 goalie with unknown availability/)).toBeTruthy();
+    expect(late.getByText(/0.4 projected in 1 of 2 games/)).toBeTruthy();
+    expect(late.getByText(/1 goalie with availability not known/)).toBeTruthy();
     view.rerender(<GoalieEvidence snapshot={{ ...snapshot, players: goalies.map(goalie => ({ ...goalie, availability: "free_agent" })),
       forecasts: valid.map(row => ({ ...row, startProbability: 0.5 })) }} />);
-    expect(late.getByText(/2 unique known goalie options/)).toBeTruthy();
-    expect(late.getByText(/1 projected across 1\/2 evidenced games/)).toBeTruthy();
+    expect(late.getByText(/2 goalie options/)).toBeTruthy();
+    expect(late.getByText(/1 projected in 1 of 2 games/)).toBeTruthy();
     expect(late.getByText(/0 confirmed starts/)).toBeTruthy();
     for (const missing of [false, true]) {
       const partial = valid.map(row => ({ ...row, startProbability: row.playerId === "7" ? 0.4 : null }));
       view.rerender(<GoalieEvidence snapshot={{ ...snapshot, players: goalies.map(goalie => ({ ...goalie, availability: "free_agent" })),
         forecasts: missing ? partial.filter(row => row.playerId === "7") : partial }} />);
-      expect(late.getByText(/0.4 projected \(known subtotal\)/)).toBeTruthy();
-      expect(late.getByText(/1 partially evidenced team game/)).toBeTruthy();
+      expect(late.getByText(/0.4 projected \(partial count\)/)).toBeTruthy();
+      expect(late.getByText(/1 game missing some goalies' start chances/)).toBeTruthy();
     }
     view.rerender(<GoalieEvidence snapshot={{ ...snapshot, forecasts: valid.map(row => ({ ...row,
       sourceKind: undefined, issuedContext: undefined, cutoffAt: undefined, expiresAt: undefined })) }} />);
-    expect(pairs().getByText(/projected starts unknown/)).toBeTruthy();
+    expect(pairs().getByText(/projected starts not known/)).toBeTruthy();
     expect(screen.queryByText(/projected across/)).toBeNull();
   });
   it("separates remaining goalie windows by the selected split without hiding unknown timing or availability", () => {
@@ -1917,19 +1976,41 @@ describe("RosterScheduleOptimizer workspace", () => {
     const early = () => within(screen.getByRole("group", { name: "Early goalie window" }));
     const late = () => within(screen.getByRole("group", { name: "Late goalie window" }));
     expect(early().getByText("Early · Mon–Thu")).toBeTruthy();
-    expect(early().getByText(/2 unique known goalie options/)).toBeTruthy();
+    expect(early().getByText(/2 goalie options/)).toBeTruthy();
     expect(early().getByText(/1 remaining team game/)).toBeTruthy();
     expect(late().getByText(/2 remaining team games/)).toBeTruthy();
-    expect(late().getByText(/1 game with unverified start time/)).toBeTruthy();
-    expect(late().getByText(/1 goalie with unknown availability/)).toBeTruthy();
+    expect(late().getByText(/1 game with start time not confirmed/)).toBeTruthy();
+    expect(late().getByText(/1 goalie with availability not known/)).toBeTruthy();
     view.rerender(<GoalieEvidence snapshot={snapshot} goalieSplit="mon_wed" />);
     expect(early().getByText("Early · Mon–Wed")).toBeTruthy();
     expect(early().getByText("No remaining scheduled games in this window.")).toBeTruthy();
     expect(late().getByText("Late · Thu–Sun")).toBeTruthy();
-    expect(late().getByText(/2 unique known goalie options/)).toBeTruthy();
+    expect(late().getByText(/2 goalie options/)).toBeTruthy();
     expect(late().getByText(/3 remaining team games/)).toBeTruthy();
-    expect(late().getByText(/projected starts unknown/)).toBeTruthy();
+    expect(late().getByText(/projected starts not known/)).toBeTruthy();
     expect(snapshot.context).toEqual({ ...workspace.context, startDate: "2026-10-05", endDate: "2026-10-11", timeZone: "UTC" });
+  });
+  it.each(["test", "production"])("lists per-game estimate sources only outside production (%s build; TJ 2026-12-06)", async env => {
+    vi.stubEnv("NODE_ENV", env);
+    const forecast: GameForecast = { playerId: player.id, gameId: "30", conditioning: "unconditional",
+      sourceKind: "baseline", stats: { GOALS: null }, tieBreakStats: { GOALS: 2 },
+      allowedUses: { assignment: false, totals: false, comparison: false, conditionalTieBreak: true },
+      startProbability: null, confirmedStart: false, revisionId: "rate", modelVersion: "rates-v1", limitations: [],
+      cutoffAt: "2026-09-29T12:00:00Z", issuedAt: "2026-09-29T13:00:00Z", expiresAt: "2026-10-01T00:00:00Z" };
+    const workspace = defaultWorkspace();
+    workspace.roster = [{ playerId: player.id, position: "active" }];
+    workspace.manualPlayers = [{ ...player, eligibilityVerified: true }];
+    workspace.rules = { ...workspace.rules, scoring: { mode: "points", weights: { GOALS: 1 }, categories: [] } };
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    planningState.evaluate = (snapshot, intent) => {
+      const result = planRoster(snapshot, intent);
+      result.selected = { ...result.selected, forecastInputs: [forecast] };
+      return result;
+    };
+    vi.stubGlobal("fetch", fetchMock);
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(within(screen.getByLabelText("Plan summary")).getByText("Projected points")).toBeTruthy());
+    await waitFor(() => expect(screen.queryAllByText(/^Selected lineup · estimate sources$/).length > 0).toBe(env !== "production"));
   });
   it("labels the selected statistical source and its permitted uses without implying a total", () => {
     const scoring = { mode: "points" as const, weights: { GOALS: 1 }, categories: [] };
@@ -2135,14 +2216,14 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(screen.getByText("Category lineup · tradeoffs need your call")).toBeTruthy();
     expect(screen.queryByText(/Category alternatives ·/)).toBeNull();
     expect(screen.queryByText(/Best found ·/)).toBeNull();
-    expect(screen.getAllByText(/No-move category lineup/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("No moves").length).toBeGreaterThan(0);
     expect(screen.queryByText(/Optimized no(?: |-)?move/)).toBeNull();
     if (comparisonEligible) {
       expect(screen.queryByText(/Supported category values describe this lineup/)).toBeNull();
-      expect(screen.getByText(/Overall category sensitivity is withheld; category tradeoffs need your choice/)).toBeTruthy();
+      expect(screen.getByText(/Category trade-offs are yours to weigh/)).toBeTruthy();
       expect(screen.queryByText(/Incomplete forecast, matchup or coverage evidence/)).toBeNull();
-      fireEvent.click(screen.getByText("Planning readiness"));
-      expect(screen.getByText(/Supported category comparisons available; tradeoffs need your choice/)).toBeTruthy();
+      fireEvent.click(screen.getByText("Setup checklist"));
+      expect(screen.getByText(/Category comparisons are ready; you choose the tradeoffs/)).toBeTruthy();
     } else expect(screen.queryByText(/Incomplete forecast, matchup or coverage evidence leaves category comparisons unresolved/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Show lineup analysis" })).toBeNull();
   });
@@ -2154,9 +2235,9 @@ describe("RosterScheduleOptimizer workspace", () => {
       categoryResults: [{ key: "GOALS", own: 4, opponent: 2.5, result: "win" }] } as PlanEvaluation;
     render(<CategoryGains baseline={baseline} plan={selected} label="Selected plan" reviewed
       scoring={{ mode: "categories", weights: {}, categories: [{ key: "GOALS", direction: "higher" }] }} />);
-    expect(screen.getByText(/no-move lineup cannot satisfy the current lineup locks/)).toBeTruthy();
-    expect(screen.getByText("Change unavailable")).toBeTruthy();
-    expect(screen.queryByText(/No move 2 → plan 4/)).toBeNull();
+    expect(screen.getByText(/your lineup locks don't work without moves/)).toBeTruthy();
+    expect(screen.getByText("Not known yet")).toBeTruthy();
+    expect(screen.queryByText(/No moves 2 → with plan 4/)).toBeNull();
   });
   it("distinguishes identically named Yahoo teams by league and selects the matching context", async () => {
     authState.user = { id: "owner" };
@@ -2243,11 +2324,11 @@ describe("RosterScheduleOptimizer workspace", () => {
     const saved = JSON.parse(window.localStorage.getItem(activeKey()) ?? "null");
     expect(saved.roster).toEqual([{ playerId: "fhfh:1", position: "bench" }]);
     expect(saved.manualPlayers).toEqual([player]);
-    fireEvent.click(screen.getByLabelText("Manager confirms league positions"));
+    fireEvent.click(screen.getByLabelText("Positions match my league"));
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).manualPlayers[0].eligibilityVerified).toBe(true);
     view.unmount(); render(<RosterScheduleOptimizer />);
     expect(await screen.findByRole("button", { name: "Remove Alpha Center" })).toBeTruthy();
-    expect((screen.getByLabelText("Manager confirms league positions") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Positions match my league") as HTMLInputElement).checked).toBe(true);
     expect(screen.getByText("Unmatched Skater")).toBeTruthy();
   });
 
@@ -2445,14 +2526,14 @@ describe("RosterScheduleOptimizer workspace", () => {
     const saved = () => JSON.parse(window.localStorage.getItem(activeKey())!);
     const view = render(<RosterScheduleOptimizer />);
     await screen.findByRole("button", { name: "Remove Alpha Center" });
-    fireEvent.change(screen.getByRole("textbox", { name: "League ID" }), { target: { value: "second" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "League name" }), { target: { value: "second" } });
     fireEvent.click(screen.getByRole("button", { name: "Remove Alpha Center" }));
     expect(saved().roster).toEqual([]);
-    fireEvent.change(screen.getByRole("textbox", { name: "League ID" }), { target: { value: "first" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "League name" }), { target: { value: "first" } });
     expect(saved().roster).toEqual(workspace.roster);
     view.unmount(); render(<RosterScheduleOptimizer />);
     await screen.findByRole("button", { name: "Remove Alpha Center" });
-    fireEvent.change(screen.getByRole("textbox", { name: "League ID" }), { target: { value: "second" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "League name" }), { target: { value: "second" } });
     expect(saved().roster).toEqual([]);
     expect(screen.queryByRole("button", { name: "Remove Alpha Center" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
@@ -2525,7 +2606,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<RosterScheduleOptimizer />);
     const row = (await screen.findByText("ADD Charlie Center")).closest("div")!;
-    expect(within(row).getByText(`Acquisition cost: ${cost ?? "unknown"} · Drop: Bravo Center`)).toBeTruthy();
+    expect(within(row).getByText(`Adds used: ${cost ?? "unknown"} · Drop: Bravo Center`)).toBeTruthy();
     expect(within(row).getByText("Requires: ADD Bravo Center")).toBeTruthy();
     expect(screen.getByText("Next selected action: ADD Bravo Center")).toBeTruthy();
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).intent).toEqual(workspace.intent);
@@ -2655,7 +2736,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     const view = render(<RosterScheduleOptimizer />);
     await waitFor(() => expect(latest()?.snapshot.id).toMatch(/^connected-locks-old/));
     assertCalculation();
-    fireEvent.change(screen.getByRole("combobox", { name: "Goalie choice" }), { target: { value: "cover" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Goalie minimum" }), { target: { value: "cover" } });
     vi.setSystemTime(new Date(refreshed.context.asOf));
     fireEvent.click(screen.getByRole("button", { name: "Refresh provider" }));
     await waitFor(() => expect(Date.parse(latest().snapshot.context.asOf)).toBe(Date.parse(refreshed.context.asOf)));
@@ -2939,7 +3020,6 @@ describe("RosterScheduleOptimizer workspace", () => {
     { user: null, sync: false, teamId: "team", reason: "Sign in to check access for provider synchronization." },
     { user: { id: "manager" }, sync: false, teamId: "team", reason: "Yahoo and Fantrax sync require premium access: $4.99 monthly or a $24.99 season pass ending July 1, 2027. Your account connection is unchanged." },
     { user: { id: "manager" }, sync: true, teamId: "manual", reason: "Select an owned team before refreshing provider inputs." },
-    { user: { id: "manager" }, sync: true, teamId: " ", reason: "Select an owned team before refreshing provider inputs." },
   ])("explains unavailable provider refresh for user $user, sync $sync and team '$teamId'", async ({ user, sync, teamId, reason }) => {
     authState.user = user;
     const workspace = defaultWorkspace();
@@ -2951,7 +3031,6 @@ describe("RosterScheduleOptimizer workspace", () => {
     vi.stubGlobal("fetch", requests);
     render(<RosterScheduleOptimizer />);
     if (!user) fireEvent.change(screen.getByLabelText("Source"), { target: { value: "yahoo" } });
-    if (teamId !== workspace.context.teamId) fireEvent.change(screen.getByLabelText("Team ID"), { target: { value: teamId } });
     const refresh = screen.getByRole("button", { name: "Refresh provider" }) as HTMLButtonElement;
     await waitFor(() => expect(document.getElementById(refresh.getAttribute("aria-describedby")!)?.textContent).toBe(reason));
     expect(refresh.disabled).toBe(true);
@@ -2984,14 +3063,14 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(screen.getByLabelText("Alpha range contribution")).toHaveProperty("open", false);
     for (const label of ["Remaining GP: unknown", "AGP: unknown", "DUST/bench: unknown", "Active points: unavailable"])
       expect(screen.getByLabelText(label)).toBeTruthy();
-    expect(screen.getByText(/Projected active points: unavailable/)).toBeTruthy();
+    expect(screen.getByText(/Projected points in your lineup: not known/)).toBeTruthy();
     view.rerender(<RosterContribution name="Alpha" nameOf={id => id} contribution={{ playerId: "a",
       scheduledGames: null, knownScheduledGames: 2, activeGames: null, knownActiveGames: 1,
       benchGames: null, knownBenchGames: 1, projectedPoints: null,
       days: [{ date: "2026-10-05", gameId: "g", state: "bench", reason: "unresolved_quality", competingPlayerIds: ["Bravo", "Charlie"] }] }} />);
     for (const label of ["Remaining GP: 2+ known", "AGP: 1+ known", "DUST/bench: 1+ known", "Active points: unavailable"])
       expect(screen.getByLabelText(label)).toBeTruthy();
-    expect(screen.getByText(/Competing assigned players: Bravo, Charlie\. This set does not identify a unique replacement/)).toBeTruthy();
+    expect(screen.getByText(/Starting in his spots: Bravo, Charlie$/)).toBeTruthy();
   });
 
   it("keeps supported active points visible in the collapsed metric row and reserve separate from bench", () => {
@@ -3004,7 +3083,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     const summary = within(details.querySelector("summary")!);
     for (const label of ["Remaining GP: 4", "AGP: 3", "DUST/bench: 1", "Active points: 12.4"])
       expect(summary.getByLabelText(label)).toBeTruthy();
-    expect(within(details).getByText(/Reserve; outside active pool/)).toBeTruthy();
+    expect(within(details).getByText(/In a reserve slot/)).toBeTruthy();
     view.rerender(<RosterContribution name="Alpha" nameOf={id => id} contribution={{ ...contribution,
       activeGames: 0, knownActiveGames: 0, benchGames: 0, knownBenchGames: 0, projectedPoints: 0 }} />);
     expect(summary.getByLabelText("AGP: 0")).toBeTruthy();
@@ -3089,7 +3168,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(within(screen.getByLabelText("Alpha Center range contribution")).getByLabelText("AGP: 1")).toBeTruthy();
     expect(within(screen.getByLabelText("Bravo Center range contribution")).getByLabelText("DUST/bench: 1")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Schedule details for Bravo Center, BN/ }).getAttribute("aria-label")).toContain("Local Bench");
-    fireEvent.change(screen.getByRole("combobox", { name: "Goalie choice" }), { target: { value: "cover" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Goalie minimum" }), { target: { value: "cover" } });
     fireEvent.click(screen.getByRole("button", { name: "Refresh provider" }));
     await waitFor(() => expect(saved().context.asOf).toBe(refreshed.context.asOf));
     await assertReadback([[alpha.id, "C#1"], [bravo.id, "LW#1"]]);
@@ -3145,7 +3224,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     const saved = () => JSON.parse(window.localStorage.getItem(activeKey())!);
     const view = render(<RosterScheduleOptimizer />);
     await waitFor(() => expect(saved().context.asOf).toBe(initial.context.asOf));
-    fireEvent.change(screen.getByRole("combobox", { name: "Goalie choice" }), { target: { value: "cover" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Goalie minimum" }), { target: { value: "cover" } });
     fireEvent.click(screen.getByRole("button", { name: "Refresh provider" }));
     await waitFor(() => expect(saved().context.asOf).toBe(refreshed.context.asOf));
     expect(screen.getByText("Provider inputs refreshed. Selected moves were kept.").getAttribute("role")).toBe("status");
@@ -3179,14 +3258,14 @@ describe("RosterScheduleOptimizer workspace", () => {
   });
 
   it.each([
-    { label: "League ID", value: "second-league", field: "leagueId" as const },
-    { label: "Team ID", value: "second-team", field: "teamId" as const },
+    { label: "My team", value: "second-team", field: "teamId" as const },
     { label: "Through", value: "2026-11-10", field: "endDate" as const },
-    { label: "Time zone", value: "America/Chicago", field: "timeZone" as const },
+    { label: "League time zone", value: "America/Chicago", field: "timeZone" as const },
   ])("refreshes the selected $field and ignores a late response for the previous scope", async ({ label, value: listed, field }) => {
     authState.user = { id: "manager" };
     const workspace = defaultWorkspace();
     workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "first-league", teamId: "team", timeZone: "UTC" };
+    authState.teams = [ownedTeam("team", "first-league"), ownedTeam("second-team", "second-league")];
     // The default range follows today's clock; a fixed Through date can fall before it, and a crossed range sends nothing (F-24).
     const value = field === "endDate" ? new Date(Date.parse(`${workspace.context.endDate}T12:00:00Z`) + 3 * 86_400_000).toISOString().slice(0, 10) : listed;
     window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
@@ -3201,8 +3280,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     await waitFor(() => expect(pending).toHaveLength(1));
     expect(pending[0].init?.signal?.aborted).toBe(false);
     expect(await screen.findByText("Refreshing provider inputs…")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(label), { target: { value } });
-    if (field === "timeZone") fireEvent.blur(screen.getByLabelText(label));
+    fireEvent.change(await screen.findByLabelText(label), { target: { value } });
     await waitFor(() => expect(pending).toHaveLength(2));
     expect(pending[0].init?.signal?.aborted).toBe(true);
     expect(saved().context[field]).toBe(value);
@@ -3392,7 +3470,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(retry.disabled).toBe(true);
     await waitFor(() => expect(saves).toHaveLength(2));
     fireEvent.click(retry);
-    fireEvent.change(screen.getByRole("combobox", { name: "Goalie choice" }), { target: { value: "cover" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Goalie minimum" }), { target: { value: "cover" } });
     const payload = JSON.parse(saves[1].body as string);
     expect(payload.workspace).toEqual({ ...submitted, context: payload.snapshot.context });
     expect(payload.snapshot.context).toEqual({ ...submitted.context, asOf: payload.snapshot.context.asOf });
@@ -3449,7 +3527,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     fireEvent.click(screen.getByText("League rules and scoring", { selector: "summary" }));
     expect(screen.queryByRole("button", { name: "Confirm manual lineup settings" })).toBeNull();
     expect(within(document.getElementById("rso-rule-settings")!).getByText("Add roster players before selecting a plan.")).toBeTruthy();
-    fireEvent.click(screen.getByText("Locked lineup assignments", { selector: "summary" }));
+    fireEvent.click(screen.getByText("Locked lineup spots", { selector: "summary" }));
     reason("Add confirmed lock", "Add a roster player before entering a confirmed lock.");
     reason("Previous matchup week", "No matchup weeks are available");
     reason("Next matchup week", "No matchup weeks are available");
@@ -3459,12 +3537,12 @@ describe("RosterScheduleOptimizer workspace", () => {
     reason("Add", "Already in your roster.");
     fireEvent.click(rulesConfirm());
     expect(screen.queryByRole("button", { name: "Confirm manual lineup settings" })).toBeNull();
-    fireEvent.click(screen.getByText("Scoring, budgets, and lock windows", { selector: "summary" }));
+    fireEvent.click(screen.getByText("Scoring, waiver budget and lineup locks", { selector: "summary" }));
     fireEvent.change(screen.getByLabelText("Through"), { target: { value: "2026-01-01" } });
-    reason("Add acquisition period", "Start date must be on or before end date.");
+    reason("Add a period", "Start date must be on or before end date.");
     reason("Add lineup window", "Start date must be on or before end date.");
     fireEvent.change(screen.getByLabelText("From"), { target: { value: "" } });
-    reason("Add acquisition period", "Select start and end dates");
+    reason("Add a period", "Select start and end dates");
     reason("Add lineup window", "Select start and end dates");
   });
 
@@ -3515,8 +3593,9 @@ describe("RosterScheduleOptimizer workspace", () => {
       plans: [{ objective: "outcome", steps: [step], netAGP: 1, netPoints: 2, dropped: [], displacedPlayerIds: [] }] }] };
     window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
     render(<RosterScheduleOptimizer />);
-    // The streaming plan starts closed on every width (TJ 2026-11-23).
-    fireEvent.click(await screen.findByRole("button", { name: "Streaming plan" }));
+    // The suggested streaming plan lives in the Plan tab (TJ 2026-12-06).
+    fireEvent.click(await screen.findByRole("button", { name: "Plan" }));
+    expect(screen.queryByRole("button", { name: "Streaming plan" })).toBeNull();
     const use = await screen.findByRole("button", { name: "Use this streaming plan" }) as HTMLButtonElement;
     fireEvent.click(screen.getByRole("button", { name: "All players" }));
     const swap = await screen.findByRole("button", { name: /^Use this swap: add Beta Wing/ }) as HTMLButtonElement;
@@ -3559,9 +3638,9 @@ describe("RosterScheduleOptimizer workspace", () => {
   it.each([
     { gate: "input", reason: "manual-lineup" },
     { gate: "scoring", reason: "Enter league scoring before selecting a plan." },
-    { gate: "legal", reason: "Plan rule checks failed. Selected player is protected." },
-    { gate: "budget", reason: "Acquisition budget is unverified. Review acquisition periods and remaining moves." },
-    { gate: "hold", reason: "This plan keeps the roster unchanged; there are no moves to select." },
+    { gate: "legal", reason: "This plan breaks a league rule. Selected player is protected." },
+    { gate: "budget", reason: "Adds left are unknown. Set them in League rules to use this plan." },
+    { gate: "hold", reason: "No moves in this plan." },
     { gate: "ready", reason: null },
   ])("explains the $gate Select plan gate and acknowledges selection when summaries match", async ({ gate, reason }) => {
     vi.stubGlobal("fetch", fetchMock);
@@ -3579,10 +3658,10 @@ describe("RosterScheduleOptimizer workspace", () => {
     render(<RosterScheduleOptimizer />);
     await screen.findByRole("button", { name: "Select plan" });
     const select = () => screen.getByRole("button", { name: "Select plan" }) as HTMLButtonElement;
-    if (gate !== "hold") expect(screen.getByText("Hypothetical schedule comparison only. Net fantasy points and drop cost are unknown; additional games do not establish a better roster.")).toBeTruthy();
+    if (gate !== "hold") expect(screen.getByText("Games only: this swap's points aren't known, so more games may not mean a better roster.")).toBeTruthy();
     fireEvent.click(screen.getByText("League rules and scoring", { selector: "summary" }));
     if (gate !== "input") fireEvent.click(rulesConfirm());
-    await waitFor(() => expect(screen.queryByText("Loading schedule and forecasts…")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Loading schedule and projections…")).toBeNull());
     if (reason) {
       await waitFor(() => expect(select().disabled).toBe(true));
       const description = document.getElementById(select().getAttribute("aria-describedby")!)?.textContent;
@@ -3614,7 +3693,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     const view = render(<RosterScheduleOptimizer />);
     fireEvent.click(await screen.findByRole("button", { name: "Save to account" }));
     expect(await screen.findByText("Saved to account.")).toBeTruthy();
-    fireEvent.change(screen.getByRole("combobox", { name: "Goalie choice" }), { target: { value: "cover" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Goalie minimum" }), { target: { value: "cover" } });
     const localPlan = JSON.parse(window.localStorage.getItem(activeKey())!);
     fireEvent.click(screen.getByRole("button", { name: "Save to account" }));
     expect(await screen.findByText("Another device saved this workspace. Your local plan is intact; review the other version before saving again.")).toBeTruthy();
@@ -3655,17 +3734,25 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(JSON.parse(saves[1][1]?.body as string).expectedVersion).toBeNull();
   });
 
-  it("keeps invalid zone and cleared period dates out of committed rules", async () => {
+  it("lists league time zones by plain name and keeps an unusual saved zone as an extra choice (TJ 2026-12-06)", async () => {
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, timeZone: "Europe/Stockholm" };
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
     vi.stubGlobal("fetch", fetchMock);
     render(<RosterScheduleOptimizer />);
-    const zone = await screen.findByLabelText("Time zone") as HTMLInputElement;
-    const original = zone.value;
-    fireEvent.change(zone, { target: { value: "Not/A_Zone" } });
-    fireEvent.blur(zone);
-    expect(screen.getByText(/valid IANA time zone/)).toBeTruthy();
-    expect((screen.getByLabelText("Time zone") as HTMLInputElement).value).toBe(original);
-    fireEvent.click(screen.getByText("Scoring, budgets, and lock windows"));
-    fireEvent.click(screen.getByRole("button", { name: "Add acquisition period" }));
+    const zone = await screen.findByLabelText("League time zone") as HTMLSelectElement;
+    expect([...zone.options].map(option => option.textContent)).toEqual(["Stockholm time", "Eastern", "Central", "Mountain", "Arizona", "Pacific", "Alaska", "Hawaii", "Atlantic", "Newfoundland"]);
+    expect(zone.value).toBe("Europe/Stockholm");
+    fireEvent.change(zone, { target: { value: "America/Chicago" } });
+    expect(JSON.parse(window.localStorage.getItem(activeKey())!).context.timeZone).toBe("America/Chicago");
+    expect([...(screen.getByLabelText("League time zone") as HTMLSelectElement).options].map(option => option.textContent)[0]).toBe("Eastern");
+  });
+
+  it("keeps cleared period dates out of committed rules", async () => {
+    vi.stubGlobal("fetch", fetchMock);
+    render(<RosterScheduleOptimizer />);
+    fireEvent.click(screen.getByText("Scoring, waiver budget and lineup locks"));
+    fireEvent.click(screen.getByRole("button", { name: "Add a period" }));
     const previous = JSON.parse(window.localStorage.getItem(activeKey()) ?? "null").rules.periods[0].start;
     fireEvent.change(screen.getByLabelText("Start"), { target: { value: "" } });
     expect(JSON.parse(window.localStorage.getItem(activeKey()) ?? "null").rules.periods[0].start).toBe(previous);
@@ -4207,10 +4294,10 @@ describe("owner plan preservation", () => {
     const fixture = await setup(); await fixture.prepare(); const backup = await fixture.exportBackup();
     fireEvent.click(screen.getByRole("checkbox", { name: "Backup saved and other writers independently excluded" }));
     fireEvent.click(screen.getByRole("button", { name: "Use backup for approved test" })); await screen.findByText(/Protected planning active/);
-    fireEvent.click(screen.getAllByRole("checkbox", { name: /^Protect / })[0]);
-    await waitFor(() => expect(JSON.parse(localStorage.getItem(activeKey())!).intent.protectedPlayerIds).toContain(player.id));
+    fireEvent.click(screen.getAllByRole("checkbox", { name: /^Drop / })[0]);
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(activeKey())!).intent.protectedPlayerIds).toEqual([DROP_MARKS]));
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(JSON.parse(localStorage.getItem(activeKey())!).intent.protectedPlayerIds).not.toContain(player.id));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(activeKey())!).intent.protectedPlayerIds).toEqual([]));
     expect(JSON.parse(localStorage.getItem(activeKey())!).intent.steps).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Save to account" })); await screen.findByText("Saved to account.");
     fixture.mounted.unmount(); await Promise.resolve();
@@ -4230,12 +4317,12 @@ describe("owner plan preservation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use backup for approved test" })); await screen.findByText(/Protected planning active/);
     fixture.changeProvider(); fireEvent.click(screen.getByRole("button", { name: "Refresh provider" }));
     await waitFor(() => expect((screen.getByLabelText("C") as HTMLInputElement).value).toBe("4"));
-    expect(screen.getAllByRole("checkbox", { name: /^Protect / })).toHaveLength(1);
+    expect(screen.getAllByRole("checkbox", { name: /^Drop / })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Restore original plan and Undo" }));
     await screen.findByText(/Original local key values and absence, plan and Undo restored/);
     expect((screen.getByLabelText("C") as HTMLInputElement).value).toBe(String(fixture.original.rules.rosterSlots.C));
-    const protect = screen.getAllByRole("checkbox", { name: /^Protect / });
-    expect(protect[0].closest("label")!.parentElement!.textContent).toContain(player.name);
+    const drop = screen.getAllByRole("checkbox", { name: /^Drop / });
+    expect(drop[0].closest("label")!.parentElement!.textContent).toContain(player.name);
     expect(backup.local.map(entry => localStorage.getItem(entry.key))).toEqual(backup.local.map(entry => entry.value));
     const restored = await fixture.exportBackup(); expect(restored.provider).toEqual(backup.provider);
   });
@@ -4246,12 +4333,12 @@ describe("owner plan preservation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save to account" }));
     await waitFor(() => expect(fixture.requests.some(request => request.url.includes("preservation=ack"))).toBe(true));
     const beforeEdit = localStorage.getItem(activeKey());
-    fireEvent.click(screen.getAllByRole("checkbox", { name: /^Protect / })[0]);
-    expect((screen.getAllByRole("checkbox", { name: /^Protect / })[0] as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getAllByRole("checkbox", { name: /^Drop / })[0]);
+    expect((screen.getAllByRole("checkbox", { name: /^Drop / })[0] as HTMLInputElement).checked).toBe(true);
     expect(localStorage.getItem(activeKey())).toBe(beforeEdit);
     expect(fixture.requests.some(request => request.url.includes("preservation=local_ack"))).toBe(false);
     fixture.resolveAck();
-    await waitFor(() => expect(JSON.parse(localStorage.getItem(activeKey())!).intent.protectedPlayerIds).toContain(player.id));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(activeKey())!).intent.protectedPlayerIds).toEqual([DROP_MARKS]));
     await waitFor(() => expect(fixture.requests.some(request => request.url.includes("preservation=local_ack"))).toBe(true));
     expect(fixture.rejectedLocalAcks()).toBe(0);
     fireEvent.click(screen.getByRole("button", { name: "Restore original plan and Undo" }));
@@ -4342,15 +4429,17 @@ describe("current-week date controls", () => {
   const input = (name: string) => screen.getByLabelText(name, { exact: true }) as HTMLInputElement;
   it("starts with local current Mon–Sun and rederives a fresh range when the manager changes timezone", async () => {
     setup(); await waitFor(() => expect(planningTimeText()).toBeTruthy());
-    fireEvent.blur(input("Time zone"), { target: { value: "America/New_York" } });
+    // 05:00Z is late Sunday in Pacific and early Monday in Eastern, so the two listed zones land in different weeks.
+    vi.setSystemTime(new Date("2026-10-19T05:00:00Z"));
+    fireEvent.change(input("League time zone"), { target: { value: "America/Los_Angeles" } });
     expect(input("From").value).toBe("2026-10-12"); expect(input("Through").value).toBe("2026-10-18");
-    fireEvent.blur(input("Time zone"), { target: { value: "Asia/Tokyo" } });
+    fireEvent.change(input("League time zone"), { target: { value: "America/New_York" } });
     expect(input("From").value).toBe("2026-10-19"); expect(input("Through").value).toBe("2026-10-25");
   });
   it("retains legacy saved ranges until an explicit Current week action and preserves manager intent", async () => {
     setup(true); await waitFor(() => expect(planningTimeText()).toBeTruthy());
     expect(input("From").value).toBe("2026-10-09"); expect(input("Through").value).toBe("2026-10-22");
-    expect(screen.getByText(/Saved range retained/)).toBeTruthy();
+    expect(screen.getByText(/Showing your saved dates/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Current week" }));
     expect(input("From").value).toBe("2026-10-12"); expect(input("Through").value).toBe("2026-10-18");
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).intent.protectedPlayerIds).toEqual([player.id]));
@@ -4360,19 +4449,21 @@ describe("current-week date controls", () => {
     const view = setup(); await waitFor(() => expect(planningTimeText()).toBeTruthy());
     fireEvent.change(input("From"), { target: { value: "2026-10-09" } });
     fireEvent.change(input("Through"), { target: { value: "2026-10-22" } });
-    fireEvent.blur(input("Time zone"), { target: { value: "America/New_York" } });
+    fireEvent.change(input("League time zone"), { target: { value: "America/Chicago" } });
     expect(input("From").value).toBe("2026-10-09"); expect(input("Through").value).toBe("2026-10-22");
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).context.endDate).toBe("2026-10-22"));
     view.unmount(); render(<RosterScheduleOptimizer />);
     await waitFor(() => expect(input("From").value).toBe("2026-10-09"));
     expect(input("Through").value).toBe("2026-10-22");
-    expect(screen.getByText(/Saved range retained/)).toBeTruthy();
+    expect(screen.getByText(/Showing your saved dates/)).toBeTruthy();
   });
 });
 
 
 describe("stored Yahoo eligibility while provider verification is pending", () => {
-  it("merges known per-player facts from a partial provider snapshot without treating the whole catalogue as unknown", async () => {
+  // TJ 2026-12-06 / superstyle rule 9: a production build shows only the league checks a fan can act on.
+  it.each(["test", "production"] as const)("merges known per-player facts from a partial provider snapshot without treating the whole catalogue as unknown (%s build)", async build => {
+    if (build === "production") vi.stubEnv("NODE_ENV", "production");
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-13T12:00:00Z"));
     authState.user = { id: "partial-discovery-manager" };
     const workspace = defaultWorkspace();
@@ -4408,26 +4499,36 @@ describe("stored Yahoo eligibility while provider verification is pending", () =
     expect(screen.queryByText("2 matching candidate(s) have unknown league availability.")).toBeNull();
     const knownCard = screen.getByRole("button", { name: "Partial Page Player, CAR, C/LW" }).closest("article")!;
     expect(within(knownCard).getByText("FA")).toBeTruthy();
-    const health = screen.getByText("Data health").closest("details")!;
+    const health = screen.getByText("League checks").closest("details")!;
     expect(health.open).toBe(false);
     const requestsBeforeOpening = fetch.mock.calls.length;
-    fireEvent.click(within(health).getByText("Data health").closest("summary")!);
+    fireEvent.click(within(health).getByText("League checks").closest("summary")!);
     expect(health.open).toBe(true);
-    // Diagnostics sit in a collapsed section and do not count as review items.
-    const diagnostics = within(health).getByText("Provider diagnostics").closest("details")!;
-    expect(diagnostics.open).toBe(false);
-    for (const line of discoverySummary) expect(within(diagnostics).getByText(line)).toBeTruthy();
-    expect(within(health).getByText("3 items to review · Planning uses partial provider inputs")).toBeTruthy();
-    expect(within(health).getByText(/Enter goalie starts so far this week in Planning setup \(Goalie credited\)/)).toBeTruthy();
+    if (build === "production") {
+      // Provider notes that need no answer, the diagnostics and the shared evidence readout stay out of production.
+      expect(within(health).queryByText("Provider diagnostics")).toBeNull();
+      for (const line of discoverySummary) expect(screen.queryByText(line)).toBeNull();
+      expect(within(health).queryByText(/Availability discovery reached its time budget/)).toBeNull();
+      expect(within(health).getByText("2 items to review")).toBeTruthy();
+    } else {
+      // Diagnostics sit in a collapsed section and do not count as review items.
+      const diagnostics = within(health).getByText("Provider diagnostics").closest("details")!;
+      expect(diagnostics.open).toBe(false);
+      for (const line of discoverySummary) expect(within(diagnostics).getByText(line)).toBeTruthy();
+      expect(within(health).getByText("3 items to review · Planning uses partial provider inputs")).toBeTruthy();
+    }
+    expect(within(health).getByText(/Enter your goalie starts so far this week \(Goalie credited, in League rules\)/)).toBeTruthy();
     expect(within(health).queryByText(/Verify goalie minimum progress/)).toBeNull();
     fireEvent.change(screen.getByLabelText("Goalie credited"), { target: { value: "1" } });
-    expect(within(health).queryByText(/Enter goalie starts so far this week/)).toBeNull();
+    expect(within(health).queryByText(/Enter your goalie starts so far this week/)).toBeNull();
     // Yahoo reports no league time zone; the inline confirmation clears the item without another provider read.
-    expect(within(health).getByText(/Yahoo does not report a league time zone/)).toBeTruthy();
-    fireEvent.click(within(health).getByRole("button", { name: "Confirm UTC" }));
-    expect(within(health).queryByText(/Yahoo does not report a league time zone/)).toBeNull();
-    expect((screen.getByLabelText("Matches my league's day boundary") as HTMLInputElement).checked).toBe(true);
-    expect(within(health).getByText("1 item to review · Planning uses partial provider inputs")).toBeTruthy();
+    expect(within(health).getByText(/Yahoo doesn't share your league's time zone/)).toBeTruthy();
+    fireEvent.click(within(health).getByRole("button", { name: "Confirm UTC time" }));
+    expect(screen.queryByText(/Yahoo doesn't share your league's time zone/)).toBeNull();
+    expect((screen.getByLabelText("This is my league's time zone") as HTMLInputElement).checked).toBe(true);
+    // With every check answered, production drops the box; development keeps the unanswerable provider note.
+    if (build === "production") expect(screen.queryByText("League checks")).toBeNull();
+    else expect(within(health).getByText("1 item to review · Planning uses partial provider inputs")).toBeTruthy();
     expect(fetch.mock.calls).toHaveLength(requestsBeforeOpening);
     expect(fetch.mock.calls.filter(([url]) => url.endsWith("/provider"))).toHaveLength(1);
     expect(fetch.mock.calls.some(([, init]: any[]) => init?.method === "PUT")).toBe(false);
@@ -4458,14 +4559,14 @@ describe("stored Yahoo eligibility while provider verification is pending", () =
     planningState.evaluate = (snapshot, intent) => { evaluated = snapshot; return planRoster(snapshot, intent); };
     render(<RosterScheduleOptimizer />);
     await waitFor(() => expect(evaluated?.id).toBe(complete.id));
-    const health = screen.getByText("Data health").closest("details")!;
+    const health = screen.getByText("League checks").closest("details")!;
     // Unconfirmed league rules are review items, not missing provider inputs.
     expect(within(health).getByText("2 items to review · Provider inputs complete")).toBeTruthy();
     fireEvent.click(within(within(health).getByText(rulesNote).closest("li")!).getByRole("button", { name: "Confirm" }));
     expect(within(health).queryByText(rulesNote)).toBeNull();
     expect(within(health).getByText("1 item to review · Provider inputs complete")).toBeTruthy();
     // A manager value or a specific saved answer resolves the same timing question.
-    if (answer === "manager override") fireEvent.change(screen.getByLabelText("Acquisition timing"), { target: { value: "next_day" } });
+    if (answer === "manager override") fireEvent.change(screen.getByLabelText("When adds take effect"), { target: { value: "next_day" } });
     else fireEvent.click(within(screen.getByRole("region", { name: "Candidates and detail" })).getByRole("button", { name: "Confirm same-day adds" }));
     expect(within(health).queryByText(timingNote)).toBeNull();
     expect(within(health).getByText("No items to review · Provider inputs complete")).toBeTruthy();
@@ -4573,5 +4674,51 @@ describe("stored Yahoo eligibility while provider verification is pending", () =
     await waitFor(() => expect(evaluated!.id).toBe("yahoo:live"));
     expect(evaluated!.players[0].eligiblePositions).toEqual(["C"]);
     expect(screen.queryByText(/Yahoo default positions:/)).toBeNull();
+  });
+});
+
+// Account-saved league settings (TJ 2026-12-06), scratch-copy check of the wiring.
+describe("league settings saved to the account", () => {
+  const yahooFresh = () => { const workspace = defaultWorkspace(); workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "league", teamId: "team" }; return workspace; };
+  const goalie = () => (screen.getByRole("combobox", { name: "Goalie minimum" }) as HTMLSelectElement).value;
+  const starts = () => (screen.getByRole("combobox", { name: "Goalie starts" }) as HTMLSelectElement).value;
+
+  it("fills an untouched plan's goalie setup from the league record on a real page", async () => {
+    authState.user = { id: "manager" };
+    const workspace = yahooFresh();
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    writeLeagueConfirmations(window.localStorage, leagueConfirmationsKey("manager", workspace.context), { version: 1, confirmedRuleNotes: [],
+      setup: { goalieCoverage: "cover", goalieWindow: "late", goalieSplit: "mon_wed" } });
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: true, json: async () => url.includes("/data?") ? { success: true, data }
+      : url.endsWith("/access") ? { data: { eligible: true, capabilities: [] } } : { data: null } })));
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(goalie()).toBe("cover"));
+    expect(starts()).toBe("late");
+  });
+
+  it("reads the account record for a signed-in session and saves a setup change to it, with no paid capability", async () => {
+    authState.user = { id: "manager" };
+    const client = (await import("lib/supabase/client")).default as any;
+    vi.spyOn(client.auth, "getSession").mockResolvedValue({ data: { session: { access_token: "token-manager", user: { id: "manager" } } } });
+    window.localStorage.setItem(activeKey(), JSON.stringify(yahooFresh()));
+    const server = { settings: { version: 1, confirmedRuleNotes: [], setup: { goalieCoverage: "cover", goalieWindow: "early", goalieSplit: "mon_thu" } }, version: 4 };
+    const requests = vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes("/league-settings")) {
+        if (init?.method === "PUT") { const body = JSON.parse(String(init.body)); server.settings = body.settings; server.version += 1; }
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ data: { settings: server.settings, version: server.version } }) });
+      }
+      return Promise.resolve({ ok: true, json: async () => url.includes("/data?") ? { success: true, data }
+        : url.endsWith("/access") ? { data: { eligible: true, capabilities: [] } } : { data: null } });
+    });
+    vi.stubGlobal("fetch", requests);
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(goalie()).toBe("cover"));
+    fireEvent.change(screen.getByRole("combobox", { name: "Goalie starts" }), { target: { value: "late" } });
+    await waitFor(() => expect(server.settings.setup.goalieWindow).toBe("late"), { timeout: 4000 });
+    const puts = requests.mock.calls.filter(([url, init]) => String(url).includes("/league-settings") && init?.method === "PUT");
+    expect(puts).toHaveLength(1);
+    expect(JSON.parse(String(puts[0][1]!.body)).expectedVersion).toBe(4);
+    // The paid account-save route is never written.
+    expect(requests.mock.calls.some(([url, init]) => String(url).includes("/workspace") && init?.method === "PUT")).toBe(false);
   });
 });

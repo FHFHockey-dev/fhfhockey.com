@@ -95,7 +95,7 @@ describe("RSO explanatory team schedule context", () => {
     if (mode === "partial") { data.complete = false; data.error = "Canonical calendar coverage unavailable"; }
     if (mode === "conflicting rows") data.games.push({ ...data.games[0], id: 100 });
     show(data);
-    expect(screen.queryByText("Top five team schedules")).toBeNull();
+    expect(screen.queryByText("Top 5 team schedules")).toBeNull();
     expect(screen.queryByText(/Score \d/)).toBeNull();
     expect(screen.queryByLabelText(/team schedule$/)).toBeNull();
   });
@@ -119,7 +119,12 @@ describe("RSO explanatory team schedule context", () => {
   it("keeps context collapsed by default without actions or persistence changes", () => {
     window.localStorage.setItem("fhfh:rso:workspace:v1", "retained fixture intent");
     show(fixture());
-    expect(screen.getByText("Top five team schedules").closest("details")).toHaveProperty("open", false);
+    const toggle = screen.getByRole("button", { name: /^Top 5 team schedules/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByLabelText("Top team schedule cards")).toHaveProperty("hidden", true);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByLabelText("Top team schedule cards")).toHaveProperty("hidden", false);
     expect(screen.getByRole("button", { name: "About team schedule scores" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Select|Add|Drop/ })).toBeNull();
     expect(screen.getByLabelText("Top team schedule cards")).toHaveProperty("tabIndex", 0);

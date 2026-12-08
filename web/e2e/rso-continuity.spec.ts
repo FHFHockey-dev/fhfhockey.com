@@ -45,7 +45,7 @@ test("1. a nonzero selected-move refresh, Undo and reopen keep moves, locks, rev
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent).toMatchObject(kept);
 
   await openPlanningSetup(page);
-  await page.getByRole("combobox", { name: "Goalie choice" }).selectOption("cover");
+  await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieCoverage).toBe("cover");
   await page.getByRole("button", { name: "Refresh provider" }).click();
   await expect.poll(provider.reads).toBe(2);
@@ -87,6 +87,9 @@ test("2. account and league switches never leak another principal's or context's
     return principal === RSO_FIXTURE_PRINCIPAL ? null : { status: 403, json: { success: false, code: "yahoo_access_denied", error: { message: "Fixture: this principal has no Yahoo team." } } }; }, "league-a");
   // Registered after connect() so it takes precedence and records every account read's principal.
   await page.route("**/api/v1/roster-schedule-optimizer/workspace?**", route => { principals.push(bearerPrincipal(route.request().headers().authorization)); return route.fulfill({ json: { data: null } }); });
+  // Two owned teams: the league switch goes through My team, since the League ID box is gone (TJ 2026-12-06).
+  await page.route("**/rest/v1/external_teams?**", route => route.fulfill({ json: [["team-a", "league-a"], ["team-b", "league-b"]].map(([id, league]) => ({
+    id, external_league_id: league, team_name: id, provider: "yahoo", team_metadata: { is_owned: true }, external_leagues: { league_name: league } })) }));
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/roster-schedule-optimizer");
   await expect.poll(provider.reads).toBe(1);
@@ -94,14 +97,14 @@ test("2. account and league switches never leak another principal's or context's
 
   // League switch: the new context starts without league-a's moves, roster or locks.
   await openPlanningSetup(page);
-  await page.getByRole("textbox", { name: "League ID" }).fill("league-b");
+  await page.getByLabel("My team", { exact: true }).selectOption("team-b");
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).context.leagueId).toBe("league-b");
   const leagueB = await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL);
   expect(leagueB.roster).toEqual([]); expect(leagueB.lockedAssignments).toEqual([]);
   expect(leagueB.manualPlayers.map(row => row.name)).not.toContain("Alpha Private");
   expect(leagueB.intent.steps, "league-a selected moves leaked into league-b").toEqual([]);
   expect(leagueB.intent.protectedPlayerIds, "league-a protections leaked into league-b").toEqual([]);
-  await page.getByRole("textbox", { name: "League ID" }).fill("league-a");
+  await page.getByLabel("My team", { exact: true }).selectOption("team-a");
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.steps).toEqual(workspace.intent.steps);
 
   // Account switch on the same device: principal B never sees A's provider roster or plan.
@@ -246,7 +249,7 @@ test("6a. an expired provider view is read-only and continues manually without l
   expect(manual.lockedAssignments).toEqual(workspace.lockedAssignments);
   await expect(page.getByText("Saved inputs are read-only and may be stale.")).toHaveCount(0);
   await openPlanningSetup(page);
-  await page.getByRole("combobox", { name: "Goalie choice" }).selectOption("cover");
+  await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieCoverage).toBe("cover");
   expect(providerReads).toBe(0);
 });
@@ -255,10 +258,10 @@ test("6b. missing and failed planning reads show their state instead of a plan",
   await setPlanningTime(page, new Date("2026-10-11T12:00:00Z"));
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/roster-schedule-optimizer");
-  await expect(page.getByText("Add your players to begin schedule analysis.")).toBeAttached();
+  await expect(page.getByText("Add your players to start.")).toBeAttached();
   await expect(page.getByText("0 players", { exact: true })).toBeVisible();
-  // The roster form summary and the empty-roster call to action both say this.
-  await expect(page.getByText("Add or import roster", { exact: true }).first()).toBeVisible();
+  // The roster form's "+ Add roster" row hangs from My Roster's head (the Week panel no longer repeats it, TJ 2026-12-06).
+  await expect(page.locator("summary").filter({ hasText: "Add roster" }).first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("case6b-missing.png") });
 
   const players = roster();
@@ -288,14 +291,14 @@ test("6c. an edit during a running plan supersedes it: one shared read, latest i
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/roster-schedule-optimizer");
   await firstRead;
-  await expect(page.getByText("Loading schedule and forecasts…")).toBeVisible();
+  await expect(page.getByText("Loading schedule and projections…")).toBeVisible();
   await openPlanningSetup(page);
-  await page.getByRole("combobox", { name: "Goalie choice" }).selectOption("cover");
+  await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
   await page.getByRole("combobox", { name: "Window" }).selectOption({ index: 1 });
   await expect.poll(async () => (await savedWorkspace(page)).intent.goalieCoverage).toBe("cover");
   release();
-  await expect(page.getByText("Loading schedule and forecasts…")).toHaveCount(0);
-  await expect(page.getByRole("combobox", { name: "Goalie choice" })).toHaveValue("cover");
+  await expect(page.getByText("Loading schedule and projections…")).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Goalie minimum" })).toHaveValue("cover");
   expect((await savedWorkspace(page)).intent.goalieWindow).not.toBe("any");
   await expect(page.getByRole("status").filter({ hasText: /obsolete|Planning failed|Current read unavailable/ })).toHaveCount(0);
   // Bounded: the superseded generation may re-read once, never once per edit.
@@ -320,7 +323,7 @@ test("7. a browser that misreports offline still checks access, reads and refres
   await expect(page.getByText("Provider inputs refreshed. Selected moves were kept.")).toBeVisible();
   await expect(page.getByText("Checking access for provider synchronization…")).toHaveCount(0);
   await expect(page.getByText(/You are offline/)).toHaveCount(0);
-  await expect(page.getByText("Loading schedule and forecasts…")).toHaveCount(0);
+  await expect(page.getByText("Loading schedule and projections…")).toHaveCount(0);
   expect(await page.evaluate(() => navigator.onLine)).toBe(false);
   await openPlanningSetup(page);
   const refresh = page.getByRole("button", { name: "Refresh provider" });

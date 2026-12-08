@@ -114,14 +114,14 @@ it.each(["manual", "yahoo"] as const)("collects only missing %s acquisition rule
   if (provider === "manual") fireEvent.click(screen.getByRole("button", { name: /^League settings/ }));
   else {
     // Existing planner messages point to this disclosure; keep that entry actionable too.
-    fireEvent.click(screen.getByText("Scoring, budgets, and lock windows", { selector: "summary" }));
-    fireEvent.click(screen.getByRole("button", { name: "Review acquisition rules" }));
+    fireEvent.click(screen.getByText("Scoring, waiver budget and lineup locks", { selector: "summary" }));
+    fireEvent.click(screen.getByRole("button", { name: "Adds and pickups" }));
   }
   // One existing entry point must expose the missing timing, counting cost and allowance controls together.
-  const timing = screen.getByRole("combobox", { name: "Acquisition timing" });
+  const timing = screen.getByRole("combobox", { name: "When adds take effect" });
   if (provider === "yahoo") expect(document.activeElement).toBe(timing);
-  const cost = screen.getByRole("spinbutton", { name: "Acquisition cost" });
-  const addPeriod = screen.getByRole("button", { name: "Add acquisition period" });
+  const cost = screen.getByRole("spinbutton", { name: "Adds used per pickup" });
+  const addPeriod = screen.getByRole("button", { name: "Add a period" });
   for (const control of [timing, cost, addPeriod]) for (let parent = control.parentElement; parent; parent = parent.parentElement) {
     if (parent.tagName === "DETAILS") expect((parent as HTMLDetailsElement).open, `${control.tagName} remains inside a closed disclosure`).toBe(true);
   }
@@ -133,10 +133,10 @@ it.each(["manual", "yahoo"] as const)("collects only missing %s acquisition rule
   const fillPeriod = (index: number, start: string, end: string, remaining: string) => {
     fireEvent.click(addPeriod);
     const row = screen.getAllByLabelText("Period")[index].closest("div")!;
-    expect(within(row).getByLabelText("Moves left")).toHaveProperty("value", "");
+    expect(within(row).getByLabelText("Adds left")).toHaveProperty("value", "");
     fireEvent.change(within(row).getByLabelText("Start"), { target: { value: start } });
     fireEvent.change(within(row).getByLabelText("End"), { target: { value: end } });
-    fireEvent.change(within(row).getByLabelText("Moves left"), { target: { value: remaining } });
+    fireEvent.change(within(row).getByLabelText("Adds left"), { target: { value: remaining } });
   };
   fillPeriod(0, "2026-10-04", "2026-10-05", "2");
   fillPeriod(1, "2026-10-06", "2026-10-07", "4");
@@ -168,15 +168,15 @@ it.each(["manual", "yahoo"] as const)("saves and reopens explicit Monday 03:00 %
   await waitFor(() => expect(candidate()).toBeTruthy());
   const initialRequests = state.fetch.mock.calls.length;
   fireEvent.click(screen.getByRole("button", { name: /^League settings/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Add acquisition period" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add a period" }));
   const before = saved(state.workspace.context).rules.periods[0];
   expect(before.remaining).toBeNull(); expect(before).not.toHaveProperty("timeZone");
   fireEvent.click(screen.getByText("Exact period times", { selector: "summary" }));
-  fireEvent.change(screen.getByLabelText("Boundary time zone"), { target: { value: "America/New_York" } });
+  fireEvent.change(screen.getByLabelText("Time zone"), { target: { value: "America/New_York" } });
   fireEvent.change(screen.getByLabelText("Exact start"), { target: { value: "2026-10-05T03:00" } });
   fireEvent.change(screen.getByLabelText("Exact end"), { target: { value: "2026-10-12T03:00" } });
   expect(saved(state.workspace.context).rules.periods).toEqual([before]);
-  fireEvent.click(screen.getByRole("button", { name: "Apply exact boundaries" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply these times" }));
   const exact = { ...before, start: "2026-10-05T07:00:00.000Z", end: "2026-10-12T07:00:00.000Z", timeZone: "America/New_York", source: "manager" };
   expect(saved(state.workspace.context).rules.periods).toEqual([exact]);
   expect(saved(state.workspace.context).rules.acquisitionTiming).toBe("unknown");
@@ -184,12 +184,12 @@ it.each(["manual", "yahoo"] as const)("saves and reopens explicit Monday 03:00 %
   expect(screen.queryByLabelText("Start")).toBeNull(); expect(screen.queryByLabelText("End")).toBeNull();
   // A rejected draft never replaces the last valid persisted exact bounds.
   fireEvent.change(screen.getByLabelText("Exact end"), { target: { value: "2026-10-04T03:00" } });
-  fireEvent.click(screen.getByRole("button", { name: "Apply exact boundaries" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply these times" }));
   expect(screen.getByRole("alert").textContent).toContain("end must be after");
   expect(saved(state.workspace.context).rules.periods).toEqual([exact]);
-  fireEvent.change(screen.getByLabelText("Acquisition timing"), { target: { value: "same_day" } });
-  if (provider === "manual") fireEvent.change(screen.getByLabelText("Acquisition cost"), { target: { value: "1" } });
-  fireEvent.change(screen.getByLabelText("Moves left"), { target: { value: "2" } });
+  fireEvent.change(screen.getByLabelText("When adds take effect"), { target: { value: "same_day" } });
+  if (provider === "manual") fireEvent.change(screen.getByLabelText("Adds used per pickup"), { target: { value: "1" } });
+  fireEvent.change(screen.getByLabelText("Adds left"), { target: { value: "2" } });
   const persisted = saved(state.workspace.context);
   expect(persisted.rules.periods).toEqual([{ ...exact, remaining: 2 }]);
   expect(persisted.managerRuleOverrides?.periods).toEqual(persisted.rules.periods);
@@ -205,8 +205,8 @@ it.each(["manual", "yahoo"] as const)("saves and reopens explicit Monday 03:00 %
   fireEvent.click(screen.getByRole("button", { name: /^League settings/ }));
   expect(screen.getByLabelText("Exact start")).toHaveProperty("value", "2026-10-05T03:00");
   expect(screen.getByLabelText("Exact end")).toHaveProperty("value", "2026-10-12T03:00");
-  expect(screen.getByLabelText("Boundary time zone")).toHaveProperty("value", "America/New_York");
-  expect(screen.getByLabelText("Moves left")).toHaveProperty("value", "2");
+  expect(screen.getByLabelText("Time zone")).toHaveProperty("value", "America/New_York");
+  expect(screen.getByLabelText("Adds left")).toHaveProperty("value", "2");
   expect(saved(state.workspace.context).managerRuleOverrides).toEqual(persisted.managerRuleOverrides);
   expect(saved(state.workspace.context).intent).toEqual(originalIntent);
   expect(LocalPlanningWorker.packets.every(row => row.packet.intent.steps.length === 0)).toBe(true);

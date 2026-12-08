@@ -159,18 +159,18 @@ it("asks for a roster instead of the loading copy when the roster is empty", () 
 
 it("says swaps are updating while a protection-only edit keeps the previous rankings on screen (TJ, 2026-11-23)", () => {
   const { unmount } = render(<CandidateBrowser {...discoveryFixture()} />);
-  expect(screen.queryByText("Updating swaps for your protected players…")).toBeNull();
+  expect(screen.queryByText("Updating swaps for your Drop choices…")).toBeNull();
   unmount();
   fixture.retained = true;
   render(<CandidateBrowser {...discoveryFixture()} />);
-  expect(screen.getByText("Updating swaps for your protected players…").getAttribute("role")).toBe("status");
+  expect(screen.getByText("Updating swaps for your Drop choices…").getAttribute("role")).toBe("status");
 });
 
 it("says nobody is marked available, not that rankings are loading, once projections have loaded (TJ 2026-11-23)", () => {
   const props = discoveryFixture();
   const loaded = { ...props.snapshot!, forecasts: [{ playerId: "alpha", gameId: "g1" }] } as unknown as PlanningSnapshot;
   render(<CandidateBrowser {...props} snapshot={loaded} manual />);
-  expect(screen.getByRole("status").textContent).toBe("No one is marked available yet. Mark available on a card, or import your Yahoo league.");
+  expect(screen.getByRole("status").textContent).toBe("No one is marked available yet. Mark players available from a card's ⋯ menu, or import your Yahoo league.");
 });
 
 it("closes the phone Filters dropdown after a team is picked, and keeps it open on desktop (TJ 2026-11-23)", () => {

@@ -1,0 +1,27 @@
+type Blocker = { playerId: string | null; reason: string };
+
+/** The planner's blocker reasons are engineer text (stat codes, pipeline flags, ISO dates). Fans see one plain line per
+ * kind of gap with the players it covers; the raw reasons stay in development builds (superstyle rule 9). */
+const plainReason = (reason: string) =>
+  reason.startsWith("the no-move lineup fails") ? "Your current lineup breaks a league rule"
+    : reason.startsWith("projected points are unknown") ? "Projected points are unknown"
+      : reason.startsWith("in ") && reason.includes("eligibility") ? "In a reserve spot your league hasn't confirmed"
+        : reason.includes("league positions not verified") ? "League positions not confirmed"
+          : "No projection yet";
+
+export function blockerLines(blockers: Blocker[], nameOf: (id: string) => string): string[] {
+  const groups = new Map<string, string[]>();
+  for (const blocker of blockers) {
+    const label = plainReason(blocker.reason);
+    groups.set(label, [...(groups.get(label) ?? []), ...(blocker.playerId ? [nameOf(blocker.playerId)] : [])]);
+  }
+  return [...groups].map(([label, names]) => names.length ? `${label}: ${names.join(", ")}.` : `${label}.`);
+}
+
+export default function DropBlockerReasons({ blockers, nameOf }: { blockers: Blocker[]; nameOf: (id: string) => string }) {
+  const showDiagnostics = process.env.NODE_ENV !== "production";
+  return <>
+    {blockerLines(blockers, nameOf).map(line => <p key={line}>{line}</p>)}
+    {showDiagnostics && <p data-diagnostics="">{`${blockers.map(row => row.playerId ? `${nameOf(row.playerId)} ${row.reason}` : row.reason).join(" · ")}.`}</p>}
+  </>;
+}

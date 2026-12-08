@@ -11,6 +11,7 @@ test.beforeEach(async ({ page }) => {
   await isolateNetwork(page);
   await page.route("**/api/v1/roster-schedule-optimizer/access", route => route.fulfill({ json: { data: { eligible: false, capabilities: [], grantingSources: [], expiresAt: null, reason: "manual" } } }));
   await page.route("**/api/v1/roster-schedule-optimizer/workspace?**", route => route.fulfill({ status: 401, json: { error: "unauthorized" } }));
+  await page.route("**/api/v1/roster-schedule-optimizer/league-settings**", route => route.fulfill({ status: 503, json: { error: { code: "league_settings_unavailable" } } }));
 });
 
 test("RSO loading acknowledges navigation before the route arrives and shows a skeleton before the workspace bundle", async ({ page }, testInfo) => {
@@ -37,7 +38,7 @@ test("RSO loading acknowledges navigation before the route arrives and shows a s
     await expect(skeleton).toHaveAttribute("aria-busy", "true");
     await page.screenshot({ path: testInfo.outputPath("rso-loading-skeleton.png") });
     releaseWorkspace();
-    await expect(page.getByRole("heading", { name: "Current Roster", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "My Roster", exact: true })).toBeVisible();
     await expect(skeleton).toHaveCount(0);
     await expect(page).toHaveTitle("NHL Roster Schedule Optimizer | FHFH");
     await testInfo.attach("navigation-feedback-timing", { body: JSON.stringify({ feedbackMs, conditions: "Route and workspace chunks held independently; synthetic responses; no real login" }), contentType: "application/json" });
@@ -51,6 +52,7 @@ test("RSO loading recovers a stalled access check with one retry and preserves t
   const workspace = connectedWorkspace(players);
   await seedWorkspace(page, workspace, RSO_FIXTURE_PRINCIPAL);
   await page.route("**/api/v1/roster-schedule-optimizer/workspace?**", route => route.fulfill({ json: { data: null } }));
+  await page.route("**/api/v1/roster-schedule-optimizer/league-settings**", route => route.fulfill({ status: 503, json: { error: { code: "league_settings_unavailable" } } }));
   await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players, games: [], forecasts: [], evidence: {} } } }));
   let accessReads = 0, providerReads = 0;
   await page.route("**/api/v1/roster-schedule-optimizer/access", async route => {
@@ -141,7 +143,7 @@ for (const count of [19, 20, 29]) {
     const table = page.getByRole("table", { name: "Individual player weekly schedule" });
     await expect(table.locator("tr[data-player-id]")).toHaveCount(count);
     // Roster, players and available panels share the one workspace.
-    await expect(page.getByRole("heading", { name: "Current Roster" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "My Roster" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Optimized Week" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Best Fit Available" })).toBeVisible();
     const layout = await table.evaluate(node => {
@@ -159,7 +161,7 @@ for (const count of [19, 20, 29]) {
     expect(layout.labels.every(label => typeof label === "string" && label.length > 0)).toBe(true);
     if (count > 20) expect(layout.scrolls).toBe(true);
     // Unknown-projection reasons for many players stay one click away instead of pushing the roster down.
-    const why = page.locator("details").filter({ has: page.locator("summary", { hasText: /^No drop suggested: projected points are unknown for \d+ players$/ }) });
+    const why = page.locator("details").filter({ has: page.locator("summary", { hasText: /^Projected points are unknown for \d+ players$/ }) });
     await expect(why).toHaveCount(1);
     await expect(why).not.toHaveAttribute("open", "");
     await expectNoPageOverflow(page);
@@ -195,6 +197,7 @@ test("FR18 continuity: refresh, Undo and reopen keep the selected move, locks an
   await seedWorkspace(page, workspace, RSO_FIXTURE_PRINCIPAL);
   await page.route("**/api/v1/roster-schedule-optimizer/access", route => route.fulfill({ json: grantedAccess() }));
   await page.route("**/api/v1/roster-schedule-optimizer/workspace?**", route => route.fulfill({ json: { data: null } }));
+  await page.route("**/api/v1/roster-schedule-optimizer/league-settings**", route => route.fulfill({ status: 503, json: { error: { code: "league_settings_unavailable" } } }));
   await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players, games: [], forecasts: [], evidence: {} } } }));
   let reads = 0;
   await page.route("**/api/v1/roster-schedule-optimizer/provider", route => {
@@ -209,7 +212,7 @@ test("FR18 continuity: refresh, Undo and reopen keep the selected move, locks an
   await showScheduleView(page, "details");
   await expect(page.getByText("ADD Bravo Center", { exact: true })).toBeVisible();
   await openPlanningSetup(page);
-  await page.getByRole("combobox", { name: "Goalie choice" }).selectOption("cover");
+  await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieCoverage).toBe("cover");
   await page.getByRole("button", { name: "Refresh provider" }).click();
   await expect.poll(() => reads).toBe(2);
@@ -219,7 +222,7 @@ test("FR18 continuity: refresh, Undo and reopen keep the selected move, locks an
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieWindow).not.toBe("any");
   await page.reload();
   await expect.poll(() => reads).toBe(3);
-  await expect(page.getByRole("heading", { name: "Current Roster" }).locator("xpath=following-sibling::span[1]")).toHaveText("1 player");
+  await expect(page.getByRole("group", { name: "My Roster views" }).getByText("1 player", { exact: true })).toBeAttached();
   // After reopen the selected move, its lock and the Undo history are all still on screen.
   await showScheduleView(page, "details");
   await expect(page.getByText("ADD Bravo Center", { exact: true })).toBeVisible();
@@ -239,6 +242,7 @@ test("returning to the tab keeps the page mounted, its view and selection (hide,
   await seedWorkspace(page, workspace, RSO_FIXTURE_PRINCIPAL);
   await page.route("**/api/v1/roster-schedule-optimizer/access", route => route.fulfill({ json: grantedAccess() }));
   await page.route("**/api/v1/roster-schedule-optimizer/workspace?**", route => route.fulfill({ json: { data: null } }));
+  await page.route("**/api/v1/roster-schedule-optimizer/league-settings**", route => route.fulfill({ status: 503, json: { error: { code: "league_settings_unavailable" } } }));
   let dataReads = 0;
   await routeCurrentPlanning(page, route => { dataReads += 1; return route.fulfill({ json: { success: true, data: { players, games: [], forecasts: [], evidence: {} } } }); });
   let reads = 0;
@@ -264,7 +268,7 @@ test("returning to the tab keeps the page mounted, its view and selection (hide,
   await page.screenshot({ path: testInfo.outputPath("tab-return.png") });
   console.log("PROBE result", JSON.stringify({ kept, reads, dataReads, events }));
   expect(kept, "the RSO tree was remounted on tab return").toBe("kept");
-  await expect(page.getByRole("group", { name: "Schedule view", exact: true }).getByRole("button", { name: "Plan details", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("group", { name: "Schedule view", exact: true }).getByRole("button", { name: "Plan", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("ADD Bravo Center", { exact: true })).toBeVisible();
 });
 
@@ -283,7 +287,8 @@ async function openUiBatch(page: Page) {
 const logosLoaded = (page: Page) => expect.poll(() => page.getByRole("group", { name: "Top team schedule cards" }).locator("img")
   .evaluateAll(async images => images.length > 0 && (await Promise.all(images.map(image => (image as HTMLImageElement).decode().then(() => true, () => false)))).every(Boolean)
     && images.every(image => (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
-async function expectTeamCards(page: Page) {
+// Desktop shows one row per team below the panels; phones scroll five cards sideways.
+async function expectTeamCards(page: Page, layout: "rows" | "cards") {
   const cards = page.getByRole("group", { name: "Top team schedule cards" });
   await expect(cards.locator("article")).toHaveCount(5);
   await logosLoaded(page);
@@ -292,15 +297,20 @@ async function expectTeamCards(page: Page) {
     const score = [...card.querySelectorAll("small")].find(node => node.textContent === "Score")!.getBoundingClientRect();
     const gp = [...card.querySelectorAll("small")].find(node => node.textContent === "GP")!.getBoundingClientRect();
     const days = card.querySelectorAll("b[data-game] img").length;
+    const dayBox = card.querySelector("b")!.getBoundingClientRect();
     const offNight = card.querySelector('b[data-off-night="true"]') as HTMLElement | null;
     return { team: band.textContent, background: getComputedStyle(band).backgroundColor, color: getComputedStyle(band).color,
       writing: getComputedStyle(band.querySelector("strong")!).writingMode, scoreAboveGp: score.bottom <= gp.top + 1, logos: days,
+      bandMatchesDay: Math.abs(band.getBoundingClientRect().height - dayBox.height) <= 2,
       offNightBackground: offNight ? getComputedStyle(offNight).backgroundColor : null, letters: [...card.querySelectorAll("b[data-game]")].some(node => /^[HA]$/.test(node.textContent ?? "")) };
   });
   expect(first.team).toMatch(/^[A-Z]{3}$/);
   expect(first.background).not.toBe("rgba(0, 0, 0, 0)");
-  expect(first.writing).toBe("vertical-rl");
-  expect(first.scoreAboveGp).toBe(true);
+  expect(first.writing).toBe(layout === "rows" ? "horizontal-tb" : "vertical-rl");
+  // Rows put Score beside GP; phone cards stack Score above GP.
+  expect(first.scoreAboveGp).toBe(layout === "cards");
+  // A row's team label is as tall as its day boxes: the shared weekday header sits above the rows, not inside the first one.
+  if (layout === "rows") expect(first.bandMatchesDay).toBe(true);
   expect(first.logos).toBeGreaterThan(0);
   expect(first.letters).toBe(false);
   if (first.offNightBackground !== null) expect(first.offNightBackground).not.toBe("rgba(0, 0, 0, 0)");
@@ -312,10 +322,10 @@ async function expectTeamCards(page: Page) {
 test("UI batch 1 desktop: team schedule cards, Bench days tab and goalie cell height", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openUiBatch(page);
-  await expectTeamCards(page);
+  await expectTeamCards(page, "rows");
   await page.getByRole("group", { name: "Top team schedule cards" }).screenshot({ path: testInfo.outputPath("ui1-team-schedules-1440.png") });
-  // Bench days is its own tab, closed by default.
-  const benchTab = page.getByRole("group", { name: "Current Roster views" }).getByRole("button", { name: "Bench days" });
+  // Active/Bench (the bench-days view) is its own tab, closed by default.
+  const benchTab = page.getByRole("group", { name: "My Roster views" }).getByRole("button", { name: "Active/Bench" });
   await expect(benchTab).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByRole("region", { name: "Bench days" })).toHaveCount(0);
   await logosLoaded(page);
@@ -326,7 +336,7 @@ test("UI batch 1 desktop: team schedule cards, Bench days tab and goalie cell he
   await page.screenshot({ path: testInfo.outputPath("ui1-desktop-bench-days-1440.png") });
   await expect(page.locator("#rso-bench-days")).toBeVisible();
   await expect(page.locator('[aria-label="Roster and setup"] [class*="rosterRow"]')).toHaveCount(0);
-  await page.getByRole("group", { name: "Current Roster views" }).getByRole("button", { name: "Players" }).click();
+  await page.getByRole("group", { name: "My Roster views" }).getByRole("button", { name: "Roster list" }).click();
   await expect(page.locator('[aria-label="Roster and setup"] [class*="rosterRow"]')).toHaveCount(20);
   // Goalie cells are the same height as every other cell in the slot/week grid.
   await showScheduleView(page, "position");
@@ -348,12 +358,12 @@ test("UI batch 1 desktop: team schedule cards, Bench days tab and goalie cell he
 test("UI batch 1 mobile: team schedule cards and Bench days tab at 390 px", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openUiBatch(page);
-  const context = page.locator("details").filter({ has: page.locator("summary", { hasText: "Top five team schedules" }) });
-  await context.locator("summary").click();
-  await expectTeamCards(page);
+  const context = page.locator("section").filter({ has: page.getByRole("heading", { name: /^Top 5 team schedules/ }) });
+  await page.getByRole("button", { name: /^Top 5 team schedules/ }).click();
+  await expectTeamCards(page, "cards");
   await context.screenshot({ path: testInfo.outputPath("ui1-team-schedules-390.png") });
   await page.getByRole("navigation", { name: "Workspace views" }).getByRole("button", { name: "Roster", exact: true }).click();
-  const benchTab = page.getByRole("group", { name: "Current Roster views" }).getByRole("button", { name: "Bench days" });
+  const benchTab = page.getByRole("group", { name: "My Roster views" }).getByRole("button", { name: "Active/Bench" });
   await expect(benchTab).toHaveAttribute("aria-pressed", "false");
   await benchTab.click();
   await expect(page.getByRole("region", { name: "Bench days" })).toBeVisible();

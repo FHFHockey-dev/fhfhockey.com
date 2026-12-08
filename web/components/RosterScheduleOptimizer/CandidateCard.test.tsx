@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import CandidateCard from "./CandidateCard";
 import type { CandidateDiagnostic, CandidatePlan } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
@@ -30,6 +30,29 @@ describe("complete acquisition card presentation", () => {
     expect(last.contains(screen.getByLabelText("Expected fantasy points: 4.0"))).toBe(true);
   });
 
+  it("boxes game days only, leaves off days bare, marks unknown days and drops unknown game points (TJ 2026-12-06)", () => {
+    const workspace = defaultWorkspace(new Date("2026-10-13T12:00:00Z"));
+    const game = { id: "away", date: "2026-10-14", startsAt: "2026-10-14T23:00:00Z", teamAbbreviation: "CAR", opponent: "OTT", home: false, status: "scheduled" as const };
+    const schedule = { source: "test", asOf: null, completeness: "complete" as const, seasonId: null, limitations: [] };
+    const snapshot = { ...workspace, context: { ...workspace.context, startDate: "2026-10-13", endDate: "2026-10-14" },
+      id: "range", players: [player], games: [game], forecasts: [], lockedAssignments: [], evidence: { schedule }, opponent: null, realized: {} };
+    const projection = { total: null, knownGames: 0, games: [{ game, points: { expected: null, ifStarts: null } }] };
+    const view = render(<CandidateCard {...props} snapshot={snapshot} projection={projection} />);
+    const off = screen.getByLabelText("2026-10-13: No game"), on = screen.getByLabelText("2026-10-14: at OTT");
+    expect(off.textContent).toBe("Tue");
+    expect(off.hasAttribute("data-game")).toBe(false);
+    expect(on.getAttribute("data-game")).toBe("true");
+    expect(on.textContent).toBe("WedA");
+    expect(within(on).queryByLabelText(/fantasy points/)).toBeNull();
+    view.rerender(<CandidateCard {...props} snapshot={{ ...snapshot, evidence: {} }} projection={projection} />);
+    expect(screen.getByLabelText("2026-10-13: Schedule unknown").textContent).toBe("Tue?");
+    // With no known day at all, the card says so once instead of a "?" on every day.
+    view.rerender(<CandidateCard {...props} snapshot={{ ...snapshot, evidence: {} }} projection={undefined} />);
+    const cells = screen.getByRole("group", { name: `${player.name} NHL schedule` });
+    expect(cells.textContent).toBe("Schedule not loaded yet");
+    expect(screen.queryByLabelText(/Schedule unknown/)).toBeNull();
+  });
+
   it("shows the range subtotal for reserve games with an issued conditional line", () => {
     const game = { id: "reserve", date: "2026-10-25", startsAt: "2026-10-25T19:00:00Z", teamAbbreviation: "CAR", opponent: "OTT", home: true, status: "scheduled" as const };
     render(<CandidateCard {...props} plan={undefined} projection={{ total: null, knownGames: 0,
@@ -39,9 +62,9 @@ describe("complete acquisition card presentation", () => {
     expect(range.textContent).not.toContain("Projected FP");
   });
 
-  it("keeps conditional status visible and previews the exact compared steps", () => {
+  it("previews the exact compared steps of a conditional swap without a recheck line (TJ 2026-12-06)", () => {
     render(<CandidateCard {...props} />);
-    expect(screen.getByText("Recheck availability before claiming")).toBeTruthy();
+    expect(screen.queryByText(/Recheck/)).toBeNull();
     expect(screen.getByText("DROP")).toBeTruthy();
     expect(screen.getByText("Waivers")).toBeTruthy();
     expect(screen.getByText("+4")).toBeTruthy();
@@ -62,10 +85,9 @@ describe("complete acquisition card presentation", () => {
     expect(screen.getByRole("button", swap).getAttribute("aria-describedby")).toBe("gate");
   });
 
-  it("asks a free agent's conditional add to be rechecked before adding, not claiming", () => {
+  it("shows no recheck line on a free agent's conditional add either (TJ 2026-12-06)", () => {
     render(<CandidateCard {...props} player={{ ...player, availability: "free_agent" }} />);
-    expect(screen.getByText("Recheck availability before adding")).toBeTruthy();
-    expect(screen.queryByText("Recheck availability before claiming")).toBeNull();
+    expect(screen.queryByText(/Recheck/)).toBeNull();
   });
   it("shows the dropped player's ownership and what the swap gives up, and labels a known-part Net Pts partial (TJ 2026-11-23)", () => {
     const dropped: PlanningPlayer = { ...player, id: "drop", name: "Rostered Center", ownership: 23 };
@@ -82,6 +104,31 @@ describe("complete acquisition card presentation", () => {
     expect(screen.getByRole("button", { name: "Rostered Center" })).toBeTruthy();
     expect(screen.getByText("BOS · C")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Use this swap: add Available Wing, drop Rostered Center" })).toBeTruthy();
+  });
+  it("shows only the metric that ranks the card: Net AGP for starts, Net Pts for points, the projection with no plan (TJ 2026-12-06)", () => {
+    const shown = (view: ReturnType<typeof render>) => Array.from(view.container.querySelectorAll("[data-shown]")).map(node => node.getAttribute("data-metric"));
+    const projection = { total: 6.5, knownGames: 0, games: [] };
+    const view = render(<CandidateCard {...props} projection={projection} emphasis="games" />);
+    expect(screen.getByLabelText("Net plan comparison").parentElement!.getAttribute("data-emphasis")).toBe("games");
+    expect(shown(view)).toEqual(["games"]);
+    view.rerender(<CandidateCard {...props} projection={projection} emphasis="points" />);
+    expect(shown(view)).toEqual(["points"]);
+    // Unknown Net Pts never stands alone: the card falls back to Net AGP, which ranks it.
+    view.rerender(<CandidateCard {...props} projection={projection} emphasis="points" plan={{ ...plan, netPoints: null }} />);
+    expect(shown(view)).toEqual(["games"]);
+    view.rerender(<CandidateCard {...props} projection={projection} emphasis="games" plan={undefined} />);
+    expect(shown(view)).toEqual(["projection"]);
+    // The hidden metrics stay in the card for screen readers.
+    view.rerender(<CandidateCard {...props} projection={projection} emphasis="games" />);
+    expect(screen.getByLabelText("Net plan comparison").textContent).toBe("+4Net Pts+1Net AGP");
+  });
+  it("keeps Mark available in the card's ⋯ menu and the upcoming-games count for screen readers only (TJ 2026-12-06)", () => {
+    const markAvailable = vi.fn();
+    render(<CandidateCard {...props} manual markAvailable={markAvailable} rank={null} plan={undefined} upcomingGames={2} player={{ ...player, availability: "unknown" }} />);
+    const menu = screen.getByLabelText(`More actions for ${player.name}`).closest("details")!;
+    fireEvent.click(within(menu).getByRole("button", { name: "Mark available" }));
+    expect(markAvailable).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("2 upcoming games").className).toMatch(/srOnly/);
   });
   it("omits an unranked ordinal, metrics and diagnostic prose for a discovery row", () => {
     render(<CandidateCard {...props} rank={null} plan={undefined} upcomingGames={3} />);
@@ -224,9 +271,9 @@ describe("complete acquisition card presentation", () => {
     ];
     render(<CandidateCard {...props} categories plan={{ ...plan, categoryBreakdown: breakdown.map(row => ({ ...row, multiplier: row.key === "GAA" ? 60 : 1 })) }} />);
     expect(screen.getByText("GOALS +2 (+3 / −1)")).toBeTruthy();
-    expect(screen.getByText("SH% +33.3 pts (pooled)")).toBeTruthy();
-    expect(screen.getByText("GAA -1.50 (pooled)")).toBeTruthy();
-    expect(screen.getByText("SHOTS incomplete")).toBeTruthy();
+    expect(screen.getByText("SH% +33.3 pts")).toBeTruthy();
+    expect(screen.getByText("GAA -1.50")).toBeTruthy();
+    expect(screen.getByText("SHOTS not known yet")).toBeTruthy();
   });
 });
 

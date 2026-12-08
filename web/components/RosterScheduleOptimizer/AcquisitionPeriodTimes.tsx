@@ -24,18 +24,18 @@ export default function AcquisitionPeriodTimes({ period, leagueTimeZone, onApply
   };
   return <details className={styles.settings} open={Boolean(period.timeZone)}>
     <summary>Exact period times</summary>
-    <p>Start is included; end is excluded. Changes stay in this form until you apply them. The allowance stays unchanged.</p>
+    <p>The start time counts; the end time doesn&apos;t. Nothing changes until you apply, and your adds left stay the same.</p>
     <div className={styles.ruleFields}>
-      <label>Boundary time zone<input value={draft.timeZone} onChange={event => edit("timeZone", event.target.value)} maxLength={200}
+      <label>Time zone<input value={draft.timeZone} onChange={event => edit("timeZone", event.target.value)} maxLength={200}
         spellCheck={false} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} /></label>
       <label>Exact start<input type="datetime-local" step="0.001" value={draft.start} onChange={event => edit("start", event.target.value)}
         aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} /></label>
       <label>Exact end<input type="datetime-local" step="0.001" value={draft.end} onChange={event => edit("end", event.target.value)}
         aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} /></label>
-      <button type="button" onClick={apply}>Apply exact boundaries</button>
+      <button type="button" onClick={apply}>Apply these times</button>
     </div>
-    <p>Use an IANA zone such as America/New_York for daylight saving or Etc/GMT+5 for fixed UTC−05:00. Repeated or nonexistent local times require a different unambiguous entry.</p>
-    {period.timeZone && <p>Saved boundary time zone: {period.timeZone}. Exact instants are retained when you reopen this period.</p>}
+    <p>Enter a zone like America/New_York. A time that repeats or is skipped when the clocks change needs a different time.</p>
+    {period.timeZone && <p>Saved time zone: {period.timeZone}. These exact times stay when you reopen this period.</p>}
     {error && <p id={errorId} role="alert">{error}</p>}
   </details>;
 }

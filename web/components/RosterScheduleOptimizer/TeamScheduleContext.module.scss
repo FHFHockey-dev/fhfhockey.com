@@ -2,16 +2,13 @@
 @use "scale" as s;
 
 .context { position: relative; flex-shrink: 0; min-width: 0; border: 1px solid v.$draft-border; border-radius: s.$radius-card; background: v.$draft-surface; font-size: s.$text-xs; }
-.context summary { min-height: 40px; padding: 4px 8px; cursor: pointer; color: s.$ink; }
-.context summary > span { color: s.$ink-muted; }
-.context summary:focus-visible { outline: 2px solid v.$focus-color; outline-offset: -2px; }
-.context p { margin: 4px 8px 8px; color: s.$ink-muted; line-height: 1.4; }
-.cards { display: grid; grid-template-columns: repeat(5, minmax(180px, 1fr)); gap: 6px; overflow-x: auto; padding: 0 8px 8px; }
-.cards:focus-visible { outline: 2px solid v.$focus-color; outline-offset: -2px; }
-.cards article { min-width: 0; padding: 6px; border: 1px solid v.$draft-border; border-radius: s.$radius-small; }
-.cardHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-variant-numeric: tabular-nums; }
+.context p { margin: v.$space-xs v.$space-sm v.$space-sm; color: s.$ink-muted; line-height: 1.4; }
+.cards { display: grid; grid-template-columns: repeat(5, minmax(180px, 1fr)); gap: v.$space-xs-plus; overflow-x: auto; padding: 0 v.$space-sm v.$space-sm; }
+.cards:focus-visible { @include s.focus-ring(-2px); }
+.cards article { min-width: 0; padding: v.$space-xs-plus; border: 1px solid v.$draft-border; border-radius: s.$radius-small; }
+.cardHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: v.$space-xs v.$space-sm; font-variant-numeric: tabular-nums; }
 .cardHead strong { margin-right: auto; color: s.$accent; font-size: s.$text-sm; }
-.days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; margin-top: 4px; }
+.days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: v.$space-xxs; margin-top: v.$space-xs; }
 .days > span { min-width: 0; text-align: center; }
 .days small, .days b { display: block; }
 .days small { color: s.$ink-muted; font-size: s.$text-micro; }
@@ -19,52 +16,98 @@
 .days b[data-off-night="true"] { background: color-mix(in srgb, #{v.$success-color} 24%, transparent); box-shadow: inset 0 0 0 1px v.$success-color; }
 
 .context .contextToolbar { position: absolute; top: 0; right: v.$space-xs; display: flex; align-items: center; }
-.context summary { padding-right: 48px; }
+// Header: the title and dates on one line, the toggle and info glyph at its right end (collapsed, and on phones).
+.contextTitle { display: flex; align-items: center; gap: v.$space-xs; box-sizing: border-box; min-height: v.$touch-target-min; margin: 0; padding: v.$space-xs 96px v.$space-xs v.$space-sm; color: s.$ink; font-size: s.$text-xs; font-weight: s.$weight-bold; line-height: 16px; text-transform: uppercase; letter-spacing: .06em; }
+.contextTitle > span { color: s.$ink-muted; font-weight: s.$weight-regular; text-transform: none; letter-spacing: 0; white-space: nowrap; }
+.context .contextToggle { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: s.$radius-small; background: transparent; color: s.$ink-muted; cursor: pointer; }
+.context .contextToggle:hover { color: s.$accent; }
+.context .contextToggle:focus-visible { @include s.focus-ring(-2px); }
+.contextToggle > span { width: 0; height: 0; border-block: 5px solid transparent; border-left: 7px solid currentColor; transition: transform 120ms ease; }
+.contextToggle[aria-expanded="true"] > span { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .contextToggle > span { transition: none; } }
+// Collapsed: the cards' own display rules would otherwise beat the hidden attribute.
+.context .cards[hidden] { display: none; }
 .context .contextToolbar > span { color: s.$ink-muted; }
 .cards article { background: v.$draft-input; }
 // Card: team band | bigger 7-day schedule | week score with GP and OFF beneath it.
-.cards article { display: grid; grid-template-columns: 22px minmax(0, 1fr) 58px; align-items: stretch; gap: 0 6px; padding-left: 0; overflow: hidden; }
+.cards article { display: grid; grid-template-columns: 22px minmax(0, 1fr) 58px; align-items: stretch; gap: 0 v.$space-xs-plus; padding-left: 0; overflow: hidden; }
 .teamBand { display: flex; align-items: center; justify-content: center; margin: -6px 0; border-radius: s.$radius-small 0 0 s.$radius-small; }
 .teamBand strong { writing-mode: vertical-rl; transform: rotate(180deg); font-size: s.$text-xs; font-weight: s.$weight-bold; letter-spacing: .08em; }
 .days { grid-column: 2; margin-top: 0; }
 .days b { min-height: 26px; }
 .opponentLogo { width: 22px; height: 22px; object-fit: contain; }
-.teamMetrics { grid-column: 3; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: center; gap: 2px; font-variant-numeric: tabular-nums; text-align: center; }
+.teamMetrics { grid-column: 3; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: center; gap: v.$space-xxs; font-variant-numeric: tabular-nums; text-align: center; }
 .teamMetrics .weekScore { grid-column: 1 / -1; }
 .teamMetrics small, .teamMetrics b { display: block; }
 .teamMetrics small { color: s.$ink-muted; font-size: s.$text-micro; }
 .teamMetrics b { color: s.$ink; font-size: s.$text-lg; font-weight: s.$weight-bold; }
 .teamMetrics .weekScore b { color: s.$good; font-size: s.$text-xl; }
 .teamMetrics > span:not(.weekScore) b { font-size: s.$text-sm; }
-.context summary { box-sizing: border-box; min-height: 32px; display: flex; align-items: center; gap: v.$space-xs; }
 .cards { grid-template-columns: repeat(5, minmax(250px, 1fr)); }
 .cardHead strong { font-size: s.$text-md; font-weight: s.$weight-bold; }
 .cardHead > span:last-child { color: s.$good; }
 .days b { display: grid; place-items: center; min-height: 20px; background: v.$draft-surface-raised; border-radius: s.$radius-small; }
-@media (max-width: 1100px) { .context summary { min-height: 44px; } }
 // Each day cell fills the card's row height: the weekday label on top, the game box stretching beneath it.
 .days { align-self: stretch; grid-auto-rows: 1fr; }
-.days > .dayCell { display: flex; flex-direction: column; gap: 2px; }
+.days > .dayCell { display: flex; flex-direction: column; gap: v.$space-xxs; }
 .days .dayCell b { flex: 1 1 auto; }
 // UI pass step 6: a slimmer strip. Same five cards and the same facts, in about half the height: smaller day
 // boxes and logos, the score and GP / OFF as inline label-value pairs (score still above GP), a thinner band.
-.cards { gap: 4px; padding: 0 6px 6px; grid-template-columns: repeat(5, minmax(220px, 1fr)); }
-.cards article { grid-template-columns: 18px minmax(0, 1fr) 66px; gap: 0 4px; padding-block: 3px; }
+.cards { gap: v.$space-xs; padding: 0 v.$space-xs-plus v.$space-xs-plus; grid-template-columns: repeat(5, minmax(220px, 1fr)); }
+.cards article { grid-template-columns: 18px minmax(0, 1fr) 66px; gap: 0 v.$space-xs; padding-block: 3px; }
 .teamBand { margin: -3px 0; }
 .teamBand strong { font-size: s.$text-micro; }
 .days > .dayCell { gap: 1px; }
 .days b { min-height: 18px; }
 .days .opponentLogo { width: 16px; height: 16px; }
-.teamMetrics { gap: 0 4px; }
+.teamMetrics { gap: 0 v.$space-xs; }
 .teamMetrics > span { display: flex; align-items: baseline; justify-content: center; gap: 3px; }
 .teamMetrics > span :is(small, b) { display: inline; }
 .teamMetrics .weekScore b { font-size: s.$text-lg; }
-@media (min-width: 1101px) { .context summary { min-height: 24px; padding-block: 2px; } }
 // Phones scroll the cards sideways; each keeps room for a full seven-day week.
 @media (max-width: 1100px) { .cards { grid-template-columns: repeat(5, minmax(280px, 1fr)); } }
-// The flex summary drops the native disclosure triangle, so collapsed (phones) it read as an empty card; draw it back.
-.context summary::before { content: ""; flex: none; width: 0; height: 0; border-block: 5px solid transparent; border-left: 7px solid s.$ink-muted; transition: transform 120ms ease; }
-.context[open] summary::before { transform: rotate(90deg); }
-@media (prefers-reduced-motion: reduce) { .context summary::before { transition: none; } }
 // Phones (TJ 2026-11-23): the top-five strip helps on Week and Candidates only; Roster and Matchup start with their content.
 @media (max-width: 1100px) { [data-rso-tab="roster"] .context, [data-rso-tab="matchup"] .context { display: none; } }
+.opponentAbbr { display: none; }
+.dayHeads { display: none; }
+// Below the three panels (TJ 2026-12-06) the strip has room to be read: one row per team, so the days line up in
+// columns as on the Game Grid. One weekday header heads the columns, and the rows are flat with a single divider
+// between them (no card borders or gaps); only game days get a box.
+@media (min-width: 1101px) {
+  .cards { grid-template-columns: minmax(0, 1fr); gap: 0; overflow-x: visible; padding: 0 v.$space-sm v.$space-xs-plus; }
+  .dayHeads, .cards article { grid-template-columns: 52px minmax(0, 1fr) 180px; gap: 0 v.$space-sm; }
+  .dayHeads { display: grid; align-items: center; min-height: v.$control-height-xs; }
+  .dayHeads > div { display: grid; gap: v.$space-xs; }
+  .dayHeads small { color: s.$ink-muted; font-size: s.$text-xs; line-height: 14px; text-align: center; }
+  .cards article { padding-block: 3px; border: 0; border-radius: 0; background: transparent; }
+  .cards article + article { border-top: 1px solid v.$draft-border; }
+  .teamBand { margin: 0; border-radius: s.$radius-small; }
+  .teamBand strong { writing-mode: horizontal-tb; transform: none; font-size: s.$text-sm; letter-spacing: .04em; }
+  .days { gap: v.$space-xs; }
+  .days > .dayCell { gap: v.$space-xxs; }
+  .days small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .days b { display: flex; align-items: center; justify-content: center; gap: v.$space-xs-plus; min-height: 26px; }
+  .days b:not([data-game]) { background: transparent; color: s.$ink-muted; }
+  .days .opponentLogo { width: 22px; height: 22px; }
+  .opponentAbbr { display: inline; color: s.$ink; font-size: s.$text-sm; font-weight: s.$weight-regular; white-space: nowrap; }
+  // Fixed widths keep Score, GP and OFF in columns down the five rows.
+  .teamMetrics { grid-template-columns: 88px 40px 40px; align-content: center; gap: 0 v.$space-xs-plus; }
+  .teamMetrics .weekScore { grid-column: auto; }
+  .teamMetrics > span { justify-content: flex-start; }
+  .teamMetrics > span small { font-size: s.$text-xs; }
+  .teamMetrics .weekScore b { font-size: s.$text-lg; }
+  .teamMetrics > span:not(.weekScore) b { font-size: s.$text-md; }
+}
+// Desktop header (TJ 2026-12-06): open, the title and dates run up a label strip on the left edge, in the panel-head
+// chrome, so the section loses its title row; the toggle and info glyph share the weekday row's right end, above
+// Score / GP / OFF. Collapsed, the one-line header returns.
+@media (min-width: 1101px) {
+  .contextTitle { min-height: v.$control-height-sm; padding-right: v.$space-xxxl; }
+  .context .contextToolbar { top: 3px; gap: v.$space-xxs; }
+  .context .contextToolbar button { width: 24px; height: 24px; min-height: v.$control-height-xs; }
+  .context[data-open="true"] { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  // vertical-rl turned 180deg reads bottom to top. The turn swaps physical sides: the right radii land on the left.
+  .context[data-open="true"] .contextTitle { flex-direction: column; justify-content: center; gap: v.$space-xxs; min-height: 0; padding: v.$space-sm v.$space-xs-plus; writing-mode: vertical-rl; transform: rotate(180deg); background: v.$draft-surface-raised; border-radius: 0 calc(#{s.$radius-card} - 1px) calc(#{s.$radius-card} - 1px) 0; }
+  .context[data-open="true"] .cards { padding-block: v.$space-xxs v.$space-xs; }
+}
+

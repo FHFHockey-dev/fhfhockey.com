@@ -10,7 +10,7 @@ describe("ForecastPoints", () => {
     const value = screen.getByLabelText("Expected fantasy points: unavailable");
     expect(value.textContent).toBe("—");
     expect(value.getAttribute("data-tier")).toBeNull();
-    expect(value.getAttribute("title")).toContain("weighted stat");
+    expect(value.getAttribute("title")).toBe("No projection for this game.");
     expect(screen.queryByLabelText(/if starts/)).toBeNull();
   });
 
@@ -20,8 +20,8 @@ describe("ForecastPoints", () => {
     const conditional = screen.getByLabelText("Fantasy points if starts: 4.2");
     expect(expected.textContent).toBe("2.3 exp");
     expect(conditional.textContent).toBe("4.2 if GS");
-    expect(expected.getAttribute("title")).toContain("including participation probability");
-    expect(conditional.getAttribute("title")).toContain("conditional on starting");
+    expect(expected.getAttribute("title")).toContain("counting the chance he starts");
+    expect(conditional.getAttribute("title")).toContain("if he starts. Not added to the expected points");
     expect(conditional.getAttribute("data-tier")).toBeNull();
   });
 

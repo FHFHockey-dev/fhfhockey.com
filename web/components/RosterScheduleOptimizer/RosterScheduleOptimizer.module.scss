@@ -29,7 +29,7 @@
 .assignmentBadge { color: s.$warn !important; font-size: s.$text-xs; }
 .itineraryPanel .panelHead > .assignmentBadge { display: inline; }
 .scheduleControlDisclosure { font-size: s.$text-xs; }
-.scheduleControlDisclosure > summary { display: flex; align-items: center; min-height: 32px; cursor: pointer; color: s.$ink-muted; }
+.scheduleControlDisclosure > summary { display: flex; align-items: center; min-height: v.$control-height-sm; cursor: pointer; color: s.$ink-muted; }
 /* An open disclosure takes a full row; ordering it last keeps the legend's info icon on the first line instead of a row of its own. */
 .scheduleControlDisclosure[open] { flex-basis: 100%; overflow-x: auto; order: 1; }
 .scheduleControlDisclosure .dayControls { position: static; }
@@ -38,32 +38,34 @@
 .workspaceFooter .healthStrip { flex: 1; }
 .workspaceFooter > .settings { margin: 0; padding: v.$space-xs; border: v.$border-subtle; border-radius: s.$radius-small; background: v.$draft-surface; }
 .unrankedDisclosure { margin-block: v.$space-xs; color: s.$warn; font-size: s.$text-sm; }
-.unrankedDisclosure summary { min-height: 32px; display: flex; align-items: center; cursor: pointer; }
+.unrankedDisclosure summary { min-height: v.$control-height-sm; display: flex; align-items: center; cursor: pointer; }
 .unrankedDisclosure summary h4 { margin: 0; color: inherit; }
 .workspace button, .workspace input, .workspace select, .workspace textarea { font: inherit; color: s.$ink; background: v.$draft-input; border: 1px solid v.$draft-border; border-radius: s.$radius-small; }
-.workspace button { cursor: pointer; padding: v.$space-xs v.$space-sm; min-height: 32px; }
+.workspace button { cursor: pointer; padding: v.$space-xs v.$space-sm; min-height: v.$control-height-sm; }
 .workspace button:disabled { opacity: .5; cursor: not-allowed; }
 .workspace button:hover:not(:disabled) { border-color: v.$primary-color; }
-.workspace :is(button, input, select, textarea, summary):focus-visible { outline: 2px solid v.$focus-color; outline-offset: 2px; }
-.workspace input, .workspace select, .workspace textarea { min-height: 32px; padding: v.$space-xs v.$space-sm; box-sizing: border-box; }
+.workspace :is(button, input, select, textarea, summary):focus-visible { @include s.focus-ring; }
+.workspace input, .workspace select, .workspace textarea { min-height: v.$control-height-sm; padding: v.$space-xs v.$space-sm; box-sizing: border-box; }
 .workspace textarea { min-height: 56px; resize: vertical; }
 .topbar { position: relative; flex-shrink: 0; padding: v.$space-sm v.$space-md; border: 1px solid v.$draft-border; border-radius: s.$radius-card; background: v.$draft-surface; display: flex; justify-content: space-between; align-items: center; gap: v.$space-md; min-height: 56px; }
 .topbar h1 { margin: 0; color: s.$ink-strong; font-size: clamp(v.$font-size-xl, 2vw, v.$font-size-xxl); font-family: v.$font-family-accent; line-height: 1.2; }
-.topbar p { margin: 2px 0 0; color: s.$ink-muted; font-size: s.$text-md; }
+.topbar p { margin: v.$space-xxs 0 0; color: s.$ink-muted; font-size: s.$text-md; }
 .eyebrow { color: s.$accent; font-size: s.$text-sm; letter-spacing: .08em; text-transform: uppercase; display: block; margin-bottom: v.$space-xs; }
 .actions { display: flex; align-items: center; gap: v.$space-sm; flex-wrap: wrap; font-size: s.$text-sm; color: s.$ink-muted; }
 .controls { display: flex; align-items: flex-end; gap: v.$space-sm; flex-wrap: wrap; padding: v.$space-sm; background: v.$draft-surface; border: 1px solid v.$draft-border; border-radius: s.$radius-card; margin: 0; min-width: 0; }
 .controls label, .settingsGrid label, .field { display: flex; flex-direction: column; gap: v.$space-xs; color: s.$ink-muted; font-size: s.$text-sm; }
 .controls input { max-width: 132px; }
 .controls label:nth-child(2) input { max-width: 105px; }
-.notice { padding: 5px 8px; max-height: 64px; overflow: auto; flex-shrink: 0; border: v.$border-subtle; border-left: 4px solid v.$warning-color; border-radius: 4px s.$radius-small s.$radius-small 4px; background: v.$draft-surface; font-size: s.$text-sm; line-height: 1.4; }
+// No owned team yet: one plain line with the link to connect it, in place of the League ID and Team ID boxes (TJ 2026-12-06).
+.controls .setupNote { align-self: center; margin: 0; color: s.$ink-muted; font-size: s.$text-sm; }
+.controls .setupNote a { color: s.$accent; }
+.notice { padding: 5px v.$space-sm; max-height: 64px; overflow: auto; flex-shrink: 0; border: v.$border-subtle; border-left: 4px solid v.$warning-color; border-radius: v.$radius-xs s.$radius-small s.$radius-small v.$radius-xs; background: v.$draft-surface; font-size: s.$text-sm; line-height: 1.4; }
 .metrics { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: v.$space-sm; }
-.metrics article { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: v.$space-sm v.$space-md; background: v.$draft-surface; border: 1px solid v.$draft-border; border-radius: s.$radius-card; }
+.metrics article { position: relative; min-width: 0; display: flex; flex-direction: column; gap: v.$space-xxs; padding: v.$space-sm v.$space-md; background: v.$draft-surface; border: 1px solid v.$draft-border; border-radius: s.$radius-card; }
 .metrics span { color: s.$ink-muted; letter-spacing: .04em; text-transform: uppercase; font-size: s.$text-sm; }
 .metrics strong { color: s.$ink-strong; font: s.$weight-bold s.$text-xl v.$font-family-numbers; }
 .metrics small { color: s.$ink-muted; font-size: s.$text-sm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .metrics article:first-child small { white-space: normal; overflow: visible; }
-.metricNote { color: s.$ink-muted; font-size: s.$text-sm; font-style: normal; line-height: 1.25; }
 .panels { min-height: 0; flex: 1; display: grid; grid-template-columns: minmax(225px, 22%) minmax(0, 1fr) minmax(245px, 24%); grid-template-rows: minmax(0, 1fr); gap: v.$space-sm; }
 .panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: v.$draft-surface; border: 1px solid v.$draft-border; border-radius: s.$radius-card; overflow: clip; }
 .panelHead { display: flex; align-items: center; justify-content: space-between; gap: v.$space-sm; flex-shrink: 0; min-height: 42px; padding: v.$space-sm; background: v.$draft-surface-raised; border-bottom: 1px solid v.$draft-border; }
@@ -75,10 +77,7 @@
 .candidatePanel { grid-column: 3; grid-row: 1; }
 .candidateViews, .candidateFilters { display: flex; flex-wrap: wrap; gap: v.$space-xs; }
 .candidateViews { margin-bottom: v.$space-sm; }
-// Current Roster: Players and Bench days are tabs; Players shows by default.
-.rosterViews { display: flex; gap: v.$space-xs; margin-bottom: v.$space-xs; }
-.rosterViews button { min-height: 32px; padding: 4px 12px; font-size: s.$text-sm; }
-.rosterViews button[aria-pressed="true"] { @include s.toggle-on; }
+// My Roster: Players and Bench days are tabs; Players shows by default.
 .candidateViews button[aria-pressed="true"] { @include s.toggle-on; }
 .candidateFilters .field { flex: 1 1 90px; min-width: 0; }
 .candidateFilters .field:first-child { flex-basis: 100%; }
@@ -102,15 +101,15 @@
 .rosterRow { flex-wrap: wrap; border-color: v.$draft-border; }
 .rosterRow:nth-child(even) { background: v.$draft-zebra; }
 .rosterRow .playerButton { flex: 1 0 100%; }
-.rosterRow > span { padding: 2px v.$space-xs; border-radius: s.$radius-small; background: v.$draft-surface-raised; }
+.rosterRow > span { padding: v.$space-xxs v.$space-xs; border-radius: s.$radius-small; background: v.$draft-surface-raised; }
 .playerEvidence { flex: 1 0 100%; }
 .rosterContribution { flex: 1 0 100%; min-width: 0; grid-column: 1 / -1; color: s.$ink-muted; font-size: s.$text-sm; font-variant-numeric: tabular-nums; container-type: inline-size; }
-.rosterContribution summary { cursor: pointer; min-height: 40px; padding-block: 4px; }
-.contributionMetrics { display: inline-grid; width: calc(100% - 16px); grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.6fr); gap: 4px; vertical-align: top; }
+.rosterContribution summary { cursor: pointer; min-height: 40px; padding-block: v.$space-xs; }
+.contributionMetrics { display: inline-grid; width: calc(100% - 16px); grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.6fr); gap: v.$space-xs; vertical-align: top; }
 .contributionMetrics > span { min-width: 0; overflow-wrap: anywhere; }
-.contributionMetricLabel { display: block; min-height: 24px; font-size: s.$text-micro; line-height: 12px; }
+.contributionMetricLabel { display: block; min-height: v.$control-height-xs; font-size: s.$text-micro; line-height: 12px; }
 .contributionMetrics strong { display: block; color: s.$ink; font-size: s.$text-xs; line-height: 16px; font-weight: s.$weight-bold; }
-.rosterContribution summary:focus-visible { outline: 2px solid v.$primary-color; outline-offset: 2px; }
+.rosterContribution summary:focus-visible { @include s.focus-ring; }
 @container (max-width: 220px) { .contributionMetrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .contributionMetricLabel { min-height: 12px; } }
 .rosterContribution p { margin-block: v.$space-xs; }
 .rosterContribution ul { margin-block: v.$space-xs; padding-left: v.$space-sm; overflow-wrap: anywhere; }
@@ -167,7 +166,8 @@
 .lineup > div { padding: v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-input; }
 .lineup span { display: block; }
 .ruleFields { display: grid; gap: v.$space-sm; padding-top: v.$space-sm; }
-.ruleFields h4, .statEditor h4 { margin: v.$space-sm 0 0; color: s.$accent; text-transform: uppercase; }
+// Rule subheads sit under the roster panel's h2, so they are h3 (no skipped level); the matchup editor's stay h4.
+.ruleFields h3, .statEditor h4 { margin: v.$space-sm 0 0; color: s.$accent; text-transform: uppercase; }
 .ruleFields label, .ruleRow label { display: flex; flex-direction: column; gap: v.$space-xs; color: s.$ink-muted; font-size: s.$text-sm; }
 .ruleFields > label { max-width: 100%; }
 .ruleRow { display: flex; align-items: flex-end; gap: v.$space-xs; flex-wrap: wrap; border-bottom: v.$border-subtle; padding-bottom: v.$space-xs; }
@@ -181,6 +181,9 @@
 .sensitivity > div { display: flex; justify-content: space-between; gap: v.$space-sm; padding: v.$space-xs 0; border-bottom: v.$border-subtle; }
 .limitation, .evidence { font-size: s.$text-sm; color: s.$ink-muted; }
 .detail { display: grid; gap: v.$space-xs; padding: v.$space-sm; border-left: 4px solid v.$primary-color; background: v.$background-header; }
+// The selected candidate's projection, Net Pts and Net AGP (the card shows only one; TJ 2026-12-06).
+.detailMetricsSlot:empty { display: none; }
+.detail .detailMetrics { margin: 0; color: s.$ink; font-variant-numeric: tabular-nums; }
 .formChip { color: s.$warn; font-size: s.$text-sm; }
 .demandHint { color: s.$warn; font-size: s.$text-sm; }
 .alternative { align-items: flex-start; padding: v.$space-sm; margin: v.$space-sm 0; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-surface-raised; }
@@ -200,11 +203,18 @@
 .workspace :is(input, select, textarea) { color-scheme: dark; }
 .workspace input[type="checkbox"] { accent-color: v.$primary-color; }
 .workspace * { scrollbar-width: thin; scrollbar-color: v.$color-neutral-400 v.$draft-surface; }
-.panelHead .panelNumber { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: s.$radius-small; background: v.$draft-input; color: s.$accent; font-family: v.$font-family-numbers; font-size: s.$text-sm; }
 .dataHealth { flex-shrink: 0; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-surface; font-size: s.$text-sm; }
 .dataHealth summary { cursor: pointer; padding: v.$space-xs v.$space-sm; color: s.$warn; }
 .dataHealth summary span { margin-left: v.$space-sm; color: s.$ink-muted; }
 .dataHealth ul { margin: 0; padding: v.$space-sm v.$space-lg; max-height: 112px; overflow: auto; color: s.$ink-muted; line-height: 1.5; border-top: 1px solid v.$draft-border; }
+// The setup checklist has four fixed rows: show them all instead of scrolling the last one out of sight.
+.dataHealth.checklist ul { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: v.$space-xs v.$space-sm; max-height: none; overflow: visible; padding-inline: v.$space-sm; list-style: none; }
+// Each row's button sits in one right-hand column (TJ 2026-12-06), so the words wrap evenly beside it.
+.dataHealth.checklist li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+// Lighter link buttons (TJ 2026-12-06): blue words and a chevron, no box; 24px tall for the minimum target size.
+.workspace .dataHealth.checklist li > button { justify-self: end; min-height: v.$control-height-xs; padding: 0; border: 0; background: transparent; color: s.$accent; white-space: nowrap; }
+.workspace .dataHealth.checklist li > button:hover:not(:disabled) { background: transparent; text-decoration: underline; }
+.workspace .dataHealth.checklist li > button::after { content: " ›" / ""; }
 .viewSwitch { display: flex; flex-shrink: 0; gap: v.$space-xs; padding: v.$space-sm; border-bottom: 1px solid v.$draft-border; font-size: s.$text-md; }
 .viewSwitch button[aria-pressed="true"] { @include s.toggle-on; border-color: v.$primary-color; }
 .mobileTabs { display: none; }
@@ -212,11 +222,11 @@
 // Native borders use the shared width/radius so the content-facing edge stays straight.
 .healthStrip { display: flex; flex-direction: column; gap: v.$space-xs; flex-shrink: 0; }
 .healthStrip > details { flex: 1; min-width: 0; }
-.lineupBody { display: flex; flex-direction: column; overflow: hidden; padding: 4px; }
+.lineupBody { display: flex; flex-direction: column; overflow: hidden; padding: v.$space-xs; }
 .compactSchedule { --schedule-columns: minmax(135px, 2fr) repeat(7, minmax(38px, 1fr)) repeat(3, 30px) 40px; --day-control-height: 32px; --position-band-width: 28px; display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .dayControls { display: grid; grid-template-columns: var(--schedule-columns); align-items: center; min-width: 610px; height: var(--day-control-height); position: sticky; top: -3px; z-index: 5; padding-inline: var(--position-band-width) 1px; box-sizing: border-box; background: v.$draft-surface; font-size: s.$text-sm; }
-.dayNavigation { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
-.dayNavigation button { padding-inline: 4px; }
+.dayNavigation { display: flex; align-items: center; justify-content: space-between; gap: v.$space-xs; min-width: 0; }
+.dayNavigation button { padding-inline: v.$space-xs; }
 .dayControls output { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .daySlider { padding-inline: calc(100% / (var(--slider-day-count) * 2) - 8px); }
 .daySlider input { appearance: none; display: block; width: 100%; height: var(--day-control-height); min-width: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; accent-color: v.$primary-color; }
@@ -224,7 +234,7 @@
 .daySlider input::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border: 0; border-radius: 50%; background: v.$primary-color; }
 .daySlider input::-moz-range-track { height: 4px; border: 0; border-radius: s.$radius-round; background: v.$draft-border; }
 .daySlider input::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: v.$primary-color; }
-.daySummary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 3px 6px; flex-shrink: 0; border-block: 1px solid v.$draft-border; margin: 2px 3px 1px; font-size: s.$text-xs; font-variant-numeric: tabular-nums; }
+.daySummary { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs 12px; padding: 3px v.$space-xs-plus; flex-shrink: 0; border-block: 1px solid v.$draft-border; margin: v.$space-xxs 3px 1px; font-size: s.$text-xs; font-variant-numeric: tabular-nums; }
 .daySummary > div { display: flex; align-items: baseline; gap: 5px; }
 .daySummary span { color: s.$ink-muted; }
 .daySummary strong { font-weight: s.$weight-bold; }
@@ -234,30 +244,30 @@
 .compactTable thead { display: block; position: sticky; top: calc(var(--day-control-height) - 3px); z-index: 4; background: v.$draft-surface; }
 .compactTable tr { display: grid; grid-template-columns: var(--schedule-columns); align-items: center; }
 .compactTable thead tr { padding-inline: var(--position-band-width) 1px; box-sizing: border-box; }
-.compactTable th, .compactTable td { min-width: 0; text-align: center; padding: 0 2px; }
+.compactTable th, .compactTable td { min-width: 0; text-align: center; padding: 0 v.$space-xxs; }
 .compactTable thead th { font-weight: s.$weight-regular; font-size: s.$text-micro; }
 .compactTable thead th:first-child { text-align: left; padding-left: 10px; }
-.compactTable thead button { width: 100%; min-height: 40px; padding: 2px; border: 0; border-radius: 0; background: transparent; font-size: inherit; white-space: normal; line-height: 12px; }
+.compactTable thead button { width: 100%; min-height: 40px; padding: v.$space-xxs; border: 0; border-radius: 0; background: transparent; font-size: inherit; white-space: normal; line-height: 12px; }
 .compactTable thead button > span, .compactTable thead button > small { display: block; }
 .compactTable thead button > span:first-child { text-transform: uppercase; font-weight: s.$weight-bold; }
 .compactTable thead button > small { color: s.$ink-muted; font-size: s.$text-micro; }
 .compactTable thead button:focus-visible { outline-offset: -2px; }
-.positionGroup { --position-color: #{v.$color-neutral-400}; --bench-control-width: 76px; --position-surface: color-mix(in srgb, var(--position-color) 7%, #{v.$draft-surface}); display: block; position: relative; border: 1px solid var(--position-color, #{v.$primary-color}); border-left-width: var(--position-band-width); border-radius: s.$radius-card; margin: 2px 0; background: var(--position-surface); }
+.positionGroup { --position-color: #{v.$color-neutral-400}; --bench-control-width: 76px; --position-surface: color-mix(in srgb, var(--position-color) 7%, #{v.$draft-surface}); display: block; position: relative; border: 1px solid var(--position-color, #{v.$primary-color}); border-left-width: var(--position-band-width); border-radius: s.$radius-card; margin: v.$space-xxs 0; background: var(--position-surface); }
 .compactTable .positionLabel { position: absolute; inset-block: 0; left: calc(-1 * var(--position-band-width)); width: var(--position-band-width); padding: 0; display: flex; align-items: center; justify-content: center; color: s.$on-accent; font-size: s.$text-sm; font-weight: s.$weight-bold; line-height: 14px; white-space: nowrap; }
 .positionGroup:is([data-position="UTIL"], [data-position="BENCH"]) .positionLabel > span { transform: rotate(-90deg); }
-.positionGroup[data-position="BENCH"][data-bench-open="false"] { min-height: 44px; }
+.positionGroup[data-position="BENCH"][data-bench-open="false"] { min-height: v.$touch-target-min; }
 .positionGroup tr[data-compact-row] { height: clamp(28px, var(--schedule-row-height, 32px), 48px); }
 .positionGroup tr[hidden] { display: none; }
 .positionGroup tr[data-compact-row] + tr[data-compact-row] { border-top: 1px solid v.$draft-border; }
-.positionGroup th[scope="row"] { display: flex; align-items: center; gap: 4px; height: 100%; padding-left: 5px; position: sticky; left: 0; z-index: 1; background: var(--position-surface); font-weight: s.$weight-regular; }
-.schedulePlayer { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; height: 100%; min-height: 0 !important; border: 0 !important; background: transparent !important; padding: 0 2px !important; text-align: left; }
+.positionGroup th[scope="row"] { display: flex; align-items: center; gap: v.$space-xs; height: 100%; padding-left: 5px; position: sticky; left: 0; z-index: 1; background: var(--position-surface); font-weight: s.$weight-regular; }
+.schedulePlayer { display: flex; align-items: center; gap: v.$space-xs; flex: 1; min-width: 0; height: 100%; min-height: 0 !important; border: 0 !important; background: transparent !important; padding: 0 v.$space-xxs !important; text-align: left; }
 .schedulePlayer img { flex-shrink: 0; object-fit: contain; }
 .schedulePlayer > span:not(.scheduleSrOnly) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scheduleSrOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .rowStatus { color: s.$ink-muted; font-size: s.$text-micro; }
 .plannedChange { color: s.$ink-muted; font-size: s.$text-micro; }
 .positionGroup td { line-height: 18px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.chosenDay { background: rgba(v.$primary-color, .12) !important; box-shadow: inset 0 0 0 1px rgba(v.$primary-color, .4); }
+.chosenDay { background: v.$button-tint !important; box-shadow: inset 0 0 0 1px rgba(v.$primary-color, .4); }
 .elapsedDay { color: s.$ink-muted; }
 // Plan-from slider row: sticks above the day headers, stops over the seven day columns; earlier days are greyed.
 .planFromControls .planFromLabel { color: s.$ink-muted; font-size: s.$text-micro; text-transform: uppercase; letter-spacing: .04em; }
@@ -267,21 +277,21 @@
 .fantasyAssigned { font-weight: s.$weight-bold; text-decoration: underline; text-underline-offset: 3px; }
 .benchHeading { display: block !important; height: 0; }
 .benchHeading th { display: block; position: sticky; left: 5px; z-index: 2; width: var(--bench-control-width); height: 0; padding: 0; }
-.benchHeading button { display: flex; align-items: center; justify-content: center; gap: 4px; height: clamp(28px, var(--schedule-row-height, 32px), 48px); width: var(--bench-control-width); min-height: 0; padding: 0 4px; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: var(--position-surface); color: s.$ink; font-size: s.$text-xs; font-weight: s.$weight-bold; line-height: 14px; }
+.benchHeading button { display: flex; align-items: center; justify-content: center; gap: v.$space-xs; height: clamp(28px, var(--schedule-row-height, 32px), 48px); width: var(--bench-control-width); min-height: 0; padding: 0 v.$space-xs; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: var(--position-surface); color: s.$ink; font-size: s.$text-xs; font-weight: s.$weight-bold; line-height: 14px; }
 .benchHeading button > span { white-space: nowrap; }
 .benchHeading + tr th[scope="row"] { padding-inline-start: calc(var(--bench-control-width) + 5px); }
 .positionGroup[data-bench-open="false"] .benchHeading button { height: 44px; }
-.benchHeading button:focus-visible { outline: 2px solid v.$text-primary; outline-offset: -2px; }
-.countChip { display: inline-block; min-width: 18px; border-radius: s.$radius-round; padding: 0 4px; background: v.$draft-input; font-variant-numeric: tabular-nums; }
+.benchHeading button:focus-visible { @include s.focus-ring(-2px); }
+.countChip { display: inline-block; min-width: 18px; border-radius: s.$radius-round; padding: 0 v.$space-xs; background: v.$draft-input; font-variant-numeric: tabular-nums; }
 .planDetails { flex-shrink: 0; font-size: s.$text-xs; }
-.planDetails > summary { min-height: 26px; padding: 4px; cursor: pointer; color: s.$ink-muted; }
+.planDetails > summary { min-height: 26px; padding: v.$space-xs; cursor: pointer; color: s.$ink-muted; }
 .planDetails[open] { overflow: auto; max-height: 50%; }
 @media (min-width: 1101px) {
-  .workspace { gap: 4px; padding: 4px; }
-  .topbar { min-height: 38px; padding: 3px 8px; }
+  .workspace { gap: v.$space-xs; padding: v.$space-xs; }
+  .topbar { min-height: 38px; padding: 3px v.$space-sm; }
   .eyebrow { display: none; }
   .topbar h1 { font: s.$weight-bold #{s.$text-xl}/1.2 v.$font-family-primary; letter-spacing: .02em; text-transform: uppercase; }
-  .mobileSetupToggle { display: block; min-height: 32px !important; font-size: s.$text-xs !important; }
+  .mobileSetupToggle { display: block; min-height: v.$control-height-sm !important; font-size: s.$text-xs !important; }
   .controls { display: none; }
   .controls.controlsExpanded { display: flex; }
   .metrics article { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0; padding: 3px 7px; }
@@ -289,19 +299,19 @@
   .metrics strong { font: s.$weight-bold #{s.$text-xl}/1.15 v.$font-family-primary; font-variant-numeric: tabular-nums; }
   .metrics small { grid-column: 1 / -1; font-size: s.$text-micro; line-height: 12px; }
   .metrics article:first-child small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .panelHead { min-height: 32px; padding: 4px 8px; }
+  .panelHead { min-height: v.$control-height-sm; padding: v.$space-xs v.$space-sm; }
   .viewSwitch { padding: 3px 5px; font-size: s.$text-xs; }
-  .viewSwitch button { min-height: 28px; padding: 2px 6px; }
+  .viewSwitch button { min-height: 28px; padding: v.$space-xxs v.$space-xs-plus; }
   .itineraryPanel .panelHead > span { display: none; }
   .itineraryPanel .viewSwitch { border: 0; padding: 0; margin-left: auto; }
   .panelHead h2 { letter-spacing: .035em; }
   .rosterRow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto 26px; padding-block: 5px; }
   .rosterRow .playerButton, .rosterRow .playerEvidence { grid-column: 1 / -1; }
-  .rosterRow .playerButton { padding: 2px 0; min-height: 30px; }
+  .rosterRow .playerButton { padding: v.$space-xxs 0; min-height: 30px; }
   .rosterRow select { width: 100%; min-width: 0; padding-inline: 3px; }
   .rosterRow .currentSlot { font-size: s.$text-xs; }
   .rosterRow > button[aria-label] { padding-inline: 0; }
-  .rosterRow .check { gap: 2px; }
+  .rosterRow .check { gap: v.$space-xxs; }
   .playerEvidence { padding-top: 1px; }
 }
 @media (max-width: 1100px) {
@@ -312,8 +322,8 @@
   .compactSchedule { --day-control-height: 44px; min-height: 55dvh; }
   .compactScroll { max-height: 65dvh; }
   .compactTable, .dayControls { min-width: 650px; }
-  .compactTable thead button, .dayControls button, .benchHeading button { min-height: 44px; }
-  .daySummary { gap: 5px 12px; padding-block: 6px; }
+  .compactTable thead button, .dayControls button, .benchHeading button { min-height: v.$touch-target-min; }
+  .daySummary { gap: 5px 12px; padding-block: v.$space-xs-plus; }
   .positionGroup tr[data-compact-row] { height: 44px; }
   .planDetails[open] { max-height: none; }
 }
@@ -322,19 +332,19 @@
   .workspace { min-height: calc(100dvh - 76px); height: auto; padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
   .topbar { align-items: start; flex-direction: column; }
   .topbar h1 { font: s.$weight-bold #{s.$text-xl}/1.15 v.$font-family-primary; letter-spacing: .02em; }
-  .topbar { gap: 8px; }
-  .actions { gap: 6px; }
-  .mobileSetupToggle { display: block; text-align: left; min-height: 44px !important; }
+  .topbar { gap: v.$space-sm; }
+  .actions { gap: v.$space-xs-plus; }
+  .mobileSetupToggle { display: block; text-align: left; min-height: v.$touch-target-min !important; }
   .controls { display: none; }
   .controlsExpanded { display: flex; }
   .metrics { display: flex; overflow-x: auto; scroll-snap-type: x proximity; }
-  .metrics article { flex: 0 0 150px; scroll-snap-align: start; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 5px 8px; }
+  .metrics article { flex: 0 0 150px; scroll-snap-align: start; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 5px v.$space-sm; }
   .metrics span { font-size: s.$text-micro; }
   .metrics strong { font: s.$weight-bold #{s.$text-xl}/1.2 v.$font-family-primary; font-variant-numeric: tabular-nums; }
   .metrics small { grid-column: 1 / -1; font-size: s.$text-micro; line-height: 13px; }
   .dataHealth summary { line-height: 14px; }
   .mobileTabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: v.$space-xs; position: sticky; top: 56px; z-index: 5; padding: v.$space-xs 0; background: v.$background-dark; }
-  .mobileTabs button { min-height: 44px; }
+  .mobileTabs button { min-height: v.$touch-target-min; }
   .panels { display: block; flex: none; }
   .panel { display: none; min-height: 55dvh; }
   .panel.mobileActive { display: flex; }
@@ -350,7 +360,7 @@ details.alternative summary { cursor: pointer; color: s.$ink; }
 details.alternative button { display: block; width: 100%; text-align: left; margin-top: v.$space-xs; }
 details.alternative .candidateRow { flex-direction: row; }
 details.alternative .candidateRow button { width: auto; }
-@media (max-width: 640px) { .candidateViews button, .candidateFilters :is(input, select), .candidateRow button { min-height: 44px; } }
+@media (max-width: 640px) { .candidateViews button, .candidateFilters :is(input, select), .candidateRow button { min-height: v.$touch-target-min; } }
 @media (max-width: 640px) { .weekNav { width: 100%; } .weekNav label { min-width: 0; } .weekNav select { max-width: 100%; } }
 
 // Dense dashboard presentation uses the existing DraftDashboard control and surface tokens.
@@ -410,9 +420,10 @@ details.alternative .candidateRow button { width: auto; }
   .topbar::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; border-radius: s.$radius-card 0 0 s.$radius-card; background: v.$primary-color; pointer-events: none; }
 }
 @media (max-width: 1100px) {
-  .rosterColumns, .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1fr) minmax(120px, 1.15fr) 44px 44px; }
-  .rosterRow[data-dense-roster] .playerButton, .rosterRow[data-dense-roster] .rosterContribution summary, .rosterManagement > summary, .rosterProtection { min-height: 44px; }
-  .rosterEntryTools > summary, .candidateFilterDetails > summary, .candidateSort select { min-height: 44px; }
+  // The numbers keep the desktop's fixed 112px (TJ 2026-12-06), so names get the rest of the row instead of truncating.
+  .rosterColumns, .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1fr) 112px 44px 44px; }
+  .rosterRow[data-dense-roster] .playerButton, .rosterRow[data-dense-roster] .rosterContribution summary, .rosterManagement > summary, .rosterProtection { min-height: v.$touch-target-min; }
+  .rosterEntryTools > summary, .candidateFilterDetails > summary, .candidateSort select { min-height: v.$touch-target-min; }
   .rosterManagement > summary, .candidateFilterDetails > summary { min-width: 44px; }
   .rosterColumns > div { font-size: s.$text-micro; }
   .metrics article { flex-basis: 180px; }
@@ -432,7 +443,7 @@ details.alternative .candidateRow button { width: auto; }
 // The reference keeps the week summary inside the primary workspace.
 .healthStrip { flex-direction: row; gap: v.$space-sm; }
 .healthStrip .dataHealth { flex: 1; }
-.statusRail .notice { padding: 3px 6px; border-left-width: 2px; border-radius: 2px s.$radius-small s.$radius-small 2px; } // left radius matches the 2px rule (no toenail)
+.statusRail .notice { padding: 3px v.$space-xs-plus; border-left-width: 2px; border-radius: 2px s.$radius-small s.$radius-small 2px; } // left radius matches the 2px rule (no toenail)
 .statusRail .notice[hidden] { display: none; }
 .summaryFoot[hidden] { display: none; }
 // Failures (save or refresh) take a red rule so they read apart from routine status.
@@ -447,13 +458,13 @@ details.alternative .candidateRow button { width: auto; }
   .topbar > .actions { gap: v.$space-xs; }
   .itineraryPanel { border-color: v.$primary-color; }
   .weekSummary .metrics article { grid-template-columns: minmax(0, 1fr) auto; padding: v.$space-xs v.$space-sm; }
-  .weekSummary .metrics article:nth-child(n + 4) { padding: 2px v.$space-xs; }
-  .weekSummary .metrics article:nth-child(n + 4) .metricLabel { min-height: 24px; }
-  .weekSummary .metrics article:nth-child(n + 4) .metricLabel button { width: 24px; height: 24px; min-height: 24px; }
+  .weekSummary .metrics article:nth-child(n + 4) { padding: v.$space-xxs v.$space-xs; }
+  .weekSummary .metrics article:nth-child(n + 4) .metricLabel { min-height: v.$control-height-xs; }
+  .weekSummary .metrics article:nth-child(n + 4) .metricLabel button { width: 24px; height: 24px; min-height: v.$control-height-xs; }
   .weekSummary .metrics article:nth-child(n + 4) .metricLabel button { position: relative; }
   .weekSummary .metrics article:nth-child(n + 4) .metricLabel button::after { content: ""; position: absolute; inset: -8px; }
   .rosterColumns, .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1.4fr) minmax(128px, 1fr) 46px 28px; }
-  .rosterRow[data-dense-roster] .playerButton, .rosterRow[data-dense-roster] .rosterContribution summary, .rosterProtection, .rosterManagement > summary { min-height: 32px; }
+  .rosterRow[data-dense-roster] .playerButton, .rosterRow[data-dense-roster] .rosterContribution summary, .rosterProtection, .rosterManagement > summary { min-height: v.$control-height-sm; }
   .itineraryPanel .panelHead { flex-wrap: wrap; }
   .itineraryPanel .panelHead h2 { white-space: nowrap; }
 }
@@ -466,7 +477,7 @@ details.alternative .candidateRow button { width: auto; }
   .controlPlane.commandPlaneExpanded > .commandControl { display: block; }
   .controlPlane.commandPlaneExpanded > .commandSearch { display: flex; }
   .controlPlane .commandActions { grid-column: 1 / -1; }
-  .commandActions button { min-height: 44px; }
+  .commandActions button { min-height: v.$touch-target-min; }
   .statusRail { align-items: stretch; }
   .statusRail .notice { flex: 1 1 100%; }
   .healthStrip { flex-direction: column; }
@@ -475,25 +486,26 @@ details.alternative .candidateRow button { width: auto; }
   .weekSummary .metrics { display: flex; }
   .weekSummary .metrics article { flex: 0 0 160px; }
   .weekSummary .metrics article:nth-child(n + 4) { flex-basis: 160px; }
-  .unrankedDisclosure summary { min-height: 44px; }
-  .scheduleControlDisclosure > summary { min-height: 44px; }
+  .unrankedDisclosure summary { min-height: v.$touch-target-min; }
+  .scheduleControlDisclosure > summary { min-height: v.$touch-target-min; }
 }
 
 // At the shared header's desktop boundary, keep workspace tabs below its68px frame.
 @media (min-width: 1100px) and (max-width: 1100px) { .mobileTabs { top: 68px; } }
 
 // Visual pass (2026-10-19): one plain status line per real issue, three summary cards, no inline evidence prose.
-.topbar .subtitle { margin: 2px 0 0; color: s.$ink-muted; font-size: s.$text-md; }
+.topbar .subtitle { margin: v.$space-xxs 0 0; color: s.$ink-muted; font-size: s.$text-md; }
 .updatedAt { color: s.$ink-muted; font-size: s.$text-sm; white-space: nowrap; }
 .panelHead .panelSub { flex: 1; min-width: 0; color: s.$ink-muted; font-size: s.$text-sm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .panelHead .viewSwitch { padding: 0; border-bottom: 0; }
 // The page's main action is the house button (fhfh-styles §9.4): blue text on the 12% tint, 2px ring, no gradient. The old
 // gradient never painted: `.workspace button` outranked it.
 // On the lighter panel head the 12% tint gave 4.45:1; an opaque 12% mix over the darker surface keeps it above 4.5:1.
+// The house button written out (not s.house-button): its fill is opaque so it stays solid over the rows it floats above.
 .workspace .optimizeButton { border: 2px solid v.$primary-color; background: color-mix(in srgb, #{v.$primary-color} 12%, #{v.$draft-surface}); color: v.$primary-color; font-weight: s.$weight-bold; white-space: nowrap; }
 .workspace .optimizeButton:hover:not(:disabled) { border-color: v.$primary-color; background: v.$button-tint-hover; }
 .workspace .optimizeButton[aria-pressed="true"] { @include s.toggle-on; }
-.goalieChip { padding: 2px 8px; border: 1px solid v.$success-color; border-radius: s.$radius-round; background: transparent; color: s.$good; font: s.$weight-bold s.$text-sm v.$font-family-numbers; white-space: nowrap; }
+.goalieChip { padding: v.$space-xxs v.$space-sm; border: 1px solid v.$success-color; border-radius: s.$radius-round; background: transparent; color: s.$good; font: s.$weight-bold s.$text-sm v.$font-family-numbers; white-space: nowrap; }
 .timingPrompt { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs; margin: 0; padding: v.$space-xs v.$space-sm; border-bottom: 1px solid v.$draft-border; color: s.$ink; font-size: s.$text-sm; }
 .weekSummary .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.25fr); gap: v.$space-xs; }
 .weekSummary .metrics article, .weekSummary .metrics article:nth-child(n + 4) { grid-column: auto; padding: v.$space-xs v.$space-sm; }
@@ -501,67 +513,69 @@ details.alternative .candidateRow button { width: auto; }
 .weekSummary .metrics article:nth-child(1) { --position-color: #{v.$warning-color}; }
 .weekSummary .metrics article:nth-child(2) { --position-color: #{v.$color-coral-500}; }
 .weekSummary .metrics article:nth-child(3) { --position-color: #{v.$success-color}; }
-.comparison { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; padding: v.$space-xs v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-card; background: v.$draft-surface; font-size: s.$text-sm; }
+.comparison { display: flex; flex-direction: column; justify-content: center; gap: v.$space-xxs; min-width: 0; padding: v.$space-xs v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-card; background: v.$draft-surface; font-size: s.$text-sm; }
 .comparison > span { color: s.$ink-muted; text-transform: uppercase; letter-spacing: .04em; }
-.comparison p { display: flex; justify-content: space-between; gap: v.$space-sm; margin: 0; padding: 2px 6px; border: 1px solid transparent; border-radius: s.$radius-small; color: s.$ink-muted; }
+.comparison p { display: flex; justify-content: space-between; gap: v.$space-sm; margin: 0; padding: v.$space-xxs v.$space-xs-plus; border: 1px solid transparent; border-radius: s.$radius-small; color: s.$ink-muted; }
 .comparison p[data-selected="true"] { border-color: v.$primary-color; color: s.$ink; }
 .comparison b { color: s.$ink-strong; font-family: v.$font-family-numbers; font-weight: s.$weight-bold; white-space: nowrap; }
-.dropChip, .reserveChip { margin-left: 6px; padding: 0 5px; border-radius: s.$radius-small; font: normal s.$weight-bold s.$text-micro v.$font-family-primary; letter-spacing: .04em; vertical-align: middle; }
+.dropChip, .reserveChip { margin-left: v.$space-xs-plus; padding: 0 5px; border-radius: s.$radius-small; font: normal s.$weight-bold s.$text-micro v.$font-family-primary; letter-spacing: .04em; vertical-align: middle; }
 .dropChip { background: v.$color-coral-500; color: s.$on-accent; }
-.unprojectedChip { margin-left: 6px; padding: 0 5px; border: v.$border-subtle; border-radius: s.$radius-small; color: s.$ink-muted; font: normal s.$weight-bold s.$text-micro v.$font-family-primary; letter-spacing: .04em; vertical-align: middle; }
-.dropNotice { grid-column: 1 / -1; padding-block: 2px; color: s.$ink-muted; font-size: s.$text-sm; }
+.unprojectedChip { margin-left: v.$space-xs-plus; padding: 0 5px; border: v.$border-subtle; border-radius: s.$radius-small; color: s.$ink-muted; font: normal s.$weight-bold s.$text-micro v.$font-family-primary; letter-spacing: .04em; vertical-align: middle; }
+.dropNotice { grid-column: 1 / -1; padding-block: v.$space-xxs; color: s.$ink-muted; font-size: s.$text-sm; }
 .reserveChip { border: 1px solid v.$text-secondary; color: s.$ink-muted; }
 // Second roster line: team and positions, then the chips, which wrap below rather than being cut off.
 .playerButton .playerMeta { display: flex; flex-wrap: wrap; align-items: center; row-gap: 1px; max-width: 100%; min-width: 0; }
 .playerMeta > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .playerChips { display: inline-flex; flex: none; align-items: center; }
 .playerChips:empty { display: none; }
-.playerChips > em { margin-left: 4px; padding: 0 4px; line-height: 13px; }
+.playerChips > em { margin-left: v.$space-xs; padding: 0 v.$space-xs; line-height: 13px; }
 // Ownership caution on a suggested drop: a small marker beside DROP; the full sentence is its tooltip.
-.dropCaution { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-left: 4px; border: 1px solid currentColor; border-radius: 50%; color: s.$ink-muted; font: s.$weight-bold #{s.$text-micro}/1 v.$font-family-primary; vertical-align: middle; cursor: help; }
+.dropCaution { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-left: v.$space-xs; border: 1px solid currentColor; border-radius: 50%; color: s.$ink-muted; font: s.$weight-bold #{s.$text-micro}/1 v.$font-family-primary; vertical-align: middle; cursor: help; }
 .dropCaution[data-caution="high_demand"] { color: s.$warn; }
 .moreTools { flex: 1; min-width: 0; }
 .moreTools > summary { cursor: pointer; color: s.$ink-muted; font-size: s.$text-sm; }
 .moreTools[open] { display: flex; flex-direction: column; gap: v.$space-xs; }
 @media (max-width: 900px) { .weekSummary .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 // Give the week grid room for seven days: a narrower roster column, the grid in the middle.
-// The one desktop split: the roster takes the week grid's spare width so player names read in full at 1440 (TJ 2026-11-23).
-@media (min-width: 1101px) { .panels { grid-template-columns: minmax(340px, 27%) minmax(0, 1fr) minmax(300px, 24%); } }
+// The one desktop split: roster : week : candidates run 1:2:1 (TJ 2026-12-06, replacing the 27% roster of 2026-11-23);
+// the side panels keep a 300px floor for their rows.
+@media (min-width: 1101px) { .panels { grid-template-columns: minmax(300px, 1fr) minmax(0, 2fr) minmax(300px, 1fr); } }
 
 // One command bar (2026-10-19): title, provider, week, search, status, actions and a settings menu in a single row,
 // so the panels below get the height. Notices sit on one line and open as an overlay on hover or keyboard focus.
 // A true 4px left rule (TJ 2026-11-23), not a ::before rail; its left radius equals the rule (fhfh-styles §2.7 variant).
-.navBar { position: relative; z-index: 20; flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-sm; min-height: 44px; padding: 4px v.$space-sm 4px 14px; border: 1px solid v.$draft-border; border-left: 4px solid v.$primary-color; border-radius: 4px s.$radius-card s.$radius-card 4px; background: v.$draft-surface; }
+.navBar { position: relative; z-index: 20; flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-sm; min-height: v.$touch-target-min; padding: v.$space-xs v.$space-sm v.$space-xs 14px; border: 1px solid v.$draft-border; border-left: 4px solid v.$primary-color; border-radius: v.$radius-xs s.$radius-card s.$radius-card v.$radius-xs; background: v.$draft-surface; }
 .navTitle { margin: 0; flex-shrink: 0; color: s.$ink-strong; font: 400 #{s.$text-lg}/1 v.$font-family-accent; /* Train One has one weight */ letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
-.navBar .providerControl { flex-shrink: 0; gap: 6px; min-height: 32px; padding: 2px 8px; /* even sides (TJ 2026-11-23) */ border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-input; text-align: left; }
+.navBar .providerControl { flex-shrink: 0; gap: v.$space-xs-plus; min-height: v.$control-height-sm; padding: v.$space-xxs v.$space-sm; /* even sides (TJ 2026-11-23) */ border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-input; text-align: left; }
 .navBar .providerMark { width: 26px; height: 26px; font-size: s.$text-sm; }
 .navBar .providerControl strong { font-size: s.$text-sm; line-height: 1.15; }
 .navBar .providerControl small { margin-top: 0; font-size: s.$text-micro; line-height: 1.15; white-space: nowrap; }
-.navWeek { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.navWeek button { min-height: 30px; padding: 2px 8px; white-space: nowrap; font-size: s.$text-sm; }
-.navBar .commandSearch { flex: 0 1 210px; min-width: 120px; padding: 0; border: 0; background: none; }
+.navWeek { display: flex; align-items: center; gap: v.$space-xs; flex-shrink: 0; }
+.navWeek button { min-height: 30px; padding: v.$space-xxs v.$space-sm; white-space: nowrap; font-size: s.$text-sm; }
+.navBar .commandSearch { flex: 0 1 180px; min-width: 120px; padding: 0; border: 0; background: none; }
 .navBar .commandSearch input { height: 30px; font-size: s.$text-sm; }
 .navStatus { position: relative; flex: 1 1 auto; min-width: 90px; height: 30px; }
-.navStatus > .statusRail { position: absolute; inset: 0 0 auto 0; z-index: 25; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-height: 30px; overflow: hidden; padding: 2px; border: 1px solid transparent; border-radius: s.$radius-small; }
+.navStatus > .statusRail { position: absolute; inset: 0 0 auto 0; z-index: 25; display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs; max-height: 30px; overflow: hidden; padding: v.$space-xxs; border: 1px solid transparent; border-radius: s.$radius-small; }
 .navStatus:hover > .statusRail, .navStatus:focus-within > .statusRail { max-height: 60vh; overflow: auto; padding: v.$space-xs; border-color: v.$draft-border; background: v.$draft-surface-raised; box-shadow: v.$shadow-panel; }
 .navStatus .notice, .navStatus .dataHealth { max-width: 100%; }
 .navStatus .notice { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: none; }
 // A caret says the one-line rail holds more; hover or keyboard focus expands it.
 .navStatus > .statusRail { padding-right: 20px; }
-.navStatus > .statusRail:focus-visible { outline: 2px solid v.$primary-color; outline-offset: 1px; }
-.navStatus:has(.statusRail > :not([hidden]))::after { content: "▾"; position: absolute; top: 15px; right: 6px; z-index: 26; transform: translateY(-50%); color: s.$ink-muted; font-size: s.$text-sm; line-height: 1; pointer-events: none; }
+.navStatus > .statusRail:focus-visible { @include s.focus-ring(1px); }
+// Toasts are fixed to the screen edge, so they never fill the status row; only other messages count here.
+.navStatus:has(.statusRail > :not([hidden], .toastSlot))::after { content: "▾"; position: absolute; top: 15px; right: 6px; z-index: 26; transform: translateY(-50%); color: s.$ink-muted; font-size: s.$text-sm; line-height: 1; pointer-events: none; }
 .navStatus:hover::after, .navStatus:focus-within::after { display: none; }
 .navStatus:hover .notice, .navStatus:focus-within .notice { white-space: normal; }
 .navBar .commandActions { flex-shrink: 1; flex-wrap: wrap; min-width: 0; max-width: 100%; padding: 0; border: 0; background: none; }
-.navBar .commandActions button, .navBar > button { min-height: 30px; padding: 2px 9px; font-size: s.$text-sm; white-space: nowrap; }
+.navBar .commandActions button, .navBar > button { min-height: 30px; padding: v.$space-xxs 9px; font-size: s.$text-sm; white-space: nowrap; }
 .navMenu { position: relative; flex-shrink: 0; }
 .navMenu > summary { display: grid; place-items: center; width: 32px; height: 32px; list-style: none; cursor: pointer; border: 1px solid v.$draft-border; border-radius: s.$radius-small; color: s.$ink; font-size: s.$text-lg; }
 .navMenu > summary::-webkit-details-marker { display: none; }
 .navMenu[open] > summary, .navMenu > summary:focus-visible { border-color: v.$primary-color; color: s.$accent; }
-.navMenuPanel { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; display: flex; flex-direction: column; gap: 4px; min-width: 250px; padding: v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-card; background: v.$draft-surface-raised; box-shadow: v.$shadow-panel; }
-.navMenuPanel .commandControl { width: 100%; padding: 6px 8px; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-input; text-align: left; }
-.navMenuPanel .commandControl small { margin-top: 2px; }
-.navMenuPanel .updatedAt { padding: 0 2px 2px; }
+.navMenuPanel { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; display: flex; flex-direction: column; gap: v.$space-xs; min-width: 250px; padding: v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-card; background: v.$draft-surface-raised; box-shadow: v.$shadow-panel; }
+.navMenuPanel .commandControl { width: 100%; padding: v.$space-xs-plus v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-input; text-align: left; }
+.navMenuPanel .commandControl small { margin-top: v.$space-xxs; }
+.navMenuPanel .updatedAt { padding: 0 v.$space-xxs v.$space-xxs; }
 @media (max-width: 1100px) {
   .navBar { flex-wrap: wrap; }
   .navTitle { flex-basis: 100%; }
@@ -569,24 +583,24 @@ details.alternative .candidateRow button { width: auto; }
 }
 // Compact plan summary: each card is one ~32px line (label, value, detail) so the week grid keeps the height.
 @media (min-width: 1101px) {
-  .weekSummary { padding: 4px; }
-  .weekSummary .metrics article, .weekSummary .metrics article:nth-child(n + 4) { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 4px 8px 4px 12px; }
+  .weekSummary { padding: v.$space-xs; }
+  .weekSummary .metrics article, .weekSummary .metrics article:nth-child(n + 4) { display: flex; align-items: baseline; gap: v.$space-xs-plus; min-width: 0; padding: v.$space-xs v.$space-sm v.$space-xs 12px; }
   .weekSummary .metrics article .metricLabel { flex-shrink: 0; }
   .weekSummary .metrics article strong { font-size: s.$text-lg; line-height: 1.2; }
   .weekSummary .metrics article small { grid-column: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .comparison { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 3px 8px; }
+  .comparison { flex-direction: row; flex-wrap: wrap; align-items: center; gap: v.$space-xxs v.$space-sm; padding: 3px v.$space-sm; }
 }
-// Week summary pinned at the foot of Current Roster, moved out of Optimized Week so the grid gets the height.
-.rosterSummary { flex-shrink: 0; display: flex; flex-direction: column; gap: 4px; padding: 6px; border-top: 1px solid v.$draft-border; background: v.$draft-surface-raised; }
-.rosterSummary .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
-.rosterSummary .metrics article { display: flex; flex-direction: column; gap: 0; min-width: 0; padding: 4px 6px 4px 10px; }
+// Week summary pinned at the foot of My Roster, moved out of Optimized Week so the grid gets the height.
+.rosterSummary { flex-shrink: 0; display: flex; flex-direction: column; gap: v.$space-xs; padding: v.$space-xs-plus; border-top: 1px solid v.$draft-border; background: v.$draft-surface-raised; }
+.rosterSummary .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: v.$space-xs; }
+.rosterSummary .metrics article { display: flex; flex-direction: column; gap: 0; min-width: 0; padding: v.$space-xs v.$space-xs-plus v.$space-xs 10px; }
 .rosterSummary .metrics article strong { font-size: s.$text-lg; line-height: 1.2; }
 .rosterSummary .metrics article small { font-size: s.$text-micro; line-height: 1.25; white-space: normal; }
 .rosterSummary .metricLabel span { font-size: s.$text-micro; }
 .rosterSummary .metrics article:nth-child(1) { --position-color: #{v.$warning-color}; }
 .rosterSummary .metrics article:nth-child(2) { --position-color: #{v.$color-coral-500}; }
 .rosterSummary .metrics article:nth-child(3) { --position-color: #{v.$success-color}; }
-.rosterSummary .comparison { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 3px 6px; }
+.rosterSummary .comparison { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: center; gap: v.$space-xxs v.$space-sm; padding: 3px v.$space-xs-plus; }
 .rosterSummary .goalieChip { align-self: flex-start; }
 // Injured roster players (provider IR/O/DTD): red border, red tint and the injured icon.
 .rosterRow[data-injured] { border: 1px solid v.$color-coral-500; border-radius: s.$radius-small; background: color-mix(in srgb, #{v.$color-coral-500} 12%, transparent); }
@@ -594,7 +608,7 @@ details.alternative .candidateRow button { width: auto; }
 // TJ 2026-11-16: Out reads "not counted" with muted active points; day-to-day still counts, so it
 // gets an amber caution instead of red.
 .rosterRow[data-injured][data-injury="caution"] { border-color: v.$warning-color; background: color-mix(in srgb, #{v.$warning-color} 10%, transparent); }
-.injuredChip { margin-left: 4px; padding: 0 4px; border-radius: s.$radius-small; font: normal s.$weight-bold s.$text-micro v.$font-family-primary; line-height: 13px; white-space: nowrap; vertical-align: middle; }
+.injuredChip { margin-left: v.$space-xs; padding: 0 v.$space-xs; border-radius: s.$radius-small; font: normal s.$weight-bold s.$text-micro v.$font-family-primary; line-height: 13px; white-space: nowrap; vertical-align: middle; }
 .injuredChip[data-injury="out"] { background: color-mix(in srgb, #{v.$color-coral-500} 22%, transparent); color: s.$bad; }
 .injuredChip[data-injury="caution"] { background: color-mix(in srgb, #{v.$warning-color} 18%, transparent); color: s.$warn; }
 .injuredChip s { margin-right: 3px; color: s.$ink-muted; font-family: v.$font-family-numbers; }
@@ -603,18 +617,15 @@ details.alternative .candidateRow button { width: auto; }
 .rangeMetric[data-excluded] { color: s.$ink-muted; }
 .contributionMetrics strong[data-excluded] { color: s.$ink-muted; }
 // Plan details as its own view.
-.planView { display: flex; flex-direction: column; gap: v.$space-sm; padding: 2px; font-size: s.$text-sm; }
+.planView { display: flex; flex-direction: column; gap: v.$space-sm; padding: v.$space-xxs; font-size: s.$text-sm; }
 .planView[hidden] { display: none; }
 // Lineup goal: most starts vs best projected points (drives the grid, summary, Optimize and Best Fit ranking).
-.objectiveSwitch { display: flex; flex-shrink: 0; gap: 2px; padding: 2px; border: 1px solid v.$draft-border; border-radius: s.$radius-small; }
-.objectiveSwitch button { min-height: 26px; padding: 2px 8px; border: 0; border-radius: calc(#{s.$radius-small} - 3px); /* nested corner: the pill radius minus its 2px padding and 1px border */ background: transparent; color: s.$ink-muted; font-size: s.$text-xs; white-space: nowrap; }
+.objectiveSwitch { display: flex; flex-shrink: 0; gap: v.$space-xxs; padding: v.$space-xxs; border: 1px solid v.$draft-border; border-radius: s.$radius-small; }
+.objectiveSwitch button { min-height: 26px; padding: v.$space-xxs v.$space-sm; border: 0; border-radius: calc(#{s.$radius-small} - 3px); /* nested corner: the pill radius minus its 2px padding and 1px border */ background: transparent; color: s.$ink-muted; font-size: s.$text-xs; white-space: nowrap; }
 .objectiveSwitch button[aria-pressed="true"] { @include s.toggle-on; }
 .objectiveSwitch button:disabled { opacity: .45; cursor: not-allowed; }
 /* First visit with no manual roster: one clear next step instead of an empty grid. */
-.emptyRoster { display: grid; justify-items: start; gap: 6px; margin-bottom: v.$space-sm; padding: 12px 14px; border: 1px solid rgba(v.$primary-color, 0.45); border-radius: s.$radius-card; background: rgba(v.$primary-color, 0.06); color: s.$ink; font-size: s.$text-sm; line-height: 1.4; }
-.emptyRoster strong { color: s.$ink-strong; font-size: s.$text-md; }
-.emptyRoster button { min-height: 36px; margin-top: 4px; padding: 6px 14px; border: 0; border-radius: s.$radius-small; background: v.$primary-color; color: v.$text-on-primary; font-weight: s.$weight-bold; cursor: pointer; }
-.confirmGate { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs v.$space-sm; margin-bottom: v.$space-sm; padding: 5px 8px; border: v.$border-subtle; border-left: 4px solid v.$warning-color; border-radius: 4px s.$radius-small s.$radius-small 4px; background: v.$draft-surface; font-size: s.$text-sm; line-height: 1.4; }
+.confirmGate { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs v.$space-sm; margin-bottom: v.$space-sm; padding: 5px v.$space-sm; border: v.$border-subtle; border-left: 4px solid v.$warning-color; border-radius: v.$radius-xs s.$radius-small s.$radius-small v.$radius-xs; background: v.$draft-surface; font-size: s.$text-sm; line-height: 1.4; }
 // UI pass step 1: the command bar reads as three clusters. Context (league, sync, refresh, week) is one joined
 // control; secondary actions are quiet so Save stands out; success messages fade out as a toast.
 .navContext { display: flex; align-items: stretch; flex-shrink: 0; min-width: 0; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-input; }
@@ -623,14 +634,14 @@ details.alternative .candidateRow button { width: auto; }
 .navContext .navWeek { gap: 0; }
 .navContext .navWeek button { border: 0; border-radius: 0; background: transparent; }
 .navContext .navWeek button + button { border-left: 1px solid v.$draft-border; }
-.navContext .refreshButton { display: inline-flex; align-items: center; gap: 4px; min-height: 30px; padding: 2px 9px; border: 0; border-radius: 0; background: transparent; color: s.$ink-muted; font-size: s.$text-sm; white-space: nowrap; }
+.navContext .refreshButton { display: inline-flex; align-items: center; gap: v.$space-xs; min-height: 30px; padding: v.$space-xxs 9px; border: 0; border-radius: 0; background: transparent; color: s.$ink-muted; font-size: s.$text-sm; white-space: nowrap; }
 .navContext :is(.refreshButton, .navWeek button, .providerControl):hover:not(:disabled) { color: s.$accent; }
 .navContext .refreshButton[aria-busy="true"] .refreshIcon { animation: rsoSpin 1s linear infinite; }
 .refreshIcon { display: inline-block; font-size: s.$text-md; line-height: 1; }
 @keyframes rsoSpin { to { transform: rotate(360deg); } }
 .navBar .commandActions button:not(.primaryAction) { border-color: transparent; background: transparent; color: s.$ink-muted; }
 .navBar .commandActions button:not(.primaryAction):hover:not(:disabled) { border-color: v.$draft-border; color: s.$ink; }
-.toastSlot { padding: v.$space-sm 12px; border: 1px solid v.$draft-border; border-left: 4px solid v.$success-color; border-radius: 4px s.$radius-small s.$radius-small 4px; background: v.$draft-surface-raised; box-shadow: v.$shadow-panel; color: s.$ink; font-size: s.$text-sm; line-height: 1.4; animation: rsoToast 7s ease forwards; position: fixed; right: v.$space-md; bottom: calc(#{v.$space-md} + var(--toast-row, 0) * 52px); z-index: v.$z-desktop-toast; max-width: min(380px, calc(100vw - 32px)); }
+.toastSlot { padding: v.$space-sm 12px; border: 1px solid v.$draft-border; border-left: 4px solid v.$success-color; border-radius: v.$radius-xs s.$radius-small s.$radius-small v.$radius-xs; background: v.$draft-surface-raised; box-shadow: v.$shadow-panel; color: s.$ink; font-size: s.$text-sm; line-height: 1.4; animation: rsoToast 7s ease forwards; position: fixed; right: v.$space-md; bottom: calc(#{v.$space-md} + var(--toast-row, 0) * 52px); z-index: v.$z-desktop-toast; max-width: min(380px, calc(100vw - 32px)); }
 .toastSlot[hidden] { display: none; }
 // Hovering a toast holds it so a longer message can be read.
 .toastSlot:hover { animation-play-state: paused; }
@@ -647,7 +658,7 @@ details.alternative .candidateRow button { width: auto; }
 }
 @media (max-width: 1100px) {
   // The status row gets its own line here; with nothing to show it would be a blank band under the bar.
-  .navStatus:not(:has(.statusRail > :not([hidden]))) { display: none; }
+  .navStatus:not(:has(.statusRail > :not([hidden], .toastSlot))) { display: none; }
   .toastSlot { left: v.$space-md; right: v.$space-md; bottom: calc(84px + var(--toast-row, 0) * 52px); max-width: none; }
 }
 @media (max-width: 640px) {
@@ -661,43 +672,43 @@ details.alternative .candidateRow button { width: auto; }
 }
 // UI pass step 3: the week summary is one compact block: three stat cards (value plus a one-line detail whose
 // full text is its tooltip), then one row with goalie starts and the lineup comparison.
-.rosterSummary { gap: 4px; padding: 5px 6px; }
-.rosterSummary .metrics article { align-items: flex-start; padding: 3px 6px 3px 9px; text-align: left; }
+.rosterSummary { gap: v.$space-xs; padding: 5px v.$space-xs-plus; }
+.rosterSummary .metrics article { align-items: flex-start; padding: 3px v.$space-xs-plus 3px 9px; text-align: left; }
 .rosterSummary .metrics article strong { font-size: s.$text-lg; line-height: 1.15; }
 // Short one-line notes (copy sized to fit) at a readable 11px; ellipsis stays as a guard.
-.rosterSummary .metrics article :is(small, .metricNote) { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.6875rem; line-height: 1.3; }
-.summaryFoot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.rosterSummary .metrics article small { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.6875rem; line-height: 1.3; }
+.summaryFoot { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs v.$space-xs-plus; min-width: 0; }
 .summaryFoot:empty { display: none; }
-.rosterSummary .summaryFoot .goalieChip { flex: none; min-height: 24px; padding: 1px 8px; font-size: s.$text-xs; }
-.rosterSummary .summaryFoot .comparison { flex: 1 1 auto; flex-wrap: wrap; gap: 2px 4px; padding: 0; border: 0; background: transparent; font-size: s.$text-xs; }
+.rosterSummary .summaryFoot .goalieChip { flex: none; min-height: v.$control-height-xs; padding: 1px v.$space-sm; font-size: s.$text-xs; }
+.rosterSummary .summaryFoot .comparison { flex: 1 1 auto; flex-wrap: wrap; gap: v.$space-xxs v.$space-xs; padding: 0; border: 0; background: transparent; font-size: s.$text-xs; }
 .summaryFoot .comparison > span { font-size: s.$text-micro; }
-.summaryFoot .comparison p { gap: 4px; padding: 1px 5px; white-space: nowrap; }
+.summaryFoot .comparison p { gap: v.$space-xs; padding: 1px 5px; white-space: nowrap; }
 // UI pass step 4: Best Fit reads top-down as one confirm bar, one toolbar (segmented sort, then Find & filter),
 // one quiet slot for status lines, then the cards.
-.candidatePanel .confirmGate { position: sticky; top: 0; z-index: 2; flex-wrap: nowrap; margin-bottom: 6px; padding: 4px 6px 4px 8px; }
+.candidatePanel .confirmGate { position: sticky; top: 0; z-index: 2; flex-wrap: nowrap; margin-bottom: v.$space-xs-plus; padding: v.$space-xs v.$space-xs-plus v.$space-xs v.$space-sm; }
 .candidatePanel .confirmGate > span { flex: 1 1 auto; min-width: 0; }
 // The inputs the confirmation covers, as links on their own line.
 .candidatePanel .confirmGate:has(.gateInputs) { flex-wrap: wrap; }
 .confirmGate .gateInputs { flex: 1 0 100%; order: 3; color: s.$ink-muted; font-size: s.$text-xs; }
 .confirmGate .gateInputs button[type="button"] { min-height: 0; min-width: 0; padding: 0; border: 0; background: none; color: v.$primary-color; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-.confirmGate .gateInputs button[type="button"]:focus-visible { outline: 2px solid v.$primary-color; outline-offset: 2px; border-radius: 2px; }
-.candidatePanel .confirmGate button { flex: none; min-height: 26px; padding: 2px 10px; font-size: s.$text-sm; }
-.candidateToolbar { align-items: flex-start; margin-bottom: 4px; }
-.candidateToolbar .candidateViews { display: inline-flex; flex-wrap: nowrap; gap: 2px; margin: 0; padding: 2px; border: 1px solid v.$draft-border; border-radius: s.$radius-small; }
-.candidateToolbar .candidateViews button { min-height: 28px; padding: 2px 10px; border: 0; border-radius: calc(#{s.$radius-small} - 3px); background: transparent; color: s.$ink-muted; font-size: s.$text-sm; white-space: nowrap; }
+.confirmGate .gateInputs button[type="button"]:focus-visible { @include s.focus-ring(2px, v.$primary-color); border-radius: 2px; }
+.candidatePanel .confirmGate button { flex: none; min-height: 26px; padding: v.$space-xxs 10px; font-size: s.$text-sm; }
+.candidateToolbar { align-items: flex-start; margin-bottom: v.$space-xs; }
+.candidateToolbar .candidateViews { display: inline-flex; flex-wrap: nowrap; gap: v.$space-xxs; margin: 0; padding: v.$space-xxs; border: 1px solid v.$draft-border; border-radius: s.$radius-small; }
+.candidateToolbar .candidateViews button { min-height: 28px; padding: v.$space-xxs 10px; border: 0; border-radius: calc(#{s.$radius-small} - 3px); background: transparent; color: s.$ink-muted; font-size: s.$text-sm; white-space: nowrap; }
 .candidateToolbar .candidateViews button[aria-pressed="true"] { @include s.toggle-on; }
 .candidateToolbar > .candidateFilterDetails { margin: 0 0 0 auto; }
-.candidateToolbar > .candidateFilterDetails > summary { min-height: 34px; padding: 0 10px; border: 1px solid v.$draft-border; border-radius: s.$radius-small; font-size: s.$text-sm; }
+.candidateToolbar > .candidateFilterDetails > summary { min-height: v.$control-height-md; padding: 0 10px; border: 1px solid v.$draft-border; border-radius: s.$radius-small; font-size: s.$text-sm; }
 .candidateToolbar > .candidateFilterDetails[open] { flex-basis: 100%; margin-left: 0; }
-.candidateToolbar > .candidateFilterDetails[open] > summary { display: inline-flex; margin-bottom: 4px; color: s.$accent; }
-.candidateStatus { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; color: s.$ink-muted; font-size: s.$text-sm; line-height: 1.35; }
+.candidateToolbar > .candidateFilterDetails[open] > summary { display: inline-flex; margin-bottom: v.$space-xs; color: s.$accent; }
+.candidateStatus { display: flex; flex-direction: column; gap: v.$space-xxs; margin-bottom: v.$space-xs-plus; color: s.$ink-muted; font-size: s.$text-sm; line-height: 1.35; }
 .candidateStatus:empty { display: none; }
 .candidateStatus > p { margin: 0; }
 @media (max-width: 640px) {
-  .candidateToolbar .candidateViews button, .candidateToolbar > .candidateFilterDetails > summary, .candidatePanel .confirmGate button { min-height: 44px; }
+  .candidateToolbar .candidateViews button, .candidateToolbar > .candidateFilterDetails > summary, .candidatePanel .confirmGate button { min-height: v.$touch-target-min; }
   // The sort pill and Filters share the Week header's 44px (TJ 2026-11-23): 38px buttons + 2px padding + 1px border, each side.
   .candidateToolbar .candidateViews button { min-height: 38px; }
-  .candidateToolbar > .candidateFilterDetails > summary { min-height: 44px; }
+  .candidateToolbar > .candidateFilterDetails > summary { min-height: v.$touch-target-min; }
 }
 
 .panelHead :is(.headLong, .headShort) { color: inherit; font-size: inherit; }
@@ -710,37 +721,39 @@ details.alternative .candidateRow button { width: auto; }
   .itineraryPanel .panelHead h2 { flex-shrink: 0; }
   .itineraryPanel .panelHead .headLong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .itineraryPanel .panelHead .headShort { display: inline; }
-  .itineraryPanel .panelHead .optimizeButton { flex-shrink: 0; min-height: 28px; padding: 2px 8px; font-size: s.$text-xs; }
+  .itineraryPanel .panelHead .optimizeButton { flex-shrink: 0; min-height: 28px; padding: v.$space-xxs v.$space-sm; font-size: s.$text-xs; }
   .itineraryPanel .panelHead .objectiveSwitch { margin-left: auto; }
   .itineraryPanel .panelHead .viewSwitch { margin-left: 0; }
 }
 @media (min-width: 1280px) { .itineraryPanel .panelHead { flex-wrap: nowrap; } }
 // Best Fit's input gate stacks (TJ 2026-11-23): the reason on top, then one line per open input with its buttons, so
 // several open inputs never squeeze into side-by-side slivers or wrap a button label onto three lines.
-.candidatePanel .confirmGate { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 6px; }
-.candidatePanel .confirmGate > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.candidatePanel .confirmGate { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: v.$space-xs-plus; }
+.candidatePanel .confirmGate > div { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs v.$space-xs-plus; }
 .candidatePanel .confirmGate > div > span { flex: 1 1 160px; } // its button sits beside the text when it fits (TJ 2026-11-23)
 // One open input whose reason is the gate's own text: that input's lone button sits beside the reason.
 .candidatePanel .confirmGate:has(> div:only-of-type > button:only-child) { flex-direction: row; align-items: center; }
 .candidatePanel .confirmGate:has(> div:only-of-type > button:only-child) > span { flex: 1 1 0; }
 .candidatePanel .confirmGate button { white-space: nowrap; }
 // Drop safety (TJ 2026-11-23): a drop-eligible player's fresh ownership beside his team and positions.
-.ownershipNote { margin-left: 4px; color: s.$ink-muted; font-size: s.$text-micro; white-space: nowrap; }
-@media (max-width: 640px) { .ownedWord { display: none; } } // phones show "96%"; the tooltip keeps the full facts
+.ownershipNote { margin-left: v.$space-xs; color: s.$ink-muted; font-size: s.$text-micro; white-space: nowrap; }
+// Every width shows "96%" (TJ edit 2026-12-06, was phones only); the word stays for screen readers and the tooltip
+// keeps the full facts.
+.ownedWord { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 // The roster's destructive action keeps the house button shape in coral (TJ 2026-11-23).
 .workspace .removeButton { border: 2px solid s.$bad; background: color-mix(in srgb, #{s.$bad} 12%, transparent); color: s.$bad; }
 .workspace .removeButton:hover:not(:disabled) { border-color: s.$bad; background: color-mix(in srgb, #{s.$bad} 20%, transparent); }
 // Phone touch targets (WCAG 2.5.8 and RSO's 44px phone rule): disclosure rows were 15-16px tall; the goal toggles, the
 // bar's Undo/Matchup, the source control and search were 26-32px.
 @media (max-width: 640px) {
-  .workspace details > summary:not(.rosterRow *, .mobileTabs *, .candidateToolbar *, .navBar *) { box-sizing: border-box; min-height: 32px; padding-block: 6px; } // not the in-row toggles; 32px (TJ) is above AA 24px
-  .workspace .objectiveSwitch button, .workspace .navBar .commandActions button, .workspace .navBar .providerControl, .workspace .navBar input { min-height: 44px; }
+  .workspace details > summary:not(.rosterRow *, .mobileTabs *, .candidateToolbar *, .navBar *) { box-sizing: border-box; min-height: v.$control-height-sm; padding-block: v.$space-xs-plus; } // not the in-row toggles; 32px (TJ) is above AA 24px
+  .workspace .objectiveSwitch button, .workspace .navBar .commandActions button, .workspace .navBar .providerControl, .workspace .navBar input { min-height: v.$touch-target-min; }
 }
 @media (max-width: 640px) { .itineraryPanel .panelHead .panelSub { display: none; } } // 'Best lineup for each day' only truncated beside the goal switch
 // Phone command bar (TJ 2026-11-23): title, Undo and the menu share the first row; league and week follow. The header
 // search (Best Fit's Find covers it) and the Matchup button (the Matchup tab covers it) leave phones.
 @media (max-width: 640px) {
-  .navBar { row-gap: 6px; }
+  .navBar { row-gap: v.$space-xs-plus; }
   .navBar .navTitle { order: 0; flex: 1 1 0; min-width: 0; font-size: s.$text-sm; letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis; padding-left: 9px; } // the title starts over the provider mark: box border 1px + padding 8px (TJ)
   .navBar .commandActions { order: 1; flex: 0 0 auto; }
   .navBar .navMenu { order: 2; }
@@ -750,7 +763,7 @@ details.alternative .candidateRow button { width: auto; }
 // Phone Best Fit toolbar (TJ 2026-11-23): [Points | Starts] and [Filters n] on one row; the filter form drops down over the
 // list as a two-column panel holding search, team, position, the alternatives count and grouping.
 .phoneOnly { display: none; }
-.filterCount { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: s.$radius-round; background: v.$primary-color-opaque; color: v.$color-white; font-size: s.$text-micro; }
+.filterCount { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: v.$space-xs-plus; padding: 0 5px; border-radius: s.$radius-round; background: v.$primary-color-opaque; color: v.$color-white; font-size: s.$text-micro; }
 @media (max-width: 640px) {
   .headerShowCount { display: none; }
   .phoneOnly { display: flex; }
@@ -768,7 +781,7 @@ details.alternative .candidateRow button { width: auto; }
 // Phone Week controls (TJ 2026-11-23): title, goal switch and Optimize on one row with the short words, the view switch
 // on the next; the day strip shows compact "Mon 23" chips and scrolls sideways.
 @media (max-width: 640px) {
-  .itineraryPanel .panelHead { flex-wrap: wrap; row-gap: 6px; }
+  .itineraryPanel .panelHead { flex-wrap: wrap; row-gap: v.$space-xs-plus; }
   .itineraryPanel .panelHead .objectiveSwitch { margin-left: auto; }
   .itineraryPanel .panelHead .viewSwitch { flex: 1 1 100%; justify-content: space-between; }
   .itineraryPanel .panelHead .viewSwitch button { flex: 1 1 auto; }
@@ -781,8 +794,8 @@ details.alternative .candidateRow button { width: auto; }
 .viewTiny { display: none; }
 @media (max-width: 640px) {
   .itineraryPanel .panelHead .viewSwitch .headShort { display: none; }
-  .itineraryPanel .panelHead .viewSwitch .viewTiny { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; font-size: s.$text-micro; line-height: 1; }
-  .itineraryPanel .panelHead .viewSwitch button { min-height: 44px; padding: 4px 6px; }
+  .itineraryPanel .panelHead .viewSwitch .viewTiny { display: inline-flex; flex-direction: column; align-items: center; gap: v.$space-xxs; font-size: s.$text-micro; line-height: 1; }
+  .itineraryPanel .panelHead .viewSwitch button { min-height: v.$touch-target-min; padding: v.$space-xs v.$space-xs-plus; }
 }
 // Phone Roster tab (TJ 2026-11-23): the week totals sit at the top, under the panel title.
 @media (max-width: 640px) {
@@ -791,34 +804,319 @@ details.alternative .candidateRow button { width: auto; }
 }
 // Phone Best Fit toolbar stays pinned under the view tabs while the cards scroll (TJ 2026-11-23).
 @media (max-width: 640px) {
-  .candidateToolbar { position: sticky; top: calc(56px + 52px); z-index: 4; padding-block: 6px; background: v.$draft-surface; } // site header 56 + view tabs 52
+  .candidateToolbar { position: sticky; top: calc(56px + 52px); z-index: 4; padding-block: v.$space-xs-plus; background: v.$draft-surface; } // site header 56 + view tabs 52
 }
 // Phone command bar, round 2 (TJ 2026-11-23): no inner box; provider and a week stepper share a row, the date range takes
 // its own; Current week gives way to the stepper. The menu glyph is centred and brand blue.
 .navStepper { display: none; }
 .navMenu > summary { color: s.$accent; line-height: 1; }
 @media (max-width: 640px) {
-  .navBar .navContext { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; border: 0; background: transparent; }
+  .navBar .navContext { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: v.$space-xs-plus; border: 0; background: transparent; }
   .navBar .navContext > * + * { border-left: 0; }
-  .navBar .navContext .providerControl { grid-column: 1; grid-row: 1; min-height: 44px; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-input; }
+  .navBar .navContext .providerControl { grid-column: 1; grid-row: 1; min-height: v.$touch-target-min; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-input; }
   .navBar .navContext .navStepper { grid-column: 2; grid-row: 1; display: grid; grid-template-columns: 32px minmax(0, 1fr) 32px; align-items: stretch; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-input; overflow: hidden; }
-  .navStepper button { min-height: 44px; padding: 0; border: 0; border-radius: 0; background: transparent; color: s.$accent; font-size: s.$text-lg; }
+  .navStepper button { min-height: v.$touch-target-min; padding: 0; border: 0; border-radius: 0; background: transparent; color: s.$accent; font-size: s.$text-lg; }
   .navStepper button:disabled { color: s.$ink-muted; }
   .navStepper .stepperWeek { position: relative; display: grid; min-width: 0; border-inline: 1px solid v.$draft-border; }
-  .navStepper select { width: 100%; min-height: 44px; padding: 0 6px; border: 0; border-radius: 0; background: transparent; text-align: center; text-align-last: center; }
+  .navStepper select { width: 100%; min-height: v.$touch-target-min; padding: 0 v.$space-xs-plus; border: 0; border-radius: 0; background: transparent; text-align: center; text-align-last: center; }
   // The current week carries a calendar-style dot under its label (TJ 2026-11-23) instead of '· now' text.
   .navStepper .nowDot { position: absolute; bottom: 5px; left: 50%; width: 5px; height: 5px; border-radius: 50%; background: s.$accent; transform: translateX(-50%); pointer-events: none; }
   .navBar .navContext .navWeek { grid-column: 1 / -1; grid-row: 2; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-input; }
   .navBar .navContext .refreshButton { grid-column: 1 / -1; }
-  .navBar .navContext .navWeek .rangeButton { flex: 1 1 auto; min-height: 44px; }
+  .navBar .navContext .navWeek .rangeButton { flex: 1 1 auto; min-height: v.$touch-target-min; }
   .navBar .navContext .navWeek .currentWeekButton { display: none; }
   .navMenu > summary { width: 44px; height: 44px; padding: 0; }
-  .navBar .commandActions button { padding-inline: 6px; } // the full title fits beside Undo and the 44px menu
+  .navBar .commandActions button { padding-inline: v.$space-xs-plus; } // the full title fits beside Undo and the 44px menu
 }
 // The goal pill and Optimize share one height (TJ 2026-11-23): 32px on wider screens, 44px on phones (38px buttons in
 // the pill's 2px padding and 1px border).
-.workspace .itineraryPanel .panelHead .optimizeButton { box-sizing: border-box; min-height: 32px; }
+.workspace .itineraryPanel .panelHead .optimizeButton { box-sizing: border-box; min-height: v.$control-height-sm; }
 @media (max-width: 640px) {
   .workspace .itineraryPanel .objectiveSwitch button { min-height: 38px; }
-  .workspace .itineraryPanel .panelHead .optimizeButton { min-height: 44px; }
+  .workspace .itineraryPanel .panelHead .optimizeButton { min-height: v.$touch-target-min; }
 }
+
+// One command bar (superstyle 2026-12-06): Planning setup opens as the bar's own second row instead of a separate band,
+// and the matchup-week stepper shows at every width, so setup no longer repeats it.
+// The step row (SetupSteps) is the bar's second line, above the setup fields when they are open.
+.navBar > nav[aria-label="Setup steps"] { order: 10; flex: 1 0 100%; padding: v.$space-xxs 0; border-top: 1px solid v.$draft-border; }
+@media (max-width: 640px) { .navBar > nav[aria-label="Setup steps"] { padding: 0; } } // the steps carry their own top padding on phones
+.navBar > .controls { order: 20; flex: 1 0 100%; margin: 0; padding: v.$space-sm 0 v.$space-xs; border: 0; border-top: 1px solid v.$draft-border; border-radius: 0; background: transparent; }
+@media (min-width: 641px) {
+  .navContext .navStepper { display: flex; align-items: stretch; }
+  .navContext .navStepper button { min-height: 30px; padding: 0 v.$space-sm; border: 0; border-radius: 0; background: transparent; color: s.$accent; font-size: s.$text-lg; line-height: 1; }
+  .navContext .navStepper button:disabled { color: s.$ink-muted; }
+  .navContext .navStepper .stepperWeek { position: relative; display: grid; border-inline: 1px solid v.$draft-border; }
+  .navContext .navStepper select { min-height: 30px; padding: 0 v.$space-xs-plus; border: 0; border-radius: 0; background: transparent; font-size: s.$text-sm; }
+  .navContext .navStepper .nowDot { position: absolute; bottom: 3px; left: 50%; width: 4px; height: 4px; border-radius: 50%; background: s.$accent; transform: translateX(-50%); pointer-events: none; }
+}
+// Roster rows at 1:2:1 (TJ 2026-12-06): the numbers get a fixed 112px block right after the name instead of a
+// stretching column, so the name takes the spare width and the gap between them closes. Header labels drop to 11px
+// so "DUST" and "Protect" fit their cells.
+@media (min-width: 1101px) {
+  .rosterColumns, .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1fr) 112px 36px 24px; }
+  .rosterColumns { font-size: 0.6875rem; letter-spacing: 0; }
+  .rosterColumns > span:nth-last-child(-n + 2) { text-align: center; }
+  .rosterColumns > div, .rosterRow[data-dense-roster] .contributionMetrics { grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.3fr); }
+}
+// Players / Bench days sits in the roster header as the same pill as Starts / Points (TJ 2026-12-06), and every panel
+// header is one height: the 32px pill plus 4px padding and the 1px rule = 41px. The info trigger is 24px on desktop
+// (the WCAG 2.5.8 minimum) so it no longer stretches the roster header to 49px.
+.rosterViewSwitch { margin-left: auto; }
+.rosterViewSwitch button { min-height: 26px; padding-inline: 7px; }
+.rosterPanel .panelHead h2 { white-space: nowrap; }
+@media (min-width: 1101px) {
+  .panelHead { box-sizing: border-box; min-height: 41px; }
+  .rosterPanel .panelHead [aria-expanded][aria-label^="About"] { width: 24px; height: 24px; min-height: v.$control-height-xs; }
+}
+// Week summary bar (TJ 2026-12-06): one full-width row under the command bar instead of tiles at the foot of My Roster,
+// so the roster panel gets that height back. Active, bench and projected keep their colours; the drop candidate and
+// the opponent slot are neutral.
+.summaryBar { flex-shrink: 0; display: flex; align-items: stretch; gap: v.$space-xs; min-width: 0; }
+.summaryBar .metrics article:nth-child(1) { --position-color: #{v.$warning-color}; }
+.summaryBar .metrics article:nth-child(2) { --position-color: #{v.$color-coral-500}; }
+.summaryBar .metrics article:nth-child(3) { --position-color: #{v.$success-color}; }
+.summaryBar .metrics article:nth-child(n + 4) { --position-color: #{v.$color-neutral-400}; }
+.summaryBar .metrics article:nth-child(4) strong { font-family: v.$font-family-primary; }
+.summaryBar .summaryFoot { flex: 0 0 auto; display: flex; align-items: center; gap: v.$space-xs; min-width: 0; }
+.summaryBar .summaryFoot .goalieChip { flex: none; min-height: v.$control-height-xs; padding: 1px v.$space-sm; font-size: s.$text-xs; }
+.summaryBar .comparison { flex-direction: row; flex-wrap: nowrap; align-items: center; gap: v.$space-xxs v.$space-xs-plus; height: 100%; box-sizing: border-box; padding: v.$space-xxs v.$space-sm; font-size: s.$text-xs; }
+.summaryBar .comparison > span { font-size: s.$text-micro; }
+.summaryBar .comparison p { gap: v.$space-xs; padding: 1px 5px; white-space: nowrap; }
+@media (min-width: 1101px) {
+  // Each tile is two short lines: the label, then the value with its detail beside it.
+  .summaryBar .metrics { flex: 1 1 auto; min-width: 0; display: flex; gap: v.$space-xs; }
+  .summaryBar .metrics article { flex: 1 1 auto; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; column-gap: v.$space-xs-plus; row-gap: 0; min-width: 0; padding: 3px v.$space-sm 3px 12px; }
+  .summaryBar .metrics article .metricLabel { grid-column: 1 / -1; min-height: 0; }
+  .summaryBar .metricLabel span { font-size: s.$text-micro; line-height: 14px; }
+  .summaryBar .metrics article strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: s.$text-lg; line-height: 1.2; }
+  .summaryBar .metrics article small { grid-column: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: s.$text-xs; line-height: 1.2; }
+  .summaryBar .comparison { display: grid; grid-template-columns: auto auto; align-content: center; gap: 0 v.$space-xs; }
+  .summaryBar .comparison > span { grid-column: 1 / -1; line-height: 14px; }
+}
+@media (max-width: 1100px) {
+  .summaryBar { flex-direction: column; }
+  .summaryBar .summaryFoot { flex-wrap: wrap; }
+  .summaryBar .comparison { flex: 1 1 100%; flex-wrap: wrap; min-width: 0; }
+}
+// First screen + schedules below it (TJ 2026-12-06). On desktop the workspace scrolls: the first screen is the workspace
+// height less 28px, so the team schedules' title line shows at the bottom edge and the strip opens beneath it. Panel
+// bodies keep their own scroll and don't hand it on to the page. Phones keep the old flow (display: contents).
+// Layout.module.scss clips main > div; [data-rso-tab] lifts this rule above it (0,3,0 against 0,2,2).
+.firstScreen { display: contents; }
+@media (min-width: 1101px) {
+  .workspace.workspace[data-rso-tab] { overflow-x: hidden; overflow-y: auto; }
+  .firstScreen { flex: none; display: flex; flex-direction: column; gap: v.$space-xs; height: calc(100% - 28px); min-height: 0; }
+  .panelBody { overscroll-behavior-y: contain; }
+}
+
+// Phone command bar, round 3 (TJ 2026-12-06): the dates sit under the week name inside the stepper, so the range row
+// goes (the source control still opens setup). Chrome controls (bar, view tabs, panel-head toggles) drop from 44px to
+// 32px ("buttons are too tall", then "32px controls"; WCAG 2.5.8 AA asks 24px); row-level controls keep 44px.
+.stepperRange { display: none; }
+@media (max-width: 640px) {
+  .navBar .navContext .navWeek { display: none; }
+  .navBar .navContext .navStepper button { min-height: v.$control-height-sm; }
+  // The select still fills the cell (any tap opens it); its text rides up to leave the date line beneath.
+  .navBar .navContext .navStepper select { min-height: v.$control-height-sm; padding: 0 v.$space-xs-plus 11px; }
+  .navBar .navContext .navStepper .stepperRange { position: absolute; inset: auto 0 v.$space-xxs; display: block; color: s.$ink-muted; font-size: s.$text-micro; line-height: 13px; text-align: center; white-space: nowrap; pointer-events: none; }
+  // The current-week dot moves into the date line.
+  .navBar .navContext .navStepper .nowDot { display: none; }
+  .navBar .navContext .navStepper .stepperWeek:has(.nowDot) .stepperRange::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: v.$space-xs; border-radius: 50%; background: s.$accent; vertical-align: 1px; }
+  .workspace .navBar .commandActions button, .navBar .navContext .providerControl { min-height: v.$control-height-sm; }
+  .navBar .navContext .providerControl { padding-block: 1px; }
+  .navBar .providerControl strong { line-height: 16px; }
+  .navBar .providerControl small { margin-top: 0; font-size: s.$text-xs; line-height: 14px; }
+  .navBar .navMenu > summary { width: 32px; height: 32px; }
+  .workspace .mobileTabs button { min-height: v.$control-height-sm; }
+  // Toggle pills: 26px buttons in 2px padding and a 1px border make 32px, level with Optimize and Filters.
+  .workspace .rosterViewSwitch button, .workspace .itineraryPanel .objectiveSwitch button, .candidateToolbar .candidateViews button { min-height: 26px; }
+  .workspace .itineraryPanel .panelHead .optimizeButton, .candidateToolbar > .candidateFilterDetails > summary, .workspace .candidatePanel .confirmGate button { min-height: v.$control-height-sm; }
+  .workspace .itineraryPanel .panelHead .viewSwitch button { min-height: v.$control-height-sm; padding-block: 0; }
+  .workspace .panelHead [aria-expanded][aria-label^="About"] { width: 32px; height: 32px; min-height: v.$control-height-sm; }
+}
+// Phone and tablet summary tiles (TJ 2026-12-06: "text padding is weird"): label and value share the first line, the
+// note sits beneath; the long Projected points note no longer stretches every tile in the row.
+@media (max-width: 1100px) {
+  .summaryBar .metrics article { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; align-content: center; gap: 0 v.$space-xs-plus; padding: v.$space-xs v.$space-sm v.$space-xs 12px; }
+  .summaryBar .metrics .metricLabel { min-height: 0; }
+  .summaryBar .metricLabel span { font-size: s.$text-micro; line-height: 14px; }
+  .summaryBar .metrics article strong { font-size: s.$text-lg; line-height: 20px; }
+  .summaryBar .metrics article small { grid-column: 1 / -1; font-size: s.$text-xs; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+
+// Phone header card (TJ 2026-12-06). Row 1: the title across the bar beside a ↶ Undo glyph (Save to account moved
+// into ☰). Row 2: the source as its mark (M, Y!, F; tapping opens setup and spells out the source), Refresh as ↻,
+// the week stepper filling the row, then ☰. Below, in the same card: Active / Bench / Projected sections.
+.undoGlyph { display: none; }
+@media (max-width: 640px) {
+  // Bases leave room for the 8px bar gap: title + ↶ fill row 1, the context + ☰ fill row 2.
+  .navBar .navTitle { flex: 1 1 calc(100% - 48px); font-size: s.$text-md; }
+  .navBar .commandActions { order: 1; }
+  .navBar .commandActions .undoGlyph { display: block; margin: auto; }
+  .navBar .commandActions .undoWord, .navBar .navContext .refreshWord { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .workspace .navBar .commandActions .undoButton { width: 32px; padding: 0; }
+  .navBar .navContext { order: 3; flex: 1 1 calc(100% - 50px); display: flex; flex-wrap: wrap; gap: v.$space-xs-plus; min-width: 0; }
+  .navBar .navMenu { order: 4; align-self: flex-start; }
+  .navBar .navMenu > summary { width: 34px; height: 34px; }
+  .navBar .navContext .providerControl { flex: none; justify-content: center; width: 34px; padding: 0; }
+  .navBar .navContext .providerControl .providerMark { border: 0; background: transparent; font-size: s.$text-md; }
+  .navBar .navContext .providerControl .providerText { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .navBar .navContext .providerControl[aria-expanded="true"] { flex: 1 1 100%; justify-content: flex-start; width: auto; padding: 1px v.$space-sm; }
+  .navBar .navContext .providerControl[aria-expanded="true"] .providerText { position: static; width: auto; height: auto; overflow: visible; clip-path: none; text-align: left; }
+  .navBar .navContext .refreshButton { flex: none; justify-content: center; width: 34px; min-height: v.$control-height-md; padding: 0; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-input; font-size: s.$text-lg; }
+  .navBar .navContext .navStepper { flex: 1 1 0; min-width: 0; }
+  // One card: the bar's foot joins the sections below (no gap, the blue rule runs on down).
+  // The divider is drawn on the inner grid: a top border on a box with a 4px blue left border would miter into a bevel.
+  .navBar { border-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+  .summaryBar { margin-top: calc(-1 * #{v.$space-sm}); border: 1px solid v.$draft-border; border-top: 0; border-left: 4px solid v.$primary-color; border-radius: 0 0 s.$radius-card v.$radius-xs; background: v.$draft-surface; }
+  .summaryBar .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; overflow: visible; border-top: 1px solid v.$draft-border; }
+  .summaryBar .metrics article:nth-child(n + 4) { display: none; }
+  .summaryBar .metrics article { display: flex; flex-direction: column; align-items: flex-start; gap: 0; min-width: 0; padding: v.$space-xs-plus v.$space-sm v.$space-xs-plus 12px; border: 0; border-radius: 0; background: transparent; }
+  .summaryBar .metrics article + article { border-left: 1px solid v.$draft-border; }
+  .summaryBar .metrics article::before { inset: v.$space-sm auto v.$space-sm v.$space-xs; width: 3px; border-radius: 0; }
+  .summaryBar .metrics article strong { line-height: 22px; }
+  // Label and value only (TJ edit); the notes stay in the accessible tree for screen readers.
+  .summaryBar .metrics article small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  // Compare folds into Projected points; the foot stays only for a goalie chip.
+  .summaryBar .summaryFoot .comparison { display: none; }
+  .summaryBar .summaryFoot:not(:has(.goalieChip)) { display: none; }
+}
+
+// Add roster (TJ 2026-12-06): a blue "+ Add roster" replaces the "Add or import roster" row, and stays once a roster
+// exists (TJ edit: adds after a trade or pickup). The Week panel's empty-state card is gone; on phones the + sits in
+// the Roster and Week heads.
+.addGlyph { margin-right: v.$space-xs-plus; color: s.$accent; font-size: s.$text-lg; font-weight: s.$weight-bold; line-height: 1; }
+.workspace .addRosterIcon { display: inline-grid; place-items: center; width: 32px; min-height: v.$control-height-sm; padding: 0; @include s.house-button; font-size: s.$text-xl; font-weight: s.$weight-bold; line-height: 1; }
+.workspace .panelHead .addRosterIcon > span { color: inherit; font: inherit; }
+
+// Phone panel tab rows (TJ 2026-12-06): each panel's own toggles run as full-width, gapless tabs under its head, in
+// the Week day strip's style (the pressed tab: opaque blue with a solid blue top edge). Optimize, + and the info glyph
+// stay on the title row; any warning hangs below the tabs.
+@media (max-width: 640px) {
+  // The head's + opens the entry tools; their own row shows only while open with a roster, to close them again.
+  .rosterEntryTools[data-has-roster="false"] > summary, .rosterEntryTools[data-has-roster="true"]:not([open]) { display: none; }
+  .rosterPanel .panelHead, .itineraryPanel .panelHead { flex-wrap: wrap; row-gap: 0; padding-bottom: 0; }
+  // The title takes the slack, so Optimize, + and the info glyph sit at the row's right end.
+  .rosterPanel .panelHead h2, .itineraryPanel .panelHead h2 { flex: 1 1 auto; }
+  .itineraryPanel .panelHead .optimizeButton { order: 1; }
+  .itineraryPanel .panelHead .addRosterIcon { order: 2; }
+  .itineraryPanel .panelHead .planFromNote { order: 12; flex: 1 1 100%; }
+  .workspace .panelHead .tabRow { order: 10; flex: 1 1 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; margin: v.$space-sm -8px 0; padding: 0; border: 0; border-top: 1px solid v.$draft-border; border-radius: 0; background: transparent; }
+  .workspace .panelHead .tabRow + .tabRow, .workspace .itineraryPanel .panelHead .objectiveSwitch.tabRow { margin-top: 0; }
+  .workspace .itineraryPanel .panelHead .objectiveSwitch.tabRow { order: 11; }
+  .workspace .panelHead .tabRow button { min-height: 36px; margin: 0; padding: 0 v.$space-xs; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: s.$ink-muted; font-weight: s.$weight-regular; }
+  .workspace .panelHead .tabRow button + button { border-left: 1px solid v.$draft-border; }
+  .workspace .panelHead .tabRow button[aria-pressed="true"] { background: v.$primary-color-opaque; box-shadow: inset 0 3px 0 v.$primary-color; color: v.$color-white; font-weight: s.$weight-bold; }
+  // The icon-over-word views get the height they lost at 32px.
+  .workspace .itineraryPanel .panelHead .viewSwitch.tabRow button { min-height: v.$touch-target-min; }
+}
+
+// Best Fit head on phones (TJ 2026-12-06): the toolbar renders into the head; the sort runs as the tab row and Find &
+// filter shrinks to a funnel glyph beside the title, its panel dropping below the head.
+.filterGlyph, .candidateHeadSlot { display: none; }
+@media (max-width: 640px) {
+  .candidatePanel .panelHead { position: relative; flex-wrap: wrap; row-gap: 0; padding-bottom: 0; }
+  .candidatePanel .panelHead h2 { flex: 1 1 auto; }
+  .candidatePanel .panelHead .candidateHeadSlot, .candidatePanel .panelHead .candidateToolbar { display: contents; }
+  .candidatePanel .panelHead .candidateFilterDetails { order: 1; }
+  .workspace .candidatePanel .panelHead .candidateFilterDetails > summary { position: relative; display: inline-grid; place-items: center; width: 32px; min-height: v.$control-height-sm; padding: 0; @include s.house-button; }
+  .candidatePanel .panelHead .candidateFilterDetails > summary .headShort { display: none; }
+  .candidatePanel .panelHead .filterGlyph { display: block; }
+  .candidatePanel .panelHead .filterCount { position: absolute; top: -6px; right: -6px; margin: 0; }
+  .candidatePanel .panelHead .candidateFilterDetails[open] { margin-left: 0; }
+  .candidatePanel .panelHead .candidateFilterDetails[open] > summary { margin-bottom: 0; }
+}
+
+// Hanging warnings (TJ 2026-12-06): a panel's warnings lead its body, above the column labels, and hang from the head
+// at every width as a full-width banner: half-strength yellow over a solid yellow bottom edge, in dark ink (55% keeps
+// that ink at 4.6:1; 50% would fail AA). The mix is with the panel's own surface, so it stays opaque and the
+// list never shows through the pinned desktop banner. Tapping the banner does what its
+// first Edit button does. Desktop's Candidates banner stays pinned under the head while the list scrolls.
+.panelWarnings:empty { display: none; }
+.workspace .panelWarnings:not(:empty) { position: relative; }
+.workspace .panelWarnings:not(:empty), .workspace .candidatePanel .confirmGate { margin: calc(-1 * #{v.$space-sm}) calc(-1 * #{v.$space-sm}) v.$space-sm; padding: v.$space-xxs v.$space-sm 1px; border: 0; border-bottom: 1px solid v.$warning-color; border-radius: 0; background: color-mix(in srgb, #{v.$warning-color} 55%, #{v.$draft-surface}); color: v.$color-neutral-950; font-size: s.$text-sm; line-height: 1.3; }
+.workspace .panelWarnings :is(p, span, summary), .workspace .candidatePanel .confirmGate :is(span, div) { color: inherit; }
+// One banner: a bold "No drop suggested" line, then one reason per line.
+.workspace .panelWarnings .dropNotice { display: grid; gap: v.$space-xxs; margin: 0; padding: 3px 0; color: v.$color-neutral-950; }
+.workspace .panelWarnings .dropNotice > strong { font-weight: s.$weight-bold; }
+.workspace .panelWarnings .dropNotice > :is(p, details) { margin: 0; }
+.workspace .panelWarnings .dropNotice summary { box-sizing: border-box; display: flex; align-items: center; gap: v.$space-sm; min-height: v.$control-height-xs; padding-block: 0; list-style: none; color: v.$color-neutral-950; font-weight: s.$weight-medium; cursor: pointer; }
+.workspace .panelWarnings .dropNotice summary::-webkit-details-marker { display: none; }
+// A reason's own disclosure: a dark chevron at the banner's right end, turned down while the names show.
+.workspace .panelWarnings .dropNotice summary::after { content: ""; flex: none; margin-left: auto; border-block: 5px solid transparent; border-left: 7px solid currentColor; transition: transform 120ms ease; }
+.workspace .panelWarnings .dropNotice details[open] > summary::after { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .workspace .panelWarnings .dropNotice summary::after { transition: none; } }
+// No gap under it (TJ): the sort row or the list starts at its bottom edge. Pinned, it sits in the panel body's padding,
+// so its offset is the padding's negative (top: 0 would leave a gap under the head and overlap the sort row).
+.workspace .candidatePanel .confirmGate { top: calc(-1 * #{v.$space-sm}); gap: 0 v.$space-sm; margin-bottom: 0; }
+.workspace .candidatePanel .confirmGate button { position: relative; z-index: 1; min-height: v.$control-height-xs; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: v.$color-neutral-950; font-weight: s.$weight-bold; text-decoration: underline; text-underline-offset: 2px; }
+.workspace .candidatePanel .confirmGate button:focus-visible { @include s.focus-ring(2px, v.$color-neutral-950); }
+// The first Edit button's hit area covers the whole banner; the gate's other buttons stay above it.
+.workspace .candidatePanel .confirmGate button[data-banner-action] { position: static; }
+.workspace .candidatePanel .confirmGate button[data-banner-action]::after { content: ""; position: absolute; inset: 0; }
+// The banner already says it; the list's own empty-roster line would repeat it, and with that line gone its empty
+// status row would still leave a gap above the first card.
+.panelBody:has(> .confirmGate) p[data-empty-roster],
+.panelBody:has(> .confirmGate) .candidateStatus:not(:has(> :not([data-empty-roster]))) { display: none; }
+// Phones scroll the page, not the panel, so the banner stays where it hangs.
+@media (max-width: 640px) { .workspace .candidatePanel .confirmGate { position: relative; top: auto; z-index: auto; } }
+// Add roster (TJ 2026-12-06): above phones, the entry tools' row hangs from the head as a blue banner in the warnings'
+// style, directly under any warning (the warnings' bottom margin and this negative top margin collapse to zero).
+// White ink: dark ink fails on this blue (2.8:1); white measures 6.7:1.
+@media (min-width: 641px) {
+  .workspace .rosterEntryTools { margin-top: calc(-1 * #{v.$space-sm}); }
+  .workspace .rosterEntryTools[open] { padding-top: 0; }
+  .workspace .rosterEntryTools > summary { box-sizing: border-box; display: flex; align-items: center; gap: v.$space-sm; min-height: 28px; margin: 0 calc(-1 * #{v.$space-sm}) v.$space-sm; padding: v.$space-xxs v.$space-sm 1px; border-bottom: 1px solid v.$primary-color; background: color-mix(in srgb, #{v.$primary-color} 55%, #{v.$draft-surface}); color: v.$color-white; font-size: s.$text-sm; font-weight: s.$weight-bold; line-height: 1.3; list-style: none; }
+  .workspace .rosterEntryTools > summary::-webkit-details-marker { display: none; }
+  .workspace .rosterEntryTools > summary:hover { background: color-mix(in srgb, #{v.$primary-color} 65%, #{v.$draft-surface}); }
+  .workspace .rosterEntryTools > summary:focus-visible { outline-color: v.$color-white; outline-offset: -2px; }
+  .workspace .rosterEntryTools > summary .addGlyph { margin-right: 0; color: inherit; font-size: s.$text-md; }
+  .workspace .rosterEntryTools > summary::after { content: ""; flex: none; margin-left: auto; border-block: 5px solid transparent; border-left: 7px solid currentColor; transition: transform 120ms ease; }
+  .workspace .rosterEntryTools[open] > summary::after { transform: rotate(90deg); }
+}
+@media (min-width: 641px) and (prefers-reduced-motion: reduce) { .workspace .rosterEntryTools > summary::after { transition: none; } }
+
+// Week day strip on phones (TJ 2026-12-06): one full-width row of gapless cells in the tab rows' style, weekday over
+// date, with no sideways scroll for a week or less (a longer range keeps the scroll). The plan's start day takes the
+// pressed-tab look, opaque blue with a solid blue top edge; the day being viewed gets a blue bottom edge and white ink,
+// so the two stay distinct when they differ. Days before the plan start read muted, as in the grids.
+@media (max-width: 640px) {
+  .workspace .dateStrip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; margin: 0 calc(-1 * #{v.$space-sm}) v.$space-sm; padding: 0; overflow: visible; border-block: 1px solid v.$draft-border; scroll-snap-type: none; }
+  .workspace .dateStrip:has(> button:nth-child(8)) { grid-auto-columns: minmax(48px, 1fr); overflow-x: auto; }
+  // First in the body (no Plan-from note above it), it hangs from the head's tab rows like a third row (TJ).
+  .workspace .panelBody > .dateStrip:first-child { margin-top: calc(-1 * #{v.$space-sm}); border-top: 0; }
+  .workspace .dateStrip + .dateSummary { padding-top: 0; } // 8px under the strip, not 16 (TJ)
+  .workspace .dateStrip button { display: grid; place-content: center; min-height: v.$touch-target-min; margin: 0; padding: v.$space-xs 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: s.$ink; font-weight: s.$weight-regular; line-height: 1.15; scroll-snap-align: none; }
+  .workspace .dateStrip button + button { border-left: 1px solid v.$draft-border; }
+  .workspace .dateStrip .headShort { display: grid; justify-items: center; }
+  .workspace .dateStrip .headShort > span:first-child { color: s.$ink-muted; font-size: s.$text-xs; text-transform: uppercase; }
+  .workspace .dateStrip .headShort > span:last-child { font-size: s.$text-md; font-weight: s.$weight-bold; }
+  .workspace .dateStrip button[data-before-plan] { color: s.$ink-muted; }
+  .workspace .dateStrip button[data-plan-start] { background: v.$primary-color-opaque; box-shadow: inset 0 3px 0 v.$primary-color; color: v.$color-white; }
+  .workspace .dateStrip button[aria-pressed="true"] { box-shadow: inset 0 -3px 0 v.$primary-color; color: v.$color-white; }
+  .workspace .dateStrip button[data-plan-start][aria-pressed="true"] { box-shadow: inset 0 3px 0 v.$primary-color, inset 0 -3px 0 v.$primary-color; }
+  .workspace .dateStrip button:is([data-plan-start], [aria-pressed="true"]) .headShort > span { color: inherit; }
+}
+// Roster chips wrap one by one (TJ run 2026-12-06): as one block, "30% owned" plus "no projection" outgrew a narrow name
+// column and the chip was clipped. Now the ownership stays beside team · position and a chip that doesn't fit drops
+// to the next line whole.
+.playerButton .playerMeta .playerChips { display: contents; }
+// A gap, not left margins, so a chip that wraps starts flush with the line above.
+.playerButton .playerMeta { column-gap: v.$space-xs; }
+.playerButton .playerMeta .playerChips > * { margin-left: 0; }
+// Phone setup grid (TJ run 2026-12-06): selects were 32px and text/date inputs 44px, so a row's labels sat at different
+// heights, and Season kept its 105px desktop cap. Every field is now 32px like the header's controls (TJ edit) and
+// fills its column, top-aligned.
+@media (max-width: 640px) {
+  .workspace .navBar > .controls { align-items: flex-start; }
+  .workspace .navBar > .controls label :is(input:not([type="checkbox"]), select) { box-sizing: border-box; height: 32px; min-height: v.$control-height-sm; max-width: none; }
+}
+// The evidence-expired note reads as a warning, like the hanging banners (TJ run 2026-12-06): a full-width strip of
+// 55% yellow mixed with the panel, dark ink (4.6:1) and a yellow bottom edge, instead of grey text in the list.
+.workspace .candidateStatus > .expiredBanner { margin: 0 calc(-1 * #{v.$space-sm}) 2px; padding: 3px v.$space-sm; border-bottom: 1px solid v.$warning-color; background: color-mix(in srgb, #{v.$warning-color} 55%, #{v.$draft-surface}); color: v.$color-neutral-950; font-weight: s.$weight-bold; }
+// When it leads the panel (phones, where the sort tabs live in the head), it hangs from the head with no gap.
+.workspace .panelBody > section:first-child > .candidateStatus:first-child > .expiredBanner:first-child { margin-top: calc(-1 * #{v.$space-sm}); }
+// The time-zone checkbox (Yahoo only) sat in a 32px input box as a giant square: an 18px box beside its words.
+.workspace .navBar > .controls label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; gap: v.$space-xs-plus; align-self: center; }
+.workspace .navBar > .controls label > input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; }

@@ -32,11 +32,20 @@ function fixtureWorkspace(players: PlanningPlayer[], rules: LeagueRules = fixtur
 async function seedWorkspace(page: import("@playwright/test").Page, workspace: PlanningWorkspace, principal: string | null = null) {
   await page.addInitScript(({ key, value }) => { if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(value)); }, { key: workspaceStorageKey(principal), value: workspace });
 }
+/** Opens the roster entry tools: the "+ Add roster" row while the roster is empty, ☰ › Add players once it is not. */
+async function openRosterEntry(page: import("@playwright/test").Page) {
+  if (await page.getByRole("textbox", { name: "Paste roster names" }).isVisible()) return;
+  const summary = page.locator("summary").filter({ hasText: "Add roster" });
+  if (await summary.isVisible()) { await summary.click(); return; }
+  await page.locator('summary[aria-label="Settings and tools"]').click();
+  await page.getByRole("button", { name: /^Add players/ }).click();
+}
 async function openPlanDetails(page: import("@playwright/test").Page) {
   await showScheduleView(page, "details");
 }
 async function openPlanningSetup(page: import("@playwright/test").Page) {
-  const toggle = page.getByRole("button", { name: /Planning setup ·/ });
+  // Desktop opens setup from the date range; phones (no range row) from the source control. Both share aria-expanded.
+  const toggle = page.locator('button[aria-controls="rso-planning-setup"]:visible').first();
   if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
 }
 async function expectDesktopFrameVisible(page: import("@playwright/test").Page) {
@@ -79,7 +88,7 @@ test("connected refresh fixtures preserve nonzero intent through offline, cooldo
   const network = (value: boolean) => page.evaluate(value => { Object.defineProperty(navigator, "onLine", { configurable: true, get: () => value }); window.dispatchEvent(new Event(value ? "online" : "offline")); }, value);
   await page.setViewportSize({ width: 1440, height: 900 }); await page.goto("/roster-schedule-optimizer");
   await expect.poll(() => reads).toBe(1); await expect(page.getByText("Provider inputs refreshed. Selected moves were kept.")).toBeVisible();
-  await openPlanningSetup(page); await page.getByRole("combobox", { name: "Goalie choice" }).selectOption("cover"); const p2 = (await saved()).intent;
+  await openPlanningSetup(page); await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover"); const p2 = (await saved()).intent;
   await visibility("hidden"); await visibility("visible"); expect(reads).toBe(1);
   await page.getByRole("button", { name: "Refresh provider" }).click(); await expect(page.getByText(/Provider inputs partly refreshed/)).toBeVisible(); expect(reads).toBe(2); expect((await saved()).intent).toEqual(p2);
   // A false navigator.onLine alone never blocks an explicit refresh.
@@ -134,10 +143,10 @@ test("manual workspace retains reviewed intent, protections and locks through re
     if (width === 1440) await expect(confirm).toBeEnabled();
     await page.getByText("League rules and scoring", { exact: true }).click();
     const weight = width === 1440 ? 2 : 3;
-    await page.getByText("Scoring, budgets, and lock windows", { exact: true }).click();
+    await page.getByText("Scoring, waiver budget and lineup locks", { exact: true }).click();
     await page.getByRole("spinbutton", { name: "Weight", exact: true }).fill(String(weight));
     await expect(page.getByRole("spinbutton", { name: "Weight", exact: true })).toHaveValue(String(weight));
-    await page.getByText("Scoring, budgets, and lock windows", { exact: true }).click();
+    await page.getByText("Scoring, waiver budget and lineup locks", { exact: true }).click();
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!))).toMatchObject({
       intent: saved.intent, lockedAssignments: saved.lockedAssignments, roster: saved.roster,
       rules: { scoring: { weights: { GOALS: weight } } },
@@ -164,16 +173,16 @@ test("mobile tabs keep selection and expose the matchup and player details", asy
   await page.goto("/roster-schedule-optimizer");
   await expect(page.getByRole("region", { name: "Week" })).toBeVisible();
   await page.getByRole("navigation", { name: "Workspace views" }).getByRole("button", { name: "Roster" }).click();
-  await openDisclosure(page, "Add or import roster");
+  await openRosterEntry(page);
   await page.getByRole("textbox", { name: "Paste roster names" }).fill("Alpha Center");
   await page.getByRole("button", { name: "Review pasted names" }).click();
   await page.getByRole("navigation", { name: "Workspace views" }).getByRole("button", { name: "Matchup" }).click();
-  await expect(page.getByText(/Opponent inputs are missing/)).toBeVisible();
+  await expect(page.getByText(/Add your opponent's totals under Matchup totals/)).toBeVisible();
   await page.getByRole("navigation", { name: "Workspace views" }).getByRole("button", { name: "Roster" }).click();
   await page.getByLabel("Manage Alpha Center", { exact: true }).click();
   await expect(page.getByRole("button", { name: "Remove Alpha Center" })).toBeVisible();
   await page.getByLabel("Manage Alpha Center", { exact: true }).click();
-  await openDisclosure(page, "Add or import roster");
+  await openRosterEntry(page);
   await page.getByRole("textbox", { name: "Paste roster names" }).fill("Alpha Center");
   await page.getByRole("button", { name: "Review pasted names" }).click();
   await expect(page.locator("#rso-action-status")).toHaveText("Roster review complete: 0 added, 1 already rostered, 0 unresolved. No new roster players were added.");
@@ -213,15 +222,15 @@ test("readiness controls reach existing inputs across the required viewports", a
     await page.setViewportSize({ width, height });
     await page.goto("/roster-schedule-optimizer");
     await openDisclosure(page, /^More tools$/);
-    const readiness = page.locator("details").filter({ has: page.locator(":scope > summary").getByText("Planning readiness", { exact: true }) });
+    const readiness = page.locator("details").filter({ has: page.locator(":scope > summary").getByText("Setup checklist", { exact: true }) });
     await readiness.locator(":scope > summary").focus();
     await page.keyboard.press("Enter");
     await expect(readiness).toHaveAttribute("open", "");
-    await expect(readiness).toContainText("Add your players to begin schedule analysis.");
-    await expect(readiness).toContainText("Acquisition legality, budget or scoring is unresolved.");
-    await expect(readiness).toContainText("Awaiting roster and schedule inputs.");
-    await expect(readiness).toContainText("Add roster players to assess player-quality coverage.");
-    await expect(readiness).not.toContainText("Player-quality assignment evidence available");
+    await expect(readiness).toContainText("Add your players to start.");
+    await expect(readiness).toContainText("Some league rules are missing");
+    await expect(readiness).toContainText("Add your roster to get a plan.");
+    await expect(readiness).toContainText("Add players to see projections for your lineup.");
+    await expect(readiness).not.toContainText("Projections are ready for your lineup");
     await page.keyboard.press("Tab");
     const rosterAction = page.getByRole("button", { name: "Review roster", exact: true });
     await expect(rosterAction).toBeFocused();
@@ -230,7 +239,7 @@ test("readiness controls reach existing inputs across the required viewports", a
     await page.getByRole("button", { name: "Review rules", exact: true }).focus();
     await page.keyboard.press("Space");
     await expect(page.locator("#rso-rule-settings > summary")).toBeFocused();
-    await expect(page.getByText("Provider facts and manager inputs keep their sources. Saved confirmations are reused until the relevant settings change.", { exact: false })).toBeVisible();
+    await expect(page.getByText("Your answers here are remembered until your league's settings change.", { exact: false })).toBeVisible();
     await expect(page.getByRole("combobox", { name: "Lineup mode", exact: true })).toHaveValue("daily");
     await page.getByRole("button", { name: "Review coverage", exact: true }).focus();
     await page.keyboard.press("Enter");
@@ -254,8 +263,8 @@ test("readiness controls reach existing inputs across the required viewports", a
     await page.keyboard.press("Space");
     await expect(confirm).toHaveCount(0);
     await expect(page.getByText(/Inputs reviewed for this session/)).toHaveCount(0);
-    await expect(readiness).toContainText("Acquisition legality, budget or scoring is unresolved.");
-    await expect(page.getByText(/Rule checks passed/)).toHaveCount(0);
+    await expect(readiness).toContainText("Some league rules are missing");
+    await expect(page.getByText(/Fits your league rules/)).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`input-review-${width}x${height}.png`) });
     await page.evaluate(() => localStorage.removeItem("fhfh:rso:workspace:v1:anonymous"));
@@ -296,7 +305,7 @@ test("streams A to B to C through successive conditional acquisitions and keeps 
   await page.getByText("League rules and scoring").click();
   await page.getByRole("region", { name: "Roster and setup" }).getByRole("button", { name: "Confirm manual lineup settings", exact: true }).click();
   await openPlanDetails(page);
-  await expect(page.getByText("Recheck availability and clearance before this conditional move.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Confirm this selected move with your provider.", { exact: false })).toBeVisible();
   await page.evaluate(() => {
     const retained = JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!);
     retained.rules.unsupported = ["Some league scoring or roster rules are unsupported."];
@@ -308,8 +317,8 @@ test("streams A to B to C through successive conditional acquisitions and keeps 
   await page.getByText("League rules and scoring").click();
   await expect(page.getByRole("region", { name: "Roster and setup" }).getByRole("button", { name: "Confirm manual lineup settings", exact: true })).toHaveCount(0);
   await expect(page.getByText("Review inputs and rule checks before acting.", { exact: false })).toBeVisible();
-  await expect(page.getByText("Recheck availability and clearance before this conditional move.", { exact: false })).toHaveCount(0);
-  await page.getByText("Scoring, budgets, and lock windows", { exact: true }).click();
+  await expect(page.getByText("Confirm this selected move with your provider.", { exact: false })).toHaveCount(0);
+  await page.getByText("Scoring, waiver budget and lineup locks", { exact: true }).click();
   for (const [width, height] of [[1440, 900], [1920, 1080]]) {
     await page.setViewportSize({ width, height });
     await expectDesktopFrameVisible(page);
@@ -381,29 +390,29 @@ for (const { candidateShots, candidateLock, label } of [
     await page.goto("/roster-schedule-optimizer");
     await openPlanDetails(page);
     const itinerary = page.getByRole("region", { name: "Week", exact: true });
-    const gains = page.getByText("Selected plan · category gains", { exact: true }).locator("..");
+    const gains = page.getByText("Selected plan: categories vs. no moves", { exact: true }).locator("..");
     await gains.locator(":scope > summary").focus();
     await page.keyboard.press("Enter");
     if (candidateLock) {
       // The selected acquisition owns Candidate; the no-acquisition baseline cannot satisfy that lock.
-      await expect(gains.getByText(/no-move lineup cannot satisfy the current lineup locks/)).toBeVisible();
-      await expect(gains.getByText("Change unavailable", { exact: true })).toHaveCount(2);
-      await expect(gains.getByText(/No move \d+ → plan/)).toHaveCount(0);
+      await expect(gains.getByText(/your lineup locks don't work without moves/)).toBeVisible();
+      await expect(gains.getByText("Not known yet", { exact: true })).toHaveCount(2);
+      await expect(gains.getByText(/No moves \d+ → with plan/)).toHaveCount(0);
     } else {
       // Opposed gains retain the neutral assignment; componentwise gains can improve it.
-      await expect(gains.getByText(candidateShots === 2 ? "No move 2 → plan 2 · Δ 0" : "No move 2 → plan 4 · Δ +2")).toBeVisible();
-      await expect(gains.getByText(candidateShots === 2 ? "No move 12 → plan 12 · Δ 0" : "No move 12 → plan 13 · Δ +1")).toBeVisible();
-      await expect(gains.getByText(candidateShots === 2 ? "Opponent 2.5 · loss → loss" : "Opponent 2.5 · loss → win")).toBeVisible();
-      await expect(gains.getByText("Opponent 10 · win → win")).toBeVisible();
+      await expect(gains.getByText(candidateShots === 2 ? "No moves 2 → with plan 2 (no change)" : "No moves 2 → with plan 4 (+2)")).toBeVisible();
+      await expect(gains.getByText(candidateShots === 2 ? "No moves 12 → with plan 12 (no change)" : "No moves 12 → with plan 13 (+1)")).toBeVisible();
+      await expect(gains.getByText(candidateShots === 2 ? "Opponent 2.5 · losing → losing" : "Opponent 2.5 · losing → winning")).toBeVisible();
+      await expect(gains.getByText("Opponent 10 · winning → winning")).toBeVisible();
     }
-    await expect(gains).toContainText("not win probabilities");
+    await expect(gains).toContainText("not chances to win");
     if (width < 1101) await page.getByRole("navigation", { name: "Workspace views" }).getByRole("button", { name: "Candidates", exact: true }).click();
     await expect(page.getByRole("region", { name: "Candidate browser" }).getByText("Ranked by more starts. Each card shows the category gains and losses for the whole swap.", { exact: true })).toBeVisible();
     await expect(itinerary.getByText(/Best found ·/)).toHaveCount(0);
     await showScheduleView(page, "player");
     await expect(itinerary.getByRole("button", { name: "Show category lineup comparison" })).toHaveAttribute("aria-pressed", "true");
     await openPlanDetails(page);
-    await expect(gains.getByText("Category gains unavailable. Review forecast coverage, opponent inputs, acquisition rules and goalie minimums.", { exact: true })).toHaveCount(0);
+    await expect(gains.getByText("Can't compare categories yet: some projections or league rules are missing.", { exact: true })).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!))).toMatchObject({
       intent: workspace.intent, lockedAssignments: workspace.lockedAssignments,
     });
@@ -464,12 +473,12 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
   });
   await page.goto("/roster-schedule-optimizer");
   await openPlanDetails(page);
-  const health = page.locator("details").filter({ has: page.getByText("Data health", { exact: true }) });
+  const health = page.locator("details").filter({ has: page.getByText("League checks", { exact: true }) });
   await expect(health.locator("summary")).toContainText("2 items to review");
   await expect(health.getByRole("list")).toBeHidden();
   await health.locator("summary").focus();
   await page.keyboard.press("Enter");
-  await expect(health.getByRole("list")).toContainText("Yahoo does not report a league time zone");
+  await expect(health.getByRole("list")).toContainText("Yahoo doesn't share your league's time zone");
   await page.keyboard.press("Enter");
   await page.getByText("League rules and scoring", { exact: true }).click();
   const confirm = page.locator("#rso-rule-settings").getByRole("button", { name: /^Confirm .* day boundary$/ });
@@ -524,7 +533,7 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
   await expect(page.getByText("Saved to account.")).toBeVisible();
   await page.getByRole("button", { name: "View account save" }).click();
   await expect(confirm).toHaveCount(0);
-  await expect(page.getByText(/Provider facts and manager inputs keep their sources/)).toBeVisible();
+  await expect(page.getByText(/Your answers here are remembered/)).toBeVisible();
   await page.locator('[class*="navStatus"]').hover();
   await page.getByRole("button", { name: "Continue manually" }).click();
   await expect(page.locator("#rso-rule-settings").getByRole("button", { name: "Confirm manual lineup settings", exact: true })).toBeEnabled();
@@ -576,14 +585,14 @@ test("connected manager bench locks constrain the worker and preserve provider a
   await expect(page.getByText("Saved to account.", { exact: true })).toBeVisible();
   expect(accountSnapshot!.lockedAssignments).toEqual([{ ...workspace.lockedAssignments[0], source: "manager" }]);
   await openPlanningSetup(page);
-  await page.getByRole("combobox", { name: "Goalie choice", exact: true }).selectOption("cover");
+  await page.getByRole("combobox", { name: "Goalie minimum", exact: true }).selectOption("cover");
   providerConflict = true;
   await openPlanningSetup(page);
   await page.getByRole("button", { name: "Refresh provider" }).click();
   await expect(page.getByText(/provider lock retained and manager choice kept for review/)).toBeVisible();
   await expect(outcome).toHaveText("8");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(page.getByRole("combobox", { name: "Goalie choice", exact: true })).toHaveValue("accept_risk");
+  await expect(page.getByRole("combobox", { name: "Goalie minimum", exact: true })).toHaveValue("accept_risk");
   await expect(outcome).toHaveText("8");
   await page.getByRole("button", { name: "Save to account" }).click();
   await expect(page.getByText("Saved to account.", { exact: true })).toBeVisible();
@@ -631,13 +640,13 @@ test("provider refresh adopts the authoritative league timezone and keeps the se
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!))).toMatchObject({
     context, roster: snapshot.roster, rules: snapshot.rules, intent: retained.intent,
   });
-  await expect(page.getByLabel("Time zone", { exact: true })).toHaveValue("America/New_York");
+  await expect(page.getByLabel("League time zone", { exact: true })).toHaveValue("America/New_York");
   await expect(page.getByText(/Provider inputs do not match/)).toHaveCount(0);
   await expect.poll(() => requestedZones).toEqual(["UTC", "America/New_York"]);
   await expect.poll(() => dataZones).toContain("America/New_York");
   await page.reload();
   await openPlanDetails(page);
-  await expect(page.getByLabel("Time zone", { exact: true })).toHaveValue("America/New_York");
+  await expect(page.getByLabel("League time zone", { exact: true })).toHaveValue("America/New_York");
   await expect(page.getByText("ADD Alpha Center", { exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!))).toMatchObject({
     context, intent: retained.intent,
@@ -663,7 +672,7 @@ test("shows sequential stream occupants with real games and retains workspace la
   await page.goto("/roster-schedule-optimizer");
   // Pasted names resolve against the current read's catalog; review them only once it has loaded.
   await expect(page.getByRole("region", { name: "Candidate browser" })).toContainText("Bravo Center");
-  await openDisclosure(page, "Add or import roster");
+  await openRosterEntry(page);
   await page.getByRole("textbox", { name: "Paste roster names" }).fill("Alpha Center\nBravo Center");
   await page.getByRole("button", { name: "Review pasted names" }).click();
   await page.getByText("League rules and scoring").click();
@@ -672,7 +681,7 @@ test("shows sequential stream occupants with real games and retains workspace la
   await expect(page.getByRole("region", { name: "Week" }).getByRole("table").first()).toContainText("Alpha Center");
   await expect(page.getByRole("region", { name: "Week" }).getByRole("table").first()).toContainText("Bravo Center");
   await showScheduleView(page, "player");
-  await page.getByText("Scoring, budgets, and lock windows", { exact: true }).click({ timeout: 10000 });
+  await page.getByText("Scoring, waiver budget and lineup locks", { exact: true }).click({ timeout: 10000 });
   await expectDesktopFrameVisible(page);
   await page.screenshot({ path: testInfo.outputPath("roster-optimizer-1440.png"), fullPage: true });
 });
@@ -793,7 +802,7 @@ test("mixed Kaprizov coverage stays unresolved until complete evidence supports 
     await expect(page.getByText("Inputs reviewed for this session. Unknown values still need verification.", { exact: false })).toHaveCount(0);
     await expect(page.getByText(/Suggested assignment uses reviewed inputs/)).toHaveCount(0);
     await openDisclosure(page, /^More tools$/);
-    const readiness = page.locator("details").filter({ has: page.locator(":scope > summary").getByText("Planning readiness", { exact: true }) });
+    const readiness = page.locator("details").filter({ has: page.locator(":scope > summary").getByText("Setup checklist", { exact: true }) });
     if (await readiness.evaluate(node => (node as HTMLDetailsElement).open)) await readiness.locator(":scope > summary").click();
     await readiness.locator(":scope > summary").focus();
     await page.keyboard.press("Enter");
@@ -808,7 +817,7 @@ test("mixed Kaprizov coverage stays unresolved until complete evidence supports 
     await page.locator("#rso-rule-settings > summary").click();
     await page.getByRole("button", { name: "View plan", exact: true }).click();
     await openPlanDetails(page);
-    await page.getByText("Why players are outside this assignment", { exact: true }).click();
+    await page.getByText("Why some players sit", { exact: true }).click();
     const bench = page.getByRole("article", { name: "Matthew Knies bench decision" });
     await expect(bench).toContainText("Complete-plan start/sit score: selected 14; with Matthew Knies 9");
     await expect(bench).toContainText("LW#1: Kirill Kaprizov → Matthew Knies");
@@ -849,7 +858,7 @@ test("weekly LW/RW and UTIL bench explanations preserve midpoint locks through w
   for (let pass = 0; pass < 2; pass++) {
     await showScheduleView(page, "player");
     await openPlanDetails(page);
-    await page.getByText("Why players are outside this assignment", { exact: true }).click();
+    await page.getByText("Why some players sit", { exact: true }).click();
     const bench = page.getByRole("article", { name: "Drake Batherson bench decision" });
     await expect(bench).toContainText("Weekly placement window: Oct 5–Oct 6");
     await expect(bench).toContainText("Complete-plan start/sit score: selected 54; with Drake Batherson 50");
@@ -878,11 +887,11 @@ test("manual league eligibility must be confirmed and survives a reload", async 
   await page.goto("/roster-schedule-optimizer");
   await expectQualityReadiness(page, false);
   await expect(page.locator("[data-nextjs-dialog], .vite-error-overlay")).toHaveCount(0);
-  const reviews = page.getByText("Review evidence", { exact: true });
+  const reviews = page.getByText("Edit player details", { exact: true });
   for (let index = 0; index < 2; index++) {
     await page.getByLabel(`Manage ${players[index].name}`, { exact: true }).click();
     await reviews.nth(index).click();
-    await page.getByRole("checkbox", { name: "Manager confirms league positions" }).nth(index).check();
+    await page.getByRole("checkbox", { name: "Positions match my league" }).nth(index).check();
     if (!index) await expectQualityReadiness(page, false);
   }
   await expectQualityReadiness(page, true);
@@ -914,28 +923,28 @@ test("goalie competition stays unresolved across the worker and evidence view", 
   const outcome = page.getByRole("region", { name: "Plan summary" }).locator("article").filter({ hasText: "Projected points" }).locator("strong");
   await expect(outcome).toHaveText("—");
   await page.getByRole("button", { name: "Matchup", exact: true }).click();
-  const pairs = page.getByRole("group", { name: "Back-to-back goalie evidence" });
+  const pairs = page.getByRole("group", { name: "Back-to-back goalie games" });
   const early = page.getByRole("group", { name: "Early goalie window" });
   const late = page.getByRole("group", { name: "Late goalie window" });
-  await expect(pairs.getByText(/Starter evidence is incompatible/)).toContainText("projected starts unknown");
-  await expect(pairs.getByText(/Starter evidence is incompatible/)).toContainText("0 confirmed starts");
+  await expect(pairs.getByText(/Starter reports conflict/)).toContainText("projected starts not known");
+  await expect(pairs.getByText(/Starter reports conflict/)).toContainText("0 confirmed starts");
   await page.reload();
   await page.getByRole("button", { name: "Matchup", exact: true }).click();
-  await expect(pairs.getByText(/Starter evidence is incompatible/)).toBeVisible();
+  await expect(pairs.getByText(/Starter reports conflict/)).toBeVisible();
   probability = 0.4;
   await page.reload();
   await page.getByRole("button", { name: "Matchup", exact: true }).click();
-  await expect(pairs.getByText(/0.4 projected across 1\/2 evidenced games/)).toBeVisible();
-  await expect(page.getByText(/Starter evidence is incompatible/)).toHaveCount(0);
+  await expect(pairs.getByText(/0.4 projected in 1 of 2 games/)).toBeVisible();
+  await expect(page.getByText(/Starter reports conflict/)).toHaveCount(0);
   await expect(early).toContainText("Early · Mon–Thu");
-  await expect(early).toContainText("0.4 projected across 1/1 evidenced games");
-  await expect(late).toContainText("projected starts unknown");
+  await expect(early).toContainText("0.4 projected in 1 of 1 game");
+  await expect(late).toContainText("projected starts not known");
   await openPlanningSetup(page);
   await page.getByRole("combobox", { name: "Split", exact: true }).selectOption("mon_wed");
   await expect(early).toContainText("No remaining scheduled games in this window.");
   await expect(late).toContainText("Late · Thu–Sun");
-  await expect(late).toContainText("0.4 projected across 1/2 evidenced games");
-  await expect(late).toContainText("1 goalie with unknown availability");
+  await expect(late).toContainText("0.4 projected in 1 of 2 games");
+  await expect(late).toContainText("1 goalie with availability not known");
   await page.getByRole("button", { name: /Planning setup ·/ }).click();
   await expectDesktopFrameVisible(page);
   await page.screenshot({ path: testInfo.outputPath("goalie-windows-desktop.png"), fullPage: true });
@@ -968,7 +977,7 @@ for (const mode of ["assignment-only", "totals-only", "legacy", "unproven-lineag
     await expect(outcome).toHaveText("—");
     if (mode === "assignment-only") await expect(page.getByRole("table", { name: "Lineup by position" }).getByRole("button", { name: "Bravo Center, C, 2026-10-05", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Matchup", exact: true }).click();
-    await expect(page.getByText(/Full comparison unavailable/)).toBeVisible();
+    await expect(page.getByText(/Can't test this yet/)).toBeVisible();
     await page.getByText(/Forecast coverage ·/).click();
     await expect(page.getByText(/0\/2 comparison targets/)).toBeVisible();
     if (mode === "totals-only") await expect(page.getByText(/2\/2 totals targets/)).toBeVisible();
@@ -1096,7 +1105,7 @@ test("connected refresh and account save preserve forecast permissions and exclu
   })).toEqual({ intent: beforeSwitch.intent, roster: beforeSwitch.roster, lockedAssignments: beforeSwitch.lockedAssignments });
   releaseAccess();
   await expect(page.getByText("0 players", { exact: true })).toBeVisible();
-  await expect(page.locator("#rso-roster-edit").getByRole("checkbox", { name: `Protect ${players[0].name}`, exact: true })).toHaveCount(0);
+  await expect(page.locator("#rso-roster-edit").getByRole("checkbox", { name: `Drop ${players[0].name}`, exact: true })).toHaveCount(0);
   const second = await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? "null") as PlanningWorkspace | null, workspaceStorageKey(secondUser));
   expect(second?.context.provider ?? "manual").toBe("manual");
   expect({ steps: second?.intent.steps ?? [], roster: second?.roster ?? [], manualPlayers: second?.manualPlayers ?? [] }).toEqual({ steps: [], roster: [], manualPlayers: [] });
@@ -1123,7 +1132,7 @@ test("conflicting forecasts keep capacity planning and show the affected target"
   await page.getByRole("button", { name: "Matchup", exact: true }).click();
   await page.getByText(/Forecast coverage ·/).click();
   await expect(page.getByText(/Alpha Center · game alpha · GOALS: conflicting forecast/)).toBeVisible();
-  await expect(page.getByText(/Full comparison unavailable/)).toBeVisible();
+  await expect(page.getByText(/Can't test this yet/)).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("forecast-conflict.png"), fullPage: true });
 });
 
@@ -1157,7 +1166,7 @@ test("points goalie coverage survives worker reload and benches harmful starts o
     await showScheduleView(page, "position");
     await expect(page.getByRole("table", { name: "Lineup by position" }).getByRole("button", { name: /^Coverage Goalie, G,/ })).toBeVisible();
     await openPlanDetails(page);
-    const explanation = page.getByText("Why players are outside this assignment", { exact: true }).locator("..");
+    const explanation = page.getByText("Why some players sit", { exact: true }).locator("..");
     if (!await explanation.evaluate(node => (node as HTMLDetailsElement).open)) await explanation.locator("summary").click();
     const bench = explanation.getByRole("article", { name: "Lower Penalty Goalie bench decision" });
     await expect(bench).toContainText("favors projected goalie coverage");
@@ -1313,7 +1322,7 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
   refreshedRates = [originalRate, ...players.map(row => ({ ...originalRate,
     playerId: Number(row.id), nhlPlayerId: row.nhlId!, sourceId: `assists-${row.id}`, targetKey: "ASSISTS",
     cutoffAt: "2026-09-28T23:00:00Z", issuedAt: "2026-09-29T00:00:00Z", expiresAt: "2026-10-10T00:00:00Z" }))];
-  await openDisclosure(page, "Scoring, budgets, and lock windows");
+  await openDisclosure(page, "Scoring, waiver budget and lineup locks");
   await page.getByRole("button", { name: "Add point weight", exact: true }).click();
   await page.getByLabel("Statistic", { exact: true }).nth(1).fill("ASSISTS");
   await page.getByLabel("Statistic", { exact: true }).nth(1).press("Tab");
@@ -1366,7 +1375,7 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
   await expectQualityReadiness(page, false);
   await expect(projected).toContainText("—");
   await page.getByRole("button", { name: "Matchup", exact: true }).click();
-  await expect(page.getByText(/Full comparison unavailable/)).toBeVisible();
+  await expect(page.getByText(/Can't test this yet/)).toBeVisible();
   await expect(page.locator("[data-nextjs-dialog]")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -1409,7 +1418,7 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   await openPlanDetails(page);
   const adds = page.getByLabel("Planned adds", { exact: true });
   await expect(adds).toContainText("Planned adds: 0");
-  await expect(adds).toContainText("Allowance unknown");
+  await expect(adds).toContainText("Adds left unknown");
   await browser.getByText("CAR · 2 players", { exact: true }).click();
   await expect(browser.getByText("CAR · C/Util", { exact: true })).toBeVisible();
   await expect(browser.locator("button").filter({ hasText: /^(Zeta Free Agent|Alpha Unknown)/ }).first()).toContainText("Zeta Free Agent");
@@ -1438,6 +1447,8 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   await browser.getByRole("button", { name: /Alpha Unknown/ }).focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("region", { name: "Candidates and detail" }).getByText("Alpha Unknown", { exact: true }).first()).toBeVisible();
+  // Mark available lives in the card's ⋯ menu (TJ 2026-12-06).
+  await browser.getByLabel("More actions for Alpha Unknown").click();
   await browser.getByRole("button", { name: "Mark available", exact: true }).click();
   const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!) as PlanningWorkspace);
   // Local persistence is asynchronous; wait for the marked availability before reading the rest.
@@ -1447,14 +1458,14 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   await expect.poll(async () => (await stored()).intent.steps.length).toBe(1);
   const selectedIntent = (await stored()).intent;
   const detail = page.getByRole("region", { name: "Candidates and detail" });
-  await detail.getByText("Review evidence", { exact: true }).click();
-  await expect(detail.getByRole("checkbox", { name: "Manager confirms league positions" })).not.toBeChecked();
+  await detail.getByText("Edit player details", { exact: true }).click();
+  await expect(detail.getByRole("checkbox", { name: "Positions match my league" })).not.toBeChecked();
   await detail.getByLabel("Eligible positions", { exact: true }).fill("C, LW");
   await detail.getByLabel("Eligible positions", { exact: true }).blur();
   await expect.poll(async () => (await stored()).manualPlayers.find(member => member.id === low.id)).toMatchObject({ eligiblePositions: ["C", "LW"], eligibilityVerified: true });
   expect((await stored()).intent).toEqual(selectedIntent);
   await expect(adds).toContainText("Planned adds: 1");
-  await expect(adds).toContainText("Allowance unknown");
+  await expect(adds).toContainText("Adds left unknown");
   const activeGames = page.getByRole("region", { name: "Plan summary" }).locator("article").filter({ has: page.getByText("Active games", { exact: true }) }).locator("strong");
   // A saved proposed add does not join the evaluated roster without a covering acquisition period.
   await expect.poll(async () => (await activeGames.innerText()).split(" / ")[0]).toBe("1");
@@ -1469,9 +1480,9 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   await page.getByRole("button", { name: "All players", exact: true }).click();
   await browser.getByRole("searchbox", { name: "Find candidate" }).fill("Alpha");
   await browser.getByRole("button", { name: /Alpha Unknown/ }).click();
-  await detail.getByText("Review evidence", { exact: true }).click();
+  await detail.getByText("Edit player details", { exact: true }).click();
   await expect(detail.getByLabel("Eligible positions", { exact: true })).toHaveValue("C, LW");
-  await expect(detail.getByRole("checkbox", { name: "Manager confirms league positions" })).toBeChecked();
+  await expect(detail.getByRole("checkbox", { name: "Positions match my league" })).toBeChecked();
   expect((await stored()).intent).toEqual(selectedIntent);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("navigation", { name: "Workspace views" }).getByRole("button", { name: "Candidates", exact: true }).click();
@@ -1506,7 +1517,7 @@ test("keeps the full forecast pool through searching and replanning until reload
   const score = browser.getByLabel("Projected fantasy points for the range");
   await expect(score).toContainText("59.0");
   await openPlanningSetup(page);
-  await page.getByRole("combobox", { name: "Goalie choice", exact: true }).selectOption("cover");
+  await page.getByRole("combobox", { name: "Goalie minimum", exact: true }).selectOption("cover");
   await expect(browser).toHaveAttribute("aria-busy", "false");
   await expect(score).toContainText("59.0");
   await search.fill("Free agent 0");
@@ -1557,8 +1568,8 @@ test("projected candidate fit values usable points above schedule quantity", asy
   await page.reload();
   await openDisclosure(page, "Find & filter");
   await browser.getByRole("button", { name: "All players", exact: true }).click();
-  await expect(browser.locator('[data-rso-candidate-id="fhfh:2"]').getByText("Net Pts", { exact: true }).locator("..").locator("strong")).toHaveText("—");
-  await expect(browser.locator('[data-rso-candidate-id="fhfh:3"]').getByText("Net Pts", { exact: true }).locator("..").locator("strong")).toHaveText("—");
+  await expect(browser.locator('[data-rso-candidate-id="fhfh:2"]').getByText("Net Pts", { exact: true }).locator("..").locator("strong")).toHaveText("unknown");
+  await expect(browser.locator('[data-rso-candidate-id="fhfh:3"]').getByText("Net Pts", { exact: true }).locator("..").locator("strong")).toHaveText("unknown");
   expect(errors).toEqual([]);
   await expect(page.locator("[data-nextjs-dialog]")).toHaveCount(0);
 });
@@ -1626,7 +1637,7 @@ test("planning worker measures the full typical workload and cancels superseded 
   });
   await page.goto("/roster-schedule-optimizer");
   await openPlanningSetup(page);
-  const goalieChoice = page.getByRole("combobox", { name: "Goalie choice", exact: true });
+  const goalieChoice = page.getByRole("combobox", { name: "Goalie minimum", exact: true });
   await goalieChoice.evaluate(element => element.addEventListener("change", () => (window as any).__planningPerformance.edits.push({ at: performance.now(), value: (element as HTMLSelectElement).value })));
   const planner = (revision: number) => page.evaluate(revision => (window as any).__planningPerformance.workers
     .flatMap((worker: any) => worker.jobs).find((row: any) => row.roster === 25 && row.context.endDate === "2026-10-11" && row.revision === revision), revision);
@@ -1848,7 +1859,7 @@ for (const count of [19, 20, 29]) test(`compact layout accounts for ${count} slo
   const table = page.getByRole("table", { name: "Individual player weekly schedule" });
   await expect(table.locator('tr[data-player-id]')).toHaveCount(count);
   await expect(table.locator('tr[data-compact-row]')).toHaveCount(count);
-  await expect(page.getByRole("heading", { name: "Current Roster" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My Roster" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Best Fit Available" })).toBeVisible();
   const metrics = await table.evaluate(node => {
     const viewport = node.parentElement!.getBoundingClientRect();
@@ -2550,7 +2561,7 @@ test("plans tonight's goalie from Yahoo's Starting and Not Starting marks and sh
   await page.clock.setSystemTime(new Date());
   await page.clock.fastForward(125_000);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(page.getByText(/Planning evidence expired/).first()).toBeVisible();
+  await expect(page.getByText(/Out of date\. Reload projections/).first()).toBeVisible();
   await expect(starter.getByLabel(/Expected fantasy points:/)).toContainText("5.0");
   expect(privateReads).toBe(1);
 });

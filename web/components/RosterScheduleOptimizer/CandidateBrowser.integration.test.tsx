@@ -111,6 +111,24 @@ it("ranks swaps by net AGP when the dates have no known add allowance, without m
   expectNoExternalInteractions();
 });
 
+// TJ 2026-12-06: each card shows only the metric that ranks it; the player detail lists the selected candidate's metrics.
+it("lists the selected candidate's metrics in the player detail slot, and nothing for a player off the list", async () => {
+  const props = fixture();
+  const slot = document.createElement("div"); document.body.append(slot);
+  const view = render(<CandidateBrowser {...props} detailSlot={slot} selectedId="c" />);
+  await screen.findAllByLabelText(/^Result /);
+  expect(slot.textContent).toBe("Net Pts unknown · Net AGP +1");
+  view.rerender(<CandidateBrowser {...props} detailSlot={slot} selectedId="not-a-candidate" />);
+  expect(slot.textContent).toBe("");
+  slot.remove();
+});
+
+it("shows no availability recheck line, on the list or the cards, when every swap is conditional (TJ 2026-12-06)", async () => {
+  render(<CandidateBrowser {...fixture()} />);
+  await screen.findAllByLabelText(/^Result /);
+  expect(screen.queryAllByText(/Recheck/)).toEqual([]);
+});
+
 it("automatically renders full-roster schedule-only swaps before any plan selection, ordered by net AGP", async () => {
   const props = fixture();
   const before = JSON.stringify({ snapshot: props.snapshot, intent: props.intent });

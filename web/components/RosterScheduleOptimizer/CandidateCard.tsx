@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { ownershipBrokeTie, type CandidateComparison, type CandidateDiagnostic, type CandidatePlan } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
 import { categoryFormatter } from "lib/rosterScheduleOptimizer/categoryFormat";
 import { OWNERSHIP_TIE_NOTE, injuryDisplay, notCountedText, ownershipLabel, retentionCaution, retentionCautionText } from "lib/rosterScheduleOptimizer/retention";
-import type { InjuredOutWeek, PlayerRangeProjection } from "lib/rosterScheduleOptimizer/planning";
+import type { GameForecastPoints, InjuredOutWeek, PlayerRangeProjection } from "lib/rosterScheduleOptimizer/planning";
 import { datesBetween } from "lib/rosterScheduleOptimizer/planningDates";
 import ForecastPoints from "./ForecastPoints";
 import type { PlanningPlayer, PlanningSnapshot, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
@@ -15,9 +15,9 @@ const signed = (value: number) => `${value > 0 ? "+" : ""}${Number.isInteger(val
 const games = (value: number) => `${signed(value)} active game${Math.abs(value) === 1 ? "" : "s"}`;
 const ACQUIRABLE = ["free_agent", "manager_available", "waivers"];
 const short = (value: number) => new Intl.NumberFormat("en-US", { maximumSignificantDigits: 3 }).format(value);
-/** W12: the whole swap's per-category change; ratios are pooled, so they carry no per-player gain or sacrifice. */
-const categoryChange = (row: NonNullable<CandidatePlan["categoryBreakdown"]>[number]) => row.coverage !== "known" || row.delta === null ? `${row.key} incomplete`
-  : row.ratio ? `${row.key} ${categoryFormatter(row, short).delta(row.delta)} (pooled)`
+/** W12: the whole swap's per-category change; ratios are pooled (no "(pooled)" tag for fans), so they carry no per-player gain or sacrifice. */
+const categoryChange = (row: NonNullable<CandidatePlan["categoryBreakdown"]>[number]) => row.coverage !== "known" || row.delta === null ? `${row.key} not known yet`
+  : row.ratio ? `${row.key} ${categoryFormatter(row, short).delta(row.delta)}`
     : `${row.key} ${row.delta > 0 ? "+" : ""}${short(row.delta)} (+${short(row.gain ?? 0)} / −${short(row.sacrifice ?? 0)})`;
 
 const dayLabel = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
@@ -49,7 +49,7 @@ function reasonFor(plan: CandidatePlan, categories: boolean, drops: number): str
 }
 
 export default function CandidateCard({ player, rank, plan, comparison, diagnostic, evaluationState = "completed", snapshot, categories, excluded,
-  select, add, selectPlan, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false,
+  select, add, selectPlan, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false, emphasis = "points",
   nameOf = id => (players ?? snapshot?.players)?.find(row => row.id === id)?.name ?? id }: {
   player: PlanningPlayer; rank: number | null; calendar?: CanonicalSchedule; upcomingGames?: number | null; plan?: CandidatePlan; comparison?: CandidateComparison;
   snapshot: PlanningSnapshot | null; categories: boolean; excluded: boolean;
@@ -59,6 +59,8 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   select: (id: string) => void; add: (player: PlanningPlayer) => void;
   selectPlan?: (steps: PlanStep[]) => void; canSelectPlan?: boolean; selectPlanReasonId?: string; actionsExpired?: boolean; manual: boolean; markAvailable: (player: PlanningPlayer) => void;
   compare?: (id: string) => void; nameOf?: (id: string) => string; goalieBoost?: boolean;
+  /** The list's sort (TJ 2026-12-06): its metric reads larger, Net AGP for starts, Net Pts (else projected FP) for points. */
+  emphasis?: "points" | "games";
   /** Player pool used to describe dropped players; falls back to the snapshot. */
   players?: PlanningPlayer[];
   /** His week when the provider lists him Out: shown greyed, never counted. */
@@ -77,7 +79,6 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   const injuredText = injury === "out" ? injuredWeek ? notCountedText(player, injuredWeek, "week")
     : `Injured · not counted while he's listed ${player.injury!.label || player.injury!.status}.` : null;
   const drops = plan?.steps.flatMap(step => step.dropPlayerId ? [step.dropPlayerId] : []) ?? [];
-  const conditional = plan?.steps.some(step => step.conditional);
   const reserves = plan?.steps.filter(step => step.type === "reserve") ?? [];
   const gain = plan && plan.netAGP !== null && (plan.netAGP > 0 || plan.netPoints !== null && plan.netPoints > 0);
   // An Out player's swap is never the recommendation, in points or categories (TJ, 2026-11-16).
@@ -88,6 +89,9 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   const [showAllDays, setShowAllDays] = useState(false);
   const start = snapshot?.context?.startDate, end = snapshot?.context?.endDate;
   const dates = useMemo(() => start && end ? datesBetween(start, end) : [], [start, end]);
+  const canonicalKnown = calendar?.complete && Number.isSafeInteger(player.nhlTeamId) && upcomingGames != null;
+  const unknown = !canonicalKnown && (snapshot?.evidence.schedule?.completeness !== "complete" || !player.teamAbbreviation);
+  const scheduleUnknown = unknown && !(projection?.games ?? []).some(({ game }) => dates.includes(game.date));
   const positions = (row: PlanningPlayer) => row.eligiblePositions.join("/") || "—";
   const badge = player.availability === "waivers" ? "Waivers" : ["free_agent", "manager_available"].includes(player.availability) ? "FA" : null;
   const form = player.form?.label.toLowerCase();
@@ -96,10 +100,13 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   const linesAsOf = deployment && `Lines as of ${dayLabel(deployment.asOf)}${deployment.stale ? " · may be out of date" : ""}`;
   const lastFive = boxScore(player), games = player.lastFive?.games ?? 0;
   // Unknown reads "unknown" and a known-part total reads "partial", never a verified gain (TJ 2026-11-23).
-  const number = (label: string, value: number | null | undefined, partial = false) => <span>
-    <strong data-sign={value == null ? undefined : value > 0 ? "positive" : value < 0 ? "negative" : "zero"}
+  // One metric shows on the card: the one that ranks it (TJ 2026-12-06). Net Pts when the points sort ranks it, Net AGP
+  // for any other plan, the projection when there is no plan. The others stay for screen readers and show in the detail.
+  const shown = plan ? (emphasis === "points" && !categories && plan.netPoints !== null ? "points" : "games") : "projection";
+  const number = (label: string, value: number | null | undefined, partial = false) => <span data-metric={label === "Net AGP" ? "games" : "points"} data-shown={shown === (label === "Net AGP" ? "games" : "points") || undefined}>
+    <strong data-unknown={value == null || undefined} data-sign={value == null ? undefined : value > 0 ? "positive" : value < 0 ? "negative" : "zero"}
       title={value == null ? "Not enough projection data yet" : partial ? "Counted on projected players only; some of your roster's games have no projection" : undefined}>{value == null ? "unknown" : signed(value)}</strong>
-    <small>{label}{partial && value != null && <em className={styles.partial}> partial</em>}</small>
+    <small>{label.startsWith("Net ") ? <><span className={styles.srOnly}>Net </span>{label.slice(4)}</> : label}{partial && value != null && <em className={styles.partial}> partial</em>}</small>
   </span>;
   const textActions = (!(plan && selectPlan) && ACQUIRABLE.includes(player.availability))
     || (!plan && evaluationState === "completed" && diagnostic?.status === "not_selected" && Boolean(compare))
@@ -109,9 +116,12 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
     <div className={styles.body}>
       <div className={styles.top}>
         <div className={styles.moves}>
-          <div className={styles.move}><span className={styles.add}>ADD</span>
+          {/* Name alone on the first line, team · position and every chip on the second (TJ 2026-12-06); ADD shows only
+              when a DROP row pairs with it, since every card here is an add. */}
+          <div className={styles.move}>{drops.length > 0 && <span className={styles.add}>ADD</span>}
             <button className={styles.name} aria-label={`${player.name}, ${player.teamAbbreviation ?? "Team unknown"}, ${player.eligiblePositions.join("/") || "Eligibility unknown"}`} onClick={() => select(player.id)}>{player.name}</button>
-            <small>{player.teamAbbreviation ?? "—"} · {positions(player)}</small>
+            {/* Line 2: team · position and chips at the left, the metrics at the right end (TJ 2026-12-06). */}
+            <div className={styles.subLine}><span className={styles.metaLine}><small>{player.teamAbbreviation ?? "—"} · {positions(player)}</small>
             {player.injury && <Image className={styles.injury} src="/pictures/injured.png" width={12} height={12}
               alt={`${player.injury.label}${player.injury.note ? ` · ${player.injury.note}` : ""}`} title={`${player.injury.label}${player.injury.note ? ` · ${player.injury.note}` : ""}`} />}
             {injury && <span className={styles.injuredChip} data-injury={injury} title={injuredText ?? `${player.injury!.label}: still counted. Check his status before adding.`}>{injury === "out" ? "not counted" : player.injury!.status}</span>}
@@ -127,7 +137,22 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
               return <span className={styles.deployChip} role="img" data-stale={deployment.stale} title={linesAsOf} aria-label={`${lineSpoken}, ${ppSpoken}. ${linesAsOf}`}>
                 <b data-tier={lineTier}>{deployment.line ?? (defense ? "D–" : "L–")}</b><b data-tier={ppTier}>{deployment.powerPlayUnit ? `PP${deployment.powerPlayUnit}` : "PP–"}</b>
               </span>;
-            })()}
+            })()}</span>
+        {(projection || plan) && <div className={styles.metricLine} data-emphasis={emphasis}>
+        {projection && <div className={styles.metrics} aria-label="Projected fantasy points for the range">
+          {(projection.total !== null || conditionalPoints.length === 0) && <span data-metric="projection" data-shown={shown === "projection" || undefined}><strong data-unknown={projection.total === null || undefined}>{projection.total?.toFixed(1) ?? "—"}</strong><small><span className={styles.srOnly}>Projected </span>FP</small>
+            {projection.knownGames > 0 && projection.knownGames < projection.games.length && <small>{projection.knownGames}/{projection.games.length} games</small>}
+          </span>}
+          {conditionalPoints.length > 0 && <span data-metric="projection" data-shown={(shown === "projection" && projection.total === null) || undefined}><strong>{conditionalPoints.reduce((sum, value) => sum + value, 0).toFixed(1)}</strong>
+            <small>FP if {player.playerClass === "goalie" ? "starting" : "dressed"}</small><small>{conditionalPoints.length}/{projection.games.length} games</small>
+          </span>}
+        </div>}
+        {plan && <div className={styles.metrics} aria-label="Net plan comparison">
+          {!categories && number("Net Pts", plan.netPoints, pointsPartial)}
+          {number("Net AGP", plan.netAGP)}
+        </div>}
+        </div>}
+            </div>
           </div>
           {drops.map(id => {
             const dropped = (players ?? snapshot?.players)?.find(row => row.id === id);
@@ -143,42 +168,36 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
             </div>;
           })}
         </div>
-        {projection && <div className={styles.metrics} aria-label="Projected fantasy points for the range">
-          {(projection.total !== null || conditionalPoints.length === 0) && <span><strong>{projection.total?.toFixed(1) ?? "—"}</strong><small>Projected FP</small>
-            {projection.knownGames > 0 && projection.knownGames < projection.games.length && <small>{projection.knownGames}/{projection.games.length} games</small>}
-          </span>}
-          {conditionalPoints.length > 0 && <span><strong>{conditionalPoints.reduce((sum, value) => sum + value, 0).toFixed(1)}</strong>
-            <small>FP if {player.playerClass === "goalie" ? "starting" : "dressed"}</small><small>{conditionalPoints.length}/{projection.games.length} games</small>
-          </span>}
-        </div>}
-        {plan && <div className={styles.metrics} aria-label="Net plan comparison">
-          {!categories && number("Net Pts", plan.netPoints, pointsPartial)}
-          {number("Net AGP", plan.netAGP)}
-        </div>}
         {/* Text actions sit beside the name (TJ 2026-11-23), so the footer holds only the notes and Use this swap. */}
         {textActions && <div className={styles.topActions}>
           {!(plan && selectPlan) && ACQUIRABLE.includes(player.availability) && <button className={styles.textButton} disabled={actionsExpired} aria-describedby={actionsExpired ? selectPlanReasonId : undefined} onClick={() => add(player)}>Select add</button>}
           {!plan && evaluationState === "completed" && diagnostic?.status === "not_selected" && compare
             && <button className={styles.textButton} onClick={() => compare(player.id)}>Compare this player</button>}
-          {manual && player.availability === "unknown" && <button className={styles.textButton} onClick={() => markAvailable(player)}>Mark available</button>}
+          {/* Mark available moves into the card's ⋯ menu (TJ 2026-12-06): every unmarked card in a manual league showed it. */}
+          {manual && player.availability === "unknown" && <details className={styles.cardMenu}>
+            <summary aria-label={`More actions for ${player.name}`}><span aria-hidden="true">⋯</span></summary>
+            <div><button type="button" className={styles.textButton} onClick={() => markAvailable(player)}>Mark available</button></div>
+          </details>}
         </div>}
       </div>
       {dates.length > 0 && <div className={styles.schedule} role="group" aria-label={`${player.name} NHL schedule`}>
-        {(showAllDays ? dates : dates.slice(0, 7)).map(date => {
-          const canonicalKnown = calendar?.complete && Number.isSafeInteger(player.nhlTeamId) && upcomingGames != null;
+        {/* A card with no known day says so once instead of a "?" on every day (TJ 2026-12-06); off days stay bare. */}
+        {scheduleUnknown ? <p className={styles.scheduleWaiting}>Schedule not loaded yet</p> : (showAllDays ? dates : dates.slice(0, 7)).map(date => {
           const dayForecasts = projection?.games.filter(({ game }) => game.date === date) ?? [];
           const dayGames = dayForecasts.length ? dayForecasts.map(({ game }) => game) : canonicalKnown ? calendar.games.filter(game => game.gameDate === date && (game.homeTeam.id === player.nhlTeamId || game.awayTeam.id === player.nhlTeamId)).map(game => ({ home: game.homeTeam.id === player.nhlTeamId, opponent: calendar.teams.find(team => team.id === (game.homeTeam.id === player.nhlTeamId ? game.awayTeam.id : game.homeTeam.id))?.abbreviation ?? `Team ${game.homeTeam.id === player.nhlTeamId ? game.awayTeam.id : game.homeTeam.id}` })) : snapshot?.games.filter(game => game.date === date && game.teamAbbreviation === player.teamAbbreviation && !["cancelled", "postponed"].includes(game.status)) ?? [];
-          const unknown = !canonicalKnown && (snapshot?.evidence.schedule?.completeness !== "complete" || !player.teamAbbreviation);
-          return <span key={date} aria-label={`${date}: ${dayGames.length ? dayGames.map(game => `${game.home ? "vs" : "at"} ${game.opponent}`).join(", ") : unknown ? "Schedule unknown" : "No game"}`}>
+          // Game days get the box; an off day is its weekday alone and an unknown day reads "?" (TJ 2026-12-06). A game's
+          // points line shows only when a number is known, so an unprojected week keeps one-line cells.
+          const pointsKnown = ({ expected, ifDresses, ifStarts }: GameForecastPoints) => [expected, ifDresses, ifStarts].some(value => typeof value === "number" && Number.isFinite(value));
+          return <span key={date} data-game={dayGames.length > 0 || undefined} aria-label={`${date}: ${dayGames.length ? dayGames.map(game => `${game.home ? "vs" : "at"} ${game.opponent}`).join(", ") : unknown ? "Schedule unknown" : "No game"}`}>
             <small>{weekday.format(new Date(`${date}T12:00:00Z`))}{dates.length > 7 && ` ${Number(date.slice(-2))}`}</small>
-            {dayGames.length ? <b><i className={styles.dot} />{dayGames.map(game => game.home ? "H" : "A").join("/")}</b> : <b className={styles.off}>—</b>}
-            {dayForecasts.map(({ game, points }) => <span key={game.id} className={styles.dailyPoints}>
+            {dayGames.length ? <b><i className={styles.dot} />{dayGames.map(game => game.home ? "H" : "A").join("/")}</b> : unknown && <b className={styles.off}>?</b>}
+            {dayForecasts.filter(({ points }) => injury === "out" || pointsKnown(points)).map(({ game, points }) => <span key={game.id} className={styles.dailyPoints}>
               {injury === "out" ? <span title={injuredText ?? undefined} aria-label="Expected fantasy points: 0.0 while out">0.0</span>
                 : <ForecastPoints points={points} goalie={player.playerClass === "goalie"} />}
             </span>)}
           </span>;
         })}
-        {dates.length > 7 && <button className={styles.textButton} aria-expanded={showAllDays} onClick={() => setShowAllDays(value => !value)}>
+        {dates.length > 7 && !scheduleUnknown && <button className={styles.textButton} aria-expanded={showAllDays} onClick={() => setShowAllDays(value => !value)}>
           {showAllDays ? "Show first week" : `Show remaining ${dates.length - 7} days`}
         </button>}
       </div>}
@@ -196,11 +215,11 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
           {categories && plan?.categoryBreakdown && <p className={styles.reason} aria-label="Category changes for the whole swap">
             {plan.categoryBreakdown.map((row, index) => <span key={row.key}>{index ? " · " : ""}<span>{categoryChange(row)}</span></span>)}
           </p>}
-          {!plan && upcomingGames != null && <p className={styles.reason}>{upcomingGames} upcoming game{upcomingGames === 1 ? "" : "s"}</p>}
+          {/* The schedule strip shows the games; the count stays for screen readers, since unranked cards are ordered by it (TJ 2026-12-06). */}
+          {!plan && upcomingGames != null && <p className={styles.srOnly}>{upcomingGames} upcoming game{upcomingGames === 1 ? "" : "s"}</p>}
           {goalieBoost && plan?.netGoalieStarts != null && plan.netGoalieStarts > 0
             && <p className={styles.reason}>Helps your goalie minimum: {signed(plan.netGoalieStarts)} starts</p>}
           {excluded && <p className={styles.warning}>Excluded from suggestions</p>}
-          {conditional && <p className={styles.warning}>Recheck availability before {player.availability === "waivers" ? "claiming" : "adding"}</p>}
           {reserves.map(step => <p key={step.id} className={styles.warning}>Move {nameOf(step.playerId)} to {step.reservePosition} first</p>)}
           {allowanceReasonId && <p id={allowanceReasonId} className={styles.warning}>Adds left for these dates are unknown. Set them in League rules to use this swap.</p>}
         </div>

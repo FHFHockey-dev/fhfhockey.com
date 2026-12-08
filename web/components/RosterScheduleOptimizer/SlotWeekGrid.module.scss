@@ -8,44 +8,44 @@
 .grid { @include v.draft-position-colors; }
 .grid thead, .grid tbody, .grid tfoot { display: block; }
 .caption { display: block; padding: v.$space-xs 0; color: s.$ink-muted; font-size: s.$text-xs; text-align: left; text-transform: uppercase; letter-spacing: .06em; }
-.row { position: relative; display: grid; grid-template-columns: repeat(var(--day-count), minmax(0, 1fr)); gap: 4px; padding: 3px 4px; }
+.row { position: relative; display: grid; grid-template-columns: repeat(var(--day-count), minmax(0, 1fr)); gap: v.$space-xs; padding: 3px v.$space-xs; }
 .grid th, .grid td { min-width: 0; padding: 0; border: 0; text-align: left; font-weight: s.$weight-regular; }
 
 // Header and footer rows line up with the block content (rail + border).
 .headRow, .footRow { padding-left: calc(var(--band) + 5px); }
 .headRow .corner, .footRow .corner { position: absolute; inset-block: 0; left: 0; width: var(--band); display: flex; align-items: center; justify-content: center; color: s.$ink-muted; font-size: s.$text-micro; text-transform: uppercase; }
-.headRow th { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 4px; padding: 2px 4px; border-radius: s.$radius-small; font-weight: s.$weight-bold; white-space: nowrap; overflow: hidden; }
+.headRow th { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: v.$space-xs; padding: v.$space-xxs v.$space-xs; border-radius: s.$radius-small; font-weight: s.$weight-bold; white-space: nowrap; overflow: hidden; }
 .headRow th[data-focused] { background: rgba(v.$primary-color, .14); box-shadow: inset 0 0 0 1px rgba(v.$primary-color, .45); }
 .weekday { text-transform: uppercase; }
 .date { color: s.$ink-muted; font-weight: s.$weight-regular; }
 .count { flex-basis: 100%; color: s.$ink-muted; font: s.$weight-regular s.$text-micro v.$font-family-numbers; }
 
-.group { --position-color: #{v.$color-neutral-400}; position: relative; display: block; margin: 4px 0; border: 1px solid var(--position-color); border-left-width: var(--band); border-radius: s.$radius-card; background: color-mix(in srgb, var(--position-color) 12%, #{v.$draft-surface}); }
+.group { --position-color: #{v.$color-neutral-400}; position: relative; display: block; margin: v.$space-xs 0; border: 1px solid var(--position-color); border-left-width: var(--band); border-radius: s.$radius-card; background: color-mix(in srgb, var(--position-color) 12%, #{v.$draft-surface}); }
 .group .row + .row { border-top: 1px solid color-mix(in srgb, var(--position-color) 22%, transparent); }
 .band { position: absolute; top: 0; bottom: 0; left: calc(-1 * var(--band)); width: var(--band); display: flex !important; align-items: center; justify-content: center; color: s.$on-accent; font: s.$weight-bold s.$text-sm v.$font-family-primary !important; letter-spacing: .02em; }
 .group[data-position="UTIL"] .band span, .bench .band span { transform: rotate(-90deg); }
 
 // Every cell is the same size: player chip, "Empty" and the no-game dash.
 .cellButton, .cellBody, .empty, .noGames { box-sizing: border-box; width: 100%; height: var(--cell-height); border-radius: s.$radius-small; }
-.cellButton, .cellBody { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 2px 5px; border: 1px solid color-mix(in srgb, var(--position-color) 30%, #{v.$draft-border}); background: v.$draft-surface; color: inherit; font: inherit; text-align: left; }
+.cellButton, .cellBody { display: flex; flex-direction: column; justify-content: center; gap: v.$space-xxs; padding: v.$space-xxs 5px; border: 1px solid color-mix(in srgb, var(--position-color) 30%, #{v.$draft-border}); background: v.$draft-surface; color: inherit; font: inherit; text-align: left; }
 .cellButton { cursor: pointer; }
 .cellButton:hover, .cellButton:focus-visible { border-color: var(--position-color); background: v.$draft-surface-raised; }
 td[data-focused] .cellButton, td[data-focused] .cellBody, td[data-focused] .empty { box-shadow: inset 0 0 0 1px rgba(v.$primary-color, .55); }
 .empty { display: flex; align-items: center; justify-content: center; border: 1px dashed color-mix(in srgb, var(--position-color) 55%, transparent); color: s.$ink-muted; }
 .noGames { display: flex; align-items: center; justify-content: center; color: s.$ink-muted; }
-.nameLine { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.nameLine { display: flex; align-items: center; gap: v.$space-xs; min-width: 0; }
 .logo { flex: none; }
-.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: s.$weight-bold; }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: s.$weight-medium; }
 .lock, .start { flex: none; font-size: s.$text-micro; }
 .start { color: s.$good; font-weight: s.$weight-bold; }
 .start[data-out] { color: s.$bad; }
-.points { margin-left: auto; padding: 0 4px; border-radius: s.$radius-small; color: s.$ink-muted; font: s.$weight-bold s.$text-micro v.$font-family-numbers; }
+.points { margin-left: auto; padding: 0 v.$space-xs; border-radius: s.$radius-small; color: s.$ink-muted; font: s.$weight-bold s.$text-micro v.$font-family-numbers; }
 .points[data-tier="high"] { background: color-mix(in srgb, #{v.$success-color} 18%, transparent); color: s.$good; }
 .points[data-tier="mid"] { background: color-mix(in srgb, #{v.$warning-color} 14%, transparent); color: s.$warn; }
 .points[data-tier="low"] { background: color-mix(in srgb, #{v.$color-coral-500} 18%, transparent); color: s.$bad; }
 .points[data-actual] { background: color-mix(in srgb, #{v.$color-white} 12%, transparent); color: s.$ink-strong; }
 .legend .points { margin-left: 0; }
-.opp { align-self: flex-start; padding: 0 4px; border-radius: s.$radius-small; background: v.$draft-input; color: s.$ink-muted; font-size: s.$text-micro; line-height: 14px; }
+.opp { align-self: flex-start; padding: 0 v.$space-xs; border-radius: s.$radius-small; background: v.$draft-input; color: s.$ink-muted; font-size: s.$text-micro; line-height: 14px; }
 .dust { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: v.$color-coral-500; }
 
 .footer { color: s.$ink-muted; font: s.$text-xs v.$font-family-numbers; text-align: center !important; }
@@ -87,13 +87,13 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 .noGameTag[data-quiet] { color: s.$ink-muted; }
 
 // Chip layout: name (row 1) and opponent (row 2) on the left; the projected points box spans both rows on the right.
-.cellButton, .cellBody { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; align-content: center; column-gap: 5px; row-gap: 2px; }
+.cellButton, .cellBody { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; align-content: center; column-gap: 5px; row-gap: v.$space-xxs; }
 .cellButton > .nameLine, .cellBody > .nameLine { grid-column: 1; }
 .cellButton > .opp, .cellBody > .opp, .cellButton > .noGameTag, .cellBody > .noGameTag { grid-column: 1; justify-self: start; }
-.cellButton > .points, .cellBody > .points { grid-column: 2; grid-row: 1 / span 2; align-self: stretch; display: flex; align-items: center; justify-content: center; min-width: 34px; margin: 6px 0; padding: 5px; border-radius: s.$radius-small; font-size: s.$text-lg; }
-.legend .points { display: inline; padding: 0 4px; font-size: s.$text-micro; }
-.forecastPoints { grid-column: 2; grid-row: 1 / span 2; align-self: center; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
-.forecastPoints .points { margin: 0; padding: 3px 4px; font-size: s.$text-md; white-space: nowrap; }
+.cellButton > .points, .cellBody > .points { grid-column: 2; grid-row: 1 / span 2; align-self: stretch; display: flex; align-items: center; justify-content: center; min-width: 34px; margin: v.$space-xs-plus 0; padding: 5px; border-radius: s.$radius-small; font-size: s.$text-lg; }
+.legend .points { display: inline; padding: 0 v.$space-xs; font-size: s.$text-micro; }
+.forecastPoints { grid-column: 2; grid-row: 1 / span 2; align-self: center; display: flex; flex-direction: column; align-items: flex-end; gap: v.$space-xxs; }
+.forecastPoints .points { margin: 0; padding: 3px v.$space-xs; font-size: s.$text-md; white-space: nowrap; }
 .forecastPoints small { font: s.$weight-regular s.$text-micro v.$font-family-primary; }
 .conditionalPoints { color: s.$ink-muted; font: s.$weight-bold s.$text-xs v.$font-family-numbers; white-space: nowrap; text-align: center; }
 // Goalie cells keep the shared cell height: "expected" and "if starts" stack in the same box as a skater's points.
@@ -128,15 +128,15 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 .cellButton > :is(.opp, .noGameTag), .cellBody > :is(.opp, .noGameTag) { grid-area: opp; align-self: center; }
 .cellButton > .points, .cellBody > .points, .cellButton > .forecastPoints, .cellBody > .forecastPoints { grid-area: points; align-self: center; margin: 0; }
 .cellButton > .points, .cellBody > .points, .forecastPoints .points { padding: 0 3px; font-size: s.$text-sm; }
-.cellButton, .cellBody { column-gap: 4px; }
+.cellButton, .cellBody { column-gap: v.$space-xs; }
 .group[data-position="G"] { --cell-height: 58px; }
 .group[data-position="G"] :is(.cellButton, .cellBody) { grid-template-areas: "name name" "opp points" "cond cond"; }
 .group[data-position="G"] .forecastPoints[data-goalie] { display: contents; }
 .group[data-position="G"] .forecastPoints[data-goalie] .points { grid-area: points; align-self: center; }
 .group[data-position="G"] .forecastPoints[data-goalie] .conditionalPoints { grid-area: cond; justify-self: end; }
 .group[data-position="G"] .forecastPoints[data-goalie] .points small { display: none; } // the labelled "if GS" line below names the pair
-.opp > .start { margin-left: 4px; }
-.grid :is(.cellButton, .cellBody) { padding: 2px 4px; } // outranks the workspace's generic button padding (4px 8px)
-:is(.cellButton, .cellBody) > .nameLine { gap: 2px; }
+.opp > .start { margin-left: v.$space-xs; }
+.grid :is(.cellButton, .cellBody) { padding: v.$space-xxs v.$space-xs; } // outranks the workspace's generic button padding (4px 8px)
+:is(.cellButton, .cellBody) > .nameLine { gap: v.$space-xxs; }
 .nameLine .logo { width: 16px; height: 16px; } // a 16 px crest leaves a goalie's full surname room at 1440
 :is(.cellButton, .cellBody) :is(.opp, .noGameTag) { font-size: s.$text-xs; } // 12 px opponents fit beside the points box in an 88 px cell

@@ -2,7 +2,7 @@
 // its sizes, weights, radii and text colours from here.
 @use "styles/vars" as v;
 
-// Type: six sizes, two weights.
+// Type: six sizes, three weights.
 $text-micro: 11px; // chip labels, grid counts, unit captions (fhfh-styles §8.4 footnote floor ≈ 11 px)
 $text-xs: 12px; // secondary detail lines
 $text-sm: 13px; // controls and dense body text (table cell text, §8.4: 12.5–14.7 px)
@@ -10,12 +10,13 @@ $text-md: 14px; // panel body (v.$font-size-sm)
 $text-lg: 16px; // key values
 $text-xl: 20px; // headline numbers
 $weight-regular: 400;
+$weight-medium: 500; // player names: content, not labels (unslop pass, TJ 2026-12-07)
 $weight-bold: 700;
 
 // Shape: a small radius for controls, chips and cells, the card radius for panels and cards, and round.
 $radius-small: v.$radius-control;
 $radius-card: v.$radius-card;
-$radius-round: 999px;
+$radius-round: v.$radius-pill;
 
 // Text colour roles.
 $ink: v.$text-primary;
@@ -30,6 +31,8 @@ $bad: v.$color-coral-500;
 // Pressed toggle (fhfh-styles §9.4, TJ 2026-11-08): 40% primary fill, white text (9.7:1), 2px primary ring. Never white
 // or dark text on solid primary. Buttons are the other half of the rule: blue text on the 12% tint (v.button-tint).
 @mixin toggle-on { background: v.$primary-color-opaque; color: v.$color-white; box-shadow: inset 0 0 0 2px v.$primary-color; font-weight: $weight-bold; }
+// Keyboard focus: a 2px outline, in the site focus colour unless the surface needs another (globals.css matches it).
+@mixin focus-ring($offset: 2px, $color: v.$focus-color) { outline: 2px solid $color; outline-offset: $offset; }
 // Action button (fhfh-styles §9.4): 2px primary ring, 12% blue tint, blue text (5.3:1); hover 20% tint. Font unchanged.
 @mixin house-button { border: 2px solid v.$primary-color; background: v.$button-tint; color: v.$primary-color;
   &:hover:not(:disabled) { border-color: v.$primary-color; background: v.$button-tint-hover; } }

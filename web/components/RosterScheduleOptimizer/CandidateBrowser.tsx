@@ -1,5 +1,6 @@
 import type { RosterPlanningOptions } from "hooks/useRosterPlanning";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useCandidateMetrics } from "hooks/useCandidateMetrics";
 import { normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
 import { candidateAlternativeForSort, candidatePlanForSort, type CandidateComparison, type CandidateDiagnostic, type CandidatePlan } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
@@ -29,6 +30,11 @@ type Props = {
   rosterIds: Set<string>;
   /** No roster yet: one "add your roster" prompt instead of the loading copy. */
   emptyRoster?: boolean;
+  /** Phones: where the sort tabs and filter control render (the panel head); null keeps them in the browser. */
+  toolbarSlot?: HTMLElement | null;
+  /** The player detail's metrics slot and its player: a candidate's projection, Net Pts and Net AGP render there. */
+  detailSlot?: HTMLElement | null;
+  selectedId?: string | null;
   /** The current read's projections have arrived (the planning snapshot passed here never carries them for a manual roster). */
   projectionsLoaded?: boolean;
   projections?: ReadonlyMap<string, PlayerRangeProjection>;
@@ -94,7 +100,7 @@ export function noRankingReason(diagnostics: CandidateDiagnostic[] | undefined):
   return count(rows.filter(row => !["filtered", "not_selected"].includes(row.status))) ?? count(rows.filter(row => row.status === "filtered"));
 }
 
-export default function CandidateBrowser({ readOnly = false, emptyRoster = false, projectionsLoaded, projections, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf }: Props) {
+export default function CandidateBrowser({ toolbarSlot = null, detailSlot = null, selectedId = null, readOnly = false, emptyRoster = false, projectionsLoaded, projections, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf }: Props) {
   const [view, setView] = useState<"team" | "all">("all");
   const [localQuery, setLocalQuery] = useState("");
   const query = searchQuery ?? localQuery;
@@ -191,7 +197,7 @@ export default function CandidateBrowser({ readOnly = false, emptyRoster = false
     select={select} add={player => { if (!isExpired()) add(player); }}
     selectPlan={selectPlan && (steps => { if (!isExpired()) selectPlan(steps); })}
     canSelectPlan={canSelectPlan && !actionsExpired} selectPlanReasonId={expiredReasonId} actionsExpired={actionsExpired || readOnly} manual={manual && !readOnly} markAvailable={markAvailable} compare={compare}
-    projection={projection} injuredWeek={injuredWeekOf?.(player.id)} pointsPartial={pointsPartial} />
+    projection={projection} injuredWeek={injuredWeekOf?.(player.id)} pointsPartial={pointsPartial} emphasis={sort === "schedule" ? "games" : "points"} />
     {alternative && plan && (alternativeShown(plan, alternative, categories) ? alternativeLine(player.name, alternative)
       : <details className={cardStyles.otherDrop}><summary>Other drop</summary>{alternativeLine(player.name, alternative)}</details>)}</Fragment>;
   // A goalie minimum at risk lists goalie options that add expected starts first.
@@ -213,14 +219,13 @@ export default function CandidateBrowser({ readOnly = false, emptyRoster = false
       {visibleUnranked.map((item, index) => row(item, index, false))}
       {rows.length > limit && <button onClick={showMore}>{`Show more recommendations (${rows.length - limit})`}</button>}</>;
   };
-  return <section aria-label="Candidate browser" aria-busy={loading}>
-    {/* One toolbar (sort, then find & filter), then one slot for status lines, then the cards. */}
-    <div className={styles.candidateToolbar}>
-      {!categories && <div className={styles.candidateViews} role="group" aria-label="Sort recommendations">
+  // One toolbar (sort, then find & filter); phones portal it into the panel head.
+  const toolbar = <div className={styles.candidateToolbar}>
+      {!categories && <div className={`${styles.candidateViews} ${styles.tabRow}`} role="group" aria-label="Sort recommendations">
         <button aria-pressed={sort === "points"} onClick={() => setSort("points")}><span className={styles.headLong}>By projected points</span><span className={styles.headShort} aria-hidden="true">Points</span></button>
         <button aria-pressed={sort === "schedule"} onClick={() => setSort("schedule")}><span className={styles.headLong}>By more starts</span><span className={styles.headShort} aria-hidden="true">Starts</span></button>
       </div>}
-      <details ref={filtersRef} className={styles.candidateFilterDetails}><summary><span className={styles.headLong}>Find & filter</span><span className={styles.headShort} aria-hidden="true">Filters</span>{activeFilters > 0 && <b className={styles.filterCount}>{activeFilters}<span className={styles.scheduleSrOnly}> active</span></b>}</summary><div className={styles.candidateFilters}>
+      <details ref={filtersRef} className={styles.candidateFilterDetails}><summary><svg className={styles.filterGlyph} aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5L3 5Z" /></svg><span className={styles.headLong}>Find & filter</span><span className={styles.headShort} aria-hidden="true">Filters</span>{activeFilters > 0 && <b className={styles.filterCount}>{activeFilters}<span className={styles.scheduleSrOnly}> active</span></b>}</summary><div className={styles.candidateFilters}>
         <label className={styles.field}>Find candidate<input id="rso-candidate-search" type="search" value={query} onChange={event => { setQuery(event.target.value); resetExpansion(); }} /></label>
         <label className={styles.field}>Team<select value={team} onChange={event => { setTeam(event.target.value); resetExpansion(); closePhoneFilters(); }}><option value="">All teams</option>{teams.map(value => <option key={value}>{value}</option>)}</select></label>
         <label className={styles.field}>Position<select value={position} onChange={event => { setPosition(event.target.value); resetExpansion(); closePhoneFilters(); }}><option value="">All positions</option>{positions.map(value => <option key={value}>{value}</option>)}</select></label>
@@ -231,17 +236,29 @@ export default function CandidateBrowser({ readOnly = false, emptyRoster = false
         </div>
         </div>
       </details>
-    </div>
+    </div>;
+  // The card shows only the metric that ranks it; the player detail shows all three (TJ 2026-12-06). A row with no plan
+  // lists its projection only, never an "unknown" plan figure.
+  const selected = selectedId ? candidates.find(row => row.player.id === selectedId) : undefined;
+  const detailFacts = selected ? [
+    selected.projection?.total != null && `Projected ${selected.projection.total.toFixed(1)} FP`,
+    selected.plan && !categories && `Net Pts ${signed(selected.plan.netPoints)}${pointsPartial && selected.plan.netPoints !== null ? " (partial)" : ""}`,
+    selected.plan && `Net AGP ${signed(selected.plan.netAGP)}`,
+  ].filter((fact): fact is string => Boolean(fact)) : [];
+  return <section aria-label="Candidate browser" aria-busy={loading}>
+    {/* One toolbar (sort, then find & filter), then one slot for status lines, then the cards. */}
+    {toolbarSlot ? createPortal(toolbar, toolbarSlot) : toolbar}
+    {detailSlot && detailFacts.length > 0 && createPortal(<p className={styles.detailMetrics}>{detailFacts.join(" · ")}</p>, detailSlot)}
     <div className={styles.candidateStatus}>
-      {expired && !planningExpired && <p id="rso-candidate-evidence-expired" className={styles.limitation} role="status">Candidate evidence expired. Reload before selecting moves.</p>}
+      {expired && !planningExpired && <p id="rso-candidate-evidence-expired" className={`${styles.limitation} ${styles.expiredBanner}`} role="status">Out of date. Reload the page before using a swap.</p>}
       {categories && <p className={styles.limitation}>Ranked by more starts. Each card shows the category gains and losses for the whole swap.</p>}
       {goalieBoost && <p className={styles.limitation}>Your goalie minimum may be missed, so goalies who add starts are listed first.</p>}
-      {retained && <p className={styles.limitation} role="status" aria-live="polite">Updating swaps for your protected players…</p>}
+      {retained && <p className={styles.limitation} role="status" aria-live="polite">Updating swaps for your Drop choices…</p>}
       {loading ? <p role="status" aria-live="polite">Comparing free agents…</p>
-        : !hasEvaluatedFit && <p role="status">{emptyRoster ? "Add your roster to rank free agents for it." : noAddsRemain(snapshot) ? "No adds remain this period; adds return when the period resets."
+        : !hasEvaluatedFit && <p role="status" data-empty-roster={emptyRoster || undefined}>{emptyRoster ? "Add your roster to rank free agents for it." : noAddsRemain(snapshot) ? "No adds remain this period; adds return when the period resets."
           // After load, an empty ranking usually means nobody is available yet (a manual roster marks free agents itself).
           : snapshot && (projectionsLoaded ?? snapshot.forecasts.length > 0) && !players.some(row => ["free_agent", "manager_available", "waivers"].includes(row.availability))
-            ? manual ? "No one is marked available yet. Mark available on a card, or import your Yahoo league." : "No available players came back from your league yet."
+            ? manual ? "No one is marked available yet. Mark players available from a card's ⋯ menu, or import your Yahoo league." : "No available players came back from your league yet."
             : snapshot && (projectionsLoaded ?? snapshot.forecasts.length > 0) && metrics
               ? `No swap could be ranked for these dates. ${noRankingReason(metrics.diagnostics) ?? "No legal add/drop was found for your roster."}`
               : "Rankings appear once projections and schedules load."}</p>}
