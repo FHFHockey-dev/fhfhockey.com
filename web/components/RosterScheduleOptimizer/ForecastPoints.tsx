@@ -19,7 +19,7 @@ export default function ForecastPoints({ points, goalie, tier }: Props) {
   return <span className={styles.forecastPoints} data-goalie={goalie ? "" : undefined}>
     <span className={styles.points} data-tier={expected === "—" ? undefined : tier}
       title={expected === "—" ? "No projection for this game."
-        : goalie ? "Projected points for this game, counting the chance he starts."
+        : goalie ? `Projected points for this game, counting the chance he starts.${ifStarts === "—" ? "" : ` If he starts: ${ifStarts}.`}`
           : "Projected fantasy points for this game, using your league's scoring."}
       aria-label={`Expected fantasy points: ${expected === "—" ? "unavailable" : expected}`}>
       {expected}{goalie && <small> exp</small>}

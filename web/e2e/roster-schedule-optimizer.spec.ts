@@ -87,10 +87,10 @@ test("connected refresh fixtures preserve nonzero intent through offline, cooldo
   const visibility = (value: "visible" | "hidden") => page.evaluate(value => { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => value }); document.dispatchEvent(new Event("visibilitychange")); }, value);
   const network = (value: boolean) => page.evaluate(value => { Object.defineProperty(navigator, "onLine", { configurable: true, get: () => value }); window.dispatchEvent(new Event(value ? "online" : "offline")); }, value);
   await page.setViewportSize({ width: 1440, height: 900 }); await page.goto("/roster-schedule-optimizer");
-  await expect.poll(() => reads).toBe(1); await expect(page.getByText("Provider inputs refreshed. Selected moves were kept.")).toBeVisible();
+  await expect.poll(() => reads).toBe(1); await expect(page.getByText("Updated from Yahoo. Your selected moves are kept.")).toBeVisible();
   await openPlanningSetup(page); await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover"); const p2 = (await saved()).intent;
   await visibility("hidden"); await visibility("visible"); expect(reads).toBe(1);
-  await page.getByRole("button", { name: "Refresh provider" }).click(); await expect(page.getByText(/Provider inputs partly refreshed/)).toBeVisible(); expect(reads).toBe(2); expect((await saved()).intent).toEqual(p2);
+  await page.getByRole("button", { name: "Refresh provider" }).click(); await expect(page.getByText(/but some league details are still missing/)).toBeVisible(); expect(reads).toBe(2); expect((await saved()).intent).toEqual(p2);
   // A false navigator.onLine alone never blocks an explicit refresh.
   await network(false); await page.clock.fastForward(5 * 60_000); await expect(page.getByRole("button", { name: "Refresh provider" })).toBeEnabled(); expect(reads).toBe(2);
   await network(true); await visibility("hidden"); await visibility("visible"); await page.getByRole("button", { name: "Refresh provider" }).click(); await expect(page.getByText(/Provider refresh is paused until/)).toBeVisible(); expect(reads).toBe(2);
@@ -509,14 +509,14 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
   await page.screenshot({ path: testInfo.outputPath("provider-refresh-pending-desktop.png"), fullPage: true });
   holdRefresh = false; releaseRefresh();
   await expect(page.getByText(/appears on the actual roster; review whether this selected add is complete/)).toBeVisible();
-  await expect(page.locator("#rso-provider-refresh-status")).toHaveText("Provider inputs refreshed. Selected moves were kept.");
+  await expect(page.locator("#rso-provider-refresh-status")).toHaveText("Updated from Yahoo. Your selected moves are kept.");
   await expect(page.getByText("ADD Alpha Center", { exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!))).toMatchObject({
     intent: refreshed, lockedAssignments: retained.lockedAssignments,
     manualPlayers: expect.arrayContaining([expect.objectContaining({ id: lockedPlayer.id, name: "Locked Player", availability: "unknown" })]),
   });
   await page.getByRole("button", { name: "Refresh provider" }).click();
-  await expect(page.locator("#rso-provider-refresh-status")).toHaveText("Provider refresh completed. Inputs are unchanged; selected moves were kept.");
+  await expect(page.locator("#rso-provider-refresh-status")).toHaveText("Yahoo has no changes. Your selected moves are kept.");
   const beforeFailure = await page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!));
   failRefresh = true;
   await page.getByRole("button", { name: "Refresh provider" }).click();
@@ -524,7 +524,7 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
   await expect(page.getByRole("button", { name: "Refresh provider" })).toBeEnabled();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!))).toEqual(beforeFailure);
   await page.getByRole("button", { name: "Refresh provider" }).click();
-  await expect(page.locator("#rso-provider-refresh-status")).toHaveText("Provider refresh completed. Inputs are unchanged; selected moves were kept.");
+  await expect(page.locator("#rso-provider-refresh-status")).toHaveText("Yahoo has no changes. Your selected moves are kept.");
   expect(reads).toBe(5);
   await page.getByText("League rules and scoring", { exact: true }).click();
   await expect(confirm).toHaveCount(0);
@@ -593,7 +593,7 @@ test("connected manager bench locks constrain the worker and preserve provider a
   providerConflict = true;
   await openPlanningSetup(page);
   await page.getByRole("button", { name: "Refresh provider" }).click();
-  await expect(page.getByText(/provider lock retained and manager choice kept for review/)).toBeVisible();
+  await expect(page.getByText(/has its own lineup lock on .+, so your lock for .+ isn't used/)).toBeVisible();
   await expect(outcome).toHaveText("8");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByRole("combobox", { name: "Goalie minimum", exact: true })).toHaveValue("accept_risk");
@@ -603,7 +603,7 @@ test("connected manager bench locks constrain the worker and preserve provider a
   expect(accountSnapshot!.lockedAssignments).toEqual([providerLock]);
   await page.reload();
   await expect(outcome).toHaveText("8");
-  await expect(page.getByText(/provider lock retained and manager choice kept for review/)).toBeVisible();
+  await expect(page.getByText(/has its own lineup lock on .+, so your lock for .+ isn't used/)).toBeVisible();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!))).toMatchObject({
     lockedAssignments: workspace.lockedAssignments, intent: { protectedPlayerIds: workspace.intent.protectedPlayerIds, goalieCoverage: "accept_risk" },
   });
@@ -2006,6 +2006,9 @@ for (const count of [19, 20, 29]) test(`compact layout accounts for ${count} slo
   if (count === 20) {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await expectDesktopFrameVisible(page);
+    // The open team schedules strip takes its height from the panels (TJ 2026-12-08); collapsed, all 20 rows fit.
+    const strip = page.getByRole("button", { name: /^Top 5 team schedules/ });
+    if (await strip.count() && await strip.getAttribute("aria-expanded") === "true") await strip.click();
     expect(await table.locator('[data-player-id]').evaluateAll(rows => rows.every(row => {
       const box = row.getBoundingClientRect(), parent = row.closest("table")!.parentElement!.getBoundingClientRect();
       return box.top >= parent.top && box.bottom <= parent.bottom;

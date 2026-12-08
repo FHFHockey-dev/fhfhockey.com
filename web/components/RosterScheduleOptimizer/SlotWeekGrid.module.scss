@@ -129,20 +129,33 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 .grid td[data-greyed] { border-radius: s.$radius-small; background: color-mix(in srgb, #{v.$draft-surface} 70%, transparent); }
 
 // Cell layout (TJ 2026-11-23): the player's name takes the whole top line so it reads at 1440 (it had ~10 px beside
-// the points box, and none in goalie cells); opponent and projected points share the second line. Goalie rows are
-// taller and give the if-starts value its own third line instead of overlapping the opponent.
+// the points box); opponent and projected points share the second line.
 .cellButton, .cellBody { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name name" "opp points"; }
 .cellButton > .nameLine, .cellBody > .nameLine { grid-area: name; }
 .cellButton > :is(.opp, .noGameTag), .cellBody > :is(.opp, .noGameTag) { grid-area: opp; align-self: center; }
 .cellButton > .points, .cellBody > .points, .cellButton > .forecastPoints, .cellBody > .forecastPoints { grid-area: points; align-self: center; margin: 0; }
 .cellButton > .points, .cellBody > .points, .forecastPoints .points { padding: 0 3px; font-size: s.$text-sm; }
 .cellButton, .cellBody { column-gap: v.$space-xs; }
-.group[data-position="G"] { --cell-height: 58px; }
-.group[data-position="G"] :is(.cellButton, .cellBody) { grid-template-areas: "name name" "opp points" "cond cond"; }
-.group[data-position="G"] .forecastPoints[data-goalie] { display: contents; }
-.group[data-position="G"] .forecastPoints[data-goalie] .points { grid-area: points; align-self: center; }
-.group[data-position="G"] .forecastPoints[data-goalie] .conditionalPoints { grid-area: cond; justify-self: end; }
-.group[data-position="G"] .forecastPoints[data-goalie] .points small { display: none; } // the labelled "if GS" line below names the pair
+// Goalie cells keep the shared 40 px height (TJ 2026-12-08): expected points sit top right beside the name and "if GS"
+// bottom right beside the opponent, in every band a goalie appears (G and bench).
+:is(.cellButton, .cellBody):has(> .forecastPoints[data-goalie]) { grid-template-areas: "name points" "opp cond"; }
+:is(.cellButton, .cellBody) > .forecastPoints[data-goalie] { display: contents; }
+.forecastPoints[data-goalie] > .points { grid-area: points; align-self: center; justify-self: end; }
+.forecastPoints[data-goalie] > .conditionalPoints { grid-area: cond; align-self: center; justify-self: end; }
+.forecastPoints[data-goalie] > .points small { display: none; } // the labelled "if GS" value beneath names the pair
+// Below ~112 px (screens under ~1730 px) both numbers beside the name cut it to one letter: the name keeps the top line,
+// the expected points share the opponent line, and "if GS" moves to the points tooltip (still read by screen readers).
+.grid td { container-type: inline-size; }
+@container (max-width: 111px) {
+  :is(.cellButton, .cellBody):has(> .forecastPoints[data-goalie]) { grid-template-areas: "name name" "opp points"; }
+  .forecastPoints[data-goalie] > .conditionalPoints { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+// Touch screens can't open that tooltip, so on phones and tablets the G band keeps "if GS" on a third line (58 px).
+@media (hover: none) and (max-width: 1100px) {
+  .group[data-position="G"] { --cell-height: 58px; }
+  .group[data-position="G"] :is(.cellButton, .cellBody):has(> .forecastPoints[data-goalie]) { grid-template-areas: "name name" "opp points" "cond cond"; }
+  .group[data-position="G"] .forecastPoints[data-goalie] > .conditionalPoints { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+}
 .opp > .start { margin-left: v.$space-xs; }
 .grid :is(.cellButton, .cellBody) { padding: v.$space-xxs v.$space-xs; } // outranks the workspace's generic button padding (4px 8px)
 :is(.cellButton, .cellBody) > .nameLine { gap: v.$space-xxs; }

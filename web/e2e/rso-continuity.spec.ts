@@ -40,7 +40,7 @@ test("1. a nonzero selected-move refresh, Undo and reopen keep moves, locks, rev
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/roster-schedule-optimizer");
   await expect.poll(provider.reads).toBe(1);
-  await expect(page.getByText("Provider inputs refreshed. Selected moves were kept.")).toBeVisible();
+  await expect(page.getByText("Updated from Yahoo. Your selected moves are kept.")).toBeVisible();
   const kept = { steps: workspace.intent.steps, protectedPlayerIds: workspace.intent.protectedPlayerIds, excludedPlayerIds: workspace.intent.excludedPlayerIds };
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent).toMatchObject(kept);
 
@@ -49,7 +49,7 @@ test("1. a nonzero selected-move refresh, Undo and reopen keep moves, locks, rev
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieCoverage).toBe("cover");
   await page.getByRole("button", { name: "Refresh provider" }).click();
   await expect.poll(provider.reads).toBe(2);
-  await expect(page.locator("#rso-provider-refresh-status")).toContainText("selected moves were kept");
+  await expect(page.locator("#rso-provider-refresh-status")).toContainText("selected moves are kept");
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent).toMatchObject({ ...kept, goalieCoverage: "cover" });
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).lockedAssignments).toEqual(workspace.lockedAssignments);
 
@@ -94,7 +94,7 @@ test("2. account and league switches never leak another principal's or context's
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/roster-schedule-optimizer");
   await expect.poll(provider.reads).toBe(1);
-  await expect(page.getByText("Provider inputs refreshed. Selected moves were kept.")).toBeVisible();
+  await expect(page.getByText("Updated from Yahoo. Your selected moves are kept.")).toBeVisible();
 
   // League switch: the new context starts without league-a's moves, roster or locks.
   await openPlanningSetup(page);
@@ -148,7 +148,7 @@ test("3. a 409 lock_version save conflict is surfaced and the local plan is not 
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/roster-schedule-optimizer");
-  await expect(page.getByText("Provider inputs refreshed. Selected moves were kept.")).toBeVisible();
+  await expect(page.getByText("Updated from Yahoo. Your selected moves are kept.")).toBeVisible();
   const before = await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL);
   await showScheduleView(page, "details");
   await page.getByText("League rules and scoring", { exact: true }).click();
@@ -322,7 +322,7 @@ test("7. a browser that misreports offline still checks access, reads and refres
   await page.goto("/roster-schedule-optimizer");
   await expect.poll(() => accessReads.length).toBeGreaterThan(0);
   await expect.poll(provider.reads).toBe(1);
-  await expect(page.getByText("Provider inputs refreshed. Selected moves were kept.")).toBeVisible();
+  await expect(page.getByText("Updated from Yahoo. Your selected moves are kept.")).toBeVisible();
   await expect(page.getByText("Checking access for provider synchronization…")).toHaveCount(0);
   await expect(page.getByText(/You are offline/)).toHaveCount(0);
   await expect(page.getByText("Loading schedule and projections…")).toHaveCount(0);

@@ -46,6 +46,7 @@ import SetupSteps, { type SetupStep } from "./SetupSteps";
 import DropBlockerReasons, { blockerLines } from "./DropBlockerReasons";
 import PlanNotes from "./PlanNotes";
 import TeamScheduleContext from "./TeamScheduleContext";
+import { conflictSummary, hasSettingConflicts, withoutConflicts } from "./providerConflicts";
 import PlanFromSlider, { type PlanFrom } from "./PlanFromSlider";
 import { useCanonicalSchedule } from "./canonicalSchedule";
 
@@ -653,7 +654,7 @@ export default function RosterScheduleOptimizer() {
         schedule.delay = complete ? PROVIDER_REFRESH_INTERVAL : Math.max(PROVIDER_REFRESH_INTERVAL, Math.min(schedule.delay * 2, 30 * 60_000));
         schedule.nextAutoAt = Math.max(Date.now() + schedule.delay, schedule.cooldownUntil);
       }
-      const feedback: RequestFeedback = { key: schedule.key, userId, state: complete ? "success" : "partial", text: complete ? unchanged ? "Provider refresh completed. Inputs are unchanged; selected moves were kept." : "Provider inputs refreshed. Selected moves were kept." : "Provider inputs partly refreshed. Selected moves were kept; some provider facts remain unverified." };
+      const feedback: RequestFeedback = { key: schedule.key, userId, state: complete ? "success" : "partial", text: refreshText(next.context.provider === "yahoo" ? "Yahoo" : "Fantrax", complete, Boolean(unchanged)) };
       providerAuthorityRef.current = { ...providerAuthorityRef.current, connected: next, capabilities: body.capabilities, proposal: nextProposal, refresh: feedback, schedule, lastUpdated: refreshedAt };
       setProviderRefresh(feedback);
       return complete;
@@ -1186,6 +1187,7 @@ export default function RosterScheduleOptimizer() {
   const timeZoneConfirmed = workspace.managerRuleOverrides?.timeZone === workspace.context.timeZone;
   const confirmTimeZone = (confirmed: boolean) => edit((current) => { const { timeZone: _previous, ...overrides } = current.managerRuleOverrides ?? {}; return { ...current, managerRuleOverrides: confirmed ? { ...overrides, timeZone: current.context.timeZone } : overrides }; });
   const goalieCreditedEntered = workspace.managerRuleOverrides?.goalieMinimum?.credited != null;
+  const goalieRulesItem = "Set how your goalie minimum counts, and its penalty, in League rules (Scoring, waiver budget and lineup locks).";
   const timeZoneItem = `Yahoo doesn't share your league's time zone, so planning uses ${zoneTime(workspace.context.timeZone)}. Confirm it if your league's days start at midnight there.`;
   // Yahoo rule notes the manager can confirm; a changed note asks again, and a timing override answers the timing note.
   const confirmableNote = (item: string) => /^(Add timing is inferred from Yahoo's weekly deadline|Yahoo does not report these league rules;)/.test(item);
@@ -1206,6 +1208,11 @@ export default function RosterScheduleOptimizer() {
   // Derived from current manager overrides; stored provider capabilities stay unchanged.
   const healthItems = [...(capabilities?.limitations ?? []).flatMap((item) => {
     if (confirmableNote(item) && noteAnswered(item)) return [];
+    // A roster player the planner can't match is left out of every plan; fans see who (TJ 2026-12-08, Tarasenko).
+    const unmatched = /^Roster player (.+) has no unique canonical identity; review required\.$/.exec(item);
+    if (unmatched) return [`${unmatched[1]} isn't in our player list yet, so plans leave him out.`];
+    const crossed = /^Roster player (.+)'s Yahoo position conflicts with the mapped canonical player's; identity conflict, review required\.$/.exec(item);
+    if (crossed) return [`${crossed[1]}'s Yahoo position doesn't match our player list, so plans leave him out.`];
     const verify = /^Verify (.+); these are not inferred from season transaction totals\.$/.exec(item);
     if (!verify) return [item];
     // Plain words for the provider's "Verify …" note (TJ 2026-12-06): what to check, where, and why we can't read it.
@@ -1214,13 +1221,16 @@ export default function RosterScheduleOptimizer() {
     const acquisitions = verify[1].replace(/ ?(and )?goalie minimum progress$/, "");
     return [...(acquisitions ? [check(acquisitions)] : []),
       ...(goalieCreditedEntered ? [] : ["Enter your goalie starts so far this week (Goalie credited, in League rules); Yahoo doesn't report them."])];
-  }), ...(capabilities && workspace.context.provider === "yahoo" && !timeZoneConfirmed ? [timeZoneItem] : [])];
+  }), ...(capabilities && workspace.context.provider === "yahoo" && !timeZoneConfirmed ? [timeZoneItem] : []),
+  // The planner can't check a goalie minimum until it knows what counts and what missing it costs.
+  ...((rules.goalieMinimum.required ?? 0) > 0 && (rules.goalieMinimum.counts === "unknown" || rules.goalieMinimum.penalty === "unknown") ? [goalieRulesItem] : [])];
   const partialProviderInputs = Boolean(capabilities && (!capabilities.roster || !capabilities.availability));
   // Fans see only the league checks they can act on (TJ 2026-12-06): a confirm button, or a value to enter. Provider
   // notes that need no answer, provider diagnostics and the shared evidence readout are debugging output, shown in
   // development only (superstyle rule 9). Read at render so a production-mode test can stub it.
   const showDiagnostics = process.env.NODE_ENV !== "production";
-  const actionableCheck = (item: string) => item === timeZoneItem || confirmableNote(item) || /^(Enter your goalie starts|Check )/.test(item);
+  const actionableCheck = (item: string) => item === timeZoneItem || item === goalieRulesItem || confirmableNote(item)
+    || /^(Enter your goalie starts|Check )/.test(item) || item.endsWith("so plans leave him out.");
   const leagueChecks = showDiagnostics ? healthItems : healthItems.filter(actionableCheck);
   const addRoster = (player: PlanningPlayer, unresolvedName?: string) => {
     if (readOnlySaved || rosterIds.has(player.id) && !unresolvedName) return;
@@ -1416,7 +1426,7 @@ export default function RosterScheduleOptimizer() {
     {activeProposal?.issues.length ? <div className={styles.notice} role="status">Provider refresh found {activeProposal.issues.length} item(s) to review. Selected moves were kept. {activeProposal.issues.map((issue, index) => <span key={`${issue.stepId}-${index}`}>{issue.message} </span>)}{activeProposal.suggestedSteps && <button disabled={readOnlySaved || !!expiredPlanning} onClick={() => { const steps = activeProposal.suggestedSteps; if (!steps || !guardPlanSelection()) return; editIntent((intent) => ({ ...intent, steps })); setProposal(null); }}>Accept suggested repair</button>}</div> : null}
     {accessError && <div className={styles.notice} role="alert">{accessError} <button type="button" disabled={checkingAccess || networkSuspended || planHeld} onClick={() => setAccessCheckRevision(value => value + 1)}>{checkingAccess ? "Checking access…" : "Retry access check"}</button></div>}
     {leagueChecks.length || (showDiagnostics && capabilities?.diagnostics?.length) ? <details className={styles.dataHealth}><summary><strong>League checks</strong><span>{leagueChecks.length ? `${leagueChecks.length} ${leagueChecks.length === 1 ? "item" : "items"} to review` : "No items to review"}{showDiagnostics && ` · ${partialProviderInputs ? "Planning uses partial provider inputs" : "Provider inputs complete"}`}</span></summary><ul>{leagueChecks.map((limitation, index) => <li key={index}>{limitation}{limitation === timeZoneItem && <> <button type="button" onClick={() => confirmTimeZone(true)}>Confirm {zoneTime(workspace.context.timeZone)}</button></>}{confirmableNote(limitation) && <> <button type="button" onClick={() => confirmRuleNote(limitation)}>Confirm</button></>}</li>)}</ul>{showDiagnostics && capabilities?.diagnostics?.length ? <details><summary>Provider diagnostics</summary><ul>{capabilities.diagnostics.map((line, index) => <li key={index}>{line}</li>)}</ul></details> : null}</details> : null}{(viewingSaved || (workspace.context.provider !== "manual" && !canSync)) && <div className={styles.notice}>{readOnlySaved || workspace.roster.length ? "Saved inputs are read-only and may be stale." : accessError ? "Provider refresh is disabled until access can be verified." : checkingAccess && user?.id ? "Checking access for provider synchronization…" : user?.id ? PROVIDER_SYNC_UPSELL + " Your account connection is unchanged." : "Sign in to check access for provider synchronization."} <button aria-describedby={!continuationSnapshot && !workspace.roster.length ? "rso-manual-continuation-reason" : undefined} disabled={!continuationSnapshot && !workspace.roster.length} onClick={() => { history.current = []; setViewingSaved(false); setWorkspace((current) => { const recovered = continuationSnapshot ? retainProviderInputs(current, continuationSnapshot) : current; return { ...recovered, managerRuleOverrides: {}, rules: { ...recovered.rules, periods: recovered.rules.periods.map((period) => period.source === "provider" ? { ...period, remaining: null, source: "unknown" as const } : period), goalieMinimum: { ...recovered.rules.goalieMinimum, credited: null } }, context: { ...recovered.context, provider: "manual", leagueId: "manual", teamId: "manual", asOf: new Date().toISOString() } }; }); }}>Continue manually</button>{!continuationSnapshot && !workspace.roster.length && <small id="rso-manual-continuation-reason"> No snapshot or roster inputs to continue from. Select Manual to start a plan.</small>}</div>}
-    {supplemented?.conflicts.length ? <div className={styles.notice} role="status">Provider inputs changed. Manager inputs were kept for review: {supplemented.conflicts.join(" ")}</div> : null}
+    {supplemented?.conflicts.length ? <div className={styles.notice} role="status">{conflictSummary(supplemented.conflicts, providerName)}{!readOnlySaved && hasSettingConflicts(supplemented.conflicts) && <> <button type="button" onClick={() => edit(current => ({ ...current, managerRuleOverrides: withoutConflicts(current.managerRuleOverrides ?? {}, supplemented.conflicts) }))}>Clear what I entered</button></>}</div> : null}
     </div></div>
       <div className={styles.commandActions} role="group" aria-label="Workspace actions"><button className={styles.undoButton} onClick={undo} disabled={Boolean(undoUnavailable)} aria-describedby={undoUnavailable ? "rso-undo-reason" : undefined}><svg className={styles.undoGlyph} aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg><span className={styles.undoWord}>Undo</span></button>{undoUnavailable && <small id="rso-undo-reason" className={styles.scheduleSrOnly}>{undoUnavailable}</small>}<button className={styles.matchupToggle} disabled={planHeld} onClick={() => setTab(tab === "matchup" ? "candidates" : "matchup")}>{tab === "matchup" ? "Candidates" : "Matchup"}</button>{!phone && accountActions}</div>
       <details className={styles.navMenu}><summary aria-label="Settings and tools"><span aria-hidden="true">☰</span></summary><div className={styles.navMenuPanel}>
@@ -1474,13 +1484,17 @@ export default function RosterScheduleOptimizer() {
             const list = <DropBlockerReasons blockers={dropBlockers} nameOf={nameOf} />;
             // A long per-player list would push the roster rows off screen (FR18); keep it one click away.
             // So would one long reason, so long text folds too (UI pass step 9).
-            reasons.push(dropBlockers.length > 2
+            // A failed rule check (no player named) lists its causes in full: the fold's "unknown points" summary would mislabel them.
+            reasons.push(dropBlockers.every(blocker => blocker.playerId === null) ? <DropBlockerReasons key="unknown" blockers={dropBlockers} nameOf={nameOf} />
+              : dropBlockers.length > 2
               ? <details key="unknown"><summary>Projected points are unknown for {dropBlockers.length} players</summary>{list}</details>
               : blockerLines(dropBlockers, nameOf).join(" ").length > 90
                 ? <details key="unknown"><summary>Projected points are unknown</summary>{list}</details>
                 : <DropBlockerReasons key="unknown" blockers={dropBlockers} nameOf={nameOf} />);
           }
-          if (roster.length > 0 && gapReport && !gapReport.bestDrop && ownershipHeld.length > 0) reasons.push(<p key="owned">For {ownershipHeld.length === 1 ? nameOf(ownershipHeld[0].id) : `${ownershipHeld.length} players`}: we only suggest dropping players under {HIGH_DEMAND_OWNERSHIP_PCT}% owned{ownershipHeld.every(player => knownOwnership(player) === null) ? ", and ownership isn't known yet" : ""}.</p>);
+          if (roster.length > 0 && gapReport && !gapReport.bestDrop && ownershipHeld.length > 0) reasons.push(<p key="owned">We only suggest dropping players under {HIGH_DEMAND_OWNERSHIP_PCT}% owned{ownershipHeld.every(player => knownOwnership(player) === null)
+            ? `, and ownership isn't known yet for ${ownershipHeld.length === 1 ? nameOf(ownershipHeld[0].id) : `${ownershipHeld.length} players`}.`
+            : `; ${ownershipHeld.length === 1 ? `${nameOf(ownershipHeld[0].id)} isn't` : `${ownershipHeld.length} of your players aren't`}.`}</p>);
           if (gapReport && !gapReport.bestDrop && !gapReport.projectionBlockers.length && gapReport.unprojectedDrops.length > 0) reasons.push(<p key="unprojected">{gapReport.unprojectedDrops.length} {gapReport.unprojectedDrops.length === 1 ? "player has" : "players have"} no projection ({gapReport.unprojectedDrops.map(nameOf).join(", ")}).</p>);
           return reasons.length > 0 && <div className={styles.dropNotice} role="status"><strong>No drop suggested</strong>{reasons}</div>;
         })()}
@@ -1543,6 +1557,11 @@ export default function RosterScheduleOptimizer() {
     </div>
     <TeamScheduleContext calendar={calendar} expanded={desktop} dates={remainingDates} seasonId={workspace.context.seasonId} timeZone={workspace.context.timeZone} enabled={hydrated && !networkSuspended} />
   </div>;
+}
+/** Refresh feedback in plain words (TJ 2026-12-08); "partly" sends the fan to League checks for what's missing. */
+function refreshText(provider: string, complete: boolean, unchanged: boolean): string {
+  return !complete ? `Updated from ${provider}, but some league details are still missing. See League checks.`
+    : unchanged ? `${provider} has no changes. Your selected moves are kept.` : `Updated from ${provider}. Your selected moves are kept.`;
 }
 /** Decisions 49, 50, 67: a plan that drops a player whose value is unknown is incomplete and needs review; it is never
  * auto-recommended, never ranked above complete plans and its net is withheld (the evaluator's comparison is null). */

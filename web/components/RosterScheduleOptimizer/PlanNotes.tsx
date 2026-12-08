@@ -8,6 +8,8 @@ const PLAIN: [RegExp, string][] = [
   [/^Streaming chains need the period's remaining adds/, "To plan pickups, set how many adds you have left this week."],
   [/conditional ability/i, "Players with the same games are ordered by their per-game projections. That isn't a start or sit call."],
   [/baseline estimates/i, "Some projections are early estimates."],
+  [/^Resolve missing roster identities/, "A player on your roster isn't in our player list yet, so plans leave him out."],
+  [/^Goalie minimum semantics are incomplete/, "Set how your goalie minimum counts, and its penalty, in League rules."],
 ];
 
 export const plainPlanNote = (note: string) => PLAIN.find(([pattern]) => pattern.test(note))?.[1] ?? null;

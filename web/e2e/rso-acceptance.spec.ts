@@ -208,7 +208,7 @@ test("FR18 continuity: refresh, Undo and reopen keep the selected move, locks an
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/roster-schedule-optimizer");
   await expect.poll(() => reads).toBe(1);
-  await expect(page.getByText("Provider inputs refreshed. Selected moves were kept.")).toBeVisible();
+  await expect(page.getByText("Updated from Yahoo. Your selected moves are kept.")).toBeVisible();
   // Selected steps are listed in the Plan details view.
   await showScheduleView(page, "details");
   await expect(page.getByText("ADD Bravo Center", { exact: true })).toBeVisible();
@@ -344,8 +344,8 @@ test("UI batch 1 desktop: team schedule cards, Bench days tab and goalie cell he
   await expect(page.locator('[aria-label="Roster and setup"] [class*="rosterRow"]')).toHaveCount(0);
   await page.getByRole("group", { name: "My Roster views" }).getByRole("button", { name: "Roster list" }).click();
   await expect(page.locator('[aria-label="Roster and setup"] [class*="rosterRow"]')).toHaveCount(20);
-  // Every cell in a row group shares one height; goalie rows are taller (58 px vs 40 px) since 0c07fd538 (2026-11-23)
-  // gave the "if starts" points their own line.
+  // Every cell shares one height (TJ 2026-12-08): goalie cells are 40 px like skaters; at 1440 the "if starts" points
+  // move to the expected points' tooltip so the name keeps the top line.
   await showScheduleView(page, "position");
   const heights = await page.evaluate(() => {
     const height = (position: string) => [...document.querySelectorAll(`[data-position="${position}"] [class*="cellButton"], [data-position="${position}"] [class*="cellBody"]`)]
@@ -354,7 +354,7 @@ test("UI batch 1 desktop: team schedule cards, Bench days tab and goalie cell he
   });
   expect(heights.goalie.length).toBeGreaterThan(0);
   expect(heights.center.length).toBeGreaterThan(0);
-  expect(new Set(heights.goalie)).toEqual(new Set([58]));
+  expect(new Set(heights.goalie)).toEqual(new Set([40]));
   expect(new Set(heights.center)).toEqual(new Set([40]));
   // The goalie name keeps room beside the stacked expected / if-starts points.
   const goalieName = await page.locator('[data-position="G"] [class*="cellButton"] [class*="_name__"]').first().evaluate(node => node.getBoundingClientRect().width);

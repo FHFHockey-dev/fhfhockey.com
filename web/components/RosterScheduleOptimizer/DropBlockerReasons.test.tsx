@@ -23,6 +23,15 @@ describe("drop blocker reasons", () => {
     ]);
   });
 
+  it("names a failed rule check's causes when they are missing inputs (TJ 2026-12-08)", () => {
+    expect(blockerLines([{ playerId: null, reason: "the no-move lineup fails a rule check (Resolve missing roster identities before accepting a complete plan. Goalie minimum semantics are incomplete.)" }], nameOf)).toEqual([
+      "A player on your roster isn't in our player list yet, so plans leave him out.",
+      "Set how your goalie minimum counts, and its penalty, in League rules.",
+    ]);
+    expect(blockerLines([{ playerId: null, reason: "the no-move lineup fails a rule check (Goalie minimum semantics are incomplete. slot C over capacity)" }], nameOf))
+      .toEqual(["Your current lineup breaks a league rule."]);
+  });
+
   it.each([["production", false], ["development", true]])("shows the raw planner reasons only outside production (%s)", (env, raw) => {
     vi.stubEnv("NODE_ENV", env);
     const { container } = render(<DropBlockerReasons blockers={blockers} nameOf={nameOf} />);

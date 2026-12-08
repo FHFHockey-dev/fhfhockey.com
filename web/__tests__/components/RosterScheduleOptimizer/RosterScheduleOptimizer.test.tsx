@@ -871,7 +871,7 @@ describe("connected provider refresh lifecycle", () => {
     const state = setup(async (snapshot, read) => read === 1 ? { ok: true, status: 200,
       json: async () => ({ success: true, snapshot, capabilities: { roster: true, availability: false, limitations: [] },
         ...(throttled ? { code: "yahoo_rate_limited", retryAfterSeconds: 1200 } : {}) }) } : success(snapshot));
-    await advance(); expect(screen.getByText(/Provider inputs partly refreshed/)).toBeTruthy();
+    await advance(); expect(screen.getByText(/but some league details are still missing/)).toBeTruthy();
     expect(state.saved().intent).toEqual(state.workspace.intent);
     const refresh = screen.getByRole("button", { name: "Refresh provider" });
     if (throttled) {
@@ -2732,7 +2732,7 @@ describe("RosterScheduleOptimizer workspace", () => {
       const conflict = providerConflict && currentAuthority;
       if (conflict) {
         expect(latest().snapshot.lockedAssignments).toEqual(refreshed.lockedAssignments);
-        expect(screen.getByText(/provider lock retained and manager choice kept for review/)).toBeTruthy();
+        expect(screen.getByText(/has its own lineup lock on .+, so your lock for .+ isn't used/)).toBeTruthy();
       } else expect(latest().snapshot.lockedAssignments).toContainEqual({ ...workspace.lockedAssignments![0], source: "manager" });
       expect(latest().result.selected).toMatchObject({ legal: true, activeGames: 2, projectedValue: conflict ? 8 : 5 });
       expect(latest().result.selected.assignments.find(row => row.date === workspace.context.endDate)?.playerId).toBe(members[conflict ? 0 : 1].id);
@@ -2918,7 +2918,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(requestSignal?.aborted).toBe(false);
     const unchanged = { ...initial, id: "provider-checked", context: { ...initial.context, asOf: "2026-10-08T13:00:00Z" } };
     await act(async () => release(response(unchanged)));
-    expect(screen.getByText("Provider refresh completed. Inputs are unchanged; selected moves were kept.").getAttribute("role")).toBe("status");
+    expect(screen.getByText("Yahoo has no changes. Your selected moves are kept.").getAttribute("role")).toBe("status");
     expect(refresh.disabled).toBe(false);
     expect(refresh.getAttribute("aria-busy")).toBe("false");
     expect(saved()).toMatchObject({ context: unchanged.context, roster: workspace.roster, intent: workspace.intent });
@@ -3057,7 +3057,7 @@ describe("RosterScheduleOptimizer workspace", () => {
         : url.endsWith("/provider") ? body : { data: null } })));
     render(<RosterScheduleOptimizer />);
     expect((await screen.findByRole("alert")).textContent).toContain(reason);
-    expect(screen.queryByText(/Provider inputs refreshed|Provider refresh completed/)).toBeNull();
+    expect(screen.queryByText(/Updated from Yahoo|Yahoo has no changes/)).toBeNull();
     expect((screen.getByRole("button", { name: "Refresh provider" }) as HTMLButtonElement).disabled).toBe(false);
     expect(JSON.parse(window.localStorage.getItem(activeKey())!)).toEqual(workspace);
   });
@@ -3231,7 +3231,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Goalie minimum" }), { target: { value: "cover" } });
     fireEvent.click(screen.getByRole("button", { name: "Refresh provider" }));
     await waitFor(() => expect(saved().context.asOf).toBe(refreshed.context.asOf));
-    expect(screen.getByText("Provider inputs refreshed. Selected moves were kept.").getAttribute("role")).toBe("status");
+    expect(screen.getByText("Updated from Yahoo. Your selected moves are kept.").getAttribute("role")).toBe("status");
     const beforeFailure = saved();
     fireEvent.click(screen.getByRole("button", { name: "Refresh provider" }));
     expect(await screen.findByText("Provider temporarily unavailable.")).toBeTruthy();
@@ -3239,7 +3239,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect((screen.getByRole("button", { name: "Refresh provider" }) as HTMLButtonElement).disabled).toBe(false);
     expect(saved()).toEqual(beforeFailure);
     fireEvent.click(screen.getByRole("button", { name: "Refresh provider" }));
-    expect(await screen.findByText("Provider refresh completed. Inputs are unchanged; selected moves were kept.")).toBeTruthy();
+    expect(await screen.findByText("Yahoo has no changes. Your selected moves are kept.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(saved()).toEqual(beforeFailure);
     view.unmount();
@@ -3296,11 +3296,11 @@ describe("RosterScheduleOptimizer workspace", () => {
     const currentContext = { ...saved().context, asOf: "2026-10-08T13:00:00Z" };
     await act(async () => pending[1].resolve(response(currentContext)));
     expect(saved().context).toEqual(currentContext);
-    expect(screen.getByText("Provider inputs refreshed. Selected moves were kept.")).toBeTruthy();
+    expect(screen.getByText("Updated from Yahoo. Your selected moves are kept.")).toBeTruthy();
     await act(async () => pending[0].resolve(response({ ...workspace.context, asOf: "2026-10-08T12:00:00Z" })));
     expect(saved().context).toEqual(currentContext);
     expect(saved().roster).toEqual(snapshot(currentContext).roster);
-    expect(screen.getByText("Provider inputs refreshed. Selected moves were kept.")).toBeTruthy();
+    expect(screen.getByText("Updated from Yahoo. Your selected moves are kept.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Refresh provider" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -4536,6 +4536,45 @@ describe("stored Yahoo eligibility while provider verification is pending", () =
     expect(fetch.mock.calls).toHaveLength(requestsBeforeOpening);
     expect(fetch.mock.calls.filter(([url]) => url.endsWith("/provider"))).toHaveLength(1);
     expect(fetch.mock.calls.some(([, init]: any[]) => init?.method === "PUT")).toBe(false);
+  });
+  // TJ 2026-12-08: the warnings a connected fan saw (an unmatched roster player, an unset goalie minimum, Yahoo vs entered
+  // add limits) read in plain words, show in production, and each says or offers the fix.
+  it.each(["test", "production"] as const)("explains an unmatched roster player, the goalie minimum and an entered setting Yahoo overrides (%s build)", async build => {
+    if (build === "production") vi.stubEnv("NODE_ENV", "production");
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-13T12:00:00Z"));
+    authState.user = { id: "warnings-manager" };
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "league", teamId: "team", timeZone: "UTC" };
+    const owned = { ...player, id: "owned", name: "Owned Player", eligibilityVerified: true, availability: "rostered" as const };
+    workspace.roster = [{ playerId: owned.id, position: "bench" }]; workspace.manualPlayers = [owned];
+    const yahooWeek = { id: "yahoo-week-2", start: "2026-10-12T00:00:00Z", end: "2026-10-19T00:00:00Z", remaining: 3, source: "provider" as const };
+    workspace.managerRuleOverrides = { periods: [{ ...yahooWeek, id: "week", remaining: 4, source: "manager" as const }] };
+    const rules = { ...workspace.rules, periods: [yahooWeek], goalieMinimum: { ...workspace.rules.goalieMinimum, required: 2, counts: "unknown" as const, penalty: "unknown" as const } };
+    const snapshot: PlanningSnapshot = { id: "warnings-provider", context: workspace.context, players: [owned], roster: workspace.roster, rules,
+      lockedAssignments: [], games: [], forecasts: [], realized: {}, opponent: null, evidence: {} };
+    writeWorkspace(window.localStorage, workspace, [], authState.user?.id ?? null);
+    const reply = (body: unknown) => ({ ok: true, json: async () => body });
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(reply(url.includes("/data?") ? { success: true, data: { ...data, players: [owned] } }
+      : url.endsWith("/access") ? { data: { eligible: true, capabilities: ["rso_sync"] } }
+        : url.endsWith("/provider") ? { success: true, snapshot, capabilities: { roster: false, availability: true, rules: true, acquisitions: true,
+          limitations: ["Roster player Vladimir Tarasenko has no unique canonical identity; review required."] } } : { data: null }))));
+    let evaluated: PlanningSnapshot | null = null;
+    planningState.evaluate = (next, intent) => { evaluated = next; return planRoster(next, intent); };
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(evaluated?.id).toMatch(/^warnings-provider/));
+    const health = screen.getByText("League checks").closest("details")!;
+    expect(within(health).getByText("Vladimir Tarasenko isn't in our player list yet, so plans leave him out.")).toBeTruthy();
+    expect(screen.queryByText(/canonical identity/)).toBeNull();
+    const goalieItem = "Set how your goalie minimum counts, and its penalty, in League rules (Scoring, waiver budget and lineup locks).";
+    expect(within(health).getByText(goalieItem)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Goalie counting"), { target: { value: "starts" } });
+    fireEvent.change(screen.getByLabelText("Goalie penalty"), { target: { value: "none" } });
+    expect(within(health).queryByText(goalieItem)).toBeNull();
+    // Yahoo's add limits win over the entered ones; one click clears the entry and the notice.
+    const notice = screen.getByText("Yahoo's weekly add limits differ from what you entered, so planning uses Yahoo's.", { exact: false });
+    expect(notice.textContent).not.toMatch(/manager input|provider setting/);
+    fireEvent.click(within(notice).getByRole("button", { name: "Clear what I entered" }));
+    expect(screen.queryByText(/weekly add limits differ/)).toBeNull();
   });
   it.each(["manager override", "saved answer"])("keeps complete Yahoo inputs and clears rule notes with a %s", async answer => {
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-13T12:00:00Z"));

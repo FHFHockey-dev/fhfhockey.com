@@ -1,18 +1,27 @@
+import { plainPlanNote } from "./PlanNotes";
+
 type Blocker = { playerId: string | null; reason: string };
 
 /** The planner's blocker reasons are engineer text (stat codes, pipeline flags, ISO dates). Fans see one plain line per
- * kind of gap with the players it covers; the raw reasons stay in development builds (superstyle rule 9). */
-const plainReason = (reason: string) =>
-  reason.startsWith("the no-move lineup fails") ? "Your current lineup breaks a league rule"
-    : reason.startsWith("projected points are unknown") ? "Projected points are unknown"
-      : reason.startsWith("in ") && reason.includes("eligibility") ? "In a reserve spot your league hasn't confirmed"
-        : reason.includes("league positions not verified") ? "League positions not confirmed"
-          : "No projection yet";
+ * kind of gap with the players it covers; the raw reasons stay in development builds (superstyle rule 9). A failed
+ * no-move rule check names its causes when they are missing inputs, not a broken rule (TJ 2026-12-08). */
+const NO_MOVE = /^the no-move lineup fails a rule check(?: \(([\s\S]*)\))?$/;
+const plainReasons = (reason: string): string[] => {
+  const noMove = NO_MOVE.exec(reason);
+  if (noMove) {
+    const notes = (noMove[1] ?? "").split(/\.\s+/).filter(Boolean), lines = notes.map(plainPlanNote);
+    return notes.length && lines.every(Boolean) ? [...new Set(lines as string[])].map(line => line.replace(/\.$/, ""))
+      : ["Your current lineup breaks a league rule"];
+  }
+  return [reason.startsWith("projected points are unknown") ? "Projected points are unknown"
+    : reason.startsWith("in ") && reason.includes("eligibility") ? "In a reserve spot your league hasn't confirmed"
+      : reason.includes("league positions not verified") ? "League positions not confirmed"
+        : "No projection yet"];
+};
 
 export function blockerLines(blockers: Blocker[], nameOf: (id: string) => string): string[] {
   const groups = new Map<string, string[]>();
-  for (const blocker of blockers) {
-    const label = plainReason(blocker.reason);
+  for (const blocker of blockers) for (const label of plainReasons(blocker.reason)) {
     groups.set(label, [...(groups.get(label) ?? []), ...(blocker.playerId ? [nameOf(blocker.playerId)] : [])]);
   }
   return [...groups].map(([label, names]) => names.length ? `${label}: ${names.join(", ")}.` : `${label}.`);
