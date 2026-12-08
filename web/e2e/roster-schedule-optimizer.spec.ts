@@ -1544,7 +1544,8 @@ test("projected candidate fit values usable points above schedule quantity", asy
   await page.route("**/*", route => ["127.0.0.1", "localhost"].includes(new URL(route.request().url()).hostname)
     ? route.fallback() : route.abort());
   await installPlanningClock(page, { time: new Date("2026-10-04T00:00:00Z") });
-  const owned = fixturePlayer(1, "Owned Center", "NJD");
+  // Automatic drops need a known, fresh ownership below the 50% cutoff (c868bdee3; retention.ts dropEligible).
+  const owned = { ...fixturePlayer(1, "Owned Center", "NJD"), ownership: 5 };
   const low = fixturePlayer(2, "Four Low Value Games", "CAR");
   const high = fixturePlayer(3, "Three High Value Games", "SEA");
   const members = [owned, low, high];
@@ -1575,8 +1576,10 @@ test("projected candidate fit values usable points above schedule quantity", asy
   await page.reload();
   await openDisclosure(page, "Find & filter");
   await browser.getByRole("button", { name: "All players", exact: true }).click();
-  await expect(browser.locator('[data-rso-candidate-id="fhfh:2"]').getByText("Net Pts", { exact: true }).locator("..").locator("strong")).toHaveText("unknown");
-  await expect(browser.locator('[data-rso-candidate-id="fhfh:3"]').getByText("Net Pts", { exact: true }).locator("..").locator("strong")).toHaveText("unknown");
+  // The only possible drop now has no projection: an unknown value is never an automatic drop (2ed7f404a, decisions 3
+  // and 47), so no swap ranks and the roster says why.
+  await expect(page.getByRole("status").filter({ hasText: "No drop suggested" })).toContainText("No projection yet: Owned Center.");
+  await expect(browser.getByText("Net Pts", { exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
   await expect(page.locator("[data-nextjs-dialog]")).toHaveCount(0);
 });
@@ -1749,7 +1752,9 @@ test("Audit1 native candidate Worker finds complete swaps before any plan is sel
       }
     };
   });
-  const owned = [fixturePlayer(1, "Owned Strong", "NJD"), fixturePlayer(2, "Owned Second", "NJD"), fixturePlayer(3, "Owned Weak", "NJD")];
+  // Known, fresh, low ownership for every owned player, so contribution alone picks the drop (c868bdee3; retention.ts dropEligible).
+  const owned = [fixturePlayer(1, "Owned Strong", "NJD"), fixturePlayer(2, "Owned Second", "NJD"), fixturePlayer(3, "Owned Weak", "NJD")]
+    .map(row => ({ ...row, ownership: 5 }));
   const candidates = Array.from({ length: 41 }, (_, index) => fixturePlayer(100 + index,
     index === 40 ? "Strongest Last Candidate" : `Audit Candidate ${index}`, "NJD"));
   const players = [...owned, ...candidates], game = fixtureGame("audit-native-game", 5, "NJD");

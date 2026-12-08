@@ -79,7 +79,8 @@ test("RSO loading recovers a stalled access check with one retry and preserves t
 test("RSO inputs reuse connected answers on reload without selecting a plan or certifying a missing allowance", async ({ page }) => {
   await installPlanningClock(page, { time: new Date("2026-10-11T12:00:00Z") });
   await signIn(page);
-  const players = [fixturePlayer(1, "Owned Center", "CAR"), fixturePlayer(2, "Available Center", "CAR"), fixturePlayer(3, "Other Center", "CAR")];
+  // The drop needs a known, fresh ownership below the 50% cutoff (c868bdee3; retention.ts dropEligible).
+  const players = [{ ...fixturePlayer(1, "Owned Center", "CAR"), ownership: 5 }, fixturePlayer(2, "Available Center", "CAR"), fixturePlayer(3, "Other Center", "CAR")];
   const workspace = connectedWorkspace(players);
   workspace.intent = { ...workspace.intent, steps: [], protectedPlayerIds: [], excludedPlayerIds: [] };
   workspace.lockedAssignments = [];
