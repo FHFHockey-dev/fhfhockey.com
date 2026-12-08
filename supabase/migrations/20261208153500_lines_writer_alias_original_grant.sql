@@ -1,0 +1,13 @@
+-- Lines writer grant for the Player Alias projection-original index.
+--
+-- 20261204194623 created public.alias_review_projection_original(jsonb) and the expression index
+-- tweet_projection_reports_alias_original on it, with no grant. Under the default privileges from
+-- 20261020224500, postgres-owned functions execute for postgres only. PostgreSQL checks EXECUTE on an index
+-- expression whenever it forms a new index entry, so every new projection row or payload update by the Lines
+-- writer (service_role, through PostgREST) failed 42501 "permission denied for function
+-- alias_review_projection_original" from the 2026-12-06 04:32Z install on.
+--
+-- Function-only: the function is SQL, IMMUTABLE, not SECURITY DEFINER, search_path ''. It reads the payload
+-- it is given and nothing else. No table, schema, role, default-privilege, index or body change.
+-- PUBLIC, anon and authenticated gain nothing.
+grant execute on function public.alias_review_projection_original(jsonb) to service_role;

@@ -2034,6 +2034,16 @@
     },
     {
       "order": 203,
+      "path": "supabase/migrations/20261208153500_lines_writer_alias_original_grant.sql",
+      "sha256": "df23073df37bcd616a586a26cc56dc68d80994166251b6eeac780c085912ad04",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "security",
+      "rolloutGate": "Lines writer hotfix, independent of the Friday Player Alias release: one function-only GRANT EXECUTE on public.alias_review_projection_original(jsonb) to service_role, the Lines writer, whose projection inserts and payload updates fail 42501 on the expression index tweet_projection_reports_alias_original since the 2026-12-06 alias install. Apply only with TJ's own yes through the packet's apply form (10-grant.sql: the exact file bytes plus this ledger row in one self-checking transaction), outside Wed Dec 9 10:00-12:00Z (P6). Rollback: the packet's 90-rollback.sql (revoke plus ledger-row delete). Source authorization is not permission to apply.",
+      "stateEvidence": "Not applied anywhere hosted: written Dec 8 after read-only Production reads Q0 (15:11Z) and Q1 (15:13Z) confirmed the missing EXECUTE. Offline evidence: ~/fhfh-release-evidence-20261204/lines-grant-20261208/ (APPROVAL.md, SHA256SUMS): PG15.19 and PG17.11 disposable builds, writer authenticator -> service_role, 37/37 proof checks on four builds (repro, grant, same-key duplicate, ACL diff, rollback) and 29/29 post-fix query checks."
+    },
+    {
+      "order": 204,
       "path": "supabase/migrations/20261209000000_forge_served_capture.sql",
       "sha256": "73536bddf8ef26fdd41b4574512d43163a02de6c808a964365e67648f02ef8f5",
       "sourceStatus": "source-authorized",
@@ -2043,7 +2053,7 @@
       "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). The FORGE lane states it is not applied anywhere hosted (forge-rso message to the release-bundle lane, 2026-12-06); its only evidence is the disposable-Postgres rehearsal ~/fhfh-release-evidence-20261204/forge-rso/f12/rehearsal-capture-migration.txt (sha256 0c3dd461..., REHEARSAL OK)."
     },
     {
-      "order": 204,
+      "order": 205,
       "path": "supabase/migrations/20261209010000_rso_league_settings.sql",
       "sha256": "8216916944e272385b4aa4cb7f46e48dc2b41c72d55c9d90e670b04254897df0",
       "sourceStatus": "source-authorized",
@@ -2053,7 +2063,7 @@
       "stateEvidence": "Not applied anywhere hosted: written Dec 6 offline and never run against Supabase, local or remote. Only evidence is a throwaway PostgreSQL 17.11 initdb rehearsal (Unix socket only, stub auth/roles, cluster deleted): tasks/artifacts/rso-league-settings-2026-12-06/REHEARSAL.txt, REHEARSAL OK."
     },
     {
-      "order": 205,
+      "order": 206,
       "path": "supabase/migrations/20261211120000_player_alias_review_cron.sql",
       "sha256": "8267482c01c003794a90ddda5e76ef594ce2f08686b9c347ab1c01b0c833d988",
       "sourceStatus": "source-authorized",
