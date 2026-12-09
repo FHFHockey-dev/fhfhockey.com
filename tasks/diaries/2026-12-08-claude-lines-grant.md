@@ -153,8 +153,35 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - Gotchas: teams.abbreviation is char(3); a plpgsql record var named r clashes with a subquery alias r; build a
   template cluster once and rehearse on copies (each rehearsal needs a fresh one).
 
+## BATCH-1 v2: L-30 addendum, L-31, RULE-1209 (Dec 9, offline only)
+- Thresholds re-derived from measured numbers (inputs/THRESHOLDS.json: CHECK-1 12:22Z, P3-RECEIPT, 05-RESULT,
+  vercel.json): sessions > 36 (all backends), pg_net queue > 10, waiters > 0 hold then stop at 2 ticks; any query
+  active > 30 s stops; P3 budget 250 rows since install, exact counts over the six P3 tables (n_tup_ins restarted);
+  start gates P3 <= 43/h and <= 760/24 h; deadline 30 min; stall 5 min; cap 5.
+- L-31: fresh load check at the start (preflight fresh_load: now vs 12:22Z baseline vs line); pause on Rankings
+  'writing' marker (< 2 h), Rankings or migration writes, AccessExclusive locks, VACUUM/CLUSTER/CREATE INDEX/COPY
+  (client backends); paused holds after the in-flight item settles; 30-resume.sql only on a new yes (new segment);
+  per-item receipts frozen from keyed rows + HTTP; hard cap 5 then unschedule; no grant/flag reference (regex-checked).
+  Deviation: without the grant check, a missing grant costs item 1 before the permission stop.
+- RULE-1209: rehearse_batch.py (exact packet, the 5 real shapes, route simulated from 40e8ce1d9 writers with a
+  per-table ledger) and perf_batch.py (REG-volume: locked 05 classify times out at 15 s at volume, batch statements
+  < 1% of their timeouts); REG-permission, REG-append-race, REG-live-p3; entry point harness/run_regression.sh.
+  Fixes found by rehearsal: pause alias pz clashed with a plpgsql var (renamed psig); player events counted only if
+  created since dispatch; cron_job_audit checks on now() so the run_time index serves them; pg_net response-shape
+  check added (preflight + install).
+- Final: PG15.19 + PG17.11 rehearsal 131/131, volume 7/7. Tick md5 2f95a727... (26,866 chars). batch-1 SHA256SUMS
+  d38b2786... (33 files); locked parent 9ed17e07 still 32/32. Advisor review added: A3 per-minute cron load + concrete
+  pass criteria, A1 split by rows_affected > 0, refusal cases (6th item, unknown item, pause table, bearer fn), and
+  A11 open decision: rule 10 counts any backend (CHECK-1's measure), so autovacuum > 30 s would false-stop. ASSUMPTIONS.md (A1-A10) + ASSUMPTIONS-READ.sql
+  (read-only, needs TJ's yes: route latency, 7-day P3 by hour, pg_cron schedules, P3 exact sizes + receipt indexes,
+  claim fn md5 1c1b181b...). Window 13:05-14:30Z.
+- Next: report to Chef; Chef vets, then the read needs TJ's yes, then the batch needs its own yes.
+- Gotcha: a pg_sleep in a thread needs its own connection cancelled before join; rehearse P3 'last hour' fixtures
+  age out between scenarios (p3_age) or the next preflight sees the rehearsal's own writes.
+
 ## Blockers / approvals
-- None for me. BATCH-1 waits on Chef's vet, CHECK-1 and TJ's yes; Chef runs it; 91/92 need their own yes.
+- None for me. BATCH-1 waits on Chef's vet, then TJ's yes for ASSUMPTIONS-READ, then TJ's yes for the batch; Chef runs
+  it; 30-resume, 91 and 92 each need their own yes.
 - Pending Chef: repo follow-up owner (migration recording the grant; alias files ship Friday).
 
 ## Gotchas
