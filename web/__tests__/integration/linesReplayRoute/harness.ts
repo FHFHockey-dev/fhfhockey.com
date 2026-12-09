@@ -468,9 +468,37 @@ export function countsSql(): string {
   return `select jsonb_build_object(${COUNTED_TABLES.map((t) => `'${t}', (select count(*) from public.${t})`).join(", ")}) as counts`;
 }
 
-export function diffCounts(before: Record<string, number>, after: Record<string, number>): Record<string, number> {
+/** The receipt's keys (10-install.sql settle_rows), measured around one handler call: $1 team, $2 report date, $3 tweet, $4 game. */
+export const RECEIPT_KEYS = [
+  "projection_reports", "player_events", "alias_queue", "line_source_captures", "line_claim_revisions", "line_claim_relations",
+  "line_entry_revisions_team", "line_pp_decisions_team", "line_game_state_observations_game",
+] as const;
+export function keyedCountsSql(): string {
+  const relay = "pr.team_id = $1 and pr.report_date between $2::date - 1 and $2::date + 1 and pr.payload #>> '{provenance,relayTweetId}' = $3";
+  const captures = "select k.capture_id from public.line_source_captures k where k.payload #>> '{provenance,relayTweetId}' = $3";
+  return `select jsonb_build_object(
+  'projection_reports', (select count(*) from public.tweet_projection_reports pr where ${relay}),
+  'player_events', (select count(*) from public.tweet_projection_reports pr
+    cross join lateral (select distinct (ev.value ->> 'playerId')::bigint as player_id
+      from jsonb_array_elements(case when jsonb_typeof(pr.payload #> '{interpretation,events}') = 'array' then pr.payload #> '{interpretation,events}' else '[]'::jsonb end) ev
+      where (ev.value ->> 'playerId') ~ '^[0-9]{1,18}$') pl
+    join public.tweet_player_events pe on pe.player_id = pl.player_id and pe.published_at = pr.published_at
+      and left(pe.event_key, length(pr.report_key) + 1) = pr.report_key || ':'
+    where ${relay}),
+  'alias_queue', (select count(*) from public.lineup_unresolved_player_names u where u.team_id = $1 and u.tweet_id = $3),
+  'line_source_captures', (select count(*) from public.line_source_captures k where k.payload #>> '{provenance,relayTweetId}' = $3),
+  'line_claim_revisions', (select count(*) from public.line_claim_revisions cr where cr.team_id = $1 and cr.capture_id in (${captures})),
+  'line_claim_relations', (select count(*) from public.line_claim_relations rl where rl.claim_id in
+    (select cr.claim_id from public.line_claim_revisions cr where cr.team_id = $1 and cr.capture_id in (${captures}))),
+  'line_entry_revisions_team', (select count(*) from public.line_entry_revisions x where x.team_id = $1),
+  'line_pp_decisions_team', (select count(*) from public.line_pp_decisions x where x.team_id = $1),
+  'line_game_state_observations_game', (select count(*) from public.line_game_state_observations o where o.game_id = $4)) as keyed`;
+}
+
+export function diffCounts(before: Record<string, number>, after: Record<string, number>,
+  keys: readonly string[] = COUNTED_TABLES): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const table of COUNTED_TABLES) out[table] = Number(after[table] ?? 0) - Number(before[table] ?? 0);
+  for (const key of keys) out[key] = Number(after[key] ?? 0) - Number(before[key] ?? 0);
   return out;
 }
 

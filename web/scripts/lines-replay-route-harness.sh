@@ -9,8 +9,8 @@
 #   env: POSTGREST_BIN (pinned PostgREST v12.0.2), LINES_REPLAY_ROUTE_INPUTS (lines-replay-20261208/route-inputs/),
 #        ROUTE_COMMIT (default 40e8ce1d9; "worktree" runs this checkout's web/ as is), PG_MAJOR (default 15)
 # --selftest drives the whole path on synthetic rows (load, handler-module import with the network denied, grant, install,
-# ticks to done, status, receipt-vs-writes comparison) with a stub in place of the real handler, and passes only if
-# POSTGREST_BIN is the one input still missing.
+# ticks to the end, status, receipt-vs-writes comparison) with a stub in place of the real handler, with and without the
+# grant, and passes only if POSTGREST_BIN is the one input still missing.
 # Writes <scratch>/route-result-<commit>-<grant>.json per run. Exit 0 only if every run passed.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); web=$(dirname "$here"); repo=$(dirname "$web")
@@ -42,7 +42,7 @@ LC_ALL=C TZ=UTC "$pgb/pg_ctl" -D "$template/d" -m fast stop > /dev/null
 inputs=${LINES_REPLAY_ROUTE_INPUTS:-}
 selftest=0
 if [ "$mode" = "--selftest" ]; then selftest=1; inputs=$web/__tests__/integration/linesReplayRoute/fixtures/synthetic-route-inputs; fi
-grants="with without"; [ $selftest -eq 1 ] && grants="with"
+grants="with without"
 status=0
 for g in $grants; do
   w=$scratch/rhw$v
@@ -50,7 +50,7 @@ for g in $grants; do
   mkdir -p "$w/s" && cp -R "$template/d" "$w/d"
   LC_ALL=C TZ=UTC "$pgb/pg_ctl" -D "$w/d" -l "$w/server.log" -w start \
     -o "-p $port -k $w/s -c listen_addresses='' -c timezone=UTC -c log_min_messages=warning" > /dev/null
-  tag=$g; [ $selftest -eq 1 ] && tag=selftest
+  tag=$g; [ $selftest -eq 1 ] && tag=selftest-$g
   result=$scratch/route-result-$commit-$tag.json
   # env -i: no shell variable reaches the handlers; they see only what is set here and in the test.
   (cd "$tree" && env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG=C LINES_REPLAY_ROUTE=1 LINES_REPLAY_ROUTE_SELFTEST=$selftest LINES_REPLAY_GRANT=$g \

@@ -223,6 +223,18 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - ROUTE-FLAGS.json needs "confirmed": true (Chef) before a real run. Optional 4th input: the public NHL PP files for the
   touched games (else official PP evidence is null where production reads it, including the Dec 6 item games).
 - batch-1 SUMS bde7735a (43 files); parent 9ed17e07 32/32.
+- Second advisor pass (v3):
+  - receipts compared to the handler's writes under the receipt's own keys (install's team/date/tweet/game, measured
+    around the call), with whole-table writes reported beside them;
+  - JS clock stepped 1 min per dispatched item;
+  - audit run_time and player-event created_at are DB defaults, so skew cannot blind those checks;
+  - selftest also runs without the grant (stub calls the function as service_role -> 42501 -> stopped on the
+    permission rule after item 1);
+  - NODE_ENV=production proven to reach the alias-email stub.
+  - Corrected: PP evidence is read only for in-game PP claims (ppIntake.ts:25-31) and the started default game
+    (service.ts:209), not shown to reach the Dec 6 item games; no NHL download asked.
+- batch-1 SUMS 0f06cd97 (44 files); parent 9ed17e07 32/32. Unpushed 90392da81 still holds the 5 ids (no text); HEAD
+  does not. History rewrite is Chef's call.
 - Gotcha: Next's ProcessEnv type requires NODE_ENV; type env params as Record<string, string | undefined>.
 
 ## Blockers / approvals

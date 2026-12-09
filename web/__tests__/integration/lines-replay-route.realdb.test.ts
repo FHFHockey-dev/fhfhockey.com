@@ -14,7 +14,7 @@ import path from "node:path";
 import pg from "pg";
 import { describe, expect, it, vi } from "vitest";
 import {
-  COUNTED_TABLES, checkRequirements, countsSql, createNetworkDeniedFetch, diffCounts, loadBatch1Items, loadRouteInputs,
+  COUNTED_TABLES, RECEIPT_KEYS, checkRequirements, countsSql, createNetworkDeniedFetch, diffCounts, keyedCountsSql, loadBatch1Items, loadRouteInputs,
   loadRowsSql, mockResponse, newJwtSecret, postgrestSettings, refusal, replayRequest, routeStubs, selftestInputs, sha256File,
   signJwt, startPostgrest, startRestProxy, ROUTE_FLAG_NAMES, type Batch1Item,
 } from "./linesReplayRoute/harness";
@@ -27,14 +27,13 @@ const HANDLER_ROOT = process.env.LINES_REPLAY_HANDLER_ROOT ?? path.resolve(__dir
 const GRANTED_ACL = "{postgres=X/postgres,service_role=X/postgres}";
 const PRE_GRANT_ACL = "{postgres=X/postgres}";
 
-/** Receipt keys compared to the handler's own writes; the receipt must equal them (the item is the only writer). */
-const RECEIPT_TO_TABLE: Record<string, string> = {
+/** Whole-table writes that should cover each receipt key (a key's count can never exceed its table's). */
+const KEY_TABLE: Record<string, string> = {
   projection_reports: "tweet_projection_reports", player_events: "tweet_player_events", alias_queue: "lineup_unresolved_player_names",
   line_source_captures: "line_source_captures", line_claim_revisions: "line_claim_revisions", line_claim_relations: "line_claim_relations",
   line_entry_revisions_team: "line_entry_revisions", line_pp_decisions_team: "line_pp_decisions",
+  line_game_state_observations_game: "line_game_state_observations",
 };
-/** Keyed by game, so it can be smaller than the handler's all-game writes: compared as receipt <= handler. */
-const RECEIPT_SUBSET: Record<string, string> = { line_game_state_observations_game: "line_game_state_observations" };
 
 const NET_STANDINS = `
 create table if not exists net._rehearsal_requests (id bigserial primary key, url text, body jsonb, headers jsonb, timeout_ms int,
@@ -82,7 +81,7 @@ type Handler = (req: any, res: any) => Promise<unknown>;
  * handler's status where pg_net would. Returns per-item handler writes (all tables, from the database) and the status.
  */
 async function driveBatch(client: pg.Client, b1: string, handlerFor: (route: string) => Promise<Handler>,
-  calls: { length: number; slice: (n: number) => unknown[] }, result: any) {
+  calls: { length: number; slice: (n: number) => unknown[] }, result: any, beforeCall: (n: number) => void = () => undefined) {
   result.preflight = (await sql(client, readFileSync(path.join(b1, "sql", "00-preflight.sql"), "utf8")))[0];
   await sql(client, readFileSync(path.join(b1, "sql", "10-install.sql"), "utf8"));
   result.steps.push("installed batch-1");
@@ -96,7 +95,13 @@ async function driveBatch(client: pg.Client, b1: string, handlerFor: (route: str
     for (const request of requests.filter((r: any) => !seen.has(Number(r.id)))) {
       seen.add(Number(request.id));
       const { route, req } = replayRequest(request.url, request.headers);
+      // The item's keys as the install recorded them, so the keyed counts use exactly the receipt's keys.
+      const key = (await sql(client, "select team_id, report_date::text as d, tweet_id, game_id from fhfh_internal.lines_replay_batch1_items where tweet_id = $1",
+        [req.query.tweetId]))[0];
+      const keyArgs = [key?.team_id, key?.d, key?.tweet_id, key?.game_id];
       const before = (await sql(client, countsSql()))[0].counts;
+      const keyedBefore = (await sql(client, keyedCountsSql(), keyArgs))[0].keyed;
+      beforeCall(items.length);
       const stubbedBefore = calls.length;
       const res = mockResponse();
       let thrown: string | null = null;
@@ -106,10 +111,12 @@ async function driveBatch(client: pg.Client, b1: string, handlerFor: (route: str
         thrown = error?.message ?? String(error);
       }
       const after = (await sql(client, countsSql()))[0].counts;
+      const keyedAfter = (await sql(client, keyedCountsSql(), keyArgs))[0].keyed;
       const status = thrown ? 500 : res.statusCode;
       await client.query("insert into net._http_response(id, status_code, timed_out) values ($1, $2, false)", [request.id, status]);
       items.push({ tweetId: req.query.tweetId, route, status, thrown, body: JSON.stringify(res.body ?? null).slice(0, 2000),
-        handler_writes: diffCounts(before, after), stubbed_calls: calls.slice(stubbedBefore) });
+        handler_writes: diffCounts(before, after), handler_keyed_writes: diffCounts(keyedBefore, keyedAfter, RECEIPT_KEYS),
+        stubbed_calls: calls.slice(stubbedBefore) });
     }
     state = (await sql(client, "select state from fhfh_internal.lines_replay_batch1_control"))[0]?.state ?? "missing";
   }
@@ -117,7 +124,11 @@ async function driveBatch(client: pg.Client, b1: string, handlerFor: (route: str
   return { items, status };
 }
 
-/** Each handler call next to its packet receipt and the SQL simulation's ledger; differences listed per item. */
+/**
+ * Each handler call next to its packet receipt and the SQL simulation's ledger. The receipt must equal the handler's
+ * writes under the receipt's own keys (measured around the call); whole-table writes are reported beside them, since
+ * a handler may also write rows for other teams and games.
+ */
 function compare(items: any[], status: any, simulation: Record<string, unknown>) {
   const receipts: Record<string, any> = Object.fromEntries((status.receipts ?? []).map((r: any) => [r.item.tweet_id, r]));
   return items.map((item) => {
@@ -125,11 +136,10 @@ function compare(items: any[], status: any, simulation: Record<string, unknown>)
     const written = receipt?.rows_keyed_to_item?.written ?? {};
     const differences: string[] = [];
     if (!receipt) differences.push("no receipt for this item");
-    for (const [key, table] of Object.entries(RECEIPT_TO_TABLE)) {
-      if (Number(written[key] ?? 0) !== Number(item.handler_writes[table] ?? 0)) differences.push(`${key}: receipt ${written[key]} vs handler ${item.handler_writes[table]}`);
-    }
-    for (const [key, table] of Object.entries(RECEIPT_SUBSET)) {
-      if (Number(written[key] ?? 0) > Number(item.handler_writes[table] ?? 0)) differences.push(`${key}: receipt ${written[key]} > handler ${item.handler_writes[table]}`);
+    for (const key of RECEIPT_KEYS) {
+      const keyed = Number(item.handler_keyed_writes[key] ?? 0);
+      if (Number(written[key] ?? 0) !== keyed) differences.push(`${key}: receipt ${written[key]} vs handler ${keyed}`);
+      if (keyed > Number(item.handler_writes[KEY_TABLE[key]] ?? 0)) differences.push(`${key}: keyed ${keyed} exceeds whole-table ${item.handler_writes[KEY_TABLE[key]]}`);
     }
     return { ...item, receipt_state: receipt?.state, receipt_written: written, job_after: receipt?.job?.after,
       simulation_ledger: simulation[item.tweetId] ?? null, receipt_vs_handler: differences };
@@ -142,6 +152,25 @@ function selftestHandler(client: pg.Client, items: Batch1Item[]): Handler {
     const item = items.find((i) => i.tweetId === req.query.tweetId);
     if (!item) return res.status(404).json({ error: "unknown tweet" });
     if (req.headers.authorization !== "Bearer route-harness-local") return res.status(401).json({ error: "bearer" });
+    // Calls the function the grant covers as service_role, as projection_storage does. Without the grant this is the
+    // Dec 6-7 failure: the stub records it the way the route does (job failed at projection_storage, an audit row).
+    await client.query("begin");
+    let denied: string | null = null;
+    try {
+      await client.query("set local role service_role");
+      await client.query("select public.alias_review_projection_original('{}'::jsonb)");
+    } catch (error: any) {
+      denied = error.message;
+    } finally {
+      await client.query("rollback");
+    }
+    if (denied && /permission denied/.test(denied)) {
+      await client.query("update public.tweet_pipeline_jobs set status = 'failed', attempts = attempts + 1, failure_stage = 'projection_storage', updated_at = now() where job_key = $1",
+        [`ingest:${item.tbl}:${item.id}`]);
+      await client.query("insert into public.cron_job_audit(job_name, status, rows_affected, details) values ($1, 'failure', 0, $2)",
+        [`/api/v1/db/${item.tbl === "line_source_ifttt_events" ? "update-line-sources" : "update-lines-ccc"}`, JSON.stringify({ error: denied })]);
+      return res.status(200).json({ success: false, selftest: true, error: denied });
+    }
     await client.query("update public.tweet_pipeline_jobs set status = 'complete', attempts = attempts + 1, failure_stage = null, updated_at = now() where job_key = $1",
       [`ingest:${item.tbl}:${item.id}`]);
     await client.query(`update public.${item.tbl === "line_source_ifttt_events" ? "line_source_ifttt_events" : "lines_ccc_ifttt_events"} set processing_status = 'processed' where id = $1`, [item.id]);
@@ -222,8 +251,24 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
           globalThis.fetch = realFetch;
         }
         result.import_network_calls = importProbe.denied;
-        // The whole path after the refusal, with a stub in place of the real handler.
-        await sql(client!, readFileSync(path.join(env.LINES_REPLAY_GRANT_DIR!, "10-grant.sql"), "utf8"));
+        // NODE_ENV=production reaches the deployed alias-review email (it is skipped under "test"), and the stub answers it.
+        const emailProbe = createNetworkDeniedFetch("http://127.0.0.1:9", routeStubs(inputs!));
+        const savedEnv = { NODE_ENV: process.env.NODE_ENV, CRON_SECRET: process.env.CRON_SECRET, NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL };
+        Object.assign(process.env, { NODE_ENV: "production", CRON_SECRET: "route-harness-local", NEXT_PUBLIC_SITE_URL: "https://fhfhockey.com" });
+        globalThis.fetch = emailProbe.fetch;
+        try {
+          const processing = await import(path.join(HANDLER_ROOT, "lib", "sources", "lineSourceProcessing.ts"));
+          result.alias_email = { result: await processing.sendPlayerAliasReviewEmailForQueuedNames({ req: { headers: {} }, unresolvedNamesQueued: 1 }),
+            calls: emailProbe.calls, denied: emailProbe.denied };
+        } finally {
+          globalThis.fetch = realFetch;
+          for (const [name, value] of Object.entries(savedEnv)) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+          }
+        }
+        // The whole path after the refusal, with a stub in place of the real handler (one that fails without the grant).
+        if (GRANT === "with") await sql(client!, readFileSync(path.join(env.LINES_REPLAY_GRANT_DIR!, "10-grant.sql"), "utf8"));
         result.grant_acl = (await sql(client!, ACL_SQL))[0]?.acl;
         const stubbed: unknown[] = [];
         const handler = selftestHandler(client!, items);
@@ -231,6 +276,7 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
         result.items = compare(ran, status, simulationLedger(b1));
         result.control = status.control;
         result.by_state = status.by_state;
+        result.lines_permission_errors_since_install = status.lines_permission_errors_since_install;
         result.refusal = refused;
       } finally {
         save();
@@ -242,15 +288,30 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
       expect(result.authenticator_login).toBe("authenticator");
       expect(result.load_already_present).toEqual([]);
       expect(Object.values(result.batch1_files ?? {}).every((v) => v === "matches SHA256SUMS")).toBe(true);
-      expect(result.grant_acl).toBe(GRANTED_ACL);
-      expect(result.items.map((i: any) => i.tweetId)).toEqual(items.map((i) => i.tweetId));
+      expect(result.alias_email.calls).toEqual([expect.objectContaining({ stub: "alias-review-email", method: "POST", status: 200,
+        url: "https://fhfhockey.com/api/v1/db/send-player-name-alias-review" })]);
+      expect(result.alias_email.denied).toEqual([]);
       for (const item of result.items) {
         expect(item.receipt_vs_handler).toEqual([]);
-        expect(item.receipt_state).toBe("recovered");
-        expect(item.job_after?.status).toBe("complete");
         expect(item.simulation_ledger).not.toBeNull();
       }
-      expect(result.control.state).toBe("done");
+      if (GRANT === "with") {
+        expect(result.grant_acl).toBe(GRANTED_ACL);
+        expect(result.items.map((i: any) => i.tweetId)).toEqual(items.map((i) => i.tweetId));
+        for (const item of result.items) {
+          expect(item.receipt_state).toBe("recovered");
+          expect(item.job_after?.status).toBe("complete");
+        }
+        expect(result.control.state).toBe("done");
+        expect(result.lines_permission_errors_since_install).toBe(0);
+      } else {
+        expect(result.grant_acl).toBe(PRE_GRANT_ACL);
+        expect(result.items).toHaveLength(1);
+        expect(result.items[0].job_after).toMatchObject({ status: "failed", failure_stage: "projection_storage" });
+        expect(result.control.state).toBe("stopped");
+        expect(result.control.reason).toBe("a Lines route logged a permission error since install");
+        expect(result.lines_permission_errors_since_install).toBeGreaterThan(0);
+      }
       expect(requirements.filter((r) => !r.ok).map((r) => r.name)).toEqual(env.POSTGREST_BIN ? [] : ["POSTGREST_BIN"]);
       return;
     }
@@ -310,7 +371,10 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
         handlers[route] ??= (await import(path.join(HANDLER_ROOT, "pages", "api", "v1", "db", `${route}.ts`))).default;
         return handlers[route];
       };
-      const { items: ran, status } = await driveBatch(client!, b1, handlerFor, denied.calls, result);
+      // Production's ticks send one item a minute at the earliest; step the JS clock to match for each call.
+      const frozen = Date.parse(inputs!.frozen_now);
+      const { items: ran, status } = await driveBatch(client!, b1, handlerFor, denied.calls, result,
+        (n) => vi.setSystemTime(new Date(frozen + n * 60_000)));
       vi.useRealTimers();
       globalThis.fetch = realFetch;
       const simulation = simulationLedger(b1);
@@ -337,6 +401,7 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
         expect(result.items).toHaveLength(1);
         expect(result.items[0].job_after?.failure_stage).toBe("projection_storage");
         expect(status.control.state).toBe("stopped");
+        expect(status.control.reason).toBe("a Lines route logged a permission error since install");
         expect(status.lines_permission_errors_since_install).toBeGreaterThan(0);
       }
     } finally {
