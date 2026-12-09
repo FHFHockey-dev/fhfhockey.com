@@ -1,0 +1,7 @@
+ok  follow-up v6 applied (after the step-4 input-check cases)
+ok  v3 also recorded one snapshot (ready, clean, the verified fingerprint); it is valid and both public functions return exactly the compute results
+ok  a bare no-op UPDATE of one wgo_skater_stats row afterwards invalidates the snapshot
+ok  rollback-v6 before the A-R7 rollback
+ok  every line of the sealed receipt rebaseline-pg17.txt appears in order (52 ok lines in all)
+A-R4 v3 test passed on PostgreSQL 17.
+exit 0

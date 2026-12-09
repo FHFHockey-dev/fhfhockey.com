@@ -2084,6 +2084,16 @@
     },
     {
       "order": 208,
+      "path": "supabase/migrations/20261212090000_rankings_k1_input_check_rules.sql",
+      "sha256": "4b53259ad687f510342905942d21c90575f0802a8a8c8fa6126c18ab9bcdf5e2",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Rankings K1 follow-up v6 to 20261207090000 (K-39 rules, K-52/K-55 snapshot and b'): v5's input-check rules (TJ's Dec 8 pick P+G+N with option 1) move byte for byte into k1_input_check_compute and step 4's readiness into k1_readiness_compute; A-R4 v3 records both verdicts with a write guard (k1_rebaseline_guard: write counters of the seven input tables read whole, row md5s of the in-scope games, boxscore heads and raw rows, the Nov 19 published baseline, watched-job audits and daily pipeline states) in k1_rebaseline_check_snapshot; read_rankings_publication_readiness and read_k1_rebaseline_input_check return that snapshot only while the re-baseline row matches and the guard is unchanged, else compute exactly as before, and carry SET statement_timeout 60s (PostgREST 12.0.2 hoists it: E2's RPCs get 60 s, the rest of the API keeps 8 s); a blocked input_check_unavailable records no hold. Apply after 20261207090000 and before A-R3c and A-R4, by K1's APPLY-V6 form, with TJ's own approval. Rollback: ROLLBACK-V6 (rollback-v6.sql: step 4's texts verbatim, v6's objects dropped). Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not applied anywhere hosted: written 2026-12-09 offline by build_v6.py from 20261207090000 (RK-prime 384858513, sha256 b203457d...) and v5 (5ce6ae74...). Offline evidence only: ~/fhfh-release-evidence-20261204/k1/prestage/followup-v6/ (V6-DECISION-NOTES.md; v6-pg15/17.txt production-scale rehearsal; forms/forms-v6-*.txt apply, VERIFIED, refusals, rollback, with and without default privileges) and ../bprime/ (postgrest-pg15/17.txt, scale-rpc-pg15/17.txt through the real PostgREST 12.0.2 binary). Regression committed under tasks/artifacts/k1-v6-followup-regression/."
+    },
+    {
+      "order": 209,
       "path": "supabase/migrations/20261212120000_sustainability_capture_prior_season_baselines.sql",
       "sha256": "e04ab9232e75fcc1f30f2b72665b7508599b65890fe3e5cfc2b5af3ed394c57e",
       "sourceStatus": "source-authorized",

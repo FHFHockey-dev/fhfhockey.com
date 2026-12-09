@@ -1,0 +1,13 @@
+ok  binary: PostgREST 12.0.2 (a4e00ff) (the version production reported, K-54)
+ok  PostgREST 12.0.2 up on 127.0.0.1 with its schema cache loaded
+ok  1. slow_sql (2 s), no function setting: 500 1022 {"code":"57014","details":null,"hint":null,"message":"canceling statement due to statement timeout"}
+ok  1. slow_plpgsql (2 s), no function setting: 500 1021 {"code":"57014","details":null,"hint":null,"message":"canceling statement due to statement timeout"}
+ok  2. slow_sql with ALTER FUNCTION ... SET statement_timeout = '5s': 200 2020 7 (12.0.2 hoisted it)
+ok  2. slow_plpgsql with ALTER FUNCTION ... SET statement_timeout = '5s': 200 2023 7 (12.0.2 hoisted it)
+ok  3. psql-style call as authenticator -> service_role without hoisting: both still cancelled at 1 s (the function's own SET does not lift the caller's limit)
+ok  4. after ALTER FUNCTION ... RESET statement_timeout: cancelled again: 500 1022 {"code":"57014","details":null,"hint":null,"message":"canceling statement due to statem
+ok  5. SET statement_timeout = '500ms' cancels at 521 ms, before the role's 1 s: the hoisted value applies
+ok  6. authenticator 8 s, service_role 1 s (restarted): a call with no function setting is cancelled at ~1 s: 12.0.2 applies the impersonated role's setting: 500 1020 {"code":"57014","details":null,"h
+ok  6. ...and a function SET of 5 s still wins over it: 200 2020 7
+PostgREST 12.0.2 hoisting proof passed on PostgreSQL 17.11.
+exit 0

@@ -1,0 +1,47 @@
+# K1 follow-up v6 regression (Dec 9, K-53 to K-56)
+
+Copies of K1's offline proof for migration `supabase/migrations/20261212090000_rankings_k1_input_check_rules.sql` (v6, sha256 `4b53259a…`). The live copies sit in `~/fhfh-release-evidence-20261204/k1/prestage/`; the scripts run from there, because they check the sealed lane kits by sha (the premig harness `a03e81bf`, A-R1 v5's scale load `e7cbe764`, the A-R0 forms). Saved here per RULE-1209: the last failure cases are regression tests.
+
+**Status:** pending. Nothing here has been applied in production. Applying it needs TJ's own yes, by `forms/APPLY-V6.sql`, after step 4 is VERIFIED.
+
+## What v6 does
+
+E2 (A-R5) calls readiness and the input check four times as service_role RPCs. Under the API's 8 s limit they time out in production (readiness took 17.3 s on Dec 5).
+
+v6 makes these changes:
+- **A-R4 v3** records both verdicts with a write guard.
+- **The two RPC functions** return that recorded answer while the guard is unchanged, and compute exactly as before otherwise.
+- **The same two functions** carry `SET statement_timeout = '60s'`. Production's PostgREST 12.0.2 applies that to the request.
+- **The hold trigger** records no hold when the input-check read fails.
+
+See `V6-DECISION-NOTES.md`.
+
+## Files
+
+**followup-v6:**
+- `build_v6.py`: builds the migration, `rollback-v6.sql` and `A-R4-record-rebaseline.v3.sql`. Its `coverage()` fails the build if a verdict reads an unguarded relation or job.
+- `v6-test.sh` with `v6_cases.py`: production-scale rehearsal.
+- `ar4v3-test.sh`: A-R4 v3 on the sealed fixture.
+- `forms/`: `build_forms_v6.py`, `forms-v6-test.sh`, the APPLY, ROLLBACK and MIG-VERIFY forms, `check_v6_verify.py` and the pins.
+- `V6-PROD-ASSUMPTIONS-READ.sql`: the proposed read-only check.
+- Receipts: `*-pg15.txt`, `*-pg17.txt`.
+
+**bprime:**
+- `postgrest-test.sh`: the 12.0.2 hoisting proof.
+- `scale-rpc-test.sh` with `rpc_cases.py`: E2 through 12.0.2 at scale.
+- `README.md`: how to rebuild the binary, with checksums.
+- Receipts.
+
+**authority-flip:**
+- `flip_authority.py`, now with step 5 on v6 and `--pending-only`.
+- `rehearse-v6.sh` and its receipt.
+
+## Run (from the evidence folder; disposable PostgreSQL over a Unix socket; nothing remote)
+
+```bash
+cd ~/fhfh-release-evidence-20261204/k1/prestage/followup-v6
+LC_ALL=C TZ=UTC PGBIN=/opt/homebrew/opt/postgresql@15/bin bash v6-test.sh <RK-prime 384858513 export of supabase/>
+PGBIN=/opt/homebrew/opt/postgresql@15/bin bash forms/forms-v6-test.sh <export>
+```
+
+Repeat each with `postgresql@17`. `bprime/` additionally needs the 12.0.2 binary; see its README.

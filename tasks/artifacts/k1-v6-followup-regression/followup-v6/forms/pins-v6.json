@@ -1,0 +1,98 @@
+{
+ "after": {
+  "public.k1_input_check_compute(date)": {
+   "anon": false,
+   "authenticated": false,
+   "md5": "31be6fa0b93fe57e56a1c854bd7bea26",
+   "service_role": true
+  },
+  "public.k1_readiness_compute(integer,date,date)": {
+   "anon": false,
+   "authenticated": false,
+   "md5": "0d76a40283ebfa67a540b9f6a87bfbec",
+   "service_role": true
+  },
+  "public.k1_rebaseline_check_snapshot": {
+   "anon": false,
+   "authenticated": false,
+   "exists": true,
+   "rls": true,
+   "service_role": false
+  },
+  "public.k1_rebaseline_guard(integer,date,date)": {
+   "anon": false,
+   "authenticated": false,
+   "md5": "315436c0161b9ca2821533d1f0568047",
+   "service_role": false
+  },
+  "public.k1_rebaseline_record_hold()": {
+   "md5": "a55ba53d96949a01b70d0eda8a102d41"
+  },
+  "public.k1_rebaseline_snapshot(integer,date,date)": {
+   "anon": false,
+   "authenticated": false,
+   "md5": "f0211a7611da57bcefb8087f2d098c7b",
+   "service_role": true
+  },
+  "public.read_k1_rebaseline_input_check(date)": {
+   "anon": false,
+   "authenticated": false,
+   "md5": "bd6af97c87a86c6932abd95915878464",
+   "service_role": true
+  },
+  "public.read_rankings_publication_readiness(integer,date,date)": {
+   "anon": false,
+   "authenticated": false,
+   "md5": "f3e03ba8290fcba38ebee1b383a8981e",
+   "service_role": true
+  }
+ },
+ "before": {
+  "public.k1_input_check_compute(date)": {
+   "anon": null,
+   "authenticated": null,
+   "md5": null,
+   "service_role": null
+  },
+  "public.k1_readiness_compute(integer,date,date)": {
+   "anon": null,
+   "authenticated": null,
+   "md5": null,
+   "service_role": null
+  },
+  "public.k1_rebaseline_check_snapshot": {
+   "anon": null,
+   "authenticated": null,
+   "exists": false,
+   "rls": null,
+   "service_role": null
+  },
+  "public.k1_rebaseline_guard(integer,date,date)": {
+   "anon": null,
+   "authenticated": null,
+   "md5": null,
+   "service_role": null
+  },
+  "public.k1_rebaseline_record_hold()": {
+   "md5": "cf1b91b89da93d990eeb6214ddb52c7c"
+  },
+  "public.k1_rebaseline_snapshot(integer,date,date)": {
+   "anon": null,
+   "authenticated": null,
+   "md5": null,
+   "service_role": null
+  },
+  "public.read_k1_rebaseline_input_check(date)": {
+   "anon": false,
+   "authenticated": false,
+   "md5": "e27e75ad263ed6971b44ae92042f7a15",
+   "service_role": true
+  },
+  "public.read_rankings_publication_readiness(integer,date,date)": {
+   "anon": false,
+   "authenticated": false,
+   "md5": "aef0e5c2046b9e6153997deda858af18",
+   "service_role": true
+  }
+ }
+}

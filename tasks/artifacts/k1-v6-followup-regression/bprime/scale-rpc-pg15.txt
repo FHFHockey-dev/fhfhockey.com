@@ -1,0 +1,18 @@
+ok  base is R′'s schema: shipped readiness e0784708, no input check, no holds table, no pair
+ok  production-sized load, indexes, v4's audit shapes and v5's in 418 s
+ok  production-sized database: steps 2-4 and follow-up v5 by psql; production's API roles (authenticator 8 s)
+A  RK' + v5, 8 s/116 = 69 ms: C1 57014 84 ms; C2 57014 72 ms; C3 57014 74 ms; C4 57014 72 ms
+ok  A: the 8 s case through PostgREST 12.0.2: all four calls cancelled (57014)
+B  b' at 116x: API 68 ms, function SET 517 ms: C1 57014 521 ms; C2 200 227 ms; C3 200 203 ms; C4 57014 520 ms
+B  b' at 34x: API 235 ms, function SET 1764 ms: C1 200 784 ms; C2 200 194 ms; C3 200 192 ms; C4 200 802 ms
+ok  B at 116x: C1 CANCELLED 521 ms -> 60 s in production; C2 ok 227 ms -> 26 s in production; C3 ok 203 ms -> 24 s in production; C4 CANCELLED 520 ms -> 60 s in production; four calls 171 s of E2's 230 s
+ok  B at 34x: C1 ok 784 ms -> 27 s in production; C2 ok 194 ms -> 7 s in production; C3 ok 192 ms -> 7 s in production; C4 ok 802 ms -> 27 s in production; four calls 67 s of E2's 230 s
+ok  v6 applied: both wrappers carry statement_timeout=60s (b' inside v6)
+C  v6 (with b' inside: wrappers SET 60s), valid snapshot, API 69 ms: C1 200 27 ms; C2 200 16 ms; C3 200 6 ms; C4 200 6 ms
+ok  C: v6 through PostgREST 12.0.2 under 8 s/116: C1 26.7 ms; C2 15.8 ms; C3 6.4 ms; C4 5.9 ms (each <= 34.5 ms, half the limit); 6.4 s in production at 116x
+D  v6+b' after an input write (snapshot invalid) at 116x: API 68 ms, wrappers SET 517 ms: C1 57014 520 ms; C2 200 193 ms; C3 200 200 ms; C4 57014 520 ms
+D  v6+b' after an input write (snapshot invalid) at 34x: API 235 ms, wrappers SET 1764 ms: C1 200 811 ms; C2 200 213 ms; C3 200 206 ms; C4 200 811 ms
+ok  D at 116x (snapshot invalid: the calls compute, each capped by b''s 60 s; CANCELLED = over the cap): C1 CANCELLED 60 s; C2 ok 22 s; C3 ok 23 s; C4 CANCELLED 60 s; total 166 s of 230 s
+ok  D at 34x (snapshot invalid: the calls compute, each capped by b''s 60 s; CANCELLED = over the cap): C1 ok 28 s; C2 ok 7 s; C3 ok 7 s; C4 ok 28 s; total 69 s of 230 s
+Scale RPC test passed on PostgreSQL 15.19.
+exit 0
