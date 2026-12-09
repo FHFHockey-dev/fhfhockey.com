@@ -129,6 +129,10 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
   md5(prosrc) edaa4cf3… as an optional read needing its own yes; rehearsed ticks byte-identical to scope-bc).
 - SUMS 9ed17e07… (32 files; the 25 lines of 59fa861d unchanged). Gotchas: pg_ctl start needs LC_ALL=C; preflight lines_writing needs a recent projection row.
 
+- Chef vetted the run sheet; packet LOCKED at SUMS 9ed17e07 (change nothing in lines-replay-20261208). TJ also said
+  yes to the post-install md5(prosrc) check. Chef runs the chain at 15:02Z and sends S0 + final 20-status for a
+  second read. Next: read those two outputs against RUN-SHEET's S0 expectations and PASS rule.
+
 ## Blockers / approvals
 - None for me. Install, status reads and stop are Chef's under TJ's yes; 91/92 need their own yes.
 - Pending Chef: repo follow-up owner (migration recording the grant; alias files ship Friday).
