@@ -1,0 +1,119 @@
+# A-R3a through pg_net (K-66)
+
+Chef's decision (K-66): build A-R3a as a connector form that sends the Nov 30 NST backfill from the database with
+pg_net, signed with Vault's existing `cron_secret`; plus one read-only read that settles the two production facts.
+Offline. PROPOSED: each production call needs its own TJ yes.
+
+## Files
+
+- `build_ar3a.py`: builds the three forms.
+- `A-R3a-PGNET-SEND.sql`: the send, one connector call.
+- `A-R3a-PGNET-READBACK-<id>.sql` and `-SINCE.sql`: built at the time, from the send's answer or the time Chef noted.
+- `PGNET-FACTS-READ.sql`: the facts read.
+- `check_ar3a.py`: decides the send and its readbacks.
+- `check_pgnet_facts.py`: decides the facts read.
+- `ar3a-test.sh`, with `standin.sql`, `worker.py`, `mock_nst.py` and `runform.py`: the rehearsal. Receipts are `ar3a-pg15.txt` and `ar3a-pg17.txt`, exit 0, 34 checks each.
+
+## The send
+
+**Frame.** The connector returns only the last statement's rows. So the send has no BEGIN and no COMMIT, which is A-R1 v2's frame. The text is one implicit transaction:
+- SET LOCAL holds inside it;
+- any error rolls the whole text back;
+- the server commits at the end of the text;
+- pg_net sends only after the commit.
+
+The rehearsal runs the text exactly as the connector does: one call, last statement's rows. It shows that the row comes back and that the queue row is committed, seen from another session.
+
+**Guards.** One DO block runs the guards; any refusal raises, and nothing is queued. It refuses unless:
+- the role is postgres;
+- the time is outside 08:15–11:10Z, 11:50–12:35Z and 13:40–13:52Z;
+- there is no Nov 30 NST audit since Dec 10 (picked the way readiness picks it), so A-R3a has not already run;
+- no update-nst-gamelog audit landed in the last 15 minutes;
+- `net.http_get` exists;
+- no request for this URL is still queued;
+- exactly one Vault `cron_secret` exists, printable ASCII, 16–512 characters.
+
+**The request.** One `net.http_get` of PRE-STAGE.md's exact URL, with the Bearer from Vault and a 300 s timeout. It returns only `request_id`, `sent_at` and the URL. The secret never leaves the statement.
+
+**Retries: 0.** After an error, a timeout or no answer, Chef runs the `--since` readback with the time noted before the call, and never re-sends.
+
+## The readback
+
+The readback is read only. It reads:
+- pg_net's response for the request: status, timed out, error, length and the resume query, never headers;
+- whether the URL is still queued;
+- the audit row readiness would pick for Nov 30, with every field readiness's NST receipt rule reads.
+
+Readiness's pick is the newest `update-nst-gamelog` row since Dec 1 whose `rankingsSourceDate` is 2026-11-30, or whose scope starts with the v2 single-date header. That row is then judged, so a newer failing row on either arm is what counts.
+
+`check_ar3a.py` counts the row only if it ran at or after the send. It gives one of these verdicts:
+- **RECEIPT_OK:** A-R3a is done.
+- **CONTINUATION:** a 207, or an unfinished run. The resume query needs its own TJ yes.
+- **PENDING:** nothing final yet. Read again 5 minutes later, at most 3 reads.
+- **NO_TRACE:** read 3, and still nothing. Stop: a re-send is safe by then, but needs a new TJ yes.
+- **FAILED:** a final answer with no qualifying audit, or a row that misses a rule.
+
+## The facts read, and what each result proves
+
+The read runs as a role with no Vault access, unchanged, so it cannot touch the secret. It returns:
+- names and flags;
+- route paths taken from pg_net cron commands and functions;
+- counts and HTTP codes;
+- a response body's top-level `status` word.
+
+It returns no cron command text and no headers.
+
+**Fact 1, pg_net is delivering:** pg_net is installed, there is at least one response from the last 6 hours, and the queue holds under 100.
+- **Proves:** pg_net's worker delivered in that window.
+- **Does not prove:** delivery at A-R3a's send time, or which URL any response was for (`net._http_response` has no URL).
+
+**Fact 2, Vault's `cron_secret` equals the serving deployment's `CRON_SECRET`.** Three kinds of evidence, strongest first:
+
+- **T: URL-tied responses.** These are forge-live or forge-served-capture requests recorded with their pg_net request ids and joined to responses pg_net still keeps (about 6 h). Both routes check the bearer with `invokedByCron` first and have no other way in.
+  - 200 or 409, or a 503 with body status `release_unpinned`, `begin_unconfirmed` or `finish_unconfirmed`: these come only after that check passes. **Proves** equality at that moment.
+  - 401 with body status `unauthorized`: **proves** a mismatch.
+  - 400, 405, other 503s, platform 5xx and timeouts prove nothing.
+- **S: forge-served-capture success audits.** This route is cron-only. A success proves the caller held the deployment's `CRON_SECRET`. That the caller was pg_net using Vault's copy is inferred: the audit keeps no user agent. Strong evidence, not proof.
+- **A: success audits of adminOnly routes** that Vault-signed pg_net jobs call. adminOnly also admits an admin's session token, so this is evidence, not proof.
+
+**Verdicts:**
+- **EQUAL:** fact 1 and T.
+- **LIKELY_EQUAL:** fact 1 and S or A only. Chef and TJ decide whether that is enough.
+- **MISMATCH:** a URL-tied 401 newer than any URL-tied pass.
+- **INCONCLUSIVE:** otherwise.
+
+**Does a pass on another route prove the NST route accepts the same secret?**
+- **For T, yes.** `update-nst-gamelog` is `adminOnly(...)` with no `requireUser`. adminOnly computes `invokedByCron(authHeader)` first, and a match admits the call with no user check. That is the same function, comparing with the same `process.env.CRON_SECRET` of the same production deployment, that forge-live and forge-served-capture use.
+- **For S, as far as S goes,** since S's own caller is not proven.
+- **What would break it:** a change to Vercel's `CRON_SECRET` or Vault's `cron_secret`, or production moving to a deployment with a different value, between that answer and the send. A-R3a's own response settles its own call: a 401 means a mismatch.
+
+## What the rehearsal proves, and what it cannot
+
+**Proven on PG15 and PG17:**
+- Every guard refuses with nothing queued. The window case uses a copy of the form with its first window moved onto the current minute, and that is the only change.
+- The send's one row, and its committed queue row.
+- PENDING before delivery and RECEIPT_OK after.
+- Readiness's pick: a newer row matching only `rankingsSourceDate` is judged, and a row from before the send does not count.
+- 207 gives CONTINUATION, with the resume query.
+- An unresolved source gives FAILED.
+- A wrong Vault secret gets a 401, writes no audit, and gives FAILED.
+- A pg_net timeout gives PENDING, then NO_TRACE at read 3; the route's later audit then gives RECEIPT_OK.
+- The `--since` path works without a request id.
+- The facts read gives all four verdicts, including when the forge tables are absent.
+- The stand-in secret, a random canary, appears in no form answer, checker output or server log (`log_statement = all`).
+- The stand-in worker refuses any origin but https://fhfhockey.com and rewrites it to 127.0.0.1. Nothing reached the internet.
+
+**Not proven:**
+- **pg_net's real behaviour.** The stand-in follows pg_net's table and function shapes, but not its worker internals or the TTL of its responses.
+- **The route's real audit.** The mock writes the audit fields readiness reads, so this rehearses the form and checker, not the route. The NST route itself is unchanged: its handler does not branch on cron versus admin auth, because adminOnly hands it a service-role client either way.
+- **The facts read's extension probe.** The stand-in cannot install pg_net, so in the facts read the one literal `'pg_net'` reads plpgsql. That is the only change to that form.
+
+## The in-flight gap
+
+Once pg_net's worker has taken the request off the queue, nothing in the database can see it by URL until it gets a response or an audit lands. That lasts up to the route's 240 s deadline, and pg_net gives up at 300 s. A second send in that gap passes every guard; the test shows this.
+
+What prevents a second send:
+1. **The rule:** retries 0, never re-send; after any doubt, only readbacks. A re-send needs a new TJ yes after FAILED or NO_TRACE, which comes 15 minutes or more after the send, by when nothing is in flight.
+2. **The route's NST admission** (`withNstJobLifecycle`, one NST job at a time) refuses a concurrent run with a 503 and no audit, so readiness's pick is unaffected.
+   - This holds only while `NST_JOB_LIFECYCLE_ENABLED` is true in production, which is not verified offline.
+   - If it is off, two concurrent runs could together exceed NST's 40-per-minute limit (maxRequests 30 each). So rule 1 is the real guard.

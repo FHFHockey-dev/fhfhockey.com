@@ -46,6 +46,9 @@ See `V6-DECISION-NOTES.md`.
   - It keeps the sealed psql kit's seven statements byte for byte, with a 115 s echo check, and `check_gr2c.py` runs `check_gr1`'s gate.
   - Proof: `gr2c-pg15/17.txt` PASS, value for value equal to the kit.
 - **`ar4split/SATURDAY-A-R4-RUN-SHEET.md`:** Saturday's rows: G-R2, then at most 3 PRE+REC pairs, then a RECORDED readback at least 60 s after REC before A-R5. The timing probe is `INPUT-CHECK-TIMING-2026-12-11.sql`.
+- **K-66:**
+  - **`ar3a-pgnet/`:** A-R3a sent through pg_net with Vault's cron_secret: the send, readback and facts forms, their checkers, and the stand-in rehearsal (`ar3a-test.sh`, PG15/17).
+  - **`ar3c-slack/`:** the proof that the D*+2 rule does not bind A-R3c's rebuilds, and the slack and privacy note.
 - **K-62, K-63:**
   - **`gr2connector/gr2c-scale.sh` and its receipts:** G-R2c runs 1.42–1.77 times the probe at production size. Thursday's probe projects G-R2c at 1.8×, and says STOP over 57.5 s (amendment stop rule 7).
   - **`thursday/RUN-SHEET-AMEND-V6-20261209.md`:** a copy of the Thursday amendment.
