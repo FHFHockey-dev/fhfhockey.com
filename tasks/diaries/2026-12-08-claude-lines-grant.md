@@ -80,12 +80,14 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - Chef ask: classify the 293 (a superseded / b history / c current page), readers with file:line, a subset install + sha.
 - Added to ~/fhfh-release-evidence-20261204/lines-replay-20261208 (additive; 12 old SUMS lines unchanged):
   sql/05-classify.sql 6652f1ee… (read-only), sql/10-install.scope-c.sql ef78561d…, sql/10-install.scope-bc.sql
-  e718ebd5…, harness/make_scope.py, harness/rehearse_scope.py. SHA256SUMS b4fe4cc5… (20 files), APPROVAL.md a1208b69….
+  e718ebd5…, harness/make_scope.py, harness/rehearse_scope.py. SHA256SUMS fa93c585… (20 files), APPROVAL.md c7b4bbeb….
 - Rehearsal 30/30 on fresh PG15.19 + PG17.11 builds (rebuilt: the scratchpad had been cleared).
 - Class date/game mirror projectionReportFromSource (ET date of tweet_posted_at; game kept only if snapshot_date matches).
 - Gotchas: Chef's 112/164/17 are UTC receipt dates; ET (route) dates are 137/153/3. After 05:00Z Dec 9 c_upcoming is 0 by
   construction; scope c = transient team-page fallback items (projected.ts:154-170). Snapshot status 'superseded' means
   a stale team attribution of the same tweet, not a newer tweet. importlib by path writes harness/__pycache__ even with -I.
+- Unverified: LINES_ENTRY_SERVING_ENABLED in production (lib/lines/types.ts:116). If "true", projected.ts:111-133 skips
+  the fallback and scope c reaches no current page. Read sanity: zero_snapshot_rows ≈1, event_missing 0.
 
 ## Next
 - Chef runs 05 with TJ's yes, then brings TJ the install decision (full / scope-c / scope-bc / none); windows before
