@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { currentOrganizationReceipt, syncCurrentCanonicalOrganizations } from "./currentOrganizationSync";
 
@@ -47,5 +49,30 @@ describe("completed native roster organization receipt", () => {
   });
   it("propagates apply failure without claiming a successful sync", async () => {
     await expect(syncCurrentCanonicalOrganizations({ rpc: async () => ({ error: new Error("membership changed") }) }, input)).rejects.toThrow("membership changed");
+  });
+});
+
+describe("the restricted RPC migration (RSO ticket 1)", () => {
+  const sql = readFileSync(path.join(__dirname, "../../../supabase/migrations/20261212000000_current_canonical_organization_sync.sql"), "utf8");
+  const code = sql.replace(/--[^\n]*/g, "");
+
+  it("accepts exactly the receipt this module builds, hashed the same way", () => {
+    const { receipt } = currentOrganizationReceipt(input);
+    expect(code).toContain("public.sync_current_canonical_organizations(p_receipt_text text, p_receipt_hash text)");
+    expect(code).toContain(`is distinct from '${receipt.version}'`);
+    expect(code).toContain(`is distinct from '${receipt.sourceKind}'`);
+    expect(code).toContain("pg_catalog.sha256(pg_catalog.convert_to(p_receipt_text, 'UTF8'))");
+    for (const field of Object.keys(receipt.players[0])) expect(code).toContain(`"${field}"`);
+    // The caller rejects a reply without these (currentOrganizationSync.ts).
+    for (const key of ["'receiptHash'", "'changedIds'", "'skipped'"]) expect(code).toContain(key);
+  });
+
+  it("stays service-role only, activates or moves identities, and never deactivates", () => {
+    expect(code).toMatch(/security definer\s+set search_path = ''/);
+    expect(code).toContain("revoke all on function public.sync_current_canonical_organizations(text, text) from public, anon, authenticated;");
+    expect(code).toContain("grant execute on function public.sync_current_canonical_organizations(text, text) to service_role;");
+    expect(code.match(/lifecycle_status = '([a-z_]+)'/g)).toEqual(["lifecycle_status = 'retired'", "lifecycle_status = 'active_nhl'", "lifecycle_status = 'active_nhl'"]);
+    expect(code).not.toMatch(/'inactive'|delete from/i);
+    expect(code).toContain("official_seen_at >= observed_at - interval '5 minutes'");
   });
 });

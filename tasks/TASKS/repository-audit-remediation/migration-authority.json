@@ -2071,6 +2071,16 @@
       "migrationClass": "feature",
       "rolloutGate": "Player Alias day-1 wiring (Friday decision memo Q3/Q4, TJ Dec 7 Option A): three Supabase Cron jobs POST the alias decision worker (every minute, only when an alias-decision job is due), attribution retries (every 10 minutes) and the legacy alias review mail (every 10 minutes, only when un-emailed pending names exist) with the Vault cron bearer. Apply only after the switches-on deployment is verified (on a switches-off build, POST {} runs the legacy replay), with the apply form APPLY-ALIAS-CRON.sql and TJ's own yes (Friday step 4). Rollback: unschedule the three jobs first, then promote the previous deployment. Source authorization is not permission to apply; any hosted change needs its own approval.",
       "stateEvidence": "Not applied anywhere hosted: written Dec 7 offline after the Production ledger read of 2026-12-06T04:04Z, and no apply has been approved or run. Only evidence is offline: ~/fhfh-release-evidence-20261204/player-alias-pending/cron-wiring/ (README.md, SHA256SUMS), whose rehearsal on a throwaway PostgreSQL 15.19 cluster with stubbed pg_cron/pg_net and verbatim production helpers (REHEARSAL-20261207.txt, REHEARSAL OK) ran the apply form, its refusals, the gates, the grants, the readback and the rollback."
+    },
+    {
+      "order": 207,
+      "path": "supabase/migrations/20261212000000_current_canonical_organization_sync.sql",
+      "sha256": "22eafaacb57fc7c1e9ae465f5035b354b4d935151d294dc67c675e77b20ff67b",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "RSO ticket 1 (TJ 2026-12-08, Tarasenko): creates public.sync_current_canonical_organizations(text, text), the restricted RPC update-players already calls behind CURRENT_CANONICAL_ROSTER_SYNC_ENABLED. security definer, search_path '', execute revoked from public/anon/authenticated and granted to service_role only. It validates the hashed complete official-roster receipt (version, source kind, fresh observedAt, 600-2000 unique players, each with the membership upsert_current_roster_membership stamped in the same refresh) and then only activates or moves verified, unmerged, non-retired identities, with provenance and one official_nhl_current_roster organization row; it never deactivates. Applying it on the hosted project needs TJ's own yes and a Chef production slot; the flag is enabled only with a later approved release deploy. Rollback: drop function public.sync_current_canonical_organizations(text, text) (identity changes keep their previous values in source_provenance.currentCanonicalOrganizationSync). Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not applied anywhere hosted: written Dec 8 offline. Only evidence is a throwaway PostgreSQL 17.11 initdb rehearsal (Unix socket only, stub roles, server stopped by PID, cluster deleted) with receipts built by the real currentOrganizationReceipt: ~/fhfh-release-evidence-20261204/forge-rso/rso-tarasenko-20261208/s2/REHEARSAL.md, REHEARSAL OK (12 cases, case 12 with the real alias_review_guard_write from 20261204194448)."
     }
   ],
   "sourceExtensionApproval": {
