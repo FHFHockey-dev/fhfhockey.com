@@ -1,0 +1,30 @@
+export: HEAD 66e97b0648c507c009835d935501802d4c499af2
+test baseline: PASS
+the v6 row and file are already committed at HEAD (c61bb102), byte-equal; today's add is done
+REFUSED: the row is already in the authority file; run without --add-from
+--- Thursday: steps 2, 3, 4, then step 5 without --add-from
+step 2: 20261201150000_rankings_atomic_pair_publication pending -> applied
+pins total/set/applied/unknown/pending: [210, 210, 151, 30, 29] -> [210, 210, 152, 30, 28]
+test after-step2: PASS
+step 3: 20261207100000_rolling_stamp_integrity pending -> applied
+pins total/set/applied/unknown/pending: [210, 210, 152, 30, 28] -> [210, 210, 153, 30, 27]
+test after-step3: PASS
+step 4: 20261207090000_rankings_k1_one_time_rebaseline pending -> applied
+pins total/set/applied/unknown/pending: [210, 210, 153, 30, 27] -> [210, 210, 154, 30, 26]
+test after-step4: PASS
+step 5: 20261212090000_rankings_k1_input_check_rules pending -> applied
+pins total/set/applied/unknown/pending: [210, 210, 154, 30, 26] -> [210, 210, 155, 30, 25]
+summary records/applied/unknown: [210, 154, 30] -> [210, 155, 30]
+test after-step5: PASS
+REFUSED: row is 'applied', not 'pending'
+--- after A-R7 (K-57): revert steps 5 and 4 to pending (refusals first)
+REFUSED: --revert is only for steps 4 and 5, without --add-from or --pending-only
+step 5: 20261212090000_rankings_k1_input_check_rules applied -> pending (reverted)
+pins total/set/applied/unknown/pending: [210, 210, 155, 30, 25] -> [210, 210, 154, 30, 26]
+test after-revert5: PASS
+step 4: 20261207090000_rankings_k1_one_time_rebaseline applied -> pending (reverted)
+pins total/set/applied/unknown/pending: [210, 210, 154, 30, 26] -> [210, 210, 153, 30, 27]
+test after-revert4: PASS
+REFUSED: row is 'pending', not 'applied'
+REHEARSAL DONE
+exit 0

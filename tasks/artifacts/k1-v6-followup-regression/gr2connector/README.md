@@ -33,6 +33,7 @@
 2. **Both forms regenerate byte for byte.**
 3. **The form matches the kit, value for value.** The fixture is the sealed premig fixture with steps 2–4 and v6 applied. On it, the kit (psql, as service_role) and the form (sent whole as one message, as postgres) return equal values for G0–G6, so G3's fingerprint is identical. `check_gr1` gate on the kit output and `check_gr2c` on the form give the same verdict, holds and fingerprint: with no fingerprint, with the same one, and with another.
 4. **Refusals.** The checker refuses the form sent without its 115 s line. As service_role, the read itself fails on `supabase_migrations`. A missing column is refused too.
+5. **A timeout changes nothing** (see Expected production time).
 
 **End to end:** `../ar4split/ar4split-pg15.txt` and `ar4split-pg17.txt` add a chained case. On the ready/clean re-baseline fixture, the form at D\* = Dec 10 says GO. Its fingerprint is the one PRE is then given, and PRE then REC record.
 
@@ -47,4 +48,6 @@
 
 **Estimate: about 50–60 s, roughly 43–52% of 115 s.**
 - It is a read, so a timeout writes nothing and is a clean HOLD (57014).
-- Thursday's probe measures the G3 part directly. If it says over 57.5 s, G-R2 would not fit either: STOP (amendment stop rule 6).
+- **The ratio to the probe, measured at production size (K-62):** `gr2c-scale.sh` loads A-R1 v5's production-sized database with steps 2–4 and v6 applied. It times G-R2c whole and the probe alone, each after a server restart, three runs (`gr2c-scale-pg15.txt`, `-pg17.txt`). G-R2c is 1.42–1.77 times the probe per run (PG15 1.42–1.64, PG17 1.45–1.77), with medians 1.52 and 1.53.
+- **So Thursday's probe projects G-R2c** at 1.8 × `input_check_ms`, the highest run rounded up,. `check_probe.py` reports that projection and says STOP if it is over 57.5 s, that is if the probe is over about 31.9 s (amendment stop rule 7).
+- **A timeout records nothing.** The read is one READ ONLY transaction, and holds are only written by a dispatch-row update. Proven in `gr2c-pg15/17.txt`: a timeout forced at 1 ms leaves the holds, dispatches, snapshot and re-baseline rows unchanged, and a write appended to the read is refused (25006). Saturday allows one retry on a timeout (run sheet row 13.1r).

@@ -18,7 +18,7 @@ ok  A-R4 when ready, inputs clean and the fingerprint verified: one row committe
 ok  REC committed while a write made between the calls was not yet flushed: an immediate readback says RECORDED
 ok  after REC: a second REC (no_pre) and a PRE (row_exists) are refused
 ok  flush lag: once that write is flushed the readback says DIFFERS and both wrappers compute (hence: A-R5 only after a RECORDED readback taken >= 60 s after REC)
-ok  probe: the timing read runs read-only as postgres; its checker says FITS here (5.0 ms) and STOP (exit 2) above 57.5 s
+ok  probe: the timing read runs read-only as postgres; its checker says FITS here (5.0 ms) and STOP (exit 2) above 57.5 s, or when 1.8 x the probe (projected G-R2c) is over 57.5 s (35,000 ms -> 63,000)
 ok  rollback-v6 before the A-R7 rollback
 ok  after rollback Nov 19 -> Dec 10 is invalid_scope again (shipped 14-day rule)
 ok  every line of the sealed receipt rebaseline-pg15.txt appears in order (66 ok lines in all)

@@ -46,6 +46,11 @@ See `V6-DECISION-NOTES.md`.
   - It keeps the sealed psql kit's seven statements byte for byte, with a 115 s echo check, and `check_gr2c.py` runs `check_gr1`'s gate.
   - Proof: `gr2c-pg15/17.txt` PASS, value for value equal to the kit.
 - **`ar4split/SATURDAY-A-R4-RUN-SHEET.md`:** Saturday's rows: G-R2, then at most 3 PRE+REC pairs, then a RECORDED readback at least 60 s after REC before A-R5. The timing probe is `INPUT-CHECK-TIMING-2026-12-11.sql`.
+- **K-62, K-63:**
+  - **`gr2connector/gr2c-scale.sh` and its receipts:** G-R2c runs 1.42–1.77 times the probe at production size. Thursday's probe projects G-R2c at 1.8×, and says STOP over 57.5 s (amendment stop rule 7).
+  - **`thursday/RUN-SHEET-AMEND-V6-20261209.md`:** a copy of the Thursday amendment.
+  - **`ar3c/PGNET-EVALUATION-K62.md`:** A-R3a and A-R3c off TJ's terminal through pg_net.
+  - **`k63/`:** Sustainability's b′ trips no K1 form (PG15 and PG17).
 - **`ar4connector/`:** the single-call variant (K-57). Superseded by `ar4split/`; kept as evidence.
 - **`ar7form/`: A-R7, retiring the one-time re-baseline.**
   - It runs rollback-v6 and the sealed step-4 rollback, then deletes ledger rows 20261212090000 and 20261207090000.

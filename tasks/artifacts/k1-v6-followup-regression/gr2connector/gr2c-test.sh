@@ -98,6 +98,29 @@ json.dump([row2], open(f"{scratch}/bad.json", "w"), default=str)
 rc, _ = verdict([f"{here}/check_gr2c.py", d, pins, f"{scratch}/bad.json"])
 assert rc == 1
 print(f"ok  {d}: refused (exit 1) without its 115 s line (echo check), as service_role ({why}), and with a column missing")
+# K-62: a timeout records nothing and cannot trip a hold
+def state():
+    c = psycopg2.connect(host=sock, dbname="t0", user="postgres"); c.autocommit = True; cur = c.cursor()
+    cur.execute("""select md5(coalesce((select string_agg(t::text, ',' order by t::text) from public.ranking_readiness_rebaseline_holds t), ''))
+      || md5(coalesce((select string_agg(t::text, ',' order by t::text) from public.ranking_publication_dispatches t), ''))
+      || md5(coalesce((select string_agg(t::text, ',' order by t::text) from public.k1_rebaseline_check_snapshot t), ''))
+      || md5(coalesce((select string_agg(t::text, ',' order by t::text) from public.ranking_readiness_rebaseline t), ''))""")
+    v = cur.fetchone()[0]; c.close(); return v
+before = state()
+short = form.replace("set local statement_timeout = '115s';", "set local statement_timeout = '1ms';")
+assert short != form
+try:
+    run_form(short); raise SystemExit("FAILED: no timeout at 1 ms")
+except psycopg2.errors.QueryCanceled:
+    pass
+w = form.rstrip().rstrip(";") + ";\ninsert into public.ranking_readiness_rebaseline_holds (dispatch_id, season_id, target_date, held_at, reason, fingerprint) values (gen_random_uuid(), 20262027, date '2026-12-11', now(), 'x', 'x');\n"
+try:
+    run_form(w); raise SystemExit("FAILED: a write ran inside the read")
+except psycopg2.errors.ReadOnlySqlTransaction:
+    pass
+assert state() == before
+print(f"ok  {d}: a timeout (57014, forced at 1 ms) changes nothing (holds, dispatches, snapshot, re-baseline rows unchanged); "
+      "the read is READ ONLY, so even a write appended to it is refused (25006), and holds come only from a dispatch-row update")
 PY
 done
 echo "G-R2 connector test passed on $("${P[@]}" -d postgres -At -c 'select version()' | cut -d' ' -f1-2)."

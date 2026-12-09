@@ -17,4 +17,7 @@ pv=$(python3 -I "@HERE@/check_probe.py" "@TMP@/pr.json") && echo "$pv" | grep -q
 python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); r[0]["input_check_ms"]=57501; json.dump(r, open(sys.argv[1],"w"))' "@TMP@/pr.json"
 ps=$(python3 -I "@HERE@/check_probe.py" "@TMP@/pr.json" && echo "exit 0" || echo "exit $?")
 echo "$ps" | grep -q '"verdict": "STOP"' && echo "$ps" | grep -q "^exit 2$" || { echo "probe checker did not STOP at 57501 ms: $ps"; exit 1; }
-echo "ok  probe: the timing read runs read-only as postgres; its checker says FITS here ($(echo "$pv" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["input_check_ms"])') ms) and STOP (exit 2) above 57.5 s"
+python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); r[0]["input_check_ms"]=35000; json.dump(r, open(sys.argv[1],"w"))' "@TMP@/pr.json"
+pp=$(python3 -I "@HERE@/check_probe.py" "@TMP@/pr.json" && echo "exit 0" || echo "exit $?")
+echo "$pp" | grep -q '"verdict": "STOP"' && echo "$pp" | grep -q "projected G-R2c 63000 ms" || { echo "probe checker did not STOP on the G-R2c projection: $pp"; exit 1; }
+echo "ok  probe: the timing read runs read-only as postgres; its checker says FITS here ($(echo "$pv" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["input_check_ms"])') ms) and STOP (exit 2) above 57.5 s, or when 1.8 x the probe (projected G-R2c) is over 57.5 s (35,000 ms -> 63,000)"

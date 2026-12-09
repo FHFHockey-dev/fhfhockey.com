@@ -9,7 +9,7 @@ repo=/Users/tim/Code/fhfhockey.com
 out=$1
 [ ! -e "$out" ] || { echo "$out exists"; exit 1; }
 mkdir -p "$out/tree"
-head=$(git -C "$repo" rev-parse HEAD)
+head=$(git -C "$repo" rev-parse "${REV:-HEAD}")
 git -C "$repo" archive "$head" supabase tasks/TASKS/super-goal tasks/TASKS/repository-audit-remediation \
   web/lib/supabase web/supabase/migrations web/__tests__/vitest.setup.js web/vitest.config.mts web/package.json \
   web/tsconfig.json | tar -x -C "$out/tree"
