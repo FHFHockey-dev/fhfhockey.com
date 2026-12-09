@@ -179,6 +179,13 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - Gotcha: a pg_sleep in a thread needs its own connection cancelled before join; rehearse P3 'last hour' fixtures
   age out between scenarios (p3_age) or the next preflight sees the rehearsal's own writes.
 
+## L-32 (Chef vet of v1 f763070c; Dec 9 ~14:05Z) - paused at usage limit
+- Gaps 1 (pause) and 2 (receipts) are already in v2 d38b2786; told Chef. Still to add: RK'/P6-READY + outside-K1 start
+  rule and 90-stop-before-release in the run sheet; maybe a DDL/GRANT query-text pause predicate.
+- Gap 3 (drive the real 40e8ce1d9 handlers) BLOCKED: needs (a) a prod read of the 5 items' full rows + handler read set
+  (retained receipts have ids only, no text), (b) a PostgREST download yes (none local; colima off). NHL API + oEmbed
+  to be stubbed. Next: trace the handlers' read set into READ-ROUTE-INPUTS.sql; harness under web/; re-rehearse; re-seal.
+
 ## Blockers / approvals
 - None for me. BATCH-1 waits on Chef's vet, then TJ's yes for ASSUMPTIONS-READ, then TJ's yes for the batch; Chef runs
   it; 30-resume, 91 and 92 each need their own yes.
