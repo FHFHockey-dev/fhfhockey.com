@@ -198,6 +198,20 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
   Tick md5 cfed1922... (27,593 chars). batch-1 SUMS 6f09949c (37 files); parent 9ed17e07 32/32.
 - Gotcha: zsh aborts a chain on an empty glob (rm results/*.json) - use find -delete.
 
+## L-35 (Dec 9): route harness built under web/
+- Chef: tweet-text fixtures stay in lines-replay-20261208/route-inputs/ (never the repo); K1's PostgREST copy is gone,
+  so it is a download + build per k1/prestage/bprime/README.md, binary pinned to sha256 daaba6a6...1f23da. Nothing is
+  downloaded until Chef relays TJ's yes.
+- Built: web/__tests__/integration/lines-replay-route.realdb.test.ts (opt-in LINES_REPLAY_ROUTE=1), linesReplayRoute/
+  harness.ts + harness.test.ts (11 unit tests, always on) + synthetic fixture, web/scripts/lines-replay-route-harness.sh
+  (git archive 40e8ce1d9 web, fresh build per run, with/without grant).
+- Proven: no inputs -> refuses naming exactly POSTGREST_BIN + LINES_REPLAY_ROUTE_INPUTS; --selftest on PG15.19 ->
+  synthetic load ok, 40e8ce1d9 handler modules import with network denied, only POSTGREST_BIN missing. typecheck 0, eslint ok.
+- Without-grant run applies nothing (90-rollback refuses on the pre-grant ACL) and checks {postgres=X/postgres}.
+- ROUTE-FLAGS.json values are inferred; Chef confirms from the Vercel env read before the first real run.
+- batch-1 SUMS 38bc2b81 (41 files); parent 9ed17e07 32/32.
+- Gotcha: Next's ProcessEnv type requires NODE_ENV; type env params as Record<string, string | undefined>.
+
 ## Blockers / approvals
 - None for me. BATCH-1 waits on Chef's vet, then TJ's yes for ASSUMPTIONS-READ, then TJ's yes for the batch; Chef runs
   it; 30-resume, 91 and 92 each need their own yes.
