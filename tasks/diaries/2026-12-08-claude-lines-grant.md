@@ -124,8 +124,10 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - Added (additive, sql/ and APPROVAL untouched): harness/rehearse_p3_reset.py (counter-backwards stop via
   pg_stat_reset and via unclean restart) 21/21 on PG15.19 + PG17.11; harness/perf_status.py: 20-status = 294 seq
   scans of tweet_projection_reports (no created_at index), 10.3 s PG15 / 8.7 s PG17 at 120k rows (246 MB) vs its 20 s
-  timeout; prod size unread (Nov 25 season-window read: 6,597 rows). RUN-SHEET-20261209.md f75dfc54….
-- SUMS 3c0ad456… (32 files). Gotchas: pg_ctl start needs LC_ALL=C; preflight lines_writing needs a recent projection row.
+  timeout; prod size unread (Nov 25 season-window read: 6,597 rows). RUN-SHEET-20261209.md 7dea5c65…
+  (advisor fixes: P6 guard refuses only 08:00-15:00Z, so only the clock holds 15:00Z; timeout wait-then-read; tick
+  md5(prosrc) edaa4cf3… as an optional read needing its own yes; rehearsed ticks byte-identical to scope-bc).
+- SUMS 9ed17e07… (32 files; the 25 lines of 59fa861d unchanged). Gotchas: pg_ctl start needs LC_ALL=C; preflight lines_writing needs a recent projection row.
 
 ## Blockers / approvals
 - None for me. Install, status reads and stop are Chef's under TJ's yes; 91/92 need their own yes.
