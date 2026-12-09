@@ -433,6 +433,7 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
       result.lines_permission_errors_since_install = status.lines_permission_errors_since_install;
       result.denied_network = denied.denied;
       result.rest_requests = restLog.length;
+      result.rest_log = restLog;
       result.scope_flags = scopeFlags(restLog, inputs!);
       result.read_span_min = inputs!.read_span_min;
       result.counted_tables = COUNTED_TABLES;

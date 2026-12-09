@@ -258,9 +258,13 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
     reads.
 - **Trace (Explore agent):** no reached read of expected_goals, tweet_source_coverage, users, the forecast tables, or the
   two RPCs. The forecast capture (roster_optimizer_team_games) needs call date == report date, which T0 rules out.
-- **Synthetic round trip (scratch, c15 build):** 73 content parts + 4 sizing parts. Verify OK; edit, missing and
-  changed-data cases are refused. Exact windows: 0 missing at 13 post times. The loader takes all 31 sets. Real
-  handlers: 4/4 runs done, 74 REST requests, 0 scope flags.
+- **Synthetic round trip (scratch, c15 build):** 77 content parts + 4 sizing parts = 81. Verify OK; edit, missing and
+  changed-data cases are refused. Exact windows: 0 missing at 13 post times. The loader takes all 31 sets.
+  - Real handlers: 5/5 runs done, 74 REST requests, 0 scope flags.
+  - Items stop at the NHL filter (synthetic team names), so projection storage, history reads, claims and 42501 were
+    not reached; the receipts were 0 = 0. The result now keeps rest_log.
+  - SQL-side reads were checked by hand (granted function, claim/append RPCs, alias triggers).
+- **Route read timing:** not before T0 (20:00Z), part 0 included. Stop at the first stream_md5 mismatch.
 - **Found and fixed:**
   - prior-beat needs team_id/team_name (check constraint);
   - JS length vs PG chars on emoji;
