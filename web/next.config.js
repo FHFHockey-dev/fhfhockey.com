@@ -147,7 +147,7 @@ function forgeProducerClosureSha256() {
  * VERIFIED_FORGE_PRODUCER_CLOSURES and it carries a full commit SHA, so a build missing either ships a producer whose every
  * run is withheld. scripts/forge-build-admission.ts judges the hash computed above against the allowlist and the build
  * env. A production build (VERCEL_ENV=production) fails on any problem, including a check that could not run; preview
- * and local builds only warn. There is no override.
+ * and local builds only warn. There is no override. Returns the commit the build was admitted with (a full SHA, or "").
  */
 function checkForgeBuildAdmission(closureSha256) {
   const production = process.env.VERCEL_ENV === "production";
@@ -167,19 +167,21 @@ function checkForgeBuildAdmission(closureSha256) {
   const target = `VERCEL_ENV=${process.env.VERCEL_ENV ?? "(unset)"}`;
   if (verdict?.action === "pass") {
     console.log(`FORGE build admission (${target}): closure ${verdict.closureSha256} is verified; runs stamp ${verdict.commitSha}.`);
-    return;
+    return verdict.commitSha;
   }
   const problems = failure ? [failure] : verdict.problems.map((problem) => `${problem.code}: ${problem.message}`);
   const report = [`FORGE build admission FAILED (${target}): runs from this build would be withheld from every reader.`,
     ...problems.map((problem) => `  - ${problem}`)].join("\n");
   if (production) throw new Error(`${report}\nProduction builds stop here (VERCEL_ENV=production).`);
   console.warn(`\n${report.replace("FAILED", "WARNING")}\n  (Not a production build, so it continues.)\n`);
+  return /^[0-9a-f]{40}$/.test(verdict?.commitSha ?? "") ? verdict.commitSha : "";
 }
 
 module.exports = (phase) => {
   if (phase !== PHASE_PRODUCTION_BUILD) return nextConfig;
   const closureSha256 = forgeProducerClosureSha256();
-  checkForgeBuildAdmission(closureSha256);
+  // The admitted commit binds a runtime GIT_SHA to this artifact (lib/projections/deploymentCommitSha.ts).
+  const buildCommitSha = checkForgeBuildAdmission(closureSha256);
   return {
     ...nextConfig,
     webpack(config, options) {
@@ -187,6 +189,7 @@ module.exports = (phase) => {
       if (options.isServer) {
         configured.plugins.push(new options.webpack.DefinePlugin({
           __FORGE_PRODUCER_CLOSURE_SHA256__: JSON.stringify(closureSha256),
+          __FORGE_BUILD_COMMIT_SHA__: JSON.stringify(buildCommitSha),
         }));
       }
       return configured;

@@ -36,6 +36,9 @@ for (const [name, route] of [["capture", capture], ["publish", publish]] as cons
     [{ headers: { authorization: `Bearer ${cron}x` } }, {}, 401, "unauthorized"],
     [{}, { VERCEL_ENV: "preview" }, 503, "release_unpinned"],
     [{}, { VERCEL_GIT_COMMIT_SHA: undefined }, 503, "release_unpinned"],
+    // A CLI archive (no native SHA) stays refused even with a GIT_SHA label: these routes accept only the native SHA.
+    [{}, { VERCEL_GIT_COMMIT_SHA: "", GIT_SHA: sha }, 503, "release_unpinned"],
+    [{}, { VERCEL_GIT_COMMIT_SHA: undefined, GIT_SHA: sha }, 503, "release_unpinned"],
   ])(`${name}: refuses %j %j before any database call, without caching`, async (req, env, code, status) => {
     stub(env);
     const rpc = vi.fn();
