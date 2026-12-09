@@ -4548,7 +4548,7 @@ describe("stored Yahoo eligibility while provider verification is pending", () =
     const owned = { ...player, id: "owned", name: "Owned Player", eligibilityVerified: true, availability: "rostered" as const };
     workspace.roster = [{ playerId: owned.id, position: "bench" }]; workspace.manualPlayers = [owned];
     const yahooWeek = { id: "yahoo-week-2", start: "2026-10-12T00:00:00Z", end: "2026-10-19T00:00:00Z", remaining: 3, source: "provider" as const };
-    workspace.managerRuleOverrides = { periods: [{ ...yahooWeek, id: "week", remaining: 4, source: "manager" as const }] };
+    workspace.managerRuleOverrides = { periods: [{ ...yahooWeek, id: "week", remaining: 4, source: "manager" as const }], rosterSlots: { BN: 9 } };
     const rules = { ...workspace.rules, periods: [yahooWeek], goalieMinimum: { ...workspace.rules.goalieMinimum, required: 2, counts: "unknown" as const, penalty: "unknown" as const } };
     const snapshot: PlanningSnapshot = { id: "warnings-provider", context: workspace.context, players: [owned], roster: workspace.roster, rules,
       lockedAssignments: [], games: [], forecasts: [], realized: {}, opponent: null, evidence: {} };
@@ -4563,18 +4563,21 @@ describe("stored Yahoo eligibility while provider verification is pending", () =
     render(<RosterScheduleOptimizer />);
     await waitFor(() => expect(evaluated?.id).toMatch(/^warnings-provider/));
     const health = screen.getByText("League checks").closest("details")!;
-    expect(within(health).getByText("Vladimir Tarasenko isn't in our player list yet, so plans leave him out.")).toBeTruthy();
+    expect(within(health).getByText("Vladimir Tarasenko isn't in our player list yet, so plans count no games for him.")).toBeTruthy();
     expect(screen.queryByText(/canonical identity/)).toBeNull();
     const goalieItem = "Set how your goalie minimum counts, and its penalty, in League rules (Scoring, waiver budget and lineup locks).";
     expect(within(health).getByText(goalieItem)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Goalie counting"), { target: { value: "starts" } });
     fireEvent.change(screen.getByLabelText("Goalie penalty"), { target: { value: "none" } });
     expect(within(health).queryByText(goalieItem)).toBeNull();
-    // Yahoo's add limits win over the entered ones; one click clears the entry and the notice.
-    const notice = screen.getByText("Yahoo's weekly add limits differ from what you entered, so planning uses Yahoo's.", { exact: false });
+    // Ticket 2c: the week's add limits Yahoo now reports replace the stale entry by themselves, said once.
+    expect(screen.getByText("Yahoo now reports your weekly add limits, so your earlier entry was removed.")).toBeTruthy();
+    expect(screen.queryByText(/weekly add limits differ/)).toBeNull();
+    // A standing league setting that differs stays for review; one click clears the entry and the notice.
+    const notice = screen.getByText("Yahoo's BN slots differ from what you entered, so planning uses Yahoo's.", { exact: false });
     expect(notice.textContent).not.toMatch(/manager input|provider setting/);
     fireEvent.click(within(notice).getByRole("button", { name: "Clear what I entered" }));
-    expect(screen.queryByText(/weekly add limits differ/)).toBeNull();
+    expect(screen.queryByText(/BN slots differ/)).toBeNull();
   });
   it.each(["manager override", "saved answer"])("keeps complete Yahoo inputs and clears rule notes with a %s", async answer => {
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-13T12:00:00Z"));

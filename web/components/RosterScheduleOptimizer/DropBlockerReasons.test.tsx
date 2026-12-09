@@ -32,6 +32,15 @@ describe("drop blocker reasons", () => {
       .toEqual(["Your current lineup breaks a league rule."]);
   });
 
+  it("says details are missing, not that a rule breaks, when the planner reports incomplete inputs (RSO ticket 2d)", () => {
+    expect(blockerLines([{ playerId: null, reason: "league or roster inputs are incomplete (Lineup mode is unsupported.)" }], nameOf))
+      .toEqual(["Choose daily or weekly lineups in League rules."]);
+    expect(blockerLines([{ playerId: null, reason: "league or roster inputs are incomplete (Roster slot LW/RW is not supported.)" }], nameOf))
+      .toEqual(["Some league or roster details are missing."]);
+    expect(blockerLines([{ playerId: null, reason: "the no-move lineup fails a rule check (Locked assignment for a on 2026-10-05 cannot be verified.)" }], nameOf))
+      .toEqual(["Your current lineup breaks a league rule."]);
+  });
+
   it.each([["production", false], ["development", true]])("shows the raw planner reasons only outside production (%s)", (env, raw) => {
     vi.stubEnv("NODE_ENV", env);
     const { container } = render(<DropBlockerReasons blockers={blockers} nameOf={nameOf} />);

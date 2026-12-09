@@ -188,7 +188,7 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
   const finished = selected.map(() => false);
   let evaluated = 2;
   const objectives = outcomeComparable ? ["agp", "outcome"] as const : ["agp"] as const;
-  const rosterCoverageKnown = snapshot.roster.every(row => snapshot.players.some(player => player.id === row.playerId && player.teamAbbreviation));
+  const rosterCoverageKnown = snapshot.roster.every(row => snapshot.players.some(player => player.id === row.playerId && (player.teamAbbreviation || player.identityGap)));
   // Same schedule admission as the planner: an expired witness gives no net games, even after a forecast refresh.
   const scheduleProblem = scheduleAdmissionProblem(snapshot);
   const scheduleKnown = baseline.legal && rosterCoverageKnown && !snapshot.rules.unsupported.length && !scheduleProblem;

@@ -259,6 +259,19 @@ export function noGamesLeft(snapshot: PlanningSnapshot, player: PlanningPlayer):
     && ["scheduled", "live"].includes(game.status) && game.date >= snapshot.context.startDate
     && game.date <= snapshot.context.endDate && eligibleGame(game, snapshot));
 }
+/** RSO ticket 2d: the league or roster inputs that are incomplete or unsupported, any of which leaves a lineup's
+ * legality unconfirmed. Empty when the inputs are complete, so an illegal lineup then breaks a real rule (conflicting
+ * locks, roster or slot limits). When inputs are missing, a real break may also exist but is reported only once they
+ * are complete: legality can't be confirmed before then. */
+export function incompleteLegalityInputs(snapshot: PlanningSnapshot, evaluation: Pick<PlanEvaluation, "limitations">): string[] {
+  const inputs = new Set<string>(snapshot.rules.unsupported);
+  if (snapshot.rules.lineupMode === "unsupported") inputs.add("Lineup mode is unsupported.");
+  for (const diagnostic of expandActiveSlots(snapshot.rules.rosterSlots).diagnostics) if (diagnostic.severity === "error") inputs.add(diagnostic.message);
+  for (const text of evaluation.limitations) {
+    if (/^Weekly lineup window or lock time is unverified for |^Current weekly lineup lock lacks authoritative slot evidence\.$|^Roster player .+ is unresolved\.$|^Started games lack recorded lineup locks; /.test(text)) inputs.add(text);
+  }
+  return [...inputs];
+}
 /** Per-player evidence gate (decisions 3, 47, 49; W1 P0 #27), shared by the planner, Best Fit, streaming and the DROP
  * chip: read from an evaluation of the roster (`valueUnknownPlayerIds`). A player is known only when every remaining
  * game of his in the range has a resolved, unconditional forecast whose scored stats are finite and approved for totals
@@ -518,7 +531,8 @@ function assign(snapshot: PlanningSnapshot, intent: PlanIntent, objective: Plann
     const slotIndex = slots.findIndex(slot => slot.id === lock.slotId);
     const slotType = expanded.find(slot => slot.id === lock.slotId)?.type;
     const player = play?.player ?? snapshot.players.find(item => item.id === lock.playerId);
-    if ((!play && !allowNoGameLocks) || slotIndex < 0 || !slotType || !player || !canEligibilityOccupySlot(normalizeEligibility(player.eligiblePositions), slotType)) { limitations.add(`Locked assignment for ${lock.playerId} on ${date} cannot be verified.`); continue; }
+    // A named identity gap (ticket 2a) has no known games, but a slot Yahoo locked for him stays his: no one else takes it.
+    if ((!play && !allowNoGameLocks && !player?.identityGap) || slotIndex < 0 || !slotType || !player || !canEligibilityOccupySlot(normalizeEligibility(player.eligiblePositions), slotType)) { limitations.add(`Locked assignment for ${lock.playerId} on ${date} cannot be verified.`); continue; }
     const [slot] = slots.splice(slotIndex, 1);
     if (play) output.push({ date, playerId: play.player.id, gameId: play.game.id, slotId: slot.id, locked: true });
     else benchLocked.add(player.id);
@@ -591,6 +605,10 @@ function assign(snapshot: PlanningSnapshot, intent: PlanIntent, objective: Plann
   return output;
 }
 
+/** Starts count toward a starts minimum, and are a floor for an appearances one: every start is an appearance (TJ 2026-12-09). */
+const countsStartsFloor = (counts: PlanningSnapshot["rules"]["goalieMinimum"]["counts"]) => counts === "starts" || counts === "appearances";
+/** A lined-up goalie counts as a planned start when he is confirmed or the likelier starter (above even odds) for that team-game. */
+const PLANNED_START_PROBABILITY = 0.5;
 function goalieMinimumWindowVerified(snapshot: PlanningSnapshot): boolean {
   const minimum = snapshot.rules.goalieMinimum;
   const lastDate = minimum.periodEnd && Number.isFinite(time(minimum.periodEnd))
@@ -601,13 +619,13 @@ function goalieMinimumWindowVerified(snapshot: PlanningSnapshot): boolean {
 function pointsGoalieCoverageTarget(snapshot: PlanningSnapshot, intent: PlanIntent): number | null {
   const minimum = snapshot.rules.goalieMinimum;
   return snapshot.rules.scoring.mode === "points" && intent.goalieCoverage === "cover"
-    && minimum.counts === "starts" && finite(minimum.required) && finite(minimum.credited)
+    && countsStartsFloor(minimum.counts) && finite(minimum.required) && finite(minimum.credited)
     && minimum.credited < minimum.required && goalieMinimumWindowVerified(snapshot) ? minimum.required : null;
 }
 function categoryGoalieCoverageTarget(snapshot: PlanningSnapshot, intent: PlanIntent): number | null {
   const minimum = snapshot.rules.goalieMinimum;
   return snapshot.rules.scoring.mode === "categories" && intent.goalieCoverage === "cover"
-    && minimum.counts === "starts" && finite(minimum.required) && finite(minimum.credited)
+    && countsStartsFloor(minimum.counts) && finite(minimum.required) && finite(minimum.credited)
     && minimum.credited < minimum.required && goalieMinimumWindowVerified(snapshot) ? minimum.required : null;
 }
 
@@ -778,12 +796,14 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   // team/game join can create an opportunity (including a proposed drop).
   const requiredPlayers = new Set([...snapshot.roster.map(row => row.playerId),
     ...steps.flatMap(step => [step.playerId, ...(step.dropPlayerId ? [step.dropPlayerId] : [])])]);
-  const unknownTeams = [...requiredPlayers].filter(id => !players.get(id)?.teamAbbreviation);
+  // An identity gap (ticket 2a) has a known empty schedule here: he plays no counted games until he is matched.
+  const unknownTeams = [...requiredPlayers].filter(id => !players.get(id)?.teamAbbreviation && !players.get(id)?.identityGap);
   const scheduleProblem = scheduleAdmissionProblem(snapshot);
   const opportunitiesComplete = !scheduleProblem && !unknownTeams.length;
   if (scheduleProblem) limitations.add(scheduleProblem);
   else if (!Number.isFinite(time(snapshot.evidence.schedule?.asOf ?? ""))) limitations.add("Schedule evidence has no observation time, so its freshness was not rechecked at planning time. Reload the schedule to confirm it.");
   for (const id of unknownTeams) limitations.add(`Player ${id} has unknown current NHL team membership; remaining opportunities and net gains are indeterminate.`);
+  for (const id of requiredPlayers) if (players.get(id)?.identityGap) limitations.add(`${players.get(id)!.name} isn't matched to an NHL player yet, so this plan counts no games for him.`);
   const unresolved: CoverageIssue[] = [];
   const timeline = buildTimeline(snapshot, intent, steps);
   const slotDiagnostics = expandActiveSlots(snapshot.rules.rosterSlots).diagnostics;
@@ -947,6 +967,8 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
       : assign(snapshot, intent, objective, [...plays, ...heldByDate.get(date) ?? []], date, snapshot.lockedAssignments.filter(item => item.date === date), limitations, applicability, unresolved);
     for (const lock of snapshot.lockedAssignments.filter(item => item.date === date)) {
       const inactiveLock = snapshot.rules.lineupMode === "weekly" && lock.slotId !== null && !plays.some(play => play.player.id === lock.playerId) && weekly.get(windowByDate.get(date) ?? "")?.get(lock.slotId) === lock.playerId;
+      const heldByGap = lock.slotId !== null && players.get(lock.playerId)?.identityGap === true && !rows.some(row => row.slotId === lock.slotId);
+      if (heldByGap) continue;
       if (lock.slotId === null ? rows.some(row => row.playerId === lock.playerId) : !inactiveLock && !rows.some(row => row.playerId === lock.playerId && row.slotId === lock.slotId)) invalidLocks = true;
     }
     for (const row of rows) {
@@ -1079,12 +1101,21 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
     }
   }
   const expectedStarts = startsKnown ? [...goalieByTeamGame.values()].reduce((sum, value) => sum + value, 0) : null;
-  if (minimum.counts === "appearances" && hasMinimum) {
-    if (!minimumAlreadyMet) { projected = null; limitations.add("Appearance probabilities are unavailable; starter probabilities cannot verify this goalie minimum."); }
-  } else if (hasMinimum && minimum.counts === "unknown" && !minimumAlreadyMet) projected = null;
-  else if (finite(projected)) { projected += [...goalieByTeamGame.values()].reduce((sum, value) => sum + value, 0); partialStarts = !startsKnown; }
+  if (hasMinimum && minimum.counts === "unknown" && !minimumAlreadyMet) projected = null;
+  else if (finite(projected)) {
+    projected += [...goalieByTeamGame.values()].reduce((sum, value) => sum + value, 0); partialStarts = !startsKnown;
+    // Every start is an appearance, so projected starts are a floor for appearances; relief appearances can only add.
+    if (hasMinimum && minimum.counts === "appearances" && !minimumAlreadyMet) limitations.add("Goalie appearances are projected from starts, a floor: relief appearances can add more.");
+  }
   if (!minimumWindowVerified && hasMinimum) projected = null;
-  const risk = hasMinimum && (projected === null || projected < (minimum.required ?? 0));
+  // TJ 2026-12-09: the minimum is not at risk when the plan's lined-up starts meet it (one per team-game, confirmed or the
+  // likelier starter) or when projected starts put the team on pace to meet it.
+  const plannedStartGames = new Set([...chosen.values()].filter(play => play.player.playerClass === "goalie"
+    && (play.forecast?.confirmedStart || (play.forecast?.startProbability ?? 0) > PLANNED_START_PROBABILITY))
+    .map(play => `${play.game.id}:${play.player.teamAbbreviation}`));
+  const plannedMeets = hasMinimum && minimumWindowVerified && countsStartsFloor(minimum.counts) && finite(minimum.credited)
+    && minimum.credited + plannedStartGames.size >= (minimum.required ?? 0);
+  const risk = hasMinimum && !minimumAlreadyMet && !plannedMeets && (projected === null || projected < (minimum.required ?? 0));
   // A met minimum is not at risk, but an unknown upcoming start keeps the projected readout unknown, never a partial sum.
   if (partialStarts) projected = null;
   if (risk && intent.goalieCoverage === "cover") limitations.add("Goalie minimum coverage is not verified.");
@@ -1322,7 +1353,7 @@ function safeAlternative(snapshot: PlanningSnapshot, baseline: PlanEvaluation, e
     const required = new Set([...snapshot.roster.map(row => row.playerId),
       ...evaluation.steps.flatMap(step => [step.playerId, ...(step.dropPlayerId ? [step.dropPlayerId] : [])])]);
     if (!scheduleAdmissionProblem(snapshot)
-      && [...required].every(id => !!snapshot.players.find(player => player.id === id)?.teamAbbreviation)) return true;
+      && [...required].every(id => { const player = snapshot.players.find(row => row.id === id); return !!player?.teamAbbreviation || !!player?.identityGap; })) return true;
   }
   const coverageImproves = evaluation.objective === "outcome" && pointsCoverageTarget !== null
     && finite(baseline.goalie.projected) && finite(evaluation.goalie.projected)

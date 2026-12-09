@@ -30,7 +30,7 @@ const ownershipEvidence = z.object({ value: z.number().finite().min(0).max(100).
   provider: z.literal("yahoo").nullable(), status: z.enum(["fresh", "stale", "unknown"]) }).strict();
 const player = z.object({
   id, nhlId: positiveInteger.nullable(), nhlTeamId: positiveInteger.optional(), rosterRevision: id.optional(),
-  providerId: id.nullable().optional(), name: id,
+  providerId: id.nullable().optional(), identityGap: z.literal(true).optional(), name: id,
   teamAbbreviation: id.nullable(), eligiblePositions: stringArray, eligibilityVerified: z.boolean().optional(),
   playerClass: z.enum(["skater", "goalie"]), availability: z.enum(["free_agent", "waivers", "rostered", "manager_available", "unknown"]),
   ownership: z.number().finite().min(0).max(100).nullable(), ownershipEvidence: ownershipEvidence.optional(), canDrop: z.boolean().nullable(), holdValue: nullableNumber,

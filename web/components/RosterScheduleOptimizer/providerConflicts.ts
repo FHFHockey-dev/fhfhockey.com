@@ -1,3 +1,4 @@
+import type { SupersededKey } from "lib/rosterScheduleOptimizer/providerRules";
 import type { ManagerRuleOverrides } from "lib/rosterScheduleOptimizer/planningTypes";
 
 /** supplementProviderRules reports each league setting where the provider and the manager disagree as "<label> differs
@@ -66,4 +67,16 @@ export function withoutConflicts(overrides: ManagerRuleOverrides, conflicts: str
     else if (stat) delete next.scoring?.weights?.[stat];
   }
   return next;
+}
+
+const WEEK_LABELS: Partial<Record<SupersededKey, string>> = {
+  periods: "weekly add limits", acquisitionCost: "adds used per pickup", "waivers.remainingBudget": "waiver budget",
+  "goalieMinimum.credited": "goalie starts so far", "goalieMinimum.periodStart": "goalie week", "goalieMinimum.periodEnd": "goalie week",
+};
+
+/** "Yahoo now reports your weekly add limits, so your earlier entry was removed." for week entries pruned on refresh (RSO ticket 2c). */
+export function supersededSummary(keys: readonly SupersededKey[], provider: string): string | null {
+  const labels = [...new Set(keys.map(key => WEEK_LABELS[key]).filter((label): label is string => Boolean(label)))];
+  if (!labels.length) return null;
+  return `${provider} now reports your ${list(labels)}, so your earlier ${labels.length === 1 ? "entry was" : "entries were"} removed.`;
 }

@@ -31,6 +31,9 @@ export type PlanningPlayer = {
   id: string;
   nhlId: number | null;
   providerId?: string | null;
+  /** A provider roster player with no unique canonical identity (RSO ticket 2a): he keeps his roster spot, has no team
+   * and so no counted games, and is never an automatic drop. Planning proceeds around him as a named gap. */
+  identityGap?: true;
   name: string;
   teamAbbreviation: string | null;
   eligiblePositions: string[];

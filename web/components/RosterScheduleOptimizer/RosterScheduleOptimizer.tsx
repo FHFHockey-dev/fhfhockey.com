@@ -15,7 +15,7 @@ import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
 import { datesBetween, localDate } from "lib/rosterScheduleOptimizer/planningDates";
 import { acquisitionEffectiveAt } from "lib/rosterScheduleOptimizer/planningTimeline";
 import { reconcileIntent } from "lib/rosterScheduleOptimizer/reconciliation";
-import { supplementProviderRules } from "lib/rosterScheduleOptimizer/providerRules";
+import { supplementProviderRules, withoutSupersededWeekEntries, type SupersededKey } from "lib/rosterScheduleOptimizer/providerRules";
 import { planningInputIssues, rememberInputConfirmation, type PlanningInputIssue } from "lib/rosterScheduleOptimizer/inputReadiness";
 import { forgetLeagueConfirmation, leagueConfirmationItems } from "lib/rosterScheduleOptimizer/leagueConfirmations";
 import { useLeagueSettings } from "lib/rosterScheduleOptimizer/leagueSettingsAccount";
@@ -46,7 +46,7 @@ import SetupSteps, { type SetupStep } from "./SetupSteps";
 import DropBlockerReasons, { blockerLines } from "./DropBlockerReasons";
 import PlanNotes from "./PlanNotes";
 import TeamScheduleContext from "./TeamScheduleContext";
-import { conflictSummary, hasSettingConflicts, withoutConflicts } from "./providerConflicts";
+import { conflictSummary, hasSettingConflicts, supersededSummary, withoutConflicts } from "./providerConflicts";
 import PlanFromSlider, { type PlanFrom } from "./PlanFromSlider";
 import { useCanonicalSchedule } from "./canonicalSchedule";
 
@@ -756,6 +756,21 @@ export default function RosterScheduleOptimizer() {
     return [player.id, usingRetainedRoster ? cachedYahooPlayer(current, yahooEligibility.receipt, workspace.context.seasonId) : current];
   })).values()], [data?.players, workspace.manualPlayers, connectedInput?.players, viewingSaved, account?.snapshot?.players, usingRetainedRoster, yahooEligibility.receipt, workspace.context.seasonId]);
   const supplemented = useMemo(() => connectedInput ? supplementProviderRules(connectedInput, workspace.managerRuleOverrides ?? {}, workspace.lockedAssignments) : null, [connectedInput, workspace.managerRuleOverrides, workspace.lockedAssignments]);
+  // RSO ticket 2c: week entries the provider now reports (adds left, goalie starts so far) are stale and no longer used.
+  // Drop them quietly, without an undo step, and say so once. League settings that differ stay a reviewed conflict.
+  const [prunedWeekKeys, setPrunedWeekKeys] = useState<SupersededKey[]>([]);
+  const prunedContextKey = workspaceContextKey(workspace.context);
+  useEffect(() => { setPrunedWeekKeys([]); }, [prunedContextKey]);
+  useEffect(() => {
+    if (readOnlySaved || !supplemented) return;
+    const week = supplemented.superseded.filter(entry => entry.scope === "week");
+    if (!week.length) return;
+    setWorkspace(current => {
+      const overrides = withoutSupersededWeekEntries(current.managerRuleOverrides ?? {}, week);
+      return overrides === current.managerRuleOverrides ? current : { ...current, managerRuleOverrides: overrides };
+    });
+    setPrunedWeekKeys(keys => [...new Set([...keys, ...week.map(entry => entry.key)])]);
+  }, [supplemented, readOnlySaved]);
   const inputSnapshot = useMemo<PlanningSnapshot | null>(() => {
     if (!workspaceReady) return null;
     if (viewingSaved) return account?.snapshot ?? null;
@@ -1210,9 +1225,10 @@ export default function RosterScheduleOptimizer() {
     if (confirmableNote(item) && noteAnswered(item)) return [];
     // A roster player the planner can't match is left out of every plan; fans see who (TJ 2026-12-08, Tarasenko).
     const unmatched = /^Roster player (.+) has no unique canonical identity; review required\.$/.exec(item);
-    if (unmatched) return [`${unmatched[1]} isn't in our player list yet, so plans leave him out.`];
+    // Ticket 2a: he keeps his roster spot as a named gap; plans count no games for him rather than leaving him out.
+    if (unmatched) return [`${unmatched[1]} isn't in our player list yet, so plans count no games for him.`];
     const crossed = /^Roster player (.+)'s Yahoo position conflicts with the mapped canonical player's; identity conflict, review required\.$/.exec(item);
-    if (crossed) return [`${crossed[1]}'s Yahoo position doesn't match our player list, so plans leave him out.`];
+    if (crossed) return [`${crossed[1]}'s Yahoo position doesn't match our player list, so plans count no games for him.`];
     const verify = /^Verify (.+); these are not inferred from season transaction totals\.$/.exec(item);
     if (!verify) return [item];
     // Plain words for the provider's "Verify …" note (TJ 2026-12-06): what to check, where, and why we can't read it.
@@ -1230,7 +1246,7 @@ export default function RosterScheduleOptimizer() {
   // development only (superstyle rule 9). Read at render so a production-mode test can stub it.
   const showDiagnostics = process.env.NODE_ENV !== "production";
   const actionableCheck = (item: string) => item === timeZoneItem || item === goalieRulesItem || confirmableNote(item)
-    || /^(Enter your goalie starts|Check )/.test(item) || item.endsWith("so plans leave him out.");
+    || /^(Enter your goalie starts|Check )/.test(item) || item.endsWith("so plans count no games for him.");
   const leagueChecks = showDiagnostics ? healthItems : healthItems.filter(actionableCheck);
   const addRoster = (player: PlanningPlayer, unresolvedName?: string) => {
     if (readOnlySaved || rosterIds.has(player.id) && !unresolvedName) return;
@@ -1427,6 +1443,7 @@ export default function RosterScheduleOptimizer() {
     {accessError && <div className={styles.notice} role="alert">{accessError} <button type="button" disabled={checkingAccess || networkSuspended || planHeld} onClick={() => setAccessCheckRevision(value => value + 1)}>{checkingAccess ? "Checking access…" : "Retry access check"}</button></div>}
     {leagueChecks.length || (showDiagnostics && capabilities?.diagnostics?.length) ? <details className={styles.dataHealth}><summary><strong>League checks</strong><span>{leagueChecks.length ? `${leagueChecks.length} ${leagueChecks.length === 1 ? "item" : "items"} to review` : "No items to review"}{showDiagnostics && ` · ${partialProviderInputs ? "Planning uses partial provider inputs" : "Provider inputs complete"}`}</span></summary><ul>{leagueChecks.map((limitation, index) => <li key={index}>{limitation}{limitation === timeZoneItem && <> <button type="button" onClick={() => confirmTimeZone(true)}>Confirm {zoneTime(workspace.context.timeZone)}</button></>}{confirmableNote(limitation) && <> <button type="button" onClick={() => confirmRuleNote(limitation)}>Confirm</button></>}</li>)}</ul>{showDiagnostics && capabilities?.diagnostics?.length ? <details><summary>Provider diagnostics</summary><ul>{capabilities.diagnostics.map((line, index) => <li key={index}>{line}</li>)}</ul></details> : null}</details> : null}{(viewingSaved || (workspace.context.provider !== "manual" && !canSync)) && <div className={styles.notice}>{readOnlySaved || workspace.roster.length ? "Saved inputs are read-only and may be stale." : accessError ? "Provider refresh is disabled until access can be verified." : checkingAccess && user?.id ? "Checking access for provider synchronization…" : user?.id ? PROVIDER_SYNC_UPSELL + " Your account connection is unchanged." : "Sign in to check access for provider synchronization."} <button aria-describedby={!continuationSnapshot && !workspace.roster.length ? "rso-manual-continuation-reason" : undefined} disabled={!continuationSnapshot && !workspace.roster.length} onClick={() => { history.current = []; setViewingSaved(false); setWorkspace((current) => { const recovered = continuationSnapshot ? retainProviderInputs(current, continuationSnapshot) : current; return { ...recovered, managerRuleOverrides: {}, rules: { ...recovered.rules, periods: recovered.rules.periods.map((period) => period.source === "provider" ? { ...period, remaining: null, source: "unknown" as const } : period), goalieMinimum: { ...recovered.rules.goalieMinimum, credited: null } }, context: { ...recovered.context, provider: "manual", leagueId: "manual", teamId: "manual", asOf: new Date().toISOString() } }; }); }}>Continue manually</button>{!continuationSnapshot && !workspace.roster.length && <small id="rso-manual-continuation-reason"> No snapshot or roster inputs to continue from. Select Manual to start a plan.</small>}</div>}
     {supplemented?.conflicts.length ? <div className={styles.notice} role="status">{conflictSummary(supplemented.conflicts, providerName)}{!readOnlySaved && hasSettingConflicts(supplemented.conflicts) && <> <button type="button" onClick={() => edit(current => ({ ...current, managerRuleOverrides: withoutConflicts(current.managerRuleOverrides ?? {}, supplemented.conflicts) }))}>Clear what I entered</button></>}</div> : null}
+    {supersededSummary(prunedWeekKeys, providerName) && <div className={styles.notice} role="status">{supersededSummary(prunedWeekKeys, providerName)}</div>}
     </div></div>
       <div className={styles.commandActions} role="group" aria-label="Workspace actions"><button className={styles.undoButton} onClick={undo} disabled={Boolean(undoUnavailable)} aria-describedby={undoUnavailable ? "rso-undo-reason" : undefined}><svg className={styles.undoGlyph} aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg><span className={styles.undoWord}>Undo</span></button>{undoUnavailable && <small id="rso-undo-reason" className={styles.scheduleSrOnly}>{undoUnavailable}</small>}<button className={styles.matchupToggle} disabled={planHeld} onClick={() => setTab(tab === "matchup" ? "candidates" : "matchup")}>{tab === "matchup" ? "Candidates" : "Matchup"}</button>{!phone && accountActions}</div>
       <details className={styles.navMenu}><summary aria-label="Settings and tools"><span aria-hidden="true">☰</span></summary><div className={styles.navMenuPanel}>

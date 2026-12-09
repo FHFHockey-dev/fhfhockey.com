@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { supplementProviderRules } from "lib/rosterScheduleOptimizer/providerRules";
+import { supplementProviderRules, withoutSupersededWeekEntries } from "lib/rosterScheduleOptimizer/providerRules";
 import type { ManagerRuleOverrides, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
-import { conflictSummary, withoutConflicts } from "./providerConflicts";
+import { conflictSummary, supersededSummary, withoutConflicts } from "./providerConflicts";
 
 const snapshot = {
   context: { provider: "yahoo", leagueId: "l", teamId: "t", seasonId: 20262027, startDate: "2026-12-07", endDate: "2026-12-13", timeZone: "America/New_York" },
@@ -21,10 +21,13 @@ describe("provider conflicts", () => {
   } as ManagerRuleOverrides;
 
   it("names what differs in plain words", () => {
-    const { conflicts } = supplementProviderRules(snapshot, overrides);
-    expect(conflicts).toHaveLength(3);
-    expect(conflictSummary(conflicts, "Yahoo")).toBe("Yahoo's weekly add limits, C slots and goalie counting differ from what you entered, so planning uses Yahoo's.");
-    expect(conflictSummary([conflicts[0]], "Yahoo")).toBe("Yahoo's weekly add limits differ from what you entered, so planning uses Yahoo's.");
+    const { conflicts, superseded } = supplementProviderRules(snapshot, overrides);
+    // The weekly add limits Yahoo now reports are a stale week entry (ticket 2c), not a conflict to review.
+    expect(conflicts).toHaveLength(2);
+    expect(superseded).toEqual([{ key: "periods", scope: "week" }, { key: "rosterSlots.C", scope: "league" }, { key: "goalieMinimum.counts", scope: "league" }]);
+    expect(conflictSummary(conflicts, "Yahoo")).toBe("Yahoo's C slots and goalie counting differ from what you entered, so planning uses Yahoo's.");
+    expect(conflictSummary(["Acquisition periods differs from the manager input; provider setting retained."], "Yahoo"))
+      .toBe("Yahoo's weekly add limits differ from what you entered, so planning uses Yahoo's.");
   });
 
   it("says which lineup lock the provider keeps", () => {
@@ -33,13 +36,20 @@ describe("provider conflicts", () => {
   });
 
   it("clears only the entries the provider overrides, so the conflicts go", () => {
-    const { conflicts } = supplementProviderRules(snapshot, overrides);
-    const cleared = withoutConflicts(overrides, conflicts);
-    expect(supplementProviderRules(snapshot, cleared).conflicts).toEqual([]);
+    const { conflicts, superseded } = supplementProviderRules(snapshot, overrides);
+    const cleared = withoutConflicts(withoutSupersededWeekEntries(overrides, superseded), conflicts);
+    expect(supplementProviderRules(snapshot, cleared)).toMatchObject({ conflicts: [], superseded: [] });
     expect(cleared.periods).toBeUndefined();
     // Entries that filled a gap or matched stay.
     expect(cleared.goalieMinimum).toEqual({ credited: 1 });
     expect(cleared.timeZone).toBe("America/Chicago");
     expect(overrides.periods).toHaveLength(1);
+  });
+
+  it("says which stale week entries were removed, once per kind (RSO ticket 2c)", () => {
+    expect(supersededSummary(["periods"], "Yahoo")).toBe("Yahoo now reports your weekly add limits, so your earlier entry was removed.");
+    expect(supersededSummary(["goalieMinimum.credited", "goalieMinimum.periodStart", "goalieMinimum.periodEnd", "periods"], "Yahoo"))
+      .toBe("Yahoo now reports your goalie starts so far, goalie week and weekly add limits, so your earlier entries were removed.");
+    expect(supersededSummary(["rosterSlots.C"], "Yahoo")).toBeNull();
   });
 });

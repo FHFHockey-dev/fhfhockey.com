@@ -2,7 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { activeTeamAbbreviations } from "lib/teamsInfo";
 import type { BridgeRunProof } from "lib/rosterScheduleData/bridgeForecastWire";
 import { loadPlanningData, parsePlanningDataQuery } from "lib/rosterScheduleData/planning";
-import { INFERRED_ACQUISITION_TIMING_KEY, INFERRED_ACQUISITION_TIMING_SOURCE } from "lib/rosterScheduleOptimizer/providerRules";
+import { INFERRED_ACQUISITION_TIMING_KEY, INFERRED_ACQUISITION_TIMING_SOURCE, INFERRED_GOALIE_MINIMUM_KEY, INFERRED_GOALIE_MINIMUM_SOURCE,
+  INFERRED_GOALIE_NOTE_PREFIX } from "lib/rosterScheduleOptimizer/providerRules";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
 import { GOALIE_RECENT_COLUMNS, SKATER_RECENT_COLUMNS } from "lib/rosterScheduleOptimizer/recentForm";
 import { normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
@@ -307,6 +308,23 @@ export function yahooPlanningFormatLimitations(payload: unknown): string[] {
 }
 
 /**
+ * The goalie minimum's counting unit and penalty, which Yahoo does not report (RSO ticket 2b), inferred from the league
+ * type so fans don't have to set them. Yahoo's `min_games_played` counts goalie games played, so appearances (the unit
+ * `yahooCreditedGoalieAppearances` already credits). Missing it forfeits the goalie categories in a categories league;
+ * a points league has none to forfeit. Null without a positive minimum or a recognised scoring type. Each value is
+ * labelled as inferred and yields to a manager entry (`supplementProviderRules`).
+ */
+export function yahooInferredGoalieMinimum(settings: { minimumGoalieStarts: number | null; leagueType: "points" | "categories"; scoringTypeRecognized: boolean }):
+  { counts: "appearances"; penalty: "lose_goalie_categories" | "none"; notes: string[] } | null {
+  if (!settings.scoringTypeRecognized || !((settings.minimumGoalieStarts ?? 0) > 0)) return null;
+  const categories = settings.leagueType === "categories";
+  return { counts: "appearances", penalty: categories ? "lose_goalie_categories" : "none", notes: [
+    `${INFERRED_GOALIE_NOTE_PREFIX.counts}: Yahoo counts goalie games played (appearances), not only starts; change it in League rules if your league differs.`,
+    `${INFERRED_GOALIE_NOTE_PREFIX.penalty}: ${categories ? "in a categories league, missing it forfeits the goalie categories"
+      : "a points league has no goalie categories to forfeit"}; change it in League rules if your league differs.`] };
+}
+
+/**
  * League rules Yahoo reports in league settings and the owned team's metadata, each as present / reportedValue /
  * verified (like the weekly add limit). Only an exact, recognised value from a fresh, scoped read is verified;
  * anything else stays unknown and is never assumed. `uses_faab` sets the waiver mode; the owned team's
@@ -529,23 +547,28 @@ export async function loadYahooPlanningSnapshot(args: {
     const player = resolve(row); if (player) unavailableIds.add(player.id);
   }
   for (const row of ownRows) {
-    const player = resolve(row);
-    if (!player) {
+    const selected = text(yahooFields(row.selected_position).position) ?? "BN";
+    const reportedEligibility = eligibility(row.eligible_positions);
+    const explicitPositions = reportedEligibility.filter(value => !["BN", "IR", "IR+", "NA"].includes(value));
+    const resolved = resolve(row);
+    if (!resolved) {
       const name = text(yahooFields(row.name).full) ?? row.player_key;
       limitations.push(conflictingKeys.has(String(row.player_key ?? ""))
         ? `Roster player ${name}'s Yahoo position conflicts with the mapped canonical player's; identity conflict, review required.`
         : `Roster player ${name} has no unique canonical identity; review required.`);
-      continue;
     }
+    // RSO ticket 2a (TJ 2026-12-08): an unmatched player keeps his roster spot as a named identity gap. He has no
+    // team, so no counted games, and is never an automatic drop; the plan proceeds with the matched players.
+    const player: PlanningPlayer = resolved ?? { id: `yahoo-identity-gap:${row.player_key}`, nhlId: null, name: text(yahooFields(row.name).full) ?? String(row.player_key),
+      teamAbbreviation: null, eligiblePositions: explicitPositions, playerClass: explicitPositions.includes("G") ? "goalie" : "skater",
+      availability: "rostered", ownership: null, canDrop: null, holdValue: null, reserveEligibility: [], identityGap: true };
+    if (!resolved) data.players.push(player);
     unavailableIds.add(player.id);
-    const selected = text(yahooFields(row.selected_position).position) ?? "BN";
     positions.set(player.id, selected);
-    const reportedEligibility = eligibility(row.eligible_positions);
-    const explicitPositions = reportedEligibility.filter(value => !["BN", "IR", "IR+", "NA"].includes(value));
     if (explicitPositions.length) player.eligiblePositions = [...new Set(explicitPositions)];
     player.eligibilityVerified = fresh && explicitPositions.length > 0;
     player.providerId = String(row.player_key);
-    player.canDrop = fresh && no(row.is_undroppable) ? true : yes(row.is_undroppable) ? false : null;
+    player.canDrop = player.identityGap ? null : fresh && no(row.is_undroppable) ? true : yes(row.is_undroppable) ? false : null;
     player.injury = yahooInjury(row);
     if (player.playerClass === "goalie") player.startingStatus = fresh ? yahooStartingStatus(row, today, rosterResponse.transport.responseDate) : null;
     // Use explicit league eligibility, never infer it from injury status text.
@@ -559,6 +582,7 @@ export async function loadYahooPlanningSnapshot(args: {
   if (!settings.scoringTypeRecognized || settings.unsupportedStatIds.length || settings.unsupportedRosterSlots.length) unsupported.push("Some league scoring or roster rules are unsupported.");
   if (!providerTimeZone && !args.timeZone) unsupported.push("Verify the league time zone before time-sensitive planning.");
   if (mode === "weekly") unsupported.push("Supply verified weekly lineup windows; the roster response alone does not establish their exact locks.");
+  // Identity gaps are roster players now (ticket 2a), so this only catches a row the loop could not represent.
   if (ownRows.length !== roster.length) unsupported.push("Resolve missing roster identities before accepting a complete plan.");
   if (!roster.length) unsupported.push("The connected roster is empty; review the team selection or import the roster manually.");
   // The remaining weekly allowance applies only inside the verified current Yahoo week that
@@ -577,6 +601,7 @@ export async function loadYahooPlanningSnapshot(args: {
   // D6: same-day or next-day adds inferred from Yahoo's weekly deadline (as Start Chart does), independent of
   // RSO_YAHOO_DIET (which gates only read reductions); the manager can override.
   const inferredTiming = fresh ? yahooInferredAcquisitionTiming(settings) : null;
+  const inferredGoalie = yahooInferredGoalieMinimum(settings);
   const reportedRules = yahooPlanningReportedRules({ settings: settingsResponse, settingsReadAt, team: teamResult, teamReadAt, teamKey: team.external_team_key });
   const rules: LeagueRules = {
     // Restore supported reserve capacities that the draft parser excludes.
@@ -584,14 +609,17 @@ export async function loadYahooPlanningSnapshot(args: {
     // TJ D6, with or without the diet flag: inferred from a fresh weekly deadline; anything else stays unknown.
     acquisitionTiming: inferredTiming ?? "unknown",
     acquisitionCost: periods.length ? 1 : null, periods, scoring: { mode: settings.leagueType, weights: { ...settings.scoringCategories }, categories: yahooPlanningCategories(Object.keys(settings.categoryWeights)) },
-    goalieMinimum: { required: settings.minimumGoalieStarts, credited: null, counts: "unknown", penalty: "unknown", ...goaliePeriod }, unsupported,
+    goalieMinimum: { required: settings.minimumGoalieStarts, credited: null, counts: inferredGoalie?.counts ?? "unknown",
+      penalty: inferredGoalie?.penalty ?? "unknown", ...goaliePeriod }, unsupported,
     ...(reportedRules.waivers ? { waivers: reportedRules.waivers } : {}),
   };
   const slots = expandActiveSlots(rules.rosterSlots).activeSlots;
   const usedSlots = new Set<string>();
   const lockedAssignments: PlanningSnapshot["lockedAssignments"] = [];
   for (const row of ownRows) {
-    const player = resolve(row); if (!player) continue;
+    // A named identity gap (ticket 2a) keeps any slot Yahoo has locked for him, so no one else is planned into it.
+    const player = resolve(row) ?? data.players.find(entry => entry.identityGap && entry.id === `yahoo-identity-gap:${row.player_key}`);
+    if (!player) continue;
     const game = data.games.find(entry => entry.date === today && entry.teamAbbreviation === player.teamAbbreviation);
     const started = game && (game.startsAt === null || Date.parse(game.startsAt) <= now.getTime());
     if (yahooPlanningEditable(rosterPayload.is_editable, row.is_editable, fresh, Boolean(started), daily)) continue;
@@ -622,12 +650,14 @@ export async function loadYahooPlanningSnapshot(args: {
   // capabilities.rules stays false: name every rule fact the planner still treats as unknown.
   const inferredTimingNote = inferredTiming && `Add timing is inferred from Yahoo's weekly deadline (${inferredTiming === "same_day" ? "same-day" : "next-day"}); change it in League rules if your league differs.`;
   if (inferredTimingNote) limitations.push(inferredTimingNote);
+  if (inferredGoalie) limitations.push(...inferredGoalie.notes);
   const waivers = rules.waivers;
   const unreportedRules = [inferredTiming ? "whether the add timing inferred from Yahoo's weekly deadline is right" : "when an add takes effect (same-day or next-day)",
     ...(!waivers ? ["waiver mode and FAAB budget"] : waivers.mode === "budget" && waivers.remainingBudget === null ? ["the remaining FAAB budget"] : []),
     ...(periods.length ? ["the exact weekly add reset time (league-local midnight is assumed)"] : []),
     ...(rules.goalieMinimum.required === null ? ["whether the league has a goalie minimum"]
-      : rules.goalieMinimum.required > 0 ? ["how the goalie minimum counts (starts or appearances) and its penalty"] : [])];
+      : rules.goalieMinimum.required > 0 ? [inferredGoalie ? "whether the goalie minimum counting and penalty inferred from the league type are right"
+        : "how the goalie minimum counts (starts or appearances) and its penalty"] : [])];
   limitations.push(`Yahoo does not report these league rules; confirm them in League rules: ${unreportedRules.join("; ")}.`);
   let pagesChecked = 0, availabilityComplete = false;
   let pagesAttempted = 0, pagesAccepted = 0, rowsAccepted = 0, repeatedRows = 0;
@@ -760,6 +790,8 @@ export async function loadYahooPlanningSnapshot(args: {
           : `reported ${JSON.stringify(item.reportedValue)}, ${item.verified ? "verified" : item.field === "waiver_type" || item.field === "waiver_rule" ? "shown, not interpreted" : "not verified"}`}`) },
       ...(inferredTimingNote ? { [INFERRED_ACQUISITION_TIMING_KEY]: { source: INFERRED_ACQUISITION_TIMING_SOURCE, asOf: settingsReadAt.toISOString(),
         seasonId: query.seasonId, completeness: "partial" as const, limitations: [inferredTimingNote] } } : {}),
+      ...(inferredGoalie ? { [INFERRED_GOALIE_MINIMUM_KEY]: { source: INFERRED_GOALIE_MINIMUM_SOURCE, asOf: settingsReadAt.toISOString(),
+        seasonId: query.seasonId, completeness: "partial" as const, limitations: inferredGoalie.notes } } : {}),
       roster: { source: "Yahoo authorized current roster", asOf: observedAt, seasonId: query.seasonId, completeness: fresh && roster.length === ownRows.length && roster.length > 0 ? "complete" : "partial", limitations },
       availability: { source: `Yahoo league ownership (${pagesChecked} pages)`, asOf: availabilityAsOf, seasonId: query.seasonId, completeness: availabilityComplete ? "complete" : "partial", limitations: availabilityComplete ? [] : ["Only individually verified availability may be actionable."] },
     },

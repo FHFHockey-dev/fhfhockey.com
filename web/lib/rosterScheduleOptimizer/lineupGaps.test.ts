@@ -98,7 +98,7 @@ describe("lineup gap report", () => {
     expect(report.unprojectedDrops).toEqual(["b"]);
   });
 
-  it("says the no-move lineup fails a rule check instead of calling players with forecasts unprojected", () => {
+  it("says league inputs are incomplete, not that a rule fails, when the lineup mode is unsupported (RSO ticket 2d)", () => {
     const data = snapshot();
     data.rules.lineupMode = "unsupported";
     const baseline = evaluatePlan(data, intent, "outcome", [], false);
@@ -106,7 +106,21 @@ describe("lineup gap report", () => {
     const report = lineupGapReport(data, intent, baseline);
     expect(report.bestDrop).toBeNull();
     expect(report.unprojectedDrops).toEqual([]);
-    expect(report.projectionBlockers).toEqual([{ playerId: null, reason: expect.stringMatching(/^the no-move lineup fails a rule check/) }]);
+    expect(report.projectionBlockers).toEqual([{ playerId: null, reason: "league or roster inputs are incomplete (Lineup mode is unsupported.)" }]);
+    data.rules.lineupMode = "daily";
+    data.rules.unsupported = ["Roster slot LW/RW is not supported."];
+    expect(lineupGapReport(data, intent, evaluatePlan(data, intent, "outcome", [], false)).projectionBlockers)
+      .toEqual([{ playerId: null, reason: "league or roster inputs are incomplete (Roster slot LW/RW is not supported.)" }]);
+  });
+
+  it("keeps 'fails a rule check' for a real rule break, such as a lock in a slot the player can't fill (RSO ticket 2d)", () => {
+    const data = snapshot();
+    data.lockedAssignments = [{ date: "2026-10-05", playerId: "a", slotId: "D#1" }];
+    const baseline = evaluatePlan(data, intent, "outcome", [], false);
+    expect(baseline.legal).toBe(false);
+    const [blocker] = lineupGapReport(data, intent, baseline).projectionBlockers;
+    expect(blocker).toEqual({ playerId: null, reason: expect.stringMatching(/^the no-move lineup fails a rule check \(.*Locked assignment for a on 2026-10-05 cannot be verified\./) });
+    expect(blocker.reason).not.toContain("inputs are incomplete");
   });
 
   it("names the reserve occupant blocking additions without invalidating the existing lineup", () => {

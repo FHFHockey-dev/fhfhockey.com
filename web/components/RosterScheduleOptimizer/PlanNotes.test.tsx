@@ -17,6 +17,15 @@ describe("PlanNotes", () => {
     expect(plainPlanNote(notes[2])).toBeNull();
   });
 
+  it("maps the ticket 2 notes: a named identity gap, goalie appearances from starts, and missing league inputs", async () => {
+    const { plainPlanNote } = await import("./PlanNotes");
+    expect(plainPlanNote("Vladimir Tarasenko isn't matched to an NHL player yet, so this plan counts no games for him."))
+      .toBe("Vladimir Tarasenko isn't in our player list yet, so plans count no games for him.");
+    expect(plainPlanNote("Goalie appearances are projected from starts, a floor: relief appearances can add more."))
+      .toBe("Goalie appearances are counted from projected starts; relief appearances can only add more.");
+    expect(plainPlanNote("Weekly lineup window or lock time is unverified for 2026-12-09.")).toBe("Set your weekly lineup lock times in League rules.");
+  });
+
   it.each([["production", false], ["development", true]])("shows the raw planner text only outside production (%s)", async (mode, raw) => {
     vi.stubEnv("NODE_ENV", mode);
     vi.resetModules();

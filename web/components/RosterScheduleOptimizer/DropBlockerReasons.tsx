@@ -4,14 +4,15 @@ type Blocker = { playerId: string | null; reason: string };
 
 /** The planner's blocker reasons are engineer text (stat codes, pipeline flags, ISO dates). Fans see one plain line per
  * kind of gap with the players it covers; the raw reasons stay in development builds (superstyle rule 9). A failed
- * no-move rule check names its causes when they are missing inputs, not a broken rule (TJ 2026-12-08). */
-const NO_MOVE = /^the no-move lineup fails a rule check(?: \(([\s\S]*)\))?$/;
+ * no-move lineup the planner can't check names its causes. The planner says "inputs are incomplete" for missing league or
+ * roster details and keeps "fails a rule check" for a real break (RSO ticket 2d, TJ 2026-12-08). */
+const NO_MOVE = /^(the no-move lineup fails a rule check|league or roster inputs are incomplete)(?: \(([\s\S]*)\))?$/;
 const plainReasons = (reason: string): string[] => {
   const noMove = NO_MOVE.exec(reason);
   if (noMove) {
-    const notes = (noMove[1] ?? "").split(/\.\s+/).filter(Boolean), lines = notes.map(plainPlanNote);
+    const notes = (noMove[2] ?? "").split(/\.\s+/).filter(Boolean), lines = notes.map(plainPlanNote);
     return notes.length && lines.every(Boolean) ? [...new Set(lines as string[])].map(line => line.replace(/\.$/, ""))
-      : ["Your current lineup breaks a league rule"];
+      : [noMove[1] === "league or roster inputs are incomplete" ? "Some league or roster details are missing" : "Your current lineup breaks a league rule"];
   }
   return [reason.startsWith("projected points are unknown") ? "Projected points are unknown"
     : reason.startsWith("in ") && reason.includes("eligibility") ? "In a reserve spot your league hasn't confirmed"
