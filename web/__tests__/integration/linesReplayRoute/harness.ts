@@ -231,11 +231,12 @@ export function checkRequirements(env: Record<string, string | undefined>, opts:
     try {
       const parsed = JSON.parse(readFileSync(flags, "utf8"));
       const missing = ROUTE_FLAG_NAMES.filter((name) => !(name in (parsed.values ?? {})));
-      // A real run uses production's values, so it needs them confirmed; the selftest only needs the file to parse.
-      const unconfirmed = !opts.allowSynthetic && parsed.confirmed !== true;
-      flagOk = missing.length === 0 && !unconfirmed;
+      // A real run needs every switch settled; the selftest only needs the file to parse (its stub reads no flag).
+      const unsettled = opts.allowSynthetic ? [] : unsettledFlags(parsed);
+      flagOk = missing.length === 0 && unsettled.length === 0;
       flagDetail = missing.length ? `${flags} lacks ${missing.join(", ")}`
-        : unconfirmed ? `${flags} is not confirmed against production's env ("confirmed": true): ${parsed.status ?? "no status"}`
+        : unsettled.length ? `${flags} has unsettled switches: ${unsettled.join(", ")} (each needs a class: ${SETTLED_FLAG_CLASSES.join(", ")}, `
+          + `or "needs_tj" with "tj_confirmed": true; or the whole file "confirmed": true)`
         : `${flags} (${parsed.status ?? "no status"})`;
     } catch (error: any) {
       flagDetail = `${flags}: ${error.message}`;
@@ -249,6 +250,21 @@ export function checkRequirements(env: Record<string, string | undefined>, opts:
  * Every behaviour switch the two handlers' import closure reads at 40e8ce1d9 (esbuild metafile of both entry points, then
  * every process.env and forgeEnv read in those 117 files). Values come from LINES_REPLAY_FLAGS; null means unset.
  */
+/**
+ * L-37: a switch is settled when its value is pinned by production's own behaviour, when it is inert for these items, or
+ * when the batch was rehearsed under both values with the same stop rules and receipts. A switch whose outcome depends on
+ * its value ("needs_tj") is settled only by TJ's confirmation of that value. "confirmed": true settles every switch.
+ */
+export const SETTLED_FLAG_CLASSES = ["pinned", "inert", "both_values_rehearsed"] as const;
+export function unsettledFlags(parsed: any): string[] {
+  if (parsed?.confirmed === true) return [];
+  const classes = parsed?.classes ?? {};
+  const unsettled = (c: any) => !(SETTLED_FLAG_CLASSES as readonly string[]).includes(c?.class) && !(c?.class === "needs_tj" && c?.tj_confirmed === true);
+  // PostgREST settings are classed the same way when the file classes them (db_max_rows: a cap below 1,000 truncates paged reads).
+  const postgrest = Object.entries(parsed?.postgrest_classes ?? {}).filter(([, c]) => unsettled(c)).map(([name]) => `postgrest.${name}`);
+  return [...ROUTE_FLAG_NAMES.filter((name) => unsettled(classes[name])), ...postgrest];
+}
+
 export const ROUTE_FLAG_NAMES = [
   "TWEET_PIPELINE_INTERPRETATION_ENABLED", "TWEET_PIPELINE_PUBLISHING_ENABLED", "TWEET_CLAIMS_MODE", "TWEET_CLAIMS_EVALUATION_ID",
   "TWEET_CLAIMS_EVALUATION_START_AT", "TWEET_CLAIMS_EVALUATION_END_AT", "TWEET_CLAIMS_EVALUATION_MAX_SAMPLES",
@@ -290,7 +306,8 @@ export function newJwtSecret(): string {
 export async function startRestProxy(upstreamPort: number, log?: RestRequest[]): Promise<{ port: number; origin: string; close: () => Promise<void> }> {
   const server = http.createServer((req, res) => {
     const url = req.url ?? "/";
-    if (log && url.startsWith("/rest/v1")) log.push({ method: req.method ?? "GET", path: url.slice("/rest/v1".length) || "/" });
+    const entry: RestRequest = { method: req.method ?? "GET", path: url.slice("/rest/v1".length) || "/" };
+    if (log && url.startsWith("/rest/v1")) log.push(entry);
     if (!url.startsWith("/rest/v1")) {
       res.writeHead(404, { "content-type": "application/json" });
       res.end(JSON.stringify({ message: `not proxied: ${url}` }));
@@ -298,6 +315,9 @@ export async function startRestProxy(upstreamPort: number, log?: RestRequest[]):
     }
     const upstream = http.request({ host: "127.0.0.1", port: upstreamPort, method: req.method, path: url.slice("/rest/v1".length) || "/",
       headers: { ...req.headers, host: `127.0.0.1:${upstreamPort}` }, agent: false }, (up) => {
+      // Status and Content-Range ("0-999/*") show how many rows each read returned, against the max-rows cap.
+      entry.status = up.statusCode;
+      if (typeof up.headers["content-range"] === "string") entry.range = up.headers["content-range"];
       res.writeHead(up.statusCode ?? 502, up.headers);
       up.pipe(res);
     });
@@ -591,7 +611,7 @@ select coalesce(jsonb_agg(jsonb_build_object('set', set_name, 'table', tbl, 'giv
 commit;`;
 }
 
-export type RestRequest = { method: string; path: string };
+export type RestRequest = { method: string; path: string; status?: number; range?: string };
 
 /**
  * Reads the handlers made outside what the read was scoped to (from the REST proxy's log). The read loads exactly what a

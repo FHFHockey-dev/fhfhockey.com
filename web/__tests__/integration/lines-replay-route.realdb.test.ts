@@ -24,6 +24,21 @@ const SELFTEST = process.env.LINES_REPLAY_ROUTE_SELFTEST === "1";
 const GRANT = process.env.LINES_REPLAY_GRANT === "without" ? "without" : "with";
 const RESULT = process.env.LINES_REPLAY_RESULT ?? path.join(os.tmpdir(), `lines-replay-route-${GRANT}.json`);
 const HANDLER_ROOT = process.env.LINES_REPLAY_HANDLER_ROOT ?? path.resolve(__dirname, "..", "..");
+
+/** The flag values the handlers' own readers return, so a result shows which switches were actually in effect. */
+async function effectiveFlags() {
+  const read = async (file: string, fn: string) => {
+    try { return (await import(path.join(HANDLER_ROOT, "lib", file)))[fn](); } catch (error) { return `throws: ${(error as Error).message}`; }
+  };
+  return {
+    tweetPipelineFlags: await read("sources/tweetInterpretation.ts", "tweetPipelineFlags"),
+    claimsMode: process.env.TWEET_CLAIMS_MODE ?? null,
+    tweetClaimEvaluationConfig: await read("sources/tweetClaimEvaluation.ts", "tweetClaimEvaluationConfig"),
+    lineSnapshotFlags: await read("lines/types.ts", "lineSnapshotFlags"),
+    starterBoardFlags: await read("projections/starterBoardFlags.ts", "starterBoardFlags"),
+    starterBoardCanaryGameIds: await read("projections/starterBoardFlags.ts", "starterBoardCanaryGameIds"),
+  };
+}
 const GRANTED_ACL = "{postgres=X/postgres,service_role=X/postgres}";
 const PRE_GRANT_ACL = "{postgres=X/postgres}";
 
@@ -396,6 +411,7 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
         else process.env[name] = String(value);
       }
       result.flags = { status: flags.status, values: flags.values };
+      result.flags_effective = { at_start: await effectiveFlags() };
       // The build is production's pre-grant state. "with" applies the grant packet's 10-grant.sql; "without" applies nothing
       // (90-rollback.sql refuses unless the grant is in place) and checks the pre-grant ACL instead.
       if (GRANT === "with") {
@@ -434,6 +450,7 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
       result.denied_network = denied.denied;
       result.rest_requests = restLog.length;
       result.rest_log = restLog;
+      result.flags_effective.at_end = await effectiveFlags();
       result.scope_flags = scopeFlags(restLog, inputs!);
       result.read_span_min = inputs!.read_span_min;
       result.counted_tables = COUNTED_TABLES;

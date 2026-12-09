@@ -278,6 +278,55 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - **Next:** report to Chef (two TJ asks: sizing parts first, then content parts). Chef confirms ROUTE-FLAGS.json. Then
   the real offline run, then delete the PostgREST scratch.
 
+## L-37 (Dec 9, from ~19:05Z)
+- **Chef:** leave 90392da81 as is. Make ROUTE-FLAGS not need confirming: flip each switch, classify it, and rehearse
+  both values where it matters. Check max-rows and the search path.
+- **Read scope:** the templates are unchanged under any value production can have; sent to Chef as an interim. Shadow
+  mode, INTERPRETATION and PUBLISHING are pinned by the Dec 6-8 42501 (tweetProjectionStorage.ts:256/:260/:263). Asked
+  Chef for the keys' last-updated dates.
+- **seed2 (scratch):**
+  - real team ids/names/hashtags, unique surnames, lines-format tweets;
+  - a Dec 6 schedule with the item games;
+  - no fake Lines/projection payloads for the item teams;
+  - an item-team report on Dec 7-8, so the items are b_history.
+- **seed2 result:** the real handlers run the deep path. With the grant, all 5 recovered with real writes and receipts
+  = keyed writes (199 REST requests, 0 scope flags). Without it, 42501 at projection_storage and the stop rule fires.
+- **Harness changes:**
+  - the result records the effective flags (the handlers' own readers) and per-read status/Content-Range;
+  - the driver takes LINES_REPLAY_FLAGS;
+  - the gate takes per-switch classes (pinned / inert / both_values_rehearsed; needs_tj needs tj_confirmed).
+- **Max rows:** every 1,000-row read was a paged read (limit=1000). Unpaged reads peak at 32 rows.
+- **Search path:** all 13 functions reachable from the REST calls set search_path=''. No public table has an
+  extension-typed column. WiGO's c_exposed_local.sh shows exposed schemas only (406 PGRST106), not the extra search
+  path.
+- **Gotcha:** run dirs need short paths (socket < 103 chars); the flips run under scratchpad/f.
+- **Flips (17 runs, scratchpad/f, all with and without the grant):**
+  - base1 = base2;
+  - receipts equal the handler's writes in all 17 runs.
+  - **Pinned:** INTERPRETATION, PUBLISHING, CLAIMS_MODE (shadow fails at claim_shadow: no read_tweet_claim_scope in
+    prod) and OBSERVATIONS (by post-grant P3 rows).
+  - **Inert:** EVAL_*, ENTRY_SERVING, START_CHART, STARTER_BOARD_*, CANARY, search path, exposed schemas.
+  - **Open:** CARRY_FORWARD, settled from the real read.
+  - **Max rows:** a cap below 1,000 truncates paged reads (cap500 changes the outcome, and the test still passes).
+    TJ checks max rows ≥ 1000 in the dashboard.
+- ROUTE-FLAGS.json is classed, and the gate refuses on CARRY_FORWARD and postgrest.db_max_rows. The flip summary is in
+  results/route-harness/flips-synthetic.json.
+- The scratch tools are copied to batch-1/harness/scratch-tools, since scratch may be cleared by a reboot. The
+  PostgREST build and the c15 cluster stay in scratch (TJ's scope); if they are lost, rebuild per K1.
+- batch-1 SUMS a633ab43 (69 files); parent 9ed17e07 32/32.
+- **L-38 (Chef):** the route read is too large. Prefilter it to what the 5 items touch and prove it equivalent
+  (full-size synthetic directory, near-miss names), within 150 KB / 5 parts. L-38 #4 (deep synthetic) is done.
+- **L-39:** pin the three flags from the 42501 (done). Add a stop rule: item 1's writes must match the expected shape
+  (a projection report written); any other shape stops after item 1.
+- **TRAVEL:** the Mac is OFF Wed 21:00Z to Thu 08:30Z. Thursday's plan, reported to Chef:
+  - 08:30-16:00Z: prefilter, equivalence proof and the L-39 rule;
+  - ~16:00Z: the read form goes to Chef for TJ's yes;
+  - after the read: the real run.
+  The batch window is likely Tue Dec 15 13:05Z (Chef decides).
+- **Next (Thu 08:30Z):** design the prefilter read (A–D scoped to item teams/games plus name tokens); a full vs
+  prefiltered equivalence harness on a full-size seed2 directory; the L-39 tick stop rule with the pg15/17 rehearsals
+  redone.
+
 ## Blockers / approvals
 - None for me. BATCH-1 waits on Chef's vet, then TJ's yes for ASSUMPTIONS-READ, then TJ's yes for the batch; Chef runs
   it; 30-resume, 91 and 92 each need their own yes.

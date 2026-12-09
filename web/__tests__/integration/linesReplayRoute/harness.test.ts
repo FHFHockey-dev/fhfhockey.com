@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
-  PINNED_POSTGREST_SHA256, ROUTE_FLAG_NAMES, ROUTE_INPUTS_FILE, checkRequirements, createNetworkDeniedFetch, diffCounts, loadBatch1Items,
+  PINNED_POSTGREST_SHA256, ROUTE_FLAG_NAMES, ROUTE_INPUTS_FILE, checkRequirements, unsettledFlags, createNetworkDeniedFetch, diffCounts, loadBatch1Items,
   loadRouteInputs, loadRowsSql, postgrestSettings, refusal, replayRequest, routeStubs, scopeFlags, selftestInputs, signJwt, startRestProxy,
   streamFromRows, type Batch1Item, type RestRequest,
 } from "./harness";
@@ -84,11 +84,21 @@ describe("flags and items", () => {
   const flagsFile = (body: unknown) => { const f = path.join(scratch, `flags-${Math.random()}.json`); writeFileSync(f, JSON.stringify(body)); return f; };
   const values = Object.fromEntries(ROUTE_FLAG_NAMES.map((n) => [n, null]));
 
-  it("refuses unconfirmed flags for a real run but accepts them for the selftest", () => {
+  it("refuses unsettled flags for a real run but accepts them for the selftest", () => {
     const f = flagsFile({ status: "inferred", values });
-    expect(checkRequirements({ LINES_REPLAY_FLAGS: f }).find((r) => r.name === "LINES_REPLAY_FLAGS")!.detail).toMatch(/not confirmed/);
+    expect(checkRequirements({ LINES_REPLAY_FLAGS: f }).find((r) => r.name === "LINES_REPLAY_FLAGS")!.detail).toMatch(/has unsettled switches: TWEET_PIPELINE_INTERPRETATION_ENABLED/);
     expect(checkRequirements({ LINES_REPLAY_FLAGS: f }, { allowSynthetic: true }).find((r) => r.name === "LINES_REPLAY_FLAGS")!.ok).toBe(true);
     expect(checkRequirements({ LINES_REPLAY_FLAGS: flagsFile({ confirmed: true, values }) }).find((r) => r.name === "LINES_REPLAY_FLAGS")!.ok).toBe(true);
+    // Per-switch classes (L-37): settled classes pass; "needs_tj" passes only with TJ's confirmation.
+    const classes = Object.fromEntries(ROUTE_FLAG_NAMES.map((n) => [n, { class: "inert", evidence: "x" }]));
+    const gate = (c: Record<string, unknown>) => checkRequirements({ LINES_REPLAY_FLAGS: flagsFile({ values, classes: c }) }).find((r) => r.name === "LINES_REPLAY_FLAGS")!;
+    expect(gate(classes).ok).toBe(true);
+    expect(gate({ ...classes, LINES_PP_CARRY_FORWARD_ENABLED: { class: "needs_tj" } }).detail).toMatch(/unsettled switches: LINES_PP_CARRY_FORWARD_ENABLED \(/);
+    expect(gate({ ...classes, LINES_PP_CARRY_FORWARD_ENABLED: { class: "needs_tj", tj_confirmed: true } }).ok).toBe(true);
+    expect(gate({ ...classes, TWEET_CLAIMS_MODE: { class: "probably" } }).detail).toMatch(/unsettled switches: TWEET_CLAIMS_MODE \(/);
+    expect(unsettledFlags({ values })).toEqual([...ROUTE_FLAG_NAMES]);
+    expect(unsettledFlags({ values, classes, postgrest_classes: { db_max_rows: { class: "needs_tj" }, db_schemas: { class: "inert" } } })).toEqual(["postgrest.db_max_rows"]);
+    expect(unsettledFlags({ values, classes, postgrest_classes: { db_max_rows: { class: "needs_tj", tj_confirmed: true } } })).toEqual([]);
     const partial = flagsFile({ confirmed: true, values: { TWEET_CLAIMS_MODE: null } });
     expect(checkRequirements({ LINES_REPLAY_FLAGS: partial }).find((r) => r.name === "LINES_REPLAY_FLAGS")!.detail).toMatch(/lacks TWEET_PIPELINE_INTERPRETATION_ENABLED/);
   });
