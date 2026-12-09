@@ -38,13 +38,16 @@
 | PRE | NOT_RECORDED | 3 | PRE refused or never ran |
 | REC | RECORDED | 0 | Recorded |
 | REC | NOT_RECORDED | 3 | REC refused or never ran; PRE's state stands |
+| REC | RERUN_PRE | 4 | A write landed between the calls: run a new PRE+REC pair (Saturday cap: 3 pairs) |
 | Either | DIFFERS | 2 | Stop and send K1 the list |
 
 **DIFFERS cases:**
-- A pending snapshot whose guard moved: "rerun PRE".
 - An older pending snapshot left behind by a PRE that later refused.
 
 ## Stop rules
+
+**Saturday's rows, the cap and the 60 s rule:** `SATURDAY-A-R4-RUN-SHEET.md`.
+
 
 - **Never re-send** after an error, timeout or no answer. Run the readback once.
 - **REC refused with `inputs_moved` or `pre_stale`:** rerun PRE, then REC. Any other refusal: stop and send K1.
@@ -72,7 +75,7 @@
   - E2 calls it only after A-R4;
   - G-R2 runs in a psql session on Saturday;
   - the `ar5timing` probes time v5's inlined body, and their receipts are not evidence.
-- **So:** `build_probe.py <D*> <dir>` writes `INPUT-CHECK-TIMING-<D*>.sql`.
+- **So:** `build_probe.py <D*> <dir>` writes `INPUT-CHECK-TIMING-2026-12-11.sql`.
   - One read-only connector call as postgres, limit 115 s.
   - It calls `k1_input_check_compute(D*)` once and returns `input_check_ms`, measured inside the statement, plus status and fingerprint for information.
   - Run it once after Thursday's MIG-VERIFY-V6 is VERIFIED, with its own TJ yes.
@@ -83,9 +86,9 @@
   - Saturday adds 1–2 days of rows and A-R3's audit rows. This is a structural argument, not a measurement.
 - **No extra read:** PRE records `preMs` in the snapshot, shown by the PRE readback.
 
-## Open: the runner for G-R2
+## The runner for G-R2: settled (K-61)
 
-PRE needs G-R2's verified fingerprint. The G-R2 kits (`../gr2kit/`) are psql sessions: they use `\set`/`\pset`, run as service_role, and hold G1–G6 in one REPEATABLE READ transaction. Chef has no psql login, so **the split alone does not make Saturday terminal-free.** A one-statement connector variant of G-R2 (as `ar1-connector-v3` did for A-R1) is a separate build. Chef decides.
+G-R2 is now one connector statement (`../gr2connector/`). It is identical to the psql kit value for value; see that README.
 
 ## Proof
 

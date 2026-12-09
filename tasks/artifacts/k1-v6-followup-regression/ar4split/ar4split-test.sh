@@ -74,7 +74,9 @@ rep('''echo "ok  A-R4 when ready but a Nov 30 NST receipt landed after the consu
     '''grep -q "k1_ar4pre_inputs" "$scratch/ar4-stale.txt"
 [ "$(rb pre 2026-12-10 "$fp")" = DIFFERS ] && [ "$(rows)" = 0 ]
 echo "ok  A-R4 when ready but a Nov 30 NST receipt landed after the consumed rows were built: refused (stale)"''')
-k59 = open(f"{here}/k59-cases.sh").read().replace("@TMP@", tmp).replace("@HERE@", here)
+k59 = (open(f"{here}/k59-cases.sh").read().replace("@TMP@", tmp).replace("@HERE@", here)
+       .replace("@GR2C@", str(Path(here).parent / "gr2connector"))
+       .replace("@PINS@", str(Path(here).parent / "followup-v6/forms/pins-gr2-after-v6.json")))
 rep('''ar4s 2026-12-10 fixture "$fp" >/dev/null''', k59)
 rep('''echo "== rollback"''', open(f"{here}/k59-after.sh").read().replace("@TMP@", tmp).replace("@HERE@", here)
     + f'''"${{psql[@]}}" -f "{v6}/rollback-v6.sql" >/dev/null
@@ -93,6 +95,6 @@ for l in got:
         i += 1
 assert i == len(sealed), f"sealed line {i} missing: {sealed[i]!r}"
 PY
-grep -E "^ok  (follow-up v6|PRE|REC|E2|between|a write|flush|probe|A-R4|rollback-v6|wrapped|after)" "$tmp/out.txt"
+grep -E "^ok  (follow-up v6|G-R2|PRE|REC|E2|between|a write|flush|probe|A-R4|rollback-v6|wrapped|after)" "$tmp/out.txt"
 echo "ok  every line of the sealed receipt rebaseline-pg$v.txt appears in order ($(grep -c '^ok' "$tmp/out.txt") ok lines in all)"
 echo "A-R4 split test passed on PostgreSQL $v."

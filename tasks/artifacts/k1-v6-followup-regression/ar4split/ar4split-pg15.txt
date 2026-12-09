@@ -3,9 +3,10 @@ ok  PRE and REC without their 115 s limit (echo check) and as service_role: refu
 ok  A-R4 with an out-of-window Nov 21 stamp: refused, rolled back, nothing written
 ok  A-R4 when ready but with another fingerprint than the verified one: refused, nothing written
 ok  A-R4 when ready but a Nov 30 NST receipt landed after the consumed rows were built: refused (stale)
+ok  G-R2 connector form at D* Dec 10 on the ready/clean fixture: readiness ready, inputs clean, the fingerprint PRE is given; two line rows per game added: check_gr2c says GO exit 0
 ok  PRE: pending snapshot (clean, this fingerprint, -infinity), no row; readback PRE_OK
 ok  between the calls: E2's path is never served the pending snapshot
-ok  a write between the calls (wgo_skater_stats, counted): REC refused (inputs_moved), readback DIFFERS (rerun PRE), no row
+ok  a write between the calls (wgo_skater_stats, counted): REC refused (inputs_moved), readback RERUN_PRE (exit 4), no row
 ok  a write between the calls (an update-games audit row after D*): REC refused (inputs_moved), no row
 ok  PRE older than 2 h: REC refused (pre_stale), PRE's state stands (readback NOT_RECORDED), no row
 ok  REC for another D* or another fingerprint than PRE's: refused (no_pre), nothing written
@@ -20,6 +21,6 @@ ok  flush lag: once that write is flushed the readback says DIFFERS and both wra
 ok  probe: the timing read runs read-only as postgres; its checker says FITS here (5.0 ms) and STOP (exit 2) above 57.5 s
 ok  rollback-v6 before the A-R7 rollback
 ok  after rollback Nov 19 -> Dec 10 is invalid_scope again (shipped 14-day rule)
-ok  every line of the sealed receipt rebaseline-pg15.txt appears in order (65 ok lines in all)
+ok  every line of the sealed receipt rebaseline-pg15.txt appears in order (66 ok lines in all)
 A-R4 split test passed on PostgreSQL 15.
 exit 0

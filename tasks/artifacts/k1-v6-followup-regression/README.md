@@ -42,6 +42,10 @@ See `V6-DECISION-NOTES.md`.
   - Contents: the forms' builder, the readback and its checker, the input-check timing probe and its checker, and the rehearsal (`ar4split-test.sh` with `k59-cases.sh` and `k59-after.sh`).
   - Receipts: PG15 and PG17 both PASS.
   - See `ar4split/README.md`.
+- **`gr2connector/`: G-R2, the A-R4 gate, as one connector statement (K-61).**
+  - It keeps the sealed psql kit's seven statements byte for byte, with a 115 s echo check, and `check_gr2c.py` runs `check_gr1`'s gate.
+  - Proof: `gr2c-pg15/17.txt` PASS, value for value equal to the kit.
+- **`ar4split/SATURDAY-A-R4-RUN-SHEET.md`:** Saturday's rows: G-R2, then at most 3 PRE+REC pairs, then a RECORDED readback at least 60 s after REC before A-R5. The timing probe is `INPUT-CHECK-TIMING-2026-12-11.sql`.
 - **`ar4connector/`:** the single-call variant (K-57). Superseded by `ar4split/`; kept as evidence.
 - **`ar7form/`: A-R7, retiring the one-time re-baseline.**
   - It runs rollback-v6 and the sealed step-4 rollback, then deletes ledger rows 20261212090000 and 20261207090000.
