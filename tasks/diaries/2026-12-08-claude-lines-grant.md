@@ -145,7 +145,11 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
   stall 5 min / conns > 80% max_connections / pg_net queue > 50 / client query > 30 s / lock waiters 2 ticks.
   Install refuses without pg_read_all_stats (counts read 0 without it) or beside a full-replay install.
 - 72/72 on PG15.19 + PG17.11 (every stop alone, boundaries, refusals). Tick md5 ff45d663… (9,929 chars).
-  RUN-SHEET-BATCH1.md; batch-1 SHA256SUMS dd11cec8…. Numbers pending Chef's CHECK-1 headroom read.
+  RUN-SHEET-BATCH1.md b324418f…; batch-1 SHA256SUMS f763070c… (22 files). Numbers pending Chef's CHECK-1 read.
+- Advisor checks: pick rule 6 (no team-page fallback when listed alone: each picked team's newest in-window row was
+  b_history at 04:07Z, so a later projection exists; picks unchanged, expected S = 5); audit job_name confirmed
+  exact (/api/v1/db/update-line-sources, /api/v1/db/update-lines-ccc via withCronJobAudit jobName, 40e8ce1d9).
+- Next: report to Chef; then wait for Chef's vet / CHECK-1 (thresholds may need regenerating + re-rehearsal).
 - Gotchas: teams.abbreviation is char(3); a plpgsql record var named r clashes with a subquery alias r; build a
   template cluster once and rehearse on copies (each rehearsal needs a fresh one).
 
