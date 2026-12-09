@@ -118,8 +118,17 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
   rehearse.py 44/44, rehearse_scope 32/32, perf pass (parity 293) on PG15.19 + PG17.11. SUMS 59fa861d… (25 files), APPROVAL fd69df3e…, P3-TRACE 0b114721….
 - Gotcha: rehearse.py and rehearse_scope.py each need a fresh cluster (shared stand-in tables).
 
+## Replay go (Dec 9 ~04:30Z, offline only)
+- Chef vetted SUMS 59fa861d + trace; TJ yes: (b) scope bc at/after 15:00Z Dec 9, Chef runs
+  (record: evidence chef/lines-replay-20261209/TJ-YES-REPLAY-B.md). Chef: no SQL changes from now on.
+- Added (additive, sql/ and APPROVAL untouched): harness/rehearse_p3_reset.py (counter-backwards stop via
+  pg_stat_reset and via unclean restart) 21/21 on PG15.19 + PG17.11; harness/perf_status.py: 20-status = 294 seq
+  scans of tweet_projection_reports (no created_at index), 10.3 s PG15 / 8.7 s PG17 at 120k rows (246 MB) vs its 20 s
+  timeout; prod size unread (Nov 25 season-window read: 6,597 rows). RUN-SHEET-20261209.md f75dfc54….
+- SUMS 3c0ad456… (32 files). Gotchas: pg_ctl start needs LC_ALL=C; preflight lines_writing needs a recent projection row.
+
 ## Blockers / approvals
-- Pending Chef: can the connector run a write? (else TJ runs 10-grant in the Supabase SQL editor as postgres).
+- None for me. Install, status reads and stop are Chef's under TJ's yes; 91/92 need their own yes.
 - Pending Chef: repo follow-up owner (migration recording the grant; alias files ship Friday).
 
 ## Gotchas
