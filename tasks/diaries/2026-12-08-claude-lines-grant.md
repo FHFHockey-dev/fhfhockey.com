@@ -210,6 +210,19 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - Without-grant run applies nothing (90-rollback refuses on the pre-grant ACL) and checks {postgres=X/postgres}.
 - ROUTE-FLAGS.json values are inferred; Chef confirms from the Vercel env read before the first real run.
 - batch-1 SUMS 38bc2b81 (41 files); parent 9ed17e07 32/32.
+- Advisor pass, then v2 (same day): the selftest drives the WHOLE path on synthetic rows for the 5 PICK items with a stub
+  handler (load, handler import with the network denied, authenticator login + role membership, 10-grant ACL, preflight,
+  install, ticks to done, 20-status, receipt == handler writes, simulation ledger found for all 5). That found a loader
+  bug (keys absent from some rows loaded as null, not the default), now grouped per key set. Also:
+  - item ids read from PICK.json at run time (no production id in the repo);
+  - 17 closure switches from an esbuild metafile (117 files), including the forgeEnv STARTER_BOARD_* reads;
+  - NODE_ENV=production (lineSourceProcessing.ts:582 skips the alias email under test), env -i;
+  - PostgREST max rows 1000 / extra search path (Supabase defaults; confirm);
+  - t.co denied; NHL pbp/htmlreport from route-inputs/nhl/ or 404;
+  - load must not hit existing rows; clock skew recorded.
+- ROUTE-FLAGS.json needs "confirmed": true (Chef) before a real run. Optional 4th input: the public NHL PP files for the
+  touched games (else official PP evidence is null where production reads it, including the Dec 6 item games).
+- batch-1 SUMS bde7735a (43 files); parent 9ed17e07 32/32.
 - Gotcha: Next's ProcessEnv type requires NODE_ENV; type env params as Record<string, string | undefined>.
 
 ## Blockers / approvals

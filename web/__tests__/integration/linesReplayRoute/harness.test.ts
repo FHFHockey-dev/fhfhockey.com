@@ -7,12 +7,17 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
-  BATCH1_ITEMS, PINNED_POSTGREST_SHA256, ROUTE_INPUTS_FILE, checkRequirements, createNetworkDeniedFetch, diffCounts,
-  loadRouteInputs, loadRowsSql, refusal, replayRequest, routeStubs, signJwt, startRestProxy,
+  PINNED_POSTGREST_SHA256, ROUTE_FLAG_NAMES, ROUTE_INPUTS_FILE, checkRequirements, createNetworkDeniedFetch, diffCounts, loadBatch1Items,
+  loadRouteInputs, loadRowsSql, postgrestSettings, refusal, replayRequest, routeStubs, selftestInputs, signJwt, startRestProxy,
+  type Batch1Item,
 } from "./harness";
 
 const SYNTHETIC = path.join(__dirname, "fixtures", "synthetic-route-inputs");
 const scratch = mkdtempSync(path.join(os.tmpdir(), "lines-route-harness-"));
+/** Made-up items in PICK.json's shape (the real ones live only in the sealed packet). */
+const ITEMS: Batch1Item[] = [1, 2, 3, 4, 5].map((n) => ({ tbl: n % 2 ? "lines_ccc_ifttt_events" : "line_source_ifttt_events",
+  id: `00000000-0000-4000-8000-00000000010${n}`, tweetId: `100000000000000010${n}`, src: n % 2 ? "cccmiddleton" : "selftestsrc",
+  team: 900 + n, reportDate: "2026-12-06", gameId: n === 2 ? 2026099902 : null, receivedAt: `2026-12-06T0${n}:00:00+00:00` }));
 
 function writeInputs(dir: string, mutate: (inputs: any) => void) {
   mkdirSync(dir, { recursive: true });
@@ -41,7 +46,9 @@ describe("route inputs", () => {
     const other = writeInputs(path.join(scratch, "other"), (x) => { delete x.synthetic; x.commit = "deadbeef"; });
     const error = (() => { try { loadRouteInputs(other); return ""; } catch (e: any) { return e.message; } })();
     expect(error).toMatch(/commit deadbeef is not 40e8ce1d9/);
-    for (const item of BATCH1_ITEMS) expect(error).toContain(`item ${item.id}`);
+    expect(error).toMatch(/the five items are unknown/);
+    const withItems = (() => { try { loadRouteInputs(other, { items: ITEMS }); return ""; } catch (e: any) { return e.message; } })();
+    for (const item of ITEMS) expect(withItems).toContain(`item ${item.id}`);
   });
 
   it("accepts the connector's row shape [{ route_inputs }]", () => {
@@ -72,6 +79,48 @@ describe("requirements and refusal", () => {
   });
 });
 
+describe("flags and items", () => {
+  const flagsFile = (body: unknown) => { const f = path.join(scratch, `flags-${Math.random()}.json`); writeFileSync(f, JSON.stringify(body)); return f; };
+  const values = Object.fromEntries(ROUTE_FLAG_NAMES.map((n) => [n, null]));
+
+  it("refuses unconfirmed flags for a real run but accepts them for the selftest", () => {
+    const f = flagsFile({ status: "inferred", values });
+    expect(checkRequirements({ LINES_REPLAY_FLAGS: f }).find((r) => r.name === "LINES_REPLAY_FLAGS")!.detail).toMatch(/not confirmed/);
+    expect(checkRequirements({ LINES_REPLAY_FLAGS: f }, { allowSynthetic: true }).find((r) => r.name === "LINES_REPLAY_FLAGS")!.ok).toBe(true);
+    expect(checkRequirements({ LINES_REPLAY_FLAGS: flagsFile({ confirmed: true, values }) }).find((r) => r.name === "LINES_REPLAY_FLAGS")!.ok).toBe(true);
+    const partial = flagsFile({ confirmed: true, values: { TWEET_CLAIMS_MODE: null } });
+    expect(checkRequirements({ LINES_REPLAY_FLAGS: partial }).find((r) => r.name === "LINES_REPLAY_FLAGS")!.detail).toMatch(/lacks TWEET_PIPELINE_INTERPRETATION_ENABLED/);
+  });
+
+  it("uses Supabase's PostgREST defaults unless the flag file says otherwise", () => {
+    expect(postgrestSettings({})).toEqual({ dbSchemas: "public", dbExtraSearchPath: "public, extensions", dbMaxRows: 1000 });
+    expect(postgrestSettings({ postgrest: { db_max_rows: null } }).dbMaxRows).toBeNull();
+  });
+
+  it("reads the five items from the packet's PICK.json and refuses any other count", () => {
+    const dir = path.join(scratch, "b1");
+    mkdirSync(path.join(dir, "inputs"), { recursive: true });
+    const pick = ITEMS.map((i) => ({ tbl: i.tbl, id: i.id, tweet_id: i.tweetId, src: i.src, team: i.team, report_date: i.reportDate, game_id: i.gameId, received_at: i.receivedAt }));
+    writeFileSync(path.join(dir, "inputs", "PICK.json"), JSON.stringify({ chosen_in_send_order: pick }));
+    expect(loadBatch1Items(dir)).toEqual(ITEMS);
+    writeFileSync(path.join(dir, "inputs", "PICK.json"), JSON.stringify({ chosen_in_send_order: pick.slice(0, 4) }));
+    expect(() => loadBatch1Items(dir)).toThrow(/4 items, not 5/);
+  });
+
+  it("gives each item the shape the install accepts in the selftest rows", () => {
+    const rows = selftestInputs(loadRouteInputs(SYNTHETIC, { allowSynthetic: true }), ITEMS).rows as any;
+    for (const item of ITEMS) {
+      const events = item.tbl === "lines_ccc_ifttt_events" ? rows.lines_ccc_ifttt_events : rows.line_source_ifttt_events;
+      expect(events.filter((e: any) => e.id === item.id && e.tweet_id === item.tweetId && e.processing_status === "failed")).toHaveLength(1);
+      expect(rows.tweet_pipeline_jobs.find((j: any) => j.job_key === `ingest:${item.tbl}:${item.id}`)).toMatchObject({ status: "failed", attempts: 8, failure_stage: "projection_storage" });
+      expect(rows.tweet_projection_reports.some((r: any) => r.team_id === item.team && r.report_date > item.reportDate)).toBe(true);
+      expect(rows.teams.some((t: any) => t.id === item.team)).toBe(true);
+    }
+    expect(rows.games.some((g: any) => g.id === 2026099902)).toBe(true);
+    expect(JSON.stringify(rows)).not.toMatch(/2129\d{15}/);
+  });
+});
+
 describe("local JWTs", () => {
   it("signs HS256 tokens PostgREST can verify with the same secret", () => {
     const token = signJwt({ role: "service_role" }, "s3cret");
@@ -96,8 +145,24 @@ describe("network-denied fetch", () => {
     expect((await conflict.json()).stubbed).toBe(true);
     await expect(denied("https://fyhftlxokyjtpndbkfse.supabase.co/rest/v1/teams")).rejects.toThrow(/network denied/);
     await expect(denied("https://api.nhle.com/stats/rest/en/season")).rejects.toThrow(/network denied/);
-    expect(calls.map((c) => c.stub)).toEqual(["oembed", "nhl-gamecenter", "conflict-review"]);
-    expect(refused).toHaveLength(2);
+    const alias = await denied("https://fhfhockey.com/api/v1/db/send-player-name-alias-review", { method: "POST" });
+    expect(alias.status).toBe(200);
+    expect((await denied("https://api-web.nhle.com/v1/gamecenter/2026099901/play-by-play")).status).toBe(404);
+    expect((await denied("https://www.nhl.com/scores/htmlreports/20262027/PL099901.HTM")).status).toBe(404);
+    await expect(denied("https://t.co/abc123")).rejects.toThrow(/network denied/);
+    expect(calls.map((c) => `${c.stub}:${c.status}`)).toEqual(["oembed:200", "nhl-landing:200", "conflict-review:200", "alias-review-email:200",
+      "nhl-play-by-play:404", "nhl-htmlreport:404"]);
+    expect(refused).toHaveLength(3);
+  });
+
+  it("serves public NHL files from <route inputs>/nhl/ when present", async () => {
+    const dir = path.join(scratch, "nhl-fixtures");
+    mkdirSync(path.join(dir, "nhl"), { recursive: true });
+    writeFileSync(path.join(dir, "nhl", "2026099901-play-by-play.json"), JSON.stringify({ plays: [{ eventId: 1 }] }));
+    writeFileSync(path.join(dir, "nhl", "PL099901.HTM"), "<html>report</html>");
+    const { fetch: denied } = createNetworkDeniedFetch("http://127.0.0.1:1", routeStubs(inputs, dir));
+    expect((await (await denied("https://api-web.nhle.com/v1/gamecenter/2026099901/play-by-play")).json()).plays).toHaveLength(1);
+    expect(await (await denied("https://www.nhl.com/scores/htmlreports/20262027/PL099901.HTM")).text()).toBe("<html>report</html>");
   });
 });
 
@@ -128,10 +193,10 @@ describe("loader and request shaping", () => {
 
   it("turns the tick's logged request into the replay request the handler receives", () => {
     const { route, req } = replayRequest(
-      "https://fhfhockey.com/api/v1/db/update-lines-ccc?limit=1&reprocess=true&tweetId=2129447422820761944&sourceKey=cccmiddleton&sourceGroup=ccc&date=2026-12-06",
+      "https://fhfhockey.com/api/v1/db/update-lines-ccc?limit=1&reprocess=true&tweetId=1000000000000000101&sourceKey=cccmiddleton&sourceGroup=ccc&date=2026-12-06",
       { Authorization: "Bearer local", "Content-Type": "application/json" });
     expect(route).toBe("update-lines-ccc");
-    expect(req.query).toEqual({ limit: "1", reprocess: "true", tweetId: "2129447422820761944", sourceKey: "cccmiddleton", sourceGroup: "ccc", date: "2026-12-06" });
+    expect(req.query).toEqual({ limit: "1", reprocess: "true", tweetId: "1000000000000000101", sourceKey: "cccmiddleton", sourceGroup: "ccc", date: "2026-12-06" });
     expect(req.headers.authorization).toBe("Bearer local");
     expect(diffCounts({ tweet_projection_reports: 2 }, { tweet_projection_reports: 3 }).tweet_projection_reports).toBe(1);
   });

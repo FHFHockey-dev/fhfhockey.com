@@ -14,14 +14,16 @@ export const PINNED_POSTGREST_SHA256 = "daaba6a6356a3faee2fdccf229684f3d5a5b0054
 export const ROUTE_COMMIT = "40e8ce1d9";
 export const ROUTE_INPUTS_FILE = "READ-ROUTE-INPUTS.output.json";
 
-/** The five BATCH-1 items, in send order (batch-1/inputs/PICK.json). */
-export const BATCH1_ITEMS = [
-  { tbl: "lines_ccc_ifttt_events", id: "f05b06f3-0a02-49f7-9ab4-b17b569d3fde", tweetId: "2129447422820761944", team: 68 },
-  { tbl: "line_source_ifttt_events", id: "a2ed339a-1a49-4c1e-9432-274243dd5e97", tweetId: "2129597421357584854", team: 16 },
-  { tbl: "line_source_ifttt_events", id: "ce700156-0110-4d42-a1f2-4b4a4057e11d", tweetId: "2129604116049522845", team: 9 },
-  { tbl: "lines_ccc_ifttt_events", id: "3e3dac5d-445e-4518-b3d1-6875fca47285", tweetId: "2129604498096333112", team: 52 },
-  { tbl: "line_source_ifttt_events", id: "09dea318-2ec7-4ac5-bd61-0e20ddd06d60", tweetId: "2129602902893154566", team: 2 },
-] as const;
+export type Batch1Item = { tbl: string; id: string; tweetId: string; src: string; team: number; reportDate: string; gameId: number | null; receivedAt: string };
+
+/** The five BATCH-1 items, in send order, from the sealed packet (batch-1/inputs/PICK.json). No production id lives in this repository. */
+export function loadBatch1Items(batch1Dir: string): Batch1Item[] {
+  const pick = JSON.parse(readFileSync(path.join(batch1Dir, "inputs", "PICK.json"), "utf8"));
+  const items = (pick.chosen_in_send_order ?? []).map((x: any) => ({ tbl: x.tbl, id: x.id, tweetId: x.tweet_id, src: x.src, team: Number(x.team),
+    reportDate: x.report_date, gameId: x.game_id == null ? null : Number(x.game_id), receivedAt: x.received_at }));
+  if (items.length !== 5) throw new Error(`PICK.json lists ${items.length} items, not 5`);
+  return items;
+}
 
 /** Load order for the read's rows (parents before children). */
 export const LOAD_ORDER = [
@@ -61,7 +63,7 @@ export function sha256File(file: string): string {
  * Read and check the production read's output. Accepts the bare object or the connector's row shape
  * ([{ route_inputs: {...} }]). Refuses (throws) on anything that would make the run unfaithful.
  */
-export function loadRouteInputs(dir: string, opts: { allowSynthetic?: boolean } = {}): RouteInputs {
+export function loadRouteInputs(dir: string, opts: { allowSynthetic?: boolean; items?: Batch1Item[] } = {}): RouteInputs {
   const file = path.join(dir, ROUTE_INPUTS_FILE);
   if (!existsSync(file)) throw new Error(`route inputs missing: ${file}`);
   let parsed: any = JSON.parse(readFileSync(file, "utf8"));
@@ -81,7 +83,8 @@ export function loadRouteInputs(dir: string, opts: { allowSynthetic?: boolean } 
   }
   if (!inputs.synthetic) {
     const events = [...(inputs.rows.lines_ccc_ifttt_events ?? []), ...(inputs.rows.line_source_ifttt_events ?? [])];
-    for (const item of BATCH1_ITEMS) {
+    if (!opts.items) problems.push("the five items are unknown (LINES_REPLAY_BATCH1_DIR/inputs/PICK.json)");
+    for (const item of opts.items ?? []) {
       if (!events.some((row: any) => row.id === item.id && row.tweet_id === item.tweetId)) {
         problems.push(`item ${item.id} (${item.tweetId}) is not in the read's event rows`);
       }
@@ -107,11 +110,17 @@ export function checkRequirements(env: Record<string, string | undefined>, opts:
     const sha = sha256File(bin);
     req.push({ name: "POSTGREST_BIN", ok: sha === PINNED_POSTGREST_SHA256, detail: sha === PINNED_POSTGREST_SHA256 ? "pinned sha256 matches" : `sha256 ${sha} is not the pinned ${PINNED_POSTGREST_SHA256}` });
   }
+  let items: Batch1Item[] | undefined;
+  try {
+    items = env.LINES_REPLAY_BATCH1_DIR ? loadBatch1Items(env.LINES_REPLAY_BATCH1_DIR) : undefined;
+  } catch {
+    items = undefined;
+  }
   const dir = env.LINES_REPLAY_ROUTE_INPUTS;
   if (!dir) req.push({ name: "LINES_REPLAY_ROUTE_INPUTS", ok: false, detail: "not set (lines-replay-20261208/route-inputs/, outside the repo)" });
   else {
     try {
-      const inputs = loadRouteInputs(dir, opts);
+      const inputs = loadRouteInputs(dir, { ...opts, items });
       req.push({ name: "LINES_REPLAY_ROUTE_INPUTS", ok: true, detail: `${inputs.synthetic ? "synthetic" : "production"} inputs, frozen_now ${inputs.frozen_now}` });
     } catch (error: any) {
       req.push({ name: "LINES_REPLAY_ROUTE_INPUTS", ok: false, detail: error.message });
@@ -123,7 +132,7 @@ export function checkRequirements(env: Record<string, string | undefined>, opts:
   req.push({ name: "LINES_REPLAY_DB_SOCKET", ok: Boolean(sockFile && existsSync(sockFile)),
     detail: sockFile ? (existsSync(sockFile) ? `socket ${sockFile}` : `no socket at ${sockFile}`) : "LINES_REPLAY_DB_SOCKET and LINES_REPLAY_DB_PORT must name a disposable cluster's Unix socket" });
   const batch1 = env.LINES_REPLAY_BATCH1_DIR;
-  const needed = ["sql/00-preflight.sql", "sql/10-install.sql", "sql/20-status.sql", "SHA256SUMS"];
+  const needed = ["sql/00-preflight.sql", "sql/10-install.sql", "sql/20-status.sql", "inputs/PICK.json", "SHA256SUMS"];
   const absent = batch1 ? needed.filter((f) => !existsSync(path.join(batch1, f))) : needed;
   req.push({ name: "LINES_REPLAY_BATCH1_DIR", ok: Boolean(batch1) && absent.length === 0,
     detail: batch1 ? (absent.length ? `missing ${absent.join(", ")} under ${batch1}` : batch1) : "not set (lines-replay-20261208/batch-1/)" });
@@ -139,8 +148,12 @@ export function checkRequirements(env: Record<string, string | undefined>, opts:
     try {
       const parsed = JSON.parse(readFileSync(flags, "utf8"));
       const missing = ROUTE_FLAG_NAMES.filter((name) => !(name in (parsed.values ?? {})));
-      flagOk = missing.length === 0;
-      flagDetail = flagOk ? `${flags} (${parsed.status ?? "no status"})` : `${flags} lacks ${missing.join(", ")}`;
+      // A real run uses production's values, so it needs them confirmed; the selftest only needs the file to parse.
+      const unconfirmed = !opts.allowSynthetic && parsed.confirmed !== true;
+      flagOk = missing.length === 0 && !unconfirmed;
+      flagDetail = missing.length ? `${flags} lacks ${missing.join(", ")}`
+        : unconfirmed ? `${flags} is not confirmed against production's env ("confirmed": true): ${parsed.status ?? "no status"}`
+        : `${flags} (${parsed.status ?? "no status"})`;
     } catch (error: any) {
       flagDetail = `${flags}: ${error.message}`;
     }
@@ -149,11 +162,25 @@ export function checkRequirements(env: Record<string, string | undefined>, opts:
   return req;
 }
 
-/** The pipeline flags the trace found on the replay path; values come from LINES_REPLAY_FLAGS (null = unset). */
+/**
+ * Every behaviour switch the two handlers' import closure reads at 40e8ce1d9 (esbuild metafile of both entry points, then
+ * every process.env and forgeEnv read in those 117 files). Values come from LINES_REPLAY_FLAGS; null means unset.
+ */
 export const ROUTE_FLAG_NAMES = [
-  "TWEET_PIPELINE_INTERPRETATION_ENABLED", "TWEET_PIPELINE_PUBLISHING_ENABLED", "TWEET_CLAIMS_MODE", "LINES_OBSERVATIONS_ENABLED",
-  "LINES_ENTRY_SERVING_ENABLED", "LINES_PP_CARRY_FORWARD_ENABLED", "STARTER_BOARD_CAPTURE_ENABLED", "START_CHART_GAME_REVISIONS",
+  "TWEET_PIPELINE_INTERPRETATION_ENABLED", "TWEET_PIPELINE_PUBLISHING_ENABLED", "TWEET_CLAIMS_MODE", "TWEET_CLAIMS_EVALUATION_ID",
+  "TWEET_CLAIMS_EVALUATION_START_AT", "TWEET_CLAIMS_EVALUATION_END_AT", "TWEET_CLAIMS_EVALUATION_MAX_SAMPLES",
+  "LINES_OBSERVATIONS_ENABLED", "LINES_ENTRY_SERVING_ENABLED", "LINES_PP_CARRY_FORWARD_ENABLED", "START_CHART_GAME_REVISIONS",
+  "STARTER_BOARD_CAPTURE_ENABLED", "STARTER_BOARD_COMPUTE_ENABLED", "STARTER_BOARD_SERVING_ENABLED", "STARTER_BOARD_CHALLENGER_ENABLED",
+  "STARTER_BOARD_SCHEDULER_ENABLED", "STARTER_BOARD_CANARY_GAME_IDS",
 ] as const;
+
+/** PostgREST settings that change what the handlers read; Supabase's defaults unless LINES_REPLAY_FLAGS says otherwise. */
+export type PostgrestSettings = { dbSchemas: string; dbExtraSearchPath: string; dbMaxRows: number | null };
+export function postgrestSettings(flags: any): PostgrestSettings {
+  const p = flags?.postgrest ?? {};
+  return { dbSchemas: p.db_schemas ?? "public", dbExtraSearchPath: p.db_extra_search_path ?? "public, extensions",
+    dbMaxRows: p.db_max_rows === null ? null : Number(p.db_max_rows ?? 1000) };
+}
 
 export function refusal(requirements: Requirement[]): string | null {
   const missing = requirements.filter((r) => !r.ok);
@@ -202,13 +229,16 @@ export async function startRestProxy(upstreamPort: number): Promise<{ port: numb
 }
 
 /** Start the pinned PostgREST against the disposable cluster's Unix socket; resolves once it answers. */
-export async function startPostgrest(args: { bin: string; socketDir: string; dbPort: string; jwtSecret: string; serverPort: number }): Promise<ChildProcess> {
+export async function startPostgrest(args: { bin: string; socketDir: string; dbPort: string; jwtSecret: string; serverPort: number;
+  settings: PostgrestSettings }): Promise<ChildProcess> {
   if (sha256File(args.bin) !== PINNED_POSTGREST_SHA256) throw new Error("POSTGREST_BIN is not the pinned binary");
   const child = spawn(args.bin, [], {
     env: {
       PATH: process.env.PATH ?? "",
       PGRST_DB_URI: `postgres://authenticator@/postgres?host=${encodeURIComponent(args.socketDir)}&port=${args.dbPort}`,
-      PGRST_DB_SCHEMAS: "public",
+      PGRST_DB_SCHEMAS: args.settings.dbSchemas,
+      PGRST_DB_EXTRA_SEARCH_PATH: args.settings.dbExtraSearchPath,
+      ...(args.settings.dbMaxRows == null ? {} : { PGRST_DB_MAX_ROWS: String(args.settings.dbMaxRows) }),
       PGRST_DB_ANON_ROLE: "anon",
       PGRST_JWT_SECRET: args.jwtSecret,
       PGRST_SERVER_HOST: "127.0.0.1",
@@ -234,7 +264,7 @@ export async function startPostgrest(args: { bin: string; socketDir: string; dbP
 
 const realFetch: typeof fetch = globalThis.fetch.bind(globalThis);
 
-export type StubbedCall = { url: string; method: string; stub: string };
+export type StubbedCall = { url: string; method: string; stub: string; status: number };
 export type FetchStub = { name: string; match: (url: URL, init?: RequestInit) => boolean; respond: (url: URL, init?: RequestInit) => Response | Promise<Response> };
 
 /**
@@ -251,8 +281,9 @@ export function createNetworkDeniedFetch(allowedOrigin: string, stubs: FetchStub
     const stub = stubs.find((s) => s.match(url, init));
     const method = (init?.method ?? (typeof input === "object" && "method" in input ? (input as Request).method : "GET")).toUpperCase();
     if (stub) {
-      calls.push({ url: url.href, method, stub: stub.name });
-      return stub.respond(url, init);
+      const response = await stub.respond(url, init);
+      calls.push({ url: url.href, method, stub: stub.name, status: response.status });
+      return response;
     }
     denied.push(url.href);
     throw new Error(`network denied: ${method} ${url.href}`);
@@ -260,11 +291,21 @@ export function createNetworkDeniedFetch(allowedOrigin: string, stubs: FetchStub
   return { fetch: fn, calls, denied };
 }
 
-/** The stubs the trace found reachable (ROUTE-HARNESS-PLAN.md). Fixtures come from the loaded rows, never the network. */
-export function routeStubs(inputs: RouteInputs): FetchStub[] {
+/**
+ * The external calls the trace found reachable (ROUTE-HARNESS-PLAN.md), answered offline. Fixtures come from the loaded rows
+ * or from <route inputs>/nhl/ when present (public NHL files for the window games, if the yes includes fetching them);
+ * without one, play-by-play and the HTML report answer 404, which the deployed code treats as "official evidence
+ * unavailable" (officialPowerPlay.ts readOfficialPowerPlayEvidence). t.co is deliberately absent: a call fails the run.
+ */
+export function routeStubs(inputs: RouteInputs, fixtureDir?: string): FetchStub[] {
   const events = [...(inputs.rows.lines_ccc_ifttt_events ?? []), ...(inputs.rows.line_source_ifttt_events ?? [])] as any[];
   const games = (inputs.rows.games ?? []) as any[];
+  const states = (inputs.rows.line_game_state_observations ?? []) as any[];
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const fixture = (name: string) => {
+    const file = fixtureDir ? path.join(fixtureDir, "nhl", name) : "";
+    return file && existsSync(file) ? readFileSync(file, "utf8") : null;
+  };
   return [
     {
       name: "oembed",
@@ -281,35 +322,90 @@ export function routeStubs(inputs: RouteInputs): FetchStub[] {
       },
     },
     {
-      name: "t.co",
-      match: (url) => url.hostname === "t.co",
-      respond: () => new Response(null, { status: 404 }),
-    },
-    {
-      name: "nhl-gamecenter",
-      match: (url) => url.hostname === "api-web.nhle.com" && /^\/v1\/gamecenter\/\d+\/(landing|play-by-play)$/.test(url.pathname),
+      name: "nhl-landing",
+      match: (url) => url.hostname === "api-web.nhle.com" && /^\/v1\/gamecenter\/\d+\/landing$/.test(url.pathname),
       respond: (url) => {
         const id = Number(url.pathname.split("/")[3]);
+        const stored = fixture(`${id}-landing.json`);
+        if (stored) return new Response(stored, { status: 200, headers: { "content-type": "application/json" } });
         const game = games.find((g) => Number(g.id) === id);
         if (!game) return json({ message: "unknown game" }, 404);
-        const start = game.startTime ? new Date(game.startTime) : null;
-        const now = new Date();
-        const gameState = start && start.getTime() > now.getTime() ? "FUT" : "OFF";
+        // No fixture: a terminal stored state stays final; otherwise the state follows the schedule (FUT before the start,
+        // LIVE for 3.5 h, then OFF). Recorded per call, so a reader can see which games got a derived state.
+        const latest = states.filter((s) => Number(s.game_id) === id).sort((a, b) => String(b.observed_at).localeCompare(String(a.observed_at)))[0];
+        const start = game.startTime ? new Date(game.startTime).getTime() : NaN;
+        const now = Date.now();
+        const gameState = (latest?.payload?.phase ?? latest?.phase) === "final" ? "OFF" : !(start <= now) ? "FUT" : now - start < 3.5 * 3600_000 ? "LIVE" : "OFF";
         return json({ id, gameDate: game.date, startTimeUTC: game.startTime, gameState, gameScheduleState: "OK",
-          homeTeam: { id: game.homeTeamId }, awayTeam: { id: game.awayTeamId }, plays: [] });
+          homeTeam: { id: game.homeTeamId }, awayTeam: { id: game.awayTeamId } });
+      },
+    },
+    {
+      name: "nhl-play-by-play",
+      match: (url) => url.hostname === "api-web.nhle.com" && /^\/v1\/gamecenter\/\d+\/play-by-play$/.test(url.pathname),
+      respond: (url) => {
+        const stored = fixture(`${url.pathname.split("/")[3]}-play-by-play.json`);
+        return stored ? new Response(stored, { status: 200, headers: { "content-type": "application/json" } }) : json({ message: "no fixture" }, 404);
       },
     },
     {
       name: "nhl-htmlreport",
       match: (url) => url.hostname === "www.nhl.com" && url.pathname.startsWith("/scores/htmlreports/"),
-      respond: () => new Response("", { status: 404 }),
+      respond: (url) => {
+        const stored = fixture(path.basename(url.pathname));
+        return stored ? new Response(stored, { status: 200, headers: { "content-type": "text/html" } }) : new Response("", { status: 404 });
+      },
     },
     {
       name: "conflict-review",
       match: (url, init) => url.pathname === "/api/v1/player-forecasts/send-conflict-review" && (init?.method ?? "GET").toUpperCase() === "POST",
       respond: () => json({ success: true, stubbed: true }),
     },
+    {
+      name: "alias-review-email",
+      match: (url, init) => url.pathname === "/api/v1/db/send-player-name-alias-review" && (init?.method ?? "GET").toUpperCase() === "POST",
+      respond: () => json({ success: true, stubbed: true }),
+    },
   ];
+}
+
+/**
+ * Selftest only: synthetic rows that give the five PICK items the shape the install accepts (event, failed ingest job at
+ * attempt 8, an accepted team snapshot, the team page moved on to a later date), on top of the synthetic fixture.
+ * Every text is made up; ids and teams are the sealed packet's, read at run time.
+ */
+export function selftestInputs(base: RouteInputs, items: Batch1Item[]): RouteInputs {
+  const rows: Record<string, Record<string, unknown>[]> = {};
+  for (const table of LOAD_ORDER) rows[table] = [...(base.rows[table] ?? [])];
+  const season = Number((rows.seasons[0] as any)?.id ?? 20262027);
+  for (const item of items) {
+    if (!rows.teams.some((t: any) => Number(t.id) === item.team)) rows.teams.push({ id: item.team, name: `Selftest team ${item.team}`, abbreviation: `S${item.team}` });
+    if (item.gameId != null && !rows.games.some((g: any) => Number(g.id) === item.gameId)) {
+      rows.games.push({ id: item.gameId, date: item.reportDate, seasonId: season, homeTeamId: item.team, awayTeamId: 902,
+        startTime: `${item.reportDate}T23:00:00+00:00`, type: 2 });
+    }
+    const text = `SELFTEST synthetic lines text for ${item.tweetId}`;
+    if (item.tbl === "line_source_ifttt_events") {
+      rows.line_source_ifttt_events.push({ id: item.id, source_group: "selftest", source_key: item.src, source_account: "Selftest", tweet_id: item.tweetId,
+        text, processing_status: "failed", received_at: item.receivedAt });
+      rows.line_source_snapshots.push({ capture_key: `selftest:${item.tweetId}:${item.team}`, source_group: "selftest", source_key: item.src,
+        source_account: "Selftest", source: "selftest", snapshot_date: item.reportDate, observed_at: item.receivedAt, tweet_posted_at: item.receivedAt,
+        game_id: item.gameId, team_id: item.team, team_abbreviation: `S${item.team}`, team_name: `Selftest team ${item.team}`, tweet_id: item.tweetId,
+        status: "observed", nhl_filter_status: "accepted" });
+    } else {
+      rows.lines_ccc_ifttt_events.push({ id: item.id, tweet_id: item.tweetId, text, processing_status: "failed", received_at: item.receivedAt });
+      rows.lines_ccc.push({ capture_key: `selftest:${item.tweetId}:${item.team}`, snapshot_date: item.reportDate, observed_at: item.receivedAt,
+        tweet_posted_at: item.receivedAt, game_id: item.gameId, team_id: item.team, team_abbreviation: `S${item.team}`,
+        team_name: `Selftest team ${item.team}`, tweet_id: item.tweetId, status: "observed", nhl_filter_status: "accepted" });
+    }
+    rows.tweet_pipeline_jobs.push({ job_key: `ingest:${item.tbl}:${item.id}`, status: "failed", owner: "00000000-0000-4000-8000-0000000000aa",
+      attempts: 8, failure_stage: "projection_storage", next_attempt_at: item.receivedAt, updated_at: item.receivedAt });
+    rows.tweet_projection_reports.push({ report_key: `selftest-history:${item.team}`, team_id: item.team, report_date: "2026-12-07",
+      received_at: "2026-12-07T12:00:00+00:00", interpretation_version: "selftest", payload: { provenance: { relayTweetId: `selftest-later-${item.team}` } } });
+  }
+  const part_rows: Record<string, number> = { ...base.part_rows };
+  for (const table of LOAD_ORDER) part_rows[PART_FOR_TABLE[table]] = rows[table].length;
+  return { ...base, part_rows, rows };
 }
 
 /**
@@ -333,16 +429,22 @@ create temp table _route_inputs (ord int, tbl text, rows jsonb) on commit drop;
 create temp table _route_load_report (ord int, tbl text, given int, inserted int) on commit drop;
 ${values.length ? `insert into _route_inputs values\n${values.join(",\n")};` : ""}
 do $load$
-declare r record; cols text; n bigint; s record;
+declare r record; ks record; cols text; n bigint; total bigint; s record;
 begin
   for r in select * from _route_inputs order by ord loop
-    select string_agg(quote_ident(a.attname), ', ' order by a.attnum) into cols from pg_attribute a
-     where a.attrelid = ('public.' || quote_ident(r.tbl))::regclass and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''
-       and exists (select 1 from jsonb_array_elements(r.rows) e where e ? a.attname);
-    execute format('insert into public.%I (%s) overriding system value select %s from jsonb_populate_recordset(null::public.%I, $1) on conflict do nothing',
-                   r.tbl, cols, cols, r.tbl) using r.rows;
-    get diagnostics n = row_count;
-    insert into _route_load_report values (r.ord, r.tbl, jsonb_array_length(r.rows), n);
+    total := 0;
+    -- One insert per distinct key set, so a key a row leaves out takes the column default rather than null.
+    for ks in select distinct (select array_agg(k order by k) from jsonb_object_keys(e) k) as keys from jsonb_array_elements(r.rows) e loop
+      select string_agg(quote_ident(a.attname), ', ' order by a.attnum) into cols from pg_attribute a
+       where a.attrelid = ('public.' || quote_ident(r.tbl))::regclass and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''
+         and a.attname = any(ks.keys);
+      execute format('insert into public.%I (%s) overriding system value select %s from jsonb_populate_recordset(null::public.%I, '
+                     || '(select jsonb_agg(e) from jsonb_array_elements($1) e where (select array_agg(k order by k) from jsonb_object_keys(e) k) = $2)) on conflict do nothing',
+                     r.tbl, cols, cols, r.tbl) using r.rows, ks.keys;
+      get diagnostics n = row_count;
+      total := total + n;
+    end loop;
+    insert into _route_load_report values (r.ord, r.tbl, jsonb_array_length(r.rows), total);
     for s in select a.attname, pg_get_serial_sequence('public.' || quote_ident(r.tbl), a.attname) as seq from pg_attribute a
               where a.attrelid = ('public.' || quote_ident(r.tbl))::regclass and a.attnum > 0 and not a.attisdropped loop
       if s.seq is not null then

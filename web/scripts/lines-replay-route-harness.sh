@@ -8,8 +8,9 @@
 #        <lines-grant-20261208 dir> <lines-replay-20261208/batch-1 dir> [--selftest]
 #   env: POSTGREST_BIN (pinned PostgREST v12.0.2), LINES_REPLAY_ROUTE_INPUTS (lines-replay-20261208/route-inputs/),
 #        ROUTE_COMMIT (default 40e8ce1d9; "worktree" runs this checkout's web/ as is), PG_MAJOR (default 15)
-# --selftest loads the synthetic fixture, imports the handler modules with the network denied, and passes only if
-# POSTGREST_BIN is the one thing missing (no handler runs on synthetic inputs).
+# --selftest drives the whole path on synthetic rows (load, handler-module import with the network denied, grant, install,
+# ticks to done, status, receipt-vs-writes comparison) with a stub in place of the real handler, and passes only if
+# POSTGREST_BIN is the one input still missing.
 # Writes <scratch>/route-result-<commit>-<grant>.json per run. Exit 0 only if every run passed.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); web=$(dirname "$here"); repo=$(dirname "$web")
@@ -51,7 +52,8 @@ for g in $grants; do
     -o "-p $port -k $w/s -c listen_addresses='' -c timezone=UTC -c log_min_messages=warning" > /dev/null
   tag=$g; [ $selftest -eq 1 ] && tag=selftest
   result=$scratch/route-result-$commit-$tag.json
-  (cd "$tree" && env LINES_REPLAY_ROUTE=1 LINES_REPLAY_ROUTE_SELFTEST=$selftest LINES_REPLAY_GRANT=$g \
+  # env -i: no shell variable reaches the handlers; they see only what is set here and in the test.
+  (cd "$tree" && env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG=C LINES_REPLAY_ROUTE=1 LINES_REPLAY_ROUTE_SELFTEST=$selftest LINES_REPLAY_GRANT=$g \
       POSTGREST_BIN="${POSTGREST_BIN:-}" LINES_REPLAY_ROUTE_INPUTS="$inputs" \
       LINES_REPLAY_DB_SOCKET="$w/s" LINES_REPLAY_DB_PORT=$port LINES_REPLAY_BATCH1_DIR="$batch1" \
       LINES_REPLAY_GRANT_DIR="$grant/results/live/packet-v1" LINES_REPLAY_FLAGS="$batch1/inputs/ROUTE-FLAGS.json" \
