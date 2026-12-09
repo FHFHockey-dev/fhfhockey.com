@@ -1,0 +1,10 @@
+-- K1 A-R7 verify: read only, one SELECT. Decide with check_ar7_verify.py.
+begin transaction isolation level repeatable read read only;
+set local lock_timeout = '2s';
+set local statement_timeout = '30s';
+set local search_path = pg_catalog;
+select current_setting('transaction_read_only') as ro,
+  (select coalesce(pg_catalog.array_agg(m.version::text order by m.version::text), '{}'::text[]) from supabase_migrations.schema_migrations as m where m.version::text in ('20261201150000', '20261207100000', '20261207090000', '20261205130000', '20261212090000')) as ledger,
+  (select pg_catalog.md5(pg_catalog.pg_get_functiondef(p.oid)) from pg_catalog.pg_proc as p where p.oid = pg_catalog.to_regprocedure('public.read_rankings_publication_readiness(integer,date,date)')) as readiness_md5,
+  (pg_catalog.to_regclass('public.ranking_readiness_rebaseline') is null and pg_catalog.to_regclass('public.ranking_readiness_rebaseline_holds') is null and pg_catalog.to_regclass('public.k1_rebaseline_check_snapshot') is null and pg_catalog.to_regprocedure('public.read_k1_rebaseline_input_check(date)') is null and pg_catalog.to_regprocedure('public.k1_rebaseline_hold_open(integer,date)') is null and pg_catalog.to_regprocedure('public.k1_rebaseline_record_hold()') is null and pg_catalog.to_regprocedure('public.k1_rebaseline_refuse_held_claim()') is null and pg_catalog.to_regprocedure('public.k1_input_check_compute(date)') is null and pg_catalog.to_regprocedure('public.k1_readiness_compute(integer,date,date)') is null and pg_catalog.to_regprocedure('public.k1_rebaseline_guard(integer,date,date)') is null and pg_catalog.to_regprocedure('public.k1_rebaseline_snapshot(integer,date,date)') is null) as rebaseline_objects_absent,
+  (pg_catalog.to_regclass('public.ranking_pair_stages') is not null and pg_catalog.to_regclass('public.ranking_pair_stage_receipts') is not null and pg_catalog.to_regclass('public.rolling_rewrite_ledger') is not null and pg_catalog.to_regprocedure('public.rolling_writer_header(text)') is not null and pg_catalog.to_regprocedure('public.rolling_writer_is_receipt_bearing()') is not null) as steps_2_3_objects_present;

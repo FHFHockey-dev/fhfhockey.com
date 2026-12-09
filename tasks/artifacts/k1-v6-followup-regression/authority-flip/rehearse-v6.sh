@@ -22,18 +22,24 @@ run_test() {
 fu="$here/../followup-v6"; mig=supabase/migrations/20261212090000_rankings_k1_input_check_rules.sql
 F=(python3 -I "$here/flip_authority.py" --repo "$out/tree")
 run_test baseline
-echo "--- today: pending-only add (refusals first)"
-"${F[@]}" --step 5 --add-from "$fu/DRAFT-AUTHORITY-ROW.json" --source "$fu/20261212090000_rankings_k1_input_check_rules.sql" \
-  --pending-only --applied-at 2026-12-10T14:30:00Z && exit 1 || true
-"${F[@]}" --step 5 --add-from "$fu/DRAFT-AUTHORITY-ROW.json" --source "$here/../followup-v5/20261212090000_rankings_k1_input_check_rules.sql" \
-  --pending-only && exit 1 || true
-[ ! -e "$out/tree/$mig" ] || { echo "a refusal wrote the file"; exit 1; }
-"${F[@]}" --step 5 --add-from "$fu/DRAFT-AUTHORITY-ROW.json" --source "$fu/20261212090000_rankings_k1_input_check_rules.sql" \
-  --pending-only | sed -n '1,4p'
-cmp "$fu/20261212090000_rankings_k1_input_check_rules.sql" "$out/tree/$mig" && echo "the v6 file in the tree is byte-equal"
-run_test "after-add"
-"${F[@]}" --step 5 --add-from "$fu/DRAFT-AUTHORITY-ROW.json" --source "$fu/20261212090000_rankings_k1_input_check_rules.sql" \
-  --pending-only && exit 1 || true
+if [ -e "$out/tree/$mig" ]; then
+  cmp "$fu/20261212090000_rankings_k1_input_check_rules.sql" "$out/tree/$mig" && echo "the v6 row and file are already committed at HEAD (c61bb102), byte-equal; today's add is done"
+  "${F[@]}" --step 5 --add-from "$fu/DRAFT-AUTHORITY-ROW.json" --source "$fu/20261212090000_rankings_k1_input_check_rules.sql" \
+    --pending-only && exit 1 || true
+else
+  echo "--- today: pending-only add (refusals first)"
+  "${F[@]}" --step 5 --add-from "$fu/DRAFT-AUTHORITY-ROW.json" --source "$fu/20261212090000_rankings_k1_input_check_rules.sql" \
+    --pending-only --applied-at 2026-12-10T14:30:00Z && exit 1 || true
+  "${F[@]}" --step 5 --add-from "$fu/DRAFT-AUTHORITY-ROW.json" --source "$here/../followup-v5/20261212090000_rankings_k1_input_check_rules.sql" \
+    --pending-only && exit 1 || true
+  [ ! -e "$out/tree/$mig" ] || { echo "a refusal wrote the file"; exit 1; }
+  "${F[@]}" --step 5 --add-from "$fu/DRAFT-AUTHORITY-ROW.json" --source "$fu/20261212090000_rankings_k1_input_check_rules.sql" \
+    --pending-only | sed -n '1,4p'
+  cmp "$fu/20261212090000_rankings_k1_input_check_rules.sql" "$out/tree/$mig" && echo "the v6 file in the tree is byte-equal"
+  run_test "after-add"
+  "${F[@]}" --step 5 --add-from "$fu/DRAFT-AUTHORITY-ROW.json" --source "$fu/20261212090000_rankings_k1_input_check_rules.sql" \
+    --pending-only && exit 1 || true
+fi
 echo "--- Thursday: steps 2, 3, 4, then step 5 without --add-from"
 for s in 2 3 4; do
   "${F[@]}" --step "$s" --applied-at "2026-12-10T13:1${s}:00Z" --verify-at "2026-12-10T13:1${s}:30Z" \
@@ -43,4 +49,12 @@ done
 "${F[@]}" --step 5 --applied-at 2026-12-10T14:30:00Z --verify-at 2026-12-10T14:31:00Z --receipt rehearsal/step5 | sed -n '1,3p'
 run_test "after-step5"
 "${F[@]}" --step 5 --applied-at 2026-12-10T14:30:00Z --verify-at 2026-12-10T14:31:00Z --receipt x && exit 1 || true
+echo "--- after A-R7 (K-57): revert steps 5 and 4 to pending (refusals first)"
+"${F[@]}" --step 3 --revert --applied-at 2026-12-13T07:30:00Z --verify-at 2026-12-13T07:31:00Z --receipt x && exit 1 || true
+for s in 5 4; do
+  "${F[@]}" --step "$s" --revert --applied-at 2026-12-13T07:30:00Z --verify-at 2026-12-13T07:31:00Z \
+    --receipt "rehearsal/ar7" | sed -n '1,2p'
+  run_test "after-revert$s"
+done
+"${F[@]}" --step 4 --revert --applied-at 2026-12-13T07:30:00Z --verify-at 2026-12-13T07:31:00Z --receipt x && exit 1 || true
 echo "REHEARSAL DONE"

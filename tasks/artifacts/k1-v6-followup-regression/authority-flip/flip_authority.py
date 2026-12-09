@@ -91,12 +91,15 @@ def main():
     ap.add_argument("--verify-at")
     ap.add_argument("--receipt")
     ap.add_argument("--pending-only", action="store_true")  # step 5 with --add-from: add the row pending, no flip (K-56)
+    ap.add_argument("--revert", action="store_true")  # steps 4 and 5 after A-R7: applied -> pending, reverted (K-57)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--add-from")
     ap.add_argument("--source")
     a = ap.parse_args()
     if (a.add_from or a.source) and not (a.step == 5 and a.add_from and a.source):
         fail("--add-from and --source go together, and only with --step 5")
+    if a.revert and (a.step not in (4, 5) or a.add_from or a.pending_only):
+        fail("--revert is only for steps 4 and 5, without --add-from or --pending-only")
     if a.pending_only:
         if not a.add_from or a.applied_at or a.verify_at or a.receipt:
             fail("--pending-only needs --step 5 --add-from --source and no applied/verify/receipt")
@@ -145,9 +148,20 @@ def main():
     row = hits[0]
     if row["sha256"] != sha:
         fail(f"row sha256 {row['sha256'][:8]} is not {sha[:8]}")
-    if row["deploymentState"] != "pending":
+    if a.revert:
+        if row["deploymentState"] != "applied":
+            fail(f"row is {row['deploymentState']!r}, not 'applied'")
+    elif row["deploymentState"] != "pending":
         fail(f"row is {row['deploymentState']!r}, not 'pending'")
-    if not a.pending_only:
+    if a.revert:
+        row["deploymentState"] = "pending"
+        row["stateEvidence"] = (
+            f"Reverted (pending again): Production ledger row {name[:14]} deleted {a.applied_at} by K1's A-R7 form "
+            f"A-R7-RETIRE-REBASELINE.sql (one top-level DO, one execute_sql call, 0 retries, TJ's own approval), which "
+            f"ran followup-v6/rollback-v6.sql and rebaseline/rollback-k1-rebaseline.sql and deleted ledger rows "
+            f"20261212090000 and 20261207090000. Verification read {a.verify_at}: MIG-VERIFY-AR7.sql RETIRED by "
+            f"check_ar7_verify.py (exit 0). Earlier: " + row["stateEvidence"][:600] + f" Receipt {a.receipt}.")
+    elif not a.pending_only:
         row["deploymentState"] = "applied"
         row["stateEvidence"] = evidence(a.step, a.applied_at, a.verify_at, a.receipt)
     new_raw = dump(doc)
@@ -187,7 +201,8 @@ def main():
         summary,
     )
 
-    print(f"step {a.step}: {name} " + ("added, stays pending" if a.pending_only else "pending -> applied"))
+    print(f"step {a.step}: {name} " + ("added, stays pending" if a.pending_only else
+                                       "applied -> pending (reverted)" if a.revert else "pending -> applied"))
     print(f"pins total/set/applied/unknown/pending: {before} -> "
           f"{[total, total, counts['applied'], counts['unknown'], counts['pending']]}")
     print(f"summary records/applied/unknown: {summary_before} -> {[total, counts['applied'], counts['unknown']]}")

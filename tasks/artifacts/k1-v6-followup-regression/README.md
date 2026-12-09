@@ -36,6 +36,18 @@ See `V6-DECISION-NOTES.md`.
 - `flip_authority.py`, now with step 5 on v6 and `--pending-only`.
 - `rehearse-v6.sh` and its receipt.
 
+## Added Dec 9 (K-57 to K-60)
+
+- **`ar4split/`: A-R4 as two connector calls, PRE then REC (Chef's decision, K-59).**
+  - Contents: the forms' builder, the readback and its checker, the input-check timing probe and its checker, and the rehearsal (`ar4split-test.sh` with `k59-cases.sh` and `k59-after.sh`).
+  - Receipts: PG15 and PG17 both PASS.
+  - See `ar4split/README.md`.
+- **`ar4connector/`:** the single-call variant (K-57). Superseded by `ar4split/`; kept as evidence.
+- **`ar7form/`: A-R7, retiring the one-time re-baseline.**
+  - It runs rollback-v6 and the sealed step-4 rollback, then deletes ledger rows 20261212090000 and 20261207090000.
+  - The verify read has a checker. `ar7-test.sh` passes 4/4: PG15 and PG17, with and without default privileges. Chef vetted it (K-60).
+- **`authority-flip/`:** `flip_authority.py --revert`, for steps 5 then 4 after A-R7, and the rehearsal receipt `REHEARSAL-20261209-V6-AR7.txt`.
+
 ## Run (from the evidence folder; disposable PostgreSQL over a Unix socket; nothing remote)
 
 ```bash
