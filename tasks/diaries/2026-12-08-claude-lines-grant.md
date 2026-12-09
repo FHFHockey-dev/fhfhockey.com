@@ -102,7 +102,8 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - Rehearsal 32/32 on PG15.19 + PG17.11 incl. 05-vs-05b parity. Volume check (300k LS events, 540k jobs, 120k projections,
   20k games): 05 2.25 s with 1 seq scan of line_source_ifttt_events; 05b 0.08-0.09 s, 0 seq scans, all index plan.
   00-preflight seq-scans tweet_projection_reports once (created_at 24 h check; B1 30 did the same in prod).
-- SHA256SUMS c203903f… (24 files), APPROVAL.md 97897fc6….
+- SHA256SUMS 2ffc2d45… (24 files), APPROVAL.md 5cc0a292…. Parity also holds on the 293 volume items. Unmeasured: 00 and the
+  install pre-checks scan line_game_state_observations by observed_at (index leads with game_id, 20261002134400:35).
 
 ## Blockers / approvals
 - Pending Chef: can the connector run a write? (else TJ runs 10-grant in the Supabase SQL editor as postgres).
