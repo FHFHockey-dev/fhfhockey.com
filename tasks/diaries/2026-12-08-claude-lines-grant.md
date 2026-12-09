@@ -93,6 +93,17 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - Chef runs 05 with TJ's yes, then brings TJ the install decision (full / scope-c / scope-bc / none); windows before
   Wed 08:00Z or after 15:00Z.
 
+## 05b after the production timeout (Dec 9 ~04:30Z, offline only)
+- Chef ran 05 at 03:39Z with TJ's yes: 57014 statement timeout at 15 s, no rows. Cause: its relay step looked up
+  line_source_ifttt_events by tweet_id alone (only (source_key, tweet_id) is indexed, baseline:36356) -> full scan.
+- sql/05b-classify.sql 7b59d24b… : same classes; every large-table read via an index (= any(array(select)), LATERAL
+  offset 0, select-list subqueries); relay lookups by (item source_key, tweet_id); dropped any-source/later-date flags.
+- Scoped installs rebuilt on the 05b text: scope-c fac96db1…, scope-bc 967f0c7f… (old ef78561d/e718ebd5 withdrawn).
+- Rehearsal 32/32 on PG15.19 + PG17.11 incl. 05-vs-05b parity. Volume check (300k LS events, 540k jobs, 120k projections,
+  20k games): 05 2.25 s with 1 seq scan of line_source_ifttt_events; 05b 0.08-0.09 s, 0 seq scans, all index plan.
+  00-preflight seq-scans tweet_projection_reports once (created_at 24 h check; B1 30 did the same in prod).
+- SHA256SUMS c203903f… (24 files), APPROVAL.md 97897fc6….
+
 ## Blockers / approvals
 - Pending Chef: can the connector run a write? (else TJ runs 10-grant in the Supabase SQL editor as postgres).
 - Pending Chef: repo follow-up owner (migration recording the grant; alias files ship Friday).
