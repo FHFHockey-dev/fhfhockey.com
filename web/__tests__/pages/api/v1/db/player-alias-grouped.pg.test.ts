@@ -465,8 +465,9 @@ describe.skipIf(!running)("grouped alias review through the public handler and d
         expect((await confirm(selection)).status).toBe(409);
       }finally{await writer.query("rollback");writer.release();}
     }
-    const grants=await pool.query("select has_table_privilege('anon','player_alias_review_targets','select') a, has_table_privilege('authenticated','player_alias_review_corrections','insert') h, has_function_privilege('authenticated','alias_review_confirm(uuid,jsonb,uuid)','execute') rpc,has_function_privilege('service_role','alias_review_confirm(uuid,jsonb,uuid)','execute') service,has_table_privilege('service_role','player_alias_review_events','update') edit");
-    expect(grants.rows[0]).toEqual({a:false,h:false,rpc:false,service:true,edit:false});
+    const grants=await pool.query("select has_table_privilege('anon','player_alias_review_targets','select') a, has_table_privilege('authenticated','player_alias_review_corrections','insert') h, has_function_privilege('authenticated','alias_review_confirm(uuid,jsonb,uuid)','execute') rpc,has_function_privilege('service_role','alias_review_confirm(uuid,jsonb,uuid)','execute') service,has_table_privilege('service_role','player_alias_review_events','update') edit,has_function_privilege('service_role','alias_review_projection_original(jsonb)','execute') original,has_function_privilege('anon','alias_review_projection_original(jsonb)','execute') anon_original");
+    // Production's owner-only function default: the Lines projection index needs this grant (Dec 6-8 outage).
+    expect(grants.rows[0]).toEqual({a:false,h:false,rpc:false,service:true,edit:false,original:true,anon_original:false});
     expect(await eventCount("recorded")).toBe(0);
   });
   it("A6 verifies a private News disposition against a healthy control without publishing a claim",async()=>{

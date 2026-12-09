@@ -22,11 +22,14 @@ PENDING_SQL = [
     MIGRATIONS / "20260919005608_tweet_pipeline_reports_and_review.sql",
     FIXTURES / "sourceSchema.sql",
     FIXTURES / "readerSchema.sql",
+    FIXTURES / "productionDefaults.sql",
     MIGRATIONS / "20261204194448_player_alias_grouped_review.sql",
     MIGRATIONS / "20261204194623_player_alias_review_reader_editions.sql",
     MIGRATIONS / "20261204201000_player_alias_advanced_review.sql",
     MIGRATIONS / "20261204202000_player_alias_preview_pages.sql",
     MIGRATIONS / "20261205011124_player_alias_pending_dispatch.sql",
+    # Installed Dec 8; without it the Lines projection index denies service_role (the regression above).
+    MIGRATIONS / "20261208153500_lines_writer_alias_original_grant.sql",
 ]
 # Production shape for the history release: the six installed alias files in order, then the archive index and
 # the history-only dispatch functions. Pass --history first to use it.
