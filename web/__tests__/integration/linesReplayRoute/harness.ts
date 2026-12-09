@@ -4,7 +4,7 @@
 // path given at run time and refuses when they are missing. See lines-replay-route.realdb.test.ts.
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 
@@ -53,7 +53,82 @@ export type RouteInputs = {
   part_rows: Record<string, number>;
   caps: Record<string, number>;
   rows: Record<string, Record<string, unknown>[] | null>;
+  /** The joined text of each group's parts, loaded as is (parsed in Postgres, so no number passes through JS). */
+  streams?: string[];
+  /** What the read was scoped to (items' teams, dates, games, authors, players, post-time window), for scopeFlags. */
+  scope?: Record<string, any>;
+  read_span_min?: number;
 };
+
+/** The L-36 read: four group templates (READ-ROUTE-INPUTS.<G>.part-00.sql), each saved as part 00 (sizes) and parts 01..N. */
+export const ROUTE_GROUPS = ["A", "B", "C", "D"] as const;
+export const MAX_READ_SPAN_MIN = 120;
+const partFile = (dir: string, g: string, k: number) => path.join(dir, `READ-ROUTE-INPUTS.${g}.part-${String(k).padStart(2, "0")}.json`);
+
+function readPart(file: string): any {
+  let parsed: any = JSON.parse(readFileSync(file, "utf8"));
+  if (Array.isArray(parsed)) parsed = parsed[0];
+  return parsed?.route_read ?? parsed;
+}
+
+/**
+ * Join and check the saved parts (the same checks as batch-1/harness/verify_route_parts.py): every part present, read-only,
+ * one t0, one stream md5 per group, md5(body) equal to the part's md5, the joined stream equal to part 00's length and md5,
+ * and each row set's row count equal to part 00's. Throws with every problem found.
+ */
+export function loadRouteParts(dir: string): RouteInputs {
+  const problems: string[] = [];
+  const streams: string[] = [];
+  const rows: Record<string, Record<string, unknown>[]> = {};
+  const part_rows: Record<string, number> = {};
+  const scope: Record<string, any> = {};
+  const times: number[] = [];
+  const t0s = new Set<string>();
+  for (const g of ROUTE_GROUPS) {
+    const f0 = partFile(dir, g, 0);
+    if (!existsSync(f0)) { problems.push(`${g}: part 00 missing (${f0})`); continue; }
+    const m = readPart(f0);
+    t0s.add(m.t0);
+    times.push(Date.parse(m.at));
+    if (m.group !== g || m.part !== 0 || m.ro !== "on" || m.commit !== ROUTE_COMMIT) problems.push(`${g}: part 00 header wrong (group ${m.group}, part ${m.part}, ro ${m.ro}, commit ${m.commit})`);
+    const bodies: string[] = [];
+    for (let k = 1; k <= Number(m.of); k++) {
+      const fk = partFile(dir, g, k);
+      if (!existsSync(fk)) { problems.push(`${g}: part ${k} of ${m.of} missing`); continue; }
+      const p = readPart(fk);
+      times.push(Date.parse(p.at));
+      for (const key of ["group", "of", "t0", "stream_md5", "stream_chars", "commit", "ro"]) {
+        if (p[key] !== m[key]) problems.push(`${g}: part ${k} ${key} ${JSON.stringify(p[key])} differs from part 00's ${JSON.stringify(m[key])}`);
+      }
+      if (p.part !== k || typeof p.body !== "string") { problems.push(`${g}: part ${k} carries part ${p.part} and ${typeof p.body === "string" ? "a" : "no"} body`); continue; }
+      if (createHash("md5").update(p.body, "utf8").digest("hex") !== p.md5) problems.push(`${g}: part ${k} md5(body) is not its md5: the saved copy is not what was read`);
+      bodies.push(p.body);
+    }
+    if (bodies.length !== Number(m.of)) continue;
+    const stream = bodies.join("");
+    // stream_chars counts characters (code points), as Postgres does; JS length counts UTF-16 units.
+    if ([...stream].length !== m.stream_chars || createHash("md5").update(stream, "utf8").digest("hex") !== m.stream_md5) {
+      problems.push(`${g}: the joined parts are not part 00's stream`);
+      continue;
+    }
+    const doc = JSON.parse(stream);
+    for (const s of doc.sets) {
+      const expected = (m.sets ?? []).find((x: any) => x.set === s.set)?.rows;
+      if (s.rows.length !== expected) problems.push(`${g}: set ${s.set} has ${s.rows.length} rows, part 00 says ${expected}`);
+      rows[s.table] ??= [];
+      for (const r of s.rows) rows[s.table].push(Object.fromEntries(s.cols.map((c: string, i: number) => [c, r[i]])));
+      part_rows[s.set] = s.rows.length;
+    }
+    Object.assign(scope, doc.scope ?? {});
+    streams.push(stream);
+  }
+  if (t0s.size > 1) problems.push(`the groups were read with different anchors: ${[...t0s].join(", ")}`);
+  const span = times.length ? (Math.max(...times) - Math.min(...times)) / 60_000 : 0;
+  if (span > MAX_READ_SPAN_MIN) problems.push(`the parts were read over ${span.toFixed(1)} min, more than ${MAX_READ_SPAN_MIN}`);
+  if (problems.length) throw new Error(`route inputs refused (${dir}):\n- ${problems.join("\n- ")}`);
+  for (const table of LOAD_ORDER) rows[table] ??= [];
+  return { frozen_now: [...t0s][0], commit: ROUTE_COMMIT, part_rows, caps: {}, rows, streams, scope, read_span_min: Math.round(span * 10) / 10 };
+}
 
 export function sha256File(file: string): string {
   return createHash("sha256").update(new Uint8Array(readFileSync(file))).digest("hex");
@@ -65,22 +140,30 @@ export function sha256File(file: string): string {
  */
 export function loadRouteInputs(dir: string, opts: { allowSynthetic?: boolean; items?: Batch1Item[] } = {}): RouteInputs {
   const file = path.join(dir, ROUTE_INPUTS_FILE);
-  if (!existsSync(file)) throw new Error(`route inputs missing: ${file}`);
-  let parsed: any = JSON.parse(readFileSync(file, "utf8"));
-  if (Array.isArray(parsed)) parsed = parsed[0];
-  if (parsed && parsed.route_inputs) parsed = parsed.route_inputs;
-  const inputs = parsed as RouteInputs;
+  const parts = existsSync(partFile(dir, "A", 0));
+  if (!parts && !existsSync(file)) throw new Error(`route inputs missing: ${partFile(dir, "A", 0)} (or the synthetic ${file})`);
+  let inputs: RouteInputs;
   const problems: string[] = [];
-  if (!inputs || typeof inputs !== "object") throw new Error(`route inputs unreadable: ${file}`);
+  if (parts) {
+    inputs = loadRouteParts(dir);
+  } else {
+    let parsed: any = JSON.parse(readFileSync(file, "utf8"));
+    if (Array.isArray(parsed)) parsed = parsed[0];
+    if (parsed && parsed.route_inputs) parsed = parsed.route_inputs;
+    inputs = parsed as RouteInputs;
+    if (!inputs || typeof inputs !== "object") throw new Error(`route inputs unreadable: ${file}`);
+    // The single-statement read (L-34) is superseded by the parts; only the repository's synthetic fixture still uses its shape.
+    if (!inputs.synthetic) problems.push(`production inputs must be the L-36 parts (READ-ROUTE-INPUTS.<A-D>.part-NN.json), not ${ROUTE_INPUTS_FILE}`);
+    for (const table of LOAD_ORDER) {
+      const part = PART_FOR_TABLE[table];
+      const n = (inputs.rows?.[table] ?? []).length;
+      if (inputs.part_rows?.[part] !== n) problems.push(`${table}: ${n} rows but part_rows.${part} = ${inputs.part_rows?.[part]}`);
+      if (inputs.caps?.[part] !== undefined && n >= inputs.caps[part]) problems.push(`${table}: ${n} rows reached its cap; re-read narrower`);
+    }
+  }
   if (inputs.synthetic && !opts.allowSynthetic) problems.push("synthetic inputs are only accepted in selftest mode");
   if (!inputs.synthetic && inputs.commit !== ROUTE_COMMIT) problems.push(`commit ${inputs.commit} is not ${ROUTE_COMMIT}`);
   if (!inputs.frozen_now || Number.isNaN(Date.parse(inputs.frozen_now))) problems.push("frozen_now missing or not a timestamp");
-  for (const table of LOAD_ORDER) {
-    const part = PART_FOR_TABLE[table];
-    const n = (inputs.rows?.[table] ?? []).length;
-    if (inputs.part_rows?.[part] !== n) problems.push(`${table}: ${n} rows but part_rows.${part} = ${inputs.part_rows?.[part]}`);
-    if (inputs.caps?.[part] !== undefined && n >= inputs.caps[part]) problems.push(`${table}: ${n} rows reached its cap; re-read narrower`);
-  }
   if (!inputs.synthetic) {
     const events = [...(inputs.rows.lines_ccc_ifttt_events ?? []), ...(inputs.rows.line_source_ifttt_events ?? [])];
     if (!opts.items) problems.push("the five items are unknown (LINES_REPLAY_BATCH1_DIR/inputs/PICK.json)");
@@ -90,7 +173,7 @@ export function loadRouteInputs(dir: string, opts: { allowSynthetic?: boolean; i
       }
     }
   }
-  if (problems.length) throw new Error(`route inputs refused (${file}):\n- ${problems.join("\n- ")}`);
+  if (problems.length) throw new Error(`route inputs refused (${parts ? dir : file}):\n- ${problems.join("\n- ")}`);
   return inputs;
 }
 
@@ -204,16 +287,17 @@ export function newJwtSecret(): string {
 }
 
 /** Supabase's gateway serves PostgREST under /rest/v1; this local proxy strips that prefix (127.0.0.1 only). */
-export async function startRestProxy(upstreamPort: number): Promise<{ port: number; origin: string; close: () => Promise<void> }> {
+export async function startRestProxy(upstreamPort: number, log?: RestRequest[]): Promise<{ port: number; origin: string; close: () => Promise<void> }> {
   const server = http.createServer((req, res) => {
     const url = req.url ?? "/";
+    if (log && url.startsWith("/rest/v1")) log.push({ method: req.method ?? "GET", path: url.slice("/rest/v1".length) || "/" });
     if (!url.startsWith("/rest/v1")) {
       res.writeHead(404, { "content-type": "application/json" });
       res.end(JSON.stringify({ message: `not proxied: ${url}` }));
       return;
     }
     const upstream = http.request({ host: "127.0.0.1", port: upstreamPort, method: req.method, path: url.slice("/rest/v1".length) || "/",
-      headers: { ...req.headers, host: `127.0.0.1:${upstreamPort}` } }, (up) => {
+      headers: { ...req.headers, host: `127.0.0.1:${upstreamPort}` }, agent: false }, (up) => {
       res.writeHead(up.statusCode ?? 502, up.headers);
       up.pipe(res);
     });
@@ -223,18 +307,24 @@ export async function startRestProxy(upstreamPort: number): Promise<{ port: numb
     });
     req.pipe(upstream);
   });
+  // The handlers' fetch (undici) times idle sockets with Date, which the harness freezes, so it never sees one age; Node's
+  // 5 s keep-alive would close it under undici and the next call fails with "fetch failed". Keep sockets for the run.
+  server.keepAliveTimeout = 15 * 60_000;
+  server.headersTimeout = 15 * 60_000 + 1_000;
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as any).port as number;
-  return { port, origin: `http://127.0.0.1:${port}`, close: () => new Promise((resolve) => server.close(() => resolve())) };
+  return { port, origin: `http://127.0.0.1:${port}`, close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }) };
 }
 
 /** Start the pinned PostgREST against the disposable cluster's Unix socket; resolves once it answers. */
 export async function startPostgrest(args: { bin: string; socketDir: string; dbPort: string; jwtSecret: string; serverPort: number;
-  settings: PostgrestSettings }): Promise<ChildProcess> {
+  settings: PostgrestSettings; libpq?: string; logFile?: string }): Promise<ChildProcess> {
   if (sha256File(args.bin) !== PINNED_POSTGREST_SHA256) throw new Error("POSTGREST_BIN is not the pinned binary");
   const child = spawn(args.bin, [], {
     env: {
       PATH: process.env.PATH ?? "",
+      // The release binary links Homebrew's x86_64 libpq; K1's recipe builds one into scratch (POSTGREST_LIBPQ).
+      ...(args.libpq ? { DYLD_LIBRARY_PATH: args.libpq } : {}),
       PGRST_DB_URI: `postgres://authenticator@/postgres?host=${encodeURIComponent(args.socketDir)}&port=${args.dbPort}`,
       PGRST_DB_SCHEMAS: args.settings.dbSchemas,
       PGRST_DB_EXTRA_SEARCH_PATH: args.settings.dbExtraSearchPath,
@@ -244,9 +334,15 @@ export async function startPostgrest(args: { bin: string; socketDir: string; dbP
       PGRST_SERVER_HOST: "127.0.0.1",
       PGRST_SERVER_PORT: String(args.serverPort),
       PGRST_DB_CHANNEL_ENABLED: "false",
+      // Logs 4xx and 5xx responses to the log file; it changes no response.
+      PGRST_LOG_LEVEL: "warn",
     } as Record<string, string> as unknown as NodeJS.ProcessEnv,
     stdio: ["ignore", "pipe", "pipe"],
   });
+  // Drain both pipes (a full pipe would block PostgREST) into the log, when one is given.
+  for (const stream of [child.stdout, child.stderr]) {
+    stream?.on("data", (chunk: Buffer) => { if (args.logFile) appendFileSync(args.logFile, new Uint8Array(chunk)); });
+  }
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error(`PostgREST exited with ${child.exitCode}`);
@@ -405,56 +501,147 @@ export function selftestInputs(base: RouteInputs, items: Batch1Item[]): RouteInp
   }
   const part_rows: Record<string, number> = { ...base.part_rows };
   for (const table of LOAD_ORDER) part_rows[PART_FOR_TABLE[table]] = rows[table].length;
-  return { ...base, part_rows, rows };
+  return { ...base, part_rows, rows, streams: undefined };
 }
 
 /**
- * SQL that loads the read's rows into a prod-shaped database in one transaction, with triggers off for the load only.
- * Only the columns present in the rows are written (so column defaults apply to synthetic rows), identity values are
- * kept, sequences are moved past the loaded ids, and the last statement reports inserted and already-present rows per table.
+ * Synthetic rows (the selftest fixture) in the stream shape the parts join into: one row set per table and key set, so a key a
+ * row leaves out takes the column default rather than null.
+ */
+export function streamFromRows(rows: Record<string, Record<string, unknown>[] | null>): string {
+  const sets: { set: string; table: string; cols: string[]; rows: unknown[][] }[] = [];
+  for (const table of LOAD_ORDER) {
+    const groups = new Map<string, Record<string, unknown>[]>();
+    for (const row of rows[table] ?? []) {
+      const key = Object.keys(row).sort().join(",");
+      groups.set(key, [...(groups.get(key) ?? []), row]);
+    }
+    for (const [key, list] of groups) {
+      const cols = key ? key.split(",") : [];
+      sets.push({ set: `${table}:${sets.length}`, table, cols, rows: list.map((row) => cols.map((c) => row[c])) });
+    }
+  }
+  return JSON.stringify({ group: "synthetic", commit: ROUTE_COMMIT, sets });
+}
+
+/**
+ * SQL that loads the joined streams into a prod-shaped database in one transaction, with triggers off for the load only.
+ * The streams are parsed by Postgres (numbers stay exact). Row sets load in LOAD_ORDER, then in stream order, so a full row
+ * set lands before a trimmed one of the same table; a row already present is left alone (on conflict do nothing). A NOT NULL
+ * column without a default that a row set leaves out (the handlers do not read it) gets a typed placeholder. Identity values
+ * are kept, sequences are moved past the loaded ids, and the last statement reports given and inserted rows per row set.
  */
 export function loadRowsSql(inputs: RouteInputs): string {
-  const values: string[] = [];
-  LOAD_ORDER.forEach((table, index) => {
-    const rows = inputs.rows[table];
-    if (!rows || rows.length === 0) return;
-    const tag = `$rows_${createHash("md5").update(table).digest("hex").slice(0, 8)}$`;
-    const body = JSON.stringify(rows);
-    if (body.includes(tag)) throw new Error(`dollar-quote tag collision in ${table}`);
-    values.push(`(${index + 1}, '${table}', ${tag}${body}${tag}::jsonb)`);
+  const streams = inputs.streams ?? [streamFromRows(inputs.rows)];
+  const values = streams.map((s, i) => {
+    const tag = `$stream_${createHash("md5").update(s).digest("hex").slice(0, 8)}$`;
+    if (s.includes(tag)) throw new Error(`dollar-quote tag collision in stream ${i + 1}`);
+    return `(${i + 1}, ${tag}${s}${tag}::json)`;
   });
   return `begin;
 set local session_replication_role = replica;
-create temp table _route_inputs (ord int, tbl text, rows jsonb) on commit drop;
-create temp table _route_load_report (ord int, tbl text, given int, inserted int) on commit drop;
-${values.length ? `insert into _route_inputs values\n${values.join(",\n")};` : ""}
+create temp table _route_streams (ord int, doc json) on commit drop;
+create temp table _route_load_report (ord int, set_name text, tbl text, given int, inserted int, placeholders text[]) on commit drop;
+insert into _route_streams values
+${values.join(",\n")};
 do $load$
-declare r record; ks record; cols text; n bigint; total bigint; s record;
+declare s record; c record; cols text; fill jsonb; filled text[]; n bigint; k int := 0;
 begin
-  for r in select * from _route_inputs order by ord loop
-    total := 0;
-    -- One insert per distinct key set, so a key a row leaves out takes the column default rather than null.
-    for ks in select distinct (select array_agg(k order by k) from jsonb_object_keys(e) k) as keys from jsonb_array_elements(r.rows) e loop
-      select string_agg(quote_ident(a.attname), ', ' order by a.attnum) into cols from pg_attribute a
-       where a.attrelid = ('public.' || quote_ident(r.tbl))::regclass and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''
-         and a.attname = any(ks.keys);
-      execute format('insert into public.%I (%s) overriding system value select %s from jsonb_populate_recordset(null::public.%I, '
-                     || '(select jsonb_agg(e) from jsonb_array_elements($1) e where (select array_agg(k order by k) from jsonb_object_keys(e) k) = $2)) on conflict do nothing',
-                     r.tbl, cols, cols, r.tbl) using r.rows, ks.keys;
-      get diagnostics n = row_count;
-      total := total + n;
+  for s in select e.value->>'set' as set_name, e.value->>'table' as tbl, e.value->'cols' as cols, e.value->'rows' as rows
+             from _route_streams st, json_array_elements(st.doc->'sets') with ordinality e(value, ord)
+            order by array_position(array[${LOAD_ORDER.map((x) => `'${x}'`).join(", ")}], e.value->>'table'), st.ord, e.ord loop
+    k := k + 1;
+    fill := '{}'; filled := '{}';
+    for c in select a.attname, a.atttypid, format_type(a.atttypid, a.atttypmod) as typ, t.typtype, t.typcategory from pg_attribute a join pg_type t on t.oid = a.atttypid
+              where a.attrelid = ('public.' || quote_ident(s.tbl))::regclass and a.attnum > 0 and not a.attisdropped and a.attnotnull
+                and not a.atthasdef and a.attidentity = '' and a.attgenerated = ''
+                and a.attname not in (select json_array_elements_text(s.cols)) loop
+      fill := fill || jsonb_build_object(c.attname, case
+        when c.typtype = 'e' then to_jsonb((select enumlabel from pg_enum where enumtypid = c.atttypid order by enumsortorder limit 1))
+        when c.typcategory = 'A' then '[]'::jsonb
+        when c.typcategory = 'N' then '0'::jsonb
+        when c.typcategory = 'B' then 'false'::jsonb
+        when c.typ = 'date' then '"1900-01-01"'::jsonb
+        when c.typcategory = 'D' then '"1970-01-01T00:00:00Z"'::jsonb
+        when c.typ in ('json', 'jsonb') then '{}'::jsonb
+        when c.typcategory = 'S' then '"https://route-harness.invalid/unread"'::jsonb
+        else null end);
+      if fill->c.attname is null then raise exception 'no placeholder for %.% (%)', s.tbl, c.attname, c.typ; end if;
+      filled := filled || c.attname::text;
     end loop;
-    insert into _route_load_report values (r.ord, r.tbl, jsonb_array_length(r.rows), total);
-    for s in select a.attname, pg_get_serial_sequence('public.' || quote_ident(r.tbl), a.attname) as seq from pg_attribute a
-              where a.attrelid = ('public.' || quote_ident(r.tbl))::regclass and a.attnum > 0 and not a.attisdropped loop
-      if s.seq is not null then
-        execute format('select setval(%L, greatest((select max(%I) from public.%I), 1))', s.seq, s.attname, r.tbl);
-      end if;
-    end loop;
+    select string_agg(quote_ident(a.attname), ', ' order by a.attnum) into cols from pg_attribute a
+     where a.attrelid = ('public.' || quote_ident(s.tbl))::regclass and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''
+       and (a.attname in (select json_array_elements_text(s.cols)) or a.attname = any(filled));
+    if cols is null then continue; end if;
+    execute format('insert into public.%I (%s) overriding system value select %s from jsonb_populate_recordset(null::public.%I, $1) on conflict do nothing',
+                   s.tbl, cols, cols, s.tbl)
+      using (select coalesce(jsonb_agg((select jsonb_object_agg(h.name, v.value::jsonb) from json_array_elements_text(s.cols) with ordinality h(name, i)
+                                        join json_array_elements(r.value) with ordinality v(value, i) using (i)) || fill), '[]')
+               from json_array_elements(s.rows) r);
+    get diagnostics n = row_count;
+    insert into _route_load_report values (k, s.set_name, s.tbl, json_array_length(s.rows), n, filled);
+  end loop;
+  for c in select distinct r.tbl, a.attname, pg_get_serial_sequence('public.' || quote_ident(r.tbl), a.attname) as seq
+             from _route_load_report r join pg_attribute a on a.attrelid = ('public.' || quote_ident(r.tbl))::regclass and a.attnum > 0 and not a.attisdropped
+            where pg_get_serial_sequence('public.' || quote_ident(r.tbl), a.attname) is not null loop
+    execute format('select setval(%L, greatest((select max(%I) from public.%I), 1))', c.seq, c.attname, c.tbl);
   end loop;
 end $load$;
-select coalesce(jsonb_agg(jsonb_build_object('table', tbl, 'given', given, 'inserted', inserted) order by ord), '[]') as load_report from _route_load_report;
+select coalesce(jsonb_agg(jsonb_build_object('set', set_name, 'table', tbl, 'given', given, 'inserted', inserted, 'placeholders', placeholders) order by ord), '[]') as load_report from _route_load_report;
 commit;`;
+}
+
+export type RestRequest = { method: string; path: string };
+
+/**
+ * Reads the handlers made outside what the read was scoped to (from the REST proxy's log). The read loads exactly what a
+ * handler reads for the recorded items, authors, players and post-time window; a read outside that scope sees rows the
+ * read did not bring, so its result may differ from production's. Each flag names the request.
+ */
+export function scopeFlags(log: RestRequest[], inputs: RouteInputs): string[] {
+  const scope = inputs.scope;
+  if (!scope) return [];
+  const flags: string[] = [];
+  const loaded = new Set<string>(LOAD_ORDER);
+  const players = new Set<number>((scope.item_players ?? []).map(Number));
+  const teams = new Set<number>((scope.item_teams ?? []).map(Number));
+  const games = new Set<number>([...(scope.window_games ?? []), ...(scope.item_games ?? [])].map(Number));
+  const handles = new Set<string>((scope.handles ?? []).map((h: string) => h.toLowerCase()));
+  const lo = Date.parse(scope.atw?.min_at ?? ""), hi = Date.parse(scope.atw?.max_at ?? "");
+  const inList = (v: string | null) => (v?.match(/^in\.\((.*)\)$/)?.[1] ?? "").split(",").filter(Boolean).map((x) => x.replace(/^"|"$/g, ""));
+  for (const { method, path: p } of log) {
+    if (method !== "GET" && method !== "HEAD") continue;
+    const url = new URL(p, "http://x");
+    const table = url.pathname.replace(/^\//, "");
+    if (table.startsWith("rpc/")) continue;
+    const q = url.searchParams;
+    const flag = (why: string) => flags.push(`${method} ${p.slice(0, 300)}: ${why}`);
+    if (!loaded.has(table)) { flag(`reads ${table}, which the read did not load`); continue; }
+    const time = (key: string) => { const v = q.get(key)?.match(/^lt\.(.*)$/)?.[1]; return v ? Date.parse(v) : NaN; };
+    if (table === "tweet_player_events" || table === "player_status_history") {
+      const id = Number(q.get("player_id")?.replace(/^eq\./, ""));
+      if (!players.has(id)) flag(`player ${id} is not one of the items' players`);
+      const at = time(table === "tweet_player_events" ? "published_at" : "observed_at");
+      if (!(at >= lo && at <= hi)) flag("post time outside the read's window");
+    }
+    if (table === "line_source_snapshots" && q.get("or")) {
+      for (const h of [...(q.get("or") ?? "").matchAll(/ilike\.([^,)]+)/g)].map((m) => m[1].toLowerCase())) if (!handles.has(h)) flag(`author ${h} is not in the read`);
+      const at = time("observed_at");
+      if (!Number.isNaN(at) && !(at >= lo && at <= hi)) flag("post time outside the read's window");
+    }
+    if (["line_claim_revisions", "line_entry_revisions", "line_pp_decisions", "tweet_projection_reports"].includes(table)) {
+      const ids = [...inList(q.get("team_id")), ...(q.get("team_id")?.startsWith("eq.") ? [q.get("team_id")!.slice(3)] : [])].map(Number);
+      for (const id of ids) if (!teams.has(id)) flag(`team ${id} is not an item team`);
+    }
+    if (table === "line_game_state_observations") {
+      const id = Number(q.get("game_id")?.replace(/^eq\./, ""));
+      if (!games.has(id)) flag(`game ${id} is not in the read's games`);
+    }
+    if (table === "rosters" && !q.get("seasonId")) {
+      for (const id of inList(q.get("playerId")).map(Number)) if (!players.has(id)) flag(`player ${id}'s other seasons are not in the read`);
+    }
+  }
+  return flags;
 }
 
 /** Tables whose per-item row counts the harness compares (the receipt's keys plus the job and event tables). */

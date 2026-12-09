@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   COUNTED_TABLES, RECEIPT_KEYS, checkRequirements, countsSql, createNetworkDeniedFetch, diffCounts, keyedCountsSql, loadBatch1Items, loadRouteInputs,
   loadRowsSql, mockResponse, newJwtSecret, postgrestSettings, refusal, replayRequest, routeStubs, selftestInputs, sha256File,
-  signJwt, startPostgrest, startRestProxy, ROUTE_FLAG_NAMES, type Batch1Item,
+  signJwt, startPostgrest, startRestProxy, scopeFlags, ROUTE_FLAG_NAMES, type Batch1Item, type RestRequest,
 } from "./linesReplayRoute/harness";
 
 const OPT_IN = process.env.LINES_REPLAY_ROUTE === "1";
@@ -75,6 +75,38 @@ function simulationLedger(batch1Dir: string): Record<string, unknown> {
 }
 
 type Handler = (req: any, res: any) => Promise<unknown>;
+
+/** Selftest only: start the pinned PostgREST behind the proxy and read through supabase-js as service_role and anon. */
+async function postgrestSmoke(client: pg.Client, env: NodeJS.ProcessEnv) {
+  const settings = postgrestSettings(JSON.parse(readFileSync(env.LINES_REPLAY_FLAGS!, "utf8")));
+  const rows = (settings.dbMaxRows ?? 1000) + 100;
+  await sql(client, `create table public._route_harness_rows as select g as id from generate_series(1, ${rows}) g;
+    grant select on public._route_harness_rows to service_role, anon`);
+  const jwtSecret = newJwtSecret();
+  const port = await freePort();
+  const postgrest = await startPostgrest({ bin: env.POSTGREST_BIN!, socketDir: env.LINES_REPLAY_DB_SOCKET!, dbPort: env.LINES_REPLAY_DB_PORT!,
+    jwtSecret, serverPort: port, settings, libpq: env.POSTGREST_LIBPQ });
+  const proxy = await startRestProxy(port);
+  try {
+    const { createClient } = await import("@supabase/supabase-js");
+    const options = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } };
+    const service = createClient(proxy.origin, signJwt({ role: "service_role", iss: "lines-route-harness" }, jwtSecret), options);
+    const anon = createClient(proxy.origin, signJwt({ role: "anon", iss: "lines-route-harness" }, jwtSecret), options);
+    const teams = await service.from("teams").select("id").order("id");
+    const capped = await service.from("_route_harness_rows").select("id");
+    const anonTeams = await anon.from("teams").select("id").limit(1);
+    const forged = await createClient(proxy.origin, signJwt({ role: "service_role" }, "not-the-secret-not-the-secret-not-the"), options)
+      .from("teams").select("id").limit(1);
+    return { settings, teams: { status: teams.status, rows: teams.data?.length ?? null, error: teams.error?.message ?? null },
+      capped: { table_rows: rows, returned: capped.data?.length ?? null, error: capped.error?.message ?? null },
+      anon_teams: { status: anonTeams.status, error: anonTeams.error?.message ?? null },
+      forged_jwt: { status: forged.status, error: forged.error?.message ?? null } };
+  } finally {
+    await proxy.close();
+    postgrest.kill();
+    await sql(client, "drop table public._route_harness_rows");
+  }
+}
 
 /**
  * Install batch-1 and tick it to the end, handing each request the tick sends to `handlerFor(route)` and storing the
@@ -270,6 +302,9 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
         // The whole path after the refusal, with a stub in place of the real handler (one that fails without the grant).
         if (GRANT === "with") await sql(client!, readFileSync(path.join(env.LINES_REPLAY_GRANT_DIR!, "10-grant.sql"), "utf8"));
         result.grant_acl = (await sql(client!, ACL_SQL))[0]?.acl;
+        // With the pinned binary present: the real stack (PostgREST as authenticator, the /rest/v1 proxy, local JWTs,
+        // supabase-js) answers service_role and anon reads, and caps a read at production's max rows.
+        if (env.POSTGREST_BIN && ok("POSTGREST_BIN")) result.postgrest_smoke = await postgrestSmoke(client!, env);
         const stubbed: unknown[] = [];
         const handler = selftestHandler(client!, items);
         const { items: ran, status } = await driveBatch(client!, b1, async () => handler, stubbed, result);
@@ -313,6 +348,12 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
         expect(result.lines_permission_errors_since_install).toBeGreaterThan(0);
       }
       expect(requirements.filter((r) => !r.ok).map((r) => r.name)).toEqual(env.POSTGREST_BIN ? [] : ["POSTGREST_BIN"]);
+      if (env.POSTGREST_BIN) {
+        expect(result.postgrest_smoke.teams).toMatchObject({ status: 200, error: null });
+        expect(result.postgrest_smoke.teams.rows).toBeGreaterThan(0);
+        expect(result.postgrest_smoke.capped).toMatchObject({ returned: result.postgrest_smoke.settings.dbMaxRows, error: null });
+        expect(result.postgrest_smoke.forged_jwt.status).toBe(401);
+      }
       return;
     }
 
@@ -330,8 +371,10 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
     const settings = postgrestSettings(flags);
     result.postgrest = settings;
     const postgrest = await startPostgrest({ bin: env.POSTGREST_BIN!, socketDir: env.LINES_REPLAY_DB_SOCKET!, dbPort: env.LINES_REPLAY_DB_PORT!,
-      jwtSecret, serverPort: pgrstPort, settings });
-    const proxy = await startRestProxy(pgrstPort);
+      jwtSecret, serverPort: pgrstPort, settings, libpq: env.POSTGREST_LIBPQ, logFile: `${RESULT}.postgrest.log` });
+    result.postgrest_log = `${RESULT}.postgrest.log`;
+    const restLog: RestRequest[] = [];
+    const proxy = await startRestProxy(pgrstPort, restLog);
     const denied = createNetworkDeniedFetch(proxy.origin, routeStubs(inputs!, env.LINES_REPLAY_ROUTE_INPUTS));
     const realFetch = globalThis.fetch;
     try {
@@ -363,6 +406,12 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
       // Only JS Date is frozen; the database clock is real. Record the gap so any timestamp comparison can be read.
       result.clock = { frozen_now: inputs!.frozen_now, db_now_at_start: (await sql(client!, "select clock_timestamp()::text as t"))[0].t };
       result.clock.skew_s = Math.round((Date.parse(result.clock.db_now_at_start) - Date.parse(inputs!.frozen_now)) / 1000);
+      // A database clock behind the frozen JS clock makes every fresh job lease look expired ("lease lost"): run after T0.
+      if (result.clock.skew_s < 0) {
+        result.refusal = `the database clock is ${-result.clock.skew_s} s before T0 (${inputs!.frozen_now}); run after T0`;
+        save();
+        throw new Error(result.refusal);
+      }
 
       globalThis.fetch = denied.fetch;
       vi.useFakeTimers({ now: new Date(inputs!.frozen_now), toFake: ["Date"] });
@@ -383,10 +432,14 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
       result.by_state = status.by_state;
       result.lines_permission_errors_since_install = status.lines_permission_errors_since_install;
       result.denied_network = denied.denied;
+      result.rest_requests = restLog.length;
+      result.scope_flags = scopeFlags(restLog, inputs!);
+      result.read_span_min = inputs!.read_span_min;
       result.counted_tables = COUNTED_TABLES;
       save();
 
       expect(result.load_already_present).toEqual([]);
+      expect(result.scope_flags).toEqual([]);
       expect(Object.keys(simulation).sort()).toEqual(items.map((i) => i.tweetId).sort());
       expect(denied.denied).toEqual([]);
       for (const item of result.items) expect(item.receipt_vs_handler).toEqual([]);

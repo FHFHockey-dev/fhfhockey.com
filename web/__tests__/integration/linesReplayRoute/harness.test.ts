@@ -1,15 +1,15 @@
 // @vitest-environment node
 // Unit tests for the Lines BATCH-1 route harness itself: no database, no PostgREST, no network.
-import { createHmac } from "node:crypto";
-import { chmodSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { createHash, createHmac } from "node:crypto";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   PINNED_POSTGREST_SHA256, ROUTE_FLAG_NAMES, ROUTE_INPUTS_FILE, checkRequirements, createNetworkDeniedFetch, diffCounts, loadBatch1Items,
-  loadRouteInputs, loadRowsSql, postgrestSettings, refusal, replayRequest, routeStubs, selftestInputs, signJwt, startRestProxy,
-  type Batch1Item,
+  loadRouteInputs, loadRowsSql, postgrestSettings, refusal, replayRequest, routeStubs, scopeFlags, selftestInputs, signJwt, startRestProxy,
+  streamFromRows, type Batch1Item, type RestRequest,
 } from "./harness";
 
 const SYNTHETIC = path.join(__dirname, "fixtures", "synthetic-route-inputs");
@@ -46,6 +46,7 @@ describe("route inputs", () => {
     const other = writeInputs(path.join(scratch, "other"), (x) => { delete x.synthetic; x.commit = "deadbeef"; });
     const error = (() => { try { loadRouteInputs(other); return ""; } catch (e: any) { return e.message; } })();
     expect(error).toMatch(/commit deadbeef is not 40e8ce1d9/);
+    expect(error).toMatch(/production inputs must be the L-36 parts/);
     expect(error).toMatch(/the five items are unknown/);
     const withItems = (() => { try { loadRouteInputs(other, { items: ITEMS }); return ""; } catch (e: any) { return e.message; } })();
     for (const item of ITEMS) expect(withItems).toContain(`item ${item.id}`);
@@ -178,6 +179,88 @@ describe("rest proxy", () => {
     expect(await response.json()).toEqual({ path: "/teams?select=id", auth: "Bearer x" });
     expect((await fetch(`${proxy.origin}/auth/v1/user`)).status).toBe(404);
     await proxy.close();
+  });
+});
+
+/** Saved parts as the connector returns them, from one made-up stream per group, cut into `pieces` bodies each. */
+function writeParts(dir: string, opts: { pieces?: number; mutate?: (g: string, k: number, part: any) => void; at?: (g: string, k: number) => string } = {}) {
+  mkdirSync(dir, { recursive: true });
+  const md5 = (s: string) => createHash("md5").update(s, "utf8").digest("hex");
+  for (const g of ["A", "B", "C", "D"]) {
+    const doc = { group: g, commit: "40e8ce1d9", t0: "2026-12-09T20:00:00+00:00",
+      scope: g === "A" ? { item_teams: [901], handles: ["beat_writer"], atw: { min_at: "2026-12-05T00:00:00+00:00", max_at: "2026-12-07T00:00:00+00:00" } } : g === "C" ? { item_players: [8470001] } : {},
+      sets: [{ set: `set${g}`, table: g === "A" ? "lines_ccc_ifttt_events" : "teams", cols: g === "A" ? ["id", "tweet_id", "text", "raw_payload"] : ["id", "name", "abbreviation"],
+        rows: g === "A" ? ITEMS.map((i) => [i.id, i.tweetId, `quote " backslash \\ newline \n emoji 🏒`, "__BIG__"]) : [[900 + g.charCodeAt(0), `Team ${g}`, `T${g}X`]] }] };
+    // raw_payload carries 2^62 as a JSON number, which JS cannot hold exactly.
+    const stream = JSON.stringify(doc).replaceAll('"__BIG__"', '{"n":4611686018427387904}');
+    const n = opts.pieces ?? 3, size = Math.ceil(stream.length / n);
+    const bodies = Array.from({ length: n }, (_, k) => stream.slice(k * size, (k + 1) * size));
+    const common = { group: g, of: n, commit: "40e8ce1d9", t0: doc.t0, ro: "on", stream_chars: [...stream].length, stream_md5: md5(stream) };
+    const write = (k: number, part: any) => { opts.mutate?.(g, k, part); writeFileSync(path.join(dir, `READ-ROUTE-INPUTS.${g}.part-${String(k).padStart(2, "0")}.json`), JSON.stringify([{ route_read: part }])); };
+    write(0, { ...common, part: 0, at: opts.at?.(g, 0) ?? "2026-12-10T15:00:00+00:00", sets: doc.sets.map((s) => ({ set: s.set, rows: s.rows.length })) });
+    bodies.forEach((body, i) => write(i + 1, { ...common, part: i + 1, at: opts.at?.(g, i + 1) ?? "2026-12-10T15:01:00+00:00", body, md5: md5(body) }));
+  }
+  return dir;
+}
+
+describe("route read parts (L-36)", () => {
+  it("joins the parts, checks every md5, and keeps the stream text for the loader", () => {
+    const inputs = loadRouteInputs(writeParts(path.join(scratch, "parts-ok")), { items: ITEMS });
+    expect(inputs.frozen_now).toBe("2026-12-09T20:00:00+00:00");
+    expect(inputs.streams).toHaveLength(4);
+    expect(inputs.rows.lines_ccc_ifttt_events).toHaveLength(5);
+    expect(inputs.rows.teams).toHaveLength(3);
+    expect(inputs.scope).toMatchObject({ item_teams: [901], item_players: [8470001] });
+    // The emoji is one character to Postgres and two UTF-16 units to JS; the count follows Postgres.
+    expect(inputs.streams![0].length).toBeGreaterThan([...inputs.streams![0]].length);
+    // The number stays exact in the text Postgres parses, though JS rounds it.
+    expect(inputs.streams![0]).toContain('{"n":4611686018427387904}');
+    const sql = loadRowsSql(inputs);
+    expect(sql).toContain('{"n":4611686018427387904}');
+    expect(sql).toContain("jsonb_populate_recordset");
+  });
+
+  it("refuses a changed copy, a missing part, a part from another stream, and a read spread over hours", () => {
+    const refusalOf = (dir: string) => { try { loadRouteInputs(dir, { items: ITEMS }); return ""; } catch (e: any) { return e.message; } };
+    expect(refusalOf(writeParts(path.join(scratch, "parts-edit"), { mutate: (g, k, p) => { if (g === "B" && k === 2) p.body = (p.body[0] === "a" ? "b" : "a") + p.body.slice(1); } })))
+      .toMatch(/B: part 2 md5\(body\) is not its md5/);
+    const missing = writeParts(path.join(scratch, "parts-missing"));
+    rmSync(path.join(missing, "READ-ROUTE-INPUTS.C.part-03.json"));
+    expect(refusalOf(missing)).toMatch(/C: part 3 of 3 missing/);
+    expect(refusalOf(writeParts(path.join(scratch, "parts-moved"), { mutate: (g, k, p) => { if (g === "D" && k === 1) p.stream_md5 = "0".repeat(32); } })))
+      .toMatch(/D: part 1 stream_md5 .* differs from part 00's/);
+    expect(refusalOf(writeParts(path.join(scratch, "parts-span"), { at: (g) => (g === "D" ? "2026-12-10T19:00:00+00:00" : "2026-12-10T15:00:00+00:00") })))
+      .toMatch(/read over 240\.0 min, more than 120/);
+    expect(refusalOf(writeParts(path.join(scratch, "parts-ro"), { mutate: (g, k, p) => { if (g === "A" && k === 0) p.ro = "off"; } })))
+      .toMatch(/A: part 00 header wrong/);
+  });
+
+  it("flags handler reads outside what the read was scoped to", () => {
+    const inputs = loadRouteInputs(writeParts(path.join(scratch, "parts-scope")), { items: ITEMS });
+    const log: RestRequest[] = [
+      { method: "GET", path: "/teams?select=id" },
+      { method: "GET", path: "/tweet_player_events?select=availability&player_id=eq.8470001&published_at=lt.2026-12-06T01:00:00Z" },
+      { method: "GET", path: "/tweet_player_events?select=availability&player_id=eq.8479999&published_at=lt.2026-12-06T01:00:00Z" },
+      { method: "GET", path: "/player_status_history?select=status_state&player_id=eq.8470001&observed_at=lt.2026-12-01T00:00:00Z" },
+      { method: "GET", path: "/line_source_snapshots?select=x&observed_at=lt.2026-12-06T01:00:00Z&or=(quoted_author_handle.ilike.beat_writer,quoted_author_handle.ilike.stranger)" },
+      { method: "GET", path: "/line_claim_revisions?select=payload&team_id=in.(901,955)" },
+      { method: "GET", path: "/expected_goals?select=*" },
+      { method: "POST", path: "/tweet_player_events" },
+      { method: "POST", path: "/rpc/claim_tweet_pipeline_job" },
+    ];
+    const flags = scopeFlags(log, inputs);
+    expect(flags).toHaveLength(5);
+    expect(flags.join("\n")).toMatch(/player 8479999 is not one of the items' players/);
+    expect(flags.join("\n")).toMatch(/status_history.*post time outside the read's window/);
+    expect(flags.join("\n")).toMatch(/author stranger is not in the read/);
+    expect(flags.join("\n")).toMatch(/team 955 is not an item team/);
+    expect(flags.join("\n")).toMatch(/reads expected_goals, which the read did not load/);
+    expect(scopeFlags(log, { ...inputs, scope: undefined })).toEqual([]);
+  });
+
+  it("turns synthetic rows into one row set per table and key set, so absent keys keep their defaults", () => {
+    const doc = JSON.parse(streamFromRows({ teams: [{ id: 1, name: "A", abbreviation: "AAA" }, { id: 2, name: "B", abbreviation: "BBB", created_at: "2026-01-01T00:00:00Z" }] } as any));
+    expect(doc.sets.map((s: any) => [s.table, s.cols])).toEqual([["teams", ["abbreviation", "id", "name"]], ["teams", ["abbreviation", "created_at", "id", "name"]]]);
   });
 });
 
