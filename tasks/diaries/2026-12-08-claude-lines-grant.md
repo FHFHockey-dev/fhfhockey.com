@@ -105,6 +105,19 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - SHA256SUMS 2ffc2d45… (24 files), APPROVAL.md 5cc0a292…. Parity also holds on the 293 volume items. Unmeasured: 00 and the
   install pre-checks scan line_game_state_observations by observed_at (index leads with game_id, 20261002134400:35).
 
+## P3 trace + guard revision (Dec 9 ~04:25Z, offline only)
+- Chef: 05b ran 04:01Z/04:07Z (bc 248, c 5); 00-preflight 04:09Z go=false (P3 on since ~Nov 8, 119-380 obs/day).
+  TJ: "Hold until P3 is settled".
+- P3-TRACE.md (packet): replayed claims bind to their own games (binding from the tweet's publication time,
+  binding.ts:11-17); frozen/past entries admit none (reconcile.ts:142-163); served exposure only via PP carry-forward
+  recomputed at read (service.ts:223; reconcile.ts:271-301) when entry serving + carry-forward flags are on.
+  asOf variant unsafe: observeLineGame stamps today's NHL state with asOf (gameState.ts:39-40).
+- Recommend (b) scope bc after the hold. Guard: refuse if >1000 P3 observations/24 h; tick stops if P3 inserts
+  >15000 rows since install (pg_stat_user_tables.n_tup_ins over 6 P3 tables) or the counter goes backwards.
+- New: 00 e3b2dc4d…, 10 44172446…, scope-c c470ff3b…, scope-bc 3a7a4f17…; 05b unchanged 7b59d24b….
+  rehearse.py 44/44, rehearse_scope 32/32, perf pass (parity 293) on PG15.19 + PG17.11. SUMS 2414c993… (25 files).
+- Gotcha: rehearse.py and rehearse_scope.py each need a fresh cluster (shared stand-in tables).
+
 ## Blockers / approvals
 - Pending Chef: can the connector run a write? (else TJ runs 10-grant in the Supabase SQL editor as postgres).
 - Pending Chef: repo follow-up owner (migration recording the grant; alias files ship Friday).
