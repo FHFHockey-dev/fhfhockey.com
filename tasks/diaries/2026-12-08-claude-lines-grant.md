@@ -186,6 +186,18 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
   (retained receipts have ids only, no text), (b) a PostgREST download yes (none local; colima off). NHL API + oEmbed
   to be stubbed. Next: trace the handlers' read set into READ-ROUTE-INPUTS.sql; harness under web/; re-rehearse; re-seal.
 
+## L-33/L-34 (Dec 9, resumed after the limit)
+- A11 decided by Chef: rule 10 counts client backends only; longest non-client backend recorded as
+  longest_nonclient_info (info only). Rehearsed: autovacuum worker active 45 s -> no stop, no hold, preflight go.
+- Window Fri Dec 11 13:05-14:30Z (Thursday has K1 DB steps, WiGO trial, P6 activation). Start rule: RK' verified,
+  outside K1 and P6 steps, 90-stop before any release or repair. A3 read gains cron.use_background_workers.
+- Gap 3 prepared, not run: READ-ROUTE-INPUTS.sql (one bounded read of the handlers' read set, traced with line cites,
+  validated on a build) and ROUTE-HARNESS-PLAN.md (real handlers via PostgREST from K1's 12.0.2 copy, /rest/v1 proxy,
+  fake Date at the read's clock, fetch router denying the network). Waits on TJ's two yeses via Chef.
+- run_regression.sh now also runs ASSUMPTIONS-READ on each build. PG15 + PG17: rehearsal 133/133, volume 7/7, read ok.
+  Tick md5 cfed1922... (27,593 chars). batch-1 SUMS 6f09949c (37 files); parent 9ed17e07 32/32.
+- Gotcha: zsh aborts a chain on an empty glob (rm results/*.json) - use find -delete.
+
 ## Blockers / approvals
 - None for me. BATCH-1 waits on Chef's vet, then TJ's yes for ASSUMPTIONS-READ, then TJ's yes for the batch; Chef runs
   it; 30-resume, 91 and 92 each need their own yes.
