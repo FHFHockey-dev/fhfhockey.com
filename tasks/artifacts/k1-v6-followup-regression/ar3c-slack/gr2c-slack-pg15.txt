@@ -1,0 +1,10 @@
+ok  G-R2 connector form at D* Dec 10 on the ready/clean fixture: readiness ready, inputs clean, the fingerprint PRE is given; two line rows per game added: check_gr2c says GO exit 0
+slack: consumed rows dated before Nov 21 at D* Dec 10 in this fixture: 2
+slack: before any A-R3c (fixture as is): HOLD exit 2 g1=ready g3=inconclusive rebuilt=0 g1why={} g3why=["audit_history_does_not_reach_the_oldest_build"]
+slack: A-R3c at D*+1 20:00Z (before D*+2, the planned case): GO exit 0 g1=ready g3=clean rebuilt=2 g1why={} g3why=[]
+slack: A-R3c at D*+2 20:00Z (Saturday evening, for D* Dec 11): GO exit 0 g1=ready g3=clean rebuilt=2 g1why={} g3why=[]
+slack: A-R3c at D*+3 07:30Z (Sunday 07:30Z, for D* Dec 11): GO exit 0 g1=ready g3=clean rebuilt=2 g1why={} g3why=[]
+slack: control, the same Sunday stamps without the rebuild audits: GO exit 0 g1=ready g3=clean rebuilt=0 g1why={} g3why=[]
+ok  SLACK-GR2C: G-R2c (readiness + input check) says GO with A-R3c's rows and audits at D*+1, D*+2 20:00Z and D*+3 07:30Z
+A-R3c slack (G-R2c) test passed on PostgreSQL 15.
+exit 0

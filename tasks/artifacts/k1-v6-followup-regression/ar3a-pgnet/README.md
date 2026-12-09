@@ -24,6 +24,12 @@ Offline. PROPOSED: each production call needs its own TJ yes.
 
 The rehearsal runs the text exactly as the connector does: one call, last statement's rows. It shows that the row comes back and that the queue row is committed, seen from another session.
 
+**This frame has not yet run in production.** A-R1 v2 used it, but v3 (with BEGIN) was the one adopted (K-27).
+- **Observed on Dec 4 (AR1-RUNTIME.md):** the connector runs each text as one transaction block, and SET LOCAL works there.
+- **First proof:** run the facts read first. It uses the same frame, and its `ro: on` echo shows the frame worked.
+- **The commit:** the send is the first write in this frame. Its readback shows whether it committed: a queued row, a response or an audit.
+- **If the connector ever rolled the text back,** nothing would be sent. The readback would say PENDING, then NO_TRACE at 15 minutes. That is safe.
+
 **Guards.** One DO block runs the guards; any refusal raises, and nothing is queued. It refuses unless:
 - the role is postgres;
 - the time is outside 08:15–11:10Z, 11:50–12:35Z and 13:40–13:52Z;
@@ -49,8 +55,8 @@ Readiness's pick is the newest `update-nst-gamelog` row since Dec 1 whose `ranki
 `check_ar3a.py` counts the row only if it ran at or after the send. It gives one of these verdicts:
 - **RECEIPT_OK:** A-R3a is done.
 - **CONTINUATION:** a 207, or an unfinished run. The resume query needs its own TJ yes.
-- **PENDING:** nothing final yet. Read again 5 minutes later, at most 3 reads.
-- **NO_TRACE:** read 3, and still nothing. Stop: a re-send is safe by then, but needs a new TJ yes.
+- **PENDING:** nothing final yet, under 15 minutes since the send. Read again 5 minutes later.
+- **NO_TRACE:** 15 minutes or more since the send, nothing queued, and still nothing. The checker measures this from the readback's own `read_at` against `sent_at` (or the noted time), not from a read count Chef types. Stop: nothing is in flight by then (pg_net gives up at 300 s, the route at 240 s), so a re-send is safe, but it needs a new TJ yes.
 - **FAILED:** a final answer with no qualifying audit, or a row that misses a rule.
 
 ## The facts read, and what each result proves
@@ -97,8 +103,8 @@ It returns no cron command text and no headers.
 - 207 gives CONTINUATION, with the resume query.
 - An unresolved source gives FAILED.
 - A wrong Vault secret gets a 401, writes no audit, and gives FAILED.
-- A pg_net timeout gives PENDING, then NO_TRACE at read 3; the route's later audit then gives RECEIPT_OK.
-- The `--since` path works without a request id.
+- A pg_net timeout gives PENDING at 6 minutes and NO_TRACE at 16 minutes; the route's later audit then gives RECEIPT_OK.
+- The `--since` path works without a request id: RECEIPT_OK; with nothing sent, PENDING at 6 minutes and NO_TRACE at 16.
 - The facts read gives all four verdicts, including when the forge tables are absent.
 - The stand-in secret, a random canary, appears in no form answer, checker output or server log (`log_statement = all`).
 - The stand-in worker refuses any origin but https://fhfhockey.com and rewrites it to 127.0.0.1. Nothing reached the internet.

@@ -20,7 +20,7 @@ SEND (A-R3a-PGNET-SEND.sql; writes one pg_net queue row; one execute_sql, retrie
     GET https://fhfhockey.com/api/v1/db/update-nst-gamelog?runMode=incremental&startDate=2026-11-30&endDate=2026-11-30&maxRequests=30
   (PRE-STAGE.md's exact URL) with Authorization: Bearer <Vault cron_secret>, timeout 300 s (the route's own deadline
   is 240 s), and returns ONLY request_id, sent_at and the URL. The secret never leaves the statement.
-READBACK (read only; first read at least 5 minutes after SEND, at most 3 reads, 5 minutes apart): the pg_net response
+READBACK (read only; 5, 10 and 15 minutes after SEND; NO_TRACE only from 15 minutes, by read_at): the pg_net response
   for request_id (status, timed out, error, length, resume query; never headers), any queued request for the URL, and
   the audit row readiness would pick for Nov 30 (newest update-nst-gamelog with rankingsSourceDate = 2026-11-30 OR the
   v2 single-date scope header, run on or after Dec 1), with every field readiness's NST receipt rule reads.
@@ -104,7 +104,7 @@ def readback(request_id=None, since=None):
     from net._http_response as r where r.id = {request_id})""" if request_id is not None else "null::jsonb")
     label = f"request {request_id}" if request_id is not None else f"no SEND answer; noted time {since}"
     return f"""-- A-R3a pg_net READBACK (K-66), {label}. Read only, one final SELECT. Never reads request headers or Vault.
--- Decide with check_ar3a.py. At most 3 reads, 5 minutes apart.
+-- Decide with check_ar3a.py. Read 5, 10 and 15 minutes after the send; never re-send.
 set transaction isolation level repeatable read, read only;
 set local lock_timeout = '2s';
 set local statement_timeout = '30s';

@@ -36,8 +36,8 @@ if (( (m >= 495 && m <= 670) || (m >= 710 && m <= 755) || (m >= 820 && m <= 832)
 # Readback forms are built per case (request id); sent_at is shifted 6 minutes back in the saved SEND answer so the
 # checker's 5-minute rule can be exercised without waiting (test only; the audit and response times are real).
 shift6() { python3 -I -c 'import json,sys,datetime as d; j=json.load(open(sys.argv[1])); r=j["rows"][0]
-t=d.datetime.fromisoformat(r["sent_at"])-d.timedelta(minutes=6); r["sent_at"]=t.isoformat(); print(json.dumps(j))' "$1"; }
-since6() { python3 -I -c 'import datetime as d; print((d.datetime.now(d.timezone.utc)-d.timedelta(minutes=6)).isoformat())'; }
+t=d.datetime.fromisoformat(r["sent_at"])-d.timedelta(minutes=int(sys.argv[2])); r["sent_at"]=t.isoformat(); print(json.dumps(j))' "$1" "${2:-6}"; }
+since6() { python3 -I -c 'import sys,datetime as d; print((d.datetime.now(d.timezone.utc)-d.timedelta(minutes=int(sys.argv[1]))).isoformat())' "${1:-6}"; }
 readback() { python3 -I "$here/build_ar3a.py" readback --request-id "$1" --sent-at "$2" "$f" >/dev/null; run "$f/A-R3a-PGNET-READBACK-$1.sql" || true; }
 send_ok() { run "$f/A-R3a-PGNET-SEND.sql" > "$s/send.raw" || fail "SEND refused: $(cat "$s/send.raw")"; shift6 "$s/send.raw" > "$s/send.json"
   rid=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["rows"][0]["request_id"])' "$s/send.json")
@@ -108,7 +108,8 @@ clean; setsecret "insert into vault.secrets values ('cron_secret', '$canary');"
 # 6. pg_net times out first (300 s) while the route finishes later (240 s deadline): PENDING, then RECEIPT_OK.
 send_ok; python3 -I "$here/worker.py" "$s" postgres "$port" --timeout-all
 readback "$rid" "$sat" > "$s/rb8.json"; v=$(check --sent "$s/send.json" "$s/rb8.json" | verdict || true); [ "$v" = PENDING ] || fail "timeout: $v"
-readback "$rid" "$sat" > "$s/rb8b.json"; v=$(check --sent "$s/send.json" "$s/rb8b.json" --read 3 | verdict || true); [ "$v" = NO_TRACE ] || fail "timeout read 3: $v"
+shift6 "$s/send.raw" 16 > "$s/send16.json"; sat16=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["rows"][0]["sent_at"])' "$s/send16.json")
+readback "$rid" "$sat16" > "$s/rb8b.json"; v=$(check --sent "$s/send16.json" "$s/rb8b.json" | verdict || true); [ "$v" = NO_TRACE ] || fail "timeout 16 min: $v"
 python3 -I - "$port" "$s/secret" <<'PY'
 import sys, urllib.request
 port, sec = sys.argv[1], open(sys.argv[2]).read().strip()
@@ -116,14 +117,16 @@ u = f"http://127.0.0.1:{port}/api/v1/db/update-nst-gamelog?runMode=incremental&s
 urllib.request.urlopen(urllib.request.Request(u, headers={"Authorization": "Bearer " + sec}), timeout=10).read()
 PY
 readback "$rid" "$sat" > "$s/rb9.json"; check --sent "$s/send.json" "$s/rb9.json" >/dev/null
-ok "pg_net timed out: PENDING (read 1), NO_TRACE (read 3 with nothing); the route's later audit gives RECEIPT_OK"; clean
+ok "pg_net timed out: PENDING at 6 min, NO_TRACE at 16 min with nothing (from read_at, not a count); the route's later audit gives RECEIPT_OK"; clean
 
 # 7. No answer from SEND: the --since readback decides on the audit alone.
 python3 -I "$here/build_ar3a.py" readback --since "$(since6)" "$f" >/dev/null; t0=$(sed -n 's/.*noted time \(.*\)\. Read only.*/\1/p' "$f/A-R3a-PGNET-READBACK-SINCE.sql")
 run "$f/A-R3a-PGNET-SEND.sql" >/dev/null; python3 -I "$here/worker.py" "$s" postgres "$port"
 run "$f/A-R3a-PGNET-READBACK-SINCE.sql" > "$s/rb10.json"; check --since "$t0" "$s/rb10.json" >/dev/null; ok "--since readback: RECEIPT_OK without a request id"; clean
-run "$f/A-R3a-PGNET-READBACK-SINCE.sql" > "$s/rb11.json"; v=$(check --since "$t0" "$s/rb11.json" --read 3 | verdict || true); [ "$v" = NO_TRACE ] || fail "since no trace: $v"
-ok "--since readback with nothing sent: NO_TRACE at read 3"
+run "$f/A-R3a-PGNET-READBACK-SINCE.sql" > "$s/rb11.json"; v=$(check --since "$t0" "$s/rb11.json" | verdict || true); [ "$v" = PENDING ] || fail "since pending: $v"
+python3 -I "$here/build_ar3a.py" readback --since "$(since6 16)" "$f" >/dev/null; t16=$(sed -n 's/.*noted time \(.*\)\. Read only.*/\1/p' "$f/A-R3a-PGNET-READBACK-SINCE.sql")
+run "$f/A-R3a-PGNET-READBACK-SINCE.sql" > "$s/rb12.json"; v=$(check --since "$t16" "$s/rb12.json" | verdict || true); [ "$v" = NO_TRACE ] || fail "since no trace: $v"
+ok "--since readback with nothing sent: PENDING at 6 min, NO_TRACE at 16 min"
 
 # 8. In flight: once the worker has taken the request (queue row gone, no response, no audit yet), a second SEND
 #    passes every guard. Nothing in the database can see an in-flight pg_net request by URL; see README.

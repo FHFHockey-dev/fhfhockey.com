@@ -11,10 +11,10 @@ ok  guard secret refuses; nothing queued
 ok  guard secret refuses; nothing queued
 ok  guard secret refuses; nothing queued
 ok  SEND returns one row (request_id, sent_at, url) and its queue row is committed
-{"http": null, "queued": 1, "read": 1, "verdict": "PENDING", "note": "read again in 5 minutes; never re-send"}
+{"http": null, "queued": 1, "minutesSinceSend": 6.0, "verdict": "PENDING", "note": "read again in 5 minutes; never re-send"}
 ok  readback before delivery: PENDING (exit 3)
 worker: request 2 GET /api/v1/db/update-nst-gamelog -> 200
-{"http": 200, "queued": 0, "read": 1, "verdict": "RECEIPT_OK", "auditAt": "2026-12-09T18:57:52.869506+00:00"}
+{"http": 200, "queued": 0, "minutesSinceSend": 6.0, "verdict": "RECEIPT_OK", "auditAt": "2026-12-09T19:09:11.785645+00:00"}
 ok  readback after delivery: RECEIPT_OK
 ok  a second SEND right after is refused (nst_recent; from Dec 10 already_ran also holds)
 ok  a newer rankingsSourceDate-only row is picked, as readiness picks it: FAILED
@@ -25,10 +25,10 @@ worker: request 4 GET /api/v1/db/update-nst-gamelog -> 200
 ok  unresolvedCount 1: FAILED
 worker: request 5 GET /api/v1/db/update-nst-gamelog -> 401
 ok  wrong Vault secret: 401, no audit, FAILED
-ok  pg_net timed out: PENDING (read 1), NO_TRACE (read 3 with nothing); the route's later audit gives RECEIPT_OK
+ok  pg_net timed out: PENDING at 6 min, NO_TRACE at 16 min with nothing (from read_at, not a count); the route's later audit gives RECEIPT_OK
 worker: request 7 GET /api/v1/db/update-nst-gamelog -> 200
 ok  --since readback: RECEIPT_OK without a request id
-ok  --since readback with nothing sent: NO_TRACE at read 3
+ok  --since readback with nothing sent: PENDING at 6 min, NO_TRACE at 16 min
 ok  IN-FLIGHT GAP shown: a second SEND while the first is in flight is NOT refused by the form (README: procedure + NST admission)
 ok  facts: no evidence -> INCONCLUSIVE
 ok  facts: a forge-served-capture success audit (cron-only route, caller not tied) -> LIKELY_EQUAL
@@ -40,6 +40,6 @@ ok  facts: a newer URL-tied forge-served-capture 200 -> EQUAL again
 NOTICE:  drop cascades to table forge_served_capture.dispatches
 ok  facts: parses with forge-live's and forge-served-capture's tables absent
 ok  facts output carries no cron command text
-ok  the Vault stand-in secret appears in no form answer, checker output or the server log (2517 log lines)
+ok  the Vault stand-in secret appears in no form answer, checker output or the server log (2545 log lines)
 A-R3a pg_net test passed on PostgreSQL 17.
 exit 0

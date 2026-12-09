@@ -1,7 +1,7 @@
 """Decide A-R3a's pg_net send and readback (K-66). Offline.
 
-  python3 -I check_ar3a.py --sent <send result.json> <readback result.json> [--read N]
-  python3 -I check_ar3a.py --since <ISO UTC noted before SEND> <readback-since result.json> [--read N]
+  python3 -I check_ar3a.py --sent <send result.json> <readback result.json>
+  python3 -I check_ar3a.py --since <ISO UTC noted before SEND> <readback-since result.json>
 
 The readback returns the audit row readiness would pick for Nov 30 (newest update-nst-gamelog with
 rankingsSourceDate = 2026-11-30 OR the v2 single-date scope header, since Dec 1). It counts only if it ran at or after
@@ -12,8 +12,9 @@ attempts_finished_coverage_unverified; unresolvedCount 0; sourceDown JSON null; 
 persistence not 'not_confirmed'; continuation not blocked; nextIndex = totalUrls = plannedRequestCount (positive).
   RECEIPT_OK    exit 0  A-R3a done
   CONTINUATION  exit 4  HTTP 207 or an unfinished run: the printed resume query needs its own TJ yes
-  PENDING       exit 3  nothing final yet: read again in 5 minutes (reads 1 and 2 only); never re-send
-  NO_TRACE      exit 6  read 3 and still nothing: it was never committed, or the route refused it before auditing (a
+  PENDING       exit 3  nothing final yet, under 15 minutes since the send: read again in 5 minutes; never re-send
+  NO_TRACE      exit 6  15 minutes or more since the send (the readback's own read_at, not a count) and still nothing:
+                        it was never committed, or the route refused it before auditing (a
                         401 writes no audit). Stop. Nothing is in flight by then (past pg_net's 300 s timeout and the
                         route's 240 s deadline), so a re-send is safe but needs a new TJ yes
   FAILED        exit 2  a final answer without a qualifying audit, or an audit that misses a rule: stop
@@ -57,7 +58,7 @@ def misses(a):
     return m
 
 
-def decide(mode, first, rb_path, read_no=1):
+def decide(mode, first, rb_path):
     r = row(rb_path)
     if r.get("ro") != "on":
         raise ValueError("readback is not read only")
@@ -74,12 +75,13 @@ def decide(mode, first, rb_path, read_no=1):
             raise ValueError("a --since readback carries no request id")
     else:
         raise ValueError("--sent or --since")
-    if ts(r["read_at"]) < t0 + datetime.timedelta(minutes=5):
+    elapsed = ts(r["read_at"]) - t0
+    if elapsed < datetime.timedelta(minutes=5):
         raise ValueError("read less than 5 minutes after the send")
     resp, audit = r.get("response"), r.get("audit")
     code = (resp or {}).get("status")
     ours = audit if audit and ts(audit["runTime"]) >= t0 else None
-    base = {"http": code, "queued": r.get("queued"), "read": read_no}
+    base = {"http": code, "queued": r.get("queued"), "minutesSinceSend": round(elapsed.total_seconds() / 60, 1)}
     if ours:
         m = misses(ours)
         if not m:
@@ -91,7 +93,7 @@ def decide(mode, first, rb_path, read_no=1):
         base["olderAudit"] = audit.get("runTime")
     if resp and not resp.get("timedOut") and code is not None:
         return dict(base, verdict="FAILED", error=resp.get("error"), note="a final HTTP answer and no audit since the send")
-    if read_no >= 3:
+    if elapsed >= datetime.timedelta(minutes=15) and not r.get("queued"):
         return dict(base, verdict="NO_TRACE", note="never committed, or refused before auditing; stop; a re-send needs a new TJ yes")
     return dict(base, verdict="PENDING", note="read again in 5 minutes; never re-send")
 
@@ -99,8 +101,7 @@ def decide(mode, first, rb_path, read_no=1):
 if __name__ == "__main__":
     try:
         a = sys.argv[1:]
-        n = int(a[a.index("--read") + 1]) if "--read" in a else 1
-        v = decide(a[0], a[1], a[2], n)
+        v = decide(a[0], a[1], a[2])
     except Exception as e:
         print(json.dumps({"verdict": "MALFORMED", "error": str(e)})); sys.exit(1)
     print(json.dumps(v, default=str))
