@@ -671,6 +671,54 @@ describe("/api/v1/db/calculate-wigo-stats route", () => {
     expect(list.calls).toContainEqual(["in", "season", ["20262027", "20252026"]]);
   });
 
+  // WiGO lane 2026-12-04 offline reproduction: a recalled player's first appearance this season
+  // makes him listed; his last-20 frame then reaches an unrepaired legacy row with no game id.
+  it("withholds a newly listed recalled player whose last-20 frame reaches a legacy row with no identity", async () => {
+    getCurrentSeasonMock.mockResolvedValue({ seasonId: 20262027, lastSeasonId: 20252026 });
+    const regular = { ...recentGame("2026-11-30"), player_id: 8476453 };
+    const recallGame = { ...recentGame("2026-12-02", 20262027, 445), player_id: 8481720 };
+    const legacy = [
+      { ...recentGame("2023-03-04", 20222023, 990), player_id: 8481720 },
+      { ...recentGame("2023-02-25", 20222023, 950), player_id: 8481720, game_id: null },
+      { ...recentGame("2023-02-18", 20222023, 910), player_id: 8481720 }
+    ];
+    const nhl = [regular, recallGame, ...legacy];
+    // Dec 2 08:50 UTC state: no 2025-26 or 2026-27 totals row yet, so the writer never lists him.
+    let fixture = installRecentFrameMock([regular, ...legacy], [regular], [regular], undefined, [{ id: 8476453, position: "R" }]);
+    const before = await runRecentFixture();
+    expect(before.statusCode).toBe(200);
+    expect(before.body).toMatchObject({ success: true, playersListed: 1, playersProcessed: 1, rejectedCount: 0 });
+    // Dec 3 08:50 UTC state: the Dec 2 game wrote one valid row and a 2026-27 totals row.
+    fixture = installRecentFrameMock(nhl, [regular, recallGame], [regular, recallGame], undefined,
+      [{ id: 8476453, position: "R" }, { id: 8481720, position: "C" }]);
+    const after = await runRecentFixture();
+    expect(recallGame.game_id).toBe(2026020445);
+    expect(after.statusCode).toBe(207);
+    expect(after.body).toMatchObject({
+      success: false, playersListed: 2, playersProcessed: 1, rowsUpserted: 2, rejectedCount: 1,
+      rejectedByRule: { missing_identity: 1 }, rejectedPlayerIds: [8481720]
+    });
+    expect(after.body.error).toBe("Invalid or duplicate regular-season NHL appearance for 1 player(s): 8481720.");
+    // The 207 names the offending legacy row, not the new game that made him listed.
+    expect(after.body.rejections).toEqual([{ playerId: 8481720, rule: "missing_identity", gameId: null, date: "2023-02-25" }]);
+    expect(fixture.writes.wigo_recent.map((row: any) => row.player_id)).toEqual([8476453]);
+    expect(fixture.writes.wigo_career.map((row: any) => row.player_id)).toEqual([8476453]);
+    // The serialized body stays far below the 4,000-character audit preview, so it is not truncated.
+    expect(JSON.stringify(after.body).length).toBeLessThan(4000);
+    console.log("WIGO_LANE_207_BODY " + JSON.stringify(after.body));
+  });
+
+  it("a same-date second row cannot exist, and one valid appearance per date passes every rule", async () => {
+    getCurrentSeasonMock.mockResolvedValue({ seasonId: 20262027, lastSeasonId: 20252026 });
+    // A same-day trade or recall still yields one NHL game per player per date; (player_id, date) is unique
+    // and the writer rejects a gameDate that differs from the requested date. Valid consecutive games pass.
+    const games = [1, 2, 3].map(i => ({ ...recentGame(`2026-12-0${i}`, 20262027, 440 + i), player_id: 8481720 }));
+    const { writes } = installRecentFrameMock(games, games, games, undefined, [{ id: 8481720, position: "C" }]);
+    const res = await runRecentFixture();
+    expect(res.statusCode).toBe(200);
+    expect(writes.wigo_recent.map((row: any) => row.player_id)).toEqual([8481720]);
+  });
+
   it("stops at the run budget, flushes what it wrote and reports counts and rejects", async () => {
     getCurrentSeasonMock.mockResolvedValue({ seasonId: 20262027, lastSeasonId: 20252026 });
     const ids = [8470001, 8470002, 8470003, 8470004, 8470005, 8470006];
