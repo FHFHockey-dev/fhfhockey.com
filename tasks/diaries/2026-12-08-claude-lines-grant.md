@@ -133,8 +133,24 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
   yes to the post-install md5(prosrc) check. Chef runs the chain at 15:02Z and sends S0 + final 20-status for a
   second read. Next: read those two outputs against RUN-SHEET's S0 expectations and PASS rule.
 
+## Replay ON HOLD -> BATCH-1 (Dec 9 ~12:30Z, offline only)
+- TJ held the 293-item replay (15:02Z chain cancelled, nothing installed): confirm flag/safeguards on the serving
+  deployment + DB headroom first (Chef's checks), then bring one small serial batch with explicit stops.
+- Built lines-replay-20261208/batch-1/ (locked parent untouched: shasum -c 32/32, SUMS still 9ed17e07):
+  pick_items.py (5 items: oldest b_history, 1 snapshot/1 team, projection_storage, one per team, both routes;
+  2 ccc + 3 ls, Dec 6), make_batch.py (locked text renamed to lines_replay_batch1 + named edits, each asserted once;
+  diff/*.vs-locked.diff), rehearse_batch.py.
+- Tick: strictly serial (settled = job final + HTTP response in), no retries, scope b_history at install, deadline
+  30 min, P3 cap 600 (300 scaled + 300 natural), stops on permission error / any failed-again / HTTP / no-claim /
+  stall 5 min / conns > 80% max_connections / pg_net queue > 50 / client query > 30 s / lock waiters 2 ticks.
+  Install refuses without pg_read_all_stats (counts read 0 without it) or beside a full-replay install.
+- 72/72 on PG15.19 + PG17.11 (every stop alone, boundaries, refusals). Tick md5 ff45d663… (9,929 chars).
+  RUN-SHEET-BATCH1.md; batch-1 SHA256SUMS dd11cec8…. Numbers pending Chef's CHECK-1 headroom read.
+- Gotchas: teams.abbreviation is char(3); a plpgsql record var named r clashes with a subquery alias r; build a
+  template cluster once and rehearse on copies (each rehearsal needs a fresh one).
+
 ## Blockers / approvals
-- None for me. Install, status reads and stop are Chef's under TJ's yes; 91/92 need their own yes.
+- None for me. BATCH-1 waits on Chef's vet, CHECK-1 and TJ's yes; Chef runs it; 91/92 need their own yes.
 - Pending Chef: repo follow-up owner (migration recording the grant; alias files ship Friday).
 
 ## Gotchas
