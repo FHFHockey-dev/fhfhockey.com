@@ -115,7 +115,7 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - Recommend (b) scope bc after the hold. Guard: refuse if >1000 P3 observations/24 h; tick stops if P3 inserts
   >15000 rows since install (pg_stat_user_tables.n_tup_ins over 6 P3 tables) or the counter goes backwards.
 - New: 00 e3b2dc4d…, 10 44172446…, scope-c c470ff3b…, scope-bc 3a7a4f17…; 05b unchanged 7b59d24b….
-  rehearse.py 44/44, rehearse_scope 32/32, perf pass (parity 293) on PG15.19 + PG17.11. SUMS 2414c993… (25 files).
+  rehearse.py 44/44, rehearse_scope 32/32, perf pass (parity 293) on PG15.19 + PG17.11. SUMS 59fa861d… (25 files), APPROVAL fd69df3e…, P3-TRACE 0b114721….
 - Gotcha: rehearse.py and rehearse_scope.py each need a fresh cluster (shared stand-in tables).
 
 ## Blockers / approvals
