@@ -445,7 +445,7 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - Seed3 sizes: tier 1 221 KB (9 parts), tier 2 293 KB (12), tier 3 337 KB (13). The 150 KB target is not met on
   synthetic data; the real N is unknown until Friday's part 0.
 
-## 2026-12-10T02:00Z, L-38 sealed: the form at Friday's T0, and the equivalence receipt
+## 2026-12-10T01:46Z, L-38 sealed: the form at Friday's T0, and the equivalence receipt
 
 - Final form: `batch-1/route-read/READ-ROUTE-INPUTS.R.part-00.sql`, sha256 b5ef39ef…c407, T0 2026-12-11T14:00:00Z.
   The proven form (T0 2026-12-09T20:00Z) is 323b7362…9543; the only difference is the 12 T0 literals (checked by
@@ -464,7 +464,7 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
   The real N comes only from Friday's part 0.
 - Next: send Chef the shas and the receipt, with the cap question. Then L-39 (item-1 stop rule, pg15/pg17 rehearsals).
 
-## 2026-12-10T02:25Z, L-38 sent to Chef; L-39 rule in, regression running
+## 2026-12-10T01:57Z, L-38 sent to Chef; L-39 rule in, regression running
 
 - Before sending, two gaps from the review were closed, with no change to the form:
   - seed3b: stored entries and PP decisions that embed whole claims (62 evidence claims, 12 selections). Tier 3 still
@@ -484,3 +484,26 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
   - run_regression.sh is running on scratch l39 (pg15 + pg17), with the old results backed up in scratch l39/.
 - Stopped my seed cluster c15 and the kept l38/k/rhw15.
 - Next: regression results, then the tick md5 in the run sheet (3 places), reseal, and send Chef the 00/10 shas.
+
+## 2026-12-10T02:35Z, L-39 rule green; L-43/L-44 received
+
+- Regression (run_regression.sh, scratch l39): PG15 and PG17 rehearsal 135/135 (both rule 8a checks), volume 7/7,
+  ASSUMPTIONS-READ ok. The first attempt failed only on test bookkeeping (sent_count is cumulative), which is now fixed.
+- New shas: 10-install fbe1fce6…99c8 (tick md5 94a06f45…, 28,264 chars). 00-preflight is unchanged at 98a3dcce…c2a4.
+  Batch-1 SUMS 279cc5d3 (82/82); the parent is 9ed17e07 32/32.
+- Not sent yet: L-43/L-44 may change 10-install again (a guard or stop rule), so the shas go with the L-43 answer.
+- L-43/L-44 (Chef):
+  - Does a replay on batch day reconcile current games with Dec 6 claims?
+  - T0 must equal the batch start: read, offline run, Chef vet, TJ go, then the batch.
+  - Tier 3 only, with a cap of 14 once part 0 has been sent alone. L-43's two-tier rule is superseded by L-44.
+- Code at 40e8ce1d9:
+  - Both routes call processLineSnapshotEvidence without asOf, so now is the wall clock and the batch reconciles games
+    within 48 h of the batch.
+  - Binding is anchored to the tweet (binding.ts:19-37).
+  - Entries and game-specific PP use only claims bound to that game (reconcile.ts:144-146, 264-265).
+  - Dec 6 claims can reach a current game only through PP carry-forward (as the origin, with fewer than 3 team games
+    between) or as absence evidence (reconcile.ts:272-297).
+  - seed3 (T0 3 days after the items): the replay's 39 claims were unbound, and none was embedded in the 9 entries and
+    18 PP decisions written.
+- Next: seed4, time-shifted so the gap is Tuesday's (items 9 days before T0, since the DB clock must be >= T0). It holds
+  worst-case would-be item claims, bound to the item-day game, run with and without them, plus an on-time run.
