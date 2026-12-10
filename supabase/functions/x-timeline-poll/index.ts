@@ -49,7 +49,7 @@ Deno.serve(async (req) => {
   for (const account of POLLED_ACCOUNTS) {
     const capture = captureSources.has(account.sourceKey) ? new WeakMap<object, FxStatusEvidence>() : undefined;
     const fetchOptions = { deadline, capture };
-    const feed = await fetchFxChain(profileStatusesPath(account.handle), plan, fetchOptions);
+    const feed = await fetchFxChain(profileStatusesPath(`id:${account.userId}`), plan, fetchOptions);
     if (!feed.body) {
       results.push({ sourceKey: account.sourceKey, ok: false, status: feed.status, attempts: feed.attempts });
       continue;
@@ -60,7 +60,7 @@ Deno.serve(async (req) => {
       mapPage: (body) => mapFxProfileFeed(account, body),
       lookupStored: (ids) => lookupStored(db, account.sourceKey, ids),
       fetchPage: async (cursor) =>
-        (await fetchFxChain(profileStatusesPath(account.handle, cursor), plan, fetchOptions)).body,
+        (await fetchFxChain(profileStatusesPath(`id:${account.userId}`, cursor), plan, fetchOptions)).body,
       // Past half the run budget, stop paging (the gap is abandoned, page 1 still stored): later accounts get their reads.
       pageBudget: Date.now() > deadline - RUN_BUDGET_MS / 2 ? 0 : gapPagesLeft,
     });

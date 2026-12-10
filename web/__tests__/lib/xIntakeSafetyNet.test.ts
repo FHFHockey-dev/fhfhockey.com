@@ -1,6 +1,8 @@
 // @vitest-environment node
 /// <reference types="vite/client" />
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   fetchFxChain,
@@ -34,6 +36,7 @@ import {
   toQueueRow,
 } from "../../../supabase/functions/x-timeline-poll/fxtwitter";
 import { buildLinesCccSourceFromIftttEvent } from "lib/sources/linesCccIngestion";
+import { quotedTweetFromFxtwitterPayload } from "lib/sources/fxtwitterQueuePayload";
 import { tweetClaimAttribution } from "lib/sources/tweetSourceDirectory";
 
 const { createPollClient } = vi.hoisted(() => ({ createPollClient: vi.fn() }));
@@ -122,12 +125,36 @@ describe("fxSources: public FxTwitter, then the self-hosted mirror", () => {
       .toMatchObject({ attempts: 1, via: null });
   });
 
-  it("builds the profile path with an encoded cursor and reads cursor.bottom", () => {
+  it("builds the profile path with literal id:<userId> or encoded handle and encoded cursor, and reads cursor.bottom", () => {
     expect(profileStatusesPath("NHL_Rosters")).toBe("/2/profile/NHL_Rosters/statuses?count=20");
     expect(profileStatusesPath("NHL_Rosters", "DAAH+/=")).toBe("/2/profile/NHL_Rosters/statuses?count=20&cursor=DAAH%2B%2F%3D");
+    expect(profileStatusesPath("id:2606458386")).toBe("/2/profile/id:2606458386/statuses?count=20");
+    expect(profileStatusesPath("id:2606458386", "DAAH+/=")).toBe("/2/profile/id:2606458386/statuses?count=20&cursor=DAAH%2B%2F%3D");
+    expect(profileStatusesPath("id:not-digits")).toBe("/2/profile/id%3Anot-digits/statuses?count=20");
     expect(nextPageCursor(page(["1"]))).toBe("cursor-after-1");
     expect(nextPageCursor({ results: [] })).toBeNull();
     expect(nextPageCursor({ cursor: { bottom: "" } })).toBeNull();
+  });
+
+  it("maps all seven tracked accounts to their exact numeric X user IDs matching tools/x-twscrape-fallback/fallback.py", () => {
+    const expected: Array<[string, string, string]> = [
+      ["dfofantasy", "DFOFantasy", "70896608"],
+      ["nhl_rosters", "NHL_Rosters", "2606458386"],
+      ["ccc", "CcCMiddleton", "825802740362121216"],
+      ["gamedaylines", "GameDayLines", "1032067680361177089"],
+      ["gamedaynewsnhl", "GameDayNewsNHL", "1427348155687964678"],
+      ["gamedaygoalies", "GameDayGoalies", "1428385008444710913"],
+      ["fhfhockey", "FHFHockey", "855606126410432512"],
+    ];
+    expect(POLLED_ACCOUNTS.map((a) => [a.sourceKey, a.handle, a.userId])).toEqual(expected);
+    for (const [, , userId] of expected) {
+      expect(profileStatusesPath(`id:${userId}`)).toBe(`/2/profile/id:${userId}/statuses?count=20`);
+      expect(profileStatusesPath(`id:${userId}`, "DAAH+/=")).toBe(`/2/profile/id:${userId}/statuses?count=20&cursor=DAAH%2B%2F%3D`);
+    }
+    const fallbackPy = readFileSync(resolve(__dirname, "../../../tools/x-twscrape-fallback/fallback.py"), "utf8");
+    for (const [sourceKey, handle, userId] of expected) {
+      expect(fallbackPy).toContain(`"${sourceKey}": ("${handle}", ${userId})`);
+    }
   });
 });
 
@@ -475,12 +502,12 @@ describe("x-timeline-poll receipt capture", () => {
       const url = new URL(String(input));
       expect(url.origin).toBe(PUBLIC_FX_BASE);
       if (url.pathname === "/2/status/91") return new Response(hydratedStatus);
-      if (url.pathname === "/2/profile/NHL_Rosters/statuses") {
+      if (url.pathname === "/2/profile/id:2606458386/statuses") {
         if (url.searchParams.get("cursor") === "cursor-after-90") return new Response(olderPage);
         if (!redelivered) return new Response(firstPage);
         return Response.json({ ...page(["91", "90"]), results: [wrapper, { ...fxPost("90"), text: "Later copy of 90" }] });
       }
-      if (url.pathname === "/2/profile/CcCMiddleton/statuses") return Response.json({ results: [fxPost("86", "CcCMiddleton")] });
+      if (url.pathname === "/2/profile/id:825802740362121216/statuses") return Response.json({ results: [fxPost("86", "CcCMiddleton")] });
       return Response.json({ results: [] });
     });
   }
@@ -619,6 +646,261 @@ describe("x-timeline-poll receipt capture", () => {
     expect(db.rpc.mock.calls.filter(([name]) => name === captureRpc)).toHaveLength(1);
     expect(db.shadowUpsert.mock.calls.find(([rows]) => rows[0].source_key === rosters.sourceKey)?.[0])
       .toHaveLength(4);
+  });
+
+  it("polls all seven accounts by numeric userId with cursor catch-up, enqueues the saved missed DFO post once, ignores repeats, and preserves attribution/routing", async () => {
+    // Exact status object saved from api.fxtwitter.com/2/status/2131136740777758999 during the 2026-12-10 outage.
+    const savedMissedDfoStatus = {
+      type: "status",
+      url: "https://x.com/DFOFantasy/status/2131136740777758999",
+      id: "2131136740777758999",
+      text: "“You basically have yourself a fantasy hockey unicorn.”\n\nBrock Seguin breaks down Vasily Podkolzin's fantasy hockey value, his potentially unsustainable shooting percentage and the benefits of playing alongside Connor McDavid and Leon Draisaitl.\n\n#FantasyHockey #LetsGoOilers #NHL",
+      raw_text: {
+        text: "“You basically have yourself a fantasy hockey unicorn.”\n\nBrock Seguin breaks down Vasily Podkolzin's fantasy hockey value, his potentially unsustainable shooting percentage and the benefits of playing alongside Connor McDavid and Leon Draisaitl.\n\n#FantasyHockey #LetsGoOilers #NHL https://t.co/lbvob0Yjib",
+        display_text_range: [0, 280],
+        facets: [
+          { type: "hashtag", indices: [247, 261], original: "FantasyHockey" },
+          { type: "hashtag", indices: [262, 275], original: "LetsGoOilers" },
+          { type: "hashtag", indices: [276, 280], original: "NHL" },
+          { type: "media", indices: [281, 304], id: "2131136692157292544", display: "pic.x.com/lbvob0Yjib", original: "https://t.co/lbvob0Yjib", replacement: "https://x.com/DFOFantasy/status/2131136740777758999/video/1" },
+        ],
+      },
+      author: { screen_name: "DFOFantasy", url: "https://x.com/DFOFantasy", id: "70896608", name: "Daily Faceoff - Fantasy", type: "profile" },
+      created_at: "Thu Dec 10 21:19:28 +0000 2026",
+      created_timestamp: 1796937568,
+      replying_to: null,
+      media: { all: [{ id: "2131136692157292544", type: "video", url: "https://video.twimg.com/amplify_video/2131136692157292544/vid/avc1/1080x1920/bTzLT1WIK5zKLDN_.mp4?tag=16" }] },
+      provider: "twitter",
+      reposted_by: null,
+    };
+    const dfoQuoteStatus = {
+      ...fxPost("2131135000000000001", "DFOFantasy"),
+      author: { screen_name: "DFOFantasy", id: "70896608", name: "Daily Faceoff - Fantasy" },
+      created_timestamp: 1796937200,
+      text: "Starting goalie update.",
+      quote: {
+        ...fxPost("2131134000000000000", "TeamReporter"),
+        author: { screen_name: "TeamReporter", id: "5555", name: "Team Reporter" },
+        created_timestamp: 1796937000,
+        text: "Goalie A confirmed for tonight.",
+      },
+    };
+    const dfoCheckpointStatus = {
+      ...fxPost("2131123811332374910", "DFOFantasy"),
+      author: { screen_name: "DFOFantasy", id: "70896608", name: "Daily Faceoff - Fantasy" },
+      created_timestamp: 1796934485,
+      text: "Carter Hart will start Thursday @ OTT.",
+    };
+    const dfoPreCheckpointStatus = {
+      ...fxPost("2131119984252424567", "DFOFantasy"),
+      author: { screen_name: "DFOFantasy", id: "70896608", name: "Daily Faceoff - Fantasy" },
+      created_timestamp: 1796933573,
+      text: "Pre-outage older post below checkpoint.",
+    };
+    const cccWrapperStatus = {
+      ...fxPost("2131136000000000005", "CcCMiddleton"),
+      author: { screen_name: "CcCMiddleton", id: "825802740362121216", name: "CcCMiddleton" },
+      text: "RT @BeatWriter: Practice lines truncated…",
+    };
+    const cccHydratedOriginal = {
+      ...fxPost("2131135999999999999", "BeatWriter"),
+      author: { screen_name: "BeatWriter", id: "4242", name: "Beat Writer" },
+      text: "Practice lines: Player A - Player B - Player C",
+      reposted_by: { screen_name: "CcCMiddleton", id: "825802740362121216" },
+    };
+    const fhfhMediaStatus = {
+      ...fxPost("2131136500000000001", "FHFHockey"),
+      author: { screen_name: "FHFHockey", id: "855606126410432512", name: "FHFHockey" },
+      text: "Goalie GSAx leaders",
+      media: { all: [{ type: "photo", altText: "FHFH GSAx leaders" }] },
+    };
+
+    const shadow = new Map<string, { row: fx.ShadowPostRow; first_seen_at: string }>();
+    const lineQueue = new Map<string, Record<string, unknown>>();
+    const cccQueue = new Map<string, Record<string, unknown>>();
+    const socialPosts = new Map<string, Record<string, unknown>>();
+    const dfoAccount = POLLED_ACCOUNTS.find((a) => a.sourceKey === "dfofantasy")!;
+    shadow.set("dfofantasy:2131123811332374910", {
+      row: mapFxStatus(dfoAccount, dfoCheckpointStatus)!,
+      first_seen_at: "2026-12-10T20:30:08.388013Z",
+    });
+
+    const switchedRows = POLLED_ACCOUNTS.map((a) => ({
+      source_key: a.sourceKey, provider: "fxtwitter", switched_at: "2026-11-07T01:03:31.061054Z",
+    }));
+    const db = {
+      rpc: vi.fn(async (fn: string) => (fn === "x_timeline_poll_secret_matches" ? { data: true, error: null } : { data: null, error: null })),
+      from: (table: string) => {
+        let sourceKey = "";
+        let ids: string[] | undefined;
+        let pending: any[] | undefined;
+        const chain: any = {
+          select: () => chain,
+          limit: () => chain,
+          eq: (_col: string, val: string) => { sourceKey = val; return chain; },
+          in: (_col: string, vals: string[]) => { ids = vals; return chain; },
+          or: (clause: string) => { ids = clause.match(/^tweet_id\.in\.\(([^)]+)\)/)?.[1].split(","); return chain; },
+          upsert: (rows: any[]) => { pending = rows; return chain; },
+          then: (resolve: (value: unknown) => void) => {
+            if (table === "tweet_intake_providers") return resolve({ data: switchedRows, error: null });
+            if (table === "x_timeline_shadow_posts") {
+              if (pending) {
+                const inserted = pending.flatMap((row: fx.ShadowPostRow) => {
+                  const key = `${row.source_key}:${row.tweet_id}`;
+                  if (shadow.has(key)) return [];
+                  shadow.set(key, { row, first_seen_at: "2026-12-10T21:32:00.000Z" });
+                  return [{ tweet_id: row.tweet_id }];
+                });
+                return resolve({ data: inserted, error: null });
+              }
+              const data = [...shadow.values()].filter((e) => e.row.source_key === sourceKey).flatMap((e) => {
+                const wrapper = e.row.raw_payload.repost_wrapper_id as string | undefined;
+                if (ids && !ids.includes(e.row.tweet_id) && !(wrapper && ids.includes(wrapper))) return [];
+                return [{ tweet_id: e.row.tweet_id, first_seen_at: e.first_seen_at, wrapper }];
+              });
+              return resolve({ data, error: null });
+            }
+            if (table === "line_source_ifttt_events") {
+              const inserted = pending!.flatMap((row: Record<string, unknown>) => {
+                const key = `${row.source_key}:${row.tweet_id}`;
+                if (lineQueue.has(key)) return [];
+                lineQueue.set(key, row);
+                return [{ id: key }];
+              });
+              return resolve({ data: inserted, error: null });
+            }
+            if (table === "lines_ccc_ifttt_events") {
+              const inserted = pending!.flatMap((row: Record<string, unknown>) => {
+                const key = String(row.tweet_id);
+                if (cccQueue.has(key)) return [];
+                cccQueue.set(key, row);
+                return [{ id: key }];
+              });
+              return resolve({ data: inserted, error: null });
+            }
+            if (table === "social_share_x_posts") {
+              const inserted = pending!.flatMap((row: Record<string, unknown>) => {
+                const key = String(row.tweet_id);
+                if (socialPosts.has(key)) return [];
+                socialPosts.set(key, row);
+                return [{ tweet_id: key }];
+              });
+              return resolve({ data: inserted, error: null });
+            }
+            throw new Error(`Unexpected table ${table}`);
+          },
+        };
+        return chain;
+      },
+    };
+
+    const requestedUrls: string[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const rawUrl = String(input);
+      requestedUrls.push(rawUrl);
+      const url = new URL(rawUrl);
+      expect(url.origin).toBe(PUBLIC_FX_BASE);
+      if (url.pathname === "/2/status/2131136000000000005") {
+        return Response.json({ code: 200, status: cccHydratedOriginal });
+      }
+      expect(url.pathname).toMatch(/^\/2\/profile\/id:\d+\/statuses$/);
+      if (url.pathname === "/2/profile/id:70896608/statuses") {
+        if (url.searchParams.get("cursor") === "DAAH+/=") {
+          return Response.json({ code: 200, results: [dfoCheckpointStatus, dfoPreCheckpointStatus], cursor: { top: "t2", bottom: null } });
+        }
+        return Response.json({ code: 200, results: [savedMissedDfoStatus, dfoQuoteStatus], cursor: { top: "t1", bottom: "DAAH+/=" } });
+      }
+      if (url.pathname === "/2/profile/id:825802740362121216/statuses") {
+        return Response.json({ code: 200, results: [cccWrapperStatus], cursor: { top: "t", bottom: null } });
+      }
+      if (url.pathname === "/2/profile/id:855606126410432512/statuses") {
+        return Response.json({ code: 200, results: [fhfhMediaStatus], cursor: { top: "t", bottom: null } });
+      }
+      return Response.json({ code: 200, results: [], cursor: { top: null, bottom: null } });
+    });
+
+    const poll = await bindPoller(db, undefined, fetchImpl);
+
+    // Poll 1: catches up DFO via numeric ID + encoded cursor, enqueues missed post once, hydrates CCC wrapper, writes FHFHockey social card.
+    const res1 = await poll("authenticated");
+    expect(res1.status).toBe(200);
+    const body1 = await res1.json();
+    expect(body1.ok).toBe(true);
+    expect(requestedUrls).toEqual([
+      "https://api.fxtwitter.com/2/profile/id:70896608/statuses?count=20",
+      "https://api.fxtwitter.com/2/profile/id:70896608/statuses?count=20&cursor=DAAH%2B%2F%3D",
+      "https://api.fxtwitter.com/2/profile/id:2606458386/statuses?count=20",
+      "https://api.fxtwitter.com/2/profile/id:825802740362121216/statuses?count=20",
+      "https://api.fxtwitter.com/2/status/2131136000000000005",
+      "https://api.fxtwitter.com/2/profile/id:1032067680361177089/statuses?count=20",
+      "https://api.fxtwitter.com/2/profile/id:1427348155687964678/statuses?count=20",
+      "https://api.fxtwitter.com/2/profile/id:1428385008444710913/statuses?count=20",
+      "https://api.fxtwitter.com/2/profile/id:855606126410432512/statuses?count=20",
+    ]);
+
+    const dfo1 = body1.results.find((r: { sourceKey: string }) => r.sourceKey === "dfofantasy");
+    expect(dfo1).toMatchObject({ ok: true, via: "public", gap: "recovered", gapPages: 1, seen: 2, inserted: 2, enqueued: 2 });
+    expect(shadow.has("dfofantasy:2131136740777758999")).toBe(true);
+    expect(shadow.has("dfofantasy:2131119984252424567")).toBe(false); // below checkpoint: never added
+    expect(lineQueue.get("dfofantasy:2131136740777758999")).toMatchObject({
+      source: "fxtwitter",
+      source_group: "dfo",
+      source_key: "dfofantasy",
+      source_account: "DFOFantasy",
+      tweet_id: "2131136740777758999",
+      tweet_created_at: "2026-12-10T21:19:28.000Z",
+      processing_status: "pending",
+    });
+
+    // Quote attribution on DFO quote row remains intact.
+    const dfoQuoteQueued = lineQueue.get("dfofantasy:2131135000000000001")!;
+    expect(quotedTweetFromFxtwitterPayload(dfoQuoteQueued.raw_payload)).toMatchObject({
+      quotedTweetId: "2131134000000000000",
+      quotedAuthorHandle: "TeamReporter",
+      retrievalStatus: "fxtwitter_payload",
+    });
+
+    // Repost hydration + CCC queue routing + repost attribution remain intact.
+    const ccc1 = body1.results.find((r: { sourceKey: string }) => r.sourceKey === "ccc");
+    expect(ccc1).toMatchObject({ ok: true, hydrated: 1, inserted: 1, enqueued: 1 });
+    const cccQueued = cccQueue.get("2131135999999999999")!;
+    expect(cccQueued).not.toHaveProperty("source_key");
+    const cccSource = buildLinesCccSourceFromIftttEvent({
+      event: { ...(cccQueued as any), id: "q-ccc-1", received_at: "2026-12-10T21:32:01.000Z" },
+      snapshotDate: "2026-12-10", teams: [], rosterByTeam: new Map(),
+    });
+    expect(tweetClaimAttribution(cccSource)).toMatchObject({
+      relationship: "retweet",
+      original: { handle: "beatwriter", accountId: "4242" },
+    });
+
+    // FHFHockey social_share_x_posts routing remains intact.
+    const fhfh1 = body1.results.find((r: { sourceKey: string }) => r.sourceKey === "fhfhockey");
+    expect(fhfh1).toMatchObject({ ok: true, inserted: 1, socialWritten: 1 });
+    expect(socialPosts.get("2131136500000000001")).toMatchObject({ matched_card: "goalie-gsax" });
+
+    // Poll 2 (repeat): adds nothing to shadow, line queues, or social_share_x_posts, and does not re-page or re-hydrate.
+    const urlsBeforeRepeat = requestedUrls.length;
+    const res2 = await poll("authenticated");
+    expect(res2.status).toBe(200);
+    const body2 = await res2.json();
+    expect(body2.ok).toBe(true);
+    expect(requestedUrls.slice(urlsBeforeRepeat)).toEqual([
+      "https://api.fxtwitter.com/2/profile/id:70896608/statuses?count=20",
+      "https://api.fxtwitter.com/2/profile/id:2606458386/statuses?count=20",
+      "https://api.fxtwitter.com/2/profile/id:825802740362121216/statuses?count=20",
+      "https://api.fxtwitter.com/2/profile/id:1032067680361177089/statuses?count=20",
+      "https://api.fxtwitter.com/2/profile/id:1427348155687964678/statuses?count=20",
+      "https://api.fxtwitter.com/2/profile/id:1428385008444710913/statuses?count=20",
+      "https://api.fxtwitter.com/2/profile/id:855606126410432512/statuses?count=20",
+    ]);
+    const dfo2 = body2.results.find((r: { sourceKey: string }) => r.sourceKey === "dfofantasy");
+    expect(dfo2).toMatchObject({ ok: true, seen: 2, inserted: 0, enqueued: 0 });
+    expect(dfo2.gap).toBeUndefined();
+    expect(body2.results.find((r: { sourceKey: string }) => r.sourceKey === "ccc")).toMatchObject({ hydrated: 0, inserted: 0, enqueued: 0 });
+    expect(body2.results.find((r: { sourceKey: string }) => r.sourceKey === "fhfhockey")).toMatchObject({ inserted: 0, socialWritten: 0 });
+    expect([...lineQueue.keys()].filter((k) => k === "dfofantasy:2131136740777758999")).toHaveLength(1);
+    expect([...shadow.keys()].filter((k) => k === "dfofantasy:2131136740777758999")).toHaveLength(1);
   });
 });
 

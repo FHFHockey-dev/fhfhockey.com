@@ -52,8 +52,10 @@ export function fxSourcePlan(mirrorBase: string | null | undefined): FxStep[] {
   ];
 }
 
-export const profileStatusesPath = (handle: string, cursor?: string | null) =>
-  `/2/profile/${encodeURIComponent(handle)}/statuses?count=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+export const profileStatusesPath = (handleOrId: string, cursor?: string | null) => {
+  const target = /^id:\d+$/i.test(handleOrId) ? handleOrId : encodeURIComponent(handleOrId);
+  return `/2/profile/${target}/statuses?count=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+};
 export const statusPath = (tweetId: string) => `/2/status/${encodeURIComponent(tweetId)}`;
 
 /**

@@ -1,17 +1,17 @@
 // Pure mapping from FxTwitter's public profile feed (GET api.fxtwitter.com/2/profile/{handle}/statuses) to
 // x_timeline_shadow_posts rows. No Deno or npm imports, so web/ Vitest can test it.
 
-export type PolledAccount = { handle: string; sourceKey: string; sourceGroup: string };
+export type PolledAccount = { handle: string; userId: string; sourceKey: string; sourceGroup: string };
 
 /** The accounts IFTTT tracks today, with the source keys its receivers use. */
 export const POLLED_ACCOUNTS: PolledAccount[] = [
-  { handle: "DFOFantasy", sourceKey: "dfofantasy", sourceGroup: "dfo" },
-  { handle: "NHL_Rosters", sourceKey: "nhl_rosters", sourceGroup: "nhl_rosters" },
-  { handle: "CcCMiddleton", sourceKey: "ccc", sourceGroup: "ccc" },
-  { handle: "GameDayLines", sourceKey: "gamedaylines", sourceGroup: "gdl_suite" },
-  { handle: "GameDayNewsNHL", sourceKey: "gamedaynewsnhl", sourceGroup: "gdl_suite" },
-  { handle: "GameDayGoalies", sourceKey: "gamedaygoalies", sourceGroup: "gdl_suite" },
-  { handle: "FHFHockey", sourceKey: "fhfhockey", sourceGroup: "social_share" },
+  { handle: "DFOFantasy", userId: "70896608", sourceKey: "dfofantasy", sourceGroup: "dfo" },
+  { handle: "NHL_Rosters", userId: "2606458386", sourceKey: "nhl_rosters", sourceGroup: "nhl_rosters" },
+  { handle: "CcCMiddleton", userId: "825802740362121216", sourceKey: "ccc", sourceGroup: "ccc" },
+  { handle: "GameDayLines", userId: "1032067680361177089", sourceKey: "gamedaylines", sourceGroup: "gdl_suite" },
+  { handle: "GameDayNewsNHL", userId: "1427348155687964678", sourceKey: "gamedaynewsnhl", sourceGroup: "gdl_suite" },
+  { handle: "GameDayGoalies", userId: "1428385008444710913", sourceKey: "gamedaygoalies", sourceGroup: "gdl_suite" },
+  { handle: "FHFHockey", userId: "855606126410432512", sourceKey: "fhfhockey", sourceGroup: "social_share" },
 ];
 
 export type ShadowPostRow = {
@@ -116,7 +116,7 @@ export function mapFxStatus(account: PolledAccount, status: Status): ShadowPostR
   };
 }
 
-const FEED_URL = (handle: string) => `https://api.fxtwitter.com/2/profile/${handle}/statuses?count=20`; // 20 is the cap.
+const FEED_URL = (userId: string) => `https://api.fxtwitter.com/2/profile/id:${userId}/statuses?count=20`; // 20 is the cap.
 const STATUS_URL = (tweetId: string) => `https://api.fxtwitter.com/2/status/${tweetId}`;
 const USER_AGENT = "fhfhockey-timeline-poller (+https://fhfhockey.com)";
 
@@ -129,7 +129,7 @@ type FetchResult = { status: number; attempts: number; body: unknown };
  * recovered by the next run: the 20-post page covers more than an hour of DFO's busiest lineup window.
  */
 export function fetchFxProfileFeed(account: PolledAccount, options: FetchOptions = {}): Promise<FetchResult> {
-  return fetchFx(FEED_URL(account.handle), options);
+  return fetchFx(FEED_URL(account.userId), options);
 }
 
 /** One status by id. For a repost wrapper's id it returns the full original, with reposted_by set. */
