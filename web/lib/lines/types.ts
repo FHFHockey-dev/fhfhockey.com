@@ -24,6 +24,7 @@ export type ClaimDecisionEvidence = {
 };
 export type LineClaim = {
   id: string; captureId: string; version: string; originalIdentity: string | null;
+  aliasCorrectionIds?: string[];
   provenance?: { relayTweetId: string | null; originalTweetId: string | null; attributionStatus: "resolved" | "pending" };
   decisionEvidence?: ClaimDecisionEvidence;
   publicationEvidence?: string[];

@@ -14,7 +14,9 @@ import { BEAT_REPORTER_REVIEWS } from "lib/lines/beatReporters";
 import { inferTweetRosterNames, type TweetRosterNameMatch, type TweetRosterScopedName } from "./tweetNameInference";
 import { bulletinNamesOpponent, expectedLineupBulletin, expectedLineupEvent, expectedLineupFitsGame, reportedLineupEntries } from "./reportedLineupEntry";
 import type { TweetNewsRosterEvidence } from "./tweetNewsRosterEvidence";
-import { normalizeIdentityName, type PlayerSlotRole } from "./playerIdentity";
+import { normalizeIdentityName, positionGroupSlotRole, type PlayerSlotRole } from "./playerIdentity";
+import { groupedSlotRoster, type PlayerNameAliasRow } from "./playerNameAliases";
+import { qualifyAliasClaim } from "./aliasReview/claim";
 import { identityMentionPresent, interpretTweetUnits, lineupChangeEvents, playerPositionRole, segmentPlayerRow, surnameMentionPresent, tweetPipelineFlags, type TweetInitialsEvidence, type TweetInterpretation } from "./tweetInterpretation";
 import type {
   GameDayTweetsClassification,
@@ -1486,6 +1488,8 @@ function buildStructuredContent(args: {
   classification: GameDayTweetsClassification;
   rosterEntries: RosterNameEntry[];
   eventPlayers?: RosterNameEntry[];
+  slotRoster?: RosterNameEntry[];
+  groupedEvents?: TweetRosterScopedName[];
   gameTeamIds?: number[];
   creditedGameIds?: ReadonlyMap<number, number>;
   reportDate?: string;
@@ -1598,10 +1602,11 @@ function buildStructuredContent(args: {
   });
 
   const original = args.originalText ?? args.text;
-  const interpretation = tweetPipelineFlags().interpretation ? interpretTweetUnits(original, args.rosterEntries) : null;
+  const interpretation = tweetPipelineFlags().interpretation ? interpretTweetUnits(original, args.slotRoster ?? args.rosterEntries) : null;
   const eventPlayers = interpretation ? (args.eventPlayers ?? args.rosterEntries).filter((player) =>
-    surnameMentionPresent(args.text, player.lastName) || [player.fullName, ...(player.aliases ?? [])].some((name) => identityMentionPresent(args.text, name))) : [];
-  let playerEvents = interpretation ? extractTweetPlayerEvents({ text: original, players: eventPlayers, reviewSpans: args.reviewSpans, uniqueInitials: args.uniqueInitials, scopedNames: args.scopedNames, publishedAt: args.publishedAt ?? null,
+    args.groupedEvents?.some((name) => name.playerId === player.playerId && name.teamId === player.teamId)
+    || surnameMentionPresent(args.text, player.lastName) || [player.fullName, ...(player.aliases ?? [])].some((name) => identityMentionPresent(args.text, name))) : [];
+  let playerEvents = interpretation ? extractTweetPlayerEvents({ text: original, players: eventPlayers, reviewSpans: args.reviewSpans, uniqueInitials: args.uniqueInitials, scopedNames: args.scopedNames, reviewedAliases: args.groupedEvents, publishedAt: args.publishedAt ?? null,
     includeClaimAnchors: process.env.TWEET_CLAIMS_MODE === "shadow",
     creditedGameIds: args.publicationRoster && interpretation.context === "game" ? args.creditedGameIds : undefined, gameTeamIds: interpretation.context === "game" || interpretation.context === "unknown" ? args.gameTeamIds : undefined }).concat(lineupChangeEvents(original, interpretation.changes)) : [];
   if (interpretation && args.publicationRoster && args.creditedGameIds && args.publishedAt && args.reportDate) {
@@ -1788,8 +1793,28 @@ export function buildTweetSourceProvenance(event: LinesCccIftttEventInput): Twee
 type TweetRosterContext = {
   inferenceRosterByTeam?: Map<number, RosterNameEntry[]>;
   inferencePublishedAt?: string;
+  groupedAliases?: PlayerNameAliasRow[];
   inferredBeatTeamIds?: number[];
 };
+
+function groupedAliasUses(text: string, aliases: PlayerNameAliasRow[], dated: Map<number, RosterNameEntry[]>) {
+  const activePlayers = [...dated.values()].flat();
+  return aliases.flatMap(alias => {
+    if (!alias.alias.trim()) return [];
+    const pattern = alias.alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const hits = [...text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_#@])${pattern}(?![\\p{L}\\p{N}_])`, "giu"))];
+    const role = positionGroupSlotRole(alias.position_group);
+    const uses = hits.map(hit => {
+      const start = hit.index;
+      const end = start + hit[0].length;
+      const scope = qualifyAliasClaim({ body: text, start, end, activePlayers });
+      return { rawName: hit[0], start, end, teamId: scope.teamId, role: scope.role, playerId: alias.player_id };
+    });
+    // The slot parser shares its supplied roster across rows. If any repeat lacks the same proof, keep the spelling in review.
+    return uses.every(use => use.teamId === alias.team_id && (role == null || use.role === role))
+      ? uses.map(use => ({ ...use, teamId: alias.team_id!, role, alias })) : [];
+  });
+}
 
 /** A surname inside an already confirmed, role-scoped alias is part of that same mention. */
 function reviewsOutsideSavedLineupAliases(
@@ -2005,13 +2030,22 @@ function interpretSourceRoster(args: TweetRosterContext & {
       team = teams.find(t => t.id === tagged.teamId) ?? null;
     }
   }
+  const grouped = !args.nonNhl && dated && args.groupedAliases?.length
+    && process.env.PLAYER_ALIAS_GROUPED_REVIEW_ENABLED === "true" && tweetPipelineFlags().interpretation
+    ? groupedAliasUses(text, args.groupedAliases, dated) : [];
+  const groupedTeams = new Set(grouped.map(use => use.teamId));
+  if (!team && groupedTeams.size === 1) team = teams.find(club => groupedTeams.has(club.id)) ?? null;
+  const admittedGrouped = grouped.filter(use => use.teamId === team?.id);
+  const groupedMatches = (hit: { start: number; end: number }) => admittedGrouped.some(use => use.start === hit.start && use.end === hit.end);
+  const groupedSlots = [...new Set(admittedGrouped.filter(use => use.role === "es_forward" || use.role === "es_defense").map(use => use.alias))];
+  const groupedEvents = admittedGrouped.filter(use => use.role == null || use.role === "goalie");
   const uniqueInitials: TweetInitialsEvidence[] = auto.flatMap((hit) => hit.teamId == null ? [] :
     [{ text: hit.rawName, start: hit.start, end: hit.end, playerId: hit.playerId, teamId: hit.teamId }]);
   const opponentId = boundGameTeamIds(team, args.gameIdByTeamId)?.find(id => id !== team?.id);
   const expected = team && opponentId && dated && publishedAt && author === "dfofantasy" && args.nativePostId && tweetPipelineFlags().interpretation
     ? expectedLineupEvent(text, { rosters: dated, teamId: team.id, opponentId, publishedAt, gameDate: args.snapshotDate,
       postId: args.nativePostId, review: initialReview }) : null;
-  const review = expected ? [] : [...initialReview];
+  const possibleReviews = expected ? [] : [...initialReview];
   if (!expected && team && dated && publishedAt && author && hasMixedMedicalMoves(text)) {
     const report = reportedClubRosterMoves(text, author);
     if (report && rosterMoveClub(report, team.id, publishedAt)) {
@@ -2019,15 +2053,17 @@ function interpretSourceRoster(args: TweetRosterContext & {
       for (const { subject } of report.moves) {
         const name = normalizeIdentityName(subject.text);
         const exact = members.filter(player => [player.fullName, ...(player.aliases ?? [])].some(value => normalizeIdentityName(value) === name));
-        if (new Set(exact.map(player => player.playerId)).size === 1 || review.some(span => span.start <= subject.start && span.end >= subject.end)) continue;
+        if (new Set(exact.map(player => player.playerId)).size === 1 || possibleReviews.some(span => span.start <= subject.start && span.end >= subject.end)) continue;
         const candidates = exact.length ? exact : members.filter(player => player.lastName && name.endsWith(" " + normalizeIdentityName(player.lastName)));
         // A matching surname can suggest a reviewer candidate, but cannot stand in for a different printed full name.
-        review.push({ rawName: subject.text, start: subject.start, end: subject.end, teamId: team.id,
+        possibleReviews.push({ rawName: subject.text, start: subject.start, end: subject.end, teamId: team.id,
           reason: exact.length ? "ambiguous_name" : candidates.length ? "conflicting_context" : "no_dated_match",
           candidatePlayerIds: [...new Set(candidates.map(p => p.playerId))] });
       }
     }
   }
+
+  const review = possibleReviews.filter((hit) => !groupedMatches(hit));
 
   // These aliases live for one source interpretation. Preserve the stored name and the exact source span.
   const scoped = new Map(roster);
@@ -2040,6 +2076,8 @@ function interpretSourceRoster(args: TweetRosterContext & {
     }));
   }
   const rosterEntries = team ? scoped.get(team.id) ?? [] : [];
+  // The existing unit parser alone receives exact grouped slot aliases. Ordinary text scanners retain their roster.
+  const slotRoster = team && groupedSlots.length ? groupedSlotRoster(rosterEntries, groupedSlots, team.id) : undefined;
   // The legacy name scanners accept substrings. Remove review-only occurrences from those scans,
   // while the evidence-aware parser and event extractor use the untouched text, including its offsets.
   let scanText = text;
@@ -2048,6 +2086,7 @@ function interpretSourceRoster(args: TweetRosterContext & {
   const goalieIdentity = goalieName ? resolveTweetNameToRosterEntry(goalieName, rosterEntries, "goalie") : null;
   const structuredContent = buildStructuredContent({ reportTeamId: team?.id, reportDate: args.snapshotDate, reportAuthor: args.originalAuthor, text: scanText, originalText: text, classification, rosterEntries,
     publishedAt: dated ? publishedAt : args.publishedAt, publicationRoster: Boolean(dated), uniqueInitials, scopedNames,
+    slotRoster, groupedEvents: groupedEvents.length ? groupedEvents : undefined,
     reviewSpans: review, eventPlayers: [...scoped.values()].flat(), creditedGameIds: args.gameIdByTeamId, gameTeamIds: boundGameTeamIds(team, args.gameIdByTeamId) });
   const interpreted = structuredContent.metadata?.interpretation as TweetInterpretation | undefined;
   if (expected && interpreted) (interpreted.events ??= []).push(expected);
@@ -2069,8 +2108,19 @@ function interpretSourceRoster(args: TweetRosterContext & {
     ? resolvedNameReviewFragments({ text, teamId: team.id, publishedAt, roster: dated, ordinary: roster, establishedTeam: inference?.establishedTeamId === team.id, interpretation: interpreted, review }) : [];
   const dfoHeading = team && dated && args.nativeDfoHeading && args.nativeDfoHeading.publishedAt === publishedAt && interpreted?.events
     ? verifiedDfoHeadingSubject(text, args.nativeDfoHeading, team.id, dated, roster, review, interpreted.events) : null;
-  const queueReview = (team && established?.id === team.id && dated && interpreted?.units.length && review.length
-    ? reviewsOutsideSavedLineupAliases(review, interpreted.units, text, team.id, dated.get(team.id) ?? []) : review)
+  const unsettled = possibleReviews.filter((hit) => groupedMatches(hit)
+    && !interpreted?.events?.some((event) => {
+      const subject = event.claimAnchor?.subjectSpan;
+      return subject?.start === hit.start && subject.end === hit.end && subject.text === hit.rawName && !event.reviewReason
+        && groupedEvents.some((use) => use.start === hit.start && use.end === hit.end
+          && use.playerId === event.playerId && use.teamId === event.teamId);
+    })
+    && !interpreted?.units.some((unit) => unit.complete && unit.evidence.some((span, index) => admittedGrouped.some((use) =>
+      use.start === hit.start && use.end === hit.end && use.start === span.start && use.end === span.end
+      && unit.situation === use.role && unit.players[index]?.playerId === use.playerId))));
+  const remaining = [...review, ...unsettled];
+  const queueReview = (team && established?.id === team.id && dated && interpreted?.units.length && remaining.length
+    ? reviewsOutsideSavedLineupAliases(remaining, interpreted.units, text, team.id, dated.get(team.id) ?? []) : remaining)
     .filter(hit => hit !== dfoHeading?.hit);
   return { team, rosterEntries, matched, goalieIdentity, structuredContent,
     inferenceMetadata: { ...(intakeRosterEvidence ? { intakeRosterEvidence } : {}),

@@ -1,16 +1,35 @@
+import { runAliasDecisionJob, runApprovedAliasDecisionJob } from "lib/sources/aliasReview/worker";
 import { withCronJobAudit } from "lib/cron/withCronJobAudit";
 import { retryTweetAttribution } from "lib/sources/tweetAttribution";
+import { aliasDigestQueueUrl, aliasMailDeliveryMode } from "lib/sources/playerAliasDailyDigest";
 import { randomUUID } from "node:crypto";
-import adminOnly from "utils/adminOnlyMiddleware";
+import adminOnly, { invokedByCron } from "utils/adminOnlyMiddleware";
 import { tweetPipelineFlags } from "lib/sources/tweetInterpretation";
-import { fetchRosterEntriesByTeam, fetchPlayerNameAliases, applyPlayerNameAliasesToRosterMap, sendPlayerAliasReviewEmailForQueuedNames } from "lib/sources/lineSourceProcessing";
+import { fetchRosterEntriesByTeam, fetchPlayerNameAliases, applyPlayerNameAliasesToRosterMap } from "lib/sources/lineSourceProcessing";
 import { resolvePlayerIdentity, rosterSeasonForDate } from "lib/sources/playerIdentity";
 import { easternReportDate } from "lib/sources/projectedLineups";
 import { tweetPublicationFromUrl } from "lib/sources/linesCccIngestion";
 import { iftttIntakePilotConfigured } from "lib/sources/iftttIntakePolicy";
+import { groupedAliasWritesReady } from "lib/sources/aliasReview/flags";
+import { validReviewId } from "lib/sources/aliasReview/service";
 
-export default adminOnly(withCronJobAudit(async (req, res) => {
+const auditedReplay = withCronJobAudit(async (req, res) => {
+  const action = req.method === "POST" ? req.body?.action : undefined;
+  if (action === "attribution" || action === "legacy_replay") {
+    res.setHeader("Cache-Control", "private, no-store");
+    if (action === "attribution") return res.json({ attribution: await retryTweetAttribution(req.supabase) });
+    if (groupedAliasWritesReady()) return res.status(409).json({ success: false, message: "Legacy replay has cut over." });
+  }
+  if (groupedAliasWritesReady()) {
+    res.setHeader("Cache-Control","private, no-store");
+    if (req.method !== "POST") return res.status(405).end();
+    if (!tweetPipelineFlags().interpretation) return res.json({ skipped: true, reason: "Stored replay disabled", verifiedClears: 0 });
+    return res.json(await runAliasDecisionJob(req.supabase));
+  }
   if (req.method !== "POST" && req.method !== "GET") return res.status(405).end();
+  if (req.method === "POST" && action !== "legacy_replay" && process.env.PLAYER_ALIAS_GROUPED_REVIEW_ENABLED === "true") {
+    return res.json({ skipped: true, reason: "Grouped replay has not cut over", verifiedClears: 0 });
+  }
   if (!tweetPipelineFlags().interpretation) return res.json({ skipped: true });
   const { data: jobs, error } = await (req.supabase as any).from("tweet_pipeline_jobs").select("job_key,payload")
     .like("job_key", "alias-replay:%").in("status", ["pending", "failed", "running"])
@@ -80,12 +99,66 @@ export default adminOnly(withCronJobAudit(async (req, res) => {
       throw failure;
     }
   }
-  const attribution = await retryTweetAttribution(req.supabase);
+  const attribution = action === "legacy_replay" ? null : await retryTweetAttribution(req.supabase);
   let digest = null;
-  if (tweetPipelineFlags().publishing) {
-    const pending = await (req.supabase as any).from("lineup_unresolved_player_names").select("id", { count: "exact", head: true }).eq("status", "pending").is("metadata->>aliasReviewNotifiedAt", null);
+  if (req.method === "GET" && tweetPipelineFlags().publishing && process.env.CRON_SECRET && await aliasMailDeliveryMode(req.supabase) === "legacy") {
+    const pending = await (req.supabase as any).from("lineup_unresolved_player_names").select("id", { count: "exact", head: true })
+      .eq("status", "pending").is("metadata->>aliasReviewNotifiedAt", null);
     if (pending.error) throw pending.error;
-    if (pending.count) digest = await sendPlayerAliasReviewEmailForQueuedNames({ req, unresolvedNamesQueued: pending.count });
+    if (pending.count) {
+      try {
+        const base = new URL(aliasDigestQueueUrl());
+        if (base.username || base.password || (base.protocol !== "https:" && !(base.protocol === "http:" && ["localhost", "127.0.0.1"].includes(base.hostname)))) {
+          throw new Error("Invalid legacy alias mail origin");
+        }
+        const response = await fetch(new URL("/api/v1/db/send-player-name-alias-review", base.origin), {
+          method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000), headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` },
+        });
+        digest = { skipped: false, success: response.ok, status: response.status };
+      } catch {
+        digest = { skipped: false, success: false, status: null };
+      }
+    }
   }
   return res.json({ success: true, resolved, attribution, digest });
-}, { jobName: "/api/v1/db/replay-player-aliases", recordRowMetrics: false, responsePreviewKeys: ["success", "resolved", "skipped", "error"] }));
+}, { jobName: "/api/v1/db/replay-player-aliases", recordRowMetrics: false, responsePreviewKeys: ["success", "resolved", "skipped", "error"] });
+
+export default adminOnly(async (req, res) => {
+  const pilotSetting = process.env.PLAYER_ALIAS_PENDING_PILOT_ONLY;
+  const pilotOnly = pilotSetting !== undefined && pilotSetting !== "false";
+  const pilotAction = req.body?.action === "dispatch_pending_pilot";
+  const requestedPilot = pilotAction || req.query?.action === "dispatch_pending_pilot";
+  // Capability inspection must stay read-only, including the cron audit table.
+  if (req.method === "GET" && (pilotOnly || requestedPilot || groupedAliasWritesReady() || req.query.view === "capability")) {
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.json({ readOnly: true, enabled: groupedAliasWritesReady() && tweetPipelineFlags().interpretation && (!pilotOnly || pilotSetting === "true"),
+      method: "POST", ...(pilotOnly ? { dispatch: "approved_decision_only" } : {}) });
+  }
+  if (req.method === "POST" && !req.adminUserId && !invokedByCron(req.headers.authorization ?? "")) {
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.status(403).json({ success: false, message: "Alias replay requires an authenticated scheduler or administrator." });
+  }
+  if (pilotOnly || requestedPilot) {
+    res.setHeader("Cache-Control", "private, no-store");
+    if (req.method !== "POST") return res.status(405).end();
+    // Attribution is a separate, explicit maintenance action. No pilot request enters the general cron audit or claim path.
+    if (!requestedPilot && req.body?.action === "attribution" && Object.keys(req.body).length === 1) return auditedReplay(req, res);
+    if (!pilotAction || pilotSetting !== "true" || !groupedAliasWritesReady() || !tweetPipelineFlags().interpretation) {
+      return res.status(409).json({ claimed: false, disposition: "unavailable", verifiedClears: 0 });
+    }
+    const { approvalId, decisionId } = req.body;
+    if (Object.keys(req.body).length !== 3 || !validReviewId(approvalId) || !validReviewId(decisionId)) {
+      return res.status(400).json({ claimed: false, message: "Supply the exact pilot approval and decision IDs.", verifiedClears: 0 });
+    }
+    try {
+      const result = await runApprovedAliasDecisionJob(req.supabase, approvalId.toLowerCase(), decisionId.toLowerCase());
+      if (result.disposition === "unauthorized") return res.status(403).json(result);
+      if (["stale", "busy", "unavailable"].includes(result.disposition)) return res.status(409).json(result);
+      return res.json(result);
+    } catch {
+      // A connection can be lost after the database commits. Only the durable receipt can settle the outcome.
+      return res.status(503).json({ disposition: "unverified", message: "Inspect the pilot dispatch receipt before retrying." });
+    }
+  }
+  return auditedReplay(req, res);
+});

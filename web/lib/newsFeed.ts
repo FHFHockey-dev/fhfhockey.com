@@ -16,6 +16,10 @@ import { publishedLineupGameId, selectPublishedNewsLineup, selectReportedLineupE
 import { getTeamMetaByAbbr } from "lib/dashboard/teamMetadata";
 import type { TweetPlayerEvent } from "lib/sources/tweetPlayerEvents";
 import type { TweetInterpretation } from "lib/sources/tweetInterpretation";
+import { aliasReaderEditionsEnabled, applyNewsAliasEditions, NEWS_CARD_COLUMNS, NEWS_LINK_COLUMNS, NEWS_REVIEW_COLUMNS,
+  readAliasReaderEditions, type NewsAliasSubject } from "./sources/aliasReview/readerEditions";
+
+export const NEWS_PAGE_FEED_LIMIT = 150;
 
 export type NewsFeedItemPlayer = {
   id: string;
@@ -50,6 +54,8 @@ export type NewsFeedItemRow = {
 
 export type NewsFeedItem = NewsFeedItemRow & {
   players: NewsFeedItemPlayer[];
+  alias_correction_ids?: string[];
+  alias_reviewed_subjects?: NewsAliasSubject[];
   source_attribution?: PublicNewsSourceDecision;
   source_posted_at?: string | null;
   lineup_matchup?: NewsMatchup | null;
@@ -107,7 +113,7 @@ function matchesAccentedSubject(event: TweetPlayerEvent, name: string, postedAt:
 
 export function getPublicNewsClaimPresentation(
   item: Pick<NewsFeedItem, "headline" | "blurb" | "metadata" | "source_attribution"> &
-    Partial<Pick<NewsFeedItem, "reported_game_absences" | "source_url" | "source_posted_at" | "source_tweet_id">> & { players?: Array<Partial<NewsFeedItemPlayer>> | null },
+    Partial<Pick<NewsFeedItem, "reported_game_absences" | "source_url" | "source_posted_at" | "source_tweet_id" | "alias_correction_ids" | "alias_reviewed_subjects">> & { players?: Array<Partial<NewsFeedItemPlayer>> | null },
 ) {
   const interpretation = item.metadata?.interpretation as Record<string, unknown> | undefined;
   const storedEvents = interpretation?.events;
@@ -139,6 +145,15 @@ export function getPublicNewsClaimPresentation(
       return !contextPlayers.some(other => other.id !== event.playerId && nameKey(other.name) === nameKey(fullName));
     }
     const hit = event.uniqueInitials;
+    const alias = item.alias_reviewed_subjects?.find(subject => subject.playerId === event.playerId && subject.teamId === event.teamId
+      && item.alias_correction_ids?.includes(subject.correctionId) && subject.span.start === event.claimAnchor?.subjectSpan.start
+      && subject.span.end === event.claimAnchor.subjectSpan.end && subject.span.text === event.claimAnchor.subjectSpan.text)?.span;
+    if (alias && event.resolutionBasis === "alias"
+      && item.source_attribution?.state === "resolved" && sameReportSecond(event.times?.observation, postedAt)
+      && alias.start >= event.evidence.start && alias.end <= event.evidence.end
+      && event.evidence.text.slice(alias.start - event.evidence.start, alias.end - event.evidence.start) === alias.text
+      && containsWord(evidence, alias.text) && item.players?.some(player => player.player_id === event.playerId
+        && player.team_id === event.teamId && player.player_name === event.playerName)) return true;
     if (hit && event.resolutionBasis === "alias" && event.times?.observation && Number.isFinite(Date.parse(event.times.observation))
       && hit.playerId === event.playerId && hit.teamId === event.teamId && Number.isSafeInteger(hit.teamId)
       && typeof hit.text === "string" && canonicalAcronymMatches(hit.text, fullName)
@@ -1031,9 +1046,7 @@ export async function fetchNewsFeedItems(args: {
 }): Promise<NewsFeedItem[]> {
   let query = args.supabase
     .from("news_feed_items" as any)
-    .select(
-      "id, source_review_item_id, source_tweet_id, source_url, tweet_url, source_label, source_account, team_id, team_abbreviation, headline, blurb, category, subcategory, card_status, observed_at, published_at, metadata, created_at, updated_at"
-    )
+    .select(NEWS_CARD_COLUMNS.join(","))
     .order("published_at", { ascending: false, nullsFirst: false })
     .order("created_at", { ascending: false })
     .limit(args.limit ?? 100);
@@ -1063,7 +1076,7 @@ export async function fetchNewsFeedItems(args: {
 
   const { data: playerRows, error: playerError } = await args.supabase
     .from("news_feed_item_players" as any)
-    .select("id, news_item_id, player_id, player_name, team_id, role")
+    .select(aliasReaderEditionsEnabled() ? NEWS_LINK_COLUMNS.join(",") : "id, news_item_id, player_id, player_name, team_id, role")
     .in(
       "news_item_id",
       items.map((item) => item.id)
@@ -1078,16 +1091,31 @@ export async function fetchNewsFeedItems(args: {
     playersByItemId.set(row.news_item_id, bucket);
   }
 
+  const aliasEditions = await readAliasReaderEditions(args.supabase, "news", items.map(item => item.id));
+  const aliasesReviewIds = [...new Set(items.flatMap(item => aliasEditions.has(item.id) && item.source_review_item_id ? [item.source_review_item_id] : []))];
+  const aliasesReviews = new Map<string, unknown>();
+  if (aliasesReviewIds.length) {
+    const result = await args.supabase.from("tweet_pattern_review_items").select(NEWS_REVIEW_COLUMNS.join(",")).in("id", aliasesReviewIds);
+    if (result.error) throw result.error;
+    for (const review of result.data ?? []) aliasesReviews.set(review.id, review);
+  }
+
   const games = new Map<number, NewsLineupGame>();
   if (gameIds.length) {
     const { data, error } = await args.supabase.from("games").select("id, date, homeTeamId, awayTeamId").in("id", gameIds);
     // A missing matchup leaves the source readable even when its lineup cannot be substantiated.
     if (!error) for (const game of data ?? []) games.set(game.id, game);
   }
-  return items.map(item => {
+  return items.map(rawItem => {
+    const edition = applyNewsAliasEditions(rawItem, playersByItemId.get(rawItem.id) ?? [],
+      aliasesReviews.get(rawItem.source_review_item_id ?? "") ?? null, aliasEditions.get(rawItem.id) ?? []);
+    const item = edition.row;
     const review = item.source_review_item_id ? provenanceByReviewItemId.get(item.source_review_item_id) ?? null : null;
     const publicItem = sanitizePublicNewsFeedItem({
-      ...item, source_attribution: undefined, players: playersByItemId.get(item.id) ?? [],
+      ...item, source_attribution: undefined, players: edition.players.map(({ id, news_item_id, player_id, player_name, team_id, role }) =>
+        ({ id, news_item_id, player_id, player_name, team_id, role })),
+      ...(edition.correctionIds.length ? { alias_correction_ids: edition.correctionIds } : {}),
+      ...(edition.subjects.length ? { alias_reviewed_subjects: edition.subjects } : {}),
     }, review);
     publicItem.source_posted_at = tweetPublicationFromUrl(publicItem.source_url);
     retainReviewedBilingualEvents(item, publicItem, review, games.get(publishedLineupGameId(item) ?? -1));

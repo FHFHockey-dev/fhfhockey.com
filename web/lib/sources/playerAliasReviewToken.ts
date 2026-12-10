@@ -67,10 +67,12 @@ export function verifyPlayerAliasReviewToken(args: {
   token: string | null | undefined;
   unresolvedId: string | null | undefined;
   nowMs?: number;
+  exactRowOnly?: boolean;
 }): boolean {
   const secret = resolveSecret();
   if (!secret || !args.token) return false;
 
+  if (args.token.split(".").length !== 2) return false;
   const [payloadPart, signaturePart] = args.token.split(".");
   if (!payloadPart || !signaturePart) return false;
 
@@ -84,8 +86,8 @@ export function verifyPlayerAliasReviewToken(args: {
   try {
     const payload = JSON.parse(base64UrlDecode(payloadPart)) as PlayerAliasReviewTokenPayload;
     const nowSeconds = Math.floor((args.nowMs ?? Date.now()) / 1000);
-    if (payload.exp < nowSeconds) return false;
-    if (payload.scope === "pending_queue") return true;
+    if (!Number.isSafeInteger(payload.exp) || payload.exp <= nowSeconds) return false;
+    if (payload.scope === "pending_queue") return args.exactRowOnly !== true;
     return Boolean(args.unresolvedId && payload.unresolvedId === args.unresolvedId);
   } catch {
     return false;

@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ roster: vi.fn(), send: vi.fn(), lookup: vi.fn(), importIdentity: vi.fn(), verifyReviewToken: vi.fn(), admin: vi.fn(), reviewClient: null as any, directory: vi.fn() }));
-vi.mock("utils/adminOnlyMiddleware", () => ({ default: (handler: any) => (req: any, res: any) => { mocks.admin(); return handler(req, res); } }));
+vi.mock("utils/adminOnlyMiddleware", () => ({ default: (handler: any) => (req: any, res: any) => { mocks.admin(); return handler(req, res); },
+  invokedByCron: (header: string) => Boolean(process.env.CRON_SECRET) && header === `Bearer ${process.env.CRON_SECRET}` }));
 vi.mock("lib/supabase/server", () => ({ default: { from: (table: string) => mocks.reviewClient.from(table) } }));
 vi.mock("lib/sources/playerAliasReviewToken", () => ({ verifyPlayerAliasReviewToken: mocks.verifyReviewToken, createPlayerAliasQueueReviewToken: () => "fixture", createPlayerAliasReviewToken: () => "fixture" }));
 vi.mock("lib/sources/playerIdentity", async (importOriginal) => ({ ...await importOriginal<typeof import("lib/sources/playerIdentity")>(), fetchPlayerIdentityDirectory: mocks.directory, fetchRegisteredPlayerIdentities: async () => [] }));
@@ -12,6 +13,7 @@ vi.mock("resend", () => ({ Resend: class { emails = { send: mocks.send }; } }));
 import handler from "pages/api/v1/db/player-name-aliases";
 import sendDigest from "pages/api/v1/db/send-player-name-alias-review";
 import { resolvePlayerIdentity } from "lib/sources/playerIdentity";
+import { fixtureAliasOriginal } from "lib/sources/fixtures/groupedAliasIdentityFixture";
 
 function fixture() {
   const writes: Array<{ table: string; value: any; options?: unknown }> = [];
@@ -38,6 +40,94 @@ function fixture() {
 }
 
 describe("player alias and membership review", () => {
+  it("keeps unknown legacy actions from writing outside an approved pending preview", async () => {
+    vi.stubEnv("PLAYER_ALIAS_GROUPED_REVIEW_ENABLED", "true");
+    const { req, res, writes } = fixture();
+    req.body.action = "unknown_review_action";
+    await handler(req, res);
+    expect(res.statusCode).toBe(409);
+    expect(writes).toHaveLength(0);
+  });
+
+  function advancedFixture() {
+    const { req, res, writes } = fixture();
+    vi.stubEnv("PLAYER_ALIAS_GROUPED_REVIEW_ENABLED", "true");
+    vi.stubEnv("PLAYER_ALIAS_GROUPED_REPLAY_POST_READY", "true");
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    const source = fixtureAliasOriginal("🏒 A. Sample - B. Other tapped their sticks.", "A. Sample - B. Other", 89);
+    const row = { ...source.row, team_id: 6, metadata: { ...source.row.metadata, occurrenceOnly: false } };
+    const reviewed = [{ id: 8499001, position: "C" }, { id: 8499002, position: "L" }];
+    const rpc = vi.fn(async (name: string, args: any) => {
+      if (name === "alias_review_queue_page") return { data: { items: [row], total: 1 }, error: null };
+      if (name === "alias_review_read_dependency") {
+        const rows = args.p_dep.table === "players" ? reviewed : [source.capture];
+        return { data: { rows, total: rows.length, revision: "a".repeat(64) }, error: null };
+      }
+      if (name === "alias_review_record_advanced") return { data: { receiptId: "advanced-fixture", pending: true, clears: 0, aliases: 0 }, error: null };
+      throw Error(`Unexpected RPC ${name}`);
+    });
+    req.adminUserId = "fixture-reviewer";
+    req.headers = { authorization: "Bearer fixture-reviewer" };
+    req.supabase.rpc = rpc;
+    req.body = { action: "split", unresolvedId: row.id, expectedUpdatedAt: row.updated_at,
+      parts: [{ playerId: 8499001, alias: "A. Sample" }, { playerId: 8499002, alias: "B. Other" }] };
+    mocks.lookup.mockClear();
+    return { req, res, rpc, row, writes };
+  }
+  it("binds two exact split spans and passes one transactional review without writing aliases", async () => {
+    const { req, res, rpc, row, writes } = advancedFixture();
+    await handler(req, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.receipt).toMatchObject({ pending: true, clears: 0, aliases: 0 });
+    expect(rpc).toHaveBeenCalledWith("alias_review_record_advanced", expect.objectContaining({
+      p_queue_id: row.id, p_actor: "fixture-reviewer", p_operation: "split", p_expected_updated_at: row.updated_at,
+      p_payload: expect.objectContaining({ parts: [
+        expect.objectContaining({ literal: "A. Sample", start: 3, end: 12, characterStart: 2, characterEnd: 11 }),
+        expect.objectContaining({ literal: "B. Other", start: 15, end: 23, characterStart: 14, characterEnd: 22 }),
+      ] }), p_guards: expect.arrayContaining([expect.objectContaining({ table: "line_source_snapshots" }), expect.objectContaining({ table: "players" })]),
+    }));
+    expect(writes).toEqual([]);
+    expect(mocks.lookup).not.toHaveBeenCalled();
+  });
+  it("rejects guessed split names, stale revisions and unverified actors before any advanced write", async () => {
+    const { req, res, rpc, writes } = advancedFixture();
+    req.body.parts[1].alias = "Not printed";
+    await handler(req, res);
+    expect(res.statusCode).toBe(409);
+    expect(res.body.message).toContain("does not identify one exact span");
+    req.body.expectedUpdatedAt = "2026-12-05T17:00:00.000001Z";
+    await handler(req, res);
+    expect(res.body.message).toContain("selected mention changed");
+    delete req.adminUserId;
+    await handler(req, res);
+    expect(res.statusCode).toBe(403);
+    expect(rpc.mock.calls.some(([name]) => name === "alias_review_record_advanced")).toBe(false);
+    expect(writes).toEqual([]);
+  });
+  it("records camp evidence alone and imports only the server-verified official profile", async () => {
+    const { req, res, rpc, row, writes } = advancedFixture();
+    req.body = { action: "advanced_membership", playerId: 8499001, unresolvedId: row.id, expectedUpdatedAt: row.updated_at,
+      membershipSourceUrl: "https://nhl.com.invalid/camp" };
+    await handler(req, res);
+    expect(res.statusCode).toBe(400);
+    req.body.membershipSourceUrl = "https://www.nhl.com/bruins/news/camp";
+    await handler(req, res);
+    expect(res.body.success).toBe(true);
+    expect(rpc).toHaveBeenCalledWith("alias_review_record_advanced", expect.objectContaining({ p_operation: "membership",
+      p_payload: expect.objectContaining({ playerId: 8499001, campUrl: req.body.membershipSourceUrl }) }));
+    expect(mocks.lookup).not.toHaveBeenCalled();
+    const identity = { nhlId: 8499001, fullName: "Official Sample", sourceUrl: "https://api-web.nhle.com/v1/player/8499001/landing" };
+    mocks.lookup.mockResolvedValueOnce(identity);
+    delete req.body.membershipSourceUrl;
+    req.body.importNhlIdentity = true;
+    req.body.profile = { fullName: "Untrusted" };
+    await handler(req, res);
+    expect(res.body.success).toBe(true);
+    expect(mocks.lookup).toHaveBeenCalledWith(8499001);
+    expect(rpc).toHaveBeenCalledWith("alias_review_record_advanced", expect.objectContaining({ p_operation: "import",
+      p_payload: expect.objectContaining({ playerId: 8499001, profile: identity }) }));
+    expect(writes).toEqual([]);
+  });
   const identities = [
     { playerId: 8481559, fullName: "Jack Hughes", lastName: "Hughes", position: "C", teamId: 1 },
     { playerId: 8482684, fullName: "Luke Hughes", lastName: "Hughes", position: "D", teamId: 1 },
@@ -217,17 +307,70 @@ describe("player alias and membership review", () => {
     expect(res.statusCode).toBe(400);
     expect(writes).toEqual([]);
   });
-  it("accepts a token-only split review without requiring an admin session", async () => {
+  it("requires signed-in authority for a split even with an exact mention link", async () => {
     const { req, res, writes } = fixture();
     mocks.reviewClient = req.supabase;
     delete req.supabase;
     mocks.verifyReviewToken.mockImplementation(({ token, unresolvedId }) => token === "review-fixture" && unresolvedId === "pending");
     req.body = { unresolvedId: "pending", action: "split", reviewToken: "review-fixture", parts: [{ alias: "Troch", playerId: 8476389 }, { alias: "Bunts", playerId: 8478047 }] };
     await handler(req, res);
-    expect(res.statusCode).toBe(200);
+    expect(res.statusCode).toBe(403);
     expect(mocks.admin).not.toHaveBeenCalled();
-    expect(writes.filter((write) => write.table === "lineup_player_name_aliases")).toHaveLength(1);
+    expect(writes).toEqual([]);
   });
+  it.each(["assign_occurrence", "ignore"])("guards a feature-off row-link %s against the displayed revision", async action => {
+    vi.stubEnv("PLAYER_ALIAS_GROUPED_REVIEW_ENABLED", "false");
+    const { req, res, unresolved } = fixture();
+    const shown = "2026-12-01T12:00:00.000001Z";
+    const changed = "2026-12-01T12:00:00.000002Z";
+    Object.assign(unresolved, { status: "pending", updated_at: changed, context_text: "Trocheck returns." });
+    req.headers = {};
+    req.body = { unresolvedId: unresolved.id, action, reviewToken: "review-fixture", playerId: 8476389 };
+    mocks.verifyReviewToken.mockImplementation(({ token, unresolvedId, exactRowOnly }) =>
+      token === "review-fixture" && unresolvedId === unresolved.id && exactRowOnly);
+    let affected = 0;
+    const writtenFilters: Array<Record<string, string>> = [];
+    const fixtureClient = req.supabase;
+    mocks.reviewClient = { from: (table: string) => {
+      const query = fixtureClient.from(table);
+      if (table !== "lineup_unresolved_player_names") return query;
+      query.update = (changes: Record<string, unknown>) => {
+        const filters: Record<string, string> = {};
+        const update = {
+          eq(key: string, value: string) { filters[key] = value; return update; },
+          select() { return update; },
+          async maybeSingle() {
+            writtenFilters.push(filters);
+            const matches = Object.entries(filters).every(([key, value]) => unresolved[key] === value);
+            if (matches) { Object.assign(unresolved, changes); affected++; }
+            return { data: matches ? { id: unresolved.id } : null, error: null };
+          }
+        };
+        return update;
+      };
+      return query;
+    } };
+
+    await handler(req, res);
+    expect(res.statusCode).toBe(409);
+    expect(writtenFilters).toEqual([]);
+
+    req.body.expectedUpdatedAt = shown;
+    await handler(req, res);
+    expect(res.statusCode).toBe(409);
+    expect(writtenFilters).toEqual([{ id: unresolved.id, status: "pending", updated_at: shown }]);
+    expect(affected).toBe(0);
+
+    req.body.expectedUpdatedAt = changed;
+    res.statusCode = 200;
+    await handler(req, res);
+    expect(res.statusCode).toBe(200);
+    expect(affected).toBe(1);
+    await handler(req, res);
+    expect(res.statusCode).toBe(409);
+    expect(affected).toBe(1);
+  });
+
   it("clears old split metadata when explicitly reassigned to one identity", async () => {
     const { req, res, writes, unresolved } = fixture();
     unresolved.metadata = { splitPlayerIds: [8476389, 8478047], splitAliases: ["Troch", "Bunts"], reason: "invalid_extraction" };
@@ -398,35 +541,251 @@ describe("player alias and membership review", () => {
     expect(res.statusCode).toBe(400);
     expect(writes).toEqual([]);
   });
-  it("does not email overlapping digests while another sender owns the recipient claim", async () => {
-    vi.stubEnv("PLAYER_ALIAS_REVIEW_EMAIL", "review@example.invalid");
-    vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");
-    mocks.send.mockClear();
-    const { req, res, writes } = fixture();
-    req.supabase.rpc = vi.fn(async () => ({ data: false, error: null }));
-    await sendDigest(req, res);
-    expect(res.body.skipped).toBe(true);
-    expect(mocks.send).not.toHaveBeenCalled();
-    expect(writes).toEqual([]);
-  });
-  it("sends a claimed digest with provider idempotency and marks its rows notified", async () => {
-    vi.stubEnv("PLAYER_ALIAS_REVIEW_EMAIL", "review@example.invalid");
+  function digestFixture() {
+    vi.stubEnv("PLAYER_ALIAS_DAILY_DIGEST_ENABLED", "true");
+    vi.stubEnv("PLAYER_ALIAS_REVIEW_EMAIL", " Review <Review@Example.invalid> ;review@example.invalid");
     vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://example.invalid");
     vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");
-    mocks.send.mockResolvedValue({ data: { id: "email-fixture" }, error: null });
+    mocks.send.mockReset().mockResolvedValue({ data: { id: "email-fixture" }, error: null });
     const { req, res } = fixture();
-    const updates: any[] = [];
-    const query: any = { select: () => query, eq: () => query, is: () => query, order: () => query,
-      limit: async () => ({ data: [{ id: "pending", raw_name: "Trocheck", team_abbreviation: "UTA", metadata: {} }], error: null }),
-      update: (value: unknown) => { updates.push(value); return query; },
-      then: (resolve: (value: unknown) => void) => Promise.resolve({ error: null }).then(resolve),
+    req.method = "GET";
+    req.headers = {};
+    res.setHeader = vi.fn();
+    const batch = { id: "batch-one", total: 28, cases: [{ name: "<Trocheck>", team: "UTA", occurrences: 3, actions: ["verify_membership"] }] };
+    let state = "new";
+    const rpc = vi.fn(async (name: string, _params: any) => {
+      if (name === "confirm_player_alias_digest") {
+        state = "confirmed";
+        return { data: null, error: null };
+      }
+      if (state === "confirmed") return { data: { status: "day_closed" }, error: null };
+      if (state === "claimed") return { data: { status: "unconfirmed", id: batch.id }, error: null };
+      state = "claimed";
+      return { data: { ...batch, status: "claimed" }, error: null };
+    });
+    req.supabase = { rpc };
+    return { req, res, rpc };
+  }
+  function legacyDigestFixture(ledger: "uninstalled" | "active" | "claimed" | "unavailable" = "uninstalled") {
+    const { req, res, rpc } = digestFixture();
+    vi.stubEnv("PLAYER_ALIAS_DAILY_DIGEST_ENABLED", undefined);
+    vi.stubEnv("PLAYER_ALIAS_REVIEW_EMAIL", "review@example.invalid");
+    vi.stubEnv("CRON_SECRET", "legacy-mail-fixture");
+    const pending = { id: "legacy-row", raw_name: "Example Skater", team_abbreviation: "UTA", tweet_id: "123", metadata: {} as Record<string, string> };
+    const updates: Array<{ table: string; value: Record<string, any> }> = [];
+    let digestUnfinished = false;
+    let pendingRows = [pending];
+    const legacyClaims = vi.fn(async (params: { p_key: string }) => {
+      if (params.p_key.startsWith("alias-digest:")) digestUnfinished = true;
+      return { data: true, error: null };
+    });
+    req.method = "POST";
+    req.headers.authorization = "Bearer legacy-mail-fixture";
+    req.body = undefined;
+    req.supabase = { rpc: (name: string, params: any) => name === "claim_tweet_pipeline_job" ? legacyClaims(params) : rpc(name, params),
+      from: (table: string) => {
+        let claimedOnly = false;
+        const query: any = { select: () => query, eq: (key: string, value: string) => {
+          if (table === "tweet_pipeline_jobs" && key === "job_key" && value.startsWith("alias-digest:") && updates.at(-1)?.value.status === "complete") digestUnfinished = false;
+          return query;
+        }, is: () => query, order: () => query, like: () => query,
+          neq: () => { claimedOnly = true; return query; },
+          update: (value: Record<string, any>) => {
+            updates.push({ table, value });
+            if (table === "lineup_unresolved_player_names") pending.metadata = value.metadata;
+            return query;
+          },
+          limit: async () => {
+            if (table === "lineup_unresolved_player_names") return { data: pendingRows.filter(row => !row.metadata.aliasReviewNotifiedAt), error: null };
+            if (table === "tweet_pipeline_jobs") return { data: digestUnfinished ? [{ job_key: "alias-digest:held" }] : [], error: null };
+            if (ledger === "uninstalled") return { data: null, error: { code: "42P01" } };
+            if (ledger === "unavailable") return { data: null, error: { code: "42501" } };
+            return { data: (ledger === "claimed") === claimedOnly ? [{ id: "daily-ledger" }] : [], error: null };
+          },
+          then: (resolve: (value: unknown) => void) => Promise.resolve({ error: null }).then(resolve),
+        };
+        return query;
+      },
     };
-    req.supabase = { from: () => query, rpc: async () => ({ data: true, error: null }) };
+    return { req, res, rpc, legacyClaims, updates,
+      addPending: () => { pendingRows = [...pendingRows, { ...pending, id: "new-row", metadata: {} }]; } };
+  }
+
+  it("keeps legacy bodyless notification POST and its receipt on an installation without the daily ledger", async () => {
+    const { req, res, rpc, legacyClaims, updates } = legacyDigestFixture();
     await sendDigest(req, res);
-    expect(res.body.success).toBe(true);
-    expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({ to: "review@example.invalid" }), { idempotencyKey: expect.stringMatching(/^alias-digest:/) });
-    expect(updates.some((update) => update.metadata?.aliasReviewNotifiedAt)).toBe(true);
+    await sendDigest(req, res);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({ to: "review@example.invalid",
+      html: expect.stringContaining("unresolvedId=legacy-row") }), { idempotencyKey: expect.stringMatching(/^alias-digest:/) });
+    expect(legacyClaims).toHaveBeenCalledTimes(3);
+    expect(updates).toContainEqual({ table: "lineup_unresolved_player_names", value: { metadata: { aliasReviewNotifiedAt: expect.any(String) } } });
+    expect(rpc).not.toHaveBeenCalled();
   });
+
+  it("rejects a legacy POST that reaches the handler without an authenticated scheduler or administrator", async () => {
+    const { req, res, legacyClaims } = legacyDigestFixture();
+    req.headers = { host: "localhost" };
+    req.socket = { remoteAddress: "127.0.0.1" };
+    const from = vi.spyOn(req.supabase, "from");
+    await sendDigest(req, res);
+    expect(res.statusCode).toBe(403);
+    expect(from).not.toHaveBeenCalled();
+    expect(legacyClaims).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("can probe an explicit daily POST before cutover without sending legacy mail", async () => {
+    const { req, res, legacyClaims } = legacyDigestFixture();
+    req.body = { action: "deliver_daily_digest" };
+    await sendDigest(req, res);
+    expect(res.body).toMatchObject({ skipped: true });
+    expect(legacyClaims).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("keeps a lost legacy provider reply quarantined as new occurrences arrive", async () => {
+    const { req, res, addPending, legacyClaims } = legacyDigestFixture();
+    mocks.send.mockRejectedValueOnce(new Error("Lost legacy provider reply."));
+    await sendDigest(req, res);
+    expect(res.statusCode).toBe(503);
+    addPending();
+    await sendDigest(req, res);
+    expect(res.body).toMatchObject({ success: false, message: "Reconcile unconfirmed legacy alias delivery." });
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(legacyClaims.mock.calls.filter(([params]) => params.p_key.startsWith("alias-digest:"))).toHaveLength(1);
+  });
+
+  it.each(["active", "claimed"] as const)("protects the %s daily ledger even when the deployed mail-mode flag is omitted", async ledger => {
+    const { req, res, rpc, legacyClaims } = legacyDigestFixture(ledger);
+    vi.stubEnv("CRON_SECRET", "fixture-scheduler-secret");
+    req.headers.authorization = "Bearer fixture-scheduler-secret";
+    await sendDigest(req, res);
+    expect(res.statusCode).toBe(400);
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(legacyClaims).not.toHaveBeenCalled();
+    req.method = "GET";
+    await sendDigest(req, res);
+    expect(rpc).toHaveBeenCalledWith("claim_player_alias_digest", expect.anything());
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed if daily custody cannot be read instead of delivering a legacy notification", async () => {
+    const { req, res, legacyClaims } = legacyDigestFixture("unavailable");
+    await expect(sendDigest(req, res)).rejects.toMatchObject({ code: "42501" });
+    expect(legacyClaims).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it("sends once per actual mailbox and shows grouped names with access to all occurrences", async () => {
+    const { req, res, rpc } = digestFixture();
+    await sendDigest(req, res);
+    await sendDigest(req, res);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({ to: "review@example.invalid", html: expect.stringContaining("&lt;Trocheck&gt;</td><td>UTA</td><td>3") }), { idempotencyKey: "alias-digest:batch-one" });
+    expect(mocks.send.mock.calls[0][0].html).toContain("Verify team membership");
+    expect(mocks.send.mock.calls[0][0].html).toContain("Showing 1 of 28 cases");
+    expect(mocks.send.mock.calls[0][0].html).toContain("https://example.invalid/db/player-aliases");
+    expect(mocks.send.mock.calls[0][0].html).not.toContain("reviewToken=");
+    expect(rpc).toHaveBeenCalledWith("confirm_player_alias_digest", { p_batch: "batch-one", p_provider_id: "email-fixture" });
+    expect(res.body.skipped).toBe(true);
+  });
+  it("claims distinct actual recipients separately, including when another mailbox is held", async () => {
+    const { req, res, rpc } = digestFixture();
+    vi.stubEnv("PLAYER_ALIAS_REVIEW_EMAIL", "first@example.invalid, SECOND@example.invalid");
+    rpc.mockResolvedValueOnce({ data: { id: "held", status: "unconfirmed" }, error: null });
+    await sendDigest(req, res);
+    expect(rpc.mock.calls[0][1].p_recipient).not.toBe(rpc.mock.calls[1][1].p_recipient);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.send.mock.calls[0][0].to).toBe("second@example.invalid");
+    expect(res.body).toMatchObject({ success: false, sent: 1, unconfirmed: ["held"] });
+  });
+  it("handles the explicit scheduled POST and legacy GET through the same delivery claim", async () => {
+    const { req, res, rpc } = digestFixture();
+    vi.stubEnv("CRON_SECRET", "fixture-scheduler-secret");
+    req.method = "POST";
+    req.headers.authorization = "Bearer fixture-scheduler-secret";
+    req.body = { action: "deliver_daily_digest" };
+    await sendDigest(req, res);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(res.body.sent).toBe(1);
+    req.method = "GET";
+    await sendDigest(req, res);
+    expect(res.body).toMatchObject({ sent: 0, dayClosed: 1 });
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual(["claim_player_alias_digest", "confirm_player_alias_digest", "claim_player_alias_digest"]);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+  it("keeps old bodyless POSTs and unverified POST callers out of delivery", async () => {
+    const { req, res, rpc } = digestFixture();
+    vi.stubEnv("CRON_SECRET", "fixture-scheduler-secret");
+    req.method = "POST";
+    req.headers.authorization = "Bearer fixture-scheduler-secret";
+    req.body = undefined;
+    await sendDigest(req, res);
+    expect(res.statusCode).toBe(400);
+    req.headers.authorization = "Bearer wrong-fixture-secret";
+    req.body = { action: "deliver_daily_digest" };
+    await sendDigest(req, res);
+    expect(res.statusCode).toBe(403);
+    expect(rpc).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+    delete req.headers.authorization;
+    req.adminUserId = "review-admin";
+    await sendDigest(req, res);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+  it("makes GET read-only when the delivery cutover is explicitly configured", async () => {
+    const { req, res, rpc } = digestFixture();
+    vi.stubEnv("PLAYER_ALIAS_DAILY_DIGEST_POST_ONLY", "true");
+    await sendDigest(req, res);
+    expect(res.body).toMatchObject({ success: true, readOnly: true, method: "POST" });
+    expect(rpc).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+    req.method = "POST";
+    req.adminUserId = "review-admin";
+    req.body = { action: "deliver_daily_digest" };
+    await sendDigest(req, res);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+  it.each(["lost provider response", "missing provider ID", "lost confirmation"])("holds a batch after %s across retries", async (failure) => {
+    const { req, res, rpc } = digestFixture();
+    if (failure === "lost provider response") mocks.send.mockRejectedValueOnce(new Error("Timeout"));
+    if (failure === "missing provider ID") mocks.send.mockResolvedValueOnce({ data: null, error: null });
+    if (failure === "lost confirmation") {
+      const database = rpc.getMockImplementation()!;
+      rpc.mockImplementation(async (name, params) => {
+        if (name === "confirm_player_alias_digest") throw new Error("Timeout");
+        return database(name, params);
+      });
+    }
+    await sendDigest(req, res);
+    expect(res.statusCode).toBe(503);
+    await sendDigest(req, res);
+    expect(res.body.unconfirmed).toEqual(["batch-one"]);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+  it("leaves the batch eligible until daily mail is explicitly enabled", async () => {
+    const { req, res, rpc } = digestFixture();
+    vi.stubEnv("PLAYER_ALIAS_DAILY_DIGEST_ENABLED", "");
+    await sendDigest(req, res);
+    expect(res.body.skipped).toBe(true);
+    expect(rpc).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+    vi.stubEnv("PLAYER_ALIAS_DAILY_DIGEST_ENABLED", "true");
+    await sendDigest(req, res);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+  it("skips unchanged or shadow-only runs without submitting email", async () => {
+    const { req, res, rpc } = digestFixture();
+    rpc.mockResolvedValueOnce({ data: { status: "no_changes" }, error: null });
+    await sendDigest(req, res);
+    vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "false");
+    await sendDigest(req, res);
+    expect(res.body.skipped).toBe(true);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
   it("looks up a missing NHL ID without writing until the reviewer saves", async () => {
     const { req, res, writes } = fixture();
     req.method = "GET"; req.query = { nhlId: "8485689" };

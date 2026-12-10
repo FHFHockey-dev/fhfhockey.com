@@ -299,6 +299,22 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "K1 A-R0 on R′ 40e8ce1d: K1's E-R1 rolling-writer stamp headers and previous-day carry-forward (capped at the 10:05–10:15Z slots) change four rolling-pipeline modules (rollingForgePipelineRunState, fetchRollingPlayerAverages, run-rolling-forge-pipeline, update-rolling-player-averages), and the atomic ranking pair, the Comparison matrix fix and the one-time re-baseline code ship alongside, outside the producer closure. The verifier found no excluded projection inputs in the 245-module producer closure.",
   },
+  {
+    closureSha256: "b9c05b0e23740ba3cebb0bcae337e5d40a1be92af83edff48209f85f47cedd44",
+    commit: "a15a303087e5848a85e58742c42e682a2515c659",
+    receipt: "tasks/artifacts/projection-table-audit-2026-10-26/release-verification/a15a303087e5848a85e58742c42e682a2515c659.json",
+    receiptSha256: "a2a74dc55e98bff56c7356cb7e97a4f803b096a33ce3fd7aa2586c51c9a95a23",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "Player Alias pending-queue pilot on S2G. The identity resolver and admin middleware changed in the 245-module producer. The verifier found no excluded projection inputs.",
+  },
+  {
+    closureSha256: "2c18f72f061adb25e80f9800291eb2978d845e8d1bac723d0f72ccb2673365fc",
+    commit: "c42b9ee758f68d0856fca19b5d785389bb1db6ca",
+    receipt: "tasks/artifacts/projection-table-audit-2026-10-26/release-verification/c42b9ee758f68d0856fca19b5d785389bb1db6ca.json",
+    receiptSha256: "0a97b50e327eb03354099ad94911e2f6bf97e0eb18541ef4ad8801f134f0dbc1",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "Player Alias pending-queue pilot on release 40e8ce1d. The verifier found no excluded projection inputs in the combined 245-module producer.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;

@@ -196,6 +196,20 @@ describe("Vercel cron static source coverage", () => {
     expect(classifyVercelCronSource(source.replace("adminOnly(withCronJobAudit(", "adminOnly(("), route).auditMode).toBe("unqualified");
   });
 
+  it("qualifies the Player Alias replay only through its pinned scheduled-replay delegate", () => {
+    const route = "/api/v1/db/replay-player-aliases";
+    const source = fs.readFileSync(path.resolve(webRoot, `pages${route}.ts`), "utf8");
+    expect(classifyVercelCronSource(source, route)).toMatchObject({
+      authMode: "admin-or-cron",
+      auditMode: "shared-wrapper",
+      auditReason: expect.stringContaining("intentionally write no cron audit row"),
+    });
+    expect(classifyVercelCronSource(`// formatting is not a contract change\n${source}\n`, route).auditMode).toBe("shared-wrapper");
+    expect(source.endsWith("  return auditedReplay(req, res);\n});\n")).toBe(true);
+    expect(classifyVercelCronSource(source.replace("  return auditedReplay(req, res);\n});\n", "  return res.status(204).end();\n});\n"), route).auditMode).toBe("unqualified");
+    expect(classifyVercelCronSource(source, "/api/v1/db/unreviewed").auditMode).toBe("unqualified");
+  });
+
   it("qualifies the reviewed Yahoo poll and bounded idle heartbeat without implying every idle exit is audited", () => {
     const route = "/api/internal/yahoo-live-draft";
     const source = fs.readFileSync(path.resolve(webRoot, `pages${route}.ts`), "utf8");
