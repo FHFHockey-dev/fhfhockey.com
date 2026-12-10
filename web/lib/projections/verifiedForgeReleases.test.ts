@@ -87,6 +87,7 @@ describe("verified FORGE releases", () => {
       ["b9c05b0e23740ba3cebb0bcae337e5d40a1be92af83edff48209f85f47cedd44", "a15a303087e5848a85e58742c42e682a2515c659"],
       ["2c18f72f061adb25e80f9800291eb2978d845e8d1bac723d0f72ccb2673365fc", "c42b9ee758f68d0856fca19b5d785389bb1db6ca"],
       ["f96106cd4c6a6c7583b694546bfca6cd53cb7f3b1a3cb2c0e12ac40ad602ef7b", "bb32ea7b003724735477019826a3017fef5dc581"],
+      ["25a39cb57d549184dd063bb86feaeecf1b0c3defea0431ac94a8cbfdfbf1d3bf", "1f76b778de1752bda42ddbba6b67ad498d360179"],
     ]);
   });
 

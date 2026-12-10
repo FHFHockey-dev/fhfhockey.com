@@ -323,6 +323,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "Player Alias pending queue (ee4fa7b0, pilot off) merged onto O9 ada8ad8f (RK′ 38485851 plus the FORGE served-capture release). The verifier found no excluded projection inputs in the combined 245-module producer.",
   },
+  {
+    closureSha256: "25a39cb57d549184dd063bb86feaeecf1b0c3defea0431ac94a8cbfdfbf1d3bf",
+    commit: "1f76b778de1752bda42ddbba6b67ad498d360179",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/1f76b778de1752bda42ddbba6b67ad498d360179.json",
+    receiptSha256: "98107c8c17040e88ed880c00f752559be925d3e4a86abb25527e7a3559919bb0",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "Save fix on c0f0e96b (a86e5f619 cherry-picked): saved contribution inputs and participation accept the NHL schedule date (Decision 127), which changes one producer-closure module, lib/in-season/workspaceSchema.ts. The verifier found no excluded projection inputs in the 245-module producer closure.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
