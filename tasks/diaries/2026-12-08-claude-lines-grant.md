@@ -326,6 +326,24 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - **Next (Thu 08:30Z):** design the prefilter read (A–D scoped to item teams/games plus name tokens); a full vs
   prefiltered equivalence harness on a full-size seed2 directory; the L-39 tick stop rule with the pg15/17 rehearsals
   redone.
+- **L-40 (Chef; reached me Thu 00:32Z, after the Wed checkpoint at 1b4ea4bdf):** the batch is Tue Dec 15 13:05-14:30Z.
+  - Thu (offline only): L-38 prefilter plus equivalence proof. The read form sha and the receipt go to Chef by Thu 21:00Z.
+  - Fri: Chef runs the read 14:00-16:00Z; the real offline run is done by 19:00Z.
+  - Mon: rerun ASSUMPTIONS-READ, plus an evidence-backed staleness answer (Fri to Tue), and a delta re-read form if
+    needed.
+  - The L-39 stop rule and the new 00/10 shas go to Chef when final; Chef asks TJ for the batch on Monday.
+- **Thursday's first fixes:**
+  - T0 is baked into the form's sha. make_route_reads.py still says Dec 9 20:00Z, and harness.test.ts:219 pins it. Set
+    it to Fri 14:00Z (the read must not run before T0).
+  - Time the whole Friday sequence on synthetic parts, to give Chef the latest read time that still fits 19:00Z.
+- **Staleness method (answer due Mon):**
+  - Clock drift: Tuesday's now moves every window even if no row changes. List the time-filtered reads from rest_log,
+    then flip seed2's anchor so the item-to-T0 gap matches Tuesday's 7-9 days.
+  - Data drift: rows changing Fri to Tue, including the items' own job rows; check whether ASSUMPTIONS-READ covers them.
+  - Delta design: rerun Friday's exact part 0s, which carry no content, so an equal stream md5 proves no change; add a
+    small after-T0 read for the append-only sets.
+  - The item-1 stop rule catches flag or global drift, not drift specific to the teams of items 2-5.
+- **PostgREST scratch:** keep it until Monday's rerun is done, then delete (told Chef).
 
 ## Blockers / approvals
 - None for me. BATCH-1 waits on Chef's vet, then TJ's yes for ASSUMPTIONS-READ, then TJ's yes for the batch; Chef runs
