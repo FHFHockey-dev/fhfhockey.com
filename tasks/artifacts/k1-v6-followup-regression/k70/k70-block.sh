@@ -57,5 +57,15 @@ echo "ok  K70-4a: running -> blocked (input_check_unavailable): no hold (v6), ho
 d2=$(hid); q1 "update public.ranking_publication_dispatches set status = 'blocked', reason = 'inconclusive_inputs', finished_at = clock_timestamp() where id = '$d2'" >/dev/null
 [ "$(q1 "select count(*) || ' ' || min(reason) from public.ranking_readiness_rebaseline_holds")" = "1 inconclusive_inputs" ] && [ "$(q1 "select public.k1_rebaseline_hold_open(20262027, '2026-12-10')")" = t ]
 echo "ok  K70-4b: running -> blocked (inconclusive_inputs): a hold, hold_open true (terminal for Dec 10 until a new G-R2 and A-R4)"
+# 5. A Lines tick that WROTE lines (written_ids_listed) for a consumed game, after the build: the input check goes stale
+#    (a touch after the consumed row was built), so E2's beforePublish would return stale_inputs and write a hold.
+q1 "delete from public.cron_job_audit where job_name = '/api/v1/db/update-line-combinations' and status = 'failure'" >/dev/null
+[[ "$(ic)" == clean* ]] || { echo "K70: not clean again after removing the failed audit: $(ic)"; exit 1; }
+gid=$(q1 "select w.game_id from public.wgo_skater_stats w where w.season_id = 20262027 and w.games_played = 1 and w.date = '2026-12-10' order by w.game_id limit 1")
+[ -n "$gid" ] || { echo "K70: no D* game"; exit 1; }
+lines_audit "greatest(clock_timestamp(), (select max(updated_at) from public.rolling_player_game_metrics) + interval '1 minute')" success "{\"success\":true,\"message\":\"Successfully updated the line combinations for these games [$gid]\"}"
+r5=$(ic)
+[[ "$r5" == stale* ]] || { echo "K70: written_ids_listed for D* WGO game $gid did not make the check stale: $r5"; exit 1; }
+echo "ok  K70-5: a Lines audit that wrote lines for D* game $gid after the build: input check $r5 -> beforePublish stale_inputs -> a hold (as K70-4b); a writing tick is not benign"
 echo "ok  K70 reproductions done"
 exit 0

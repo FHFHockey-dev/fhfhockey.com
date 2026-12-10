@@ -1,10 +1,10 @@
 # K-70: the Lines */25 job and v6's guard, the publish cap, and a 75 KB transport probe
 
-K1, Thu 2026-12-10, 00:50–01:15Z (`date -u`). Everything here is offline: disposable PostgreSQL 15.19 and 17.11 over a Unix socket. No production reads, no connector, nothing sent.
+K1, Thu 2026-12-10, 00:50–01:40Z (`date -u`). The second commit adds K70-5 and the b″-with-v6 cases. Everything here is offline: disposable PostgreSQL 15.19 and 17.11 over a Unix socket. No production reads, no connector, nothing sent.
 
 ## (1) Reproductions, then recommendation: (b), keep v6
 
-`k70-test.sh` (`e2d91122`) with `k70-block.sh` (`a994e309`) reuses the sealed A-R4 split rehearsal. That is the ready/clean fixture with v6 and D* = Dec 10, where k59-cases' G-R2c check says GO. After that GO check it runs the block below. It passed on PG15 (`a550db1c`) and PG17 (`a9474b7a`). Each audit uses the */25 job's own audit shape (`/api/v1/db/update-line-combinations?count=10`).
+`k70-test.sh` (`e2d91122`) with `k70-block.sh` (`965ce073`) reuses the sealed A-R4 split rehearsal. That is the ready/clean fixture with v6 and D* = Dec 10, where k59-cases' G-R2c check says GO. After that GO check it runs the block below. It passed on PG15 (`69d51090`) and PG17 (`21c55207`). Each audit uses the */25 job's own audit shape (`/api/v1/db/update-line-combinations?count=10`).
 
 | Case | Result |
 |---|---|
@@ -15,12 +15,18 @@ K1, Thu 2026-12-10, 00:50–01:15Z (`date -u`). Everything here is offline: disp
 | K70-3b: a later `up_to_date` audit | still inconclusive. It stays until the floor (oldest consumed `built_at`) moves past it |
 | K70-4a: manual_pair `running → blocked`, `input_check_unavailable` | no hold; `hold_open` false (v6) |
 | K70-4b: the same with `inconclusive_inputs` | one hold; `hold_open` true |
+| K70-5: a Lines audit that **wrote** lines (`written_ids_listed`) for a D* game, after the build | input check **stale**. In `beforePublish` that gives `stale_inputs`, which writes a hold |
 
 ### What this shows
 
-**1. Benign Lines audits never change a verdict.** The input-check fingerprint does not include them (K70-2 and K70-3b show the same fingerprint). So they cannot cause `inputs_drifted_after_verification`, and cannot cause a hold. They have only two effects:
+**1. Non-writing Lines audits never change a verdict.** This was tested with `up_to_date`; `no_eligible_games` and `processed_zero` take the same code path. The input-check fingerprint does not include them (K70-2 and K70-3b show the same fingerprint). So they cannot cause `inputs_drifted_after_verification`, and cannot cause a hold. They have only two effects:
 - REC refuses. RERUN_PRE already handles that (K-59, up to 3 pairs).
 - The snapshot misses. E2 then recomputes live, and the result is the same answer (K70-2).
+
+**A tick that writes is different (K70-5).**
+- `written_ids_listed` names games. A name that lands after a consumed row's build makes that row stale.
+- The insert into `lineCombinations` also fires the per-game `update-player-underlying-stats` trigger (`20261205120000`), whose writes can land minutes later.
+- Before PRE, a stale check is caught: PRE and the readback need a clean check. Inside the window, `beforePublish` would write a hold.
 
 **2. The hold needs a non-clean input check in `beforePublish`.** That check runs after the claim and the build (`dailyPublicationDispatch.ts` ~l.176). E2's pre-claim check (`rebaselineInputsDrift`) returns blocked with **no dispatch and no hold**.
 - A failed Lines audit that lands before A-R5 therefore ends at that pre-claim check, with no hold.
@@ -45,17 +51,19 @@ Readiness took 17.3 s in production. The input check's production time is unknow
 
 - **Gaps.** `*/25` fires at :00, :25 and :50, so the usable gaps are **:01–:24 and :26–:49**. The :51–:59 gap is too short.
   - Start PRE once that tick's Lines audit has landed (a `run_time` at or after the tick), by about :03 or :28.
+  - **Skip a gap whose opening tick wrote lines** (class `written_ids_listed`), and take the next gap. Its follow-on trigger calls may still be running.
   - PRE → REC → readback → A-R5 must end before :24 or :49. E2 itself takes at most 230 s.
 - **A-R5's yes is in hand before PRE,** so nothing waits inside the gap.
 - **No new "no failed Lines audit" form is needed before A-R5.** E2's own pre-claim check is exactly that check, and it writes no hold (`dailyPublicationDispatch.ts` l.120–121).
+- **Chef can see a hit.** The A-R4 split readback says RECORDED only when the snapshot is ready, clean and valid, with the guard unchanged (`check_ar4split_readback.py`). A guard move after PRE reads as `PENDING_MOVED`. So a RECORDED readback, followed by A-R5 at once, means A-R5 starts on a hit.
 - **Other jobs, per `cron-schedule.md`** (the repo snapshot, not a production read):
   - Saturday daytime after 11:05Z has no other regex-matched job. BLSH 12:05 and 12:20 is `blsh-native-capture`, which does not match.
-  - `update-stats-job` (`*/20`) matches no regex. Its direct `.from` calls touch no guard table (`games` is a select).
+  - `update-stats-job` (`*/20`, so :00, :20 and :40) matches no regex. Its writes go through `persist_complete_game_stats_v1`, into skatersGameStats, goaliesGameStats, teamGameStats and statsUpdateStatus. Its other writes are `players` (update-player). None of those is a table the guard reads: games, boxscore heads, raw payloads, or the 7 counters. Its `games` call is a select. A code read, not a production trace.
   - Keep the `/db` route runner (`route-runner-tick`, every minute) empty during the window.
   - Any stray write to the 7 counter tables only causes a miss, which K70-2 shows gives the same answer.
 
 **Why not (a):**
-- It changes nothing about correctness (points 1 to 3).
+- It changes nothing about correctness (points 1 to 3, and K70-5: a writing tick goes stale whatever the hash says).
 - It costs a new sha, re-runs of v6-test, forms-v6, ar4split, gr2c-slack, k70 and the flip/A-R7 rehearsals on both majors, Chef's vet, and TJ's new yes.
 - If hardening is wanted later: exclude from the guard's `audits` hash only the Lines classes `up_to_date`, `no_eligible_games` and `processed_zero`. Keep `written_ids_listed`, because it names games and feeds the stale test. Keep the hold.
 
@@ -93,7 +101,11 @@ Readiness took 17.3 s in production. The input check's production time is unknow
   3. readback;
   4. then the first `publish_ranking_pair` call on any path.
 - **Rollback:** run ROLLBACK-B2PP before ROLLBACK-STEP2 (which drops the function and would orphan the ledger row).
-- **Trips nothing else:** every other ledger check filters to K1's versions, and no other form pins this function.
+- **Trips nothing else.**
+  - By grep: every other ledger check filters to K1's versions, and no other form pins this function.
+  - By rehearsal: `fallback/psql-fallback-test.sh` applies b″ with v6 in both orders. MIG-VERIFY-V6 stays VERIFIED; ROLLBACK-V6 leaves b″ in place; ROLLBACK-B2PP restores `{search_path=""}`.
+  - **The form refuses no time window.** Chef: place it against the P6 freeze (Thu 17:35Z) and 13:40–13:52Z.
+  - **Correction to my earlier note:** "the risk starts at the first daily publication after step 2" was not checked. The scheduled path reaches the publish only when readiness says ready. So the deadline is **before A-R5**, unless a daily dispatch can reach ready first.
 
 **`b2pp-test.sh` (`8d08953e`)** passed on PG15 (`ae8416ba`) and PG17 (`b8abe375`):
 - **A0–A8:** guards, apply, readback, refusals, a drift refusal, and a rollback back to the exact before-state, then a re-apply.
@@ -128,7 +140,7 @@ Readiness took 17.3 s in production. The input check's production time is unknow
 **It needs its own TJ yes.** Run it once before 3.11. An error, timeout or no response means STOP, with no retry.
 
 **Fallback,** if the connector rejects it, alters it, or the probe fails: TJ sends APPLY-V6 at his terminal with `psql "service=<A-R2 service>" -X -v ON_ERROR_STOP=1 -f followup-v6/forms/APPLY-V6.sql`, then 3.12 as usual.
-- `fallback/psql-fallback-test.sh` (`839c5ca4`) runs the sealed forms-v6 test unchanged, plus one appended case. It passed on PG15 (`c8e74dce`) and PG17 (`a09e4213`):
+- `fallback/psql-fallback-test.sh` (`ca911626`) runs the sealed forms-v6 test unchanged, plus appended cases. It passed on PG15 (`a590da19`) and PG17 (`509fdadc`):
   - `psql -f` APPLY-V6 exits 0, and the state equals the after pins;
   - MIG-VERIFY-V6 then says VERIFIED;
   - a second psql run is refused (`k1_apply_v6_ledger_state`, exit 3) with the state unchanged.

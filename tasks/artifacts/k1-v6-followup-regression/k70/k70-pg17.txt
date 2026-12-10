@@ -6,5 +6,6 @@ ok  K70-3: one failed unnamed Lines audit at the floor + 1 h (before D*): input 
 ok  K70-3b: a later up_to_date audit does not clear it: inconclusive ["provider_audit_names_no_input"] 50c5da212bde
 ok  K70-4a: running -> blocked (input_check_unavailable): no hold (v6), hold_open false
 ok  K70-4b: running -> blocked (inconclusive_inputs): a hold, hold_open true (terminal for Dec 10 until a new G-R2 and A-R4)
+ok  K70-5: a Lines audit that wrote lines for D* game 2026020500 after the build: input check stale [] 50c5da212bde -> beforePublish stale_inputs -> a hold (as K70-4b); a writing tick is not benign
 ok  K70 reproductions done
 K-70 reproductions passed on PostgreSQL 17.

@@ -27,5 +27,8 @@ ok  wrong order: after K-37's step 3 rollback, ROLLBACK-V6 is refused (['ok', 'k
 note: wrong order, then K-37's step 4 rollback: ok; ledger ['20261201150000', '20261212090000'] (v6 goes first, as planned)
 ok  K-70 fallback: APPLY-V6 by psql -f exits 0; ledger gains 20261212090000; state = the after pins
 ok  K-70 fallback: MIG-VERIFY-V6 after the psql apply: VERIFIED (exit 0)
-ok  K-70 fallback: a second psql run is refused (exit 3: psql:/tmp/k1-gr1pre.zX6AZ0/apply-v6-psql.sql:850: ERROR:  k1_apply_v6_ledger_state: {20261); state unchanged
+ok  K-70 fallback: a second psql run is refused (exit 3: psql:/tmp/k1-gr1pre.zkMHWn/apply-v6-psql.sql:850: ERROR:  k1_apply_v6_ledger_state: {20261); state unchanged
+ok  K-70 b'' then APPLY-V6: v6 applies, state = the after pins, MIG-VERIFY-V6 VERIFIED, b'' kept
+ok  K-70 APPLY-V6 then b'': b'' applies, state = the after pins, MIG-VERIFY-V6 still VERIFIED
+ok  K-70 ROLLBACK-V6 leaves b'' in place; ROLLBACK-B2PP then restores {search_path=""}
 v6 forms test passed on PostgreSQL 17.11.
