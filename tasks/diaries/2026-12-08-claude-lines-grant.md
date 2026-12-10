@@ -507,3 +507,29 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
     18 PP decisions written.
 - Next: seed4, time-shifted so the gap is Tuesday's (items 9 days before T0, since the DB clock must be >= T0). It holds
   worst-case would-be item claims, bound to the item-day game, run with and without them, plus an on-time run.
+
+## 2026-12-10T02:20Z, L-43 answered on the harness, item-reach gate; L-44 re-plan
+
+- seed4 (scratch l43, kept in batch-1/harness/scratch-tools/l43): seed3 shifted 6 days, so T0 2026-12-09T13:05Z stands
+  for Tue 13:05Z with the items 9 days earlier. Stand-in item claims C are bound to the item-day game and eligible. The
+  full read ran 3 ways (Tue with C, Tue without C, on time with C), and the harness ran carry-forward on and off.
+  - Tue, carry on: C carried into both current games (S4, 1-2 games between). An injury ended a carried unit (S5). After
+    3+ games, only a stale end reason (S3). Pregame lines (S1) and a superseded unit (S2) changed nothing; entries never.
+  - Tue, carry off: no difference at all.
+  - On time: C went into the item-day game's entries and PP, and was carried into the next game.
+  - The five items' own handler-made claims on synthetic rows: 39, 0 bound, reach nothing.
+  - The harness's "exit 1" on seed4 is bookkeeping only: the simulation ledger is keyed by the real tweet ids. The
+    results are saved first.
+- itemReach gate (harness 70e779b25): each game the item teams reconcile is recomputed with and without the items'
+  claims (deployed reconcileEntry and reconcilePP), and the run fails on any difference. Unit tests 27/27, typecheck 0.
+  - End to end on seed4 with C as the items' (LINES_REPLAY_REACH_EXTRA): it flags exactly the 6 PP decisions
+    (S3/S4/S5 x2) with carry on, and nothing with carry off or without C.
+- L-44: T0 must be on the batch's UTC day strictly after 12:00:00Z. At exactly 12:00 the D+2 game sits at 48 h and is
+  excluded. The R form bounds claims, entries, PP, states and projections at T0.
+  - Form regenerated at T0 Tue 2026-12-15T12:01Z: 51e21a99…6706. Only the 12 T0 literals differ from the proven form.
+  - verify_route_read.py plan: tier 3 only, cap 14 (L-44).
+  - Run sheet and plan updated (timeline 12:01 T0, install by 14:00).
+- Receipt: results/route-harness/l43-replay-reach-seed4.json 84630ffa. Batch-1 SUMS 95f309ea (92/92); the parent is
+  9ed17e07.
+- Next: send Chef L-43/L-44 with the L-39 shas. PostgREST scratch: per L-42, delete after the real offline run (now on
+  batch day).
