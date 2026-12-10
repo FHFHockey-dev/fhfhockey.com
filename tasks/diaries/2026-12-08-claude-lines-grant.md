@@ -354,6 +354,23 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
        refusal kept until then;
     2. exactly which of the 5 items' outcomes (b) leaves unproven.
   - (c) is out. Start Thu 08:30Z; the form sha is still due Thu 21:00Z.
+- **L-42 (Chef, Thu ~00:40Z):** the re-plan is accepted.
+  - T0 is Fri 14:00Z. Send Friday's timing with the latest start that still finishes by 19:00Z.
+  - The staleness verdict comes with Friday's report.
+  - PostgREST scratch: delete it after Friday's run, unless Friday's report shows a Monday rerun is needed; then delete
+    it when that rerun ends, and nothing beyond Monday.
+  - Offline work may continue while the Mac stays on; checkpoint each step.
+- **L-38 step 1 (similarity files, 40e8ce1d9):**
+  - `tweetNameInference.ts` is the only one with approximate matching:
+    - exact keys: normalized fullName, lastName, aliases and role aliases, over spans of 1-6 words;
+    - fuzzy: a capitalized word of 5+ letters with no exact hit matches surnames at boundedDistance 1 (line 250);
+    - initialisms of 3-5 capitals match through canonicalAcronymMatches(fullName).
+  - `tweetClaimLineage.ts` uses exact ids only ("No fuzzy text merges").
+  - `processor.ts:67` uses approved aliases only ("never a fuzzy guess").
+  - `lineSourceRosterContext.ts` only filters on those reasons.
+  - So the directory filter must keep, league-wide: players whose name or alias tokens are all in the text tokens;
+    surnames within one edit of any 5+ letter word; full names whose acronym fits any 3-5 letter initialism; and every
+    roster and membership row of each kept player.
 
 ## Blockers / approvals
 - None for me. BATCH-1 waits on Chef's vet, then TJ's yes for ASSUMPTIONS-READ, then TJ's yes for the batch; Chef runs
