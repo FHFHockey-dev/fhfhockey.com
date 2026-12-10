@@ -5,7 +5,7 @@
 .card {
   @include panel.panel-shell($radius: v.$radius-card, $padding: 0, $variant: flat, $overflow: hidden);
   display: flex;
-  margin-block: 0 8px; // 8px between cards (TJ 2026-11-23)
+  margin-block: 0 v.$space-sm; // 8px between cards (TJ 2026-11-23)
   min-width: 0;
   font-size: s.$text-sm;
   font-variant-numeric: tabular-nums;
@@ -21,18 +21,18 @@
   font-weight: s.$weight-bold;
 }
 .card[data-gain="true"] .rank { background: v.$success-color; }
-.body { flex: 1; min-width: 0; padding: 4px v.$space-xs; }
+.body { flex: 1; min-width: 0; padding: v.$space-xs v.$space-xs; }
 .top { display: flex; align-items: start; gap: v.$space-xs; }
 .moves { flex: 1; min-width: 0; display: grid; gap: 0; }
-.move { display: flex; align-items: center; flex-wrap: wrap; column-gap: 4px; min-width: 0; }
+.move { display: flex; align-items: center; flex-wrap: wrap; column-gap: v.$space-xs; min-width: 0; }
 .move small { color: s.$ink-muted; font-size: s.$text-micro; }
 .caution { flex-basis: 100%; line-height: 1.3; }
 .caution[data-caution="high_demand"] { color: s.$warn; }
-.name.name { padding: 0 !important; min-height: 20px !important; background: transparent !important; border: 0 !important; text-align: left; font-weight: s.$weight-bold !important; color: s.$ink; }
+.name.name { padding: 0 !important; min-height: 20px !important; background: transparent !important; border: 0 !important; text-align: left; font-weight: s.$weight-medium !important; color: s.$ink; }
 .add, .drop { padding: 1px v.$space-xs; border-radius: s.$radius-small; font-size: s.$text-micro; font-weight: s.$weight-bold; letter-spacing: .04em; }
 .add { color: s.$on-accent; background: v.$success-color; }
 .drop { color: s.$on-accent; background: v.$danger-color; }
-.badge, .form { padding: 0 4px; border: v.$border-subtle; border-radius: s.$radius-small; color: s.$ink-muted; font-size: s.$text-micro; text-transform: uppercase; }
+.badge, .form { padding: 0 v.$space-xs; border: v.$border-subtle; border-radius: s.$radius-small; color: s.$ink-muted; font-size: s.$text-micro; text-transform: uppercase; }
 .form[data-form="hot"] { color: s.$good; }
 .form[data-form="cold"] { color: s.$bad; }
 .form[data-form] { border-color: currentColor; } // HOT/COLD keep their outline, in their own colour (TJ 2026-11-23)
@@ -44,29 +44,36 @@
 .metrics strong:not([data-sign]) { color: s.$ink-muted; }
 // Sentence case, not all caps (UI pass step 10).
 .metrics small { color: s.$ink-muted; font-size: s.$text-micro; }
-.schedule { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; margin-top: 2px; }
+.schedule { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: v.$space-xxs; margin-top: v.$space-xxs; }
 // One line per day: weekday then the H/A mark.
-.schedule > span { display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 0; padding-block: 0; background: v.$draft-surface; border-radius: s.$radius-small; }
+.schedule > span { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; justify-content: center; gap: v.$space-xxs; min-width: 0; padding-block: 0; background: v.$draft-surface; border-radius: s.$radius-small; }
+.dailyPoints { flex-basis: 100%; text-align: center; font: s.$weight-bold s.$text-xs v.$font-family-numbers; }
+.dailyPoints > span { align-items: center; }
+.dailyPoints > span > span { padding: 0; font-size: s.$text-xs; white-space: normal; text-align: center; }
 .schedule small { color: s.$ink-muted; font-size: s.$text-micro; }
-.schedule b { display: flex; align-items: center; gap: 2px; color: s.$accent; font-size: s.$text-micro; line-height: 14px; }
+.schedule > button { grid-column: 1 / -1; justify-self: start; }
+.schedule b { display: flex; align-items: center; gap: v.$space-xxs; color: s.$accent; font-size: s.$text-micro; line-height: 14px; }
 .schedule b.off { color: s.$ink-muted; }
+.schedule > .scheduleWaiting { grid-column: 1 / -1; margin: 0; padding-block: v.$space-xxs; color: s.$ink-muted; font-size: s.$text-micro; line-height: 14px; }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: v.$primary-color; }
 // Last-5 box score: one wrapping line of totals.
-.boxScore { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; margin: 2px 0 0; color: s.$ink-muted; font-size: s.$text-micro; line-height: 1.3; }
+.boxScore { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: v.$space-xs-plus; margin: v.$space-xxs 0 0; color: s.$ink-muted; font-size: s.$text-micro; line-height: 1.3; }
 .boxScore small { color: s.$ink-muted; font-size: s.$text-micro; text-transform: uppercase; letter-spacing: .04em; }
 .boxScore b { color: s.$ink; font-weight: s.$weight-bold; }
 // Reasons and warnings share a row with the actions; they wrap below on narrow cards.
-.footer { display: flex; flex-wrap: wrap; align-items: center; column-gap: v.$space-xs; margin-top: 2px; }
+.footer { display: flex; flex-wrap: wrap; align-items: center; column-gap: v.$space-xs; margin-top: v.$space-xxs; }
 .footer:not(:has(button)):has(> .notes:empty) { display: none; }
 .notes { flex: 1 1 160px; min-width: 0; }
 .notes:empty { display: none; }
 .reason { margin: 0; color: s.$ink-muted; line-height: 1.3; }
 .warning.warning { margin: 0; color: s.$warn; line-height: 1.3; }
-.action.action { min-height: 28px; padding-inline: v.$space-sm; background: v.$primary-color; color: s.$on-accent; font-weight: s.$weight-bold; }
+// Use this swap stays slim (TJ 2026-12-06): 24px on desktop, 32px like the chrome controls on touch widths.
+.action.action { min-height: v.$control-height-xs; padding-block: v.$space-xxs; padding-inline: v.$space-sm; background: v.$primary-color; color: s.$on-accent; font-weight: s.$weight-bold; }
 .textButton.textButton { min-height: 28px; padding: 0 !important; background: transparent !important; border: 0 !important; color: s.$ink-muted; font-size: s.$text-xs; text-decoration: underline; }
 @media (max-width: 1100px) {
-  .action.action, .textButton.textButton { min-height: 44px !important; }
-  .name.name { min-height: 32px !important; }
+  .textButton.textButton { min-height: v.$touch-target-min !important; }
+  .action.action { min-height: v.$control-height-sm !important; }
+  .name.name { min-height: v.$control-height-sm !important; }
 }
 
 // Injured free agents (provider IR/O/DTD): red border, red tint and the injured icon.
@@ -75,15 +82,15 @@
 // TJ 2026-11-16: Out reads "not counted" with its week's projection greyed and struck through; day-to-day still counts,
 // so it gets an amber caution instead of red.
 .card[data-injury="caution"] { border-color: v.$warning-color; background: color-mix(in srgb, #{v.$warning-color} 8%, #{v.$draft-surface}); }
-.injuredChip { flex: none; align-self: center; padding: 0 4px; border-radius: s.$radius-small; font: s.$weight-bold s.$text-micro v.$font-family-primary; line-height: 14px; white-space: nowrap; }
+.injuredChip { flex: none; align-self: center; padding: 0 v.$space-xs; border-radius: s.$radius-small; font: s.$weight-bold s.$text-micro v.$font-family-primary; line-height: 14px; white-space: nowrap; }
 .injuredChip[data-injury="out"] { background: color-mix(in srgb, #{v.$color-coral-500} 22%, transparent); color: s.$bad; }
 .injuredChip[data-injury="caution"] { background: color-mix(in srgb, #{v.$warning-color} 18%, transparent); color: s.$warn; }
-.excludedPoints { margin-right: 6px; color: s.$ink-muted; font-family: v.$font-family-numbers; font-weight: s.$weight-bold; }
+.excludedPoints { margin-right: v.$space-xs-plus; color: s.$ink-muted; font-family: v.$font-family-numbers; font-weight: s.$weight-bold; }
 // Best Fit (VORP S4): a less relevant different-drop alternative, collapsed under its card.
-.otherDrop { margin: 0 0 2px; color: s.$ink-muted; font-size: s.$text-sm; }
-.otherDrop > summary { display: inline-flex; align-items: center; min-height: 24px; cursor: pointer; }
+.otherDrop { margin: 0 0 v.$space-xxs; color: s.$ink-muted; font-size: s.$text-sm; }
+.otherDrop > summary { display: inline-flex; align-items: center; min-height: v.$control-height-xs; cursor: pointer; }
 .otherDrop > p { margin: 0; }
-@media (max-width: 1100px) { .otherDrop > summary { min-height: 44px; } }
+@media (max-width: 1100px) { .otherDrop > summary { min-height: v.$touch-target-min; } }
 // Drop safety (TJ 2026-11-23): the dropped player's ownership and what the swap gives up.
 .dropFacts { flex-basis: 100%; line-height: 1.3; }
 .partial { font-style: normal; color: s.$warn; }
@@ -95,10 +102,10 @@
   .topActions .textButton::after, .move .name::after { content: ""; position: absolute; inset: -12px 0; }
   .move .name.name { position: relative; min-height: 20px !important; }
 }
-.body.body { display: grid; gap: 4px; padding: 8px 10px; } // even rhythm: 8px border to name, 4px between rows (TJ 2026-11-23)
+.body.body { display: grid; gap: v.$space-xs; padding: v.$space-sm 10px; } // even rhythm: 8px border to name, 4px between rows (TJ 2026-11-23)
 .body > * { margin: 0; }
 // The notes stack tight: the panel's 8px paragraph margin left a gap above the box score and the reason.
-.notes.notes { display: grid; gap: 2px; }
+.notes.notes { display: grid; gap: v.$space-xxs; }
 .notes.notes > p { margin: 0; }
 // Shared line/PP chip (TJ 2026-11-23): square corners, one tinted segment each, tier colour on text and tint. Each segment
 // is outlined in its own tier colour, so the line between them is coloured too, never grey (TJ 2026-11-23). A stale
@@ -115,3 +122,44 @@
 // styling wins.
 .card[data-form="hot"]:not([data-injured="true"]) { border-color: s.$good; background: color-mix(in srgb, #{s.$good} 6%, #{v.$background-medium}); }
 .card[data-form="cold"]:not([data-injured="true"]) { border-color: s.$bad; background: color-mix(in srgb, #{s.$bad} 6%, #{v.$background-medium}); }
+.srOnly { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+// The card's ⋯ menu (TJ 2026-12-06): Mark available opens from it, laid over the card below the ⋯ (the card clips
+// overflow, and the menu sits near its top, so it stays inside).
+.cardMenu { position: relative; }
+.cardMenu > summary { display: grid; place-items: center; width: 28px; min-height: v.$control-height-xs; list-style: none; border-radius: s.$radius-small; color: s.$ink-muted; font-size: s.$text-lg; line-height: 1; cursor: pointer; }
+.cardMenu > summary::-webkit-details-marker { display: none; }
+.cardMenu > summary:hover, .cardMenu[open] > summary { color: s.$accent; }
+.cardMenu > div { position: absolute; top: 100%; right: 0; z-index: 3; padding: v.$space-xs v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-input; white-space: nowrap; }
+@media (max-width: 1100px) { .cardMenu > summary { position: relative; } .cardMenu > summary::after { content: ""; position: absolute; inset: -12px -8px; } }
+// Card head (TJ 2026-12-06): the name leads at 16px on its own line; team · position and every chip share the second
+// line on every card and width. Metrics sit 8px apart: known values in ink at 16px (signed ones keep their colours),
+// "unknown" small, regular and muted; one 20px value line keeps the labels level across the columns.
+.move > .name.name { font-size: s.$text-lg; line-height: 1.2; }
+.metaLine { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: center; gap: v.$space-xxs v.$space-xs; min-width: 0; }
+.metrics { gap: v.$space-sm; }
+.metrics strong { font-size: s.$text-lg; line-height: 20px; }
+.metrics strong:not([data-sign]):not([data-unknown]) { color: s.$ink; }
+.metrics strong[data-unknown] { color: s.$ink-muted; font-size: s.$text-sm; font-weight: s.$weight-regular; }
+// Line 2 (TJ 2026-12-06 edits): team · position and chips at the left, the card's metric at the right end, label then
+// value. Short labels show (FP, Pts, AGP); "Projected" and "Net" stay for screen readers. A long meta line pushes the
+// metric under it, still right-aligned.
+.subLine { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: v.$space-xxs v.$space-sm; min-width: 0; }
+.subLine > .metaLine { flex: 0 1 auto; }
+.metricLine { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 0 v.$space-xs-plus; margin-left: auto; min-width: 0; }
+.metricLine .metrics { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 v.$space-xs-plus; }
+.metricLine .metrics > span { flex-direction: row; align-items: baseline; gap: v.$space-xs; min-width: 0; }
+.metricLine .metrics small:first-of-type { order: -1; color: s.$ink-muted; font-size: s.$text-xs; }
+.metricLine .metrics strong { font-size: s.$text-md; line-height: 1.3; }
+.metricLine .metrics strong[data-unknown] { font-size: s.$text-sm; }
+// One metric shows (TJ 2026-12-06): the one that ranks the card, larger, its label in ink. The others leave the layout
+// but stay for screen readers (the player detail shows all three); a group with nothing shown takes no gap either.
+.metricLine .metrics > span:not([data-shown]), .metricLine .metrics:not(:has([data-shown])) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.metricLine [data-shown] strong:not([data-unknown]) { font-size: s.$text-xl; line-height: 1.1; }
+.metricLine [data-shown] small:first-of-type { color: s.$ink; }
+// Schedule cells (TJ 2026-12-06): only game days get the box, their weekday in ink, as on the team schedules below the
+// panels; an off day is its muted weekday on the card itself, so the games read at a glance.
+.schedule > span { padding-block: v.$space-xxs; }
+.schedule > span:not([data-game]) { background: transparent; }
+.schedule > span[data-game] small { color: s.$ink; }
+// TJ edit: game-day boxes take a light blue tint (blue H/A 4.87:1, weekday 8.93:1 on it).
+.schedule > span[data-game] { background: color-mix(in srgb, #{v.$primary-color} 16%, #{v.$draft-surface}); }

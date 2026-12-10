@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { INFERRED_ACQUISITION_TIMING_KEY, INFERRED_ACQUISITION_TIMING_SOURCE, supplementProviderRules } from "./providerRules";
+import { INFERRED_ACQUISITION_TIMING_KEY, INFERRED_ACQUISITION_TIMING_SOURCE, INFERRED_GOALIE_MINIMUM_KEY, INFERRED_GOALIE_MINIMUM_SOURCE,
+  supplementProviderRules, withoutSupersededWeekEntries } from "./providerRules";
 import { defaultWorkspace } from "./workspace";
 import { evaluatePlan } from "./planning";
 import { candidatePlanMetrics } from "./candidatePlanMetrics";
@@ -234,5 +235,77 @@ describe("acquisition timing inferred from Yahoo's weekly deadline (TJ D6)", () 
     snapshot.rules.acquisitionTiming = "unknown";
     expect(supplementProviderRules(snapshot, {}).snapshot.rules.acquisitionTiming).toBe("unknown");
     expect(supplementProviderRules(snapshot, { acquisitionTiming: "same_day" }).snapshot.rules.acquisitionTiming).toBe("same_day");
+  });
+});
+
+describe("goalie-minimum semantics inferred from the league type (RSO ticket 2b)", () => {
+  const notes = ["Goalie minimum counting is inferred: appearances.", "Goalie minimum penalty is inferred: forfeits goalie categories."];
+  const inferred = () => {
+    const snapshot = providerSnapshot();
+    snapshot.rules.goalieMinimum = { required: 3, credited: 1, counts: "appearances", penalty: "lose_goalie_categories" };
+    snapshot.evidence[INFERRED_GOALIE_MINIMUM_KEY] = { source: INFERRED_GOALIE_MINIMUM_SOURCE, asOf: null, completeness: "partial", seasonId: 20262027, limitations: [...notes] };
+    return snapshot;
+  };
+  it("keeps the inferred values, labelled, without a manager entry", () => {
+    const snapshot = inferred();
+    expect(supplementProviderRules(snapshot, {}).snapshot).toBe(snapshot);
+  });
+  it("lets a manager entry replace each inferred value without a conflict and keeps the label only on the one left inferred", () => {
+    const one = supplementProviderRules(inferred(), { goalieMinimum: { counts: "starts" } });
+    expect(one.conflicts).toEqual([]);
+    expect(one.snapshot.rules.goalieMinimum).toMatchObject({ counts: "starts", penalty: "lose_goalie_categories" });
+    expect(one.snapshot.evidence[INFERRED_GOALIE_MINIMUM_KEY]?.limitations).toEqual([notes[1]]);
+    const both = supplementProviderRules(inferred(), { goalieMinimum: { counts: "starts", penalty: "none", required: 2 } });
+    expect(both.snapshot.rules.goalieMinimum).toMatchObject({ counts: "starts", penalty: "none", required: 3 });
+    expect(both.conflicts).toEqual(["Goalie required differs from the manager input; provider setting retained."]);
+    expect(both.snapshot.evidence[INFERRED_GOALIE_MINIMUM_KEY]).toBeUndefined();
+  });
+  it("keeps a reported (uninferred) counting unit over the manager, as before", () => {
+    const snapshot = inferred();
+    delete snapshot.evidence[INFERRED_GOALIE_MINIMUM_KEY];
+    const result = supplementProviderRules(snapshot, { goalieMinimum: { counts: "starts" } });
+    expect(result.snapshot.rules.goalieMinimum.counts).toBe("appearances");
+    expect(result.conflicts).toEqual(["Goalie counts differs from the manager input; provider setting retained."]);
+  });
+});
+
+describe("manager entries the provider now covers (RSO ticket 2c)", () => {
+  const covered = () => {
+    const snapshot = providerSnapshot();
+    snapshot.rules.acquisitionCost = 1;
+    snapshot.rules.periods = [{ id: "yahoo-week-11", start: "2026-12-07T05:00:00Z", end: "2026-12-14T05:00:00Z", remaining: 3, source: "provider" }];
+    snapshot.rules.waivers = { mode: "budget", remainingBudget: 80 };
+    snapshot.rules.goalieMinimum = { required: 3, credited: 2, counts: "starts", penalty: "none", periodStart: "2026-12-07", periodEnd: "2026-12-14" };
+    snapshot.rules.rosterSlots = { C: 1, BN: 1 };
+    return snapshot;
+  };
+  const stale = {
+    acquisitionCost: 2, periods: [{ id: "week", start: "2026-11-30T05:00:00Z", end: "2026-12-07T05:00:00Z", remaining: 4, source: "manager" as const }],
+    waivers: { mode: "budget" as const, remainingBudget: 95 }, goalieMinimum: { credited: 1, periodStart: "2026-11-30", required: 4 }, rosterSlots: { C: 2 },
+  };
+  it("lists covered entries, raises no conflict for week entries, and keeps league ones as conflicts", () => {
+    const result = supplementProviderRules(covered(), stale);
+    expect(result.superseded).toEqual([
+      { key: "acquisitionCost", scope: "week" }, { key: "periods", scope: "week" }, { key: "waivers.mode", scope: "league" },
+      { key: "waivers.remainingBudget", scope: "week" }, { key: "rosterSlots.C", scope: "league" },
+      { key: "goalieMinimum.required", scope: "league" }, { key: "goalieMinimum.credited", scope: "week" }, { key: "goalieMinimum.periodStart", scope: "week" }]);
+    expect(result.conflicts).toEqual(["C roster slots differs from the manager input; provider setting retained.",
+      "Goalie required differs from the manager input; provider setting retained."]);
+    // The provider's values are what the plan uses either way.
+    expect(result.snapshot.rules).toMatchObject({ acquisitionCost: 1, waivers: { remainingBudget: 80 }, goalieMinimum: { credited: 2, required: 3 } });
+  });
+  it("prunes only the week entries, and pruning is idempotent", () => {
+    const first = supplementProviderRules(covered(), stale);
+    const pruned = withoutSupersededWeekEntries(stale, first.superseded);
+    expect(pruned).toEqual({ waivers: { mode: "budget", remainingBudget: null }, goalieMinimum: { required: 4 }, rosterSlots: { C: 2 } });
+    expect(stale.periods).toHaveLength(1);
+    const again = supplementProviderRules(covered(), pruned);
+    expect(again.superseded.filter(entry => entry.scope === "week")).toEqual([]);
+    expect(withoutSupersededWeekEntries(pruned, again.superseded)).toBe(pruned);
+  });
+  it("keeps an add cost the manager entered when the provider has no add periods (a league setting then)", () => {
+    const snapshot = covered();
+    snapshot.rules.periods = [];
+    expect(supplementProviderRules(snapshot, { acquisitionCost: 2 }).superseded).toEqual([{ key: "acquisitionCost", scope: "league" }]);
   });
 });

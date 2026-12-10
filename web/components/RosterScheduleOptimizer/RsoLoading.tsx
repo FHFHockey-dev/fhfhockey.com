@@ -30,7 +30,7 @@ export default function RsoLoading() {
     <h1>Roster Schedule Optimizer</h1>
     <p role="status">Loading your planning workspace…</p>
     <div className={styles.panels} aria-hidden="true">
-      {["Current Roster", "Optimized Week", "Best Fit Available"].map(title => <div className={styles.panel} key={title}>
+      {["My Roster", "Optimized Week", "Best Fit Available"].map(title => <div className={styles.panel} key={title}>
         <strong>{title}</strong>
         {[0, 1, 2, 3].map(row => <div className={styles.row} key={row} />)}
       </div>)}

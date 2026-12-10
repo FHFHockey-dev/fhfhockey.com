@@ -6,7 +6,7 @@ import CategoryGains from "components/RosterScheduleOptimizer/CategoryGains";
 import { evaluatePlan } from "lib/rosterScheduleOptimizer/planning";
 import type { GameForecast, PlanIntent, PlanningPlayer, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 const reviewedTargets = ["GOALS", "SHOTS", "SAVES_GOALIE", "SHOTS_AGAINST_GOALIE", "GOALS_AGAINST_GOALIE", "GOALIE_MINUTES"];
 beforeEach(() => vi.spyOn(rsoPolicy, "currentRsoUsePolicy").mockReturnValue(fixtureRsoPolicy(["fixture-v1"], reviewedTargets)));
 const intent: PlanIntent = { revision: 1, steps: [{ id: "chosen", type: "add", playerId: "3", dropPlayerId: "2",
@@ -70,11 +70,11 @@ it("shows per-category gains and losses from a manager-selected startable lineup
   expect(evaluations.plan.forecastInputs?.find(row => row.playerId === "3")?.revisionId).toBe("fixture-forge-5");
   expect(JSON.stringify(intent)).toBe(original);
   show(data, evaluations);
-  expect(within(screen.getByRole("article", { name: "Selected plan GOALS gain" })).getByText("No move 2 → plan 4 · Δ +2")).toBeTruthy();
-  expect(within(screen.getByRole("article", { name: "Selected plan SHOTS gain" })).getByText("No move 12 → plan 8 · Δ -4")).toBeTruthy();
-  expect(screen.getByText("Opponent 2.5 · loss → win")).toBeTruthy();
-  expect(screen.getByText("Opponent 10 · win → loss")).toBeTruthy();
-  expect(screen.getByText(/not win probabilities/)).toBeTruthy();
+  expect(within(screen.getByRole("article", { name: "Selected plan GOALS gain" })).getByText("No moves 2 → with plan 4 (+2)")).toBeTruthy();
+  expect(within(screen.getByRole("article", { name: "Selected plan SHOTS gain" })).getByText("No moves 12 → with plan 8 (-4)")).toBeTruthy();
+  expect(screen.getByText("Opponent 2.5 · losing → winning")).toBeTruthy();
+  expect(screen.getByText("Opponent 10 · winning → losing")).toBeTruthy();
+  expect(screen.getByText(/not chances to win/)).toBeTruthy();
 });
 
 it.each(["postponed", "cancelled", "final"] as const)("excludes a %s candidate game from gains", status => {
@@ -82,7 +82,7 @@ it.each(["postponed", "cancelled", "final"] as const)("excludes a %s candidate g
   const evaluations = evaluated(data);
   expect(evaluations.plan.assignments.some(row => row.playerId === "3")).toBe(false);
   show(data, evaluations);
-  expect(screen.getAllByText(/Δ 0/)).toHaveLength(2);
+  expect(screen.getAllByText(/\(no change\)/)).toHaveLength(2);
 });
 
 it.each(["allowance unknown", "allowance exhausted", "too early"])("keeps %s gains unavailable", reason => {
@@ -92,9 +92,9 @@ it.each(["allowance unknown", "allowance exhausted", "too early"])("keeps %s gai
   if (reason === "allowance exhausted") data.rules.periods[0].remaining = 0;
   if (reason === "too early") selected.steps[0].effectiveAt = selected.steps[0].at;
   show(data, evaluated(data, selected));
-  expect(screen.getByText(/Category gains unavailable/)).toBeTruthy();
-  expect(screen.queryByText(/Δ/)).toBeNull();
-  expect(screen.getAllByText("Change unavailable")).toHaveLength(2);
+  expect(screen.getByText(/Can't compare categories/)).toBeTruthy();
+  expect(screen.queryByText(/with plan/)).toBeNull();
+  expect(screen.getAllByText("Not known yet")).toHaveLength(2);
 });
 
 it.each([["expired", "missing projection for C 2026-10-07"], ["missing", "missing projection for C 2026-10-07"],
@@ -112,8 +112,8 @@ it.each([["expired", "missing projection for C 2026-10-07"], ["missing", "missin
   evaluations.plan = evaluatePlan({ ...data, lockedAssignments: [...data.lockedAssignments,
     { date: "2026-10-07", playerId: "3", slotId: "C#1", source: "manager" }] }, intent, "outcome", intent.steps, false);
   show(data, evaluations);
-  expect(screen.queryByText(/Δ/)).toBeNull();
-  expect(screen.getAllByText(new RegExp(`^Incomplete: ${text}`))).toHaveLength(2);
+  expect(screen.queryByText(/with plan/)).toBeNull();
+  expect(screen.getAllByText(new RegExp(`^Not known yet: ${text}`))).toHaveLength(2);
 });
 
 it("splits the swap into gains and sacrifices without an opponent scoreboard, with pooled ratio components (W8, W9, W11)", () => {
@@ -124,12 +124,30 @@ it("splits the swap into gains and sacrifices without an opponent scoreboard, wi
   evaluations.plan = evaluatePlan({ ...data, lockedAssignments: [...data.lockedAssignments,
     { date: "2026-10-07", playerId: "3", slotId: "C#1", source: "manager" }] }, intent, "outcome", intent.steps, false);
   show(data, evaluations);
-  expect(screen.getByText("No move 2 → plan 4 · Δ +2 · gain 3 / sacrifice 1 · no opponent scoreboard")).toBeTruthy();
-  expect(screen.getByText("No move 12 → plan 8 · Δ -4 · gain 2 / sacrifice 6 · no opponent scoreboard")).toBeTruthy();
-  expect(screen.getByText("No move 16.7% → plan 50.0% · Δ +33.3 pts · no opponent scoreboard")).toBeTruthy();
+  expect(screen.getByText("No moves 2 → with plan 4 (+2) · gained 3, lost 1 · opponent not known")).toBeTruthy();
+  expect(screen.getByText("No moves 12 → with plan 8 (-4) · gained 2, lost 6 · opponent not known")).toBeTruthy();
+  expect(screen.getByText("No moves 16.7% → with plan 50.0% (+33.3 pts) · opponent not known")).toBeTruthy();
   expect(screen.getByText("SH%: pooled 16.7% → 50.0% · components GOALS +2 / SHOTS -4")).toBeTruthy();
-  expect(screen.getByText(/Gains are what added players contribute on days they start; sacrifices are what dropped or displaced players no longer contribute\./)).toBeTruthy();
-  expect(screen.queryByText(/Category gains unavailable/)).toBeNull();
+  expect(screen.getByText(/gained is what added players bring on days they start; lost is what dropped or benched players no longer bring\./)).toBeTruthy();
+  expect(screen.queryByText(/Can't compare categories/)).toBeNull();
+});
+
+it.each(["test", "production"])("keeps reasons, ratio components and method notes to development in %s", mode => {
+  vi.stubEnv("NODE_ENV", mode);
+  const data = fixture();
+  data.rules.scoring.categories.push({ key: "SH%", direction: "higher", numerator: "GOALS", denominator: "SHOTS" });
+  const evaluations = evaluated(data);
+  evaluations.plan = evaluatePlan({ ...data, lockedAssignments: [...data.lockedAssignments,
+    { date: "2026-10-07", playerId: "3", slotId: "C#1", source: "manager" }] }, intent, "outcome", intent.steps, false);
+  show(data, evaluations);
+  const dev = mode !== "production";
+  expect(screen.queryByText(/numerator and denominator/)).toBe(dev ? screen.getByText(/numerator and denominator/) : null);
+  expect(screen.queryByText(/components GOALS/)).toBe(dev ? screen.getByText(/components GOALS/) : null);
+  expect(screen.getByText(/gained is what added players bring/)).toBeTruthy();
+  cleanup();
+  data.players[2].eligibilityVerified = false;
+  show(data, evaluated(data));
+  expect(screen.getAllByText(dev ? /^Not known yet: eligibility unverified/ : /^Not known yet$/).length).toBeGreaterThan(0);
 });
 
 it("shows no category gain for a candidate without a compatible starting position", () => {
@@ -137,20 +155,20 @@ it("shows no category gain for a candidate without a compatible starting positio
   const evaluations = evaluated(data);
   expect(evaluations.plan.assignments.some(row => row.playerId === "3")).toBe(false);
   show(data, evaluations);
-  expect(screen.getAllByText(/Δ 0/)).toHaveLength(2);
+  expect(screen.getAllByText(/\(no change\)/)).toHaveLength(2);
 });
 
 it("does not compare different manifests or unapproved legacy evaluations", () => {
   const data = fixture(); const evaluations = evaluated(data);
   evaluations.plan.forecastManifestId = "new-revision";
   show(data, evaluations);
-  expect(screen.queryByText(/Δ/)).toBeNull();
+  expect(screen.queryByText(/with plan/)).toBeNull();
   cleanup();
   delete evaluations.plan.comparisonEligible;
   evaluations.plan.forecastManifestId = evaluations.baseline.forecastManifestId;
   show(data, evaluations, false);
-  expect(screen.queryByText(/Δ/)).toBeNull();
-  expect(screen.getByText(/Review planning inputs before acting/)).toBeTruthy();
+  expect(screen.queryByText(/with plan/)).toBeNull();
+  expect(screen.getByText(/Fill in the missing league rules before acting on this/)).toBeTruthy();
 });
 
 it("uses whole-lineup goalie ratios and keeps projected starts separate from credited minimum progress", () => {
@@ -174,21 +192,21 @@ it("uses whole-lineup goalie ratios and keeps projected starts separate from cre
   expect(evaluations.plan.categoryResults.find(row => row.key === "SV%")?.own).toBeCloseTo(27.5 / 30);
   show(data, evaluations);
   // Percentage ratios read as one-decimal percentages with changes in points; rate ratios such as GAA use two decimals.
-  expect(screen.getByText("No move 90.0% → plan 91.7% · Δ +1.7 pts")).toBeTruthy();
-  expect(screen.getByText("No move 4.00 → plan 2.50 · Δ -1.50")).toBeTruthy();
+  expect(screen.getByText("No moves 90.0% → with plan 91.7% (+1.7 pts)")).toBeTruthy();
+  expect(screen.getByText("No moves 4.00 → with plan 2.50 (-1.50)")).toBeTruthy();
   expect(screen.getByText("SV%: pooled 90.0% → 91.7% · components SAVES_GOALIE -8.5 / SHOTS_AGAINST_GOALIE -10")).toBeTruthy();
   cleanup();
   data.rules.goalieMinimum.credited = 0;
   const risky = evaluated(data);
   expect(risky.plan.goalie).toMatchObject({ credited: 0, projected: 1, minimumSatisfied: false, risk: true });
   show(data, risky);
-  expect(screen.queryByText(/Δ/)).toBeNull();
+  expect(screen.queryByText(/with plan/)).toBeNull();
 });
 
 it("omits category UI for a points league", () => {
   const data = fixture(); data.rules.scoring.mode = "points";
   show(data);
-  expect(screen.queryByText(/category gains/)).toBeNull();
+  expect(screen.queryByText(/categories vs\. no moves/)).toBeNull();
 });
 
 it("prioritizes losing categories while leaving the tradeoff decision to the manager", () => {
@@ -201,7 +219,7 @@ it("prioritizes losing categories while leaving the tradeoff decision to the man
     "Selected plan GOALS gain", "Selected plan SHOTS gain",
   ]);
   expect(data.rules.scoring.categories.map(category => category.key)).toEqual(originalOrder);
-  expect(screen.getByText(/Losing categories appear first using provisional mean comparisons/)).toBeTruthy();
-  expect(screen.getByText(/win-probability model is unavailable/)).toBeTruthy();
-  expect(screen.getByText(/Review the category tradeoffs and choose the plan/)).toBeTruthy();
+  expect(screen.getByText(/Categories you're losing come first/)).toBeTruthy();
+  expect(screen.getByText(/not chances to win/)).toBeTruthy();
+  expect(screen.getByText(/weigh the trade-offs and pick your plan/)).toBeTruthy();
 });

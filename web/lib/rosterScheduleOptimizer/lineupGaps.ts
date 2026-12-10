@@ -1,6 +1,6 @@
 import { candidatePlanForSort, type CandidateComparison, type CandidatePlan } from "./candidatePlanMetrics";
 import { contributionLedger } from "./contributionLedger";
-import { noGamesLeft, playerValueKnown } from "./planning";
+import { incompleteLegalityInputs, noGamesLeft, playerValueKnown } from "./planning";
 import { dropContribution, dropEligible, reservedPlayerIds, retentionCaution, suggestedDrop, type RetentionCaution } from "./retention";
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
 import { expandActiveSlots } from "./slots";
@@ -87,8 +87,12 @@ export function lineupGapReport(snapshot: PlanningSnapshot, intent: PlanIntent, 
   // An ineligible stash blocks additions, not the existing active lineup.
   const reserveIssues = snapshot.roster.filter(entry => ["IR", "IR+", "NA"].includes(entry.position)
     && !(players.get(entry.playerId)?.reserveEligibility ?? []).some(value => value === entry.position));
-  if (!baseline.legal) projectionBlockers.splice(0, projectionBlockers.length,
-    { playerId: null, reason: `the no-move lineup fails a rule check${baseline.limitations.length ? ` (${baseline.limitations.slice(0, 3).join(" ")})` : ""}` });
+  // Ticket 2d: incomplete inputs are not a broken rule. Name them as such; reserve "fails a rule check" for a real break.
+  const missingInputs = baseline.legal ? [] : incompleteLegalityInputs(snapshot, baseline);
+  const ruleBreaks = baseline.limitations.filter(text => !missingInputs.includes(text));
+  if (!baseline.legal) projectionBlockers.splice(0, projectionBlockers.length, { playerId: null, reason: missingInputs.length
+    ? `league or roster inputs are incomplete (${missingInputs.slice(0, 3).join(" ")})`
+    : `the no-move lineup fails a rule check${ruleBreaks.length ? ` (${ruleBreaks.slice(0, 3).join(" ")})` : ""}` });
   else if (points && baseline.projectedValue === null && !projectionBlockers.length) projectionBlockers.push({ playerId: null,
     reason: `projected points are unknown${baseline.limitations.length ? ` (${baseline.limitations.slice(0, 3).join(" ")})` : ""}` });
   projectionBlockers.push(...reserveIssues.map(entry => ({ playerId: entry.playerId,

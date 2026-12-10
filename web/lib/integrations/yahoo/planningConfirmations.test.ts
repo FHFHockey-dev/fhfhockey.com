@@ -83,6 +83,7 @@ describe("owned current Yahoo confirmations", () => {
     if (kind === "native") f.data.forecasts.forEach(row => { row.rsoTargetBindings = {}; });
     const result = await loadYahooPlanningConfirmations(f.args);
     expect(result.data.forecasts).toEqual(f.data.forecasts);
+    expect(result.expiresAt).toBeNull();
   });
   it.each(["other-owner", "other-team", "other-league", "unowned", "account-mismatch", "season"])("rejects %s before provider traffic", async kind => {
     const f = fixture();

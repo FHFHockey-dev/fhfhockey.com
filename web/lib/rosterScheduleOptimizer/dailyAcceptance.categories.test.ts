@@ -282,15 +282,34 @@ describe("RSO daily beta: category league acceptance (FR9, FR10)", () => {
       expect(plan.goalie.minimumSatisfied).toBe(false);
     });
 
-    it("never counts a starter probability as an appearance", () => {
+    it("projects appearances from starts as a floor and counts planned starts toward the minimum (TJ 2026-12-09)", () => {
       const data = league([], { goalieMinimum: { ...rules().goalieMinimum, counts: "appearances" } });
       const plan = evaluatePlan(data, intent({ goalieCoverage: "cover" }), "agp", []);
-      expect(plan.goalie.projected).toBeNull();
-      expect(plan.goalie.risk).toBe(true);
-      expect(plan.limitations).toContain("Appearance probabilities are unavailable; starter probabilities cannot verify this goalie minimum.");
-      // Start evidence is still reported as starts.
+      // 1 credited + 2.75 expected starts; every start is an appearance, so 3.75 is a floor.
+      expect(plan.goalie.projected).toBeCloseTo(3.75, 12);
       expect(plan.goalie.expectedStarts).toBeCloseTo(2.75, 12);
       expect(plan.goalie.confirmed).toBe(1);
+      expect(plan.goalie.risk).toBe(false);
+      expect(plan.limitations).toContain("Goalie appearances are projected from starts, a floor: relief appearances can add more.");
+      expect(plan.limitations).not.toContain("Goalie minimum coverage is not verified.");
+    });
+
+    it("plans with Yahoo's inferred goalie semantics (appearances, forfeit goalie categories) instead of calling them incomplete (RSO ticket 2b)", () => {
+      const yahooDefaults = { required: 3, counts: "appearances" as const, penalty: "lose_goalie_categories" as const, periodStart: "2026-10-19", periodEnd: "2026-10-26" };
+      // Nothing credited: 2 planned starts (Thursday confirmed, Friday 0.75) and 2.75 expected starts both fall short of 3.
+      const atRisk = evaluatePlan(league([], { goalieMinimum: { ...yahooDefaults, credited: 0 } }), intent({ goalieCoverage: "accept_risk" }), "outcome", []);
+      expect(atRisk.limitations).not.toContain("Goalie minimum semantics are incomplete.");
+      expect(atRisk.goalie.risk).toBe(true);
+      expect(atRisk.goalie.projected).toBeCloseTo(2.75, 12);
+      expect(atRisk.comparisonEligible).toBe(false);
+      expect(atRisk.limitations).toContain("Goalie-category forfeiture risk makes the matchup projection incomplete.");
+      // Two credited plus the planned starts meet it: on pace, so no forfeiture risk.
+      const onPace = evaluatePlan(league([], { goalieMinimum: { ...yahooDefaults, credited: 2 } }), intent({ goalieCoverage: "accept_risk" }), "outcome", []);
+      expect(onPace.goalie).toMatchObject({ credited: 2, risk: false });
+      expect(onPace.limitations).not.toContain("Goalie-category forfeiture risk makes the matchup projection incomplete.");
+      const met = evaluatePlan(league([], { goalieMinimum: { ...yahooDefaults, credited: 3 } }), intent({ goalieCoverage: "accept_risk" }), "outcome", []);
+      expect(met.limitations).not.toContain("Goalie minimum semantics are incomplete.");
+      expect(met.goalie).toMatchObject({ credited: 3, risk: false });
     });
 
     it("flags the preferred goalie window and changed starter evidence on refresh", () => {

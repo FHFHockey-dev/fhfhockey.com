@@ -55,9 +55,10 @@ export default function BenchDays({ roster, players, contributions, today, onSel
   return <section className={styles.benchDays} aria-label="Bench days">
     <details open>
       <summary><strong>Bench days</strong><span className={styles.lead}>{rows[0].player.name} counts least</span></summary>
-      <p className={styles.help}>Days left this week when a player doesn&apos;t count: no game (off) plus games on your bench (sat). <InfoTooltip label="About bench days">Most first, so the top name contributes least this week. Green: in the lineup · amber: game on the bench · grey: no game.</InfoTooltip></p>
+      <p className={styles.help}>Days left this week when a player doesn&apos;t count: no game (off) plus games on your bench (sat). <InfoTooltip label="About bench days">Most first, so the top name contributes least this week.</InfoTooltip></p>
+      <p className={styles.key} aria-hidden="true"><span><i data-kind="active" />in lineup</span><span><i data-kind="sat" />sat</span><span><i data-kind="off" />off</span><span><i data-kind="unknown" />not known</span></p>
       <div className={styles.dayLabels} aria-hidden="true"><span />
-        <span className={styles.strip} style={columns}>{dates.map(date => <b key={date}>{day(date)}</b>)}</span><span /><span /></div>
+        <span className={styles.strip} style={columns}>{dates.map(date => <b key={date}>{day(date).slice(0, 1)}</b>)}</span><span /><span /></div>
       <ol>{(showAll ? rows : rows.slice(0, visible)).map(item)}</ol>
       {rows.length > visible && <button type="button" className={styles.more} aria-expanded={showAll} onClick={() => setShowAll(value => !value)}>
         {showAll ? "Show fewer" : `Show all (${rows.length})`}</button>}

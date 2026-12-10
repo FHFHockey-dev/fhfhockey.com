@@ -59,7 +59,7 @@ describe("Bench days", () => {
     const { container } = render(<BenchDays roster={roster} players={players} contributions={contributions} today="2026-10-18" />);
     const labels = container.querySelector("[class*=dayLabels]")!;
     expect(labels.getAttribute("aria-hidden")).toBe("true");
-    expect([...labels.querySelectorAll("b")].map(node => node.textContent)).toEqual(["Sun", "Mon", "Tue"]);
+    expect([...labels.querySelectorAll("b")].map(node => node.textContent)).toEqual(["S", "M", "T"]);
     const strips = [...container.querySelectorAll("li [role=img]")] as HTMLElement[];
     const header = labels.querySelector("[class*=strip]") as HTMLElement;
     for (const strip of strips) {

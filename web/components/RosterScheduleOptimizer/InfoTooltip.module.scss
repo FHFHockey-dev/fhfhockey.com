@@ -17,7 +17,7 @@
   cursor: pointer;
 
   &:hover, &[aria-expanded="true"] { color: s.$accent; }
-  &:focus-visible { outline: 2px solid v.$focus-color; outline-offset: -2px; }
+  &:focus-visible { @include s.focus-ring(-2px); }
 }
 
 .tooltip {
@@ -38,8 +38,19 @@
   text-wrap: pretty;
 
   p { margin: v.$space-xs 0; }
+
+  // A key: one term per line (TJ 2026-12-06, roster numbers).
+  dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: v.$space-xxs v.$space-sm;
+    margin: 0 0 v.$space-xs;
+  }
+
+  dt { font-weight: s.$weight-bold; }
+  dd { margin: 0; }
 }
 
 @media (max-width: 1100px) {
-  .trigger.trigger { width: 44px; height: 44px; min-height: 44px; }
+  .trigger.trigger { width: 44px; height: 44px; min-height: v.$touch-target-min; }
 }

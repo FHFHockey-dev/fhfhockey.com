@@ -4,7 +4,11 @@ import { requireProviderSyncAccess } from "lib/integrations/providerSyncAccessSe
 import { loadYahooPlanningSnapshot } from "lib/integrations/yahoo/rosterPlanning";
 import { compactBridgeForecasts, type BridgeRunProof } from "lib/rosterScheduleData/bridgeForecastWire";
 import { YahooLiveDraftError } from "lib/integrations/yahoo/liveDraft";
+import { PlanningDataTransportLimitError } from "lib/rosterScheduleData/planningDataTransport";
+import { sendPlanningResponse } from "lib/rosterScheduleData/sendPlanningResponse";
 import serviceRoleClient from "lib/supabase/server";
+
+export const config = { api: { responseLimit: false } };
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   res.setHeader("Cache-Control", "private, no-store");
@@ -18,15 +22,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (body.provider !== "yahoo" || typeof body.teamId !== "string" || typeof body.startDate !== "string" || typeof body.endDate !== "string") return res.status(400).json({ success: false, error: "Select a Yahoo team and planning dates." });
     let proofs: BridgeRunProof[] = [];
     const result = await loadYahooPlanningSnapshot({ db: serviceRoleClient, userId: user.id, teamId: body.teamId, startDate: body.startDate, endDate: body.endDate, timeZone: typeof body.timeZone === "string" ? body.timeZone : undefined,
-      // Only an explicit Refresh provider bypasses the RSO Yahoo diet caches; anything else is timed upkeep.
+      // An initial Yahoo snapshot may use the provider caches. Refresh provider bypasses them.
       refresh: body.refresh === "manual" ? "manual" : "auto", onBridgeRunProofs: served => { proofs = served; } });
     // Interim bridge projections travel compactly beside the snapshot; the client rebuilds them.
     const snapshot = result.snapshot;
     const bridge = snapshot && Array.isArray(snapshot.forecasts) && Array.isArray(snapshot.players) && Array.isArray(snapshot.games)
       ? compactBridgeForecasts(snapshot.forecasts, snapshot, snapshot.context.seasonId, proofs) : null;
-    return res.json({ success: true, ...result,
+    return await sendPlanningResponse(req, res, { success: true, ...result,
       ...(bridge?.wire ? { snapshot: { ...snapshot, forecasts: bridge.forecasts }, bridgeForecasts: bridge.wire } : {}) });
   } catch (error) {
+    if (res.headersSent || res.destroyed) return;
+    if (error instanceof PlanningDataTransportLimitError) return res.status(503).json({ success: false, code: "planning_range_too_large", error: error.message });
     const status = error && typeof error === "object" && "statusCode" in error && typeof error.statusCode === "number" ? error.statusCode : 503;
     // Typed provider errors contain curated messages, never raw response bodies or credentials.
     const providerError = error instanceof YahooLiveDraftError;

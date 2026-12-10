@@ -1,9 +1,39 @@
 import type { LeagueRules, PlanIntent, PlanningContext, PlanningData, PlanningPlayer, PlanningSnapshot, PlanningWorkspace, ProviderCapabilities, RevisionProposal } from "./planningTypes";
-import { saveWorkspaceSchema, snapshotSchema, workspaceSchema } from "lib/in-season/workspaceSchema";
+import { saveWorkspaceSchema, snapshotSchema, workspaceSchema, WORKSPACE_SAVE_BYTE_BUDGET, WORKSPACE_SAVE_UNPACKED_BYTE_BUDGET } from "lib/in-season/workspaceSchema";
+import { jsonUtf8Bytes, packPlanningSnapshots } from "lib/rosterScheduleData/bridgeForecastWire";
 import { localDate } from "./planningDates";
 
 export const WORKSPACE_KEY = "fhfh:rso:workspace:v1";
 export const WORKSPACE_HISTORY_LIMIT = 20;
+export const SHARED_FORECAST_SAVE_NOTE = "Current shared forecasts are loaded separately when you reopen this workspace.";
+
+type AccountWorkspaceSave = { workspace: PlanningWorkspace; snapshot: PlanningSnapshot | null; expectedVersion: number | null };
+
+/** Serialize an ordinary account save. Its evaluated snapshot receives a new shared graph on reopen. */
+export function prepareAccountWorkspaceSave(input: AccountWorkspaceSave): { body: string; reloadsSharedForecasts: boolean } {
+  const packed = JSON.stringify(packPlanningSnapshots(input));
+  const fits = (body: string, unpacked: AccountWorkspaceSave) => new TextEncoder().encode(body).byteLength <= WORKSPACE_SAVE_BYTE_BUDGET
+    && jsonUtf8Bytes(unpacked) <= WORKSPACE_SAVE_UNPACKED_BYTE_BUDGET;
+  if (fits(packed, input)) return { body: packed, reloadsSharedForecasts: false };
+
+  const { snapshot } = input;
+  if (snapshot) {
+    // A private Yahoo read can reprice every goalie in a team-game with a mark, but only for today's games.
+    const date = localDate(snapshot.context.asOf, snapshot.context.timeZone);
+    const todayGames = new Set(snapshot.games.filter(game => game.date === date).map(game => game.id));
+    const goalies = new Set(snapshot.players.filter(player => player.playerClass === "goalie").map(player => player.id));
+    const forecasts = snapshot.context.provider === "yahoo" ? snapshot.forecasts.filter(row =>
+      todayGames.has(row.gameId) && goalies.has(row.playerId)
+      || row.limitations.some(note => note.startsWith("Yahoo lists ") && note.endsWith("; start chances for that game follow it."))) : [];
+    const reduced = { ...input, snapshot: { ...snapshot, forecasts, baselineSources: [], participationSources: [],
+      forecastManifest: forecasts.length ? snapshot.forecastManifest : undefined, forecastInputExclusions: undefined,
+      evidence: { ...snapshot.evidence, sharedForecastSave: { source: "Account save", asOf: snapshot.context.asOf,
+        seasonId: snapshot.context.seasonId, completeness: "partial" as const, limitations: [SHARED_FORECAST_SAVE_NOTE] } } } };
+    const body = JSON.stringify(packPlanningSnapshots(reduced));
+    if (fits(body, reduced)) return { body, reloadsSharedForecasts: true };
+  }
+  throw new Error("This workspace is too large to save. Shorten the planning range. Your local plan is unchanged.");
+}
 
 export function workspaceContextKey(context: PlanningContext): string {
   return JSON.stringify([context.provider, context.seasonId, context.leagueId, context.teamId, context.startDate, context.endDate, context.timeZone]);

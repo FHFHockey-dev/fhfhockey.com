@@ -2,14 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MessageChannel } from "node:worker_threads";
 const yahooAuth = vi.hoisted(() => ({ session: vi.fn(), onAuth: vi.fn() }));
 vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession: yahooAuth.session, onAuthStateChange: yahooAuth.onAuth } } }));
-import { requestRosterPlanning } from "../../hooks/rosterPlanningExecution";
+import { createRosterPlanningSession, requestRosterPlanning } from "../../hooks/rosterPlanningExecution";
 import { executeRosterPlanning } from "./executionAdapter";
-import { currentPlanningTime, planningMonotonicNow, withCurrentPlanningRead } from "./currentPlanningRead";
+import { currentPlanningTime, PLANNING_READ_TIMEOUT_MS, planningMonotonicNow, withCurrentPlanningRead } from "./currentPlanningRead";
 import * as policyModule from "../player-forecasts/rsoUsePolicy";
 import * as candidates from "./candidatePlanMetrics";
 import { defaultWorkspace } from "./workspace";
 import { currentRsoUsePolicy, restrictRsoForecast } from "../player-forecasts/rsoUsePolicy";
-import { expandBridgeForecasts, packPlanningSnapshots, unpackPlanningSnapshots } from "../rosterScheduleData/bridgeForecastWire";
+import { expandBridgeForecasts, packPlanningSnapshots, PLANNING_RESPONSE_BYTE_BUDGET, PLANNING_STREAM_BYTE_LIMIT, unpackPlanningSnapshots } from "../rosterScheduleData/bridgeForecastWire";
 import type { PlanningData, PlanningSnapshot } from "./planningTypes";
 
 const now = "2026-10-22T12:00:00.000Z";
@@ -92,6 +92,40 @@ describe("fresh RSO execution authority", () => {
     const transported = JSON.parse(JSON.stringify(result.displaySnapshot));
     expect(restrictRsoForecast(transported.forecasts[0], transported.forecastManifest, now).allowedUses?.totals).toBe(false);
   });
+  it("admits a verified envelope larger than the buffered response limit", async () => {
+    const { snapshot, body, intent } = fixture();
+    const envelope = { ...body, padding: "x".repeat(PLANNING_RESPONSE_BYTE_BUDGET) };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(envelope)));
+    const planned = await executeRosterPlanning(snapshot, intent);
+    expect(planned.readError).toBeNull();
+    expect(planned.displaySnapshot.forecasts[0].stats.GOALS).toBe(2);
+  });
+  it("reuses one scoped public read across independent intents and candidate requests", async () => {
+    const { snapshot, body, intent } = fixture();
+    vi.stubGlobal("Worker", undefined);
+    const fetcher = vi.fn().mockResolvedValue(respond(body)); vi.stubGlobal("fetch", fetcher);
+    const session = createRosterPlanningSession(); session.retain();
+    const first = requestRosterPlanning(snapshot, intent, {}, [], undefined, session);
+    const candidate = requestRosterPlanning(snapshot, intent, {}, ["7"], undefined, session);
+    const [plan, compared] = await Promise.all([first.promise, candidate.promise]);
+    expect(compared.data).toBe(plan.data);
+    expect(plan.result.selected.projectedValue).toBe(7);
+    expect(fetcher).toHaveBeenCalledOnce();
+    first.release(); candidate.release();
+    vi.advanceTimersByTime(1000);
+    const edited = requestRosterPlanning({ ...snapshot, id: "edited-roster" }, { ...intent, revision: 2 }, {}, [], undefined, session);
+    const editResult = await edited.promise;
+    expect(editResult.expiresAt).toBe(plan.expiresAt);
+    expect(editResult.result.intentRevision).toBe(2);
+    expect(editResult.displaySnapshot.forecasts[0].stats.GOALS).toBe(2);
+    expect(fetcher).toHaveBeenCalledOnce();
+    edited.release();
+
+    const mismatched = requestRosterPlanning({ ...snapshot, context: { ...snapshot.context, teamId: "other" } }, intent, {}, [], undefined, session);
+    expect((await mismatched.promise).data).toBeNull();
+    expect(fetcher).toHaveBeenCalledOnce();
+    mismatched.release(); session.release();
+  });
   it.each(["mean", "participation", "bridge_claim", "binding", "retained", "packed"])("replaces the entire %s saved forecast graph", async kind => {
     const { snapshot, body, intent } = fixture();
     snapshot.forecasts[0].stats.GOALS = 999;
@@ -116,7 +150,7 @@ describe("fresh RSO execution authority", () => {
     if (kind === "season") body.data.forecastManifest!.seasonId = 20252026;
     if (kind === "policy") body.data.forecastManifest!.rsoUsePolicy!.revision = "revoked-policy";
     if (kind === "range") body.data.games[0].date = "2026-10-24";
-    if (kind === "oversize") body.bridgeForecasts.limitations.push("x".repeat(4_000_001));
+    if (kind === "oversize") body.bridgeForecasts.limitations.push("x".repeat(PLANNING_STREAM_BYTE_LIMIT));
     const fetcher = kind === "failure" ? vi.fn().mockRejectedValue(new Error("offline")) : vi.fn().mockResolvedValue(respond(body));
     vi.stubGlobal("fetch", fetcher);
     const result = await executeRosterPlanning(snapshot, intent, { allowRead: kind !== "suspended" });
@@ -181,18 +215,33 @@ describe("fresh RSO execution authority", () => {
     expect(failed.displaySnapshot.lockedAssignments).toEqual(snapshot.lockedAssignments);
     expect(failed.displaySnapshot.realized).toEqual(snapshot.realized);
   });
-  it("retains unknown provider ownership while applying the current stored-position receipt", async () => {
+  it.each(["current", "expired", "crosses deadline", "unused"])("checks the retained Yahoo position receipt at publication (%s)", async mode => {
     const { snapshot, body, intent } = fixture(); snapshot.context.provider = "yahoo";
-    snapshot.players[0].eligiblePositions = []; snapshot.players[0].eligibilityVerified = false;
-    body.data.players[0].eligiblePositions = []; body.data.players[0].eligibilityVerified = false;
+    if (mode !== "unused") {
+      snapshot.players[0].eligiblePositions = []; snapshot.players[0].eligibilityVerified = false;
+      body.data.players[0].eligiblePositions = []; body.data.players[0].eligibilityVerified = false;
+    }
     snapshot.evidence.roster = { source: "retained", seasonId: 20262027, asOf: now, completeness: "partial", limitations: ["Verify provider"] };
+    const deadline = "2026-10-23T08:40:00.000Z";
+    if (mode === "crosses deadline") {
+      const original = candidates.candidatePlanMetrics;
+      vi.spyOn(candidates, "candidatePlanMetrics").mockImplementation((...args) => {
+        const result = original(...args);
+        vi.spyOn(performance, "now").mockReturnValue(Date.parse(deadline) - Date.parse(now) + 1);
+        return result;
+      });
+    }
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(body)));
     const result = await executeRosterPlanning(snapshot, intent, { publicContext: true, yahooEligibility: {
-      seasonId: 20262027, source: "yahoo_players", scope: "Yahoo default positions", expiresAt: "2026-10-23T08:40:00.000Z",
-      status: "ready", limitations: [], players: [{ playerId: "7", nhlId: 77, providerId: "yahoo-7", positions: ["C"],
+      seasonId: 20262027, source: "yahoo_players", scope: "Yahoo default positions", expiresAt: mode === "expired" ? "2026-10-22T08:40:00.000Z" : deadline,
+      status: "ready", limitations: ["Stored default positions only"], players: [{ playerId: "7", nhlId: 77, providerId: "yahoo-7", positions: ["C"],
         playerClass: "skater", asOf: now }] } });
-    expect(result.displaySnapshot.players[0]).toMatchObject({ availability: "unknown", canDrop: null, reserveEligibility: [], eligiblePositions: ["C"], eligibilityVerified: true });
-    expect(result.displaySnapshot.evidence.roster).toEqual(snapshot.evidence.roster);
+    const verified = mode === "current" || mode === "unused";
+    expect(result.displaySnapshot.players[0]).toMatchObject({ availability: "unknown", canDrop: null, reserveEligibility: [],
+      eligiblePositions: verified ? ["C"] : [], eligibilityVerified: verified });
+    expect(result.displaySnapshot.evidence.roster?.limitations).toEqual(verified ? ["Verify provider", "Stored default positions only"] : ["Verify provider"]);
+    if (mode === "crosses deadline") expect(result.expiresAt).toBeNull();
+    else expect(new Date(result.expiresAt!).toISOString()).toBe(mode === "current" ? deadline : "2026-10-24T00:00:00.000Z");
   });
 
   it.each([false, true])("bootstraps public identity only for a matching manual player/team (mismatch %s)", async mismatch => {
@@ -235,10 +284,10 @@ describe("fresh RSO execution authority", () => {
       expect(currentPlanningTime()).toBe(Date.parse(now) + 2000);
     });
   });
-  it("rejects a response that arrives after the bounded current-read deadline", async () => {
+  it.each([45000, PLANNING_READ_TIMEOUT_MS + 1])("bounds the delivery and decoding window (%dms)", async elapsed => {
     const { snapshot, body, intent } = fixture();
-    vi.stubGlobal("fetch", vi.fn(async () => { vi.spyOn(performance, "now").mockReturnValue(20001); return respond(body); }));
-    expect((await executeRosterPlanning(snapshot, intent)).result.selected.projectedValue).toBeNull();
+    vi.stubGlobal("fetch", vi.fn(async () => { vi.spyOn(performance, "now").mockReturnValue(elapsed); return respond(body); }));
+    expect((await executeRosterPlanning(snapshot, intent)).result.selected.projectedValue).toBe(elapsed > PLANNING_READ_TIMEOUT_MS ? null : 7);
   });
   it.each([-5000, 5000])("uses server time for positive review admission and clears all output when it expires during compute (skew %s)", async skew => {
     const { snapshot, body, intent } = fixture();
@@ -350,6 +399,23 @@ describe("authenticated Yahoo generation through the real adapter", () => {
     expect(worked.displaySnapshot).toEqual(result.displaySnapshot); expect(f.fetcher).toHaveBeenCalledTimes(2);
     expect(outgoing).toHaveBeenCalledOnce();
     expect(restrictRsoForecast(JSON.parse(JSON.stringify(worked.displaySnapshot.forecasts[0])), worked.displaySnapshot.forecastManifest, now).allowedUses?.totals).toBe(false);
+  });
+  it("reuses private data only for the same elected principal before its original deadline", async () => {
+    const f = privateFixture();
+    const session = createRosterPlanningSession(); session.retain();
+    const run = async (options: typeof f.options | { yahooReusePrincipalId?: string }, ids: string[] = []) => {
+      const request = requestRosterPlanning(f.snapshot, f.intent, options, ids, undefined, session);
+      try { return await request.promise; } finally { request.release(); }
+    };
+    const first = await run(f.options, ["7"]); // The candidate effect can arrive before the main plan.
+    expect(first.data).not.toBeNull();
+    expect((await run({ yahooReusePrincipalId: "owner" })).data).toBe(first.data);
+    expect((await run({ yahooReusePrincipalId: "other" })).data).toBeNull();
+    expect((await run({})).data).toBeNull();
+    vi.advanceTimersByTime(120000);
+    expect((await run({ yahooReusePrincipalId: "owner" })).data).toBeNull();
+    expect(f.fetcher).toHaveBeenCalledOnce();
+    session.release();
   });
   it.each(["principal", "team", "league", "season", "range", "nonce", "expired", "failure", "revoked"])("withdraws numeric forecasts for %s private receipts without public or old-provider fallback", async kind => {
     const f = privateFixture();

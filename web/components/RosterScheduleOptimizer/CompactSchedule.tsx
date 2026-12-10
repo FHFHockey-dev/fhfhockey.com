@@ -256,7 +256,7 @@ export default function CompactSchedule({ admittedSnapshot, snapshot, roster, ru
   const assignedByDay = new Map(week.map(day => [day, new Set((day === date ? groups : compactGroups({ snapshot, roster, rules, players, assignments, intent, date: day, ready }))
     .flatMap(group => group.rows.filter(row => row.assigned).map(row => row.playerId)))]));
   const goalieEvidence = admittedSnapshot?.id === snapshot?.id ? admittedSnapshot : null;
-  // TJ 2026-11-16: an Out player's week shows greyed and "not counted", read from the admitted (display) snapshot.
+  // TJ 2026-11-16: an Out player contributes zero; the tooltip retains his projection from the display snapshot.
   const injuredRead = useMemo(() => goalieEvidence && rules.scoring.mode === "points" ? injuredOutPointsReader(goalieEvidence) : null, [goalieEvidence, rules.scoring.mode]);
   const completeSchedule = snapshot?.evidence.schedule?.completeness === "complete";
   const gameLabel = (player: PlanningPlayer, day: string): { text: string; detail: string; assigned: boolean; goalie?: string } => {
@@ -365,7 +365,7 @@ export default function CompactSchedule({ admittedSnapshot, snapshot, roster, ru
             </th>
             {week.map(day => { const cell = row.player ? gameLabel(row.player, day) : null; return <td key={day} title={`${dateLabel(day)} · ${cell?.detail ?? row.status}`} aria-label={`${dateLabel(day)} · ${cell?.detail ?? row.status}`}
               className={`${dayClass(day)} ${cell?.assigned ? styles.fantasyAssigned : ""}`}>{cell?.text ?? "—"}{cell?.goalie && <sup aria-hidden="true">{cell.goalie}</sup>}</td>; })}
-            {metrics.map((value, index) => index === 3 && injured ? <td key={index} className={styles.rangeMetric} data-excluded="" title={injuredText!} aria-label={`Range active points: ${injuredText}`}>{injured.points === null ? "—" : injured.points.toFixed(1)}</td>
+            {metrics.map((value, index) => index === 3 && injured ? <td key={index} className={styles.rangeMetric} data-excluded="" title={injuredText!} aria-label={`Range active points: ${injuredText}`}>0.0</td>
               : <td key={index} className={styles.rangeMetric} aria-label={`${["Range GP", "Range AGP", "Range DUST/bench", "Range active points"][index]}: ${row.playerId ? value === "—" ? "unavailable" : value === "?" ? "unknown" : value.endsWith("+") ? `${value.slice(0, -1)} known; total unknown` : value : "no player"}`}>{row.playerId ? value : "—"}</td>)}
           </tr>; })}
         </tbody>)}

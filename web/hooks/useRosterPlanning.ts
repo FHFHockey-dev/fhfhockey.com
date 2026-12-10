@@ -1,10 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PlanIntent, PlanStep, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import { planningMonotonicNow, type CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import type { RosterPlanningExecution } from "lib/rosterScheduleOptimizer/executionAdapter";
-import { requestRosterPlanning } from "./rosterPlanningExecution";
+import { createRosterPlanningSession, requestRosterPlanning, type RosterPlanningSession } from "./rosterPlanningExecution";
 
-const STAND_IN_LEAD_MS = 30_000;
+export type RosterPlanningOptions = CurrentPlanningOptions & { readYahoo?: boolean; session?: RosterPlanningSession };
+
+export function useRosterPlanningSession(scope: string) {
+  // Each scope owns its worker and read evidence for as long as this workspace uses it.
+  const session = useMemo(createRosterPlanningSession, [scope]);
+  useEffect(() => { session.retain(); return session.release; }, [session]);
+  return session;
+}
 
 const dropsOneOf = (steps: PlanStep[], ids: ReadonlySet<string>) =>
   steps.some(step => (step.type === "drop" && ids.has(step.playerId)) || (!!step.dropPlayerId && ids.has(step.dropPlayerId)));
@@ -30,77 +37,96 @@ export function withoutProtectedDrops(execution: RosterPlanningExecution, protec
     metrics: metrics && { ...metrics, candidates: metrics.candidates?.map(row => ({ ...row, plans: allowed(row.plans) ?? [],
       ...(row.alternatives ? { alternatives: allowed(row.alternatives) } : {}) })) } };
 }
+function remainingPublicationTime(expiresAt?: number | null, expiresAtMonotonic?: number | null) {
+  return Math.min(expiresAt == null ? Infinity : expiresAt - Date.now(),
+    expiresAtMonotonic == null ? Infinity : expiresAtMonotonic - planningMonotonicNow());
+}
+
 function useDeadline(expiresAt: number | null | undefined, monotonic: number | null | undefined, onLapse: () => void) {
   useEffect(() => {
-    if (expiresAt == null) return;
-    const remaining = monotonic == null ? expiresAt - Date.now() : monotonic - planningMonotonicNow();
-    const timer = setTimeout(onLapse, Math.min(Math.max(0, remaining), 2_147_483_647));
-    return () => clearTimeout(timer);
+    if (expiresAt == null && monotonic == null) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      const remaining = remainingPublicationTime(expiresAt, monotonic);
+      if (remaining <= 0) onLapse();
+      else timer = setTimeout(check, Math.min(Math.ceil(remaining), 2_147_483_647));
+    };
+    check();
+    // A background tab may resume after both the publication window and its timer.
+    const visible = () => { if (document.visibilityState === "visible") { clearTimeout(timer); check(); } };
+    document.addEventListener("visibilitychange", visible);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", visible); };
   }, [expiresAt, monotonic, onLapse]);
 }
 
 export function useRosterPlanning(snapshot: PlanningSnapshot | null, intent: PlanIntent,
-  options: CurrentPlanningOptions = {}, requestedPlayerIds: string[] = []) {
-  const [epoch, setEpoch] = useState(0);
-  const previousView = useRef<PlanningSnapshot>();
-  const key = JSON.stringify([options.allowRead, options.publicContext, options.refreshKey, epoch,
-    [...new Set(requestedPlayerIds)].sort(), options.yahooEligibility, options.yahooPrincipalId]);
+  options: RosterPlanningOptions = {}, requestedPlayerIds: string[] = []) {
+  const previousView = useRef<{ session?: RosterPlanningSession; snapshot: PlanningSnapshot }>();
+  const { session } = options;
+  const ids = [...new Set(requestedPlayerIds)].sort();
+  const key = JSON.stringify([options.allowRead, options.publicContext, options.refreshKey,
+    ids, options.yahooEligibility, options.yahooPrincipalId, options.yahooReusePrincipalId]);
+  const readYahoo = Boolean(options.yahooPrincipalId) && (Boolean(session) || !ids.length) && options.readYahoo !== false;
   const [state, setState] = useState<{ snapshot: PlanningSnapshot; intent: PlanIntent; key: string;
-    execution?: RosterPlanningExecution; error?: string } | null>(null);
-  // A Yahoo plan's private confirmations lapse within two minutes. The same generation read
-  // from public inputs only stands in once they do, so the page never blanks to re-read Yahoo.
-  const [fallback, setFallback] = useState<{ snapshot: PlanningSnapshot; intent: PlanIntent; key: string; execution: RosterPlanningExecution } | null>(null);
+    session?: RosterPlanningSession; readYahoo: boolean; execution?: RosterPlanningExecution; error?: string } | null>(null);
   const [, setTick] = useState(0);
   useEffect(() => {
+    if (!snapshot || previousView.current?.session !== session) previousView.current = undefined;
     if (!snapshot) return;
     let cancelled = false;
-    const [allowRead, publicContext, refreshKey, generation, ids, yahooEligibility, yahooPrincipalId] = JSON.parse(key);
+    const [allowRead, publicContext, refreshKey, ids, yahooEligibility, yahooPrincipalId, yahooReusePrincipalId] = JSON.parse(key);
     const request = requestRosterPlanning(snapshot, intent, { allowRead: allowRead ?? undefined,
-      publicContext: publicContext ?? undefined, refreshKey: JSON.stringify([refreshKey, generation]), yahooEligibility, yahooPrincipalId }, ids, previousView.current);
+      publicContext: publicContext ?? undefined, refreshKey: refreshKey ?? undefined,
+      yahooEligibility, yahooPrincipalId: readYahoo ? yahooPrincipalId : null, yahooReusePrincipalId }, ids, previousView.current?.snapshot, session);
     request.promise.then(execution => { if (!cancelled) {
-      if (execution.data) previousView.current = execution.displaySnapshot;
-      setState({ snapshot, intent, key, execution });
+      if (execution.data && !(readYahoo && yahooPrincipalId) && !yahooReusePrincipalId && !yahooEligibility)
+        previousView.current = { snapshot: execution.displaySnapshot, session };
+      setState({ snapshot, intent, key, session, readYahoo, execution });
     } },
-      error => { if (!cancelled) setState({ snapshot, intent, key, error: error instanceof Error ? error.message : "Planning failed." }); });
+      error => { if (!cancelled) setState({ snapshot, intent, key, session, readYahoo, error: error instanceof Error ? error.message : "Planning failed." }); });
     return () => { cancelled = true; request.release(); };
-  }, [snapshot, intent, key]);
-  const current = state?.snapshot === snapshot && state?.intent === intent && state?.key === key ? state : null;
+  }, [snapshot, intent, key, session, readYahoo]);
+  const current = state?.snapshot === snapshot && state?.intent === intent && state?.key === key && state.session === session && state.readYahoo === readYahoo ? state : null;
   // The last settled plan, kept only to bridge a protection-only edit (see protectionOnlyChange).
-  const settled = useRef<{ snapshot: PlanningSnapshot; intent: PlanIntent; key: string; execution: RosterPlanningExecution } | null>(null);
-  if (current?.execution) settled.current = { snapshot: current.snapshot, intent: current.intent, key: current.key, execution: current.execution };
+  const settled = useRef<{ snapshot: PlanningSnapshot; intent: PlanIntent; key: string; session?: RosterPlanningSession; execution: RosterPlanningExecution } | null>(null);
+  if (current?.execution) settled.current = { snapshot: current.snapshot, intent: current.intent, key: current.key, session, execution: current.execution };
   else if (current?.error || !snapshot) settled.current = null;
-  const privateRead = Boolean(options.yahooPrincipalId) && options.allowRead !== false;
-  const published = privateRead && current?.execution?.data && current.execution.privateLapsesFirst && current.execution.expiresAt != null ? current.execution : null;
-  useEffect(() => {
-    if (!snapshot || !published) return;
-    let cancelled = false, release = () => {};
-    // Read only near the deadline, so plan edits inside the window cost no extra read.
-    const remaining = published.expiresAtMonotonic == null ? published.expiresAt! - Date.now() : published.expiresAtMonotonic - planningMonotonicNow();
-    const timer = setTimeout(() => {
-      const [allowRead, publicContext, refreshKey, generation, ids, yahooEligibility] = JSON.parse(key);
-      const request = requestRosterPlanning(snapshot, intent, { allowRead: allowRead ?? undefined,
-        publicContext: publicContext ?? undefined, refreshKey: JSON.stringify([refreshKey, generation]), yahooEligibility, yahooPrincipalId: null }, ids);
-      release = request.release;
-      request.promise.then(execution => { if (!cancelled && execution.data) setFallback({ snapshot, intent, key, execution }); }, () => undefined);
-    }, Math.min(Math.max(0, remaining - STAND_IN_LEAD_MS), 2_147_483_647));
-    return () => { cancelled = true; clearTimeout(timer); release(); };
-  }, [snapshot, intent, key, published]);
-  const standIn = fallback?.snapshot === snapshot && fallback?.intent === intent && fallback?.key === key ? fallback.execution : undefined;
-  const lapsed = (run?: RosterPlanningExecution) => run?.expiresAtMonotonic != null ? run.expiresAtMonotonic <= planningMonotonicNow()
-    : run?.expiresAt != null && run.expiresAt <= Date.now();
-  const replan = useCallback(() => setEpoch(value => value + 1), []);
-  const rerender = useCallback(() => setTick(value => value + 1), []);
-  // Re-plan once nothing current is left (the plan, or its public stand-in after it); switch to the stand-in when the plan lapses.
-  const last = standIn ?? current?.execution;
-  useDeadline(last?.expiresAt, last?.expiresAtMonotonic, replan);
-  useDeadline(standIn ? current?.execution?.expiresAt : null, current?.execution?.expiresAtMonotonic, rerender);
-  const live = !lapsed(current?.execution) ? current?.execution : standIn && !lapsed(standIn) ? standIn : undefined;
-  const kept = !current && snapshot && settled.current && settled.current.key === key && settled.current.snapshot.id === snapshot.id
-    && !lapsed(settled.current.execution) && protectionOnlyChange(settled.current.intent, intent) ? settled.current.execution : undefined;
-  const execution = live ?? (kept && withoutProtectedDrops(kept, intent.protectedPlayerIds));
+  const kept = !current && snapshot && settled.current && settled.current.key === key && settled.current.session === session && settled.current.snapshot.id === snapshot.id
+    && protectionOnlyChange(settled.current.intent, intent) ? settled.current.execution : undefined;
+  const publication = current?.execution ?? kept;
+  const displayed = current?.execution ?? (kept && withoutProtectedDrops(kept, intent.protectedPlayerIds));
+  const retainedPool = useRef<{ session: RosterPlanningSession; publication: RosterPlanningExecution; yahooPrincipalId: string | null | undefined }>();
+  const allowedPrincipal = readYahoo ? options.yahooPrincipalId : options.yahooReusePrincipalId;
+  if (!snapshot || options.allowRead === false || retainedPool.current?.session !== session || retainedPool.current?.yahooPrincipalId !== allowedPrincipal)
+    retainedPool.current = undefined;
+  const priorRead = retainedPool.current?.publication;
+  const [expiredPublications] = useState(() => new WeakSet<RosterPlanningExecution>());
+  const expiredRead = useCallback((run?: RosterPlanningExecution) => {
+    if (!run) return false;
+    if (run.readExpired || remainingPublicationTime(run.expiresAt, run.expiresAtMonotonic) <= 0) expiredPublications.add(run);
+    return expiredPublications.has(run);
+  }, [expiredPublications]);
+  const isExpired = () => expiredRead(publication) || expiredRead(priorRead);
+  const expired = isExpired();
+  const deadline = remainingPublicationTime(priorRead?.expiresAt, priorRead?.expiresAtMonotonic)
+    < remainingPublicationTime(publication?.expiresAt, publication?.expiresAtMonotonic) ? priorRead : publication;
+  const onDeadline = useCallback(() => { if (deadline) expiredPublications.add(deadline); setTick(value => value + 1); }, [deadline, expiredPublications]);
+  useDeadline(expired ? null : deadline?.expiresAt, expired ? null : deadline?.expiresAtMonotonic, onDeadline);
+  const execution = expired ? undefined : displayed;
+  if (session && execution?.data && (execution.displaySnapshot.forecasts.length || !retainedPool.current)) {
+    retainedPool.current = { session, publication: execution, yahooPrincipalId: allowedPrincipal };
+  }
+  const retainedDisplaySnapshot = retainedPool.current?.publication.displaySnapshot ?? null;
+  const staleResult = expired && expiredRead(publication) && !displayed?.readExpired ? displayed : undefined;
   return { result: execution?.result ?? null, metrics: execution?.metrics, healthyReserves: execution?.healthyReserves ?? [],
     displaySnapshot: execution?.displaySnapshot ?? null, data: execution?.data ?? null,
-    error: current?.error ?? execution?.readError ?? null, loading: Boolean(snapshot && !current && !kept),
+    retainedDisplaySnapshot,
+    error: current?.error ?? displayed?.readError ?? null, loading: Boolean(snapshot && !current && !kept),
+    // Keep the same range and intent visible after expiry. Consumers must use the live fields for decisions.
+    expired: expired ? { result: staleResult?.result ?? null,
+      displaySnapshot: retainedDisplaySnapshot ?? displayed?.displaySnapshot ?? null,
+      metrics: staleResult?.metrics, healthyReserves: staleResult?.healthyReserves ?? [] } : null,
+    isExpired,
     /** True while a protection-only edit shows the previous plan and its quiet re-plan runs. */
-    retained: Boolean(kept && !live) };
+    retained: Boolean(kept) };
 }

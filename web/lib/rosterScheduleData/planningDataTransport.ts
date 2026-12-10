@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { PLANNING_STREAM_BYTE_LIMIT } from "./bridgeForecastWire";
 import type { PlanningData } from "../rosterScheduleOptimizer/planningTypes";
 import type { ContributionParticipation } from "../player-forecasts/contributions";
 import { laterImpactScenarioSchema } from "../in-season/workspaceSchema";
 
 export const PLANNING_DATA_TRANSPORT_VERSION = "planning-data-transport-v1" as const;
-export const PLANNING_DATA_TRANSPORT_LIMITS = Object.freeze({ bytes: 4_000_000, rows: 50000, players: 5000, catalog: 10000 });
+export const PLANNING_DATA_TRANSPORT_LIMITS = Object.freeze({ bytes: PLANNING_STREAM_BYTE_LIMIT, rows: 50000, players: 5000, catalog: 10000 });
 export class PlanningDataTransportLimitError extends Error {
   constructor() { super("This planning range is too large to display. Choose a shorter range."); }
 }

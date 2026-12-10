@@ -381,13 +381,19 @@ describe("RSO daily beta: manual/free acceptance packet", () => {
     }
     const cover = intent({ goalieCoverage: "cover" });
 
-    it("keeps projected unknown when a selected goalie start probability is missing", () => {
+    it("keeps projected unknown when a selected goalie start probability is missing, but planned starts still meet the minimum", () => {
       const data = midweek(null);
       const plan = evaluatePlan(data, cover, "agp", []);
       expect(assigned(plan).filter(id => id.startsWith("g"))).toHaveLength(4);
-      expect(plan.goalie).toMatchObject({ required: 3, credited: 1, confirmed: 1, expectedStarts: null, projected: null, risk: true, minimumSatisfied: false });
+      // Thursday's confirmed start plus Friday (0.6) and Saturday (0.55) as the likelier starter: 1 credited + 3 planned
+      // starts meet the minimum of 3, so it is not at risk though Sunday's probability is missing (TJ 2026-12-09).
+      expect(plan.goalie).toMatchObject({ required: 3, credited: 1, confirmed: 1, expectedStarts: null, projected: null, risk: false, minimumSatisfied: false });
       expect(plan.limitations).toContain("Missing starter probabilities leave requested projected goalie coverage unresolved.");
-      expect(plan.limitations).toContain("Goalie minimum coverage is not verified.");
+      expect(plan.limitations).not.toContain("Goalie minimum coverage is not verified.");
+      // Without the likelier-starter evidence, the same gap stays at risk.
+      const coinFlips = evaluatePlan(midweek(null, { [`gB-BOS-${FRI}`]: 0.5, [`gA-TOR-${SAT}`]: 0.4 }), cover, "agp", []);
+      expect(coinFlips.goalie).toMatchObject({ credited: 1, confirmed: 1, projected: null, risk: true });
+      expect(coinFlips.limitations).toContain("Goalie minimum coverage is not verified.");
     });
 
     it("adds probabilities to projected starts without ever crediting them", () => {

@@ -1571,6 +1571,16 @@
       "migrationClass": "performance",
       "rolloutGate": "FORGE pregame capture lane (Claude Chef; TJ 2026-11-16 'Check, then propose'). Per-table insert-triggered autovacuum on wgo_skater_stats (autovacuum_vacuum_insert_threshold 1000, autovacuum_vacuum_insert_scale_factor 0), merged with order 93's options, so the visibility map stays current for order 155's index-only scan. Apply only with TJ's own pop-up approval through tasks/artifacts/forge-pregame-capture-2026-11-14/operator/apply-visibility-156.sh --reloptions (one transaction, lock_timeout 5 s, exact readback); its one-off VACUUM companion (--vacuum) is a separate approval.",
       "stateEvidence": "Production schema_migrations version 20261116020000 (wgo_skater_stats_insert_autovacuum); applied 2026-11-16 01:50:53.061Z by the FORGE capture Chef with TJ's pop-up approval ('Both, vacuum first'), via apply-visibility-156.sh --reloptions; readback reloptions {autovacuum_analyze_scale_factor=0.002,autovacuum_vacuum_scale_factor=0.01,autovacuum_vacuum_insert_threshold=1000,autovacuum_vacuum_insert_scale_factor=0}. Companion one-off VACUUM (VERBOSE) 01:50:28-01:50:30Z: all-visible 97.57% -> 98.63%, capture-read heap fetches 9,592 -> 3,270 (index cleanup bypassed: 3,814 pages with dead items). Receipt: tasks/artifacts/forge-pregame-capture-2026-11-14/physical-totals/VISIBILITY-156-RECEIPT.md."
+    },
+    {
+      "order": 157,
+      "path": "supabase/migrations/20261209010000_rso_league_settings.sql",
+      "sha256": "8216916944e272385b4aa4cb7f46e48dc2b41c72d55c9d90e670b04254897df0",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "RSO league settings saved to the account (TJ 2026-12-06): one new table, public.rso_league_settings (RLS on, owner-only auth.uid() policies, no anon/authenticated grants, service_role select/insert/update), read and written only by the authenticated /api/v1/roster-schedule-optimizer/league-settings route. No existing object changes; rollback is drop table public.rso_league_settings. Applying it on the hosted project needs TJ's own yes and a Chef production slot (expected after the Thu Dec 10 K1 steps); it ships in a release candidate only together with this row, its test pins and the route. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Applied in production by a direct apply (TJ item 57): the file (sha256 82169169, sent bytes equal to the file) was sent once through Chef's connector at 2026-12-10T19:55:18Z, result []. Being a direct apply, it wrote NO supabase_migrations.schema_migrations row, so there is no exact Production-ledger receipt for this version. Read-back verify.sql (7703f179; sent bytes equal to the file) at 2026-12-10T19:55:30Z matched every expected value: table present, RLS enabled, the 3 owner policies on {authenticated}, service_role INSERT,SELECT,UPDATE only (plus the postgres owner), trigger touch_updated_at, 9 constraints. Receipts: /Users/tim/fhfh-release-evidence-20261204/chef/reads-20261210/rso-apply/ (apply.sent.sql, apply.result.txt, verify.sent.sql, verify.result.txt, stamps). Offline rehearsal: tasks/artifacts/rso-league-settings-2026-12-06/REHEARSAL.txt."
     }
   ],
   "sourceExtensionApproval": {

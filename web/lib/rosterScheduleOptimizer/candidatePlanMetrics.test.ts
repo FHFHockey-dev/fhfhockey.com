@@ -461,14 +461,42 @@ describe("complete timed candidate metrics", () => {
     expect(result.candidates[0].plans).toEqual([]);
   });
 
-  it.each(["exceeded", "unverified"])("reports actual %s budget rejection from the evaluator", problem => {
-    const snapshot = fixture(); snapshot.rules.periods[0].remaining = problem === "exceeded" ? 0 : null;
+  it("reports an exceeded budget rejection from the evaluator", () => {
+    const snapshot = fixture(); snapshot.rules.periods[0].remaining = 0;
     const result = candidateMetrics(snapshot, defaultIntent());
     const state = result.diagnostics.find(row => row.playerId === "c")!;
     expect(state).toMatchObject({ status: "rejected", stopReason: "exhausted", retained: 0 });
     expect(state.evaluated).toBeGreaterThan(0);
-    expect(problem === "exceeded" ? state.illegal : state.unverifiedBudget).toBeGreaterThan(0);
+    expect(state.illegal).toBeGreaterThan(0);
     expect(state.reasons.some(reason => /allowance|counting cost/.test(reason))).toBe(true);
+  });
+
+  // F-24 (TJ 2026-12-06): an unknown add allowance no longer hides the ranking. The plan ranks, marked unverified, and
+  // only its selection waits on the league's add rules.
+  it.each([
+    ["an unknown allowance", (snapshot: PlanningSnapshot) => { snapshot.rules.periods[0].remaining = null; }],
+    // Yahoo's counter describes one current week, so a range past it arrives with no acquisition period at all.
+    ["a range past the current Yahoo week", (snapshot: PlanningSnapshot) => { snapshot.rules.periods = []; snapshot.rules.acquisitionCost = null; }],
+    ["a period that ends inside the range", (snapshot: PlanningSnapshot) => { snapshot.rules.periods[0].end = "2026-10-05T00:00:00Z"; }],
+  ])("ranks with %s, marked budget-unverified", (_label, change) => {
+    const snapshot = fixture(); change(snapshot);
+    const result = candidateMetrics(snapshot, defaultIntent());
+    const state = result.diagnostics.find(row => row.playerId === "c")!;
+    expect(state).toMatchObject({ status: "evaluated", stopReason: "exhausted" });
+    expect(state.unverifiedBudget).toBeGreaterThan(0);
+    expect(state.reasons).toContain("Adds left for these dates are unknown; set them in League rules before using a swap.");
+    const plans = result.candidates.find(row => row.playerId === "c")!.plans;
+    expect(plans.length).toBeGreaterThan(0);
+    expect(plans.every(plan => plan.budgetVerified === false && plan.netAGP !== null)).toBe(true);
+    // The selection path still sees the real rules, where the same steps are never an admitted plan.
+    const real = evaluatePlan(snapshot, defaultIntent(), "agp", plans[0].steps, false);
+    expect(real.legal && real.budgetVerified).toBe(false);
+  });
+
+  it("leaves a plan inside a known allowance unmarked", () => {
+    const plans = candidateMetrics(fixture(), defaultIntent()).candidates.find(row => row.playerId === "c")!.plans;
+    expect(plans.length).toBeGreaterThan(0);
+    expect(plans.every(plan => !("budgetVerified" in plan))).toBe(true);
   });
 
   it("distinguishes candidate and evaluation limits from rejection", () => {
@@ -572,10 +600,9 @@ describe("complete timed candidate metrics", () => {
     expect(plan).toMatchObject({ netAGP: 1, netPoints: -7 });
   });
 
-  it.each(["no budget", "unknown allowance", "unknown timing", "protected", "locked", "excluded", "invalid eligibility"])("withholds dependent plans for %s", problem => {
+  it.each(["no budget", "unknown timing", "protected", "locked", "excluded", "invalid eligibility"])("withholds dependent plans for %s", problem => {
     const snapshot = fixture(); const intent = defaultIntent();
     if (problem === "no budget") snapshot.rules.periods[0].remaining = 0;
-    if (problem === "unknown allowance") snapshot.rules.periods[0].remaining = null;
     if (problem === "unknown timing") snapshot.rules.acquisitionTiming = "unknown";
     if (problem === "protected") intent.protectedPlayerIds = ["a", "b"];
     if (problem === "locked") { intent.protectedPlayerIds = ["b"]; snapshot.lockedAssignments = [{ date: "2026-10-06", playerId: "a", slotId: "C#1" }]; }

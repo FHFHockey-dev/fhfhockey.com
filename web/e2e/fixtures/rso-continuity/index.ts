@@ -60,6 +60,11 @@ export async function signIn(page: Page, principal = RSO_FIXTURE_PRINCIPAL) {
       state.session = fixtureSession(next);
       await page.evaluate(({ keys, session }) => { for (const key of keys) localStorage.setItem(key, JSON.stringify(session)); }, { keys: storageKeys(), session: state.session });
     },
+    /** The sign-in script above re-seeds a missing session on every load, so sign-out registers a later script that removes it. */
+    async signOut() {
+      await page.addInitScript(keys => { for (const key of keys) localStorage.removeItem(key); }, storageKeys());
+      await page.evaluate(keys => { for (const key of keys) localStorage.removeItem(key); }, storageKeys());
+    },
   };
 }
 export const bearerPrincipal = (authorization: string | undefined) => authorization?.startsWith("Bearer ")
