@@ -315,6 +315,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "Player Alias pending-queue pilot on release 40e8ce1d. The verifier found no excluded projection inputs in the combined 245-module producer.",
   },
+  {
+    closureSha256: "f96106cd4c6a6c7583b694546bfca6cd53cb7f3b1a3cb2c0e12ac40ad602ef7b",
+    commit: "bb32ea7b003724735477019826a3017fef5dc581",
+    receipt: "tasks/artifacts/projection-table-audit-2026-10-26/release-verification/bb32ea7b003724735477019826a3017fef5dc581.json",
+    receiptSha256: "c4d2a7c567f7cb64b2d2627b031e7e969da3985697f0ff37361a3e4cd00f1e3a",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "Player Alias pending queue (ee4fa7b0, pilot off) merged onto O9 ada8ad8f (RK′ 38485851 plus the FORGE served-capture release). The verifier found no excluded projection inputs in the combined 245-module producer.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
