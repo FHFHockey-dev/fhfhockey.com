@@ -17,8 +17,9 @@ SEND (A-R3a-PGNET-SEND.sql; writes one pg_net queue row; one execute_sql, retrie
   (A-R3a already ran: a continuation needs its own yes); no update-nst-gamelog audit in the last 15 minutes; no queued
   pg_net request for this URL; exactly one Vault secret named cron_secret, printable ASCII, 16-512 characters
   (checked inside, never returned); net.http_get present. Then ONE SELECT that queues
-    GET https://fhfhockey.com/api/v1/db/update-nst-gamelog?runMode=incremental&startDate=2026-11-30&endDate=2026-11-30&maxRequests=30
-  (PRE-STAGE.md's exact URL) with Authorization: Bearer <Vault cron_secret>, timeout 300 s (the route's own deadline
+    GET https://fhfhockey.com/api/v1/db/update-nst-gamelog?runMode=incremental&startDate=2026-11-30&endDate=2026-11-30&maxRequests=30&overwrite=yes
+  (PRE-STAGE.md's URL plus overwrite=yes, K-71: a fresh explicit scope, never a resume of the Dec 1 pipeline chain; and
+  it refuses if an overwrite=yes Nov 30 chain already exists) with Authorization: Bearer <Vault cron_secret>, timeout 300 s (the route's own deadline
   is 240 s), and returns ONLY request_id, sent_at and the URL. The secret never leaves the statement.
 READBACK (read only; 5, 10 and 15 minutes after SEND; NO_TRACE only from 15 minutes, by read_at): the pg_net response
   for request_id (status, timed out, error, length, resume query; never headers), any queued request for the URL, and
@@ -31,7 +32,7 @@ import datetime, hashlib, re, sys
 from pathlib import Path
 
 URL = ("https://fhfhockey.com/api/v1/db/update-nst-gamelog?runMode=incremental&startDate=2026-11-30"
-       "&endDate=2026-11-30&maxRequests=30")
+       "&endDate=2026-11-30&maxRequests=30&overwrite=yes")
 SCOPE_LIKE = '{"version":2,"runMode":"incremental","dates":["2026-11-30"],%'
 TAG = "k1_ar3a"
 # Readiness's own selection (migration 20261212090000, source_receipts), for s.date = 2026-11-30 (upper bound: now).
@@ -63,6 +64,14 @@ begin
   if exists (select 1 from public.cron_job_audit as a where {PICK}
              and a.run_time >= timestamptz '2026-12-10 00:00Z') then
     raise exception '{TAG}_already_ran: a Nov 30 NST audit exists since Dec 10 (a continuation needs its own yes); nothing queued';
+  end if;
+  -- K-71: overwrite=yes gives this send its own explicit scope ("overwrite":true), so it cannot resume the Dec 1
+  -- pipeline's overwrite=false chain. It would resume an earlier overwrite=yes chain for Nov 30: refuse if one exists.
+  if exists (select 1 from public.cron_job_audit as a where a.job_name = 'update-nst-gamelog'
+             and a.run_time >= timestamptz '2026-11-30 00:00Z'
+             and a.details #>> '{{nstProgress,scope}}' like '{SCOPE_LIKE}'
+             and a.details #>> '{{nstProgress,scope}}' like '%"overwrite":true%') then
+    raise exception '{TAG}_overwrite_chain: an overwrite=yes Nov 30 NST chain already exists; the send would resume it; nothing queued';
   end if;
   if exists (select 1 from public.cron_job_audit as a where a.job_name = 'update-nst-gamelog'
              and a.run_time > v_now - interval '15 minutes') then

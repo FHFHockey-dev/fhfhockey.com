@@ -1,0 +1,13 @@
+ok  the Dec 11 and Dec 12 reconcile and A-R6 forms regenerate byte for byte
+ok  the sealed rehearsal passed on the copy; Dec 5 published, then recorded ambiguous (a lost acknowledgement)
+ok  A-R6 before reconciling: FAIL on rule 1 (ambiguous/publishing)
+ok  the form as sealed, right after the lost acknowledgement: refused (writer_recent), nothing changed
+ok  another session holding the pair lock: refused (publish_lock), nothing changed
+ok  another session running a pair statement: refused (writer_active), nothing changed
+ok  reconciled: Dec 5 complete/operator_reconciliation ({"id": "3b7a0604-b809-4766-b9e3-27eb64072413", "evidence": {"date": "2026-12-05", "issued": true, "k1Form": "A-R5-RECONC ...)
+ok  A-R6 after reconciling: PASS (rule 1 accepts A-R5-RECONCILE's complete; rules 2-5 hold on the markers)
+ok  rule 1 refuses a hand reconciliation, a wrong served date, issued false, no evidence, or a failed settlement
+ok  a second run: refused (no_open_claim)
+ok  Dec 6, staged but never published: reconciled failed; no markers; served still Dec 5
+ok  no open claim remains: the single-writer index is free
+A-R5-RECONCILE test passed on 15.19.

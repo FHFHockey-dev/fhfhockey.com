@@ -123,3 +123,41 @@ What prevents a second send:
 2. **The route's NST admission** (`withNstJobLifecycle`, one NST job at a time) refuses a concurrent run with a 503 and no audit, so readiness's pick is unaffected.
    - This holds only while `NST_JOB_LIFECYCLE_ENABLED` is true in production, which is not verified offline.
    - If it is off, two concurrent runs could together exceed NST's 40-per-minute limit (maxRequests 30 each). So rule 1 is the real guard.
+
+## K-71 (Thu Dec 10): SEND v2 (`2671da81`) replaces `9ec4ca19`; the 17 other tables; the stop rule
+
+**Item 1: resume.**
+- The route's explicit scope is `{"version":2,"runMode":"incremental","dates":["2026-11-30"],"overwrite":<flag>,"allowHistoricalDatedRequests":false,"queue":<sha of the URL list>}`. `maxRequests`, `cursor` and `deadlineAt` are not part of it.
+- The route reads the newest audit for that exact scope and resumes at its `nextIndex` unless `overwrite=yes` and that chain finished (`update-nst-gamelog.ts` l.2815–2846).
+- The 10:05Z pipeline calls NST with exactly `runMode=incremental&startDate=D&endDate=D` (`run-rolling-forge-pipeline.ts` l.910–925). So the Dec 1 pipeline call for Nov 30 has v1's scope.
+- No receipt I hold shows its `nextIndex`: A-R1 v1–v5 return verdicts, not the audit's continuation. So this is **unknown**. Two failure modes:
+  - **Part-way:** v1 would skip the URLs the Dec 1 chain acknowledged.
+  - **Finished** (nextIndex = total, failing on unresolved sources): v1 would fetch **nothing** and could still write a receipt that looks complete.
+- **v2:**
+  - adds `&overwrite=yes`. That changes only the scope's `overwrite` field (in this route it is otherwise only logged; both values refetch and upsert), so v2 starts a fresh chain at 0;
+  - adds the guard `k1_ar3a_overwrite_chain`: it refuses if any `overwrite=yes` Nov 30 chain already exists, which v2 would resume.
+- Readiness and the readback still pick v2's audit: the scope prefix is unchanged, and `overwrite` is not filtered.
+- **v2 needs TJ's new yes;** TJ approved `9ec4ca19`. v1 is kept as `A-R3a-PGNET-SEND.v1-9ec4ca19.sql`.
+- `ar3a-test.sh` now has 36 checks on PG15 and PG17. They include the new guard, and a part-way `overwrite=false` chain that does not block. Two other test changes:
+  - Since Dec 10 `already_ran` fires before `nst_recent`. That comes from the date, not from v2.
+  - The mock's continuation query now uses the real route's `cursor`.
+
+**Item 2: the 17 other tables.**
+- One date's run fetches 5 strengths (5v5, all situations, even strength, PK, PP) × counts, counts_oi, rates and rates_oi: 20 `nst_gamelog_*` tables.
+- K1 reads 3 of them: `nst_gamelog_5v5_counts`, `_counts_oi` and `_rates`.
+- For the other 17, A-R3a upserts Nov 30's rows from the same NST pages:
+  - the same source, re-read on Friday;
+  - NST revises past dates only rarely;
+  - **no rollback**: there are no pre-images, so the only undo is another fetch.
+- This is what the 10:05Z pipeline already did for Nov 30 on Dec 1, through the same route with the same 20 tables. A-R3a repeats it; nothing new in kind.
+- The 17 are outside v6's guard counters and the input check, so they cannot move A-R4 or A-R5.
+- **I don't think this changes the basis of TJ's yes. Chef should still say so,** because v2's URL needs a new yes anyway.
+
+**Item 3: the stop rule (Friday, after A-R3a).**
+- Readiness picks the **newest** Nov 30 audit (`rankingsSourceDate = 2026-11-30` or the v2 single-date scope prefix, from Dec 1 to cutoff + 2 days) **before** it filters (`order by run_time desc limit 1`). Any later Nov 30 call therefore replaces a good receipt.
+- **After RECEIPT_OK, no Nov 30 NST call of any kind until A-R6 has read back:**
+  - not the SEND (`already_ran` refuses it anyway);
+  - not `/db` or the route runner;
+  - no explicit `startDate=endDate=2026-11-30` or `dates=2026-11-30` call.
+- The 10:05Z pipeline fetches only the previous day, so it cannot hit Nov 30.
+- **If one happens anyway:** do not run 13.1 (G-R2c). Re-run the A-R3a readback and send K1 the result. A non-qualifying newer row means HOLD.

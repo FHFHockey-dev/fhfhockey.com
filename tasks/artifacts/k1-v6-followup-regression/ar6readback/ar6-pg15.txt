@@ -1,0 +1,7 @@
+ok  the Dec 11 and Dec 12 forms regenerate byte for byte
+ok  the sealed atomic-pair rehearsal passed on the copy (Dec 4 published then rolled back; Dec 5 published, read back)
+ok  both forms ran as sent (one row each) and wrote nothing
+ok  Dec 5 (published, read back): PASS, 796 players, five markers, one id set
+ok  Dec 4 (published, then rolled back): FAIL: 1: an earlier manual_pair dispatch at D* is ['complete'], not blocked ; 1: dispatch failed/claim reason None durable None; 2: a marker is not complete: season=writing, last_5=writing, last_10=w; 3: ordering {'windows': 4, 'allRankingsBeforeComposite': None}; 5: served cutoff 2026-12-05, expected 2026-12-04
+ok  an earlier blocked attempt then a complete one: PASS; each rule fails on its mutation: a second complete dispatch, a blocked one, four markers, a writing marker, short rows, late ordering, a differing id set, a missing composite set, served Nov 19; another form is MALFORMED
+A-R6 readback test passed on 15.19.
