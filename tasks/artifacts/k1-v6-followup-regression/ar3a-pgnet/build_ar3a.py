@@ -5,7 +5,6 @@ existing cron_secret, so TJ need not be at /db. Offline; writes forms only.
   python3 -I build_ar3a.py readback --request-id <int> --sent-at <ISO UTC> <out dir>
   python3 -I build_ar3a.py readback --since <ISO UTC> <out dir>        (no answer from SEND: the time Chef noted first)
   python3 -I build_ar3a.py facts <out dir>
-  python3 -I build_ar3a.py pagezero <out dir>
 
 Frame: the connector returns only the LAST statement's rows, so SEND has no BEGIN and no COMMIT (A-R1 v2's frame,
 build_ar1_connector.py): the text is one implicit transaction; SET LOCAL holds inside it; any error rolls all of it
@@ -17,90 +16,28 @@ SEND (A-R3a-PGNET-SEND.sql; writes one pg_net queue row; one execute_sql, retrie
   12:05/12:20Z and the publication, each with 15 min); no Nov 30 NST audit (readiness's selection) since 2026-12-10
   (A-R3a already ran: a continuation needs its own yes); no update-nst-gamelog audit in the last 15 minutes; no queued
   pg_net request for this URL; exactly one Vault secret named cron_secret, printable ASCII, 16-512 characters
-  (checked inside, never returned); net.http_get present; and (K-75) PAGE ZERO: no update-nst-gamelog audit at any time
-  whose progress scope is this request's exact explicit scope (the route's own lookup, read_nst_gamelog_explicit_audit,
-  which has no age limit, so the route would resume that chain and skip its acknowledged URLs, or fetch nothing), nor
-  any other Nov 30 incremental overwrite=false scope (a queue this builder did not reproduce). Then ONE SELECT that queues
-    GET https://fhfhockey.com/api/v1/db/update-nst-gamelog?runMode=incremental&startDate=2026-11-30&endDate=2026-11-30&maxRequests=30
-  (PRE-STAGE.md's exact URL, v1's, which TJ approved; K-75 withdrew K-71's overwrite=yes, which changes the progress
-  scope) with Authorization: Bearer <Vault cron_secret>, timeout 300 s (the route's own deadline
+  (checked inside, never returned); net.http_get present. Then ONE SELECT that queues
+    GET https://fhfhockey.com/api/v1/db/update-nst-gamelog?runMode=incremental&startDate=2026-11-30&endDate=2026-11-30&maxRequests=30&overwrite=yes
+  (PRE-STAGE.md's URL plus overwrite=yes, K-71: a fresh explicit scope, never a resume of the Dec 1 pipeline chain; and
+  it refuses if an overwrite=yes Nov 30 chain already exists) with Authorization: Bearer <Vault cron_secret>, timeout 300 s (the route's own deadline
   is 240 s), and returns ONLY request_id, sent_at and the URL. The secret never leaves the statement.
 READBACK (read only; 5, 10 and 15 minutes after SEND; NO_TRACE only from 15 minutes, by read_at): the pg_net response
   for request_id (status, timed out, error, length, resume query; never headers), any queued request for the URL, and
   the audit row readiness would pick for Nov 30 (newest update-nst-gamelog with rankingsSourceDate = 2026-11-30 OR the
   v2 single-date scope header, run on or after Dec 1), with every field readiness's NST receipt rule reads.
   check_ar3a.py requires it to have run at or after sent_at (or --since).
-PAGEZERO (read only, K-75; A-R3a-PAGE-ZERO-READ.sql; before the SEND): the same two lookups the guard makes, with the
-  newest such audit's time, state and continuation (nextIndex, totalUrls, blocked). check_page_zero.py says PAGE_ZERO
-  only if both are empty; otherwise the SEND would not start at URL 0: do not send.
-EXACT_SCOPE is rebuilt here from the route's code (constructUrlsForDate, nstGamelogItemKey, the scope JSON in
-  update-nst-gamelog.ts; unchanged since the Nov 21 run) and checked against the retained Nov 21 scope's queue,
-  22938f1b (rankings-k1-manual-catchup-2026-11-30/retained-nov21-nst.json), at every build.
 FACTS (read only): see check_pgnet_facts.py. Never touches vault.*, request headers or cron command text beyond
   booleans and route paths."""
 import datetime, hashlib, re, sys
 from pathlib import Path
 
 URL = ("https://fhfhockey.com/api/v1/db/update-nst-gamelog?runMode=incremental&startDate=2026-11-30"
-       "&endDate=2026-11-30&maxRequests=30")
+       "&endDate=2026-11-30&maxRequests=30&overwrite=yes")
 SCOPE_LIKE = '{"version":2,"runMode":"incremental","dates":["2026-11-30"],%'
-
-
-def nst_queue(date, season="20262027", stype="2"):
-    """The route's explicit-scope queue digest for one incremental date (update-nst-gamelog.ts l.1676, l.2819)."""
-    import json
-    common = (f"fromseason={season}&thruseason={season}&stype={stype}&pos=S&loc=B&toi=0&gpfilt=gpdate&fd={date}"
-              f"&td={date}&lines=single&draftteam=ALL")
-    items = []
-    for key, sit in (("allStrengths", "all"), ("fiveOnFive", "5v5"), ("evenStrength", "ev"), ("powerPlay", "pp"),
-                     ("penaltyKill", "pk")):
-        for stdoi in ("std", "oi"):
-            for rate in ("n", "y"):
-                dt = key + ("Counts" if rate == "n" else "Rates") + ("Oi" if stdoi == "oi" else "")
-                items.append([f"{season}/{date}/{dt}", "https://data.naturalstattrick.com/playerteams.php?"
-                              f"sit={sit}&score=all&stdoi={stdoi}&rate={rate}&team=ALL&{common}&tgp=410"])
-    return hashlib.sha256(json.dumps(items, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
-
-
-assert nst_queue("2026-11-21") == "22938f1b0308a2fe5c03370a5d27bce22913b592f247ee0696f50cbec61ce89d", "route queue drifted"
-EXACT_SCOPE = ('{"version":2,"runMode":"incremental","dates":["2026-11-30"],"overwrite":false,'
-               '"allowHistoricalDatedRequests":false,"queue":"' + nst_queue("2026-11-30") + '"}')
-PAGE0_LIKE = '{"version":2,"runMode":"incremental","dates":["2026-11-30"],"overwrite":false,%'
-PAGE0 = (f"exists (select 1 from public.read_nst_gamelog_explicit_audit('{EXACT_SCOPE}'))\n"
-         f"     or exists (select 1 from public.cron_job_audit as a where a.job_name = 'update-nst-gamelog'\n"
-         f"                and a.details #>> '{{nstProgress,scope}}' like '{PAGE0_LIKE}')")
 TAG = "k1_ar3a"
 # Readiness's own selection (migration 20261212090000, source_receipts), for s.date = 2026-11-30 (upper bound: now).
 PICK = f"""a.job_name = 'update-nst-gamelog' and a.run_time >= timestamptz '2026-12-01 00:00Z'
       and (a.details->>'rankingsSourceDate' = '2026-11-30' or a.details #>> '{{nstProgress,scope}}' like '{SCOPE_LIKE}')"""
-
-
-def pagezero():
-    return f"""-- A-R3a page-zero read (K-75). Read only, one final SELECT, 30 s; its own TJ yes; once, before the SEND.
--- Proves the SEND would start at URL 0: the route resumes the newest audit of its exact explicit scope (its own lookup,
--- read_nst_gamelog_explicit_audit, no age limit), so PAGE_ZERO needs no audit of that scope at any time, and none of
--- any other Nov 30 incremental overwrite=false scope. Returns counts, times, states and continuations only. Decide
--- with check_page_zero.py. The exact scope is rebuilt in build_ar3a.py and checked against the retained Nov 21 queue.
-set transaction isolation level repeatable read, read only;
-set local lock_timeout = '2s';
-set local statement_timeout = '30s';
-set local time zone 'UTC';
-select current_setting('transaction_read_only') as ro, current_user::text as run_as, pg_catalog.now() as read_at,
-  pg_catalog.md5('{EXACT_SCOPE}') as exact_scope_md5,
-  (select pg_catalog.count(*) from public.read_nst_gamelog_explicit_audit('{EXACT_SCOPE}')) as exact_rows,
-  (select pg_catalog.jsonb_build_object('runTime', x.run_time, 'state', x.details #>> '{{nstProgress,state}}',
-      'continuation', x.details #> '{{nstProgress,continuation}}')
-    from public.read_nst_gamelog_explicit_audit('{EXACT_SCOPE}') as x order by x.run_time desc limit 1) as exact_newest,
-  (select pg_catalog.count(*) from public.cron_job_audit as a where a.job_name = 'update-nst-gamelog'
-    and a.details #>> '{{nstProgress,scope}}' like '{PAGE0_LIKE}') as like_rows,
-  (select coalesce(pg_catalog.jsonb_agg(y order by y->>'runTime' desc), '[]'::jsonb) from (
-    select pg_catalog.jsonb_build_object('runTime', a.run_time, 'status', a.status,
-        'scopeMd5', pg_catalog.md5(a.details #>> '{{nstProgress,scope}}'), 'state', a.details #>> '{{nstProgress,state}}',
-        'continuation', a.details #> '{{nstProgress,continuation}}') as y
-    from public.cron_job_audit as a where a.job_name = 'update-nst-gamelog'
-      and a.details #>> '{{nstProgress,scope}}' like '{PAGE0_LIKE}'
-    order by a.run_time desc limit 5) z) as like_newest;
-"""
 
 
 def send():
@@ -128,10 +65,13 @@ begin
              and a.run_time >= timestamptz '2026-12-10 00:00Z') then
     raise exception '{TAG}_already_ran: a Nov 30 NST audit exists since Dec 10 (a continuation needs its own yes); nothing queued';
   end if;
-  -- K-75 page zero, at any time (no floor): the route resumes the newest audit of its exact explicit scope, so this
-  -- send starts at URL 0 only if no such audit exists; any other Nov 30 incremental overwrite=false scope also refuses.
-  if {PAGE0} then
-    raise exception '{TAG}_not_page_zero: an update-nst-gamelog audit of this Nov 30 scope exists; the route would resume it; nothing queued';
+  -- K-71: overwrite=yes gives this send its own explicit scope ("overwrite":true), so it cannot resume the Dec 1
+  -- pipeline's overwrite=false chain. It would resume an earlier overwrite=yes chain for Nov 30: refuse if one exists.
+  if exists (select 1 from public.cron_job_audit as a where a.job_name = 'update-nst-gamelog'
+             and a.run_time >= timestamptz '2026-11-30 00:00Z'
+             and a.details #>> '{{nstProgress,scope}}' like '{SCOPE_LIKE}'
+             and a.details #>> '{{nstProgress,scope}}' like '%"overwrite":true%') then
+    raise exception '{TAG}_overwrite_chain: an overwrite=yes Nov 30 NST chain already exists; the send would resume it; nothing queued';
   end if;
   if exists (select 1 from public.cron_job_audit as a where a.job_name = 'update-nst-gamelog'
              and a.run_time > v_now - interval '15 minutes') then
@@ -276,8 +216,6 @@ if __name__ == "__main__":
     kind = sys.argv[1]
     if kind == "send":
         out, name, t = Path(sys.argv[2]), "A-R3a-PGNET-SEND.sql", send()
-    elif kind == "pagezero":
-        out, name, t = Path(sys.argv[2]), "A-R3a-PAGE-ZERO-READ.sql", pagezero()
     elif kind == "facts":
         out, name, t = Path(sys.argv[2]), "PGNET-FACTS-READ.sql", facts()
     elif kind == "readback":

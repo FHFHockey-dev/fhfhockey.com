@@ -139,7 +139,7 @@ Readiness took 17.3 s in production. The input check's production time is unknow
 
 **It needs its own TJ yes.** Run it once before 3.11. An error, timeout or no response means STOP, with no retry.
 
-**Fallback,** if the connector rejects it, alters it, or the probe fails: TJ sends APPLY-V6 at his terminal with `psql "service=<A-R2 service>" -X -v ON_ERROR_STOP=1 -f followup-v6/forms/APPLY-V6.sql`, then 3.12 as usual.
+**Fallback,** if the connector rejects it, alters it, or the probe fails: TJ sends APPLY-V6 at his terminal with `psql "service=<A-R2 service>" -X -v ON_ERROR_STOP=1 -f followup-v6/forms/APPLY-V6.sql`, then 3.12 as usual. Step 0 first (K-77): `psql "service=rankings_k1_export" -X -At -c 'select current_user'` must print `postgres`, else STOP (`fallback/TJ-PSQL-FALLBACK-SHEET.md`).
 - `fallback/psql-fallback-test.sh` (`ca911626`) runs the sealed forms-v6 test unchanged, plus appended cases. It passed on PG15 (`a590da19`) and PG17 (`509fdadc`):
   - `psql -f` APPLY-V6 exits 0, and the state equals the after pins;
   - MIG-VERIFY-V6 then says VERIFIED;

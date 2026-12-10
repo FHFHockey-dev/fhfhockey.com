@@ -8,4 +8,7 @@ ok  a second run: refused (no_rows)
 ok  the served Dec 5: refused (issued), nothing changed
 ok  a lost answer: refused while ambiguous; after A-R5-RECONCILE settles it failed, cleaned (fallback query at Dec 7: 0)
 ok  published then rolled back (served back to Dec 5): Dec 8 stays issued and sealed; refused (issued); its 796 rows remain readable by the fallback at Dec 8
+ok  K-78 count read: Dec 5 796 rows with a complete marker; Dec 6 one other-shape row; Dec 7 none; Dec 4 (the rehearsal's own rolled-back date) and Dec 8 796 staged-shape rows each, no complete marker: UNPUBLISHED_ROWS ['2026-12-04', '2026-12-08'] (exit 2)
+ok  K-78 checker: one changed digit in the saved text is MALFORMED (md5), exit 1
+ok  K-78 count read with Dec 4's and Dec 8's rows removed (test only, seal bypassed in the fixture): NO_UNPUBLISHED_ROWS (exit 0)
 A-R5-COMPOSITE-CLEANUP test passed on 15.19.

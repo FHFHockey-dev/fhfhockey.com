@@ -14,7 +14,7 @@ import psycopg2
 sock, db, port_file, control, secret_file = sys.argv[1:6]
 conn = psycopg2.connect(host=sock, dbname=db, user="postgres"); conn.autocommit = True
 PATH = "/api/v1/db/update-nst-gamelog"
-QUERY = {"runMode": ["incremental"], "startDate": ["2026-11-30"], "endDate": ["2026-11-30"], "maxRequests": ["30"]}
+QUERY = {"runMode": ["incremental"], "startDate": ["2026-11-30"], "endDate": ["2026-11-30"], "maxRequests": ["30"], "overwrite": ["yes"]}
 
 
 class H(BaseHTTPRequestHandler):
@@ -34,7 +34,7 @@ class H(BaseHTTPRequestHandler):
         mode = json.load(open(control)).get("mode", "ok")
         planned = 12
         nxt = planned if mode != "continuation" else 7
-        scope = '{"version":2,"runMode":"incremental","dates":["2026-11-30"],"overwrite":false,"allowHistoricalDatedRequests":false,"queue":"32911a3493d2dbf3697d039d54f2b6c1ea123c74da5129b83fba0a9ba22b1edf"}'  # the route's exact scope for this URL (build_ar3a.EXACT_SCOPE)
+        scope = '{"version":2,"runMode":"incremental","dates":["2026-11-30"],"overwrite":true,"allowHistoricalDatedRequests":false,"queue":"0f"}'
         progress = {"scope": scope, "state": "attempts_finished_coverage_unverified" if mode != "continuation" else "continuation_required",
                     "sourceOutcomes": {"unresolvedCount": 1 if mode == "unresolved" else 0}, "sourceDown": None,
                     "stoppedEarly": mode == "continuation", "auditPersistence": "confirmed",
@@ -48,7 +48,7 @@ class H(BaseHTTPRequestHandler):
         body = {"success": mode == "ok", "nstProgress": progress}
         if mode == "continuation":
             body.update(operationStatus="continuation_required",
-                        resume={"required": True, "query": "runMode=incremental&startDate=2026-11-30&endDate=2026-11-30&maxRequests=30&cursor=7"})
+                        resume={"required": True, "query": "runMode=incremental&startDate=2026-11-30&endDate=2026-11-30&maxRequests=30&overwrite=yes&cursor=7"})
         self.send(code, body)
 
 

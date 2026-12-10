@@ -4,12 +4,8 @@ ok  guard window refuses (the form with its first window moved onto this minute;
 ok  guard already_ran refuses; nothing queued
 ok  guard already_ran refuses; nothing queued
 ok  guard nst_recent refuses; nothing queued
-ok  page-zero read, no Nov 30 chain: PAGE_ZERO (exit 0)
-ok  guard not_page_zero refuses; nothing queued
-ok  page-zero read with an exact-scope chain at nextIndex 7 (Dec 1): NOT_PAGE_ZERO (exit 2), the continuation printed
-ok  guard not_page_zero refuses; nothing queued
-ok  a finished chain of another Nov 30 queue (Nov 30 23:00Z, no time floor): refused; the read says NOT_PAGE_ZERO
-ok  an overwrite=true Nov 30 chain and a Dec 1 chain do not block (other scopes): PAGE_ZERO, and the send queues v1's URL
+ok  guard overwrite_chain refuses; nothing queued
+ok  a part-way overwrite=false Nov 30 chain (the Dec 1 pipeline's scope) does not block; the send queues the overwrite=yes URL
 ok  guard queued refuses; nothing added
 ok  guard pg_net_missing refuses; nothing queued
 ok  guard secret refuses; nothing queued
@@ -20,7 +16,7 @@ ok  SEND returns one row (request_id, sent_at, url) and its queue row is committ
 {"http": null, "queued": 1, "minutesSinceSend": 6.0, "verdict": "PENDING", "note": "read again in 5 minutes; never re-send"}
 ok  readback before delivery: PENDING (exit 3)
 worker: request 3 GET /api/v1/db/update-nst-gamelog -> 200
-{"http": 200, "queued": 0, "minutesSinceSend": 6.0, "verdict": "RECEIPT_OK", "auditAt": "2026-12-10T02:11:01.444572+00:00"}
+{"http": 200, "queued": 0, "minutesSinceSend": 6.0, "verdict": "RECEIPT_OK", "auditAt": "2026-12-10T01:30:29.535427+00:00"}
 ok  readback after delivery: RECEIPT_OK
 ok  a second SEND right after is refused (already_ran from Dec 10 on, which is checked first; nst_recent before)
 ok  a newer rankingsSourceDate-only row is picked, as readiness picks it: FAILED
@@ -46,6 +42,6 @@ ok  facts: a newer URL-tied forge-served-capture 200 -> EQUAL again
 NOTICE:  drop cascades to table forge_served_capture.dispatches
 ok  facts: parses with forge-live's and forge-served-capture's tables absent
 ok  facts output carries no cron command text
-ok  the Vault stand-in secret appears in no form answer, checker output or the server log (3191 log lines)
+ok  the Vault stand-in secret appears in no form answer, checker output or the server log (2982 log lines)
 A-R3a pg_net test passed on PostgreSQL 15.
-ar3a-test.sh: line 197: 65386 Terminated: 15          python3 -I "$here/mock_nst.py" "$s" postgres "$s/port" "$s/ctl" "$s/secret"
+ar3a-test.sh: line 184:  5981 Terminated: 15          python3 -I "$here/mock_nst.py" "$s" postgres "$s/port" "$s/ctl" "$s/secret"

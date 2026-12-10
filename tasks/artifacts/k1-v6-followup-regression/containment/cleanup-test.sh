@@ -83,4 +83,24 @@ q "select public.rollback_ranking_pair(public.fx_dispatch(), '$tok'::timestamptz
 [ "$(served)" = 2026-12-05 ] && [ "$(leak 2026-12-08)" = 796 ]
 [ "$(form 2026-12-08)" = 3 ] && grep -q k1_cleanup_issued "$tmp/err" && [ "$(leak 2026-12-08)" = 796 ]
 echo "ok  published then rolled back (served back to Dec 5): Dec 8 stays issued and sealed; refused (issued); its 796 rows remain readable by the fallback at Dec 8"
+# K-78: the composite count read and its checker, on this state: Dec 5 published; Dec 6 holds one other-shape row;
+# Dec 7 cleaned; Dec 4 (by the rehearsal itself) and Dec 8 published then rolled back (796 staged-shape rows, markers no longer complete).
+count() { "${psql[@]}" -At -f "$here/COMPOSITE-COUNT-READ.sql" | python3 -I -c 'import json,sys
+r, m, b = sys.stdin.read().rstrip("\n").rsplit("|", 2); json.dump([{"result": r, "result_md5": m, "result_bytes": int(b)}], open(sys.argv[1], "w"))' "$tmp/cc.json"
+  set +e; python3 -I "$here/check_composite_count.py" "$tmp/cc.json" > "$tmp/cc.out"; echo $? > "$tmp/cc.rc"; set -e; }
+count
+[ "$(cat "$tmp/cc.rc")" = 2 ] && grep -q '"UNPUBLISHED_ROWS"' "$tmp/cc.out" && [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["unpublishedDates"])' "$tmp/cc.out")" = "['2026-12-04', '2026-12-08']" ] \
+  || { echo "FAILED: count read: $(cat "$tmp/cc.out")"; exit 1; }
+python3 -I -c 'import json,sys
+d = {x[0]: x[1:] for x in json.load(open(sys.argv[1]))["dates"]}
+assert d["2026-12-05"] == [796, 796, True] and d["2026-12-06"] == [1, 0, False] and "2026-12-07" not in d and d["2026-12-08"] == [796, 796, False] and d["2026-12-04"] == [796, 796, False], d' "$tmp/cc.out"
+echo "ok  K-78 count read: Dec 5 796 rows with a complete marker; Dec 6 one other-shape row; Dec 7 none; Dec 4 (the rehearsal's own rolled-back date) and Dec 8 796 staged-shape rows each, no complete marker: UNPUBLISHED_ROWS ['2026-12-04', '2026-12-08'] (exit 2)"
+[ "$("${psql[@]}" -At -c "show transaction_read_only")" = off ] && grep -q '"runAs": "postgres"' "$tmp/cc.out"
+python3 -I -c 'import json,sys; j=json.load(open(sys.argv[1])); j[0]["result"] = j[0]["result"].replace("796", "795", 1); json.dump(j, open(sys.argv[1], "w"))' "$tmp/cc.json"
+set +e; python3 -I "$here/check_composite_count.py" "$tmp/cc.json" > "$tmp/cc.out"; rc=$?; set -e
+[ "$rc" = 1 ] && grep -q "result_md5" "$tmp/cc.out" || { echo "FAILED: altered text not caught"; exit 1; }
+echo "ok  K-78 checker: one changed digit in the saved text is MALFORMED (md5), exit 1"
+q "set session_replication_role = replica; delete from public.skater_composite_ratings where snapshot_date in ('2026-12-04', '2026-12-08')" >/dev/null
+count; [ "$(cat "$tmp/cc.rc")" = 0 ] && grep -q '"NO_UNPUBLISHED_ROWS"' "$tmp/cc.out" || { echo "FAILED: clean state: $(cat "$tmp/cc.out")"; exit 1; }
+echo "ok  K-78 count read with Dec 4's and Dec 8's rows removed (test only, seal bypassed in the fixture): NO_UNPUBLISHED_ROWS (exit 0)"
 echo "A-R5-COMPOSITE-CLEANUP test passed on $("$pgbin/postgres" --version | cut -d' ' -f3)."

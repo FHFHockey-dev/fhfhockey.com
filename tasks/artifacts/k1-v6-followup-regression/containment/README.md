@@ -66,3 +66,22 @@ trigger for one transaction. That disarms a release control, so K1 has not built
 - (a) accept the exposure after a rollback until the web reader is gated by a release;
 - (b) authorise a seal-bypass cleanup form, with its own yes, built and tested like this one;
 - (c) close the case in the web release (the reader checks the composite marker).
+
+## The composite count (K-78; TJ: "Yes, run the count Thursday")
+
+`COMPOSITE-COUNT-READ.sql`: one read-only statement, 30 s, in the proven connector frame (`result`, `result_md5`,
+`result_bytes`). Counts only, no values. For each snapshot_date after 2026-11-19 it returns the rows in
+`skater_composite_ratings`, how many are in the staged shape, and whether a complete composite marker exists. It also
+returns the max snapshot_date, the total and the served cutoff.
+
+`check_composite_count.py <saved.json>`:
+- NO_UNPUBLISHED_ROWS, exit 0: every date holding staged-shape rows has a complete marker;
+- UNPUBLISHED_ROWS, exit 2: it lists the dates the fallback reader could return unpublished;
+- MALFORMED, exit 1: the md5 or byte count does not match, not read only, or a field is missing.
+
+Rehearsed at the end of `cleanup-test.sh` on both majors: a published date, an other-shape row, a cleaned date and two
+rolled-back dates give UNPUBLISHED_ROWS for exactly the rolled-back dates; one changed digit is MALFORMED; with those
+rows removed it is NO_UNPUBLISHED_ROWS.
+
+**Slot (Thursday Dec 10):** 11:15–11:45Z, after the 10:05–10:55Z pipeline and before 3.1 at 13:10Z. Backup: 17:30–18:30Z,
+after 3.14. Never 13:40–13:52Z. One call, retries 0; on an error or no answer, do not re-send.
