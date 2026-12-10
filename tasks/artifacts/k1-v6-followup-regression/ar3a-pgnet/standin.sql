@@ -20,6 +20,31 @@ create table cron.job (jobid bigserial primary key, jobname text, schedule text,
 create table cron.job_run_details (jobid bigint, status text, start_time timestamptz, end_time timestamptz);
 create table public.cron_job_audit (job_name text not null, run_time timestamptz default now() not null,
   status text not null, rows_affected integer, details jsonb);
+-- K-75: the route's explicit-scope lookup, verbatim from 20261120140104 (index and function; the SEND's page-zero guard
+-- and the page-zero read call it).
+do $r$ begin create role anon nologin; create role authenticated nologin; create role service_role nologin;
+  exception when duplicate_object then null; end $r$;
+create index if not exists cron_job_audit_nst_explicit_scope_idx
+  on public.cron_job_audit (pg_catalog.md5(details -> 'nstProgress' ->> 'scope'), run_time desc)
+  where job_name = 'update-nst-gamelog';
+
+create function public.read_nst_gamelog_explicit_audit(p_scope text)
+returns table (run_time timestamptz, details jsonb)
+language sql stable security invoker
+set search_path = ''
+rows 2
+as $$
+  select audit.run_time, audit.details
+  from public.cron_job_audit as audit
+  where audit.job_name = 'update-nst-gamelog'
+    and pg_catalog.md5(audit.details -> 'nstProgress' ->> 'scope') = pg_catalog.md5(p_scope)
+    and audit.details -> 'nstProgress' ->> 'scope' = p_scope
+  order by audit.run_time desc
+  limit 2;
+$$;
+
+revoke all on function public.read_nst_gamelog_explicit_audit(text) from public, anon, authenticated;
+grant execute on function public.read_nst_gamelog_explicit_audit(text) to service_role;
 -- forge-live's request table (20261119230000), reduced to the columns the facts read uses.
 create schema forge_pregame_capture;
 create table forge_pregame_capture.live_requests (game_id bigint not null, stage text not null, jobid bigint,

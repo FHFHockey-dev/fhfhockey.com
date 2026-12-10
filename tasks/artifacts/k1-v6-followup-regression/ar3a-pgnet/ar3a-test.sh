@@ -59,15 +59,28 @@ q "insert into public.cron_job_audit values ('update-nst-gamelog', '2026-12-10 0
 refuse already_ran; clean
 q "insert into public.cron_job_audit values ('update-nst-gamelog', now() - interval '5 minutes', 'success', null, '{}')" >/dev/null
 refuse nst_recent; clean
-# K-71: an overwrite=yes Nov 30 chain (Dec 2, before already_ran's Dec 10 floor) would be resumed: refused.
-q "insert into public.cron_job_audit values ('update-nst-gamelog', '2026-12-02 10:30Z', 'continued', null, jsonb_build_object('rankingsSourceDate', '2026-11-30', 'nstProgress', jsonb_build_object('scope', '{\"version\":2,\"runMode\":\"incremental\",\"dates\":[\"2026-11-30\"],\"overwrite\":true,\"allowHistoricalDatedRequests\":false,\"queue\":\"0f\"}', 'continuation', jsonb_build_object('blocked', false, 'nextIndex', 7, 'totalUrls', 20))))" >/dev/null
-refuse overwrite_chain; clean
-# K-71: the Dec 1 pipeline's own overwrite=false chain, left part way (nextIndex 7 of 20), does not block: v2's scope differs.
-q "insert into public.cron_job_audit values ('update-nst-gamelog', '2026-12-01 10:30Z', 'continued', null, jsonb_build_object('rankingsSourceDate', '2026-11-30', 'nstProgress', jsonb_build_object('scope', '{\"version\":2,\"runMode\":\"incremental\",\"dates\":[\"2026-11-30\"],\"overwrite\":false,\"allowHistoricalDatedRequests\":false,\"queue\":\"0f\"}', 'continuation', jsonb_build_object('blocked', false, 'nextIndex', 7, 'totalUrls', 20))))" >/dev/null
-run "$f/A-R3a-PGNET-SEND.sql" > "$s/v2.raw" || fail "v2 send refused over an overwrite=false chain: $(cat "$s/v2.raw")"
-[ "$(nqueue)" = 1 ] || fail "v2 send did not queue"; grep -q 'overwrite=yes' "$s/v2.raw" || fail "v2 URL"; clean
-ok "a part-way overwrite=false Nov 30 chain (the Dec 1 pipeline's scope) does not block; the send queues the overwrite=yes URL"
-q "insert into net.http_request_queue (method, url, headers, timeout_milliseconds) values ('GET', 'https://fhfhockey.com/api/v1/db/update-nst-gamelog?runMode=incremental&startDate=2026-11-30&endDate=2026-11-30&maxRequests=30&overwrite=yes', '{}', 1)" >/dev/null
+# K-75 page zero, before already_ran's Dec 10 floor: a chain of the exact scope (the Dec 1 pipeline's call has v1's
+# scope), or any other Nov 30 incremental overwrite=false queue, refuses; an overwrite=true chain or another date does not.
+pz() {  # pz <run_time> <scope json text> <nextIndex>
+  q "insert into public.cron_job_audit values ('update-nst-gamelog', '$1', 'continued', null, jsonb_build_object('nstProgress', jsonb_build_object('scope', '$2', 'state', 'continuation_required', 'continuation', jsonb_build_object('version', 1, 'nextIndex', $3, 'totalUrls', 20, 'blocked', false))))" >/dev/null; }
+pzread() { python3 -I "$here/build_ar3a.py" pagezero "$f" >/dev/null; run "$f/A-R3a-PAGE-ZERO-READ.sql" > "$s/pz.raw"; python3 -I -c 'import json,sys; json.dump(json.load(open(sys.argv[1]))["rows"], open(sys.argv[2], "w"))' "$s/pz.raw" "$s/pz.json"; set +e; python3 -I "$here/check_page_zero.py" "$s/pz.json" > "$s/pz.out"; echo $? > "$s/pz.rc"; set -e; }
+pzread; [ "$(cat "$s/pz.rc")" = 0 ] && grep -q '"PAGE_ZERO"' "$s/pz.out" || fail "page-zero read on an empty history: $(cat "$s/pz.out")"
+ok "page-zero read, no Nov 30 chain: PAGE_ZERO (exit 0)"
+pz '2026-12-01 10:30Z' '{"version":2,"runMode":"incremental","dates":["2026-11-30"],"overwrite":false,"allowHistoricalDatedRequests":false,"queue":"32911a3493d2dbf3697d039d54f2b6c1ea123c74da5129b83fba0a9ba22b1edf"}' 7
+refuse not_page_zero
+pzread; [ "$(cat "$s/pz.rc")" = 2 ] && grep -q '"nextIndex": 7' "$s/pz.out" || fail "page-zero read, exact chain: $(cat "$s/pz.out")"; clean
+ok "page-zero read with an exact-scope chain at nextIndex 7 (Dec 1): NOT_PAGE_ZERO (exit 2), the continuation printed"
+pz '2026-11-30 23:00Z' '{"version":2,"runMode":"incremental","dates":["2026-11-30"],"overwrite":false,"allowHistoricalDatedRequests":false,"queue":"00"}' 20
+refuse not_page_zero
+pzread; [ "$(cat "$s/pz.rc")" = 2 ] || fail "page-zero read, other queue"; clean
+ok "a finished chain of another Nov 30 queue (Nov 30 23:00Z, no time floor): refused; the read says NOT_PAGE_ZERO"
+pz '2026-12-02 10:30Z' '{"version":2,"runMode":"incremental","dates":["2026-11-30"],"overwrite":true,"allowHistoricalDatedRequests":false,"queue":"00"}' 7
+pz '2026-12-01 10:30Z' '{"version":2,"runMode":"incremental","dates":["2026-12-01"],"overwrite":false,"allowHistoricalDatedRequests":false,"queue":"00"}' 7
+pzread; [ "$(cat "$s/pz.rc")" = 0 ] || fail "page-zero read with other scopes: $(cat "$s/pz.out")"
+run "$f/A-R3a-PGNET-SEND.sql" > "$s/v3.raw" || fail "send refused over other scopes: $(cat "$s/v3.raw")"
+[ "$(nqueue)" = 1 ] || fail "send did not queue"; grep -q 'overwrite' "$s/v3.raw" && fail "v3 URL carries overwrite"; clean
+ok "an overwrite=true Nov 30 chain and a Dec 1 chain do not block (other scopes): PAGE_ZERO, and the send queues v1's URL"
+q "insert into net.http_request_queue (method, url, headers, timeout_milliseconds) values ('GET', 'https://fhfhockey.com/api/v1/db/update-nst-gamelog?runMode=incremental&startDate=2026-11-30&endDate=2026-11-30&maxRequests=30', '{}', 1)" >/dev/null
 out=$(run "$f/A-R3a-PGNET-SEND.sql" || true); echo "$out" | grep -q k1_ar3a_queued || fail "queued: $out"; [ "$(nqueue)" = 1 ]; clean; ok "guard queued refuses; nothing added"
 q "alter function net.http_get(text, jsonb, jsonb, integer) rename to http_get_hidden" >/dev/null
 refuse pg_net_missing; q "alter function net.http_get_hidden(text, jsonb, jsonb, integer) rename to http_get" >/dev/null
@@ -101,7 +114,7 @@ clean
 
 # 4. Continuation (207): CONTINUATION with the resume query. Unresolved source: FAILED.
 echo '{"mode":"continuation"}' > "$s/ctl"; send_ok; python3 -I "$here/worker.py" "$s" postgres "$port"
-readback "$rid" "$sat" > "$s/rb5.json"; out=$(check --sent "$s/send.json" "$s/rb5.json" || true); echo "$out" | grep -q '"CONTINUATION"' && echo "$out" | grep -q "overwrite=yes&cursor=7" || fail "continuation: $out"
+readback "$rid" "$sat" > "$s/rb5.json"; out=$(check --sent "$s/send.json" "$s/rb5.json" || true); echo "$out" | grep -q '"CONTINUATION"' && echo "$out" | grep -q "maxRequests=30&cursor=7" || fail "continuation: $out"
 ok "207: CONTINUATION, resume query printed"; clean
 echo '{"mode":"unresolved"}' > "$s/ctl"; send_ok; python3 -I "$here/worker.py" "$s" postgres "$port"
 readback "$rid" "$sat" > "$s/rb6.json"; out=$(check --sent "$s/send.json" "$s/rb6.json" || true); echo "$out" | grep -q '"FAILED"' && echo "$out" | grep -q unresolvedCount || fail "unresolved: $out"
@@ -121,7 +134,7 @@ readback "$rid" "$sat16" > "$s/rb8b.json"; v=$(check --sent "$s/send16.json" "$s
 python3 -I - "$port" "$s/secret" <<'PY'
 import sys, urllib.request
 port, sec = sys.argv[1], open(sys.argv[2]).read().strip()
-u = f"http://127.0.0.1:{port}/api/v1/db/update-nst-gamelog?runMode=incremental&startDate=2026-11-30&endDate=2026-11-30&maxRequests=30&overwrite=yes"
+u = f"http://127.0.0.1:{port}/api/v1/db/update-nst-gamelog?runMode=incremental&startDate=2026-11-30&endDate=2026-11-30&maxRequests=30"
 urllib.request.urlopen(urllib.request.Request(u, headers={"Authorization": "Bearer " + sec}), timeout=10).read()
 PY
 readback "$rid" "$sat" > "$s/rb9.json"; check --sent "$s/send.json" "$s/rb9.json" >/dev/null

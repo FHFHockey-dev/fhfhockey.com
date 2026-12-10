@@ -1,0 +1,91 @@
+ok  copy: v6r migration ebba2815 and rollback-v6r; the form builder pins k1_line_response_class too
+ok  base is R′'s schema: shipped readiness e0784708, no input check, no holds table, no pair
+ok  emulated Supabase default privileges for postgres in public
+ok  R-prime fixture; s4 = steps 2-4 by psql; input check e27e75ad and readiness aef0e5c2 (G-R2 pins)
+ok  pins-v6.json, pins-gr2-after-v6.json and the three forms regenerate byte for byte (G-R2 after v6: {"readinessMd5": "f3e03ba8290fcba38ebee1b383a8981e", "inputCheckMd5": "bd6af97c87a86c6932abd95915878464"})
+ok  after state: wrappers, compute and snapshot functions EXECUTE by service_role only; the guard by none; the snapshot table RLS on, no API-role privilege
+ok  before state: steps 2-4 (G-R2's two md5s), none of v6's new objects
+ok  before v6, MIG-VERIFY-V6 says DIFFERS (exit 2)
+ok  apply form: ledger gains 20261212090000; state = the after pins
+ok  public.read_k1_rebaseline_input_check carries SET statement_timeout TO '60s' (b' inside v6)
+ok  public.read_rankings_publication_readiness carries SET statement_timeout TO '60s' (b' inside v6)
+ok  MIG-VERIFY-V6: VERIFIED (exit 0)
+ok  a second apply is refused, nothing changes
+ok  an apply before step 4 is refused, nothing changes
+ok  an apply at 13:45Z is refused, nothing changes
+ok  an apply at 10:30Z is refused
+ok  an apply on Sunday 08:30Z is refused
+ok  an apply as service_role is refused
+ok  one byte changed in the source is refused (k1_apply_v6_source), nothing changes
+ok  a hand-changed function (ALTER FUNCTION ... SET on step 4's input check) is refused (state_before), nothing changes
+ok  rollback form: the ledger row goes; state = steps 2-4 exactly
+ok  after the rollback, MIG-VERIFY-V6 says DIFFERS
+ok  a second rollback is refused
+ok  after the rollback v6 applies and verifies again
+ok  rollback order: v6 applied on s4
+ok  rollback order: ROLLBACK-V6, then K-37's 3, 4, 2: ['ok', 'ok', 'ok', 'ok']; K1 ledger empty
+ok  wrong order: after K-37's step 3 rollback, ROLLBACK-V6 is refused (['ok', 'k1_rollback_v6_ledger_state'])
+note: wrong order, then K-37's step 4 rollback: ok; ledger ['20261201150000', '20261212090000'] (v6 goes first, as planned)
+v6 forms test passed on PostgreSQL 17.11.
+ok  base is R′'s schema: shipped readiness e0784708, no input check, no holds table, no pair
+ok  WITHOUT the emulated default privileges (K1_NO_DEFAULT_PRIVS=1)
+ok  R-prime fixture; s4 = steps 2-4 by psql; input check e27e75ad and readiness aef0e5c2 (G-R2 pins)
+ok  pins-v6.json, pins-gr2-after-v6.json and the three forms regenerate byte for byte (G-R2 after v6: {"readinessMd5": "f3e03ba8290fcba38ebee1b383a8981e", "inputCheckMd5": "bd6af97c87a86c6932abd95915878464"})
+ok  after state: wrappers, compute and snapshot functions EXECUTE by service_role only; the guard by none; the snapshot table RLS on, no API-role privilege
+ok  before state: steps 2-4 (G-R2's two md5s), none of v6's new objects
+ok  before v6, MIG-VERIFY-V6 says DIFFERS (exit 2)
+ok  apply form: ledger gains 20261212090000; state = the after pins
+ok  public.read_k1_rebaseline_input_check carries SET statement_timeout TO '60s' (b' inside v6)
+ok  public.read_rankings_publication_readiness carries SET statement_timeout TO '60s' (b' inside v6)
+ok  MIG-VERIFY-V6: VERIFIED (exit 0)
+ok  a second apply is refused, nothing changes
+ok  an apply before step 4 is refused, nothing changes
+ok  an apply at 13:45Z is refused, nothing changes
+ok  an apply at 10:30Z is refused
+ok  an apply on Sunday 08:30Z is refused
+ok  an apply as service_role is refused
+ok  one byte changed in the source is refused (k1_apply_v6_source), nothing changes
+ok  a hand-changed function (ALTER FUNCTION ... SET on step 4's input check) is refused (state_before), nothing changes
+ok  rollback form: the ledger row goes; state = steps 2-4 exactly
+ok  after the rollback, MIG-VERIFY-V6 says DIFFERS
+ok  a second rollback is refused
+ok  after the rollback v6 applies and verifies again
+ok  rollback order: v6 applied on s4
+ok  rollback order: ROLLBACK-V6, then K-37's 3, 4, 2: ['ok', 'ok', 'ok', 'ok']; K1 ledger empty
+ok  wrong order: after K-37's step 3 rollback, ROLLBACK-V6 is refused (['ok', 'k1_rollback_v6_ledger_state'])
+note: wrong order, then K-37's step 4 rollback: ok; ledger ['20261201150000', '20261212090000'] (v6 goes first, as planned)
+v6 forms test passed on PostgreSQL 17.11.
+ok  base is R′'s schema: shipped readiness e0784708, no input check, no holds table, no pair
+ok  emulated Supabase default privileges for postgres in public
+ok  R-prime fixture; s4 = steps 2-4 by psql; input check e27e75ad and readiness aef0e5c2 (G-R2 pins)
+ok  pins-v6.json, pins-gr2-after-v6.json and the three forms regenerate byte for byte (G-R2 after v6: {"readinessMd5": "f3e03ba8290fcba38ebee1b383a8981e", "inputCheckMd5": "bd6af97c87a86c6932abd95915878464"})
+ok  after state: wrappers, compute and snapshot functions EXECUTE by service_role only; the guard by none; the snapshot table RLS on, no API-role privilege
+ok  before state: steps 2-4 (G-R2's two md5s), none of v6's new objects
+ok  before v6, MIG-VERIFY-V6 says DIFFERS (exit 2)
+ok  apply form: ledger gains 20261212090000; state = the after pins
+ok  public.read_k1_rebaseline_input_check carries SET statement_timeout TO '60s' (b' inside v6)
+ok  public.read_rankings_publication_readiness carries SET statement_timeout TO '60s' (b' inside v6)
+ok  MIG-VERIFY-V6: VERIFIED (exit 0)
+ok  a second apply is refused, nothing changes
+ok  an apply before step 4 is refused, nothing changes
+ok  an apply at 13:45Z is refused, nothing changes
+ok  an apply at 10:30Z is refused
+ok  an apply on Sunday 08:30Z is refused
+ok  an apply as service_role is refused
+ok  one byte changed in the source is refused (k1_apply_v6_source), nothing changes
+ok  a hand-changed function (ALTER FUNCTION ... SET on step 4's input check) is refused (state_before), nothing changes
+ok  rollback form: the ledger row goes; state = steps 2-4 exactly
+ok  after the rollback, MIG-VERIFY-V6 says DIFFERS
+ok  a second rollback is refused
+ok  after the rollback v6 applies and verifies again
+ok  rollback order: v6 applied on s4
+ok  rollback order: ROLLBACK-V6, then K-37's 3, 4, 2: ['ok', 'ok', 'ok', 'ok']; K1 ledger empty
+ok  wrong order: after K-37's step 3 rollback, ROLLBACK-V6 is refused (['ok', 'k1_rollback_v6_ledger_state'])
+note: wrong order, then K-37's step 4 rollback: ok; ledger ['20261201150000', '20261212090000'] (v6 goes first, as planned)
+ok  K-70 fallback: APPLY-V6 by psql -f exits 0; ledger gains 20261212090000; state = the after pins
+ok  K-70 fallback: MIG-VERIFY-V6 after the psql apply: VERIFIED (exit 0)
+ok  K-70 fallback: a second psql run is refused (exit 3: psql:/tmp/k1-gr1pre.DKURPr/apply-v6-psql.sql:887: ERROR:  k1_apply_v6_ledger_state: {20261); state unchanged
+ok  K-70 b'' then APPLY-V6: v6 applies, state = the after pins, MIG-VERIFY-V6 VERIFIED, b'' kept
+ok  K-70 APPLY-V6 then b'': b'' applies, state = the after pins, MIG-VERIFY-V6 still VERIFIED
+ok  K-70 ROLLBACK-V6 leaves b'' in place; ROLLBACK-B2PP then restores {search_path=""}
+v6 forms test passed on PostgreSQL 17.11.

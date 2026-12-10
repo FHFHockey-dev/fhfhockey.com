@@ -23,7 +23,7 @@ import datetime, json, sys
 from pathlib import Path
 
 URL = ("https://fhfhockey.com/api/v1/db/update-nst-gamelog?runMode=incremental&startDate=2026-11-30"
-       "&endDate=2026-11-30&maxRequests=30&overwrite=yes")
+       "&endDate=2026-11-30&maxRequests=30")
 PREFIX = '{"version":2,"runMode":"incremental","dates":["2026-11-30"],'
 
 

@@ -1,0 +1,19 @@
+ok  copy: followup-v6's migration is v6r ebba2815, its rollback is rollback-v6r
+ok  v6, its rollback and A-R4 v3 regenerate byte for byte from step 4 (b203457d), v5 (5ce6ae74) and A-R4 v2 (740f096d)
+ok  base is R′'s schema: shipped readiness e0784708, no input check, no holds table, no pair
+ok  production-sized load, indexes, v4's audit shapes and v5's in 306 s
+ok  production-sized database with steps 2-4 applied by psql
+ok  v6 applied by psql text on top of steps 2-4
+ok  no re-baseline row: every scope (4, the daily dispatch's and G-R2's included) returns step 4's readiness exactly
+ok  the 8 s case reproduced: under 69 ms (8 s / 116) as service_role, step 4's readiness and v5's input check time out (57014); unlimited they take 227 ms and 842 ms here, 26 s and 29-98 s at production's 34-116x
+ok  with A-R4 v3's snapshot, E2's four calls in E2's order (its claim and stage writes between them) return exactly the compute functions' results. Fresh backend each (cold, worst case): C1 33.7 ms, C2 24.7 ms, C3 14.3 ms, C4 14.7 ms, each <= 259 ms (half of 60 s/116, b' hoisted) and < 69 ms (8 s/116 without b'). Warm pooled backend: C1 6.3 ms, C2 5.9 ms, C3 5.6 ms, C4 6.5 ms, each <= 34.5 ms (half of 8 s/116); total cold 87 ms of E2's 230 s budget
+ok  an ordinary write to the issued Nov 19 baseline is refused by step 2 (guard_ranking_pair_ranking_rows: immutable)
+ok  13 input writes each invalidate the snapshot, and both calls then compute and time out: bare no-op UPDATE of one nst_gamelog_5v5_counts row (no ledger, no audit); bare no-op UPDATE of one nst_gamelog_5v5_counts_oi row (no ledger, no audit); bare no-op UPDATE of one nst_gamelog_5v5_rates row (no ledger, no audit); bare no-op UPDATE of one wgo_skater_stats row (no ledger, no audit); bare no-op UPDATE of one powerPlayCombinations row (no audit row); UPDATE of one Nov 19 published-baseline row with triggers bypassed (session_replication_role = replica); bare DELETE of one rolling_player_game_metrics row (no ledger, no audit); bare DELETE of one rolling_player_metric_support_payloads row (no ledger, no audit); UPDATE of an in-scope games row; UPDATE of an in-scope boxscore snapshot head; UPDATE of an in-scope boxscore raw row; a new audit row of a watched job (update-nst-gamelog); UPDATE of a rolling_forge_pipeline daily state
+ok  3 writes outside the inputs leave it valid and fast: a games row outside the scope; an audit row of an unrelated job; E2's own dispatch row
+ok  TRUNCATE of an input table (nst_gamelog_5v5_rates) invalidates it (new relfilenode)
+ok  the A-R4 rollback (delete the re-baseline row) invalidates it: readiness computes again (invalid_scope)
+ok  a guarded table that does not resolve (renamed) makes the guard raise k1_rebaseline_guard_missing_table
+ok  A-R4 v3 (the real text, psql, owner) at production scale: 955 ms here; the guard, readiness and the input check each ran once ({'k1_readiness_compute': 1, 'k1_input_check_compute': 1, 'k1_rebaseline_guard': 1}); outcome: refused by its own checks on this fixture: psql:/var/folders/g2/b33dwc153kbd_vhg6cfbn8bm0000gn/T/k1-v6r.SYl6Qk/fhfh/k1/prestage/followup-v6/A-R4-record-rebaseline.v3.sql:54: ERROR:  not ready with the re-baseline row; rolled back, Nov 19 stays. Projected at 34-116x: 32-111 s against its 100 s statement limit
+ok  hold trigger: a blocked input_check_unavailable records no hold; a blocked stale_inputs still records one
+ok  rollback-v6.sql restores step 4's readiness, input check and hold trigger (md5 {'hold': 'cf1b91b89da93d990eeb6214ddb52c7c', 'readiness': 'aef0e5c2046b9e6153997deda858af18', 'inputCheck': 'e27e75ad263ed6971b44ae92042f7a15'}) and drops v6's objects; v6 re-applies
+v6 rehearsal passed on PostgreSQL 15.19.

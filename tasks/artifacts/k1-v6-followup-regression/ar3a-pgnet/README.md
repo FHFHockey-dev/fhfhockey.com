@@ -161,3 +161,41 @@ What prevents a second send:
   - no explicit `startDate=endDate=2026-11-30` or `dates=2026-11-30` call.
 - The 10:05Z pipeline fetches only the previous day, so it cannot hit Nov 30.
 - **If one happens anyway:** do not run 13.1 (G-R2c). Re-run the A-R3a readback and send K1 the result. A non-qualifying newer row means HOLD.
+
+## K-75: SEND v3 and the page-zero read (supersedes K-71 item 1)
+
+K-75 withdrew K-71's `overwrite=yes`: it changes the route's progress scope, so it is not the approved request. SEND
+v3 sends v1's exact URL again (`...&startDate=2026-11-30&endDate=2026-11-30&maxRequests=30`, no overwrite) and adds
+one guard that runs before the Dec 10 duplicate guard and has **no time floor**.
+
+**The route's exact scope.** `update-nst-gamelog.ts` (l.2819) keys a chain by
+`{version:2, runMode, dates, overwrite, allowHistoricalDatedRequests, queue}`, where `queue` is the sha256 of the
+`[key, url]` list. It finds a prior chain with `read_nst_gamelog_explicit_audit(scope)` (20261120140104, no age limit)
+and resumes it. `build_ar3a.py` rebuilds that scope (`EXACT_SCOPE`, queue `32911a34...`), and asserts the same code
+reproduces Nov 21's retained queue `22938f1b` (Codex's packet
+`tasks/artifacts/rankings-k1-manual-catchup-2026-11-30/retained-nov21-nst.json`; reused as provenance only).
+
+**Page zero.** The SEND starts at URL 0 only if no `update-nst-gamelog` audit exists, at any time, for:
+- the exact scope (the route's own lookup); or
+- any other Nov 30 incremental overwrite=false scope (a prefix match; this is stricter than the route).
+If either exists, the SEND raises `k1_ar3a_not_page_zero` and queues nothing.
+
+**Files.**
+- `A-R3a-PGNET-SEND.sql` v3 `7eb9504f`. It differs from v1 `9ec4ca19` only by the page-zero guard.
+- `A-R3a-PAGE-ZERO-READ.sql` `0e75d4e1`: read only, one SELECT, 30 s. It returns counts, times, states and continuations.
+- `check_page_zero.py` `8b99693b`:
+  - PAGE_ZERO, exit 0;
+  - NOT_PAGE_ZERO, exit 2 (the newest chain is printed; don't send; Chef decides);
+  - MALFORMED, exit 1.
+- `check_ar3a.py` and `mock_nst.py` are back on v1's URL. The mock emits the exact scope.
+- `standin.sql` adds the route's lookup function and index verbatim from 20261120140104.
+- Superseded and kept: `A-R3a-PGNET-SEND.v1-9ec4ca19.sql` (v1) and `A-R3a-PGNET-SEND.v2-2671da81.sql` (K-71's overwrite=yes; do not send).
+
+**Rehearsal** (`ar3a-pg15.txt`, `ar3a-pg17.txt`, exit 0, 40 checks each). These cases were added:
+- an empty history gives PAGE_ZERO;
+- an exact-scope chain at nextIndex 7 (Dec 1): the SEND refuses and the read says NOT_PAGE_ZERO, with its continuation;
+- a finished chain of another Nov 30 queue at Nov 30 23:00Z (before any floor): refused;
+- an overwrite=true Nov 30 chain and a Dec 1 chain do not block: PAGE_ZERO, and the SEND queues v1's URL.
+
+**Approvals.** The page-zero read and SEND v3 each need TJ's new yes. Order: page-zero read → check_page_zero → SEND
+v3 (only on PAGE_ZERO).

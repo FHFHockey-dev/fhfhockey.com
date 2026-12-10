@@ -1,0 +1,17 @@
+ok  copy: followup-v6's migration is v6r ebba2815, its rollback is rollback-v6r
+ok  G-R2 connector form at D* Dec 10 on the ready/clean fixture: readiness ready, inputs clean, the fingerprint PRE is given; two line rows per game added: check_gr2c says GO exit 0
+ok  K70R-0: classifier: up_to_date, no_eligible_games; {message,success:false} only -> failed_before_write (escaped quotes too); the 500 shape with processed 0, skipped 0 and every failed game listed -> failed_listed; a success count above 0, 11 failed with 2 listed, a skipped game, an extra key, or the old fixture shape -> failed; truncated stays truncated
+ok  K70R-1: a Lines up_to_date audit between PRE and REC: REC records, readback RECORDED, the snapshot is served (v6: inputs_moved, RERUN_PRE)
+ok  K70R-2: after REC, up_to_date, no_eligible_games, processed_zero, a success listing no games, and failed_before_write audits: snapshot still served; live readiness status and input-check status, inconclusive, stale dates and fingerprint equal the snapshot's (clean [] 50c5da212bde)
+ok  K70R-3a: an up_to_date Lines audit whose url names a game: snapshot MISS (the guard's naming test is wider than the input check's)
+ok  K70R-3b: a Lines audit that wrote lines (game 2026029999, not consumed): snapshot MISS; the live check computes, and is clean: clean [] 50c5da212bde
+ok  K70R-3c: a failed_listed audit (game 2026029999, not consumed): snapshot MISS (the guard keeps failures with games); live check clean: clean [] 50c5da212bde
+ok  K70R-4: a real input change still stops: an NST audit after REC and a bare UPDATE of a rolling_player_game_metrics row each make the snapshot MISS
+ok  K70R-5a: a failure of unknown shape (v6's fixture) is still inconclusive: inconclusive ["provider_audit_names_no_input"] 50c5da212bde
+ok  K70R-5b: a failed_before_write audit (wrote nothing, names nothing): not inconclusive: clean [] 50c5da212bde
+ok  K70R-5c: a failed_listed audit naming two games no consumed row embeds: clean: clean [] 50c5da212bde
+ok  K70R-5d: a failed_listed audit that names consumed D* game 2026020500, after the build: stale (it may have written one team's lines): stale [] 50c5da212bde
+ok  K70R-5e: still inconclusive: a failure with a success count above 0 (successes unnamed), 11 failed with 10 or fewer listed, a skipped game, or a truncated response
+ok  K70R cases done
+ok  K70 reproductions done
+K-70 reproductions passed on PostgreSQL 15.
