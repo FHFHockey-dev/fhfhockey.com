@@ -415,7 +415,7 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
   fold these in, then build seed3 with near-misses.
 - Checks: harness.test.ts 23/23; npm run typecheck exit 0.
 
-## 2026-12-10T03:10Z, L-38 checkpoint: audit folded in, seed3 equivalence (first pass)
+## 2026-12-10T01:39Z, L-38 checkpoint: audit folded in, seed3 equivalence (first pass)
 
 - Read form (~/fhfh-release-evidence-20261204/l38-wip/make_route_read.py) now adds the audit's rules:
   - namesake closure, and witnesses per team at each item time (newest official refresh, lowest roster player, lowest
@@ -444,3 +444,22 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
   - The R runs' only failure was false positives in the new column tripwire, now fixed. The rerun is in progress.
 - Seed3 sizes: tier 1 221 KB (9 parts), tier 2 293 KB (12), tier 3 337 KB (13). The 150 KB target is not met on
   synthetic data; the real N is unknown until Friday's part 0.
+
+## 2026-12-10T02:00Z, L-38 sealed: the form at Friday's T0, and the equivalence receipt
+
+- Final form: `batch-1/route-read/READ-ROUTE-INPUTS.R.part-00.sql`, sha256 b5ef39ef…c407, T0 2026-12-11T14:00:00Z.
+  The proven form (T0 2026-12-09T20:00Z) is 323b7362…9543; the only difference is the 12 T0 literals (checked by
+  replace-and-compare). Its part 0 ran in 0.5 s on seed3.
+- Receipt: `batch-1/results/route-harness/equivalence-L38-seed3.json` (all as expected). Harness d323b0ba6.
+  - Equal to the full read: the full read twice; tier 3 with carry-forward on and off; tier 2 with carry-forward off.
+    Both grant ways.
+  - Knock-outs that differ with the grant: tier 2 with carry-forward on (14 PP decisions), tier 1 (entries and PP), no
+    fuzzy or initials (snapshot plus the unresolved queue), no witnesses (response bodies). No namesakes made no
+    difference on seed3.
+  - carryProof: tier 3 has 0 of 18 unproven; tier 2 has 14 (exactly the differing decisions); tier 1 has 18.
+- Batch-1 resealed: SHA256SUMS dafe6b42, 79 files, all OK. The L-36 templates moved to `superseded/route-read-L36/`
+  (with their old plan text). New files: `harness/make_route_read.py`, `harness/verify_route_read.py`, and in
+  scratch-tools seed3, run_rparts, compare_eq, claim-template and equivalence-pairs. The parent is still 9ed17e07 32/32.
+- Sizes: on seed3 no tier fits 5 parts (9 / 12 / 13), so `verify_route_read.py plan` says STOP at the cap of 5.
+  The real N comes only from Friday's part 0.
+- Next: send Chef the shas and the receipt, with the cap question. Then L-39 (item-1 stop rule, pg15/pg17 rehearsals).
