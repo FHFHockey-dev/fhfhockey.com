@@ -331,6 +331,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "Save fix on c0f0e96b (a86e5f619 cherry-picked): saved contribution inputs and participation accept the NHL schedule date (Decision 127), which changes one producer-closure module, lib/in-season/workspaceSchema.ts. The verifier found no excluded projection inputs in the 245-module producer closure.",
   },
+  {
+    closureSha256: "0023d6b69de01d128e9947515c6d368319056759e16c61db00b1b98287bbbbe4",
+    commit: "4bcf3bb848a9e45528aaba6bd8687948a71e11e4",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/4bcf3bb848a9e45528aaba6bd8687948a71e11e4.json",
+    receiptSha256: "6322e2e0217182945086fa9905f95e5d5fe6ec2315c7374c7f7aba222196dee4",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "RSO league settings and the RSO restyle on SFR′ 6dd4b8e2 (octoberBranch RSO surface merged three-way): changes five producer-closure modules, lib/in-season/workspaceSchema.ts, lib/rosterScheduleData/bridgeForecastWire.ts, lib/rosterScheduleData/planningDataTransport.ts, lib/rosterScheduleOptimizer/currentPlanningRead.ts and lib/rosterScheduleOptimizer/planningTypes.ts. The verifier found no excluded projection inputs in the 245-module producer.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
