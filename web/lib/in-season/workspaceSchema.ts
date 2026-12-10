@@ -60,7 +60,8 @@ const calendarPolicy = z.union([z.object({ version: z.literal("forecast-calendar
     timeZone: z.literal("America/New_York"), dateBasis: z.literal("nhl_schedule_date") }).strict()]);
 const contributionSource = z.object({ kind: z.enum(["detailed", "baseline"]), sourceId: id,
   policyVersion: id, released: z.boolean(), allowedUses: allowedUses.optional(), playerId: positiveInteger, nhlPlayerId: positiveInteger,
-  seasonId, teamId: positiveInteger, gameId: positiveInteger.optional(), scheduledAt: instant.optional(), targetKey: id,
+  // Decision 127: resolved inputs carry the game's NHL schedule date, as contributionGame does.
+  seasonId, teamId: positiveInteger, gameId: positiveInteger.optional(), scheduledAt: instant.optional(), scheduleDate: date.optional(), targetKey: id,
   unit: z.enum(["count", "minutes"]), basis: z.enum(["per_appearance", "per_start", "per_team_game", "unconditional_game"]),
   mean: z.number().finite(), participationIntegrated: z.boolean(), cutoffAt: instant,
   issuedAt: instant, expiresAt: instant, catalogExpiresAt: instant.optional(), sourceWatermark: id, scheduleRevision: id,
@@ -76,7 +77,7 @@ const participationModel = z.object({ version: z.enum(["skater-participation-fre
   selectedGameIds: z.array(positiveInteger).max(20).refine(ids => new Set(ids).size === ids.length, "Duplicate selected participation game."),
   limitations: stringArray }).strict().refine(model => model.numerator <= model.denominator, "Participation numerator exceeds denominator.");
 const contributionParticipation = z.object({ playerId: positiveInteger, nhlPlayerId: positiveInteger, seasonId, gameId: positiveInteger,
-  teamId: positiveInteger, scheduledAt: instant.optional(), scheduleRevision: id, rosterRevision: id,
+  teamId: positiveInteger, scheduledAt: instant.optional(), scheduleDate: date.optional(), scheduleRevision: id, rosterRevision: id,
   basis: z.enum(["appearance", "start"]), probability: z.number().finite().min(0).max(1), revisionId: id,
   released: z.boolean(), allowedUses: allowedUses.optional(), issuedAt: instant, cutoffAt: instant,
   expiresAt: instant, competitionId: id.optional(), model: participationModel.optional() }).strict();
