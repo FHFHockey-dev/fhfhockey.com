@@ -463,3 +463,24 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - Sizes: on seed3 no tier fits 5 parts (9 / 12 / 13), so `verify_route_read.py plan` says STOP at the cap of 5.
   The real N comes only from Friday's part 0.
 - Next: send Chef the shas and the receipt, with the cap question. Then L-39 (item-1 stop rule, pg15/pg17 rehearsals).
+
+## 2026-12-10T02:25Z, L-38 sent to Chef; L-39 rule in, regression running
+
+- Before sending, two gaps from the review were closed, with no change to the form:
+  - seed3b: stored entries and PP decisions that embed whole claims (62 evidence claims, 12 selections). Tier 3 still
+    equals full, carry-forward on and off, both grants; payloads were decoded and md5-checked (47 claims, 9 entries,
+    18 PP).
+  - Volume: 27k claims, 250k events and similar. Part 0 and a part each run in 2 s, but tiers 2/3 need 66/69 parts at
+    that density.
+  - Receipt resealed as e3aa285a (seed3b, volume, and what is not compared). Batch-1 SUMS 1bea4dd9.
+- L-38 delivery sent to Chef (1,798 chars). The question is the part cap and the tier fallback; my pick is cap 14,
+  tier 3 only, else stop. `verify_route_read.py plan` still falls back on its own: change it once Chef answers.
+- L-39:
+  - Rule 8a in make_batch.py: when the first item sent settles, it must be complete with a new projection report row,
+    or the batch stops after item 1. Only 10-install.sql changed; 00-preflight is byte-identical.
+  - Rehearsal: a `noreport` route outcome and 2 checks (item 1 stops; item 2 does not).
+  - Run sheet: row 8a, PASS (first item recovered), the residual paragraph (dpl_ETcAev9, dpl_DtVq, later builds listed
+    Monday), and the window heading moved to Tue Dec 15. ROUTE-FLAGS.json gains `residual_L39`.
+  - run_regression.sh is running on scratch l39 (pg15 + pg17), with the old results backed up in scratch l39/.
+- Stopped my seed cluster c15 and the kept l38/k/rhw15.
+- Next: regression results, then the tick md5 in the run sheet (3 places), reseal, and send Chef the 00/10 shas.
