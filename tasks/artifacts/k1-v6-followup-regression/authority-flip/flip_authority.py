@@ -47,12 +47,15 @@ STEPS = {
         "b203457dfffe5e9975c75bf4dbf0662ac2516e76f627487466f59655e247f002"),
     5: ("20261212090000_rankings_k1_input_check_rules",
         "4b53259ad687f510342905942d21c90575f0802a8a8c8fa6126c18ab9bcdf5e2"),  # v6 (K-55); was v5 5ce6ae74
+    6: ("20261212140000_rankings_publish_pair_statement_timeout",
+        "768bb790f5863f7a85f4a8c47b873c799ef0a4a49e85e3258d6785c8f66410b7"),  # b'' (K-70/K-74)
 }
 FORMS = {  # apply form, MIG-VERIFY form (sha256 prefixes, prestage/applyforms and prestage/migverify)
     2: ("APPLY-STEP2.sql", "75f4ca08", "MIG-VERIFY-STEP2.sql", "1b60c1ca"),
     3: ("APPLY-STEP3.sql", "817f2c10", "MIG-VERIFY-STEP3.sql", "f316a8a9"),
     4: ("APPLY-STEP4.sql", "a5d6bab3", "MIG-VERIFY-STEP4.sql", "c4e256c7"),
     5: ("APPLY-V6.sql", "e2a30bb4", "MIG-VERIFY-V6.sql", "33bd3bd7"),  # prestage/followup-v6/forms
+    6: ("APPLY-B2PP.sql", "55320739", "READBACK-B2PP.sql", "e68f340b"),  # prestage/k70/b2pp
 }
 ISO_Z = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
 
@@ -70,13 +73,14 @@ def evidence(step, applied_at, verify_at, receipt):
     name, sha = STEPS[step]
     version, label = name.split("_", 1)
     apply_form, apply_sha, verify_form, verify_sha = FORMS[step]
-    source = "K1 prestage followup-v6, built from RK-prime 384858513" if step == 5 else "RK-prime 384858513"
-    checker = "check_v6_verify.py (exit 0): ledger and v6's pinned state (seven function md5s and grants, the snapshot table) equal" if step == 5 \
-        else "check_mig_verify.py (exit 0): ledger and every pinned catalog key equal"
+    source = {5: "K1 prestage followup-v6, built from RK-prime 384858513", 6: "K1 prestage k70/b2pp"}.get(step, "RK-prime 384858513")
+    checker = {5: "check_v6_verify.py (exit 0): ledger and v6's pinned state (seven function md5s and grants, the snapshot table) equal",
+               6: "check_b2pp.py (exit 0, APPLIED): body cc750a34, config {search_path=\"\",statement_timeout=60s}, SECURITY INVOKER, ledger 1 with this file's sha256"
+               }.get(step, "check_mig_verify.py (exit 0): ledger and every pinned catalog key equal")
     return (
         f"Production schema_migrations version {version} ({label}); applied {applied_at} by the K1 apply form "
-        f"{apply_form} (sha256 {apply_sha}..., {source}), one top-level DO statement in one execute_sql "
-        f"call, lock_timeout 5 s, 0 retries, with TJ's own approval for this step. The form refused unless the "
+        f"{apply_form} (sha256 {apply_sha}..., {source}), " + ("one transaction" if step == 6 else "one top-level DO statement")
+        + f" in one execute_sql call, lock_timeout 5 s, 0 retries, with TJ's own approval for this step. The form refused unless the "
         f"version was absent and recorded (version, name) in the same transaction. Verification read {verify_at}: "
         f"{verify_form} (sha256 {verify_sha}...) VERIFIED by {checker}; reviewed sha256 {sha[:8]}... equals this row. "
         f"Receipt {receipt}."
@@ -96,8 +100,8 @@ def main():
     ap.add_argument("--add-from")
     ap.add_argument("--source")
     a = ap.parse_args()
-    if (a.add_from or a.source) and not (a.step == 5 and a.add_from and a.source):
-        fail("--add-from and --source go together, and only with --step 5")
+    if (a.add_from or a.source) and not (a.step in (5, 6) and a.add_from and a.source):
+        fail("--add-from and --source go together, and only with --step 5 or 6")
     if a.revert and (a.step not in (4, 5) or a.add_from or a.pending_only):
         fail("--revert is only for steps 4 and 5, without --add-from or --pending-only")
     if a.pending_only:

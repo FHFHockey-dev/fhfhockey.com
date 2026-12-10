@@ -1,0 +1,35 @@
+K-41 rehearsal, 2026-12-08T15:56Z, flip_authority.py 0f622e12
+export: HEAD cf3b39c8a06cbddcfaac19afc136da5732b060eb, mode head
+test baseline: PASS
+step 2: 20261201150000_rankings_atomic_pair_publication pending -> applied
+pins total/set/applied/unknown/pending: [206, 206, 149, 30, 27] -> [206, 206, 150, 30, 26]
+summary records/applied/unknown: [206, 149, 30] -> [206, 150, 30]
+test after-step2: PASS
+step 3: 20261207100000_rolling_stamp_integrity pending -> applied
+pins total/set/applied/unknown/pending: [206, 206, 150, 30, 26] -> [206, 206, 151, 30, 25]
+summary records/applied/unknown: [206, 150, 30] -> [206, 151, 30]
+test after-step3: PASS
+step 4: 20261207090000_rankings_k1_one_time_rebaseline pending -> applied
+pins total/set/applied/unknown/pending: [206, 206, 151, 30, 25] -> [206, 206, 152, 30, 24]
+summary records/applied/unknown: [206, 151, 30] -> [206, 152, 30]
+test after-step4: PASS
+--- step 5 (the follow-up): refusals first, then add and flip
+REFUSED: --add-from and --source go together, and only with --step 5
+REFUSED: --source sha256 is not 5ce6ae74
+REFUSED: 0 rows for 20261212090000_rankings_k1_input_check_rules
+added: supabase/migrations/20261212090000_rankings_k1_input_check_rules.sql as pending, order 207
+step 5: 20261212090000_rankings_k1_input_check_rules pending -> applied
+pins total/set/applied/unknown/pending: [206, 206, 152, 30, 24] -> [207, 207, 153, 30, 24]
+summary records/applied/unknown: [206, 152, 30] -> [207, 153, 30]
+the migration file in the tree is byte-equal to the applied text
+test after-step5: PASS
+REFUSED: the row is already in the authority file; run without --add-from
+--- second flip of step 3 (must refuse)
+REFUSED: row is 'applied', not 'pending'
+--- changed files against the export
+16	6	{base => tree}/tasks/TASKS/repository-audit-remediation/migration-authority.json
+1	1	{base => tree}/tasks/TASKS/super-goal/super-goal-final-summary.md
+4	4	{base => tree}/web/lib/supabase/supportedBaselineMigration.test.ts
+rows 206 -> 207 changed: [(188, 'deploymentState'), (188, 'stateEvidence'), (200, 'deploymentState'), (200, 'stateEvidence'), (201, 'deploymentState'), (201, 'stateEvidence')]
+REHEARSAL DONE
+exit 0

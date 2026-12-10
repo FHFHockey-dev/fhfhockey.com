@@ -1,0 +1,11 @@
+ok  applied, PostgreSQL array text: exit 0
+ok  applied, JSON array: exit 0
+ok  step 2's state (not applied): exit 3
+ok  not read only: exit 2
+ok  config without its ledger row: exit 2
+ok  another body: exit 2
+ok  timeout 30s: exit 2
+ok  security definer: exit 2
+ok  ledger sha differs: exit 2
+ok  no row: exit 1
+check_b2pp cases passed.

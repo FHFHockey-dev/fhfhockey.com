@@ -1,0 +1,28 @@
+export: HEAD ba70c8ba55ea8d683700263ca9ff31d8559bf81a
+test baseline: PASS
+b'' file absent at HEAD, as expected
+step 2: 20261201150000_rankings_atomic_pair_publication pending -> applied
+pins total/set/applied/unknown/pending: [210, 210, 151, 30, 29] -> [210, 210, 152, 30, 28]
+step 3: 20261207100000_rolling_stamp_integrity pending -> applied
+pins total/set/applied/unknown/pending: [210, 210, 152, 30, 28] -> [210, 210, 153, 30, 27]
+step 4: 20261207090000_rankings_k1_one_time_rebaseline pending -> applied
+pins total/set/applied/unknown/pending: [210, 210, 153, 30, 27] -> [210, 210, 154, 30, 26]
+step 5: 20261212090000_rankings_k1_input_check_rules pending -> applied
+pins total/set/applied/unknown/pending: [210, 210, 154, 30, 26] -> [210, 210, 155, 30, 25]
+test after-steps-2-5: PASS
+--- step 6 refusals first
+REFUSED: 0 rows for 20261212140000_rankings_publish_pair_statement_timeout
+REFUSED: --source sha256 is not 768bb790
+REFUSED: --add-from and --source go together, and only with --step 5 or 6
+--- step 6
+added: supabase/migrations/20261212140000_rankings_publish_pair_statement_timeout.sql as pending, order 211
+step 6: 20261212140000_rankings_publish_pair_statement_timeout pending -> applied
+pins total/set/applied/unknown/pending: [210, 210, 155, 30, 25] -> [211, 211, 156, 30, 25]
+summary records/applied/unknown: [210, 155, 30] -> [211, 156, 30]
+the b'' file in the tree is byte-equal
+test after-step-6: PASS
+REFUSED: the row is already in the authority file; run without --add-from
+REFUSED: row is 'applied', not 'pending'
+second flips refused
+rows 210 -> 211; rows whose content changed (order ignored): ['20261201150000', '20261207090000', '20261207100000', '20261212090000', '20261212140000']
+rehearsal passed

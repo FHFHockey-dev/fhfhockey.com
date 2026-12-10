@@ -1,0 +1,9 @@
+{
+  "path": "supabase/migrations/20261212140000_rankings_publish_pair_statement_timeout.sql",
+  "sha256": "768bb790f5863f7a85f4a8c47b873c799ef0a4a49e85e3258d6785c8f66410b7",
+  "sourceStatus": "source-authorized",
+  "deploymentState": "pending",
+  "migrationClass": "feature",
+  "rolloutGate": "Rankings K1 b'' (K-70; TJ Dec 9, \"Yes, Thursday after step 2 (Recommended)\"): ALTER FUNCTION public.publish_ranking_pair(uuid, integer, date) SET statement_timeout = '60s' only; proconfig {search_path=\"\"} -> {search_path=\"\",statement_timeout=60s}; prosrc cc750a34, signature, owner, SECURITY INVOKER, VOLATILE and grants unchanged. E2 calls the publish through PostgREST 12.0.2 as service_role, which hoists the function's statement_timeout into the request transaction, so the publish gets 60 s instead of the authenticator's 8 s (offline proof k70/b2pp/b2pp-postgrest-test.sh through the 12.0.2 binary, PG15/PG17). Apply only with TJ's yes using the guarded form APPLY-B2PP.sql (55320739: refuses unless step 2 is recorded, the live definition is step 2's pinned c11b603a with config exactly {search_path=\"\"}, and this version is absent; writes the exact-version ledger row with the file's statements; NOTIFY pgrst reload; never db push), then READBACK-B2PP.sql (e68f340b) judged by check_b2pp.py. Rollback: ROLLBACK-B2PP.sql (78881f9b) with its own yes, before any ROLLBACK-STEP2. While applied, MIG-VERIFY-STEP2 reports DIFFERS on the definition md5 by design. Source authorization is not permission to apply; any hosted change needs its own approval.",
+  "stateEvidence": "Pending: not applied to Production. Offline evidence: ~/fhfh-release-evidence-20261204/k1/prestage/k70/b2pp/ (b2pp-test.sh forms and behaviour PG15/PG17; b2pp-postgrest-test.sh through PostgREST 12.0.2, PG15/PG17)."
+}
