@@ -8,8 +8,10 @@ reconcile_ranking_publication_dispatch (20261118160000). This form does that fro
 SQL. One transaction; every guard raises and nothing changes:
   - role postgres; the publish/rollback advisory lock (1481197138, 20261118) is free and is then held to commit;
   - exactly one open (running or ambiguous) dispatch in the table, and it is the manual_pair claim for D*;
-  - writer quiescence: its last update is at least 5 minutes old (E2's function cap is 240 s), and no other session is
-    running a statement that touches the pair tables or functions (pg_stat_activity, seen whole as postgres);
+  - writer quiescence: its last update is at least 5 minutes old (E2's function cap is 240 s), and no other client
+    session is running a pair RPC or a write on the pair tables (pg_stat_activity, seen whole as postgres; readers and
+    background workers do not count). The migration says elapsed time alone is not evidence; this form attests
+    writerQuiescent/databaseQuiescent on TJ's behalf from these checks, so TJ's yes covers that attestation;
   - resolution, from facts only:
       complete  all five paired markers at D* are complete, D* is issued, and the served cutoff is D*;
       failed    no marker at D* is complete, D* is not issued, and the served cutoff is still the claim's prior cutoff;
@@ -55,9 +57,13 @@ begin
   if d.updated_at > pg_catalog.clock_timestamp() - v_quiet then
     raise exception 'k1_reconcile_writer_recent: the claim was updated at %; wait until 5 minutes after it; nothing changed', d.updated_at;
   end if;
+  -- Writers only: a client session running a pair RPC, or a write statement on the pair tables. Readers (the pages,
+  -- this form's own kind of read) and background workers never block it.
   select pg_catalog.count(*) into n_busy from pg_catalog.pg_stat_activity a
-    where a.pid <> pg_catalog.pg_backend_pid() and a.state <> 'idle'
-      and a.query ~* '(ranking_pair|ranking_publication|entity_metric_rankings|skater_composite_ratings)';
+    where a.pid <> pg_catalog.pg_backend_pid() and a.backend_type = 'client backend' and a.state <> 'idle'
+      and (a.query ~* '(publish|rollback|stage|freeze)_ranking_pair|(record|claim|reconcile)_ranking_publication_dispatch'
+        or (a.query ~* '\\m(insert[[:space:]]+into|update|delete[[:space:]]+from|merge[[:space:]]+into|truncate)\\M'
+            and a.query ~* '(entity_metric_rankings|skater_composite_ratings|ranking_publications|ranking_publication_dispatches|ranking_pair_)'));
   if n_busy <> 0 then
     raise exception 'k1_reconcile_writer_active: % other session(s) are running a pair statement; nothing changed', n_busy;
   end if;

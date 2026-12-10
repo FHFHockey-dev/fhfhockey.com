@@ -3,8 +3,10 @@ ok  the sealed rehearsal passed on the copy; Dec 5 published, then recorded ambi
 ok  A-R6 before reconciling: FAIL on rule 1 (ambiguous/publishing)
 ok  the form as sealed, right after the lost acknowledgement: refused (writer_recent), nothing changed
 ok  another session holding the pair lock: refused (publish_lock), nothing changed
-ok  another session running a pair statement: refused (writer_active), nothing changed
-ok  reconciled: Dec 5 complete/operator_reconciliation ({"id": "6c2c9366-08f3-47a3-ac1f-b37dac7da589", "evidence": {"date": "2026-12-05", "issued": true, "k1Form": "A-R5-RECONC ...)
+ok  another session running a write on a pair table: refused (writer_active), nothing changed
+ok  another session whose statement names a pair RPC: refused (writer_active), nothing changed
+ok  a reader on the pair tables does not block (a page read running at the same time)
+ok  reconciled: Dec 5 complete/operator_reconciliation ({"id": "4e4d86f1-3fc5-466d-bcfd-39f761e3a6b4", "evidence": {"date": "2026-12-05", "issued": true, "k1Form": "A-R5-RECONC ...)
 ok  A-R6 after reconciling: PASS (rule 1 accepts A-R5-RECONCILE's complete; rules 2-5 hold on the markers)
 ok  rule 1 refuses a hand reconciliation, a wrong served date, issued false, no evidence, or a failed settlement
 ok  a second run: refused (no_open_claim)

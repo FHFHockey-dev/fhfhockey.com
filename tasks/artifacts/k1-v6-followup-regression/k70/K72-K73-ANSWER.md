@@ -12,14 +12,13 @@ K1, Thu 2026-12-10, from about 01:20Z. Offline, from receipts already held. No n
 - Every K1 production call so far went through the connector as `postgres`, which never meets the authenticator's 8 s. That covers A-R1 v1–v5, the reads and step 2's forms.
 - Nothing calls the Rankings daily publication route: it is in neither pg_cron (`cron-schedule.md`) nor `vercel.json` crons. So no PostgREST call has exercised a function longer than 8 s.
 
-**A proof that costs no write and no new function** is possible once v6 is applied:
-- `read_k1_rebaseline_input_check(p_cutoff)` and `read_rankings_publication_readiness(...)` are STABLE (read only) and carry `SET statement_timeout = '60s'`.
-- Before any REC there is no snapshot, so they compute live. Readiness took 17.3 s through the connector on Dec 5 (S2).
-- **One call:** POST `/rest/v1/rpc/read_rankings_publication_readiness` with `{"p_season":20262027,"p_last_served":"2026-11-19","p_cutoff":"2026-12-09"}`, as service_role (TJ's terminal, the service key; no agent reads it), after 3.12 VERIFIED.
-  - HTTP 200 after more than 8 s means hoisting works in production.
-  - An error with 57014 at about 8 s means it doesn't.
-  - Under 8 s proves nothing either way. Use the input-check RPC instead if Thursday's timing probe shows it over 8 s.
-- It needs its own TJ yes. It runs the same PostgREST path E2 uses (supabase-js → `/rest/v1/rpc`).
+**A proof that costs no write and no new function:** possible only if Thursday's timing probe says so. *Corrected (K-71 report): the readiness call I first proposed, Nov 19 → Dec 9, is a 20-day span with no re-baseline row, so `k1_readiness_compute` returns `invalid_scope` in milliseconds and proves nothing.*
+- **Primary.** After 3.12 VERIFIED, and only if Thursday's timing probe (`f52f1794`) reports `input_check_ms` well over 8 s (say ≥ 12 s): TJ sends one service-role POST to `/rest/v1/rpc/read_k1_rebaseline_input_check` with `{"p_cutoff":"2026-12-11"}`.
+  - It is STABLE (read only) and set to 60 s by v6. With no snapshot before REC, it computes live.
+  - HTTP 200 after more than 8 s means hoisting works in production. 57014 at about 8 s means it doesn't.
+  - The service key stays at TJ's terminal; no agent reads it.
+- **If the probe is under 8 s, no free proof exists before Saturday.** A readiness call within the 14-day rule (for example Nov 19 → Dec 3) computes in full, but its production time is unknown, so a fast answer would prove nothing.
+- It needs its own TJ yes. It uses the same PostgREST path E2 does (supabase-js → `/rest/v1/rpc`).
 
 **If hoisting fails at A-R5, what each 57014 leaves (code: `dailyPublicationDispatch.ts`):**
 
@@ -42,7 +41,7 @@ What the ambiguous case means:
 - A-R5's yes is in hand before PRE.
 - PRE at about :03 or :28, after that tick's audit has landed; never in :50–:59.
 - Skip any gap whose opening tick wrote lines.
-- PRE → REC → 60 s readback → A-R5 all in one gap, ending by :24 or :49. A RECORDED from an earlier gap does not carry over.
+- PRE → REC → 60 s readback → A-R5 all in one gap. *Corrected:* the sequence must end by **:19 or :39**: it takes about 8 minutes, and that also clears update-stats at :20 and :40. So PRE goes at :03–:11 or :28–:31. A RECORDED from an earlier gap does not carry over.
 - The route runner stays empty.
 
 **1. Counts.** The only receipt with Lines audits by outcome is A-R1 v5 (Dec 8, `chef/k1-ar1-20261207/A-R1-V5-CHECK.txt`). It classes Lines audits by response; a failed response is what makes the input check inconclusive.

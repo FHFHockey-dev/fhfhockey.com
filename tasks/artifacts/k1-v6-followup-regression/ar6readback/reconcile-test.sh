@@ -64,11 +64,17 @@ echo "ok  the form as sealed, right after the lost acknowledgement: refused (wri
 [ "$(form "$tmp/R0-2026-12-05.sql")" = 3 ] && grep -q k1_reconcile_publish_lock "$tmp/err" && [ "$(snap)" = "$s0" ]
 sleep 4
 echo "ok  another session holding the pair lock: refused (publish_lock), nothing changed"
-( "${psql[@]}" -c "select pg_sleep(4) from public.ranking_publications limit 1" >/dev/null & ); sleep 1
+( "${psql[@]}" -c "with w as (update public.ranking_publications set updated_at = updated_at where false returning 1) select pg_sleep(4)" >/dev/null & ); sleep 1
 [ "$(form "$tmp/R0-2026-12-05.sql")" = 3 ] && grep -q k1_reconcile_writer_active "$tmp/err" && [ "$(snap)" = "$s0" ]
 sleep 4
-echo "ok  another session running a pair statement: refused (writer_active), nothing changed"
+echo "ok  another session running a write on a pair table: refused (writer_active), nothing changed"
+( "${psql[@]}" -c "select pg_sleep(4) where 'publish_ranking_pair' is not null" >/dev/null & ); sleep 1
+[ "$(form "$tmp/R0-2026-12-05.sql")" = 3 ] && grep -q k1_reconcile_writer_active "$tmp/err" && [ "$(snap)" = "$s0" ]
+sleep 4
+echo "ok  another session whose statement names a pair RPC: refused (writer_active), nothing changed"
+( "${psql[@]}" -c "select pg_sleep(6) from public.ranking_publications, public.skater_composite_ratings limit 1" >/dev/null & ); sleep 1
 [ "$(form "$tmp/R0-2026-12-05.sql")" = 0 ] && grep -q '"resolution": "complete"' "$tmp/out" && [ "$(st 2026-12-05)" = "complete/operator_reconciliation" ]
+echo "ok  a reader on the pair tables does not block (a page read running at the same time)"; sleep 6
 echo "ok  reconciled: Dec 5 complete/operator_reconciliation ($(cut -c1-120 "$tmp/out" | tr '\n' ' ')...)"
 [ "$(ar6 2026-12-05)" = "0 PASS" ]
 echo "ok  A-R6 after reconciling: PASS (rule 1 accepts A-R5-RECONCILE's complete; rules 2-5 hold on the markers)"

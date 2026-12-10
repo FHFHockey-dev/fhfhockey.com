@@ -34,9 +34,13 @@ begin
   if d.updated_at > pg_catalog.clock_timestamp() - v_quiet then
     raise exception 'k1_reconcile_writer_recent: the claim was updated at %; wait until 5 minutes after it; nothing changed', d.updated_at;
   end if;
+  -- Writers only: a client session running a pair RPC, or a write statement on the pair tables. Readers (the pages,
+  -- this form's own kind of read) and background workers never block it.
   select pg_catalog.count(*) into n_busy from pg_catalog.pg_stat_activity a
-    where a.pid <> pg_catalog.pg_backend_pid() and a.state <> 'idle'
-      and a.query ~* '(ranking_pair|ranking_publication|entity_metric_rankings|skater_composite_ratings)';
+    where a.pid <> pg_catalog.pg_backend_pid() and a.backend_type = 'client backend' and a.state <> 'idle'
+      and (a.query ~* '(publish|rollback|stage|freeze)_ranking_pair|(record|claim|reconcile)_ranking_publication_dispatch'
+        or (a.query ~* '\m(insert[[:space:]]+into|update|delete[[:space:]]+from|merge[[:space:]]+into|truncate)\M'
+            and a.query ~* '(entity_metric_rankings|skater_composite_ratings|ranking_publications|ranking_publication_dispatches|ranking_pair_)'));
   if n_busy <> 0 then
     raise exception 'k1_reconcile_writer_active: % other session(s) are running a pair statement; nothing changed', n_busy;
   end if;
