@@ -414,3 +414,33 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
   alias-matched players, role aliases plus the "jeek" alias, the normalizeTextKey tokenizer, and trainer swap ids. Next:
   fold these in, then build seed3 with near-misses.
 - Checks: harness.test.ts 23/23; npm run typecheck exit 0.
+
+## 2026-12-10T03:10Z, L-38 checkpoint: audit folded in, seed3 equivalence (first pass)
+
+- Read form (~/fhfh-release-evidence-20261204/l38-wip/make_route_read.py) now adds the audit's rules:
+  - namesake closure, and witnesses per team at each item time (newest official refresh, lowest roster player, lowest
+    single-team player);
+  - item-team and witness players get memberships, identities and both alias kinds;
+  - the normalizeTextKey tokenizer, and the "jeek" GDT alias;
+  - a per-unit carry anchor that applies every eligibility test a payload shows;
+  - only the columns handlers select for players, identities, identity aliases and prior beat rows.
+- Harness:
+  - loader refuses a row whose length doesn't match its set's columns (plus an md5 when encoded);
+  - scope flags any player-keyed read outside the loaded directory;
+  - columnFlags flags a read of a column a set did not load; a "*" read must hit only "*" sets, and eq/in filters decide
+    reachability;
+  - carryProof recomputes each anchored (game, unit) carry origin from the loaded claims with reconcile's own exported
+    predicates, and calls it proven only when it equals the anchor.
+- Seed3 (l38-wip/seed3.py): 4200 players with distinct realistic surnames, 13 near misses, a two-team player, a
+  trainer swap, and 90 stored claims for the games reconciled at T0 2026-12-09T20:00Z. The claims cover pregame entries,
+  PP unit 2 game-specific, unit 1 carried from an earlier origin than unit 2, an ineligible later decoy, and an absence.
+- First matrix, against the full L-36 read at the same T0:
+  - the full read run twice is identical (writes, bodies, by_state) apart from control wall-clock stamps;
+  - tier 3 equals full with carry on and off, both grant ways, apart from the control's absolute P3 counters (same
+    deltas);
+  - tier 2 equals full with carry off;
+  - knock-outs differ as they should: tier 2 with carry on writes 14 fewer PP decisions, and tier 1's entries and PP
+    differ.
+  - The R runs' only failure was false positives in the new column tripwire, now fixed. The rerun is in progress.
+- Seed3 sizes: tier 1 221 KB (9 parts), tier 2 293 KB (12), tier 3 337 KB (13). The 150 KB target is not met on
+  synthetic data; the real N is unknown until Friday's part 0.

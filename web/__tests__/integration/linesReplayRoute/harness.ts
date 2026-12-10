@@ -59,6 +59,8 @@ export type RouteInputs = {
   scope?: Record<string, any>;
   /** The L-38 read's tier (1: the items and the directory; 2: plus the reconciled games' claims; 3: plus PP carry-forward). */
   tier?: number;
+  /** The L-38 read's columns per table and set ("*" sets carry every column), for columnFlags. */
+  set_cols?: Record<string, { set: string; cols: string[]; star: boolean; rows?: Record<string, unknown>[] }[]>;
   read_span_min?: number;
 };
 
@@ -142,6 +144,7 @@ function loadPrefilteredParts(dir: string): RouteInputs {
   const problems: string[] = [];
   const rows: Record<string, Record<string, unknown>[]> = {};
   const part_rows: Record<string, number> = {};
+  const set_cols: NonNullable<RouteInputs["set_cols"]> = {};
   const m = readPart(partFile(dir, "R", 0));
   const times = [Date.parse(m.at)];
   if (m.group !== "R" || m.part !== 0 || m.ro !== "on" || m.commit !== ROUTE_COMMIT || !Array.isArray(m.tiers)) {
@@ -178,8 +181,10 @@ function loadPrefilteredParts(dir: string): RouteInputs {
         if (s.rows.length !== expected) problems.push(`R: set ${s.set} has ${s.rows.length} rows, part 00 says ${expected}`);
         part_rows[s.set] = s.rows.length;
         if (s.table === "_dict") continue;
+        const objs = s.rows.map((r: unknown[]) => Object.fromEntries(s.cols.map((c: string, i: number) => [c, r[i]])));
+        (set_cols[s.table] ??= []).push({ set: s.set, cols: s.cols, star: s.star === true, rows: objs });
         rows[s.table] ??= [];
-        for (const r of s.rows) rows[s.table].push(Object.fromEntries(s.cols.map((c: string, i: number) => [c, r[i]])));
+        rows[s.table].push(...objs);
       }
       scope = { ...(doc.scope ?? {}), tier };
     }
@@ -188,7 +193,7 @@ function loadPrefilteredParts(dir: string): RouteInputs {
   if (span > MAX_READ_SPAN_MIN) problems.push(`the parts were read over ${span.toFixed(1)} min, more than ${MAX_READ_SPAN_MIN}`);
   if (problems.length) throw new Error(`route inputs refused (${dir}):\n- ${problems.join("\n- ")}`);
   for (const table of LOAD_ORDER) rows[table] ??= [];
-  return { frozen_now: m.t0, commit: ROUTE_COMMIT, part_rows, caps: {}, rows, streams: [stream], scope, tier, read_span_min: Math.round(span * 10) / 10 };
+  return { frozen_now: m.t0, commit: ROUTE_COMMIT, part_rows, caps: {}, rows, streams: [stream], scope, tier, set_cols, read_span_min: Math.round(span * 10) / 10 };
 }
 
 export function sha256File(file: string): string {
@@ -653,6 +658,11 @@ begin
             where e.value->>'table' <> '_dict'
             order by array_position(array[${LOAD_ORDER.map((x) => `'${x}'`).join(", ")}], e.value->>'table'), st.ord, e.ord loop
     k := k + 1;
+    -- Every row has exactly its set's columns, plus one md5 when the set is encoded: an undecoded reference cannot load.
+    select count(*) into bad from json_array_elements(s.rows) r
+     where json_typeof(r.value) <> 'array' or json_array_length(r.value) <> json_array_length(s.cols) + case when s.enc is not null then 1 else 0 end;
+    if bad > 0 then raise exception 'route transport: % rows of % do not have its % columns%', bad, s.set_name, json_array_length(s.cols),
+      case when s.enc is not null then ' and an md5' else '' end; end if;
     -- An encoded row carries md5(payload::text) of the stored row after its columns: the rebuilt payload must match it.
     if s.enc is not null then
       select i - 1 into pos from json_array_elements_text(s.cols) with ordinality h(name, i) where h.name = s.enc;
@@ -719,6 +729,8 @@ export function scopeFlags(log: RestRequest[], inputs: RouteInputs): string[] {
   const players = new Set<number>((scope.item_players ?? scope.named_players ?? []).map(Number));
   const carry = new Set<number>((scope.item_players ?? (scope.tier === 3 ? scope.carry_players : []) ?? []).map(Number));
   const prefiltered = scope.named_players !== undefined;
+  // The L-38 read carries only the players it names: any player-keyed directory read outside them is out of scope.
+  const directory = new Set<number>((inputs.rows.players ?? []).map((r: any) => Number(r.id)));
   const teams = new Set<number>((scope.item_teams ?? []).map(Number));
   const games = new Set<number>([...(scope.window_games ?? []), ...(scope.item_games ?? []), ...(scope.near ?? []).map((n: any) => n.game)].map(Number));
   const handles = new Set<string>((scope.handles ?? []).map((h: string) => h.toLowerCase()));
@@ -752,6 +764,12 @@ export function scopeFlags(log: RestRequest[], inputs: RouteInputs): string[] {
       const id = Number(q.get("game_id")?.replace(/^eq\./, ""));
       if (!games.has(id)) flag(`game ${id} is not in the read's games`);
     }
+    if (prefiltered) {
+      const key = { rosters: "playerId", players: "id", lineup_player_name_aliases: "player_id", tweet_player_memberships: "player_id" }[table];
+      const v = key ? q.get(key) : null;
+      const ids = v?.startsWith("eq.") ? [v.slice(3)] : inList(v);
+      for (const id of ids.map(Number)) if (!directory.has(id)) flag(`player ${id} is not in the read's directory`);
+    }
     if (table === "rosters" && !q.get("seasonId")) {
       // processor.ts:74 selects seasonId and lines/identity.ts:24 drops every other season, so the L-38 read leaves them out;
       // storage.ts:10 (carry-forward memberships) selects no season and keeps every row.
@@ -760,6 +778,102 @@ export function scopeFlags(log: RestRequest[], inputs: RouteInputs): string[] {
     }
   }
   return flags;
+}
+
+/** PostgREST's select= as (table, column) pairs: top-level columns of the table, embedded resources' columns of theirs. */
+export function selectColumns(table: string, select: string): { table: string; column: string }[] {
+  const out: { table: string; column: string }[] = [];
+  const items: string[] = [];
+  let depth = 0, buf = "";
+  for (const ch of select) {
+    if (ch === "," && depth === 0) { items.push(buf); buf = ""; continue; }
+    if (ch === "(") depth++;
+    if (ch === ")") depth--;
+    buf += ch;
+  }
+  if (buf) items.push(buf);
+  for (const raw of items) {
+    const item = raw.trim().replace(/^[A-Za-z0-9_]+:(?![:])/, "");
+    const embed = item.match(/^([A-Za-z0-9_]+)(?:![A-Za-z0-9_]+)*\((.*)\)$/);
+    if (embed) { out.push(...selectColumns(embed[1]!, embed[2]!)); continue; }
+    const column = item.split(/->>?|::/)[0]!.trim();
+    if (column) out.push({ table, column });
+  }
+  return out;
+}
+
+/**
+ * For the L-38 read, which loads only the columns handlers select: every column a handler reads must have been loaded in
+ * every set of its table, and a "*" read needs every set of that table to be a "*" set. Anything else read a placeholder.
+ */
+export function columnFlags(log: RestRequest[], inputs: RouteInputs): string[] {
+  const sets = inputs.set_cols;
+  if (!sets) return [];
+  const flags: string[] = [];
+  for (const { method, path: p } of log) {
+    if (method !== "GET" && method !== "HEAD") continue;
+    const url = new URL(p, "http://x");
+    const table = url.pathname.replace(/^\//, "");
+    if (table.startsWith("rpc/")) continue;
+    // A set none of whose rows passes the read's eq./in. filters on its own columns cannot reach the handler.
+    const filters = [...url.searchParams.entries()].filter(([k, v]) => !["select", "order", "limit", "offset", "or", "and"].includes(k) && /^(eq|in)\./.test(v))
+      .map(([k, v]) => ({ k, values: v.startsWith("eq.") ? [v.slice(3)] : (v.match(/^in\.\((.*)\)$/)?.[1] ?? "").split(",").map((x) => x.replace(/^"|"$/g, "")) }));
+    const reachable = (x: { cols: string[]; rows?: Record<string, unknown>[] }) => !x.rows || x.rows.some((row) =>
+      filters.every((f) => !x.cols.includes(f.k) || f.values.includes(String(row[f.k]))));
+    for (const { table: t, column } of selectColumns(table, url.searchParams.get("select") ?? "*")) {
+      const loaded = (sets[t] ?? []).filter((x) => t !== table || reachable(x));
+      const short = loaded.filter((x) => !x.star && (column === "*" || !x.cols.includes(column))).map((x) => x.set);
+      if (short.length) flags.push(`${method} ${p.slice(0, 200)}: reads ${t}.${column}, which set ${short.join(", ")} did not load`);
+    }
+  }
+  return flags;
+}
+
+/**
+ * L-38 carry-forward proof. The read anchors each reconciled game's PP unit on the latest earlier game whose stored in-game
+ * unit claim passes every eligibility test a payload shows (scope.carry origin_date), and carries every claim from there.
+ * After the run, this recomputes from the loaded claims, with the deployed reconcile's own exported predicates and the
+ * filters reconcilePP applies (reconcile.ts:249-276), the origin the handlers' carry-forward picks. Where it is the
+ * anchor (or the unit had game-specific evidence, or neither side has an origin), the narrowed read held every claim that
+ * decision could use; anywhere else it is unproven.
+ */
+export type CarryModule = { activeLineClaims: (c: any[]) => any[]; eligibleClaim: (c: any) => boolean; sameScheduleIdentity: (a: unknown, b: unknown) => boolean; instant: (v: any) => number | null };
+export function carryProof(args: { mod: CarryModule; claims: any[]; games: { id: number; date: string; scheduleIdentity: string; teamIds: number[] }[];
+  decisions: { teamId: number; gameId: number; unitNumber: number; decidedAt: string }[]; anchors: { team: number; game: number; unit: number; origin_date: string | null }[];
+  /** The clock for a reconciled game with no new decision (its decision was unchanged): the last tick. */
+  lastTick: string }) {
+  const { mod } = args;
+  const claimTime = (c: any) => mod.instant(c.time?.effectiveAt) ?? mod.instant(c.time?.originalPublishedAt);
+  const availableAt = (c: any, now: number) => (mod.instant(c.time?.ingestedAt) ?? Infinity) <= now && (mod.instant(c.time?.interpretedAt) ?? Infinity) <= now
+    && (mod.instant(c.time?.originalPublishedAt) ?? Infinity) <= now;
+  const validUnit = (c: any) => mod.eligibleClaim(c) && !!c.unit && c.unit.players.length > 0
+    && c.unit.players.every((p: any) => Number.isSafeInteger(p.playerId) && p.playerId > 0) && new Set(c.unit.players.map((p: any) => p.playerId)).size === c.unit.players.length;
+  const ppUnit = (c: any, n: number) => validUnit(c) && c.unit.situation === "pp" && c.unit.explicitNumber && c.unit.number === n && c.unit.complete
+    && c.unit.players.length === 5 && c.unit.group == null;
+  const games = new Map(args.games.map((g) => [g.id, g]));
+  // Every anchored (game, unit), whether or not the run wrote a new decision for it: an unchanged decision is not rewritten.
+  return args.anchors.map((anchor) => {
+    const written = args.decisions.find((x) => x.teamId === anchor.team && x.gameId === anchor.game && x.unitNumber === anchor.unit)
+      ?? args.decisions.find((x) => x.teamId === anchor.team);
+    const d = { teamId: anchor.team, gameId: anchor.game, unitNumber: anchor.unit, decidedAt: written?.decidedAt ?? args.lastTick, written: !!written };
+    const game = games.get(d.gameId);
+    const now = mod.instant(d.decidedAt) ?? NaN;
+    if (!game) return { ...d, proven: false, why: "game not loaded" };
+    const dateOf = (c: any) => games.get(c.gameId)?.date ?? "";
+    const readings = mod.activeLineClaims(args.claims.filter((c) => c.teamId === d.teamId && availableAt(c, now)
+      && (c.gameId === game.id && c.phase === "pregame" && c.kind !== "retraction" || (claimTime(c) ?? Infinity) <= now)));
+    const active = readings.filter((c) => mod.eligibleClaim(c) && c.kind === "pp" && games.has(c.gameId)
+      && mod.sameScheduleIdentity(games.get(c.gameId)!.scheduleIdentity, c.binding?.scheduleIdentity)
+      && (c.time?.effectiveUntil == null || (mod.instant(c.time.effectiveUntil) ?? -Infinity) > now)
+      && (c.gameId === game.id && c.phase === "pregame" || (claimTime(c) ?? Infinity) <= now));
+    if (active.some((c) => c.gameId === game.id && ppUnit(c, d.unitNumber) && ["pregame", "in_game"].includes(c.phase))) {
+      return { ...d, anchor: anchor.origin_date, origin: null, proven: true, why: "game-specific evidence; no carry" };
+    }
+    const origin = active.filter((c) => ppUnit(c, d.unitNumber) && c.gameId !== game.id && c.phase === "in_game" && dateOf(c) < game.date)
+      .map(dateOf).sort().at(-1) ?? null;
+    return { ...d, anchor: anchor.origin_date, origin, proven: origin === anchor.origin_date,
+      why: origin === anchor.origin_date ? (origin ? "carried from the anchored game" : "no origin on either side") : "the carry origin is not the read's anchor" };
+  });
 }
 
 /** Tables whose per-item row counts the harness compares (the receipt's keys plus the job and event tables). */

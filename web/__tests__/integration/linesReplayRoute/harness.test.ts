@@ -8,7 +8,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   PINNED_POSTGREST_SHA256, ROUTE_FLAG_NAMES, ROUTE_INPUTS_FILE, checkRequirements, unsettledFlags, createNetworkDeniedFetch, diffCounts, loadBatch1Items,
-  loadRouteInputs, loadRowsSql, postgrestSettings, refusal, replayRequest, routeStubs, scopeFlags, selftestInputs, signJwt, startRestProxy,
+  columnFlags, loadRouteInputs, loadRowsSql, postgrestSettings, refusal, replayRequest, routeStubs, scopeFlags, selectColumns, selftestInputs, signJwt, startRestProxy,
   streamFromRows, type Batch1Item, type RestRequest,
 } from "./harness";
 
@@ -282,6 +282,7 @@ function writeTierParts(dir: string, opts: { tier?: number; pieces?: number; mut
   const docFor = (t: number) => JSON.stringify({ group: "R", tier: t, commit: "40e8ce1d9", t0: "2026-12-11T14:00:00+00:00",
     scope: { item_teams: [901], named_players: [8470001], carry_players: [8470002], near: [{ team: 901, game: 2026099950, date: "2026-12-11" }] },
     sets: [{ set: "ev_ccc", table: "lines_ccc_ifttt_events", cols: ["id", "tweet_id", "text"], rows: ITEMS.map((i) => [i.id, i.tweetId, "emoji 🏒"]) },
+      { set: "players", table: "players", cols: ["id", "fullName"], rows: [[8470001, "A B"]] },
       { set: "_dict", table: "_dict", cols: ["k", "v"], rows: t > 1 ? [["a".repeat(32), { kind: "pp" }]] : [] },
       { set: "claims", table: "line_claim_revisions", cols: ["claim_id", "payload"], enc: "payload", rows: t > 1 ? [["c1", { $d: "a".repeat(32) }, "f".repeat(32)]] : [] }] });
   const heads = [1, 2, 3].map((t) => {
@@ -331,19 +332,41 @@ describe("route read parts (L-38 tiers)", () => {
       .toMatch(/R: part 01 names tier 2, which part 00 does not size/);
   });
 
+  it("flags a handler read of a column the L-38 read did not load, including through \"*\" and embedded resources", () => {
+    expect(selectColumns("rosters", "*,players!inner(fullName,lastName,position)")).toEqual([
+      { table: "rosters", column: "*" }, { table: "players", column: "fullName" }, { table: "players", column: "lastName" }, { table: "players", column: "position" }]);
+    expect(selectColumns("line_source_snapshots", "team_abbreviation,provenance:metadata->sourceProvenance,home:teams!games_homeTeamId_fkey(abbreviation),team_season!inner()"))
+      .toEqual([{ table: "line_source_snapshots", column: "team_abbreviation" }, { table: "line_source_snapshots", column: "metadata" }, { table: "teams", column: "abbreviation" }]);
+    const inputs = { set_cols: { players: [{ set: "players", cols: ["id", "fullName", "lastName"], star: false }],
+      rosters: [{ set: "rosters", cols: ["playerId"], star: true }], line_source_snapshots: [{ set: "snap_ls", cols: ["x"], star: true }, { set: "prior_beat", cols: ["capture_key"], star: false }] } } as any;
+    const flags = columnFlags([
+      { method: "GET", path: "/rosters?select=*,players!inner(fullName,lastName,position)&seasonId=eq.20262027" },
+      { method: "GET", path: "/line_source_snapshots?select=*" },
+      { method: "GET", path: "/players?select=id,fullName" },
+      { method: "GET", path: "/rosters?select=*&seasonId=eq.20262027" },
+    ], { set_cols: { ...inputs.set_cols, rosters: [{ set: "rosters", cols: ["playerId", "seasonId"], star: true, rows: [{ playerId: 1, seasonId: 20262027 }] },
+      { set: "rosters_hist", cols: ["playerId", "seasonId"], star: false, rows: [{ playerId: 1, seasonId: 20252026 }] }] } } as any);
+    expect(flags).toHaveLength(2);
+    expect(flags[0]).toMatch(/reads players\.position, which set players did not load/);
+    expect(flags[1]).toMatch(/reads line_source_snapshots\.\*, which set prior_beat did not load/);
+  });
+
   it("scopes the L-38 read's players: named players for history, carry players' other seasons only in tier 3", () => {
     const log: RestRequest[] = [
       { method: "GET", path: "/tweet_player_events?select=availability&player_id=eq.8470001&published_at=lt.2026-12-06T01:00:00Z" },
       { method: "GET", path: "/rosters?select=playerId,teamId,seasonId,created_at,ended_at&playerId=in.(8470001,8479999)" },
       { method: "GET", path: "/rosters?select=playerId,teamId,created_at,ended_at&playerId=in.(8470002)" },
       { method: "GET", path: "/line_game_state_observations?select=payload&game_id=eq.2026099950" },
+      { method: "GET", path: "/players?select=id,fullName,lastName,position&id=in.(8470001,8470003)" },
     ];
     const at = (tier: number) => {
       const inputs = loadRouteInputs(writeTierParts(path.join(scratch, `tier-scope-${tier}`), { tier }), { items: ITEMS });
       return scopeFlags(log, { ...inputs, scope: { ...inputs.scope, atw: { min_at: "2026-12-05T00:00:00Z", max_at: "2026-12-07T00:00:00Z" } } });
     };
-    expect(at(3)).toEqual([]);
-    expect(at(2)).toEqual([expect.stringMatching(/player 8470002's other seasons are not in the read/)]);
+    const dir = (f: string[]) => f.filter((x) => /not in the read's directory/.test(x));
+    expect(dir(at(3)).map((x) => x.match(/player (\d+)/)?.[1])).toEqual(["8479999", "8470002", "8470003"]);
+    expect(at(3).filter((x) => !dir([x]).length)).toEqual([]);
+    expect(at(2).filter((x) => !dir([x]).length)).toEqual([expect.stringMatching(/player 8470002's other seasons are not in the read/)]);
   });
 });
 

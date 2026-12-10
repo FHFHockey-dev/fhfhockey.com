@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   COUNTED_TABLES, RECEIPT_KEYS, VOLATILE_COLUMNS_SQL, checkRequirements, countsSql, digestAfterSql, digestBeforeSql, createNetworkDeniedFetch, diffCounts, keyedCountsSql, loadBatch1Items, loadRouteInputs,
   loadRowsSql, mockResponse, newJwtSecret, postgrestSettings, refusal, replayRequest, routeStubs, selftestInputs, sha256File,
-  signJwt, startPostgrest, startRestProxy, scopeFlags, ROUTE_FLAG_NAMES, type Batch1Item, type RestRequest,
+  signJwt, startPostgrest, startRestProxy, scopeFlags, columnFlags, carryProof, ROUTE_FLAG_NAMES, type Batch1Item, type RestRequest,
 } from "./linesReplayRoute/harness";
 
 const OPT_IN = process.env.LINES_REPLAY_ROUTE === "1";
@@ -455,11 +455,31 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
       result.rest_requests = restLog.length;
       result.rest_log = restLog;
       result.flags_effective.at_end = await effectiveFlags();
-      result.scope_flags = scopeFlags(restLog, inputs!);
+      result.scope_flags = [...scopeFlags(restLog, inputs!), ...columnFlags(restLog, inputs!)];
       result.read_span_min = inputs!.read_span_min;
       result.counted_tables = COUNTED_TABLES;
       result.write_digest = (await sql(client!, digestAfterSql(volatile, env.LINES_REPLAY_WRITE_ROWS === "1")))[0].digest;
       result.write_digest_volatile_columns = volatile;
+      // L-38: with carry-forward on and an R read, prove each written PP decision's carry origin was inside the read.
+      const carryOn = String(flags.values.LINES_PP_CARRY_FORWARD_ENABLED ?? "").toLowerCase() === "true";
+      if (carryOn && Array.isArray(inputs!.scope?.carry)) {
+        const mod = { ...(await import(path.join(HANDLER_ROOT, "lib", "lines", "reconcile.ts"))), ...(await import(path.join(HANDLER_ROOT, "lib", "lines", "types.ts"))) } as any;
+        const teams = (inputs!.scope!.item_teams ?? []).map(Number);
+        const claims = (await sql(client!, `select payload from public.line_claim_revisions where team_id = any($1::int[])`, [teams])).map((r: any) => r.payload);
+        const states = new Map<number, any>((await sql(client!, `select distinct on (game_id) game_id, payload from public.line_game_state_observations order by game_id, observed_at desc`))
+          .map((r: any) => [Number(r.game_id), r.payload]));
+        const games = (await sql(client!, `select id, date::text as date, "startTime" as start, "homeTeamId" as home, "awayTeamId" as away from public.games`)).map((g: any) => {
+          const start = g.start ? new Date(g.start).toISOString() : null, state = states.get(Number(g.id));
+          const same = state && start && Date.parse(state.scheduledStart) === Date.parse(start);
+          return { id: Number(g.id), date: g.date, teamIds: [g.home, g.away].map(Number),
+            scheduleIdentity: same && state.scheduleIdentity ? state.scheduleIdentity : `${g.id}:${start ?? g.date}:OK` };
+        });
+        const decisions = (await sql(client!, `select team_id, game_id, unit_number, payload->>'decidedAt' as at from public.line_pp_decisions where decided_at >= $1::timestamptz`,
+          [inputs!.frozen_now])).map((r: any) => ({ teamId: Number(r.team_id), gameId: Number(r.game_id), unitNumber: Number(r.unit_number), decidedAt: r.at }));
+        const lastTick = new Date(Date.parse(inputs!.frozen_now) + (ran.length - 1) * 60_000).toISOString();
+        result.carry_proof = carryProof({ mod, claims, games, decisions, anchors: inputs!.scope!.carry, lastTick });
+        result.carry_unproven = result.carry_proof.filter((x: any) => !x.proven).length;
+      }
       save();
 
       expect(result.load_already_present).toEqual([]);
