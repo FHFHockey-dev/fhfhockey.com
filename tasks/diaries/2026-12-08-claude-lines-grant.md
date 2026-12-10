@@ -533,3 +533,21 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
   9ed17e07.
 - Next: send Chef L-43/L-44 with the L-39 shas. PostgREST scratch: per L-42, delete after the real offline run (now on
   batch day).
+
+## 2026-12-10T02:28Z, L-43 closed, CODEX-HANDOFF written; pausing until Mon Dec 14 (Chef THROTTLE)
+
+- Review fixes:
+  - The in-game binder (ppIntake/ppCorroboration:39-51) skips games whose puck drop is after the tweet, so it cannot
+    bind a Dec 6 claim to a current game.
+  - The REST logs show no read outside LOAD_ORDER.
+  - Rule 8a's false stop (item 1's report already present) shows up as a stop in the batch-day offline run, which uses
+    the same tick.
+- Green batch-day invocation on the real batch-1 dir (new tick), seed3 tier-3 parts: exit 0 for both grants, carry on
+  and off; item_reach [] over 9 games; scope 0; carry unproven 0. Without the grant, rule 4 stops after item 1.
+- On time vs replay at the Tuesday clock (seed4 + c-ontime): identical decisions (24 = 24, the same 6 reach hits).
+- L-43 receipt a8154f2d. CODEX-HANDOFF.md 65023d84 (60 lines), sealed in batch-1 SUMS cc41055c (97/97) as
+  ../CODEX-HANDOFF.md. The parent is 9ed17e07 32/32, untouched (reseal.py appends the handoff).
+- Chef THROTTLE (03:15Z): only L-43 and the handoff, then pause until Mon Dec 14 unless pinged.
+- Open asks, with Chef: the batch day; keeping PostgREST past Monday or rebuilding it; Mac and TJ 12:00-13:40Z; an
+  untimed rehearsal read.
+- The c15 scratch cluster is stopped next; the scratch l38/l43 dirs stay until Monday.
