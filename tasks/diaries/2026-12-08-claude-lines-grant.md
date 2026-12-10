@@ -371,6 +371,19 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
   - So the directory filter must keep, league-wide: players whose name or alias tokens are all in the text tokens;
     surnames within one edit of any 5+ letter word; full names whose acronym fits any 3-5 letter initialism; and every
     roster and membership row of each kept player.
+- **L-38 findings (Thu ~01:10Z, sent to Chef):**
+  - Entries and PP decisions embed whole claims: units[].claims and evidenceClaims (reconcile.ts:134/152/197/299).
+    Trimming a claim payload therefore changes those writes. Use a lossless transport instead: send repeated values once
+    and recheck md5(payload::text) per row.
+  - Synthetic run (scratch l38/k):
+    - 40 claims at about 2.3 KB each, unbound and ineligible;
+    - repeated keys: time, text, binding, reviewReasons, provenance, captureId;
+    - entries are about 0.4 KB with no candidates.
+  - Reconcile runs only for games within 48h of now (processor.ts:56), and only when the item's claims are new.
+  - Carry-forward (reconcile.ts:271-299) takes the latest earlier game with an active in-game PP unit, then reads
+    everything after it (later claims, absences, practice notes, memberships).
+  - Fit is only knowable from production's part 0. Proposed two tiers: tier 1 without the carry-forward set, tier 2 with
+    it; Chef decides on TJ's yes.
 
 ## Blockers / approvals
 - None for me. BATCH-1 waits on Chef's vet, then TJ's yes for ASSUMPTIONS-READ, then TJ's yes for the batch; Chef runs
