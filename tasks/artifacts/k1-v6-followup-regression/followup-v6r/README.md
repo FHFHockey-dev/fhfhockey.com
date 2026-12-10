@@ -40,19 +40,20 @@ calibrated 8 s / 116 = 69 ms limit. The sequence:
 1. record the re-baseline row and the snapshot;
 2. four zero-write Lines ticks;
 3. C1 and C2;
-4. claim, over POST /rpc, through v6r's hold trigger;
+4. claim, over POST /rpc. It passes step 4's refuse-held trigger (`k1_rebaseline_refuse_held_claim`), which v6r does not change;
 5. one more tick, then C3;
 6. freeze and stage, then another tick and C4;
 7. publish_ranking_pair, over POST /rpc.
 
 The results:
-- All reads return 200, equal to the snapshot, each under 34.5 ms.
-- Publish takes about 74 ms, past the 69 ms API limit, and completes under b″: 5 markers, served D*.
-- Budget by caps: the reads are about 7 s at 116×. Publish time in production is unmeasured; b″ caps it at 60 s. That is about 67 s of E2's 230 s.
+- All reads return 200, equal to the snapshot. The slowest is 22.5 ms (PG15) and 21.1 ms (PG17), against the 34.5 ms bar.
+- Publish returns 200 in 76.7 ms (PG15) and 73.1 ms (PG17), HTTP round trip: 5 markers, served D*. This run does not prove the statement itself outran the 69 ms limit; b″'s hoisting is proven in `k70/b2pp/b2pp-postgrest-pg*.txt` (K-74).
+- Budget by caps: the four reads are 7.6 s (PG15) and 6.7 s (PG17) at 116×. Publish time in production is unmeasured; b″ caps it at 60 s. Reads plus that cap are about 67 s, which leaves about 163 s of E2's 230 s for freeze, stage and the build. This test does not time those.
 - Then a tick that wrote lines for a consumed game invalidates the snapshot.
 
-The limitation: on the sized load, readiness at D* answers blocked/source_incomplete, so E2's route would stop at C2.
-The DB path still runs through, since publish does not read readiness.
+Two limitations:
+- On the sized load, readiness at D* answers blocked/source_incomplete, so E2's route would stop at C2. The DB path still runs through, since publish does not read readiness.
+- The run ends at publish. The dispatch is left `running`: E2's final readback record is not run, so v6r's own `k1_rebaseline_record_hold` (fired on a status update) is not exercised here. The v6 suite on v6r covers the hold trigger.
 
 ## Forms and what changes for TJ (if v6r replaces v6)
 
