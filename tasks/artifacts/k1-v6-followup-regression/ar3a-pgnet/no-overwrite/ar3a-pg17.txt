@@ -20,7 +20,7 @@ ok  SEND returns one row (request_id, sent_at, url) and its queue row is committ
 {"http": null, "queued": 1, "minutesSinceSend": 6.0, "verdict": "PENDING", "note": "read again in 5 minutes; never re-send"}
 ok  readback before delivery: PENDING (exit 3)
 worker: request 3 GET /api/v1/db/update-nst-gamelog -> 200
-{"http": 200, "queued": 0, "minutesSinceSend": 6.0, "verdict": "RECEIPT_OK", "auditAt": "2026-12-10T02:11:07.448848+00:00"}
+{"http": 200, "queued": 0, "minutesSinceSend": 6.0, "verdict": "RECEIPT_OK", "auditAt": "2026-12-10T06:54:42.259305+00:00"}
 ok  readback after delivery: RECEIPT_OK
 ok  a second SEND right after is refused (already_ran from Dec 10 on, which is checked first; nst_recent before)
 ok  a newer rankingsSourceDate-only row is picked, as readiness picks it: FAILED
@@ -48,4 +48,4 @@ ok  facts: parses with forge-live's and forge-served-capture's tables absent
 ok  facts output carries no cron command text
 ok  the Vault stand-in secret appears in no form answer, checker output or the server log (3191 log lines)
 A-R3a pg_net test passed on PostgreSQL 17.
-ar3a-test.sh: line 197: 65974 Terminated: 15          python3 -I "$here/mock_nst.py" "$s" postgres "$s/port" "$s/ctl" "$s/secret"
+ar3a-test.sh: line 197: 45600 Terminated: 15          python3 -I "$here/mock_nst.py" "$s" postgres "$s/port" "$s/ctl" "$s/secret"

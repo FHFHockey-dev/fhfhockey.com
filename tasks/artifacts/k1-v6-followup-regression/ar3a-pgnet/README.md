@@ -162,7 +162,7 @@ What prevents a second send:
 - The 10:05Z pipeline fetches only the previous day, so it cannot hit Nov 30.
 - **If one happens anyway:** do not run 13.1 (G-R2c). Re-run the A-R3a readback and send K1 the result. A non-qualifying newer row means HOLD.
 
-## K-75: SEND v3 and the page-zero read — SUPERSEDED by K-77 (below); files moved to `superseded-v3/`
+## K-75: SEND v3 and the page-zero read — now in `no-overwrite/` (current again by TJ item 25; see K-80 below)
 
 K-75 withdrew K-71's `overwrite=yes`: it changes the route's progress scope, so it is not the approved request. SEND
 v3 sends v1's exact URL again (`...&startDate=2026-11-30&endDate=2026-11-30&maxRequests=30`, no overwrite) and adds
@@ -200,11 +200,19 @@ If either exists, the SEND raises `k1_ar3a_not_page_zero` and queues nothing.
 **Approvals.** The page-zero read and SEND v3 each need TJ's new yes. Order: page-zero read → check_page_zero → SEND
 v3 (only on PAGE_ZERO).
 
-## K-77: v2 is current again; Friday goes by /db
+## K-77 and K-80: Friday goes by /db, page-zero read first (TJ item 25)
 
-Chef read the route at 384858513: v1's scope equals Dec 1's pipeline request, so v1 (and v3) would resume that chain.
-TJ: "Use the new version". So:
-- **Current SEND: v2 `2671da81`** (`overwrite=yes`; its scope is `overwrite:true`, a fresh chain). `build_ar3a.py`, `check_ar3a.py`, `mock_nst.py`, `standin.sql`, the test and `ar3a-pg15/17.txt` are v2's again, as vetted.
-- **v3 and the page-zero read are in `superseded-v3/`.** Do not send them. That folder's files do not regenerate in place.
-- **`K77-TIMING-ANSWER.md`:** one invocation cannot be proven as a guarantee, though all 16 retained single-date runs did it in about a third of the budget. A 207 through pg_net costs a second send and a second yes.
-- **`TJ-DB-SHEET-A-R3a-FRIDAY.md`:** the Friday path. TJ queues v2's URL in the Route Runner, which follows a 207 by itself. The `--since` readback and `check_ar3a.py` are unchanged.
+TJ item 25: "Yes, check first". PAGE-ZERO-READ runs first; PAGE_ZERO → the no-overwrite request, otherwise the
+`overwrite=yes` request. Both sets are current:
+
+| Set | Folder | SEND (pg_net) | URL | Receipts |
+|---|---|---|---|---|
+| overwrite=yes (v2) | this folder | `A-R3a-PGNET-SEND.sql` `2671da81` | `…&maxRequests=30&overwrite=yes` | `ar3a-pg15/17.txt`, 36 checks |
+| no overwrite (v3) + page-zero read | `no-overwrite/` | `A-R3a-PGNET-SEND.sql` `7eb9504f` | `…&maxRequests=30` | `no-overwrite/ar3a-pg15/17.txt`, 40 checks |
+
+- **Page-zero read:** `no-overwrite/A-R3a-PAGE-ZERO-READ.sql` `0e75d4e1`, checker `no-overwrite/check_page_zero.py` `8b99693b`. Each folder is self-contained: its builder, checkers, mock and test regenerate and run in place.
+- **Why either is right.** `overwrite=yes` puts `overwrite:true` in the route's scope, so it is a different chain from Dec 1's pipeline request. With no prior audit (PAGE_ZERO) the plain request starts at URL 0 anyway. With one, the plain request would resume or skip, so `overwrite=yes` is used.
+- **`K77-TIMING-ANSWER.md`:** one invocation cannot be proven as a guarantee (all 16 retained single-date runs did it in about a third of the budget). So Friday uses the Route Runner, which follows a 207 by itself.
+- **`TJ-DB-SHEET-A-R3a-FRIDAY.md`:** Chef runs the page-zero read, names URL A or B, TJ queues that one.
+- **Readback:** unchanged. `check_ar3a.py --since` judges by the scope prefix, so it accepts either scope: `since-either-scope-test.py`, receipt `since-either-scope.txt` (6 cases).
+- The pg_net SENDs stay built as the off-Mac path. Either needs its own yes, and a 207 through pg_net needs a second send.

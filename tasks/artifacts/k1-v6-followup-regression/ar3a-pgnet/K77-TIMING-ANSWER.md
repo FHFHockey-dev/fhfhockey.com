@@ -2,7 +2,7 @@
 
 **Answer: it cannot be proven as a guarantee. It is what every retained run did, with about 3× time to spare.**
 So by Chef's rule the Friday path is TJ's `/db` runner (`TJ-DB-SHEET-A-R3a-FRIDAY.md`). The runner follows the route's
-207 by itself, so it cannot run out of time. The pg_net SEND v2 (`2671da81`) stays built and tested as the off-Mac path.
+207 by itself, so it cannot run out of time. The pg_net SENDs (`2671da81` with overwrite, `7eb9504f` without) stay built and tested as the off-Mac path.
 Offline: code at 384858513 (the route, the runner registry and its parser are byte-identical at HEAD) and existing receipts only.
 
 ## 1. Time limits
@@ -45,13 +45,12 @@ retained Nov 21 audit (`tasks/artifacts/rankings-k1-manual-catchup-2026-11-30/re
 - **Through pg_net a continuation is a second send**, with its own form and its own yes. That is the cost TJ's concern points at.
 - **Through `/db` it is automatic.** The runner's `nst_resume` contract replays `resume.request.query` with a fresh `deadlineAt` each step (`lib/routeRunner/registry.ts` l.69–79). `deadlineAt` is not part of the scope.
 
-## Which version
+## Which version (K-80, TJ item 25)
 
-K-77 puts v2 back as current (K-75's "no overwrite" is superseded). This folder is v2 again: SEND `2671da81`, with
-`check_ar3a.py`, `mock_nst.py`, the test and its receipts as vetted. v3 and the page-zero read are kept in
-`superseded-v3/` (not for sending). v2's URL:
+Chef runs the page-zero read first (`no-overwrite/A-R3a-PAGE-ZERO-READ.sql`, `0e75d4e1`).
+- **PAGE_ZERO:** the plain request (no overwrite). Nothing exists to resume, so it starts at URL 0.
+- **Otherwise:** `overwrite=yes`. Its scope is `overwrite:true`, so Dec 1's chain (`overwrite:false`) is not resumed and a fresh chain starts at URL 0.
 
-`/api/v1/db/update-nst-gamelog?runMode=incremental&startDate=2026-11-30&endDate=2026-11-30&maxRequests=30&overwrite=yes`
-
-With `overwrite=yes` the scope is `overwrite:true`, so Dec 1's chain (`overwrite:false`) is not resumed, and a fresh
-chain starts at URL 0.
+Both sets are current: this folder holds the `overwrite=yes` set (SEND `2671da81`), and `no-overwrite/` holds the plain
+set (SEND `7eb9504f`) with the page-zero read and its checker. The timing findings above apply to both; `overwrite`
+changes the scope, not the work (the route refetches every page either way, l.1911).
