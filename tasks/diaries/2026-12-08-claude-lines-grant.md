@@ -344,6 +344,16 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
     small after-T0 read for the append-only sets.
   - The item-1 stop rule catches flag or global drift, not drift specific to the teams of items 2-5.
 - **PostgREST scratch:** keep it until Monday's rerun is done, then delete (told Chef).
+- **L-41 (Chef, Thu 00:36Z):** option (a) for the claims.
+  - Claims are narrowed to what reconcile reads for the games it reconciles at T0, plus the carry-forward origins.
+  - The payload is trimmed to the fields reconcile reads, and the equivalence proof covers both.
+  - The read is part 0 plus parts 1..N under one TJ yes; it stops before part 1 if N > 5. Check the four
+    similarity-matching files first.
+  - If (a) doesn't fit, bring (b) with two things:
+    1. how LINES_PP_CARRY_FORWARD gets settled, or a batch stop rule on item 1's PP decisions, with the harness's
+       refusal kept until then;
+    2. exactly which of the 5 items' outcomes (b) leaves unproven.
+  - (c) is out. Start Thu 08:30Z; the form sha is still due Thu 21:00Z.
 
 ## Blockers / approvals
 - None for me. BATCH-1 waits on Chef's vet, then TJ's yes for ASSUMPTIONS-READ, then TJ's yes for the batch; Chef runs
