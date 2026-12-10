@@ -13,6 +13,13 @@ Anything else stops everything.
 
 **Thursday's probe must have said FITS first** (amendment stop rule 6). Without that, nothing below runs.
 
+**Lines quiet gap (K-70, Chef K-73).** The Lines job `update-line-combinations-job` runs every 25 minutes (:00, :25, :50). Each audit moves v6's guard: REC refuses, or A-R5 misses the snapshot and recomputes everything live.
+- **A-R5's yes (row 14) is in hand before 13.3.** Nothing inside the gap waits on a person.
+- **Start 13.3 (PRE) at about :03 or :28,** and only after that tick's Lines audit has landed (its `run_time` at or after the tick). Never start in :50–:59.
+- **Skip any gap whose opening tick wrote lines** (its response lists games: "Successfully updated the line combinations for these games […]"). Wait for the next gap. A writing tick can make the inputs stale, and its per-game trigger calls may land minutes later.
+- **13.3 → 13.4 → 13.6 → A-R5 all happen inside the same gap,** ending by :24 or :49. A-R5 starts straight after 13.6's RECORDED. If it can't start before :24 or :49, don't start it: run a fresh pair (13.3) in the next gap. A RECORDED readback from an earlier gap does not carry over.
+- **Keep the `/db` route runner empty** during the gap.
+
 ## Rows
 
 | # | Send / do | Judge | Pass | Then |
@@ -43,3 +50,7 @@ Anything else stops everything.
    - It is projected from Thursday's probe (amendment stop rule 7); Saturday doesn't start if that projection is over 57.5 s.
    - A timeout is a clean read with nothing recorded, so there is exactly one retry (13.1r).
    - A HOLD is never retried.
+8. **The Lines gap (above).**
+   - Never start PRE outside a gap, nor in a gap whose opening tick wrote lines.
+   - Never start A-R5 in a later gap than its RECORDED readback.
+   - A pair lost to a tick costs one of the 3 under the cap.
