@@ -395,3 +395,22 @@ Separate from Player Alias. No production reads/writes, migrations, deploys or p
 - An OK/200 is not proof: ON CONFLICT DO NOTHING on an existing key never evaluates the index function.
 - Natural retries skip stale (earlier-ET-day line-source) and exhausted (8 attempts) items.
 - Master's attribution retry swallows a failed payload write but still counts the attempt.
+
+## 2026-12-10T01:15Z, L-38 checkpoint: three tiers, harness loader, write digest
+
+- Read form (scratch, durable copy at ~/fhfh-release-evidence-20261204/l38-wip/make_route_read.py): one stream "R" in three
+  tiers. Tier 1 = (b): item claims plus their same-tweet closure. Tier 2 = (a): plus the reconciled games' claims, and the
+  entries and PP embedded in them. Tier 3 = (a) plus carry-forward. Fuzzy and initials now use only capitalised words.
+- Harness: loads R parts (one tier, checked against that tier's part 00 head). The `_dict` transport is decoded in
+  Postgres by `pg_temp.route_undict`, and each encoded row's md5 is checked. Refuses `dollar_d_rows > 0`, a part of another
+  tier, or a part past N. scopeFlags understands named/carry players, and the season-scoped processor rosters read
+  (identity.ts:24 keeps only that season).
+- Write digest: each written row's content md5, without the volatile columns, taken before and after the run. This is the
+  basis of the equivalence diff. `LINES_REPLAY_WRITE_ROWS=1` keeps row content in the result.
+- Seed2 round trip, tier 3 vs the L-36 full read: identical by_state and scope flags (both grant ways). The only differences
+  are REST-call counts on directory tables; the digest was not in the L-36 baseline run.
+- The roster audit (shared notes lines-L38-roster-audit.md) needs these additions: witness rows per team (latest
+  official_seen_at row, plus one unshared player), full closure for item-team players, a namesake closure for
+  alias-matched players, role aliases plus the "jeek" alias, the normalizeTextKey tokenizer, and trainer swap ids. Next:
+  fold these in, then build seed3 with near-misses.
+- Checks: harness.test.ts 23/23; npm run typecheck exit 0.

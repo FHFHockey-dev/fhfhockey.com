@@ -10,6 +10,7 @@
 #        LINES_REPLAY_ROUTE_INPUTS (lines-replay-20261208/route-inputs/),
 #        ROUTE_COMMIT (default 40e8ce1d9; "worktree" runs this checkout's web/ as is), PG_MAJOR (default 15)
 #        LINES_REPLAY_FLAGS (default <batch-1>/inputs/ROUTE-FLAGS.json; a flag-variant file for flip runs)
+#        LINES_REPLAY_WRITE_ROWS=1 keeps the written rows' content in the result, beside their md5s (equivalence diffs)
 # --selftest drives the whole path on synthetic rows (load, handler-module import with the network denied, grant, install,
 # ticks to the end, status, receipt-vs-writes comparison) with a stub in place of the real handler, with and without the
 # grant, and passes only if POSTGREST_BIN is the one input still missing.
@@ -59,7 +60,7 @@ for g in $grants; do
       POSTGREST_BIN="${POSTGREST_BIN:-}" POSTGREST_LIBPQ="${POSTGREST_LIBPQ:-}" LINES_REPLAY_ROUTE_INPUTS="$inputs" \
       LINES_REPLAY_DB_SOCKET="$w/s" LINES_REPLAY_DB_PORT=$port LINES_REPLAY_BATCH1_DIR="$batch1" \
       LINES_REPLAY_GRANT_DIR="$grant/results/live/packet-v1" LINES_REPLAY_FLAGS="${LINES_REPLAY_FLAGS:-$batch1/inputs/ROUTE-FLAGS.json}" \
-      LINES_REPLAY_RESULT="$result" LINES_REPLAY_HANDLER_ROOT="$tree" \
+      LINES_REPLAY_RESULT="$result" LINES_REPLAY_HANDLER_ROOT="$tree" LINES_REPLAY_WRITE_ROWS="${LINES_REPLAY_WRITE_ROWS:-}" \
       npx vitest run __tests__/integration/lines-replay-route.realdb.test.ts) > "$scratch/route-$commit-$tag.log" 2>&1
   rc=$?
   echo "$commit $tag exit $rc (result $result, log $scratch/route-$commit-$tag.log)"

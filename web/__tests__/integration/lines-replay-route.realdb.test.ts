@@ -14,7 +14,7 @@ import path from "node:path";
 import pg from "pg";
 import { describe, expect, it, vi } from "vitest";
 import {
-  COUNTED_TABLES, RECEIPT_KEYS, checkRequirements, countsSql, createNetworkDeniedFetch, diffCounts, keyedCountsSql, loadBatch1Items, loadRouteInputs,
+  COUNTED_TABLES, RECEIPT_KEYS, VOLATILE_COLUMNS_SQL, checkRequirements, countsSql, digestAfterSql, digestBeforeSql, createNetworkDeniedFetch, diffCounts, keyedCountsSql, loadBatch1Items, loadRouteInputs,
   loadRowsSql, mockResponse, newJwtSecret, postgrestSettings, refusal, replayRequest, routeStubs, selftestInputs, sha256File,
   signJwt, startPostgrest, startRestProxy, scopeFlags, ROUTE_FLAG_NAMES, type Batch1Item, type RestRequest,
 } from "./linesReplayRoute/harness";
@@ -429,6 +429,10 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
         throw new Error(result.refusal);
       }
 
+      // Content of what the handlers write, for comparing two reads of the same data (L-38 equivalence).
+      const volatile = Object.fromEntries((await sql(client!, VOLATILE_COLUMNS_SQL)).map((r: any) => [r.table_name, r.cols]));
+      await sql(client!, digestBeforeSql(volatile));
+
       globalThis.fetch = denied.fetch;
       vi.useFakeTimers({ now: new Date(inputs!.frozen_now), toFake: ["Date"] });
       const handlers: Record<string, Handler> = {};
@@ -454,6 +458,8 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
       result.scope_flags = scopeFlags(restLog, inputs!);
       result.read_span_min = inputs!.read_span_min;
       result.counted_tables = COUNTED_TABLES;
+      result.write_digest = (await sql(client!, digestAfterSql(volatile, env.LINES_REPLAY_WRITE_ROWS === "1")))[0].digest;
+      result.write_digest_volatile_columns = volatile;
       save();
 
       expect(result.load_already_present).toEqual([]);

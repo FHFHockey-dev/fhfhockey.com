@@ -57,6 +57,8 @@ export type RouteInputs = {
   streams?: string[];
   /** What the read was scoped to (items' teams, dates, games, authors, players, post-time window), for scopeFlags. */
   scope?: Record<string, any>;
+  /** The L-38 read's tier (1: the items and the directory; 2: plus the reconciled games' claims; 3: plus PP carry-forward). */
+  tier?: number;
   read_span_min?: number;
 };
 
@@ -77,6 +79,7 @@ function readPart(file: string): any {
  * and each row set's row count equal to part 00's. Throws with every problem found.
  */
 export function loadRouteParts(dir: string): RouteInputs {
+  if (existsSync(partFile(dir, "R", 0))) return loadPrefilteredParts(dir);
   const problems: string[] = [];
   const streams: string[] = [];
   const rows: Record<string, Record<string, unknown>[]> = {};
@@ -130,6 +133,64 @@ export function loadRouteParts(dir: string): RouteInputs {
   return { frozen_now: [...t0s][0], commit: ROUTE_COMMIT, part_rows, caps: {}, rows, streams, scope, read_span_min: Math.round(span * 10) / 10 };
 }
 
+/**
+ * The L-38 read (READ-ROUTE-INPUTS.R.part-00.sql): one stream in tiers. Part 00 sizes every tier; parts 01..N are one tier's
+ * stream. The same checks as the groups, against that tier's head, plus: no stored payload may already contain a "$d" key
+ * (the transport's reference marker), and every encoded row is rebuilt and md5-checked when loaded (loadRowsSql).
+ */
+function loadPrefilteredParts(dir: string): RouteInputs {
+  const problems: string[] = [];
+  const rows: Record<string, Record<string, unknown>[]> = {};
+  const part_rows: Record<string, number> = {};
+  const m = readPart(partFile(dir, "R", 0));
+  const times = [Date.parse(m.at)];
+  if (m.group !== "R" || m.part !== 0 || m.ro !== "on" || m.commit !== ROUTE_COMMIT || !Array.isArray(m.tiers)) {
+    problems.push(`R: part 00 header wrong (group ${m.group}, part ${m.part}, ro ${m.ro}, commit ${m.commit}, tiers ${Array.isArray(m.tiers)})`);
+  }
+  if (m.dollar_d_rows !== 0) problems.push(`R: ${m.dollar_d_rows} stored payloads already contain a "$d" key; the transport cannot carry them`);
+  const f1 = partFile(dir, "R", 1);
+  const tier = existsSync(f1) ? readPart(f1).tier : undefined;
+  const head = (m.tiers ?? []).find((t: any) => t.tier === tier);
+  if (!head) problems.push(`R: part 01 ${existsSync(f1) ? `names tier ${tier}, which part 00 does not size` : "missing"}`);
+  const bodies: string[] = [];
+  for (let k = 1; head && k <= Number(head.of); k++) {
+    const fk = partFile(dir, "R", k);
+    if (!existsSync(fk)) { problems.push(`R: part ${k} of ${head.of} (tier ${tier}) missing`); continue; }
+    const p = readPart(fk);
+    times.push(Date.parse(p.at));
+    for (const key of ["group", "t0", "commit", "ro"]) if (p[key] !== m[key]) problems.push(`R: part ${k} ${key} ${JSON.stringify(p[key])} differs from part 00's ${JSON.stringify(m[key])}`);
+    for (const key of ["tier", "of", "stream_md5", "stream_chars"]) if (p[key] !== head[key]) problems.push(`R: part ${k} ${key} ${JSON.stringify(p[key])} differs from part 00's tier ${tier} ${JSON.stringify(head[key])}`);
+    if (p.part !== k || typeof p.body !== "string") { problems.push(`R: part ${k} carries part ${p.part} and ${typeof p.body === "string" ? "a" : "no"} body`); continue; }
+    if (createHash("md5").update(p.body, "utf8").digest("hex") !== p.md5) problems.push(`R: part ${k} md5(body) is not its md5: the saved copy is not what was read`);
+    bodies.push(p.body);
+  }
+  if (head && existsSync(partFile(dir, "R", Number(head.of) + 1))) problems.push(`R: a part beyond tier ${tier}'s ${head.of} is present`);
+  const stream = bodies.join("");
+  let scope: Record<string, any> = {};
+  if (head && bodies.length === Number(head.of)) {
+    if ([...stream].length !== head.stream_chars || createHash("md5").update(stream, "utf8").digest("hex") !== head.stream_md5) {
+      problems.push(`R: the joined parts are not part 00's tier ${tier} stream`);
+    } else {
+      const doc = JSON.parse(stream);
+      if (doc.tier !== tier) problems.push(`R: the stream says tier ${doc.tier}, its parts ${tier}`);
+      for (const s of doc.sets) {
+        const expected = (head.sets ?? []).find((x: any) => x.set === s.set)?.rows;
+        if (s.rows.length !== expected) problems.push(`R: set ${s.set} has ${s.rows.length} rows, part 00 says ${expected}`);
+        part_rows[s.set] = s.rows.length;
+        if (s.table === "_dict") continue;
+        rows[s.table] ??= [];
+        for (const r of s.rows) rows[s.table].push(Object.fromEntries(s.cols.map((c: string, i: number) => [c, r[i]])));
+      }
+      scope = { ...(doc.scope ?? {}), tier };
+    }
+  }
+  const span = (Math.max(...times) - Math.min(...times)) / 60_000;
+  if (span > MAX_READ_SPAN_MIN) problems.push(`the parts were read over ${span.toFixed(1)} min, more than ${MAX_READ_SPAN_MIN}`);
+  if (problems.length) throw new Error(`route inputs refused (${dir}):\n- ${problems.join("\n- ")}`);
+  for (const table of LOAD_ORDER) rows[table] ??= [];
+  return { frozen_now: m.t0, commit: ROUTE_COMMIT, part_rows, caps: {}, rows, streams: [stream], scope, tier, read_span_min: Math.round(span * 10) / 10 };
+}
+
 export function sha256File(file: string): string {
   return createHash("sha256").update(new Uint8Array(readFileSync(file))).digest("hex");
 }
@@ -140,8 +201,8 @@ export function sha256File(file: string): string {
  */
 export function loadRouteInputs(dir: string, opts: { allowSynthetic?: boolean; items?: Batch1Item[] } = {}): RouteInputs {
   const file = path.join(dir, ROUTE_INPUTS_FILE);
-  const parts = existsSync(partFile(dir, "A", 0));
-  if (!parts && !existsSync(file)) throw new Error(`route inputs missing: ${partFile(dir, "A", 0)} (or the synthetic ${file})`);
+  const parts = existsSync(partFile(dir, "A", 0)) || existsSync(partFile(dir, "R", 0));
+  if (!parts && !existsSync(file)) throw new Error(`route inputs missing: ${partFile(dir, "R", 0)} (or the L-36 ${partFile(dir, "A", 0)}, or the synthetic ${file})`);
   let inputs: RouteInputs;
   const problems: string[] = [];
   if (parts) {
@@ -561,16 +622,44 @@ export function loadRowsSql(inputs: RouteInputs): string {
   return `begin;
 set local session_replication_role = replica;
 create temp table _route_streams (ord int, doc json) on commit drop;
-create temp table _route_load_report (ord int, set_name text, tbl text, given int, inserted int, placeholders text[]) on commit drop;
+create temp table _route_load_report (ord int, set_name text, tbl text, given int, inserted int, placeholders text[], decoded int) on commit drop;
+create temp table _route_dict (k text primary key, v jsonb not null) on commit drop;
 insert into _route_streams values
 ${values.join(",\n")};
-do $load$
-declare s record; c record; cols text; fill jsonb; filled text[]; n bigint; k int := 0;
+-- The L-38 transport: {"$d": md5} stands for _route_dict's value under that md5, itself possibly holding references.
+insert into _route_dict select r.value->>0, (r.value->1)::jsonb
+  from _route_streams st, json_array_elements(st.doc->'sets') e, json_array_elements(e.value->'rows') r where e.value->>'table' = '_dict'
+  on conflict (k) do nothing;
+create function pg_temp.route_undict(j jsonb) returns jsonb language plpgsql as $undict$
+declare v jsonb;
 begin
-  for s in select e.value->>'set' as set_name, e.value->>'table' as tbl, e.value->'cols' as cols, e.value->'rows' as rows
+  if jsonb_typeof(j) = 'object' then
+    if j ? '$d' and (select count(*) from jsonb_object_keys(j)) = 1 then
+      select d.v into v from _route_dict d where d.k = j->>'$d';
+      if v is null then raise exception 'route transport: no dictionary entry %', j->>'$d'; end if;
+      return pg_temp.route_undict(v);
+    end if;
+    return (select coalesce(jsonb_object_agg(e.key, pg_temp.route_undict(e.value)), '{}'::jsonb) from jsonb_each(j) e);
+  elsif jsonb_typeof(j) = 'array' then
+    return (select coalesce(jsonb_agg(pg_temp.route_undict(e.value) order by e.n), '[]'::jsonb) from jsonb_array_elements(j) with ordinality e(value, n));
+  end if;
+  return j;
+end $undict$;
+do $load$
+declare s record; c record; cols text; fill jsonb; filled text[]; n bigint; k int := 0; bad bigint; pos int;
+begin
+  for s in select e.value->>'set' as set_name, e.value->>'table' as tbl, e.value->'cols' as cols, e.value->'rows' as rows, e.value->>'enc' as enc
              from _route_streams st, json_array_elements(st.doc->'sets') with ordinality e(value, ord)
+            where e.value->>'table' <> '_dict'
             order by array_position(array[${LOAD_ORDER.map((x) => `'${x}'`).join(", ")}], e.value->>'table'), st.ord, e.ord loop
     k := k + 1;
+    -- An encoded row carries md5(payload::text) of the stored row after its columns: the rebuilt payload must match it.
+    if s.enc is not null then
+      select i - 1 into pos from json_array_elements_text(s.cols) with ordinality h(name, i) where h.name = s.enc;
+      select count(*) into bad from json_array_elements(s.rows) r
+       where md5(pg_temp.route_undict((r.value->pos)::jsonb)::text) is distinct from r.value->>json_array_length(s.cols);
+      if pos is null or bad > 0 then raise exception 'route transport: % of % rows of % do not rebuild to their stored md5', bad, json_array_length(s.rows), s.set_name; end if;
+    end if;
     fill := '{}'; filled := '{}';
     for c in select a.attname, a.atttypid, format_type(a.atttypid, a.atttypmod) as typ, t.typtype, t.typcategory from pg_attribute a join pg_type t on t.oid = a.atttypid
               where a.attrelid = ('public.' || quote_ident(s.tbl))::regclass and a.attnum > 0 and not a.attisdropped and a.attnotnull
@@ -595,11 +684,12 @@ begin
     if cols is null then continue; end if;
     execute format('insert into public.%I (%s) overriding system value select %s from jsonb_populate_recordset(null::public.%I, $1) on conflict do nothing',
                    s.tbl, cols, cols, s.tbl)
-      using (select coalesce(jsonb_agg((select jsonb_object_agg(h.name, v.value::jsonb) from json_array_elements_text(s.cols) with ordinality h(name, i)
+      using (select coalesce(jsonb_agg((select jsonb_object_agg(h.name, case when h.name = s.enc then pg_temp.route_undict(v.value::jsonb) else v.value::jsonb end)
+                                        from json_array_elements_text(s.cols) with ordinality h(name, i)
                                         join json_array_elements(r.value) with ordinality v(value, i) using (i)) || fill), '[]')
                from json_array_elements(s.rows) r);
     get diagnostics n = row_count;
-    insert into _route_load_report values (k, s.set_name, s.tbl, json_array_length(s.rows), n, filled);
+    insert into _route_load_report values (k, s.set_name, s.tbl, json_array_length(s.rows), n, filled, case when s.enc is not null then json_array_length(s.rows) end);
   end loop;
   for c in select distinct r.tbl, a.attname, pg_get_serial_sequence('public.' || quote_ident(r.tbl), a.attname) as seq
              from _route_load_report r join pg_attribute a on a.attrelid = ('public.' || quote_ident(r.tbl))::regclass and a.attnum > 0 and not a.attisdropped
@@ -607,7 +697,8 @@ begin
     execute format('select setval(%L, greatest((select max(%I) from public.%I), 1))', c.seq, c.attname, c.tbl);
   end loop;
 end $load$;
-select coalesce(jsonb_agg(jsonb_build_object('set', set_name, 'table', tbl, 'given', given, 'inserted', inserted, 'placeholders', placeholders) order by ord), '[]') as load_report from _route_load_report;
+select coalesce(jsonb_agg(jsonb_build_object('set', set_name, 'table', tbl, 'given', given, 'inserted', inserted, 'placeholders', placeholders)
+  || case when decoded is not null then jsonb_build_object('decoded_md5_checked', decoded) else '{}' end order by ord), '[]') as load_report from _route_load_report;
 commit;`;
 }
 
@@ -623,9 +714,13 @@ export function scopeFlags(log: RestRequest[], inputs: RouteInputs): string[] {
   if (!scope) return [];
   const flags: string[] = [];
   const loaded = new Set<string>(LOAD_ORDER);
-  const players = new Set<number>((scope.item_players ?? []).map(Number));
+  // The L-36 groups name the item teams' players; the L-38 read names the players a text can name, and (tier 3) the
+  // in-game PP players whose every roster row it carries.
+  const players = new Set<number>((scope.item_players ?? scope.named_players ?? []).map(Number));
+  const carry = new Set<number>((scope.item_players ?? (scope.tier === 3 ? scope.carry_players : []) ?? []).map(Number));
+  const prefiltered = scope.named_players !== undefined;
   const teams = new Set<number>((scope.item_teams ?? []).map(Number));
-  const games = new Set<number>([...(scope.window_games ?? []), ...(scope.item_games ?? [])].map(Number));
+  const games = new Set<number>([...(scope.window_games ?? []), ...(scope.item_games ?? []), ...(scope.near ?? []).map((n: any) => n.game)].map(Number));
   const handles = new Set<string>((scope.handles ?? []).map((h: string) => h.toLowerCase()));
   const lo = Date.parse(scope.atw?.min_at ?? ""), hi = Date.parse(scope.atw?.max_at ?? "");
   const inList = (v: string | null) => (v?.match(/^in\.\((.*)\)$/)?.[1] ?? "").split(",").filter(Boolean).map((x) => x.replace(/^"|"$/g, ""));
@@ -658,7 +753,10 @@ export function scopeFlags(log: RestRequest[], inputs: RouteInputs): string[] {
       if (!games.has(id)) flag(`game ${id} is not in the read's games`);
     }
     if (table === "rosters" && !q.get("seasonId")) {
-      for (const id of inList(q.get("playerId")).map(Number)) if (!players.has(id)) flag(`player ${id}'s other seasons are not in the read`);
+      // processor.ts:74 selects seasonId and lines/identity.ts:24 drops every other season, so the L-38 read leaves them out;
+      // storage.ts:10 (carry-forward memberships) selects no season and keeps every row.
+      if (prefiltered && (q.get("select") ?? "").split(",").includes("seasonId")) continue;
+      for (const id of inList(q.get("playerId")).map(Number)) if (!carry.has(id)) flag(`player ${id}'s other seasons are not in the read`);
     }
   }
   return flags;
@@ -670,6 +768,30 @@ export const COUNTED_TABLES = [
   "line_claim_revisions", "line_claim_relations", "line_entry_revisions", "line_pp_decisions", "line_game_state_observations",
   "lines_ccc", "line_source_snapshots", "cron_job_audit",
 ] as const;
+
+/**
+ * What the handlers wrote, by content: the tables they write (plus the item event rows they update), each row as jsonb
+ * without the columns the database fills itself (defaults that read the clock, draw a UUID or a sequence, and updated_at),
+ * hashed. Taken before and after the run; the rows only in the second are the writes. Two runs on different reads of the
+ * same data wrote the same rows exactly when these lists are equal.
+ */
+export const DIGEST_TABLES = [...COUNTED_TABLES.filter((t) => t !== "cron_job_audit"), "lines_ccc_ifttt_events", "line_source_ifttt_events"] as const;
+export const VOLATILE_COLUMNS_SQL = `select table_name, coalesce(jsonb_agg(column_name order by column_name), '[]') as cols
+  from information_schema.columns where table_schema = 'public' and table_name in (${DIGEST_TABLES.map((t) => `'${t}'`).join(", ")})
+   and (column_default ~* '(now|clock_timestamp|statement_timestamp|transaction_timestamp|gen_random_uuid|uuid_generate_v4|nextval|random)\\(' or column_name = 'updated_at')
+ group by table_name`;
+function digestRowsSql(volatile: Record<string, string[]>): string {
+  return DIGEST_TABLES.map((t) => `select '${t}' as t, md5((to_jsonb(x) - array[${(volatile[t] ?? []).map((c) => `'${c}'`).join(", ")}]::text[])::text) as h, `
+    + `(to_jsonb(x) - array[${(volatile[t] ?? []).map((c) => `'${c}'`).join(", ")}]::text[]) as j from public.${t} x`).join("\nunion all ");
+}
+export function digestBeforeSql(volatile: Record<string, string[]>): string {
+  return `create temp table _write_digest_before as select t, h from (${digestRowsSql(volatile)}) q`;
+}
+export function digestAfterSql(volatile: Record<string, string[]>, withRows = false): string {
+  return `select coalesce(jsonb_object_agg(t, jsonb_build_object('rows', n, 'md5s', hs${withRows ? ", 'json', js" : ""})), '{}') as digest from (
+  select t, count(*) as n, jsonb_agg(h order by h) as hs, jsonb_agg(j order by h) as js from (${digestRowsSql(volatile)}) q
+   where (t, h) not in (select t, h from _write_digest_before) group by t) d`;
+}
 
 export function countsSql(): string {
   return `select jsonb_build_object(${COUNTED_TABLES.map((t) => `'${t}', (select count(*) from public.${t})`).join(", ")}) as counts`;

@@ -274,6 +274,79 @@ describe("route read parts (L-36)", () => {
   });
 });
 
+/** L-38 parts: one stream per tier, part 00 sizing every tier, parts 01..N of the tier that was fetched. */
+function writeTierParts(dir: string, opts: { tier?: number; pieces?: number; mutate?: (k: number, part: any) => void; dollar?: number } = {}) {
+  mkdirSync(dir, { recursive: true });
+  const md5 = (s: string) => createHash("md5").update(s, "utf8").digest("hex");
+  const tier = opts.tier ?? 2;
+  const docFor = (t: number) => JSON.stringify({ group: "R", tier: t, commit: "40e8ce1d9", t0: "2026-12-11T14:00:00+00:00",
+    scope: { item_teams: [901], named_players: [8470001], carry_players: [8470002], near: [{ team: 901, game: 2026099950, date: "2026-12-11" }] },
+    sets: [{ set: "ev_ccc", table: "lines_ccc_ifttt_events", cols: ["id", "tweet_id", "text"], rows: ITEMS.map((i) => [i.id, i.tweetId, "emoji 🏒"]) },
+      { set: "_dict", table: "_dict", cols: ["k", "v"], rows: t > 1 ? [["a".repeat(32), { kind: "pp" }]] : [] },
+      { set: "claims", table: "line_claim_revisions", cols: ["claim_id", "payload"], enc: "payload", rows: t > 1 ? [["c1", { $d: "a".repeat(32) }, "f".repeat(32)]] : [] }] });
+  const heads = [1, 2, 3].map((t) => {
+    const s = docFor(t), n = opts.pieces ?? 3;
+    const doc = JSON.parse(s);
+    return { tier: t, of: n, stream_chars: [...s].length, stream_md5: md5(s), s,
+      sets: doc.sets.map((x: any) => ({ set: x.set, rows: x.rows.length })) };
+  });
+  const common = { group: "R", commit: "40e8ce1d9", t0: "2026-12-11T14:00:00+00:00", ro: "on" };
+  const write = (k: number, part: any) => { opts.mutate?.(k, part); writeFileSync(path.join(dir, `READ-ROUTE-INPUTS.R.part-${String(k).padStart(2, "0")}.json`), JSON.stringify([{ route_read: part }])); };
+  write(0, { ...common, part: 0, at: "2026-12-11T14:05:00+00:00", dollar_d_rows: opts.dollar ?? 0, tiers: heads.map(({ s, ...h }) => h) });
+  const h = heads[tier - 1]!, size = Math.ceil(h.s.length / h.of);
+  for (let k = 1; k <= h.of; k++) {
+    const body = h.s.slice((k - 1) * size, k * size);
+    write(k, { ...common, part: k, tier, of: h.of, stream_chars: h.stream_chars, stream_md5: h.stream_md5, at: "2026-12-11T14:06:00+00:00", body, md5: md5(body) });
+  }
+  return dir;
+}
+
+describe("route read parts (L-38 tiers)", () => {
+  it("joins one tier's parts against part 00's head for that tier and loads the dictionary separately", () => {
+    const inputs = loadRouteInputs(writeTierParts(path.join(scratch, "tier-ok")), { items: ITEMS });
+    expect(inputs.tier).toBe(2);
+    expect(inputs.frozen_now).toBe("2026-12-11T14:00:00+00:00");
+    expect(inputs.streams).toHaveLength(1);
+    expect(inputs.rows.lines_ccc_ifttt_events).toHaveLength(5);
+    expect(inputs.rows.line_claim_revisions).toHaveLength(1);
+    expect(inputs.rows._dict).toBeUndefined();
+    expect(inputs.part_rows).toMatchObject({ _dict: 1, claims: 1 });
+    const sql = loadRowsSql(inputs);
+    expect(sql).toContain("create function pg_temp.route_undict(j jsonb)");
+    expect(sql).toContain("where e.value->>'table' <> '_dict'");
+    expect(sql).toMatch(/do not rebuild to their stored md5/);
+  });
+
+  it("refuses a part of another tier, a part beyond the tier, a changed copy, and payloads already holding \"$d\"", () => {
+    const refusalOf = (dir: string) => { try { loadRouteInputs(dir, { items: ITEMS }); return ""; } catch (e: any) { return e.message; } };
+    expect(refusalOf(writeTierParts(path.join(scratch, "tier-mixed"), { mutate: (k, p) => { if (k === 2) p.tier = 3; } })))
+      .toMatch(/R: part 2 tier 3 differs from part 00's tier 2/);
+    const extra = writeTierParts(path.join(scratch, "tier-extra"), { tier: 1 });
+    writeFileSync(path.join(extra, "READ-ROUTE-INPUTS.R.part-04.json"), "[]");
+    expect(refusalOf(extra)).toMatch(/R: a part beyond tier 1's 3 is present/);
+    expect(refusalOf(writeTierParts(path.join(scratch, "tier-edit"), { mutate: (k, p) => { if (k === 1) p.body = "x" + p.body.slice(1); } })))
+      .toMatch(/R: part 1 md5\(body\) is not its md5/);
+    expect(refusalOf(writeTierParts(path.join(scratch, "tier-dollar"), { dollar: 2 }))).toMatch(/2 stored payloads already contain a "\$d" key/);
+    expect(refusalOf(writeTierParts(path.join(scratch, "tier-none"), { mutate: (k, p) => { if (k === 0) p.tiers = []; } })))
+      .toMatch(/R: part 01 names tier 2, which part 00 does not size/);
+  });
+
+  it("scopes the L-38 read's players: named players for history, carry players' other seasons only in tier 3", () => {
+    const log: RestRequest[] = [
+      { method: "GET", path: "/tweet_player_events?select=availability&player_id=eq.8470001&published_at=lt.2026-12-06T01:00:00Z" },
+      { method: "GET", path: "/rosters?select=playerId,teamId,seasonId,created_at,ended_at&playerId=in.(8470001,8479999)" },
+      { method: "GET", path: "/rosters?select=playerId,teamId,created_at,ended_at&playerId=in.(8470002)" },
+      { method: "GET", path: "/line_game_state_observations?select=payload&game_id=eq.2026099950" },
+    ];
+    const at = (tier: number) => {
+      const inputs = loadRouteInputs(writeTierParts(path.join(scratch, `tier-scope-${tier}`), { tier }), { items: ITEMS });
+      return scopeFlags(log, { ...inputs, scope: { ...inputs.scope, atw: { min_at: "2026-12-05T00:00:00Z", max_at: "2026-12-07T00:00:00Z" } } });
+    };
+    expect(at(3)).toEqual([]);
+    expect(at(2)).toEqual([expect.stringMatching(/player 8470002's other seasons are not in the read/)]);
+  });
+});
+
 describe("loader and request shaping", () => {
   it("loads only present columns, in foreign-key order, and reports per table", () => {
     const sql = loadRowsSql(loadRouteInputs(SYNTHETIC, { allowSynthetic: true }));
