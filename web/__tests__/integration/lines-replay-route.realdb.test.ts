@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   COUNTED_TABLES, RECEIPT_KEYS, VOLATILE_COLUMNS_SQL, checkRequirements, countsSql, digestAfterSql, digestBeforeSql, createNetworkDeniedFetch, diffCounts, keyedCountsSql, loadBatch1Items, loadRouteInputs,
   loadRowsSql, mockResponse, newJwtSecret, postgrestSettings, refusal, replayRequest, routeStubs, selftestInputs, sha256File,
-  signJwt, startPostgrest, startRestProxy, scopeFlags, columnFlags, carryProof, ROUTE_FLAG_NAMES, type Batch1Item, type RestRequest,
+  signJwt, startPostgrest, startRestProxy, scopeFlags, columnFlags, carryProof, itemReach, ROUTE_FLAG_NAMES, type Batch1Item, type RestRequest,
 } from "./linesReplayRoute/harness";
 
 const OPT_IN = process.env.LINES_REPLAY_ROUTE === "1";
@@ -480,10 +480,47 @@ describe.skipIf(!OPT_IN)("Lines BATCH-1 route harness (real handlers, real datab
         result.carry_proof = carryProof({ mod, claims, games, decisions, anchors: inputs!.scope!.carry, lastTick });
         result.carry_unproven = result.carry_proof.filter((x: any) => !x.proven).length;
       }
+      // L-43: recompute every game the items' teams reconcile at the last tick with and without the claims the items stored.
+      // LINES_REPLAY_REACH_EXTRA (scratch proofs only) names more claim ids to treat as the items' own.
+      {
+        const mod = await import(path.join(HANDLER_ROOT, "lib", "lines", "reconcile.ts")) as any;
+        const teams = [...new Set(items.map((i) => i.team))];
+        const lastTick = new Date(Date.parse(inputs!.frozen_now) + Math.max(ran.length - 1, 0) * 60_000).toISOString();
+        const day = (offset: number) => new Date(Date.parse(lastTick) + offset * 86_400_000).toISOString().slice(0, 10);
+        const claimRows = await sql(client!, `select payload, interpreted_at >= $3::timestamptz as by_item from public.line_claim_revisions
+          where team_id = any($1::int[]) and interpreted_at <= $2::timestamptz and interpreted_at >= $4::date`, [teams, lastTick, inputs!.frozen_now, day(-21)]);
+        const itemClaimIds = new Set<string>(claimRows.filter((r: any) => r.by_item).map((r: any) => r.payload.id));
+        if (env.LINES_REPLAY_REACH_EXTRA) for (const id of JSON.parse(readFileSync(env.LINES_REPLAY_REACH_EXTRA, "utf8"))) itemClaimIds.add(id);
+        const games = (await sql(client!, `select id, date::text as date, "startTime" as start, "homeTeamId" as home, "awayTeamId" as away from public.games
+          where ("homeTeamId" = any($1::int[]) or "awayTeamId" = any($1::int[])) and date between $2::date and $3::date`, [teams, day(-21), day(3)])).map((g: any) => {
+          const start = g.start ? new Date(g.start).toISOString() : null;
+          return { id: Number(g.id), date: g.date, homeTeamId: Number(g.home), awayTeamId: Number(g.away), homeAbbreviation: String(g.home), awayAbbreviation: String(g.away),
+            scheduledStart: start, phase: "unknown", actualStart: null, observedAt: null, stateSource: null, scheduleIdentity: `${g.id}:${start ?? g.date}:OK`, replacesGameId: null };
+        });
+        const near = (g: any) => Math.abs(Date.parse(`${g.date}T12:00:00Z`) - Date.parse(lastTick)) < 2 * 86_400_000;
+        const targets = teams.flatMap((teamId) => games.filter((g: any) => near(g) && [g.homeTeamId, g.awayTeamId].includes(teamId)).map((g: any) => ({ teamId, gameId: g.id })));
+        const entryPrev = new Map<string, any>((await sql(client!, `select distinct on (game_id, team_id) game_id, team_id, payload from public.line_entry_revisions
+          where created_at < $1::timestamptz order by game_id, team_id, revision desc`, [inputs!.frozen_now])).map((r: any) => [`${r.game_id}:${r.team_id}`, r.payload]));
+        const ppPrev = new Map<string, any[]>();
+        for (const r of await sql(client!, `select distinct on (game_id, team_id, unit_number) game_id, team_id, payload from public.line_pp_decisions
+          where decided_at < $1::timestamptz order by game_id, team_id, unit_number, revision desc`, [inputs!.frozen_now])) {
+          const key = `${r.game_id}:${r.team_id}`;
+          ppPrev.set(key, [...ppPrev.get(key) ?? [], r.payload]);
+        }
+        const claims = claimRows.map((r: any) => r.payload);
+        const own = claims.filter((c: any) => itemClaimIds.has(c.id));
+        result.item_claims = { total: own.length, bound: own.filter((c: any) => c.binding?.status === "bound").length,
+          eligible: own.filter((c: any) => mod.eligibleClaim(c)).map((c: any) => ({ id: c.id, teamId: c.teamId, gameId: c.gameId, kind: c.kind, phase: c.phase, situation: c.unit?.situation ?? null })) };
+        result.item_reach_clock = lastTick;
+        result.item_reach_targets = targets;
+        result.item_reach = itemReach({ mod, claims, itemClaimIds, games, targets, previous: { entry: entryPrev, pp: ppPrev }, now: lastTick,
+          carryForward: String(flags.values.LINES_PP_CARRY_FORWARD_ENABLED ?? "").toLowerCase() === "true" });
+      }
       save();
 
       expect(result.load_already_present).toEqual([]);
       expect(result.scope_flags).toEqual([]);
+      expect(result.item_reach).toEqual([]);
       expect(Object.keys(simulation).sort()).toEqual(items.map((i) => i.tweetId).sort());
       expect(denied.denied).toEqual([]);
       for (const item of result.items) expect(item.receipt_vs_handler).toEqual([]);

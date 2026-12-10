@@ -10,6 +10,7 @@ import {
   PINNED_POSTGREST_SHA256, ROUTE_FLAG_NAMES, ROUTE_INPUTS_FILE, checkRequirements, unsettledFlags, createNetworkDeniedFetch, diffCounts, loadBatch1Items,
   columnFlags, loadRouteInputs, loadRowsSql, postgrestSettings, refusal, replayRequest, routeStubs, scopeFlags, selectColumns, selftestInputs, signJwt, startRestProxy,
   streamFromRows, type Batch1Item, type RestRequest,
+  itemReach,
 } from "./harness";
 
 const SYNTHETIC = path.join(__dirname, "fixtures", "synthetic-route-inputs");
@@ -388,5 +389,38 @@ describe("loader and request shaping", () => {
     expect(req.query).toEqual({ limit: "1", reprocess: "true", tweetId: "1000000000000000101", sourceKey: "cccmiddleton", sourceGroup: "ccc", date: "2026-12-06" });
     expect(req.headers.authorization).toBe("Bearer local");
     expect(diffCounts({ tweet_projection_reports: 2 }, { tweet_projection_reports: 3 }).tweet_projection_reports).toBe(1);
+  });
+});
+
+describe("item reach (L-43)", () => {
+  // A stand-in for the deployed reconcilers: the entry lists the game's own entry claims; PP unit 1 carries the newest
+  // in-game PP claim from any earlier game, unit 2 is always empty.
+  const mod = {
+    reconcileEntry: ({ game, claims }: any) => ({ id: "e", revision: 2, status: "expected", units: claims.filter((c: any) => c.kind === "entry" && c.gameId === game.id).map((c: any) => c.id) }),
+    reconcilePP: ({ game, claims }: any) => {
+      const carried = claims.filter((c: any) => c.kind === "pp" && c.phase === "in_game" && c.gameId !== game.id).sort((a: any, b: any) => b.at - a.at)[0];
+      return [{ id: "p1", decidedAt: "now", reason: carried ? "Carried" : "None", selection: carried ? { unit: { players: carried.players.map((playerId: number) => ({ playerId })) } } : null },
+        { id: "p2", reason: "None", selection: null }];
+    },
+  };
+  const games = [{ id: 5, date: "2026-11-30", homeTeamId: 1, awayTeamId: 2 }, { id: 10, date: "2026-12-09", homeTeamId: 1, awayTeamId: 3 }];
+  const old = { id: "old", teamId: 1, gameId: 4, kind: "pp", phase: "in_game", at: 1, players: [1, 2, 3, 4, 5] };
+  const lines = { id: "lines", teamId: 1, gameId: 5, kind: "entry", phase: "pregame", at: 2 };
+  const pp = { id: "pp", teamId: 1, gameId: 5, kind: "pp", phase: "in_game", at: 3, players: [6, 7, 8, 9, 10] };
+  const run = (claims: any[], targets = [{ teamId: 1, gameId: 10 }]) => itemReach({ mod, claims, itemClaimIds: new Set(["lines", "pp"]), games, targets,
+    previous: { entry: new Map(), pp: new Map() }, now: "2026-12-09T13:05:00Z", carryForward: true });
+
+  it("is empty when the items' claims change nothing in the reconciled game (lines bound to their own game)", () => {
+    expect(run([old, lines])).toEqual([]);
+  });
+
+  it("names the game, table and unit an item claim reaches, with both outcomes", () => {
+    expect(run([old, lines, pp])).toEqual([{ teamId: 1, gameId: 10, table: "line_pp_decisions", unit: 1,
+      with: { reason: "Carried", status: null, endReason: null, players: [6, 7, 8, 9, 10], units: null },
+      without: { reason: "Carried", status: null, endReason: null, players: [1, 2, 3, 4, 5], units: null } }]);
+  });
+
+  it("flags a reconciled game it cannot load instead of passing it", () => {
+    expect(run([old], [{ teamId: 1, gameId: 99 }])).toEqual([{ teamId: 1, gameId: 99, table: "games", unit: null, why: "the reconciled game is not loaded" }]);
   });
 });

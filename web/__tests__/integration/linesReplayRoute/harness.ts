@@ -876,6 +876,45 @@ export function carryProof(args: { mod: CarryModule; claims: any[]; games: { id:
   });
 }
 
+type ReachModule = { reconcileEntry: (args: any) => any; reconcilePP: (args: any) => any[] };
+const decisionBody = (x: any) => {
+  if (!x) return null;
+  const { id, revision, previousId, replacesId, createdAt, decidedAt, ...rest } = x;
+  return rest;
+};
+const reachSummary = (x: any) => x && ({ reason: x.reason ?? null, status: x.status ?? null, endReason: x.endReason?.kind ?? null,
+  players: x.selection?.unit?.players?.map((p: any) => p.playerId) ?? null, units: Array.isArray(x.units) ? x.units.length : null });
+
+/**
+ * L-43: what the items' own claims change in the games a run reconciles. Each (game, team) is recomputed with the deployed
+ * reconcileEntry and reconcilePP at one clock, once with every loaded claim and once without the claims the items stored;
+ * games, previous decisions and flags are the same on both sides, so any difference is the items reaching that game
+ * (a carried PP unit, an absence ending one, a stale end reason, a practice note, or an entry).
+ */
+export function itemReach(args: { mod: ReachModule; claims: any[]; itemClaimIds: Set<string>; games: any[]; targets: { teamId: number; gameId: number }[];
+  previous: { entry: Map<string, any>; pp: Map<string, any[]> }; now: string; carryForward: boolean }) {
+  const games = new Map(args.games.map((g) => [g.id, g]));
+  const out: any[] = [];
+  for (const t of args.targets) {
+    const game = games.get(t.gameId);
+    if (!game) { out.push({ ...t, table: "games", unit: null, why: "the reconciled game is not loaded" }); continue; }
+    const key = `${t.gameId}:${t.teamId}`;
+    const all = args.claims.filter((c) => c.teamId === t.teamId);
+    const without = all.filter((c) => !args.itemClaimIds.has(c.id));
+    const base = { game, teamId: t.teamId, now: args.now };
+    const entry = (claims: any[]) => args.mod.reconcileEntry({ ...base, claims, previous: args.previous.entry.get(key) ?? null });
+    const e1 = entry(all), e0 = entry(without);
+    if (JSON.stringify(decisionBody(e1)) !== JSON.stringify(decisionBody(e0)))
+      out.push({ ...t, table: "line_entry_revisions", unit: null, with: reachSummary(e1), without: reachSummary(e0) });
+    const pp = (claims: any[]) => args.mod.reconcilePP({ ...base, claims, games: args.games.filter((g) => [g.homeTeamId, g.awayTeamId].includes(t.teamId)),
+      previous: args.previous.pp.get(key) ?? [], carryForward: args.carryForward, memberships: [] });
+    const p1 = pp(all), p0 = pp(without);
+    for (const n of [0, 1]) if (JSON.stringify(decisionBody(p1[n])) !== JSON.stringify(decisionBody(p0[n])))
+      out.push({ ...t, table: "line_pp_decisions", unit: n + 1, with: reachSummary(p1[n]), without: reachSummary(p0[n]) });
+  }
+  return out;
+}
+
 /** Tables whose per-item row counts the harness compares (the receipt's keys plus the job and event tables). */
 export const COUNTED_TABLES = [
   "tweet_projection_reports", "tweet_player_events", "lineup_unresolved_player_names", "line_source_captures",
