@@ -1,0 +1,8 @@
+# K-70 item 2: publish_ranking_pair local timing (successful publishes only: statements that start 'select public.publish_ranking_pair')
+# Harness: rebaseline/harness-dec04 rankings_atomic_pair.sh (796 skaters x 17 metrics x 4 windows = 54,128 rows + 796 composites per date), log_min_duration_statement=0.
+pg15 two-date table: 69.911 ms 70.827 ms 
+pg15 +60 earlier dates (3,247,680 ranking rows, 47,760 composites; analyzed): 77.526 ms 76.469 ms
+pg17 two-date table: 63.026 ms 81.943 ms 
+pg17 +60 earlier dates (3,247,680 ranking rows, 47,760 composites; analyzed): 70.683 ms 71.287 ms
+# Projection: x34 and x116 (AR1-RUNTIME's readiness calibration; publish reads freshly written, cached rows, so x116 is a ceiling, not an estimate).
+# Range 63-82 ms -> x34: 2.1-2.8 s; x116: 7.3-9.5 s, against the authenticator's 8 s.

@@ -1,0 +1,7 @@
+regenerates byte for byte
+ok  one-string submission: TRANSPORT_OK, whole text exact (75103 B)
+ok  psql -f (statements split): TRANSPORT_OK, whole text reported as re-framed
+ok  one byte changed in the carried APPLY-V6: TRANSPORT_ALTERED
+ok  blank lines collapsed by a sender: TRANSPORT_ALTERED
+ok  empty result: MALFORMED
+probe75 test passed on PostgreSQL 17.11.

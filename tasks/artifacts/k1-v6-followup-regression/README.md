@@ -46,6 +46,11 @@ See `V6-DECISION-NOTES.md`.
   - It keeps the sealed psql kit's seven statements byte for byte, with a 115 s echo check, and `check_gr2c.py` runs `check_gr1`'s gate.
   - Proof: `gr2c-pg15/17.txt` PASS, value for value equal to the kit.
 - **`ar4split/SATURDAY-A-R4-RUN-SHEET.md`:** Saturday's rows: G-R2, then at most 3 PRE+REC pairs, then a RECORDED readback at least 60 s after REC before A-R5. The timing probe is `INPUT-CHECK-TIMING-2026-12-11.sql`.
+- **`k70/`: K-70.** The answer is `K70-ANSWER.md`.
+  - `k70-test.sh`: the Lines */25 job against v6's guard, and the hold (PG15/17).
+  - `b2pp/`: b″ forms that give `publish_ranking_pair` its own 60 s, with `b2pp-test.sh`.
+  - `probe75/`: the 75 KB read-only transport probe and its checker.
+  - `fallback/`: APPLY-V6 sent by psql at TJ's terminal, then VERIFIED.
 - **K-66:**
   - **`ar3a-pgnet/`:** A-R3a sent through pg_net with Vault's cron_secret: the send, readback and facts forms, their checkers, and the stand-in rehearsal (`ar3a-test.sh`, PG15/17).
   - **`ar3c-slack/`:** the proof that the D*+2 rule does not bind A-R3c's rebuilds, and the slack and privacy note.

@@ -1,0 +1,11 @@
+{
+ "apply_bytes": 71438,
+ "apply_md5": "759262ac7854934df43cf1da95219dd9",
+ "apply_note": "literal a = LF + APPLY-V6 (71,436 B, sha256 e2a30bb4) + LF; md5 of APPLY-V6 alone: 4b17d12131ca29f42cdd8bf01c54422a",
+ "form_bytes": 75103,
+ "form_sha256": "d48004a0202c3cd767dfa0407b3dc36daa18fe6501678eeaa044a1e99254f4b9",
+ "pad_bytes": 2864,
+ "pad_md5": "fb00fb0a7f6f7e243b09d0e3372bbba3",
+ "query_bytes": 75103,
+ "query_md5": "c228919749aa2fc13f17d336260a9048"
+}

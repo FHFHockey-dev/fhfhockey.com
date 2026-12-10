@@ -1,0 +1,10 @@
+ok  G-R2 connector form at D* Dec 10 on the ready/clean fixture: readiness ready, inputs clean, the fingerprint PRE is given; two line rows per game added: check_gr2c says GO exit 0
+ok  K70-1a: a Lines up_to_date audit between PRE and REC: REC refused (inputs_moved), readback RERUN_PRE, nothing recorded
+ok  K70-1b: a fresh PRE/REC pair then records; the snapshot is served
+ok  K70-2: a Lines up_to_date audit after REC: snapshot MISS; the live readiness and input check equal the snapshot byte for byte (md5 26f7bcfe1e43); input check: clean [] 50c5da212bde
+ok  K70-3: one failed unnamed Lines audit at the floor + 1 h (before D*): input check inconclusive [provider_audit_names_no_input], G-R2c HOLD; it stays until the floor moves past it (a later rebuild of every consumed row)
+ok  K70-3b: a later up_to_date audit does not clear it: inconclusive ["provider_audit_names_no_input"] 50c5da212bde
+ok  K70-4a: running -> blocked (input_check_unavailable): no hold (v6), hold_open false
+ok  K70-4b: running -> blocked (inconclusive_inputs): a hold, hold_open true (terminal for Dec 10 until a new G-R2 and A-R4)
+ok  K70 reproductions done
+K-70 reproductions passed on PostgreSQL 15.
