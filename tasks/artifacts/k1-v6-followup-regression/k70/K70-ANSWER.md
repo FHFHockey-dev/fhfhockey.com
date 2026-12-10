@@ -1,6 +1,6 @@
 # K-70: the Lines */25 job and v6's guard, the publish cap, and a 75 KB transport probe
 
-K1, Thu 2026-12-10, 00:50–01:40Z (`date -u`). The second commit adds K70-5 and the b″-with-v6 cases. Everything here is offline: disposable PostgreSQL 15.19 and 17.11 over a Unix socket. No production reads, no connector, nothing sent.
+K1, Thu 2026-12-10, 00:50–01:20Z (`date -u`). The second commit adds K70-5 and the b″-with-v6 cases. Everything here is offline: disposable PostgreSQL 15.19 and 17.11 over a Unix socket. No production reads, no connector, nothing sent.
 
 ## (1) Reproductions, then recommendation: (b), keep v6
 
