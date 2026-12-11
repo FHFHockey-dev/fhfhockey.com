@@ -330,6 +330,10 @@ describe("entityMetricRankingReader", () => {
         (await buildEntityMetricRankingSurfaces(seasonRequest(window), [metric])).get(metric)?.meta.snapshotDate;
 
       it("reads all four windows and the season composite through catch-up, failure and rollback", async () => {
+        const { createFakeSupabase } = await import("./__acceptance__/fakeSupabase");
+        supabaseMock.rpc.mockImplementation((name, args) => createFakeSupabase({
+          tables: { ranking_publications: scenario.markers ?? [] }, calls: [],
+        }).rpc(name, args));
         const { default: matrix } = await import("../../pages/api/v1/contextual-rankings/matrix");
         const { default: comparison } = await import("../../pages/api/v1/contextual-rankings/comparison");
         const { clearPlayerMatrixSurfaceCachesForTests } = await import("./playerMatrix");

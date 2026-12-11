@@ -21,6 +21,10 @@ vi.mock("./entityMetricRankingReader", () => ({
 vi.mock("lib/supabase/server", () => ({
   default: {
     from: supabaseFromMock,
+    rpc: (name: string, { p_through }: { p_through: string }) => {
+      if (name !== "latest_ranking_publication_cutoff") throw new Error(`Unexpected RPC: ${name}`);
+      return { data: p_through, error: null };
+    },
   },
 }));
 

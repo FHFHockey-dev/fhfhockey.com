@@ -2,8 +2,13 @@
 // population), F13 (derived peer pools) and F14 (one-build snapshot). Only the
 // data layer (Supabase) is faked.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import PlayerMatrixTable from "components/Rankings/PlayerMatrixTable";
+import PlayerSnapshotPanel from "components/Rankings/PlayerSnapshotPanel";
+import ComparisonSummaryPanel from "components/Rankings/ComparisonSummaryPanel";
 import { seedDailyRankingInput } from "./dailyRankingInput";
-import { failClosedFetch, type FakeDb } from "./fakeSupabase";
+import { completeRankingMarkers, failClosedFetch, type FakeDb } from "./fakeSupabase";
 
 const db = vi.hoisted(() => ({ tables: {}, calls: [] }) as FakeDb);
 vi.mock("lib/supabase/server", async () => {
@@ -186,8 +191,7 @@ describe("Chef live finding 2: team filter (F13)", () => {
         position_group: id === 6 ? "defense" : "forward",
         deployment_bucket: id === 1 || id === 4 ? "L1" : "L2",
       })),
-      // No completion markers yet: the reader keeps the #449 date match.
-      ranking_publications: [],
+      ranking_publications: completeRankingMarkers(SEASON, SNAPSHOT, ids.length),
       skater_composite_ratings: ids.map((id) => compositeRow(id, 100 - id)),
       // The rolling fallback is a day newer than the durable publication.
       rolling_player_game_metrics: ids.map((id) => ({
@@ -401,5 +405,132 @@ describe("Daily 5v5 Rankings and composites", () => {
     await read(dateA, scoresA);
     expect((await publishSkaterCompositeRatingRows(serverSupabase, b.composites)).status).toBe("complete");
     await read(dateB, scoresB);
+  });
+});
+
+describe("Published composites on rolling Rankings views", () => {
+  it("hides the 796 staged rows in the matrix, PP1, snapshot and comparison until the full pair publishes", async () => {
+    const { default: matrixApi } = await import("../../../pages/api/v1/contextual-rankings/matrix");
+    const { default: snapshotApi } = await import("../../../pages/api/v1/contextual-rankings/snapshot");
+    const { default: comparisonApi } = await import("../../../pages/api/v1/contextual-rankings/comparison");
+    const previous = "2026-12-05";
+    const staged = "2026-12-06";
+    vi.setSystemTime(new Date("2026-12-07T12:00:00Z"));
+    // Same IDs, season/0, pool keys and staged MCM as fx_write_composite in the atomic-pair rehearsal.
+    const ids = Array.from({ length: 796 }, (_, i) => 8470001 + i);
+    const first = ids[0], last = ids[ids.length - 1];
+    const oldMarkers = completeRankingMarkers(SEASON, previous, ids.length);
+    const newMarkers = completeRankingMarkers(SEASON, staged, ids.length);
+    db.tables = {
+      ranking_publications: oldMarkers,
+      skater_composite_ratings: [previous, staged].flatMap(date => ids.map(id => ({
+        ...compositeRow(id, date === staged ? 50 : id === last ? 90 : 30), snapshot_date: date,
+      }))),
+      entity_metric_rankings: [],
+      games: [{ date: staged, seasonId: SEASON }],
+      rolling_player_game_metrics: ids.map(id => ({
+        ...rollingRow(id, staged, "5v5"), points_avg_season: 1, pp_unit: id === first || id === last ? 1 : 2,
+      })),
+      rolling_player_metric_support_payloads: [], players: players(ids), teams: [{ id: 22, abbreviation: "EDM" }],
+    };
+    const base = { entity: "skaters", season: String(SEASON), window: "season", strength: "5v5",
+      ranking_source: "fallback", sort_metric: "mcm_score", min_gp: "1", min_toi: "300", page_size: "10" };
+    const pp1 = { deployment: "PP1", ranking_source: "entity_metric_rankings" };
+    const read = async (handler: typeof matrixApi, params: Record<string, string>) => {
+      const res = { status: vi.fn().mockReturnThis(), json: vi.fn(), setHeader: vi.fn() };
+      await handler({ method: "GET", query: { ...base, ...params } } as any, res as any);
+      expect(res.status).toHaveBeenCalledWith(200);
+      return res.json.mock.calls[0][0];
+    };
+    const verifyViews = async (date: string, leader: number, score: number) => {
+      vi.setSystemTime(Date.now() + 31_000);
+      const league = await read(matrixApi, {});
+      expect(league.rows[0]).toMatchObject({ entity: { id: leader }, sort: { score }, composite: { snapshotDate: date } });
+      expect(league.meta).toMatchObject({ snapshotDate: date, latestAvailableSnapshotDate: staged,
+        totalRankedRows: 796, sortMetricAvailableRowCount: 796 });
+      // PP1 has no durable rows. It must use the marked league scores in its own rolling cohort.
+      const unit = await read(matrixApi, pp1);
+      expect(unit.meta).toMatchObject({ totalRankedRows: 2, rankingSource: "fallback_rolling_player_game_metrics" });
+      expect(unit.rows[0].entity.id).toBe(leader);
+      const snapshot = await read(snapshotApi, { ...pp1, player_id: String(last) });
+      const comparison = await read(comparisonApi, { ...pp1, player_ids: [first, last].join(",") });
+      expect(snapshot.status).toBe("available");
+      expect(comparison.status).toBe("available");
+      expect(snapshot.source.snapshotDate).toBe(date);
+      expect(comparison.source.snapshotDate).toBe(date);
+      const visible = [...league.rows, ...unit.rows, snapshot.row, ...comparison.subjects.map((s: { row: unknown }) => s.row)];
+      for (const row of visible) {
+        expect(row.composite).toMatchObject({ snapshotDate: date, peerGroupKey: "all_skaters" });
+        expect(row.metrics.mcm_score).toMatchObject({ snapshotDate: date, rawValue: row.composite.mcmScore });
+      }
+      const table = document.createElement("div");
+      table.innerHTML = renderToStaticMarkup(createElement(PlayerMatrixTable, {
+        payload: unit, isLoading: false, selectedPlayerId: last, displayMode: "metric_value",
+        onSelectPlayer: vi.fn(), onSortMetric: vi.fn(), onPageChange: vi.fn(), onPageSizeChange: vi.fn(),
+      }));
+      const top = table.querySelector("tbody tr");
+      expect(top?.querySelector("button")?.getAttribute("aria-label")).toBe(`Select Skater ${leader}`);
+      expect(top?.querySelector('[aria-label^="MCM Score value "]')?.textContent).toBe(unit.rows[0].metrics.mcm_score.formattedValue);
+      expect(renderToStaticMarkup(createElement(PlayerSnapshotPanel, {
+        payload: unit, selectedPlayerId: last, snapshotRow: snapshot.row,
+      }))).toContain(`Snapshot ${date}.`);
+      expect(renderToStaticMarkup(createElement(ComparisonSummaryPanel, { payload: comparison, isLoading: false })))
+        .toContain(`<span>${date}</span>`);
+    };
+    expect(db.tables.skater_composite_ratings.filter(r => r.snapshot_date === staged)).toHaveLength(796);
+    db.tables.skater_composite_ratings.push({
+      ...compositeRow(first, 100), snapshot_date: staged, peer_group_type: "deployment", peer_group_key: "PP1",
+    });
+    await verifyViews(previous, last, 90);
+    // A blocked dispatch leaves the rows behind. A composite marker alone cannot certify the edition.
+    db.tables.ranking_publications = [...oldMarkers, ...newMarkers.map(m =>
+      m.window_type === "last_20" ? { ...m, status: "writing" } : m)];
+    await verifyViews(previous, last, 90);
+    const ordinary = await read(matrixApi, { sort_metric: "points_per_60" });
+    expect(ordinary.meta.snapshotDate).toBe(staged);
+    expect(ordinary.rows[0].composite.snapshotDate).toBe(previous);
+    expect(db.calls.filter(c => c.table === "skater_composite_ratings").some(c =>
+      c.filters.some(([op, key, value]) => op === "eq" && key === "snapshot_date" && value === staged))).toBe(false);
+
+    db.tables.ranking_publications = [...oldMarkers, ...newMarkers];
+    await verifyViews(staged, first, 50);
+    db.tables.ranking_publications = oldMarkers; // Rolled back, all 796 physical rows still present.
+    await verifyViews(previous, last, 90);
+    db.tables.ranking_publications = [];
+    vi.setSystemTime(Date.now() + 31_000);
+    const noEdition = await read(matrixApi, {});
+    expect(noEdition.meta.snapshotDate).toBeNull();
+    expect(noEdition.meta.sortMetricAvailableRowCount).toBe(0);
+    expect(noEdition.rows).toHaveLength(10);
+    expect(noEdition.rows.every((r: { composite: unknown }) => r.composite === null)).toBe(true);
+  });
+
+  it("selects the marked composite for the cross-season last-N window, strength and as-of date", async () => {
+    const prior = "2026-12-05", rolling = "2026-12-06";
+    vi.setSystemTime(new Date("2026-12-08T12:00:00Z"));
+    db.tables = {
+      games: [{ date: rolling, seasonId: SEASON }], wgo_skater_stats: [],
+      rolling_player_game_metrics: [], rolling_player_metric_support_payloads: [],
+      players: players([1]), teams: [{ id: 22, abbreviation: "EDM" }], entity_metric_rankings: [],
+      ranking_publications: [], skater_composite_ratings: [],
+    };
+    seedDailyRankingInput(db, SEASON, 1, rolling, 3, 2026020401);
+    const marker = { ...completeRankingMarkers(SEASON, prior, 1).at(-1)!, window_type: "last_5", window_size: 5 };
+    db.tables.ranking_publications = [marker, { ...marker, snapshot_date: rolling, status: "writing" },
+      { ...marker, snapshot_date: rolling, strength_state: "all" }, { ...marker, snapshot_date: rolling, peer_group_key: "PP1" },
+      { ...marker, snapshot_date: rolling, window_type: "season", window_size: 0 }, { ...marker, snapshot_date: "2026-12-07" }];
+    db.tables.skater_composite_ratings = [prior, rolling, "2026-12-07"].map(date => ({
+      ...compositeRow(1, date === prior ? 30 : 99), snapshot_date: date, window_type: "last_5", window_size: 5,
+    }));
+    const query = { season: String(SEASON), as_of_date: rolling, window: "last5", window_scope: "cross_season",
+      strength: "5v5", sort_metric: "mcm_score", min_gp: "1", min_toi: "300" };
+    const read = async () => buildPlayerMatrixSurface(await parsePlayerMatrixRequestWithResolvedTeam(query));
+    const old = await read();
+    expect(old.meta).toMatchObject({ snapshotDate: prior, latestAvailableSnapshotDate: rolling,
+      rankingSource: "fallback_rolling_player_game_metrics" });
+    expect(old.rows[0].composite).toMatchObject({ snapshotDate: prior, mcmScore: 30 });
+    db.tables.ranking_publications[1].status = "complete";
+    vi.setSystemTime(Date.now() + 31_000);
+    expect((await read()).rows[0].composite).toMatchObject({ snapshotDate: rolling, mcmScore: 99 });
   });
 });

@@ -4,7 +4,7 @@
 // matrix and snapshot run. Open-defect reproductions live in
 // tasks/artifacts/rankings-acceptance-2026-11-14/offline-correctness/repros/.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { failClosedFetch, type FakeDb } from "./fakeSupabase";
+import { completeRankingMarkers, failClosedFetch, type FakeDb } from "./fakeSupabase";
 
 const db = vi.hoisted(() => ({ tables: {}, calls: [] }) as FakeDb);
 vi.mock("lib/supabase/server", async () => {
@@ -87,8 +87,7 @@ function seedSkaterDb() {
   db.tables = {
     entity_metric_rankings: PLAYERS.map((player) =>
       durableRow(player, "points_per_60", player.points)),
-    // No completion markers yet: the reader keeps the #449 date match.
-    ranking_publications: [],
+    ranking_publications: completeRankingMarkers(SEASON, SNAPSHOT, PLAYERS.length, "all"),
     skater_composite_ratings: PLAYERS.map((player) => ({
       player_id: player.id, season_id: SEASON, snapshot_date: SNAPSHOT,
       window_type: "season", window_size: 0, strength_state: "all",
