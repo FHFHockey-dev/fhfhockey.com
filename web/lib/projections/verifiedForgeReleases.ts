@@ -347,6 +347,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "October release preparation on the Sunday RSO base, carrying the upstream shadow-capture change and the serving News, Alias and Lines writers. The verifier found no excluded inputs across 245 producer modules.",
   },
+  {
+    closureSha256: "07a35b02aae3ac6ee3034305466668994cb5f6e3c1d303e9846a20341e6bfd19",
+    commit: "735973d170dfdce62498680b07fa8259c0245b7d",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/735973d170dfdce62498680b07fa8259c0245b7d.json",
+    receiptSha256: "ba79323f0bc8a3daaefd9f85f06f20d461d8145e73d1e0a22c955355cb3083fd",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "Front Office planning changes the RSO current planning read. The exact release verifier cleared all 245 producer modules.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
