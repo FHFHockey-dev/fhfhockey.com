@@ -122,19 +122,13 @@ describe('review-only homepage compatibility proposal', () => {
     'javascript:alert(1)',
   ])('review writer rejects non-author URL evidence: %s', async source_url => {
     const f = fakeDb([{...baseRow, source_url, tweet_url:null}]);
-    await syncTweetPatternReviewItems({ supabase: f.db, perSourceLimit: 1, writeSources: async (rows) => {
-      const result = await f.db.rpc("sync_tweet_review_sources_v1", { p_rows: rows });
-      if (result.error) throw result.error;
-    } });
+    await syncTweetPatternReviewItems({ supabase: f.db, perSourceLimit: 1 });
     expect(f.writes[0].source_handle).toBe('KnownWrapper');
     expect(f.writes[0].metadata.wrapperAuthorHandle).toBe('KnownWrapper');
   });
   it('review writer retains an actual direct author URL', async () => {
     const f = fakeDb([{...baseRow,source_url:'https://x.com/Reporter/status/123',tweet_url:null}]);
-    await syncTweetPatternReviewItems({ supabase: f.db, perSourceLimit: 1, writeSources: async (rows) => {
-      const result = await f.db.rpc("sync_tweet_review_sources_v1", { p_rows: rows });
-      if (result.error) throw result.error;
-    } });
+    await syncTweetPatternReviewItems({ supabase: f.db, perSourceLimit: 1 });
     expect(f.writes[0].source_handle).toBe('Reporter');
   });
 });

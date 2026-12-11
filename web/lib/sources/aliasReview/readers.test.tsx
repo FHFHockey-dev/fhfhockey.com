@@ -226,7 +226,6 @@ it("verifies a later compatible Legacy selection through the canonical projected
     rosters: active.map(player => ({ playerId: player.playerId, teamId: 15, seasonId: 20262027, created_at: "2026-09-01T00:00:00Z", ended_at: null })),
     games: [{ id: game0392.id, date: game0392.date, startTime: game0392.scheduledStart, homeTeamId: 15, awayTeamId: 4 }],
     tweet_projection_reports: [{ report_key: report.key, team_id: report.teamId, game_id: report.gameId, report_date: report.date, payload: report, created_at: source.receivedAt }],
-    tweet_projection_reports_with_goalie_receipts: [{ report_key: report.key, team_id: report.teamId, game_id: report.gameId, report_date: report.date, payload: report, created_at: source.receivedAt }],
   });
   const query = new URLSearchParams({ view: "game", gameId: String(game0392.id) });
   const stale = await readProjected(query);

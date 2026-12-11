@@ -10,8 +10,7 @@ import { qualifiedFixture } from "./fixtures/tweetClaimQualificationFixture";
 import { retainQualifiedTweetClaimScope } from "./tweetClaimQualificationStorage";
 import { extractDurableTweetClaims, tweetClaimContentHash } from "./tweetClaimExtraction";
 import { TWEET_LEGACY_SINKS } from "./tweetClaimEvidence";
-import { persistTweetProjectionReports as persistProjectionWithWriter } from "./tweetProjectionStorage";
-import { testTweetProjectionWriter } from "./testTweetProjectionWriter";
+import { persistTweetProjectionReports } from "./tweetProjectionStorage";
 import { processTweetClaimShadowBatch, retainTweetClaimScope } from "./tweetClaimRegistry";
 import { extractTweetPlayerEvents } from "./tweetPlayerEvents";
 import { explicitTweetClaimGameApplicability } from "./tweetClaimApplicability";
@@ -418,7 +417,3 @@ describe.runIf(Boolean(process.env.IFTTT_POSTGRES_BIN))("durable qualified IFTTT
     expect(await sql("select payload from public.tweet_claim_observations where observation_id=$1",[claims[1].semantic.id])).toEqual(before);
   });
 });
-
-function persistTweetProjectionReports(db: any, sources: Parameters<typeof persistProjectionWithWriter>[1]) {
-  return persistProjectionWithWriter(db, sources, testTweetProjectionWriter(db));
-}

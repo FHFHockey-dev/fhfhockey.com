@@ -1,6 +1,5 @@
-import { clubGoalieGraphicWindowOpen } from "lib/sources/reportedClubGoalieGraphic";
 import { claimTweetEvents, finishTweetEvents, failTweetEvents } from "lib/sources/tweetProcessingJobs";
-import { persistTweetProjectionReports, enrichTweetInjuryHistory, retainedProtectedGoalieIntakes } from "lib/sources/tweetProjectionStorage";
+import { persistTweetProjectionReports, enrichTweetInjuryHistory } from "lib/sources/tweetProjectionStorage";
 import { admitTweetClaimEvaluationIntake, tweetClaimEvaluationIntakeWindow } from "lib/sources/tweetClaimEvaluationIntake";
 import { processTweetClaimShadowBatch } from "lib/sources/tweetClaimRegistry";
 import { processLineSnapshotEvidence } from "lib/lines/processor";
@@ -55,6 +54,7 @@ import { timestampMicros } from "lib/projections/evidenceTime";
 import { unboundPowerPlayPersonnel } from "lib/sources/reportedPowerPlay";
 import { verifiedFxSnapshotUrl } from "lib/sources/tweetSourceDirectory";
 import { quotedTweetFromFxtwitterPayload, selfQuotedPowerPlaySource } from "lib/sources/fxtwitterQueuePayload";
+
 import adminOnly from "utils/adminOnlyMiddleware";
 
 type LineSourceIftttEventInput = LinesCccIftttEventInput & {
@@ -247,18 +247,6 @@ async function persistLineSourceSnapshotRow(args: {
   supabase: any;
   row: ReturnType<typeof toLineSourceSnapshotRow>;
 }) {
-  const graphic = ((args.row.metadata as Record<string, unknown>)?.interpretation as TweetInterpretation | undefined)?.clubGoalieGraphic;
-  if (graphic) {
-    // A new graphic capture is insert-only and may be submitted only before puck drop.
-    // Exact existing captures are handled by retainedProtectedGoalieIntakes.
-    if (!clubGoalieGraphicWindowOpen(graphic, Date.now())) {
-      throw new Error("The club goalie graphic intake window closed before the raw write.");
-    }
-    const { error } = await args.supabase.from("line_source_snapshots")
-      .upsert([args.row], { onConflict: "capture_key", ignoreDuplicates: true });
-    if (error) throw error;
-    return;
-  }
   const claimTeamIds = (args.row.metadata as Record<string, unknown>)?.claimTeamIds;
   if (
     args.row.status === "observed" &&
@@ -642,9 +630,6 @@ export default withCronJobAudit(
     processingStage = "injury_history";
     await enrichTweetInjuryHistory(req.supabase, parsedCandidates);
     processingStage = "snapshot_storage";
-    const retainedGoalieIntakes = await retainedProtectedGoalieIntakes(req.supabase, parsedCandidates);
-    const previouslyEstablished = (index: number) => retainedGoalieIntakes.get(parsedCandidates[index]!)?.state === "already_retained";
-    const publishableCandidates = parsedCandidates.filter((_candidate, index) => !previouslyEstablished(index));
     const rowsToUpsert = parsedCandidates.map((candidate, index) =>
       toLineSourceSnapshotRow({
         event: parsedEvents[index]!,
@@ -763,8 +748,7 @@ export default withCronJobAudit(
       rowsToUpsert.length -
       new Set(rowsToUpsert.map((row) => row.capture_key)).size;
 
-    const captureRowsToWrite = rowsToUpsert.filter((_row, index) => !retainedGoalieIntakes.has(parsedCandidates[index]!));
-    for (const row of captureRowsToWrite) {
+    for (const row of rowsToUpsert) {
       await persistLineSourceSnapshotRow({
         supabase: req.supabase,
         row,
@@ -841,23 +825,16 @@ export default withCronJobAudit(
       };
     }
     processingStage = "projection_storage";
-    const persistedCandidates = await persistTweetProjectionReports(req.supabase, publishableCandidates);
-    await processLineSnapshotEvidence(req.supabase, persistedCandidates, scheduledTeamIds);
+    await persistTweetProjectionReports(req.supabase, parsedCandidates);
+    await processLineSnapshotEvidence(req.supabase, parsedCandidates, scheduledTeamIds);
     processingStage = "review_queue";
     const unresolvedNamesQueued = await persistUnresolvedPlayerNames({
       supabase: req.supabase,
-      rows: rowsToUpsert.filter((_row, index) => !previouslyEstablished(index)),
+      rows: rowsToUpsert,
     });
     processingStage = "event_finalization";
     const processedEventUpdates = parsedCandidates.map((candidate, index) => {
       const event = parsedEvents[index]!;
-      const retained = retainedGoalieIntakes.get(candidate);
-      if (retained?.state === "already_retained") return {
-        id: event.id,
-        processing_status: retained.snapshot.nhl_filter_status === "accepted" ? "processed" : "rejected",
-        raw_payload: undefined,
-        updated_at: nowIso,
-      };
       return {
         id: event.id,
         processing_status:
@@ -866,7 +843,7 @@ export default withCronJobAudit(
           ...(event.raw_payload ?? {}),
           lineSourceProcessing: {
             processedAt: new Date().toISOString(),
-            captureKey: retained?.snapshot.capture_key ?? rowsToUpsert[index]?.capture_key ?? null,
+            captureKey: rowsToUpsert[index]?.capture_key ?? null,
             teamCaptures: parsedCandidates.flatMap((claim, claimIndex) => parsedEvents[claimIndex]?.id === event.id ? [{
               captureKey: rowsToUpsert[claimIndex]?.capture_key ?? null, teamId: claim.team?.id ?? null,
               nhlFilterStatus: claim.nhlFilterStatus,
@@ -937,7 +914,7 @@ export default withCronJobAudit(
         ambiguousRejected: ambiguousRejectedCount,
         insufficientTextRejected: insufficientTextRejectedCount,
         duplicatesSkipped: duplicateCaptureKeysSkipped,
-        rowsUpserted: captureRowsToWrite.length,
+        rowsUpserted: rowsToUpsert.length,
         lineCombinationSync,
         playerForecastCapture,
         playerForecastConflictEmail,

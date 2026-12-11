@@ -1902,7 +1902,6 @@ describe("lineup changes become player events (Owen Beck had 0 events, 2026-11-0
     vi.stubEnv("TWEET_CLAIMS_MODE", "");
     try {
       const { persistTweetProjectionReports } = await import("./tweetProjectionStorage");
-      const { testTweetProjectionWriter } = await import("./testTweetProjectionWriter");
       const teams = buildTeamDirectory([{ id: 8, name: "Montreal Canadiens", abbreviation: "MTL", logo: "/teamLogos/MTL.png" }]);
       const rosterByTeam = new Map([[8, [{ playerId: 8484838, fullName: "Owen Beck", lastName: "Beck", position: "C", teamId: 8 },
         { playerId: 8476981, fullName: "Josh Anderson", lastName: "Anderson", position: "R", teamId: 8 }]]]);
@@ -1921,7 +1920,7 @@ describe("lineup changes become player events (Owen Beck had 0 events, 2026-11-0
         upsert: async (values: any[]) => { if (table === "tweet_player_events") rows.push(...values); return { error: null }; },
         select: () => { const query: any = { eq: () => query, order: () => query, range: async () => ({ data: [], error: null }) }; return query; },
       }) };
-      await persistTweetProjectionReports(database, [source], testTweetProjectionWriter(database));
+      await persistTweetProjectionReports(database, [source]);
       expect(rows.map((row) => [row.player_id, row.availability, row.payload.kind])).toEqual(expect.arrayContaining([
         [8484838, "available", "participation"], [8476981, "out", "participation"]]));
       expect(rows.every((row) => row.event_key.endsWith(":participation"))).toBe(true);
@@ -3099,4 +3098,3 @@ describe("initials that choose between same-surname teammates", () => {
     }
   });
 });
-

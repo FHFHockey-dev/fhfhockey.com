@@ -1,5 +1,5 @@
 # twscrape and every dependency, pinned to the set tested on 2026-11-07 (python3 -m pip freeze).
-twscrape==0.21.0
+twscrape==0.21.1
 aiosqlite==0.22.1
 anyio==4.16.0
 beautifulsoup4==4.15.0

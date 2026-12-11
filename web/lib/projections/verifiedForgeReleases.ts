@@ -341,11 +341,11 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
   },
   {
     closureSha256: "98ac090545e3d625224f9b0ce0e8fff9d5ad8331e9e0b16de5b4978316724c88",
-    commit: "520a7cde5b3baae752f18e3a621e811b50d87396",
-    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/520a7cde5b3baae752f18e3a621e811b50d87396.json",
-    receiptSha256: "45a2743d95471ec35572379890f837487e091085b93dfc65e5850f07e80aa916",
+    commit: "e0925b7ce8e2c6732fe00ffc03a9f87f0920d616",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/e0925b7ce8e2c6732fe00ffc03a9f87f0920d616.json",
+    receiptSha256: "8c116780c9d0319c9d94ee7a0557a85e41bfef6a22ec983f371bc05e90e76cfb",
     verifierVersion: "forge-release-sha-verifier-v1",
-    note: "octoberBranch 91a90cbc9 with the Sunday release line (RSO d76a8a27) merged in: the merge adds only registration receipts and allowlist entries, so the producer is octoberBranch's own (ticket 2 b8eec8204, S2 and later). The verifier found no excluded projection inputs in the combined 245-module producer.",
+    note: "October release preparation on the Sunday RSO base, carrying the upstream shadow-capture change and the serving News, Alias and Lines writers. The verifier found no excluded inputs across 245 producer modules.",
   },
 ];
 

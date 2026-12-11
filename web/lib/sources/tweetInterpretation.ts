@@ -50,7 +50,14 @@ export type TweetUnitChange = {
   unresolved: Array<EvidenceSpan & { side: "in" | "out"; reason: "missing_player" | "ambiguous"; candidates: number[] }>;
   evidence: EvidenceSpan;
 };
-import type { ClubGoalieGraphic } from "./reportedClubGoalieGraphic";
+type ClubGoalieGraphic = {
+  alt: string;
+  attachmentKnownAt: string;
+  shadowReceiptId: string;
+  queueReceiptId: string;
+  originalId: string;
+  scheduledStart: string;
+};
 
 export type TweetInterpretation = {
   clubGoalieGraphic?: ClubGoalieGraphic;

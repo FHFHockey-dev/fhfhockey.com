@@ -66,7 +66,7 @@ function buildRow(
 }
 
 describe("tweet news automation", () => {
-  it("keeps uncredited starter suggestions private and holds unknown or protected review custody", () => {
+  it("preserves serving starter publication and holds unknown or protected review custody", () => {
     const text = "Lightning Starting Goalie: Andrei Vasilevskiy";
     const url = "https://x.com/TBLightning/status/2127076000000000000";
     const raw = buildRow({
@@ -76,7 +76,7 @@ describe("tweet news automation", () => {
     });
     for (const row of [raw, { ...raw, source_account: "tweet_projection", source_handle: null, source_url: null, tweet_url: null }]) {
       expect(buildTweetNewsAutomationCandidate({ row, players })).toMatchObject({
-        category: "GOALIE START", subcategory: "CONFIRMED STARTER", cardStatus: "draft",
+        category: "GOALIE START", subcategory: "CONFIRMED STARTER", cardStatus: "published",
       });
     }
     const eligible = {
@@ -1002,11 +1002,10 @@ describe("mixed goalie continuation and scratch custody", () => {
   it("honors a retained typed starter when the lexical capitalization or metadata differs", () => {
     const text = original.replace("Laurent Brossoit", "laurent brossoit");
     const review = row(text);
-    const typed = extractTweetPlayerEvents({
-      text, publishedAt, gameTeamIds: [24, 5], claimAware: true,
-      players: players.map(p => ({playerId: p.id, fullName: p.fullName, lastName: p.lastName!, position: p.position, teamId: p.team_id})),
-    });
-    expect(typed.some(e => e.goalieObservationContinuation && e.playerId === 8476316)).toBe(true);
+    // Older retained rows can contain this marker even though the serving parser no longer creates it.
+    const typed = [{ playerId: 8476316, teamId: 24, kind: "goalie", goalieRole: "starter",
+      goalieObservationContinuation: true, state: "confirmed", modality: "affirmative",
+      evidence: { text: "laurent brossoit" } }];
     for (const name of ["retainedInterpretation", "interpretation"]) {
       held({...review, metadata: {[name]: {events: typed}}});
     }

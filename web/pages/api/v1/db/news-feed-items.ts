@@ -1,8 +1,6 @@
 import type { NextApiResponse } from "next";
 
 import adminOnly from "utils/adminOnlyMiddleware";
-import { writeLinkedEditorNews, writeUnlinkedEditorNews } from "lib/sources/goalieEditorPersistence";
-import { GoalieWriterUnavailableError } from "lib/sources/goalieWriterConnection";
 import {
   fetchNewsFeedItems,
   fetchNewsFeedKeywordPhrases,
@@ -163,34 +161,55 @@ async function handlePost(req: any, res: NextApiResponse) {
     updated_at: nowIso,
   };
 
-  const players = parsePlayerAssignments(body.playerAssignments).map(player => ({
-    player_id: player.playerId,
-    player_name: player.playerName,
-    team_id: player.teamId,
-  }));
-  if (itemPayload.source_review_item_id) {
-    try {
-      const result = await writeLinkedEditorNews(
-        itemId ? "manual_linked_existing" : "manual_linked",
-        itemId ? { ...itemPayload, target_item_id: itemId } : itemPayload,
-        players,
-      );
-      if (result?.itemId && (result.action === "inserted" || result.action === "updated")) {
-        return res.json({ success: true, itemId: result.itemId, message: `Saved news card as ${cardStatus}.` });
-      }
-      return res.status(409).json({ success: false, message: "The linked News card changed. Reload it before saving." });
-    } catch (error) {
-      if (!(error instanceof GoalieWriterUnavailableError) && (error as { code?: string } | null)?.code !== "42883") throw error;
-      return res.status(503).json({ success: false, message: "Linked News writes are temporarily unavailable." });
-    }
+  let savedItemId = itemId;
+  if (itemId) {
+    const { error } = await req.supabase
+      .from("news_feed_items" as any)
+      .update(itemPayload)
+      .eq("id", itemId);
+    if (error) throw error;
+  } else {
+    const { data, error } = await req.supabase
+      .from("news_feed_items" as any)
+      .insert({
+        ...itemPayload,
+        created_at: nowIso,
+      })
+      .select("id")
+      .single();
+    if (error) throw error;
+    savedItemId = data?.id ?? null;
   }
 
-  const savedItemId = await writeUnlinkedEditorNews(itemId, itemPayload, players, nowIso);
   if (!savedItemId) {
-    return res.status(itemId ? 409 : 500).json({
+    return res.status(500).json({
       success: false,
-      message: itemId ? "The News card changed. Reload it before saving." : "Failed to save news card.",
+      message: "Failed to save news card.",
     });
+  }
+
+  const { error: deleteError } = await req.supabase
+    .from("news_feed_item_players" as any)
+    .delete()
+    .eq("news_item_id", savedItemId);
+  if (deleteError) throw deleteError;
+
+  const players = parsePlayerAssignments(body.playerAssignments);
+  if (players.length > 0) {
+    const { error: playerError } = await req.supabase
+      .from("news_feed_item_players" as any)
+      .insert(
+        players.map((player) => ({
+          news_item_id: savedItemId,
+          player_id: player.playerId,
+          player_name: player.playerName,
+          team_id: player.teamId,
+          role: "subject",
+          created_at: nowIso,
+          updated_at: nowIso,
+        }))
+      );
+    if (playerError) throw playerError;
   }
 
   return res.json({
@@ -205,12 +224,7 @@ export default adminOnly(async (req: any, res: NextApiResponse) => {
     return handleGet(req, res);
   }
   if (req.method === "POST") {
-    try {
-      return await handlePost(req, res);
-    } catch (error) {
-      if (!(error instanceof GoalieWriterUnavailableError)) throw error;
-      return res.status(503).json({ success: false, message: "News writes are temporarily unavailable." });
-    }
+    return handlePost(req, res);
   }
   res.setHeader("Allow", "GET, POST");
   return res.status(405).json({

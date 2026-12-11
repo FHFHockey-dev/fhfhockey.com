@@ -902,9 +902,7 @@ export function buildTweetNewsAutomationCandidate(args: {
   const claimInterpretation = publicClaimInterpretation(args.row.metadata);
   const timedAbsence = Array.isArray(claimInterpretation?.events)
     && claimInterpretation.events.some(event => event?.kind === "injury" && event.timeline?.purpose === "absence" && event.timeline.unit);
-  const uncreditedAutomaticStarter = confirmedStarter && args.row.review_status === "pending" && !source.sourceUrl;
   const shouldPublish =
-    !uncreditedAutomaticStarter &&
     !(context.roster?.clubFromFullNames && !context.manualAssignments.length) &&
     !(context.roster?.proseNamesakeInitials?.length && !context.manualAssignments.length) &&
     (!(timedAbsence || context.mixed) || Boolean(source.sourceUrl) || context.manualAssignments.length > 0) &&

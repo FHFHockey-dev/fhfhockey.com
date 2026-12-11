@@ -11,7 +11,6 @@ import type { PlayerNameAliasRow } from "./playerNameAliases";
 import { GROUPED_PLAYER_ALIAS_SOURCE, isGroupedAliasSource, normalizeIdentityName, positionGroupSlotRole, positionSlotRole, PROSPECTIVE_PLAYER_ALIAS_SOURCE, rosterSeasonForDate } from "./playerIdentity";
 import { aliasCanonicalBasis, aliasCompactInitial } from "./aliasReview/claim";
 import { tweetPipelineFlags } from "./tweetInterpretation";
-import { qualifyClubGoalieGraphic } from "./reportedClubGoalieGraphic";
 import { tweetPublicationFromUrl } from "./tweetPublicationTime";
 
 type RosterMap = Map<number, RosterNameEntry[]>;
@@ -414,10 +413,7 @@ export function createLineSourceRosterContext(supabase: any, teams: TeamDirector
         candidate.metadata = { ...candidate.metadata, inferred_beat_history_status: status ?? "unavailable" };
       }
     }
-    const proven = tweetPipelineFlags().interpretation && process.env.TWEET_CLAIMS_MODE !== "shadow"
-      ? await qualifyClubGoalieGraphic(supabase, event, candidate, teams, context.inferenceRosterByTeam, context.inferencePublishedAt, gameIdByTeamId)
-      : candidate;
-    return { candidate: proven, context };
+    return { candidate, context };
   }
   return { forReport, refresh, loadedTeams };
 }

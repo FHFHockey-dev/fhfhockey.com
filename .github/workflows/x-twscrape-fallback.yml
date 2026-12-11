@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   shadow:
-    if: github.repository == 'FHFHockey-dev/fhfhockey.com' && vars.X_TWSCRAPE_SHADOW_ENABLED == 'true'
+    if: github.repository == 'FHFHockey-dev/fhfhockey.com' && (github.event_name == 'workflow_dispatch' || vars.X_TWSCRAPE_SHADOW_ENABLED == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:

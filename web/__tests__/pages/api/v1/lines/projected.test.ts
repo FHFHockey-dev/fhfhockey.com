@@ -176,7 +176,7 @@ describe("legacy team report recency", () => {
     mocks.reports.mockResolvedValueOnce([captured]);
     const { body } = await request({ gameId: String(matchup.id) });
     expect(mocks.reports).toHaveBeenCalledWith(expect.anything(), { snapshotTeamIds: [54, 7], gameId: matchup.id,
-      date: matchup.date, games: [selectedMatchup], selectedGoaliePair: { game: selectedMatchup, asOf: new Date().toISOString() } });
+      date: matchup.date, games: [selectedMatchup], asOf: new Date().toISOString() });
     expect(body.teams[0].goalieReports).toMatchObject([{ starter: { playerName: "Adin Hill", status: "confirmed" },
       originalUrl: captured.originalUrl, postedAt: captured.originalPublishedAt, receivedAt: captured.receivedAt }]);
     expect(body.teams[1].goalieReports).toEqual([]);
@@ -265,41 +265,6 @@ describe("legacy team report recency", () => {
     const result = await request({ teamId: "54", gameId: String(matchup.id), view: "game" });
     expect(result.body.reports[0].reportedStarter).toEqual({ status: "projected", author: "ByMHarrington",
       playerId: 8478499, playerName: "Adin Hill", teamAbbreviation: "VGK" });
-  });
-  it("loads only the selected game's last stored state at the request clock", async () => {
-    const asOf = "2026-11-08T20:42:00.000Z";
-    const onTime = { ...selectedMatchup, phase: "live", actualStart: "2026-11-08T20:40:00Z", observedAt: "2026-11-08T20:41:00Z" };
-    const later = { ...onTime, actualStart: "2026-11-08T20:38:00Z", observedAt: "2026-11-08T20:45:00Z" };
-    const states = [later, onTime];
-    vi.setSystemTime(new Date(asOf));
-    selectGame(selectedMatchup);
-    let rows = states;
-    const query = {
-      select: vi.fn(() => query),
-      eq: vi.fn((_column, gameId) => { rows = rows.filter(row => row.id === gameId); return query; }),
-      lte: vi.fn((_column, cutoff) => { rows = rows.filter(row => Date.parse(row.observedAt) <= Date.parse(cutoff)); return query; }),
-      order: vi.fn(() => query),
-      limit: vi.fn(async limit => ({ data: rows.slice(0, limit).map(payload => ({ payload })), error: null })),
-    };
-    mocks.from.mockImplementation(table => {
-      expect(table).toBe("line_game_state_observations");
-      return query;
-    });
-    mocks.reports.mockImplementationOnce(async (_client, input) => {
-      expect(input).toMatchObject({ teamId: 54, gameId: matchup.id, date: matchup.date,
-        selectedGoaliePair: { game: selectedMatchup, asOf } });
-      expect(await input.selectedGoaliePair.loadActualStart()).toBe(onTime.actualStart);
-      return [captured];
-    });
-    const result = await request({ teamId: "54", gameId: String(matchup.id), view: "game" });
-    expect(result.code).toBe(200);
-    expect(result.body.reports[0].reportedStarter?.playerId).toBe(8478499);
-    expect(query.select).toHaveBeenCalledWith("payload");
-    expect(query.eq).toHaveBeenCalledWith("game_id", matchup.id);
-    expect(query.lte).toHaveBeenCalledWith("observed_at", asOf);
-    expect(query.order).toHaveBeenCalledWith("observed_at", { ascending: false });
-    expect(query.limit).toHaveBeenCalledWith(1);
-    expect(mocks.from).toHaveBeenCalledTimes(1);
   });
   it("does not broaden an exact game's empty report result", async () => {
     const game = { id: 2026020296, date: "2026-11-11", homeTeamId: 54, awayTeamId: 7 };
