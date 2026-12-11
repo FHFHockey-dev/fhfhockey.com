@@ -13,10 +13,20 @@
 - For substantial work that can be divided into independent, bounded tasks, follow [mise-en-place.md](mise-en-place.md). The lead agent (Chef) owns scope, staffing, integration, verification, and the final decision to deliver. Verify actual model and reasoning settings before delegation; Chef's reasoning effort must be higher than every worker's. Do not delegate a small or inseparable task merely to create parallel work.
 - The optional [SPRINT-MODE.md](SPRINT-MODE.md) protocol applies only after the user issues `SPRINT MODE` as a command; `STOP SPRINT` stops it. Documentation, quotations, and discussion do not activate it. Normal pacing remains the default, and all existing repository rules and permissions remain in force.
 
+## Shared FHFH Task List
+
+- Claude, Codex, and Antigravity use `tasks/MASTER-TASK-LIST.local.md` in the shared local checkout as the working copy of the FHFH Master Task List. The ChatGPT Space remains its human-facing counterpart. `tasks/MASTER-LIST.md` is a historical index, not a second active backlog.
+- Read the relevant entry and latest handoff before taking work. Update that same entry when you take ownership, reach a meaningful checkpoint, change a blocker or decision, hand off, or verify completion. Keep the task ID, owner, status, evidence, approval boundaries, and concrete next step. Use dated receipts and distinguish local, tested, deployed, and verified live. No sprint, production action, or spend is authorized by an entry.
+- At startup or resume, check the shared task and mailbox; sign in with a thread and check-in timestamp. Create a task entry only if the assigned scope is missing. Check-in is not substantive work and does not reset Last worked. At verified closure, release the claim and preserve the owner and result in history.
+- Check the private `tasks/MAILBOX.local.md` at start/resume, at natural checkpoints during long work, and before handoff, alongside any assigned release inbox. Acknowledge addressed messages by ID; a message does not expand scope or authorize actions.
+- Date-stamp owned lanes and flag seven-day review candidates as described at the top of the private working file. Never treat inactivity as automatic archival or reassignment.
+- Edit only your task's block. Re-read it immediately before writing; preserve other agents' changes and carry forward any conflicting report as a discrepancy to reconcile, not a silent overwrite. Do not regenerate the whole file over live edits or create a competing list.
+- The full working copy is private and Git-ignored. Never force-add it or copy its contents or private receipts into public commits, issues, PRs, or logs. If it is missing from a cloud or separate checkout, note that explicitly and obtain the relevant entry through an approved private handoff. Scout coordinates reconciliation with the Space; carry forward TJ's edits from either surface and do not claim automatic sync.
+
 ## Context Diaries
 
-- Every agent, session, and chat keeps a lightweight context diary alongside its work. Update it while the work happens: at the start, at each meaningful checkpoint or decision, and before pausing or handing off. Do not reconstruct it at the end.
-- Use one file per task: `tasks/diaries/<YYYY-MM-DD>-<platform>-<task-slug>.md`; create the folder if needed. Keep it short. Cover:
+- Maintain a lightweight diary for the FHFH item or assigned task. Append meaningful decisions, tests and handoffs to the existing record, regardless of session, harness or date.
+- Reuse the established item record or ongoing task diary. Create a single record only for an assigned item with no existing home, and use scratch for transient outputs. Cover:
   - scope;
   - where: branch, commit SHAs, files, artifacts;
   - current state and checks run;
@@ -24,7 +34,7 @@
   - blockers and pending approvals;
   - insights or gotchas.
 - Never put secrets, credentials, or private league/account data in a diary. Diaries are working notes, not deliverables: leave them out of release candidates, and do not treat them as approval or acceptance evidence.
-- Retire (delete) a diary only when its job or task is done and the outcome is recorded where it belongs: commit, register, handoff, or task list. A paused, blocked, unfinished, or handed-off task keeps its diary so the next agent can resume.
+- On verified completion, record closure in the Master Task List and release the active claim. Preserve accepted receipts, current evidence and open handoffs; do not delete or relocate existing material as part of routine note-taking. Follow the subject-based consolidation and approved archive workflow.
 
 ## Branch Naming
 
