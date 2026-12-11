@@ -315,6 +315,30 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "Player Alias pending-queue pilot on release 40e8ce1d. The verifier found no excluded projection inputs in the combined 245-module producer.",
   },
+  {
+    closureSha256: "f96106cd4c6a6c7583b694546bfca6cd53cb7f3b1a3cb2c0e12ac40ad602ef7b",
+    commit: "bb32ea7b003724735477019826a3017fef5dc581",
+    receipt: "tasks/artifacts/projection-table-audit-2026-10-26/release-verification/bb32ea7b003724735477019826a3017fef5dc581.json",
+    receiptSha256: "c4d2a7c567f7cb64b2d2627b031e7e969da3985697f0ff37361a3e4cd00f1e3a",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "Player Alias pending queue (ee4fa7b0, pilot off) merged onto O9 ada8ad8f (RK′ 38485851 plus the FORGE served-capture release). The verifier found no excluded projection inputs in the combined 245-module producer.",
+  },
+  {
+    closureSha256: "25a39cb57d549184dd063bb86feaeecf1b0c3defea0431ac94a8cbfdfbf1d3bf",
+    commit: "1f76b778de1752bda42ddbba6b67ad498d360179",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/1f76b778de1752bda42ddbba6b67ad498d360179.json",
+    receiptSha256: "98107c8c17040e88ed880c00f752559be925d3e4a86abb25527e7a3559919bb0",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "Save fix on c0f0e96b (a86e5f619 cherry-picked): saved contribution inputs and participation accept the NHL schedule date (Decision 127), which changes one producer-closure module, lib/in-season/workspaceSchema.ts. The verifier found no excluded projection inputs in the 245-module producer closure.",
+  },
+  {
+    closureSha256: "0023d6b69de01d128e9947515c6d368319056759e16c61db00b1b98287bbbbe4",
+    commit: "4bcf3bb848a9e45528aaba6bd8687948a71e11e4",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/4bcf3bb848a9e45528aaba6bd8687948a71e11e4.json",
+    receiptSha256: "6322e2e0217182945086fa9905f95e5d5fe6ec2315c7374c7f7aba222196dee4",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "RSO league settings and the RSO restyle on SFR′ 6dd4b8e2 (octoberBranch RSO surface merged three-way): changes five producer-closure modules, lib/in-season/workspaceSchema.ts, lib/rosterScheduleData/bridgeForecastWire.ts, lib/rosterScheduleData/planningDataTransport.ts, lib/rosterScheduleOptimizer/currentPlanningRead.ts and lib/rosterScheduleOptimizer/planningTypes.ts. The verifier found no excluded projection inputs in the 245-module producer.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
