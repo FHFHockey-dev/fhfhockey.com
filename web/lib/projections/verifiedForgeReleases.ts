@@ -339,6 +339,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "RSO league settings and the RSO restyle on SFR′ 6dd4b8e2 (octoberBranch RSO surface merged three-way): changes five producer-closure modules, lib/in-season/workspaceSchema.ts, lib/rosterScheduleData/bridgeForecastWire.ts, lib/rosterScheduleData/planningDataTransport.ts, lib/rosterScheduleOptimizer/currentPlanningRead.ts and lib/rosterScheduleOptimizer/planningTypes.ts. The verifier found no excluded projection inputs in the 245-module producer.",
   },
+  {
+    closureSha256: "98ac090545e3d625224f9b0ce0e8fff9d5ad8331e9e0b16de5b4978316724c88",
+    commit: "520a7cde5b3baae752f18e3a621e811b50d87396",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/520a7cde5b3baae752f18e3a621e811b50d87396.json",
+    receiptSha256: "45a2743d95471ec35572379890f837487e091085b93dfc65e5850f07e80aa916",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "octoberBranch 91a90cbc9 with the Sunday release line (RSO d76a8a27) merged in: the merge adds only registration receipts and allowlist entries, so the producer is octoberBranch's own (ticket 2 b8eec8204, S2 and later). The verifier found no excluded projection inputs in the combined 245-module producer.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
