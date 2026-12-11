@@ -92,6 +92,13 @@ export const NAVIGATION_LINKS = {
     icon: "draft",
     description: "Open your draft workspace",
   },
+  frontOffice: {
+    type: "link",
+    label: "Fantasy Front Office",
+    href: "/roster-autopsy",
+    icon: "tools",
+    description: "Assess your team and compare roster moves",
+  },
   optimizer: {
     type: "link",
     label: "Roster Schedule Optimizer",
@@ -176,7 +183,7 @@ export const MOBILE_NAVIGATION_GROUPS: NavbarItemCategory[] = [
     groups: [
       {
         label: "Schedule & lineup",
-        items: [links.gameGrid, links.start, links.optimizer],
+        items: [links.gameGrid, links.start, links.frontOffice, links.optimizer],
       },
       {
         label: "Lines & deployment",

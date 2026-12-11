@@ -1,5 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
+import { useAuth } from "contexts/AuthProviderContext";
+import { analyzerTeamForms, consumeTradeHandoff, type TradeHandoff } from "lib/frontOffice/tradeHandoff";
 import { SLOT_TYPES } from "lib/rosterAutopsy/manual";
 import { assetsFromText, MAX_OTHER_ASSETS, MAX_ROSTER_PLAYERS, previewOffer, rosterFromText, type ManualPlayer, type OfferTeam, type TeamId } from "lib/tradeAnalyzer/offer";
 import { emptySlots, INCOMING_STATUS_NOTE, slotFeasibility, type SlotEntry } from "lib/tradeAnalyzer/slotFeasibility";
@@ -20,10 +22,25 @@ function RosterList({ players }: { players: ManualPlayer[] }) {
     <span> · {player.positions || "Positions unknown"} · {player.status || "Status unknown"}</span></li>)}</ul> : <p>No players entered.</p>;
 }
 
-export default function TradeAnalyzer() {
-  const [forms, setForms] = useState<[TeamForm, TeamForm]>([emptyTeam("a"), emptyTeam("b")]);
-  const [effectiveDate, setEffectiveDate] = useState("");
-  const [showPreview, setShowPreview] = useState(false);
+export function FrontOfficeTradeReceiver() {
+  const { user, isLoading } = useAuth();
+  const principal = user?.id ?? null;
+  const [loaded, setLoaded] = useState<{ principal: string | null; draft: TradeHandoff | null } | null>(null);
+  const read = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (isLoading || read.current === principal) return;
+    read.current = principal;
+    setLoaded({ principal, draft: consumeTradeHandoff(principal) });
+  }, [principal, isLoading]);
+  if (isLoading || !loaded || loaded.principal !== principal) return <p>Opening Trade Analyzer…</p>;
+  return <TradeAnalyzer key={principal ?? ""} initial={loaded.draft} />;
+}
+
+export default function TradeAnalyzer({ initial = null }: { initial?: TradeHandoff | null }) {
+  const [forms, setForms] = useState<[TeamForm, TeamForm]>(() => initial ? analyzerTeamForms(initial) as [TeamForm, TeamForm] : [emptyTeam("a"), emptyTeam("b")]);
+  const [effectiveDate, setEffectiveDate] = useState(initial?.period?.start ?? "");
+  const [edited, setEdited] = useState(false);
+  const [showPreview, setShowPreview] = useState(!!initial);
   const teams = forms.map(form => ({ id: form.id, name: form.name, roster: rosterFromText(form.id, form.rosterText),
     rosterReviewed: form.rosterReviewed, totalCapacity: /^\d+$/.test(form.capacity) ? Number(form.capacity) : null,
     capacityReviewed: form.capacityReviewed, givePlayerIds: form.givePlayerIds, dropPlayerIds: form.dropPlayerIds,
@@ -31,7 +48,10 @@ export default function TradeAnalyzer() {
   const result = previewOffer({ effectiveDate, teams });
   const feasibility = slotFeasibility({ effectiveDate, teams }, result,
     forms.map(form => ({ slots: form.slots, slotsReviewed: form.slotsReviewed })) as [SlotEntry, SlotEntry]);
-  const update = (id: TeamId, patch: Partial<TeamForm>) => setForms(current => current.map(team => team.id === id ? { ...team, ...patch } : team) as [TeamForm, TeamForm]);
+  const update = (id: TeamId, patch: Partial<TeamForm>) => {
+    setEdited(true);
+    setForms(current => current.map(team => team.id === id ? { ...team, ...patch } : team) as [TeamForm, TeamForm]);
+  };
   function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); setShowPreview(true); }
 
   return <div className={styles.page}>
@@ -39,8 +59,15 @@ export default function TradeAnalyzer() {
       <p>Enter an offer you received or plan to make. Compare both complete rosters and choose any drops yourself.</p>
       <p className={styles.note}>Two teams only · {MAX_ROSTER_PLAYERS} players and {MAX_OTHER_ASSETS} other assets per side. This page keeps inputs only until you leave or reload; nothing is sent or saved.</p>
     </header>
+    {initial && <section className={styles.panel} aria-label="Front Office scenario"><h2>Front Office scenario</h2>
+      <p>{initial.rules}</p>
+      <p>Original rosters as of {initial.teams.map(team => `${team.name} · ${team.asOf || "undated"}`).join(" / ")}.</p>
+      {initial.period && <p>{initial.period.name} · {initial.period.start} through {initial.period.end}. The proposed date starts at the first day of this period.</p>}
+      {edited ? <p>The offer has been edited. Reopen the revised exchange in Front Office for a new comparison.</p> :
+        <><h3>Why this exchange was opened</h3><ul>{initial.reasons.map((r, index) => <li key={index}>{r}</li>)}</ul></>}
+    </section>}
     <form onSubmit={submit}>
-      <div className={styles.panel}><label className={styles.date}>Proposed effective date<input type="date" value={effectiveDate} onChange={event => setEffectiveDate(event.target.value)} /></label>
+      <div className={styles.panel}><label className={styles.date}>Proposed effective date<input type="date" value={effectiveDate} onChange={event => { setEdited(true); setEffectiveDate(event.target.value); }} /></label>
         <p className={styles.note}>This records your scenario date. Deadlines, processing delays and dated lineup legality are not verified.</p></div>
       <div className={styles.teamGrid}>{forms.map((form, index) => {
         const team = teams[index];
@@ -118,7 +145,7 @@ export default function TradeAnalyzer() {
           </section>;
         })}</div>
       </section>
-      <section className={styles.panel} aria-labelledby="offer-evidence-heading"><h3 id="offer-evidence-heading">What this preview cannot establish</h3>
+      <section className={styles.panel} aria-labelledby="offer-evidence-heading"><h3 id="offer-evidence-heading">What this preview cannot establish</h3>{initial && <p>The editable offer preview checks counts and slot coverage. Original Front Office evidence is dated separately above.</p>}
         {([ ["Dated legality", result.datedLegality], ["League valuation", result.valuation], ["Roster impact", result.impact], ["Counterparty acceptance", result.acceptance], ["Market evidence", result.market] ] as const).map(([label, value]) =>
           <p key={label}><strong>{label}: unavailable.</strong> {value.status === "unavailable" ? value.reasons.join(" ") : ""}</p>)}
         <p>Player quality is not scored. Players, positions and ownership are manually entered and have not been verified against your league. This offer stays on this page; it is never submitted as a transaction or counted as market evidence.</p>

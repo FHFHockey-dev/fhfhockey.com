@@ -65,7 +65,7 @@ export function useRosterPlanning(snapshot: PlanningSnapshot | null, intent: Pla
   const { session } = options;
   const ids = [...new Set(requestedPlayerIds)].sort();
   const key = JSON.stringify([options.allowRead, options.publicContext, options.refreshKey,
-    ids, options.yahooEligibility, options.yahooPrincipalId, options.yahooReusePrincipalId]);
+    ids, options.yahooEligibility, options.yahooPrincipalId, options.yahooReusePrincipalId, options.manualScheduleOnly]);
   const readYahoo = Boolean(options.yahooPrincipalId) && (Boolean(session) || !ids.length) && options.readYahoo !== false;
   const [state, setState] = useState<{ snapshot: PlanningSnapshot; intent: PlanIntent; key: string;
     session?: RosterPlanningSession; readYahoo: boolean; execution?: RosterPlanningExecution; error?: string } | null>(null);
@@ -74,9 +74,9 @@ export function useRosterPlanning(snapshot: PlanningSnapshot | null, intent: Pla
     if (!snapshot || previousView.current?.session !== session) previousView.current = undefined;
     if (!snapshot) return;
     let cancelled = false;
-    const [allowRead, publicContext, refreshKey, ids, yahooEligibility, yahooPrincipalId, yahooReusePrincipalId] = JSON.parse(key);
+    const [allowRead, publicContext, refreshKey, ids, yahooEligibility, yahooPrincipalId, yahooReusePrincipalId, manualScheduleOnly] = JSON.parse(key);
     const request = requestRosterPlanning(snapshot, intent, { allowRead: allowRead ?? undefined,
-      publicContext: publicContext ?? undefined, refreshKey: refreshKey ?? undefined,
+      publicContext: publicContext ?? undefined, refreshKey: refreshKey ?? undefined, manualScheduleOnly: manualScheduleOnly ?? undefined,
       yahooEligibility, yahooPrincipalId: readYahoo ? yahooPrincipalId : null, yahooReusePrincipalId }, ids, previousView.current?.snapshot, session);
     request.promise.then(execution => { if (!cancelled) {
       if (execution.data && !(readYahoo && yahooPrincipalId) && !yahooReusePrincipalId && !yahooEligibility)

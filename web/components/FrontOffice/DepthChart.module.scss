@@ -1,0 +1,42 @@
+@use "styles/vars" as v;
+
+.depth { display: grid; gap: v.$space-md; min-width: 0; color: inherit; }
+.panel {
+  padding: clamp(1rem, 2.5vw, 1.8rem);
+  border: 1px solid var(--autopsy-border, #{v.$border-secondary});
+  border-radius: v.$radius-panel;
+  background: var(--autopsy-surface, #{v.$background-medium});
+  min-width: 0;
+}
+.panelHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: v.$space-sm v.$space-md; }
+.panelHead .inlineSelect { display: flex; align-items: center; gap: v.$space-sm; width: auto; max-width: 100%; white-space: nowrap; select { width: min(100%, 14rem); min-width: 11rem; } }
+.panel h2, .panel h3, .panel p { margin: 0; }
+.panel > h2 { padding-bottom: v.$space-sm; border-bottom: 1px solid var(--autopsy-border-soft, #{v.$border-soft}); }
+.panel p, .panel small { overflow-wrap: anywhere; line-height: 1.45; color: var(--autopsy-muted, #{v.$text-secondary}); }
+.panel > small { display: block; }
+.panel strong { color: v.$color-white; }
+.panel > * + *, .card > * + * { margin-top: .7rem; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: .75rem; }
+.card { padding: .85rem; border: 1px solid var(--autopsy-border, #{v.$border-secondary}); border-radius: v.$radius-sm; background: v.$draft-canvas; min-width: 0; }
+.controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .75rem; }
+.controls label { display: grid; gap: .25rem; }
+.panel select, .panel button { max-width: 100%; min-height: 44px; }
+.scroll { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; white-space: nowrap; font-size: .92rem; font-variant-numeric: tabular-nums; }
+.table th, .table td { padding: .55rem .6rem; text-align: right; border-bottom: 1px solid var(--autopsy-border-soft, #{v.$border-soft}); }
+.table td:not(:first-child) { font-family: v.$font-family-numbers; font-size: 0.82rem; }
+.table th:first-child, .table td:first-child { text-align: left; }
+.panel details > summary { cursor: pointer; min-height: v.$touch-target-min; padding-block: 11px; line-height: 22px; }
+.panel ul { margin: .4rem 0; padding-inline-start: 1.3rem; }
+.peerPositions { display: grid; gap: .3rem; margin: .6rem 0; font-size: .85rem; }
+.peerPositions > div { display: grid; grid-template-columns: minmax(4.8rem, auto) 1fr; align-items: baseline; gap: .4rem; padding-block: .15rem; }
+.peerPositions dt { font-weight: 700; }
+.peerPositions dd { margin: 0; min-width: 0; }
+.peerPositions small, .panel li > small { display: block; }
+
+@media (max-width: v.$screen-small-max) {
+  .table { font-size: v.$font-size-xs; }
+  .table td:not(:first-child) { font-size: 0.68rem; }
+  .table th, .table td { padding: v.$space-sm v.$space-xs; }
+  .table thead th { white-space: normal; line-height: 1.2; vertical-align: bottom; }
+}

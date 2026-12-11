@@ -159,8 +159,10 @@ let rsoMounts = 0;
 function rsoDebug(...details: unknown[]) {
   try { if (window.localStorage.getItem("fhfh:rso:debug") === "1") console.info("[RSO]", new Date().toISOString(), ...details); } catch { /* storage unavailable */ }
 }
-export default function RosterScheduleOptimizer() {
-  const { user, isLoading: authLoading } = useAuth();
+export default function RosterScheduleOptimizer({ manualScenario }: { manualScenario?: { workspace: PlanningWorkspace; data: PlanningData } } = {}) {
+  const auth = useAuth();
+  const user = manualScenario ? null : auth.user;
+  const authLoading = !manualScenario && auth.isLoading;
   useEffect(() => {
     const mount = ++rsoMounts;
     const navigation = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
@@ -178,12 +180,12 @@ export default function RosterScheduleOptimizer() {
     };
   }, []);
   useEffect(() => { rsoDebug("auth", { user: user?.id ?? null, loading: authLoading }); }, [user?.id, authLoading]);
-  const [workspace, setWorkspace] = useState<PlanningWorkspace>(() => defaultWorkspace());
+  const [workspace, setWorkspace] = useState<PlanningWorkspace>(() => manualScenario?.workspace ?? defaultWorkspace());
   const dateRangeOrigin = useRef<"default" | "restored" | "custom" | "current">("default");
-  const [hydrated, setHydrated] = useState(false);
+  const [hydrated, setHydrated] = useState(!!manualScenario);
   const [benchDaysOpen, setBenchDaysOpen] = useState(false);
   // The principal whose local slot holds `workspace` (null: the anonymous manual slot); set with it.
-  const [loadedScope, setLoadedScope] = useState<string | null | undefined>(undefined);
+  const [loadedScope, setLoadedScope] = useState<string | null | undefined>(manualScenario ? null : undefined);
   const loadedScopeRef = useRef(loadedScope);
   loadedScopeRef.current = loadedScope;
   const [loadedData, setLoadedData] = useState<{ contextKey: string; principalId: string | null; data: PlanningData } | null>(null);
@@ -241,7 +243,7 @@ export default function RosterScheduleOptimizer() {
   /** Each provider's default team from Account settings (user_provider_preferences), preselected when that provider is chosen. */
   const [defaultTeams, setDefaultTeams] = useState<Record<string, string>>({});
   const [savedJournal] = useState(() => {
-    try { const raw = typeof window === "undefined" ? null : sessionStorage.getItem(WORKSPACE_PRESERVATION_JOURNAL);
+    try { const raw = manualScenario || typeof window === "undefined" ? null : sessionStorage.getItem(WORKSPACE_PRESERVATION_JOURNAL);
       return { raw, value: raw ? unpackPlanningSnapshots(JSON.parse(raw)) as { backup: WorkspacePreservation; expected: PreservedKey[]; exported: boolean; restored: boolean } : null };
     } catch { return { raw: "unreadable", value: null }; }
   });
@@ -257,7 +259,8 @@ export default function RosterScheduleOptimizer() {
   const pendingRequests = useRef(new Set<Promise<Response>>());
   const accountOperations = useRef(new Set<Promise<void>>());
   const uncertainRequest = useRef(false);
-  const [networkSuspended, setNetworkSuspended] = useState(savedJournal.raw !== null);
+  const [suspended, setNetworkSuspended] = useState(savedJournal.raw !== null);
+  const networkSuspended = !!manualScenario || suspended;
   const planHeld = preservation.phase !== "idle" && preservation.phase !== "testing";
   const trackedFetch = useCallback((url: string, options?: RequestInit) => {
     if (preservationRef.current.phase !== "idle" && preservationRef.current.phase !== "testing") return Promise.reject(new Error("Preservation has suspended application requests."));
@@ -304,7 +307,7 @@ export default function RosterScheduleOptimizer() {
   const readOnlyInert = readOnlySaved ? { inert: "true" as unknown as boolean } : {};
 
   useEffect(() => {
-    if (savedJournal.raw !== null || authLoading) return;
+    if (manualScenario || savedJournal.raw !== null || authLoading) return;
     const scope = user?.id ?? null;
     if (loadedScopeRef.current === scope) return;
     // Show only this principal's own workspace (or an empty one), never another principal's.
@@ -321,7 +324,7 @@ export default function RosterScheduleOptimizer() {
     rsoDebug("hydrate", { scope: scope ? "principal" : "anonymous", switched, restored: Boolean(saved) });
     setLoadedScope(scope);
     setHydrated(true);
-  }, [savedJournal, user?.id, authLoading]);
+  }, [manualScenario, savedJournal, user?.id, authLoading]);
   useEffect(() => {
     if (savedJournal.raw === null || !user?.id) return;
     let cancelled = false;
@@ -352,6 +355,7 @@ export default function RosterScheduleOptimizer() {
     sessionStorage.setItem(WORKSPACE_PRESERVATION_JOURNAL, raw); journalRaw.current = raw;
   };
   const persistLocal = useCallback((write: () => string | null | void) => {
+    if (manualScenario) return Promise.resolve();
     if (preservationRef.current.phase === "idle" && !navigator.locks) {
       try { setNotice(write() ?? null); } catch (error) { setNotice(message(error)); }
       return Promise.resolve();
@@ -384,7 +388,7 @@ export default function RosterScheduleOptimizer() {
       if (held.phase !== "idle") { held.phase = "invalid"; setPreservation({ phase: "invalid", text: message(error) }); }
     });
     return localWrites.current;
-  }, []);
+  }, [manualScenario]);
   useEffect(() => {
     if (workspace === skipRestoredPersist.current) { skipRestoredPersist.current = null; return; }
     if (hydrated && loadedScope !== undefined) void persistLocal(() => workspaceRef.current === workspace ? writeWorkspace(window.localStorage, workspace, history.current, loadedScope) : null);
@@ -421,6 +425,7 @@ export default function RosterScheduleOptimizer() {
     const changedContext = workspaceContextKey(next.context) !== workspaceContextKey(current.context);
     let restoredContext = false;
     const scope = loadedScopeRef.current ?? null;
+    if (manualScenario && changedContext) return current;
     if (changedContext) {
       const stored = readWorkspace(window.localStorage, next.context, scope);
       const saved = stored && !scope && stored.context.provider !== "manual" ? null : stored;
@@ -440,10 +445,10 @@ export default function RosterScheduleOptimizer() {
           dateRangeOrigin.current = rangeOrigin;
       }
       history.current = changedContext ? readWorkspaceHistory(window.localStorage, next, scope) : [...history.current.slice(-(WORKSPACE_HISTORY_LIMIT - 1)), current];
-      if (next.context.provider === "manual") next = { ...next, context: { ...next.context, asOf: new Date().toISOString() } };
+      if (next.context.provider === "manual" && !manualScenario) next = { ...next, context: { ...next.context, asOf: new Date().toISOString() } };
     }
     return next;
-  }), [readOnlySaved]);
+  }), [readOnlySaved, manualScenario]);
   const editIntent = useCallback((change: (intent: PlanIntent) => PlanIntent) => edit((current) => ({ ...current, intent: { ...change(current.intent), revision: current.intent.revision + 1 } })), [edit]);
   const undo = () => {
     if (readOnlySaved) return;
@@ -470,7 +475,7 @@ export default function RosterScheduleOptimizer() {
   const league = useLeagueSettings({ principalId, workspace, setWorkspace,
     ready: workspaceReady && !readOnlySaved && preservationRef.current.phase === "idle" });
   const leagueKey = league.leagueKey;
-  const data = workspaceReady && loadedData?.contextKey === contextKey && loadedData.principalId === principalId ? loadedData.data : null;
+  const data = manualScenario?.data ?? (workspaceReady && loadedData?.contextKey === contextKey && loadedData.principalId === principalId ? loadedData.data : null);
   useEffect(() => {
     const held = preservationRef.current;
     if (held.backup && (held.backup.principalId !== user?.id || held.backup.contextKey !== accountKey)) {
@@ -793,15 +798,15 @@ export default function RosterScheduleOptimizer() {
     }
     // Load the public player pool even while a newly selected team's first roster is unavailable.
     return { id: `${workspace.context.provider === "manual" ? "manual" : "pool"}:${fingerprint(planningIdentity(workspace))}`, context: workspace.context, players: workspace.manualPlayers,
-      roster: workspace.roster, games: [], forecasts: [], rules: workspace.rules,
+      roster: workspace.roster, games: manualScenario?.data.games ?? [], forecasts: [], rules: workspace.rules,
       lockedAssignments: workspace.lockedAssignments ?? [], realized: workspace.realized, opponent: workspace.opponent,
-      evidence: workspace.context.provider === "manual" ? {} : { roster: { source: "Provider roster unavailable", completeness: "unknown",
+      evidence: workspace.context.provider === "manual" ? manualScenario?.data.evidence ?? {} : { roster: { source: "Provider roster unavailable", completeness: "unknown",
         seasonId: workspace.context.seasonId, asOf: null, limitations: ["The provider roster has not loaded."] } } };
-  }, [workspaceReady, workspace, supplemented, viewingSaved, account]);
+  }, [workspaceReady, workspace, supplemented, viewingSaved, account, manualScenario]);
   // Keep the planning range anchored until context changes or the manager reloads shared inputs.
-  const scheduleToday = useMemo(() => leagueDate(new Date().toISOString(), workspace.context.timeZone),
+  const scheduleToday = useMemo(() => leagueDate(manualScenario?.workspace.context.asOf ?? new Date().toISOString(), workspace.context.timeZone),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [accountKey, contextKey, workspace.context.timeZone, sharedRefreshToken]);
+    [accountKey, contextKey, workspace.context.timeZone, sharedRefreshToken, manualScenario]);
   // Plan from a later day: the slider narrows only the snapshot planning runs on (its start date), so the workspace
   // context, provider upkeep and account reads are untouched and a slider move reads nothing new from Yahoo. With
   // today outside the narrowed range the private Yahoo read has nothing to confirm, so planning uses the public read.
@@ -836,7 +841,7 @@ export default function RosterScheduleOptimizer() {
   const refreshKey = JSON.stringify([accountKey, principalId, viewingSaved, sharedRefreshToken, yahooPlanningElection?.revision]);
   const session = useRosterPlanningSession(JSON.stringify([refreshKey, allowRead, planFromDate, yahooReusePrincipalId]));
   const executionOptions: RosterPlanningOptions = {
-    allowRead, session, yahooReusePrincipalId,
+    allowRead, session, yahooReusePrincipalId, manualScheduleOnly: !!manualScenario,
     publicContext: !viewingSaved && (workspace.context.provider === "manual" || !supplemented),
     yahooEligibility: usingRetainedRoster ? yahooEligibility.receipt : null,
     yahooPrincipalId,
@@ -992,7 +997,7 @@ export default function RosterScheduleOptimizer() {
   // The phone command bar's week stepper marks the matchup week that holds today (TJ 2026-11-23).
   const currentWeekNumber = matchupWeeks.find(week => week.startDate <= currentRange.startDate && currentRange.startDate <= week.endDate)?.week ?? null;
   const selectWeek = (index: number) => { const week = matchupWeeks[index]; if (week) edit(current => ({ ...current, context: { ...current.context, startDate: week.startDate, endDate: week.endDate } })); };
-  const today = leagueDate(new Date().toISOString(), workspace.context.timeZone);
+  const today = manualScenario ? scheduleToday : leagueDate(new Date().toISOString(), workspace.context.timeZone);
   const { startDate: rangeStart, endDate: rangeEnd } = workspace.context;
   const planMin = rangeStart > today ? rangeStart : today;
   const planStart = planFromDate ?? planMin;
@@ -1020,12 +1025,12 @@ export default function RosterScheduleOptimizer() {
   const displayContextKey = JSON.stringify([user?.id ?? null, workspaceContextKey(workspace.context)]);
   const displayDateStorageKey = `fhfh:rso:view-date:v1:${encodeURIComponent(displayContextKey)}`;
   useEffect(() => {
-    if (!["idle", "testing"].includes(preservationRef.current.phase)) return;
+    if (manualScenario || !["idle", "testing"].includes(preservationRef.current.phase)) return;
     let storedDate: string | null = null;
     try { storedDate = localStorage.getItem(displayDateStorageKey); } catch { /* View preferences must not block planning. */ }
     setSelectedDate(current => current?.context === displayContextKey && dates.includes(current.date) ? current
       : storedDate && dates.includes(storedDate) ? { context: displayContextKey, date: storedDate } : null);
-  }, [displayContextKey, displayDateStorageKey, dates]);
+  }, [displayContextKey, displayDateStorageKey, dates, manualScenario]);
   const focusedDate = selectedDate?.context === displayContextKey && dates.includes(selectedDate.date) && !skippedDay(selectedDate.date) ? selectedDate.date
     : planFromDate ?? defaultScheduleDate(dates, today);
   const focusDate = (date: string) => {
@@ -1463,7 +1468,7 @@ export default function RosterScheduleOptimizer() {
     </>}
       </div></details>
       <SetupSteps steps={setupSteps} />
-      <fieldset id="rso-planning-setup" className={`${styles.controls} ${setupExpanded ? styles.controlsExpanded : ""}`} aria-label="Planning setup" disabled={readOnlySaved}>
+      <fieldset id="rso-planning-setup" className={`${styles.controls} ${setupExpanded ? styles.controlsExpanded : ""}`} aria-label="Planning setup" disabled={readOnlySaved || !!manualScenario}>
         <label>Source<select value={workspace.context.provider} onChange={(event) => { const provider = event.target.value as PlanningWorkspace["context"]["provider"];
           // F-25: choosing a provider preselects its default team from Account settings when it is still one of your owned teams.
           const team = ownTeams.find(row => row.provider === provider && row.id === defaultTeams[provider]);

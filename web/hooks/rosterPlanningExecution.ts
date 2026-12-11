@@ -3,6 +3,17 @@ import type { RosterPlanningExecution } from "lib/rosterScheduleOptimizer/execut
 import type { PlanIntent, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import { yahooPlanningReadBroker } from "./yahooPlanningReadBroker";
 
+declare const __webpack_require__: unknown;
+declare let __webpack_base_uri__: string | undefined;
+
+function createPlanningWorker() {
+  // The first page in a client navigation may load a runtime without a worker base URI.
+  if (typeof __webpack_require__ === "function" && typeof document !== "undefined") {
+    __webpack_base_uri__ ??= document.baseURI;
+  }
+  return new Worker(new URL("./rosterPlanning.worker.ts", import.meta.url));
+}
+
 type Execution = { promise: Promise<RosterPlanningExecution>; users: number; cancel: () => void };
 const generations = new WeakMap<PlanningSnapshot, Map<string, Execution>>();
 
@@ -47,7 +58,7 @@ export function createRosterPlanningSession() {
       return executeRosterPlanning(snapshot, intent, options, candidateOptions, signal, openRead(), localRead);
     }
     if (!worker) {
-      worker = new Worker(new URL("./rosterPlanning.worker.ts", import.meta.url));
+      worker = createPlanningWorker();
       worker.onmessage = (event: MessageEvent<RosterPlanningExecution & { requestId: number; reuseData?: boolean; cancelled?: boolean; error?: string }>) => {
         const { requestId, error, cancelled, reuseData, ...execution } = event.data;
         if (activeJob !== requestId) return;
@@ -116,7 +127,7 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
     const promise = session?.run(capacityPlanningSnapshot(input), intent, options, ids, controller.signal) ?? new Promise<RosterPlanningExecution>((resolve, reject) => {
       if (typeof Worker !== "undefined") {
         try {
-          worker = new Worker(new URL("./rosterPlanning.worker.ts", import.meta.url));
+          worker = createPlanningWorker();
           worker.onmessage = (event: MessageEvent<RosterPlanningExecution & { error?: string }>) => {
             worker?.terminate(); worker = null; broker?.close();
             if (!controller.signal.aborted) event.data.error ? reject(new Error(event.data.error)) : resolve(event.data);

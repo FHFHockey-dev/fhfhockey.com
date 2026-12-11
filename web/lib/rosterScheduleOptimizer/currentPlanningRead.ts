@@ -4,7 +4,7 @@ import type { GameForecast, PlanningData, PlanningSnapshot, StatLine } from "./p
 import type { YahooEligibilityReceipt } from "./yahooEligibility";
 import { readPrivatePlanning } from "./privatePlanningRead";
 
-export type CurrentPlanningOptions = { allowRead?: boolean; publicContext?: boolean; refreshKey?: string;
+export type CurrentPlanningOptions = { allowRead?: boolean; manualScheduleOnly?: boolean; publicContext?: boolean; refreshKey?: string;
   yahooEligibility?: YahooEligibilityReceipt | null; yahooPrincipalId?: string | null; yahooReusePrincipalId?: string | null };
 /** Shared public and private delivery/decoding budget, including streamed envelopes. */
 export const PLANNING_READ_TIMEOUT_MS = 60_000;
@@ -142,7 +142,7 @@ export async function withCurrentPlanningRead<T>(snapshot: PlanningSnapshot, opt
   let privateDeadline: number | null = null;
   let readExpired = false;
   try {
-    if (signal.aborted || options.allowRead === false) throw new Error("Current read suspended.");
+    if (signal.aborted || options.allowRead === false || options.manualScheduleOnly) throw new Error("Current read suspended.");
     const stored = session && sessions.get(session);
     if (session && !stored) throw new Error("Planning read scope ended.");
     const { seasonId, startDate, endDate, timeZone, provider, teamId, leagueId } = snapshot.context;
@@ -183,8 +183,10 @@ export async function withCurrentPlanningRead<T>(snapshot: PlanningSnapshot, opt
         baselines: data.evidence.baselines ?? input.evidence.baselines,
         participation: data.evidence.participation ?? input.evidence.participation } };
   } catch (error) {
-    readError = error instanceof Error ? error.message : "Current read unavailable.";
-    data = null; serverClock = null; privateDeadline = null; input = capacityPlanningSnapshot(snapshot, readError);
+    const reason = options.manualScheduleOnly ? "This plan uses your entered schedule. Game-level projections are unavailable."
+      : error instanceof Error ? error.message : "Current read unavailable.";
+    readError = options.manualScheduleOnly ? null : reason;
+    data = null; serverClock = null; privateDeadline = null; input = capacityPlanningSnapshot(snapshot, reason);
   }
   if (signal.aborted || (session && !sessions.has(session))) throw new DOMException("Obsolete planning generation", "AbortError");
   const previous = activeBridgeScope;

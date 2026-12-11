@@ -1,0 +1,53 @@
+@use "styles/vars" as v;
+
+.panel {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  padding: clamp(1rem, 2.5vw, 1.8rem);
+  border: 1px solid var(--autopsy-border, #{v.$border-secondary});
+  border-radius: v.$radius-panel;
+  background: var(--autopsy-surface, #{v.$background-medium});
+  h2, h3, p, ul { margin: 0; }
+  p { color: var(--autopsy-muted, #{v.$text-secondary}); line-height: 1.45; }
+  label { display: grid; gap: .3rem; align-content: start; }
+  > label { justify-self: start; width: min(100%, 20rem); }
+  input, select, button { font: inherit; min-height: 2.6rem; max-width: 100%; }
+  button { justify-self: start; cursor: pointer; }
+  summary { cursor: pointer; min-height: v.$touch-target-min; padding: 11px 0; line-height: 22px; }
+}
+.topSplit { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(280px, 1fr); gap: v.$space-md; align-items: start; }
+.topNotes { display: grid; gap: v.$space-xs-plus; min-width: 0; align-content: start; padding: v.$space-sm v.$space-md; border: 1px solid var(--autopsy-border-soft, #{v.$border-soft}); border-radius: v.$radius-sm; background: v.$draft-canvas; font-size: v.$font-size-sm; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .75rem; min-width: 0; }
+@media (max-width: 860px) {
+  .topSplit { grid-template-columns: 1fr; }
+}
+.tableWrap {
+  overflow-x: auto;
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  caption { text-align: left; font-weight: bold; padding-bottom: .5rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--autopsy-border-soft, #{v.$border-soft}); padding: .55rem .5rem; }
+  thead th:not(:first-child), tbody td { text-align: right; white-space: nowrap; }
+  tbody td { font-family: v.$font-family-numbers; font-size: 0.84rem; }
+  small { display: block; font-weight: normal; color: var(--autopsy-muted, #{v.$text-secondary}); }
+}
+.days { list-style: none; padding: 0; li { padding: .45rem 0; } span { display: block; } }
+.receiver {
+  padding: clamp(1rem, 3vw, 2.5rem);
+  max-width: 64rem;
+  margin: auto;
+  font-family: v.$font-family-primary;
+  h1 {
+    font-family: v.$font-family-accent;
+    font-weight: 400;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+}
+.receiver:has(> .nativePlanner) {
+  max-width: none;
+  padding-inline: 0;
+  > h1, > p, > .nativeIntro { margin-inline: clamp(1rem, 3vw, 2.5rem); }
+}
+.nativeIntro { margin-bottom: 1rem; }
+.nativePlanner { min-width: 0; }

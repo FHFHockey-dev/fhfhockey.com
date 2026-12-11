@@ -77,6 +77,21 @@ describe("fresh RSO execution authority", () => {
       });
     expect(result).toEqual({ probability: 0.3, saves: 7.5, totals: true });
   });
+  it("uses an entered schedule without fetching or admitting saved game forecasts", async () => {
+    const { snapshot } = fixture();
+    const fetcher = vi.fn(() => { throw new Error("Unexpected live read"); });
+    vi.stubGlobal("fetch", fetcher);
+    await withCurrentPlanningRead(snapshot, { manualScheduleOnly: true }, currentRsoUsePolicy().revision, new AbortController().signal,
+      (input, data, readError) => {
+        expect(input.games).toEqual(snapshot.games);
+        expect(input.lockedAssignments).toEqual(snapshot.lockedAssignments);
+        expect(input.forecasts).toEqual([]);
+        expect(input.evidence.forecasts?.limitations[0]).toMatch(/entered schedule/i);
+        expect(data).toBeNull();
+        expect(readError).toBeNull();
+      });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
   it("uses one current GET for planning, candidates and display, and ends authority before serialization", async () => {
     const { snapshot, body, intent } = fixture();
     const fetcher = vi.fn().mockResolvedValue(respond(body)); vi.stubGlobal("fetch", fetcher);

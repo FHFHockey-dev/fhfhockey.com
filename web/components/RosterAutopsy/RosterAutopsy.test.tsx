@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { defaultWorkspace, workspaceStorageKey } from "lib/rosterScheduleOptimizer/workspace";
-import { storageKey } from "lib/rosterAutopsy/manual";
+import { emptyWorkspace, storageKey } from "lib/rosterAutopsy/manual";
+import { emptyOfficeData } from "lib/frontOffice/workspace";
 import type { PlanningPlayer } from "lib/rosterScheduleOptimizer/planningTypes";
 
 const auth = vi.hoisted(() => ({ current: { user: null as { id: string } | null, isLoading: false } }));
@@ -24,6 +25,9 @@ function addPlayer(name: string, eligibility: string) {
 
 describe("Roster Autopsy manual workspace", () => {
   it("requires valid positions and refuses an obvious duplicate", async () => {
+    const manual = emptyWorkspace();
+    manual.frontOffice = { ...emptyOfficeData(), wire: [{ id: "wire", name: "Wire Player", team: "BOS", eligibility: "D", status: "bench" }] };
+    window.localStorage.setItem(storageKey(null), JSON.stringify(manual));
     render(<RosterAutopsy />);
     await screen.findByRole("heading", { name: "Roster" });
     addPlayer("Example", "mystery");
@@ -33,6 +37,12 @@ describe("Roster Autopsy manual workspace", () => {
     addPlayer("example", "C");
     expect(screen.getByRole("alert").textContent).toContain("already on this roster");
     expect(screen.getAllByRole("button", { name: "Remove Example" })).toHaveLength(1);
+    addPlayer("Wire Player", "D");
+    expect(screen.getByRole("alert").textContent).toContain("appears on the entered wire or a peer roster");
+    expect(screen.queryByRole("button", { name: "Remove Wire Player" })).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText("NHL team"), { target: { value: "MTL" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add player" }));
+    expect(screen.getByRole("button", { name: "Remove Wire Player" })).toBeTruthy();
   });
 
   it("checks dedicated slots without double-counting a multi-position player", async () => {
