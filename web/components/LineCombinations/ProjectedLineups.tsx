@@ -1,3 +1,4 @@
+import { scratchLabel } from "lib/sources/reportedScratch";
 import { useEffect, useId, useRef, useState } from "react";
 import Script from "next/script";
 import type { ProjectedUnitSet, ProjectionReport } from "lib/sources/projectedLineups";
@@ -76,16 +77,26 @@ export function ProjectedLineupsContent({ data, onGameChange }: { data: Projecti
           {!conflicting && decisions.map(e => <p key={e.playerId + ":" + e.evidence.start}>
             <strong>{e.playerName} · Game-time decision</strong>
           </p>)}
+          {!conflicting && report.interpretation.reportedScratches?.map(s => <p key={"scratch:" + s.subject.start}>
+            <strong>{s.playerName} · {scratchLabel(s.reason)}</strong>
+          </p>)}
+          {!conflicting && report.reportedLineupEntries?.map(entry => <p key={"entry:" + entry.playerId}>
+            <strong>{entry.playerName} · Reported in lineup</strong>
+          </p>)}
           {!conflicting && report.reportedLineupExpectations?.map(event => <p key={"expectation:" + event.playerId}>
             <strong>{event.playerName} · {event.status === "expected_in_lineup" ? "Expected in lineup" : "Possible return"}</strong>
           </p>)}
           {!conflicting && report.reportedPracticeDepth?.map(unit => <p key={unit.situation + unit.number}>
             <strong>Practice {unit.situation === "es_forward" ? "line" : "pair"} {unit.number}</strong> · {unit.players.map(player => player.name).join(" — ")}
           </p>)}
+          {!conflicting && report.reportedUnboundPP?.filter(unit => !data.sets.some(set => set.situation === "pp"
+            && set.reports.some(source => source.key === report.key) && set.units.some(shown => shown.number === unit.number))).map(unit => <p key={unit.number}>
+            <strong>Reported PP{unit.number}</strong> · {unit.players.map(player => player.name).join(" — ")}
+          </p>)}
           {!conflicting && report.reportedInGamePP?.map(unit => <p key={unit.number}>
             <strong>Reported in-game PP{unit.number}</strong> · {unit.players.map(player => player.name).join(" — ")}
           </p>)}
-          {nav || decisions.length || report.reportedLineupExpectations?.length || report.reportedInGamePP?.length || report.reportedPracticeDepth?.length ? <p className={styles.muted}>{report.originalPublishedAt ? <>Posted <time dateTime={report.originalPublishedAt}>{formatTime(report.originalPublishedAt)}</time></> : "Original post time unavailable"}
+          {nav || report.reportedUnboundPP?.length || decisions.length || report.interpretation.reportedScratches?.length || report.reportedLineupEntries?.length || report.reportedLineupExpectations?.length || report.reportedInGamePP?.length || report.reportedPracticeDepth?.length ? <p className={styles.muted}>{report.originalPublishedAt ? <>Posted <time dateTime={report.originalPublishedAt}>{formatTime(report.originalPublishedAt)}</time></> : "Original post time unavailable"}
             {report.receivedAt && <> · Received <time dateTime={report.receivedAt}>{formatTime(report.receivedAt)}</time></>}</p>
             : report.publishedAt && <time className={styles.muted} dateTime={report.publishedAt}>{formatTime(report.publishedAt)}</time>}
           {report.originalUrl ? <blockquote className="twitter-tweet" data-theme="dark" data-conversation="none"><p className={styles.rawText}>{report.text}</p><a href={report.originalUrl}>View original post</a></blockquote> : <><p className={styles.rawText}>{report.text}</p><p className={styles.muted}>Original source link pending</p></>}

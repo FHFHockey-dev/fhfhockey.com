@@ -10,7 +10,7 @@ import type { ClaimContext } from "./types";
  * (Lane E, 4218359a8) adds expected.context, .game, .scope and .powerPlaySwaps. Unknown versions are ignored.
  */
 export type ReviewedLineDecision = {
-  reviewItemId: string; version: 1 | 2; textSha256: string; verdict: "correct" | "wrong"; expected: TrainerExtraction;
+  reviewItemId: string; labeledAt?: string; version: 1 | 2; textSha256: string; verdict: "correct" | "wrong"; expected: TrainerExtraction;
   context: ClaimContext | null;
   binding: { gameId: number | null; opponentId: number | null; date: string | null } | null;
   scope: "full" | "partial" | "change" | null;
@@ -35,7 +35,7 @@ export function readReviewedDecision(reviewItemId: string, metadata: unknown): R
   // v1: a partly filled PP unit plus "off the power play" names is a swap on that unit.
   const v1Swaps = record.version === 1 && expected.offPowerPlay.length ? expected.powerPlay.flatMap((unit, index) =>
     index < 2 && unit.length > 0 && unit.length < 5 ? [{ unitNumber: (index + 1) as 1 | 2, playersIn: unit, playersOut: expected.offPowerPlay }] : []) : [];
-  return { reviewItemId, version: record.version, textSha256: record.textSha256, verdict: record.verdict, expected,
+  return { reviewItemId, labeledAt: record.labeledAt, version: record.version, textSha256: record.textSha256, verdict: record.verdict, expected,
     context: expected.context ?? null, binding: binding && (binding.gameId || binding.opponentId && binding.date) ? binding : null,
     scope: expected.scope ?? null,
     swaps: (record.version === 2 ? v2Swaps : v1Swaps).filter((swap) => swap.playersIn.length > 0 && swap.playersOut.length > 0) };

@@ -46,9 +46,28 @@ export function captureIdentity(claims: LineClaim[]): (claim: LineClaim) => stri
 // A newer parser of those exact bytes replaces the old extraction, even when a slot disappeared.
 // A different text (including a partial relay) or a targeted correction has its own scope.
 export function currentSourceReadings(claims: LineClaim[], identity: (claim: LineClaim) => string): LineClaim[] {
+  // A later replay of the same unranked substitution must preserve its trainer ruling,
+  // including an explicit practice ruling that removes an earlier automatic game binding.
+  const bulletinKey = (claim: LineClaim, carrier?: string | null) => claim.lineupChange && claim.relationship && (claim.decisionEvidence?.bulletinReviewedAt
+    || claim.decisionEvidence?.decisionId.endsWith(":current_bulletin_swap"))
+    ? JSON.stringify([claim.teamId, identity(claim), claim.relationship.evidence.text, carrier ?? null]) : null;
+  const reviewed = new Map<string, number>();
+  for (const claim of claims) {
+    const at = instant(claim.decisionEvidence?.bulletinReviewedAt);
+    const key = at != null && claim.accepted ? bulletinKey(claim, claim.decisionEvidence?.bulletinDeliveryReview ? claim.provenance?.relayTweetId : null) : null;
+    if (key && at != null) reviewed.set(key, Math.max(at, reviewed.get(key) ?? -Infinity));
+  }
   const readings = new Map<string, LineClaim[]>();
   const retained: LineClaim[] = [];
   for (const claim of claims) {
+    if (reviewed.size) {
+      const original = bulletinKey(claim);
+      if (original) {
+        const delivery = bulletinKey(claim, claim.provenance?.relayTweetId);
+        const reviewedAt = reviewed.get(original) ?? (delivery ? reviewed.get(delivery) : undefined);
+        if (reviewedAt != null && instant(claim.decisionEvidence?.bulletinReviewedAt) !== reviewedAt) continue;
+      }
+    }
     if (!claim.text || claim.kind === "entry_correction" || claim.kind === "retraction" || claim.supersedes.length || claim.retracts.length) {
       retained.push(claim);
       continue;

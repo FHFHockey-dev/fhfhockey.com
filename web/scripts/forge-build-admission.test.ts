@@ -44,6 +44,19 @@ describe("assessForgeBuildAdmission", () => {
     }
   });
 
+  it("fails a production build whose VERCEL_GIT_COMMIT_SHA and GIT_SHA differ, instead of letting the native one win", () => {
+    const other = "f".repeat(40);
+    const verdict = assessForgeBuildAdmission({ closureSha256: LISTED, isListed,
+      env: { VERCEL_ENV: "production", VERCEL_GIT_COMMIT_SHA: SHA, GIT_SHA: other } });
+    expect(verdict).toMatchObject({ action: "fail", commitSha: null });
+    expect(codes(verdict)).toEqual(["commit_sha_conflict"]);
+    expect(assessForgeBuildAdmission({ closureSha256: LISTED, isListed,
+      env: { VERCEL_ENV: "production", VERCEL_GIT_COMMIT_SHA: SHA, GIT_SHA: SHA } })).toMatchObject({ action: "pass", commitSha: SHA });
+    // A CLI archive build: the native value is empty, so GIT_SHA is the commit.
+    expect(assessForgeBuildAdmission({ closureSha256: LISTED, isListed,
+      env: { VERCEL_ENV: "production", VERCEL_GIT_COMMIT_SHA: "", GIT_SHA: SHA } })).toMatchObject({ action: "pass", commitSha: SHA });
+  });
+
   it("fails a production build whose closure hash was not computed (next.config.js defines it empty)", () => {
     const verdict = assessForgeBuildAdmission({ closureSha256: "", isListed: () => true,
       env: { VERCEL_ENV: "production", VERCEL_GIT_COMMIT_SHA: SHA } });
@@ -102,6 +115,34 @@ describe("next.config.js production build guard", () => {
     expect(result.stderr).toContain("commit_sha_missing");
     expect(result.stderr).toContain("Production builds stop here");
   }, 60_000);
+
+  it("stops a production build whose native SHA and GIT_SHA conflict", () => {
+    const result = loadConfig({ VERCEL_ENV: "production", VERCEL_GIT_COMMIT_SHA: SHA, GIT_SHA: "f".repeat(40) });
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).not.toContain("CONFIG_LOADED");
+    expect(result.stderr).toContain("commit_sha_conflict");
+  }, 60_000);
+
+  it("inlines the admitted commit into server bundles only, so a runtime GIT_SHA can be bound to this build", () => {
+    // A stand-in webpack, as forgeProducerIdentity.test.ts uses; preview, so an unlisted working-tree closure only warns.
+    const script = `const config = require("./next.config.js");
+      class DefinePlugin { constructor(definitions) { this.definitions = definitions; } }
+      const built = config("phase-production-build");
+      const defines = isServer => built.webpack({ plugins: [] }, { dev: false, isServer,
+        webpack: { DefinePlugin } }).plugins.map(plugin => plugin.definitions.__FORGE_BUILD_COMMIT_SHA__ ?? null);
+      console.log(JSON.stringify({ server: defines(true), client: defines(false) }));`;
+    const inlined = (env: Record<string, string>) => {
+      const base = Object.fromEntries(Object.entries(process.env)
+        .filter(([key]) => !["VERCEL_ENV", "VERCEL_GIT_COMMIT_SHA", "GIT_SHA"].includes(key)));
+      const result = spawnSync(process.execPath, ["-e", script], { cwd: resolve(__dirname, ".."), encoding: "utf8",
+        env: { ...base, VERCEL_ENV: "preview", ...env } as unknown as NodeJS.ProcessEnv, timeout: 60_000 });
+      return JSON.parse(String(result.stdout).trim().split("\n").at(-1)!);
+    };
+    expect(inlined({ VERCEL_GIT_COMMIT_SHA: "", GIT_SHA: SHA })).toEqual({ server: [JSON.stringify(SHA)], client: [] });
+    expect(inlined({ VERCEL_GIT_COMMIT_SHA: SHA })).toEqual({ server: [JSON.stringify(SHA)], client: [] });
+    expect(inlined({ VERCEL_GIT_COMMIT_SHA: SHA, GIT_SHA: "f".repeat(40) })).toEqual({ server: [JSON.stringify("")], client: [] });
+    expect(inlined({})).toEqual({ server: [JSON.stringify("")], client: [] });
+  }, 120_000);
 
   it.each([[{ VERCEL_ENV: "preview" }, "VERCEL_ENV=preview"], [{}, "VERCEL_ENV=(unset)"]])(
     "only warns on a non-production build (%j)", (env, label) => {

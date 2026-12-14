@@ -33,6 +33,8 @@ export async function installPlanningClock(page: Page, options: { time: Date | s
  * transport contract. Only rows deliberately built with RSO_FIXTURE_BRIDGE receive
  * bridge permission. Native/legacy rows and saved provider labels remain unapproved. */
 export async function routeCurrentPlanning(page: Page, handler: (route: Route) => unknown) {
+  // The account league-settings route talks to production Supabase under next dev; no e2e run may reach it.
+  await page.route("**/api/v1/roster-schedule-optimizer/league-settings**", route => route.fulfill({ status: 503, json: { error: { code: "league_settings_unavailable" } } }));
   const install = async (pattern: string, privateRead: boolean) => page.route(pattern, route => {
     const wrapped = new Proxy(route, { get(target, key) {
       if (key === "fulfill") return async (options: Parameters<Route["fulfill"]>[0] = {}) => {
@@ -81,7 +83,7 @@ export async function showScheduleView(page: Page, view: "player" | "position" |
   if (await workspace.isVisible()) await workspace.getByRole("button", { name: "Week", exact: true }).click();
   const group = page.getByRole("group", { name: "Schedule view", exact: true });
   const button = group.getByRole("button", { name: view === "player" ? /^Show (lineup by player|category lineup comparison)$/
-    : view === "position" ? "By position" : view === "itinerary" ? "Streaming itinerary" : "Plan details", exact: true });
+    : view === "position" ? "By position" : view === "itinerary" ? "Streaming itinerary" : "Plan", exact: true });
   await button.click(); await expect(button).toHaveAttribute("aria-pressed", "true");
   if (view === "player") await expect(page.getByRole("table", { name: "Individual player weekly schedule" })).toBeVisible();
   if (view === "position") await expect(page.getByRole("table", { name: "Lineup by position" })).toBeVisible();
@@ -97,8 +99,8 @@ export async function openDisclosure(page: Page, name: string | RegExp) {
 
 export async function expectQualityReadiness(page: Page, available: boolean) {
   await openDisclosure(page, /^More tools$/);
-  await openDisclosure(page, /^Planning readiness/);
-  const readiness = page.locator("details").filter({ has: page.locator(":scope > summary").getByText("Planning readiness", { exact: true }) });
-  await expect(readiness).toContainText(available ? "Player-quality assignment evidence available" : "Schedule-only capacity; player-quality decisions remain unresolved.");
+  await openDisclosure(page, /^Setup checklist/);
+  const readiness = page.locator("details").filter({ has: page.locator(":scope > summary").getByText("Setup checklist", { exact: true }) });
+  await expect(readiness).toContainText(available ? "Projections are ready for your lineup" : "Plans count games only; projections aren't ready yet.");
   await page.locator("summary").filter({ hasText: /^More tools$/ }).click();
 }

@@ -6,6 +6,8 @@ vi.mock("pages/api/v1/db/tweet-pattern-review", () => ({ syncTweetPatternReviewI
 
 import handler, { persistAutomatedNewsItem } from "pages/api/v1/db/auto-news-feed-items";
 
+import editor from "pages/api/v1/db/news-feed-items";
+
 type Row = Record<string, any>;
 
 /** A small in-memory news_feed_items / news_feed_item_players store that enforces the unique original_tweet_id. */
@@ -203,5 +205,19 @@ describe("persistAutomatedNewsItem", () => {
     await expect(persist(published.db, null, candidate({ cardStatus: "published", publishedAt: "2026-11-09T20:00:11.000Z" })))
       .resolves.toEqual({ itemId: "card-original", action: "updated" });
     expect(published.tables.news_feed_items![0]).toMatchObject({ source_review_item_id: "review-relay", card_status: "published" });
+  });
+});
+
+describe("editor News writes", () => {
+  it.each([null, "existing-card"])("keeps an editor save outside automatic ownership for target %s", async (itemId) => {
+    const store = fakeDb(itemId ? [{ id: itemId }] : []);
+    const json = vi.fn();
+    await editor({ method: "POST", query: {}, supabase: store.db, body: {
+      action: "saveCard", itemId, sourceReviewItemId: "review", headline: "Editor headline", category: "SCRATCHES",
+      metadata: { ordinaryNewsWriteProtocol: "automatic_linked_v1", goalieWriteProtocol: "automatic", editorialNote: true },
+    } } as any, { json } as any);
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+    expect(store.tables.news_feed_items).toHaveLength(1);
+    expect(store.tables.news_feed_items![0]!.metadata).toEqual({ editorialNote: true });
   });
 });

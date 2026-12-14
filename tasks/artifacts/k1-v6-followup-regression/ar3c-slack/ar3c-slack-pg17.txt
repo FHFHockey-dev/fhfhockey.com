@@ -1,0 +1,34 @@
+variant: changed lines 15
+ok  base is R′'s schema: shipped readiness e0784708, no input check, no holds table, no pair
+ok  A-R3c-LIST, -CHECK and -RESTORE regenerate byte for byte from the follow-up (5ce6ae74)
+ok  fixture t0: steps 2-4 and the follow-up; before A-R3c the input check says: inconclusive ["provider_audit_names_no_input"] rebuilt 0
+ok  A-R3c-LIST: read only; 2 rows on Nov 18, before-images for both, md5 ee9d090c; check_ar3c list OK
+ok  check_ar3c list refuses a row dated after Nov 19 (exit 2)
+ok  --print-urls: 2 URLs in list order, one player and one date each, strength=5v5, no secret needed
+ok  refused without CRON_SECRET (exit 1)
+ok  dry pass: 2 of 2 passed (exit 0); nothing written (both pairs unchanged); the secret appears in no output
+ok  after the dry pass the input check says: inconclusive ["provider_audit_names_no_input"] rebuilt 0 (dry-run audits never count as rebuilds)
+ok  a pass is never re-sent: an existing receipts file is refused (exit 1)
+ok  a freshness-blocked player stops the dry pass at its row (HTTP 422, exit 2), before any real write
+ok  a timeout stops the pass at once, marked 'may have written; never retry' (exit 2)
+ok  the runner's window guard: 10:30Z, 13:45Z and Sunday 08:20Z blocked; 14:30Z, 09:54Z and Sunday 09:31Z open
+ok  first-row gate before any real call: DIFFERS (exit 2); a dry pass can never show the rule matching
+ok  --only-first refused on the dry pass; --skip-first refused without a complete --only-first real receipt (none, or the dry one); nothing written
+ok  real --only-first: 1 call; then A-R3c-CHECK + check_ar3c first: FIRST_REBUILT (the rule matched the route's own audit), no other row counted
+ok  real --skip-first: rows 2..n, 1 of 1 passed (exit 0); with the first call, player 1's values changed, player 2's did not
+ok  after the real pass the input check says: clean [] rebuilt 2
+slack: real-time rebuilds (before D*+2 = 2026-12-10): clean [] rebuilt 2
+slack: rebuilds moved to Sat Dec 12 20:00Z (D*+2 + 2.8 d): clean [] rebuilt 2
+slack: rebuilds moved to Sun Dec 13 07:30Z: clean [] rebuilt 2
+slack: control, rebuilds moved before the stored floor: clean [] rebuilt 0
+ok  SLACK: A-R3c's rebuilds count the same at or after D*+2 (no upper bound); the control shows the rule is live
+ok  step 3's triggers: both pairs end on one shared stamp; unpaired player 2 re-paired on the rebuild's stamp
+ok  A-R3c-CHECK: REBUILT 2 of 2; ledger: 2 restamped, 1 with changed values; the input check is clean with rebuiltRows 2
+ok  restore refused when a pair changed after the check (k1_ar3c_restore_moved); nothing changed
+ok  restore refused at 13:45Z (k1_ar3c_restore_window); nothing changed
+ok  restore refused as service_role; nothing changed
+ok  restore: player 1 (values changed) back to its before-image exactly, values and stamps (it was paired); player 2 (stamp only) left as rebuilt; restoredPairs 1, checkedPairs 2
+ok  a second restore is refused (the pairs no longer equal the check's post-images)
+ok  LIST and CHECK run read only (each answer echoes ro on; check_ar3c refuses one that does not)
+A-R3c test passed on PostgreSQL 17.11.
+exit 0

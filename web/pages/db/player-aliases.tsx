@@ -5,6 +5,7 @@ import Head from "next/head";
 import type { NhlProspectIdentity } from "lib/sources/nhlProspectIdentity";
 import { aliasReviewRole, findAliasReviewOccurrences, getAliasReviewOccurrence, type AliasReviewPlayer } from "lib/sources/playerAliasReview";
 import AdminPageGate from "components/Admin/AdminPageGate";
+import GroupedPlayerAliasEntry, { type MentionLink } from "components/Admin/GroupedPlayerAliasReview";
 import supabase from "lib/supabase";
 import styles from "./player-aliases.module.scss";
 
@@ -19,6 +20,7 @@ type UnresolvedName = {
   tweet_id: string | null;
   context_text: string | null;
   status: "pending" | "resolved" | "ignored";
+  updated_at?: string;
   resolved_player_id?: number | null;
   resolved_alias_id?: string | null;
   metadata: {
@@ -66,11 +68,11 @@ type ApiData = {
   unlinkedProspects?: Array<{ id: number; canonical_name: string }>;
 };
 
-async function fetchWithOptionalAuth(url: string): Promise<ApiData> {
-  const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
+async function fetchWithOptionalAuth(url: string, linkOnly = false): Promise<ApiData> {
+  const token = linkOnly ? undefined : (await supabase.auth.getSession()).data.session?.access_token;
 
   const response = await fetch(url, {
+    referrerPolicy: "no-referrer",
     headers: token
       ? {
           Authorization: `Bearer ${token}`
@@ -84,11 +86,11 @@ async function fetchWithOptionalAuth(url: string): Promise<ApiData> {
   return payload;
 }
 
-async function postWithOptionalAuth(url: string, body: Record<string, unknown>) {
-  const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
+async function postWithOptionalAuth(url: string, body: Record<string, unknown>, linkOnly = false) {
+  const token = linkOnly ? undefined : (await supabase.auth.getSession()).data.session?.access_token;
   const response = await fetch(url, {
     method: "POST",
+    referrerPolicy: "no-referrer",
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {})
@@ -130,7 +132,11 @@ function renderHighlightedContext(selectedUnresolved: UnresolvedName) {
   return <>{text.slice(0, occurrence.start)}<mark aria-label="Selected unresolved occurrence" style={{ background: "#ffd54a", color: "#111", padding: "0 2px" }}>{text.slice(occurrence.start, occurrence.end)}</mark>{text.slice(occurrence.end)}</>;
 }
 
-const PlayerAliasesReview = () => {
+const PlayerAliasesReview = ({ advanced, link, onFinished }: {
+  advanced?: { id: string; revision: string };
+  link?: MentionLink;
+  onFinished?: (message: string) => void;
+} = {}) => {
   const [unresolvedNames, setUnresolvedNames] = useState<UnresolvedName[]>([]);
   const [players, setPlayers] = useState<PlayerOption[]>([]);
   const [selectedUnresolvedId, setSelectedUnresolvedId] = useState<string>("");
@@ -155,7 +161,7 @@ const PlayerAliasesReview = () => {
     setSelectedUnresolvedId(name?.id ?? "");
     setAlias(name?.metadata?.savedAlias ?? (name ? getAliasReviewOccurrence(name)?.text : null) ?? name?.raw_name ?? "");
     setSelectedPlayerId(savedSplit ? "" : name?.resolved_player_id ? String(name.resolved_player_id) : "");
-    setSplitMode(Boolean(savedSplit));
+    setSplitMode(!link && Boolean(savedSplit));
     setSplitPlayerIds(savedSplit ? [String(savedIds[0]), String(savedIds[1])] : ["", ""]);
     setSplitAliases(savedSplit ? [savedAliases[0], savedAliases[1]] : ["", ""]);
     setMembershipSourceUrl("");
@@ -165,21 +171,23 @@ const PlayerAliasesReview = () => {
   async function loadData(preferredId?: string) {
     setIsLoading(true);
     const params = new URLSearchParams(window.location.search);
-    const unresolvedId = params.get("unresolvedId");
-    const reviewToken = params.get("reviewToken");
+    const scopedId = advanced?.id ?? link?.id;
+    const unresolvedId = scopedId ?? params.get("unresolvedId");
+    const reviewToken = advanced ? null : link?.token ?? params.get("reviewToken");
     const query = new URLSearchParams({
       ...(unresolvedId ? { unresolvedId } : {}),
       ...(reviewToken ? { reviewToken } : {}),
     });
     const queryString = query.toString();
     const endpoint = `/api/v1/db/player-name-aliases${queryString ? `?${queryString}` : ""}`;
-    const payload = await fetchWithOptionalAuth(endpoint);
-    setUnresolvedNames(payload.unresolvedNames);
+    const payload = await fetchWithOptionalAuth(endpoint, Boolean(link));
+    const rows = scopedId ? payload.unresolvedNames.filter(name => name.id === scopedId) : payload.unresolvedNames;
+    setUnresolvedNames(rows);
     setPlayers(payload.players);
     setUnlinkedProspects(payload.unlinkedProspects ?? []);
     setMembershipReviewEnabled(payload.membershipReviewEnabled ?? false);
-    const first = payload.unresolvedNames.find((name) => name.id === preferredId && name.status === "pending")
-      ?? payload.unresolvedNames.find((name) => name.status === "pending") ?? payload.unresolvedNames[0];
+    const first = rows.find((name) => name.id === preferredId && name.status === "pending")
+      ?? rows.find((name) => name.status === "pending") ?? rows[0];
     selectName(first);
     setIsLoading(false);
   }
@@ -201,7 +209,8 @@ const PlayerAliasesReview = () => {
   const unverifiedSuggestions = inferredOccurrence ? (selectedUnresolved?.metadata?.candidates ?? [])
     .filter(id => !selectedUnresolved?.review?.candidates.some(player => player.id === id))
     .map(id => players.find(player => player.id === id)?.fullName ?? `NHL ${id}`) : [];
-  const occurrenceMode = inferredOccurrence || selectedUnresolved?.review?.ambiguousSurname || ((selectedUnresolved?.metadata?.candidates?.length ?? 0) > 1 && !/[.\s]/.test(selectedUnresolved?.raw_name ?? ""));
+  const missingLinkRevision = Boolean(link && !selectedUnresolved?.updated_at);
+  const occurrenceMode = Boolean(link) || inferredOccurrence || selectedUnresolved?.review?.ambiguousSurname || ((selectedUnresolved?.metadata?.candidates?.length ?? 0) > 1 && !/[.\s]/.test(selectedUnresolved?.raw_name ?? ""));
   const savedPlayerIds = selectedUnresolved?.metadata?.splitPlayerIds
     ?? (selectedUnresolved?.resolved_player_id ? [selectedUnresolved.resolved_player_id] : []);
   const savedPlayerNames = savedPlayerIds.map((id) => players.find((player) => player.id === id)?.fullName ?? `NHL ${id}`).join(" and ");
@@ -228,9 +237,13 @@ const PlayerAliasesReview = () => {
     setLookupBusy(true);
     setLookup(null);
     try {
-      const params = new URLSearchParams(window.location.search);
+      const params = advanced ? new URLSearchParams() : new URLSearchParams(window.location.search);
       params.set("nhlId", playerSearch.trim());
       params.set("unresolvedId", selectedUnresolvedId);
+      if (advanced) {
+        params.set("advancedLookup", "1");
+        params.set("expectedUpdatedAt", advanced.revision);
+      }
       const payload = await fetchWithOptionalAuth(`/api/v1/db/player-name-aliases?${params}`);
       if (!payload.lookup?.nhlId) throw new Error("No verified NHL player was found.");
       setLookup(payload.lookup);
@@ -239,75 +252,89 @@ const PlayerAliasesReview = () => {
         position: payload.lookup!.position, team_id: payload.lookup!.currentTeamId,
       }]);
       setSelectedPlayerId(String(payload.lookup.nhlId));
-      setStatusMessage("NHL identity verified. Review the player below, then save to import and resolve.");
+      setStatusMessage(advanced ? "NHL identity verified. Review the profile before recording the identity." : "NHL identity verified. Review the player below, then save to import and resolve.");
     } catch (error) { setStatusMessage(error instanceof Error ? error.message : "NHL lookup failed."); }
     finally { setLookupBusy(false); }
   }
 
   async function resolveName(assignOnly = occurrenceMode) {
-    if (!selectedUnresolved || !selectedPlayerId) return;
-    const reviewToken = new URLSearchParams(window.location.search).get("reviewToken");
-    const payload = await postWithOptionalAuth("/api/v1/db/player-name-aliases", {
+    if (!selectedUnresolved || !selectedPlayerId || missingLinkRevision) return;
+    const reviewToken = advanced ? null : new URLSearchParams(window.location.search).get("reviewToken");
+    if (advanced && lookup?.nhlId !== Number(selectedPlayerId) && !membershipSourceUrl.trim()) return;
+    const payload = await postWithOptionalAuth("/api/v1/db/player-name-aliases", link ? {
+      unresolvedId: link.id,
+      playerId: Number(selectedPlayerId),
+      action: "assign_occurrence",
+      reviewToken: link.token,
+      expectedUpdatedAt: selectedUnresolved.updated_at,
+    } : {
       unresolvedId: selectedUnresolved.id,
       playerId: Number(selectedPlayerId),
       importNhlIdentity: lookup?.nhlId === Number(selectedPlayerId),
       membershipSourceUrl: membershipSourceUrl.trim() || undefined,
-      alias: alias || selectedUnresolved.raw_name,
-      ...(assignOnly ? { action: "assign_occurrence" } : {}),
+      ...(!advanced ? { alias: alias || selectedUnresolved.raw_name } : {}),
+      ...(advanced ? { action: "advanced_membership", expectedUpdatedAt: advanced.revision } : assignOnly ? { action: "assign_occurrence" } : {}),
       ...(reviewToken ? { reviewToken } : {}),
-    });
-    setStatusMessage(payload.message ?? "Alias saved.");
+    }, Boolean(link));
+    if (onFinished) { onFinished(payload.message ?? "Membership review recorded."); return; }
+    setStatusMessage(payload.message ?? (link ? "Occurrence assigned." : "Alias saved."));
     await loadData(selectedUnresolved.id);
   }
 
   async function ignoreName() {
-    if (!selectedUnresolved) return;
-    const reviewToken = new URLSearchParams(window.location.search).get("reviewToken");
+    if (!selectedUnresolved || missingLinkRevision) return;
+    const reviewToken = advanced ? null : link?.token ?? new URLSearchParams(window.location.search).get("reviewToken");
     const payload = await postWithOptionalAuth("/api/v1/db/player-name-aliases", {
-      unresolvedId: selectedUnresolved.id,
+      unresolvedId: link?.id ?? selectedUnresolved.id,
       action: "ignore",
+      ...(link ? { expectedUpdatedAt: selectedUnresolved.updated_at } : {}),
       ...(reviewToken ? { reviewToken } : {}),
-    });
+    }, Boolean(link));
     setStatusMessage(payload.message ?? "Name ignored.");
     await loadData();
   }
 
   async function splitName() {
     if (!selectedUnresolved || splitPlayerIds.some((id) => !id) || splitPlayerIds[0] === splitPlayerIds[1] || splitAliases.some((value) => !value.trim())) return;
-    const reviewToken = new URLSearchParams(window.location.search).get("reviewToken");
+    const reviewToken = advanced ? null : new URLSearchParams(window.location.search).get("reviewToken");
     const payload = await postWithOptionalAuth("/api/v1/db/player-name-aliases", {
       unresolvedId: selectedUnresolved.id, action: "split",
       parts: splitAliases.map((part, index) => ({ alias: part.trim(), playerId: Number(splitPlayerIds[index]) })),
+      ...(advanced ? { expectedUpdatedAt: advanced.revision } : {}),
       ...(reviewToken ? { reviewToken } : {}),
     });
+    if (onFinished) { onFinished(payload.message ?? "Split review recorded."); return; }
     setStatusMessage(payload.message ?? "Name split and resolved.");
     await loadData(selectedUnresolved.id);
   }
 
+  const Root = advanced ? "div" : "main";
+  const advancedMembership = Boolean(lookup?.nhlId === Number(selectedPlayerId) || membershipSourceUrl.trim());
   return (
     <>
-      <Head>
+      {!advanced && <Head>
         <title>Player Alias Review | FHFH</title>
-      </Head>
-      <main className={styles.page}>
-        <header className={styles.header}>
+        {link && <meta name="referrer" content="no-referrer" />}
+      </Head>}
+      <Root className={advanced ? undefined : styles.page}>
+        {!advanced && <header className={styles.header}>
           <div>
             <p className={styles.eyebrow}>Database tools</p>
             <h1>Player Alias Review</h1>
           </div>
-          <div className={styles.queueCount} aria-label={`${pendingNames.length} names remaining`}>
+          {!link && <div className={styles.queueCount} aria-label={`${pendingNames.length} names remaining`}>
             <strong>{pendingNames.length}</strong>
             <span>remaining</span>
-          </div>
-        </header>
+          </div>}
+        </header>}
         {statusMessage ? <p className={styles.statusMessage} role="status">{statusMessage}</p> : null}
         {isLoading ? <p className={styles.emptyState}>Loading...</p> : null}
         {!isLoading && unresolvedNames.length === 0 ? (
           <p className={styles.emptyState}>No matching unresolved player name was found.</p>
         ) : null}
         {selectedUnresolved ? (
-          <section className={styles.layout}>
-            <aside className={styles.queuePanel} aria-label="Alias review queue">
+          <section className={advanced || link ? undefined : styles.layout}>
+            {!advanced && !link && <aside className={styles.queuePanel} aria-label="Alias review queue">
               <div className={styles.panelHeader}>
                 <div><p className={styles.eyebrow}>Work queue</p><h2>{pendingNames.length} names to review</h2></div>
               </div>
@@ -315,16 +342,18 @@ const PlayerAliasesReview = () => {
                 {pendingNames.map((name) => <li key={name.id} className={name.id === selectedUnresolvedId ? styles.current : undefined}><button type="button" onClick={() => selectName(name)}>{name.raw_name}<span>{[name.team_abbreviation, getReviewTargetLabel(name), name.metadata?.identityResolved ? "identity saved" : null].filter(Boolean).join(" · ")}</span></button></li>)}
               </ol>
               {resolvedNames.length ? <p className={styles.resolvedSummary}>✓ {resolvedNames.length} resolved in this queue</p> : null}
-            </aside>
+            </aside>}
             <div className={styles.reviewPanel}>
+            {link && <h2>{selectedUnresolved.raw_name}</h2>}
+            {missingLinkRevision && <p role="alert">Reload the linked mention before reviewing it.</p>}
             {selectedUnresolved.status !== "pending" ? (
-              <p className={styles.resolvedNotice}>✓ This name is already {selectedUnresolved.status}. Select a pending name from the queue to continue.</p>
+              <p className={styles.resolvedNotice}>✓ This name is already {selectedUnresolved.status}.{!link && " Select a pending name from the queue to continue."}</p>
             ) : null}
             {savedPlayerNames && <p className={styles.resolvedNotice}>
               {selectedUnresolved.metadata?.resolutionScope === "occurrence" ? "Identity assigned" : savedPlayerIds.length === 2 ? "Aliases saved" : "Alias saved"} for {savedPlayerNames}.
               {selectedUnresolved.status === "pending" && selectedUnresolved.metadata?.reviewKind === "missing_membership" ? " Membership still needs review; you do not need to assign these identities again." : ""}
             </p>}
-            <label className={styles.field}>
+            {!advanced && !link && <label className={styles.field}>
               Pending name
               <select
                 value={selectedUnresolvedId}
@@ -339,9 +368,9 @@ const PlayerAliasesReview = () => {
                   </option>
                 ))}
               </select>
-            </label>
+            </label>}
 
-            {!splitMode && !occurrenceMode && <label className={styles.field}>
+            {!advanced && !splitMode && !occurrenceMode && <label className={styles.field}>
               Alias to save
               <input
                 value={alias}
@@ -353,15 +382,15 @@ const PlayerAliasesReview = () => {
             <section className={styles.reviewNotes} aria-label="Review notes">
               <span className={styles.reviewNotesLabel}>Review notes</span>
               {selectedUnresolved.review ? <p>Source date: {selectedUnresolved.review.sourceDate ?? "unknown"} · season: {selectedUnresolved.review.seasonId ?? "unknown"} · recorded team: {selectedUnresolved.team_abbreviation ?? selectedUnresolved.team_id ?? "unknown"}. {selectedUnresolved.review.scopeMessage} {selectedUnresolved.review.preferenceReason}</p> : <p>Current team labels are shown for reference; they do not establish membership at the source date.</p>}
-              {inferredOccurrence && <p>Assignment applies only to the highlighted mention.</p>}
+              {(link || inferredOccurrence) && <p>Assignment applies only to the highlighted mention.</p>}
               {unverifiedSuggestions.length > 0 && <p>Suggested players without verified membership at the source time · {unverifiedSuggestions.join(", ")}</p>}
-              {occurrenceMode && !inferredOccurrence && !splitMode && <p>This surname has multiple identities. Assign this occurrence only; no blanket surname alias will be learned.</p>}
+              {occurrenceMode && !link && !inferredOccurrence && !splitMode && <p>This surname has multiple identities. Assign this occurrence only; no blanket surname alias will be learned.</p>}
               {selectedUnresolved.metadata?.reviewKind && <p>Review reason: {selectedUnresolved.metadata.reviewKind.replace(/_/g, " ")}.</p>}
-              {selectedUnresolved.metadata?.reviewKind === "invalid_extraction" && <p>This may contain several players or non-player text. <a href="/db/tweet-pattern-review">Review tweet parsing</a> before creating an alias.</p>}
+              {!link && selectedUnresolved.metadata?.reviewKind === "invalid_extraction" && <p>This may contain several players or non-player text. <a href="/db/tweet-pattern-review">Review tweet parsing</a> before creating an alias.</p>}
             </section>
             <div className={styles.decisionColumn}>
             <label className={styles.field}>
-              {inferredOccurrence ? "Search suggested players" : "Search all players by name or NHL ID"}
+              {link || inferredOccurrence ? "Search suggested players" : "Search all players by name or NHL ID"}
               <input value={playerSearch} onChange={(event) => setPlayerSearch(event.target.value)} />
             </label>
             {!splitMode && !occurrenceMode && membershipReviewEnabled && <button disabled={lookupBusy || !/^\d{7}$/.test(playerSearch.trim())} onClick={() => void lookupNhlPlayer()}>
@@ -399,43 +428,43 @@ const PlayerAliasesReview = () => {
             </label>}
 
             <div className={styles.actionRow}>
-              {!splitMode && <button
+              {!splitMode && (!advanced || advancedMembership) && <button
                 className={styles.primaryAction}
-                disabled={selectedUnresolved.status !== "pending" || !selectedPlayerId || Boolean(occurrenceMode && !selectedOccurrence)}
+                disabled={selectedUnresolved.status !== "pending" || missingLinkRevision || !selectedPlayerId || Boolean(occurrenceMode && !selectedOccurrence)}
                 onClick={() => void resolveName().catch((error) => setStatusMessage(error.message))}
               >
-                {occurrenceMode ? "Assign this occurrence" : lookup?.nhlId === Number(selectedPlayerId) ? "Import NHL player and save alias" : membershipSourceUrl.trim() ? "Save alias and camp membership" : "Save alias"}
+                {advanced ? lookup?.nhlId === Number(selectedPlayerId) ? "Import NHL identity" : "Record camp membership" : occurrenceMode ? "Assign this occurrence" : lookup?.nhlId === Number(selectedPlayerId) ? "Import NHL player and save alias" : membershipSourceUrl.trim() ? "Save alias and camp membership" : "Save alias"}
               </button>}
-              {!splitMode && !occurrenceMode && !lookup && <button disabled={selectedUnresolved.status !== "pending" || !selectedPlayerId || !selectedOccurrence} onClick={() => void resolveName(true).catch((error) => setStatusMessage(error.message))}>Assign this occurrence only</button>}
-              <button
+              {!advanced && !splitMode && !occurrenceMode && !lookup && <button disabled={selectedUnresolved.status !== "pending" || !selectedPlayerId || !selectedOccurrence} onClick={() => void resolveName(true).catch((error) => setStatusMessage(error.message))}>Assign this occurrence only</button>}
+              {!advanced && <button
                 className={styles.dangerAction}
-                disabled={selectedUnresolved.status !== "pending"}
-                onClick={() => void ignoreName()}
+                disabled={selectedUnresolved.status !== "pending" || missingLinkRevision}
+                onClick={() => void ignoreName().catch((error) => setStatusMessage(error.message))}
               >
                 Ignore
-              </button>
+              </button>}
             </div>
             </div>
             </div>
-            {selectedUnresolved.status === "pending" && !inferredOccurrence && <button type="button" aria-pressed={splitMode} onClick={() => setSplitMode((previous) => !previous)}>
+            {selectedUnresolved.status === "pending" && !link && !inferredOccurrence && <button type="button" aria-pressed={splitMode} onClick={() => setSplitMode((previous) => !previous)}>
               {splitMode ? "Assign one player" : "Assign two players"}
             </button>}
             {splitMode ? (
               <div className={styles.splitPanel}>
                 <strong>Assign two separate identities</strong>
-                <p>Enter each player&apos;s alias and choose two different players. Keep compound surnames intact. This saves identity aliases; it does not confirm a lineup or defense pairing. Missing membership remains pending.</p>
+                <p>{advanced ? "Enter the two names exactly as printed. Each span will enter review separately and the original will remain open." : "Enter each player's alias and choose two different players. Keep compound surnames intact. This saves identity aliases; it does not confirm a lineup or defense pairing. Missing membership remains pending."}</p>
                 <div className={styles.splitGrid}>
                   {[0, 1].map((index) => <div key={index}>
-                    <label className={styles.field}>Alias {index + 1}<input value={splitAliases[index]} onChange={(event) => setSplitAliases((previous) => { const next = [...previous] as [string, string]; next[index] = event.target.value; return next; })} /></label>
+                    <label className={styles.field}>{advanced ? "Printed name" : "Alias"} {index + 1}<input value={splitAliases[index]} onChange={(event) => setSplitAliases((previous) => { const next = [...previous] as [string, string]; next[index] = event.target.value; return next; })} /></label>
                     <label className={styles.field}>Player {index + 1}<select value={splitPlayerIds[index]} onChange={(event) => setSplitPlayerIds((previous) => { const next = [...previous] as [string, string]; next[index] = event.target.value; return next; })}><option value="">Choose player…</option>{playerOptionsFor(splitPlayerIds[index]).map((player) => <option key={player.id} value={player.id}>{player.fullName} · {player.id}</option>)}</select></label>
                   </div>)}
                 </div>
                 {splitPlayerIds[0] && splitPlayerIds[0] === splitPlayerIds[1] && <p role="alert">Choose two different players.</p>}
-                <button type="button" className={styles.primaryAction} disabled={selectedUnresolved.status !== "pending" || splitPlayerIds.some((id) => !id) || splitPlayerIds[0] === splitPlayerIds[1] || splitAliases.some((value) => !value.trim())} onClick={() => void splitName().catch((error) => setStatusMessage(error.message))}>Save as two players</button>
+                <button type="button" className={styles.primaryAction} disabled={selectedUnresolved.status !== "pending" || splitPlayerIds.some((id) => !id) || splitPlayerIds[0] === splitPlayerIds[1] || splitAliases.some((value) => !value.trim())} onClick={() => void splitName().catch((error) => setStatusMessage(error.message))}>{advanced ? "Record two split mentions" : "Save as two players"}</button>
               </div>
             ) : null}
 
-            <article className={styles.context}>
+            {!advanced && <article className={styles.context}>
               <h2>Context</h2>
               <p>
                 {selectedUnresolved.source} · {selectedUnresolved.team_abbreviation ?? "No team"} ·{" "}
@@ -452,18 +481,20 @@ const PlayerAliasesReview = () => {
               <pre>
                 {renderHighlightedContext(selectedUnresolved)}
               </pre>
-            </article>
+            </article>}
             </div>
           </section>
         ) : null}
-      </main>
+      </Root>
     </>
   );
 };
 
 const PlayerAliasesPage: NextPage = () => (
   <AdminPageGate allowReviewToken>
-    <PlayerAliasesReview />
+    <GroupedPlayerAliasEntry renderLegacy={link => <PlayerAliasesReview link={link} />} renderAdvanced={(row, onFinished) => (
+      <PlayerAliasesReview key={`${row.id}:${row.updated_at}`} advanced={{ id: row.id, revision: row.updated_at }} onFinished={onFinished} />
+    )} />
   </AdminPageGate>
 );
 

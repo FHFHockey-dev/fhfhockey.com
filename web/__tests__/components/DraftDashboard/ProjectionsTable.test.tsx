@@ -1,9 +1,11 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -40,7 +42,144 @@ function player(playerId: number, fullName: string, position: string) {
   } as any;
 }
 
+type HistoryRow = Record<string, string | number>;
+
+function deferHistory() {
+  type Response = { data: HistoryRow[] | null; error: Error | null };
+  let resolve!: (result: Response) => void;
+  const pending = new Promise<Response>((complete) => {
+    resolve = complete;
+  });
+  const chain = {
+    select: vi.fn(),
+    in: vi.fn(),
+    order: vi.fn(),
+    range: vi.fn(() => pending),
+  };
+  chain.select.mockReturnValue(chain);
+  chain.in.mockReturnValue(chain);
+  chain.order.mockReturnValue(chain);
+  const settle = (result: Response) => act(async () => {
+    resolve(result);
+    await pending;
+  });
+  return {
+    chain,
+    succeed: (...rows: HistoryRow[]) => settle({ data: rows, error: null }),
+    fail: (message: string) => settle({ data: null, error: new Error(message) }),
+  };
+}
+
 describe("ProjectionsTable visibility diagnostics", () => {
+  it("delegates draft proration changes without rewriting the standalone preference", () => {
+    const key = "projections.prorate84";
+    const previous = localStorage.getItem(key);
+    localStorage.setItem(key, "false");
+    const onChange = vi.fn();
+    try {
+      const view = render(
+        <ProjectionsTable
+          players={[player(1, "Pace Player", "C")]}
+          draftedPlayers={[]}
+          isLoading={false}
+          error={null}
+          onDraftPlayer={vi.fn()}
+          canDraft
+          draftProrate84
+          onDraftProrate84Change={onChange}
+        />,
+      );
+      const control = screen.getByRole("button", { name: /toggle \d+-game prorated skater stats/i });
+      expect(control.getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(control);
+      expect(onChange).toHaveBeenCalledExactlyOnceWith(false);
+      expect(localStorage.getItem(key)).toBe("false");
+      view.unmount();
+    } finally {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }
+  });
+
+  it("traps drawer focus, isolates the table, and restores the trigger", async () => {
+    const outsideControl = document.createElement("button");
+    outsideControl.textContent = "Outside dashboard control";
+    outsideControl.setAttribute("aria-hidden", "false");
+    (outsideControl as HTMLElement & { inert?: boolean }).inert = true;
+    document.body.appendChild(outsideControl);
+    const previousOverflow = document.body.style.overflow;
+    const previousOverscrollBehavior = document.body.style.overscrollBehavior;
+    document.body.style.overflow = "scroll";
+    document.body.style.overscrollBehavior = "auto";
+    const { unmount } = render(
+      <ProjectionsTable
+        players={[player(1, "Focus Player", "C")]}
+        draftedPlayers={[]}
+        isLoading={false}
+        error={null}
+        onDraftPlayer={vi.fn()}
+        canDraft
+      />,
+    );
+
+    const trigger = screen.getByRole("button", {
+      name: "Open settings drawer",
+    });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const drawer = await screen.findByRole("dialog");
+    const closeButton = screen.getByRole("button", { name: "Close settings" });
+    await waitFor(() => expect(document.activeElement).toBe(closeButton));
+
+    expect(screen.getByRole("dialog", { name: "Advanced Settings" })).toBe(drawer);
+    expect(drawer.getAttribute("aria-modal")).toBe("true");
+    const background = drawer.parentElement?.firstElementChild;
+    expect(background?.getAttribute("aria-hidden")).toBe("true");
+    expect((background as HTMLElement & { inert?: boolean })?.inert).toBe(true);
+    expect(outsideControl.getAttribute("aria-hidden")).toBe("true");
+    expect(outsideControl.inert).toBe(true);
+
+    const scope = screen.getByRole("combobox", { name: "Value band scope" });
+    fireEvent.change(scope, { target: { value: "overall" } });
+    const drawerFocusables = Array.from(
+      drawer.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    );
+    const lastFocusable = drawerFocusables.at(-1)!;
+    lastFocusable.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(closeButton);
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(lastFocusable);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(outsideControl.getAttribute("aria-hidden")).toBe("false");
+    expect(outsideControl.inert).toBe(true);
+    expect(document.body.style.overflow).toBe("scroll");
+    expect(document.body.style.overscrollBehavior).toBe("auto");
+
+    fireEvent.click(trigger);
+    expect(
+      (screen.getByRole("combobox", { name: "Value band scope" }) as HTMLSelectElement)
+        .value,
+    ).toBe("overall");
+    fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
+    expect(document.activeElement).toBe(trigger);
+    fireEvent.click(trigger);
+    unmount();
+    expect(outsideControl.getAttribute("aria-hidden")).toBe("false");
+    expect(outsideControl.inert).toBe(true);
+    expect(document.body.style.overflow).toBe("scroll");
+    expect(document.body.style.overscrollBehavior).toBe("auto");
+    outsideControl.remove();
+    document.body.style.overflow = previousOverflow;
+    document.body.style.overscrollBehavior = previousOverscrollBehavior;
+  });
+
   it("shows scoring-rank ADP value without exposing a personal-rank column", () => {
     const first = { ...player(1, "First", "C"), yahooAvgPick: 5 };
     const value = { ...player(2, "Value", "C"), yahooAvgPick: 110 };
@@ -81,20 +220,27 @@ describe("ProjectionsTable visibility diagnostics", () => {
     expect(screen.getByText("42.5")).toBeTruthy();
   });
 
-  it("keeps projection sorting separate from position-weighted valuation sorting", () => {
+  it("sorts raw projected points independently of paced and position-weighted valuation", () => {
+    window.localStorage.setItem("projections.prorate84", "true");
     const defender = player(1, "Defender", "D");
     const forward = player(2, "Forward", "C");
+    const missingProjection = player(3, "Missing Projection", "C");
     defender.fantasyPoints.projected = 100;
     forward.fantasyPoints.projected = 80;
-    render(<ProjectionsTable players={[defender, forward]} draftedPlayers={[]} isLoading={false} error={null} onDraftPlayer={vi.fn()} canDraft vorpMetrics={new Map([
-      ["1", { value: 0, unweightedValue: 100, vorp: 0, vona: 0, vols: 0, vbd: 0, scarcity: null, bestPos: "D", eligible: ["D"] }],
-      ["2", { value: 80, vorp: 20, vona: 0, vols: 0, vbd: 12, scarcity: null, bestPos: "C", eligible: ["C"] }],
+    missingProjection.fantasyPoints.projected = null;
+    render(<ProjectionsTable players={[defender, forward, missingProjection]} draftedPlayers={[]} isLoading={false} error={null} onDraftPlayer={vi.fn()} canDraft vorpMetrics={new Map([
+      ["1", { value: 0, unweightedValue: 110, vorp: 0, vona: 0, vols: 0, vbd: 0, scarcity: null, bestPos: "D", eligible: ["D"] }],
+      ["2", { value: 120, vorp: 20, vona: 0, vols: 0, vbd: 12, scarcity: null, bestPos: "C", eligible: ["C"] }],
+      ["3", { value: 300, vorp: null, vona: null, vols: null, vbd: null, scarcity: null, bestPos: "C", eligible: ["C"] }],
     ])} />);
     const order = () => Array.from(document.querySelectorAll("tbody tr[data-player-id]")).map(row => row.getAttribute("data-player-id"));
-    fireEvent.click(screen.getByTitle("Projected Fantasy Points"));
-    expect(order()).toEqual(["1", "2"]);
+    const pointsHeader = screen.getByTitle("Projected Fantasy Points");
+    fireEvent.click(pointsHeader);
+    expect(order()).toEqual(["1", "2", "3"]);
+    fireEvent.click(pointsHeader);
+    expect(order()).toEqual(["2", "1", "3"]);
     fireEvent.click(screen.getByRole("button", { name: "VORP" }));
-    expect(order()).toEqual(["2", "1"]);
+    expect(order()).toEqual(["2", "1", "3"]);
     expect(screen.getByText("100.0")).toBeTruthy();
   });
 
@@ -147,9 +293,12 @@ describe("ProjectionsTable visibility diagnostics", () => {
   it("displays next-pick availability, with high availability marked green", () => {
     const early = { ...player(1, "Early", "C"), yahooAvgPick: 1 };
     const later = { ...player(2, "Later", "C"), yahooAvgPick: 100 };
-    render(<ProjectionsTable players={[early, later]} draftedPlayers={[]} nextPickNumber={50} selectionHorizon={{ currentPick: 1, targetPick: 50, opposingPicks: 49 }} isLoading={false} error={null} onDraftPlayer={vi.fn()} canDraft />);
-    expect(screen.getByTitle("100% likely available at your next pick").className).toContain("riskLow");
-    expect(screen.getByTitle("0% likely available at your next pick").className).toContain("riskHigh");
+    const props = { players: [early, later], draftedPlayers: [], isLoading: false, error: null, onDraftPlayer: vi.fn(), canDraft: true };
+    const { rerender } = render(<ProjectionsTable {...props} selectionHorizon={{ currentPick: 1, targetPick: 50, opposingPicks: 49 }} />);
+    expect(screen.getByTitle("100% estimated available at your next pick").className).toContain("riskLow");
+    expect(screen.getByTitle("0% estimated available at your next pick").className).toContain("riskHigh");
+    rerender(<ProjectionsTable {...props} nextPickNumber={50} selectionHorizon={null} />);
+    expect(screen.queryByTitle(/estimated available at your next pick/)).toBeNull();
   });
   it("preserves projected decimals and exposes the unrounded source value", () => {
     const projected = player(8477492, "Nathan MacKinnon", "C");
@@ -407,6 +556,42 @@ describe("ProjectionsTable visibility diagnostics", () => {
     expect(screen.getByRole("button", { name: "Legend" })).toBeTruthy();
   });
 
+  it("keeps assigned keepers and picks visible without exposing a draft action", () => {
+    const pool = [player(1, "Available Player", "C"), player(2, "Drafted Player", "D"), player(3, "Keeper Player", "C")];
+    const onDraftPlayer = vi.fn();
+    const props = {
+      players: pool,
+      allPlayers: pool,
+      draftedPlayers: [{ playerId: "2", teamId: "Team 1", pickNumber: 1, round: 1, pickInRound: 1 }],
+      keeperPlayerIds: new Set(["3"]),
+      unavailablePlayerIds: new Set(["3"]),
+      isLoading: false,
+      error: null,
+      onDraftPlayer,
+    };
+    const view = render(<ProjectionsTable {...props} canDraft />);
+    const keeper = within(screen.getByRole("row", { name: /Keeper Player/ })).getByRole("button", { name: "Keeper" });
+    const drafted = within(screen.getByRole("row", { name: /Drafted Player/ })).getByRole("button", { name: "Drafted" });
+    expect(keeper.hasAttribute("disabled")).toBe(true);
+    expect(keeper.getAttribute("title")).toBe("Keeper player");
+    expect(drafted.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(keeper);
+    fireEvent.click(drafted);
+    expect(onDraftPlayer).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole("row", { name: /Available Player/ })).getByRole("button", { name: "Draft" }));
+    expect(onDraftPlayer).toHaveBeenCalledExactlyOnceWith("1");
+
+    const providerReason = "Fantrax live sync controls picks. Stop sync to draft manually.";
+    view.rerender(<ProjectionsTable {...props} canDraft={false} draftUnavailableReason={providerReason} />);
+    expect(keeper.getAttribute("title")).toBe(providerReason);
+    expect(keeper.hasAttribute("disabled")).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle hide drafted" }));
+    expect(screen.queryByRole("row", { name: /Keeper Player/ })).toBeNull();
+    expect(screen.queryByRole("row", { name: /Drafted Player/ })).toBeNull();
+    expect(screen.getByRole("row", { name: /Available Player/ })).toBeTruthy();
+  });
+
   it("keeps drafted players visible until requested and reports source inclusion", () => {
     const players = [
       player(1, "Available Player", "C"),
@@ -459,29 +644,15 @@ describe("ProjectionsTable visibility diagnostics", () => {
     ).toContain("duplicate rows 1");
   });
 
-  it("batches prior-season totals once for multiple expanded players", async () => {
+  it("loads history only for expanded players and reuses pending and successful requests", async () => {
+    const first = deferHistory();
+    const second = deferHistory();
+    fromMock.mockReturnValueOnce(first.chain).mockReturnValueOnce(second.chain);
     const players = [
       player(1, "First Player", "C"),
       player(2, "Second Player", "D"),
       player(3, "Third Player", "LW"),
     ];
-    const chain: any = {
-      select: vi.fn(() => chain),
-      in: vi.fn(() => chain),
-      order: vi.fn(() => chain),
-      range: vi.fn(() =>
-        Promise.resolve({
-          data: players.flatMap((entry) => [20242025, 20252026].map((season) => ({
-            player_id: entry.playerId,
-            season,
-            games_played: 82,
-            goals: 10,
-          }))),
-          error: null,
-        }),
-      ),
-    };
-    fromMock.mockReturnValue(chain);
 
     render(
       <ProjectionsTable
@@ -496,23 +667,138 @@ describe("ProjectionsTable visibility diagnostics", () => {
       />,
     );
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Expand details for First Player" }),
+    const expandFirst = () => fireEvent.click(screen.getByRole("button", {
+      name: "Expand details for First Player",
+    }));
+    const collapseFirst = () => fireEvent.click(screen.getByRole("button", {
+      name: "Collapse details for First Player",
+    }));
+    expect(fromMock).not.toHaveBeenCalled();
+    expandFirst();
+    expect(fromMock).toHaveBeenCalledExactlyOnceWith("wgo_skater_stats_totals");
+    expect(first.chain.in).toHaveBeenCalledExactlyOnceWith("player_id", [1]);
+
+    collapseFirst();
+    expandFirst();
+    expect(fromMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Loading last season totals...")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand details for Second Player" }));
+    expect(fromMock).toHaveBeenCalledTimes(2);
+    expect(second.chain.in).toHaveBeenCalledExactlyOnceWith("player_id", [2]);
+    await second.succeed({ player_id: 2, season: 20252026, games_played: 81 });
+    expect(screen.getByText("Last Season: 2025-26")).toBeTruthy();
+    expect(screen.getByText("Loading last season totals...")).toBeTruthy();
+
+    await first.succeed(
+      { player_id: 1, season: 20272028, games_played: 99 },
+      { player_id: 1, season: 20262027, games_played: 98 },
+      { player_id: 1, season: 20242025, games_played: 50 },
+      { player_id: 1, season: 20252026, games_played: 82 },
     );
-    await screen.findByText("Last Season: 2025-26");
+    expect(screen.getAllByText("Last Season: 2025-26")).toHaveLength(2);
     const firstRow = screen.getByText("First Player").closest("tr")!;
     expect(firstRow.getAttribute("data-stripe")).toBe(firstRow.nextElementSibling?.getAttribute("data-stripe"));
     expect(screen.getByText("Second Player").closest("tr")?.getAttribute("data-stripe")).not.toBe(firstRow.getAttribute("data-stripe"));
-    expect(fromMock).toHaveBeenCalledTimes(1);
-    expect(chain.in).toHaveBeenCalledWith("player_id", [1, 2, 3]);
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Expand details for Second Player" }),
+    collapseFirst();
+    expandFirst();
+    expect(screen.getAllByText("Last Season: 2025-26")).toHaveLength(2);
+    expect(fromMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("isolates deferred history results by projection season and player role", async () => {
+    const priorSeason = deferHistory();
+    const priorRole = deferHistory();
+    const current = deferHistory();
+    fromMock
+      .mockReturnValueOnce(priorSeason.chain)
+      .mockReturnValueOnce(priorRole.chain)
+      .mockReturnValueOnce(current.chain);
+
+    const table = (season: number, role: string) => (
+      <ProjectionsTable
+        players={[player(1, "Same Player", role)]}
+        draftedPlayers={[]}
+        isLoading={false}
+        error={null}
+        onDraftPlayer={vi.fn()}
+        canDraft
+        projectionSeasonId={season}
+      />
     );
-    await waitFor(() =>
-      expect(screen.getAllByText("Last Season: 2025-26")).toHaveLength(2),
+    const { rerender } = render(table(20252026, "C"));
+    fireEvent.click(screen.getByRole("button", { name: "Expand details for Same Player" }));
+    rerender(table(20262027, "C"));
+    expect(fromMock).toHaveBeenNthCalledWith(2, "wgo_skater_stats_totals");
+    expect(priorRole.chain.in).toHaveBeenCalledExactlyOnceWith("player_id", [1]);
+    rerender(table(20262027, "G"));
+    expect(fromMock).toHaveBeenNthCalledWith(3, "wgo_goalie_stats_totals");
+    expect(current.chain.in).toHaveBeenCalledExactlyOnceWith("goalie_id", [1]);
+    expect(screen.getByText("Loading last season totals...")).toBeTruthy();
+
+    await current.succeed(
+      { goalie_id: 1, season_id: 20262027, wins: 99 },
+      { goalie_id: 1, season_id: 20252026, wins: 22, losses: 9, ot_losses: 3 },
     );
+    expect(screen.getByText("Last Season: 2025-26")).toBeTruthy();
+    expect(screen.getByText("22-9-3")).toBeTruthy();
+
+    await priorSeason.succeed({ player_id: 1, season: 20242025, games_played: 82 });
+    await priorRole.fail("Stale skater history error");
+    expect(screen.queryByText("Last Season: 2024-25")).toBeNull();
+    expect(screen.queryByText("Stale skater history error")).toBeNull();
+    expect(screen.getByText("22-9-3")).toBeTruthy();
+
+    rerender(table(20252026, "C"));
+    expect(screen.getByText("Last Season: 2024-25")).toBeTruthy();
+    expect(screen.queryByText("22-9-3")).toBeNull();
+    expect(fromMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("shares a pending failure, retries on reopening, and caches missing history", async () => {
+    const failed = deferHistory();
+    const retry = deferHistory();
+    fromMock.mockReturnValueOnce(failed.chain).mockReturnValueOnce(retry.chain);
+    const table = () => (
+      <ProjectionsTable
+        players={[player(1, "Retry Player", "C")]}
+        draftedPlayers={[]}
+        isLoading={false}
+        error={null}
+        onDraftPlayer={vi.fn()}
+        canDraft
+      />
+    );
+    const { rerender } = render(table());
+    const expand = () => fireEvent.click(screen.getByRole("button", {
+      name: "Expand details for Retry Player",
+    }));
+    const collapse = () => fireEvent.click(screen.getByRole("button", {
+      name: "Collapse details for Retry Player",
+    }));
+
+    expand();
+    collapse();
+    expand();
     expect(fromMock).toHaveBeenCalledTimes(1);
+    await failed.fail("History unavailable");
+    expect(screen.getByText("History unavailable")).toBeTruthy();
+    rerender(table());
+    expect(fromMock).toHaveBeenCalledTimes(1);
+
+    collapse();
+    expand();
+    expect(fromMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("History unavailable")).toBeNull();
+    expect(screen.getByText("Loading last season totals...")).toBeTruthy();
+    await retry.succeed();
+    expect(screen.getByText("No last season totals available.")).toBeTruthy();
+
+    collapse();
+    expand();
+    expect(screen.getByText("No last season totals available.")).toBeTruthy();
+    expect(fromMock).toHaveBeenCalledTimes(2);
   });
 
   it("enforces the two-player comparison limit with visible feedback", () => {

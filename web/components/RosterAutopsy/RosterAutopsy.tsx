@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { useAuth } from "contexts/AuthProviderContext";
+import { matchesEnteredPlayer } from "lib/frontOffice/manualInput";
 import { normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
 import { readWorkspace } from "lib/rosterScheduleOptimizer/workspace";
 import { diagnoseRoster } from "lib/rosterAutopsy/diagnosis";
 import { analyzeRoster, copyManualRsoWorkspace, emptyWorkspace, MAX_PLAYERS, MAX_STARTING_SLOTS, mergeManualRsoWorkspace, parseSlotCounts, parseWorkspace, retainedRecentPoints, rsoMergeCandidates, SLOT_TYPES, storageKey, type ManualPlayer, type ManualWorkspace, type PositionCoverage } from "lib/rosterAutopsy/manual";
 
+import FrontOffice from "components/FrontOffice/FrontOffice";
 import styles from "./RosterAutopsy.module.scss";
 
 type LoadedWorkspace = { scope: string; workspace: ManualWorkspace; storage: "available" | "unavailable" | "unreadable" | "conflict" };
@@ -84,12 +86,20 @@ export default function RosterAutopsy() {
   if (!loaded || !visibleWorkspace) return <p className={styles.loading}>Opening your manual roster…</p>;
   const workspace = visibleWorkspace;
   const diagnosis = diagnoseRoster(workspace, result);
+  // First visit: Compass's "Enter my roster" already leads to the Roster form, so that step is not repeated here.
+  const nextActions = workspace.players.length ? diagnosis.actions : diagnosis.actions.filter(action => action.id !== "add-roster");
   const slotsValid = parseSlotCounts(workspace.slots) !== null;
   const update = (edit: (current: ManualWorkspace) => ManualWorkspace) => {
     setLoaded(current => current?.scope === scope ? { ...current, workspace: edit(current.workspace) } : current);
   };
   const editPlayer = (id: string, change: Partial<ManualPlayer>) => update(current => ({ ...current, rosterReviewed: false,
     players: current.players.map(player => player.id === id ? { ...player, ...change } : player) }));
+
+  function otherRosterContains(player: { id?: string; name: string; team: string }) {
+    const office = workspace.frontOffice;
+    return office && (office.wire.some(other => matchesEnteredPlayer(other, player))
+      || office.peers.some(peer => peer.players.some(other => matchesEnteredPlayer(other, player))));
+  }
 
   function addPlayer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -99,6 +109,10 @@ export default function RosterAutopsy() {
       return;
     }
     if (workspace.players.length >= MAX_PLAYERS) { setError(`This workspace supports up to ${MAX_PLAYERS} players.`); return; }
+    if (otherRosterContains({ name, team })) {
+      setError(name + " also appears on the entered wire or a peer roster. Review the NHL team and ownership under Rosters.");
+      return;
+    }
     if (workspace.players.some(player => player.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
       && player.team.trim().toLocaleLowerCase() === team.toLocaleLowerCase())) {
       setError("A player with that name and team is already on this roster. Add a team to distinguish players with the same name.");
@@ -135,6 +149,11 @@ export default function RosterAutopsy() {
       setImportReview(null);
       return;
     }
+    const conflict = importReview.source.players.find(player => importReview.selectedIds.includes(player.id) && otherRosterContains(player));
+    if (conflict) {
+      setImportMessage(conflict.name + " also appears on the entered wire or a peer roster. Review ownership or deselect this player.");
+      return;
+    }
     const merged = mergeManualRsoWorkspace(workspace, importReview.source, importReview.selectedIds, importReview.replaceSlots);
     if (!merged.ok) { setImportMessage(merged.message); return; }
     setLoaded(current => current?.scope === scope && JSON.stringify(current.workspace) === importReview.baseline
@@ -144,27 +163,22 @@ export default function RosterAutopsy() {
   }
 
   return <div className={styles.page}>
-    <header className={styles.hero}>
-      <div><p className={styles.eyebrow}>FHFH · roster autopsy</p><h1>Know your roster</h1>
-        <p>Start with your league&apos;s positions and see where your roster has coverage or a possible gap.</p></div>
-      <div className={styles.heroMeta}><strong>Manual workspace</strong><span>{loaded.storage === "available"
-        ? `Saved on this device for ${user ? "your account" : "this browser"}.` : "Changes remain in this session."}</span>
-        <span>League comparisons and player grades need more data.</span></div>
-    </header>
-
-    {loaded.storage !== "available" && <p className={styles.warning} role="alert">{loaded.storage === "unreadable"
-      ? "The saved autopsy workspace could not be read. It has not been overwritten; changes in this session will not be saved."
+    <FrontOffice key={scope} workspace={workspace} principalId={user?.id ?? null} update={update} storage={loaded.storage}
+      notice={loaded.storage !== "available" && <p className={styles.warning} role="alert">{loaded.storage === "unreadable"
+      ? "Your saved Front Office workspace could not be read. It has not been overwritten; changes in this session will not be saved."
       : loaded.storage === "conflict" ? "This roster changed in another tab. Your current edits remain here but will not overwrite the saved copy. Reload to see the other version."
-        : "Browser storage is unavailable. Changes will stay only for this session."}</p>}
+        : "Browser storage is unavailable. Changes will stay only for this session."}</p>}>
 
     <nav className={styles.mobileJump} aria-label="Roster autopsy sections">
       <a href="#autopsy-roster-heading">Roster</a><a href="#autopsy-coverage-heading">Coverage</a>
     </nav>
 
     <section className={styles.panel} aria-labelledby="autopsy-diagnosis-heading">
-      <div className={styles.sectionHeading}><div><p className={styles.eyebrow}>Structural diagnosis</p><h2 id="autopsy-diagnosis-heading">Your roster priorities</h2></div></div>
-      <p className={styles.intro}>Basis: reviewed positions and starting slots. Coverage describes eligibility, not player quality or a tradable surplus.</p>
+      <div className={styles.sectionHeading}><h2 id="autopsy-diagnosis-heading">Your roster priorities</h2></div>
+      {/* Before any player is entered there is nothing to diagnose: show only the next actions. */}
+      {workspace.players.length > 0 && <p className={styles.intro}>Basis: reviewed positions and starting slots. Coverage describes eligibility, not player quality or a tradable surplus.</p>}
       <div className={styles.diagnosisGrid}>
+        {workspace.players.length > 0 && <>
         <section aria-labelledby="autopsy-strengths-heading"><h3 id="autopsy-strengths-heading">Strengths</h3>
           {diagnosis.strengths.length ? <ul>{diagnosis.strengths.map(finding => <li key={finding.id}>{finding.text}</li>)}</ul>
             : <p>No confirmed structural strengths yet. Complete setup and review the simultaneous assignment.</p>}
@@ -173,24 +187,25 @@ export default function RosterAutopsy() {
           {diagnosis.weaknesses.length ? <ul>{diagnosis.weaknesses.map(finding => <li key={finding.id}>{finding.text}</li>)}</ul>
             : <p>{result && !result.incomplete ? "No structural gaps found in the reviewed starting slots." : "Gaps are not confirmed while setup or roster review is incomplete."}</p>}
         </section>
+        </>}
         <section aria-labelledby="autopsy-actions-heading"><h3 id="autopsy-actions-heading">Next actions</h3>
-          {diagnosis.actions.length ? <ol>{diagnosis.actions.map(action => <li key={action.id}>
+          {nextActions.length ? <ol>{nextActions.map(action => <li key={action.id}>
             <a href={`#autopsy-${action.target}-heading`} onClick={() => document.getElementById(`autopsy-${action.target}-heading`)?.focus()}>{action.label}</a>
             <p>{action.reason}</p>
           </li>)}</ol> : <p>Review player quality when qualified evidence is available. Structural coverage alone cannot identify upgrades or drops.</p>}
         </section>
       </div>
       {diagnosis.reserves > 0 && <p className={styles.note}>{diagnosis.reserves} reserve {diagnosis.reserves === 1 ? "player is" : "players are"} excluded from structural coverage (IR, IR+ and NA).</p>}
-      <p className={styles.note}>Flex-only positions are alternative, non-additive views. Games, lineup locks and actual participation are outside this check.</p>
+      {workspace.players.length > 0 && <p className={styles.note}>Flex-only positions are alternative, non-additive views. Games, lineup locks and actual participation are outside this check.</p>}
     </section>
 
     <div className={styles.layout}>
       <section className={styles.panel} aria-labelledby="autopsy-roster-heading">
-        <div className={styles.sectionHeading}><div><p className={styles.eyebrow}>Your team</p><h2 id="autopsy-roster-heading" className={styles.jumpTarget} tabIndex={-1}>Roster</h2></div>
+        <div className={styles.sectionHeading}><h2 id="autopsy-roster-heading" className={styles.jumpTarget} tabIndex={-1}>Roster</h2>
           <span>{workspace.players.length} {workspace.players.length === 1 ? "player" : "players"}</span></div>
         <p className={styles.intro}>Enter each player&apos;s fantasy eligibility, including every eligible position. Names and positions are manager-entered, not verified here. Active and bench players count toward coverage; IR, IR+ and NA do not.</p>
         <div className={styles.importRow}>
-          <button type="button" onClick={importRso} aria-expanded={Boolean(importReview)} aria-controls="autopsy-import-review">Review manual RSO import</button>
+          <button type="button" onClick={importRso} aria-expanded={Boolean(importReview)} aria-controls={importReview ? "autopsy-import-review" : undefined}>Review manual RSO import</button>
           <span>Choose players to add; existing entries stay unchanged.</span>
           <a href="/roster-schedule-optimizer">Open Roster Schedule Optimizer</a>
         </div>
@@ -221,7 +236,7 @@ export default function RosterAutopsy() {
         <form onSubmit={addPlayer} className={styles.addForm}>
           <label>Player name<input value={form.name} maxLength={160} onChange={event => setForm({ ...form, name: event.target.value })} placeholder="Player name" /></label>
           <label>League positions<input value={form.eligibility} maxLength={100} onChange={event => setForm({ ...form, eligibility: event.target.value })} placeholder="C/LW" /></label>
-          <label>Team <span>(optional)</span><input value={form.team} maxLength={80} onChange={event => setForm({ ...form, team: event.target.value })} placeholder="NHL team" /></label>
+          <label><span>Team <small>(optional)</small></span><input value={form.team} maxLength={80} onChange={event => setForm({ ...form, team: event.target.value })} placeholder="NHL team" /></label>
           <label>Roster status<select value={form.status} onChange={event => setForm({ ...form, status: event.target.value as ManualPlayer["status"] })}>
             <option value="bench">Bench</option><option value="active">Active</option><option value="IR">IR</option><option value="IR+">IR+</option><option value="NA">NA</option>
           </select></label>
@@ -235,23 +250,25 @@ export default function RosterAutopsy() {
             <button type="button" aria-label={`Mark ${item} reviewed`} onClick={() => update(current => ({ ...current, rosterReviewed: false,
               unresolved: current.unresolved.filter((_, itemIndex) => itemIndex !== index) }))}>Mark reviewed</button></li>)}</ul></div>}
 
-        {workspace.players.length === 0 ? <p className={styles.empty}>Add a player or copy your manual RSO roster to begin.</p> : <ul className={styles.rosterList}>
+        {workspace.players.length === 0 ? <p className={styles.empty}>Add a player or copy your manual RSO roster to begin.</p> : <div className={styles.rosterShell}>
+          <div className={styles.rosterCols} aria-hidden="true"><span>Player</span><span>Positions</span><span>Status</span><span /></div>
+          <ul className={styles.rosterList}>
           {workspace.players.map(player => {
             const valid = normalizeEligibility(player.eligibility).valid;
             const recent = retainedRecentPoints(player, workspace.scoring);
             return <li key={player.id} className={styles.player}>
               <div className={styles.playerName}><strong>{player.name}</strong><span>{player.team || "Team not entered"}</span>
                 {recent !== null && player.recent && <small>{recent.toFixed(2)} recent league pts/appearance · {player.recent.games} games · saved RSO stats, date unknown</small>}</div>
-              <label>Positions<input aria-label={`${player.name} positions`} maxLength={100} value={player.eligibility}
+              <label><span className={styles.fieldLabel}>Positions</span><input aria-label={`${player.name} positions`} maxLength={100} value={player.eligibility}
                 onChange={event => editPlayer(player.id, { eligibility: event.target.value })} aria-invalid={!valid} /></label>
-              <label>Status<select aria-label={`${player.name} status`} value={player.status}
+              <label><span className={styles.fieldLabel}>Status</span><select aria-label={`${player.name} status`} value={player.status}
                 onChange={event => editPlayer(player.id, { status: event.target.value as ManualPlayer["status"] })}>
                 <option value="bench">Bench</option><option value="active">Active</option><option value="IR">IR</option><option value="IR+">IR+</option><option value="NA">NA</option></select></label>
               <button type="button" aria-label={`Remove ${player.name}`} onClick={() => update(current => ({ ...current, rosterReviewed: false,
                 players: current.players.filter(row => row.id !== player.id) }))}>Remove</button>
               {!valid && <span className={styles.error}>Review this player&apos;s league positions.</span>}
             </li>;
-          })}</ul>}
+          })}</ul></div>}
         {workspace.scoring && <p className={styles.note}>Any points shown use the scoring saved in RSO and retained recent box scores. Verify your league settings; the stats&apos; observation date is unknown. These are historical hints, not projections.</p>}
         <label className={styles.confirm}><input type="checkbox" checked={workspace.rosterReviewed} disabled={!workspace.players.length}
           onChange={event => update(current => ({ ...current, rosterReviewed: event.target.checked }))} />
@@ -260,7 +277,7 @@ export default function RosterAutopsy() {
 
       <aside className={styles.side}>
         <section className={styles.panel} aria-labelledby="autopsy-slots-heading">
-          <div className={styles.sectionHeading}><div><p className={styles.eyebrow}>League setup</p><h2 id="autopsy-slots-heading" className={styles.jumpTarget} tabIndex={-1}>Starting slots</h2></div></div>
+          <div className={styles.sectionHeading}><h2 id="autopsy-slots-heading" className={styles.jumpTarget} tabIndex={-1}>Starting slots</h2></div>
           <p className={styles.intro}>Enter the number of each active slot in your league. Bench and reserve spots are not starting slots; custom slot types are not supported here.</p>
           <div className={styles.slotGrid}>{SLOT_TYPES.map(slot => <label key={slot}><span>{slot} <small>{slotNames[slot]}</small></span>
             <input type="text" inputMode="numeric" maxLength={3} aria-label={`${slot} starting slots`} value={workspace.slots[slot]}
@@ -272,7 +289,7 @@ export default function RosterAutopsy() {
         </section>
 
         <section className={styles.panel} aria-labelledby="autopsy-coverage-heading">
-          <div className={styles.sectionHeading}><div><p className={styles.eyebrow}>Position check</p><h2 id="autopsy-coverage-heading" className={styles.jumpTarget} tabIndex={-1}>Coverage</h2></div></div>
+          <div className={styles.sectionHeading}><h2 id="autopsy-coverage-heading" className={styles.jumpTarget} tabIndex={-1}>Coverage</h2></div>
           {!result ? <p className={styles.empty}>Add roster players, then enter and confirm your starting slots to see coverage.</p> : <>
             <p className={styles.coverageTotal}><strong>{result.assignments.length} / {result.totalSlots}</strong> starting slots can be filled with known eligibility{result.incomplete ? " · review needed" : ""}</p>
             <p className={styles.note}>{result.available} active or bench players considered · {result.excludedReserves} in reserve. This is a lineup-shape check, without game schedules, locks, player quality or league rankings.</p>
@@ -288,6 +305,6 @@ export default function RosterAutopsy() {
         </section>
       </aside>
     </div>
-    <p className={styles.footerNote}>This view is advisory. Player-quality grades, league comparisons, trade suggestions and playoff schedules are not available in this manual foundation.</p>
+    </FrontOffice>
   </div>;
 }

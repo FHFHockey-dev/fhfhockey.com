@@ -1,11 +1,19 @@
+import { reportedScratchOccurrences, selectReportedScratches } from "./reportedScratch";
+import { datedSkaterEntries } from "./reportedLineupEntry";
+import { reportedLineupExpectation } from "./lineupReturnEvidence";
+import { withoutLineupOmission } from "./reportedLineupEntry";
+import { reportedSkaterWarmupTeam, reportedWarmupMatchup } from "./reportedWarmupMatchup";
+import { timestampMicros } from "lib/projections/evidenceTime";
 import { reportedPracticeDepth } from "./reportedPracticeDepth";
 import type { TweetInterpretation } from "./tweetInterpretation";
 import { readBilingualGameReport } from "./bilingualGameReport";
-import { resolvePlayerIdentity } from "./playerIdentity";
-import { identityMentionPresent, tweetPipelineFlags } from "./tweetInterpretation";
+import { normalizeIdentityName, resolvePlayerIdentity } from "./playerIdentity";
+import { detectTweetLineContext, identityMentionPresent, surnameMentionPresent, tweetPipelineFlags } from "./tweetInterpretation";
 import { readTweetNewsRosterEvidence, type TweetNewsRosterEvidence } from "./tweetNewsRosterEvidence";
 import { extractTweetPlayerEvents } from "./tweetPlayerEvents";
-import { hasMixedMedicalMoves, selectClubRosterMoves } from "./reportedClubRosterMoves";
+import { reportedGoalieObservationConfirmation } from "./reportedGoalieStart";
+import { teamsInfo } from "../teamsInfo";
+import { hasMixedMedicalMoves, isStandaloneLoan, selectClubRosterMoves } from "./reportedClubRosterMoves";
 import {
   buildNewsFeedHeadline,
   getPublicNewsSourceAttribution,
@@ -18,7 +26,7 @@ import {
   readLineupCardFromMetadata,
 } from "lib/newsLineupCard";
 import type { NewsLineupCardData } from "lib/newsLineupCard";
-import { buildNewsLineupSnapshot, type NewsLineupSnapshot } from "lib/newsLineupPresentation";
+import { buildNewsLineupSnapshot, validatedNewsLineupRows, type NewsLineupSnapshot } from "lib/newsLineupPresentation";
 import type { TweetPatternReviewAssignment } from "lib/sources/tweetPatternReview";
 import {
   tweetNewsExclusionRules,
@@ -33,6 +41,8 @@ export type TweetNewsAutomationReviewRow = {
   source_handle: string | null;
   author_name: string | null;
   source_created_at: string | null;
+  created_at?: string;
+  updated_at?: string;
   tweet_id: string | null;
   tweet_url: string | null;
   source_url: string | null;
@@ -153,6 +163,7 @@ type Evidence = {
 };
 
 type AutomationContext = {
+  scratches: ReturnType<typeof selectReportedScratches>;
   moves: ReturnType<typeof selectClubRosterMoves>;
   mixed: boolean;
   roster: TweetNewsRosterEvidence | null;
@@ -177,6 +188,7 @@ function normalizeForMatch(value: string): string {
 export function tweetNewsItemMetadata(row: TweetNewsAutomationReviewRow): Record<string, unknown> {
   const metadata = { ...row.metadata };
   delete metadata.intakeRosterEvidence;
+  delete metadata.goalieNewsReviewCustody;
   return metadata;
 }
 
@@ -193,6 +205,90 @@ export function tweetNewsAdmittedPassages(roster: TweetNewsRosterEvidence): stri
     start = end;
   }
   return passages;
+}
+
+/**
+ * The dated roster receipt settles who a name is; only the credited text can name him. A receipt player earns an
+ * automatic link when an admitted passage carries his full name, a retained alias, or his surname written as a name
+ * (with a capital letter). A surname shared on the receipt never settles a player by repetition: he needs his own
+ * initial beside it, or (where the caller supplies them) a lineup slot the source's own text places him in.
+ */
+function namedInAdmittedPassage(player: TweetNewsAutomationPlayer, passages: string[], receipt: TweetNewsAutomationPlayer[],
+  slotted?: Set<number>): boolean {
+  const plain = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[’‘]/g, "'").replace(/[‐‑–—−-]/g, " ").replace(/\s+/g, " ").trim();
+  const surnameOf = (entry: TweetNewsAutomationPlayer) => plain(entry.lastName ?? getLastName(entry.fullName));
+  const surname = surnameOf(player);
+  if (passages.some(passage => [player.fullName, ...(player.aliases ?? [])].some(name => identityMentionPresent(passage, name)))) return true;
+  if (!surname || !passages.some(passage => surnameMentionPresent(passage, surname))) return false;
+  const pattern = new RegExp(`(?<![\\p{L}])${surname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])`, "giu");
+  const others = receipt.filter(entry => entry.id !== player.id && surnameOf(entry).toLowerCase() === surname.toLowerCase());
+  for (const passage of passages.map(plain)) for (const match of passage.matchAll(pattern)) {
+    if (!/\p{Lu}/u.test(match[0])) continue;
+    if (!others.length || slotted?.has(player.id)) return true;
+    const initial = /(?<![\p{L}])(\p{Lu})\. ?$/u.exec(passage.slice(0, match.index))?.[1];
+    if (initial && plain(player.fullName).startsWith(initial) && !others.some(other => plain(other.fullName).startsWith(initial))) return true;
+  }
+  return false;
+}
+
+/**
+ * Players a complete unit of the row's own interpretation places in a slot, where every slot's evidence is the
+ * credited text at its stated offsets and none of it is under review.
+ */
+/**
+ * The one receipt player a printed slot names, or null. The dated receipt supplies the candidates; the printed text
+ * must pick exactly one by full name, alias, surname or initial-and-surname. Two candidates with different full names
+ * may be told apart by the kind of row (a defence pair names the defenceman). Two with the same full name never are.
+ */
+function slotSpanPlayer(printed: string, situation: unknown, players: TweetNewsAutomationPlayer[]): TweetNewsAutomationPlayer | null {
+  const plain = (value: string) => value.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[’‘]/g, "'").replace(/[‐‑–—−-]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  const text = plain(printed);
+  const initialed = /^(\p{L})\. ?(.+)$/u.exec(text);
+  const named = players.filter(player => {
+    const surname = plain(player.lastName ?? getLastName(player.fullName));
+    return [player.fullName, ...(player.aliases ?? [])].some(name => plain(name) === text) || surname === text
+      || Boolean(initialed && initialed[2] === surname && plain(player.fullName).startsWith(initialed[1]!));
+  });
+  if (named.length < 2) return named[0] ?? null;
+  if (new Set(named.map(player => plain(player.fullName))).size !== named.length) return null;
+  const fits = named.filter(player => situation === "es_defense" ? player.position === "D"
+    : situation === "es_forward" ? Boolean(player.position) && player.position !== "D" && player.position !== "G"
+    : situation === "goalie" ? player.position === "G" : false);
+  return fits.length === 1 ? fits[0]! : null;
+}
+
+/**
+ * Units of the row's own interpretation that the credited text proves slot by slot. Every slot needs its own span, in
+ * printed order, holding the credited text at its offsets, outside every disputed span, used by no other slot, and
+ * naming exactly the player stored in that slot. A matching substring or a place on the receipt is not proof.
+ */
+function sourceVerifiedUnitIndexes(row: TweetNewsAutomationReviewRow, roster: TweetNewsRosterEvidence): number[] {
+  const units = (row.metadata?.retainedInterpretation as Partial<TweetInterpretation> | undefined)?.units;
+  const list = Array.isArray(units) ? units : [];
+  const team = roster.players.filter(player => player.team_id === row.team_id);
+  const spansOf = (unit: (typeof list)[number]) => Array.isArray(unit?.evidence) ? unit.evidence : [];
+  const sound = (span: { start: number; end: number; text: string } | undefined) => Boolean(span) && Number.isInteger(span!.start)
+    && Number.isInteger(span!.end) && span!.start >= 0 && span!.end > span!.start && roster.text.slice(span!.start, span!.end) === span!.text;
+  const every = list.flatMap((unit, unitIndex) => spansOf(unit).filter(sound).map((span, slot) => ({ unitIndex, slot, span })));
+  return list.flatMap((unit, index) => {
+    const spans = spansOf(unit);
+    if (!unit?.complete || !Array.isArray(unit.players) || !unit.players.length || spans.length !== unit.players.length) return [];
+    if (new Set(unit.players.map(slot => slot?.playerId)).size !== unit.players.length) return [];
+    const proven = unit.players.every((slot, position) => {
+      const span = spans[position];
+      if (!sound(span) || (position > 0 && span!.start < spans[position - 1]!.end)) return false;
+      if (roster.reviewSpans.some(held => held.start < span!.end && span!.start < held.end)) return false;
+      if (every.some(other => (other.unitIndex !== index || other.slot !== position) && other.span.start < span!.end && span!.start < other.span.end)) return false;
+      const player = slotSpanPlayer(span!.text, unit.situation, team);
+      return Boolean(player) && player!.id === slot?.playerId && player!.fullName === slot?.name;
+    });
+    return proven ? [index] : [];
+  });
+}
+
+function sourceSlottedPlayers(row: TweetNewsAutomationReviewRow, roster: TweetNewsRosterEvidence): Set<number> {
+  const units = (row.metadata?.retainedInterpretation as Partial<TweetInterpretation> | undefined)?.units ?? [];
+  return new Set(sourceVerifiedUnitIndexes(row, roster).flatMap(index => units[index]!.players.map(slot => slot.playerId)).filter(id => Number.isSafeInteger(id)));
 }
 
 function getReviewText(row: TweetNewsAutomationReviewRow): string {
@@ -242,15 +338,17 @@ function matchesExclusion(text: string, qualifiedNhlMedical: boolean): string | 
 
 export function matchTweetNewsPhrases(text: string): TweetNewsPhraseMatch[] {
   const normalizedText = normalizeForMatch(text);
+  const medicalText = withoutLineupOmission(normalizedText);
   const matches: TweetNewsPhraseMatch[] = [];
 
   for (const rule of tweetNewsPhraseDictionary) {
     rule.regexes.forEach((regex, index) => {
-      if (!new RegExp(regex, "i").test(normalizedText)) return;
+      if (!new RegExp(regex, "i").test(rule.id === "injury-out" ? medicalText : normalizedText)) return;
       matches.push({
         ruleId: rule.id,
         category: rule.category,
-        subcategory: rule.subcategory,
+        subcategory: rule.id === "line-combination-practice-warmup" && reportedWarmupMatchup(text)
+          && detectTweetLineContext(text).context === "warmup" ? "WARMUP LINES" : rule.subcategory,
         confidence: rule.confidence,
         autoPublish: rule.autoPublish,
         phrase: rule.phrases[index] ?? rule.phrases[0] ?? rule.id,
@@ -377,11 +475,11 @@ function buildRuleAssignment(args: {
   publishedAt: string | null;
   match: TweetNewsPhraseMatch;
   matchedPlayers: TweetNewsAutomationPlayer[];
-}): TweetNewsAutomationAssignment {
+}): TweetNewsAutomationAssignment | null {
   let assignedPlayers = args.matchedPlayers;
   const eventCategory = PLAYER_EVENT_CATEGORIES.has(args.match.category);
   if ((args.roster || tweetPipelineFlags().interpretation) && eventCategory) {
-    const events = extractTweetPlayerEvents({ text: args.text, publishedAt: args.publishedAt, reviewSpans: args.roster?.reviewSpans,
+    const events = extractTweetPlayerEvents({ text: args.text, publishedAt: args.publishedAt, publicationRoster: Boolean(args.roster?.publishedAt), reviewSpans: args.roster?.reviewSpans,
       players: args.matchedPlayers.map((player) => ({ playerId: player.id, fullName: player.fullName, lastName: player.lastName ?? getLastName(player.fullName), teamId: args.roster ? player.team_id : null, position: player.position, aliases: player.aliases })) });
     const matchingEvents = events.filter((event) => new RegExp(args.match.regex, "i").test(event.evidence.text) &&
       (args.match.category === "RETURN" ? event.state === "confirmed_return" || event.state === "possible_return" :
@@ -390,6 +488,8 @@ function buildRuleAssignment(args: {
       (args.match.subcategory !== "OUT" || event.availability === "out") &&
       (args.match.subcategory !== "FULLY HEALTHY" || event.availability === "available") &&
       (args.match.subcategory !== "CONFIRMED STARTER" || event.state === "confirmed"));
+    if (args.match.ruleId === "goalie-start-confirmed" && !matchingEvents.length && events.some(event =>
+      event.kind === "participation" && event.observation === "warmup" && new RegExp(args.match.regex, "i").test(event.evidence.text))) return null;
     assignedPlayers = args.matchedPlayers.filter((player) => matchingEvents.some((event) => event.playerId === player.id));
   }
   const playerNames = assignedPlayers.map((player) => player.fullName);
@@ -470,6 +570,10 @@ function newsLineupFromReviewRow(row: TweetNewsAutomationReviewRow, roster: Twee
   const interpretation = row.metadata?.retainedInterpretation as Partial<TweetInterpretation> | undefined;
   const snapshot = buildNewsLineupSnapshot({ interpretation, teamId: row.team_id,
     gameId: typeof gameId === "number" ? gameId : null, sourceTweetId: row.tweet_id ?? null });
+  if (snapshot && roster?.publishedAt) {
+    const verified = sourceVerifiedUnitIndexes(row, roster);
+    if (verified.length) snapshot.binding.sourceVerifiedUnits = verified;
+  }
   if (!snapshot || !interpretation || !sourceUrl || !roster?.publishedAt || gameId != null || row.review_status !== "pending") return snapshot;
   const depth = reportedPracticeDepth(interpretation, row.team_id, roster.text, sourceUrl, roster.publishedAt, roster.reviewSpans);
   if (depth.length) {
@@ -579,24 +683,99 @@ function getLineupCard(args: {
   );
 }
 
+const fullGoalieName = String.raw`([\p{L}][\p{L}\p{M}'’-]*(?:[ \t]+[\p{L}][\p{L}\p{M}'’-]*){1,3})`;
+const clubLabel = String.raw`([\p{L}][\p{L}\p{M} '’-]*?)`;
+const warmedUp = new RegExp(String.raw`^${fullGoalieName} leads? (?:the )?${clubLabel} (?:out|onto the ice) for warm[- ]?ups? (?:against|vs\.?) (?:the )?${clubLabel}\.$`, "iu");
+const namedBackup = new RegExp(String.raw`^${fullGoalieName} is the back[- ]?up\.$`, "iu");
+const namedScratch = new RegExp(String.raw`^${fullGoalieName} is (?:not )?(?:a healthy scratch|scratched)\.$`, "iu");
+const sourceFooter = /^(?:[#@][\p{L}\d_]+|\|)(?:\s+(?:[#@][\p{L}\d_]+|\|))*$/u;
+
+/** Three independent goalie roles do not let a scratch predicate apply to every mentioned player. */
+function mixedWarmupBackupScratchReview(row: TweetNewsAutomationReviewRow, body: string, roster: TweetNewsRosterEvidence | null): boolean {
+  if (row.parser_classification !== "goalie_start" || !roster?.publishedAt || roster.text !== body || roster.reviewSpans.length) return false;
+  const clauses = body.replace(/^\s*RT @[A-Za-z0-9_]{1,15}:\s*/u, "").trim().split(/(?<=\.)\s+/u);
+  if (sourceFooter.test(clauses.at(-1) ?? "")) clauses.pop();
+  if (clauses.length !== 3) return false;
+  const observation = clauses.map(clause => warmedUp.exec(clause)).find(Boolean);
+  const backup = clauses.map(clause => namedBackup.exec(clause)).find(Boolean);
+  const scratch = clauses.map(clause => namedScratch.exec(clause)).find(Boolean);
+  if (!observation || !backup || !scratch) return false;
+
+  const clubId = (label: string) => Object.values(teamsInfo).find(team =>
+    [team.name, team.shortName, team.abbrev].some(name => name && normalizeIdentityName(name) === normalizeIdentityName(label)))?.id;
+  const opponentId = clubId(observation[3]!);
+  if (clubId(observation[2]!) !== row.team_id || !opponentId || opponentId === row.team_id) return false;
+
+  const subjects = [observation[1]!, backup[1]!, scratch[1]!].map(name => roster.players.filter(player =>
+    player.team_id === row.team_id && player.position === "G" && normalizeIdentityName(player.fullName) === normalizeIdentityName(name)));
+  return subjects.every(players => players.length === 1) && new Set(subjects.map(players => players[0]!.id)).size === 3
+    && Boolean(getTweetNewsCandidateSource(row, newsReportBlurb(body)).sourceUrl);
+}
+
+/** Mixed continuations need an editor until News can publish an independent, typed scratch. */
+function mixedStarterScratchReview(row: TweetNewsAutomationReviewRow, text: string, roster: TweetNewsRosterEvidence | null): boolean {
+  if (row.parser_filter_status !== "accepted" || !row.team_id) return false;
+  // The projection-derived review can include the carrier caption and lack its own player/roster proof.
+  // Its retained quote is enough to leave the source in review, never to publish it.
+  const body = row.source_account?.toLowerCase() === "tweet_projection" && row.tweet_id == null
+    ? row.quoted_text ?? row.enriched_text ?? row.raw_text ?? text : text;
+  const scratch = tweetNewsPhraseDictionary.find(rule => rule.id === "scratches-confirmed");
+  if (!scratch) return false;
+  const scratchClause = new RegExp(scratch.regexes.join("|"), "iu");
+  if (!scratchClause.test(normalizeForMatch(body))) return false;
+  if (mixedWarmupBackupScratchReview(row, body, roster)) return true;
+  const retained = (row.metadata?.retainedInterpretation ?? row.metadata?.interpretation) as Partial<TweetInterpretation> | undefined;
+  if (Array.isArray(retained?.events) && retained.events.some(event => event?.goalieObservationContinuation
+    && event.kind === "goalie" && event.goalieRole === "starter" && event.state === "confirmed"
+    && event.modality === "affirmative" && event.teamId === row.team_id && !event.reviewReason
+    && typeof event.evidence?.text === "string" && normalizeForMatch(body).toLowerCase().includes(normalizeForMatch(event.evidence.text).toLowerCase()))) return true;
+  const continuation = (value: string) => {
+    const subject = /^(?:\s*RT @[A-Za-z0-9_]{1,15}:)?[\s\p{Extended_Pictographic}\uFE0F]*([\p{Lu}][\p{L}\p{M}'’-]*(?:[ \t]+[\p{Lu}][\p{L}\p{M}'’-]*){1,3})(?=[ \t]+(?:is the first|leads? )\b)/u.exec(value);
+    if (!subject) return false;
+    const name = subject[1]!;
+    const end = subject[0].length;
+    return Boolean(reportedGoalieObservationConfirmation(value, { start: end - name.length, end, text: name },
+      row.team_id, roster?.publishedAt ?? null));
+  };
+  return [...body.matchAll(/[^.?!;\r\n]+[.?!;]?/gu)].some(clause => scratchClause.test(normalizeForMatch(clause[0])) &&
+    (continuation(body.slice(0, clause.index).trimEnd()) || continuation(body.slice(clause.index + clause[0].length))));
+}
+
 function buildAutomationContext(args: {
   row: TweetNewsAutomationReviewRow;
   players: TweetNewsAutomationPlayer[];
 }): AutomationContext | null {
   if (args.row.review_status === "ignored") return null;
+  const interpretation = args.row.metadata?.retainedInterpretation as Partial<TweetInterpretation> | undefined;
+  if (interpretation?.clubGoalieGraphic) return null;
 
   const roster = readTweetNewsRosterEvidence(args.row);
   const text = roster?.text ?? getReviewText(args.row);
-  if (!text.trim()) return null;
+  if (!text.trim() || mixedStarterScratchReview(args.row, text, roster)) return null;
 
   const manualAssignments = resolveManualAssignments(args.row, roster);
   const mixed = hasMixedMedicalMoves(text);
-  const source = mixed ? getTweetNewsCandidateSource(args.row, newsReportBlurb(text)).sourceUrl : null;
-  const moves = mixed && args.row.review_status === "pending" && !manualAssignments.length
+  const rosterReport = mixed || isStandaloneLoan(text);
+  const source = rosterReport ? getTweetNewsCandidateSource(args.row, newsReportBlurb(text)).sourceUrl : null;
+  const moves = rosterReport && args.row.review_status === "pending" && !manualAssignments.length
     ? selectClubRosterMoves(roster, args.row.team_id, source, args.row.tweet_id) : [];
+  const scratches = roster?.publishedAt && !manualAssignments.length && args.row.review_status === "pending"
+    ? selectReportedScratches(reportedScratchOccurrences(text), roster.players, args.row.team_id, roster.reviewSpans) : [];
   const placements = moves.filter(m => m.move === "placed_on_ir");
   const exclusionRuleId = matchesExclusion(text, placements.length > 0);
   const phraseMatches = matchTweetNewsPhrases(text);
+  const units = interpretation?.units;
+  if (args.row.review_status === "pending" && !manualAssignments.length && args.row.team_id != null
+    && interpretation?.lineContext?.context === "warmup" && Array.isArray(units)
+    && units.some(unit => unit?.complete && unit.situation === "es_forward")
+    && units.some(unit => unit?.complete && unit.situation === "es_defense")
+    && reportedSkaterWarmupTeam(text, units) === args.row.team_id) {
+    for (const match of phraseMatches) {
+      if (match.ruleId === "line-combination-forward-lines" || match.ruleId === "line-combination-practice-warmup") {
+        match.subcategory = "WARMUP LINES";
+      }
+    }
+  }
   const matchedPlayers = roster?.players ?? resolveMentionedPlayers({
     row: args.row,
     players: args.players,
@@ -619,7 +798,10 @@ function buildAutomationContext(args: {
     .filter((match) => hasRequiredEvidence(match.requiredEvidence, evidence))
     .flatMap((match) => {
       let players = matchedPlayers;
-      if (mixed && match.ruleId === "transaction-roster-move") {
+      if (match.ruleId === "scratches-confirmed" && /\bscratch(?:ed|es)?\b/iu.test(text) && !/(?:^|\n)\s*(?:healthy )?scratches\s*:/imu.test(text)) {
+        players = players.filter(player => scratches.some(scratch => scratch.playerId === player.id));
+        if (!players.length) return [];
+      } else if (mixed && match.ruleId === "transaction-roster-move") {
         const recalled = moves.filter(m => m.move === "recalled" && match.phrase === "recalled");
         players = players.filter(p => recalled.some(m => m.playerId === p.id));
         if (!players.length) return [];
@@ -627,9 +809,15 @@ function buildAutomationContext(args: {
         const regex = new RegExp(match.regex, "i");
         const passages = admittedPassages.filter(passage => regex.test(normalizeForMatch(passage)));
         if (!passages.length) return [];
-        players = resolveMentionedPlayers({ row: args.row, players, text: passages.join("\n") });
+        // The same naming test as below: a lower-case word or a surname shared on the receipt settles nobody.
+        players = resolveMentionedPlayers({ row: args.row, players, text: passages.join("\n") })
+          .filter(player => namedInAdmittedPassage(player, passages, roster!.players));
+      } else if (roster && !PLAYER_EVENT_CATEGORIES.has(match.category)) {
+        // No subject is under review, so the whole credited text is admitted. Receipt membership alone is not a mention.
+        players = players.filter(player => namedInAdmittedPassage(player, [roster.text], roster.players));
       }
       const assignment = buildRuleAssignment({ text, roster, publishedAt: roster ? roster.publishedAt : args.row.source_created_at, match, matchedPlayers: players });
+      if (!assignment) return [];
       if (roster && PLAYER_EVENT_CATEGORIES.has(match.category) && !assignment.playerIds.length) return [];
       return [assignment];
     });
@@ -656,8 +844,16 @@ function buildAutomationContext(args: {
     matchedPlayers,
     preliminaryLineupCard,
     evidence,
-    ruleAssignments, moves, mixed,
+    ruleAssignments, moves, mixed, scratches,
   };
+}
+
+/** A source refresh also advances the clock. Only tracked new rows prove machine-only custody. */
+function pendingGoalieReviewRequiresHuman(row: TweetNewsAutomationReviewRow): boolean {
+  if (row.review_status !== "pending") return false;
+  const custody = row.metadata?.goalieNewsReviewCustody;
+  return custody === "protected_decision" || custody !== "source_only" && !!row.created_at && !!row.updated_at
+    && timestampMicros(row.created_at) !== timestampMicros(row.updated_at);
 }
 
 export function buildTweetNewsAutomationCandidate(args: {
@@ -681,8 +877,15 @@ export function buildTweetNewsAutomationCandidate(args: {
     context.manualAssignments.length > 0
       ? context.manualAssignments
       : context.ruleAssignments;
-  const primaryAssignment = choosePrimaryAssignment(reviewAssignments);
+  const selected = choosePrimaryAssignment(reviewAssignments);
+  const primaryAssignment = !context.manualAssignments.length && selected?.ruleId === "line-combination-forward-lines" && selected.subcategory !== "WARMUP LINES"
+    ? reviewAssignments.find(assignment => assignment.ruleId === "line-combination-practice-warmup"
+        && assignment.subcategory === "WARMUP LINES" && assignment.autoPublish === selected.autoPublish
+        && assignment.confidence === selected.confidence) ?? selected
+    : selected;
   if (!primaryAssignment) return null;
+  const confirmedStarter = primaryAssignment.category === "GOALIE START" && primaryAssignment.subcategory === "CONFIRMED STARTER";
+  if (confirmedStarter && pendingGoalieReviewRequiresHuman(args.row)) return null;
 
   const lineupCard = isLineCombinationCategory(primaryAssignment.category)
     ? getLineupCard({
@@ -700,6 +903,8 @@ export function buildTweetNewsAutomationCandidate(args: {
   const timedAbsence = Array.isArray(claimInterpretation?.events)
     && claimInterpretation.events.some(event => event?.kind === "injury" && event.timeline?.purpose === "absence" && event.timeline.unit);
   const shouldPublish =
+    !(context.roster?.clubFromFullNames && !context.manualAssignments.length) &&
+    !(context.roster?.proseNamesakeInitials?.length && !context.manualAssignments.length) &&
     (!(timedAbsence || context.mixed) || Boolean(source.sourceUrl) || context.manualAssignments.length > 0) &&
     (!tweetPipelineFlags().interpretation || tweetPipelineFlags().publishing) &&
     (!primaryAssignment.requiredEvidence.includes("player") || primaryAssignment.playerIds.length > 0) &&
@@ -718,9 +923,52 @@ export function buildTweetNewsAutomationCandidate(args: {
             : args.row.team_id,
         }))
       : [];
+  // Lineup links come from the rows the display validator accepts for this card's own source, and only from the kind
+  // of unit the card presents. A subject named in an admitted clause keeps his own link; he is never made a slot.
+  if (isLineCombinationCategory(primaryAssignment.category) && context.roster?.publishedAt && !context.manualAssignments.length) {
+    const snapshot = newsLineupFromReviewRow(args.row, context.roster, source.sourceUrl);
+    const shown = snapshot ? validatedNewsLineupRows(snapshot, args.row.team_id, source.sourceUrl?.match(/\/status(?:es)?\/(\d+)/)?.[1] ?? null) : null;
+    const kinds = primaryAssignment.subcategory === "POWER PLAY" ? ["pp"] : ["forward", "defense", "goalie"];
+    const situation: Record<string, string> = { forward: "es_forward", defense: "es_defense", goalie: "goalie", pp: "pp" };
+    const units = (snapshot?.interpretation.units ?? []) as Array<{ complete?: boolean; situation?: string; players?: Array<{ playerId: number; name: string }> }>;
+    for (const visible of shown?.rows ?? []) {
+      if (!kinds.includes(visible.kind) || visible.partial || visible.players.some(name => !name)) continue;
+      const unit = units.find(candidate => candidate.complete && candidate.situation === situation[visible.kind]
+        && candidate.players?.length === visible.players.length && candidate.players.every((slot, index) => slot.name === visible.players[index]));
+      for (const slot of unit?.players ?? []) {
+        const player = context.matchedPlayers.find(candidate => candidate.id === slot.playerId && candidate.team_id === args.row.team_id);
+        if (player && !playerAssignments.some(assigned => assigned.playerId === player.id)) {
+          playerAssignments.push({ playerId: player.id, playerName: player.fullName, teamId: player.team_id });
+        }
+      }
+    }
+  }
+  if (context.scratches.length && context.roster?.publishedAt) {
+    const interpretation = args.row.metadata?.retainedInterpretation as Partial<TweetInterpretation> | undefined;
+    for (const event of interpretation?.events ?? []) {
+      const span = event.claimAnchor?.subjectSpan;
+      if (event.kind !== "participation" || event.state !== "projected" || !span || event.observation || event.reviewReason
+        || event.times?.observation !== context.roster.publishedAt || context.roster.reviewSpans.some(r => r.start < span.end && span.start < r.end)
+        || reportedLineupExpectation(context.text, span.start, span.end)?.status !== "expected_in_lineup") continue;
+      const player = context.roster.players.find(p => p.id === event.playerId && p.team_id === event.teamId && p.fullName === span.text);
+      if (player && !playerAssignments.some(p => p.playerId === player.id))
+        playerAssignments.push({ playerId: player.id, playerName: player.fullName, teamId: player.team_id });
+    }
+  }
   for (const move of context.moves) {
     if (!playerAssignments.some(p => p.playerId === move.playerId))
       playerAssignments.push({ playerId: move.playerId, playerName: move.playerName, teamId: move.teamId });
+  }
+  const retained = args.row.metadata?.retainedInterpretation as Partial<TweetInterpretation> | undefined;
+  const inGamePP = !context.manualAssignments.length && args.row.review_status === "pending"
+    && primaryAssignment.ruleId === "line-combination-power-play" && retained?.lineContext?.phase === "in_game";
+  const reportedPP = (inGamePP || args.row.metadata?.retainedGameId === null && retained?.context === "unknown")
+    && retained?.units?.some(unit => unit.situation === "pp" && unit.explicitNumber && unit.complete);
+  const entries = !context.manualAssignments.length && context.roster?.publishedAt ? datedSkaterEntries(context.text, retained?.events,
+    args.row.team_id, context.roster.publishedAt, context.roster.players, context.roster.reviewSpans) : [];
+  for (const entry of entries) {
+    if (!playerAssignments.some(p => p.playerId === entry.playerId)) playerAssignments.push({ playerId: entry.playerId,
+      playerName: entry.playerName, teamId: args.row.team_id });
   }
   const metadata: Record<string, unknown> = {
     ...tweetNewsItemMetadata(args.row),
@@ -728,7 +976,7 @@ export function buildTweetNewsAutomationCandidate(args: {
       source: "tweet_news_phrase_dictionary",
       generatedAt: nowIso,
       primaryRuleId: primaryAssignment.ruleId,
-      ...(context.moves.length || paired ? { rosterReportAssignments: reviewAssignments } : {}),
+      ...(context.moves.length || paired || context.scratches.length || entries.length || reportedPP ? { rosterReportAssignments: reviewAssignments } : {}),
       phraseMatches: context.phraseMatches,
       evidence: context.evidence,
       autoPublish: shouldPublish,
@@ -782,12 +1030,20 @@ export function buildTweetNewsAmbiguousCandidate(args: {
     return null;
   }
 
+  if (pendingGoalieReviewRequiresHuman(args.row) && (args.row.parser_classification === "goalie_start"
+    || context.phraseMatches.some(match => match.category === "GOALIE START" && match.subcategory === "CONFIRMED STARTER"))) return null;
+
   const ambiguityReason: TweetNewsAutomationAmbiguityReason =
     context.phraseMatches.length > 0
       ? "missing_required_evidence"
       : "no_dictionary_match";
   const nowIso = args.nowIso ?? new Date().toISOString();
-  const players = context.mixed ? context.matchedPlayers.filter(p => context.moves.some(m => m.playerId === p.id)) : context.matchedPlayers;
+  // This draft makes no claim and is never published. A receipt player links when the credited text names him outside
+  // the spans under review; a name that only the receipt carries does not.
+  const roster = context.roster;
+  const named = roster ? [roster.reviewSpans.reduce((text, span) => text.slice(0, span.start) + " ".repeat(span.end - span.start) + text.slice(span.end), roster.text)] : null;
+  const players = (context.mixed ? context.matchedPlayers.filter(p => context.moves.some(m => m.playerId === p.id)) : context.matchedPlayers)
+    .filter(player => !named || namedInAdmittedPassage(player, named, roster!.players, sourceSlottedPlayers(args.row, roster!)));
   const matchedPlayerAssignments = players.map((player) => ({
     playerId: player.id,
     playerName: player.fullName,

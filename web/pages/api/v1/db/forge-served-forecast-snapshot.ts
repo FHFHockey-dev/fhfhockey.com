@@ -17,6 +17,10 @@ import { loadExternalInputProof, runProofDiagnostics } from "lib/projections/ext
  * Decision 41: once the L4a migration is applied (LEDGER_BASIS_SCHEMA_ENABLED) each row carries its declared basis and the
  * assembled eligible universe is persisted; until then neither is sent and readers derive the basis from source and class. */
 export const LEDGER_TABLE = "forge_served_forecast_ledger";
+/** This route's required-read budget for the bridge (runs, proof, skaters, goalies), up from the bridge's 6 s default.
+ * Optional reads keep the bridge's own 6 s cap, and the route's 45 s deadline still bounds everything. The live planner
+ * passes its own budget and is unaffected. */
+export const SNAPSHOT_BRIDGE_READ_BUDGET_MS = 10000;
 const UPSERT_BATCH = 500, ID_CHUNK = 200, DAY_MS = 86400000;
 const QUOTE_COLUMNS = "game_id,market_type,sportsbook_key,outcome_key,line_value,price_american,source_observed_at";
 type Row = Record<string, any>;
@@ -62,7 +66,8 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
       && player.teamAbbreviation && teamIds.has(player.nhlTeamId!));
     const players: LedgerPlayer[] = identified.map(player => ({ nhlId: player.nhlId!, planningId: player.id, playerClass: player.playerClass, teamId: player.nhlTeamId! }));
     enter("forge_bridge");
-    const bridge = await loadForgeDailyBridgeForecasts(db, identified, planning.games, now, seasonId, deadline, forecastCalendarPolicy(), undefined, bridgeTiming);
+    const bridge = await loadForgeDailyBridgeForecasts(db, identified, planning.games, now, seasonId, deadline, forecastCalendarPolicy(), undefined, bridgeTiming,
+      SNAPSHOT_BRIDGE_READ_BUDGET_MS);
     inTime();
     const runOf = (row: { revisionId: string }) => row.revisionId.split(":").at(-1)!;
     // The ledger is durable: re-check exclusion proof at the write boundary, so no row ever records an unproven run.

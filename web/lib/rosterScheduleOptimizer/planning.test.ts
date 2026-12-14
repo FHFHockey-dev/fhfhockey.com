@@ -320,7 +320,8 @@ describe("planning engine", () => {
       expect(covered.assignments.map(row => row.playerId)).toEqual(["b"]);
       expect(covered.categoryResults[0].own).toBeGreaterThan(accepted.categoryResults[0].own!);
       expect(covered.limitations.some(text => /coverage preference, not category dominance/.test(text))).toBe(true);
-      expect(covered.goalie).toMatchObject({ credited: 0, confirmed: 0, projected: 0.8, risk: true, minimumSatisfied: false });
+      // b is the likelier starter (0.8) and lined up, so the planned start meets the minimum (TJ 2026-12-09).
+      expect(covered.goalie).toMatchObject({ credited: 0, confirmed: 0, projected: 0.8, risk: false, minimumSatisfied: false });
       data.rules.goalieMinimum.credited = 1;
       expect(evaluatePlan(data, { ...intent, goalieCoverage: "cover" }, "outcome").assignments).toEqual([]);
       data.rules.goalieMinimum.credited = null;
@@ -1112,7 +1113,7 @@ describe("planning engine", () => {
     const add = { id: "add", type: "add" as const, playerId: "c", at: "2026-10-05T11:00:00Z", effectiveAt: "2026-10-05T13:00:00Z", conditional: true, dependsOn: [reserve.id] };
     expect(evaluatePlan(data, intent, "agp", [reserve, add]).legal).toBe(false);
   });
-  it("requires conditional future availability and does not infer appearance odds from starts", () => {
+  it("requires conditional future availability and projects appearances from starts as a floor (TJ 2026-12-09)", () => {
     const data = snapshot();
     const add = { id: "add", type: "add" as const, playerId: "c", dropPlayerId: "b", at: "2026-10-05T00:00:00Z", effectiveAt: "2026-10-05T00:00:00Z", conditional: false, dependsOn: [] };
     expect(evaluatePlan(data, intent, "agp", [add]).legal).toBe(false);
@@ -1120,7 +1121,8 @@ describe("planning engine", () => {
     expect(evaluatePlan(data, intent, "agp", [add]).legal).toBe(true);
     data.rules.goalieMinimum = { required: 1, credited: 0, counts: "appearances", penalty: "none", periodStart: "2026-10-05", periodEnd: "2026-10-07" };
     const result = evaluatePlan(data, intent, "agp");
-    expect(result.goalie.projected).toBeNull();
+    // No goalie start is planned, so the floor is the credited 0 and the minimum stays at risk.
+    expect(result.goalie.projected).toBe(0);
     expect(result.goalie.risk).toBe(true);
   });
   it("ignores zero-weight fields and does not assume unknown opponent remaining is zero", () => {
@@ -1390,8 +1392,8 @@ describe("planning engine", () => {
     data.forecasts[0].startProbability = null;
     data.rules.goalieMinimum.counts = "appearances";
     const appearance = evaluatePlan(data, intent, "agp");
-    expect(appearance.goalie.projected).toBe(1);
-    expect(appearance.goalie.risk).toBe(false);
+    // Appearances now project from starts like a starts minimum: met stays met, an unknown start keeps the readout unknown.
+    expect(appearance.goalie).toMatchObject({ projected: null, risk: false, minimumSatisfied: true });
   });
   it("treats Thursday as early for Mon–Thu and late for Mon–Wed", () => {
     const data = snapshot();
@@ -1559,7 +1561,8 @@ describe("planning engine", () => {
         startProbability: game.teamAbbreviation === "A" ? 0.8 : 0.25, confirmedStart: false }));
     const weekly = evaluatePlan(weeklyData, cover, "outcome");
     expect(weekly.assignments.map(row => row.playerId)).toEqual(["a", "a"]);
-    expect(weekly.goalie).toMatchObject({ projected: 1.6, risk: true, minimumSatisfied: false });
+    // Two lined-up 0.8 starts meet the minimum of 2 as planned starts, though expected starts are 1.6 (TJ 2026-12-09).
+    expect(weekly.goalie).toMatchObject({ projected: 1.6, risk: false, minimumSatisfied: false });
     expect(weekly.recommendation?.eligible).toBe(true);
     const weeklyLocked = evaluatePlan({ ...weeklyData, lockedAssignments: [{ date: "2026-10-06", playerId: "b", slotId: "G#1" }] }, cover, "outcome");
     expect(weeklyLocked.assignments.map(row => row.playerId)).toEqual(["b", "b"]);
@@ -2099,7 +2102,12 @@ describe("November 4 research regressions", () => {
     data.players.forEach(row => { row.playerClass = "goalie"; });
     data.forecasts.forEach((row, index) => { row.startProbability = [.65, .55][index]; });
     data.rules.goalieMinimum = { required: 3, credited: 2, counts: "appearances", penalty: "none", periodStart: "2026-10-05", periodEnd: "2026-10-12" };
-    expect(evaluatePlan(data, intent, "agp").goalie).toMatchObject({ credited: 2, projected: null, confirmed: 0, risk: true });
+    // Starts are a floor for appearances (2 + .65 + .55), and both goalies are the likelier starter, so two planned starts
+    // meet the minimum (TJ 2026-12-09). The exact probability of three appearances (.8425 above) is still not claimed.
+    const plan = evaluatePlan(data, intent, "agp");
+    expect(plan.goalie).toMatchObject({ credited: 2, confirmed: 0, risk: false });
+    expect(plan.goalie.projected).toBeCloseTo(3.2, 12);
+    expect(plan.limitations).toContain("Goalie appearances are projected from starts, a floor: relief appearances can add more.");
   });
 
   it.each(["unsupported", "cap"])("does not certify %s rules", kind => {

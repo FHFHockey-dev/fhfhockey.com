@@ -5,6 +5,7 @@ import {
   calculateCandidateDust,
   canEligibilityOccupySlot,
   classifyDustRisk,
+  createBestAlternativeRecommendationFinder,
   createOptimizerCacheSignature,
   evaluateRosterSchedule,
   expandActiveSlots,
@@ -541,6 +542,69 @@ describe("recommendations, risk, and caching", () => {
         (item) => item.player.id,
       ),
     ).toEqual(["less-dust", "a", "b"]);
+  });
+
+  it("returns the full-ranking best recommendation when stable ID breaks a tie", () => {
+    const candidate = dust(player("candidate", "RW", 100), 8);
+    const alternatives = [
+      candidate,
+      dust(player("b", "RW", 98), 3),
+      dust(player("a", "RW", 98), 3),
+      dust(player("missing", "UNKNOWN", 99), 0),
+    ];
+    const ranked = rankAlternativeRecommendations(candidate, alternatives, {
+      RW: 1,
+    });
+    const best = createBestAlternativeRecommendationFinder(
+      alternatives,
+      { RW: 1 },
+    )(candidate);
+
+    expect(ranked[0]?.player.id).toBe("a");
+    expect(best).toEqual(ranked[0]);
+  });
+
+  it("returns no prepared best recommendation when full ranking rejects every option", () => {
+    const candidate = dust(player("candidate", "C", 100), 12);
+    const alternatives = [
+      candidate,
+      dust(player("small", "C", 99), 10),
+      dust(player("defense", "D", 99), 0),
+    ];
+    const ranked = rankAlternativeRecommendations(candidate, alternatives, {
+      C: 1,
+      D: 1,
+      UTIL: 1,
+    });
+    const best = createBestAlternativeRecommendationFinder(
+      alternatives,
+      { C: 1, D: 1, UTIL: 1 },
+    )(candidate);
+
+    expect(ranked).toEqual([]);
+    expect(best).toBeUndefined();
+  });
+
+  it("prepares each alternative once for repeated best-only queries", () => {
+    let eligibilityReads = 0;
+    const pool = [
+      dust(player("target", "RW", 100), 8),
+      dust(player("another-target", "RW", 99), 7),
+      dust(player("best", "RW", 98), 2),
+    ];
+    for (const row of pool) {
+      const positions = row.player.eligiblePositions;
+      Object.defineProperty(row.player, "eligiblePositions", {
+        get() {
+          eligibilityReads += 1;
+          return positions;
+        },
+      });
+    }
+    const find = createBestAlternativeRecommendationFinder(pool, { RW: 1 });
+    expect(find(pool[0])?.player.id).toBe("best");
+    expect(find(pool[1])?.player.id).toBe("best");
+    expect(eligibilityReads).toBe(pool.length);
   });
 
   it("classifies typed DUST risk using both exact games and rate", () => {

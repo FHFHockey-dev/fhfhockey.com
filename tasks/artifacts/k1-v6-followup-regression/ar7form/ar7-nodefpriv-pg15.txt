@@ -1,0 +1,24 @@
+ok  base is R′'s schema: shipped readiness e0784708, no input check, no holds table, no pair
+ok  WITHOUT the emulated default privileges (K1_NO_DEFAULT_PRIVS=1)
+ok  R-prime fixture; s4 = steps 2-4 by psql; input check e27e75ad and readiness aef0e5c2 (G-R2 pins)
+ok  A-R7-RETIRE-REBASELINE.sql and MIG-VERIFY-AR7.sql regenerate byte for byte
+ok  v6 applied on s4 by its APPLY-V6 form (template v6)
+ok  A-R5's aftermath: a re-baseline row, a snapshot and one hold (a blocked stale_inputs)
+ok  MIG-VERIFY-AR7 before A-R7: NOT_RETIRED (exit 3)
+ok  on steps 2-3 only (v6 and step 4 never applied): refused (ledger_state)
+ok  at 2026-12-12 13:45Z: refused (window), nothing changes
+ok  at 2026-12-12 10:30Z: refused (window), nothing changes
+ok  at 2026-12-13 08:30Z: refused (window), nothing changes
+ok  as service_role: refused
+ok  with a running dispatch: refused, nothing changes
+ok  a hand-changed v6 function: refused (v6_state), nothing changes
+ok  one source byte changed: refused (source), nothing changes
+ok  A-R7: ok
+ok  K1 ledger exactly steps 2 and 3
+ok  readiness is the shipped e0784708 again
+ok  re-baseline, hold and v6 objects gone, including the hold triggers and the snapshot table (with their rows)
+ok  MIG-VERIFY-AR7: RETIRED (exit 0)
+ok  a second A-R7 is refused (ledger_state)
+ok  afterwards K-37's ROLLBACK-STEP3 then ROLLBACK-STEP2 still unwind the rest; K1 ledger empty
+A-R7 form test passed on PostgreSQL 15.19.
+exit 0

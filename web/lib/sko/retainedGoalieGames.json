@@ -1,0 +1,76 @@
+{
+  "sourceCommit": "39bb4ee060c1569d67b57f47e8fe9be4e324db25",
+  "games": [
+    {
+      "gameId": 2026020399,
+      "gameDate": "2026-11-25",
+      "homeTeamId": 55,
+      "awayTeamId": 16,
+      "goalies": [
+        {"side": "homeTeam", "playerId": 8478916, "name": {"default": "J. Daccord"}, "starter": true, "toi": "56:47", "saves": 16, "shotsAgainst": 18, "goalsAgainst": 2},
+        {"side": "homeTeam", "playerId": 8475831, "name": {"default": "P. Grubauer"}, "starter": false, "toi": "00:00", "saves": 0, "shotsAgainst": 0, "goalsAgainst": 0}
+      ],
+      "events": [
+        {"eventId": 58, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": -79, "yCoord": 4, "shotType": "tip-in"},
+        {"eventId": 66, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 63, "yCoord": 0, "shotType": "wrist"},
+        {"eventId": 101, "typeDescKey": "shot-on-goal", "situationCode": "1010", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 73, "yCoord": 0, "shotType": "wrist"},
+        {"eventId": 84, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 80, "yCoord": 1, "shotType": "tip-in"},
+        {"eventId": 158, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": -72, "yCoord": -25, "shotType": "wrist"},
+        {"eventId": 173, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 46, "yCoord": -22, "shotType": "slap"},
+        {"eventId": 184, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 42, "yCoord": -34, "shotType": "slap"},
+        {"eventId": 265, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": -83, "yCoord": 37, "shotType": "wrist"},
+        {"eventId": 272, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 66, "yCoord": -21, "shotType": "wrist"},
+        {"eventId": 290, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": -69, "yCoord": -19, "shotType": "wrist"},
+        {"eventId": 401, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": -82, "yCoord": 0, "shotType": "tip-in"},
+        {"eventId": 414, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 67, "yCoord": -7, "shotType": "tip-in"},
+        {"eventId": 426, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 57, "yCoord": 13, "shotType": "wrist"},
+        {"eventId": 463, "typeDescKey": "shot-on-goal", "situationCode": "1451", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 60, "yCoord": -3, "shotType": "wrist"},
+        {"eventId": 481, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": -68, "yCoord": -11, "shotType": "snap"},
+        {"eventId": 485, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": -31, "yCoord": -25, "shotType": "wrist"},
+        {"eventId": 499, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": -42, "yCoord": -32, "shotType": "wrist"},
+        {"eventId": 503, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": -99, "yCoord": 0, "shotType": "wrist"},
+        {"eventId": 511, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 80, "yCoord": -28, "shotType": "wrist"},
+        {"eventId": 548, "typeDescKey": "shot-on-goal", "situationCode": "1541", "homeTeamDefendingSide": "right", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": 62, "yCoord": 38, "shotType": "wrist"},
+        {"eventId": 561, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "right", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": 34, "yCoord": -39, "shotType": "wrist"},
+        {"eventId": 574, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "right", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": 51, "yCoord": -14, "shotType": "wrist"},
+        {"eventId": 584, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "right", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": -44, "yCoord": 2, "shotType": "wrist"},
+        {"eventId": 585, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "right", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": -75, "yCoord": -13, "shotType": "wrist"},
+        {"eventId": 597, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "right", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": 63, "yCoord": 7, "shotType": "snap"},
+        {"eventId": 633, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "right", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": -79, "yCoord": -22, "shotType": "wrist"},
+        {"eventId": 689, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "right", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": -74, "yCoord": 34, "shotType": "wrist"},
+        {"eventId": 697, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "right", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": -77, "yCoord": -24, "shotType": "wrist"},
+        {"eventId": 710, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "right", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": -56, "yCoord": 14, "shotType": "wrist"},
+        {"eventId": 742, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "right", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": -46, "yCoord": -32, "shotType": "slap"},
+        {"eventId": 827, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 77, "yCoord": 25, "shotType": "wrist"},
+        {"eventId": 835, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": -34, "yCoord": 0, "shotType": "wrist"},
+        {"eventId": 846, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": -53, "yCoord": 22, "shotType": "wrist"},
+        {"eventId": 864, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": -57, "yCoord": -30, "shotType": "wrist"},
+        {"eventId": 874, "typeDescKey": "goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": -81, "yCoord": -1, "shotType": "tip-in"},
+        {"eventId": 897, "typeDescKey": "goal", "situationCode": "1541", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": -80, "yCoord": 25, "shotType": "snap"},
+        {"eventId": 983, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 58, "yCoord": -28, "shotType": "snap"},
+        {"eventId": 995, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": -38, "yCoord": -31, "shotType": "wrist"},
+        {"eventId": 1004, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 16, "goalieInNetId": 8478916, "xCoord": -44, "yCoord": 22, "shotType": "wrist"},
+        {"eventId": 1008, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 54, "yCoord": 10, "shotType": "wrist"},
+        {"eventId": 1025, "typeDescKey": "shot-on-goal", "situationCode": "1451", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 81, "yCoord": -7, "shotType": "backhand"},
+        {"eventId": 113, "typeDescKey": "shot-on-goal", "situationCode": "1551", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 79, "yCoord": 12, "shotType": "wrist"},
+        {"eventId": 1064, "typeDescKey": "shot-on-goal", "situationCode": "1560", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 38, "yCoord": 7, "shotType": "wrist"},
+        {"eventId": 1065, "typeDescKey": "shot-on-goal", "situationCode": "1560", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 76, "yCoord": 4, "shotType": "wrist"},
+        {"eventId": 1072, "typeDescKey": "shot-on-goal", "situationCode": "1560", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 74, "yCoord": 28, "shotType": "wrist"},
+        {"eventId": 205, "typeDescKey": "shot-on-goal", "situationCode": "1560", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 75, "yCoord": 19, "shotType": "wrist"},
+        {"eventId": 1078, "typeDescKey": "goal", "situationCode": "1560", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 83, "yCoord": 1, "shotType": "tip-in"},
+        {"eventId": 1094, "typeDescKey": "shot-on-goal", "situationCode": "1560", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 55, "goalieInNetId": 8481519, "xCoord": 69, "yCoord": -16, "shotType": "wrist"},
+        {"eventId": 310, "typeDescKey": "goal", "situationCode": "1560", "homeTeamDefendingSide": "left", "periodType": "REG", "eventOwnerTeamId": 16, "xCoord": 60, "yCoord": -39, "shotType": "wrist"}
+      ]
+    },
+    {
+      "gameId": 2026020310,
+      "gameDate": "2026-11-13",
+      "homeTeamId": 23,
+      "awayTeamId": 3,
+      "goalies": [
+        {"side": "homeTeam", "playerId": 8482447, "name": {"default": "L. Meriläinen"}, "starter": true, "toi": "60:00", "saves": 25, "shotsAgainst": 30, "goalsAgainst": 5}
+      ],
+      "events": null
+    }
+  ]
+}

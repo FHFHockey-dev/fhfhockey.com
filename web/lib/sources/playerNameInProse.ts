@@ -1,5 +1,8 @@
 // NHL surnames also occur in prose. Examine the literal occurrence before assigning a player.
 export function isNonPlayerNameUse(name: string, after: string, before = "") {
+  // A contrasting clause can include a spoken aside, as in “but, just, that's the way it is.”
+  if (/^but$/i.test(name)) return /,[ \t]*$/.test(before)
+    && /^(?:,[ \t]*just,)?[ \t]+(?:that|it)(?:['’]s|[ \t]+is)\b/i.test(after);
   if (/^back$/i.test(name)) return /^[ \t]+at[ \t]+it[.!](?:\s|$)/i.test(after)
     && /(?:^|[.!?\n]|^\s*RT[ \t]+(?:@\w+)?:)[ \t]*$/i.test(before);
   if (/^day$/i.test(name)) return /^[ \t‐‑–—−-]+to[ \t‐‑–—−-]+day\b/i.test(after)

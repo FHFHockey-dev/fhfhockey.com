@@ -2,6 +2,20 @@
 // Supabase query builder. Unknown tables throw so a reproduction can never
 // silently read a source it did not declare. Nothing here touches the network.
 
+import { PAIRED_RANKING_WINDOWS } from "../rankingPublications";
+
+export function completeRankingMarkers(season: number, date: string, count: number, strength = "5v5") {
+  const windows = strength === "5v5" ? PAIRED_RANKING_WINDOWS : [PAIRED_RANKING_WINDOWS[0]];
+  const common = {
+    season_id: season, snapshot_date: date, strength_state: strength, peer_group_type: "all_skaters",
+    peer_group_key: "all", status: "complete", min_gp: 1, min_toi_seconds: 300,
+    expected_entities: count, written_entities: count, expected_rows: count, db_written_rows: count,
+    started_at: date + "T12:00:00Z", completed_at: date + "T12:00:00Z",
+  };
+  return [...windows.map(window => ({ ...common, ...window, surface: "entity_metric_rankings" })),
+    { ...common, ...PAIRED_RANKING_WINDOWS[0], surface: "skater_composite_ratings" }];
+}
+
 export type FakeDb = {
   tables: Record<string, Array<Record<string, unknown>>>;
   calls: Array<{ table: string; filters: Array<[string, string, unknown]> }>;
@@ -128,7 +142,22 @@ export function createFakeSupabase(db: FakeDb) {
     ) => Promise.resolve({ data: head ? null : resolveRows(), error: null, count: countRequested ? resolveRows(false).length : null }).then(resolve, reject);
     return query as any;
   }
-  return { from };
+  function rpc(name: string, args: { p_season: number; p_through: string }) {
+    if (name !== "latest_ranking_publication_cutoff") throw new Error(`Unexpected fixture RPC: ${name}`);
+    const eligible = db.tables.ranking_publications.filter(row =>
+      row.season_id === args.p_season && String(row.snapshot_date) <= args.p_through &&
+      row.strength_state === "5v5" && row.peer_group_type === "all_skaters" && row.peer_group_key === "all" &&
+      row.status === "complete" && row.min_gp === 1 && row.min_toi_seconds === 300 && row.completed_at != null &&
+      Number(row.expected_entities) > 0 && row.written_entities === row.expected_entities &&
+      Number(row.expected_rows) >= Number(row.expected_entities) && row.db_written_rows === row.expected_rows);
+    const dates = eligible.filter(c => c.surface === "skater_composite_ratings" && c.window_type === "season" &&
+      c.window_size === 0 && PAIRED_RANKING_WINDOWS.every(w => eligible.some(r =>
+        r.surface === "entity_metric_rankings" && r.snapshot_date === c.snapshot_date &&
+        r.window_type === w.window_type && r.window_size === w.window_size &&
+        r.expected_entities === c.expected_entities && Date.parse(String(r.completed_at)) <= Date.parse(String(c.started_at)))));
+    return { data: dates.map(row => String(row.snapshot_date)).sort().at(-1) ?? null, error: null };
+  }
+  return { from, rpc };
 }
 
 /** Fetch must never be reached by these offline reproductions. */

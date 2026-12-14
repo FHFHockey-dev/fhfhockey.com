@@ -1,0 +1,48 @@
+# K1 authority-flip rehearsal, 2026-12-07T03:29:12Z, flip_authority.py 73b8906e, rehearse.sh dbbbdb98
+## mode head
+export: HEAD 9910eaa4f448d967c359af7124b02646a1aafccf, mode head
+test baseline: PASS
+step 2: 20261201150000_rankings_atomic_pair_publication pending -> applied
+pins total/set/applied/unknown/pending: [204, 204, 149, 30, 25] -> [204, 204, 150, 30, 24]
+summary records/applied/unknown: [204, 149, 30] -> [204, 150, 30]
+test after-step2: PASS
+step 3: 20261207100000_rolling_stamp_integrity pending -> applied
+pins total/set/applied/unknown/pending: [204, 204, 150, 30, 24] -> [204, 204, 151, 30, 23]
+summary records/applied/unknown: [204, 150, 30] -> [204, 151, 30]
+test after-step3: PASS
+step 4: 20261207090000_rankings_k1_one_time_rebaseline pending -> applied
+pins total/set/applied/unknown/pending: [204, 204, 151, 30, 23] -> [204, 204, 152, 30, 22]
+summary records/applied/unknown: [204, 151, 30] -> [204, 152, 30]
+test after-step4: PASS
+--- second flip of step 3 (must refuse)
+REFUSED: row is 'applied', not 'pending'
+--- changed files against the export
+6	6	{base => tree}/tasks/TASKS/repository-audit-remediation/migration-authority.json
+1	1	{base => tree}/tasks/TASKS/super-goal/super-goal-final-summary.md
+2	2	{base => tree}/web/lib/supabase/supportedBaselineMigration.test.ts
+rows 204 -> 204 changed: [(188, 'deploymentState'), (188, 'stateEvidence'), (200, 'deploymentState'), (200, 'stateEvidence'), (201, 'deploymentState'), (201, 'stateEvidence')]
+REHEARSAL DONE
+## mode overlay (canonical uncommitted authority/summary/test + untracked migrations; none differed at this HEAD)
+export: HEAD 9910eaa4f448d967c359af7124b02646a1aafccf, mode overlay
+test baseline: PASS
+step 2: 20261201150000_rankings_atomic_pair_publication pending -> applied
+pins total/set/applied/unknown/pending: [204, 204, 149, 30, 25] -> [204, 204, 150, 30, 24]
+summary records/applied/unknown: [204, 149, 30] -> [204, 150, 30]
+test after-step2: PASS
+step 3: 20261207100000_rolling_stamp_integrity pending -> applied
+pins total/set/applied/unknown/pending: [204, 204, 150, 30, 24] -> [204, 204, 151, 30, 23]
+summary records/applied/unknown: [204, 150, 30] -> [204, 151, 30]
+test after-step3: PASS
+step 4: 20261207090000_rankings_k1_one_time_rebaseline pending -> applied
+pins total/set/applied/unknown/pending: [204, 204, 151, 30, 23] -> [204, 204, 152, 30, 22]
+summary records/applied/unknown: [204, 151, 30] -> [204, 152, 30]
+test after-step4: PASS
+--- second flip of step 3 (must refuse)
+REFUSED: row is 'applied', not 'pending'
+--- changed files against the export
+6	6	{base => tree}/tasks/TASKS/repository-audit-remediation/migration-authority.json
+1	1	{base => tree}/tasks/TASKS/super-goal/super-goal-final-summary.md
+2	2	{base => tree}/web/lib/supabase/supportedBaselineMigration.test.ts
+rows 204 -> 204 changed: [(188, 'deploymentState'), (188, 'stateEvidence'), (200, 'deploymentState'), (200, 'stateEvidence'), (201, 'deploymentState'), (201, 'stateEvidence')]
+REHEARSAL DONE
+## negative check (mode head tree after step 4, summary reverted to the HEAD text): full test exit 1, failing on the summary sentence; restored: exit 0

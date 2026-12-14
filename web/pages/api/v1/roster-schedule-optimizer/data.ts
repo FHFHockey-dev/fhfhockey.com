@@ -1,11 +1,14 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { encodePlanningDataTransport, PlanningDataTransportLimitError } from "lib/rosterScheduleData/planningDataTransport";
-import { compactBridgeForecasts, fitBridgeWire, PLANNING_RESPONSE_BYTE_BUDGET, type BridgeRunProof } from "lib/rosterScheduleData/bridgeForecastWire";
+import { compactBridgeForecasts, type BridgeRunProof } from "lib/rosterScheduleData/bridgeForecastWire";
+import { sendPlanningResponse } from "lib/rosterScheduleData/sendPlanningResponse";
 import serviceRoleClient from "lib/supabase/server";
 import { ForgeBridgeReadUnavailableError, loadPlanningData, parsePlanningDataQuery } from "lib/rosterScheduleData/planning";
 import { forecastSourceSummary, selectForecastServingSource } from "lib/player-forecasts/forecastServingSource";
 
 /** Public shared inputs. No league/account data or admin/research payloads. */
+export const config = { api: { responseLimit: false } };
+
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "GET") { res.setHeader("Allow", "GET"); return res.status(405).end(); }
   let query;
@@ -29,13 +32,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // Interim bridge projections travel compactly beside `data`; clients rebuild them, so the strict transport is unchanged.
     const bridge = compactBridgeForecasts(data.forecasts, data, query.seasonId, proofs);
     const transport = encodePlanningDataTransport({ ...data, forecasts: bridge.forecasts }), forecastSource = forecastSourceSummary(source);
-    // The whole body, bridge wire included, must fit the platform response limit; the latest bridge rows give way first.
-    const body = fitBridgeWire(bridge.wire, wire => ({ success: true, data: transport, ...(wire ? { bridgeForecasts: wire } : {}), forecastSource,
-      ...(nonce ? { read: { nonce, evaluatedAt: now.toISOString() } } : {}) }),
-      PLANNING_RESPONSE_BYTE_BUDGET);
-    if (!body) throw new PlanningDataTransportLimitError();
-    return res.json(body);
+    return await sendPlanningResponse(req, res, { success: true, data: transport, ...(bridge.wire ? { bridgeForecasts: bridge.wire } : {}), forecastSource,
+      ...(nonce ? { read: { nonce, evaluatedAt: now.toISOString() } } : {}) });
   } catch (error) {
+    if (res.headersSent || res.destroyed) return;
     if (error instanceof PlanningDataTransportLimitError) return res.status(503).json({ success: false, code: "planning_range_too_large", error: error.message });
     // FORGE's required reads failed (logged by planning): a retryable answer, never a 200 with no forecasts.
     if (error instanceof ForgeBridgeReadUnavailableError) {

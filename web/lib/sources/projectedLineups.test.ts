@@ -69,6 +69,7 @@ function projectionDatabase(fixtures: ReturnType<typeof liveProjectionFixture>[]
           const rows = [...(tables.get(table)?.values() ?? [])].filter((row) => predicates.every((filter) => filter(row)));
           const data = columns?.startsWith("url:payload->>originalUrl") ? rows.map(row => ({
             url: row.payload.originalUrl, relay: row.payload.provenance?.relayTweetId ?? null, version: row.interpretation_version,
+            created_at: row.created_at,
           })) : rows;
           return { data, count: data.length, error: null };
         };
@@ -129,6 +130,26 @@ describe("projected unit publishing", () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-04T16:00:00Z"));
     vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true"); vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");
   }
+  it.each(["goalieNamedBackupPair", "goalieObservationContinuation", "goalieClubMatchup", "clubGoalieGraphic"])(
+    "keeps a stored %s claim out of ordinary writes and selected-game readers", async marker => {
+      enableLivePublishing();
+      const { source } = liveProjectionFixture("goalie");
+      const saved = projectionReportFromSource(source)!;
+      const reading = source.metadata.interpretation;
+      if (marker === "clubGoalieGraphic") reading.clubGoalieGraphic = { originalId: source.tweetId };
+      else reading.events[0][marker] = true;
+      const database = projectionDatabase([]);
+      await persistTweetProjectionReports(database.db, [source]);
+      expect(database.calls).toEqual([]);
+      database.tables.set("tweet_projection_reports", new Map([[saved.key, {
+        report_key: saved.key, team_id: saved.teamId, game_id: saved.gameId, report_date: saved.date, payload: saved,
+      }]]));
+      for (const internal of [true, false]) {
+        expect(await fetchTweetProjectionReports(database.db, { date: saved.date, gameId: saved.gameId!, internal })).toEqual([]);
+      }
+    },
+  );
+
   it.each(["goalie", "injury", "pp"] as const)("retains truthful %s derivation and reads parent before children", async (kind) => {
     enableLivePublishing();
     const fixtures = kind === "pp" ? [liveProjectionFixture(kind), liveProjectionFixture(kind, 2)] : [liveProjectionFixture(kind)];
@@ -548,6 +569,32 @@ describe("projected unit publishing", () => {
     rows.set(key, { report_key: key, team_id: 12, game_id: car.gameId, report_date: carDate, payload: car });
     expect(await fetchTweetProjectionReports(database.db, { teamId: 12, date: carDate })).toEqual([]);
   });
+  it("keeps a skater report on its original team until the cross-team correction is stored", async () => {
+    enableLivePublishing();
+    const database = projectionDatabase([]);
+    const date = "2026-11-12", gameId = 2026020309;
+    const originalUrl = "https://x.com/SeattleKraken/status/2120922005574922594";
+    const archive = (key: string, teamId: number, version: string, stored: string) => {
+      const payload = report(key, 1, { date, gameId, originalUrl, teamId, interpretedAt: stored });
+      payload.interpretation.version = version;
+      return { report_key: key, team_id: teamId, game_id: gameId, report_date: date,
+        interpretation_version: version, created_at: stored, payload };
+    };
+    const before = archive("opponent", 12, "2026-11-06.1", "2026-11-12T16:52:21.368518Z");
+    const after = archive("club", 55, "2026-11-22.14", "2026-11-27T16:00:00.000001Z");
+    database.tables.set("tweet_projection_reports", new Map([[after.report_key, after], [before.report_key, before]]));
+    const keys = async (teamId?: number, internal = false) =>
+      (await fetchTweetProjectionReports(database.db, { date, gameId, teamId, internal })).map(row => row.key);
+    vi.setSystemTime(new Date("2026-11-27T16:00:00.000Z"));
+    expect(await keys(12)).toEqual(["opponent"]);
+    expect(await keys(55)).toEqual([]);
+    expect(await keys()).toEqual(["opponent"]);
+    expect(await keys(55, true)).toEqual(["club"]);
+    vi.setSystemTime(new Date("2026-11-27T16:00:00.001Z"));
+    expect(await keys(12)).toEqual([]);
+    expect(await keys(55)).toEqual(["club"]);
+    expect(await keys()).toEqual(["club"]);
+  });
   it("selects corrected source versions before team/game scope while keeping both supported sides", async () => {
     enableLivePublishing();
     const database = projectionDatabase([]);
@@ -775,6 +822,19 @@ describe("projected unit publishing", () => {
     const source = report("a", 1);
     source.interpretation.events = extractTweetPlayerEvents({ text: "RT @reporter: Norris will play tonight.", players: [{ playerId: 2, fullName: "Josh Norris", lastName: "Norris" }], publishedAt: null });
     expect(publicProjectionReport(source).interpretation.events![0]!.evidence.offsetBasis).toBe("unsanitized_source");
+  });
+  it("keeps a legacy goalie warmup on its selected game without assigning a starter or rewriting the saved row", () => {
+    const text = "Karel Vejmelka leads the @utahmammoth out for warmups.";
+    const source = report("warmup", 1, { text, teamId: 68, gameId: 2026020323, date: "2026-11-14", session: null });
+    source.interpretation = { ...source.interpretation, context: "game", units: [], events: [{
+      playerId: 8478872, teamId: 68, playerName: "Karel Vejmelka", kind: "goalie", state: "projected", goalieRole: "starter",
+      observation: "warmup", modality: "observation", availability: "unknown",
+      evidence: { start: 0, end: text.length, text }, timeline: null, timelines: [],
+    }] };
+    const shown = publicProjectionReport(source);
+    expect(shown).toMatchObject({ gameId: 2026020323, interpretation: { events: [{ playerId: 8478872, state: "observed", observation: "warmup" }] } });
+    expect(shown.interpretation.events![0]!.goalieRole).toBeUndefined();
+    expect(source.interpretation.events![0]!.goalieRole).toBe("starter");
   });
   it("does not let a warmup or hopeful return clear prior injury history", async () => {
     vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");

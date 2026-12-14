@@ -1,13 +1,14 @@
+import { curveMonotoneX, line } from "d3";
 import { useEffect, useState } from "react";
 import useSWR from "swr";
 
-import type { HomepagePulsePoint } from "lib/homepagePulse";
+import type { HomepageAccuracyPoint, HomepagePulsePoint } from "lib/homepagePulse";
 import styles from "styles/Home.module.scss";
-import pulseStyles from "./HomepagePulse.module.scss";
 
 type HomepagePulseProps = {
   initialPoints?: HomepagePulsePoint[];
   initialVisitorPoints?: HomepagePulsePoint[];
+  accuracyPoints?: HomepageAccuracyPoint[];
 };
 
 type HomepagePulseResponse = {
@@ -24,13 +25,19 @@ const SERIES_HOLD_MS = 8_000;
 const SERIES_FADE_MS = 600;
 
 function toSmoothPath(points: HomepagePulsePoint[]): string {
-  if (points.length < 2) return "";
+  const valuesByTime = new Map<number, number>();
+  for (const point of points) {
+    const time = Date.parse(point.timestamp);
+    if (Number.isFinite(time) && Number.isFinite(point.value)) {
+      valuesByTime.set(time, point.value);
+    }
+  }
+  if (valuesByTime.size < 2) return "";
 
-  const timestamps = points.map((point) => Date.parse(point.timestamp));
-  const values = points.map((point) => point.value);
-  const firstTimestamp = Math.min(...timestamps);
-  const lastTimestamp = Math.max(...timestamps);
-  const timestampRange = Math.max(lastTimestamp - firstTimestamp, 1);
+  const samples = Array.from(valuesByTime).sort(([a], [b]) => a - b);
+  const firstTimestamp = samples[0][0];
+  const timestampRange = samples[samples.length - 1][0] - firstTimestamp;
+  const values = samples.map(([, value]) => value);
   const minimum = Math.min(...values);
   const maximum = Math.max(...values);
   const observedRange = maximum - minimum;
@@ -39,40 +46,19 @@ function toSmoothPath(points: HomepagePulsePoint[]): string {
   const domainMaximum = maximum + visualRange * 0.2;
   const domainRange = Math.max(domainMaximum - domainMinimum, 0.001);
 
-  const coordinates = points.map((point, index) => {
-      const parsedTimestamp = timestamps[index];
-      const x = Number.isFinite(parsedTimestamp)
-        ? ((parsedTimestamp - firstTimestamp) / timestampRange) * 100
-        : (index / Math.max(points.length - 1, 1)) * 100;
-      const y = 25 - ((point.value - domainMinimum) / domainRange) * 22;
-      return {
-        x,
-        y: Math.max(2, Math.min(26, y)),
-      };
-    });
-
-  const first = coordinates[0];
-  let path = `M ${first.x.toFixed(2)} ${first.y.toFixed(2)}`;
-
-  for (let index = 0; index < coordinates.length - 1; index += 1) {
-    const previous = coordinates[Math.max(0, index - 1)];
-    const current = coordinates[index];
-    const next = coordinates[index + 1];
-    const following = coordinates[Math.min(coordinates.length - 1, index + 2)];
-    const firstControlX = current.x + (next.x - previous.x) / 6;
-    const firstControlY = current.y + (next.y - previous.y) / 6;
-    const secondControlX = next.x - (following.x - current.x) / 6;
-    const secondControlY = next.y - (following.y - current.y) / 6;
-
-    path += ` C ${firstControlX.toFixed(2)} ${firstControlY.toFixed(2)}, ${secondControlX.toFixed(2)} ${secondControlY.toFixed(2)}, ${next.x.toFixed(2)} ${next.y.toFixed(2)}`;
-  }
-
-  return path;
+  return line<[number, number]>()
+    .x(([time]) => ((time - firstTimestamp) / timestampRange) * 100)
+    .y(([, value]) => {
+      const y = 25 - ((value - domainMinimum) / domainRange) * 22;
+      return Math.max(2, Math.min(26, y));
+    })
+    .curve(curveMonotoneX)(samples) ?? "";
 }
 
 export default function HomepagePulse({
   initialPoints = [],
   initialVisitorPoints = [],
+  accuracyPoints = [],
 }: HomepagePulseProps) {
   const { data } = useSWR<HomepagePulseResponse>(
     "/api/v1/homepage/pulse",
@@ -98,21 +84,27 @@ export default function HomepagePulse({
   const visitorPath = toSmoothPath(
     visitorData?.points ?? initialVisitorPoints,
   );
-  const [activeSeries, setActiveSeries] = useState<"model" | "visitors">(
-    "model",
-  );
+  const paths = [toSmoothPath(accuracyPoints), modelPath, visitorPath].filter(Boolean);
+  if (!modelPath && !visitorPath) {
+    const counts = accuracyPoints.flatMap(({ timestamp, playerCount }) =>
+      playerCount == null ? [] : [{ timestamp, value: playerCount }],
+    );
+    const countPath = toSmoothPath(counts);
+    if (countPath) paths.push(countPath);
+  }
+  const seriesCount = paths.length;
+  const [activeSeries, setActiveSeries] = useState(0);
   const [isFading, setIsFading] = useState(false);
 
   useEffect(() => {
-    if (!modelPath || !visitorPath) return;
+    setIsFading(false);
+    if (seriesCount < 2) return;
 
     let fadeTimer: ReturnType<typeof setTimeout> | undefined;
     const seriesTimer = setInterval(() => {
       setIsFading(true);
       fadeTimer = setTimeout(() => {
-        setActiveSeries((current) =>
-          current === "model" ? "visitors" : "model",
-        );
+        setActiveSeries((current) => (current + 1) % seriesCount);
         setIsFading(false);
       }, SERIES_FADE_MS);
     }, SERIES_HOLD_MS);
@@ -121,24 +113,9 @@ export default function HomepagePulse({
       clearInterval(seriesTimer);
       if (fadeTimer) clearTimeout(fadeTimer);
     };
-  }, [modelPath, visitorPath]);
+  }, [seriesCount]);
 
-  const path =
-    activeSeries === "visitors" && visitorPath ? visitorPath : modelPath;
-
-  // Decision 109: with no qualified model series the default view shows no
-  // line (not a visitors-only line), only this short state.
-  if (!modelPath) {
-    return (
-      <span
-        className={pulseStyles.modelUnavailable}
-        data-pulse-state="model-unavailable"
-      >
-        Model odds unavailable
-      </span>
-    );
-  }
-
+  const path = paths[activeSeries] ?? paths[0];
   if (!path) return null;
 
   return (

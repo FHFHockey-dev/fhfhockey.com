@@ -5,7 +5,7 @@ import { lineReportTimeScope } from "./sources/lineReportTime";
 import type { NewsFeedItemRow, NewsFeedSourceProvenance } from "./newsFeed";
 import { pendingNewsAssignments, readTweetNewsRosterEvidence } from "./sources/tweetNewsRosterEvidence";
 import { reportedLineupEntries } from "./sources/reportedLineupEntry";
-import type { EvidenceSpan } from "./sources/tweetInterpretation";
+import { reportedPowerPlayPenalty, type EvidenceSpan } from "./sources/tweetInterpretation";
 
 export type NewsLineupGame = { id: number; date: string; homeTeamId: number; awayTeamId: number };
 export type NewsMatchup = { gameId: number; opponent: string };
@@ -38,6 +38,12 @@ export function selectPublishedNewsLineup(item: NewsFeedItemRow, game: NewsLineu
   const sourceText = (usesQuote ? review?.quoted_text : review?.enriched_text ?? review?.raw_text) ?? review?.review_text
     ?? (item.blurb?.includes("\n") && !item.blurb.endsWith("...") ? item.blurb : null);
   if (!matchup || !sourceText?.trim() || !interpretation || !Array.isArray(interpretation.units)) return { newsLineup: null, matchup: null };
+  // A scheduled game on an automatic card does not make personnel reported after a penalty the entry lineup.
+  if (review?.review_status === "pending" && record(item.metadata?.automation)?.primaryRuleId === "line-combination-power-play"
+    && interpretation.units.every(unit => record(unit)?.situation === "pp") && reportedPowerPlayPenalty(sourceText)) {
+    const sameDay = sourcePostedAt && game.date === easternDay.format(new Date(sourcePostedAt));
+    return { newsLineup: null, matchup: null, intakeMatchup: sameDay ? matchup : null };
+  }
 
   const sourceDay = sourcePostedAt ? easternDay.format(new Date(sourcePostedAt)) : "";
   const scope = lineReportTimeScope(sourceText);

@@ -1,5 +1,5 @@
 import type { PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
-import { PLANNING_RESPONSE_BYTE_BUDGET, jsonUtf8Bytes } from "lib/rosterScheduleData/bridgeForecastWire";
+import { PLANNING_STREAM_BYTE_LIMIT, jsonUtf8Bytes } from "lib/rosterScheduleData/bridgeForecastWire";
 
 /** Main-thread only. The port can request exactly one pre-bound endpoint read;
  * it cannot choose a URL, account/team/range, headers, or response body. Tokens
@@ -35,7 +35,7 @@ export function yahooPlanningReadBroker(context: PlanningSnapshot["context"], pr
       });
       const body = await response.json();
       const current = (await supabase.auth.getSession()).data.session;
-      if (current?.user.id !== principalId || jsonUtf8Bytes(body) > PLANNING_RESPONSE_BYTE_BUDGET) throw new Error();
+      if (current?.user.id !== principalId || jsonUtf8Bytes(body) > PLANNING_STREAM_BYTE_LIMIT) throw new Error();
       if (!closed && !controller.signal.aborted) channel.port1.postMessage({ nonce, ok: response.ok, body });
     } catch {
       if (!closed && !controller.signal.aborted) channel.port1.postMessage({ nonce, error: true });

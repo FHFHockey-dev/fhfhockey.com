@@ -1,0 +1,19 @@
+{
+  "checkout": "ad7892843f2455fbe4fe28761d11ad4e12355c74",
+  "files": {
+    "web/pages/db/player-aliases.tsx": "44ff3c72b2979dd08a7ad4bb0630b6bbd2a59059ab21c7df0c7589f39e8b3776",
+    "web/pages/db/player-aliases.module.scss": "8fa7e925013cfa5ac592c4abb8b99b59ac76321d4f203cbd1be8c79790b64f18",
+    "web/pages/api/v1/db/player-name-aliases.ts": "46e659d0fdff78f13ebb86686d9b71fde693628413e47fd27f0b1894270f036d",
+    "web/pages/api/v1/db/replay-player-aliases.ts": "299fe24c444f5257e9fbc2e391e70bccb14c7414f73e19b329ab3223c2e22656",
+    "web/pages/api/v1/db/send-player-name-alias-review.ts": "667ee9c746b0aca4d9a2f2163366df4d531a6bc0e144eab9e13c84894dd13639",
+    "web/pages/api/v1/db/cron-report.ts": "af6d6c6d99cebd7a9243d5550f4e03bcead26a0af3e60c8c18b938a0de56b145",
+    "web/__tests__/pages/db/player-aliases.test.tsx": "b213103e9ac950dba560772a67a331e97f059720623dc9ee3dadfb3aa25fcb2f",
+    "web/__tests__/pages/api/v1/db/player-name-aliases.test.ts": "2613b85774f7604b33cbfa35e28fbe3ce202a922f9b427f332311bbeb518aab8",
+    "web/__tests__/pages/api/v1/db/replay-player-aliases.test.ts": "f60330820aa0d3e9a62333eaa374b721b5faefa5f52ded44baa24e6ef022dda1",
+    "web/sql/ratings/009_create_lineup_player_name_alias_review.sql": "06b2f42cbe6ca3d8439ffb7f054e1b91fb75cfd9ff3efd6c0cbf2c4da4a5c63d",
+    "supabase/migrations/20260919005608_tweet_pipeline_reports_and_review.sql": "114e48167426f464f20116c51b017f07fb721797118a5ff28412ed7d4f6abd27",
+    "supabase/migrations/20261106204707_lineup_player_name_alias_position_group.sql": "44e9197c679dc7f987c7c822e9508d14e5948195d718deabf243734183758154",
+    "supabase/migrations/20261124052954_reviewed_prospective_defense_alias.sql": "7c6a6d37f2d716e47d5b7fb148dd17a78f752460ab6c782e04fa98b0c7861b12",
+    "supabase/migrations/20261124082000_reviewed_prospective_forward_alias.sql": "c6479ca1b6c596d9c16d1903de93ebffc95b1d8fe683406618afa269a9591e97"
+  }
+}

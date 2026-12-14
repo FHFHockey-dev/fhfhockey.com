@@ -6,50 +6,56 @@
 .scroller { width: 100%; }
 .grid { --band: 26px; --cell-height: 40px; display: block; width: 100%; border-collapse: separate; font: s.$text-sm v.$font-family-primary; color: s.$ink; }
 .grid { @include v.draft-position-colors; }
+// D steps to the darker brand blue in this grid only (TJ 2026-12-07): RW violet beside cyan D was ΔE 3.3 for deuteranopes;
+// blue-600 makes it 10.3, and the dark band label stays 4.65:1.
+.grid [data-position="D"] { --position-color: #{v.$color-blue-600}; }
+// C steps deeper too (TJ edit): C blue beside RW violet was ΔE 5.7 for protanopes. Dark ink is 3.6:1 on it, so its
+// band label is white (5.2:1).
+$c-deep: #2563eb;
+.grid [data-position="C"] { --position-color: #{$c-deep}; }
+.grid [data-position="C"] .band { color: v.$color-white; }
 .grid thead, .grid tbody, .grid tfoot { display: block; }
 .caption { display: block; padding: v.$space-xs 0; color: s.$ink-muted; font-size: s.$text-xs; text-align: left; text-transform: uppercase; letter-spacing: .06em; }
-.row { position: relative; display: grid; grid-template-columns: repeat(var(--day-count), minmax(0, 1fr)); gap: 4px; padding: 3px 4px; }
+.row { position: relative; display: grid; grid-template-columns: repeat(var(--day-count), minmax(0, 1fr)); gap: v.$space-xs; padding: 3px v.$space-xs; }
 .grid th, .grid td { min-width: 0; padding: 0; border: 0; text-align: left; font-weight: s.$weight-regular; }
 
 // Header and footer rows line up with the block content (rail + border).
 .headRow, .footRow { padding-left: calc(var(--band) + 5px); }
 .headRow .corner, .footRow .corner { position: absolute; inset-block: 0; left: 0; width: var(--band); display: flex; align-items: center; justify-content: center; color: s.$ink-muted; font-size: s.$text-micro; text-transform: uppercase; }
-.headRow th { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 4px; padding: 2px 4px; border-radius: s.$radius-small; font-weight: s.$weight-bold; white-space: nowrap; overflow: hidden; }
+.headRow th { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: v.$space-xs; padding: v.$space-xxs v.$space-xs; border-radius: s.$radius-small; font-weight: s.$weight-bold; white-space: nowrap; overflow: hidden; }
 .headRow th[data-focused] { background: rgba(v.$primary-color, .14); box-shadow: inset 0 0 0 1px rgba(v.$primary-color, .45); }
 .weekday { text-transform: uppercase; }
 .date { color: s.$ink-muted; font-weight: s.$weight-regular; }
 .count { flex-basis: 100%; color: s.$ink-muted; font: s.$weight-regular s.$text-micro v.$font-family-numbers; }
 
-.group { --position-color: #{v.$color-neutral-400}; position: relative; display: block; margin: 4px 0; border: 1px solid var(--position-color); border-left-width: var(--band); border-radius: s.$radius-card; background: color-mix(in srgb, var(--position-color) 12%, #{v.$draft-surface}); }
+.group { --position-color: #{v.$color-neutral-400}; position: relative; display: block; margin: v.$space-xs 0; border: 1px solid var(--position-color); border-left-width: var(--band); border-radius: s.$radius-card; background: color-mix(in srgb, var(--position-color) 12%, #{v.$draft-surface}); }
 .group .row + .row { border-top: 1px solid color-mix(in srgb, var(--position-color) 22%, transparent); }
 .band { position: absolute; top: 0; bottom: 0; left: calc(-1 * var(--band)); width: var(--band); display: flex !important; align-items: center; justify-content: center; color: s.$on-accent; font: s.$weight-bold s.$text-sm v.$font-family-primary !important; letter-spacing: .02em; }
 .group[data-position="UTIL"] .band span, .bench .band span { transform: rotate(-90deg); }
 
 // Every cell is the same size: player chip, "Empty" and the no-game dash.
 .cellButton, .cellBody, .empty, .noGames { box-sizing: border-box; width: 100%; height: var(--cell-height); border-radius: s.$radius-small; }
-.cellButton, .cellBody { display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 2px 5px; border: 1px solid color-mix(in srgb, var(--position-color) 30%, #{v.$draft-border}); background: v.$draft-surface; color: inherit; font: inherit; text-align: left; }
+.cellButton, .cellBody { display: flex; flex-direction: column; justify-content: center; gap: v.$space-xxs; padding: v.$space-xxs 5px; border: 1px solid color-mix(in srgb, var(--position-color) 30%, #{v.$draft-border}); background: v.$draft-surface; color: inherit; font: inherit; text-align: left; }
 .cellButton { cursor: pointer; }
 .cellButton:hover, .cellButton:focus-visible { border-color: var(--position-color); background: v.$draft-surface-raised; }
 td[data-focused] .cellButton, td[data-focused] .cellBody, td[data-focused] .empty { box-shadow: inset 0 0 0 1px rgba(v.$primary-color, .55); }
 .empty { display: flex; align-items: center; justify-content: center; border: 1px dashed color-mix(in srgb, var(--position-color) 55%, transparent); color: s.$ink-muted; }
 .noGames { display: flex; align-items: center; justify-content: center; color: s.$ink-muted; }
-.nameLine { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.nameLine { display: flex; align-items: center; gap: v.$space-xs; min-width: 0; }
 .logo { flex: none; }
-.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: s.$weight-bold; }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: s.$weight-medium; }
 .lock, .start { flex: none; font-size: s.$text-micro; }
 .start { color: s.$good; font-weight: s.$weight-bold; }
 .start[data-out] { color: s.$bad; }
-.points { margin-left: auto; padding: 0 4px; border-radius: s.$radius-small; color: s.$ink-muted; font: s.$weight-bold s.$text-micro v.$font-family-numbers; }
+.points { margin-left: auto; padding: 0 v.$space-xs; border-radius: s.$radius-small; color: s.$ink-muted; font: s.$weight-bold s.$text-micro v.$font-family-numbers; }
 .points[data-tier="high"] { background: color-mix(in srgb, #{v.$success-color} 18%, transparent); color: s.$good; }
 .points[data-tier="mid"] { background: color-mix(in srgb, #{v.$warning-color} 14%, transparent); color: s.$warn; }
 .points[data-tier="low"] { background: color-mix(in srgb, #{v.$color-coral-500} 18%, transparent); color: s.$bad; }
 .points[data-actual] { background: color-mix(in srgb, #{v.$color-white} 12%, transparent); color: s.$ink-strong; }
 .legend .points { margin-left: 0; }
-.opp { align-self: flex-start; padding: 0 4px; border-radius: s.$radius-small; background: v.$draft-input; color: s.$ink-muted; font-size: s.$text-micro; line-height: 14px; }
+.opp { align-self: flex-start; padding: 0 v.$space-xs; border-radius: s.$radius-small; background: v.$draft-input; color: s.$ink-muted; font-size: s.$text-micro; line-height: 14px; }
 .dust { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: v.$color-coral-500; }
 
-.reserve .row { grid-template-columns: 1fr; }
-.reserveList { padding: 6px 4px !important; color: s.$ink-muted; }
 .footer { color: s.$ink-muted; font: s.$text-xs v.$font-family-numbers; text-align: center !important; }
 .legend { margin: v.$space-xs 0 0; color: s.$ink-muted; font-size: s.$text-xs; line-height: 1.5; }
 .legend b { color: s.$good; }
@@ -89,13 +95,13 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 .noGameTag[data-quiet] { color: s.$ink-muted; }
 
 // Chip layout: name (row 1) and opponent (row 2) on the left; the projected points box spans both rows on the right.
-.cellButton, .cellBody { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; align-content: center; column-gap: 5px; row-gap: 2px; }
+.cellButton, .cellBody { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; align-content: center; column-gap: 5px; row-gap: v.$space-xxs; }
 .cellButton > .nameLine, .cellBody > .nameLine { grid-column: 1; }
 .cellButton > .opp, .cellBody > .opp, .cellButton > .noGameTag, .cellBody > .noGameTag { grid-column: 1; justify-self: start; }
-.cellButton > .points, .cellBody > .points { grid-column: 2; grid-row: 1 / span 2; align-self: stretch; display: flex; align-items: center; justify-content: center; min-width: 34px; margin: 6px 0; padding: 5px; border-radius: s.$radius-small; font-size: s.$text-lg; }
-.legend .points { display: inline; padding: 0 4px; font-size: s.$text-micro; }
-.forecastPoints { grid-column: 2; grid-row: 1 / span 2; align-self: center; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
-.forecastPoints .points { margin: 0; padding: 3px 4px; font-size: s.$text-md; white-space: nowrap; }
+.cellButton > .points, .cellBody > .points { grid-column: 2; grid-row: 1 / span 2; align-self: stretch; display: flex; align-items: center; justify-content: center; min-width: 34px; margin: v.$space-xs-plus 0; padding: 5px; border-radius: s.$radius-small; font-size: s.$text-lg; }
+.legend .points { display: inline; padding: 0 v.$space-xs; font-size: s.$text-micro; }
+.forecastPoints { grid-column: 2; grid-row: 1 / span 2; align-self: center; display: flex; flex-direction: column; align-items: flex-end; gap: v.$space-xxs; }
+.forecastPoints .points { margin: 0; padding: 3px v.$space-xs; font-size: s.$text-md; white-space: nowrap; }
 .forecastPoints small { font: s.$weight-regular s.$text-micro v.$font-family-primary; }
 .conditionalPoints { color: s.$ink-muted; font: s.$weight-bold s.$text-xs v.$font-family-numbers; white-space: nowrap; text-align: center; }
 // Goalie cells keep the shared cell height: "expected" and "if starts" stack in the same box as a skater's points.
@@ -108,10 +114,9 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 .injuryIcon { flex: none; }
 .grid [data-injured] { border-color: v.$color-coral-500; background: color-mix(in srgb, #{v.$color-coral-500} 16%, #{v.$draft-surface}); }
 .grid [data-injured][data-bench="idle"] { filter: none; opacity: .8; }
-// TJ 2026-11-16: Out keeps the red highlight and shows its projection greyed and struck through (not counted; the
-// tooltip says why); any other designation (day-to-day) still counts, so it gets an amber caution instead of red.
+// An Out player contributes zero. Day-to-day still counts and has an amber caution.
 .grid [data-injured][data-injury="caution"] { border-color: v.$warning-color; background: color-mix(in srgb, #{v.$warning-color} 10%, #{v.$draft-surface}); }
-.points[data-excluded] { border: 1px dashed color-mix(in srgb, #{v.$color-coral-500} 55%, transparent); background: transparent; color: s.$ink-muted; text-decoration: line-through; text-decoration-thickness: 1px; }
+.points[data-excluded] { border: 1px dashed color-mix(in srgb, #{v.$color-coral-500} 55%, transparent); background: transparent; color: s.$ink-muted; }
 
 .srOnly { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .headRow .corner { overflow: visible; }
@@ -124,22 +129,35 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 .grid td[data-greyed] { border-radius: s.$radius-small; background: color-mix(in srgb, #{v.$draft-surface} 70%, transparent); }
 
 // Cell layout (TJ 2026-11-23): the player's name takes the whole top line so it reads at 1440 (it had ~10 px beside
-// the points box, and none in goalie cells); opponent and projected points share the second line. Goalie rows are
-// taller and give the if-starts value its own third line instead of overlapping the opponent.
+// the points box); opponent and projected points share the second line.
 .cellButton, .cellBody { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name name" "opp points"; }
 .cellButton > .nameLine, .cellBody > .nameLine { grid-area: name; }
 .cellButton > :is(.opp, .noGameTag), .cellBody > :is(.opp, .noGameTag) { grid-area: opp; align-self: center; }
 .cellButton > .points, .cellBody > .points, .cellButton > .forecastPoints, .cellBody > .forecastPoints { grid-area: points; align-self: center; margin: 0; }
 .cellButton > .points, .cellBody > .points, .forecastPoints .points { padding: 0 3px; font-size: s.$text-sm; }
-.cellButton, .cellBody { column-gap: 4px; }
-.group[data-position="G"] { --cell-height: 58px; }
-.group[data-position="G"] :is(.cellButton, .cellBody) { grid-template-areas: "name name" "opp points" "cond cond"; }
-.group[data-position="G"] .forecastPoints[data-goalie] { display: contents; }
-.group[data-position="G"] .forecastPoints[data-goalie] .points { grid-area: points; align-self: center; }
-.group[data-position="G"] .forecastPoints[data-goalie] .conditionalPoints { grid-area: cond; justify-self: end; }
-.group[data-position="G"] .forecastPoints[data-goalie] .points small { display: none; } // the labelled "if GS" line below names the pair
-.opp > .start { margin-left: 4px; }
-.grid :is(.cellButton, .cellBody) { padding: 2px 4px; } // outranks the workspace's generic button padding (4px 8px)
-:is(.cellButton, .cellBody) > .nameLine { gap: 2px; }
+.cellButton, .cellBody { column-gap: v.$space-xs; }
+// Goalie cells keep the shared 40 px height (TJ 2026-12-08): expected points sit top right beside the name and "if GS"
+// bottom right beside the opponent, in every band a goalie appears (G and bench).
+:is(.cellButton, .cellBody):has(> .forecastPoints[data-goalie]) { grid-template-areas: "name points" "opp cond"; }
+:is(.cellButton, .cellBody) > .forecastPoints[data-goalie] { display: contents; }
+.forecastPoints[data-goalie] > .points { grid-area: points; align-self: center; justify-self: end; }
+.forecastPoints[data-goalie] > .conditionalPoints { grid-area: cond; align-self: center; justify-self: end; }
+.forecastPoints[data-goalie] > .points small { display: none; } // the labelled "if GS" value beneath names the pair
+// Below ~112 px (screens under ~1730 px) both numbers beside the name cut it to one letter: the name keeps the top line,
+// the expected points share the opponent line, and "if GS" moves to the points tooltip (still read by screen readers).
+.grid td { container-type: inline-size; }
+@container (max-width: 111px) {
+  :is(.cellButton, .cellBody):has(> .forecastPoints[data-goalie]) { grid-template-areas: "name name" "opp points"; }
+  .forecastPoints[data-goalie] > .conditionalPoints { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+// Touch screens can't open that tooltip, so on phones and tablets the G band keeps "if GS" on a third line (58 px).
+@media (hover: none) and (max-width: 1100px) {
+  .group[data-position="G"] { --cell-height: 58px; }
+  .group[data-position="G"] :is(.cellButton, .cellBody):has(> .forecastPoints[data-goalie]) { grid-template-areas: "name name" "opp points" "cond cond"; }
+  .group[data-position="G"] .forecastPoints[data-goalie] > .conditionalPoints { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+}
+.opp > .start { margin-left: v.$space-xs; }
+.grid :is(.cellButton, .cellBody) { padding: v.$space-xxs v.$space-xs; } // outranks the workspace's generic button padding (4px 8px)
+:is(.cellButton, .cellBody) > .nameLine { gap: v.$space-xxs; }
 .nameLine .logo { width: 16px; height: 16px; } // a 16 px crest leaves a goalie's full surname room at 1440
 :is(.cellButton, .cellBody) :is(.opp, .noGameTag) { font-size: s.$text-xs; } // 12 px opponents fit beside the points box in an 88 px cell

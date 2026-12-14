@@ -1,0 +1,93 @@
+@use "styles/vars" as v;
+
+.panel {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  padding: clamp(1rem, 2.5vw, 1.8rem);
+  border: 1px solid var(--autopsy-border, #{v.$border-secondary});
+  border-radius: v.$radius-panel;
+  background: var(--autopsy-surface, #{v.$background-medium});
+  h2, h3, p, ul { margin: 0; }
+  p { color: var(--autopsy-muted, #{v.$text-secondary}); line-height: 1.45; }
+  > p { max-width: 75ch; }
+  label { display: grid; gap: .3rem; align-content: start; }
+  > label { justify-self: start; width: min(100%, 20rem); }
+  input, select, button { font: inherit; min-height: 2.6rem; max-width: 100%; }
+  button { justify-self: start; cursor: pointer; }
+  summary { cursor: pointer; min-height: v.$touch-target-min; padding: 11px 0; line-height: 22px; }
+}
+.topSplit { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(280px, 1fr); gap: v.$space-md; align-items: start; }
+.topNotes { display: grid; gap: v.$space-xs-plus; min-width: 0; align-content: start; padding: v.$space-sm v.$space-md; border: 1px solid var(--autopsy-border-soft, #{v.$border-soft}); border-radius: v.$radius-sm; background: v.$draft-canvas; font-size: v.$font-size-sm; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .75rem; min-width: 0; }
+// The RSO hand-off renders on the RSO page, outside the Front Office wrapper: it carries the same dark controls,
+// and each control stays inside its own column.
+.received {
+  color-scheme: dark;
+  input:not([type="checkbox"]), select {
+    width: 100%;
+    min-width: 0;
+    border: v.$border-control;
+    border-radius: v.$radius-control;
+    background: v.$draft-input;
+    color: v.$color-brand-white;
+    padding: v.$space-sm 12px;
+  }
+  input:not([type="checkbox"]), select, button { min-height: 44px; }
+}
+@media (max-width: 860px) {
+  .topSplit { grid-template-columns: 1fr; }
+}
+.tableWrap {
+  overflow-x: auto;
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  caption { text-align: left; font-weight: bold; padding-bottom: .5rem; }
+  th, td { text-align: left; border-bottom: 1px solid var(--autopsy-border-soft, #{v.$border-soft}); padding: .55rem .5rem; }
+  thead th:not(:first-child), tbody td { text-align: right; white-space: nowrap; }
+  tbody td { font-family: v.$font-family-numbers; font-size: 0.84rem; }
+  small { display: block; font-weight: normal; color: var(--autopsy-muted, #{v.$text-secondary}); }
+}
+.stackNote { display: none; }
+// Phones: each round becomes a block (name and dates, then one labelled line per measure), so nothing scrolls sideways.
+@media (max-width: v.$screen-small-max) {
+  .stackable {
+    table, caption, tbody, tr { display: block; }
+    // Column headers stay for screen readers; the note under the caption says how to read the values.
+    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .stackNote { display: block; padding-top: .2rem; }
+    tr { padding: .6rem 0; border-bottom: 1px solid var(--autopsy-border-soft, #{v.$border-soft}); }
+    tbody th, tbody td { display: grid; border: 0; padding: .15rem 0; }
+    tbody th { grid-template-columns: auto 1fr; align-items: baseline; column-gap: .5rem; padding-bottom: .3rem; }
+    tbody th small { display: inline; }
+    tbody td { grid-template-columns: 9rem auto; align-items: baseline; text-align: left; }
+    tbody td::before {
+      content: attr(data-label);
+      font-family: v.$font-family-primary;
+      font-size: .85rem;
+      color: var(--autopsy-muted, #{v.$text-secondary});
+    }
+  }
+  // The total keeps its band; its text sits inside the band rather than on its edge.
+  .stackable .totalRow { border-top: 2px solid var(--autopsy-border, #{v.$border-secondary}); padding-inline: .5rem; }
+  .stackable .totalRow :is(th, td) { border-top: 0; }
+}
+.days { list-style: none; padding: 0; li { padding: .45rem 0; } span { display: block; } }
+.receiver {
+  padding: clamp(1rem, 3vw, 2.5rem);
+  max-width: 64rem;
+  margin: auto;
+  font-family: v.$font-family-primary;
+  h1 {
+    font-family: v.$font-family-accent;
+    font-weight: 400;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+}
+.receiver:has(> .nativePlanner) {
+  max-width: none;
+  padding-inline: 0;
+  > h1, > p, > .nativeIntro { margin-inline: clamp(1rem, 3vw, 2.5rem); }
+}
+.nativeIntro { margin-bottom: 1rem; }
+.nativePlanner { min-width: 0; }

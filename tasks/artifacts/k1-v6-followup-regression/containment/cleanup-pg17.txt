@@ -1,0 +1,14 @@
+ok  the Dec 11 and Dec 12 cleanup forms regenerate byte for byte
+ok  the sealed atomic-pair rehearsal passed on the copy; Dec 5 is served
+ok  the leak: Dec 6 staged and unpublished (served Dec 5); the fallback's own query at Dec 6 returns 796 composite rows
+ok  while the claim is running: refused (open_claim), nothing changed
+ok  another session holding the pair lock: refused (publish_lock), nothing changed
+ok  after a failed publish: cleaned (a strength-'all' row at Dec 6, another shape, untouched) ({"date": "2026-12-06", "form": "A-R5-COMPOSITE-CLEANUP", "left": 0, "deleted": 796, "dispatch": "failed/publishing", "servedCutoff": "2026-12-05", "de); the fallback query at Dec 6 returns 0; Dec 5's rows and Dec 6's ranking rows untouched; served Dec 5
+ok  a second run: refused (no_rows)
+ok  the served Dec 5: refused (issued), nothing changed
+ok  a lost answer: refused while ambiguous; after A-R5-RECONCILE settles it failed, cleaned (fallback query at Dec 7: 0)
+ok  published then rolled back (served back to Dec 5): Dec 8 stays issued and sealed; refused (issued); its 796 rows remain readable by the fallback at Dec 8
+ok  K-78 count read: Dec 5 796 rows with a complete marker; Dec 6 one other-shape row; Dec 7 none; Dec 4 (the rehearsal's own rolled-back date) and Dec 8 796 staged-shape rows each, no complete marker: UNPUBLISHED_ROWS ['2026-12-04', '2026-12-08'] (exit 2)
+ok  K-78 checker: one changed digit in the saved text is MALFORMED (md5), exit 1
+ok  K-78 count read with Dec 4's and Dec 8's rows removed (test only, seal bypassed in the fixture): NO_UNPUBLISHED_ROWS (exit 0)
+A-R5-COMPOSITE-CLEANUP test passed on 17.11.

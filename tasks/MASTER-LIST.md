@@ -1,5 +1,7 @@
 # FHFH living Master List
 
+> **Historical index.** The active private working file is `tasks/MASTER-TASK-LIST.local.md` in the shared checkout. See the repository agent instructions for upkeep and the ChatGPT Space for the human-facing view. The older evidence below is retained; do not update it as a second backlog.
+
 As of **2026-10-29**, initial reconciliation delivered; exact capture time is in the source index. Repository baseline: `octoberBranch`, `c91d8445fc4163686d63fa4e79fe9770f6531808`. Custodian for this update: fresh repository auditor under parent thread `01a16eed-60f6-7096-879f-696c469db015`; ongoing reconciliation returns to that parent/coordinator until another exact owner is named. This is the current readable entry point; exact implementation requirements, source ownership and operational authority remain in the linked work orders and coordination registers.
 
 This list collects active work, next steps, blocked work, parked possibilities and completed slices. An idea's presence is **not approval to implement, collect data, spend, publish or deploy**. “Would be cool” is tentative; “set aside for later” is parked. Historical completion remains credited at its actual scope. No checkbox, source file, local test or accepted mock establishes live product completion.

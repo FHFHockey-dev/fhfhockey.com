@@ -1,0 +1,14 @@
+ok  base is R′'s schema: shipped readiness e0784708, no input check, no holds table, no pair
+ok  R-prime fixture + Supabase default privileges; reference states s2..s4 = migration files by psql in packet order
+ok  A-R4 PRE/REC (builder, v3 checks, readback) and every v6 function (compute, guard, snapshot, wrappers): no read of the ledger, pg_proc, proconfig or any sustainability object
+ok  f: b''s ALTER FUNCTION and ledger INSERT (byte for byte from d39f6842) applied: {'ledger': 1, 'config': '{search_path=pg_catalog,statement_timeout=30s}'}; c: control without it
+ok  APPLY-STEP2.sql applies on f and c; MIG-VERIFY-STEP2 VERIFIED on both
+ok  APPLY-STEP3.sql applies on f and c; MIG-VERIFY-STEP3 VERIFIED on both
+ok  APPLY-STEP4.sql applies on f and c; MIG-VERIFY-STEP4 VERIFIED on both
+ok  APPLY-V6 (3.11) applies on f and c; MIG-VERIFY-V6 (3.12) VERIFIED on both
+ok  G-R2c (Dec 11): G0-G6 equal on f and c (G0 migrations ['20261201150000', '20261207090000', '20261207100000']); check_gr2c the same verdict on both (2, 'HOLD')
+ok  A-R7 retires on f and c; MIG-VERIFY-AR7 RETIRED on both
+ok  K-37 ROLLBACK-STEP3 then -STEP2 succeed on f and c
+ok  b''s ledger row and proconfig are untouched by every K1 form; the only December row left on f is 20261212130000
+K-63 test passed on PostgreSQL 17.11.
+exit 0

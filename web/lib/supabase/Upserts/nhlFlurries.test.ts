@@ -76,6 +76,13 @@ describe("nhlFlurries", () => {
       },
     ]);
 
+    // Shot 100 is unchanged; only appending future shots makes it a flurry.
+    expect(buildFlurryContexts(events.slice(0, 1))[0]).toMatchObject({
+      eventId: 100,
+      isFlurryShot: false,
+      flurryShotCount: null,
+    });
+
     const contexts = buildFlurryContexts(events);
 
     expect(contexts).toMatchObject([

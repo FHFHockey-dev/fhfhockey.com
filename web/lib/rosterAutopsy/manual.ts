@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { officeDataSchema } from "lib/frontOffice/workspace";
 
 import { canEligibilityOccupySlot, normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
 import { assignPlayersToActiveSlots } from "lib/rosterScheduleOptimizer/matching";
@@ -31,6 +32,7 @@ const playerSchema = z.object({
 }).strict();
 const workspaceSchema = z.object({
   version: z.literal(1),
+  frontOffice: officeDataSchema.optional(),
   slots: slotInputsSchema,
   slotsReviewed: z.boolean(),
   rosterReviewed: z.boolean(),
@@ -58,7 +60,10 @@ export function storageKey(principalId: string | null): string {
 export function parseWorkspace(raw: string): ManualWorkspace | null {
   try {
     const parsed = workspaceSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success || new Set(parsed.data.players.map(player => player.id)).size !== parsed.data.players.length) return null;
+    if (!parsed.success) return null;
+    const data = parsed.data;
+    const players = [...data.players, ...(data.frontOffice?.wire ?? []), ...(data.frontOffice?.peers.flatMap(peer => peer.players) ?? [])];
+    if (new Set(players.map(player => player.id)).size !== players.length) return null;
     return parsed.data;
   } catch { return null; }
 }

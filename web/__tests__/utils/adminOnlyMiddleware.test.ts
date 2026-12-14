@@ -310,7 +310,7 @@ describe("adminOnlyMiddleware", () => {
       socket: { remoteAddress: "198.51.100.10" },
     };
 
-    await adminOnly(handler)(request as never, {} as never);
+    await adminOnly(handler, { requireUser: () => true })(request as never, {} as never);
 
     expect(from).toHaveBeenCalledWith("users");
     expect(select).toHaveBeenCalledWith("role");
@@ -346,7 +346,7 @@ describe("adminOnlyMiddleware", () => {
         socket: { remoteAddress: "198.51.100.10" },
       };
 
-      await adminOnly(handler)(request as never, { status } as never);
+      await adminOnly(handler, { requireUser: () => true })(request as never, { status } as never);
 
       expect(status).toHaveBeenCalledWith(401);
       expect(json).toHaveBeenCalledWith({
@@ -358,6 +358,22 @@ describe("adminOnlyMiddleware", () => {
       expect(request).not.toHaveProperty("supabase");
     },
   );
+
+  it.each([
+    { headers: { authorization: "Bearer fixture-cron", host: "localhost" }, expectedStatus: 403 },
+    { headers: { host: "localhost" }, expectedStatus: 401 },
+  ])("requires a user for a human mutation", async ({ headers, expectedStatus }) => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("CRON_SECRET", "fixture-cron");
+    const handler = vi.fn();
+    const status = vi.fn().mockReturnValue({ json: vi.fn() });
+    await adminOnly(handler, { requireUser: () => true })(
+      { headers, socket: { remoteAddress: "127.0.0.1" } } as never, { status } as never,
+    );
+    expect(status).toHaveBeenCalledWith(expectedStatus);
+    expect(handler).not.toHaveBeenCalled();
+    expect(createClientWithToken).not.toHaveBeenCalled();
+  });
 
   it("preserves authenticated remote cron access in production", async () => {
     vi.stubEnv("NODE_ENV", "production");

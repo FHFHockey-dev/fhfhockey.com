@@ -30,7 +30,7 @@ import { teamsInfo } from "lib/teamsInfo";
 import styles from "styles/Home.module.scss";
 import HomepagePlayoffBracket from "./HomepagePlayoffBracket";
 import HomepagePulse from "./HomepagePulse";
-import type { HomepagePulsePoint } from "lib/homepagePulse";
+import type { HomepageAccuracyPoint, HomepagePulsePoint } from "lib/homepagePulse";
 import {
   formatLocalStartTime,
   formatPeriodText,
@@ -70,6 +70,7 @@ type HomepageGamesSectionProps = {
     caption: string;
   }>;
   pulsePoints?: HomepagePulsePoint[];
+  accuracyPoints?: HomepageAccuracyPoint[];
   openingNightDate?: string | null;
   openingNightStartTime?: string | null;
 };
@@ -504,6 +505,7 @@ export default function HomepageGamesSection({
   playoffWeekGames = [],
   heroMetrics = [],
   pulsePoints = [],
+  accuracyPoints = [],
   openingNightDate = null,
   openingNightStartTime = null,
 }: HomepageGamesSectionProps) {
@@ -706,6 +708,10 @@ export default function HomepageGamesSection({
     );
   }, [displayedCalendarMonth]);
   const todayDate = moment().format("YYYY-MM-DD");
+  const monday = moment(currentDate, "YYYY-MM-DD", true).startOf("isoWeek");
+  const viewAllHref = monday.isValid()
+    ? `/game-grid/7-Day-Forecast?startDate=${monday.format("YYYY-MM-DD")}&endDate=${monday.clone().add(6, "days").format("YYYY-MM-DD")}`
+    : "/game-grid/7-Day-Forecast";
   const slateMode = getHomepageSlateMode(games.length);
   const gameGroups: Array<{
     key: HomepageGameGroup;
@@ -1047,7 +1053,7 @@ export default function HomepageGamesSection({
           </div>
 
           <div className={styles.edgePanel}>
-            <HomepagePulse initialPoints={pulsePoints} />
+            <HomepagePulse initialPoints={pulsePoints} accuracyPoints={accuracyPoints} />
             <div className={styles.edgeCopy}>
               <strong>
                 Today&apos;s <span>Edge</span>
@@ -1323,6 +1329,7 @@ export default function HomepageGamesSection({
             <HomepageDesktopGameSlates
               mode={slateMode}
               gameCount={games.length}
+              viewAllHref={viewAllHref}
               groups={gameGroups}
               getGameColorStyle={getGameColorStyle}
             />
@@ -1368,7 +1375,7 @@ export default function HomepageGamesSection({
               )}
               <HomepagePredictionNotice notice={predictionNotice} />
               <Link
-                href="/game-grid/7-Day-Forecast"
+                href={viewAllHref}
                 className={styles.mobileGamesViewAll}
               >
                 View all {games.length} games

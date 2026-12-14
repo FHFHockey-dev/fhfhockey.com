@@ -1,21 +1,22 @@
 import type { BenchDecision } from "lib/rosterScheduleOptimizer/planningTypes";
 import styles from "./RosterScheduleOptimizer.module.scss";
 
+// Plain words for fans (TJ 2026-12-06); the scores, slots and source assumptions behind them stay for development only.
 const reasons: Record<BenchDecision["reason"], string> = {
-  locked_bench: "Preserved bench lock.",
-  locked_capacity: "Eligible active slots are locked.",
-  weekly_lock: "Not eligible at this weekly lineup lock.",
-  ineligible: "No eligible active slot under these league rules.",
-  unresolved_quality: "Start/sit unresolved: comparable forecast evidence is missing.",
-  negative_value: "Benching this appearance avoids a negative scoring contribution.",
-  whole_lineup_scoring: "Start/sit unresolved: scoring explanation unavailable.",
-  schedule_capacity: "Schedule-capacity assignment; player quality remains unresolved.",
-  lower_lineup_value: "The checked legal placement reduces the complete-plan score.",
-  equal_lineup_value: "The checked scores are equal; this comparison does not resolve the tie.",
-  category_tradeoff: "Category tradeoff under provisional contribution means.",
-  minimum_priority: "The selected assignment favors projected goalie coverage. Expected starts do not satisfy a minimum.",
-  decision_unresolved: "Start/sit needs review: the checked placement does not support the selected decision.",
-  explanation_incomplete: "Start/sit unresolved: placement checking reached its work or time limit.",
+  locked_bench: "You locked him on the bench.",
+  locked_capacity: "The lineup spots he can play are locked.",
+  weekly_lock: "Not eligible when your weekly lineup locks.",
+  ineligible: "No open lineup spot he can play.",
+  unresolved_quality: "Can't tell yet: projections to compare him are missing.",
+  negative_value: "Starting him would lower your score.",
+  whole_lineup_scoring: "Can't tell yet why he sits.",
+  schedule_capacity: "Placed by games only; his projection isn't known yet.",
+  lower_lineup_value: "Your lineup scores more with others starting.",
+  equal_lineup_value: "Your lineup scores the same either way; either choice works.",
+  category_tradeoff: "A category trade-off: starting him helps some categories and hurts others.",
+  minimum_priority: "The lineup favors reaching your goalie minimum. Projected starts don't count until they're played.",
+  decision_unresolved: "Needs a look: the lineup check doesn't back this choice.",
+  explanation_incomplete: "Can't tell yet: the lineup check ran out of time.",
 };
 const scoringReasons = new Set<BenchDecision["reason"]>(["negative_value", "lower_lineup_value", "equal_lineup_value",
   "category_tradeoff", "minimum_priority", "decision_unresolved"]);
@@ -32,16 +33,18 @@ export default function BenchDecisions({ decisions, nameOf, date }: {
   // The existing date control bounds rendered rows even for a long custom range.
   const visible = decisions?.filter(row => !date || row.date === date) ?? [];
   if (!visible.length) return null;
+  const diagnostics = process.env.NODE_ENV !== "production";
   return <details className={styles.settings}>
-    <summary>Why players are outside this assignment</summary>
-    <p>Scoring explanations use provisional means and checked legal placements. They do not establish a global optimum or calibrated confidence.</p>
+    <summary>Why some players sit</summary>
+    <p>Reasons come from projections, so close calls can go either way.</p>
+    {diagnostics && <p>Scoring explanations use provisional means and checked legal placements. They do not establish a global optimum or calibrated confidence.</p>}
     {visible.map(row => {
       const evidence = row.evidence;
       const supported = !scoringReasons.has(row.reason) || !!evidence;
       return <article key={`${row.date}:${row.playerId}:${row.gameId}`} aria-label={`${nameOf(row.playerId)} bench decision`}>
         <p><strong>{dateLabel(row.date)} · {nameOf(row.playerId)}</strong><br />
           {supported ? reasons[row.reason] : reasons.whole_lineup_scoring}</p>
-        {evidence ? <>
+        {evidence && diagnostics ? <>
           <p>{evidence.lineupMode === "weekly" ? "Weekly" : "Daily"} placement window: {dateLabel(evidence.startDate)}
             {evidence.endDate !== evidence.startDate ? `–${dateLabel(evidence.endDate)}` : ""}.</p>
           <p>{evidence.scoreBasis === "category_outcomes" ? "Complete-plan category score"

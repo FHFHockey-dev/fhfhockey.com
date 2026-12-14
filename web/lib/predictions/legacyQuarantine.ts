@@ -150,6 +150,7 @@ export const LEGACY_PREDICTION_ARTIFACTS: LegacyPredictionArtifact[] = [
  */
 export const SKO_NAMED_NON_QUARANTINE_PATHS: Record<string, string> = {
   "web/lib/sko/gap.ts": "Pure SKO/VuDu Phase 0 descriptive gap math (new contract); no legacy model or product wiring.",
+  "web/lib/sko/retainedGoalie.ts": "Pure VuDu retained-goalie observation math over bundled box scores (new contract, built on gap.ts); no legacy model, reader or route.",
   "web/pages/api/v1/db/update-sko-stats.ts": "Operational legacy source writer for sko_skater_stats (ownership contract, Phase 2).",
   "web/lib/supabase/Upserts/fetchSKOskaterStats.js": "Legacy manual source-ingest script for sko_* tables; not part of the reader or formula bundle.",
   "web/lib/supabase/Upserts/fetchSKOyears.js": "Legacy manual source-ingest script for sko_* tables; not part of the reader or formula bundle.",
@@ -161,6 +162,7 @@ export const SKO_NAMED_NON_QUARANTINE_PATHS: Record<string, string> = {
   "web/sql/views/analytics.vw_sko_skater_scores.sql": "Legacy research SQL view. Classification open.",
   "web/sql/views/analytics.vw_sko_skater_zscores.sql": "Legacy research SQL view. Classification open.",
   "web/pages/sko-element/preview.tsx": "The Sko Element fixture prototype (new contract), not legacy sKO.",
+  "web/pages/sko-element/streaks.tsx": "The Sko Element streak prototype (new contract, development only, local CSV), not legacy sKO.",
   "web/lib/skoElement/": "The Sko Element shared interpretation core (new contract), not legacy sKO.",
   "web/components/skoElement/": "The Sko Element fixture UI (new contract), not legacy sKO."
 };

@@ -1,0 +1,150 @@
+{
+ "synthetic": true,
+ "about": "Synthetic route inputs for the harness's own tests: made-up rows in the shape of READ-ROUTE-INPUTS.sql's output. No production data.",
+ "frozen_now": "2026-12-11T13:00:00+00:00",
+ "commit": "synthetic",
+ "part_rows": {
+  "ev_ccc": 1,
+  "ev_ls": 0,
+  "jobs": 1,
+  "snap_ccc": 0,
+  "snap_ls": 0,
+  "team_season": 0,
+  "teams": 2,
+  "games": 1,
+  "rosters": 0,
+  "memberships": 0,
+  "identities": 0,
+  "identity_aliases": 0,
+  "name_aliases": 0,
+  "players": 1,
+  "tweet_player_events": 0,
+  "player_status_history": 0,
+  "projection_reports": 0,
+  "review_items": 0,
+  "states": 0,
+  "claims": 0,
+  "captures": 0,
+  "relations": 0,
+  "entries": 0,
+  "pp": 0,
+  "unresolved": 0,
+  "seasons": 1
+ },
+ "caps": {
+  "ev_ccc": 20,
+  "ev_ls": 20,
+  "jobs": 40,
+  "snap_ccc": 100,
+  "snap_ls": 100,
+  "team_season": 64,
+  "teams": 80,
+  "games": 400,
+  "rosters": 3000,
+  "memberships": 3000,
+  "identities": 3000,
+  "identity_aliases": 5000,
+  "name_aliases": 5000,
+  "players": 3000,
+  "tweet_player_events": 1000,
+  "player_status_history": 500,
+  "projection_reports": 300,
+  "review_items": 100,
+  "states": 200,
+  "claims": 2000,
+  "captures": 2000,
+  "relations": 2000,
+  "entries": 500,
+  "pp": 500,
+  "unresolved": 100
+ },
+ "rows": {
+  "lines_ccc_ifttt_events": [
+   {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "tweet_id": "1000000000000000001",
+    "text": "SYNTHETIC lines text (not a real tweet)",
+    "processing_status": "failed",
+    "received_at": "2026-12-06T05:28:04+00:00",
+    "raw_payload": {
+     "synthetic": true
+    }
+   }
+  ],
+  "line_source_ifttt_events": null,
+  "tweet_pipeline_jobs": [
+   {
+    "job_key": "ingest:lines_ccc_ifttt_events:00000000-0000-4000-8000-000000000001",
+    "status": "failed",
+    "owner": "00000000-0000-4000-8000-0000000000aa",
+    "attempts": 8,
+    "failure_stage": "projection_storage",
+    "next_attempt_at": "2026-12-06T05:43:12+00:00",
+    "updated_at": "2026-12-06T05:43:12+00:00"
+   }
+  ],
+  "lines_ccc": null,
+  "line_source_snapshots": null,
+  "seasons": [
+   {
+    "id": 20262027,
+    "startDate": "2026-10-07",
+    "endDate": "2027-06-30",
+    "regularSeasonEndDate": "2027-04-15",
+    "numberOfGames": 82
+   }
+  ],
+  "team_season": null,
+  "teams": [
+   {
+    "id": 901,
+    "name": "Synthetic Home",
+    "abbreviation": "SYH"
+   },
+   {
+    "id": 902,
+    "name": "Synthetic Away",
+    "abbreviation": "SYA"
+   }
+  ],
+  "games": [
+   {
+    "id": 2026099901,
+    "date": "2026-12-06",
+    "seasonId": 20262027,
+    "homeTeamId": 901,
+    "awayTeamId": 902,
+    "startTime": "2026-12-07T00:00:00+00:00",
+    "type": 2
+   }
+  ],
+  "rosters": null,
+  "tweet_player_memberships": null,
+  "fhfh_player_identities": null,
+  "fhfh_player_identity_aliases": null,
+  "lineup_player_name_aliases": null,
+  "players": [
+   {
+    "id": 8999001,
+    "firstName": "Synthetic",
+    "lastName": "Skater",
+    "fullName": "Synthetic Skater",
+    "position": "C",
+    "birthDate": "2000-01-01",
+    "heightInCentimeters": 185,
+    "weightInKilograms": 90
+   }
+  ],
+  "tweet_player_events": null,
+  "player_status_history": null,
+  "tweet_projection_reports": null,
+  "tweet_pattern_review_items": null,
+  "line_game_state_observations": null,
+  "line_claim_revisions": null,
+  "line_source_captures": null,
+  "line_claim_relations": null,
+  "line_entry_revisions": null,
+  "line_pp_decisions": null,
+  "lineup_unresolved_player_names": null
+ }
+}

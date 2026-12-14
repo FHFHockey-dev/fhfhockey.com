@@ -24,7 +24,7 @@ import {
 import { getPlayoffBracket } from "lib/NHL/server/playoffBracket";
 import { getCurrentSeason } from "lib/NHL/server";
 import { fetchNewsFeedItems } from "lib/newsFeed";
-import { fetchHomepagePulse } from "lib/homepagePulse";
+import { fetchHomepageAccuracyPoints, fetchHomepagePulse } from "lib/homepagePulse";
 import { enrichHomepageGames } from "lib/homepageGameAnalytics";
 import { resolveHomepageSeason } from "lib/homepageSeason";
 import Fetch from "lib/cors-fetch";
@@ -81,6 +81,7 @@ const Home: NextPage = ({
   recentInjuryNews,
   homepagePlayerCount,
   homepagePulsePoints,
+  homepageAccuracyPoints,
   openingNightDate,
   openingNightStartTime,
   isOffseason,
@@ -175,6 +176,7 @@ const Home: NextPage = ({
             },
           ]}
           pulsePoints={homepagePulsePoints}
+          accuracyPoints={homepageAccuracyPoints}
           openingNightDate={openingNightDate}
           openingNightStartTime={openingNightStartTime}
         />
@@ -519,6 +521,8 @@ export async function getServerSideProps({ req, res }) {
       .catch((error) => { console.error("Error fetching homepage player count:", error.message); return 0; }),
     fetchHomepagePulse({ supabase: supabaseServer, currentDate: today })
       .catch((error) => { console.error("Error fetching homepage pulse:", error.message); return []; }),
+    fetchHomepageAccuracyPoints({ supabase: supabaseServer, currentDate: today })
+      .catch((error) => { console.error("Error fetching homepage accuracy:", error.message); return []; }),
   ]);
 
   let gamesToday = [];
@@ -630,7 +634,7 @@ export async function getServerSideProps({ req, res }) {
   }
 
   const [injuriesResult, standingsResult, publishedNews, recentInjuryNews,
-    homepagePlayerCount, homepagePulsePoints] = await secondaryData;
+    homepagePlayerCount, homepagePulsePoints, homepageAccuracyPoints] = await secondaryData;
   const latestNews = publishedNews.slice(0, 8);
   const recentTransactions = publishedNews
     .filter((item) => ["TRANSACTION", "TRADE", "SIGNING", "ROSTER MOVE", "WAIVER", "NEWS UPDATE", "RETIREMENT"]
@@ -658,6 +662,7 @@ export async function getServerSideProps({ req, res }) {
       recentInjuryNews,
       homepagePlayerCount,
       homepagePulsePoints,
+      homepageAccuracyPoints,
       openingNightDate,
       openingNightStartTime,
       draftRankerHomepageEnabled:

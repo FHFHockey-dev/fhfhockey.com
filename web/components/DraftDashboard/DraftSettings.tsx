@@ -2,7 +2,7 @@
 import React from "react";
 import type { SessionCsvEntry } from "lib/draftDashboard/csvImportSession";
 import type { BookmarkImportResult } from "lib/draftDashboard/recovery";
-import type { DashboardMatchupWeek } from "lib/draftDashboard/scheduleMetrics";
+import { normalizeScheduleSettings, type DashboardMatchupWeek } from "lib/draftDashboard/scheduleMetrics";
 import {
   decompressFromEncodedURIComponent,
 } from "lz-string";
@@ -30,6 +30,7 @@ import QuickFixModal from "./QuickFixModal";
 import styles from "./DraftSettings.module.scss";
 import DraftScoringSettings from "./DraftScoringSettings";
 import ProjectionSourceSettings from "./ProjectionSourceSettings";
+import { isLegacyDraftV4 } from "lib/draftDashboard/recovery";
 import { bookmarkImportError, type DraftSettingsValidation, type SettingsDomain } from "lib/draftDashboard/settingsValidation";
 
 export interface DraftSettingsHandle {
@@ -41,8 +42,12 @@ export interface DraftSettingsHandle {
 type LeagueType = "points" | "categories";
 
 interface DraftSettingsProps {
+  prorate84?: boolean;
+  riskSd?: number;
   matchupWeeks?: readonly DashboardMatchupWeek[];
   matchupWeeksError?: string | null;
+  scheduleLoading?: boolean;
+  scheduleError?: string | null;
   validation?: DraftSettingsValidation;
   variant?: "standalone" | "inline" | "full";
   activeSection?: SettingsDomain;
@@ -56,7 +61,7 @@ interface DraftSettingsProps {
   onMyTeamIdChange: (teamId: string) => void;
   undoLastPick: () => void;
   resetDraft: () => void;
-  startNewDraft?: () => void;
+  startNewDraft?: () => boolean;
   draftHistory: any[];
   draftedPlayers: DraftedPlayer[];
   currentPick: number;
@@ -132,8 +137,12 @@ interface DraftSettingsProps {
 import PlayerAutocomplete from "components/PlayerAutocomplete";
 
 const DraftSettings = React.forwardRef<DraftSettingsHandle, DraftSettingsProps>(({
+  prorate84,
+  riskSd,
   matchupWeeks = [],
   matchupWeeksError,
+  scheduleLoading = false,
+  scheduleError,
   validation,
   variant = "standalone",
   activeSection = "league",
@@ -287,6 +296,10 @@ const DraftSettings = React.forwardRef<DraftSettingsHandle, DraftSettingsProps>(
 
   const leagueType: LeagueType = settings.leagueType || "points";
   const useLeagueViews = variant === "inline";
+  const { playoffWeeks: selectedPlayoffWeeks, scheduleScope } = normalizeScheduleSettings(settings);
+  const canUsePlayoffs = !matchupWeeksError &&
+    matchupWeeks.some(({ week }) => selectedPlayoffWeeks.includes(week));
+  const effectiveScheduleScope = canUsePlayoffs ? scheduleScope : "season";
 
   const stepRoster = (position: string, delta: number) => {
     const current =
@@ -431,8 +444,8 @@ const DraftSettings = React.forwardRef<DraftSettingsHandle, DraftSettingsProps>(
       customSourceMetadata,
       customCsvList: includeImportedProjections ? customCsvEntries.filter((entry) => entry.rows?.length) : undefined,
       positionOverrides,
-      prorate84: ls("projections.prorate84") === "true",
-      riskSd: Number(ls("projections.riskSd", "12")),
+      prorate84: prorate84 ?? (ls("projections.prorate84") === "true"),
+      riskSd: riskSd ?? Number(ls("projections.riskSd", "12")),
     };
   }, [
     settings,
@@ -452,6 +465,8 @@ const DraftSettings = React.forwardRef<DraftSettingsHandle, DraftSettingsProps>(
     customCsvEntries,
     includeImportedProjections,
     positionOverrides,
+    prorate84,
+    riskSd,
   ]);
 
   const deserializeBookmark = (key: string): any | null => {
@@ -483,6 +498,12 @@ const DraftSettings = React.forwardRef<DraftSettingsHandle, DraftSettingsProps>(
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
   };
+  const closeBookmarkImport = () => {
+    fileReadGenerationRef.current += 1;
+    setReadingBookmark(false);
+    setImportText("");
+    setImportOpen(false);
+  };
   const handleImportBookmark = () => {
     if (draftLocked) return;
     fileReadGenerationRef.current += 1;
@@ -497,14 +518,12 @@ const DraftSettings = React.forwardRef<DraftSettingsHandle, DraftSettingsProps>(
     const data = deserializeBookmark(importText.trim());
     const message = bookmarkImportError(data);
     if (message) { setTradeFeedback({ ok: false, message }); return; }
-    if ((draftedPlayers.length || keepers.length || pickTrades.length) && !window.confirm("Replace the current draft with this bookmark? Current picks, keepers, trades, and settings will be replaced. Export a bookmark first to keep a copy.")) return;
+    if (!isLegacyDraftV4(data) && (draftedPlayers.length || keepers.length || pickTrades.length) && !window.confirm("Replace the current draft with this bookmark? Current picks, keepers, trades, and settings will be replaced. Export a bookmark first to keep a copy.")) return;
     if (!onBookmarkImport) { setTradeFeedback({ ok: false, message: "Draft import is unavailable." }); return; }
     const result = onBookmarkImport(data);
     if (!result || result.status === "failed") { setTradeFeedback({ ok: false, message: result?.message ?? "Draft import did not finish. The current draft has not changed." }); return; }
     importAppliedRef.current = true;
-    fileReadGenerationRef.current += 1;
-    setImportOpen(false);
-    setImportText("");
+    closeBookmarkImport();
     setTradeFeedback({ ok: result.status === "accepted", message: result.message });
   };
 
@@ -554,12 +573,27 @@ const DraftSettings = React.forwardRef<DraftSettingsHandle, DraftSettingsProps>(
                 }
               }} />
               <button type="button" disabled={!importText.trim() || readingBookmark || draftLocked} onClick={applyBookmark}>{readingBookmark ? "Reading bookmark…" : "Import Bookmark"}</button>
-              <button type="button" onClick={() => { fileReadGenerationRef.current += 1; setReadingBookmark(false); setImportText(""); setImportOpen(false); }}>Cancel Import</button>
+              <button type="button" onClick={closeBookmarkImport}>Cancel Import</button>
             </div>}
 
             <div className={styles.playoffWeeks} hidden={useLeagueViews && leagueView !== "schedule"}>
+              <label htmlFor="draft-schedule-period">Schedule period</label>
+              <select id="draft-schedule-period" value={effectiveScheduleScope} disabled={draftLocked}
+                aria-describedby={canUsePlayoffs ? undefined : "draft-schedule-period-help"}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  if (!draftLocked && (value === "season" || (value === "playoffs" && canUsePlayoffs))) {
+                    onSettingsChange({ scheduleScope: value });
+                  }
+                }}>
+                <option value="season">Season</option>
+                <option value="playoffs" disabled={!canUsePlayoffs}>Playoffs</option>
+              </select>
+              {!canUsePlayoffs && <small id="draft-schedule-period-help">Select at least one available playoff week to use Playoffs.</small>}
+              {!matchupWeeksError && matchupWeeks.length > 0 && (scheduleError || scheduleLoading) &&
+                <small role="status">{scheduleError ?? "Loading schedule…"}</small>}
               <label htmlFor="draft-playoff-weeks">Playoff Weeks</label>
-              <select id="draft-playoff-weeks" multiple size={5} value={(settings.playoffWeeks ?? []).map(String)} disabled={!matchupWeeks.length}
+              <select id="draft-playoff-weeks" multiple size={5} value={(settings.playoffWeeks ?? []).map(String)} disabled={draftLocked || !matchupWeeks.length}
                 aria-describedby="playoff-weeks-help"
                 onChange={(event) => {
                   const playoffWeeks = Array.from(event.currentTarget.selectedOptions, (option) => Number(option.value));
@@ -568,7 +602,7 @@ const DraftSettings = React.forwardRef<DraftSettingsHandle, DraftSettingsProps>(
                 {matchupWeeks.map((week) => <option key={week.week} value={week.week}>Week {week.week} · {week.start_date} – {week.end_date}</option>)}
               </select>
               <small id="playoff-weeks-help">{matchupWeeksError ?? (matchupWeeks.length ? "Select your Yahoo playoff weeks. Hold Command/Ctrl to select separate weeks." : "Loading Yahoo weeks…")}</small>
-              <button type="button" disabled={!settings.playoffWeeks?.length} onClick={() => onSettingsChange({ playoffWeeks: [], scheduleScope: "season" })}>Clear playoff weeks</button>
+              <button type="button" disabled={draftLocked || !settings.playoffWeeks?.length} onClick={() => onSettingsChange({ playoffWeeks: [], scheduleScope: "season" })}>Clear playoff weeks</button>
             </div>
 
             <div className={styles.leagueFormatView} hidden={useLeagueViews && leagueView !== "format"}>
@@ -822,7 +856,7 @@ const DraftSettings = React.forwardRef<DraftSettingsHandle, DraftSettingsProps>(
               This will clear all picks. Action cannot be undone.
             </div>
             {confirmReset && <div className={styles.lockNotice} role="alert">Clear all picks, keepers, trades, and pick history? Your settings stay in place.<button type="button" onClick={() => setConfirmReset(false)}>Cancel Reset</button></div>}
-            {confirmNewDraft && <div className={styles.lockNotice} role="alert">Start a new draft with default settings? Picks, keepers, trades, history, and imported projections will be cleared.<button type="button" onClick={() => setConfirmNewDraft(false)}>Cancel New Draft</button></div>}
+            {confirmNewDraft && <div className={styles.lockNotice} role="alert">Start a new draft with default settings? This clears the saved tab and device drafts in this browser, including picks, keepers, trades, history, and imported projections.<button type="button" onClick={() => setConfirmNewDraft(false)}>Cancel New Draft</button></div>}
             <div className={styles.actionButtons}>
               <button
                 className={`${styles.actionButton} ${styles.actionButtonDanger}`}
@@ -864,8 +898,12 @@ const DraftSettings = React.forwardRef<DraftSettingsHandle, DraftSettingsProps>(
               </button>
               {startNewDraft && <button type="button" className={`${styles.actionButton} ${styles.actionButtonDanger}`} disabled={draftLocked} onClick={() => {
                 if (!confirmNewDraft) { setConfirmNewDraft(true); return; }
-                startNewDraft();
+                const started = startNewDraft();
                 setConfirmNewDraft(false);
+                if (!started) return;
+                closeBookmarkImport();
+                setTradeFeedback(null);
+                setIncludeImportedProjections(false);
                 setConfirmReset(false);
                 setLeagueView("format");
               }}>{confirmNewDraft ? "Confirm Start New Draft" : "Start New Draft"}</button>}

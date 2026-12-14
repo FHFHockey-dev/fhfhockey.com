@@ -516,7 +516,38 @@ function expectedWorkWarning(
   return rows === 0 ? EXPECTED_WORK_WARNING : null;
 }
 
+/** A complete profile refresh can still lack provider ownership values. Keep
+ * this report-only exception narrow: other 207s remain failures. */
+function yahooOwnershipOnlyWarning(row: AuditRow): string | null {
+  const { response, responseIncomplete, statusCode, routePath, error, failedOperations } = row.parsed;
+  if (row.status !== "failure" || routePath !== "/api/v1/db/update-yahoo-players" ||
+      statusCode !== 207 || responseIncomplete || error || (failedOperations ?? 0) > 0 ||
+      !response || typeof response !== "object" || Array.isArray(response)) return null;
+  const receipt = response as Record<string, unknown>;
+  const { sourceRows, ownershipOmitted, ownershipHistoryUpserted } = receipt;
+  if (receipt.status !== "partial" || receipt.success !== false || receipt.completeSnapshot !== false ||
+      receipt.failedRows !== 0 || receipt.providerOmitted !== 0 || receipt.deferredRows !== 0 ||
+      receipt.errorCategory !== null ||
+      typeof sourceRows !== "number" || !Number.isSafeInteger(sourceRows) || sourceRows <= 0 ||
+      receipt.succeeded !== sourceRows || receipt.rowsUpserted !== sourceRows ||
+      typeof ownershipOmitted !== "number" || !Number.isSafeInteger(ownershipOmitted) || ownershipOmitted <= 0 ||
+      ownershipOmitted > sourceRows || receipt.omitted !== ownershipOmitted ||
+      ownershipHistoryUpserted !== sourceRows - ownershipOmitted) return null;
+  const diagnostics = receipt.ownershipDiagnostics as Record<string, unknown> | null | undefined;
+  const shapes = diagnostics?.shapeCounts as Record<string, unknown> | null | undefined;
+  const sheet = receipt.sheetExport as Record<string, unknown> | null | undefined;
+  if (diagnostics?.observed !== ownershipHistoryUpserted || diagnostics?.unavailable !== ownershipOmitted ||
+      shapes?.absent !== ownershipOmitted || shapes.invalid !== 0 || shapes.unrecognized !== 0 ||
+      sheet?.attempted !== false || sheet.succeeded !== false || sheet.reason !== "incomplete_player_receipt") return null;
+
+  const observed = sourceRows - ownershipOmitted;
+  const count = (n: number) => n.toLocaleString("en-US");
+  return `Player profiles refreshed (${count(sourceRows)}/${count(sourceRows)}). Yahoo ownership: ${count(observed)}/${count(sourceRows)} (${(100 * observed / sourceRows).toFixed(1)}%). Sheet not exported because ownership coverage was incomplete.`;
+}
+
 function incompleteYahooReceiptWarning(row: AuditRow): string | null {
+  const ownershipOnly = yahooOwnershipOnlyWarning(row);
+  if (ownershipOnly) return ownershipOnly;
   const response = row.parsed.response;
   if (row.status !== "success" || row.parsed.routePath !== "/api/v1/db/update-yahoo-players" ||
       !response || typeof response !== "object" || Array.isArray(response)) return null;
@@ -567,6 +598,8 @@ function classifyIntentionalSkip(row: Pick<AuditRow, "continued" | "status" | "p
 }
 
 function classifyAuditStatus(row: AuditRow): ReportStatus {
+  // Missing provider ownership is a coverage warning, not a complete snapshot.
+  if (yahooOwnershipOnlyWarning(row)) return "unknown";
   // A known failure must survive skipped/partial/malformed response evidence.
   if (row.status === "failure") return row.parsed.statusCode === 410 &&
     isQuarantinedLegacyRoute(row.parsed.routePath) ? "disabled" : "failure";
@@ -1506,6 +1539,7 @@ function buildRunDigestFromAudit(
     observationKind: "extra",
     reason:
       row.parsed.error ??
+      yahooOwnershipOnlyWarning(row) ??
       row.parsed.responseMessage ??
       row.detailsMessage ??
       null,
@@ -2420,7 +2454,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           row.jobName === "update-yahoo-players"
       )
       .map((row) => {
-        const status = classifyIntentionalSkip(row) ?? row.status;
+        const status = yahooOwnershipOnlyWarning(row) ? "unknown" : classifyIntentionalSkip(row) ?? row.status;
         return {
           time: row.time,
           // This health reader has a three-state contract. Retain a skip as a

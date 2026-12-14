@@ -137,6 +137,10 @@ async function handlePost(req: any, res: NextApiResponse) {
   const cardStatus = parseCardStatus(body.cardStatus);
   const nowIso = new Date().toISOString();
   const publishedAt = cardStatus === "published" ? nowIso : null;
+  const metadata = body.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata)
+    ? { ...body.metadata } : {};
+  delete metadata.ordinaryNewsWriteProtocol;
+  delete metadata.goalieWriteProtocol;
   const itemPayload = {
     source_review_item_id: parseString(body.sourceReviewItemId),
     source_tweet_id: parseString(body.sourceTweetId),
@@ -153,7 +157,7 @@ async function handlePost(req: any, res: NextApiResponse) {
     card_status: cardStatus,
     observed_at: parseString(body.observedAt),
     published_at: publishedAt,
-    metadata: body.metadata && typeof body.metadata === "object" ? body.metadata : {},
+    metadata,
     updated_at: nowIso,
   };
 
@@ -227,4 +231,4 @@ export default adminOnly(async (req: any, res: NextApiResponse) => {
     success: false,
     message: "Method not allowed.",
   });
-});
+}, { requireUser: req => req.method === "POST" });

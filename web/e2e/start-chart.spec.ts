@@ -322,6 +322,7 @@ test.describe("/start-chart", () => {
       await page.route("**/api/v1/roster-schedule-optimizer/data?**", route => route.fulfill({ json: { success: true, data: { players: members, games: [], forecasts: [], evidence: {} } } }));
       await page.route("**/api/v1/roster-schedule-optimizer/access", route => route.fulfill({ json: { data: { eligible: false, capabilities: [], grantingSources: [], expiresAt: null, reason: "manual" } } }));
       await page.route("**/api/v1/roster-schedule-optimizer/workspace?**", route => route.fulfill({ status: 401, json: { error: "unauthorized" } }));
+      await page.route("**/api/v1/roster-schedule-optimizer/league-settings**", route => route.fulfill({ status: 503, json: { error: { code: "league_settings_unavailable" } } }));
       await installFixture(page);
       await page.goto("/404");
       await page.getByRole("button", { name: "Find a player", exact: true }).click();

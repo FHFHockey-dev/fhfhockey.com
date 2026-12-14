@@ -1,0 +1,11 @@
+ok  binary: PostgREST 12.0.2 (a4e00ff), sha256 daaba6a6 (the Dec 9 build)
+ok  APPLY-B2PP 55320739 and ROLLBACK-B2PP 78881f9b are the vetted files
+ok  the sealed atomic-pair rehearsal passed on the copy (production scale); Dec 5 is served
+ok  publish_ranking_pair as step 2 made it: VOLATILE, SECURITY INVOKER, config {search_path=""}; service_role may execute
+ok  PostgREST 12.0.2 up on 127.0.0.1 (authenticator 8 s, service_role none: production's settings)
+ok  1. before b'': the publish body held 12 s is cancelled at the authenticator's 8 s (500 8025 {"code":"57014","details":null,"hint":null,"message":"canceling statement due to ); nothing published, served Dec 5
+ok  APPLY-B2PP.sql (sealed) applied: config {search_path="",statement_timeout=60s}; it sends NOTIFY pgrst so the schema cache reloads
+ok  2. with b'': the same call held 12 s completes in 12028 ms (200); 5 markers complete; served Dec 6
+ok  3. with b'': a body held 70 s is cancelled at 60 s (60022 ms, 57014); nothing published for Dec 7; served still Dec 6
+ok  4. after ROLLBACK-B2PP.sql: the body held 12 s is cancelled at 8 s again (8024 ms)
+b'' PostgREST 12.0.2 test passed on PostgreSQL 15.19.

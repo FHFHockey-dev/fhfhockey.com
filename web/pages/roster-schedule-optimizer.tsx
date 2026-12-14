@@ -1,5 +1,6 @@
 import Head from "next/head";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/router";
 
 import Container from "components/Layout/Container";
 import RsoLoading from "components/RosterScheduleOptimizer/RsoLoading";
@@ -9,7 +10,10 @@ const RosterScheduleOptimizer = dynamic(() => import("components/RosterScheduleO
   loading: RsoLoading,
 });
 
+const RsoReceivedPlan = dynamic(() => import("components/FrontOffice/RsoReceivedPlan"), { ssr: false, loading: RsoLoading });
+
 export default function RosterScheduleOptimizerPage() {
+  const router = useRouter();
   return (
     <>
       <Head>
@@ -20,7 +24,7 @@ export default function RosterScheduleOptimizerPage() {
         />
       </Head>
       <Container contentVariant="full">
-        <RosterScheduleOptimizer />
+        {!router.isReady ? <RsoLoading /> : router.query.from === "front-office" ? <RsoReceivedPlan /> : <RosterScheduleOptimizer />}
       </Container>
     </>
   );

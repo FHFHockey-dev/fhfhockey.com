@@ -41,6 +41,16 @@ describe("saved in-season workspace validation", () => {
     expect(saveWorkspaceSchema.safeParse({ workspace, snapshot: { ...snapshot,
       forecasts: [{ ...forecasts[0], playerId: "x".repeat(201) }] }, expectedVersion: null }).success).toBe(false);
   });
+  it("saves a roster identity gap (RSO ticket 2a) and accepts only the literal true flag", () => {
+    const gap = { id: "yahoo-identity-gap:477.p.4976", nhlId: null, providerId: "477.p.4976", identityGap: true, name: "Vladimir Tarasenko",
+      teamAbbreviation: null, eligiblePositions: ["RW"], playerClass: "skater", availability: "rostered", ownership: null, canDrop: null,
+      holdValue: null, reserveEligibility: [] };
+    const roster = [{ playerId: gap.id, position: "bench" }];
+    const parsed = saveWorkspaceSchema.parse({ workspace, snapshot: { ...snapshot, players: [gap], roster }, expectedVersion: null });
+    expect(parsed.snapshot?.players).toEqual([gap]);
+    expect(saveWorkspaceSchema.safeParse({ workspace, snapshot: { ...snapshot, players: [{ ...gap, identityGap: false }], roster },
+      expectedVersion: null }).success).toBe(false);
+  });
   it("retains Yahoo matchup weeks through a saved snapshot while validating their shape", () => {
     const week = { gameKey: "453", week: 1, startDate: "2026-09-28", endDate: "2026-10-04" };
     const parsed = saveWorkspaceSchema.parse({ workspace, snapshot: { ...snapshot, matchupWeeks: [week] }, expectedVersion: null });

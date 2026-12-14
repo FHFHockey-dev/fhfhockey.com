@@ -1,5 +1,7 @@
 import { timestampMicros } from "lib/projections/evidenceTime";
 import { isNewsRelayAccount } from "../newsFeed";
+import { readNumberedPowerPlayReport } from "./reportedPowerPlay";
+import { verifiedFxSnapshotUrl } from "./tweetSourceDirectory";
 import { teamsInfo } from "../teamsInfo";
 import type { LinesCccResolvedQuotedTweet, ParsedLinesCccSource, TweetSourceProvenance } from "./linesCccIngestion";
 import { tweetPublicationFromUrl } from "./tweetPublicationTime";
@@ -42,8 +44,73 @@ function nativePostTime(url: unknown, author: string | null, id: string | null |
   return clock && Math.floor(Date.parse(clock) / 1000) === Math.floor(Date.parse(providerTime) / 1000) ? clock : null;
 }
 
+/** The compatibility text appends the quoted URL. Keep the untouched delivery alongside the author's own numbered report. */
+export function selfQuotedPowerPlaySource(selected: ParsedLinesCccSource): ParsedLinesCccSource | null {
+  if (selected.primaryTextSource !== "quoted_oembed" || selected.nhlFilterStatus !== "accepted") return null;
+  const quote = quotedTweetFromFxtwitterPayload(selected.rawPayload);
+  const posted = selected.metadata?.wrapperPostedAt;
+  const byline = quote?.quotedAuthorHandle;
+  if (!quote || !byline || typeof posted !== "string" || selected.quotedTweetId !== quote.quotedTweetId
+    || selected.quotedTweetUrl !== quote.quotedTweetUrl || selected.quotedRawText !== quote.quotedText
+    || selected.quotedAuthorHandle?.toLowerCase() !== byline.toLowerCase() || selected.tweetId === quote.quotedTweetId) return null;
+  const nativeQuote = (selected.rawPayload?.fx as { quote?: NativeQuoteStatus } | undefined)?.quote;
+  const bytes = nativeQuote?.raw_text?.text ?? nativeQuote?.text;
+  if (!nativeQuote || nativeQuote.id !== quote.quotedTweetId || nativeQuote.url !== quote.quotedTweetUrl
+    || nativeQuote.author?.screen_name?.toLowerCase() !== byline.toLowerCase() || typeof bytes !== "string"
+    || bytes.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&") !== quote.quotedText
+    || !Number.isSafeInteger(nativeQuote.created_timestamp) || nativeQuote.created_timestamp !== Date.parse(quote.quotedPostedAt ?? "") / 1000) return null;
+  const earlier = nativePostTime(quote.quotedTweetUrl, byline, quote.quotedTweetId, quote.quotedPostedAt);
+  const later = nativePostTime(selected.metadata?.providerPostUrl, byline, selected.tweetId, posted);
+  const seen = timestampMicros(text(selected.rawPayload?.first_seen_at) ?? ""), received = timestampMicros(selected.observedAt ?? "");
+  if (!earlier || !later || Date.parse(earlier) >= Date.parse(later) || seen == null || received == null
+    || timestampMicros(later)! > seen || seen > received) return null;
+  const source: ParsedLinesCccSource = { ...selected, primaryTextSource: "ifttt_text", tweetPostedAt: posted,
+    tweetPostedLabel: text(selected.metadata?.wrapperPostedLabel), enrichedText: null };
+  if (!verifiedFxSnapshotUrl(source)) return null;
+  const suffix = " " + quote.quotedTweetUrl;
+  if (!source.rawText?.endsWith(suffix)) return null;
+  const original = source.rawText.slice(0, -suffix.length);
+  const report = readNumberedPowerPlayReport(original, byline);
+  if (!report || report.phase !== "unspecified") return null;
+  source.enrichedText = original;
+  if (!verifiedFxSnapshotUrl(source)) return null;
+  source.metadata = { ...source.metadata, preferredQuotedTweet: false, publicationTimeBasis: "provider_timestamp" };
+  return source;
+}
+
 type NativeQuoteStatus = { id?: string; url?: string; author?: { screen_name?: string }; created_timestamp?: number;
   raw_text?: { text?: string }; text?: string; reposted_by?: { screen_name?: string }; repost_wrapper_id?: string };
+
+/** Locate native paragraph breaks in the selected embed without moving any of its evidence spans. */
+export function nativeWrapperParagraphStarts(source: ParsedLinesCccSource, selected: string): ReadonlySet<number> | undefined {
+  if (source.primaryTextSource !== "wrapper_oembed" || source.rawPayload?.provider !== "fxtwitter") return;
+  const fx = source.rawPayload.fx as NativeQuoteStatus | undefined;
+  const body = text(fx?.raw_text?.text)?.trim();
+  if (!body || !/\n[ \t\r]*\n/.test(body) || /^RT @/i.test(body)) return;
+  const author = text(fx?.author?.screen_name);
+  const receiptText = source.rawText?.trim();
+  const wrapped = receiptText?.match(/^RT @([A-Za-z0-9_]{1,15}):\s*([\s\S]*)$/);
+  if (!author || !fx || fx.id !== source.tweetId || source.sourceHandle?.toLowerCase() !== author.toLowerCase()
+    || !source.tweetPostedAt || !nativePostTime(source.sourceUrl?.split(/[?#]/, 1)[0], author, fx.id, source.tweetPostedAt)
+    || fx.created_timestamp !== Math.floor(Date.parse(source.tweetPostedAt) / 1000)
+    || (receiptText !== body && !(fx.reposted_by?.screen_name && wrapped?.[1]?.toLowerCase() === author.toLowerCase() && wrapped[2] === body))) return;
+
+  // oEmbed may drop blank rows and trim row edges. Every nonblank row must still agree, in order.
+  const trimEdges = (line: string) => line.replace(/^[ \t]+|[ \t\r]+$/g, "");
+  const nativeRows = body.split("\n").map(trimEdges);
+  const starts = new Set<number>();
+  let next = 0;
+  for (const line of selected.matchAll(/^[^\n]*/gm)) {
+    const value = trimEdges(line[0]);
+    if (value && nativeRows[next] === "") {
+      while (nativeRows[next] === "") next++;
+      starts.add(line.index);
+    }
+    if (nativeRows[next] !== value) return;
+    next++;
+  }
+  return next === nativeRows.length && starts.size ? starts : undefined;
+}
 
 /** Prove whose words the selected quote contains, using the two native statuses carried by the poller. */
 export function verifiedFxRelayQuoteClocks(source: ParsedLinesCccSource, selectedText: string) {

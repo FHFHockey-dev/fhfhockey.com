@@ -23,14 +23,16 @@
 import { verifiedForgeProducerClosure } from "../lib/projections/verifiedForgeReleases";
 
 export type ForgeBuildProblemCode = "closure_missing" | "closure_unlisted" | "commit_sha_missing" | "commit_sha_malformed"
-  | "allowlist_unreadable";
+  | "commit_sha_conflict" | "allowlist_unreadable";
 export type ForgeBuildProblem = { code: ForgeBuildProblemCode; message: string };
 export type ForgeBuildAdmission = {
   production: boolean;
   /** pass: no problem; warn: problems on a non-production build; fail: problems on a production build. */
   action: "pass" | "warn" | "fail";
   closureSha256: string;
-  /** The SHA runs from this build would stamp, resolved as run-lifecycle-queries.ts does; null when none. */
+  /** The SHA runs from this build would stamp, resolved as run-lifecycle-queries.ts does; null when none or conflicting.
+   * next.config.js inlines it as `__FORGE_BUILD_COMMIT_SHA__`, which binds a runtime GIT_SHA to this build
+   * (lib/projections/deploymentCommitSha.ts). */
   commitSha: string | null;
   problems: ForgeBuildProblem[];
 };
@@ -63,9 +65,15 @@ export function assessForgeBuildAdmission(input: {
         + "from this build. Verify this commit with scripts/verify-forge-release-sha.ts and list its receipt." });
     }
   }
-  // Same precedence as run-lifecycle-queries.ts currentRunGitSha (an empty value falls through).
-  const commitSha = input.env.VERCEL_GIT_COMMIT_SHA || input.env.GIT_SHA || null;
-  if (!commitSha) {
+  // Same precedence as run-lifecycle-queries.ts currentRunGitSha (an empty value falls through), except that two
+  // different SHAs are refused rather than letting the native one win: the build cannot know which one is true.
+  const native = input.env.VERCEL_GIT_COMMIT_SHA?.trim() || null, stamped = input.env.GIT_SHA?.trim() || null;
+  const conflict = native !== null && stamped !== null && native !== stamped;
+  const commitSha = conflict ? null : native || stamped || null;
+  if (conflict) {
+    problems.push({ code: "commit_sha_conflict", message: `VERCEL_GIT_COMMIT_SHA '${native}' and GIT_SHA '${stamped}' `
+      + "differ, so this build's commit is unknown. Set GIT_SHA only on an archive deployment, to its exact commit." });
+  } else if (!commitSha) {
     problems.push({ code: "commit_sha_missing", message: "Neither VERCEL_GIT_COMMIT_SHA nor GIT_SHA is set, so runs "
       + "from this build stamp git_sha 'local:unknown' and every reader drops them. Deploy from Git or set GIT_SHA." });
   } else if (!FULL_SHA.test(commitSha)) {

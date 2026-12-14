@@ -16,6 +16,8 @@ import {
   type MatrixMetricGroup,
 } from "./matrixMetricRegistry";
 import { buildEntityMetricRankingSurfaces } from "./entityMetricRankingReader";
+import { latestRankingPublicationCutoff } from "./publicationDispatchLedger";
+import { RANKING_PUBLICATIONS_TABLE } from "./rankingPublications";
 import { buildContextualRankingsSurfaces } from "./rankingQueries";
 import type {
   ContextualRankingApiRow,
@@ -770,11 +772,11 @@ async function fetchCompositeRatingsByPlayerId(args: {
   snapshotDate: string | null;
   playerIds: number[];
 }) {
+  const rowsByPlayerId = new Map<number, CompositeRatingRow>();
   if (args.snapshotDate == null || args.playerIds.length === 0) {
-    return new Map<number, CompositeRatingRow>();
+    return { snapshotDate: null, rowsByPlayerId };
   }
 
-  const rows: CompositeRatingRow[] = [];
   const uniquePlayerIds = Array.from(new Set(args.playerIds));
   const selectFields = [
     "player_id",
@@ -797,48 +799,61 @@ async function fetchCompositeRatingsByPlayerId(args: {
     "methodology_version",
   ].join(",");
 
-  const snapshotDate = args.snapshotDate;
-  const readScope = async (peerGroupType: string, peerGroupKey: string) => {
-    for (
-      let index = 0;
-      index < uniquePlayerIds.length;
-      index += COMPOSITE_IN_FILTER_CHUNK_SIZE
-    ) {
-      const chunk = uniquePlayerIds.slice(
-        index,
-        index + COMPOSITE_IN_FILTER_CHUNK_SIZE,
-      );
-      for (let from = 0; ; from += COMPOSITE_QUERY_PAGE_SIZE) {
-        const { data, error } = await supabase
-          .from("skater_composite_ratings")
-          .select(selectFields)
-          .eq("season_id", args.request.season)
-          .eq("snapshot_date", snapshotDate)
-          .eq("window_type", matrixCompositeWindowType(args.request.window))
-          .eq("window_size", matrixCompositeWindowSize(args.request.window))
-          .eq("strength_state", args.request.strength)
-          .eq("peer_group_type", peerGroupType)
-          .eq("peer_group_key", peerGroupKey)
-          .in("player_id", chunk)
-          .range(from, from + COMPOSITE_QUERY_PAGE_SIZE - 1);
-        if (error) throw error;
+  // Only the league cohort is published. Narrower views rank that cohort's
+  // values inside their selected pool. Scoped scratch rows have no marker.
+  let snapshotDate: string | null;
+  if (args.request.strength === "5v5" && args.request.window === "season") {
+    snapshotDate = await latestRankingPublicationCutoff(supabase, args.request.season, args.snapshotDate);
+  } else {
+    const { data, error } = await supabase.from(RANKING_PUBLICATIONS_TABLE)
+      .select("snapshot_date")
+      .eq("surface", "skater_composite_ratings")
+      .eq("season_id", args.request.season)
+      .eq("strength_state", args.request.strength)
+      .eq("window_type", matrixCompositeWindowType(args.request.window))
+      .eq("window_size", matrixCompositeWindowSize(args.request.window))
+      .eq("peer_group_type", "all_skaters")
+      .eq("peer_group_key", "all")
+      .eq("status", "complete")
+      .lte("snapshot_date", args.snapshotDate)
+      .order("snapshot_date", { ascending: false })
+      .limit(1);
+    if (error) throw error;
+    snapshotDate = data?.[0]?.snapshot_date ?? null;
+  }
+  if (!snapshotDate) return { snapshotDate: null, rowsByPlayerId };
 
-        const page = (data ?? []) as unknown as CompositeRatingRow[];
-        rows.push(...page);
-        if (page.length < COMPOSITE_QUERY_PAGE_SIZE) break;
-      }
+  for (
+    let index = 0;
+    index < uniquePlayerIds.length;
+    index += COMPOSITE_IN_FILTER_CHUNK_SIZE
+  ) {
+    const chunk = uniquePlayerIds.slice(
+      index,
+      index + COMPOSITE_IN_FILTER_CHUNK_SIZE,
+    );
+    for (let from = 0; ; from += COMPOSITE_QUERY_PAGE_SIZE) {
+      const { data, error } = await supabase
+        .from("skater_composite_ratings")
+        .select(selectFields)
+        .eq("season_id", args.request.season)
+        .eq("snapshot_date", snapshotDate)
+        .eq("window_type", matrixCompositeWindowType(args.request.window))
+        .eq("window_size", matrixCompositeWindowSize(args.request.window))
+        .eq("strength_state", args.request.strength)
+        .eq("peer_group_type", "all_skaters")
+        .eq("peer_group_key", "all_skaters")
+        .in("player_id", chunk)
+        .range(from, from + COMPOSITE_QUERY_PAGE_SIZE - 1);
+      if (error) throw error;
+
+      const page = (data ?? []) as unknown as CompositeRatingRow[];
+      for (const row of page) rowsByPlayerId.set(row.player_id, row);
+      if (page.length < COMPOSITE_QUERY_PAGE_SIZE) break;
     }
-  };
-
-  await readScope(args.request.peerGroupType, matrixCompositePeerGroupKey(args.request));
-  // Composites are published for the all-skater cohort only. A narrower pool
-  // shows those league-scope values (labelled via peer_group_type) and the
-  // matrix re-ranks them inside the pool; it never mixes scopes.
-  if (rows.length === 0 && args.request.peerGroupType !== "all_skaters") {
-    await readScope("all_skaters", "all_skaters");
   }
 
-  return new Map(rows.map((row) => [row.player_id, row]));
+  return { snapshotDate, rowsByPlayerId };
 }
 
 export const LEAGUE_SCOPE_COMPOSITE_WARNING =
@@ -1132,13 +1147,14 @@ export async function buildPlayerMatrixSurface(
       isCompositeMetricKey(column.metricKey) &&
       !metricUnavailableReason({ column, request }),
   );
-  const compositeSortRowsByPlayerId = sortUsesComposite || anyCompositeColumn
+  const cohortComposites = sortUsesComposite || anyCompositeColumn
     ? await fetchCompositeRatingsByPlayerId({
         request,
         snapshotDate: sortSurface.meta.snapshotDate,
         playerIds: cohortRows.map((row) => row.entity.id),
       })
-    : new Map<number, CompositeRatingRow>();
+    : null;
+  const compositeSortRowsByPlayerId = cohortComposites?.rowsByPlayerId ?? new Map<number, CompositeRatingRow>();
   if (sortUsesComposite) {
     const direction = request.sortDirection === "asc" ? 1 : -1;
     sortedRows = [...sortedRows].sort((left, right) => {
@@ -1272,18 +1288,18 @@ export async function buildPlayerMatrixSurface(
     overallSurfacesPromise,
     deploymentSurfacesPromise,
   ]);
-  const compositeRowsByPlayerId = sortUsesComposite || anyCompositeColumn
+  const compositeRowsByPlayerId = cohortComposites
     ? new Map(
         pageRows.flatMap((row) => {
           const composite = compositeSortRowsByPlayerId.get(row.entity.id);
           return composite ? [[row.entity.id, composite] as const] : [];
         }),
       )
-    : await fetchCompositeRatingsByPlayerId({
+    : (await fetchCompositeRatingsByPlayerId({
         request,
         snapshotDate: sortSurface.meta.snapshotDate,
         playerIds: pagePlayerIds,
-      });
+      })).rowsByPlayerId;
   const allStrengthsToiByPlayerId = await fetchAllStrengthsToiByPlayerId({
     request,
     snapshotDate: sortSurface.meta.snapshotDate,
@@ -1510,10 +1526,14 @@ export async function buildPlayerMatrixSurface(
       unavailableMetrics,
       colorScaleBands: MATRIX_COLOR_SCALE_BANDS,
       activePeerGroupDescription: activePeerGroupDescription(request),
-      snapshotDate: sortSurface.meta.snapshotDate,
+      snapshotDate: sortUsesComposite ? cohortComposites?.snapshotDate ?? null : sortSurface.meta.snapshotDate,
       latestAvailableSnapshotDate: sortSurface.meta.latestAvailableSnapshotDate,
-      snapshotUpdatedAt: sortSurface.meta.snapshotUpdatedAt,
-      snapshotSelectionReason: sortSurface.meta.snapshotSelectionReason,
+      snapshotUpdatedAt: sortUsesComposite
+        ? [...compositeSortRowsByPlayerId.values()].map(row => row.updated_at).filter(Boolean).sort().at(-1) ?? null
+        : sortSurface.meta.snapshotUpdatedAt,
+      snapshotSelectionReason: sortUsesComposite
+        ? (cohortComposites?.snapshotDate ? "latest_complete_publication" : "no_snapshot")
+        : sortSurface.meta.snapshotSelectionReason,
       sourceTable:
         rankingSource === "entity_metric_rankings"
           ? "entity_metric_rankings"

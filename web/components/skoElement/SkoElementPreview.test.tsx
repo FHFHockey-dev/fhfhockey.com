@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 import { fixtureRecords } from "lib/skoElement/fixtures";
+import retainedPacket from "lib/sko/retainedGoalieGames.json";
+import RetainedVuDuPreview from "./RetainedVuDuPreview";
 import SkoElementPreview, { DEFAULT_SKO_STATE, orderRows, parseSkoState, type SkoViewState } from "./SkoElementPreview";
 
 afterEach(cleanup);
@@ -15,6 +17,19 @@ function Harness({ initial = DEFAULT_SKO_STATE, onChange }: { initial?: SkoViewS
 const rowFor = (name: string) => screen.getByRole("rowheader", { name: new RegExp(name) }).closest("tr")!;
 
 describe("SkoElementPreview", () => {
+  it("renders the signed stopping arithmetic for a disposable, exactly matched expectation", () => {
+    const game = retainedPacket.games[0];
+    const goalie = game.goalies[0];
+    const shotExpectation = {
+      gameId: game.gameId, goalieId: goalie.playerId, modelVersion: "disposable-control", population: "guarded_on_target",
+      shots: game.events!.filter(s => s.goalieInNetId === goalie.playerId)
+        .map(s => ({ eventId: s.eventId, saveProbability: s.eventId === 58 ? 0.75 : 0.95 })),
+    };
+    render(<RetainedVuDuPreview games={[{ ...game, goalies: [{ ...goalie, shotExpectation }] }]} />);
+    expect(screen.getByText("100 × (16.90 − 16) / 18 = 5.00")).toBeTruthy();
+    expect(screen.getByText(/Expected saves from disposable-control/)).toBeTruthy();
+  });
+
   it("shows the fixture disclaimer and the 10-game default horizon with 5/20 options", () => {
     render(<Harness />);
     expect(screen.getByRole("note").textContent).toMatch(/FIXTURE DATA/);
@@ -41,14 +56,23 @@ describe("SkoElementPreview", () => {
     expect(within(rowFor("Fixture Forward Three")).getAllByText(/expected incomplete horizon/).length).toBeGreaterThan(0);
   });
 
-  it("separates defense and VuDu views; goalies show a pending-adapter state", () => {
+  it("shows retained VuDu games separately from the fixture forward outlook", () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: "Defense" }));
     expect(screen.getByRole("table", { name: /Defense sustainability scan/ })).toBeTruthy();
     expect(screen.queryByText("Fixture Forward One")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "VuDu goalies" }));
+    const retained = within(screen.getByRole("table", { name: "Retained goalie observations" }));
+    const starter = retained.getByRole("row", { name: /Daccord/ }).textContent;
+    expect(starter).toContain("56:47 (3407 s)");
+    expect(starter).toContain("686.23 ft ÷ 18 = 38.12 ft");
+    expect(starter).toContain("16/18 saves · 88.89%");
+    expect(starter).toContain("Unavailable. Missing per-event save probabilities");
+    expect(retained.getByRole("row", { name: /Grubauer/ }).textContent).toContain("No appearance");
+    expect(retained.getByRole("row", { name: /Meriläinen/ }).textContent).toContain("Unavailable. Missing retained play-by-play.");
+    expect(screen.getByRole("heading", { name: "Fixture goalie windows and forward outlook" })).toBeTruthy();
     const table = screen.getByRole("table", { name: "VuDu goalie context" });
-    expect(within(table).getByText(/Pending goalie adapter/)).toBeTruthy();
+    expect(within(table).getByText(/fixture outlook has no matched shot probabilities/)).toBeTruthy();
     expect(within(table).getByRole("columnheader", { name: "Personal prior block" })).toBeTruthy();
     expect(within(table).getByRole("columnheader", { name: "Observed job share" })).toBeTruthy();
     expect(within(table).getByText(/start relief evidence unavailable/)).toBeTruthy();

@@ -1,12 +1,15 @@
 import type { ParsedLinesCccSource } from "lib/sources/linesCccIngestion";
 import type { ProjectionReport } from "lib/sources/projectedLineups";
+import { lineReportTimeScope } from "lib/sources/lineReportTime";
 import { verifiedFxRelayQuoteClocks } from "lib/sources/fxtwitterQueuePayload";
 import { detectTweetLineContext, type EvidenceSpan, type TweetContextSignal, type TweetLineContextReading, type TweetUnit } from "lib/sources/tweetInterpretation";
+import { reportedWarmupMatchup, warmupTeamLabelMatches } from "lib/sources/reportedWarmupMatchup";
 import { teamsInfo } from "lib/teamsInfo";
 import { NHL_TEAM_TIMEZONES_BY_ID } from "lib/xg/travelFatigue";
 import { authorityTier, authorityWeight, isRelayAccount, NO_CONFIRMATION_AUTHORS, RELAY_ONLY_WEIGHT, sourceAttribution, type SourceAttribution } from "./authority";
 import { relationshipClaimKey, type LineEvidenceContext } from "./sourceClaims";
-import { unitKey, type ClaimContext, type LineClaim, type LineGame } from "./types";
+import { sourceLocalDate } from "./binding";
+import { instant, unitKey, type ClaimContext, type LineClaim, type LineGame } from "./types";
 
 export const LINE_DECISION_PRODUCER_VERSION = "lines-decisions:2026-11-06.1";
 const TRUSTED_BASIS = ["provider_timestamp", "x_api_timestamp", "x_api"];
@@ -76,22 +79,88 @@ export function decideBinding(text: string, teamId: number, games: LineGame[]): 
   return { fields, spans: used.sort((a, b) => a.start - b.start), basis };
 }
 
+// A named venue in a neutral-site dispatch cannot be inferred from the designated home club.
+function bulletinGame(source: ParsedLinesCccSource, report: ProjectionReport, games: LineGame[],
+  publication: NonNullable<LineEvidenceContext["publication"]>, city: string, opening: EvidenceSpan): BindingDecision | null {
+  const posted = instant(publication.originalPublishedAt), seen = instant(report.receivedAt), delivered = instant(source.observedAt);
+  if (posted == null || seen == null || delivered == null || posted > seen || seen > delivered
+    || posted !== instant(report.originalPublishedAt) || report.date !== source.snapshotDate) return null;
+  const sameDay = games.filter(game => game.date === report.date && [game.homeTeamId, game.awayTeamId].includes(report.teamId));
+  if (sameDay.length !== 1) return null;
+  const game = sameDay[0]!;
+  const observed = instant(game.observedAt), start = instant(game.scheduledStart);
+  if (game.venueLocation?.toLowerCase() !== city.toLowerCase() || !game.venueUTCOffset
+    || !/^[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00)$/.test(game.venueUTCOffset)
+    || observed == null || observed > seen || start == null || delivered >= Math.min(start, instant(game.actualStart) ?? start)
+    || !["scheduled", "pregame"].includes(game.phase) || game.stateSource !== `https://api-web.nhle.com/v1/gamecenter/${game.id}/landing`
+    || (source.gameId != null && source.gameId !== game.id) || (report.gameId != null && report.gameId !== game.id)) return null;
+  const midnight = Date.parse(report.date + "T00:00:00" + game.venueUTCOffset);
+  if (![posted, delivered, start].every(at => at >= midnight && at < midnight + 86_400_000)) return null;
+  return { fields: { date: game.date, opponentId: game.homeTeamId === report.teamId ? game.awayTeamId : game.homeTeamId },
+    spans: [opening], basis: [`venue_match:${game.id}:${game.venueLocation}:${game.venueUTCOffset}:${game.observedAt}`] };
+}
+
+export const WARMUP_MATCHUP = "warmup_matchup_at_publication";
+
+/** An explicit warmup matchup can date its structured lines at the original, pregame report clock. */
+function bindWarmupMatchup(args: {
+  source: ParsedLinesCccSource; report: ProjectionReport; games: LineGame[];
+  context: ContextDecision; publication: LineEvidenceContext["publication"];
+  tier: ReturnType<typeof authorityTier>;
+}): BindingDecision | null {
+  const { source, report, games, context, publication, tier } = args;
+  if (context.context !== "warmup" || context.phase !== "pregame" || report.interpretation.context !== "game"
+    || report.session || source.team?.id !== report.teamId || source.gameId == null || source.gameId !== report.gameId
+    || (tier !== "beat" && tier !== "team") || !publication) return null;
+  const { text, teamId } = report;
+  const timezone = NHL_TEAM_TIMEZONES_BY_ID[teamId];
+  const date = sourceLocalDate(publication.originalPublishedAt, timezone);
+  const posted = instant(publication.originalPublishedAt);
+  const firstSeen = instant(report.receivedAt), arrived = instant(source.observedAt);
+  if (!date || date !== report.date || date !== source.snapshotDate || posted == null || firstSeen == null || arrived == null
+    || posted > firstSeen || firstSeen > arrived || posted !== instant(report.originalPublishedAt)) return null;
+  if (spans(text, DATE).length || /\b(?:yesterday|tomorrow|last night|earlier|previous|postgame|correction|instead|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i.test(text)) return null;
+
+  const heading = reportedWarmupMatchup(text);
+  if (!heading) return null;
+  const team = Object.values(teamsInfo).find(team => team.id === teamId);
+  if (!warmupTeamLabelMatches(heading.subject, team?.name, team?.shortName, source.team?.abbreviation)) return null;
+
+  const opponents = games.filter(game => game.homeTeamId === teamId || game.awayTeamId === teamId).filter(game => {
+    const home = game.homeTeamId === teamId;
+    if (heading.away && home) return false;
+    const opponentId = home ? game.awayTeamId : game.homeTeamId;
+    const club = Object.values(teamsInfo).find(team => team.id === opponentId);
+    return warmupTeamLabelMatches(heading.opponent, club?.name, club?.shortName, home ? game.awayAbbreviation : game.homeAbbreviation);
+  });
+  if (new Set(opponents.map(game => game.homeTeamId === teamId ? game.awayTeamId : game.homeTeamId)).size !== 1) return null;
+  const matching = opponents.filter(game => game.date === date);
+  if (matching.length !== 1) return null;
+  const game = matching[0]!;
+  const start = instant(game.scheduledStart), actualStart = instant(game.actualStart);
+  if (game.id !== report.gameId || game.phase === "postponed" || start == null
+    || arrived >= Math.min(start, actualStart ?? start)) return null;
+
+  const opponentId = game.homeTeamId === teamId ? game.awayTeamId : game.homeTeamId;
+  return { fields: { opponentId, date, timezone }, spans: [heading.span], basis: [WARMUP_MATCHUP] };
+}
+
 /** A partial PP change: players in for players out on one unit. Applied to a base unit only in reconcile. */
 export type PPSwap = { unitNumber: 1 | 2; playersIn: Array<{ playerId: number | null; name: string; span: EvidenceSpan | null }>; playersOut: Array<{ playerId: number | null; name: string; span: EvidenceSpan | null }>; source: string };
 
 export type ClaimDecision = Omit<LineEvidenceContext, "claimEvidence">;
-export type ProducedLineEvidence = { context: LineEvidenceContext; attribution: SourceAttribution; contextDecision: ContextDecision; binding: BindingDecision;
+export type ProducedLineEvidence = { currentBulletin: boolean; context: LineEvidenceContext; attribution: SourceAttribution; contextDecision: ContextDecision; binding: BindingDecision;
   tier: ReturnType<typeof authorityTier>; decide: (claimKey: string, situation: TweetUnit["situation"] | null) => ClaimDecision };
 
 /**
  * Per-claim LineEvidenceContext for one source. Kind, phase and context come from text spans;
  * binding only from binding spans; publication only from a trusted provider clock of the original.
  */
-export function produceLineEvidence(source: ParsedLinesCccSource, report: ProjectionReport, games: LineGame[]): ProducedLineEvidence {
+export function produceLineEvidence(source: ParsedLinesCccSource, report: ProjectionReport, games: LineGame[], allowBulletin = true): ProducedLineEvidence {
   const text = report.text;
   const attribution = sourceAttribution(source, text);
-  const contextDecision = decideContext(text, report.interpretation.lineContext ?? detectTweetLineContext(text));
-  const binding = decideBinding(text, report.teamId, games);
+  let contextDecision = decideContext(text, report.interpretation.lineContext ?? detectTweetLineContext(text));
+  let binding = decideBinding(text, report.teamId, games);
   const tier = authorityTier(attribution.originalAuthor);
   const trusted = TRUSTED_BASIS.includes(String(source.metadata?.publicationTimeBasis ?? ""));
   const originalIdentity = report.provenance?.originalTweetId ?? report.originalUrl;
@@ -106,29 +175,51 @@ export function produceLineEvidence(source: ParsedLinesCccSource, report: Projec
     ? { originalPublishedAt: posted, relayPublishedAt: attribution.relayOnly ? posted : null, originalIdentity, originalAuthor: attribution.originalAuthor ?? relayHandle!,
       evidence: [`publication_basis:${source.metadata?.publicationTimeBasis}`, ...attribution.evidence, ...(attribution.relayOnly ? ["relay_own_post_clock"] : [])] }
     : undefined);
+  // In this completely parsed bulletin the sole Lines claim is the substitution.
+  // The practice reference belongs only to the tentative omission in the preceding sentence.
+  const interpretation = report.interpretation;
+  const bulletin = publication && (tier === "beat" || tier === "team") && !report.session
+    && contextDecision.context === "practice" && !interpretation.units.length && !interpretation.relationships?.length
+    && interpretation.changes?.length === 1 && source.team?.id === report.teamId
+    ? lineReportTimeScope(text)?.currentBulletin(interpretation) : null;
+  const currentBulletin = !!(bulletin && bulletin.teamId === report.teamId
+    && source.team && (warmupTeamLabelMatches(bulletin.heading.club, source.team.abbreviation, source.team.name, ...(source.team.hashtags ?? []))
+      || (source.team.abbreviation === "CAR" && bulletin.heading.club.toLowerCase() === "canes")));
+  if (allowBulletin && currentBulletin && bulletin && publication) {
+    contextDecision = { context: "game", phase: "pregame", spans: [bulletin.opening, bulletin.swap], basis: "current_bulletin_swap" };
+    binding = bulletinGame(source, report, games, publication, bulletin.heading.city, bulletin.opening)
+      ?? { fields: {}, spans: [], basis: [] };
+  }
+  const warmupBinding = !binding.spans.length
+    ? bindWarmupMatchup({ source, report, games, context: contextDecision, publication, tier })
+    : null;
   // Unattributed relay posts and FHFHockey's own (non-quoting) posts never confirm anything.
   const mayConfirm = !attribution.relayOnly && !(NO_CONFIRMATION_AUTHORS.includes(attribution.originalAuthor ?? "") && !attribution.quotesOriginal);
   const weight = attribution.relayOnly ? RELAY_ONLY_WEIGHT : authorityWeight(tier);
 
   // specificity is ranking only (claims stored before `context`); an unknown context ranks at the practice level.
-  const decisionFor = (claimKey: string, kind: LineClaim["kind"], marker?: TweetUnit["sourceMarker"]): ClaimDecision => ({
-    ...binding.fields, kind, phase: contextDecision.phase, specificity: contextDecision.context === "warmup" ? "warmup" : contextDecision.context === "game" ? "game" : "practice",
-    certainty: marker?.certainty === "projected" || contextDecision.context === "projected" ? "projected" : marker?.certainty === "confirmed" && mayConfirm ? "confirmed" : "reported",
-    confirmationEvidence: marker?.certainty === "confirmed" && mayConfirm && text.slice(marker.evidence.start, marker.evidence.end) === marker.evidence.text ? [`source_marker:${marker.evidence.text}`] : undefined,
-    authority: weight,
-    relationAuthority: "none",
-    decisionEvidence: { producerVersion: LINE_DECISION_PRODUCER_VERSION, decisionId: `${claimKey}:${contextDecision.basis}`,
-      sourceReferences: [`source:${source.tweetId ?? source.tweetUrl ?? report.key}`, ...binding.basis, contextDecision.basis],
-      binding: binding.spans, phase: contextDecision.spans },
-  });
+  const decisionFor = (claimKey: string, kind: LineClaim["kind"], marker?: TweetUnit["sourceMarker"], completeEvenStrength = false): ClaimDecision => {
+    const selectedBinding = completeEvenStrength && warmupBinding ? warmupBinding : binding;
+    return {
+      ...selectedBinding.fields, kind, phase: contextDecision.phase, specificity: contextDecision.context === "warmup" ? "warmup" : contextDecision.context === "game" ? "game" : "practice",
+      certainty: marker?.certainty === "projected" || contextDecision.context === "projected" ? "projected" : marker?.certainty === "confirmed" && mayConfirm ? "confirmed" : "reported",
+      confirmationEvidence: marker?.certainty === "confirmed" && mayConfirm && text.slice(marker.evidence.start, marker.evidence.end) === marker.evidence.text ? [`source_marker:${marker.evidence.text}`] : undefined,
+      authority: weight,
+      relationAuthority: "none",
+      decisionEvidence: { producerVersion: contextDecision.basis === "current_bulletin_swap" ? "lines-decisions:2026-11-27.1" : selectedBinding === warmupBinding ? "lines-decisions:2026-11-26.1" : LINE_DECISION_PRODUCER_VERSION, decisionId: `${claimKey}:${contextDecision.basis}`,
+        sourceReferences: [`source:${source.tweetId ?? source.tweetUrl ?? report.key}`, ...selectedBinding.basis, contextDecision.basis],
+        binding: selectedBinding.spans, phase: contextDecision.spans },
+    };
+  };
   const kindFor = (situation: TweetUnit["situation"] | "pp" | null): LineClaim["kind"] =>
     situation === "pp" ? "pp" : contextDecision.phase === "in_game" && contextDecision.context === "game" ? "iga" : "entry";
   const claimEvidence: NonNullable<LineEvidenceContext["claimEvidence"]> = {};
-  for (const unit of report.interpretation.units) claimEvidence[unitKey(unit)] = decisionFor(unitKey(unit), kindFor(unit.situation), unit.sourceMarker);
+  for (const unit of report.interpretation.units) claimEvidence[unitKey(unit)] = decisionFor(unitKey(unit), kindFor(unit.situation), unit.sourceMarker,
+    unit.complete && (unit.situation === "es_forward" || unit.situation === "es_defense"));
   for (const relationship of report.interpretation.relationships ?? []) {
     const key = relationshipClaimKey(relationship);
     claimEvidence[key] = decisionFor(key, kindFor(relationship.situation));
   }
-  return { attribution, contextDecision, binding, tier, decide: (claimKey, situation) => decisionFor(claimKey, kindFor(situation)),
+  return { currentBulletin, attribution, contextDecision, binding, tier, decide: (claimKey, situation) => decisionFor(claimKey, kindFor(situation)),
     context: { author: attribution.originalAuthor ?? undefined, publication, claimEvidence } };
 }

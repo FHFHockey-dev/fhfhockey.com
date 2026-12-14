@@ -1,0 +1,507 @@
+{
+  "reportRows": 6597,
+  "reportBuckets": {
+    "numbered_five:no_penalty_cue_phrase": 78,
+    "no_numbered_five+cue": 3
+  },
+  "reportCandidates": [
+    {
+      "report_key": "e9d0da358bbd6b9a0eeb93cea7603797afa61020f12a704a7ce08a9fc1845569:1:2026-11-06.1",
+      "team": 1,
+      "published": "2026-11-09T00:40:26+00:00",
+      "url": "https://x.com/InStilettos_NHL/status/2119590903828430888",
+      "numberedFive": false,
+      "text": "Easton Cowan was called for slashing against #NJDevils Timo Meier. NJ was not credited with a shot on goal. \nPP1: L. Hughes Bratt, Brown, Hischier & J. Hughes \nPP2: Hamilton, Evangelista, Gritsyuk, Meier & Rodrigues"
+    },
+    {
+      "report_key": "6677f8bfeb9380447f5281dd5e5c5b1fdf868a7a2ccfeedf5d733401eb463780:1:2026-11-06.1",
+      "team": 1,
+      "published": "2026-11-13T00:13:38.057+00:00",
+      "url": "https://x.com/InStilettos_NHL/status/2121033710149521799",
+      "numberedFive": false,
+      "text": "1-0 #NJDevils. Evan Rodrigues on the power play from Timo Meier & Arseny Gritsyuk. \n\nCole Hutson was called for holding against Rodrigues. NJ fired two shots on Logan Thompson before scoring on their third. \n\nPP1: L. Hughes, Bratt, Brown, Hischier & J. Hughes\nPP2: Hamilton, Rodrigues, Evangelista, Meier, & Gritsyuk"
+    },
+    {
+      "report_key": "2e6edc4a4b70161f0015fbf598d23928bad68c3cd50721d80f7cac4647a105af:21:2026-11-19.1",
+      "team": 21,
+      "published": "2026-11-20T02:36:58+00:00",
+      "url": "https://x.com/baileyycurtis/status/2123606497813053505",
+      "numberedFive": false,
+      "text": "Nikita Nesterenko gets the call for high-sticking and the Avs PP will get another look.\nPP1: Hughes, Kadri, Lehkonen, Necas, Toews"
+    }
+  ],
+  "hypothetical": [
+    {
+      "source": {
+        "capture_key": "gamedaylines:2026-11-08:1:2026020279:2119590903828430888:no-quoted-tweet:power_play:accepted",
+        "teamId": 1,
+        "team": "NJD",
+        "posted": "2026-11-09T00:40:26+00:00",
+        "observed": "2026-11-09T00:42:21.671085+00:00",
+        "url": "https://x.com/InStilettos_NHL/status/2119590903828430888",
+        "originalIdentity": "2119590903828430888",
+        "text": "Easton Cowan was called for slashing against #NJDevils Timo Meier. NJ was not credited with a shot on goal. \nPP1: L. Hughes Bratt, Brown, Hischier & J. Hughes \nPP2: Hamilton, Evangelista, Gritsyuk, Meier & Rodrigues"
+      },
+      "gameDay": "2026-11-08",
+      "sameDayGames": [
+        2026020279
+      ],
+      "units": [
+        {
+          "number": 1,
+          "names": [
+            "L. Hughes Bratt",
+            "Brown",
+            "Hischier",
+            "J. Hughes"
+          ],
+          "resolved": false,
+          "result": "hypothetical_names_unresolved"
+        },
+        {
+          "number": 2,
+          "names": [
+            "Hamilton",
+            "Evangelista",
+            "Gritsyuk",
+            "Meier",
+            "Rodrigues"
+          ],
+          "resolved": true,
+          "players": [
+            "Dougie Hamilton",
+            "Luke Evangelista",
+            "Arseny Gritsyuk",
+            "Timo Meier",
+            "Evan Rodrigues"
+          ],
+          "result": "no_specific_clue",
+          "bindingEvidence": [],
+          "reviewReasons": [
+            "no_game_binding_evidence",
+            "binding_decision_unverified"
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "capture_key": "gamedaylines:2026-11-12:1:2026020303:2121034003314810881:2121033710149521799:power_play:accepted",
+        "teamId": 1,
+        "team": "NJD",
+        "posted": "2026-11-13T00:13:38.057+00:00",
+        "observed": "2026-11-13T00:16:14.99471+00:00",
+        "url": "https://x.com/InStilettos_NHL/status/2121033710149521799",
+        "originalIdentity": "2121033710149521799",
+        "text": "1-0 #NJDevils. Evan Rodrigues on the power play from Timo Meier & Arseny Gritsyuk. \n\nCole Hutson was called for holding against Rodrigues. NJ fired two shots on Logan Thompson before scoring on their third. \n\nPP1: L. Hughes, Bratt, Brown, Hischier & J. Hughes\nPP2: Hamilton, Rodrigues, Evangelista, Meier, & Gritsyuk"
+      },
+      "gameDay": "2026-11-12",
+      "sameDayGames": [
+        2026020303
+      ],
+      "units": [
+        {
+          "number": 1,
+          "names": [
+            "L. Hughes",
+            "Bratt",
+            "Brown",
+            "Hischier",
+            "J. Hughes"
+          ],
+          "resolved": true,
+          "players": [
+            "Luke Hughes",
+            "Jesper Bratt",
+            "Connor Brown",
+            "Nico Hischier",
+            "Jack Hughes"
+          ],
+          "result": "no_specific_clue",
+          "bindingEvidence": [],
+          "reviewReasons": [
+            "no_game_binding_evidence",
+            "binding_decision_unverified"
+          ]
+        },
+        {
+          "number": 2,
+          "names": [
+            "Hamilton",
+            "Rodrigues",
+            "Evangelista",
+            "Meier",
+            "Gritsyuk"
+          ],
+          "resolved": true,
+          "players": [
+            "Dougie Hamilton",
+            "Evan Rodrigues",
+            "Luke Evangelista",
+            "Timo Meier",
+            "Arseny Gritsyuk"
+          ],
+          "result": "no_specific_clue",
+          "bindingEvidence": [],
+          "reviewReasons": [
+            "no_game_binding_evidence",
+            "binding_decision_unverified"
+          ]
+        }
+      ]
+    },
+    {
+      "source": {
+        "capture_key": "gamedaylines:2026-11-19:21:no-game:2123606497813053505:no-quoted-tweet:power_play:accepted",
+        "teamId": 21,
+        "team": "COL",
+        "posted": "2026-11-20T02:36:58+00:00",
+        "observed": "2026-11-20T02:40:15.905687+00:00",
+        "url": "https://x.com/baileyycurtis/status/2123606497813053505",
+        "originalIdentity": "2123606497813053505",
+        "text": "Nikita Nesterenko gets the call for high-sticking and the Avs PP will get another look.\nPP1: Hughes, Kadri, Lehkonen, Necas, Toews"
+      },
+      "gameDay": "2026-11-19",
+      "sameDayGames": [
+        2026020356
+      ],
+      "units": [
+        {
+          "number": 1,
+          "names": [
+            "Hughes",
+            "Kadri",
+            "Lehkonen",
+            "Necas",
+            "Toews"
+          ],
+          "resolved": true,
+          "players": [
+            "T.J. Hughes",
+            "Nazem Kadri",
+            "Artturi Lehkonen",
+            "Martin Necas",
+            "Devon Toews"
+          ],
+          "result": "bound",
+          "bindingEvidence": [
+            "live_game:2026020356",
+            "nhl_penalty:320",
+            "nhl_pp_faceoff:315",
+            "nhl_report:https://www.nhl.com/scores/htmlreports/20262027/PL020356.HTM",
+            "faceoff_before_publication:unverified",
+            "nhl_verified_at:2026-11-20T02:40:15.905687+00:00"
+          ],
+          "reviewReasons": [],
+          "nextGame": {
+            "id": 2026020397,
+            "date": "2026-11-25",
+            "startTime": "2026-11-26T02:30:00+00:00",
+            "alreadyPlayed": false,
+            "designation": "carried",
+            "reason": "Carried forward from accepted in-game PP evidence"
+          }
+        }
+      ]
+    },
+    {
+      "source": {
+        "capture_key": "original:2123579904235016409",
+        "teamId": 14,
+        "team": "14",
+        "posted": "2026-11-20T00:51:18.033Z",
+        "observed": "2026-11-20T00:54:25.418868+00:00",
+        "url": "https://x.com/i/status/2123579904235016409",
+        "originalIdentity": "2123579904235016409",
+        "text": "Hyman to the box for hooking at the 7:17 mark in the first, so #GoBolts will get the first power play of the night. \n\nPP1 is Carlson, Point, O'Reilly, Kucherov, Guentzel",
+        "fromCensus": true
+      },
+      "gameDay": "2026-11-19",
+      "sameDayGames": [
+        2026020349
+      ],
+      "units": [
+        {
+          "number": 1,
+          "names": [
+            "Carlson",
+            "Point",
+            "O'Reilly",
+            "Kucherov",
+            "Guentzel"
+          ],
+          "resolved": true,
+          "players": [
+            "John Carlson",
+            "Brayden Point",
+            "Sam O'Reilly",
+            "Nikita Kucherov",
+            "Jake Guentzel"
+          ],
+          "result": "bound",
+          "bindingEvidence": [
+            "live_game:2026020349",
+            "nhl_penalty:157",
+            "nhl_pp_faceoff:153",
+            "nhl_report:https://www.nhl.com/scores/htmlreports/20262027/PL020349.HTM",
+            "faceoff_before_publication:unverified",
+            "nhl_verified_at:2026-11-20T00:54:25.418868+00:00"
+          ],
+          "reviewReasons": [],
+          "nextGame": {
+            "id": 2026020374,
+            "date": "2026-11-22",
+            "startTime": "2026-11-22T22:00:00+00:00",
+            "alreadyPlayed": true,
+            "designation": "carried",
+            "reason": "Carried forward from accepted in-game PP evidence"
+          }
+        }
+      ]
+    }
+  ],
+  "generatedAt": "2026-11-25T21:20:14.055Z",
+  "seasonStart": "2026-09-29T21:00:00+00:00",
+  "through": "2026-11-25",
+  "sourceRows": 7451,
+  "sourceBuckets": {
+    "withheld:interpretation_no_numbered_five": 102,
+    "pp_numbered_five_sources": 79,
+    "withheld:no_penalty_cue_phrase": 79,
+    "info:numbered_five_untrusted_publication_basis": 1,
+    "withheld:interpretation_no_numbered_five+cue": 3
+  },
+  "sourceLists": {
+    "candidates": [],
+    "interpretation_gap_with_cue": [
+      {
+        "capture_key": "gamedaylines:2026-11-08:1:2026020279:2119590903828430888:no-quoted-tweet:power_play:accepted",
+        "teamId": 1,
+        "team": "NJD",
+        "posted": "2026-11-09T00:40:26+00:00",
+        "observed": "2026-11-09T00:42:21.671085+00:00",
+        "url": "https://x.com/InStilettos_NHL/status/2119590903828430888",
+        "originalIdentity": "2119590903828430888",
+        "text": "Easton Cowan was called for slashing against #NJDevils Timo Meier. NJ was not credited with a shot on goal. \nPP1: L. Hughes Bratt, Brown, Hischier & J. Hughes \nPP2: Hamilton, Evangelista, Gritsyuk, Meier & Rodrigues"
+      },
+      {
+        "capture_key": "gamedaylines:2026-11-12:1:2026020303:2121034003314810881:2121033710149521799:power_play:accepted",
+        "teamId": 1,
+        "team": "NJD",
+        "posted": "2026-11-13T00:13:38.057+00:00",
+        "observed": "2026-11-13T00:16:14.99471+00:00",
+        "url": "https://x.com/InStilettos_NHL/status/2121033710149521799",
+        "originalIdentity": "2121033710149521799",
+        "text": "1-0 #NJDevils. Evan Rodrigues on the power play from Timo Meier & Arseny Gritsyuk. \n\nCole Hutson was called for holding against Rodrigues. NJ fired two shots on Logan Thompson before scoring on their third. \n\nPP1: L. Hughes, Bratt, Brown, Hischier & J. Hughes\nPP2: Hamilton, Rodrigues, Evangelista, Meier, & Gritsyuk"
+      },
+      {
+        "capture_key": "gamedaylines:2026-11-19:21:no-game:2123606497813053505:no-quoted-tweet:power_play:accepted",
+        "teamId": 21,
+        "team": "COL",
+        "posted": "2026-11-20T02:36:58+00:00",
+        "observed": "2026-11-20T02:40:15.905687+00:00",
+        "url": "https://x.com/baileyycurtis/status/2123606497813053505",
+        "originalIdentity": "2123606497813053505",
+        "text": "Nikita Nesterenko gets the call for high-sticking and the Avs PP will get another look.\nPP1: Hughes, Kadri, Lehkonen, Necas, Toews"
+      },
+      {
+        "capture_key": "original:2123579904235016409",
+        "teamId": 14,
+        "team": "14",
+        "posted": "2026-11-20T00:51:18.033Z",
+        "observed": "2026-11-20T00:54:25.418868+00:00",
+        "url": "https://x.com/i/status/2123579904235016409",
+        "originalIdentity": "2123579904235016409",
+        "text": "Hyman to the box for hooking at the 7:17 mark in the first, so #GoBolts will get the first power play of the night. \n\nPP1 is Carlson, Point, O'Reilly, Kucherov, Guentzel",
+        "fromCensus": true
+      }
+    ]
+  },
+  "storedPPClaims": 55,
+  "claimBuckets": {
+    "withheld:not_qualifying": 55,
+    "  gate:phase_unknown": 46,
+    "  gate:identity_unresolved": 38,
+    "  gate:no_explicit_unit_number": 20,
+    "  gate:players_4": 2,
+    "  gate:phase_pregame": 8,
+    "  gate:no_pp_unit": 3,
+    "  gate:players_3": 1
+  },
+  "inGameClaimDetails": [
+    {
+      "id": "e61117d3551cb031936e7006bc18b3ca07e71a6a457f272fa4d8fa6ff54f6adc",
+      "team": 68,
+      "url": "https://x.com/CatherineBogart/status/2124346319431147951",
+      "published": "2026-11-22T03:36:45.000Z",
+      "gates": [
+        "identity_unresolved"
+      ],
+      "text": "Utah power play late in the third. \nPP1: Sergachev, Cooley, Trocheck, Hayton, Yamamoto"
+    }
+  ],
+  "corroborations": [],
+  "alreadyPresent": {
+    "boundPPClaims": 0,
+    "carriedDecisions": 0,
+    "carriedDecisionRows": []
+  },
+  "queryLog": [
+    {
+      "label": "games:first_regular_season",
+      "page": 0,
+      "rows": 1
+    },
+    {
+      "label": "line_source_snapshots:season",
+      "page": 0,
+      "rows": 1000
+    },
+    {
+      "label": "line_source_snapshots:season",
+      "page": 1,
+      "rows": 1000
+    },
+    {
+      "label": "line_source_snapshots:season",
+      "page": 2,
+      "rows": 1000
+    },
+    {
+      "label": "line_source_snapshots:season",
+      "page": 3,
+      "rows": 1000
+    },
+    {
+      "label": "line_source_snapshots:season",
+      "page": 4,
+      "rows": 1000
+    },
+    {
+      "label": "line_source_snapshots:season",
+      "page": 5,
+      "rows": 1000
+    },
+    {
+      "label": "line_source_snapshots:season",
+      "page": 6,
+      "rows": 1000
+    },
+    {
+      "label": "line_source_snapshots:season",
+      "page": 7,
+      "rows": 451
+    },
+    {
+      "label": "tweet_projection_reports:season",
+      "page": 0,
+      "rows": 1000
+    },
+    {
+      "label": "tweet_projection_reports:season",
+      "page": 1,
+      "rows": 1000
+    },
+    {
+      "label": "tweet_projection_reports:season",
+      "page": 2,
+      "rows": 1000
+    },
+    {
+      "label": "tweet_projection_reports:season",
+      "page": 3,
+      "rows": 1000
+    },
+    {
+      "label": "tweet_projection_reports:season",
+      "page": 4,
+      "rows": 1000
+    },
+    {
+      "label": "tweet_projection_reports:season",
+      "page": 5,
+      "rows": 1000
+    },
+    {
+      "label": "tweet_projection_reports:season",
+      "page": 6,
+      "rows": 597
+    },
+    {
+      "label": "line_claim_revisions:kind=pp",
+      "page": 0,
+      "rows": 55
+    },
+    {
+      "label": "line_pp_decisions:carried",
+      "page": 0,
+      "rows": 0
+    },
+    {
+      "label": "games:team=1:window",
+      "page": 0,
+      "rows": 11
+    },
+    {
+      "label": "games:team=1:window",
+      "page": 0,
+      "rows": 10
+    },
+    {
+      "label": "games:team=21:window",
+      "page": 0,
+      "rows": 10
+    },
+    {
+      "label": "games:team=14:window",
+      "page": 0,
+      "rows": 9
+    }
+  ],
+  "fetchLog": [
+    {
+      "url": "https://api-web.nhle.com/v1/gamecenter/2026020279/play-by-play",
+      "cached": true,
+      "status": 200
+    },
+    {
+      "url": "https://www.nhl.com/scores/htmlreports/20262027/PL020279.HTM",
+      "cached": true,
+      "status": 200
+    },
+    {
+      "url": "https://api-web.nhle.com/v1/gamecenter/2026020303/play-by-play",
+      "cached": true,
+      "status": 200
+    },
+    {
+      "url": "https://www.nhl.com/scores/htmlreports/20262027/PL020303.HTM",
+      "cached": true,
+      "status": 200
+    },
+    {
+      "url": "https://api-web.nhle.com/v1/gamecenter/2026020356/play-by-play",
+      "cached": true,
+      "status": 200
+    },
+    {
+      "url": "https://www.nhl.com/scores/htmlreports/20262027/PL020356.HTM",
+      "cached": true,
+      "status": 200
+    },
+    {
+      "url": "https://api-web.nhle.com/v1/gamecenter/2026020349/play-by-play",
+      "cached": false,
+      "status": 200
+    },
+    {
+      "url": "https://www.nhl.com/scores/htmlreports/20262027/PL020349.HTM",
+      "cached": false,
+      "status": 200
+    }
+  ],
+  "fetchCounts": {
+    "network": 2,
+    "cached": 6
+  }
+}

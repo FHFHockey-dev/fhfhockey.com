@@ -1273,6 +1273,54 @@ ${JSON.stringify([{ jobid: 106, jobname: "update-yahoo-players", schedule: "40 8
     }
   });
 
+  it.each([
+    { fault: "none", patch: {}, status: "unknown", http: 207 },
+    { fault: "write failure", patch: { failedRows: 1 }, status: "failure", http: 207 },
+    { fault: "provider omitted a profile", patch: { providerOmitted: 1 }, status: "failure", http: 207 },
+    { fault: "provider deferred", patch: { deferredRows: 25 }, status: "failure", http: 207 },
+    { fault: "provider unavailable", patch: { errorCategory: "provider_unavailable" }, status: "failure", http: 207 },
+    { fault: "server error", patch: {}, status: "failure", http: 502 },
+    { fault: "truncated audit", patch: {}, status: "failure", http: 207 },
+    { fault: "contradictory totals", patch: { ownershipHistoryUpserted: 586 }, status: "failure", http: 207 },
+  ])("describes an ownership-only Yahoo receipt without masking $fault", async ({ fault, patch, status, http }) => {
+    const route = "/api/v1/db/update-yahoo-players";
+    vi.setSystemTime(new Date("2026-10-04T15:55:52.509Z"));
+    readFileMock.mockResolvedValue("```json\n" + JSON.stringify([
+      { jobid: 106, jobname: "update-yahoo-players", schedule: "40 8 * * *", active: true, method: "GET", route },
+    ]) + "\n```");
+    cronJobReportSelectMock.mockResolvedValue({ data: [], error: null });
+    const response = {
+      success: false, status: "partial", completeSnapshot: false, gameId: 477,
+      sourceRows: 1619, succeeded: 1619, rowsUpserted: 1619,
+      failedRows: 0, providerOmitted: 0, deferredRows: 0, errorCategory: null,
+      omitted: 1032, ownershipOmitted: 1032, ownershipHistoryUpserted: 587,
+      ownershipDiagnostics: { observed: 587, unavailable: 1032,
+        shapeCounts: { absent: 1032, invalid: 0, unrecognized: 0 } },
+      sheetExport: { attempted: false, succeeded: false, reason: "incomplete_player_receipt" },
+      ...patch,
+    };
+    cronJobAuditSelectMock.mockResolvedValue({
+      data: ["08:40:48", "08:41:48"].map(time => ({
+        job_name: route, run_time: `2026-10-04T${time}Z`, rows_affected: 1619, status: "failure",
+        details: { method: "GET", url: route, statusCode: http,
+          responseTruncated: fault === "truncated audit", response },
+      })), error: null,
+    });
+    const res = createMockRes();
+    await handler({ method: "GET" } as any, res);
+    const report = cronAuditEmailMock.mock.calls.at(-1)![0];
+    const row = report.audits.find((job: any) => job.jobName === "update-yahoo-players");
+    expect(row.status).toBe(status);
+    const warnings = res.body.warnings.yahooLifecycle.map((warning: any) => warning.code);
+    expect(warnings.includes("repeated_ownership_failure")).toBe(status === "failure");
+    if (status === "unknown") {
+      expect(row.reason).toContain("Player profiles refreshed (1,619/1,619).");
+      expect(row.reason).toContain("Yahoo ownership: 587/1,619 (36.3%).");
+      expect(row.reason).toContain("Sheet not exported");
+      expect(res.body.counts).toMatchObject({ auditSuccesses: 0, auditFailures: 0, auditUnknown: 2 });
+    }
+  });
+
   it("excludes paused sKO predictions while still reporting a missing active sKO stats receipt", async () => {
     vi.setSystemTime(new Date("2026-11-27T13:00:48Z"));
     const markdown = readFileSync("../tasks/TASKS/cron-operations/cron-schedule.md", "utf8");

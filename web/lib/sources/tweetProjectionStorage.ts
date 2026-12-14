@@ -1,11 +1,13 @@
 import { verifiedFxSnapshotUrl } from "./tweetSourceDirectory";
 import { createHash } from "node:crypto";
+import { timestampMicros } from "lib/projections/evidenceTime";
 import type { ParsedLinesCccSource } from "./linesCccIngestion";
 import { getPrimaryTextForSource, isDisputedRetainedProjectionSubject, toLinesCccRow } from "./linesCccIngestion";
 import { tweetPipelineFlags, type TweetInterpretation } from "./tweetInterpretation";
 import { easternReportDate, explicitPracticeSession, publicProjectionReport, selectProjectedUnitSets, verifiedOriginalTweetUrl, type ProjectionReport, type ProjectedUnitSet } from "./projectedLineups";
+import { applyLegacyAliasEditions, readAliasReaderEditions } from "./aliasReview/readerEditions";
 import { fetchAllSupabasePages } from "lib/supabase/pagination";
-import { classifyInjuryEvent } from "./tweetPlayerEvents";
+import { classifyInjuryEvent, readGoalieWarmup } from "./tweetPlayerEvents";
 import { capturePlayerForecastSourceRows, type ForecastLineSourceRow } from "lib/player-forecasts/sourceObservations";
 import { persistTweetClaimSources } from "./tweetClaimRegistry";
 import { isRelayAccount } from "lib/lines/authority";
@@ -91,7 +93,7 @@ function retainedOriginalIdentityMatches(snapshot: any, report: ProjectionReport
 type ProjectedEvent = { report: ProjectionReport; kind: "goalie" | "injury" };
 
 function retainedEventRow({ report, kind }: ProjectedEvent, original: any): ForecastLineSourceRow {
-  const events = report.interpretation.events!.filter((event) => event.kind === kind && (event.teamId == null || event.teamId === report.teamId));
+  const events = report.interpretation.events!.filter((event) => !event.goalieObservationContinuation && event.kind === kind && (event.teamId == null || event.teamId === report.teamId));
   // Recreate the compatibility columns from the relay that won the immutable report.
   // A later relay of that original may have different wrapper text, labels, or matched names.
   const base = toLinesCccRow({ source: {
@@ -214,9 +216,15 @@ export async function enrichTweetInjuryHistory(supabase: any, sources: ParsedLin
   }
 }
 
+function requiresGoalieReceipt(reading: TweetInterpretation) {
+  return Boolean(reading.clubGoalieGraphic || reading.events?.some(event => event.goalieNamedBackupPair || event.goalieObservationContinuation || event.goalieClubMatchup));
+}
+
 export function projectionReportFromSource(source: ParsedLinesCccSource): ProjectionReport | null {
   const interpretation = source.metadata?.interpretation as TweetInterpretation | undefined;
   if (!interpretation || !source.team || source.nhlFilterStatus !== "accepted") return null;
+  // An older stored payload can contain goalie claims that require a commit receipt.
+  if (requiresGoalieReceipt(interpretation)) return null;
   const text = getPrimaryTextForSource(source);
   const usesOriginal = source.primaryTextSource === "quoted_oembed";
   const originalUrl = usesOriginal
@@ -344,7 +352,8 @@ function incompatibleGameClaims(a: GameEvent[], b: GameEvent[]): boolean {
   }));
 }
 
-type ProjectionVersion = { url: string | null; relay: string | null; version: string };
+type ProjectionClock = { created_at?: string | null };
+type ProjectionVersion = ProjectionClock & { url: string | null; relay: string | null; version: string };
 
 // Input is already ordered by receipt of the interpretation, newest first.
 // Keep exact copies of the winning revision and binding for downstream lineage.
@@ -386,7 +395,7 @@ function currentProjectionReadings(reports: ProjectionReport[], otherVersions: P
     const identity = originalPostIdentity(report.originalUrl) ?? report.provenance?.relayTweetId;
     if (!identity || !report.gameId || report.interpretation.context !== "game") continue;
     const events = report.interpretation.events?.filter(e => (e.teamId == null || e.teamId === report.teamId)
-      && (!e.effectiveDate || e.effectiveDate === report.date)) ?? [];
+      && (!e.effectiveDate || e.effectiveDate === report.date)).map(event => readGoalieWarmup(event, report.text)) ?? [];
     if (!events.length) continue;
     const scope = `${identity}:${report.teamId}:${report.gameId}:${report.interpretation.version}`;
     const peers = claims.get(scope) ?? [];
@@ -410,14 +419,15 @@ function currentProjectionReadings(reports: ProjectionReport[], otherVersions: P
 }
 
 export async function fetchTweetProjectionReports(supabase: any, args: { teamId?: number; gameId?: number; date: string; internal?: boolean; snapshotTeamIds?: number[];
-  games?: ReadonlyArray<Pick<LineGame, "id" | "date" | "homeTeamId" | "awayTeamId">> }): Promise<ProjectionReport[]> {
+  games?: ReadonlyArray<Pick<LineGame, "id" | "date" | "homeTeamId" | "awayTeamId">>; asOf?: string }): Promise<ProjectionReport[]> {
   if (!tweetPipelineFlags().publishing) return [];
   // The polling snapshot page reads at most one page of team reports and one of
   // revision headers. An incomplete revision set cannot support a starter label.
   const snapshotTeams = args.snapshotTeamIds;
   const teams = snapshotTeams ?? (args.teamId ? [args.teamId] : []);
-  const rows = await fetchAllSupabasePages<{ payload: ProjectionReport }>(({ from, to }) => {
-    let query = supabase.from("tweet_projection_reports").select("payload").eq("report_date", args.date);
+  const rows = await fetchAllSupabasePages<ProjectionClock & { payload: ProjectionReport }>(({ from, to }) => {
+    const fields = args.internal ? "payload" : "payload,created_at";
+    let query = supabase.from("tweet_projection_reports").select(fields).eq("report_date", args.date);
     // A newer interpretation can withdraw a game or move the subject to another team.
     // The exact-key archive used by the publisher keeps its original SQL scope.
     if (teams.length === 1) query = query.eq("team_id", teams[0]);
@@ -426,21 +436,48 @@ export async function fetchTweetProjectionReports(supabase: any, args: { teamId?
     return query.order("report_key", { ascending: true }).range(from, to);
   }, snapshotTeams ? { limit: 101 } : undefined);
   if (snapshotTeams && rows.length > 100) throw new Error("Game goalie report read is incomplete");
-  const reports = rows.map(({ payload }) => payload).sort((a, b) => Date.parse(b.interpretedAt ?? b.receivedAt) - Date.parse(a.interpretedAt ?? a.receivedAt)
+  const readAt = timestampMicros(args.asOf ?? new Date().toISOString());
+  const recordedByRead = (row: ProjectionClock) => {
+    const stored = timestampMicros(row.created_at ?? "");
+    return stored == null || readAt == null || stored <= readAt;
+  };
+  const readableRows = args.internal ? rows : rows.filter(row => {
+    if (!row.payload.interpretation.events?.some(event => event.goalieClubMatchup)) return recordedByRead(row);
+    const created = timestampMicros(row.created_at ?? "");
+    const received = timestampMicros(row.payload.receivedAt);
+    const interpreted = timestampMicros(row.payload.interpretedAt ?? "");
+    return readAt != null && created != null && received != null && interpreted != null
+      && received <= interpreted && interpreted <= readAt && created <= readAt && received <= created;
+  });
+  const reports = readableRows.map(({ payload }) => payload).sort((a, b) => Date.parse(b.interpretedAt ?? b.receivedAt) - Date.parse(a.interpretedAt ?? a.receivedAt)
     || a.key.localeCompare(b.key));
   // Publication must read the requested exact key and its own retained lineage.
-  if (args.internal) return reports;
+  if (args.internal) return reports.filter(report => !requiresGoalieReceipt(report.interpretation));
   // Look up version/lineage only for other teams. Their full interpretations stay in storage.
-  const otherVersions = teams.length && reports.some(report => report.originalUrl || report.provenance?.relayTweetId)
+  const headers = teams.length && reports.some(report => report.originalUrl || report.provenance?.relayTweetId)
     ? await fetchAllSupabasePages<ProjectionVersion>(({ from, to }) => {
-        let query = supabase.from("tweet_projection_reports").select("url:payload->>originalUrl,relay:payload->provenance->>relayTweetId,version:interpretation_version").eq("report_date", args.date);
+        const fields = "url:payload->>originalUrl,relay:payload->provenance->>relayTweetId,version:interpretation_version,created_at";
+        let query = supabase.from("tweet_projection_reports")
+          .select(fields).eq("report_date", args.date);
         for (const teamId of teams) query = query.neq("team_id", teamId);
         return query.order("report_key").range(from, to);
       }, snapshotTeams ? { limit: 501 } : undefined)
     : [];
-  if (snapshotTeams && otherVersions.length > 500) throw new Error("Game goalie report revisions are incomplete");
+  if (snapshotTeams && headers.length > 500) throw new Error("Game goalie report revisions are incomplete");
+  // A later team correction must not suppress the original on the former team's earlier view.
+  const otherVersions = headers.filter(recordedByRead);
+  const visibleRevisions = reports.flatMap(report => {
+    if (!requiresGoalieReceipt(report.interpretation)) return [report];
+    const events = report.interpretation.events?.filter(event => !(report.interpretation.clubGoalieGraphic && event.kind === "goalie")
+      && !event.goalieNamedBackupPair && !event.goalieObservationContinuation && !event.goalieClubMatchup) ?? [];
+    return events.length || report.interpretation.units.length ? [{ ...report, interpretation: { ...report.interpretation,
+      clubGoalieGraphic: undefined, events } }] : [];
+  });
+  const readings = currentProjectionReadings(visibleRevisions, otherVersions, true);
   const unique = new Map<string, ProjectionReport>();
-  for (let report of currentProjectionReadings(reports, otherVersions, true)) {
+  const aliasEditions = await readAliasReaderEditions(supabase, "lines", readings.map(report => `report:${report.key}`), new Date().toISOString());
+  for (let report of readings) {
+    report = applyLegacyAliasEditions(report, aliasEditions.get(`report:${report.key}`) ?? []);
     const bulletin = report.gameId && expectedLineupBulletin(report.text);
     if (bulletin) {
       const game = args.games?.find(item => item.id === report.gameId);
@@ -458,5 +495,6 @@ export async function fetchTweetProjectionReports(supabase: any, args: { teamId?
     const side = report.reviewReason === "conflicting_claims" ? report.key : `${report.teamId}:${publicDisplayIdentity(report)}`;
     if (!unique.has(side)) unique.set(side, report);
   }
-  return [...unique.values()].slice(0, 1000).map(publicProjectionReport);
+  const visible = [...unique.values()].slice(0, 1000);
+  return visible.filter(report => !args.gameId || report.gameId === args.gameId).map(publicProjectionReport);
 }

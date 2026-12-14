@@ -30,7 +30,7 @@ const ownershipEvidence = z.object({ value: z.number().finite().min(0).max(100).
   provider: z.literal("yahoo").nullable(), status: z.enum(["fresh", "stale", "unknown"]) }).strict();
 const player = z.object({
   id, nhlId: positiveInteger.nullable(), nhlTeamId: positiveInteger.optional(), rosterRevision: id.optional(),
-  providerId: id.nullable().optional(), name: id,
+  providerId: id.nullable().optional(), identityGap: z.literal(true).optional(), name: id,
   teamAbbreviation: id.nullable(), eligiblePositions: stringArray, eligibilityVerified: z.boolean().optional(),
   playerClass: z.enum(["skater", "goalie"]), availability: z.enum(["free_agent", "waivers", "rostered", "manager_available", "unknown"]),
   ownership: z.number().finite().min(0).max(100).nullable(), ownershipEvidence: ownershipEvidence.optional(), canDrop: z.boolean().nullable(), holdValue: nullableNumber,
@@ -60,7 +60,8 @@ const calendarPolicy = z.union([z.object({ version: z.literal("forecast-calendar
     timeZone: z.literal("America/New_York"), dateBasis: z.literal("nhl_schedule_date") }).strict()]);
 const contributionSource = z.object({ kind: z.enum(["detailed", "baseline"]), sourceId: id,
   policyVersion: id, released: z.boolean(), allowedUses: allowedUses.optional(), playerId: positiveInteger, nhlPlayerId: positiveInteger,
-  seasonId, teamId: positiveInteger, gameId: positiveInteger.optional(), scheduledAt: instant.optional(), targetKey: id,
+  // Decision 127: resolved inputs carry the game's NHL schedule date, as contributionGame does.
+  seasonId, teamId: positiveInteger, gameId: positiveInteger.optional(), scheduledAt: instant.optional(), scheduleDate: date.optional(), targetKey: id,
   unit: z.enum(["count", "minutes"]), basis: z.enum(["per_appearance", "per_start", "per_team_game", "unconditional_game"]),
   mean: z.number().finite(), participationIntegrated: z.boolean(), cutoffAt: instant,
   issuedAt: instant, expiresAt: instant, catalogExpiresAt: instant.optional(), sourceWatermark: id, scheduleRevision: id,
@@ -76,7 +77,7 @@ const participationModel = z.object({ version: z.enum(["skater-participation-fre
   selectedGameIds: z.array(positiveInteger).max(20).refine(ids => new Set(ids).size === ids.length, "Duplicate selected participation game."),
   limitations: stringArray }).strict().refine(model => model.numerator <= model.denominator, "Participation numerator exceeds denominator.");
 const contributionParticipation = z.object({ playerId: positiveInteger, nhlPlayerId: positiveInteger, seasonId, gameId: positiveInteger,
-  teamId: positiveInteger, scheduledAt: instant.optional(), scheduleRevision: id, rosterRevision: id,
+  teamId: positiveInteger, scheduledAt: instant.optional(), scheduleDate: date.optional(), scheduleRevision: id, rosterRevision: id,
   basis: z.enum(["appearance", "start"]), probability: z.number().finite().min(0).max(1), revisionId: id,
   released: z.boolean(), allowedUses: allowedUses.optional(), issuedAt: instant, cutoffAt: instant,
   expiresAt: instant, competitionId: id.optional(), model: participationModel.optional() }).strict();
@@ -205,9 +206,11 @@ export const snapshotSchema: z.ZodType<PlanningSnapshot> = z.object({ id, contex
 export const WORKSPACE_TRANSPORT_BYTE_BUDGET = 4_000_000;
 /** A packed save body; the rest of the transport budget holds the response wrapper (version, timestamp, preservation receipt). */
 export const WORKSPACE_SAVE_BYTE_BUDGET = WORKSPACE_TRANSPORT_BYTE_BUDGET - 4_000;
+/** The account save schema validates the unpacked body. */
+export const WORKSPACE_SAVE_UNPACKED_BYTE_BUDGET = 10_000_000;
 
 export const saveWorkspaceSchema = z.object({ workspace: workspaceSchema, snapshot: snapshotSchema.nullable(), expectedVersion: z.number().int().positive().nullable() }).strict().superRefine((value, ctx) => {
   if (value.snapshot && JSON.stringify(value.snapshot.context) !== JSON.stringify(value.workspace.context)) ctx.addIssue({ code: "custom", message: "Snapshot context differs from workspace context." });
-  if (Buffer.byteLength(JSON.stringify(value), "utf8") > 10_000_000) ctx.addIssue({ code: "custom", message: "Workspace exceeds the save limit." });
+  if (Buffer.byteLength(JSON.stringify(value), "utf8") > WORKSPACE_SAVE_UNPACKED_BYTE_BUDGET) ctx.addIssue({ code: "custom", message: "Workspace exceeds the save limit." });
 });
 export const workspaceQuerySchema = contextObjectSchema.pick({ provider: true, seasonId: true, leagueId: true, teamId: true, startDate: true, endDate: true }).strict().refine(validHorizon, "Planning range must be at most 367 days.");

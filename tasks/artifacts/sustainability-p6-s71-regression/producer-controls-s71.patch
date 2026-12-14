@@ -1,0 +1,103 @@
+--- a/web/lib/sustainability/naturalScoreCycle.test.ts
++++ b/web/lib/sustainability/naturalScoreCycle.test.ts
+@@ -100,8 +100,38 @@
+     expect((await q("select * from sustainability_scores")).rowCount).toBe(0);
+     await q("rollback");
+     await q("insert into sustainability_window_z values (1,$1,$2,'F','l3','shp',-0.7)", [season, day]);
++    // Baselines of other dates and goalies cannot join the capture. S-71 (TJ, Dec 9): a skater whose dated baseline carries
++    // last season stays on the roster and counts when all 16 current-season Window Z rows exist; a Window Z row on last
++    // season does not count, so it still blocks with zero scores.
++    await q("insert into player_baselines(player_id,season_id,snapshot_date,position_code) values(991,$1,$2::date-1,'C')", [season, day]);
++    await q("begin");
++    await q("update player_baselines set season_id=$1 where player_id=251", [season - 10001]);
++    await q("update sustainability_window_z set season_id=$1 where player_id=252 and window_code='l5' and stat_code='ipp'", [season - 10001]);
++    await expect(run(0)).rejects.toThrow("input coverage is incomplete");
++    expect((await q("select inputs_complete from sustainability_score_cycles")).rows[0].inputs_complete).toBe(false);
++    expect((await q("select * from sustainability_scores")).rowCount).toBe(0);
++    await q("rollback");
++    await q("begin");
++    await q("update player_baselines set season_id=$1 where player_id=251", [season - 10001]);
++    await expect(run(0)).resolves.toMatchObject({ success: true, qualification_roster_players: 755 });
++    expect((await q("select inputs_complete from sustainability_score_cycles")).rows[0].inputs_complete).toBe(true);
++    expect((await q("select season_id from player_baselines where player_id=251 and snapshot_date=$1", [day])).rows[0].season_id).toBe(season - 10001);
++    await q("rollback");
+     for (const offset of [0, 250, 500]) {
+       if (offset === 250) {
++        // A collision near the end of this page must roll back its other keys and retain the original pending receipt.
++        await q("begin");
++        await q(`insert into sustainability_scores select 500,season_id,snapshot_date,position_group,'l20',s_raw,s_100,components,
++          computed_at,model_version,config_hash,null from sustainability_scores where player_id=1 and window_code='l20'`);
++        await q("savepoint collision");
++        await expect(run(250)).rejects.toThrow("duplicate key");
++        await q("rollback to collision");
++        expect((await q("select count(*)::int n from sustainability_scores where player_id between 251 and 500")).rows[0].n).toBe(1);
++        const pending = (await q("select outcomes, recorded_at from sustainability_score_cycle_pages where page_offset=250")).rows[0];
++        expect(pending.recorded_at).toBeNull();
++        expect(pending.outcomes).toHaveLength(1000);
++        expect(pending.outcomes.every((row: {reason: string}) => row.reason === "page_not_committed")).toBe(true);
++        await q("rollback");
+         await q("delete from player_baselines where player_id=251");
+         await q("update player_stats_unified set nst_toi=900 where player_id in (251,755)");
+         await q("update model_sustainability_config set active=false");
+@@ -158,7 +188,20 @@
+         select $2,season_id,release_sha,config,league_inputs,player_count,inputs_complete from sustainability_score_cycles where snapshot_date=$1 returning generation`, [day,historical])).rows;
+       await q(`insert into sustainability_score_cycle_pages
+         select $2,page_offset,inputs,input_digest,outcomes,recorded_at from sustainability_score_cycle_pages where snapshot_date=$1`, [day,historical]);
+-      await q(`insert into sustainability_scores select player_id,season_id,$2,position_group,window_code,s_raw,s_100,
++      if (age === 1) {
++        const header = (await q("select * from sustainability_score_cycles where snapshot_date=$1", [historical])).rows[0];
++        // Start with stored synthetic inputs as of yesterday and rescore every key through the real candidate scorer.
++        for (const { page_offset, inputs } of (await q("select page_offset,inputs from sustainability_score_cycle_pages where snapshot_date=$1 order by page_offset", [historical])).rows) {
++          for (const player of inputs) for (const luck of player.luck) luck.eb_z = 3;
++          const updated = await q(`update sustainability_score_cycle_pages p set inputs=$3::jsonb, recorded_at=null,
++            input_digest=encode(sha256(convert_to(jsonb_build_array(c.config,c.league_inputs,$3::jsonb)::text,'UTF8')),'hex')
++            from sustainability_score_cycles c where c.snapshot_date=p.snapshot_date and p.snapshot_date=$1 and page_offset=$2
++            returning input_digest`, [historical, page_offset, JSON.stringify(inputs)]);
++          const outcomes = buildNaturalScorePageOutcomes(historical, header, inputs);
++          await rpc("record_sustainability_score_cycle_page", {p_date: historical, p_generation: generation, p_offset: page_offset,
++            p_digest: updated.rows[0].input_digest, p_outcomes: outcomes});
++        }
++      } else await q(`insert into sustainability_scores select player_id,season_id,$2,position_group,window_code,s_raw,s_100,
+         components || jsonb_build_object('qualificationGeneration',$3::text),computed_at,model_version,config_hash,null
+         from sustainability_scores where snapshot_date=$1`, [day,historical,generation]);
+       expect((await rpc("finalize_sustainability_score_cycle", { p_date: historical, p_generation: generation })).data)
+@@ -167,10 +210,25 @@
+       if (age === 3) await q("update sustainability_score_cycles set config=config || '{\"config_hash\":\"incompatible\"}' where snapshot_date=$1", [historical]);
+     }
+     const complete = (await finalize()).data;
++    const days = (await q(`select snapshot_date::text, array_agg(s_100 order by player_id) as values
++      from sustainability_scores where snapshot_date between $1::date-1 and $1 and window_code='l10'
++      group by snapshot_date order by snapshot_date`, [day])).rows;
++    expect(days).toHaveLength(2);
++    const moments = days.map(({ values }: { values: number[] }) => {
++      expect(values).toHaveLength(754);
++      const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
++      const stdev = Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length);
++      return { mean, stdev };
++    });
++    const meanDelta = moments[1].mean - moments[0].mean;
++    const stdevDelta = moments[1].stdev - moments[0].stdev;
++    expect(Math.abs(meanDelta)).toBeGreaterThan(5);
+     expect(complete).toMatchObject({ status: "finalized", scoreRows: 3015, snapshotRows: 4,
+-      drift: { status: "ok", history: [{ population: 754 }] } });
+-    expect(complete.drift.mean_delta).toBeCloseTo(0, 10);
+-    expect(complete.drift.stdev_delta).toBeCloseTo(0, 10);
++      drift: { status: "alert", history: [{ snapshot_date: days[0].snapshot_date, population: 754 }], tolerance: 5 } });
++    expect(complete.drift.mean_delta).toBeCloseTo(meanDelta, 9);
++    expect(complete.drift.stdev_delta).toBeCloseTo(stdevDelta, 9);
++    console.info("SUPPLEMENTAL PRODUCER CONTROLS", { mixedSeasonBaseline: "accepted", priorSeasonWindowZ: "blocked", conflictingPageNewRows: 0, pendingOutcomes: 1000,
++      historyPopulation: 754, meanDelta, stdevDelta, status: complete.drift.status });
+     expect((await finalize()).data).toEqual(complete);
+     await q("begin; update sustainability_scores set s_100=s_100+1 where player_id=1 and window_code='l5' and snapshot_date=(now() at time zone 'UTC')::date");
+     expect((await finalize()).data).toMatchObject({ status: "blocked", issues: { stale: 1 } });
+@@ -222,6 +280,10 @@
+       guardFailures: ["unexplained", "extra", "missing", "stale"], distributions: distributions.length,
+       quintilesChecked: scores.length, driftHistoryDays: complete.drift.history.length, playerWindows: player?.windows.length,
+       readerDistributions: health.snapshotDiagnostics.distributions.rowCount });
++    if (process.env.SCORE_PROOF_MODE === "corrected-producer") {
++      const { default: verifyFixture } = await import("./fixture-check.cjs");
++      verifyFixture(fixtureSocket, { day, season, generation: complete.generation, release }, buildNaturalScorePageOutcomes);
++    }
+   } finally {
+     await pg.end();
+   }

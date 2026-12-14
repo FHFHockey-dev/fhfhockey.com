@@ -2,40 +2,44 @@
 @use "scale" as s;
 
 // Day-by-day streaming chain above the lineup views: one row per day, ADD/HOLD per stream spot, ranked options per add.
-.itinerary { display: flex; flex-direction: column; gap: 6px; margin: 0 0 v.$space-sm; padding: 8px 10px; border: v.$border-subtle; border-left: 4px solid v.$primary-color; border-radius: 4px s.$radius-small s.$radius-small 4px; background: v.$draft-surface; color: s.$ink; font-size: s.$text-sm; line-height: 1.4; }
+.itinerary { display: flex; flex-direction: column; gap: v.$space-xs-plus; margin: 0 0 v.$space-sm; padding: v.$space-sm 10px; border: v.$border-subtle; border-left: 4px solid v.$primary-color; border-radius: v.$radius-xs s.$radius-small s.$radius-small v.$radius-xs; background: v.$draft-surface; color: s.$ink; font-size: s.$text-sm; line-height: 1.4; }
 .itinerary h3 { margin: 0; color: s.$accent; font: s.$weight-bold s.$text-xs v.$font-family-primary; letter-spacing: .08em; text-transform: uppercase; }
 // The header toggle reads as the heading (global button styles would box it).
-.toggle.toggle { display: inline-flex; align-items: center; gap: 6px; padding: 0 !important; border: 0 !important; background: transparent !important; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.toggle.toggle { display: inline-flex; align-items: center; gap: v.$space-xs-plus; padding: 0 !important; border: 0 !important; background: transparent !important; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
 .toggle::before { content: "▾"; transition: transform .15s ease; }
 .toggle[aria-expanded="false"]::before { transform: rotate(-90deg); }
-.body { display: flex; flex-direction: column; gap: 6px; }
+.body { display: flex; flex-direction: column; gap: v.$space-xs-plus; }
 .body[hidden] { display: none; }
 .itinerary p { margin: 0; }
-.spots { display: flex; flex-wrap: wrap; gap: 6px; }
+.spots { display: flex; flex-wrap: wrap; gap: v.$space-xs-plus; }
 .spots button[aria-pressed="true"], .options button[aria-pressed="true"] { @include s.toggle-on; border-color: v.$primary-color; }
 .totals { font-family: v.$font-family-numbers; font-weight: s.$weight-bold; }
-.days { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.day { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; padding: 4px 0; border-top: v.$border-subtle; }
+.days { display: flex; flex-direction: column; gap: v.$space-xs; margin: 0; padding: 0; list-style: none; }
+.day { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: v.$space-sm; padding: v.$space-xs 0; border-top: v.$border-subtle; }
 .date { color: s.$ink-muted; font-size: s.$text-xs; text-transform: uppercase; letter-spacing: .04em; }
-.moves { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.moves { display: flex; flex-direction: column; gap: v.$space-xs; min-width: 0; }
 .hold { color: s.$ink-muted; }
 .greyedDay { opacity: .4; }
 .add small { display: block; color: s.$ink-muted; }
 .verb { color: s.$good; font-weight: s.$weight-bold; }
-.options { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 0; padding: 0; list-style: none; }
-.options button { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding: 3px 6px; text-align: left; }
+.options { display: flex; flex-wrap: wrap; gap: v.$space-xs; margin: v.$space-xs 0 0; padding: 0; list-style: none; }
+.options button { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding: 3px v.$space-xs-plus; text-align: left; }
 .options small { color: s.$ink-muted; font-size: s.$text-micro; }
 .use { align-self: flex-start; @include s.house-button; font-weight: s.$weight-bold; }
 .note { color: s.$ink-muted; font-size: s.$text-xs; }
 // The panel's standard button, on its own line under the reason.
 .noteAction { display: block; margin-top: v.$space-xs; }
-.gate { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; color: s.$ink-muted; font-size: s.$text-xs; }
+.gate { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs v.$space-sm; margin: 0; color: s.$ink-muted; font-size: s.$text-xs; }
 
 @media (max-width: 480px) {
-  .day { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .day { grid-template-columns: minmax(0, 1fr); gap: v.$space-xxs; }
 }
 .dropFacts { display: block; color: s.$ink-muted; font-size: s.$text-xs; }
 // Collapsed, the plan is one 34px bar (TJ 2026-11-23): no padding around the 32px toggle, which spans the bar so the
 // whole row opens it.
 .itinerary:has(> h3 > .toggle[aria-expanded="false"]) { padding-block: 0; }
 .toggle.toggle { width: 100%; }
+// In the Plan tab (TJ 2026-12-06) the suggested plan is a peer of the chosen plan beneath it: no card, and the same
+// heading as the tab's other sections.
+.itinerary[data-fixed] { margin: 0 0 v.$space-sm; padding: 0; border: 0; border-radius: 0; background: none; }
+.itinerary[data-fixed] > h3 { margin: v.$space-sm 0 v.$space-xs; font-size: s.$text-md; letter-spacing: normal; }

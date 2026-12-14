@@ -1,0 +1,10 @@
+ok  follow-up v6 applied (after the step-4 input-check cases)
+ok  connector form without its 115 s limit: refused by the echo check, nothing written (NOT_RECORDED)
+ok  connector form as service_role: refused, nothing written
+ok  connector form inside the transport's own transaction (psql -1): v3's checks refuse (Nov 19 not yet served here), nothing written
+ok  connector form committed: readback RECORDED (row, snapshot ready/clean/fingerprint, guard unchanged, valid); both public functions return the compute results
+ok  a later bare write to wgo_skater_stats: readback DIFFERS (guard moved, snapshot invalid)
+ok  rollback-v6 before the A-R7 rollback
+ok  every line of the sealed receipt rebaseline-pg15.txt appears in order (55 ok lines in all)
+A-R4 connector test passed on PostgreSQL 15.
+exit 0

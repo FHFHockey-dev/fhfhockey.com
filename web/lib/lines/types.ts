@@ -6,6 +6,7 @@ export type LineGame = {
   id: number; date: string; homeTeamId: number; awayTeamId: number;
   homeAbbreviation: string; awayAbbreviation: string; scheduledStart: string | null;
   phase: GamePhase; actualStart: string | null; observedAt: string | null;
+  venueLocation?: string; venueUTCOffset?: string;
   stateSource: string | null; scheduleIdentity: string; replacesGameId: number | null;
 };
 export type SourceTime = {
@@ -19,11 +20,12 @@ export type ClaimContext = "warmup" | "game" | "practice" | "projected";
 /** Original-author authority. The relaying account never confers a tier; FHFHockey is excluded. */
 export type AuthorityTier = "team" | "beat" | "aggregator" | "unknown" | "excluded";
 export type ClaimDecisionEvidence = {
-  producerVersion: string; decisionId: string; sourceReferences: string[];
+  producerVersion: string; decisionId: string; bulletinReviewedAt?: string; bulletinDeliveryReview?: true; sourceReferences: string[];
   binding: EvidenceSpan[]; phase: EvidenceSpan[];
 };
 export type LineClaim = {
   id: string; captureId: string; version: string; originalIdentity: string | null;
+  aliasCorrectionIds?: string[];
   provenance?: { relayTweetId: string | null; originalTweetId: string | null; attributionStatus: "resolved" | "pending" };
   decisionEvidence?: ClaimDecisionEvidence;
   publicationEvidence?: string[];
@@ -98,6 +100,8 @@ export type GameTeamLines = {
   fallback: { gameId: number; date: string; entry: EntryRevision } | null;
   officialPowerPlay?: OfficialPowerPlayObservation[] | null;
   gameTimeDecisionReports?: GameTimeDecisionReport[] | null;
+  lineupEntryReports?: GameTimeDecisionReport[] | null;
+  scratchReports?: (GameTimeDecisionReport & { reason: "healthy" | "unspecified" })[] | null;
   goalieReports?: GameGoalieReport[] | null;
   observations: LineClaim[]; history: LineClaim[]; ppDefaults: PPDecision[];
   unresolved: Array<{ claimId: string; reasons: string[] }>; conflicts: LineConflict[];

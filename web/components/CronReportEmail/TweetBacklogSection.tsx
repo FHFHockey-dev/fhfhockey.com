@@ -20,6 +20,7 @@ export const TweetBacklogSection: React.FC<{ backlog: TweetBacklog }> = ({ backl
     {row(backlog.answerKeyLabels)}
     {row(backlog.unresolvedRows)}
     {row(backlog.unresolvedNames)}
+    {backlog.aliasReview && <div style={{ marginTop: 6 }}>Since the 7 a.m. Eastern opening, {backlog.aliasReview.decisions} decisions were recorded. The worker made {backlog.aliasReview.workerAttempts} target attempts. {backlog.aliasReview.verifiedMentions} mentions cleared and {backlog.aliasReview.readerChanges} reader changes were verified. {backlog.aliasReview.awaiting} targets are awaiting verification and {backlog.aliasReview.failed} need attention.</div>}
     {backlog.warnings.map((warning) => <div key={warning} style={muted}>{warning}</div>)}
   </div>;
 };

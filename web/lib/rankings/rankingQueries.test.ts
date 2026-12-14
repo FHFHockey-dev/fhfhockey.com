@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { completeRankingMarkers, createFakeSupabase } from "./__acceptance__/fakeSupabase";
 
 type QueryState = {
   table: string;
@@ -13,6 +14,7 @@ const { queryCalls, scenario, supabaseMock } = vi.hoisted(() => {
   const scenario = {
     entityRows: [] as Array<Record<string, unknown>>,
     compositeRows: [] as Array<Record<string, unknown>>,
+    publications: [] as Array<Record<string, unknown>>,
     paginatedRows: [] as Array<Record<string, unknown>>,
     rollingFailures: 0,
   };
@@ -83,6 +85,10 @@ const { queryCalls, scenario, supabaseMock } = vi.hoisted(() => {
   function resolveQuery(state: QueryState): { data: any; error: any } {
     if (state.table === "rolling_player_metric_support_payloads") {
       return { data: supportRowsFor(state), error: null };
+    }
+    if (state.table === "ranking_publications") {
+      return { data: scenario.publications.filter(row => Object.entries(state.filters).every(([key, value]) =>
+        key === "snapshot_date" ? String(row[key]) <= String(value) : row[key] === value)), error: null };
     }
     if (state.table === "skater_composite_ratings") {
       return { data: scenario.compositeRows, error: null };
@@ -262,6 +268,7 @@ const { queryCalls, scenario, supabaseMock } = vi.hoisted(() => {
     scenario,
     supabaseMock: {
       from: vi.fn((table: string) => createQuery(table)),
+      rpc: vi.fn(),
     },
   };
 });
@@ -287,6 +294,10 @@ describe("rankingQueries", () => {
     queryCalls.length = 0;
     scenario.entityRows = [];
     scenario.compositeRows = [];
+    scenario.publications = [];
+    supabaseMock.rpc.mockImplementation((name, args) => createFakeSupabase({
+      tables: { ranking_publications: scenario.publications }, calls: [],
+    }).rpc(name, args));
     scenario.paginatedRows = [];
     scenario.rollingFailures = 0;
     clearContextualRankingsQueryCachesForTests();
@@ -411,6 +422,7 @@ describe("rankingQueries", () => {
     { gamesPlayed: 1, toiSeconds: 599, meets: false },
     { gamesPlayed: 1, toiSeconds: 600, meets: true },
   ])("applies MCM minimums through the matrix serving route: %j", async ({ gamesPlayed, toiSeconds, meets }) => {
+    scenario.publications = completeRankingMarkers(20252026, "2026-04-16", 1, "all");
     scenario.entityRows = [{
       entity_type: "skater", entity_id: 1, team_id: 10, season_id: 20252026,
       snapshot_date: "2026-04-16", window_type: "season", window_size: 0,

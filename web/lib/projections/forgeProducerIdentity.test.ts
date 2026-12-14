@@ -112,7 +112,8 @@ describe("FORGE producer closure identity", () => {
         dev: compile("phase-development-server", true) }));`;
     const out = JSON.parse(execFileSync(process.execPath, ["-e", script], { cwd: web, encoding: "utf8" }).trim().split("\n").at(-1)!);
     const expected = computeForgeProducerClosure(web).closureSha256;
-    expect(out).toEqual({ server: { env: null, defines: [{ [BUILD_CONSTANT]: JSON.stringify(expected) }] },
+    // The admitted commit rides beside it (deploymentCommitSha.ts); no commit SHA in this env, so it is empty.
+    expect(out).toEqual({ server: { env: null, defines: [{ [BUILD_CONSTANT]: JSON.stringify(expected), __FORGE_BUILD_COMMIT_SHA__: '""' }] },
       client: { env: null, defines: [] }, dev: { env: null, defines: [] } });
     expect(expected).not.toBe("f".repeat(64));
   }, 60_000);

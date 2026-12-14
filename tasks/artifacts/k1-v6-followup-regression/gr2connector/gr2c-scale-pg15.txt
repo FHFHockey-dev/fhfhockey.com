@@ -1,0 +1,10 @@
+ok  base is R′'s schema: shipped readiness e0784708, no input check, no holds table, no pair
+ok  production-sized load, indexes, v4's audit shapes and v5's in 358 s
+ok  production-sized database with steps 2-4 and v6 applied by psql, ledger rows recorded, analyzed
+run 1: G-R2c 1288 ms, probe 786 ms (probe's own input_check_ms 785.0); same fingerprint
+run 2: G-R2c 1180 ms, probe 796 ms (probe's own input_check_ms 796.0); same fingerprint
+run 3: G-R2c 1211 ms, probe 851 ms (probe's own input_check_ms 850.0); same fingerprint
+median G-R2c 1211 ms, median probe 796 ms: R = 1.52
+R {"R": 1.521, "gr2c_ms": [1288, 1180, 1211], "probe_ms": [786, 796, 851]}
+G-R2c scale timing finished on PostgreSQL 15.19.
+exit 0

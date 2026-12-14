@@ -19,6 +19,7 @@ import {
 import { loadPlayerForecastInferenceInputs } from "./serving";
 import { starterBoardCanaryGameIds, starterBoardFlags } from "../projections/starterBoardFlags";
 import { parseForgeIssuedTargets, type ForgeIssuedTargetManifest } from "../projections/gameRevisions";
+import { resolveDeploymentCommitSha } from "../projections/deploymentCommitSha";
 
 export type CalendarForgeScopeReceipts = {
   gameIds: number[];
@@ -70,12 +71,10 @@ function isDuplicate(error: { code?: string } | null): boolean {
   return error?.code === "23505";
 }
 
-function codeVersion(): string {
-  return (
-    process.env.VERCEL_GIT_COMMIT_SHA?.trim() ||
-    process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA?.trim() ||
-    "local-dev"
-  );
+// The deployment commit (projections/deploymentCommitSha.ts): the native SHA on a Git build, or a CLI archive's GIT_SHA
+// only when the build was admitted with it. Missing or conflicting provenance keeps the non-release label "local-dev".
+export function codeVersion(): string {
+  return resolveDeploymentCommitSha(process.env).sha ?? "local-dev";
 }
 
 function idempotencyKey(job: QueueRow, horizon: number): string {

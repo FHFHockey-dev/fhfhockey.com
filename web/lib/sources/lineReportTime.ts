@@ -1,3 +1,4 @@
+import { currentStarterHeading } from "./reportedLineupEntry";
 import { compareInterpretationVersions } from "./interpretationVersion";
 import { teamsInfo } from "lib/teamsInfo";
 import { requiresRelativeGameDateReview, type EvidenceSpan, type TweetInterpretation } from "./tweetInterpretation";
@@ -53,20 +54,51 @@ export function lineReportTimeScope(text: string) {
       && /\b(lines?|lineup|units?|pp[12]?|power[ -]?play|pairings?)\b/i.test(heading);
   }
 
+  // A current game bulletin can cite a past practice as the basis for a tentative omission.
+  // Carry only the adjoining, fully identified lineup clauses with the explicitly dated starter.
+  function currentBulletin(original: TweetInterpretation) {
+    if (historical || !/based on yesterday['’]s practice,/iu.test(text)) return null;
+    const heading = currentStarterHeading(text);
+    if (!heading) return null;
+    const events = original.events ?? [];
+    const starter = events.find(e => e.kind === "goalie" && e.goalieRole === "starter" && e.teamId
+      && (e.state === "projected" || e.state === "confirmed") && current(e.evidence, false)
+      && e.evidence.text === heading.text && e.playerName === heading.subject && e.evidence.end === heading.end);
+    const omission = events.find(e => e.kind === "participation" && e.modality === "tentative" && e.availability === "uncertain"
+      && e.teamId === starter?.teamId && /^Based on yesterday['’]s practice, /iu.test(e.evidence.text));
+    if (!starter || !omission || !/^(?:RT @\w+:\s*)?$/u.test(text.slice(0, starter.evidence.start))
+      || omission.evidence.start <= starter.evidence.end || text.slice(omission.evidence.start,omission.evidence.end) !== omission.evidence.text) return null;
+    const between = text.slice(starter.evidence.end, omission.evidence.start).trim();
+    const returning = events.find(e => e.kind === "participation" && e.state === "will_play" && e.teamId === starter.teamId
+      && e.evidence.text === between && e.evidence.start > starter.evidence.end && e.evidence.end < omission.evidence.start);
+    if (between && !returning) return null;
+    const swap = original.changes?.find(c => c.kind === "in_for" && c.situation === "lineup" && !c.unresolved.length
+      && c.playersIn.length === 1 && c.playersOut.length === 1 && c.playersIn[0]!.playerId !== c.playersOut[0]!.playerId
+      && c.evidence.start > omission.evidence.end && /^\.\s+$/u.test(text.slice(omission.evidence.end,c.evidence.start))
+      && text.slice(c.evidence.start,c.evidence.end) === c.evidence.text
+      && /^[. ]*(?:(?:https?:\/\/t\.co\/|pic\.twitter\.com\/)[\w]+)?\s*$/u.test(text.slice(c.evidence.end))
+      && c.evidence.text === c.playersIn[0]!.evidence.text + " slots in for " + c.playersOut[0]!.evidence.text);
+    if (!swap) return null;
+    return { heading, teamId: starter.teamId, opening: starter.evidence, swap: swap.evidence,
+      spans: [omission.evidence, swap.evidence, ...(returning ? [returning.evidence] : [])] };
+  }
+
   function select(original: TweetInterpretation): TweetInterpretation {
+    const spans = currentBulletin(original)?.spans ?? [];
+    const admitted = (span: EvidenceSpan) => current(span, false) || spans.some(s => s.start === span.start && s.end === span.end && s.text === span.text);
     const supported = (unit: TweetInterpretation["units"][number]) => Array.isArray(unit.evidence) && unit.evidence.length > 0
       && unit.evidence.every(span => current(span, true));
     const baseVersion = original.version.replace(/-line-date\.\d{4}-\d{2}-\d{2}\.\d+$/, "");
     const revision = baseVersion + temporalRevision;
     return { ...original, version: compareInterpretationVersions(original.version, revision) > 0 ? original.version : revision,
       units: original.units.filter(supported), excludedUnits: original.excludedUnits?.filter(supported),
-      events: original.events?.filter(event => current(event.evidence, false)) ?? [],
-      changes: original.changes?.filter(change => current(change.evidence, false)),
+      events: original.events?.filter(event => admitted(event.evidence)) ?? [],
+      changes: original.changes?.filter(change => admitted(change.evidence)),
       unresolved: (original.unresolved ?? []).filter(span => current(span, true)),
       relationships: original.relationships?.filter(relation => current(relation.evidence, false)) ?? [],
       // A confirmation elsewhere in the document cannot confirm a retained lineup.
       certainty: original.certainty === "confirmed" ? "reported" : original.certainty,
     };
   }
-  return { historical, select, current };
+  return { historical, select, current, currentBulletin };
 }

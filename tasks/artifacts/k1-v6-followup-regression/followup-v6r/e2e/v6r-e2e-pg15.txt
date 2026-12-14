@@ -1,0 +1,26 @@
+ok  scale-rpc-test.sh 3b3336c2 copied; its last step runs rpc_e2e_v6r.py
+ok  base is R′'s schema: shipped readiness e0784708, no input check, no holds table, no pair
+ok  production-sized load, indexes, v4's audit shapes and v5's in 251 s
+ok  production-sized database: steps 2-4 and follow-up v5 by psql; production's API roles (authenticator 8 s)
+ok  sources: v6r migration ebba2815, b'' migration 768bb790
+ok  v6r: public.read_k1_rebaseline_input_check SET 60s (b' inside)
+ok  v6r: public.read_rankings_publication_readiness SET 60s (b' inside)
+ok  b'': publish_ranking_pair SET 60s; VOLATILE INVOKER as step 2 made it
+ok  v6r's k1_line_response_class present
+note: readiness at D* 2026-12-08 on the sized load: blocked/source_incomplete (E2 would stop at C2; the DB path is run through)
+ok  snapshot recorded and valid
+ok  four zero-write Lines ticks after the snapshot (up_to_date, no_eligible_games, empty list, failed_before_write): snapshot still valid
+ok  C1 POST /rpc/read_k1_rebaseline_input_check: 200 in 22.5 ms, equal to the snapshot
+ok  C2 POST /rpc/read_rankings_publication_readiness: 200 in 8.4 ms, equal to the snapshot
+ok  claim POST /rpc/claim_ranking_publication_dispatch: 200 in 4.4 ms
+ok  claim through the hold trigger (k1_rebaseline_refuse_held_claim): {"id": "464fea09-0864-4607-b32f-b2bf822e6e70", "reason": null, "outcome": "claimed", "priorCutoff": "2026-11-1
+ok  C3 POST /rpc/read_rankings_publication_readiness: 200 in 15.9 ms, equal to the snapshot
+ok  C4 POST /rpc/read_k1_rebaseline_input_check: 200 in 18.9 ms, equal to the snapshot
+ok  publish POST /rpc/publish_ranking_pair: 200 in 76.7 ms
+ok  published: 5 complete markers at 2026-12-08; served cutoff 2026-12-08; body {"cohort": 796, "metrics": 17, "published": "2026-12-08", "priorCutoff": "2026-11-19", "ra
+ok  each read <= 34.5 ms (half the scaled 8 s limit): 22.5, 8.4, 15.9, 18.9
+budget: four reads 65.7 ms here -> 7.6 s at 116x; claim 4.4 ms; publish 76.7 ms here (production publish time unmeasured; b'' caps it at 60 s); bound 7.6 + 60 = 67.6 s of E2's 230 s
+ok  within E2's budget by the caps
+ok  a Lines tick that wrote lines for consumed game 2026021421: snapshot invalid (E2 would recompute, then compare)
+v6r end-to-end publish through PostgREST 12.0.2 passed.
+Scale RPC test passed on PostgreSQL 15.19.

@@ -1,0 +1,6 @@
+ok   no-overwrite scope (item 25, PAGE_ZERO path), 20 of 20: RECEIPT_OK (exit 0)
+ok   overwrite=yes scope (v2 path), 20 of 20: RECEIPT_OK (exit 0)
+ok   no-overwrite scope stopped at 7 of 20: CONTINUATION (exit 4)
+ok   overwrite=yes scope stopped at 7 of 20: CONTINUATION (exit 4)
+ok   a datasetType scope: FAILED (exit 2)
+ok   a Dec 1 scope: FAILED (exit 2)

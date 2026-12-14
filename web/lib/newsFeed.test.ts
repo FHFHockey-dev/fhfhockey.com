@@ -1,3 +1,4 @@
+import { selectClubRosterMoves as selectDatedLoanMoves } from "./sources/reportedClubRosterMoves";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -14,6 +15,30 @@ import {
 
 import { selectReportedGameAbsences, selectReportedLineupEntries } from "./newsLineupRead";
 import { extractTweetUnitChanges } from "./sources/tweetInterpretation";
+import { bilingualGameEvents, readBilingualGameReport } from "./sources/bilingualGameReport";
+import { entryFromBilingualPair } from "./sources/reportedLineupEntry";
+
+it("keeps the Canadiens' translated reported entry separate from the start and absence", () => {
+  const original = "Owen Beck sera en uniforme ce soir face aux Leafs, tandis que Jacob Fowler sera le gardien partant. Josh Anderson ne jouera pas ce soir.\n\nOwen Beck draws back into the lineup tonight against the Leafs, while Jacob Fowler will get the start in net. Josh Anderson will not play tonight.";
+  const players = [
+    { playerId: 8483424, fullName: "Owen Beck", lastName: "Beck", teamId: 8, position: "C" },
+    { playerId: 8484170, fullName: "Jacob Fowler", lastName: "Fowler", teamId: 8, position: "G" },
+    { playerId: 8476981, fullName: "Josh Anderson", lastName: "Anderson", teamId: 8, position: "R" },
+  ];
+  const games = new Map([[8, 2026020268], [10, 2026020268]]);
+  const select = (text: string) => {
+    const pairs = readBilingualGameReport(text)?.pairs ?? [];
+    const events = bilingualGameEvents(text, players, games, "2026-11-07T17:19:03Z", "2026-11-07", "CanadiensMTL", [])?.events ?? [];
+    return events.flatMap(event => pairs.flatMap(pair => entryFromBilingualPair(event, pair) ?? []));
+  };
+  expect(select(original)).toMatchObject([{ playerId: 8483424,
+    evidence: { text: "Owen Beck draws back into the lineup tonight against the Leafs" } }]);
+  for (const text of [original.replaceAll("Leafs", "Wild"), original.replace("lineup tonight", "lineup tomorrow"),
+    original.replace("draws back", "might draw back"), original.replace("draws back", "does not draw back"),
+    "The coach announces the lineup tonight.", original.replace("Owen Beck draws back", "Martin St-Louis draws back")]) {
+    expect(select(text)).toEqual([]);
+  }
+});
 
 it("keeps a DFO expectation tentative and checks its player, literal evidence and original clock", () => {
   const blurb = "Kevin Korchinski: Line Change: Korchinski is expected to draw back into the lineup vs. Carolina on Saturday.";
@@ -314,6 +339,64 @@ describe("public NewsFeed source attribution", () => {
 
 
 describe("public subject-to-claim presentation", () => {
+  it("reads retained goalie warmup leads as observations, keeping the reporter and review evidence", () => {
+    const blurb = "Karel Vejmelka leads the @utahmammoth out for warmups in Salt Lake City.";
+    const url = "https://x.com/CatherineBogart/status/2121777566692577359";
+    const legacy = { playerId: 8478872, playerName: "Karel Vejmelka", teamId: 68, kind: "goalie", goalieRole: "starter",
+      state: "projected", observation: "warmup", modality: "observation", availability: "unknown",
+      evidence: { start: 0, end: blurb.length, text: blurb }, times: { observation: "2026-11-15T01:29:27Z" } };
+    const make = (text: string) => buildItem({ blurb: text, source_url: url, source_account: "CatherineBogart", category: "GOALIE START",
+      subcategory: "EXPECTED STARTER", metadata: { interpretation: { version: "retained", unresolved: [], events: [legacy] } } });
+    const stored = make(blurb);
+    const card = sanitizePublicNewsFeedItem(stored);
+    expect(card).toMatchObject({ category: "OTHER", subcategory: null, source_url: url });
+    const [observation] = getPublicNewsClaimPresentation(card).claims;
+    expect(observation).toMatchObject({ playerId: 8478872, state: "observed", observation: "warmup", evidence: legacy.evidence });
+    expect(observation?.goalieRole).toBeUndefined();
+    expect(legacy.goalieRole).toBe("starter");
+    for (const text of ["If " + blurb, blurb + " Correction: he stayed off the ice."]) {
+      expect(getPublicNewsClaimPresentation(make(text)).claims).toEqual([]);
+    }
+  });
+  it("requires the original that reported a starter before showing its assignment", () => {
+    const text = "Vejmelka is starting tonight.";
+    const originalId = "2121054981910614041";
+    const originalTime = "2026-11-13T01:38:09Z";
+    const starter = { playerId: 8478872, playerName: "Karel Vejmelka", teamId: 68, kind: "goalie", goalieRole: "starter",
+      state: "confirmed", modality: "affirmative", availability: "unknown", times: { observation: originalTime },
+      evidence: { start: 5, end: 5 + text.length, text } };
+    const blurb = `UTA: ${text} https://x.com/utahmammoth/status/2121053806163374126`;
+    // The non-relay URL here is a synthetic direct-reporter control.
+    const url = "https://x.com/FixtureBeat/status/" + originalId;
+    const read = (source_url: string | null, metadata = {}, extra = {}, state = "confirmed") => getPublicNewsClaimPresentation({
+      headline: "Starter report", blurb, source_url, ...extra,
+      metadata: { ...metadata, interpretation: { version: "retained", unresolved: [], events: [{ ...starter, state }] } },
+    });
+    expect(read(url).claims).toMatchObject([{ playerId: 8478872, state: "confirmed" }]);
+    for (const state of ["projected", "likely", "confirmed"]) {
+      for (const author of ["GameDayGoalies", "GameDayLines", "GameDayNewsNHL", "CcCMiddleton"]) {
+        expect(read(`https://x.com/${author}/status/${originalId}`, {}, {}, state).claims).toEqual([]);
+      }
+    }
+    expect(read(null).claims).toEqual([]);
+    expect(read(url, {}, { blurb: "RT @DifferentBeat: " + blurb }).claims).toEqual([]);
+    expect(read(null, { primaryTextSource: "quoted_oembed", quotedAuthorHandle: "utahmammoth",
+      quotedTweetUrl: "https://x.com/utahmammoth/status/2121053806163374126" }).claims).toEqual([]);
+    expect(read(url, {}, { source_attribution: { version: "public-news-source-v1", state: "unavailable" } }).claims).toEqual([]);
+  });
+  it("withholds a stored projected start cut off before its confirmed opponent", () => {
+    const blurb = "#Habs Martin St-Louis confirms Jacob Fowler will get the start tonight vs. the #mnwild";
+    const event = { playerId: 8484170, teamId: 8, playerName: "Jacob Fowler", kind: "goalie",
+      state: "projected", goalieRole: "starter", modality: "tentative", availability: "unknown", resolutionBasis: "full_name",
+      evidence: { start: 31, end: 74, text: blurb.slice(31, 74) } };
+    const read = (source: string, claim = event) => getPublicNewsClaimPresentation({
+      headline: "Goaltender report", blurb: source, source_url: "https://x.com/FixtureBeat/status/2000000000000000000",
+      metadata: { interpretation: { version: "retained", events: [claim], unresolved: [] } },
+    }).claims;
+    expect(read(blurb)).toEqual([]);
+    const tentative = "Jacob Fowler is projected to start tonight.";
+    expect(read(tentative, { ...event, evidence: { start: 0, end: tentative.length, text: tentative } })).toHaveLength(1);
+  });
   const flyersClock = "2026-11-17T23:37:07Z";
   const backupReport = (wording = "Vladař backs him up", overrides = {}) => {
     const event = { playerId: 8478435, playerName: "Dan Vladar", teamId: 4, kind: "goalie", state: "confirmed",
@@ -489,6 +572,25 @@ it.each([
   expect(flags.get(id)).toMatchObject({ subcategory: label!.toUpperCase(), label, publishedAt: null });
 });
 
+it("skips a newer relay-only goalie flag and keeps the eligible original report", async () => {
+  const id = 8478872, blurb = "Vejmelka is starting tonight.";
+  const event = { playerId: id, playerName: "Karel Vejmelka", kind: "goalie", goalieRole: "starter",
+    state: "confirmed", availability: "unknown", modality: "affirmative", evidence: { start: 0, end: blurb.length, text: blurb } };
+  const original = { id: "original", source_url: "https://x.com/FixtureBeat/status/2000000000000000000",
+    published_at: "2026-11-12T20:00:00Z", blurb, metadata: { interpretation: { version: "retained", events: [event], unresolved: [] } } };
+  const relay = { ...original, id: "relay", source_url: "https://x.com/GameDayGoalies/status/2121054981910614041", published_at: "2026-11-13T02:00:00Z" };
+  const items = [relay, original];
+  const supabase = { from(table: string) {
+    const rows = table === "news_feed_item_players" ? items.map(item => ({ news_item_id: item.id, player_id: id })) : items;
+    const query = { select: () => query, in: () => query, eq: () => query, then: (resolve: (result: unknown) => unknown) => resolve({ data: rows }) };
+    return query;
+  } };
+  const read = () => fetchLatestPlayerNewsFlags({ supabase, playerIds: [id] });
+  expect((await read()).get(id)).toMatchObject({ sourceUrl: original.source_url, publishedAt: original.published_at });
+  items.pop();
+  expect((await read()).size).toBe(0);
+});
+
 describe("sanitizePublicNewsText quote-tweet scaffolding", () => {
   it("drops the Wrapper text / Quoted text labels and runs the quoted post on as a sentence", () => {
     expect(
@@ -538,4 +640,38 @@ it("removes an old injury attributed to a bare pronoun and keeps the named sourc
   expect(present("Day-to-day", [oldDay])).toEqual([]);
   const signed = "Kevin He will miss two games.";
   expect(present(signed, [{ ...old, evidence: { start: 0, end: signed.length, text: signed } }])).toEqual([8484864]);
+});
+
+it("only shows loan actions from the player's dated source and verified original", () => {
+  const url="https://x.com/reporterJD/status/2122404705137488080";
+  const text="Isaac Howard has been activated from injured reserve and loaned to Bakersfield.";
+  const player={id:8483455,fullName:"Isaac Howard",team_id:22,position:"L"};
+  const roster={publishedAt:"2026-11-16T19:01:28.000000Z",source:"wrapper" as const,text,players:[player],reviewSpans:[]};
+  const read=(r=roster,u=url,team=22)=>selectDatedLoanMoves(r,team,u,"2122404705137488080");
+  expect(read().map(m=>m.move)).toEqual(["activated_off_ir","loaned"]);
+  expect(read().every(m=>text.slice(m.evidence.start,m.evidence.end)===m.evidence.text)).toBe(true);
+  expect(read({...roster,text:text+" The move has been canceled."})).toEqual([]);
+  expect(read({...roster,text:"If "+text})).toEqual([]);
+  expect(read({...roster,text:"RT @OtherReporter: "+text})).toEqual([]);
+  expect(read({...roster,players:[player,{...player,id:1}]})).toEqual([]);
+  expect(read(roster,url.replace("reporterJD","NHL_Rosters"))).toEqual([]);
+  expect(read(roster,url,20)).toEqual([]);
+});
+
+it("joins a corresponding reserve move to the subject after the position prefix", async () => {
+  const { reportedClubRosterMoves, rosterMoveClub } = await import("./sources/reportedClubRosterMoves");
+  const report = "The #SJSharks have recalled D Libor Hajek from the @sjbarracuda.\n\nIn a corresponding move, F Kiefer Sherwood has been placed on injured reserve.";
+  for (const text of [report, "RT @SanJoseSharksPR: " + report]) {
+    const parsed = reportedClubRosterMoves(text, "SanJoseSharksPR")!;
+    expect(parsed.moves.map(m => [m.move, text.slice(m.subject.start, m.subject.end)])).toEqual([
+      ["recalled", "Libor Hajek"], ["placed_on_ir", "Kiefer Sherwood"],
+    ]);
+    expect(parsed.moves.map(m => text.slice(m.evidence.start, m.evidence.end))).toEqual([
+      report.split("\n\n")[0], report.split("\n\n")[1],
+    ]);
+    expect(rosterMoveClub(parsed, 28, "2026-11-23T18:00:00Z")).toBe(true);
+    expect(rosterMoveClub(parsed, 14, "2026-11-23T18:00:00Z")).toBe(false);
+  }
+  for (const text of [report.replace("has been placed", "could be placed"), report.replace("In a corresponding move,", "If necessary,"), report + " Confirmation is pending."])
+    expect(reportedClubRosterMoves(text, "SanJoseSharksPR")).toBeNull();
 });

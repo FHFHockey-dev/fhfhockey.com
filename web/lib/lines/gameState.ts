@@ -32,7 +32,11 @@ export function adaptNhlGameState(base: LineGame, payload: any, observedAt: stri
   const scheduledStart = instant(payload.startTimeUTC) == null ? base.scheduledStart : payload.startTimeUTC;
   // NHL scheduled start is never relabeled as actual puck drop.
   const actualStart = instant(payload.actualStartTimeUTC) == null ? null : payload.actualStartTimeUTC;
-  return { ...base, scheduledStart, phase, actualStart, observedAt, stateSource: `https://api-web.nhle.com/v1/gamecenter/${base.id}/landing`,
+  const city = payload.venueLocation?.default;
+  const offset = payload.venueUTCOffset;
+  return { ...base, venueLocation: typeof city === "string" ? city.trim() : undefined,
+    venueUTCOffset: typeof offset === "string" ? offset : undefined,
+    scheduledStart, phase, actualStart, observedAt, stateSource: `https://api-web.nhle.com/v1/gamecenter/${base.id}/landing`,
     scheduleIdentity: `${base.id}:${scheduledStart ?? base.date}:${scheduleState ?? "unknown"}` };
 }
 

@@ -1,0 +1,126 @@
+@use "styles/vars" as v;
+@use "scale" as s;
+
+// The command bar's step row: numbered circles joined by a rule that turns blue once the step before it is done.
+.steps { min-width: 0; }
+
+.steps ol {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps li { display: flex; flex: none; align-items: center; min-width: 0; }
+.steps li + li { flex: 0 1 auto; }
+
+// Desktop keeps the steps close together (TJ 2026-12-07): each line is at most 128px and the row sits on the left.
+.steps li + li::before {
+  content: "";
+  flex: 0 1 auto;
+  width: v.$space-xxxl * 2; // a width, not a flex-basis: the li sizes to its content, which ignores a basis
+  min-width: v.$space-sm;
+  height: 2px;
+  margin-inline: v.$space-sm;
+  border-radius: 1px;
+  background: v.$draft-border;
+}
+
+.steps li[data-state="done"] + li::before { background: s.$accent; }
+
+.item { position: relative; display: flex; flex: none; }
+
+// The class keeps the page's house-button rule off the step (it skips classed buttons); (0,2,0) beats `.workspace button`.
+.steps .trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: v.$space-xs-plus;
+  min-height: v.$control-height-xs;
+  padding: 0 v.$space-xxs;
+  border: 0;
+  border-radius: s.$radius-small;
+  background: transparent;
+  color: s.$ink-muted;
+  font: s.$weight-regular #{s.$text-sm}/1.2 v.$font-family-primary;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover { color: s.$ink; }
+  &:focus-visible { @include s.focus-ring; }
+}
+
+.dot {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  border: 2px solid v.$draft-border;
+  border-radius: 50%;
+  font-size: s.$text-micro;
+  font-weight: s.$weight-bold;
+  line-height: 1;
+}
+
+// Done: the pressed-toggle fill (white on 40% blue, blue ring). Current: a blue ring and white label. To do: muted.
+.steps li[data-state="done"] .dot { border-color: v.$primary-color; background: v.$primary-color-opaque; color: v.$color-white; }
+.steps li[data-state="done"] .trigger { color: s.$ink; }
+.steps li[data-state="current"] .dot { border-color: v.$primary-color; color: v.$primary-color; }
+.steps li[data-state="current"] .trigger { color: s.$ink; font-weight: s.$weight-bold; }
+
+.panel {
+  position: absolute;
+  top: calc(100% + #{v.$space-xs});
+  left: 0;
+  z-index: 40;
+  display: grid;
+  justify-items: start;
+  gap: v.$space-xs;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(300px, calc(100vw - #{v.$space-xl}));
+  padding: v.$space-sm v.$space-md;
+  border: v.$border-subtle;
+  border-radius: s.$radius-card;
+  background: v.$draft-surface-raised;
+  box-shadow: v.$shadow-panel;
+  color: s.$ink;
+  font: s.$weight-regular #{s.$text-sm}/1.45 v.$font-family-primary;
+  white-space: normal;
+
+  strong { font-weight: s.$weight-bold; }
+}
+
+// The last two steps open leftwards so the panel stays on screen.
+.steps li:nth-last-child(-n+2) .panel { right: 0; left: auto; }
+
+.panel > a, .steps .panel > button {
+  display: inline-flex;
+  align-items: center;
+  min-height: v.$control-height-sm;
+  margin-top: v.$space-xxs;
+  padding: v.$space-xs v.$space-sm;
+  border-radius: s.$radius-small;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  @include s.house-button;
+}
+
+// Phones: the name sits under its circle so five steps fill one row. The 6px top padding centres the circle and name
+// between the divider and the bar's bottom edge; the line meets the circle's centre (6px + 10px radius - 1px).
+@media (max-width: 640px) {
+  .steps li { align-items: flex-start; }
+  .steps li + li { flex: 1 1 0; }
+  .steps li + li::before { flex: 1 1 auto; width: auto; min-width: v.$space-xs; margin: 15px v.$space-xxs 0; }
+  .steps .trigger { flex-direction: column; gap: v.$space-xxs; min-height: v.$touch-target-min; padding: v.$space-xs-plus 0 0; font-size: s.$text-micro; }
+  // Every step gets the same width, so the lines between them match however long the names are (TJ 2026-12-07).
+  .item { width: 60px; justify-content: center; }
+  .steps .trigger { width: 100%; text-align: center; } // a name a little wider than its slot stays on one line, centred
+  .steps li:first-child .item, .steps li:last-child .item { width: 40px; }
+  // Each step grows from its own width by the same amount, so the leftover space (the lines) splits evenly.
+  .steps li + li { flex: 1 1 60px; }
+  .steps li:last-child { flex-basis: 40px; }
+}

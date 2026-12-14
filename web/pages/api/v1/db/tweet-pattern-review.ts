@@ -1,5 +1,5 @@
 import { fetchPlayerIdentityDirectory } from "lib/sources/playerIdentity";
-import type { NextApiResponse } from "next";
+import type { NextApiRequest, NextApiResponse } from "next";
 
 import {
   buildTweetPatternReviewExportSummary,
@@ -1079,6 +1079,16 @@ async function handlePost(req: any, res: NextApiResponse) {
   });
 }
 
+function requiresEditor(req: NextApiRequest): boolean {
+  if (req.method !== "POST") return false;
+  try {
+    const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
+    return parseString(body?.action) !== "sync";
+  } catch {
+    return true;
+  }
+}
+
 export default adminOnly(async (req: any, res: NextApiResponse) => {
   if (req.method === "GET") {
     return handleGet(req, res);
@@ -1091,4 +1101,4 @@ export default adminOnly(async (req: any, res: NextApiResponse) => {
     success: false,
     message: "Method not allowed."
   });
-});
+}, { requireUser: requiresEditor });

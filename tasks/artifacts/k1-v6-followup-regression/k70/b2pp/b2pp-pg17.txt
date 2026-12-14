@@ -1,0 +1,13 @@
+regenerates byte for byte
+ok  harness step 2 migration = the repo's 20261201150000
+ok  A0 before: definition md5 c11b603a (MIG-VERIFY-STEP2's pin), body cc750a34, config {search_path=""}, secdef f, owner postgres, acl {postgres=X/postgres,service_role=X/postgres}
+ok  A1 rollback before any apply: refused, nothing changed
+ok  A2 apply: config {search_path="",statement_timeout=60s}; body, secdef, owner and acl unchanged; ledger 1 with the migration's sha256 (768bb790); definition md5 now 1b066809 (MIG-VERIFY-STEP2 would say DIFFERS: run it first)
+ok  A3 readback (read only) returns the applied state
+ok  A4 second apply: refused, nothing changed
+ok  A5 rollback: state equals the before state exactly (md5 c11b603a, ledger 0); a second rollback is refused
+ok  A6 step 2 not recorded: apply refused, nothing changed
+ok  A7 a drifted function (extra config): apply refused
+ok  A8 re-apply after rollback: the same applied state
+ok  B  the atomic-pair harness passes with b'' applied (19 steps, production scale): publish, barriers, rollback and republish unchanged
+b2pp test passed on PostgreSQL 17.11.

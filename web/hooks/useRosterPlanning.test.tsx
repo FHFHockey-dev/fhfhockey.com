@@ -1,8 +1,9 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PlanIntent, PlanningResult, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import { defaultWorkspace } from "lib/rosterScheduleOptimizer/workspace";
-import { useRosterPlanning } from "./useRosterPlanning";
+import { useRosterPlanning, useRosterPlanningSession } from "./useRosterPlanning";
 import { planningMonotonicNow } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 
 class MockWorker {
@@ -15,7 +16,7 @@ class MockWorker {
   finish(result: PlanningResult) { this.onmessage?.({ data: { result } }); }
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); MockWorker.instances = []; });
-const snapshot = { id: "revision-one" } as PlanningSnapshot;
+const snapshot = { id: "revision-one", context: defaultWorkspace().context } as PlanningSnapshot;
 const intent = defaultWorkspace().intent;
 const plan = { snapshotId: snapshot.id, intentRevision: intent.revision } as PlanningResult;
 
@@ -71,18 +72,27 @@ it("clears obsolete errors immediately and cancels an unfinished worker", async 
 });
 
 
-it("withdraws expired results and starts exactly one new generation", async () => {
+it("retains a lapsed publication for display and re-reads only on refresh", async () => {
   vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-22T12:00:00Z")); vi.stubGlobal("Worker", MockWorker);
-  const { result } = renderHook(() => useRosterPlanning(snapshot, intent));
-  await act(async () => MockWorker.instances[0].onmessage?.({ data: { result: plan, expiresAt: Date.now() + 1000 } }));
+  const { result, rerender } = renderHook(({ refreshKey }) => useRosterPlanning(snapshot, intent, { refreshKey }),
+    { initialProps: { refreshKey: "initial" } });
+  await act(async () => MockWorker.instances[0].onmessage?.({ data: { result: plan,
+    displaySnapshot: snapshot, data: {}, expiresAt: Date.now() + 1000 } }));
   expect(result.current.result).toBe(plan);
+  const checkDeadline = result.current.isExpired;
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-  expect(result.current.result).toBeNull(); expect(result.current.displaySnapshot).toBeNull();
+  expect(result.current).toMatchObject({ result: null, displaySnapshot: null, data: null, loading: false,
+    expired: { result: plan, displaySnapshot: snapshot } });
+  expect(checkDeadline()).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(20 * 60_000); });
+  expect(MockWorker.instances).toHaveLength(1);
+  rerender({ refreshKey: "manual" });
+  expect(result.current).toMatchObject({ loading: true, expired: null });
   expect(MockWorker.instances).toHaveLength(2);
-  await act(async () => MockWorker.instances[0].finish(plan));
-  expect(result.current.result).toBeNull();
+  const refreshed = { ...plan, objective: "new" } as unknown as PlanningResult;
+  await act(async () => MockWorker.instances[1].finish(refreshed));
+  expect(result.current).toMatchObject({ result: refreshed, expired: null, loading: false });
 });
-
 
 it("uses the monotonic publication deadline when the device wall clock moves backward", async () => {
   vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-22T12:00:00Z")); vi.stubGlobal("Worker", MockWorker);
@@ -91,78 +101,97 @@ it("uses the monotonic publication deadline when the device wall clock moves bac
     expiresAt: Date.now() + 1000, expiresAtMonotonic: planningMonotonicNow() + 1000 } }));
   vi.setSystemTime(new Date("2026-10-22T11:00:00Z"));
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-  expect(result.current.result).toBeNull(); expect(MockWorker.instances).toHaveLength(2);
+  expect(result.current).toMatchObject({ result: null, expired: { result: plan }, loading: false });
+  expect(MockWorker.instances).toHaveLength(1);
 });
 
-describe("Yahoo confirmations lapse (TJ tab return, 2026-10-26)", () => {
-  const yahoo = { yahooPrincipalId: "manager" };
-  const publicPlan = { ...plan, objective: "public" } as unknown as PlanningResult;
-  const start = () => {
+it("checks the deadline on tab return and never revives an expired publication after a clock correction", async () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-22T12:00:00Z")); vi.stubGlobal("Worker", MockWorker);
+  const { result, rerender } = renderHook(() => useRosterPlanning(snapshot, intent));
+  await act(async () => MockWorker.instances[0].onmessage?.({ data: { result: plan,
+    expiresAt: Date.now() + 1000, expiresAtMonotonic: planningMonotonicNow() + 1000 } }));
+  vi.setSystemTime(new Date("2026-10-22T12:01:00Z"));
+  expect(result.current.isExpired()).toBe(true);
+  act(() => document.dispatchEvent(new Event("visibilitychange")));
+  expect(result.current).toMatchObject({ result: null, expired: { result: plan }, loading: false });
+  vi.setSystemTime(new Date("2026-10-22T12:00:00Z"));
+  rerender();
+  expect(result.current).toMatchObject({ result: null, expired: { result: plan }, loading: false });
+  expect(MockWorker.instances).toHaveLength(1);
+});
+
+describe("Yahoo confirmation expiration", () => {
+  it.each([true, false])("keeps the displayed plan at the deadline without a public or Yahoo read (private first %s)", async privateLapsesFirst => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-22T12:00:00Z")); vi.stubGlobal("Worker", MockWorker);
-    const observed: ReturnType<typeof useRosterPlanning>[] = [];
-    const view = renderHook(() => { const state = useRosterPlanning(snapshot, intent, yahoo); observed.push(state); return state; });
-    return { ...view, observed };
-  };
-  it("keeps the plan on screen from public inputs when its Yahoo confirmations lapse, without a new Yahoo read", async () => {
-    const { result, observed } = start();
-    await act(async () => MockWorker.instances[0].onmessage?.({ data: { result: plan, data: {}, privateLapsesFirst: true, expiresAt: Date.now() + 1000 } }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(result.current.result).toBe(plan);
-    // The stand-in reads public inputs only.
-    expect(MockWorker.instances).toHaveLength(2);
-    expect(MockWorker.instances[1].postMessage.mock.calls[0][0].options.yahooPrincipalId).toBeNull();
+    const { result, rerender } = renderHook(({ data, principal }) => useRosterPlanning(data, intent, { yahooPrincipalId: principal }),
+      { initialProps: { data: snapshot, principal: "manager" } });
     expect(MockWorker.instances[0].postMessage.mock.calls[0][0].options.yahooPrincipalId).toBe("manager");
-    await act(async () => MockWorker.instances[1].onmessage?.({ data: { result: publicPlan, data: {}, expiresAt: null } }));
+    await act(async () => MockWorker.instances[0].onmessage?.({ data: { result: plan, data: {}, displaySnapshot: snapshot,
+      privateLapsesFirst, expiresAt: Date.now() + 120_000 } }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
     expect(result.current.result).toBe(plan);
-    const seen = observed.length;
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(result.current.result).toBe(publicPlan);
-    expect(observed.slice(seen).every(state => state.result !== null && !state.loading)).toBe(true);
-    await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000); });
-    expect(MockWorker.instances).toHaveLength(2);
-    expect(result.current.result).toBe(publicPlan);
-  });
-  it("prepares the public stand-in only in the last 30 seconds before the Yahoo deadline", async () => {
-    const { result } = start();
-    await act(async () => MockWorker.instances[0].onmessage?.({ data: { result: plan, data: {}, privateLapsesFirst: true, expiresAt: Date.now() + 120_000 } }));
     expect(MockWorker.instances).toHaveLength(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(89_000); });
-    expect(MockWorker.instances).toHaveLength(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
-    expect(MockWorker.instances).toHaveLength(2);
-    await act(async () => MockWorker.instances[1].onmessage?.({ data: { result: publicPlan, data: {}, expiresAt: null } }));
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
-    expect(result.current.result).toBe(publicPlan);
+    expect(result.current).toMatchObject({ result: null, expired: { result: plan, displaySnapshot: snapshot }, loading: false });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000); });
+    expect(MockWorker.instances).toHaveLength(1);
+    rerender({ data: snapshot, principal: "other-account" });
+    expect(result.current).toMatchObject({ result: null, expired: null, loading: true });
   });
-  it("re-plans once the public stand-in lapses too", async () => {
-    const { result } = start();
-    await act(async () => MockWorker.instances[0].onmessage?.({ data: { result: plan, data: {}, privateLapsesFirst: true, expiresAt: Date.now() + 1000 } }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    await act(async () => MockWorker.instances[1].onmessage?.({ data: { result: publicPlan, data: {}, expiresAt: Date.now() + 5000 } }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(result.current.result).toBe(publicPlan);
-    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
-    expect(result.current.result).toBeNull(); expect(result.current.loading).toBe(true);
-    expect(MockWorker.instances).toHaveLength(3);
-    expect(MockWorker.instances[2].postMessage.mock.calls[0][0].options.yahooPrincipalId).toBe("manager");
+  it("uses public data for a separate candidate comparison", () => {
+    vi.stubGlobal("Worker", MockWorker);
+    renderHook(() => useRosterPlanning(snapshot, intent, { yahooPrincipalId: "manager" }, ["candidate"]));
+    expect(MockWorker.instances[0].postMessage.mock.calls[0][0].options.yahooPrincipalId).toBeNull();
   });
-  it("reads no stand-in when a public input ends the plan first", async () => {
-    const { result } = start();
-    await act(async () => MockWorker.instances[0].onmessage?.({ data: { result: plan, data: {}, privateLapsesFirst: false, expiresAt: Date.now() + 1000 } }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(result.current.result).toBeNull();
-    expect(MockWorker.instances).toHaveLength(2);
-    expect(MockWorker.instances[1].postMessage.mock.calls[0][0].options.yahooPrincipalId).toBe("manager");
-  });
-  it("still withdraws an expired plan when no public stand-in is ready", async () => {
-    const { result } = start();
-    await act(async () => MockWorker.instances[0].onmessage?.({ data: { result: plan, data: {}, privateLapsesFirst: true, expiresAt: Date.now() + 1000 } }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    await act(async () => MockWorker.instances[1].onerror?.());
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(result.current.result).toBeNull(); expect(result.current.displaySnapshot).toBeNull();
-    expect(MockWorker.instances).toHaveLength(3);
-  });
+});
+
+it("keeps cached Yahoo positions out of later generations' schedule fallback", async () => {
+  vi.stubGlobal("Worker", MockWorker);
+  const retainedSnapshot = { ...snapshot, players: [], games: [], evidence: {} };
+  const yahooEligibility = { seasonId: snapshot.context.seasonId, source: "yahoo_players" as const,
+    scope: "Yahoo default positions" as const, status: "ready" as const, expiresAt: "2026-10-23T08:40:00.000Z",
+    players: [], limitations: [] };
+  const displayed = { ...retainedSnapshot, players: [{ id: "provisional-candidate", eligibilityVerified: true }] };
+  const { rerender } = renderHook(({ refreshKey }) => useRosterPlanning(retainedSnapshot, intent,
+    { publicContext: true, yahooEligibility, refreshKey }), { initialProps: { refreshKey: "initial" } });
+  await act(async () => MockWorker.instances[0].onmessage?.({ data: { result: plan, displaySnapshot: displayed, data: {} } }));
+  rerender({ refreshKey: "manual" });
+  expect(MockWorker.instances[1].postMessage.mock.calls[0][0].snapshot).toBe(retainedSnapshot);
+});
+
+it("keeps the same-scope projection pool through edits, discards queued computations and refuses expired moves", async () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-22T12:00:00Z")); vi.stubGlobal("Worker", MockWorker);
+  const { result, rerender } = renderHook(({ scope, selected }) => {
+    const session = useRosterPlanningSession(scope);
+    return useRosterPlanning(snapshot, selected, { session });
+  }, { wrapper: StrictMode, initialProps: { scope: "first", selected: intent } });
+  await act(async () => {});
+  const worker = MockWorker.instances.at(-1)!;
+  const posted = () => worker.postMessage.mock.calls.map(([request]) => request).filter(request => request.intent);
+  const display = { ...snapshot, forecasts: [{}] } as PlanningSnapshot;
+  const finish = (requestId: number) => worker.onmessage?.({ data: { requestId, result: plan,
+    displaySnapshot: display, data: {}, expiresAt: Date.now() + 1000 } });
+  expect(posted()).toHaveLength(1);
+  await act(async () => finish(posted()[0].requestId));
+  rerender({ scope: "first", selected: { ...intent, revision: 1 } });
+  await act(async () => {});
+  const busy = posted()[1].requestId;
+  rerender({ scope: "first", selected: { ...intent, revision: 2 } });
+  rerender({ scope: "first", selected: { ...intent, revision: 3 } });
+  expect(result.current).toMatchObject({ result: null, loading: true, retainedDisplaySnapshot: display });
+  expect(posted().map(request => request.intent.revision)).toEqual([intent.revision, 1]);
+  await act(async () => finish(busy));
+  expect(posted().map(request => request.intent.revision)).toEqual([intent.revision, 1, 3]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(result.current).toMatchObject({ result: null, expired: { result: null, displaySnapshot: display } });
+  await act(async () => worker.onmessage?.({ data: { requestId: posted()[2].requestId, result: plan, data: null,
+    displaySnapshot: { ...snapshot, forecasts: [] }, readExpired: true, expiresAt: null } }));
+  expect(result.current).toMatchObject({ result: null, expired: { result: null, displaySnapshot: display }, loading: false });
+  expect(result.current.isExpired()).toBe(true);
+  rerender({ scope: "other-account", selected: intent });
+  expect(result.current).toMatchObject({ result: null, expired: null, retainedDisplaySnapshot: null });
+  await act(async () => {});
+  expect(worker.terminate).toHaveBeenCalledOnce();
 });
 
 it("keeps the previous plan on screen through a protection-only edit and hides swaps that drop the protected player", async () => {

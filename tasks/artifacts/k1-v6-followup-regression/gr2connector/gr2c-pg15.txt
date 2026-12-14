@@ -1,0 +1,12 @@
+ok  the sealed psql-kit test still reproduces gr2kit-pg15.txt line for line
+ok  base is R′'s schema: shipped readiness e0784708, no input check, no holds table, no pair
+ok  G-R2-CONNECTOR-2026-12-11.sql and -12.sql regenerate byte for byte (each carries the sealed kit's seven statements verbatim)
+ok  fixture: sealed premig base, steps 2-4 and v6 applied, ledger rows recorded
+ok  2026-12-11: kit (psql, service_role) and connector form (one message, postgres) equal on G0-G6; fingerprint 50c5da212bde... in both; check_gr1 gate and check_gr2c agree with no, the same and another fingerprint (no fingerprint: HOLD, exit 2, holds ["readiness at 2026-12-11 is blocked: ['calendar_sla"], from the fixture's readiness)
+ok  2026-12-11: refused (exit 1) without its 115 s line (echo check), as service_role (the read itself fails (permission denied for schema supabase_migrations)), and with a column missing
+ok  2026-12-11: a timeout (57014, forced at 1 ms) changes nothing (holds, dispatches, snapshot, re-baseline rows unchanged); the read is READ ONLY, so even a write appended to it is refused (25006), and holds come only from a dispatch-row update
+ok  2026-12-12: kit (psql, service_role) and connector form (one message, postgres) equal on G0-G6; fingerprint 50c5da212bde... in both; check_gr1 gate and check_gr2c agree with no, the same and another fingerprint (no fingerprint: HOLD, exit 2, holds ["readiness at 2026-12-12 is blocked: ['cutoff_sched"], from the fixture's readiness)
+ok  2026-12-12: refused (exit 1) without its 115 s line (echo check), as service_role (the read itself fails (permission denied for schema supabase_migrations)), and with a column missing
+ok  2026-12-12: a timeout (57014, forced at 1 ms) changes nothing (holds, dispatches, snapshot, re-baseline rows unchanged); the read is READ ONLY, so even a write appended to it is refused (25006), and holds come only from a dispatch-row update
+G-R2 connector test passed on PostgreSQL 15.19.
+exit 0

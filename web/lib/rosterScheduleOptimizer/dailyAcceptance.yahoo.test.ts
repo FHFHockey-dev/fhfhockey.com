@@ -169,11 +169,12 @@ describe("RSO daily beta: connected Yahoo acceptance packet", () => {
       expect(noMove.assignments.map(row => row.playerId).sort()).toEqual(["c1", "d1", "g1", "g2", "lw1"]);
     });
 
-    it("keeps transaction timing unknown without a recognised weekly deadline, goalie-minimum semantics unknown, and never marks rules complete", async () => {
+    it("keeps transaction timing unknown without a recognised weekly deadline, infers goalie-minimum semantics (ticket 2b), and never marks rules complete", async () => {
       mocks.settings.mockReturnValue({ ...mocks.settings(), weeklyDeadline: null });
       const { snapshot, capabilities } = await load();
       expect(snapshot.rules.acquisitionTiming).toBe("unknown");
-      expect(snapshot.rules.goalieMinimum).toMatchObject({ required: 3, credited: 0, counts: "unknown", penalty: "unknown", periodStart: TODAY, periodEnd: "2026-10-26" });
+      expect(snapshot.rules.goalieMinimum).toMatchObject({ required: 3, credited: 0, counts: "appearances", penalty: "none", periodStart: TODAY, periodEnd: "2026-10-26" });
+      expect(snapshot.evidence.goalieMinimumSemantics).toMatchObject({ source: "Inferred from Yahoo league type", completeness: "partial" });
       expect(capabilities.rules).toBe(false);
       expect(Object.keys(snapshot.evidence)).not.toContain("rules");
       // Planning against provider rules alone discloses the gap and refuses acquisitions instead of assuming timing.
@@ -219,11 +220,26 @@ describe("RSO daily beta: connected Yahoo acceptance packet", () => {
       expect(capabilities).toMatchObject({ roster: true, availability: true, acquisitions: true, matchup: true, rules: false });
       expect(snapshot.rules.acquisitionTiming).toBe("same_day");
       expect(capabilities.limitations).toEqual(["Add timing is inferred from Yahoo's weekly deadline (same-day); change it in League rules if your league differs.",
+        "Goalie minimum counting is inferred: Yahoo counts goalie games played (appearances), not only starts; change it in League rules if your league differs.",
+        "Goalie minimum penalty is inferred: a points league has no goalie categories to forfeit; change it in League rules if your league differs.",
         "Yahoo does not report these league rules; confirm them in League rules: whether the add timing inferred from Yahoo's weekly deadline is right; "
-        + "waiver mode and FAAB budget; the exact weekly add reset time (league-local midnight is assumed); how the goalie minimum counts (starts or appearances) and its penalty."]);
+        + "waiver mode and FAAB budget; the exact weekly add reset time (league-local midnight is assumed); whether the goalie minimum counting and penalty inferred from the league type are right."]);
       expect(snapshot.evidence.roster?.limitations).toEqual(capabilities.limitations);
       expect(snapshot.rules.waivers).toBeUndefined();
-      expect(snapshot.rules.goalieMinimum).toMatchObject({ counts: "unknown", penalty: "unknown" });
+      expect(snapshot.rules.goalieMinimum).toMatchObject({ counts: "appearances", penalty: "none" });
+    });
+
+    it("infers goalie-minimum semantics by league type and never without a minimum or a recognised scoring type (RSO ticket 2b)", async () => {
+      mocks.settings.mockReturnValue({ ...mocks.settings(), leagueType: "categories" });
+      const categories = await load();
+      expect(categories.snapshot.rules.goalieMinimum).toMatchObject({ counts: "appearances", penalty: "lose_goalie_categories" });
+      expect(categories.capabilities.limitations).toContain("Goalie minimum penalty is inferred: in a categories league, missing it forfeits the goalie categories; change it in League rules if your league differs.");
+      for (const change of [{ minimumGoalieStarts: 0 }, { minimumGoalieStarts: null }, { scoringTypeRecognized: false }]) {
+        mocks.settings.mockReturnValue({ ...mocks.settings(), leagueType: "points", minimumGoalieStarts: 3, scoringTypeRecognized: true, ...change });
+        const { snapshot } = await load();
+        expect(snapshot.rules.goalieMinimum).toMatchObject({ counts: "unknown", penalty: "unknown" });
+        expect(snapshot.evidence.goalieMinimumSemantics).toBeUndefined();
+      }
     });
 
     it("keeps a missing league time zone explicit instead of assuming one", async () => {
@@ -235,14 +251,42 @@ describe("RSO daily beta: connected Yahoo acceptance packet", () => {
       expect(evaluatePlan(snapshot, intent(), "agp", []).recommendation?.eligible).toBe(false);
     });
 
-    it("keeps an unmapped roster player explicit and the roster partial", async () => {
+    it("keeps an unmapped roster player as a named gap and plans with the matched players (RSO ticket 2a)", async () => {
+      const without = evaluatePlan((await load()).snapshot, intent(), "agp", []);
       world.ownRows.push(playerRow(999, { eligible_positions: [{ position: "RW" }], selected_position: { position: "BN" } }));
       const { snapshot, capabilities } = await load();
-      expect(snapshot.roster).toHaveLength(6);
-      expect(capabilities.roster).toBe(false);
-      expect(snapshot.evidence.roster).toMatchObject({ completeness: "partial" });
+      // He keeps his roster spot, so roster capacity stays true, and the Yahoo read is complete.
+      expect(snapshot.roster).toHaveLength(7);
+      expect(snapshot.roster).toContainEqual({ playerId: "yahoo-identity-gap:453.p.999", position: "bench" });
+      expect(capabilities.roster).toBe(true);
+      expect(snapshot.evidence.roster).toMatchObject({ completeness: "complete" });
       expect(capabilities.limitations).toContain("Roster player Unmapped 999 has no unique canonical identity; review required.");
-      expect(snapshot.rules.unsupported).toContain("Resolve missing roster identities before accepting a complete plan.");
+      expect(snapshot.rules.unsupported).not.toContain("Resolve missing roster identities before accepting a complete plan.");
+      expect(snapshot.players.find(row => row.id === "yahoo-identity-gap:453.p.999")).toMatchObject({ identityGap: true, nhlId: null,
+        teamAbbreviation: null, eligiblePositions: ["RW"], availability: "rostered", canDrop: null, providerId: "453.p.999" });
+      // The plan is exactly as legal and as complete as without him, and names the gap instead of blocking.
+      const withGap = evaluatePlan(snapshot, intent(), "agp", []);
+      expect(without.legal).toBe(true);
+      expect(withGap.legal).toBe(true);
+      expect(withGap.limitations).toContain("Unmapped 999 isn't matched to an NHL player yet, so this plan counts no games for him.");
+      expect(withGap.limitations.join(" ")).not.toContain("unknown current NHL team membership");
+      // He counts no games, but he can never be planned as a drop: Yahoo's drop permission is unverified for him.
+      const steps: PlanStep[] = [{ id: "drop-gap", type: "drop", playerId: "yahoo-identity-gap:453.p.999",
+        at: "2026-10-21T12:00:00Z", effectiveAt: "2026-10-21T12:00:00Z", conditional: false, dependsOn: [] }];
+      const dropped = evaluatePlan(snapshot, intent(steps), "agp", steps);
+      expect(dropped.legal).toBe(false);
+      expect(dropped.limitations).toContain("Player yahoo-identity-gap:453.p.999 cannot be dropped.");
+    });
+
+    it("keeps a slot Yahoo has locked for an unmapped roster player (RSO ticket 2a)", async () => {
+      world.ownRows.push(playerRow(999, { eligible_positions: [{ position: "C" }], selected_position: { position: "C" }, is_editable: "0" }));
+      world.ownRows[0] = owned(1, "C", { selected_position: { position: "BN" } });
+      const { snapshot } = await load();
+      expect(snapshot.lockedAssignments).toContainEqual({ date: TODAY, playerId: "yahoo-identity-gap:453.p.999", slotId: "C#1" });
+      const plan = evaluatePlan(snapshot, intent(), "agp", []);
+      expect(plan.assignments.filter(row => row.date === TODAY && row.slotId === "C#1" && row.playerId !== "yahoo-identity-gap:453.p.999")).toEqual([]);
+      expect(plan.legal).toBe(true);
+      expect(plan.limitations.join(" ")).not.toContain("cannot be verified");
     });
 
     it("locks a player Yahoo no longer lets the manager edit today", async () => {
@@ -275,6 +319,9 @@ describe("RSO daily beta: connected Yahoo acceptance packet", () => {
       expect(conflicts).toEqual(expect.arrayContaining(["GOALS weight differs from the manager input; provider setting retained.",
         "BN roster slots differs from the manager input; provider setting retained.", "Goalie required differs from the manager input; provider setting retained."]));
       expect(supplemented.evidence.managerRules).toMatchObject({ source: "manager-supplied", completeness: "partial" });
+      // Inferred goalie semantics yield to the manager without a conflict, and lose their inferred label (ticket 2b).
+      expect(conflicts.filter(text => /Goalie (counts|penalty)/.test(text))).toEqual([]);
+      expect(supplemented.evidence.goalieMinimumSemantics).toBeUndefined();
       expect(supplemented.id).not.toBe(snapshot.id);
       expect(snapshot.rules.acquisitionTiming).toBe("unknown");
       // With timing supplied, the weekly-counter-bounded add becomes legal and is charged to the Yahoo week.
@@ -520,7 +567,9 @@ describe("(h) season-scoped Yahoo identity: same-name VAN Petterssons and the Ah
     return load(links.map(link => ({ nhl_player_id: by(link.id).nhl, yahoo_player_id: link.key })),
       links.map(link => ({ provider: "yahoo", verification_status: "verified", ...(link.season ?? SEASON), external_player_id: link.key, fhfh_player_id: Number(link.id) })));
   };
-  const rosterIds = (snapshot: PlanningSnapshot) => snapshot.roster.map(entry => entry.playerId).sort();
+  // Matched roster players. An unmatched row holds its spot as a named identity gap (ticket 2a), listed by gapIds.
+  const rosterIds = (snapshot: PlanningSnapshot) => snapshot.roster.map(entry => entry.playerId).filter(id => !id.startsWith("yahoo-identity-gap:")).sort();
+  const gapIds = (snapshot: PlanningSnapshot) => snapshot.roster.map(entry => entry.playerId).filter(id => id.startsWith("yahoo-identity-gap:")).sort();
   const omitted = (name: string) => `Roster player ${name} has no unique canonical identity; review required.`;
   const conflict = (name: string) => `Roster player ${name}'s Yahoo position conflicts with the mapped canonical player's; identity conflict, review required.`;
   const ahoC: Link = { key: "477.p.6777", id: "9327" };
@@ -541,8 +590,11 @@ describe("(h) season-scoped Yahoo identity: same-name VAN Petterssons and the Ah
   it.each(PATHS)("%s: today's missing D crosswalk omits him and never lands on the center", async (_path, diet) => {
     const { snapshot, capabilities } = await run(diet, [ahoC]);
     expect(rosterIds(snapshot)).toEqual(["9327"]);
+    // The unmatched defenseman holds his spot as a named gap (ticket 2a), never as the center.
+    expect(gapIds(snapshot)).toEqual(["yahoo-identity-gap:477.p.32762"]);
+    expect(player(snapshot, "yahoo-identity-gap:477.p.32762")).toMatchObject({ identityGap: true, nhlId: null, teamAbbreviation: null, canDrop: null });
     expect(capabilities.limitations).toContain(omitted("Elias Pettersson"));
-    expect(snapshot.rules.unsupported).toContain("Resolve missing roster identities before accepting a complete plan.");
+    expect(snapshot.rules.unsupported).not.toContain("Resolve missing roster identities before accepting a complete plan.");
   });
   it.each(PATHS)("%s: the proposed rows put the defenseman on the roster and in a D slot, the center elsewhere", async (_path, diet) => {
     const { snapshot, capabilities } = await run(diet, [{ key: "477.p.32762", id: "10377" }, { key: "477.p.7520", id: "9780" }, ahoC]);
@@ -579,6 +631,7 @@ describe("(h) season-scoped Yahoo identity: same-name VAN Petterssons and the Ah
     expect(rosterIds(snapshot)).toEqual(["9327"]);
     expect(capabilities.limitations).toContain(conflict("Elias Pettersson"));
     expect(capabilities.limitations).not.toContain(omitted("Elias Pettersson"));
+    expect(gapIds(snapshot)).toEqual(["yahoo-identity-gap:477.p.32762"]);
     expect(planRoster(withTiming(snapshot), intent()).selected.assignments.some(row => row.playerId === "9780")).toBe(false);
   });
   it.each(PATHS)("%s: Aho D's key crossed onto Aho C is refused; Aho C's own unmapped key stays unmapped", async (_path, diet) => {

@@ -1,18 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
-import { forecastCalendarPolicy } from "lib/player-forecasts/contributions";
+import { calendarLeadDay, forecastCalendarPolicy } from "lib/player-forecasts/contributions";
 import type { GameForecast, PlanningData, PlanningPlayer, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
 import { withCurrentPlanningRead } from "lib/rosterScheduleOptimizer/currentPlanningRead";
+import { defaultWorkspace, prepareAccountWorkspaceSave, SHARED_FORECAST_SAVE_NOTE } from "lib/rosterScheduleOptimizer/workspace";
 import { evaluatePlan } from "lib/rosterScheduleOptimizer/planning";
 import { candidatePlanMetrics } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
-import { compactBridgeForecasts, expandBridgeForecasts, fitBridgeWire, jsonUtf8Bytes, PLANNING_RESPONSE_BYTE_BUDGET, reserveCodeOf } from "./bridgeForecastWire";
-import { buildForgeDailyBridgeForecasts, FORGE_DAILY_BRIDGE_BYTE_BUDGET, FORGE_DAILY_BRIDGE_EXPANDED_BYTE_BUDGET, FORGE_RESERVE_EXPANDED_BYTE_BUDGET, type ForgeDailyBridgeInputs } from "./forgeDailyBridge";
+import { saveWorkspaceSchema, WORKSPACE_SAVE_BYTE_BUDGET, WORKSPACE_SAVE_UNPACKED_BYTE_BUDGET } from "lib/in-season/workspaceSchema";
+import { compactBridgeForecasts, expandBridgeForecasts, jsonUtf8Bytes, packPlanningSnapshots, PLANNING_RESPONSE_BYTE_BUDGET, reserveCodeOf } from "./bridgeForecastWire";
+import { encodePlanningDataTransport } from "./planningDataTransport";
+import { buildForgeDailyBridgeForecasts, type ForgeDailyBridgeInputs } from "./forgeDailyBridge";
 import { league, now, seasonId, SKATERS, LINEUP, type Shape } from "./forgeReservePayload.fixture";
 
-function measure(days: number, expandedBudget = Number.POSITIVE_INFINITY, wireBudget = Number.POSITIVE_INFINITY, shape: Shape = "typical") {
+function measure(days: number, shape: Shape = "typical") {
   const { players, games, inputs } = league(days, shape);
   const policy = forecastCalendarPolicy(Math.min(21, Math.max(days + 1, 1)));
-  const result = buildForgeDailyBridgeForecasts(inputs, players, games, now, seasonId, policy, wireBudget, expandedBudget);
+  const result = buildForgeDailyBridgeForecasts(inputs, players, games, now, seasonId, policy);
   const { wire, forecasts: uncompacted } = compactBridgeForecasts(result.forecasts, { players, games }, seasonId);
   const opportunities = players.filter(player => player.teamAbbreviation).reduce((sum, player) =>
     sum + games.filter(game => game.teamAbbreviation === player.teamAbbreviation).length, 0);
@@ -32,9 +35,8 @@ const BACKUP_LIMIT = 8 * 1024 * 1024;
 const HEADROOM = 1_500_000;
 
 describe("FORGE reserve payload (full selected-horizon coverage)", () => {
-  it("covers every rostered player's every game in a week, and fits the budgets with headroom", () => {
-    const week = measure(7, FORGE_RESERVE_EXPANDED_BYTE_BUDGET, FORGE_DAILY_BRIDGE_BYTE_BUDGET);
-    // Every player on an NHL roster has a line for every game of his team in the week: nothing trimmed or withheld.
+  it("covers every rostered player-game in a typical week and fits workspace save and restore limits", () => {
+    const week = measure(7);
     expect(week.result.forecasts.length).toBe(week.opportunities);
     const covered = new Set(week.result.forecasts.map(row => `${row.playerId}:${row.gameId}`));
     for (const player of week.players.filter(row => row.teamAbbreviation))
@@ -44,36 +46,25 @@ describe("FORGE reserve payload (full selected-horizon coverage)", () => {
     // Lossless transport: everything compacts and rebuilds exactly.
     expect(week.uncompacted).toEqual([]);
     expect(week.rebuilt).toEqual(week.result.forecasts);
-    expect(week.bytes.expanded).toBeLessThanOrEqual(FORGE_RESERVE_EXPANDED_BYTE_BUDGET);
-    expect(week.bytes.wire).toBeLessThanOrEqual(FORGE_DAILY_BRIDGE_BYTE_BUDGET);
     expect(week.bytes.wire + week.bytes.players + week.bytes.games).toBeLessThan(PLANNING_RESPONSE_BYTE_BUDGET);
     expect(week.bytes.snapshot).toBeLessThan(BACKUP_LIMIT - HEADROOM);
   });
 
-  it("uses one 6 MB expanded budget, with or without the reserve pass, now that every player has a row (TJ, option B)", () => {
-    expect(FORGE_DAILY_BRIDGE_EXPANDED_BYTE_BUDGET).toBe(6_000_000);
-    expect(FORGE_RESERVE_EXPANDED_BYTE_BUDGET).toBe(FORGE_DAILY_BRIDGE_EXPANDED_BYTE_BUDGET);
-  });
-
-  it("keeps the budget itself inside the saved-snapshot ceiling with headroom", () => {
-    const week = measure(7);
-    expect(FORGE_RESERVE_EXPANDED_BYTE_BUDGET + week.bytes.players + week.bytes.games).toBeLessThan(BACKUP_LIMIT - HEADROOM);
-  });
-
-  it.each([[7, "maximal"], [14, "typical"], [21, "typical"]] as const)("withholds every reserve line together, never the late games only, when %i days (%s) cannot fit", (days, shape) => {
-    const full = measure(days, undefined, undefined, shape);
-    const bounded = measure(days, FORGE_RESERVE_EXPANDED_BYTE_BUDGET, FORGE_DAILY_BRIDGE_BYTE_BUDGET, shape);
-    if (full.bytes.expanded <= FORGE_RESERVE_EXPANDED_BYTE_BUDGET && full.bytes.wire <= FORGE_DAILY_BRIDGE_BYTE_BUDGET) {
-      expect(bounded.result.forecasts).toEqual(full.result.forecasts);
-      return;
-    }
-    expect(bounded.result.forecasts.some(row => reserveCodeOf(row))).toBe(false);
-    expect(bounded.result.limitations.some(text => /^FORGE reserve lines for \d+ player-games were withheld/.test(text))).toBe(true);
+  it.each([[7, "maximal"], [14, "typical"], [21, "typical"]] as const)("keeps all eligible rows across %i days (%s)", (days, shape) => {
+    const { players, games, inputs } = league(days, shape);
+    const policy = forecastCalendarPolicy(Math.min(21, days + 1));
+    const result = buildForgeDailyBridgeForecasts(inputs, players, games, now, seasonId, policy);
+    const scored = games.filter(game => calendarLeadDay(game.startsAt!, now.toISOString(), policy, game.date) < policy.calendarDays);
+    const expected = players.filter(player => player.teamAbbreviation).flatMap(player =>
+      scored.filter(game => game.teamAbbreviation === player.teamAbbreviation).map(game => `${player.id}:${game.id}`));
+    expect(result.forecasts).toHaveLength(expected.length);
+    expect(new Set(result.forecasts.map(row => `${row.playerId}:${row.gameId}`))).toEqual(new Set(expected));
+    expect(result.forecasts.filter(row => reserveCodeOf(row))).toHaveLength(scored.length * (SKATERS - LINEUP + 2));
   });
 
   it("reports the measurement", () => {
     const rows = ([[7, "typical"], [7, "maximal"], [14, "typical"], [21, "typical"]] as const).map(([days, shape]) => {
-      const m = measure(days, undefined, undefined, shape);
+      const m = measure(days, shape);
       const reserves = m.result.forecasts.filter(row => reserveCodeOf(row));
       return { days, shape, gameCount: m.games.length / 2, opportunities: m.opportunities, forecasts: m.result.forecasts.length, reserveRows: reserves.length, ...m.bytes,
         expandedPerRow: Math.round(m.bytes.expanded / m.result.forecasts.length),
@@ -84,6 +75,66 @@ describe("FORGE reserve payload (full selected-horizon coverage)", () => {
     expect(rows[0].forecasts).toBe(rows[0].opportunities);
   });
 
+  it("saves a wider plan and reloads every issued forecast through the current reader on reopen", async () => {
+    const { players, games, wire, result } = measure(14);
+    const dates = games.map(game => game.date).sort();
+    const workspace = defaultWorkspace(now);
+    workspace.context = { provider: "yahoo", seasonId, leagueId: "fixture-league", teamId: "fixture-team",
+      startDate: dates[0], endDate: dates.at(-1)!, timeZone: "UTC", asOf: now.toISOString() };
+    const member = players.find(player => player.teamAbbreviation && player.playerClass === "skater")!;
+    workspace.roster = [{ playerId: member.id, position: "active" }];
+    workspace.intent.protectedPlayerIds = [member.id];
+    workspace.realized = { GOALS: 2 };
+    const revisionIds = [...new Set(result.forecasts.map(row => row.revisionId))];
+    const data: PlanningData = { players, games, forecasts: [], evidence: {}, forecastManifest: {
+      version: "planning-forecasts-v1", id: "wide-current-read", seasonId, asOf: now.toISOString(),
+      scheduleRevision: "fixture", rosterRevision: "fixture", issuedRevisionIds: revisionIds, baselineChecksum: null,
+      requiredOpportunities: result.forecasts.length, forecastedOpportunities: result.forecasts.length, exclusionCounts: {},
+      rsoUsePolicy: { version: "rso-target-use-v1", revision: currentRsoUsePolicy().revision, bridgeRevisionIds: revisionIds },
+    } };
+    const snapshot: PlanningSnapshot = { id: "wide-fixture", context: workspace.context, players, games, forecasts: result.forecasts,
+      roster: workspace.roster, rules: workspace.rules, lockedAssignments: [], realized: workspace.realized, opponent: null,
+      forecastManifest: data.forecastManifest, evidence: { roster: { source: "Yahoo roster fixture", asOf: workspace.context.asOf,
+        seasonId, completeness: "complete", limitations: [] } } };
+    const original = { workspace, snapshot, expectedVersion: 2 };
+    const normal = { ...original, snapshot: { ...snapshot, forecasts: snapshot.forecasts.slice(0, 1) } };
+    expect(prepareAccountWorkspaceSave(normal)).toEqual({ body: JSON.stringify(packPlanningSnapshots(normal)), reloadsSharedForecasts: false });
+    expect(jsonUtf8Bytes(packPlanningSnapshots(original))).toBeGreaterThan(WORKSPACE_SAVE_BYTE_BUDGET);
+    const expandedOnly = { ...original, snapshot: { ...snapshot, forecasts: snapshot.forecasts.slice(150) } };
+    expect(jsonUtf8Bytes(packPlanningSnapshots(expandedOnly))).toBeLessThan(WORKSPACE_SAVE_BYTE_BUDGET);
+    expect(jsonUtf8Bytes(expandedOnly)).toBeGreaterThan(WORKSPACE_SAVE_UNPACKED_BYTE_BUDGET);
+    expect(prepareAccountWorkspaceSave(expandedOnly).reloadsSharedForecasts).toBe(true);
+    const serialized = prepareAccountWorkspaceSave(original);
+    expect(serialized.reloadsSharedForecasts).toBe(true);
+    const reopened = saveWorkspaceSchema.parse(JSON.parse(serialized.body));
+    expect(reopened.workspace).toEqual(workspace);
+    expect(reopened.snapshot).toMatchObject({ players, games, roster: snapshot.roster, realized: snapshot.realized, forecasts: [],
+      evidence: { ...snapshot.evidence, sharedForecastSave: { limitations: [SHARED_FORECAST_SAVE_NOTE] } } });
+    expect(original.snapshot.forecasts).toBe(result.forecasts);
+    expect(original.snapshot.forecasts).toHaveLength(6392);
+
+    // If the retained evidence alone is oversized, leave it intact and fail the preflight.
+    const providerNotes = Array.from({ length: 1000 }, (_, index) => `${index} ${"private provider evidence ".repeat(35)}`);
+    const providerEvidence = Object.fromEntries(Array.from({ length: 5 }, (_, index) => [`private-source-${index}`,
+      { ...snapshot.evidence.roster, limitations: providerNotes }]));
+    expect(() => prepareAccountWorkspaceSave({ ...original, snapshot: { ...snapshot, evidence: providerEvidence } }))
+      .toThrow("This workspace is too large to save. Shorten the planning range. Your local plan is unchanged.");
+
+    const transport = encodePlanningDataTransport(data);
+    const fetcher = vi.fn(async (_url: string, init: RequestInit) => ({ ok: true, json: async () => ({
+      success: true, data: transport, bridgeForecasts: wire,
+      read: { nonce: (init.headers as Record<string, string>)["X-RSO-Read-Nonce"], evaluatedAt: now.toISOString() },
+    }) }) as Response);
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      const restored = await withCurrentPlanningRead(reopened.snapshot!, {}, currentRsoUsePolicy().revision, new AbortController().signal,
+        (view, _data, error) => { expect(error).toBeNull(); return view; });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(restored.forecasts).toEqual(result.forecasts);
+      expect(restored.players).toEqual(reopened.snapshot!.players);
+    } finally { vi.unstubAllGlobals(); }
+  }, 15000);
+
   it("with the reserve pass off, gives every rostered player a row so one scratched roster player no longer blanks every candidate", async () => {
     // P1 (2026-10-26): one rostered skater with no FORGE line used to null the roster baseline and every candidate's points.
     const { players: catalog, games, inputs } = league(7, "typical");
@@ -92,10 +143,9 @@ describe("FORGE reserve payload (full selected-horizon coverage)", () => {
     const teamed = catalog.filter(player => player.teamAbbreviation);
     const indexOf = (player: PlanningPlayer) => (player.nhlId! - 8470000) % 100;
     const lineupSkater = (player: PlanningPlayer) => player.playerClass === "skater" && indexOf(player) < LINEUP;
-    // Full coverage with the pass off: a real line or a labelled unknown for every rostered player's every game, within budget.
+    // With the pass off, a real line or a labelled unknown covers every rostered player's games.
     const opportunities = teamed.reduce((sum, player) => sum + games.filter(game => game.teamAbbreviation === player.teamAbbreviation).length, 0);
     expect(built.forecasts).toHaveLength(opportunities);
-    expect(built.forecasts.reduce((sum, row) => sum + jsonUtf8Bytes(row) + 1, 0)).toBeLessThanOrEqual(FORGE_DAILY_BRIDGE_EXPANDED_BYTE_BUDGET);
     const roster = [...teamed.filter(lineupSkater).filter((_, index) => index % 30 === 0).slice(0, 17),
       ...teamed.filter(player => player.playerClass === "goalie" && indexOf(player) === SKATERS).slice(0, 2)];
     const scratched = teamed.find(player => player.playerClass === "skater" && indexOf(player) >= LINEUP && !roster.includes(player))!;
@@ -117,7 +167,7 @@ describe("FORGE reserve payload (full selected-horizon coverage)", () => {
         scheduleRevision: "schedule", rosterRevision: "roster", issuedRevisionIds: revisions, baselineChecksum: null,
         requiredOpportunities: built.forecasts.length, forecastedOpportunities: built.forecasts.length, exclusionCounts: {},
         rsoUsePolicy: { version: "rso-target-use-v1", revision: currentRsoUsePolicy().revision, bridgeRevisionIds: revisions } } };
-    const body = fitBridgeWire(wire, value => ({ success: true, data, ...(value ? { bridgeForecasts: value } : {}) }), PLANNING_RESPONSE_BYTE_BUDGET)!;
+    const body = { success: true, data, bridgeForecasts: wire };
     const intent = { revision: 1, steps: [], protectedPlayerIds: [], excludedPlayerIds: [], goalieCoverage: "accept_risk" as const,
       goalieWindow: "any" as const, goalieSplit: "mon_wed" as const, alternativeCount: 5 as const, objective: "outcome" as const };
     // Goalie wins need team-strength priors this fixture lacks, so the league scores skater heads and saves.

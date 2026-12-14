@@ -6,6 +6,7 @@ import { useCanonicalSchedule, validContextDates, type CanonicalSchedule } from 
 import styles from "./TeamScheduleContext.module.scss";
 import InfoTooltip from "./InfoTooltip";
 import Image from "next/image";
+import { useEffect, useState } from "react";
 import { getLocalTeamLogoPath, fallbackTeamLogo } from "lib/images";
 import { teamsInfo } from "lib/teamsInfo";
 import { contrast } from "lib/socialShare/teamNeon";
@@ -13,6 +14,7 @@ import { contrast } from "lib/socialShare/teamNeon";
 type TeamContext = { abbreviation: string; games: Record<string, GameData>; teamId: number;
   summary: ReturnType<typeof getTeamScheduleSummary> };
 const labelDate = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const weekday = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
 
 /** Game Grid's summary indexes by supplied keys; date keys avoid collisions in nonstandard matchups. */
 export function teamScheduleContext(data: CanonicalSchedule | null, dates: string[]) {
@@ -43,12 +45,24 @@ export default function TeamScheduleContext({ dates, seasonId, timeZone, enabled
   const read = useCanonicalSchedule(dates, seasonId, timeZone, enabled && !calendar);
   const data = calendar ?? read;
   const context = teamScheduleContext(data, dates);
+  // Open on desktop, collapsed on phones; follows the viewport until the reader toggles it.
+  const [open, setOpen] = useState(expanded);
+  useEffect(() => setOpen(expanded), [expanded]);
   // Nothing to act on without a verified schedule; the strip simply stays hidden.
   if (context.reason) return null;
-  return <details className={styles.context} open={expanded}>
-    <summary>Top five team schedules <span>{context.reason ? "· unavailable" : `· ${labelDate(dates[0])}–${labelDate(dates.at(-1)!)}`}</span></summary>
-    {context.reason ? <p role="status">{context.reason}</p> : <>
-      <div className={styles.cards} role="group" aria-label="Top team schedule cards" tabIndex={0}>{context.teams.map(team => {
+  // Open on desktop, the title runs down a label strip on the left edge (TJ 2026-12-06) instead of taking a row of its
+  // own; collapsed and on phones it is a one-line header. The toggle sits beside the info glyph.
+  return <section className={styles.context} data-open={open} aria-labelledby="rso-team-schedules-title">
+    <h2 id="rso-team-schedules-title" className={styles.contextTitle}>Top 5 team schedules <span>{dates.length > 1 ? `${labelDate(dates[0])} – ${labelDate(dates.at(-1)!)}` : labelDate(dates[0])}</span></h2>
+    <div className={styles.contextToolbar}>
+      <button type="button" className={styles.contextToggle} aria-expanded={open} aria-controls="rso-team-schedules" aria-labelledby="rso-team-schedules-title" onClick={() => setOpen(value => !value)}><span aria-hidden="true" /></button>
+      <InfoTooltip label="About team schedule scores">Teams ranked by their Game Grid schedule score for these dates. Green days are off-nights: 8 or fewer NHL games that day, so more free agents are worth starting. OFF counts them; GP counts every game, including ones already played. Games without matchup odds score as average. This shows each team&apos;s schedule, not how a player fits your roster.</InfoTooltip>
+    </div>
+    {open && <p className={styles.phoneKey} aria-hidden="true"><i />Off-night: 8 or fewer NHL games that day</p>}
+    <div id="rso-team-schedules" className={styles.cards} role="group" aria-label="Top team schedule cards" tabIndex={0} hidden={!open}>
+      {/* Desktop rows share one weekday header; phone cards keep their own labels (each day cell names its date). */}
+      <div className={styles.dayHeads} aria-hidden="true"><span /><div style={{ gridTemplateColumns: `repeat(${dates.length}, minmax(0, 1fr))` }}>{dates.map(date => <small key={date}>{weekday(date)}</small>)}</div><span className={styles.key}><i />Off-night</span></div>
+      {context.teams.map(team => {
         const colors = teamsInfo[team.abbreviation];
         // Team band: primary colour, inner outline in the jersey colour, and the abbreviation in the
         // first team colour that reads on the primary (4.5:1), else white or black.
@@ -64,10 +78,10 @@ export default function TeamScheduleContext({ dates, seasonId, timeZone, enabled
           const opponent = opponentId === null ? null : data?.teams.find(row => row.id === opponentId)?.abbreviation ?? null;
           const offNight = Boolean(game) && calcTotalOffNights(team.games, context.counts, context.days.filter((_, i) => i !== index), context.days) > 0;
           return <span key={date} className={styles.dayCell} aria-label={`${labelDate(date)}: ${game ? `${home ? "Home vs" : "Away at"} ${opponent ?? "unknown opponent"}` : "No game"}${offNight ? " · Off-night" : ""}`}>
-            <small>{new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })}</small>
+            <small>{weekday(date)}</small>
             <b data-off-night={offNight} data-game={game ? home ? "home" : "away" : undefined}>{!game ? "—" : opponent
               ? <Image className={styles.opponentLogo} src={getLocalTeamLogoPath(opponent)} alt="" width={22} height={22} onError={event => { event.currentTarget.src = fallbackTeamLogo; }} />
-              : home ? "H" : "A"}</b>
+              : home ? "H" : "A"}{game && opponent && <span className={styles.opponentAbbr} aria-hidden="true">{home ? "vs" : "@"} {opponent}</span>}</b>
           </span>;
         })}</div>
         <div className={styles.teamMetrics} aria-label={`GP ${team.summary.totalGamesPlayed} · OFF ${team.summary.totalOffNights} · Score ${formatWeekScore(team.summary.weekScore)}`}>
@@ -77,7 +91,5 @@ export default function TeamScheduleContext({ dates, seasonId, timeZone, enabled
         </div>
       </article>;
       })}</div>
-      <div className={styles.contextToolbar}><InfoTooltip label="About team schedule scores">Verified schedule metadata and Game Grid schedule score for the displayed {timeZone} range. In the optimizer this is the remaining selected date range; earlier dates stay outside this context. OFF and underlined H/A mean games on league slates of eight or fewer. Missing matchup odds contribute neutrally. GP includes completed games on displayed dates; this is team schedule context, not net roster fit or confirmed participation.</InfoTooltip></div>
-    </>}
-  </details>;
+  </section>;
 }

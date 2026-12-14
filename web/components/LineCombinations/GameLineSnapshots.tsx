@@ -1,3 +1,4 @@
+import { scratchLabel } from "lib/sources/reportedScratch";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { EntryRevision, EntryView, GameGoalieReport, GameLinesResponse, GameTeamLines, LineClaim, LineGame, PPDecision, PPEndReason, SelectedLineUnit } from "lib/lines/types";
 import type { TweetUnit } from "lib/sources/tweetInterpretation";
@@ -249,6 +250,21 @@ function ClaimRow({ claim, games, selectedGameId }: { claim: LineClaim; games: L
 
 function captureTime(claims: LineClaim[]): number { return Date.parse(claims[0]!.time.originalPublishedAt ?? claims[0]!.time.ingestedAt) || 0; }
 
+function sourceOrderedUpdates(group: LineClaim[]): LineClaim[] {
+  if (group.length < 2) return group;
+  const first = group[0]!;
+  const positions = new Map<LineClaim, number>();
+  for (const claim of group) {
+    const span = claim.unit?.evidence?.[0];
+    if (claim.kind !== "iga" || claim.text !== first.text || claim.version !== first.version
+      || claim.time.interpretedAt !== first.time.interpretedAt || !span?.text
+      || !Number.isInteger(span.start) || !Number.isInteger(span.end) || span.start < 0
+      || span.end > claim.text.length || claim.text.slice(span.start, span.end) !== span.text) return group;
+    positions.set(claim, span.start);
+  }
+  return [...group].sort((a, b) => positions.get(a)! - positions.get(b)!);
+}
+
 /** Interpreted reports. Every report renders; the panel scrolls instead of paging. */
 function UpdateList({ team, games, selectedGameId }: { team: GameTeamLines; games: LineGame[]; selectedGameId: number | null }) {
   const [history, setHistory] = useState(false);
@@ -278,7 +294,7 @@ function UpdateList({ team, games, selectedGameId }: { team: GameTeamLines; game
         const claim = group[0]!;
         return <li key={claim.captureId} className={styles.report}>
           <p className={styles.itemTitle}><Source claim={claim} /> <ClaimTime claim={claim} /></p>
-          {group.map((item) => <ClaimRow key={item.id} claim={item} games={games} selectedGameId={selectedGameId} />)}
+          {sourceOrderedUpdates(group).map((item) => <ClaimRow key={item.id} claim={item} games={games} selectedGameId={selectedGameId} />)}
           {/* Arrival time only adds information when it differs from the post time shown above. */}
           {(!claim.time.originalPublishedAt || formatTime(claim.time.originalPublishedAt) !== formatTime(claim.time.ingestedAt))
             && <p className={styles.muted}>Received {formatTime(claim.time.ingestedAt)}</p>}
@@ -304,13 +320,17 @@ function GoalieReport({ report }: { report: GameGoalieReport }) {
 }
 
 function PregameDecisions({ team }: { team: GameTeamLines }) {
-  const reports = team.gameTimeDecisionReports;
-  if (reports === null) return <p role="status">Pregame availability reports are temporarily unavailable.</p>;
+  const reports = [
+    ...(team.gameTimeDecisionReports ?? []).map(report => ({ ...report, label: "Game-time decision" })),
+    ...(team.lineupEntryReports ?? []).map(report => ({ ...report, label: "Reported in lineup" })),
+    ...(team.scratchReports ?? []).map(report => ({ ...report, label: scratchLabel(report.reason) })),
+  ];
+  if (team.gameTimeDecisionReports === null || team.scratchReports === null || team.lineupEntryReports === null) return <p role="status">Pregame availability reports are temporarily unavailable.</p>;
   if (!reports?.length) return null;
   return <section aria-label={team.abbreviation + " pregame availability reports"} className={styles.group}>
     <h3>Pregame availability · {team.abbreviation}</h3>
     {reports.map(report => <article key={report.originalUrl + report.playerId}>
-      <strong>{report.playerName} · Game-time decision</strong>
+      <strong>{report.playerName} · {report.label}</strong>
       <p><a href={report.originalUrl} target="_blank" rel="noreferrer">@{report.author}</a> · Posted <time dateTime={report.postedAt}>{formatTime(report.postedAt)}</time>
         {" · Received "}<time dateTime={report.receivedAt}>{formatTime(report.receivedAt)}</time></p>
     </article>)}

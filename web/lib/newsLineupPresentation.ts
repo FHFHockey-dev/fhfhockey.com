@@ -23,7 +23,9 @@ export type NewsLineupPresentation = {
  */
 export type NewsLineupSnapshot = {
   version: 1;
-  binding: { teamId: number; gameId: number | null; sourceTweetId: string | null };
+  binding: { teamId: number; gameId: number | null; sourceTweetId: string | null;
+    /** Indexes of complete units whose every slot is the credited text at its stated offsets, none of it under review. */
+    sourceVerifiedUnits?: number[] };
   interpretation: Record<string, unknown>;
 };
 
@@ -100,9 +102,13 @@ function defenseListedAtForward(unit: Record<string, unknown>, units: Record<str
 /**
  * Validate a stored snapshot against the card. Units pass only when the binding names the card's team, a game post is
  * bound to an NHL game, and every player is a resolved member of that team's roster in a complete, unflagged unit.
+ *
+ * A report that states no session has no game and no phase, and none is inferred from its clock. When the caller names
+ * the card's credited post and the snapshot is bound to that same post, its complete even-strength rows are shown as
+ * reported with the session unspecified. Nothing else in such a report is shown, and nothing here reaches Lines.
  */
-export function validatedNewsLineupRows(snapshot: unknown, teamId: number | null): {
-  rows: NewsLineupRow[]; partial: boolean; startingGoalie: string | null; context: string; reported: boolean;
+export function validatedNewsLineupRows(snapshot: unknown, teamId: number | null, creditedTweetId?: string | null): {
+  rows: NewsLineupRow[]; partial: boolean; startingGoalie: string | null; context: string; reported: boolean; unspecified?: boolean;
 } | null {
   const lineup = record(snapshot);
   const binding = record(lineup?.binding);
@@ -111,8 +117,11 @@ export function validatedNewsLineupRows(snapshot: unknown, teamId: number | null
   const lineContext = record(interpretation.lineContext)?.context;
   const kind = interpretation.context;
   // Game and warm-up posts need the snapshot's own NHL game; practice and camp posts have none.
-  if (kind === "game" ? !Number.isSafeInteger(binding.gameId) : kind !== "practice" && kind !== "camp") return null;
+  const unspecified = kind === "unknown" && lineContext == null && binding.gameId == null
+    && typeof creditedTweetId === "string" && creditedTweetId.length > 0 && binding.sourceTweetId === creditedTweetId;
+  if (kind === "game" ? !Number.isSafeInteger(binding.gameId) : kind !== "practice" && kind !== "camp" && !unspecified) return null;
   if (!Array.isArray(interpretation.units)) return null;
+  const verifiedUnits = Array.isArray(binding.sourceVerifiedUnits) ? binding.sourceVerifiedUnits : [];
   const positions = rosterPositions(interpretation.rosterRevision, teamId!);
   const unresolved = Array.isArray(interpretation.unresolved) ? interpretation.unresolved.map(record).filter(Boolean) as Record<string, unknown>[] : [];
   const units = interpretation.units.map(record).filter(Boolean) as Record<string, unknown>[];
@@ -128,6 +137,10 @@ export function validatedNewsLineupRows(snapshot: unknown, teamId: number | null
     const valid = resolved && (listedAtForward || (unit.complete === true
       && !unresolved.some((issue) => issue.situation === unit.situation && (issue.number == null || issue.number === unit.number))));
     if (!valid) { rejected = true; continue; }
+    // Only an ordinary forward line or defence pair that the snapshot's builder checked, slot by slot, against the
+    // credited text. A unit carried in from another report has no such mark and is never shown here.
+    if (unspecified && (listedAtForward || (role!.kind !== "forward" && role!.kind !== "defense")
+      || !verifiedUnits.includes(interpretation.units.indexOf(unit)))) { rejected = true; continue; }
     if (listedAtForward) accepted.add(listedAtForward);
     const number = Number.isSafeInteger(unit.number) && Number(unit.number) > 0 ? unit.number : "";
     rows.push({ ...role!, label: `${role!.label}${number}`, players: players.map((player) => name(player!.name)), group: name(unit.group), partial: false,
@@ -136,9 +149,13 @@ export function validatedNewsLineupRows(snapshot: unknown, teamId: number | null
   if (unresolved.some((issue) => !accepted.has(issue))) rejected = true;
   // A starter label needs an explicit goalie claim ("in goal", "starts"); order or "A | B" is not one.
   const goalieNames = new Set(rows.filter((row) => row.kind === "goalie").flatMap((row) => row.players));
-  const starter = (Array.isArray(interpretation.events) ? interpretation.events : []).map(record)
+  const starterHeld = unresolved.some(issue => issue.situation === "goalie" && issue.number === 1 && issue.goalieStarterHold);
+  const starter = (starterHeld || !Array.isArray(interpretation.events) ? [] : interpretation.events).map(record)
     .find((event) => event?.kind === "goalie" && event.state === "confirmed" && event.goalieRole === "starter"
       && positions.has(event.playerId as number) && goalieNames.has(name(event.playerName)));
+  // With no qualified row, a session-unspecified report shows exactly what it showed before: nothing.
+  if (unspecified && !rows.length) return null;
+  if (unspecified) return { rows, partial: rejected, startingGoalie: null, context: "Reported · session unspecified", reported: false, unspecified: true };
   const context = kind === "practice" ? "Practice snapshot" : kind === "camp" ? "Camp snapshot"
     : lineContext === "warmup" ? "Warm-up snapshot" : "Game snapshot";
   return { rows, partial: rejected, startingGoalie: name(starter?.playerName), context,
@@ -155,12 +172,22 @@ export function readNewsLineupPresentation(args: {
   subcategory?: string | null;
   teamId?: number | null;
   reviewDraft?: boolean;
+  reportedUnboundPP?: import("./newsFeed").NewsFeedItem["reported_unbound_pp"];
+  reportedInGamePP?: import("./newsFeed").NewsFeedItem["reported_in_game_pp"];
+  /** The card's credited post. Needed only for a report with no stated session. */
+  sourceUrl?: string | null;
 }): NewsLineupPresentation {
   const { metadata } = args;
   const subcategory = normalizeNewsCategory(args.subcategory);
-  const fallbackContext = subcategory.includes("PRACTICE") ? "Practice snapshot" : subcategory.includes("GAME") ? "Game snapshot" : "Lineup snapshot";
+  const fallbackContext = subcategory === "WARMUP LINES" ? "Warm-up snapshot" : subcategory.includes("PRACTICE") ? "Practice snapshot" : subcategory.includes("GAME") ? "Game snapshot" : "Lineup snapshot";
   if (args.reviewDraft) return readReviewDraft(metadata, fallbackContext);
-  const validated = validatedNewsLineupRows(metadata?.newsLineup, args.teamId ?? null);
+  const validated = validatedNewsLineupRows(metadata?.newsLineup, args.teamId ?? null, args.sourceUrl?.match(/\/status(?:es)?\/(\d+)/)?.[1] ?? null);
+  // Session-unspecified rows never displace a reported power play: that display is unchanged.
+  const reported = args.reportedInGamePP ?? (!validated || validated.unspecified ? args.reportedUnboundPP : undefined);
+  if (reported?.length) return {
+    rows: reported.map(unit => ({ kind: "pp", label: `PP${unit.number}`, players: unit.players.map(player => player.name), group: null, partial: false })),
+    context: args.reportedInGamePP ? "In-game power play · reported" : "Session unspecified · reported", startingGoalie: null, notice: null,
+  };
   if (!validated) return { rows: [], context: fallbackContext, startingGoalie: null, notice: UNAVAILABLE_NOTICE };
   const context = validated.reported ? `${validated.context} · reported` : validated.context;
   return { rows: validated.rows, context, startingGoalie: validated.startingGoalie,

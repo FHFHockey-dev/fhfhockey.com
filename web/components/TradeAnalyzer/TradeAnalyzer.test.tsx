@@ -1,7 +1,15 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import TradeAnalyzer from "./TradeAnalyzer";
+import TradeAnalyzer, { FrontOfficeTradeReceiver } from "./TradeAnalyzer";
+import TradePlanning from "components/FrontOffice/TradePlanning";
+import { emptyOfficeData } from "lib/frontOffice/workspace";
+import { emptyWorkspace } from "lib/rosterAutopsy/manual";
+import type { OfficeContext } from "lib/frontOffice/types";
+
+const harness = vi.hoisted(() => ({ user: "manager" as string | null, push: vi.fn(async () => true) }));
+vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => ({ user: harness.user ? { id: harness.user } : null, isLoading: false }) }));
+vi.mock("next/router", () => ({ useRouter: () => ({ push: harness.push }) }));
 
 afterEach(cleanup);
 const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -130,5 +138,45 @@ describe("manual Trade Analyzer", () => {
     fireEvent.click(screen.getByLabelText("I reviewed Team B's complete roster and ownership."));
     expect(alpha().textContent).toContain("incoming players come from Beta's unreviewed roster");
     expect(alpha().textContent).not.toMatch(/starting slots filled|dedicated slots filled|Reserve-status players/);
+  });
+});
+
+describe("Front Office to Trade Analyzer", () => {
+  it("opens the selected editable exchange with both full rosters, rules, dated context and reasons, then invalidates stale reasoning", async () => {
+    harness.user = "manager";
+    const base = emptyOfficeData(), asOf = "2026-12-02";
+    const p = (id: string, eligibility: string) => ({ id, name: id, eligibility, status: "active" as const, team: "AAA" });
+    const ctx: OfficeContext = { ...base, principalId: "manager", slotsReviewed: true, slots: { ...emptyWorkspace().slots, C: "1", D: "1" },
+      league: { ...base.league, capacity: 5, scoring: "points", metrics: [{ key: "G", direction: "higher", weight: 4 }] },
+      own: { id: "own", name: "My team", players: [p("My C", "C"), p("Spare C", "C")], reviewed: true, asOf },
+      peers: [{ id: "peer", name: "Their team", players: [p("Their D", "D"), p("Spare D", "D")], reviewed: true, asOf }],
+      outlook: { id: "period", name: "Matchup", start: "2026-12-05", end: "2026-12-09" } };
+    const view = render(<TradePlanning context={ctx} navigate={() => {}} />);
+    fireEvent.change(screen.getByLabelText("You offer"), { target: { value: "Spare C" } });
+    fireEvent.change(screen.getByLabelText("You receive"), { target: { value: "Their D" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open in Trade Analyzer" }));
+    expect(harness.push).toHaveBeenCalledWith("/trade-analyzer?from=front-office");
+    view.unmount();
+    const receiver = render(<FrontOfficeTradeReceiver />);
+    expect(screen.getByRole("heading", { name: "Offer preview" })).toBeTruthy();
+    const original = within(screen.getByRole("region", { name: "Front Office scenario" }));
+    expect(original.getByText(/G × 4/)).toBeTruthy();
+    expect(original.getByText(/Roster value unknown/)).toBeTruthy();
+    expect(original.getByText(/endowment effect/)).toBeTruthy();
+    expect(original.getByText(/Matchup · 2026-12-05 through 2026-12-09/)).toBeTruthy();
+    expect(original.getByText(/Comparable market evidence unavailable/)).toBeTruthy();
+    expect((screen.getByLabelText("Team A full before-roster") as HTMLTextAreaElement).value).toContain("My C | C | active");
+    expect((screen.getByLabelText("Team B full before-roster") as HTMLTextAreaElement).value).toContain("Spare D | D | active");
+    expect((screen.getByLabelText("Offer Spare C (C)") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Offer Their D (D)") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText("Team B D starting slots") as HTMLInputElement).value).toBe("1");
+    expect((screen.getByLabelText("Proposed effective date") as HTMLInputElement).value).toBe("2026-12-05");
+    fireEvent.click(screen.getByLabelText("Offer My C (C)"));
+    expect(original.getByText(/offer has been edited/)).toBeTruthy();
+    expect(original.queryByText(/Comparable market evidence unavailable/)).toBeNull();
+    harness.user = "other";
+    receiver.rerender(<FrontOfficeTradeReceiver />);
+    expect((screen.getByLabelText("Team A full before-roster") as HTMLTextAreaElement).value).toBe("");
+    expect(screen.queryByRole("region", { name: "Front Office scenario" })).toBeNull();
   });
 });

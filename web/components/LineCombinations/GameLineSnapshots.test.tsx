@@ -23,6 +23,28 @@ function stubNarrow(matches: boolean) {
 }
 
 describe("game Lines presentation", () => {
+  it("shows in-game units in printed order when the source spans belong to one reading", () => {
+    const data = fixtureResponse();
+    const text = "Third line: Three\nFirst line: One";
+    const make = (id: string, name: string, number: number) => {
+      const unit = fixtureUnit([name], "es_forward", number);
+      const start = text.indexOf(name);
+      unit.evidence = [{ start, end: start + name.length, text: name }];
+      return fixtureClaim(id, { captureId: "one-capture", kind: "iga", phase: "in_game", text, unit });
+    };
+    const first = make("one", "One", 1), third = make("three", "Three", 3);
+    data.teams[0]!.observations = [first, third];
+    const { rerender } = render(<GameLineSnapshots data={data} />);
+    const labels = () => within(updatesPanel()).getAllByRole("group", { name: /^In-game change/ }).map(node => node.getAttribute("aria-label"));
+    expect(labels()).toEqual(["In-game change · Line 3", "In-game change · Line 1"]);
+    const changed = { ...third, version: "later-edition" };
+    const withRows = (other: typeof third) => ({ ...data, teams: [{ ...data.teams[0]!, observations: [first, other] }] });
+    rerender(<GameLineSnapshots data={withRows(changed)} />);
+    expect(labels()).toEqual(["In-game change · Line 1", "In-game change · Line 3"]);
+    rerender(<GameLineSnapshots data={withRows({ ...third, unit: { ...third.unit!, evidence: [] } })} />);
+    expect(labels()).toEqual(["In-game change · Line 1", "In-game change · Line 3"]);
+  });
+
   it("shows dated goalie reporting outside the original lineup, with a later withdrawal first", () => {
     const data = fixtureResponse(0);
     const older = { key: "original", text: "Allen starts tonight.", starter: { status: "confirmed" as const, playerId: 1, playerName: "Allen" },

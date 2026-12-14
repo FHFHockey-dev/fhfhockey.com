@@ -14,6 +14,8 @@ export type HomepagePulsePoint = {
   value: number;
 };
 
+export type HomepageAccuracyPoint = HomepagePulsePoint & { playerCount?: number };
+
 /** A qualified (production) game model; nothing else feeds the pulse. */
 export type HomepagePulseModel = {
   model_name: string;
@@ -217,6 +219,27 @@ export function buildHomepagePulsePoints(args: {
   return marketObservations.length >= 2
     ? bucketObservations(marketObservations)
     : [];
+}
+
+export async function fetchHomepageAccuracyPoints(args: {
+  supabase: SupabaseClient<Database>;
+  currentDate: string;
+}): Promise<HomepageAccuracyPoint[]> {
+  const { data, error } = await args.supabase
+    .from("forge_projection_accuracy_daily")
+    .select("date,accuracy_avg,player_count")
+    .eq("scope", "overall")
+    .gt("player_count", 0)
+    .lte("date", args.currentDate)
+    .order("date", { ascending: false })
+    .limit(14);
+  if (error) throw error;
+
+  return (data ?? []).reverse().map((row) => ({
+    timestamp: row.date,
+    value: row.accuracy_avg,
+    playerCount: row.player_count,
+  }));
 }
 
 export async function fetchHomepagePulse(args: {

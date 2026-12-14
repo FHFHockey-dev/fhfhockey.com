@@ -13,7 +13,7 @@ import { buildSourceFeed, latestLineGameStates, publicClaim, readGameLines, read
 import { reconcileEntry } from "./reconcile";
 import { RELAY_ACCOUNTS } from "./authority";
 import { lineTestDatabase } from "./testDatabase";
-import { fixtureClaim, fixtureGame, fixtureNext, fixtureNow, fixturePP, fixtureResponse, fixtureUnit } from "./testFixtures";
+import { fixtureClaim, fixtureDecisionEvidence, fixtureGame, fixtureNext, fixtureNow, fixturePP, fixtureResponse, fixtureUnit } from "./testFixtures";
 
 export function serviceDatabase() {
   const response = fixtureResponse();
@@ -227,11 +227,31 @@ describe("shared game/team response", () => {
     const team = (await readGameLines(db, { teamId: 14, now: fixtureNow })).teams[0]!;
     const pair = team.feed.filter((item) => item.claimIds.includes("fx"));
     expect(pair).toHaveLength(1);
-    expect(pair[0]).toMatchObject({ id: "123", claimIds: ["fx", "ifttt"], originalAuthor: "fixtureauthor", relays: [{ account: null, relayTweetId: "555" }] });
+    expect(pair[0]).toMatchObject({ id: "123", claimIds: ["fx", "ifttt"], originalAuthor: "fixtureauthor", sourceUrl: base.sourceUrl, relays: [] });
     expect(team.feed.find((item) => item.claimIds.includes("fhfh"))).toMatchObject({ originalAuthor: "fhfhockey", authorityTier: "aggregator" });
     expect(team.feed.find((item) => item.claimIds.includes("relay-only"))).toMatchObject({ originalAuthor: null, sourceUrl: null, authorityTier: "unknown" });
     expect(team.observations.some((claim) => claim.id === "practice-iga")).toBe(false);
     expect(team.observations.filter((claim) => ["fx", "ifttt"].includes(claim.id))).toHaveLength(1);
+  });
+  it("keeps relay tweet IDs out of the serialized game feed and history, including when the original is unknown", async () => {
+    const db = serviceDatabase();
+    const relayId = "2125735361032982800", pendingId = "2125736401173930418";
+    const claim = fixtureClaim("attributed", { originalIdentity: "123", originalAuthor: "fixtureauthor", relayAccount: "GameDayLines",
+      provenance: { originalTweetId: "123", relayTweetId: relayId, attributionStatus: "resolved" },
+      publicationEvidence: [`fxtwitter:carrier_status:${relayId}`, "fxtwitter:quoted_status:123"],
+      decisionEvidence: { ...fixtureDecisionEvidence("explicit matchup"), sourceReferences: [`source:${relayId}`, "game_span"] } });
+    const pending = fixtureClaim("unattributed", { sourceUrl: null, originalIdentity: null, originalAuthor: null, author: null,
+      relayAccount: "GameDayLines", provenance: { originalTweetId: null, relayTweetId: pendingId, attributionStatus: "pending" } });
+    for (const row of [claim, pending]) db.tables.line_claim_revisions!.push({ team_id: 14, claim_id: row.id, interpreted_at: row.time.interpretedAt, payload: row });
+    const result = await readGameLines(db, { teamId: 14, gameId: fixtureGame.id, now: fixtureNow });
+    const json = JSON.stringify(result);
+    for (const id of [relayId, pendingId]) expect(json).not.toContain(id);
+    const team = result.teams[0]!;
+    expect(team.feed.find(item => item.claimIds.includes(claim.id))).toMatchObject({ id: "123", originalAuthor: "fixtureauthor", sourceUrl: claim.sourceUrl, relays: [] });
+    expect(team.feed.find(item => item.claimIds.includes(pending.id))).toMatchObject({ id: expect.stringMatching(/^[a-f0-9]{64}$/), sourceUrl: null, originalAuthor: null });
+    expect(team.history.find(item => item.id === claim.id)?.time).toMatchObject({ originalPublishedAt: claim.time.originalPublishedAt, ingestedAt: claim.time.ingestedAt });
+    expect(claim.provenance?.relayTweetId).toBe(relayId);
+    expect(claim.decisionEvidence?.sourceReferences).toContain(`source:${relayId}`);
   });
   it.each([
     ["relay-only", { originalAuthor: null, author: null, originalIdentity: "https://x.com/GameDayLines/status/777", sourceUrl: "https://x.com/GameDayLines/status/777",
@@ -294,7 +314,7 @@ it("shows a unit number from a stored PP claim only when the source assigned it"
   }
 });
 
-it("selects the corrected relay time and withholds an old clock belonging to the quoted post", () => {
+it("shows the original publication time and keeps relay clocks private across quote revisions", () => {
   const time = fixtureClaim().time;
   const original = "2026-11-13T00:13:38.000Z", relay = "2026-11-13T00:14:47.000Z";
   const old = fixtureClaim("old", { relayAccount: "gamedaylines", version: "2026-11-23.10",
@@ -303,9 +323,10 @@ it("selects the corrected relay time and withholds an old clock belonging to the
   const fresh = { ...old, id: "fresh", version: "2026-11-23.11", reviewReasons: [],
     time: { ...time, originalPublishedAt: original, relayPublishedAt: relay } };
   expect(publicClaim(old).time.relayPublishedAt).toBeNull();
+  expect(publicClaim(fresh).time.relayPublishedAt).toBeNull();
   for (const claims of [[old, fresh], [fresh, old]]) {
     const [item] = buildSourceFeed(claims, fixtureGame, fixtureNow);
-    expect(item).toMatchObject({ publishedAt: original, relays: [{ relayPublishedAt: relay }] });
+    expect(item).toMatchObject({ publishedAt: original, relays: [] });
   }
 });
 

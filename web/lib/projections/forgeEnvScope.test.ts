@@ -67,5 +67,8 @@ it("is entered only by the sandbox and live game-scoped routes: no other product
   };
   for (const dir of ["lib", "pages", "utils", "scripts", "components", "hooks", "contexts"]) visit(path.join(root, dir));
   expect(callers.sort()).toEqual(["pages/api/v1/db/forge-live-capture.ts", "pages/api/v1/db/forge-live-publish.ts",
+    // The hosted replay route (9a5118006) is a sandbox route like forge-sandbox-run: cron-only, it reads and writes only
+    // through the forge_sandbox_api role, and its scope sets the fixture flags for the ledger's own game id.
+    "pages/api/v1/db/forge-replay-run.ts",
     "pages/api/v1/db/forge-sandbox-run.ts"]);
 });
