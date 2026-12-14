@@ -1,10 +1,15 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/router";
 import { lineupCoverage, ratioMetric } from "lib/frontOffice/production";
 import { makeTradeHandoff, stageTradeHandoff, tradeAnalyzerRoute } from "lib/frontOffice/tradeHandoff";
 import { evaluateTrade, formatTradeValue, ownershipContext, tradeLeads } from "lib/frontOffice/trades";
 import type { OfficeContext, OfficeDepartmentProps, OfficePlayer, OfficeTeam } from "lib/frontOffice/types";
 import styles from "./TradePlanning.module.scss";
+
+const TradeDesk = process.env.NODE_ENV === "development" ? dynamic(() => import("./TradeDesk")) : null;
+const ManualTradeDesk = process.env.NODE_ENV === "development" ? dynamic(() => import("./ManualTradeDesk")) : null;
+const TradeDiscovery = process.env.NODE_ENV === "development" ? dynamic(() => import("./TradeDiscovery")) : null;
 
 type Assessment = ReturnType<typeof evaluateTrade>;
 const metricLabel = (key: string) => key === "FP" ? "Fantasy points" : key;
@@ -58,20 +63,24 @@ function Side({ team, giving, taking, side, result, ctx, metric }: { metric: str
   </section>;
 }
 
-export default function TradePlanning({ context: ctx, focus, navigate }: OfficeDepartmentProps) {
+export default function TradePlanning({ context: ctx, focus, navigate, startInDesk }: OfficeDepartmentProps & { startInDesk?: "manual" | "discover" | null }) {
   const router = useRouter();
+  const [desk, setDesk] = useState<"manual" | "discover" | "example" | null>(startInDesk ?? null);
+  const deskButton = useRef<HTMLButtonElement>(null);
+  const exampleButton = useRef<HTMLButtonElement>(null);
+  const discoveryButton = useRef<HTMLButtonElement>(null);
   const [selection, setSelection] = useState<{ peerId?: string; giveId?: string; playerId?: string; periodId?: string }>(focus ?? {});
   const [notice, setNotice] = useState("");
   const [metricChoice, setMetricChoice] = useState("");
   const periods = ctx.outlook ? [ctx.outlook, ...ctx.periods] : ctx.periods;
   const period = periods.find(p => p.id === selection.periodId) ?? (selection.periodId === undefined ? (ctx.objective === "playoffs" ? ctx.periods[0] ?? ctx.outlook : ctx.outlook) : undefined);
-  const leads = useMemo(() => tradeLeads(ctx, period ?? null), [ctx, period]);
+  const leads = useMemo(() => desk ? [] : tradeLeads(ctx, period ?? null), [ctx, period, desk]);
   const peer = ctx.peers.find(t => t.id === selection.peerId) ?? leads[0]?.peer ?? ctx.peers[0];
   const first = leads.find(l => l.peer.id === peer?.id);
   const give = ctx.own.players.find(p => p.id === selection.giveId) ?? first?.give ?? ctx.own.players[0];
   const take = peer?.players.find(p => p.id === selection.playerId) ?? first?.take ?? peer?.players[0];
   const selectedLead = leads.find(l => l.peer.id === peer?.id && l.give.id === give?.id && l.take.id === take?.id);
-  const result = useMemo(() => peer && give && take ? evaluateTrade(ctx, peer, give, take, period) : null, [ctx, peer, give, take, period]);
+  const result = useMemo(() => !desk && peer && give && take ? evaluateTrade(ctx, peer, give, take, period) : null, [ctx, peer, give, take, period, desk]);
   const metricKeys = result?.periodRows.map(r => r.key) ?? [];
   const metric = metricKeys.includes(metricChoice) ? metricChoice : metricKeys[0] ?? "";
   const select = (patch: Partial<typeof selection>) => { setNotice(""); setSelection(s => ({ ...s, ...patch })); };
@@ -88,6 +97,17 @@ export default function TradePlanning({ context: ctx, focus, navigate }: OfficeD
     try { if (!await router.push(tradeAnalyzerRoute)) setNotice("Navigation was interrupted. Open the analyzer again."); }
     catch { setNotice("The analyzer could not open. Your exchange is still selected."); }
   }
+  function closeDesk() {
+    setDesk(null);
+    const button = desk === "discover" ? discoveryButton : desk === "example" ? exampleButton : deskButton;
+    requestAnimationFrame(() => button.current?.focus());
+  }
+  if (TradeDesk && desk === "example") return <TradeDesk onClose={closeDesk} />;
+  if (TradeDiscovery && desk === "discover") return <TradeDiscovery context={ctx} periodId={period?.id}
+    onClose={periodId => { select({ periodId }); closeDesk(); }} />;
+  if (ManualTradeDesk && desk === "manual") return <ManualTradeDesk context={ctx} initial={{ ...selection, periodId: period?.id }}
+    onDiscover={offer => { select(offer); setDesk("discover"); }}
+    onClose={offer => { select(offer); closeDesk(); }} />;
   const tradeControls = <div className={styles.controls}>
     <label>Trading partner<select value={peer?.id ?? ""} onChange={e => select({ peerId: e.target.value, playerId: undefined })}>
       {!ctx.peers.length && <option value="">Add a peer roster</option>}{ctx.peers.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
@@ -99,12 +119,22 @@ export default function TradePlanning({ context: ctx, focus, navigate }: OfficeD
       {!peer?.players.length && <option value="">Add the peer roster</option>}{peer?.players.map(p => <option key={p.id} value={p.id}>{p.name} · {p.eligibility} · {p.status}</option>)}</select></label>
   </div>;
   return <section className={styles.page} aria-label="Trade Planning">
-    <header><h2>Trade Planning</h2><p>Find a one-for-one exchange that addresses a roster need on each side.</p></header>
-    {leads.length > 0 && <section><h3>Partners to explore</h3><ul className={styles.leads}>{leads.map(l => <li key={l.peer.id}>
-      <button type="button" onClick={() => select({ peerId: l.peer.id, giveId: l.give.id, playerId: l.take.id })}>{l.give.name} for {l.take.name}</button>
+    <header className={styles.heading}>
+      <div><h2>Trade Planning</h2><p>Find a one-for-one exchange that addresses a roster need on each side.</p></div>
+      {ManualTradeDesk && <div className={styles.deskActions}>
+        <button ref={discoveryButton} type="button" onClick={() => setDesk("discover")}>Find trades</button>
+        <button ref={deskButton} type="button" data-primary="true" onClick={() => {
+          select({ peerId: peer?.id, giveId: give?.id, playerId: take?.id, periodId: period?.id });
+          setDesk("manual");
+        }}>Open Trade Desk</button>
+        <button ref={exampleButton} type="button" onClick={() => setDesk("example")}>Open Trade Desk example</button>
+      </div>}
+    </header>
+    <fieldset className={styles.builderBox}><legend>Build an exchange</legend>{tradeControls}</fieldset>
+    {leads.length > 0 && <section><h3>Partners to explore</h3><ul className={styles.leads}>{leads.map(l => <li key={l.peer.id} data-selected={selectedLead === l || undefined}>
+      <button type="button" aria-pressed={selectedLead === l} onClick={() => select({ peerId: l.peer.id, giveId: l.give.id, playerId: l.take.id })}>{l.give.name} for {l.take.name}</button>
       <p>{l.reason.startsWith(l.peer.name) ? l.reason : `${l.peer.name} · ${l.reason}`}</p></li>)}</ul></section>}
     {!leads.length && <p>No complementary lead surfaced from the reviewed positions or dated production. Select players to explore another exchange.</p>}
-    {!(result && peer && give && take) && tradeControls}
     {result && peer && give && take && <>
       <div className={styles.exchangeHead}><h3>{give.name} for {take.name}</h3>
         <div className={styles.summaryGrid}>
@@ -114,7 +144,6 @@ export default function TradePlanning({ context: ctx, focus, navigate }: OfficeD
             <p>{result.market ? `Manager-reported market reference · ${result.market}` : "Comparable market evidence is missing for this pair."}</p>
             <p>{ownershipContext}</p>
           </section>
-          <div className={styles.builderBox}>{tradeControls}</div>
         </div>
         <div className={styles.summaryNotes}>
           {selectedLead && <p>{selectedLead.reason}</p>}
@@ -139,7 +168,7 @@ export default function TradePlanning({ context: ctx, focus, navigate }: OfficeD
         <p>{ctx.wireComplete ? "Wire marked complete" : "Partial wire"}{ctx.wireAsOf && ` as of ${ctx.wireAsOf}`}. {result.wireCount} named, non-reserve options match the roster date. Each comparison uses a waiver add in place of the outgoing player. Claim priority, acquisition cost and current availability need confirmation.</p>
 
       </section>
-      <div className={styles.actions}><button type="button" onClick={openAnalyzer}>Open in Trade Analyzer</button>
+      <div className={styles.actions}><button type="button" data-primary="true" onClick={openAnalyzer}>Open in Trade Analyzer</button>
         <button type="button" onClick={() => navigate("playoffs", { peerId: peer.id, giveId: give.id, playerId: take.id, periodId: period?.id })}>Review playoff fit</button>
         {notice && <p role="status">{notice}</p>}</div>
     </>}

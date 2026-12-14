@@ -7,23 +7,26 @@ import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
 import { canEligibilityOccupySlot, normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
 import { compareRound, type ScheduleLock } from "lib/frontOffice/playoffs";
 import { nativeRsoScenario, parseRsoHandoff, rsoHandoffKey, type ReceivedScenario } from "lib/frontOffice/rsoHandoff";
+import { shortRange } from "./DateRange";
 import styles from "./PlayoffPlanning.module.scss";
 
 const NativePlanner = dynamic(() => import("components/RosterScheduleOptimizer"), { ssr: false });
 
 export function DailyPlan({ packet }: { packet: ReceivedScenario }) {
-  const { context: ctx, move } = packet;
+  const { context: ctx } = packet;
   const [native, setNative] = useState<ReturnType<typeof nativeRsoScenario> | null>(null);
   const initial = ctx.periods.find(period => period.id === packet.periodId)!;
   const [periodId, setPeriodId] = useState(initial.id), [date, setDate] = useState(initial.start);
-  const [proposed, setProposed] = useState(!!move);
+  const [proposed, setProposed] = useState(!!packet.move);
   const [locks, setLocks] = useState<{ baseline: ScheduleLock[]; proposed: ScheduleLock[] }>({ baseline: [], proposed: [] });
   const period = ctx.periods.find(p => p.id === periodId)!;
   const side = proposed ? "proposed" : "baseline";
-  const roster = proposed && move && date >= move.effectiveDate ? packet.proposed : ctx.own.players;
+  const selectedPlan = proposed ? packet : { ...packet, move: null, proposed: ctx.own.players };
+  const { move } = selectedPlan;
+  const roster = move && date >= move.effectiveDate ? selectedPlan.proposed : ctx.own.players;
   const configured = parseSlotCounts(ctx.slots);
   const slots = configured ? expandActiveSlots(configured).activeSlots : [];
-  const planned = compareRound(ctx, period, proposed && move ? move : undefined, locks[side]);
+  const planned = compareRound(ctx, period, move ?? undefined, locks[side]);
   const result = proposed ? planned.after : planned.before;
   const day = result.daily.find(row => row.date === date);
   const name = (id: string) => [...ctx.own.players, ...packet.proposed].find(p => p.id === id)?.name ?? id;
@@ -40,23 +43,23 @@ export function DailyPlan({ packet }: { packet: ReceivedScenario }) {
   }
   if (native && typeof native !== "string") return <>
     <div className={styles.nativeIntro}><button type="button" onClick={() => setNative(null)}>Back to round comparison</button>
-      <p>Front Office pre-lock simulation · {period.name}. Your entered wire and selected transaction are loaded for this visit.</p>
-      <details><summary>Transaction timing and assumptions</summary><p>The move takes effect just before the first available day. RSO protects your other rostered players. Review clearance time, drop permissions, acquisition budget and reserve limits. Game times, opponents, home/away and individual game forecasts are unknown.</p></details>
+      <p>Front Office pre-lock simulation · {period.name}. {transaction}</p>
+      <details><summary>Timing and assumptions</summary><p>{move ? "The move takes effect just before the first available day. RSO protects your other rostered players. Review clearance time, drop permissions, acquisition budget and reserve limits." : "RSO starts with your current roster and the lineup locks you chose for it."} Game times, opponents, home/away and individual game forecasts are unknown.</p></details>
     </div>
     <div className={styles.nativePlanner}><NativePlanner manualScenario={native} /></div>
   </>;
-  return <div className={styles.panel}>
+  return <div className={`${styles.panel} ${styles.received}`}>
     <p>{ctx.league.name || "Manual league"} · {ctx.own.name} · {ctx.league.timeZone} · {ctx.league.lineupMode} lineup</p>
     <p>{transaction} {move && `Effective before locks on ${move.effectiveDate}.`}</p>
     <div className={styles.fields}><label>Roster plan<select value={side} onChange={e => setProposed(e.target.value === "proposed")}>
-      <option value="baseline">Hold current roster</option>{move && <option value="proposed">Proposed roster</option>}</select></label>
+      <option value="baseline">Hold current roster</option>{packet.move && <option value="proposed">Proposed roster</option>}</select></label>
       <label>Round<select value={period.id} onChange={e => { const p = ctx.periods.find(p => p.id === e.target.value)!; setPeriodId(p.id); setDate(p.start); }}>
-        {ctx.periods.map(p => <option key={p.id} value={p.id}>{p.name} · {p.start} – {p.end}</option>)}</select></label>
+        {ctx.periods.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
       <label>Lineup date<input type="date" value={date} min={period.start} max={period.end} onChange={e => {
         const value = e.target.value;
         if (value >= period.start && value <= period.end) setDate(value);
       }} /></label></div>
-    <p>{result.scheduled ?? "Unknown"} scheduled · {result.active ?? "Unknown"} active opportunities in {period.name}. Unused slot-days · {result.unused ?? "Unknown"}. {result.limitation}</p>
+    <p>{result.scheduled ?? "Unknown"} scheduled · {result.active ?? "Unknown"} active opportunities in {period.name} ({shortRange(period.start, period.end)}). Unused slot-days · {result.unused ?? "Unknown"}. {result.limitation}</p>
     {result.active !== null && <><h3>Daily lineup</h3><p>{day?.startableGames ?? 0} active opportunities on {date}. Set a player’s slot or hold them on the bench to recalculate this plan.</p></>}
     {ctx.league.lineupMode === "daily" && ctx.slotsReviewed && configured && <div className={styles.fields}>{members.map(p => {
       const lock = datedLocks.find(l => l.playerId === p.id);
@@ -67,7 +70,7 @@ export function DailyPlan({ packet }: { packet: ReceivedScenario }) {
           <option key={slot.id} value={slot.id} disabled={datedLocks.some(l => l.slotId === slot.id && l.playerId !== p.id)}>Lock to {slot.id}</option>)}</select></label>;
     })}</div>}
     {!!roster.filter(p => !members.includes(p)).length && <p>Reserves · {roster.filter(p => !members.includes(p)).map(p => p.name).join(", ")}</p>}
-    <button type="button" onClick={() => setNative(nativeRsoScenario(packet, period.id, locks[side]))}>Open in full RSO</button>
+    <button type="button" onClick={() => setNative(nativeRsoScenario(selectedPlan, period.id, locks[side]))}>Open in full RSO</button>
     {typeof native === "string" && <p role="alert">{native}</p>}
     <p>Manager-entered schedule{ctx.schedule ? " as of " + ctx.schedule.asOf : " unavailable"}. This session models league-local dates and manually entered locks. Actual game times, provider locks, transaction clearance and goalie appearances are unverified.</p>
   </div>;

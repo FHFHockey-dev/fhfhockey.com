@@ -154,6 +154,11 @@ describe("Front Office playoff planning", () => {
     vi.stubGlobal("fetch", outbound);
     fireEvent.click(screen.getByRole("button", { name: "Open in full RSO" }));
     await screen.findByRole("heading", { name: "Optimized Week" }, { timeout: 5000 });
+    expect((await screen.findByLabelText("Planned adds")).textContent).toContain("Planned adds: 0");
+    fireEvent.click(screen.getByRole("button", { name: "Back to round comparison" }));
+    fireEvent.change(screen.getByLabelText("Roster plan"), { target: { value: "proposed" } });
+    expect((screen.getByLabelText("Lineup for Player target") as HTMLSelectElement).value).toBe("bench");
+    fireEvent.click(screen.getByRole("button", { name: "Open in full RSO" }));
     expect((await screen.findByLabelText("Planned adds")).textContent).toContain("Planned adds: 1");
     await waitFor(() => expect(screen.getByRole("button", { name: "Most starts" }).getAttribute("aria-pressed")).toBe("true"));
     fireEvent.click(screen.getByRole("button", { name: "Streaming itinerary" }));

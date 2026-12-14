@@ -7,6 +7,8 @@ export type OfficeSample = { from: string; through: string; games: number; stats
 export type OfficeEvidence = { season?: OfficeSample; recent?: OfficeSample; forecast?: OfficeSample };
 export type OfficePeriod = { id: string; name: string; start: string; end: string };
 export type OfficeSchedule = { from: string; through: string; asOf: string; teams: string[]; games: { date: string; team: string }[] };
+export type GoalieGame = { date: string; team: string; starter: string | null };
+export type GoalieLog = { asOf: string; completed: GoalieGame[]; confirmed: GoalieGame[] };
 export type OfficeObjective = "balanced" | "winNow" | "playoffs";
 export type OfficeLeague = {
   name: string; teamName: string; teamCount: number | null; capacity: number | null;
@@ -18,6 +20,7 @@ export type OfficeData = {
   peers: OfficeTeam[]; wire: OfficePlayer[]; wireAsOf: string; wireComplete: boolean;
   evidence: Record<string, OfficeEvidence>; periods: OfficePeriod[]; schedule: OfficeSchedule | null;
   outlook?: OfficePeriod;
+  goalieLog?: GoalieLog;
   market?: { source: string; asOf: string; scale: string; higherIsBetter: boolean; values: Record<string, number> };
 };
 export type OfficeContext = OfficeData & {

@@ -74,8 +74,10 @@ describe("Roster Autopsy manual workspace", () => {
     const actions = await screen.findByRole("region", { name: "Next actions" });
     const roster = screen.getByRole("heading", { name: "Roster" });
     expect(screen.getByRole("heading", { name: "Your roster priorities" }).compareDocumentPosition(roster) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(within(actions).getByRole("link", { name: "Add roster players" }));
-    expect(document.activeElement).toBe(roster);
+    // First visit: the roster step lives on Compass's "Enter my roster", not repeated in Next actions.
+    expect(within(actions).queryByRole("link", { name: "Add roster players" })).toBeNull();
+    fireEvent.click(within(screen.getByRole("region", { name: "Compass" })).getByRole("button", { name: "Enter my roster" }));
+    await waitFor(() => expect(document.activeElement).toBe(roster));
     addPlayer("Keep Me", "D");
     fireEvent.click(within(actions).getByRole("link", { name: "Enter starting slots" }));
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Starting slots" }));

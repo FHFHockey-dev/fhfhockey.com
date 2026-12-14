@@ -10,7 +10,7 @@ export type InputTab = "league" | "rosters" | "stats" | "periods" | "market";
 type Props = { context: OfficeContext; tab: InputTab; setTab: (tab: InputTab) => void;
   save: (patch: Partial<OfficeData>, owned?: ManualWorkspace["players"]) => void };
 type Commit = Props["save"];
-const tabs: [InputTab, string][] = [["league", "League rules"], ["rosters", "Rosters & wire"], ["stats", "Player evidence"], ["periods", "Rounds & schedule"], ["market", "Market context"]];
+const tabs: [InputTab, string][] = [["league", "League"], ["rosters", "Rosters"], ["stats", "Evidence"], ["periods", "Schedule"], ["market", "Market"]];
 
 function numberOrNull(raw: string) {
   if (!raw.trim()) return null;

@@ -28,6 +28,7 @@ type GameGroup = {
 type HomepageDesktopGameSlatesProps = {
   mode: HomepageSlateMode;
   gameCount: number;
+  viewAllHref: string;
   groups: GameGroup[];
   getGameColorStyle: (
     homeTeamAbbreviation: string,
@@ -574,6 +575,7 @@ function CompactGameTable({
 export default function HomepageDesktopGameSlates({
   mode,
   gameCount,
+  viewAllHref,
   groups,
   getGameColorStyle,
 }: HomepageDesktopGameSlatesProps) {
@@ -662,7 +664,7 @@ export default function HomepageDesktopGameSlates({
       <HomepagePredictionNotice notice={predictionNotice} />
 
       <Link
-        href="/game-grid/7-Day-Forecast"
+        href={viewAllHref}
         className={styles.desktopGamesViewAll}
       >
         View all {gameCount} games

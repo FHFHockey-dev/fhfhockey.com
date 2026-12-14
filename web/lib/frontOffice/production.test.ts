@@ -132,11 +132,26 @@ describe("position assessment and peer cards", () => {
       expect(assessment.getByText(/whole roster offsets the gap and matches/).textContent).toContain("15 vs 15");
       const peer = within(screen.getByRole("heading", { name: "East" }).closest("article")!);
       expect(peer.getByText("LW").nextElementSibling?.textContent).toBe("Unknown");
-      expect(peer.getByText("D").nextElementSibling?.textContent).toContain("2 of 3 comparable teams");
-      expect(peer.getByText(/Season totals · 2026-10-01 – 2026-12-01/)).toBeTruthy();
+      expect(peer.getByText("D").nextElementSibling?.textContent).toContain("2 of 3");
+      expect(peer.getByText("D").nextElementSibling?.textContent).not.toContain("comparable teams");
+      const peers = within(screen.getByRole("region", { name: "League peers" }));
+      expect(peers.getByText(/Season totals · 2026-10-01 – 2026-12-01/)).toBeTruthy();
       fireEvent.change(screen.getByLabelText("Peer card measure"), { target: { value: "A" } });
       expect(peer.getByText("D").nextElementSibling?.textContent).toContain("Tied 1 of 3");
-      expect(peer.getByText("D").nextElementSibling?.textContent).toContain("3/12 teams covered");
+      // Every row shares the window and coverage, so the section states them once, above the cards, with what the rank counts.
+      expect(peers.getByText("Season totals · 2026-10-01 – 2026-12-01 · 3/12 teams covered · rank among comparable teams").closest("article")).toBeNull();
+      expect(peer.getByText("D").nextElementSibling?.textContent).not.toContain("teams covered");
+    } finally { cleanup(); }
+    // With your own roster unreviewed nothing can rank: one line says why and offers the review, with no "Unknown" rows.
+    const { PeerCards } = await import("components/FrontOffice/DepthChart");
+    let reviews = 0;
+    try {
+      render(createElement(PeerCards, { context: { ...ctx, own: { ...ctx.own, reviewed: false } }, navigate: () => {}, onReviewRoster: () => { reviews++; } }));
+      const peers = within(screen.getByRole("region", { name: "League peers" }));
+      expect(peers.queryByText("Unknown")).toBeNull();
+      expect(peers.queryByLabelText("Peer card measure")).toBeNull();
+      fireEvent.click(peers.getByRole("button", { name: "Review my roster" }));
+      expect(reviews).toBe(1);
     } finally { cleanup(); }
     delete ctx.evidence["West-center"].season!.stats.G;
     expect(positionalRead(peerComparisonReader(ctx), "own", "D")[0].wholeRead).toBeNull();

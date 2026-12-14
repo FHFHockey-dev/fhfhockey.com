@@ -1,6 +1,21 @@
 @use "styles/vars" as v;
 
-.depth { display: grid; gap: v.$space-md; min-width: 0; color: inherit; }
+// One department surface (like Trade Planning): the sections inside are divided, not boxed.
+.depth {
+  display: grid;
+  min-width: 0;
+  padding: clamp(1rem, 2.5vw, 1.8rem);
+  border: 1px solid var(--autopsy-border, #{v.$border-secondary});
+  border-radius: v.$radius-panel;
+  background: var(--autopsy-surface, #{v.$background-medium});
+  color: inherit;
+}
+.depth > .panel { padding: 0; border: 0; border-radius: 0; background: none; }
+.depth > .panel + .panel {
+  margin-top: v.$space-lg;
+  padding-top: v.$space-lg;
+  border-top: 1px solid var(--autopsy-border-soft, #{v.$border-soft});
+}
 .panel {
   padding: clamp(1rem, 2.5vw, 1.8rem);
   border: 1px solid var(--autopsy-border, #{v.$border-secondary});
@@ -10,17 +25,29 @@
 }
 .panelHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: v.$space-sm v.$space-md; }
 .panelHead .inlineSelect { display: flex; align-items: center; gap: v.$space-sm; width: auto; max-width: 100%; white-space: nowrap; select { width: min(100%, 14rem); min-width: 11rem; } }
-.panel h2, .panel h3, .panel p { margin: 0; }
-.panel > h2 { padding-bottom: v.$space-sm; border-bottom: 1px solid var(--autopsy-border-soft, #{v.$border-soft}); }
+// h4 too: on Depth the peer cards' team names are h4 and kept the browser's 1.33em margins.
+.panel h2, .panel h3, .panel h4, .panel p { margin: 0; }
 .panel p, .panel small { overflow-wrap: anywhere; line-height: 1.45; color: var(--autopsy-muted, #{v.$text-secondary}); }
 .panel > small { display: block; }
+// Same 75ch measure as Compass leads and the Trade summary; the shared peer note keeps its one line (change 08).
+.panel > p, .panel > small { max-width: 75ch; }
+.panel > small:has(+ .cards) { max-width: none; }
 .panel strong { color: v.$color-white; }
 .panel > * + *, .card > * + * { margin-top: .7rem; }
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: .75rem; }
+// Clear air under the department title (no rule: the sections below are already rule-divided)
+// and between a table and its footnote
+// (h2 + h3, not h2 + *: the page-wide `.page h3 { margin: 0 }` reset has the same weight and loads later).
+.panel > h2 + h3, .panel > .scroll + * { margin-top: v.$space-md; }
+// 16.5rem: the narrowest card that still fits a measure, a value and a full-league rank ("10 of 12") on one row.
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16.5rem), 1fr)); gap: .75rem; }
 .card { padding: .85rem; border: 1px solid var(--autopsy-border, #{v.$border-secondary}); border-radius: v.$radius-sm; background: v.$draft-canvas; min-width: 0; }
 .controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .75rem; }
 .controls label { display: grid; gap: .25rem; }
 .panel select, .panel button { max-width: 100%; min-height: 44px; }
+// An action inside a sentence reads as a link, not a boxed button (inline targets are exempt from the 44px size).
+.panel .textButton { min-height: 0; padding: 0; border: 0; background: none; color: v.$text-link; font-weight: 700;
+  text-decoration: underline; text-underline-offset: 2px; }
+.panel .textButton:hover:not(:disabled) { border: 0; background: none; color: v.$color-blue-300; }
 .scroll { overflow-x: auto; }
 .table { width: 100%; border-collapse: collapse; white-space: nowrap; font-size: .92rem; font-variant-numeric: tabular-nums; }
 .table th, .table td { padding: .55rem .6rem; text-align: right; border-bottom: 1px solid var(--autopsy-border-soft, #{v.$border-soft}); }
@@ -29,10 +56,16 @@
 .panel details > summary { cursor: pointer; min-height: v.$touch-target-min; padding-block: 11px; line-height: 22px; }
 .panel ul { margin: .4rem 0; padding-inline-start: 1.3rem; }
 .peerPositions { display: grid; gap: .3rem; margin: .6rem 0; font-size: .85rem; }
-.peerPositions > div { display: grid; grid-template-columns: minmax(4.8rem, auto) 1fr; align-items: baseline; gap: .4rem; padding-block: .15rem; }
+// Three columns (measure, value, rank) on fixed tracks, so position rows and category rows line up in every card.
+.peerPositions > div { display: grid; grid-template-columns: 4.5rem 4.5rem minmax(0, 1fr); align-items: baseline; column-gap: .6rem; row-gap: .1rem; padding-block: .15rem; }
 .peerPositions dt { font-weight: 700; }
-.peerPositions dd { margin: 0; min-width: 0; }
-.peerPositions small, .panel li > small { display: block; }
+.peerPositions dd { grid-column: 2 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline; margin: 0; min-width: 0; }
+.peerPositions dd > strong, .peerPositions dd > .unknown { white-space: nowrap; }
+// Value and rank in the numbers face, like the Depth tables, so digits share one width.
+.peerPositions dd > strong, .peerPositions dd > span:not(.unknown) { font-family: v.$font-family-numbers; font-size: .8rem; }
+.peerPositions dd > strong { font-weight: v.$font-weight-semibold; }
+.peerPositions dd > small { grid-column: 1 / -1; }
+.peerPositions small, .panel li > small, .panel details > small { display: block; }
 
 @media (max-width: v.$screen-small-max) {
   .table { font-size: v.$font-size-xs; }

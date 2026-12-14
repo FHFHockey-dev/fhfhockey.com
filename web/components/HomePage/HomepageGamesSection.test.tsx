@@ -82,10 +82,10 @@ const makeMixedGames = (states: string[]) =>
     };
   });
 
-const renderGames = (games: any[]) =>
+const renderGames = (games: any[], currentDate = "2026-10-10") =>
   render(
     <HomepageGamesSection
-      currentDate="2026-10-10"
+      currentDate={currentDate}
       games={games}
       gamesHeaderText="Today's"
       onChangeDate={() => {}}
@@ -511,7 +511,7 @@ describe("HomepageGamesSection", () => {
         slateQueries
           .getByRole("link", { name: `View all ${gameCount} games` })
           .getAttribute("href"),
-      ).toBe("/game-grid/7-Day-Forecast");
+      ).toBe("/game-grid/7-Day-Forecast?startDate=2026-10-05&endDate=2026-10-11");
       const adaptiveGameLinks = Array.from(
         slate?.querySelectorAll('a[href^="/game/"]') ?? [],
       );
@@ -520,6 +520,21 @@ describe("HomepageGamesSection", () => {
         new Set(adaptiveGameLinks.map((link) => link.getAttribute("href"))).size,
       ).toBe(gameCount);
     });
+  });
+
+  it.each([
+    ["2026-12-13", "2026-12-07", "2026-12-13"],
+    ["2026-12-14", "2026-12-14", "2026-12-20"],
+    ["2027-01-01", "2026-12-28", "2027-01-03"],
+  ])("links both View all actions to the week containing %s", (date, start, end) => {
+    renderGames(makeGames(5), date);
+    const links = screen.getAllByRole("link", { name: "View all 5 games" });
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link.getAttribute("href")).toBe(
+        `/game-grid/7-Day-Forecast?startDate=${start}&endDate=${end}`,
+      );
+    }
   });
 
   it("preserves loading, error, and stale slate semantics", () => {

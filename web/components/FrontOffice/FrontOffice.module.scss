@@ -32,6 +32,7 @@
 }
 .controls { display: grid; gap: v.$space-xs; min-width: 165px; select { min-height: 36px; padding: v.$space-xs-plus 10px; } }
 .nav, .inputTabs { display: flex; gap: v.$space-sm; flex-wrap: wrap; align-items: center; }
+.nav { scroll-margin-block-start: 5rem; }
 .tools {
   display: flex;
   align-items: center;
@@ -57,8 +58,8 @@
   color: v.$color-white;
 }
 .nav, .inputTabs {
-  width: fit-content;
-  max-width: 100%;
+  width: min(100%, var(--autopsy-option-row));
+  flex-wrap: nowrap;
   gap: v.$space-xs;
   padding: v.$space-xs;
   border: v.$border-subtle;
@@ -66,7 +67,7 @@
   background: v.$background-dark;
 }
 .nav.nav button, .inputTabs.inputTabs button {
-  flex: 0 0 auto;
+  flex: 1 1 0; // every option in a row the same width
   min-height: 36px;
   padding: v.$space-xs v.$space-md;
   border: 2px solid transparent;
@@ -91,6 +92,9 @@
   font-weight: v.$font-weight-bold;
 }
 .sectionHead span, .overview > p { color: var(--autopsy-muted); }
+@media (min-width: 651px) {
+  .overview > p span::before { content: " · "; }
+}
 .positionStrip {
   @include v.draft-position-colors;
   display: grid;
@@ -166,19 +170,19 @@
   li {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: v.$space-xs-plus;
     min-width: 0;
     padding: v.$space-xs-plus v.$space-sm;
-    border-left: 3px solid var(--position-color, #{v.$primary-color});
-    border-radius: 3px v.$radius-sm v.$radius-sm 3px;
+    // The site's accent rule: 4px wide, left radius equal to the rule (no toenail), 6px on the right.
+    border-left: 4px solid var(--position-color, #{v.$primary-color});
+    border-radius: v.$radius-xs v.$radius-sm v.$radius-sm v.$radius-xs;
     background: color-mix(in srgb, var(--position-color, #{v.$primary-color}) 9%, #{v.$draft-canvas});
     strong {
       color: v.$color-white;
       font-size: v.$font-size-sm;
       font-weight: v.$font-weight-semibold;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      overflow-wrap: anywhere;
     }
   }
   .posEmpty {
@@ -229,16 +233,21 @@
   color: v.$color-gold-400;
 }
 .compass > p, .department header p { margin-top: .5rem; }
+.setupPrompt { display: flex; align-items: center; justify-content: space-between; gap: v.$space-md; margin-top: v.$space-sm; }
+.setupPrompt button { flex: none; }
 .opportunities { margin: .65rem 0 0; padding: 0; list-style: none; }
 .opportunities li { padding: .85rem 0; border-top: 1px solid var(--autopsy-border-soft); }
-.opportunities li p { max-width: 75ch; margin-top: .35rem; }
+.opportunities li p { max-width: 75ch; margin-top: .35rem; white-space: pre-line; overflow-wrap: anywhere; }
 .opportunities li button { flex: none; }
+.overview h2, .opportunities h3, .masthead > div:first-child { overflow-wrap: anywhere; }
+.overview .sectionHead button { flex: none; }
 .inputs, .inputs form, .department, .finding { display: grid; gap: 1rem; }
 .departmentHead { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: v.$space-sm v.$space-md; }
 .headerSelect { width: min(100%, 24rem); }
 .department > label { justify-self: start; width: min(100%, 24rem); }
 .inputs > label, .inputs form > label:has(> select) { justify-self: start; width: min(100%, 22rem); }
 .finding > button { justify-self: start; }
+.finding > p { max-width: 75ch; }
 .inputs form + form { padding-top: 1.1rem; margin-top: 1.25rem; border-top: 1px solid var(--autopsy-border-soft); }
 .inputs form > button { justify-self: start; }
 .formGrid, .twoCol { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,215px),1fr)); gap: .8rem 1.2rem; }
@@ -275,31 +284,61 @@
 .scroll td:not(:first-child) { font-family: v.$font-family-numbers; font-size: v.$font-size-sm; color: v.$color-white; }
 .scroll td small { font-family: v.$font-family-primary; font-size: v.$font-size-xs; color: var(--autopsy-muted); line-height: 1.4; margin-top: 2px; }
 .scroll caption { text-align: left; margin-bottom: .4rem; }
-@media(max-width: 650px) {
-  .masthead, .opportunities li { flex-direction: column; align-items: stretch; }
-  .masthead { padding: 14px v.$space-md 14px calc(#{v.$space-md} + 4px); gap: 10px; }
-  .masthead .controls { gap: v.$space-xs; }
-  .masthead .controls label { display: flex; align-items: center; justify-content: space-between; gap: v.$space-sm; white-space: nowrap; }
-  .masthead .controls select { min-height: v.$touch-target-min; width: auto; flex: 1 1 auto; }
-  .positionStrip { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: v.$space-xs-plus; }
-  .positionColumns { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: v.$space-sm; }
-  .positionStrip.positionStrip button {
-    strong { flex: 0 0 18px; font-size: v.$font-size-xxs; letter-spacing: 0.04em; }
-    span { justify-content: center; text-align: center; padding: v.$space-xs-plus v.$space-xs; font-family: v.$font-family-primary; font-size: v.$font-size-xs; line-height: 1.2; }
-  }
-  .sectionHead { flex-wrap: wrap; }
+@media (max-width: 1099px) {
+  .nav[data-setup="true"] { scroll-margin-block-start: 7.5rem; }
+}
+@media(max-width: 900px) {
+  // The input sections share the department tabs' equal columns, so all five stay in view
+  // (a hidden-scrollbar strip cut "Rounds & schedule" and "Market context" off at 390).
   .nav, .inputTabs {
-    width: 100%;
-    flex-wrap: nowrap;
     overflow-x: auto;
-    scroll-snap-type: x proximity;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
+    align-items: stretch; // a label that needs an extra line keeps its row the same height
   }
-  .nav::-webkit-scrollbar, .inputTabs::-webkit-scrollbar { display: none; }
   .nav.nav button, .inputTabs.inputTabs button {
+    flex: 1 1 0;
+    padding: v.$space-xs 2px;
     min-height: v.$touch-target-min;
-    padding: v.$space-xs 10px;
-    font-size: v.$font-size-sm;
+    font-size: clamp(#{v.$font-size-xs}, 3.5vw, #{v.$font-size-sm});
+    text-wrap: balance;
   }
+  .positionStrip { gap: v.$space-xs; margin-block: v.$space-sm; }
+  .positionStrip.positionStrip button {
+    flex-direction: column;
+    text-align: center;
+    strong {
+      flex: none;
+      writing-mode: horizontal-tb;
+      transform: none;
+    }
+    span {
+      justify-content: center;
+      padding: v.$space-xs 0;
+      font-family: v.$font-family-primary;
+      font-size: v.$font-size-sm;
+      font-weight: v.$font-weight-semibold;
+      line-height: 1.35;
+      overflow-wrap: anywhere;
+    }
+  }
+  .positionColumns { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+}
+@media(max-width: 650px) {
+  .masthead, .opportunities li, .setupPrompt { flex-direction: column; align-items: stretch; }
+  .masthead { padding: v.$space-sm v.$space-md v.$space-sm calc(#{v.$space-md} + 4px); gap: v.$space-sm; }
+  .masthead h1 { font-size: clamp(1.125rem, 5.5vw, 1.38rem); }
+  .masthead .controls { gap: v.$space-xs; }
+  .masthead .controls label { display: flex; align-items: center; justify-content: space-between; gap: v.$space-sm; }
+  .masthead .controls select { min-height: v.$touch-target-min; width: auto; flex: 1 1 auto; }
+  .overview { padding-block: v.$space-sm v.$space-xs; }
+  .overview > p, .opportunities li p { font-size: v.$font-size-sm; }
+  .overview > p span { display: block; }
+  .overview .sectionHead { flex-wrap: nowrap; gap: v.$space-sm; }
+  .opportunities li { gap: v.$space-sm; padding-block: v.$space-sm v.$space-md; }
+  .opportunities li:last-child { padding-bottom: 0; }
+  .sectionHead { flex-wrap: wrap; }
+}
+@media (max-width: 359px) {
+  .nav, .inputTabs { gap: 2px; }
+  .positionStrip.positionStrip button span { font-size: v.$font-size-xs; }
+  .masthead > div:first-child span { font-size: v.$font-size-sm; }
 }

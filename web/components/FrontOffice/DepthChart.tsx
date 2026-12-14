@@ -18,12 +18,14 @@ function value(n: number | null, key: string, signed = false) {
 function scope(entered: number, leagueSize: number | null) {
   return leagueSize === null ? `${entered} comparable teams · league size unknown` : `${entered}/${leagueSize} teams covered`;
 }
-function shortRank(rank: number, n: number, full: boolean) {
-  return full ? `League rank ${rank} of ${n}` : `${rank} of ${n} comparable teams`;
+function shortRank(rank: number, n: number, full: boolean, bare = false) {
+  return full ? `League rank ${rank} of ${n}` : bare ? `${rank} of ${n}` : `${rank} of ${n} comparable teams`;
 }
 
 type PeerReader = ReturnType<typeof peerComparisonReader>;
-export function PeerCards({ context, navigate, reader, headingLevel = 3 }: OfficeDepartmentProps & { reader?: PeerReader; headingLevel?: 2 | 3 }) {
+export function PeerCards({ context, navigate, reader, headingLevel = 3, onReviewRoster }: OfficeDepartmentProps & {
+  reader?: PeerReader; headingLevel?: 2 | 3; onReviewRoster?: () => void;
+}) {
   const Heading = headingLevel === 2 ? "h2" : "h3";
   const TeamHeading = headingLevel === 2 ? "h3" : "h4";
   const table = useMemo(() => reader ?? peerComparisonReader(context), [context, reader]);
@@ -33,36 +35,56 @@ export function PeerCards({ context, navigate, reader, headingLevel = 3 }: Offic
     comparison: key ? table.comparison(key, position) : null })), [table, key]);
   const wholeCategories = useMemo(() => context.league.scoring === "categories" && table.rules.length > 1
     ? table.rules.flatMap(rule => table.comparison(rule.key) ?? []) : [], [context.league.scoring, table]);
+  // Window and coverage belong to each measure, not to a team: say them once above the cards, per row only when rows differ.
+  const live = groups.flatMap(({ comparison: c }) => c?.ranked.length ? [c] : []);
+  const windows = new Set(live.map(c => c.from + " – " + c.through));
+  const scopes = new Set(live.map(c => scope(c.ranked.length, context.league.teamCount)));
+  const sharedWindow = windows.size === 1 ? [...windows][0] : null;
+  const sharedScope = scopes.size === 1 ? [...scopes][0] : null;
+  const peerNote = [sharedWindow && "Season totals · " + sharedWindow, sharedScope,
+    live.some(c => !c.complete) && "rank among comparable teams"].filter(Boolean).join(" · ").replace(/^r/, "R");
+  // The category list says only what differs from that note; a row says only what differs from the list.
+  const catWindows = new Set(wholeCategories.map(c => c.from + " – " + c.through));
+  const catScopes = new Set(wholeCategories.map(c => scope(c.ranked.length, context.league.teamCount)));
+  const catWindow = catWindows.size === 1 ? [...catWindows][0] : null;
+  const catScope = catScopes.size === 1 ? [...catScopes][0] : null;
+  const catNote = [catWindow && catWindow !== sharedWindow && "Season totals · " + catWindow, catScope && catScope !== sharedScope && catScope,
+    !live.some(c => !c.complete) && wholeCategories.some(c => !c.complete) && "rank among comparable teams"].filter(Boolean).join(" · ").replace(/^r/, "R");
   return <section className={styles.panel} aria-label="League peers">
     <div className={styles.panelHead}>
       <Heading>League peers</Heading>
-      {context.peers.length > 0 && key && <label className={styles.inlineSelect}>Peer card measure<select value={key} onChange={e => setChoice(e.target.value)}>
+      {context.peers.length > 0 && key && context.own.reviewed && <label className={styles.inlineSelect}>Peer card measure<select value={key} onChange={e => setChoice(e.target.value)}>
         {table.rules.map(rule => <option key={rule.key} value={rule.key}>{label(rule.key)}</option>)}</select></label>}
     </div>
     {!context.peers.length ? <p>Add a dated, reviewed peer roster in league setup to compare production or explore a trade.</p> : <>
+      {peerNote ? <small>{peerNote}</small> : !live.length && <small>{context.own.reviewed
+        ? "No comparable production for this measure yet." : <>Ranks appear once your roster is reviewed.
+          {onReviewRoster && <> <button type="button" className={styles.textButton} onClick={onReviewRoster}>Review my roster</button></>}</>}</small>}
       <div className={styles.cards}>{context.peers.map(team => {
         const rows = groups.map(({ name, comparison }) => ({ name, comparison, row: comparison?.ranked.find(r => r.team.id === team.id) }));
-        const windows = new Set(rows.flatMap(({ comparison: c, row }) => c && row ? [c.from + " – " + c.through] : []));
+        // A card with nothing ranked says so once, not "Unknown" on every row; with nothing ranked anywhere, the note above says why.
+        const known = rows.some(({ comparison, row }) => comparison && row);
         return <article className={styles.card} key={team.id}>
           <TeamHeading>{team.name}</TeamHeading>
           <p>{team.players.length} players · {team.reviewed ? "Reviewed" : "Awaiting review"} · {team.asOf || "Roster date needed"}</p>
-          {windows.size === 1 && <small>Season totals · {[...windows][0]}</small>}
-          <dl className={styles.peerPositions}>{rows.map(({name, comparison: c, row}) => <div key={name}>
+          {known ? <dl className={styles.peerPositions}>{rows.map(({name, comparison: c, row}) => <div key={name}>
             <dt>{name}</dt><dd>{row && c && key ? <>
-              <strong>{value(row.value, key)}</strong> · {c.ranked.some(r => r.team.id !== team.id && r.rank === row.rank) ? "Tied " : ""}{shortRank(row.rank, c.ranked.length, c.complete)}
-              <small>{scope(c.ranked.length, context.league.teamCount)}{windows.size > 1 && " · " + c.from + " – " + c.through}</small>
-            </> : "Unknown"}</dd></div>)}</dl>
+              <strong>{value(row.value, key)}</strong><span>{c.ranked.some(r => r.team.id !== team.id && r.rank === row.rank) ? "Tied " : ""}{shortRank(row.rank, c.ranked.length, c.complete, true)}</span>
+              {(!sharedScope || !sharedWindow) && <small>{[!sharedScope && scope(c.ranked.length, context.league.teamCount), !sharedWindow && c.from + " – " + c.through].filter(Boolean).join(" · ")}</small>}
+            </> : <span className={styles.unknown}>Unknown</span>}</dd></div>)}</dl> : live.length > 0 && <p className={styles.unknown}>Not ranked for this measure.</p>}
           {wholeCategories.some(c => c.ranked.some(r => r.team.id === team.id)) && <details>
-            <summary>Whole-roster category standings</summary><ul>{wholeCategories.map(c => {
+            <summary>Whole-roster category standings</summary>{catNote && <small>{catNote}</small>}
+            <dl className={styles.peerPositions}>{wholeCategories.map(c => {
               const r = c.ranked.find(item => item.team.id === team.id);
-              return r && <li key={c.key}>{label(c.key)} {value(r.value, c.key)} · {shortRank(r.rank, c.ranked.length, c.complete)}
-                <small>{scope(c.ranked.length, context.league.teamCount)} · {c.from} – {c.through}</small></li>;
-            })}</ul>
+              const rowNote = [!catScope && scope(c.ranked.length, context.league.teamCount), !catWindow && c.from + " – " + c.through].filter(Boolean).join(" · ");
+              return r && <div key={c.key}><dt>{label(c.key)}</dt><dd><strong>{value(r.value, c.key)}</strong><span>{shortRank(r.rank, c.ranked.length, c.complete, true)}</span>
+                {rowNote && <small>{rowNote}</small>}</dd></div>;
+            })}</dl>
           </details>}
           <button type="button" onClick={() => navigate("trade", { peerId: team.id })}>Explore trade with {team.name}</button>
         </article>;
       })}</div>
-      <small>Each position includes players eligible there. Unknown means the selected measure has insufficient comparable evidence or does not apply to that position.</small>
+      {live.length > 0 && <small>Each position includes players eligible there. Unknown means the selected measure has insufficient comparable evidence or does not apply to that position.</small>}
     </>}
   </section>;
 }

@@ -5,12 +5,16 @@ import { comparisonMetrics, lineupCoverage, peerComparisons, productionWindow, s
 import { realizableChange } from "./moveProduction";
 import type { OfficeContext, OfficeInsight, OfficePeriod, OfficePlayer } from "./types";
 
+function alreadyRostered(ctx: OfficeContext, candidate: OfficePlayer) {
+  return ctx.own.players.some(p => matchesEnteredPlayer(p, candidate))
+    || ctx.peers.some(team => team.players.some(p => matchesEnteredPlayer(p, candidate)));
+}
+
 export function waiverComparison(ctx: OfficeContext, incoming: OfficePlayer, drop: OfficePlayer | null, period?: OfficePeriod) {
   const owned = ctx.own.players;
   const limit = ctx.league.capacity;
   const rosterIssue = !ctx.own.reviewed ? "Review your complete roster and eligible positions."
-    : !ctx.wire.some(p => p.id === incoming.id) || owned.some(p => matchesEnteredPlayer(p, incoming))
-      || ctx.peers.some(team => team.players.some(p => matchesEnteredPlayer(p, incoming))) ? "Confirm the player is available on this wire."
+    : !ctx.wire.some(p => p.id === incoming.id) || alreadyRostered(ctx, incoming) ? "Confirm the player is available on this wire."
     : drop && !owned.some(p => p.id === drop.id) ? "Select a drop from your roster."
     : incoming.status !== "active" && incoming.status !== "bench" ? "Confirm the target can leave reserve before allocating starts."
     : !normalizeEligibility(incoming.eligibility).valid ? "Review the target’s eligible positions."
@@ -55,13 +59,14 @@ export function waiverInsights(ctx: OfficeContext): OfficeInsight[] {
   if (!coverage || coverage.incomplete || !ctx.wireAsOf) return [];
   const result: OfficeInsight[] = [];
   for (const row of coverage.positions.filter(p => p.state === "short")) {
-    const player = ctx.wire.find(p => (p.status === "bench" || p.status === "active") && canEligibilityOccupySlot(normalizeEligibility(p.eligibility), row.position));
+    const player = ctx.wire.find(p => (p.status === "bench" || p.status === "active")
+      && canEligibilityOccupySlot(normalizeEligibility(p.eligibility), row.position) && !alreadyRostered(ctx, p));
     if (!player) continue;
     const vacant = ctx.league.capacity !== null && ctx.own.players.length < ctx.league.capacity;
     result.push({ id: "wire-" + row.position, department: "waivers", title: "Scout " + player.name + " at " + row.position,
       priority: vacant ? "now" : "opportunity", focus: { playerId: player.id, position: row.position },
-      detail: "Your reviewed roster is short at " + row.position + ". This player is eligible on the entered wire dated " + ctx.wireAsOf
-        + (vacant ? " and fits a vacant roster spot." : ". Check the cost of the outgoing player.") });
+      detail: `Your ${ctx.wireAsOf} waiver list has a fit for the open ${row.position} slot. `
+        + (vacant ? "No drop needed." : ctx.league.capacity === null ? "Check your roster limit." : "Compare the cost of a drop.") });
   }
   // A full lineup can still be improved. Screen on comparable rates, then test the named add/drop
   // against the complete no-move lineup before calling it a supported upgrade.
@@ -96,10 +101,13 @@ export function waiverInsights(ctx: OfficeContext): OfficeInsight[] {
     if (!best) continue;
     const gain = best.comparison.values.find(v => v.key === metric.key)?.forecast;
     const supported = best.comparison.label === "Supported roster upgrade" && gain;
-    const metricLabel = metric.key === "FP" ? "Fantasy points" : metric.key;
+    const metricLabel = metric.key === "FP" ? "fantasy points" : metric.key;
+    const starts = best.comparison.startDelta;
+    const startChange = starts === null ? "" : starts === 0 ? " · same usable starts"
+      : ` · ${starts > 0 ? "+" : ""}${starts} usable ${Math.abs(starts) === 1 ? "start" : "starts"}`;
     result.push({ id: "waiver-comparison", department: "waivers", title: "Compare " + best.target.p.name + (best.drop ? " with " + best.drop.name : " for the vacant spot"),
-      detail: supported ? "The entered forecast changes realizable " + metricLabel + " by " + Number(gain.delta.toFixed(2)) + " in " + period!.name + ". Review the full lineup and acquisition cost."
-        : "A " + basis + " " + metricLabel + " rate from " + best.target.s.from + " to " + best.target.s.through + " makes this a scouting lead. Check usable starts and the other scored measures.",
+      detail: supported ? `${period!.name} forecast vs. holding · ${gain.delta > 0 ? "+" : ""}${Number(gain.delta.toFixed(2))} ${metricLabel}${startChange}. Check acquisition cost.`
+        : `Scouting lead based on ${basis} ${metricLabel} per game (${best.target.s.from} to ${best.target.s.through}). Check usable starts and other scoring categories.`,
       priority: supported ? "opportunity" : "review", focus: { playerId: best.target.p.id, dropId: best.drop?.id, periodId: period?.id } });
     break;
   }

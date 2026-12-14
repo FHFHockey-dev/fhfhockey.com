@@ -86,6 +86,8 @@ export default function RosterAutopsy() {
   if (!loaded || !visibleWorkspace) return <p className={styles.loading}>Opening your manual roster…</p>;
   const workspace = visibleWorkspace;
   const diagnosis = diagnoseRoster(workspace, result);
+  // First visit: Compass's "Enter my roster" already leads to the Roster form, so that step is not repeated here.
+  const nextActions = workspace.players.length ? diagnosis.actions : diagnosis.actions.filter(action => action.id !== "add-roster");
   const slotsValid = parseSlotCounts(workspace.slots) !== null;
   const update = (edit: (current: ManualWorkspace) => ManualWorkspace) => {
     setLoaded(current => current?.scope === scope ? { ...current, workspace: edit(current.workspace) } : current);
@@ -108,7 +110,7 @@ export default function RosterAutopsy() {
     }
     if (workspace.players.length >= MAX_PLAYERS) { setError(`This workspace supports up to ${MAX_PLAYERS} players.`); return; }
     if (otherRosterContains({ name, team })) {
-      setError(name + " also appears on the entered wire or a peer roster. Review the NHL team and ownership under Rosters & wire.");
+      setError(name + " also appears on the entered wire or a peer roster. Review the NHL team and ownership under Rosters.");
       return;
     }
     if (workspace.players.some(player => player.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
@@ -173,8 +175,10 @@ export default function RosterAutopsy() {
 
     <section className={styles.panel} aria-labelledby="autopsy-diagnosis-heading">
       <div className={styles.sectionHeading}><h2 id="autopsy-diagnosis-heading">Your roster priorities</h2></div>
-      <p className={styles.intro}>Basis: reviewed positions and starting slots. Coverage describes eligibility, not player quality or a tradable surplus.</p>
+      {/* Before any player is entered there is nothing to diagnose: show only the next actions. */}
+      {workspace.players.length > 0 && <p className={styles.intro}>Basis: reviewed positions and starting slots. Coverage describes eligibility, not player quality or a tradable surplus.</p>}
       <div className={styles.diagnosisGrid}>
+        {workspace.players.length > 0 && <>
         <section aria-labelledby="autopsy-strengths-heading"><h3 id="autopsy-strengths-heading">Strengths</h3>
           {diagnosis.strengths.length ? <ul>{diagnosis.strengths.map(finding => <li key={finding.id}>{finding.text}</li>)}</ul>
             : <p>No confirmed structural strengths yet. Complete setup and review the simultaneous assignment.</p>}
@@ -183,15 +187,16 @@ export default function RosterAutopsy() {
           {diagnosis.weaknesses.length ? <ul>{diagnosis.weaknesses.map(finding => <li key={finding.id}>{finding.text}</li>)}</ul>
             : <p>{result && !result.incomplete ? "No structural gaps found in the reviewed starting slots." : "Gaps are not confirmed while setup or roster review is incomplete."}</p>}
         </section>
+        </>}
         <section aria-labelledby="autopsy-actions-heading"><h3 id="autopsy-actions-heading">Next actions</h3>
-          {diagnosis.actions.length ? <ol>{diagnosis.actions.map(action => <li key={action.id}>
+          {nextActions.length ? <ol>{nextActions.map(action => <li key={action.id}>
             <a href={`#autopsy-${action.target}-heading`} onClick={() => document.getElementById(`autopsy-${action.target}-heading`)?.focus()}>{action.label}</a>
             <p>{action.reason}</p>
           </li>)}</ol> : <p>Review player quality when qualified evidence is available. Structural coverage alone cannot identify upgrades or drops.</p>}
         </section>
       </div>
       {diagnosis.reserves > 0 && <p className={styles.note}>{diagnosis.reserves} reserve {diagnosis.reserves === 1 ? "player is" : "players are"} excluded from structural coverage (IR, IR+ and NA).</p>}
-      <p className={styles.note}>Flex-only positions are alternative, non-additive views. Games, lineup locks and actual participation are outside this check.</p>
+      {workspace.players.length > 0 && <p className={styles.note}>Flex-only positions are alternative, non-additive views. Games, lineup locks and actual participation are outside this check.</p>}
     </section>
 
     <div className={styles.layout}>

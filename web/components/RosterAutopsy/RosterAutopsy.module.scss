@@ -5,6 +5,8 @@
   --autopsy-border: #{v.$border-secondary};
   --autopsy-border-soft: #{v.$border-soft};
   --autopsy-muted: #{v.$text-secondary};
+  // One width for every row of options (department tabs, input tabs, the Scouting switcher): five ~143px labels fit.
+  --autopsy-option-row: 48rem;
   display: grid;
   gap: v.$space-md;
   width: 100%;
@@ -55,16 +57,24 @@
     background: v.$button-tint;
     color: v.$color-white;
   }
-  button[type="submit"] {
-    border: 2px solid v.$primary-color;
-    background: v.$primary-color-opaque;
-    color: v.$color-white;
-    font-weight: v.$font-weight-bold;
+  // Buttons, not toggles (fhfh-styles §9.4, TJ 2026-11-08): 2px ring, 12% tint, blue text (4.97:1 on these panels).
+  // White on the 40% fill is reserved for pressed toggles. Hover brightens the text, since blue on the 20% tint
+  // falls to 4.33:1 here.
+  // House button lettering too (the shared button-tint mixin: Train One, uppercase, 0.05em), at 12px:
+  // the outlined face reads too thin at the mixin's 10px for the page's main actions.
+  button[type="submit"],
+  button[data-primary="true"] {
+    @include v.button-tint;
+    font-size: v.$font-size-xs;
+    font-weight: 400;
   }
-  button[type="submit"]:hover:not(:disabled) {
-    background: rgba(v.$primary-color, 0.5);
+  button[type="submit"]:hover:not(:disabled),
+  button[data-primary="true"]:hover:not(:disabled) {
+    border-color: v.$primary-color;
+    background: v.$button-tint-hover;
+    color: v.$color-blue-300;
   }
-  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
   summary { cursor: pointer; min-height: v.$touch-target-min; padding-block: 11px; line-height: 22px; border-radius: v.$radius-control; }
   :is(button, input, select, textarea, a, summary, [tabindex="0"]):focus-visible { outline: 2px solid v.$primary-color; outline-offset: 2px; box-shadow: v.$focus-ring-desktop; }
   label { display: grid; gap: 6px; color: v.$color-neutral-200; font-size: 0.85rem; font-weight: 600; }
@@ -81,7 +91,7 @@
 .side { display: grid; gap: v.$space-md; min-width: 0; }
 .sectionHeading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .sectionHeading > span { color: var(--autopsy-muted); font-size: 0.85rem; }
-.intro { margin-top: 12px !important; color: var(--autopsy-muted); font-size: 0.9rem; }
+.intro { margin-top: 12px !important; max-width: 75ch; color: var(--autopsy-muted); font-size: 0.9rem; }
 .diagnosisGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
@@ -89,6 +99,8 @@
   margin-top: 20px;
   h3 { font-size: 1.05rem; }
   ul, ol { display: grid; gap: 12px; margin: 12px 0 0; padding-inline-start: 20px; }
+  // Full width (first visit, actions only): steps sit side by side; a third-width column stays one list.
+  ol { grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); column-gap: 40px; }
   li, p { overflow-wrap: anywhere; color: var(--autopsy-muted); font-size: 0.9rem; line-height: 1.5; }
   section > p { margin-top: 12px; }
   a { display: inline-flex; align-items: center; min-height: 44px; color: v.$text-link; font-weight: 700; }
@@ -161,7 +173,7 @@
 .slotGrid small { display: block; color: var(--autopsy-muted); font-size: 0.72rem; font-weight: 400; }
 .confirm { display: flex !important; align-items: center; gap: v.$space-sm !important; min-height: 44px; margin-top: 16px; line-height: 1.4; }
 .confirm input { flex: 0 0 auto; width: 20px; min-height: 20px; height: 20px; accent-color: v.$primary-color; }
-.note { margin-top: 12px !important; line-height: 1.45; }
+.note { margin-top: 12px !important; max-width: 75ch; line-height: 1.45; }
 .empty { margin-top: 16px !important; color: var(--autopsy-muted); }
 .coverageTotal { margin-top: 16px !important; color: v.$text-primary; }
 .coverageTotal strong { color: v.$color-white; font-family: v.$font-family-numbers; font-size: 1.25rem; }

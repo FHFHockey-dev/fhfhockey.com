@@ -46,6 +46,21 @@ const schedule = z.object({
     gameKeys.add(key);
   }
 });
+const goalieGame = z.object({ date: day, team: label, starter: label.nullable() }).strict();
+export const goalieLogSchema = z.object({
+  asOf: day, completed: z.array(goalieGame).max(3000), confirmed: z.array(goalieGame).max(500),
+}).strict().superRefine((log, ctx) => {
+  const seen = new Set<string>();
+  for (const game of [...log.completed, ...log.confirmed]) {
+    const key = game.team.toUpperCase() + game.date;
+    if (seen.has(key)) ctx.addIssue({ code: "custom", message: `Check the duplicate ${game.team} game on ${game.date}.` });
+    seen.add(key);
+  }
+  if (log.completed.some(g => g.date > log.asOf) || log.confirmed.some(g => !g.starter || g.date <= log.asOf)) {
+    ctx.addIssue({ code: "custom", message: "Keep completed games through the review date and confirmed starts after it." });
+  }
+});
+
 export const officeDataSchema = z.object({
   league: z.object({
     name: z.string().trim().max(160), teamName: z.string().trim().max(160),
@@ -60,6 +75,7 @@ export const officeDataSchema = z.object({
   peers: z.array(officeTeamSchema).max(99), wire: z.array(officePlayerSchema).max(1500), wireAsOf: optionalDate, wireComplete: z.boolean(),
   evidence: z.record(identity, z.object({ season: sample.optional(), recent: sample.optional(), forecast: sample.optional() }).strict()),
   periods: z.array(officePeriodSchema).max(16), schedule: schedule.nullable(), outlook: officePeriodSchema.optional(),
+  goalieLog: goalieLogSchema.optional(),
   market: z.object({ source: label, asOf: day, scale: label, higherIsBetter: z.boolean(), values: z.record(identity, finite) }).strict().optional(),
 }).strict().superRefine((data, ctx) => {
   const dup = (ids: string[]) => new Set(ids).size !== ids.length;

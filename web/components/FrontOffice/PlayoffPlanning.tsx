@@ -7,6 +7,7 @@ import { comparisonMetrics } from "lib/frontOffice/production";
 import { rsoHandoffRoute, saveRsoHandoff } from "lib/frontOffice/rsoHandoff";
 import { realizableChange } from "lib/frontOffice/moveProduction";
 import type { OfficeDepartmentProps, OfficePlayer } from "lib/frontOffice/types";
+import DateRange from "./DateRange";
 import styles from "./PlayoffPlanning.module.scss";
 
 export const signedGames = (n: number | null) => n === null ? "Unknown" : n > 0 ? "+" + n : String(n);
@@ -77,8 +78,8 @@ export default function PlayoffPlanning({ context: ctx, focus }: OfficeDepartmen
   const rounds = periods.map(period => compareRound(ctx, period, move));
   const all = combinedRounds(rounds);
   const choice = rounds.find(row => row.period.id === selected) ?? rounds[0];
-  const gainingRound = rounds.find(r => (change(r.before.active, r.after.active) ?? 0) > 0);
-  const losingRound = rounds.find(r => (change(r.before.active, r.after.active) ?? 0) < 0);
+  const netStarts = all && change(all.before.active, all.after.active);
+  const roundChanges = rounds.map(row => `${row.period.name} ${signedGames(change(row.before.active, row.after.active))}`);
   const players = [...ctx.own.players, ...(target ? [target] : [])];
   const metrics = comparisonMetrics(ctx.league);
   const slotCounts = parseSlotCounts(ctx.slots);
@@ -126,14 +127,29 @@ export default function PlayoffPlanning({ context: ctx, focus }: OfficeDepartmen
           {typeof proposal === "string" && <p role="status">{proposal}</p>}
         </div>
       </div>
-      <div className={styles.tableWrap} tabIndex={0} role="region" aria-label="Roster opportunities by entered round"><table><caption>Roster opportunities by entered round</caption><thead><tr><th scope="col">Round</th><th scope="col">Scheduled<br/>hold → plan</th>
-        {target && <th scope="col">{target.name}<br/>team-games</th>}<th scope="col">Active games<br/>hold → plan</th>{move && <th scope="col">Net active</th>}<th scope="col">Unused slot-days<br/>hold → plan</th></tr></thead>
-        <tbody>{[...rounds, ...(all && rounds.length > 1 ? [all] : [])].map((row, i) => <tr key={i}>
-          <th scope="row">{row.period.name}<small>{row.period.start} – {row.period.end}</small></th>
-          <td>{shown(row.before.scheduled)} → {shown(row.after.scheduled)}</td>{target && <td>{shown(targetGames(row))}</td>}
-          <td>{shown(row.before.active)} → {shown(row.after.active)}</td>{move && <td>{signedGames(change(row.before.active, row.after.active))}</td>}<td>{shown(row.before.unused)} → {shown(row.after.unused)}</td></tr>)}</tbody></table></div>
+      {move && all && rounds.length > 1 && netStarts !== null && <p role="status">
+        <strong>{netStarts === 0
+          ? `Holding and making this move each give you ${all.before.active} usable ${all.before.active === 1 ? "start" : "starts"} across all rounds.`
+          : `${signedGames(netStarts)} usable ${Math.abs(netStarts) === 1 ? "start" : "starts"} versus holding across all rounds.`}</strong>
+        <br />{roundChanges.join(" · ")}
+      </p>}
+      {/* Phones stack each round into a block (CSS); explicit table roles keep the table semantics a display change would drop. */}
+      <div className={`${styles.tableWrap} ${styles.stackable}`} tabIndex={0} role="region" aria-label="Roster opportunities by entered round"><table role="table">
+        <caption>Roster opportunities by entered round<small className={styles.stackNote}>Each value reads hold → plan.</small></caption>
+        <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Round</th><th role="columnheader" scope="col">Scheduled<br/>hold → plan</th>
+        {target && <th role="columnheader" scope="col">{target.name}<br/>team-games</th>}<th role="columnheader" scope="col">Active games<br/>hold → plan</th>{move && <th role="columnheader" scope="col">Net active</th>}<th role="columnheader" scope="col">Unused slot-days<br/>hold → plan</th></tr></thead>
+        <tbody role="rowgroup">{[...rounds, ...(all && rounds.length > 1 ? [all] : [])].map((row, i) => {
+          const net = change(row.before.active, row.after.active);
+          return <tr role="row" key={i} className={row === all ? styles.totalRow : undefined}>
+            <th role="rowheader" scope="row">{row.period.name}<small><DateRange from={row.period.start} through={row.period.end} /></small></th>
+            <td role="cell" data-label="Scheduled">{shown(row.before.scheduled)} → {shown(row.after.scheduled)}</td>
+            {target && <td role="cell" data-label={`${target.name} team-games`}>{shown(targetGames(row))}</td>}
+            <td role="cell" data-label="Active games">{shown(row.before.active)} → {shown(row.after.active)}</td>
+            {move && <td role="cell" data-label="Net active">{signedGames(net)}</td>}
+            <td role="cell" data-label="Unused slot-days">{shown(row.before.unused)} → {shown(row.after.unused)}</td>
+          </tr>;
+        })}</tbody></table></div>
       <p>Each unused slot-day is one starting slot without an assigned game. A scheduled player on the bench counts toward lineup congestion.</p>
-      {gainingRound && losingRound && <p>{gainingRound.period.name} gains {signedGames(change(gainingRound.before.active, gainingRound.after.active))} active games. {losingRound.period.name} gives back {Math.abs(change(losingRound.before.active, losingRound.after.active)!)}.</p>}
       {choice && <><label>Round details<select value={choice.period.id} onChange={e => setSelected(e.target.value)}>
         {periods.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
         {target && <p>{target.name} has {shown(targetGames(choice))} scheduled team-games after acquisition and {shown(choice.after.starts ? choice.after.starts[target.id] ?? 0 : null)} assigned opportunities in this round.</p>}
@@ -143,7 +159,7 @@ export default function PlayoffPlanning({ context: ctx, focus }: OfficeDepartmen
         }).join(" · ") : "Scored impact unavailable"}. Net production allocates matching round forecast totals across scheduled opportunities. Daily participation and game-specific forecasts are unverified.</p>}
         <details><summary>Daily starts and displaced players</summary><DailyDifference row={choice} players={players} slots={slots} /></details>
         {choice.after.limitation && <p>{choice.after.limitation}</p>}
-        <button type="button" disabled={typeof proposal === "string"} onClick={openPlanner}>Open daily plan in RSO</button>
+        <button type="button" data-primary="true" disabled={typeof proposal === "string"} onClick={openPlanner}>Open daily plan in RSO</button>
         {error && <p role="alert">{error}</p>}</>}
     </>}
   </section>;

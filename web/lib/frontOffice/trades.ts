@@ -36,7 +36,7 @@ function marketComparison(ctx: OfficeContext, give: OfficePlayer, take: OfficePl
   return `${market.source} · ${market.asOf} · ${market.scale} (${market.higherIsBetter ? "higher" : "lower"} is favored). ${give.name} ${formatTradeValue(outgoing)}, ${take.name} ${formatTradeValue(incoming)}. ${favored ? `${favored > 0 ? take.name : give.name} leads by ${formatTradeValue(Math.abs(incoming - outgoing))} on this scale.` : "Equal on this scale."}`;
 }
 
-export type TradeLead = { peer: OfficeTeam; give: OfficePlayer; take: OfficePlayer; reason: string };
+export type TradeLead = { peer: OfficeTeam; give: OfficePlayer; take: OfficePlayer; reason: string; mutualNeeds: string | null };
 /** The shortlist screens each pair on positions and dated team-category deficits. Full lineup checks belong to the selected offer. */
 export function tradeLeads(ctx: OfficeContext, period: OfficePeriod | null | undefined = ctx.objective === "playoffs" ? ctx.periods[0] ?? ctx.outlook : ctx.outlook): TradeLead[] {
   const counts = ctx.slotsReviewed ? parseSlotCounts(ctx.slots) : null;
@@ -108,7 +108,9 @@ export function tradeLeads(ctx: OfficeContext, period: OfficePeriod | null | und
           substitutes.push(`${alternative.player.name} on the entered wire matched or beat ${winner.name}’s ${window} ${metric.key} rate with compatible slots.`);
         } else (ownGains ? wins : costs).push(`${metric.key} (${window})`);
       }
-      const fit = Number(!!want || wins.length > 0) + Number(!!supply || costs.length > 0);
+      const ownNeed = !!want || wins.length > 0;
+      const peerNeed = !!supply || costs.length > 0;
+      const fit = Number(ownNeed) + Number(peerNeed);
       const needs = Number(!!want) + Number(!!supply) + wins.length + costs.length;
       if (!fit) continue;
       const marketGive = ctx.market?.values[give.id], marketTake = ctx.market?.values[take.id];
@@ -117,7 +119,14 @@ export function tradeLeads(ctx: OfficeContext, period: OfficePeriod | null | und
         supply && `${peer.name} is short at ${supply} where you carry extra eligibility.`,
         wins.length > 0 && `Your roster trails this peer in ${wins.join(", ")} and the incoming player has the stronger rate in that comparison.`,
         costs.length > 0 && `${peer.name} trails in ${costs.join(", ")} and your outgoing player has the stronger rate in that comparison.`, ...substitutes];
-      const candidate = { fit, needs, marketGap, lead: { peer, give, take, reason: reasons.filter(Boolean).join(" ") } };
+      if (!ownNeed) reasons.push("The benefit for your roster is still unclear.");
+      if (!peerNeed) reasons.push(`The benefit for ${peer.name} is still unclear.`);
+      const mutualNeeds = fit === 2 ? [
+        want ? `Your roster is short at ${want}.` : `You trail ${peer.name} in ${wins[0]}.`,
+        supply ? `${peer.name} is short at ${supply}.` : `${peer.name} trails you in ${costs[0]}.`,
+        substitutes[0],
+      ].filter(Boolean).join(" ") : null;
+      const candidate = { fit, needs, marketGap, lead: { peer, give, take, mutualNeeds, reason: reasons.filter(Boolean).join(" ") } };
       if (!best || order(candidate, best) < 0) best = candidate;
     }
     if (best) candidates.push(best);
@@ -361,9 +370,19 @@ export function evaluateTrade(ctx: OfficeContext, peer: OfficeTeam, give: Office
 }
 
 export function tradeInsights(ctx: OfficeContext): OfficeInsight[] {
-  return tradeLeads(ctx).slice(0, 1).map(({ give, take, peer, reason }) => ({
+  const lead = tradeLeads(ctx)[0];
+  if (!lead) return [];
+  const { give, take, peer, reason } = lead;
+  if (!lead.mutualNeeds) return [{
+    id: `trade:${peer.id}`, department: "trade", priority: "review",
+    title: `Check the fit with ${peer.name}`, detail: reason, focus: { peerId: peer.id },
+  }];
+  const market = marketComparison(ctx, give, take);
+  return [{
     id: `trade:${peer.id}:${give.id}:${take.id}`, department: "trade", priority: "opportunity",
-    title: `Explore ${give.name} for ${take.name}`, detail: reason,
+    title: `Compare ${give.name} for ${take.name}`,
+    detail: lead.mutualNeeds + "\n" + (market ? `${market} Willingness to trade is unknown.`
+      : "Market value and willingness to trade are unknown."),
     focus: { giveId: give.id, peerId: peer.id, playerId: take.id },
-  }));
+  }];
 }

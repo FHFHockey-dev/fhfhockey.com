@@ -1,0 +1,10 @@
+@use "styles/vars" as v;
+
+// A range breaks between its dates, never inside one.
+.iso time { white-space: nowrap; }
+.short { display: none; white-space: nowrap; }
+
+@media (max-width: v.$screen-small-max) {
+  .iso { display: none; }
+  .short { display: inline; }
+}

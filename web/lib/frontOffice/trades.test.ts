@@ -34,9 +34,31 @@ describe("one-for-one trade planning", () => {
     expect(blocks.peer.alternative).toMatchObject({ player: { name: "Wire D" }, afterEdge: 0 });
     expect(blocks.own.before.players).not.toContain("Reserve");
     expect(r.market).toContain("Shooter leads by 100");
-    expect(tradeInsights(ctx)[0].detail).toMatch(/short at C/);
+    const lead = tradeInsights(ctx)[0];
+    expect(lead.detail).toMatch(/short at C/);
+    expect(lead.detail).toContain("Wire D on the entered wire matched or beat Blocker’s season BLK rate");
+    expect(lead.detail).toContain("Shooter leads by 100");
+    expect(lead.detail).toContain("Willingness to trade is unknown");
+    expect(lead.detail).not.toMatch(/fair offer|likely to accept/i);
     expect(tradeLeads(ctx)[0].reason).toContain("entered wire");
     expect(r.periodRows[0].own?.after).toBeCloseTo(1.5);
+  });
+
+  it("shows a partner to investigate when only one team has a need, then a comparison when both do", () => {
+    const ctx = fixture();
+    ctx.evidence = {};
+    delete ctx.market;
+    ctx.slots.C = "2";
+    const peerOnly = tradeInsights(ctx)[0];
+    expect(peerOnly).toMatchObject({ title: "Check the fit with The peer", priority: "review", focus: { peerId: "peer" } });
+    expect(peerOnly.detail).toContain("benefit for your roster");
+    ctx.slots.C = "1";
+    ctx.slots.D = "2";
+    expect(tradeInsights(ctx)[0].detail).toContain("benefit for The peer");
+    ctx.slots.D = "1";
+    const both = tradeInsights(ctx)[0];
+    expect(both).toMatchObject({ title: "Compare Blocker for Shooter", priority: "opportunity" });
+    expect(both.detail).toContain("Market value and willingness to trade are unknown");
   });
 
   it("reveals different replacement costs for equal raw league points and preserves an unknown market", () => {
