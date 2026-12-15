@@ -272,6 +272,15 @@ describe("Fantrax quick path: a pasted league ID and a team the user picks (chos
 
   it("says a league with no readable teams may be private or mistyped, and refuses a bad ID or a missing key without calling Fantrax", async () => {
     await expect(list("leagueA01", fantrax({ teamInfo: {} }))).rejects.toMatchObject({ statusCode: 404, code: "FANTRAX_LEAGUE_TEAMS_UNAVAILABLE" });
+    // A refusal (4xx) or an error body in a 200 reads as "check the ID", not a generic upstream failure.
+    for (const answer of [new Response("{}", { status: 403 }), new Response(JSON.stringify({ error: "private" }), { status: 200 })]) {
+      const refusing = vi.fn(async () => answer);
+      await expect(listFantraxLeagueTeams({ userId: "u1", leagueId: "leagueA01", fetchOptions: { fetchImpl: refusing as unknown as typeof fetch, apiKey: KEY, maxAttempts: 1 } }))
+        .rejects.toMatchObject({ statusCode: 404, code: "FANTRAX_LEAGUE_TEAMS_UNAVAILABLE" });
+    }
+    // A team list in a shape FHFH has not seen is refused whole, not listed in part.
+    await expect(list("leagueA01", fantrax({ teamInfo: { ta: { name: "Alpha Skaters" }, tz: { id: "tz" } } })))
+      .rejects.toMatchObject({ statusCode: 502, code: "FANTRAX_SCHEMA_MISMATCH" });
     const provider = fantrax();
     await expect(list("not a league", provider)).rejects.toMatchObject({ statusCode: 400, code: "FANTRAX_LEAGUE_ID_INVALID" });
     vi.stubEnv("FANTRAX_API_KEY", "");

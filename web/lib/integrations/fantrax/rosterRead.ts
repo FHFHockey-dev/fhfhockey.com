@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { Database } from "lib/supabase/database-generated.types";
 
-import { fantraxApiKey, getFantraxLeagueInfo, getFantraxLeagues, getFantraxPlayerIds, getFantraxTeamRosters } from "./client";
+import { FantraxApiError, fantraxApiKey, getFantraxLeagueInfo, getFantraxLeagues, getFantraxPlayerIds, getFantraxTeamRosters } from "./client";
 import { FANTRAX_PROVIDER } from "./config";
 import { normalizeFantraxDiscovery } from "./normalize";
 import { findFantraxIdentityMatches } from "./playerIdentity";
@@ -341,16 +341,29 @@ export function parseFantraxLeagueId(input: unknown): string {
   return candidate;
 }
 
-function leagueTeams(leagueInfo: unknown) {
-  const teamInfo = record(record(leagueInfo)?.teamInfo);
-  const teams = Object.entries(teamInfo ?? {}).flatMap(([teamKey, raw]) => {
-    const name = record(raw)?.name;
-    return TEAM_KEY.test(teamKey) && typeof name === "string" && name.trim() ? [{ teamKey, name: name.trim() }] : [];
-  });
-  if (!teams.length) {
-    throw new FantraxIntegrationError("Fantrax listed no teams for that league ID. Check the ID; a private league may not be readable.", 404, "FANTRAX_LEAGUE_TEAMS_UNAVAILABLE");
+const LEAGUE_UNREADABLE = "Fantrax did not return teams for that league ID. Check the ID; a private league may not be readable.";
+
+/** League info for a pasted ID. A refusal or a non-league body reads as "check the ID"; timeouts and 429s keep their codes. */
+async function pastedLeagueInfo(leagueKey: string, fetchOptions: FetchOptions, query: { excludePlayerInfo?: boolean } = {}) {
+  try {
+    return await getFantraxLeagueInfo(leagueKey, fetchOptions, query);
+  } catch (error) {
+    if (error instanceof FantraxApiError && (error.code === "FANTRAX_SCHEMA_MISMATCH" || error.code === "FANTRAX_HTTP_ERROR")) {
+      throw new FantraxIntegrationError(LEAGUE_UNREADABLE, 404, "FANTRAX_LEAGUE_TEAMS_UNAVAILABLE");
+    }
+    throw error;
   }
-  return teams;
+}
+
+function leagueTeams(leagueInfo: unknown) {
+  const entries = Object.entries(record(record(leagueInfo)?.teamInfo) ?? {});
+  if (!entries.length) throw new FantraxIntegrationError(LEAGUE_UNREADABLE, 404, "FANTRAX_LEAGUE_TEAMS_UNAVAILABLE");
+  return entries.map(([teamKey, raw]) => {
+    const name = record(raw)?.name;
+    // One unreadable team means the shape is not the one FHFH has seen: refuse rather than list a partial league.
+    if (!TEAM_KEY.test(teamKey) || typeof name !== "string" || !name.trim()) mismatch("league team list");
+    return { teamKey, name: name.trim() };
+  });
 }
 
 function leagueName(leagueInfo: unknown, leagueKey: string) {
@@ -365,7 +378,7 @@ export async function listFantraxLeagueTeams(args: { userId: string; leagueId: u
     const leagueKey = parseFantraxLeagueId(args.leagueId);
     consumeFantraxQuickRead(args.userId, args.now?.getTime());
     // Asks Fantrax to leave out player info; whether it does is unproven, and nothing but team names is kept either way.
-    const leagueInfo = await getFantraxLeagueInfo(leagueKey, fetchOptions, { excludePlayerInfo: true });
+    const leagueInfo = await pastedLeagueInfo(leagueKey, fetchOptions, { excludePlayerInfo: true });
     return { access: "chosen_by_user" as const, accessNote: FANTRAX_CHOSEN_TEAM_NOTE,
       league: { externalLeagueKey: leagueKey, name: leagueName(leagueInfo, leagueKey) }, teams: leagueTeams(leagueInfo), fantraxRequests: 1 };
   } catch (error) { throw mappedError(error); }
@@ -385,7 +398,7 @@ export async function loadFantraxChosenTeamRoster(args: {
     const teamKey = typeof args.teamKey === "string" ? args.teamKey.trim() : "";
     if (!TEAM_KEY.test(teamKey)) throw new FantraxIntegrationError("Choose a team from the league list.", 400, "FANTRAX_TEAM_KEY_INVALID");
     consumeFantraxQuickRead(args.userId, args.now?.getTime());
-    const leagueInfo = await getFantraxLeagueInfo(leagueKey, fetchOptions);
+    const leagueInfo = await pastedLeagueInfo(leagueKey, fetchOptions);
     const team = leagueTeams(leagueInfo).find((row) => row.teamKey === teamKey);
     if (!team) throw new FantraxIntegrationError("That team is not in this Fantrax league; nothing was loaded.", 404, "FANTRAX_TEAM_NOT_IN_LEAGUE");
     const body = await buildRosterRead({ db: args.db, leagueKey, teamKey, leagueInfo, date: args.date, period: args.period, now: args.now,
