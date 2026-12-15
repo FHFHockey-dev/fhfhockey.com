@@ -4,7 +4,7 @@ import { sameScheduleIdentity, type LineClaim, type LineGame } from "lib/lines/t
 import type { ProjectionReport } from "../projectedLineups";
 import type { TweetPlayerEvent } from "../tweetPlayerEvents";
 import type { TweetInterpretation, TweetUnit } from "../tweetInterpretation";
-import { groupedAliasReviewEnabled } from "./flags";
+import { groupedAliasReviewEnabled, refreshAliasSwitches } from "./flags";
 
 export type NewsSubjectChange = {
   eventBefore: TweetPlayerEvent | null;
@@ -54,6 +54,7 @@ export function sameReaderFields(a: unknown, b: unknown): boolean {
 }
 
 export async function readAliasReaderEditions(db: any, surface: ReaderEffect["surface"], keys: string[], asOf?: string) {
+  await refreshAliasSwitches();
   if (!aliasReaderEditionsEnabled() || !keys.length) return new Map<string, ReaderEdition[]>();
   const result = new Map<string, ReaderEdition[]>();
   for (let offset = 0; offset < keys.length; offset += 100) {

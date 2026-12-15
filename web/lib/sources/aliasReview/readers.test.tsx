@@ -17,6 +17,8 @@ import type { ReaderEffect } from "./readerEditions";
 import { declareAliasReaders, prepareAliasCorrection, verifyAliasReaders } from "./readers";
 import projectedHandler from "pages/api/v1/lines/projected";
 import { getServerSideProps as getNewsPage } from "pages/news";
+import "lib/sources/aliasReview/switches.server";
+vi.mock("lib/featureSwitches", () => import("lib/sources/aliasReview/switchesFromEnv.testDouble"));
 
 const state = vi.hoisted(() => ({ from: null as any }));
 vi.mock("lib/supabase/server", () => ({ default: { from: (...params: unknown[]) => state.from(...params) } }));

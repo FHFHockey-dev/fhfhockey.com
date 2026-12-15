@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "lib/sources/aliasReview/switches.server";
+vi.mock("lib/featureSwitches", () => import("lib/sources/aliasReview/switchesFromEnv.testDouble"));
 
 const mocks = vi.hoisted(() => ({ supabase: null as any, auditInsert: vi.fn(async (_row: any) => ({ error: null })),
   attribution: vi.fn(async () => ({ resolved: 0, skipped: true })) }));
@@ -391,6 +393,19 @@ describe("alias replay cron", () => {
     expect(res.body).toEqual({ attribution: { resolved: 0, skipped: true } });
     expect(mocks.attribution).toHaveBeenCalledTimes(1);
     expect(writes).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("skips the scheduled decision-worker POST {} while the grouped switch is off, without legacy jobs or mail", async () => {
+    vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");
+    const { req, res, writes, fetchMock } = fixture({ pendingMail: 1 });
+    req.method = "POST";
+    req.body = {};
+    req.headers.authorization = "Bearer fixture";
+    await handler(req, res);
+    expect(res.body).toEqual({ skipped: true, reason: "The grouped alias worker is off", verifiedClears: 0 });
+    expect(writes).toEqual([]);
+    expect(mocks.attribution).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

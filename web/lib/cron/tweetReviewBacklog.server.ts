@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { loadAliasSwitches } from "lib/sources/aliasReview/switches.server";
 import { errorText, isMissingRelationError, REPORT_SECTIONS_MIGRATION } from "./missingRelation";
 import {
   buildTweetBacklog,
@@ -37,7 +38,7 @@ export async function readTweetBacklog(input: { client: SupabaseClient; now: Dat
     return count ?? 0;
   };
 
-  const useLedger = process.env.PLAYER_ALIAS_GROUPED_REVIEW_ENABLED === "true";
+  const useLedger = (await loadAliasSwitches()).grouped;
   const ledger = useLedger ? settle("Alias review ledger", async () => {
     const { data, error } = await db.rpc("alias_review_briefing", { p_at: input.now.toISOString() });
     if (error || !data) throw error ?? new Error("Missing alias ledger summary");

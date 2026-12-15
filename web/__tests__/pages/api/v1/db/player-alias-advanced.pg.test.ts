@@ -4,6 +4,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { aliasFixtureAdapter, connectAliasFixture } from "../../../../fixtures/playerAliasGrouped/postgres";
 import { fixtureAliasOriginal } from "lib/sources/fixtures/groupedAliasIdentityFixture";
 import handler from "pages/api/v1/db/player-name-aliases";
+import "lib/sources/aliasReview/switches.server";
+vi.mock("lib/featureSwitches", () => import("lib/sources/aliasReview/switchesFromEnv.testDouble"));
 
 const fixture = vi.hoisted(() => ({ db: null as unknown, lookup: vi.fn() }));
 vi.mock("lib/supabase/server", () => ({ get default() { return fixture.db; } }));

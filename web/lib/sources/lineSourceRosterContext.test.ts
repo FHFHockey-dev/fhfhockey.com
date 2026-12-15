@@ -8,6 +8,8 @@ import { fixtureIdentityPlayers, fixtureStatusId, JACK_HUGHES_ID, LUKE_HUGHES_ID
 import { buildTeamDirectory, type TeamDirectoryEntry } from "./lineupSourceIngestion";
 import type { TweetInterpretation } from "./tweetInterpretation";
 import { tweetPublicationFromUrl } from "./tweetPublicationTime";
+import "lib/sources/aliasReview/switches.server";
+vi.mock("lib/featureSwitches", () => import("lib/sources/aliasReview/switchesFromEnv.testDouble"));
 
 const teams = [
   { id: 4, abbreviation: "PHI", name: "Philadelphia Flyers", logo: "", slug: "philadelphia-flyers", hashtags: [], location: "Philadelphia", shortName: "Flyers" },

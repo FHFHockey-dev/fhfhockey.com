@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { groupedAliasApi } from "lib/sources/aliasReview/api";
 import { aliasFixtureAdapter, connectAliasFixture } from "../../../../fixtures/playerAliasGrouped/postgres";
+import "lib/sources/aliasReview/switches.server";
+vi.mock("lib/featureSwitches", () => import("lib/sources/aliasReview/switchesFromEnv.testDouble"));
 
 const admin = (id: string) => ({ kind: "admin" as const, id });
 const A = "00000000-0000-4000-8000-000000000811";

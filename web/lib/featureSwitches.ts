@@ -14,9 +14,9 @@ type FeatureSwitchDefinition = {
 
 // Known keys. Each lane renames its placeholder when it adopts a switch; the row key in the table must match.
 export const FEATURE_SWITCHES = {
-  "alias.placeholder": {
+  "alias.grouped": {
     lane: "Player Alias",
-    description: "Placeholder for the Player Alias lane. No adopter yet.",
+    description: "Grouped alias review (on), scheduled writes (payload.writes) and the projected reader origin (payload.readerOrigin).",
   },
   "wigo.placeholder": {
     lane: "WiGO pilot",

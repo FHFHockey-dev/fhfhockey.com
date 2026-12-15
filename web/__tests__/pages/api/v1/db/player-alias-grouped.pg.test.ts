@@ -14,6 +14,8 @@ import { timestampMicros } from "lib/projections/evidenceTime";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { TweetBacklogSection } from "components/CronReportEmail/TweetBacklogSection";
+import "lib/sources/aliasReview/switches.server";
+vi.mock("lib/featureSwitches", () => import("lib/sources/aliasReview/switchesFromEnv.testDouble"));
 
 const context=vi.hoisted(()=>({db:null as any}));
 vi.mock("lib/supabase/server",()=>({get default(){return context.db;}}));

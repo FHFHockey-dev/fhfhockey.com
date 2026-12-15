@@ -292,8 +292,11 @@ export default function RosterAutopsy() {
           <div className={styles.sectionHeading}><h2 id="autopsy-coverage-heading" className={styles.jumpTarget} tabIndex={-1}>Coverage</h2></div>
           {!result ? <p className={styles.empty}>Add roster players, then enter and confirm your starting slots to see coverage.</p> : <>
             <p className={styles.coverageTotal}><strong>{result.assignments.length} / {result.totalSlots}</strong> starting slots can be filled with known eligibility{result.incomplete ? " · review needed" : ""}</p>
+            <div className={styles.coverageTrack} aria-hidden="true">
+              <span className={styles.coverageFill} data-state={result.incomplete ? "neutral" : result.assignments.length >= result.totalSlots ? "covered" : "short"} style={{ width: `${result.totalSlots ? Math.min(100, Math.round((result.assignments.length / result.totalSlots) * 100)) : 0}%` }} />
+            </div>
             <p className={styles.note}>{result.available} active or bench players considered · {result.excludedReserves} in reserve. This is a lineup-shape check, without game schedules, locks, player quality or league rankings.</p>
-            <div className={styles.positionList}>{result.positions.map(row => <article key={row.position} className={styles.positionCard}>
+            <div className={styles.positionList}>{result.positions.map(row => <article key={row.position} className={styles.positionCard} data-position={row.position}>
               <div><h3>{row.position}</h3><strong data-state={row.state}>{positionStatus(row)}</strong></div>
               <p>{row.eligible.length} known eligible · {row.dedicatedSlots} dedicated {row.dedicatedSlots === 1 ? "slot" : "slots"}
                 {row.uncertainPlayers > 0 ? ` · ${row.uncertainPlayers} needing position detail` : ""}</p>

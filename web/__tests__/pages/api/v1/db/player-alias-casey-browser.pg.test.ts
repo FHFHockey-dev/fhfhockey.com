@@ -9,6 +9,8 @@ import { caseyOriginals, CASEY_ID, fixtureAliasOriginal, fixtureIdentityPlayers 
 import handler from "pages/api/v1/db/player-name-aliases";
 import { aliasFixtureAdapter, connectAliasFixture } from "../../../../fixtures/playerAliasGrouped/postgres";
 import { seedAliasNewsReader } from "../../../../fixtures/playerAliasGrouped/seedAliasNewsReader";
+import "lib/sources/aliasReview/switches.server";
+vi.mock("lib/featureSwitches", () => import("lib/sources/aliasReview/switchesFromEnv.testDouble"));
 
 const auth = vi.hoisted(() => ({ token: "casey-fixture-admin", db: null as unknown }));
 vi.mock("lib/supabase/server", () => ({ get default() { return auth.db; } }));

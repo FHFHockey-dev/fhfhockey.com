@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { refreshAliasSwitches } from "./flags";
 import { fetchNewsFeedItems, getPublicNewsClaimPresentation, sanitizePublicNewsFeedItem, NEWS_PAGE_FEED_LIMIT, type NewsFeedItem, type NewsFeedItemPlayer, type NewsFeedItemRow } from "lib/newsFeed";
 import { timestampMicros } from "lib/projections/evidenceTime";
 import { corroborateInGamePP } from "lib/lines/ppCorroboration";
@@ -432,7 +433,7 @@ export async function prepareAliasCorrection(db: any, target: MaybeUndo, playerI
 
 const canonicalLines: AliasReaderTransport = {
   async projected(query) {
-    const configured = process.env.PLAYER_ALIAS_PROJECTED_READER_ORIGIN;
+    const configured = (await refreshAliasSwitches()).readerOrigin;
     if (!configured) throw new Error("The ordinary cached projected Lines origin is unavailable.");
     const origin = new URL(configured);
     if (origin.protocol !== "https:" || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) {

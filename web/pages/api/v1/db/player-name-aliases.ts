@@ -1,5 +1,6 @@
 import { groupedAliasApi } from "lib/sources/aliasReview/api";
 import { groupedAliasWritesReady } from "lib/sources/aliasReview/flags";
+import { loadAliasSwitches } from "lib/sources/aliasReview/switches.server";
 import { groupedAliasReviewEnabled, queuePage, validReviewId } from "lib/sources/aliasReview/service";
 import { ReviewError, readReviewRows, reviewRpc } from "lib/sources/aliasReview/dependencies";
 import { bindAliasOriginal } from "lib/sources/aliasReview/original";
@@ -520,6 +521,7 @@ function getStringValue(value: unknown): string | null {
 }
 
 export default async function handler(req: any, res: NextApiResponse) {
+  await loadAliasSwitches();
   let body;
   try { body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body ?? {}; }
   catch { return res.status(400).json({ success: false, message: "Invalid review request." }); }

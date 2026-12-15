@@ -2,6 +2,7 @@ import { fetchAllSupabasePages } from "lib/supabase/pagination";
 import { sanitizePublicNewsText } from "lib/newsFeed";
 import { easternReportDate, verifiedOriginalTweetUrl } from "lib/sources/projectedLineups";
 import { aliasReaderEditionsEnabled, applySnapshotAliasEditions, readAliasReaderEditions } from "lib/sources/aliasReview/readerEditions";
+import { refreshAliasSwitches } from "lib/sources/aliasReview/flags";
 import { isRelayAccount, RELAY_ONLY_WEIGHT, scrubRelayHandles } from "./authority";
 import { activeLineClaims, captureIdentity, currentSourceReadings, eligibleClaim, evidenceKey, reconcilePP } from "./reconcile";
 import { readOfficialPowerPlay } from "./officialPowerPlay";
@@ -196,6 +197,7 @@ export async function readGameLines(supabase: any, args: { teamId?: number; game
     for (const candidate of await fetchLineGames(supabase, { teamId, dateFrom: window.from, dateTo: window.to })) if (!games.some((known) => known.id === candidate.id)) games.push(candidate);
   }
   const started = game.phase === "live" || game.phase === "final";
+  await refreshAliasSwitches();
   const aliasEditionsEnabled = aliasReaderEditionsEnabled();
   const [nativeClaims, entries, official, parents] = await Promise.all([fetchLineClaims(supabase, teamIds, args.now, `${window.from}T00:00:00Z`),
     fetchEntryHistory(supabase, teamIds, games.map((candidate) => candidate.id)),

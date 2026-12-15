@@ -177,8 +177,39 @@
 .empty { margin-top: 16px !important; color: var(--autopsy-muted); }
 .coverageTotal { margin-top: 16px !important; color: v.$text-primary; }
 .coverageTotal strong { color: v.$color-white; font-family: v.$font-family-numbers; font-size: 1.25rem; }
-.positionList { display: grid; gap: 8px; margin-top: 16px; }
-.positionCard { padding: 12px; border: 1px solid var(--autopsy-border); border-radius: v.$radius-sm; background: v.$draft-canvas; }
+.coverageTrack {
+  height: 6px;
+  margin-top: v.$space-sm;
+  border-radius: v.$radius-pill;
+  background: v.$background-dark;
+  overflow: hidden;
+}
+.coverageFill {
+  display: block;
+  height: 100%;
+  border-radius: 0 v.$radius-xs v.$radius-xs 0;
+  background: v.$primary-color;
+  transition: width 200ms ease;
+}
+.coverageFill[data-state="covered"] { background: v.$color-teal-500; }
+.coverageFill[data-state="short"] { background: v.$warning-color; }
+.positionList { @include v.draft-position-colors; display: grid; gap: 8px; margin-top: 16px; }
+.positionCard {
+  position: relative;
+  overflow: hidden;
+  padding: 12px 12px 12px 16px;
+  border: 1px solid var(--autopsy-border);
+  border-radius: v.$radius-sm;
+  background: v.$draft-canvas;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 4px;
+    background: var(--position-color, #{v.$primary-color});
+    pointer-events: none;
+  }
+}
 .positionCard > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .positionCard h3 { color: v.$color-white; font-size: 1rem; }
 .positionCard strong { color: v.$color-neutral-200; font-size: 0.8rem; text-align: right; }

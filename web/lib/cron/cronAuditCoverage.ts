@@ -575,11 +575,12 @@ export function classifyVercelCronSource(source: string, routePath: string) {
   // capability reads, approved pilot dispatches and signed-in archive
   // dispatches (history scope) keep their own durable receipts and
   // intentionally write no cron audit row. Any semantic change needs a new
-  // review/pin. Re-pinned for the history stack 4b850ac5.
+  // review/pin. Re-pinned for the history stack 4b850ac5, then for the alias.grouped
+  // runtime switch (the scheduled worker's POST {} skips while the switch is off).
   const aliasReplayAudit = routePath === "/api/v1/db/replay-player-aliases" && admin &&
     imported("withCronJobAudit", "lib/cron/withCronJobAudit") &&
     createHash("sha256").update(sourceSignature(source)).digest("hex") ===
-      "8a4af0dba0b6c0794e5eb2b1cdd8703fd4ed8b89ad58fecf681c120ec2dc79ac";
+      "2528f2ae2a63d123b38748c9c4df3cce0d93ab076b41908c003ca0553912a9ff";
   audited = audited || delegatedAudit || yahooIdleAudit || aliasReplayAudit;
   return {
     authMode: admin ? "admin-or-cron" as const : bespoke ? "cron-secret-only" as const : "unqualified" as const,

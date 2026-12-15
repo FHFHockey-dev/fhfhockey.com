@@ -5,6 +5,7 @@ import { evidenceKey, isBindingUpgrade } from "./reconcile";
 import { fetchLineClaims } from "./storage";
 import { instant, LINE_SELECTOR_VERSION, type LineClaim, type LineGame } from "./types";
 import { aliasReaderEditionsEnabled } from "lib/sources/aliasReview/readerEditions";
+import { refreshAliasSwitches } from "lib/sources/aliasReview/flags";
 
 const BINDING_REASONS = new Set(["no_game_binding_evidence", "binding_decision_unverified"]);
 const HOUR_MS = 3_600_000;
@@ -30,6 +31,7 @@ export async function bindInGamePPClaims(supabase: any, claims: LineClaim[], arg
   const published = targets.map(({ claim }) => instant(claim.time.originalPublishedAt)!);
   const evidence = new Map<number, OfficialPowerPlayEvidence | null>();
   for (const game of games) if (couldContain(game, published)) evidence.set(game.id, await read(game));
+  await refreshAliasSwitches();
   if (aliasReaderEditionsEnabled()) {
     const receipts = games.flatMap(game => {
       const official = evidence.get(game.id);

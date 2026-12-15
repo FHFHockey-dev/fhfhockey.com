@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "lib/sources/aliasReview/switches.server";
+vi.mock("lib/featureSwitches", () => import("lib/sources/aliasReview/switchesFromEnv.testDouble"));
 
 const mocks = vi.hoisted(() => ({ roster: vi.fn(), send: vi.fn(), lookup: vi.fn(), importIdentity: vi.fn(), verifyReviewToken: vi.fn(), admin: vi.fn(), reviewClient: null as any, directory: vi.fn() }));
 vi.mock("utils/adminOnlyMiddleware", () => ({ default: (handler: any) => (req: any, res: any) => { mocks.admin(); return handler(req, res); },

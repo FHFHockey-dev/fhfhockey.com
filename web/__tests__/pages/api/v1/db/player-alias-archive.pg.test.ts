@@ -9,6 +9,8 @@ import { runAliasDecisionJob, runHistoryDecisionJob } from "lib/sources/aliasRev
 import { aliasFixtureAdapter, connectAliasFixture } from "../../../../fixtures/playerAliasGrouped/postgres";
 import { a4ArchiveRestoration, a4PendingOutage } from "../../../../fixtures/playerAliasGrouped/qualificationOracle";
 import { seedAliasNewsReader } from "../../../../fixtures/playerAliasGrouped/seedAliasNewsReader";
+import "lib/sources/aliasReview/switches.server";
+vi.mock("lib/featureSwitches", () => import("lib/sources/aliasReview/switchesFromEnv.testDouble"));
 
 const holder = vi.hoisted(() => ({ db: null as any }));
 vi.mock("lib/supabase/server", () => ({ get default() { return holder.db; } }));

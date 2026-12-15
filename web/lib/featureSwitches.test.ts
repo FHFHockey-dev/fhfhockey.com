@@ -60,9 +60,9 @@ describe("getSwitch", () => {
     responder.mockReturnValue({ data: null, error: null });
     const { getSwitch, SWITCH_CACHE_TTL_MS } = await load();
 
-    await expect(getSwitch("alias.placeholder")).resolves.toEqual({ on: false, payload: null });
+    await expect(getSwitch("alias.grouped")).resolves.toEqual({ on: false, payload: null });
     vi.advanceTimersByTime(SWITCH_CACHE_TTL_MS + 1);
-    await expect(getSwitch("alias.placeholder")).resolves.toMatchObject({ on: false });
+    await expect(getSwitch("alias.grouped")).resolves.toMatchObject({ on: false });
 
     expect(responder).toHaveBeenCalledTimes(2);
     expect(warn).toHaveBeenCalledTimes(1);
@@ -112,22 +112,22 @@ describe("getSwitch", () => {
     responder.mockReturnValue({ data: { value: { on: true } }, error: null });
     const { getSwitch, SWITCH_CACHE_TTL_MS } = await load();
 
-    await expect(getSwitch("alias.placeholder")).resolves.toMatchObject({ on: true });
+    await expect(getSwitch("alias.grouped")).resolves.toMatchObject({ on: true });
     responder.mockReturnValue({ data: { value: { on: false } }, error: null });
     vi.advanceTimersByTime(SWITCH_CACHE_TTL_MS - 1);
-    await expect(getSwitch("alias.placeholder")).resolves.toMatchObject({ on: true });
+    await expect(getSwitch("alias.grouped")).resolves.toMatchObject({ on: true });
     expect(responder).toHaveBeenCalledTimes(1);
 
     vi.advanceTimersByTime(2);
-    await expect(getSwitch("alias.placeholder")).resolves.toMatchObject({ on: false });
+    await expect(getSwitch("alias.grouped")).resolves.toMatchObject({ on: false });
     expect(responder).toHaveBeenCalledTimes(2);
 
     responder.mockReturnValue({ data: { value: { on: true } }, error: null });
     vi.advanceTimersByTime(SWITCH_CACHE_TTL_MS + 1);
-    await expect(getSwitch("alias.placeholder")).resolves.toMatchObject({ on: true });
+    await expect(getSwitch("alias.grouped")).resolves.toMatchObject({ on: true });
     responder.mockReturnValue({ data: null, error: { message: "down" } });
     vi.advanceTimersByTime(SWITCH_CACHE_TTL_MS + 1);
-    await expect(getSwitch("alias.placeholder")).resolves.toMatchObject({ on: false });
+    await expect(getSwitch("alias.grouped")).resolves.toMatchObject({ on: false });
   });
 
   it("shares one read between concurrent callers", async () => {

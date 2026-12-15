@@ -22,6 +22,7 @@ import { readGoalieWarmup, type TweetPlayerEvent } from "lib/sources/tweetPlayer
 import { detectTweetLineContext, type TweetInterpretation } from "lib/sources/tweetInterpretation";
 import { aliasReaderEditionsEnabled, applyNewsAliasEditions, NEWS_CARD_COLUMNS, NEWS_LINK_COLUMNS, NEWS_REVIEW_COLUMNS,
   readAliasReaderEditions, type NewsAliasSubject } from "./sources/aliasReview/readerEditions";
+import { refreshAliasSwitches } from "./sources/aliasReview/flags";
 
 export const NEWS_PAGE_FEED_LIMIT = 150;
 
@@ -1146,6 +1147,7 @@ export async function fetchNewsFeedItems(args: {
   const provenanceByReviewItemId = await fetchReviewProvenance(args.supabase, reviewItemIds,
     gameIds.length > 0 || items.some(item => hasMixedMedicalMoves(item.blurb) || hasLineupAvailabilityText(item.blurb) || hasNumberedPowerPlay(item.blurb)));
 
+  await refreshAliasSwitches();
   const { data: playerRows, error: playerError } = await args.supabase
     .from("news_feed_item_players" as any)
     .select(aliasReaderEditionsEnabled() ? NEWS_LINK_COLUMNS.join(",") : "id, news_item_id, player_id, player_name, team_id, role")

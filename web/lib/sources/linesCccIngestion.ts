@@ -20,6 +20,7 @@ import type { TweetNewsRosterEvidence } from "./tweetNewsRosterEvidence";
 import { normalizeIdentityName, positionGroupSlotRole, resolvePlayerIdentity, type PlayerSlotRole } from "./playerIdentity";
 import { groupedSlotRoster, prospectiveSlotRoster, type PlayerNameAliasRow } from "./playerNameAliases";
 import { qualifyAliasClaim } from "./aliasReview/claim";
+import { groupedAliasReviewEnabled } from "./aliasReview/flags";
 import { identityMentionPresent, interpretTweetUnits, lineupChangeEvents, playerPositionRole, segmentPlayerRow, surnameMentionPresent, tweetPipelineFlags, type TweetInitialsEvidence, type TweetInterpretation } from "./tweetInterpretation";
 import type {
   GameDayTweetsClassification,
@@ -2231,7 +2232,7 @@ function interpretSourceRoster(args: TweetRosterContext & {
     clubFromFullNames = Boolean(team);
   }
   const grouped = !args.nonNhl && dated && args.groupedAliases?.length
-    && process.env.PLAYER_ALIAS_GROUPED_REVIEW_ENABLED === "true" && tweetPipelineFlags().interpretation
+    && groupedAliasReviewEnabled() && tweetPipelineFlags().interpretation
     ? groupedAliasUses(text, args.groupedAliases, dated) : [];
   const groupedTeams = new Set(grouped.map(use => use.teamId));
   if (!team && groupedTeams.size === 1) team = teams.find(club => groupedTeams.has(club.id)) ?? null;

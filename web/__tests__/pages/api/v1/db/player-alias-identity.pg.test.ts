@@ -18,6 +18,8 @@ import handler from "pages/api/v1/db/player-name-aliases";
 import { a1EvidenceCaps } from "../../../../fixtures/playerAliasGrouped/qualificationOracle";
 import { aliasFixtureAdapter, connectAliasFixture } from "../../../../fixtures/playerAliasGrouped/postgres";
 import { seedAliasNewsReader } from "../../../../fixtures/playerAliasGrouped/seedAliasNewsReader";
+import "lib/sources/aliasReview/switches.server";
+vi.mock("lib/featureSwitches", () => import("lib/sources/aliasReview/switchesFromEnv.testDouble"));
 
 const context = vi.hoisted(() => ({ db: null as any }));
 vi.mock("lib/supabase/server", () => ({ get default() { return context.db; } }));

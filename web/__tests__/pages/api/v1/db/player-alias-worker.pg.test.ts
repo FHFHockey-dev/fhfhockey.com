@@ -10,6 +10,8 @@ import handler from "pages/api/v1/db/replay-player-aliases";
 import sendDigest from "pages/api/v1/db/send-player-name-alias-review";
 import { aliasFixtureAdapter, connectAliasFixture } from "../../../../fixtures/playerAliasGrouped/postgres";
 import { seedAliasNewsReader } from "../../../../fixtures/playerAliasGrouped/seedAliasNewsReader";
+import "lib/sources/aliasReview/switches.server";
+vi.mock("lib/featureSwitches", () => import("lib/sources/aliasReview/switchesFromEnv.testDouble"));
 
 const context = vi.hoisted(() => ({ db: null as any }));
 vi.mock("lib/supabase/server", () => ({ get default() { return context.db; } }));

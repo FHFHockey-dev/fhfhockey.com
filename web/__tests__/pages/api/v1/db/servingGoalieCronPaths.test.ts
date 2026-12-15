@@ -25,7 +25,7 @@ const tweet = "2049619999812391371";
 const original = "2049619999812390000";
 const text = "Canadiens Starting Goalie: Jakub Dobes";
 const tableNames = [
-  "cron_job_audit", "line_source_ifttt_events", "lines_ccc_ifttt_events", "line_source_snapshots", "lines_ccc",
+  "cron_job_audit", "feature_switches", "line_source_ifttt_events", "lines_ccc_ifttt_events", "line_source_snapshots", "lines_ccc",
   "teams", "games", "rosters", "players", "fhfh_player_identities", "fhfh_player_identity_aliases",
   "tweet_player_memberships", "lineup_player_name_aliases", "lineup_unresolved_player_names",
   "tweet_pattern_review_items", "news_feed_items", "news_feed_item_players", "tweet_player_events",
@@ -209,7 +209,8 @@ describe("serving goalie cron paths without native credentials", () => {
   it("returns the serving skip from the scheduled alias GET with both pipeline flags absent", async () => {
     const alias = (await import("pages/api/v1/db/replay-player-aliases")).default;
     expect(await invoke(alias, aliasPath)).toMatchObject({ skipped: true });
-    expect(requests.filter(r => r.table !== "cron_job_audit")).toEqual([]);
+    // The route reads its runtime switch (no row: OFF) and nothing else.
+    expect(requests.filter(r => !["cron_job_audit", "feature_switches"].includes(r.table))).toEqual([]);
   });
 
   it.each(["GET", "POST"])("settles a verified relay and its owner-scoped job through the Sunday %s worker", async method => {

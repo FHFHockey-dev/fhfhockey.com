@@ -10,7 +10,8 @@ import { resolvePlayerIdentity, rosterSeasonForDate } from "lib/sources/playerId
 import { easternReportDate } from "lib/sources/projectedLineups";
 import { tweetPublicationFromUrl } from "lib/sources/linesCccIngestion";
 import { iftttIntakePilotConfigured } from "lib/sources/iftttIntakePolicy";
-import { aliasHistoryReviewEnabled, groupedAliasWritesReady } from "lib/sources/aliasReview/flags";
+import { aliasHistoryReviewEnabled, groupedAliasReviewEnabled, groupedAliasWritesReady } from "lib/sources/aliasReview/flags";
+import { loadAliasSwitches } from "lib/sources/aliasReview/switches.server";
 import { validReviewId } from "lib/sources/aliasReview/service";
 
 const auditedReplay = withCronJobAudit(async (req, res) => {
@@ -27,8 +28,13 @@ const auditedReplay = withCronJobAudit(async (req, res) => {
     return res.json(await runAliasDecisionJob(req.supabase));
   }
   if (req.method !== "POST" && req.method !== "GET") return res.status(405).end();
-  if (req.method === "POST" && action !== "legacy_replay" && process.env.PLAYER_ALIAS_GROUPED_REVIEW_ENABLED === "true") {
+  if (req.method === "POST" && action !== "legacy_replay" && groupedAliasReviewEnabled()) {
     return res.json({ skipped: true, reason: "Grouped replay has not cut over", verifiedClears: 0 });
+  }
+  // The Supabase Cron decision worker POSTs {}. With the switch off (rolled back, or unreadable: a failed read is OFF)
+  // it must not fall into the legacy replay, which the Vercel GET already runs. Signed-in administrators keep it.
+  if (req.method === "POST" && action === undefined && !req.adminUserId) {
+    return res.json({ skipped: true, reason: "The grouped alias worker is off", verifiedClears: 0 });
   }
   if (!tweetPipelineFlags().interpretation) return res.json({ skipped: true });
   const { data: jobs, error } = await (req.supabase as any).from("tweet_pipeline_jobs").select("job_key,payload")
@@ -124,6 +130,7 @@ const auditedReplay = withCronJobAudit(async (req, res) => {
 }, { jobName: "/api/v1/db/replay-player-aliases", recordRowMetrics: false, responsePreviewKeys: ["success", "resolved", "skipped", "error"] });
 
 export default adminOnly(async (req, res) => {
+  await loadAliasSwitches();
   const pilotSetting = process.env.PLAYER_ALIAS_PENDING_PILOT_ONLY;
   const pilotOnly = pilotSetting !== undefined && pilotSetting !== "false";
   const pilotAction = req.body?.action === "dispatch_pending_pilot";

@@ -10,6 +10,8 @@ import type { RosterNameEntry, TeamDirectoryEntry } from "./lineupSourceIngestio
 import type { PlayerNameAliasRow } from "./playerNameAliases";
 import { GROUPED_PLAYER_ALIAS_SOURCE, isGroupedAliasSource, normalizeIdentityName, positionGroupSlotRole, positionSlotRole, PROSPECTIVE_PLAYER_ALIAS_SOURCE, rosterSeasonForDate } from "./playerIdentity";
 import { aliasCanonicalBasis, aliasCompactInitial } from "./aliasReview/claim";
+import { groupedAliasReviewEnabled } from "./aliasReview/flags";
+import { loadAliasSwitches } from "./aliasReview/switches.server";
 import { tweetPipelineFlags } from "./tweetInterpretation";
 import { tweetPublicationFromUrl } from "./tweetPublicationTime";
 
@@ -318,7 +320,8 @@ export function createLineSourceRosterContext(supabase: any, teams: TeamDirector
     const report = primaryReport(event, source);
     const { publishedAt } = report;
     const prospectiveAt = prospectivePublication(event, source, report);
-    const rulePublishedAt = process.env.PLAYER_ALIAS_GROUPED_REVIEW_ENABLED === "true" && tweetPipelineFlags().interpretation
+    await loadAliasSwitches();
+    const rulePublishedAt = groupedAliasReviewEnabled() && tweetPipelineFlags().interpretation
       ? groupedAliasPublication(event, source, report) : null;
     const key = JSON.stringify([publishedAt, prospectiveAt?.toString(), ...(rulePublishedAt ? [rulePublishedAt] : [])]);
     const existing = contexts.get(key);
