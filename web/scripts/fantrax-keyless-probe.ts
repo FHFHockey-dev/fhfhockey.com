@@ -10,6 +10,17 @@
  *   1. getLeagueInfo?leagueId=…                 keyless league read; rosterPeriods format; playerInfo field names
  *   2. getTeamRosters?leagueId=…&period=<lowest> keyless roster read; roster field names and status codes
  *   3. getTeamRosters?leagueId=…&period=<next>   is an explicit period honoured? (do the two responses differ?)
+ * --private mode — the same three calls as the default mode, on a PRIVATE league TJ belongs to (one he did not make
+ * public). It answers: does a pasted league ID load a private league keylessly, or only public ones? Each call gets a
+ * verdict (data / refused / empty / unclear) and, when Fantrax refuses, the short error fields it sent (typed ID
+ * scrubbed). It stops after getLeagueInfo unless that call returned data. Reading the result:
+ *   data     200 with teamInfo listing teams (and rosterItems on the roster calls): league-ID loading reaches private
+ *            leagues, so any signed-in FHFH user holding the ID could read that league through the quick path.
+ *   refused  401/403/404, an HTML login page, or a JSON body carrying error/errorCode: private leagues need more than
+ *            the ID (a key or the owner's Secret ID). A refusal cannot tell "private" from a mistyped ID, so copy the
+ *            ID from the league page address and, if possible, run the default mode on a public league first.
+ *   empty    200 with an empty body, no teams or no roster items: treat as private-blocked until shown otherwise.
+ *   unclear  timeout, network error, 429, 5xx or a non-JSON 200: inconclusive; do not retry in a loop.
  * --discovery mode — also tests today's Account path; TJ types his Secret ID (Fantrax → User Profile) at a no-echo
  * prompt in his own terminal:
  *   1. getLeagues?userSecretId=…   2. getLeagueInfo for the league he picks   3. getTeamRosters for the lowest period
@@ -19,7 +30,7 @@
  * short enum codes only; ids, names and amounts are replaced.
  *
  * Run (only after TJ's yes), from web/:
- *   FANTRAX_PROBE_APPROVED=yes npx ts-node --transpile-only --compiler-options '{"module":"commonjs","moduleResolution":"node"}' scripts/fantrax-keyless-probe.ts [--discovery]
+ *   FANTRAX_PROBE_APPROVED=yes npx ts-node --transpile-only --compiler-options '{"module":"commonjs","moduleResolution":"node"}' scripts/fantrax-keyless-probe.ts [--private | --discovery]
  */
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -37,10 +48,14 @@ const ENUM_VALUE = /^[A-Za-z_+]{1,24}(?:[,/][A-Za-z_+]{1,24})*$/;
 const DATE_LIKE = /^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$|^[A-Z][a-z]{2} \d{1,2}, \d{4}$/;
 const ID_KEYED = new Set(["rosters", "teaminfo", "playerinfo", "leagues"]);
 
+const ERROR_KEYS = /^(error|errors|errorcode|code|message|msg|reason|description|status)$/i;
+
 type Shape = string | { [key: string]: Shape } | Shape[];
+export type LeagueReadVerdict = "data" | "refused" | "empty" | "unclear";
 export type ProbeCall = {
   endpoint: string; status: number | "timeout" | "network" | "stopped"; contentType: string | null; ms: number;
-  edgeBlocked?: boolean; mentionsApiKey?: boolean; shape?: Shape; enums?: Record<string, string[]>; notes?: string[];
+  edgeBlocked?: boolean; mentionsApiKey?: boolean; htmlLogin?: boolean; errorFields?: Record<string, string>;
+  verdict?: LeagueReadVerdict; shape?: Shape; enums?: Record<string, string[]>; notes?: string[];
 };
 
 /** Field names and value types only. Keys of known id-keyed maps, or with digits, become "<id>"; strings become their kind. */
@@ -69,6 +84,46 @@ export function collectEnums(value: unknown, into: Record<string, Set<string>> =
     }
   }
   return into;
+}
+
+/** Typed values (league ID, Secret ID) become placeholders; emails and long numbers are dropped; text is cut short. */
+export function scrubText(text: string, typed: string[]) {
+  let out = text;
+  for (const value of typed) if (value.length >= 4) out = out.split(value).join("<typed>");
+  return out.replace(/[^\s@"']+@[^\s@"']+/g, "<email>").replace(/\d{5,}/g, "<n>").replace(/\s+/g, " ").trim().slice(0, 160);
+}
+
+/** What a refusal said: top-level error-like fields only (error, code, message, …), scrubbed. Never the whole body. */
+export function errorFields(payload: unknown, text: string, typed: string[]): Record<string, string> | undefined {
+  const root = payload && typeof payload === "object" && !Array.isArray(payload) ? (payload as Record<string, unknown>) : null;
+  if (!root) {
+    const title = /<title[^>]*>([^<]*)<\/title>/i.exec(text)?.[1];
+    return title ? { htmlTitle: scrubText(title, typed) } : text.trim() && !/<[a-z!]/i.test(text) ? { body: scrubText(text, typed) } : undefined;
+  }
+  const fields = Object.entries(root).flatMap(([key, value]) => {
+    if (!ERROR_KEYS.test(key)) return [];
+    const flat = Array.isArray(value) ? value.slice(0, 3).filter((item) => typeof item === "string").join("; ") : value;
+    return ["string", "number", "boolean"].includes(typeof flat) ? [[key, scrubText(String(flat), typed)] as const] : [];
+  });
+  return fields.length ? Object.fromEntries(fields) : undefined;
+}
+
+/** Did a keyless read return league data, a refusal, an empty answer, or nothing conclusive? */
+export function leagueReadVerdict(result: Pick<ProbeCall, "status" | "htmlLogin">, payload: unknown): LeagueReadVerdict {
+  if (typeof result.status !== "number") return "unclear";
+  if (result.htmlLogin || [401, 403, 404].includes(result.status)) return "refused";
+  if (result.status !== 200) return "unclear";
+  if (payload === null || payload === undefined || payload === "") return "empty";
+  if (typeof payload !== "object") return "unclear";
+  if (Array.isArray(payload)) return payload.length ? "unclear" : "empty";
+  const root = payload as Record<string, unknown>;
+  if (["error", "errors", "errorCode"].some((key) => root[key])) return "refused";
+  const map = (value: unknown) => (value && typeof value === "object" && !Array.isArray(value) ? Object.values(value as Record<string, unknown>) : null);
+  const teams = map(root.teamInfo);
+  if (teams) return teams.length ? "data" : "empty";
+  const rosters = map(root.rosters);
+  if (rosters) return rosters.some((team) => Array.isArray((team as Record<string, unknown> | null)?.rosterItems) && ((team as Record<string, unknown>).rosterItems as unknown[]).length) ? "data" : "empty";
+  return Object.keys(root).length ? "unclear" : "empty";
 }
 
 /** No-echo line editing for raw-mode input: Enter ends, Ctrl-C aborts, Backspace deletes; pasted chunks append. */
@@ -115,12 +170,15 @@ async function call(endpoint: string, params: Record<string, string>): Promise<{
     const response = await fetch(url, { method: "GET", headers: { accept: "application/json" }, signal: controller.signal });
     const text = await response.text();
     const result: ProbeCall = { endpoint, status: response.status, contentType: response.headers.get("content-type"), ms: Date.now() - started,
-      edgeBlocked: /error code:?\s*1010|access denied/i.test(text), mentionsApiKey: /api ?key/i.test(text) };
+      edgeBlocked: /error code:?\s*1010|access denied/i.test(text), mentionsApiKey: /api ?key/i.test(text),
+      htmlLogin: /<html/i.test(text) && /log ?in|sign ?in/i.test(text) };
     let payload: unknown = null;
-    try { payload = JSON.parse(text); } catch { result.notes = ["body is not JSON"]; }
+    try { payload = JSON.parse(text); } catch { result.notes = [text.trim() ? "body is not JSON" : "body is empty"]; }
+    if (endpoint !== "getLeagues") result.verdict = leagueReadVerdict(result, payload);
+    if (result.status !== 200 || (result.verdict && result.verdict !== "data")) result.errorFields = errorFields(payload, text, Object.values(params));
     return { result, payload };
   } catch (error) {
-    return { result: { endpoint, status: error instanceof Error && error.name === "AbortError" ? "timeout" : "network", contentType: null, ms: Date.now() - started }, payload: null };
+    return { result: { endpoint, status: error instanceof Error && error.name === "AbortError" ? "timeout" : "network", contentType: null, ms: Date.now() - started, verdict: "unclear" }, payload: null };
   } finally { clearTimeout(timer); }
 }
 
@@ -137,12 +195,15 @@ export function lowestPeriods(info: unknown): number[] {
 async function main(argv: string[]) {
   if (process.env.FANTRAX_PROBE_APPROVED !== "yes") throw new Error("Not approved. This probe runs only after TJ's yes (FANTRAX_PROBE_APPROVED=yes). No request was made.");
   const discovery = argv.includes("--discovery");
+  const privateLeague = !discovery && argv.includes("--private");
   const calls: ProbeCall[] = [];
   const save = () => {
     const dir = join(homedir(), "fhfh-fantrax-probe");
     mkdirSync(dir, { recursive: true });
     const path = join(dir, `keyless-probe-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
-    writeFileSync(path, JSON.stringify({ probe: "fantrax-keyless", mode: discovery ? "discovery" : "league",
+    const leagueVerdict = calls.find((row) => row.endpoint === "getLeagueInfo")?.verdict ?? "unclear";
+    console.log(`League read verdict: ${leagueVerdict}`);
+    writeFileSync(path, JSON.stringify({ probe: "fantrax-keyless", mode: discovery ? "discovery" : privateLeague ? "private-league" : "league", leagueVerdict,
       request: "as e8479bd68: GET, accept only, no apiKey, no explicit User-Agent", calls }, null, 2));
     console.log(`Redacted receipt: ${path}`);
   };
@@ -164,13 +225,14 @@ async function main(argv: string[]) {
     leagueId = pick.externalLeagueKey;
     await wait();
   } else {
-    leagueId = await prompt("Fantrax league ID (from your league page address; never saved): ");
+    leagueId = await prompt(`Fantrax ${privateLeague ? "PRIVATE " : ""}league ID (from your league page address; never saved): `);
     if (!/^[A-Za-z0-9]{4,40}$/.test(leagueId)) throw new Error("That doesn't look like a Fantrax league ID. No request was made.");
   }
 
   const info = await call("getLeagueInfo", { leagueId });
   calls.push({ ...info.result, shape: summarizeShape(info.payload), enums: enumsOf(info.payload) });
-  if (!ok(info.result)) return save();
+  // A refusal or an empty answer is the result: stop at one call.
+  if (!ok(info.result) || info.result.verdict !== "data") return save();
   const periods = lowestPeriods(info.payload);
   if (!periods.length) return stop("no numbered rosterPeriods in getLeagueInfo");
 

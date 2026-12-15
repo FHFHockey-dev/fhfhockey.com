@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { applyKeys, collectEnums, lowestPeriods, summarizeShape } from "./fantrax-keyless-probe";
+import { applyKeys, collectEnums, errorFields, leagueReadVerdict, lowestPeriods, scrubText, summarizeShape } from "./fantrax-keyless-probe";
 
 // SYNTHETIC payloads. Every id and name below is made up; the test proves none survives into the saved receipt.
 const SECRETS = ["synleague01", "teamalpha", "teambeta", "Alpha Skaters", "Beta Blades", "Synthetic League", "playerone", "p2x9", "Doe, Jane", "8888888"];
@@ -30,5 +30,32 @@ describe("Fantrax keyless probe redaction", () => {
   it("picks the two lowest-numbered roster periods without date arithmetic", () => {
     expect(lowestPeriods({ rosterPeriods: [{ number: 7 }, { number: 2 }, { number: "1" }, { number: "x" }] })).toEqual([1, 2]);
     expect(lowestPeriods({})).toEqual([]);
+  });
+
+  it("classifies a private-league read: data, refused, empty or unclear", () => {
+    const at = (status: number | "timeout" | "network", htmlLogin = false) => ({ status, htmlLogin });
+    expect(leagueReadVerdict(at(200), info)).toBe("data");
+    expect(leagueReadVerdict(at(200), rosters)).toBe("data");
+    for (const status of [401, 403, 404]) expect(leagueReadVerdict(at(status), null)).toBe("refused");
+    expect(leagueReadVerdict(at(200, true), null)).toBe("refused");
+    expect(leagueReadVerdict(at(200), { error: "League is private" })).toBe("refused");
+    expect(leagueReadVerdict(at(200), { errorCode: 7 })).toBe("refused");
+    expect(leagueReadVerdict(at(200), { ...info, teamInfo: {} })).toBe("empty");
+    expect(leagueReadVerdict(at(200), { period: 6, rosters: { teamalpha: { rosterItems: [] } } })).toBe("empty");
+    expect(leagueReadVerdict(at(200), {})).toBe("empty");
+    expect(leagueReadVerdict(at(200), null)).toBe("empty");
+    for (const status of [429, 500, "timeout", "network"] as const) expect(leagueReadVerdict(at(status), info)).toBe("unclear");
+    expect(leagueReadVerdict(at(200), { somethingElse: 1 })).toBe("unclear");
+  });
+
+  it("keeps only short, scrubbed error fields from a refusal, never the typed ID or other body text", () => {
+    const body = { error: "League synleague01 is private; contact owner@example.com", code: 4031234567, leagueName: "Synthetic League", teams: ["Alpha Skaters"] };
+    const fields = errorFields(body, JSON.stringify(body), ["synleague01"]);
+    expect(fields).toEqual({ error: "League <typed> is private; contact <email>", code: "<n>" });
+    const html = "<html><head><title>Log in to synleague01</title></head><body>Alpha Skaters</body></html>";
+    expect(errorFields(null, html, ["synleague01"])).toEqual({ htmlTitle: "Log in to <typed>" });
+    expect(errorFields(null, "", [])).toBeUndefined();
+    expect(scrubText("x".repeat(300), []).length).toBe(160);
+    for (const secret of SECRETS) expect(JSON.stringify([fields, errorFields(null, html, ["synleague01"])])).not.toContain(secret);
   });
 });
