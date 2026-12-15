@@ -2310,19 +2310,23 @@ describe("RosterScheduleOptimizer workspace", () => {
     const input = await screen.findByLabelText("Fantrax roster file (CSV)") as HTMLInputElement;
     await waitFor(() => expect(input.disabled).toBe(false));
     const file = (text: string) => new File([text], "roster.csv", { type: "text/csv" });
-    await act(async () => { fireEvent.change(input, { target: { files: [file("Pos,Player,Team,Eligible,Status\nC,Alpha Center,CAR,C,Act")] } }); });
-    expect((await screen.findByText(/Unrecognized columns: Status\. Nothing was added\./)).getAttribute("role")).toBe("alert");
-    await act(async () => { fireEvent.change(input, { target: { files: [file("Pos,Player,Team,Eligible,Salary\nSKT,\"Center, Alpha\",CAR,\"C,LW\",5000000\nMin,Prospect Nobody,ZZZ,C,1")] } }); });
+    const header = '"ID","Pos","Player","Team","Eligible","Status","Opponent","Fantasy Points","Average Fantasy Points per Game","GP","G","A","SOG","PPP","Hit","Blk"';
+    const row = (pos: string, name: string, team: string, eligible: string, status: string) => `"*syn*","${pos}","${name}","${team}","${eligible}","${status}","@ZZZ","5000000","1","1","1","1","1","1","1","1"`;
+    await act(async () => { fireEvent.change(input, { target: { files: [file(['"","Skaters"', header, row("C", "Alpha Center", "CAR", "C", "Taxi")].join("\n"))] } }); });
+    expect((await screen.findByText(/status "Taxi", which FHFH doesn't read yet\. Nothing was added\./)).getAttribute("role")).toBe("alert");
+    await act(async () => { fireEvent.change(input, { target: { files: [file(['"","Skaters"', header, row("Skt", "Alpha Center", "CAR", "C,LW", "Act"),
+      row("C", "Prospect Nobody", "ZZZ", "C", "Min"), '"","","","","","","","9","","2","","","","","",""'].join("\n"))] } }); });
     const review = within(await screen.findByRole("group", { name: "Fantrax file review" }));
     expect(review.getByText("2 players: 1 matched, 0 need a match, 1 not found. Slots are this period's lineup spots, not positions.")).toBeTruthy();
     expect(review.getByText("Alpha Center · CAR · slot SKT · eligible C/LW · active")).toBeTruthy();
+    expect(review.getByText(/Skipped line 5 \(no player status\)\. Not used: ID, Opponent, Fantasy Points/)).toBeTruthy();
     fireEvent.click(review.getByRole("checkbox", { name: "Positions in this file match my league" }));
     fireEvent.click(review.getByRole("button", { name: "Add to League A" }));
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!)).toMatchObject({
       roster: [{ playerId: "fhfh:1", position: "active" }], unresolvedNames: ["Prospect Nobody"] }));
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).manualPlayers[0]).toMatchObject({ eligiblePositions: ["C", "LW"], eligibilityVerified: true });
     expect(window.localStorage.getItem(activeKey())).not.toContain("5000000");
-    await act(async () => { fireEvent.change(screen.getByLabelText("Fantrax roster file (CSV)"), { target: { files: [file("Pos,Player,Team,Eligible\nC,Alpha Center,CAR,C")] } }); });
+    await act(async () => { fireEvent.change(screen.getByLabelText("Fantrax roster file (CSV)"), { target: { files: [file(['"","Skaters"', header, row("C", "Alpha Center", "CAR", "C", "Act")].join("\n"))] } }); });
     const again = within(await screen.findByRole("group", { name: "Fantrax file review" }));
     expect((again.getByRole("button", { name: "Add to League A" }) as HTMLButtonElement).disabled).toBe(true);
     expect(again.getByText(/This roster already holds 1 player\. Remove them from My roster before importing a file; renaming the league keeps them\./)).toBeTruthy();

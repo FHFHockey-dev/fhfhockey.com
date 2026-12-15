@@ -5,23 +5,28 @@ import { normalizeName } from "lib/integrations/fantrax/playerIdentity";
 import type { PlanningPlayer, PlanningWorkspace, RosterEntry } from "./planningTypes";
 
 /**
- * Native Fantrax roster CSV import for a Manual roster. UNQUALIFIED: Fantrax documents no roster export format, so
- * the header set below is FHFH's documented contract, not a verified copy of Fantrax's file. A file with any other
- * column fails visibly; widening the set needs one real header row (no player data) from a Fantrax export.
- *   Pos       required  the lineup slot this period: C, LW, RW, D, G, F, W, SKT, Util, or Res / BN / IR / IR+ / Min
- *   Player    required  "First Last" or "Last, First"
- *   Team      required  NHL team abbreviation; "(N/A)" or "FA" for none
- *   Eligible  required  league eligibility, e.g. "RW,D" or "C/LW" (C, LW, RW, D, G only)
- *   ID, Age, Opponent, Salary, Contract   optional, read for nothing (salary and contract are never kept)
+ * Native Fantrax roster CSV import for a Manual roster, read against the structure of a real Fantrax roster export
+ * (structure only, seen 2026-12-15 from one draft-only league; Chef #146):
+ *   `"","Skaters"` section line, a header row, player rows, a totals row with blank Pos/Status/Eligible;
+ *   then `"","Goalies"`, its own header row (different stat columns), rows and a totals row.
+ * Columns read (each header block must have all of them):
+ *   Player    "First Last" (or "Last, First")
+ *   Team      NHL team abbreviation; "(N/A)" or "FA" for none
+ *   Eligible  league eligibility, a comma list such as "LW,RW" (C, LW, RW, D, G only)
+ *   Status    Act / BN (seen); Res, IR, IR+, Min also read. Any other value fails the file.
+ *   Pos       for an Act row, the lineup slot (C, LW, RW, D, G, F, W, Skt, Util; any case);
+ *             for a reserve row, a position — so the slot comes from Status and Pos together.
+ * Every other column (ID, Opponent and the league's stat columns, which vary with its scoring) is ignored and listed.
  */
-export const FANTRAX_ROSTER_CSV_REQUIRED = ["Pos", "Player", "Team", "Eligible"] as const;
-export const FANTRAX_ROSTER_CSV_IGNORED = ["ID", "Age", "Opponent", "Salary", "Contract"] as const;
+export const FANTRAX_ROSTER_CSV_REQUIRED = ["Pos", "Player", "Team", "Eligible", "Status"] as const;
 export const FANTRAX_ROSTER_CSV_MAX_BYTES = 256_000;
 const MAX_ROWS = 80;
 const POSITIONS = new Set(["C", "LW", "RW", "D", "G"]);
-// Every slot code must be known: an unknown one (NA, INJ, TAXI…) fails the file instead of defaulting to active.
-const SLOT_STATUS: Record<string, RosterEntry["position"]> = { C: "active", LW: "active", RW: "active", D: "active", G: "active",
-  F: "active", W: "active", SKT: "active", UTIL: "active", RES: "bench", BN: "bench", BENCH: "bench", IR: "IR", "IR+": "IR+", MIN: "NA", MINORS: "NA" };
+const ACTIVE_SLOTS = new Set(["C", "LW", "RW", "D", "G", "F", "W", "SKT", "UTIL"]);
+const SECTIONS = new Set(["SKATERS", "GOALIES"]);
+// Every status code must be known: an unknown one (NA, INJ, TAXI…) fails the file instead of defaulting to active.
+const STATUS: Record<string, RosterEntry["position"]> = { ACT: "active", ACTIVE: "active", BN: "bench", BENCH: "bench",
+  RES: "bench", RESERVE: "bench", IR: "IR", "IR+": "IR+", MIN: "NA", MINORS: "NA" };
 
 export type FantraxCsvMatch =
   | { kind: "matched"; player: PlanningPlayer }
@@ -37,7 +42,9 @@ export type FantraxCsvRow = {
   eligiblePositions: string[];
   match: FantraxCsvMatch;
 };
-export type FantraxCsvResult = { ok: true; rows: FantraxCsvRow[] } | { ok: false; error: string };
+export type FantraxCsvResult =
+  | { ok: true; rows: FantraxCsvRow[]; ignoredColumns: string[]; skippedLines: number[] }
+  | { ok: false; error: string };
 
 function displayName(raw: string) {
   const parts = raw.split(",");
@@ -56,47 +63,70 @@ function match(name: string, team: string | null, eligible: string[], catalog: r
   return { kind: "matched", player };
 }
 
-/** Parses a Fantrax roster CSV against the documented header set and matches each row to the FHFH player list. */
+/** Parses a Fantrax roster CSV export and matches each player row to the FHFH player list. Nothing partial: any
+ * unreadable line fails the whole file. */
 export function parseFantraxRosterCsv(content: string, catalog: readonly PlanningPlayer[]): FantraxCsvResult {
   if (content.length > FANTRAX_ROSTER_CSV_MAX_BYTES) return { ok: false, error: "This file is too large for one roster." };
-  const parsed = Papa.parse<string[]>(content.replace(/^﻿/, ""), { delimiter: ",", skipEmptyLines: "greedy" });
+  const parsed = Papa.parse<string[]>(content.replace(/^\uFEFF/, ""), { delimiter: ",", skipEmptyLines: false });
   if (parsed.errors.length) return { ok: false, error: `This file isn't valid CSV (line ${(parsed.errors[0].row ?? 0) + 1}).` };
-  const [header, ...body] = parsed.data;
-  if (!header) return { ok: false, error: "This file is empty." };
-  const columns = header.map((cell) => cell.trim());
-  const known = new Set<string>([...FANTRAX_ROSTER_CSV_REQUIRED, ...FANTRAX_ROSTER_CSV_IGNORED]);
-  const unknown = columns.filter((column) => !known.has(column));
-  const missing = FANTRAX_ROSTER_CSV_REQUIRED.filter((column) => !columns.includes(column));
-  if (unknown.length || missing.length || new Set(columns).size !== columns.length) {
-    return { ok: false, error: `This isn't the Fantrax roster file FHFH reads yet.${missing.length ? ` Missing: ${missing.join(", ")}.` : ""}${unknown.length ? ` Unrecognized columns: ${unknown.join(", ")}.` : ""} Nothing was added.` };
-  }
-  const at = (row: string[], column: string) => (row[columns.indexOf(column)] ?? "").trim();
+  const fail = (error: string): FantraxCsvResult => ({ ok: false, error: `${error} Nothing was added.` });
   const rows: FantraxCsvRow[] = [];
+  const ignored = new Set<string>();
+  const skippedLines: number[] = [];
   const seen = new Set<string>();
-  for (const [index, cells] of body.entries()) {
-    const line = index + 2;
-    if (cells.map((cell) => cell.trim()).join("\0") === columns.join("\0")) continue; // a repeated header row
-    if (cells.length !== columns.length) return { ok: false, error: `Line ${line} has ${cells.length} cells; the header has ${columns.length}. Nothing was added.` };
-    const name = displayName(at(cells, "Player"));
-    const slot = at(cells, "Pos");
-    const teamCell = at(cells, "Team").toUpperCase();
-    const eligiblePositions = [...new Set(at(cells, "Eligible").toUpperCase().split(/[,/]/).map((value) => value.trim()).filter(Boolean))];
-    if (!name) return { ok: false, error: `Line ${line} has no player name. Nothing was added.` };
-    const status = SLOT_STATUS[slot.toUpperCase()];
-    if (!status) return { ok: false, error: `Line ${line} (${name}) is in lineup slot "${slot}", which FHFH doesn't read yet. Nothing was added.` };
-    if (!eligiblePositions.length || eligiblePositions.some((position) => !POSITIONS.has(position))) {
-      return { ok: false, error: `Line ${line} (${name}) lists positions FHFH can't read: "${at(cells, "Eligible")}". Nothing was added.` };
+  let columns: string[] | null = null;
+  let section: string | null = null;
+  let expectHeader = true;
+  for (const [index, raw] of parsed.data.entries()) {
+    const line = index + 1;
+    const cells = raw.map((cell) => cell.trim());
+    if (cells.every((cell) => !cell)) continue;
+    // A section line: an empty first cell and one label, e.g. "","Skaters". A header row must follow it.
+    if (!cells[0] && cells.slice(2).every((cell) => !cell) && cells[1] && !cells.includes("Player")) {
+      if (!SECTIONS.has(cells[1].toUpperCase())) return fail(`Line ${line} starts a section "${cells[1]}" that FHFH doesn't read yet.`);
+      section = cells[1]; expectHeader = true; continue;
     }
-    if (teamCell && teamCell !== "(N/A)" && teamCell !== "FA" && !/^[A-Z]{2,3}$/.test(teamCell)) return { ok: false, error: `Line ${line} (${name}) has an unreadable team "${teamCell}". Nothing was added.` };
+    if (expectHeader || cells.includes("Player")) {
+      const missing = FANTRAX_ROSTER_CSV_REQUIRED.filter((column) => !cells.includes(column));
+      if (missing.length) return fail(`This isn't the Fantrax roster file FHFH reads: line ${line} is missing ${missing.join(", ")}.`);
+      if (new Set(cells).size !== cells.length) return fail(`Line ${line} repeats a column name.`);
+      columns = cells; expectHeader = false;
+      cells.filter((column) => !(FANTRAX_ROSTER_CSV_REQUIRED as readonly string[]).includes(column) && column).forEach((column) => ignored.add(column));
+      continue;
+    }
+    const header = columns!;
+    const at = (column: string) => cells[header.indexOf(column)] ?? "";
+    const statusCell = at("Status"), posCell = at("Pos"), eligibleCell = at("Eligible");
+    // A totals (or empty) row: no status, slot or eligibility. Skipped, and listed in the review.
+    if (!statusCell && !posCell && !eligibleCell) { skippedLines.push(line); continue; }
+    if (cells.length !== header.length) return fail(`Line ${line} has ${cells.length} cells; its header has ${header.length}.`);
+    const name = displayName(at("Player"));
+    if (!name) return fail(`Line ${line} has no player name.`);
+    const status = STATUS[statusCell.toUpperCase()];
+    if (!status) return fail(`Line ${line} (${name}) has status "${statusCell}", which FHFH doesn't read yet.`);
+    const pos = posCell.toUpperCase();
+    if (status === "active" ? !ACTIVE_SLOTS.has(pos) : !POSITIONS.has(pos) && !ACTIVE_SLOTS.has(pos) && STATUS[pos] === undefined) {
+      return fail(`Line ${line} (${name}) is in lineup slot "${posCell}", which FHFH doesn't read yet.`);
+    }
+    const eligiblePositions = [...new Set(eligibleCell.toUpperCase().split(/[,/]/).map((value) => value.trim()).filter(Boolean))];
+    if (!eligiblePositions.length || eligiblePositions.some((position) => !POSITIONS.has(position))) {
+      return fail(`Line ${line} (${name}) lists positions FHFH can't read: "${eligibleCell}".`);
+    }
+    if (section && (section.toUpperCase() === "GOALIES") !== eligiblePositions.includes("G")) return fail(`Line ${line} (${name}) is listed under ${section} with positions ${eligibleCell}.`);
+    const teamCell = at("Team").toUpperCase();
+    if (teamCell && teamCell !== "(N/A)" && teamCell !== "FA" && !/^[A-Z]{2,3}$/.test(teamCell)) return fail(`Line ${line} (${name}) has an unreadable team "${teamCell}".`);
     const team = !teamCell || teamCell === "(N/A)" || teamCell === "FA" ? null : teamCell;
     const key = `${normalizeName(name)}\0${team ?? ""}`;
-    if (seen.has(key)) return { ok: false, error: `${name} appears twice. Nothing was added.` };
+    if (seen.has(key)) return fail(`${name} appears twice.`);
     seen.add(key);
+    // An active row's Pos is its lineup slot; a reserve row's slot is its status (its Pos is only a position).
+    const slot = status === "active" ? pos : statusCell.toUpperCase();
     rows.push({ line, name, team, slot, status, eligiblePositions, match: match(name, team, eligiblePositions, catalog) });
-    if (rows.length > MAX_ROWS) return { ok: false, error: `This file has more than ${MAX_ROWS} players; export one team's roster. Nothing was added.` };
+    if (rows.length > MAX_ROWS) return fail(`This file has more than ${MAX_ROWS} players; export one team's roster.`);
   }
-  if (!rows.length) return { ok: false, error: "This file has no players. Nothing was added." };
-  return { ok: true, rows };
+  if (!columns) return fail("This isn't the Fantrax roster file FHFH reads: no header row with Pos, Player, Team, Eligible and Status.");
+  if (!rows.length) return fail("This file has no players.");
+  return { ok: true, rows, ignoredColumns: [...ignored], skippedLines };
 }
 
 /** Why the file can't go into this roster yet, or null. A Manual roster must be named and empty: a file never appends
