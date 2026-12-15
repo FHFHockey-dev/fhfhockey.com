@@ -6,6 +6,7 @@ import {
   getFantraxLeagueInfo,
   getFantraxLeagues,
   getFantraxPlayerIds,
+  getFantraxTeamRosters,
 } from "./client";
 
 function jsonResponse(payload: unknown, status = 200, headers?: HeadersInit) {
@@ -29,6 +30,27 @@ describe("Fantrax FXEA client", () => {
     expect(String(url)).toBe("https://www.fantrax.com/fxea/general/getDraftResults?leagueId=league-1");
     expect(init?.method).toBe("GET");
     expect(String(url)).not.toContain("userSecretId");
+  });
+
+  // Fantrax API v1.8: every request needs a User-Agent; the key goes in a JSON POST body, never in the URL.
+  it("identifies itself and keeps a configured API key out of the URL", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse({ rosters: {} }));
+    await getFantraxTeamRosters("league-1", 7, { fetchImpl, maxAttempts: 1, apiKey: null });
+    let [url, init] = fetchImpl.mock.calls[0];
+    expect(String(url)).toBe("https://www.fantrax.com/fxea/general/getTeamRosters?leagueId=league-1&period=7");
+    expect(init?.method).toBe("GET");
+    expect(new Headers(init?.headers).get("user-agent")).toMatch(/^FHFHockey\//);
+    await getFantraxTeamRosters("league-1", 7, { fetchImpl, maxAttempts: 1, apiKey: "synthetic-key" });
+    [url, init] = fetchImpl.mock.calls[1];
+    expect(String(url)).toBe("https://www.fantrax.com/fxea/general/getTeamRosters");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({ leagueId: "league-1", period: 7, apiKey: "synthetic-key" });
+    expect(new Headers(init?.headers).get("user-agent")).toMatch(/^FHFHockey\//);
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    fetchImpl.mockResolvedValueOnce(jsonResponse({ teams: [] }));
+    await expect(getFantraxTeamRosters("league-1", 7, { fetchImpl, maxAttempts: 1, apiKey: "synthetic-key" })).rejects.toMatchObject({ code: "FANTRAX_SCHEMA_MISMATCH" });
+    expect(JSON.stringify([info.mock.calls, warn.mock.calls])).not.toContain("synthetic-key");
   });
 
   it("reads the official NHL player ID catalog without a user credential", async () => {

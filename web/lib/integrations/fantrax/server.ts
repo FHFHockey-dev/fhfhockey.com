@@ -126,7 +126,7 @@ function validateAccountLabel(value: unknown) {
   return label;
 }
 
-function mappedError(error: unknown): FantraxIntegrationError {
+export function mappedError(error: unknown): FantraxIntegrationError {
   if (error instanceof FantraxIntegrationError) return error;
   if (error instanceof FantraxApiError) {
     return new FantraxIntegrationError(
@@ -412,7 +412,7 @@ export async function linkFantraxAccount(args: {
   }
 }
 
-async function loadFantraxSecret(
+export async function loadFantraxSecret(
   client: DbClient,
   userId: string,
   connectedAccountId: string,

@@ -3,6 +3,13 @@ import { z } from "zod";
 const FANTRAX_BASE_URL = "https://www.fantrax.com/fxea/general";
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
 const MAX_INLINE_RETRY_DELAY_MS = 30_000;
+// Fantrax API v1.8 rejects a request without a User-Agent at its edge (HTTP 403, error 1010).
+const FANTRAX_USER_AGENT = "FHFHockey/1.0 (+https://fhfhockey.com)";
+
+/** The Fantrax-issued API key, when one is configured. v1.8 requires it on every call; FHFH holds none yet. */
+export function fantraxApiKey(env: Readonly<Record<string, string | undefined>> = process.env) {
+  return env.FANTRAX_API_KEY?.trim() || null;
+}
 
 const leaguesResponseSchema = z.union([
   z.record(z.unknown()),
@@ -46,6 +53,9 @@ const playerIdsResponseSchema = z.record(z.object({
   position: z.string(),
 }).passthrough());
 
+// getTeamRosters' fields are not documented (v1.8 says only "statuses, positions"); the shape is checked in rosterRead.ts.
+const teamRostersResponseSchema = z.object({ rosters: z.record(z.unknown()) }).passthrough();
+
 const adpResponseSchema = z.array(z.object({
   id: z.string(), name: z.string(), pos: z.string(), ADP: z.number().finite().nullable(),
 }).passthrough());
@@ -53,7 +63,7 @@ const adpResponseSchema = z.array(z.object({
 export type FantraxPlayerInfo = z.infer<typeof playerIdsResponseSchema>[string];
 export type FantraxAdpRow = z.infer<typeof adpResponseSchema>[number];
 
-export type FantraxEndpoint = "getLeagues" | "getLeagueInfo" | "getDraftResults" | "getPlayerIds" | "getAdp";
+export type FantraxEndpoint = "getLeagues" | "getLeagueInfo" | "getDraftResults" | "getPlayerIds" | "getAdp" | "getTeamRosters";
 
 export class FantraxApiError extends Error {
   constructor(
@@ -107,7 +117,9 @@ function parseResponse(endpoint: FantraxEndpoint, payload: unknown): unknown {
           ? draftResultsResponseSchema.safeParse(payload)
           : endpoint === "getAdp"
             ? adpResponseSchema.safeParse(payload)
-            : playerIdsResponseSchema.safeParse(payload);
+            : endpoint === "getTeamRosters"
+              ? teamRostersResponseSchema.safeParse(payload)
+              : playerIdsResponseSchema.safeParse(payload);
   if (!parsed.success) {
     throw new FantraxApiError(
       "Fantrax returned an unsupported response shape.",
@@ -120,15 +132,17 @@ function parseResponse(endpoint: FantraxEndpoint, payload: unknown): unknown {
 
 export async function fantraxGet(
   endpoint: FantraxEndpoint,
-  params: Record<string, string>,
+  params: Record<string, string | number | boolean>,
   options: {
     fetchImpl?: FetchLike;
     timeoutMs?: number;
     maxAttempts?: number;
     sleep?: (ms: number) => Promise<void>;
+    apiKey?: string | null;
   } = {},
 ) {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const apiKey = options.apiKey === undefined ? fantraxApiKey() : options.apiKey;
   const timeoutMs = options.timeoutMs ?? 10_000;
   const maxAttempts = options.maxAttempts ?? 3;
   const sleep = options.sleep ?? wait;
@@ -140,12 +154,18 @@ export async function fantraxGet(
     let upstreamStatus: number | "network" = "network";
     try {
       const url = new URL(`${FANTRAX_BASE_URL}/${endpoint}`);
-      Object.entries(params).forEach(([key, value]) =>
-        url.searchParams.set(key, value),
+      // With a key, parameters travel in a JSON POST body (documented as equivalent), so the key never sits in a URL.
+      if (!apiKey) Object.entries(params).forEach(([key, value]) =>
+        url.searchParams.set(key, String(value)),
       );
-      const response = await fetchImpl(url, {
+      const response = await fetchImpl(url, apiKey ? {
+        method: "POST",
+        headers: { accept: "application/json", "content-type": "application/json", "user-agent": FANTRAX_USER_AGENT },
+        body: JSON.stringify({ ...params, apiKey }),
+        signal: controller.signal,
+      } : {
         method: "GET",
-        headers: { accept: "application/json" },
+        headers: { accept: "application/json", "user-agent": FANTRAX_USER_AGENT },
         signal: controller.signal,
       });
       upstreamStatus = response.status;
@@ -267,8 +287,19 @@ export function getFantraxLeagues(secretId: string, options?: Parameters<typeof 
 export function getFantraxLeagueInfo(
   leagueId: string,
   options?: Parameters<typeof fantraxGet>[2],
+  query: { excludePlayerInfo?: boolean } = {},
 ) {
-  return fantraxGet("getLeagueInfo", { leagueId }, options);
+  return fantraxGet("getLeagueInfo", { leagueId, ...(query.excludePlayerInfo ? { excludePlayerInfo: true } : {}) }, options);
+}
+
+/** All teams' rosters for one lineup period. `period` is required here: Fantrax's default (the upcoming/current period,
+ * which changes over once the period's last game starts) is never used silently. */
+export function getFantraxTeamRosters(
+  leagueId: string,
+  period: number,
+  options?: Parameters<typeof fantraxGet>[2],
+) {
+  return fantraxGet("getTeamRosters", { leagueId, period }, options);
 }
 
 export function getFantraxDraftResults(
@@ -283,5 +314,5 @@ export function getFantraxPlayerIds(options?: Parameters<typeof fantraxGet>[2]):
 }
 
 export function getFantraxAdp(options?: Parameters<typeof fantraxGet>[2]): Promise<FantraxAdpRow[]> {
-  return fantraxGet("getAdp", { sport: "NHL", limit: "1000" }, options) as Promise<FantraxAdpRow[]>;
+  return fantraxGet("getAdp", { sport: "NHL", limit: 1000 }, options) as Promise<FantraxAdpRow[]>;
 }

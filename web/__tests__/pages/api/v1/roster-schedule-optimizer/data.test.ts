@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { Writable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ load: vi.fn(), select: vi.fn(), confirm: vi.fn(), snapshot: vi.fn(), db: {} }));
+const mocks = vi.hoisted(() => ({ load: vi.fn(), select: vi.fn(), confirm: vi.fn(), snapshot: vi.fn(), fantraxRoster: vi.fn(), db: {} }));
 vi.mock("lib/supabase/server", () => ({ default: mocks.db }));
 vi.mock("lib/rosterScheduleData/planning", async importOriginal => ({
   ...await importOriginal<typeof import("lib/rosterScheduleData/planning")>(), loadPlanningData: mocks.load,
@@ -15,12 +15,16 @@ vi.mock("lib/api/requireApiUser", () => ({ requireApiUser: vi.fn(async () => ({ 
 vi.mock("lib/integrations/providerSyncAccessServer", () => ({ requireProviderSyncAccess: vi.fn(async () => undefined) }));
 vi.mock("lib/integrations/yahoo/planningConfirmations", () => ({ loadYahooPlanningConfirmations: mocks.confirm }));
 vi.mock("lib/integrations/yahoo/rosterPlanning", () => ({ loadYahooPlanningSnapshot: mocks.snapshot }));
+vi.mock("lib/integrations/fantrax/rosterRead", async importOriginal => ({
+  ...await importOriginal<typeof import("lib/integrations/fantrax/rosterRead")>(), loadFantraxTeamRoster: mocks.fantraxRoster,
+}));
 import * as publicRoute from "pages/api/v1/roster-schedule-optimizer/data";
 import * as currentRoute from "pages/api/v1/roster-schedule-optimizer/yahoo-current-data";
 import * as providerRoute from "pages/api/v1/roster-schedule-optimizer/provider";
 import { decodePlanningDataTransport } from "lib/rosterScheduleData/planningDataTransport";
 import { bridgeRunProofs, expandBridgeForecasts, PLANNING_RESPONSE_BYTE_BUDGET, PLANNING_STREAM_BYTE_LIMIT } from "lib/rosterScheduleData/bridgeForecastWire";
 import { ForgeBridgeReadUnavailableError } from "lib/rosterScheduleData/planning";
+import { FantraxIntegrationError } from "lib/integrations/fantrax/server";
 
 const query = { seasonId: "20262027", startDate: "2026-10-15", endDate: "2026-10-21" };
 const data = { players: [], games: [], forecasts: [], evidence: {} };
@@ -240,6 +244,33 @@ describe("/api/v1/roster-schedule-optimizer/data", () => {
     expect(res.code).toBe(503);
     expect(res.body).toMatchObject({ success: false, code: "planning_range_too_large" });
     expect(res.body).not.toHaveProperty("snapshot");
+  });
+  // RSO Fantrax lane: the roster read sits behind a default-off gate; without it the 409 stands for every Fantrax body.
+  it("keeps the Fantrax 409 unless the roster-read gate is on, then answers with the roster or a curated error", async () => {
+    const fantraxBody = { provider: "fantrax", read: "roster", teamId: "team", date: "2026-10-15" };
+    let res = response();
+    await providerRoute.default({ method: "POST", headers: {}, body: fantraxBody } as never, res);
+    expect(res.code).toBe(409);
+    expect(res.body).toMatchObject({ success: false, capabilities: { roster: false } });
+    expect(mocks.fantraxRoster).not.toHaveBeenCalled();
+    vi.stubEnv("FANTRAX_RSO_ROSTER_READ", "true");
+    res = response();
+    await providerRoute.default({ method: "POST", headers: {}, body: { ...fantraxBody, ...query, read: undefined } } as never, res);
+    expect(res.code).toBe(409);
+    mocks.fantraxRoster.mockResolvedValueOnce({ players: [] });
+    res = response();
+    await providerRoute.default({ method: "POST", headers: {}, body: fantraxBody } as never, res);
+    expect(res.code).toBe(200);
+    expect(mocks.fantraxRoster).toHaveBeenCalledWith(expect.objectContaining({ userId: "fixture-owner", teamId: "team", date: "2026-10-15" }));
+    mocks.fantraxRoster.mockRejectedValueOnce(new FantraxIntegrationError("Fantrax does not list this team as yours; its roster was not loaded.", 403, "FANTRAX_TEAM_NOT_OWNED"));
+    res = response();
+    await providerRoute.default({ method: "POST", headers: {}, body: fantraxBody } as never, res);
+    expect(res.code).toBe(403);
+    expect(res.body).toMatchObject({ success: false, code: "FANTRAX_TEAM_NOT_OWNED" });
+    res = response();
+    await providerRoute.default({ method: "POST", headers: {}, body: { ...fantraxBody, date: undefined } } as never, res);
+    expect(res.code).toBe(400);
+    vi.unstubAllEnvs();
   });
   it.each(["bad", ["00000000-0000-4000-8000-000000000001"]])("rejects malformed read correlation before selecting sources: %j", async nonce => {
     const res = await request({ headers: { "x-rso-read-nonce": nonce } });

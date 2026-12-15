@@ -7,6 +7,8 @@ import { YahooLiveDraftError } from "lib/integrations/yahoo/liveDraft";
 import { PlanningDataTransportLimitError } from "lib/rosterScheduleData/planningDataTransport";
 import { sendPlanningResponse } from "lib/rosterScheduleData/sendPlanningResponse";
 import serviceRoleClient from "lib/supabase/server";
+import { isFantraxRsoRosterReadEnabled, loadFantraxTeamRoster } from "lib/integrations/fantrax/rosterRead";
+import { FantraxIntegrationError } from "lib/integrations/fantrax/server";
 
 export const config = { api: { responseLimit: false } };
 
@@ -18,6 +20,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   try {
     await requireProviderSyncAccess(user.id);
     const body = req.body ?? {};
+    // Fantrax: a read-only roster snapshot behind a default-off gate (needs a Fantrax-issued API key); otherwise the 409 stands.
+    if (body.provider === "fantrax" && body.read === "roster" && isFantraxRsoRosterReadEnabled()) {
+      if (typeof body.teamId !== "string" || typeof body.date !== "string") return res.status(400).json({ success: false, error: "Select a Fantrax team and a date." });
+      try {
+        return res.status(200).json({ success: true, roster: await loadFantraxTeamRoster({ db: serviceRoleClient, userId: user.id, teamId: body.teamId, date: body.date }) });
+      } catch (error) {
+        if (!(error instanceof FantraxIntegrationError)) throw error;
+        // Curated messages only; the last good roster stays with the client.
+        return res.status(error.statusCode).json({ success: false, error: error.message, code: error.code, retryAfterSeconds: error.retryAfterSeconds });
+      }
+    }
     if (body.provider === "fantrax") return res.status(409).json({ success: false, error: "Fantrax settings and identity imports remain available in account settings. This adapter has not verified authoritative in-season roster or availability feeds; use reviewed manual inputs.", capabilities: { roster: false, availability: false, rules: false, matchup: false, acquisitions: false, limitations: ["Draft results are not current rosters."] } });
     if (body.provider !== "yahoo" || typeof body.teamId !== "string" || typeof body.startDate !== "string" || typeof body.endDate !== "string") return res.status(400).json({ success: false, error: "Select a Yahoo team and planning dates." });
     let proofs: BridgeRunProof[] = [];
