@@ -307,6 +307,28 @@ describe("/api/v1/roster-schedule-optimizer/data", () => {
     expect(res.code).toBe(400);
     vi.unstubAllEnvs();
   });
+  it("serves the local sample only outside production: no linked-team read, answers marked as sample", async () => {
+    vi.stubEnv("FANTRAX_RSO_ROSTER_READ", "true");
+    vi.stubEnv("FANTRAX_RSO_ROSTER_FIXTURE", "true");
+    vi.stubEnv("VERCEL_ENV", "");
+    let res = response();
+    await providerRoute.default({ method: "POST", headers: {}, body: { provider: "fantrax", read: "roster", teamId: "team", date: "2026-10-15" } } as never, res);
+    expect(res.code).toBe(409);
+    expect(res.body).toMatchObject({ code: "FANTRAX_SAMPLE_LINKED_UNAVAILABLE" });
+    expect(mocks.fantraxRoster).not.toHaveBeenCalled();
+    mocks.fantraxTeams.mockResolvedValueOnce({ access: "chosen_by_user", teams: [] });
+    res = response();
+    await providerRoute.default({ method: "POST", headers: {}, body: { provider: "fantrax", read: "league-teams", leagueId: "fixtureleague1" } } as never, res);
+    expect(res.body).toMatchObject({ success: true, league: { sample: true } });
+    expect(mocks.fantraxTeams).toHaveBeenCalledWith(expect.objectContaining({ fetchOptions: expect.objectContaining({ apiKey: "local-sample" }) }));
+    vi.stubEnv("NODE_ENV", "production");
+    mocks.fantraxRoster.mockResolvedValueOnce({ players: [], provenance: {} });
+    res = response();
+    await providerRoute.default({ method: "POST", headers: {}, body: { provider: "fantrax", read: "roster", teamId: "team", date: "2026-10-15" } } as never, res);
+    expect(res.code).toBe(200);
+    expect(res.body).toEqual({ success: true, roster: { players: [], provenance: {} } });
+    vi.unstubAllEnvs();
+  });
   it.each(["bad", ["00000000-0000-4000-8000-000000000001"]])("rejects malformed read correlation before selecting sources: %j", async nonce => {
     const res = await request({ headers: { "x-rso-read-nonce": nonce } });
     expect(res.code).toBe(400); expect(mocks.select).not.toHaveBeenCalled();

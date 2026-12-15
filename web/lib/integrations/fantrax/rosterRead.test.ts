@@ -77,7 +77,8 @@ const tables = {
   teams: [{ id: 60, abbreviation: "CCC" }],
   fhfh_player_identity_aliases: [],
 };
-const CATALOG = { "fx-a3": { name: "Charlie, Casey", fantraxId: "fx-a3", team: "CCC", position: "LW" } };
+const CATALOG = { "fx-a3": { name: "Charlie, Casey", fantraxId: "fx-a3", team: "CCC", position: "LW" },
+  "fx-b2": { name: "Dee, Dana", fantraxId: "fx-b2", team: "CCC", position: "D" } };
 
 const TEAM_INFO: Record<string, Row> = {
   LA: { ta: { id: "ta", name: "Alpha Skaters" }, tx: { id: "tx", name: "Not Mine" } },
@@ -188,17 +189,19 @@ describe("loadFantraxTeamRoster", () => {
     for (const leaked of ["fx-x1", "Not Mine", "fx-free", "secret-1", KEY]) expect(wire).not.toContain(leaked);
   });
 
-  it("keeps two leagues apart across A → B → A, and needs no player list when every id is mapped", async () => {
+  it("keeps two leagues apart across A → B → A, reading the player list only to name players left unmatched", async () => {
     const provider = fantrax();
     const a1 = await read("t-a", "2026-11-09", provider);
     const b = await read("t-b", "2026-11-11", provider);
     const a2 = await read("t-a", "2026-11-09", provider);
     expect(a1.players.map((player) => player.fantraxPlayerId)).toEqual(["fx-a1", "fx-a2", "fx-a3"]);
     expect(a2).toEqual(a1);
-    expect(b).toMatchObject({ league: { name: "League B" }, team: { name: "Beta Blades" }, period: { number: 3 }, provenance: { fantraxRequests: 3 } });
+    expect(b).toMatchObject({ league: { name: "League B" }, team: { name: "Beta Blades" }, period: { number: 3 }, provenance: { fantraxRequests: 4 } });
     expect(b.players.map((player) => [player.fantraxPlayerId, player.status, player.identity, player.nhlPlayerId])).toEqual([
       ["fx-b1", "bench", "verified", 8470003], ["fx-b2", "active", "ambiguous", null], ["fx-b3", "active", "ambiguous", null]]);
     expect(b.gaps.ambiguousIds).toEqual(["fx-b2", "fx-b3"]);
+    // Named from Fantrax's list so the manager can match them; a mapped player carries no Fantrax name.
+    expect(b.players.map((player) => [player.fantraxName, player.fantraxTeam])).toEqual([[undefined, undefined], ["Dana Dee", "CCC"], [undefined, undefined]]);
     expect(provider.calls.filter((call) => call.endpoint === "getTeamRosters").map((call) => [call.body.leagueId, call.body.period])).toEqual([["LA", 1], ["LB", 3], ["LA", 1]]);
   });
 

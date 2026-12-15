@@ -5,7 +5,7 @@ import type { Database } from "lib/supabase/database-generated.types";
 import { FantraxApiError, fantraxApiKey, getFantraxLeagueInfo, getFantraxLeagues, getFantraxPlayerIds, getFantraxTeamRosters } from "./client";
 import { FANTRAX_PROVIDER } from "./config";
 import { normalizeFantraxDiscovery } from "./normalize";
-import { findFantraxIdentityMatches } from "./playerIdentity";
+import { fantraxPlayerName, findFantraxIdentityMatches } from "./playerIdentity";
 import { FantraxIntegrationError, loadFantraxSecret, mappedError } from "./server";
 
 type DbClient = SupabaseClient<Database>;
@@ -38,13 +38,18 @@ export type FantraxRosterPlayer = {
   /** League eligibility from playerInfo.eligiblePos with flex slots (e.g. Skt) removed; null when Fantrax gave none. */
   eligiblePositions: string[] | null;
   eligibilityVerified: false;
+  /** Fantrax's own name and NHL team for a player FHFH could not tie to one NHL id, so he can be matched by hand. */
+  fantraxName?: string | null;
+  fantraxTeam?: string | null;
 };
 export type FantraxRosterPeriod = { number: number; startDate: string; endDate: string };
 type FantraxRosterReadBody = {
   period: FantraxRosterPeriod & { selectedForDate: string };
   players: FantraxRosterPlayer[];
   gaps: { missingIds: string[]; ambiguousIds: string[]; noEligibilityIds: string[] };
-  provenance: { source: "fantrax_getTeamRosters"; apiVersion: "v1.8 (Beta)"; fetchedAt: string; shape: typeof FANTRAX_ROSTER_SHAPE_QUALIFICATION; fantraxRequests: number };
+  provenance: { source: "fantrax_getTeamRosters"; apiVersion: "v1.8 (Beta)"; fetchedAt: string; shape: typeof FANTRAX_ROSTER_SHAPE_QUALIFICATION; fantraxRequests: number;
+    /** Set only by the local-development sample fixture; never by a Fantrax read. */
+    sample?: true };
   capabilities: { roster: true; availability: false; rules: false; matchup: false; acquisitions: false; limitations: string[] };
 };
 export const FANTRAX_CHOSEN_TEAM_NOTE = "Chosen by you, not verified: Fantrax was not asked whether this team is yours." as const;
@@ -213,14 +218,21 @@ async function buildRosterRead(args: {
   let fantraxRequests = args.requestsSoFar + 1;
   const limitations: string[] = [];
   const nhl = await verifiedNhlIds(db, rows.map((row) => row.fantraxPlayerId));
-  // Ids FHFH has not mapped yet: match Fantrax's player list against verified FHFH identities, recording nothing.
+  const verifiedUse = new Map<number, number>();
+  for (const value of nhl.values()) if (typeof value === "number") verifiedUse.set(value, (verifiedUse.get(value) ?? 0) + 1);
+  // Ids FHFH has not mapped yet: match Fantrax's player list against verified FHFH identities, recording nothing. The
+  // list is also read when a mapping is ambiguous, so every player left unmatched can be named for a manual match.
   const unmapped = rows.map((row) => row.fantraxPlayerId).filter((id) => nhl.get(id) === null);
+  const needsCatalog = rows.some(({ fantraxPlayerId: id }) => { const value = nhl.get(id); return typeof value !== "number" || (verifiedUse.get(value) ?? 0) > 1; });
   const matched = new Map<string, number>();
-  if (unmapped.length) {
+  let catalog: Awaited<ReturnType<typeof getFantraxPlayerIds>> | null = null;
+  if (needsCatalog) {
     try {
       fantraxRequests += 1;
-      const candidates = await findFantraxIdentityMatches(db, unmapped, await getFantraxPlayerIds(fetchOptions));
-      for (const [id, identity] of candidates) if (identity.nhl_player_id != null) matched.set(id, identity.nhl_player_id);
+      catalog = await getFantraxPlayerIds(fetchOptions);
+      if (unmapped.length) {
+        for (const [id, identity] of await findFantraxIdentityMatches(db, unmapped, catalog)) if (identity.nhl_player_id != null) matched.set(id, identity.nhl_player_id);
+      }
     } catch {
       limitations.push("Fantrax's player list could not be matched just now, so some players are listed as missing.");
     }
@@ -235,7 +247,9 @@ async function buildRosterRead(args: {
     const nhlId = typeof verified === "number" ? verified : matched.get(row.fantraxPlayerId) ?? null;
     const identity = verified === "ambiguous" || (nhlId != null && (nhlUse.get(nhlId) ?? 0) > 1) ? "ambiguous"
       : typeof verified === "number" ? "verified" : nhlId != null ? "matched" : "missing";
-    return { ...row, nhlPlayerId: identity === "ambiguous" ? null : nhlId, identity, eligiblePositions: eligibility(row.fantraxPlayerId), eligibilityVerified: false };
+    const listed = identity === "missing" || identity === "ambiguous" ? catalog?.[row.fantraxPlayerId] : undefined;
+    return { ...row, nhlPlayerId: identity === "ambiguous" ? null : nhlId, identity, eligiblePositions: eligibility(row.fantraxPlayerId), eligibilityVerified: false,
+      ...(listed ? { fantraxName: fantraxPlayerName(listed), fantraxTeam: listed.team && listed.team !== "(N/A)" ? listed.team : null } : {}) };
   });
   return {
     period: { ...period, selectedForDate: args.date },

@@ -8,6 +8,7 @@ import { PlanningDataTransportLimitError } from "lib/rosterScheduleData/planning
 import { sendPlanningResponse } from "lib/rosterScheduleData/sendPlanningResponse";
 import serviceRoleClient from "lib/supabase/server";
 import { isFantraxRsoRosterReadEnabled, listFantraxLeagueTeams, loadFantraxChosenTeamRoster, loadFantraxTeamRoster } from "lib/integrations/fantrax/rosterRead";
+import { fantraxRsoFixtureFetchOptions } from "lib/integrations/fantrax/rosterReadFixture";
 import { FantraxIntegrationError } from "lib/integrations/fantrax/server";
 
 export const config = { api: { responseLimit: false } };
@@ -27,12 +28,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const period = Number.isInteger(body.period) && body.period > 0 ? body.period : undefined;
       if (body.read !== "league-teams" && typeof body.date !== "string") return res.status(400).json({ success: false, error: "Select a Fantrax team and a date." });
       if (body.read === "roster" && typeof body.teamId !== "string") return res.status(400).json({ success: false, error: "Select a Fantrax team and a date." });
+      // Local development only (never on Vercel or in production): sample answers stand in for Fantrax's network.
+      const fixture = fantraxRsoFixtureFetchOptions();
       try {
-        if (body.read === "league-teams") return res.status(200).json({ success: true, league: await listFantraxLeagueTeams({ userId: user.id, leagueId: body.leagueId }) });
+        if (fixture && body.read === "roster") {
+          throw new FantraxIntegrationError("Local sample mode doesn't load linked teams: their check needs your stored Fantrax Secret ID. Paste the sample league ID fixtureleague1 instead.", 409, "FANTRAX_SAMPLE_LINKED_UNAVAILABLE");
+        }
+        const fetchOptions = fixture ?? undefined;
+        if (body.read === "league-teams") {
+          const league = await listFantraxLeagueTeams({ userId: user.id, leagueId: body.leagueId, fetchOptions });
+          return res.status(200).json({ success: true, league: fixture ? { ...league, sample: true } : league });
+        }
         const roster = body.read === "roster"
           ? await loadFantraxTeamRoster({ db: serviceRoleClient, userId: user.id, teamId: body.teamId, date: body.date, period })
-          : await loadFantraxChosenTeamRoster({ db: serviceRoleClient, userId: user.id, leagueId: body.leagueId, teamKey: body.teamKey, date: body.date, period });
-        return res.status(200).json({ success: true, roster });
+          : await loadFantraxChosenTeamRoster({ db: serviceRoleClient, userId: user.id, leagueId: body.leagueId, teamKey: body.teamKey, date: body.date, period, fetchOptions });
+        return res.status(200).json({ success: true, roster: fixture ? { ...roster, provenance: { ...roster.provenance, sample: true } } : roster });
       } catch (error) {
         if (!(error instanceof FantraxIntegrationError)) throw error;
         // Curated messages only; the last good roster stays with the client.
