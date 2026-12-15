@@ -13,21 +13,26 @@
  * --private mode — the same three calls as the default mode, on a PRIVATE league TJ belongs to (one he did not make
  * public). It answers: does a pasted league ID load a private league keylessly, or only public ones? Each call gets a
  * verdict (data / refused / empty / unclear) and, when Fantrax refuses, the short error fields it sent (typed ID
- * scrubbed). It stops after getLeagueInfo unless that call returned data. Reading the result:
+ * scrubbed). It stops at the first call that is not data. The receipt's leagueVerdict is data only when every call
+ * was data (the quick path needs both the team list and a roster); otherwise it is the first other verdict.
+ * Reading the result:
  *   data     200 with teamInfo listing teams (and rosterItems on the roster calls): league-ID loading reaches private
  *            leagues, so any signed-in FHFH user holding the ID could read that league through the quick path.
  *   refused  401/403/404, an HTML login page, or a JSON body carrying error/errorCode: private leagues need more than
  *            the ID (a key or the owner's Secret ID). A refusal cannot tell "private" from a mistyped ID, so copy the
  *            ID from the league page address and, if possible, run the default mode on a public league first.
  *   empty    200 with an empty body, no teams or no roster items: treat as private-blocked until shown otherwise.
- *   unclear  timeout, network error, 429, 5xx or a non-JSON 200: inconclusive; do not retry in a loop.
+ *   unclear  timeout, network error, 429, 5xx, a non-JSON 200 or an unfamiliar JSON body: inconclusive; do not retry
+ *            in a loop.
  * --discovery mode — also tests today's Account path; TJ types his Secret ID (Fantrax → User Profile) at a no-echo
  * prompt in his own terminal:
  *   1. getLeagues?userSecretId=…   2. getLeagueInfo for the league he picks   3. getTeamRosters for the lowest period
  *
  * Nothing is read from the database or Vault. The Secret ID and league ID are never printed, saved or sent anywhere
  * but Fantrax. The saved receipt (~/fhfh-fantrax-probe/) keeps status codes, field names, value types, date formats and
- * short enum codes only; ids, names and amounts are replaced.
+ * short enum codes; ids, names and amounts are replaced. When Fantrax refuses, it also keeps the refusal's own short
+ * error/code/message fields (or an HTML page title), up to 160 characters each, with the typed ID, emails and long
+ * numbers scrubbed. Such a message could still name the league, so read the receipt before sharing it.
  *
  * Run (only after TJ's yes), from web/:
  *   FANTRAX_PROBE_APPROVED=yes npx ts-node --transpile-only --compiler-options '{"module":"commonjs","moduleResolution":"node"}' scripts/fantrax-keyless-probe.ts [--private | --discovery]
@@ -109,11 +114,11 @@ export function errorFields(payload: unknown, text: string, typed: string[]): Re
 }
 
 /** Did a keyless read return league data, a refusal, an empty answer, or nothing conclusive? */
-export function leagueReadVerdict(result: Pick<ProbeCall, "status" | "htmlLogin">, payload: unknown): LeagueReadVerdict {
+export function leagueReadVerdict(result: Pick<ProbeCall, "status" | "htmlLogin">, payload: unknown, body: "json" | "empty" | "not-json" = "json"): LeagueReadVerdict {
   if (typeof result.status !== "number") return "unclear";
   if (result.htmlLogin || [401, 403, 404].includes(result.status)) return "refused";
-  if (result.status !== 200) return "unclear";
-  if (payload === null || payload === undefined || payload === "") return "empty";
+  if (result.status !== 200 || body === "not-json") return "unclear";
+  if (body === "empty" || payload === null || payload === undefined || payload === "") return "empty";
   if (typeof payload !== "object") return "unclear";
   if (Array.isArray(payload)) return payload.length ? "unclear" : "empty";
   const root = payload as Record<string, unknown>;
@@ -173,8 +178,9 @@ async function call(endpoint: string, params: Record<string, string>): Promise<{
       edgeBlocked: /error code:?\s*1010|access denied/i.test(text), mentionsApiKey: /api ?key/i.test(text),
       htmlLogin: /<html/i.test(text) && /log ?in|sign ?in/i.test(text) };
     let payload: unknown = null;
-    try { payload = JSON.parse(text); } catch { result.notes = [text.trim() ? "body is not JSON" : "body is empty"]; }
-    if (endpoint !== "getLeagues") result.verdict = leagueReadVerdict(result, payload);
+    let body: "json" | "empty" | "not-json" = "json";
+    try { payload = JSON.parse(text); } catch { body = text.trim() ? "not-json" : "empty"; result.notes = [body === "empty" ? "body is empty" : "body is not JSON"]; }
+    if (endpoint !== "getLeagues") result.verdict = leagueReadVerdict(result, payload, body);
     if (result.status !== 200 || (result.verdict && result.verdict !== "data")) result.errorFields = errorFields(payload, text, Object.values(params));
     return { result, payload };
   } catch (error) {
@@ -201,7 +207,8 @@ async function main(argv: string[]) {
     const dir = join(homedir(), "fhfh-fantrax-probe");
     mkdirSync(dir, { recursive: true });
     const path = join(dir, `keyless-probe-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
-    const leagueVerdict = calls.find((row) => row.endpoint === "getLeagueInfo")?.verdict ?? "unclear";
+    const verdicts = calls.filter((row) => row.endpoint === "getLeagueInfo" || row.endpoint === "getTeamRosters").map((row) => row.verdict ?? "unclear");
+    const leagueVerdict = verdicts.length && verdicts.every((verdict) => verdict === "data") ? "data" : verdicts.find((verdict) => verdict !== "data") ?? "unclear";
     console.log(`League read verdict: ${leagueVerdict}`);
     writeFileSync(path, JSON.stringify({ probe: "fantrax-keyless", mode: discovery ? "discovery" : privateLeague ? "private-league" : "league", leagueVerdict,
       request: "as e8479bd68: GET, accept only, no apiKey, no explicit User-Agent", calls }, null, 2));
@@ -243,7 +250,7 @@ async function main(argv: string[]) {
     const echoed = (roster.payload as Record<string, unknown> | null)?.period;
     calls.push({ ...roster.result, shape: summarizeShape(roster.payload), enums: enumsOf(roster.payload),
       notes: [echoed == null ? "response does not echo period" : Number(echoed) === period ? "response echoes the requested period" : "response period differs from the requested one"] });
-    if (!ok(roster.result)) return save();
+    if (!ok(roster.result) || roster.result.verdict !== "data") return save();
     rosterDigests.push(digest((roster.payload as Record<string, unknown> | null)?.rosters));
   }
   if (rosterDigests.length === 2) calls[calls.length - 1].notes!.push(rosterDigests[0] === rosterDigests[1]

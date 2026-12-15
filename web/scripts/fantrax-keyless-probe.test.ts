@@ -46,6 +46,9 @@ describe("Fantrax keyless probe redaction", () => {
     expect(leagueReadVerdict(at(200), null)).toBe("empty");
     for (const status of [429, 500, "timeout", "network"] as const) expect(leagueReadVerdict(at(status), info)).toBe("unclear");
     expect(leagueReadVerdict(at(200), { somethingElse: 1 })).toBe("unclear");
+    // A 200 whose body is not JSON (an HTML page that is not a login, plain text) is inconclusive, not "private".
+    expect(leagueReadVerdict(at(200), null, "not-json")).toBe("unclear");
+    expect(leagueReadVerdict(at(200), null, "empty")).toBe("empty");
   });
 
   it("keeps only short, scrubbed error fields from a refusal, never the typed ID or other body text", () => {
