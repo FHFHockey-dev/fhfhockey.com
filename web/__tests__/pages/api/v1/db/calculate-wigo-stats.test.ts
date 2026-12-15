@@ -310,7 +310,9 @@ describe("/api/v1/db/calculate-wigo-stats route", () => {
     const res = await runRecentFixture();
     expect(res.statusCode).toBe(207);
     expect(res.body).toMatchObject({ success: false, rejectedPlayerIds: [8476453] });
-    expect(res.body.error).toBe("Invalid or duplicate regular-season NHL appearance for 1 player(s): 8476453.");
+    expect(res.body.error).toBe(
+      `Invalid or duplicate regular-season NHL appearance for 1 player(s); processed 0 of 1: 8476453 ${rule} on ${bad.date} (game ${bad.game_id ?? "null"}).`
+    );
     expect(res.body.rejectedByRule).toEqual({ [rule]: 1 });
     expect(res.body.rejections).toEqual([expect.objectContaining({ playerId: 8476453, rule })]);
     expect(writes).toEqual({});
@@ -698,7 +700,10 @@ describe("/api/v1/db/calculate-wigo-stats route", () => {
       success: false, playersListed: 2, playersProcessed: 1, rowsUpserted: 2, rejectedCount: 1,
       rejectedByRule: { missing_identity: 1 }, rejectedPlayerIds: [8481720]
     });
-    expect(after.body.error).toBe("Invalid or duplicate regular-season NHL appearance for 1 player(s): 8481720.");
+    // The cron alert reads `error`: it names the rule, the row's date and game, and how many players were processed.
+    expect(after.body.error).toBe(
+      "Invalid or duplicate regular-season NHL appearance for 1 player(s); processed 1 of 2: 8481720 missing_identity on 2023-02-25 (game null)."
+    );
     // The 207 names the offending legacy row, not the new game that made him listed.
     expect(after.body.rejections).toEqual([{ playerId: 8481720, rule: "missing_identity", gameId: null, date: "2023-02-25" }]);
     expect(fixture.writes.wigo_recent.map((row: any) => row.player_id)).toEqual([8476453]);
@@ -746,7 +751,9 @@ describe("/api/v1/db/calculate-wigo-stats route", () => {
       notReachedCount: 2, firstNotReachedPlayerId: 8470005, rejectedPlayerIds: [8470002],
       rejectedByRule: { missing_identity: 1 }
     });
-    expect(res.body.error).toContain("2 player(s) not reached, from id 8470005");
+    expect(res.body.error).toContain(
+      "2 player(s) not reached, from id 8470005; processed 3 of 6; rejected 8470002 missing_identity on 2026-10-23 (game null)."
+    );
     expect(written.wigo_recent).toEqual([8470001, 8470003, 8470004]);
     expect(written.wigo_career).toEqual([8470001, 8470003, 8470004]);
   });

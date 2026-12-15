@@ -1189,6 +1189,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       rejectedCount: rejectedPlayerIds.length,
       rejectedByRule
     };
+    // The cron alert shows `error` (cron-report.ts extractPrimaryMessage), so name the rule, date and game of the
+    // first rejections there, not only the player ids.
+    const rejectionSummary = rejections
+      .slice(0, 5)
+      .map(r => `${r.playerId} ${r.rule} on ${r.date ?? "an unknown date"} (game ${r.gameId ?? "null"})`)
+      .join("; ") + (rejections.length > 5 ? `; ${rejections.length - 5} more` : "");
     // A rejected upsert must fail the run; earlier batches may already be written.
     if (writeErrors.length > 0) {
       return res.status(500).json({
@@ -1206,7 +1212,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       const notReachedCount = uniquePlayerIds.length - firstNotReachedIndex;
       return res.status(207).json({
         success: false,
-        error: `Stopped at the ${RUN_BUDGET_MS / 1000} s run budget; ${notReachedCount} player(s) not reached, from id ${uniquePlayerIds[firstNotReachedIndex]}.`,
+        error: `Stopped at the ${RUN_BUDGET_MS / 1000} s run budget; ${notReachedCount} player(s) not reached, from id ${uniquePlayerIds[firstNotReachedIndex]}; processed ${processedCount} of ${uniquePlayerIds.length}${rejections.length > 0 ? `; rejected ${rejectionSummary}` : ""}.`,
         ...runCounts,
         notReachedCount,
         firstNotReachedPlayerId: uniquePlayerIds[firstNotReachedIndex],
@@ -1219,7 +1225,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     if (rejectedPlayerIds.length > 0) {
       return res.status(207).json({
         success: false,
-        error: `Invalid or duplicate regular-season NHL appearance for ${rejectedPlayerIds.length} player(s): ${rejectedPlayerIds.slice(0, 10).join(", ")}.`,
+        error: `Invalid or duplicate regular-season NHL appearance for ${rejectedPlayerIds.length} player(s); processed ${processedCount} of ${uniquePlayerIds.length}: ${rejectionSummary}.`,
         ...runCounts,
         rejectedPlayerIds,
         rejections,
