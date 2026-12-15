@@ -55,6 +55,9 @@ type RequestFeedback = NonNullable<PreservationProvider["refresh"]>;
 const PROVIDER_REFRESH_INTERVAL = 5 * 60_000;
 const ACCESS_CHECK_TIMEOUT = 15_000;
 const OFFLINE_TEXT = "You are offline. Reconnect to refresh provider inputs; your selected plan is preserved.";
+// Fantrax links in Account settings, but its in-season roster feed is not qualified: the provider route answers 409.
+// Until it is, RSO offers no sync for Fantrax and points to the Manual roster instead.
+const FANTRAX_SYNC_UNAVAILABLE = "Fantrax roster sync isn't available yet. Your Account link is unchanged. Load your roster under Source: Manual, then Add roster.";
 /** A request that never reached the server. Browsers can misreport navigator.onLine, so only this means offline. */
 class NetworkFailure extends Error { constructor() { super(OFFLINE_TEXT); this.name = "NetworkFailure"; } }
 type ProviderRefreshSchedule = NonNullable<PreservationProvider["schedule"]>;
@@ -484,6 +487,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   }, [accountKey, user?.id]);
   const refreshFeedback = providerRefresh?.key === accountKey && providerRefresh.userId === user?.id ? providerRefresh : null;
   const refreshUnavailable = viewingSaved ? "Saved inputs are read-only. Continue manually to work with this saved plan."
+    : workspace.context.provider === "fantrax" ? FANTRAX_SYNC_UNAVAILABLE
     : !user?.id ? "Sign in to check access for provider synchronization."
       : planHeld ? "Provider refresh is paused while preservation holds this plan."
         : !canSync ? checkingAccess ? "Checking access for provider synchronization…" : networkFailed ? OFFLINE_TEXT : accessError ? "Provider refresh is disabled until access can be verified. Try again shortly." : PROVIDER_SYNC_UPSELL + " Your account connection is unchanged."
@@ -594,7 +598,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     const { context, userId } = providerRef.current;
     // A crossed range (From moved past Through mid-edit) is no request; the corrected range loads once.
     if (context.startDate > context.endDate) return Promise.resolve(false);
-    if (!["idle", "testing"].includes(preservationRef.current.phase) || viewingSaved || context.provider === "manual" || !canSync || !userId || !context.teamId.trim() || context.teamId === "manual" || signal?.aborted) return Promise.resolve(false);
+    if (!["idle", "testing"].includes(preservationRef.current.phase) || viewingSaved || context.provider !== "yahoo" || !canSync || !userId || !context.teamId.trim() || context.teamId === "manual" || signal?.aborted) return Promise.resolve(false);
     const requestKey = workspaceContextKey(context);
     const selection = context.provider === "yahoo" && yahooSelection.current?.key === requestKey
       && yahooSelection.current.userId === userId ? yahooSelection.current : null;
@@ -702,7 +706,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     return () => { controller.abort(); providerAbort.current?.abort(); if (!selection.settled) selection.attempted = false; };
   }, [accountKey, user?.id, loadedScope, workspace.context.provider, workspace.context.teamId, canSync, viewingSaved, refreshProvider, networkSuspended]);
   useEffect(() => {
-    if (networkSuspended || viewingSaved || workspace.context.provider === "manual" || workspace.context.provider === "yahoo" || !canSync || !user?.id || !workspace.context.teamId.trim() || workspace.context.teamId === "manual") return;
+    // Timed upkeep is for a provider with a qualified roster feed other than Yahoo; none exists yet (Fantrax answers 409).
+    if (networkSuspended || viewingSaved || workspace.context.provider === "manual" || workspace.context.provider === "yahoo" || workspace.context.provider === "fantrax" || !canSync || !user?.id || !workspace.context.teamId.trim() || workspace.context.teamId === "manual") return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | null = null;
     let refreshing = false;
@@ -1373,8 +1378,19 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const manualLeague = workspace.context.leagueId.trim() && workspace.context.leagueId !== "manual" ? workspace.context.leagueId.trim() : "";
   const openSetup = { label: "Change setup", onSelect: () => setSetupExpanded(true) };
   const toAccount = { label: "Open Account settings", href: "/account" };
+  // Fantrax → Manual names an empty manual roster after the chosen team so two leagues stay apart. A roster that already
+  // holds players keeps its name: relabelling it would file another league's players under this team.
+  const useManualRoster = () => {
+    const team = chosenTeam;
+    edit((current) => ({ ...current, context: { ...current.context, provider: "manual", teamId: "manual",
+      leagueId: team && !current.roster.length ? `${team.external_leagues?.league_name ?? team.external_league_id} · ${team.team_name}` : current.context.leagueId } }));
+    setConnected(null); setSetupExpanded(true); reachInput("roster", "#rso-roster-input");
+  };
   const leagueStep: SetupStep = workspace.context.provider === "manual"
     ? { id: "league", label: "League", done: true, status: `Manual roster${manualLeague ? ` for ${manualLeague}` : ""}. Change the source or dates in setup.`, action: openSetup }
+    : workspace.context.provider === "fantrax" && !connectedInput ? { id: "league", label: "League", done: false,
+      status: `Fantrax roster sync isn't available yet. Use a Manual roster${chosenTeam ? ` named for ${chosenTeam.team_name}` : ""}: Add roster, then find or paste your players.${roster.length ? ` It already holds ${roster.length} ${roster.length === 1 ? "player" : "players"} and keeps its name; check they are this team's before you add more.` : ""}`,
+      action: { label: "Use Manual roster", onSelect: useManualRoster, disabled: readOnlySaved || Boolean(manualScenario) } }
     : connectedInput ? { id: "league", label: "League", done: true, status: `Synced with ${providerName}${addsLeft !== null ? `: ${addsLeft} ${addsLeft === 1 ? "add" : "adds"} left this week` : ""}.`, action: openSetup }
     : !user ? { id: "league", label: "League", done: false, status: `Sign in, then connect your ${providerName} league in Account settings.`, action: toAccount }
     : !providerTeams.length ? { id: "league", label: "League", done: false, status: `Connect your ${providerName} league in Account settings.`, action: toAccount }
@@ -1422,9 +1438,9 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       <div className={styles.navContext} role="group" aria-label="League and week">
       {/* The sub-label says what is set up, not "Choose source and dates" once it is chosen (TJ 2026-12-06): a manual league's
           name (else "Change setup"), a connected team before its first sync, or the sync state. */}
-      <button className={styles.providerControl} aria-controls="rso-planning-setup" aria-expanded={setupExpanded} onClick={() => setSetupExpanded(value => !value)}><span className={styles.providerMark} aria-hidden="true">{workspace.context.provider === "yahoo" ? "Y!" : workspace.context.provider === "manual" ? "M" : "F"}</span><span className={styles.providerText}><strong>{workspace.context.provider === "manual" ? "Manual roster" : workspace.context.provider === "yahoo" ? "Connected to Yahoo" : "Connected to Fantrax"}</strong><small>{usingRetainedRoster ? "Saved roster · refresh to sync" : viewingSaved ? "Saved plan" : connectedInput ? `Synced${addsLeft !== null ? ` · ${addsLeft} ${addsLeft === 1 ? "add" : "adds"} left this week` : ""}` : workspace.context.provider === "manual" ? (workspace.context.leagueId.trim() && workspace.context.leagueId !== "manual" ? workspace.context.leagueId : "Change setup")
+      <button className={styles.providerControl} aria-controls="rso-planning-setup" aria-expanded={setupExpanded} onClick={() => setSetupExpanded(value => !value)}><span className={styles.providerMark} aria-hidden="true">{workspace.context.provider === "yahoo" ? "Y!" : workspace.context.provider === "manual" ? "M" : "F"}</span><span className={styles.providerText}><strong>{workspace.context.provider === "manual" ? "Manual roster" : workspace.context.provider === "yahoo" ? "Connected to Yahoo" : "Fantrax linked"}</strong><small>{workspace.context.provider === "fantrax" && !viewingSaved && !connectedInput ? "Roster sync unavailable · use Manual" : usingRetainedRoster ? "Saved roster · refresh to sync" : viewingSaved ? "Saved plan" : connectedInput ? `Synced${addsLeft !== null ? ` · ${addsLeft} ${addsLeft === 1 ? "add" : "adds"} left this week` : ""}` : workspace.context.provider === "manual" ? (workspace.context.leagueId.trim() && workspace.context.leagueId !== "manual" ? workspace.context.leagueId : "Change setup")
         : ownTeams.find(team => team.id === workspace.context.teamId)?.team_name ? `${ownTeams.find(team => team.id === workspace.context.teamId)!.team_name} · not synced yet` : "Pick your team"}</small></span></button>
-      {workspace.context.provider !== "manual" && <button className={styles.refreshButton} onClick={() => void refreshProvider()} disabled={readOnlySaved || Boolean(refreshUnavailable) || refreshBusy} aria-label="Refresh provider" aria-busy={refreshBusy} aria-describedby="rso-provider-refresh-status"><span aria-hidden="true" className={styles.refreshIcon}>↻</span><span className={styles.refreshWord}>{refreshBusy ? "Refreshing…" : "Refresh"}</span></button>}
+      {workspace.context.provider === "yahoo" && <button className={styles.refreshButton} onClick={() => void refreshProvider()} disabled={readOnlySaved || Boolean(refreshUnavailable) || refreshBusy} aria-label="Refresh provider" aria-busy={refreshBusy} aria-describedby="rso-provider-refresh-status"><span aria-hidden="true" className={styles.refreshIcon}>↻</span><span className={styles.refreshWord}>{refreshBusy ? "Refreshing…" : "Refresh"}</span></button>}
       <div className={styles.navStepper} role="group" aria-label="Matchup week"><button aria-label="Previous matchup week" aria-describedby={weekUnavailable ? "rso-matchup-week-reason" : undefined} disabled={readOnlySaved || weekIndex <= 0} onClick={() => selectWeek(weekIndex - 1)}>‹</button><span className={styles.stepperWeek}><select aria-label={matchupWeeks[weekIndex]?.week === currentWeekNumber ? "Week, current week" : "Week"} value={weekIndex} disabled={Boolean(readOnlySaved) || !matchupWeeks.length} onChange={event => selectWeek(Number(event.target.value))}>{weekIndex < 0 && <option value={-1}>Custom</option>}{matchupWeeks.map((week, index) => <option key={`${week.gameKey}:${week.week}`} value={index}>Week {week.week}</option>)}</select>{matchupWeeks[weekIndex]?.week === currentWeekNumber && <span className={styles.nowDot} aria-hidden="true" title="Current week" />}<small className={styles.stepperRange}>{shortDate(workspace.context.startDate)} – {shortDate(workspace.context.endDate)}</small></span><button aria-label="Next matchup week" aria-describedby={weekUnavailable ? "rso-matchup-week-reason" : undefined} disabled={readOnlySaved || weekIndex < 0 || weekIndex >= matchupWeeks.length - 1} onClick={() => selectWeek(weekIndex + 1)}>›</button>{weekUnavailable && <small id="rso-matchup-week-reason" className={styles.scheduleSrOnly}>{weekUnavailable}</small>}</div><div className={styles.navWeek}><button className={styles.rangeButton} aria-controls="rso-planning-setup" aria-expanded={setupExpanded} onClick={() => setSetupExpanded(value => !value)} aria-label={`Planning setup · ${dateLabel(workspace.context.startDate)} – ${dateLabel(workspace.context.endDate)}`}>{shortDate(workspace.context.startDate)} – {shortDate(workspace.context.endDate)}</button><button className={styles.currentWeekButton} disabled={readOnlySaved} aria-describedby="rso-current-week-range" onClick={() => edit(current => ({ ...current, context: { ...current.context, startDate: currentRange.startDate, endDate: currentRange.endDate } }), "current")}>Current week</button><small id="rso-current-week-range"><span className={styles.scheduleSrOnly}>{dateRangeOrigin.current === "restored" ? "Showing your saved dates. " : dateRangeOrigin.current === "custom" ? "Showing your own dates. " : ""}Current week: {dateLabel(currentRange.startDate)} – {dateLabel(currentRange.endDate)} ({currentRange.source === "provider" ? "your Yahoo matchup" : "Monday to Sunday; check your league's matchup dates"}).</span></small></div>
       </div>
       <label className={styles.commandSearch}><span className={styles.scheduleSrOnly}>Player search</span><input type="search" aria-label="Search candidate players" placeholder="Search players or teams…" value={candidateSearch} onFocus={() => setTab("candidates")} onChange={event => setCandidateSearch(event.target.value)} /></label>

@@ -2276,6 +2276,49 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
   });
 
+  // RSO Fantrax lane (TJ 2026-12-15): Fantrax links in Account, but its roster feed is unqualified (the route answers 409).
+  // RSO must not offer Sync now, Refresh or timed upkeep for it, and must lead to a Manual roster named for the team.
+  it("never syncs a linked Fantrax team and leads to a Manual roster named for it", async () => {
+    authState.user = { id: "owner" };
+    authState.teams = [{ id: "fx-0", external_league_id: "fx-league", team_name: "Fantrax team", provider: "fantrax", team_metadata: { is_owned: true }, external_leagues: { league_name: "Fantrax League" } }];
+    const requests = vi.fn((url: string, init?: RequestInit) => { void init; return Promise.resolve({ ok: url.includes("/data?") || url.endsWith("/access"), json: async () => url.includes("/data?") ? { success: true, data }
+      : url.endsWith("/access") ? { data: { eligible: true, capabilities: ["rso_sync", "rso_auto_upkeep"] } } : { success: false } }); });
+    vi.stubGlobal("fetch", requests);
+    render(<RosterScheduleOptimizer />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Source" }), { target: { value: "fantrax" } });
+    fireEvent.change(await screen.findByRole("combobox", { name: "My team" }), { target: { value: "fx-0" } });
+    expect(await screen.findByText("Roster sync unavailable · use Manual")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Refresh provider" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "League, to do" }));
+    const step = within(screen.getByRole("group", { name: /^Step 1 of \d+: League$/ }));
+    expect(step.getByText(/Fantrax roster sync isn't available yet\. Use a Manual roster named for Fantrax team/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+    fireEvent.click(step.getByRole("button", { name: "Use Manual roster" }));
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).context).toMatchObject({ provider: "manual", teamId: "manual", leagueId: "Fantrax League · Fantrax team" }));
+    expect((screen.getByRole("textbox", { name: "League name" }) as HTMLInputElement).value).toBe("Fantrax League · Fantrax team");
+    expect(screen.getByRole("textbox", { name: "Paste roster names" })).toBeTruthy();
+    expect(requests.mock.calls.some(([url]) => String(url).includes("/roster-schedule-optimizer/provider"))).toBe(false);
+  });
+  it("keeps a non-empty roster's name when a Fantrax manager moves to Manual, so another league's players are never relabelled", async () => {
+    authState.user = { id: "owner" };
+    authState.teams = [{ id: "fx-0", external_league_id: "fx-league", team_name: "Fantrax team", provider: "fantrax", team_metadata: { is_owned: true }, external_leagues: { league_name: "Fantrax League" } }];
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, provider: "fantrax", leagueId: "fx-league", teamId: "fx-0" };
+    workspace.roster = [{ playerId: player.id, position: "bench" }];
+    workspace.manualPlayers = [player];
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: !url.endsWith("/provider"), json: async () => url.includes("/data?") ? { success: true, data }
+      : url.endsWith("/access") ? { data: { eligible: true, capabilities: ["rso_sync"] } } : { data: null } })));
+    render(<RosterScheduleOptimizer />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: "League, to do" }));
+    const step = within(screen.getByRole("group", { name: /^Step 1 of \d+: League$/ }));
+    expect(step.getByText(/It already holds 1 player and keeps its name; check they are this team's before you add more\./)).toBeTruthy();
+    fireEvent.click(step.getByRole("button", { name: "Use Manual roster" }));
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).context).toMatchObject({ provider: "manual", teamId: "manual", leagueId: "fx-league" }));
+    expect(JSON.parse(window.localStorage.getItem(activeKey())!).roster).toEqual(workspace.roster);
+  });
+
   // F-25: a league's confirmations carry into a new week as already confirmed, in this browser only.
   it("carries a league's earlier confirmations into a new week, shows them as confirmed, and never saves them to the account itself", async () => {
     authState.user = { id: "manager" };
@@ -3044,13 +3087,14 @@ describe("RosterScheduleOptimizer workspace", () => {
     if (user) expect(JSON.parse(window.localStorage.getItem(activeKey())!)).toEqual({ ...workspace, context: { ...workspace.context, teamId } });
   });
 
+  // The generic refresh error path, formerly driven through Fantrax, now through Yahoo's one automatic load.
   it.each([
     { ok: false, body: { success: false, error: "Connected refresh is unavailable for this provider. Use manual inputs." }, reason: "Connected refresh is unavailable for this provider. Use manual inputs." },
     { ok: true, body: { success: true }, reason: "Provider refresh returned no inputs. Try again or continue manually." },
-  ])("explains unavailable provider inputs without reporting success or replacing saved inputs: $reason", async ({ ok, body, reason }) => {
+  ])("explains unavailable Yahoo inputs without reporting success or replacing saved inputs: $reason", async ({ ok, body, reason }) => {
     authState.user = { id: "manager" };
     const workspace = defaultWorkspace();
-    workspace.context = { ...workspace.context, provider: "fantrax", leagueId: "league", teamId: "team" };
+    workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "league", teamId: "team" };
     window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
     vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.endsWith("/provider") ? ok : true, json: async () => url.includes("/data?") ? { success: true, data }
       : url.endsWith("/access") ? { data: { eligible: true, capabilities: ["rso_sync"] } }
@@ -3059,6 +3103,28 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect((await screen.findByRole("alert")).textContent).toContain(reason);
     expect(screen.queryByText(/Updated from Yahoo|Yahoo has no changes/)).toBeNull();
     expect((screen.getByRole("button", { name: "Refresh provider" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(JSON.parse(window.localStorage.getItem(activeKey())!)).toEqual(workspace);
+  });
+
+  // Fantrax was the only provider reaching timed upkeep and its error path; it now never requests provider inputs
+  // (the route answers 409 until its roster feed is qualified), so it explains why and leaves saved inputs untouched.
+  it("explains Fantrax's unavailable provider inputs without requesting them, reporting success or replacing saved inputs", async () => {
+    authState.user = { id: "manager" };
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, provider: "fantrax", leagueId: "league", teamId: "team" };
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    const requests = vi.fn((url: string) => Promise.resolve({ ok: !url.endsWith("/provider"), json: async () => url.includes("/data?") ? { success: true, data }
+      : url.endsWith("/access") ? { data: { eligible: true, capabilities: ["rso_sync", "rso_auto_upkeep"] } }
+        : url.endsWith("/provider") ? { success: false, error: "Fantrax settings and identity imports remain available in account settings." } : { data: null } }));
+    vi.stubGlobal("fetch", requests);
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(requests.mock.calls.some(([url]) => url.endsWith("/access"))).toBe(true));
+    await act(async () => {});
+    expect(document.getElementById("rso-provider-refresh-status")?.textContent).toBe("Fantrax roster sync isn't available yet. Your Account link is unchanged. Load your roster under Source: Manual, then Add roster.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/Updated from|has no changes/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Refresh provider" })).toBeNull();
+    expect(requests.mock.calls.some(([url]) => url.endsWith("/provider"))).toBe(false);
     expect(JSON.parse(window.localStorage.getItem(activeKey())!)).toEqual(workspace);
   });
 
