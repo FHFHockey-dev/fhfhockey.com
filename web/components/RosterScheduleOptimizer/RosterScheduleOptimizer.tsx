@@ -43,6 +43,7 @@ import HealthyReserveAlert from "./HealthyReserveAlert";
 import StreamingItinerary from "./StreamingItinerary";
 import InfoTooltip from "./InfoTooltip";
 import SetupSteps, { type SetupStep } from "./SetupSteps";
+import { FANTRAX_ROSTER_LOAD_UI, FantraxRosterLoader, type FantraxRequest } from "./FantraxRosterLoader";
 import { applyFantraxRosterCsv, fantraxCsvDestinationBlock, FANTRAX_ROSTER_CSV_MAX_BYTES, parseFantraxRosterCsv, type FantraxCsvResult } from "lib/rosterScheduleOptimizer/fantraxRosterCsv";
 import DropBlockerReasons, { blockerLines } from "./DropBlockerReasons";
 import PlanNotes from "./PlanNotes";
@@ -283,6 +284,11 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       throw error;
     });
   }, []);
+  const fantraxRequest = useCallback<FantraxRequest>(async (body, signal) => {
+    const headers = await authHeaders();
+    const response = await trackedFetch("/api/v1/roster-schedule-optimizer/provider", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+    return { status: response.status, body: await response.json().catch(() => null) };
+  }, [trackedFetch]);
   const history = useRef<PlanningWorkspace[]>([]);
   const workspaceElement = useRef<HTMLDivElement>(null);
   const providerAbort = useRef<AbortController | null>(null);
@@ -1410,7 +1416,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const leagueStep: SetupStep = workspace.context.provider === "manual"
     ? { id: "league", label: "League", done: true, status: `Manual roster${manualLeague ? ` for ${manualLeague}` : ""}. Change the source or dates in setup.`, action: openSetup }
     : workspace.context.provider === "fantrax" && !connectedInput ? { id: "league", label: "League", done: false,
-      status: `Fantrax roster sync isn't available yet. Use a Manual roster${chosenTeam ? ` named for ${chosenTeam.team_name}` : ""}: Add roster, then find or paste your players.${roster.length ? ` It already holds ${roster.length} ${roster.length === 1 ? "player" : "players"} and keeps its name; check they are this team's before you add more.` : ""}`,
+      status: `Fantrax roster sync isn't available yet. Use a Manual roster${chosenTeam ? ` named for ${chosenTeam.team_name}` : ""}: Add roster, then ${FANTRAX_ROSTER_LOAD_UI ? "Load from Fantrax, or " : ""}find or paste your players.${roster.length ? ` It already holds ${roster.length} ${roster.length === 1 ? "player" : "players"} and keeps its name; check they are this team's before you add more.` : ""}`,
       action: { label: "Use Manual roster", onSelect: useManualRoster, disabled: readOnlySaved || Boolean(manualScenario) } }
     : connectedInput ? { id: "league", label: "League", done: true, status: `Synced with ${providerName}${addsLeft !== null ? `: ${addsLeft} ${addsLeft === 1 ? "add" : "adds"} left this week` : ""}.`, action: openSetup }
     : !user ? { id: "league", label: "League", done: false, status: `Sign in, then connect your ${providerName} league in Account settings.`, action: toAccount }
@@ -1567,6 +1573,9 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
             <button onClick={addFantraxFile} disabled={readOnlySaved || Boolean(fantraxBlock)} aria-describedby={fantraxBlock ? "rso-fantrax-file-reason" : "rso-action-status"}>Add to {workspace.context.leagueId.trim() && workspace.context.leagueId !== "manual" ? workspace.context.leagueId : "this roster"}</button>
             {fantraxBlock && <small id="rso-fantrax-file-reason">{fantraxBlock}</small>}
             <button onClick={() => setFantraxFile(null)}>Discard file</button></div>}
+          {FANTRAX_ROSTER_LOAD_UI && <FantraxRosterLoader workspace={workspace} edit={edit} catalog={players} principalId={principalId} readOnly={readOnlySaved} today={today} request={fantraxRequest}
+            linkedTeams={ownTeams.filter((team) => team.provider === "fantrax").map((team) => ({ id: team.id, teamName: team.team_name, leagueName: team.external_leagues?.league_name ?? team.external_league_id }))}
+            onLoaded={(text) => setActionFeedback({ key: accountKey, userId: user?.id, text })} />}
           {workspace.unresolvedNames.length > 0 && <div className={styles.unresolved}><strong>Unresolved — excluded from analysis</strong>{workspace.unresolvedNames.map((name) => <div key={name}>{name}<button onClick={() => setQuery(name)}>Find match</button><button onClick={() => edit((current) => ({ ...current, unresolvedNames: current.unresolvedNames.filter((item) => item !== name) }))}>Dismiss</button></div>)}</div>}</details>}
 
         {result && <HealthyReserveAlert reserves={healthyReserves} dtd={snapshot ? dtdReserves(snapshot) : []} nameOf={nameOf} onSelect={selectPlayer} />}
