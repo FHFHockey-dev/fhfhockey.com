@@ -63,7 +63,11 @@ describe("Fantrax RSO local sample", () => {
   });
 
   it("shows a refused league as check-the-ID, and the flaky league loads once and then fails", async () => {
-    await expect(chosen("fixtureprivate", "sample1")).rejects.toMatchObject({ statusCode: 404, code: "FANTRAX_LEAGUE_TEAMS_UNAVAILABLE" });
+    await expect(chosen("fixtureprivate", "sample1")).rejects.toMatchObject({
+      statusCode: 404,
+      code: "FANTRAX_LEAGUE_TEAMS_UNAVAILABLE",
+      message: expect.stringMatching(/Check the ID, or this league may be private: link your Fantrax account in Account settings, or add players in Manual\./)
+    });
     await expect(chosen("nosuchleague", "sample1")).rejects.toMatchObject({ statusCode: 404, code: "FANTRAX_LEAGUE_TEAMS_UNAVAILABLE" });
     await expect(chosen("fixtureflaky1", "flaky")).resolves.toMatchObject({ team: { externalTeamKey: "flaky" } });
     await expect(chosen("fixtureflaky1", "flaky")).rejects.toMatchObject({ name: "FantraxIntegrationError", statusCode: 502 });

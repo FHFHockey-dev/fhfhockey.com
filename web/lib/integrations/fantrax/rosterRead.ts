@@ -355,7 +355,8 @@ export function parseFantraxLeagueId(input: unknown): string {
   return candidate;
 }
 
-const LEAGUE_UNREADABLE = "Fantrax did not return teams for that league ID. Check the ID; a private league may not be readable.";
+export const FANTRAX_LEAGUE_UNREADABLE =
+  "Fantrax did not return teams for that league ID. Check the ID, or this league may be private: link your Fantrax account in Account settings, or add players in Manual.";
 
 /** League info for a pasted ID. A refusal or a non-league body reads as "check the ID"; timeouts and 429s keep their codes. */
 async function pastedLeagueInfo(leagueKey: string, fetchOptions: FetchOptions, query: { excludePlayerInfo?: boolean } = {}) {
@@ -363,7 +364,7 @@ async function pastedLeagueInfo(leagueKey: string, fetchOptions: FetchOptions, q
     return await getFantraxLeagueInfo(leagueKey, fetchOptions, query);
   } catch (error) {
     if (error instanceof FantraxApiError && (error.code === "FANTRAX_SCHEMA_MISMATCH" || error.code === "FANTRAX_HTTP_ERROR")) {
-      throw new FantraxIntegrationError(LEAGUE_UNREADABLE, 404, "FANTRAX_LEAGUE_TEAMS_UNAVAILABLE");
+      throw new FantraxIntegrationError(FANTRAX_LEAGUE_UNREADABLE, 404, "FANTRAX_LEAGUE_TEAMS_UNAVAILABLE");
     }
     throw error;
   }
@@ -371,7 +372,7 @@ async function pastedLeagueInfo(leagueKey: string, fetchOptions: FetchOptions, q
 
 function leagueTeams(leagueInfo: unknown) {
   const entries = Object.entries(record(record(leagueInfo)?.teamInfo) ?? {});
-  if (!entries.length) throw new FantraxIntegrationError(LEAGUE_UNREADABLE, 404, "FANTRAX_LEAGUE_TEAMS_UNAVAILABLE");
+  if (!entries.length) throw new FantraxIntegrationError(FANTRAX_LEAGUE_UNREADABLE, 404, "FANTRAX_LEAGUE_TEAMS_UNAVAILABLE");
   return entries.map(([teamKey, raw]) => {
     const name = record(raw)?.name;
     // One unreadable team means the shape is not the one FHFH has seen: refuse rather than list a partial league.
