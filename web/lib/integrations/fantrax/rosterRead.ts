@@ -40,15 +40,27 @@ export type FantraxRosterPlayer = {
   eligibilityVerified: false;
 };
 export type FantraxRosterPeriod = { number: number; startDate: string; endDate: string };
-export type FantraxRosterRead = {
-  league: { externalLeagueId: string; name: string };
-  team: { externalTeamId: string; name: string };
+type FantraxRosterReadBody = {
   period: FantraxRosterPeriod & { selectedForDate: string };
   players: FantraxRosterPlayer[];
   gaps: { missingIds: string[]; ambiguousIds: string[]; noEligibilityIds: string[] };
   provenance: { source: "fantrax_getTeamRosters"; apiVersion: "v1.8 (Beta)"; fetchedAt: string; shape: typeof FANTRAX_ROSTER_SHAPE_QUALIFICATION; fantraxRequests: number };
   capabilities: { roster: true; availability: false; rules: false; matchup: false; acquisitions: false; limitations: string[] };
 };
+export const FANTRAX_CHOSEN_TEAM_NOTE = "Chosen by you, not verified: Fantrax was not asked whether this team is yours." as const;
+/**
+ * verified_owner: a team linked in Account that Fantrax lists as the user's (Secret ID re-check on every read).
+ * chosen_by_user: a team the user picked from a pasted league ID. Nothing proves it is theirs and nothing is stored, so
+ * it has no FHFH row ids and must never be shown as verified.
+ */
+export type FantraxRosterRead = FantraxRosterReadBody & (
+  | { access: "verified_owner";
+      league: { externalLeagueId: string; externalLeagueKey: string; name: string };
+      team: { externalTeamId: string; externalTeamKey: string; name: string } }
+  | { access: "chosen_by_user"; accessNote: typeof FANTRAX_CHOSEN_TEAM_NOTE;
+      league: { externalLeagueId: null; externalLeagueKey: string; name: string };
+      team: { externalTeamId: null; externalTeamKey: string; name: string } }
+);
 
 function record(value: unknown): UnknownRecord | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as UnknownRecord) : null;
@@ -125,8 +137,8 @@ export function normalizeFantraxTeamRoster(payload: unknown, teamKey: string, pe
   }
   const rosters = record(root?.rosters);
   if (!rosters) mismatch("no rosters");
-  const team = record(rosters[teamKey]);
-  if (!team) throw new FantraxIntegrationError("Fantrax returned no roster for your team; nothing was loaded.", 502, "FANTRAX_TEAM_ROSTER_MISSING");
+  const team = Object.prototype.hasOwnProperty.call(rosters, teamKey) ? record(rosters[teamKey]) : null;
+  if (!team) throw new FantraxIntegrationError("Fantrax returned no roster for that team; nothing was loaded.", 502, "FANTRAX_TEAM_ROSTER_MISSING");
   const items = team.rosterItems;
   if (!Array.isArray(items)) mismatch("roster items");
   if (!items.length) throw new FantraxIntegrationError("Fantrax returned an empty roster; nothing was loaded.", 502, "FANTRAX_ROSTER_EMPTY");
@@ -178,44 +190,27 @@ async function verifiedNhlIds(db: DbClient, ids: string[]) {
   }));
 }
 
-/**
- * A read-only roster snapshot for one owned Fantrax team on one date. Ownership is re-verified against Fantrax with the
- * account's stored Secret ID on every read: stored team metadata can come from a user's own CSV/JSON import.
- */
-export async function loadFantraxTeamRoster(args: {
-  db: DbClient; userId: string; teamId: string; date: string; period?: number; now?: Date; fetchOptions?: FetchOptions;
-}): Promise<FantraxRosterRead> {
-  // Upstream failures (429 with Retry-After, timeouts, schema changes) keep their curated code for the route.
-  try { return await readTeamRoster(args); } catch (error) { throw mappedError(error); }
-}
-
-async function readTeamRoster(args: Parameters<typeof loadFantraxTeamRoster>[0]): Promise<FantraxRosterRead> {
-  const { db, userId } = args;
-  if (!fantraxApiKey() && args.fetchOptions?.apiKey == null) {
+function requireApiKey(fetchOptions: FetchOptions | undefined) {
+  if (!fantraxApiKey() && fetchOptions?.apiKey == null) {
     throw new FantraxIntegrationError("Fantrax roster reads need a Fantrax-issued API key, which is not configured.", 409, "FANTRAX_API_KEY_MISSING");
   }
-  const fetchOptions: FetchOptions = { timeoutMs: 10_000, maxAttempts: 2, ...args.fetchOptions };
-  const { data: team, error: teamError } = await db.from("external_teams").select("*")
-    .eq("id", args.teamId).eq("user_id", userId).eq("provider", FANTRAX_PROVIDER).maybeSingle();
-  if (teamError || !team) throw new FantraxIntegrationError("Choose one of your Fantrax teams.", 404, "FANTRAX_TEAM_UNAVAILABLE");
-  const { data: league, error: leagueError } = await db.from("external_leagues").select("*")
-    .eq("id", team.external_league_id).eq("user_id", userId).eq("provider", FANTRAX_PROVIDER).maybeSingle();
-  if (leagueError || !league || league.connected_account_id !== team.connected_account_id) {
-    throw new FantraxIntegrationError("That Fantrax league is not linked to this account.", 404, "FANTRAX_LEAGUE_UNAVAILABLE");
-  }
-  // A manual-import-only account has no stored Secret ID, so this refuses it (FANTRAX_RECONNECT_REQUIRED).
-  const secretId = await loadFantraxSecret(db, userId, team.connected_account_id);
-  const owned = normalizeFantraxDiscovery(await getFantraxLeagues(secretId, fetchOptions))
-    .find((row) => row.externalLeagueKey === league.external_league_key)
-    ?.ownedTeams.find((row) => row.externalTeamKey === team.external_team_key && row.isOwned);
-  if (!owned) throw new FantraxIntegrationError("Fantrax does not list this team as yours; its roster was not loaded.", 403, "FANTRAX_TEAM_NOT_OWNED");
-  // playerInfo is needed: it carries each player's league eligibility.
-  const leagueInfo = await getFantraxLeagueInfo(league.external_league_key, fetchOptions);
-  const period = selectFantraxRosterPeriod(leagueInfo, args.date, args.period);
-  const { slots, eligibility } = fantraxLeagueSlotsAndEligibility(leagueInfo);
+  return { timeoutMs: 10_000, maxAttempts: 2, ...fetchOptions } satisfies FetchOptions;
+}
+
+/**
+ * The shared read once the league is known: period, slots and eligibility from league info, then one team's roster for
+ * that period (every other team is dropped unread), then NHL ids. `requestsSoFar` counts the Fantrax calls already made.
+ */
+async function buildRosterRead(args: {
+  db: DbClient; leagueKey: string; teamKey: string; leagueInfo: unknown; date: string; period?: number; now?: Date;
+  fetchOptions: FetchOptions; requestsSoFar: number; extraLimitations?: string[];
+}): Promise<FantraxRosterReadBody> {
+  const { db, fetchOptions } = args;
+  const period = selectFantraxRosterPeriod(args.leagueInfo, args.date, args.period);
+  const { slots, eligibility } = fantraxLeagueSlotsAndEligibility(args.leagueInfo);
   const rows = normalizeFantraxTeamRoster(
-    await getFantraxTeamRosters(league.external_league_key, period.number, fetchOptions), team.external_team_key, period.number, slots);
-  let fantraxRequests = 3;
+    await getFantraxTeamRosters(args.leagueKey, period.number, fetchOptions), args.teamKey, period.number, slots);
+  let fantraxRequests = args.requestsSoFar + 1;
   const limitations: string[] = [];
   const nhl = await verifiedNhlIds(db, rows.map((row) => row.fantraxPlayerId));
   // Ids FHFH has not mapped yet: match Fantrax's player list against verified FHFH identities, recording nothing.
@@ -243,8 +238,6 @@ async function readTeamRoster(args: Parameters<typeof loadFantraxTeamRoster>[0])
     return { ...row, nhlPlayerId: identity === "ambiguous" ? null : nhlId, identity, eligiblePositions: eligibility(row.fantraxPlayerId), eligibilityVerified: false };
   });
   return {
-    league: { externalLeagueId: league.id, name: league.league_name ?? league.external_league_key },
-    team: { externalTeamId: team.id, name: team.team_name ?? owned.name },
     period: { ...period, selectedForDate: args.date },
     players,
     gaps: {
@@ -255,10 +248,154 @@ async function readTeamRoster(args: Parameters<typeof loadFantraxTeamRoster>[0])
     provenance: { source: "fantrax_getTeamRosters", apiVersion: "v1.8 (Beta)", fetchedAt: (args.now ?? new Date()).toISOString(),
       shape: FANTRAX_ROSTER_SHAPE_QUALIFICATION, fantraxRequests },
     capabilities: { roster: true, availability: false, rules: false, matchup: false, acquisitions: false, limitations: [
+      ...(args.extraLimitations ?? []),
       "Read-only roster snapshot for one roster period; enter lineup slots, locks, adds left and scoring as reviewed manual rules.",
       "Fantrax lists players as FA, WW or T, but FHFH has not qualified those codes, and there is no transaction or lineup-lock feed, so add, drop and waiver recommendations are withheld.",
       "Eligibility comes from Fantrax's league player info; confirm it against your league before relying on it.",
       ...limitations,
     ] },
   };
+}
+
+/**
+ * A read-only roster snapshot for one owned Fantrax team on one date. Ownership is re-verified against Fantrax with the
+ * account's stored Secret ID on every read: stored team metadata can come from a user's own CSV/JSON import.
+ */
+export async function loadFantraxTeamRoster(args: {
+  db: DbClient; userId: string; teamId: string; date: string; period?: number; now?: Date; fetchOptions?: FetchOptions;
+}): Promise<FantraxRosterRead> {
+  // Upstream failures (429 with Retry-After, timeouts, schema changes) keep their curated code for the route.
+  try { return await readTeamRoster(args); } catch (error) { throw mappedError(error); }
+}
+
+async function readTeamRoster(args: Parameters<typeof loadFantraxTeamRoster>[0]): Promise<FantraxRosterRead> {
+  const { db, userId } = args;
+  const fetchOptions = requireApiKey(args.fetchOptions);
+  const { data: team, error: teamError } = await db.from("external_teams").select("*")
+    .eq("id", args.teamId).eq("user_id", userId).eq("provider", FANTRAX_PROVIDER).maybeSingle();
+  if (teamError || !team) throw new FantraxIntegrationError("Choose one of your Fantrax teams.", 404, "FANTRAX_TEAM_UNAVAILABLE");
+  const { data: league, error: leagueError } = await db.from("external_leagues").select("*")
+    .eq("id", team.external_league_id).eq("user_id", userId).eq("provider", FANTRAX_PROVIDER).maybeSingle();
+  if (leagueError || !league || league.connected_account_id !== team.connected_account_id) {
+    throw new FantraxIntegrationError("That Fantrax league is not linked to this account.", 404, "FANTRAX_LEAGUE_UNAVAILABLE");
+  }
+  // A manual-import-only account has no stored Secret ID, so this refuses it (FANTRAX_RECONNECT_REQUIRED).
+  const secretId = await loadFantraxSecret(db, userId, team.connected_account_id);
+  const owned = normalizeFantraxDiscovery(await getFantraxLeagues(secretId, fetchOptions))
+    .find((row) => row.externalLeagueKey === league.external_league_key)
+    ?.ownedTeams.find((row) => row.externalTeamKey === team.external_team_key && row.isOwned);
+  if (!owned) throw new FantraxIntegrationError("Fantrax does not list this team as yours; its roster was not loaded.", 403, "FANTRAX_TEAM_NOT_OWNED");
+  // playerInfo is needed: it carries each player's league eligibility.
+  const leagueInfo = await getFantraxLeagueInfo(league.external_league_key, fetchOptions);
+  const body = await buildRosterRead({ db, leagueKey: league.external_league_key, teamKey: team.external_team_key, leagueInfo,
+    date: args.date, period: args.period, now: args.now, fetchOptions, requestsSoFar: 2 });
+  return {
+    ...body,
+    access: "verified_owner",
+    league: { externalLeagueId: league.id, externalLeagueKey: league.external_league_key, name: league.league_name ?? league.external_league_key },
+    team: { externalTeamId: team.id, externalTeamKey: team.external_team_key, name: team.team_name ?? owned.name },
+  };
+}
+
+/* ---- Quick path: a league ID the user pastes, and a team they pick from it. Chosen by the user, never verified. ---- */
+
+/** The shape of the league ID in a Fantrax league page address (…/fantasy/league/<id>/…). */
+const LEAGUE_ID = /^[A-Za-z0-9]{4,40}$/;
+const TEAM_KEY = /^[A-Za-z0-9_-]{1,40}$/;
+const QUICK_READ_WINDOW_MS = 10 * 60_000;
+/** Each quick read makes at most three Fantrax calls (each retried at most once), so six reads is ≤ 36 calls per user. */
+const QUICK_READS_PER_WINDOW = 6;
+const quickReads = new Map<string, number[]>();
+
+/**
+ * Per-user budget for both quick reads, spent before any Fantrax call. Process-local backstop only: each server instance
+ * keeps its own count, so it limits one user's burst, not the deployment's total.
+ */
+export function consumeFantraxQuickRead(userId: string, now = Date.now()) {
+  const recent = (quickReads.get(userId) ?? []).filter((at) => now - at < QUICK_READ_WINDOW_MS);
+  if (recent.length >= QUICK_READS_PER_WINDOW) {
+    quickReads.set(userId, recent);
+    const retryAfterSeconds = Math.max(1, Math.ceil((recent[0] + QUICK_READ_WINDOW_MS - now) / 1000));
+    throw new FantraxIntegrationError(`Too many Fantrax league lookups; try again in ${Math.ceil(retryAfterSeconds / 60)} min.`, 429, "FANTRAX_QUICK_READ_LIMITED", retryAfterSeconds);
+  }
+  recent.push(now);
+  quickReads.set(userId, recent);
+}
+
+export function resetFantraxQuickReadLimitForTests() { quickReads.clear(); }
+
+/** A bare league ID, or the ID inside a pasted fantrax.com league address. Anything else is refused before any request. */
+export function parseFantraxLeagueId(input: unknown): string {
+  const text = typeof input === "string" ? input.trim() : "";
+  let candidate = text;
+  if (/^https?:\/\//i.test(text)) {
+    try {
+      const url = new URL(text);
+      const host = url.hostname.toLowerCase();
+      candidate = host === "fantrax.com" || host.endsWith(".fantrax.com") ? url.pathname.match(/\/league\/([^/]+)/)?.[1] ?? "" : "";
+    } catch { candidate = ""; }
+  }
+  if (!LEAGUE_ID.test(candidate)) {
+    throw new FantraxIntegrationError("Enter a Fantrax league ID (letters and numbers from your league page address).", 400, "FANTRAX_LEAGUE_ID_INVALID");
+  }
+  return candidate;
+}
+
+function leagueTeams(leagueInfo: unknown) {
+  const teamInfo = record(record(leagueInfo)?.teamInfo);
+  const teams = Object.entries(teamInfo ?? {}).flatMap(([teamKey, raw]) => {
+    const name = record(raw)?.name;
+    return TEAM_KEY.test(teamKey) && typeof name === "string" && name.trim() ? [{ teamKey, name: name.trim() }] : [];
+  });
+  if (!teams.length) {
+    throw new FantraxIntegrationError("Fantrax listed no teams for that league ID. Check the ID; a private league may not be readable.", 404, "FANTRAX_LEAGUE_TEAMS_UNAVAILABLE");
+  }
+  return teams;
+}
+
+function leagueName(leagueInfo: unknown, leagueKey: string) {
+  const name = record(leagueInfo)?.leagueName;
+  return typeof name === "string" && name.trim() ? name.trim() : leagueKey;
+}
+
+/** Step 1 of the quick path: the teams in a pasted league, names only. Nothing is stored. */
+export async function listFantraxLeagueTeams(args: { userId: string; leagueId: unknown; now?: Date; fetchOptions?: FetchOptions }) {
+  try {
+    const fetchOptions = requireApiKey(args.fetchOptions);
+    const leagueKey = parseFantraxLeagueId(args.leagueId);
+    consumeFantraxQuickRead(args.userId, args.now?.getTime());
+    // Asks Fantrax to leave out player info; whether it does is unproven, and nothing but team names is kept either way.
+    const leagueInfo = await getFantraxLeagueInfo(leagueKey, fetchOptions, { excludePlayerInfo: true });
+    return { access: "chosen_by_user" as const, accessNote: FANTRAX_CHOSEN_TEAM_NOTE,
+      league: { externalLeagueKey: leagueKey, name: leagueName(leagueInfo, leagueKey) }, teams: leagueTeams(leagueInfo), fantraxRequests: 1 };
+  } catch (error) { throw mappedError(error); }
+}
+
+/**
+ * Step 2 of the quick path: the roster of the team the user picked, for one date. League info is fetched again here and
+ * the team re-checked against it; the earlier list is never trusted. Same period, slot, eligibility and id rules as the
+ * verified read, and the response echoes the league and team keys so a client can drop a reply for a stale choice.
+ */
+export async function loadFantraxChosenTeamRoster(args: {
+  db: DbClient; userId: string; leagueId: unknown; teamKey: unknown; date: string; period?: number; now?: Date; fetchOptions?: FetchOptions;
+}): Promise<FantraxRosterRead> {
+  try {
+    const fetchOptions = requireApiKey(args.fetchOptions);
+    const leagueKey = parseFantraxLeagueId(args.leagueId);
+    const teamKey = typeof args.teamKey === "string" ? args.teamKey.trim() : "";
+    if (!TEAM_KEY.test(teamKey)) throw new FantraxIntegrationError("Choose a team from the league list.", 400, "FANTRAX_TEAM_KEY_INVALID");
+    consumeFantraxQuickRead(args.userId, args.now?.getTime());
+    const leagueInfo = await getFantraxLeagueInfo(leagueKey, fetchOptions);
+    const team = leagueTeams(leagueInfo).find((row) => row.teamKey === teamKey);
+    if (!team) throw new FantraxIntegrationError("That team is not in this Fantrax league; nothing was loaded.", 404, "FANTRAX_TEAM_NOT_IN_LEAGUE");
+    const body = await buildRosterRead({ db: args.db, leagueKey, teamKey, leagueInfo, date: args.date, period: args.period, now: args.now,
+      fetchOptions, requestsSoFar: 1, extraLimitations: [FANTRAX_CHOSEN_TEAM_NOTE] });
+    return {
+      ...body,
+      access: "chosen_by_user",
+      accessNote: FANTRAX_CHOSEN_TEAM_NOTE,
+      league: { externalLeagueId: null, externalLeagueKey: leagueKey, name: leagueName(leagueInfo, leagueKey) },
+      team: { externalTeamId: null, externalTeamKey: teamKey, name: team.name },
+    };
+  } catch (error) { throw mappedError(error); }
 }

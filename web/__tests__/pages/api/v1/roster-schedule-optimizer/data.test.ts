@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { Writable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ load: vi.fn(), select: vi.fn(), confirm: vi.fn(), snapshot: vi.fn(), fantraxRoster: vi.fn(), db: {} }));
+const mocks = vi.hoisted(() => ({ load: vi.fn(), select: vi.fn(), confirm: vi.fn(), snapshot: vi.fn(), fantraxRoster: vi.fn(), fantraxTeams: vi.fn(), fantraxChosen: vi.fn(), db: {} }));
 vi.mock("lib/supabase/server", () => ({ default: mocks.db }));
 vi.mock("lib/rosterScheduleData/planning", async importOriginal => ({
   ...await importOriginal<typeof import("lib/rosterScheduleData/planning")>(), loadPlanningData: mocks.load,
@@ -17,6 +17,7 @@ vi.mock("lib/integrations/yahoo/planningConfirmations", () => ({ loadYahooPlanni
 vi.mock("lib/integrations/yahoo/rosterPlanning", () => ({ loadYahooPlanningSnapshot: mocks.snapshot }));
 vi.mock("lib/integrations/fantrax/rosterRead", async importOriginal => ({
   ...await importOriginal<typeof import("lib/integrations/fantrax/rosterRead")>(), loadFantraxTeamRoster: mocks.fantraxRoster,
+  listFantraxLeagueTeams: mocks.fantraxTeams, loadFantraxChosenTeamRoster: mocks.fantraxChosen,
 }));
 import * as publicRoute from "pages/api/v1/roster-schedule-optimizer/data";
 import * as currentRoute from "pages/api/v1/roster-schedule-optimizer/yahoo-current-data";
@@ -269,6 +270,40 @@ describe("/api/v1/roster-schedule-optimizer/data", () => {
     expect(res.body).toMatchObject({ success: false, code: "FANTRAX_TEAM_NOT_OWNED" });
     res = response();
     await providerRoute.default({ method: "POST", headers: {}, body: { ...fantraxBody, date: undefined } } as never, res);
+    expect(res.code).toBe(400);
+    vi.unstubAllEnvs();
+  });
+  it("routes the quick league-ID reads only behind the same gate, for the signed-in user, with curated errors", async () => {
+    const teamsBody = { provider: "fantrax", read: "league-teams", leagueId: "leagueA01" };
+    const chosenBody = { provider: "fantrax", read: "chosen-roster", leagueId: "leagueA01", teamKey: "ta", date: "2026-10-15", period: 4 };
+    let res = response();
+    await providerRoute.default({ method: "POST", headers: {}, body: teamsBody } as never, res);
+    expect(res.code).toBe(409);
+    res = response();
+    await providerRoute.default({ method: "POST", headers: {}, body: chosenBody } as never, res);
+    expect(res.code).toBe(409);
+    expect(mocks.fantraxTeams).not.toHaveBeenCalled();
+    expect(mocks.fantraxChosen).not.toHaveBeenCalled();
+    vi.stubEnv("FANTRAX_RSO_ROSTER_READ", "true");
+    mocks.fantraxTeams.mockResolvedValueOnce({ access: "chosen_by_user", teams: [] });
+    res = response();
+    await providerRoute.default({ method: "POST", headers: {}, body: teamsBody } as never, res);
+    expect(res.code).toBe(200);
+    expect(res.body).toMatchObject({ success: true, league: { access: "chosen_by_user" } });
+    expect(mocks.fantraxTeams).toHaveBeenCalledWith({ userId: "fixture-owner", leagueId: "leagueA01" });
+    mocks.fantraxChosen.mockResolvedValueOnce({ access: "chosen_by_user", players: [] });
+    res = response();
+    await providerRoute.default({ method: "POST", headers: {}, body: chosenBody } as never, res);
+    expect(res.code).toBe(200);
+    expect(mocks.fantraxChosen).toHaveBeenCalledWith(expect.objectContaining({ userId: "fixture-owner", leagueId: "leagueA01", teamKey: "ta", date: "2026-10-15", period: 4 }));
+    expect(mocks.fantraxRoster).not.toHaveBeenCalled();
+    mocks.fantraxChosen.mockRejectedValueOnce(new FantraxIntegrationError("Too many Fantrax league lookups; try again in 10 min.", 429, "FANTRAX_QUICK_READ_LIMITED", 600));
+    res = response();
+    await providerRoute.default({ method: "POST", headers: {}, body: chosenBody } as never, res);
+    expect(res.code).toBe(429);
+    expect(res.body).toEqual({ success: false, error: "Too many Fantrax league lookups; try again in 10 min.", code: "FANTRAX_QUICK_READ_LIMITED", retryAfterSeconds: 600 });
+    res = response();
+    await providerRoute.default({ method: "POST", headers: {}, body: { ...chosenBody, date: undefined } } as never, res);
     expect(res.code).toBe(400);
     vi.unstubAllEnvs();
   });

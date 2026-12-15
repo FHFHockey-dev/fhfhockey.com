@@ -1,11 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("lib/supabase/server", () => ({ default: {} }));
 vi.mock("lib/integrations/providerSyncAccessServer", () => ({
   ProviderSyncAccessError: class extends Error {}, requireProviderSyncAccess: vi.fn(),
 }));
 
-import { fantraxLeagueSlotsAndEligibility, loadFantraxTeamRoster, normalizeFantraxTeamRoster, selectFantraxRosterPeriod } from "./rosterRead";
+import {
+  FANTRAX_CHOSEN_TEAM_NOTE, consumeFantraxQuickRead, fantraxLeagueSlotsAndEligibility, listFantraxLeagueTeams, loadFantraxChosenTeamRoster,
+  loadFantraxTeamRoster, normalizeFantraxTeamRoster, parseFantraxLeagueId, resetFantraxQuickReadLimitForTests, selectFantraxRosterPeriod,
+} from "./rosterRead";
 
 // SYNTHETIC values in the shapes a keyless probe of a real draft-only league returned (2026-12-15, redacted receipt):
 // timestamped daily rosterPeriods, positionConstraints slots incl. Skt, playerInfo.eligiblePos incl. Skt, ACTIVE/RESERVE.
@@ -76,6 +79,12 @@ const tables = {
 };
 const CATALOG = { "fx-a3": { name: "Charlie, Casey", fantraxId: "fx-a3", team: "CCC", position: "LW" } };
 
+const TEAM_INFO: Record<string, Row> = {
+  LA: { ta: { id: "ta", name: "Alpha Skaters" }, tx: { id: "tx", name: "Not Mine" } },
+  LB: { tb: { id: "tb", name: "Beta Blades" } },
+};
+// League ids as a user would paste them (the short LA/LB keys above are too short for the pasted-ID format).
+const PASTED: Record<string, string> = { leagueA01: "LA", leagueB01: "LB" };
 const rosters: Record<string, Row> = {
   LA: {
     // A dual RW/D player in the flexible Skt slot: the slot never becomes his eligibility.
@@ -89,21 +98,22 @@ const rosters: Record<string, Row> = {
   },
 };
 
-function fantrax(overrides: { rosters?: (league: string, period: number) => unknown; periods?: unknown } = {}) {
+function fantrax(overrides: { rosters?: (league: string, period: number) => unknown; periods?: unknown; teamInfo?: unknown } = {}) {
   const calls: Array<{ endpoint: string; body: Row }> = [];
   const fetchImpl = vi.fn(async (url: string | URL, init?: RequestInit) => {
     const endpoint = String(url).split("/").pop()!;
     const body = JSON.parse(String(init?.body)) as Row;
     calls.push({ endpoint, body });
+    const league = PASTED[String(body.leagueId)] ?? String(body.leagueId);
     const payload = endpoint === "getLeagues"
       ? body.userSecretId === "secret-1" ? [{ id: "LA", name: "League A", sport: "NHL", teams: [{ id: "ta", name: "Alpha Skaters" }] },
         { id: "LB", name: "League B", sport: "NHL", teams: [{ id: "tb", name: "Beta Blades" }] }] : []
       : endpoint === "getLeagueInfo"
-        ? { leagueName: String(body.leagueId), rosterInfo: { positionConstraints: SLOTS, maxTotalPlayers: 20 }, scoringSystem: { type: "POINTS_BASED", scoringCategorySettings: [] },
-          teamInfo: {}, rosterPeriods: overrides.periods ?? DAILY, playerInfo: PLAYER_INFO }
+        ? { leagueName: `Synthetic ${league}`, rosterInfo: { positionConstraints: SLOTS, maxTotalPlayers: 20 }, scoringSystem: { type: "POINTS_BASED", scoringCategorySettings: [] },
+          teamInfo: overrides.teamInfo ?? TEAM_INFO[league] ?? {}, rosterPeriods: overrides.periods ?? DAILY, playerInfo: PLAYER_INFO }
         : endpoint === "getPlayerIds" ? CATALOG
-          : overrides.rosters ? overrides.rosters(String(body.leagueId), Number(body.period))
-            : { period: Number(body.period), rosters: rosters[String(body.leagueId)] };
+          : overrides.rosters ? overrides.rosters(league, Number(body.period))
+            : { period: Number(body.period), rosters: rosters[league] };
     return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "text/plain" } });
   });
   return { calls, fetchOptions: { fetchImpl: fetchImpl as unknown as typeof fetch, apiKey: KEY, maxAttempts: 1 } };
@@ -167,7 +177,7 @@ describe("loadFantraxTeamRoster", () => {
     expect(provider.calls.map((call) => call.endpoint)).toEqual(["getLeagues", "getLeagueInfo", "getTeamRosters", "getPlayerIds"]);
     expect(provider.calls[1].body).toEqual({ leagueId: "LA", apiKey: KEY });
     expect(provider.calls[2].body).toMatchObject({ leagueId: "LA", period: 2 });
-    expect(result).toMatchObject({ league: { externalLeagueId: "l-a", name: "League A" }, team: { externalTeamId: "t-a", name: "Alpha Skaters" },
+    expect(result).toMatchObject({ access: "verified_owner", league: { externalLeagueId: "l-a", externalLeagueKey: "LA", name: "League A" }, team: { externalTeamId: "t-a", name: "Alpha Skaters" },
       period: { ...DAILY[1], selectedForDate: "2026-11-10" },
       provenance: { source: "fantrax_getTeamRosters", shape: "probe-seen-one-league", fantraxRequests: 4, fetchedAt: "2026-11-15T12:00:00.000Z" },
       capabilities: { roster: true, availability: false, acquisitions: false, rules: false, matchup: false } });
@@ -231,5 +241,104 @@ describe("loadFantraxTeamRoster", () => {
     const provider = fantrax();
     await expect(read("t-a", "2026-11-10", provider, { period: 1 })).resolves.toMatchObject({ period: { number: 1 } });
     expect(provider.calls.find((call) => call.endpoint === "getTeamRosters")?.body.period).toBe(1);
+  });
+});
+
+describe("Fantrax quick path: a pasted league ID and a team the user picks (chosen, never verified)", () => {
+  const NOW = new Date("2026-11-15T12:00:00Z");
+  const list = (leagueId: unknown, provider = fantrax(), userId = "u1") =>
+    listFantraxLeagueTeams({ userId, leagueId, now: NOW, fetchOptions: provider.fetchOptions });
+  const chosen = (leagueId: unknown, teamKey: unknown, provider = fantrax(), extra: { period?: number; userId?: string } = {}) =>
+    loadFantraxChosenTeamRoster({ db: db(), userId: extra.userId ?? "u1", leagueId, teamKey, date: "2026-11-10", period: extra.period, now: NOW, fetchOptions: provider.fetchOptions });
+  beforeEach(() => resetFantraxQuickReadLimitForTests());
+
+  it("accepts a bare league ID or a fantrax.com league address and refuses anything else before any request", () => {
+    expect(parseFantraxLeagueId(" leagueA01 ")).toBe("leagueA01");
+    expect(parseFantraxLeagueId("https://www.fantrax.com/fantasy/league/leagueA01/team/roster")).toBe("leagueA01");
+    for (const bad of ["", "abc", "league A01", "../leagueA01", "leagueA01;drop", "https://fantrax.com.example.net/league/leagueA01",
+      "https://example.com/fantasy/league/leagueA01", "x".repeat(41), 12345678, null]) {
+      expect(() => parseFantraxLeagueId(bad)).toThrow(expect.objectContaining({ statusCode: 400, code: "FANTRAX_LEAGUE_ID_INVALID" }));
+    }
+  });
+
+  it("lists only team keys and names, labelled as chosen, after asking Fantrax to leave out player info", async () => {
+    const provider = fantrax();
+    const result = await list("leagueA01", provider);
+    expect(result).toEqual({ access: "chosen_by_user", accessNote: FANTRAX_CHOSEN_TEAM_NOTE, league: { externalLeagueKey: "leagueA01", name: "Synthetic LA" },
+      teams: [{ teamKey: "ta", name: "Alpha Skaters" }, { teamKey: "tx", name: "Not Mine" }], fantraxRequests: 1 });
+    expect(JSON.stringify(result)).not.toMatch(/fx-|eligiblePos|rosterPeriods|scoring/);
+    expect(provider.calls).toEqual([{ endpoint: "getLeagueInfo", body: { leagueId: "leagueA01", excludePlayerInfo: true, apiKey: KEY } }]);
+  });
+
+  it("says a league with no readable teams may be private or mistyped, and refuses a bad ID or a missing key without calling Fantrax", async () => {
+    await expect(list("leagueA01", fantrax({ teamInfo: {} }))).rejects.toMatchObject({ statusCode: 404, code: "FANTRAX_LEAGUE_TEAMS_UNAVAILABLE" });
+    const provider = fantrax();
+    await expect(list("not a league", provider)).rejects.toMatchObject({ statusCode: 400, code: "FANTRAX_LEAGUE_ID_INVALID" });
+    vi.stubEnv("FANTRAX_API_KEY", "");
+    await expect(listFantraxLeagueTeams({ userId: "u1", leagueId: "leagueA01", fetchOptions: { fetchImpl: provider.fetchOptions.fetchImpl, maxAttempts: 1 } }))
+      .rejects.toMatchObject({ statusCode: 409, code: "FANTRAX_API_KEY_MISSING" });
+    vi.unstubAllEnvs();
+    expect(provider.calls).toEqual([]);
+  });
+
+  it("loads only the picked team, labelled chosen with no FHFH ids, through the same period, slot and id rules", async () => {
+    const provider = fantrax();
+    const result = await chosen("leagueA01", "ta", provider);
+    expect(result).toMatchObject({
+      access: "chosen_by_user", accessNote: FANTRAX_CHOSEN_TEAM_NOTE,
+      league: { externalLeagueId: null, externalLeagueKey: "leagueA01", name: "Synthetic LA" },
+      team: { externalTeamId: null, externalTeamKey: "ta", name: "Alpha Skaters" },
+      period: { number: 2, selectedForDate: "2026-11-10" },
+      provenance: { fantraxRequests: 3 },
+    });
+    expect(result.capabilities.limitations[0]).toBe(FANTRAX_CHOSEN_TEAM_NOTE);
+    expect(result.players.map((player) => [player.fantraxPlayerId, player.slot, player.eligiblePositions, player.identity])).toEqual([
+      ["fx-a1", "Skt", ["RW", "D"], "verified"], ["fx-a2", "G", ["G"], "verified"], ["fx-a3", "LW", ["LW", "RW"], "matched"]]);
+    expect(JSON.stringify(result)).not.toContain("fx-x1");
+    // No Secret ID, no getLeagues: nothing here claims the team is the user's.
+    expect(provider.calls.map((call) => call.endpoint)).toEqual(["getLeagueInfo", "getTeamRosters", "getPlayerIds"]);
+    expect(provider.calls[0].body).not.toHaveProperty("excludePlayerInfo");
+  });
+
+  it("keeps A→B→A choices isolated: each read returns only that league's team", async () => {
+    const provider = fantrax();
+    const reads = [await chosen("leagueA01", "ta", provider), await chosen("leagueB01", "tb", provider), await chosen("leagueA01", "ta", provider)];
+    expect(reads.map((read) => [read.league.externalLeagueKey, read.team.externalTeamKey, read.players.map((player) => player.fantraxPlayerId)])).toEqual([
+      ["leagueA01", "ta", ["fx-a1", "fx-a2", "fx-a3"]], ["leagueB01", "tb", ["fx-b1", "fx-b2", "fx-b3"]], ["leagueA01", "ta", ["fx-a1", "fx-a2", "fx-a3"]]]);
+    expect(reads[1].gaps.ambiguousIds).toEqual(["fx-b2", "fx-b3"]);
+  });
+
+  it("re-checks the team against the league, refusing a team from another league, an inherited key or a malformed key", async () => {
+    const provider = fantrax();
+    await expect(chosen("leagueA01", "tb", provider)).rejects.toMatchObject({ statusCode: 404, code: "FANTRAX_TEAM_NOT_IN_LEAGUE" });
+    await expect(chosen("leagueA01", "constructor", provider)).rejects.toMatchObject({ statusCode: 404, code: "FANTRAX_TEAM_NOT_IN_LEAGUE" });
+    expect(provider.calls.map((call) => call.endpoint)).toEqual(["getLeagueInfo", "getLeagueInfo"]);
+    for (const bad of ["", "t a", "../ta", "x".repeat(41), 7, null]) {
+      await expect(chosen("leagueA01", bad, provider)).rejects.toMatchObject({ statusCode: 400, code: "FANTRAX_TEAM_KEY_INVALID" });
+    }
+    expect(() => normalizeFantraxTeamRoster({ period: 2, rosters: {} }, "constructor", 2, slots))
+      .toThrow(expect.objectContaining({ code: "FANTRAX_TEAM_ROSTER_MISSING" }));
+  });
+
+  it("fails rather than return a stale-period or empty roster for a chosen team", async () => {
+    await expect(chosen("leagueA01", "ta", fantrax({ rosters: () => ({ period: 3, rosters: rosters.LA }) })))
+      .rejects.toMatchObject({ code: "FANTRAX_PERIOD_MISMATCH" });
+    await expect(chosen("leagueA01", "ta", fantrax({ rosters: (league, period) => ({ period, rosters: { ta: { rosterItems: [] } } }) })))
+      .rejects.toMatchObject({ code: "FANTRAX_ROSTER_EMPTY" });
+    const provider = fantrax();
+    await expect(chosen("leagueA01", "ta", provider, { period: 1 })).resolves.toMatchObject({ period: { number: 1 } });
+    expect(provider.calls.find((call) => call.endpoint === "getTeamRosters")?.body.period).toBe(1);
+  });
+
+  it("limits each user to six quick reads per ten minutes, shared across both steps, before any Fantrax call", async () => {
+    const provider = fantrax();
+    for (let index = 0; index < 3; index += 1) await list("leagueA01", provider);
+    for (let index = 0; index < 3; index += 1) await chosen("leagueA01", "ta", provider);
+    const before = provider.calls.length;
+    await expect(list("leagueA01", provider)).rejects.toMatchObject({ statusCode: 429, code: "FANTRAX_QUICK_READ_LIMITED", retryAfterSeconds: 600 });
+    await expect(chosen("leagueA01", "ta", provider)).rejects.toMatchObject({ statusCode: 429, code: "FANTRAX_QUICK_READ_LIMITED" });
+    expect(provider.calls.length).toBe(before);
+    await expect(list("leagueA01", provider, "u2")).resolves.toMatchObject({ access: "chosen_by_user" });
+    expect(() => consumeFantraxQuickRead("u1", NOW.getTime() + 10 * 60_000)).not.toThrow();
   });
 });

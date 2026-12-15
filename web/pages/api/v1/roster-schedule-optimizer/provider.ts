@@ -7,7 +7,7 @@ import { YahooLiveDraftError } from "lib/integrations/yahoo/liveDraft";
 import { PlanningDataTransportLimitError } from "lib/rosterScheduleData/planningDataTransport";
 import { sendPlanningResponse } from "lib/rosterScheduleData/sendPlanningResponse";
 import serviceRoleClient from "lib/supabase/server";
-import { isFantraxRsoRosterReadEnabled, loadFantraxTeamRoster } from "lib/integrations/fantrax/rosterRead";
+import { isFantraxRsoRosterReadEnabled, listFantraxLeagueTeams, loadFantraxChosenTeamRoster, loadFantraxTeamRoster } from "lib/integrations/fantrax/rosterRead";
 import { FantraxIntegrationError } from "lib/integrations/fantrax/server";
 
 export const config = { api: { responseLimit: false } };
@@ -20,12 +20,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   try {
     await requireProviderSyncAccess(user.id);
     const body = req.body ?? {};
-    // Fantrax: a read-only roster snapshot behind a default-off gate (needs a Fantrax-issued API key); otherwise the 409 stands.
-    if (body.provider === "fantrax" && body.read === "roster" && isFantraxRsoRosterReadEnabled()) {
-      if (typeof body.teamId !== "string" || typeof body.date !== "string") return res.status(400).json({ success: false, error: "Select a Fantrax team and a date." });
+    // Fantrax, behind one default-off gate (needs a Fantrax-issued API key); otherwise the 409 stands. Read-only:
+    //   roster        a linked team, ownership re-checked with the stored Secret ID (verified_owner);
+    //   league-teams  the teams in a pasted league ID; chosen-roster  the team the user picked (chosen_by_user, never verified).
+    if (body.provider === "fantrax" && ["roster", "league-teams", "chosen-roster"].includes(body.read) && isFantraxRsoRosterReadEnabled()) {
+      const period = Number.isInteger(body.period) && body.period > 0 ? body.period : undefined;
+      if (body.read !== "league-teams" && typeof body.date !== "string") return res.status(400).json({ success: false, error: "Select a Fantrax team and a date." });
+      if (body.read === "roster" && typeof body.teamId !== "string") return res.status(400).json({ success: false, error: "Select a Fantrax team and a date." });
       try {
-        return res.status(200).json({ success: true, roster: await loadFantraxTeamRoster({ db: serviceRoleClient, userId: user.id, teamId: body.teamId, date: body.date,
-          period: Number.isInteger(body.period) && body.period > 0 ? body.period : undefined }) });
+        if (body.read === "league-teams") return res.status(200).json({ success: true, league: await listFantraxLeagueTeams({ userId: user.id, leagueId: body.leagueId }) });
+        const roster = body.read === "roster"
+          ? await loadFantraxTeamRoster({ db: serviceRoleClient, userId: user.id, teamId: body.teamId, date: body.date, period })
+          : await loadFantraxChosenTeamRoster({ db: serviceRoleClient, userId: user.id, leagueId: body.leagueId, teamKey: body.teamKey, date: body.date, period });
+        return res.status(200).json({ success: true, roster });
       } catch (error) {
         if (!(error instanceof FantraxIntegrationError)) throw error;
         // Curated messages only; the last good roster stays with the client.
