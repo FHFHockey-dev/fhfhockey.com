@@ -2319,7 +2319,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     const review = within(await screen.findByRole("group", { name: "Fantrax file review" }));
     expect(review.getByText("2 players: 1 matched, 0 need a match, 1 not found. Slots are this period's lineup spots, not positions.")).toBeTruthy();
     expect(review.getByText("Alpha Center · CAR · slot SKT · eligible C/LW · active")).toBeTruthy();
-    expect(review.getByText(/Skipped line 5 \(no player status\)\. Not used: ID, Opponent, Fantasy Points/)).toBeTruthy();
+    expect(review.getByText(/Skipped line 5 \(blank or no player status\)\. Not used: ID, Opponent, Fantasy Points/)).toBeTruthy();
     fireEvent.click(review.getByRole("checkbox", { name: "Positions in this file match my league" }));
     fireEvent.click(review.getByRole("button", { name: "Add to League A" }));
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!)).toMatchObject({

@@ -26,10 +26,10 @@ const fileA = [
   skater("Skt", "Avery Alpha", "AAA", "RW,D", "Act"), skater("C", "Blake Bravo", "BBB", "C", "Act"),
   skater("LW", "Gale Golf", "GGG", "LW,RW", "BN"), skater("C", "Prospect Nobody", "ZZZ", "C", "Min"),
   skater("LW", "Sam Same", "AAA", "LW", "BN"), skater("C", "Dana Delta", "XXX", "C", "IR"),
-  '"","","","","","","","120.5","","90","","","","","",""',
+  '"","","","","","","","120.5","","90","","","","","",""', "",
   '"","Goalies"', GOALIES,
   goalie("G", "Casey Charlie", "CCC", "Act"), goalie("G", "Finn Foxtrot", "FFF", "BN"),
-  '"","","","","","","","60","","20","","","",""',
+  '"","","","","","","","60","","20","","","",""', "", "",
 ].join("\n");
 const fileB = ['"","Skaters"', SKATERS, skater("LW", "Eli Echo", "EEE", "LW", "Act")].join("\n");
 const named = (league: string) => { const workspace = defaultWorkspace(); workspace.context = { ...workspace.context, leagueId: league }; return workspace; };
@@ -42,8 +42,9 @@ describe("Fantrax roster CSV (real export structure, synthetic values)", () => {
       [3, "Avery Alpha", "SKT", "active", "RW/D", "matched"], [4, "Blake Bravo", "C", "active", "C", "matched"],
       [5, "Gale Golf", "BN", "bench", "LW/RW", "matched"], [6, "Prospect Nobody", "MIN", "NA", "C", "unmatched"],
       [7, "Sam Same", "BN", "bench", "LW", "ambiguous"], [8, "Dana Delta", "IR", "IR", "C", "ambiguous"],
-      [12, "Casey Charlie", "G", "active", "G", "matched"], [13, "Finn Foxtrot", "BN", "bench", "G", "matched"]]);
-    expect(result.skippedLines).toEqual([9, 14]);
+      [13, "Casey Charlie", "G", "active", "G", "matched"], [14, "Finn Foxtrot", "BN", "bench", "G", "matched"]]);
+    // Totals rows (9, 15) and the blank line between sections (10) are listed; the trailing blank lines are not.
+    expect(result.skippedLines).toEqual([9, 10, 15]);
     expect(result.ignoredColumns).toEqual(["ID", "Opponent", "Fantasy Points", "Average Fantasy Points per Game", "GP", "G", "A", "SOG", "PPP", "Hit", "Blk", "W", "GA", "SV", "SHO"]);
     expect(JSON.stringify(result.rows)).not.toMatch(/syn01|syn02|@ZZZ|120\.5/);
   });

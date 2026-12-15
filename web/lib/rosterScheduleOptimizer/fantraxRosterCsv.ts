@@ -7,8 +7,8 @@ import type { PlanningPlayer, PlanningWorkspace, RosterEntry } from "./planningT
 /**
  * Native Fantrax roster CSV import for a Manual roster, read against the structure of a real Fantrax roster export
  * (structure only, seen 2026-12-15 from one draft-only league; Chef #146):
- *   `"","Skaters"` section line, a header row, player rows, a totals row with blank Pos/Status/Eligible;
- *   then `"","Goalies"`, its own header row (different stat columns), rows and a totals row.
+ *   `"","Skaters"` section line, a header row, player rows, a blank line; then `"","Goalies"`, its own header row
+ *   (different stat columns), player rows and a blank line. A row with blank Pos/Status/Eligible (totals) is also read.
  * Columns read (each header block must have all of them):
  *   Player    "First Last" (or "Last, First")
  *   Team      NHL team abbreviation; "(N/A)" or "FA" for none
@@ -77,10 +77,13 @@ export function parseFantraxRosterCsv(content: string, catalog: readonly Plannin
   let columns: string[] | null = null;
   let section: string | null = null;
   let expectHeader = true;
+  let lastContentLine = 0;
   for (const [index, raw] of parsed.data.entries()) {
     const line = index + 1;
     const cells = raw.map((cell) => cell.trim());
-    if (cells.every((cell) => !cell)) continue;
+    // Blank lines (between sections in the real export) are skipped and listed; trailing ones are dropped below.
+    if (cells.every((cell) => !cell)) { skippedLines.push(line); continue; }
+    lastContentLine = line;
     // A section line: an empty first cell and one label, e.g. "","Skaters". A header row must follow it.
     if (!cells[0] && cells.slice(2).every((cell) => !cell) && cells[1] && !cells.includes("Player")) {
       if (!SECTIONS.has(cells[1].toUpperCase())) return fail(`Line ${line} starts a section "${cells[1]}" that FHFH doesn't read yet.`);
@@ -126,7 +129,7 @@ export function parseFantraxRosterCsv(content: string, catalog: readonly Plannin
   }
   if (!columns) return fail("This isn't the Fantrax roster file FHFH reads: no header row with Pos, Player, Team, Eligible and Status.");
   if (!rows.length) return fail("This file has no players.");
-  return { ok: true, rows, ignoredColumns: [...ignored], skippedLines };
+  return { ok: true, rows, ignoredColumns: [...ignored], skippedLines: skippedLines.filter((line) => line <= lastContentLine) };
 }
 
 /** Why the file can't go into this roster yet, or null. A Manual roster must be named and empty: a file never appends
