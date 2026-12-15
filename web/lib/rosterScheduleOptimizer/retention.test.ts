@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropEligible, droppedOwnership, knownOwnership, orderDropCandidates, ownershipLabel, retentionCaution, retentionCautionText, suggestedDrop } from "./retention";
+import { DROP_MARKS, dropEligible, droppedOwnership, knownOwnership, orderDropCandidates, ownershipLabel, retentionCaution, retentionCautionText, suggestedDrop } from "./retention";
 import type { PlanningPlayer } from "./planningTypes";
 
 const player = (id: string, ownership: number | null, holdValue: number | null = null, extra: Partial<PlanningPlayer> = {}): PlanningPlayer => ({
@@ -62,6 +62,26 @@ describe("retention policy", () => {
     expect(dropEligible(player("out", 5, null, { injury: { status: "IR-LT", label: "IR", note: null } }), intent, new Set())).toBe(false);
     expect(dropEligible(player("dtd", 5, null, { injury: { status: "DTD", label: "Day-to-Day", note: null } }), intent, new Set())).toBe(true);
     expect(dropEligible(player("locked", 5, null, { canDrop: null }), intent, new Set())).toBe(false);
+  });
+
+  it("limits only RSO's own picks by ownership: a player the user ticked to drop stays eligible whatever his ownership", () => {
+    const none = { protectedPlayerIds: [] as string[] };
+    // RSO's own picks: widely rostered or unknown ownership is held back.
+    expect(dropEligible(player("star", 80), none, new Set())).toBe(false);
+    expect(dropEligible(player("unknown", null), none, new Set())).toBe(false);
+    // Drop boxes: "star" and "unknown" ticked, "kept" not (stored as protect-everyone-else behind DROP_MARKS).
+    const ticked = { protectedPlayerIds: [DROP_MARKS, "kept", "ir", "out"] };
+    expect(dropEligible(player("star", 80), ticked, new Set())).toBe(true);
+    expect(dropEligible(player("unknown", null), ticked, new Set())).toBe(true);
+    expect(dropEligible(player("kept", 5), ticked, new Set())).toBe(false);
+    // A tick never overrides a reserve slot, an Out listing or a provider that won't allow the drop.
+    expect(dropEligible(player("held", 80), ticked, new Set(["held"]))).toBe(false);
+    expect(dropEligible(player("hurt", 80, null, { injury: { status: "O", label: "Out", note: null } }), ticked, new Set())).toBe(false);
+    expect(dropEligible(player("locked", 80, null, { canDrop: false }), ticked, new Set())).toBe(false);
+    // A protect list saved before the Drop boxes (no DROP_MARKS) is not a pick: the cutoff still holds.
+    expect(dropEligible(player("star", 80), { protectedPlayerIds: ["kept"] }, new Set())).toBe(false);
+    // The high-demand caution still shows beside the honoured pick.
+    expect(retentionCaution(player("star", 80)).level).toBe("high_demand");
   });
 
   it("reports a plan's highest dropped ownership only when every drop is known", () => {

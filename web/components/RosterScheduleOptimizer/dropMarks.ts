@@ -3,7 +3,9 @@
 // any droppable player), and ticking some limits its drops to them. DROP_MARKS heads a list written from ticks. It
 // matches no player, so it protects no one; it only keeps "every droppable player ticked" from reading as none ticked.
 // A list without it (saved before the Drop boxes) reads the same way: every unprotected droppable player shows ticked.
-export const DROP_MARKS = "rso:drop-marks";
+import { DROP_MARKS } from "lib/rosterScheduleOptimizer/retention";
+
+export { DROP_MARKS };
 
 type Droppable = (id: string) => boolean;
 

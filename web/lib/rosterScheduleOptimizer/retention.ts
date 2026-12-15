@@ -51,14 +51,24 @@ export function reservedPlayerIds(roster: Array<{ playerId: string; position: st
     ...prior.filter(step => step.type === "reserve").map(step => step.playerId)]);
 }
 
+/** Heads a protect list written from the roster's Drop boxes (see components/RosterScheduleOptimizer/dropMarks.ts). It
+ * matches no player; its presence means the unprotected players were ticked by the user, not merely left unprotected. */
+export const DROP_MARKS = "rso:drop-marks";
+
+/** The user ticked this player's Drop box: an explicit pick, not one of RSO's own suggestions. */
+export const userMarkedDrop = (player: Pick<PlanningPlayer, "id">, intent: Pick<PlanIntent, "protectedPlayerIds">) =>
+  intent.protectedPlayerIds.includes(DROP_MARKS) && !intent.protectedPlayerIds.includes(player.id);
+
 /** Who may be offered as an automatic drop: the one drop-safety policy for the DROP chip, Best Fit, the planner's add/drop
  * search and Streaming (TJ, 2026-11-23). Protect and the high-ownership cutoff both hold; ownership must be a known, fresh
  * reading below the cutoff, because missing ownership is unknown, not 0%, and is not enough to recommend a drop.
+ * The ownership cutoff limits only RSO's own picks (TJ, 2026-12-15): a player the user ticked to drop stays eligible
+ * whatever his ownership, with the high-demand caution still shown. Protect, reserve, Out and canDrop still hold.
  * Explicit manual choices are not gated here. */
 export function dropEligible(player: PlanningPlayer, intent: Pick<PlanIntent, "protectedPlayerIds">, reserved: ReadonlySet<string>) {
   const ownership = knownOwnership(player);
   return player.canDrop === true && !intent.protectedPlayerIds.includes(player.id) && !reserved.has(player.id) && !providerListsOut(player)
-    && ownership !== null && ownership < HIGH_DEMAND_OWNERSHIP_PCT;
+    && (userMarkedDrop(player, intent) || ownership !== null && ownership < HIGH_DEMAND_OWNERSHIP_PCT);
 }
 
 /** The contribution the drop order ranks on: projected points in points leagues, active games otherwise. */

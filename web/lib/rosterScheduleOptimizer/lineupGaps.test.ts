@@ -3,6 +3,7 @@ import * as rsoPolicy from "../player-forecasts/rsoUsePolicy";
 import { fixtureRsoBound, fixtureRsoPolicy } from "../player-forecasts/rsoUsePolicy.fixtures";
 import { candidatePlanMetrics } from "./candidatePlanMetrics";
 import { lineupGapReport } from "./lineupGaps";
+import { DROP_MARKS } from "./retention";
 import { evaluatePlan } from "./planning";
 import type { GameForecast, PlanIntent, PlanningPlayer, PlanningSnapshot } from "./planningTypes";
 
@@ -146,6 +147,20 @@ describe("lineup gap report", () => {
     const report = lineupGapReport(data, { ...intent, protectedPlayerIds: ["a"] }, evaluatePlan(data, intent, "outcome", [], false));
     expect(report.bestDrop?.playerId).toBe("b");
     expect(report.adds).toEqual([]);
+  });
+
+  it("honours the user's ticked drop whatever his ownership, with the high-demand caution (TJ 2026-12-15)", () => {
+    const data = snapshot();
+    data.players = data.players.map(row => row.id === "a" ? { ...row, ownership: 72 } : row);
+    const baseline = evaluatePlan(data, intent, "outcome", [], false);
+    // RSO's own pick skips the 72%-owned player.
+    expect(lineupGapReport(data, intent, baseline).bestDrop?.playerId).toBe("b");
+    // Ticking only "a" (protect everyone else behind DROP_MARKS) makes him the drop, cautioned.
+    const tickA = { ...intent, protectedPlayerIds: [DROP_MARKS, "b"] };
+    expect(lineupGapReport(data, tickA, baseline).bestDrop).toMatchObject({ playerId: "a", caution: { level: "high_demand", ownership: 72 } });
+    // Unknown ownership is honoured the same way when ticked.
+    data.players = data.players.map(row => row.id === "a" ? { ...row, ownership: null } : row);
+    expect(lineupGapReport(data, tickA, evaluatePlan(data, intent, "outcome", [], false)).bestDrop?.playerId).toBe("a");
   });
 
   it("never offers a player the provider lists as out as the drop, matching the planner", () => {
