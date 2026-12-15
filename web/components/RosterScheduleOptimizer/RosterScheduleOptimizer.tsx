@@ -43,6 +43,7 @@ import HealthyReserveAlert from "./HealthyReserveAlert";
 import StreamingItinerary from "./StreamingItinerary";
 import InfoTooltip from "./InfoTooltip";
 import SetupSteps, { type SetupStep } from "./SetupSteps";
+import { applyFantraxRosterCsv, fantraxCsvDestinationBlock, FANTRAX_ROSTER_CSV_MAX_BYTES, parseFantraxRosterCsv, type FantraxCsvResult } from "lib/rosterScheduleOptimizer/fantraxRosterCsv";
 import DropBlockerReasons, { blockerLines } from "./DropBlockerReasons";
 import PlanNotes from "./PlanNotes";
 import TeamScheduleContext from "./TeamScheduleContext";
@@ -218,6 +219,9 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const [query, setQuery] = useState("");
   const [candidateSearch, setCandidateSearch] = useState("");
   const [paste, setPaste] = useState("");
+  // A Fantrax roster file under review: parsed in the browser, never uploaded, added only on the explicit button.
+  const [fantraxFile, setFantraxFile] = useState<FantraxCsvResult | null>(null);
+  const [fantraxPositionsConfirmed, setFantraxPositionsConfirmed] = useState(false);
   const [selectedDate, setSelectedDate] = useState<{ context: string; date: string } | null>(null);
   const [selectedPlayer, setSelectedPlayer] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("itinerary");
@@ -1277,6 +1281,23 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     setPaste("");
     setActionFeedback({ key: accountKey, userId: user?.id, text: `Roster review complete: ${added} added, ${alreadyRostered} already rostered, ${resolved.unresolved.length} unresolved. ${added ? "Review player evidence before planning moves." : "No new roster players were added."}` });
   };
+  const readFantraxFile = async (file: File | undefined) => {
+    setFantraxPositionsConfirmed(false);
+    if (!file) { setFantraxFile(null); return; }
+    if (file.size > FANTRAX_ROSTER_CSV_MAX_BYTES) { setFantraxFile({ ok: false, error: "This file is too large for one roster." }); return; }
+    const text = await new Promise<string>((resolve, reject) => { const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? "")); reader.onerror = () => reject(reader.error); reader.readAsText(file); }).catch(() => null);
+    setFantraxFile(text === null ? { ok: false, error: "This file couldn't be read. Nothing was added." } : parseFantraxRosterCsv(text, players));
+  };
+  const fantraxBlock = fantraxCsvDestinationBlock(workspace);
+  const addFantraxFile = () => {
+    if (readOnlySaved || !fantraxFile?.ok || fantraxBlock) return;
+    const rows = fantraxFile.rows;
+    const matched = rows.filter(row => row.match.kind === "matched").length;
+    edit((current) => fantraxCsvDestinationBlock(current) ? current : applyFantraxRosterCsv(current, rows, { positionsConfirmed: fantraxPositionsConfirmed }));
+    setFantraxFile(null);
+    setActionFeedback({ key: accountKey, userId: user?.id, text: `Fantrax file added to ${workspace.context.leagueId}: ${matched} ${matched === 1 ? "player" : "players"}${rows.length > matched ? `, ${rows.length - matched} to match below` : ""}.` });
+  };
   const selectPlayer = (id: string) => {
     setSelectedPlayer(id); setTab("candidates");
     requestAnimationFrame(() => {
@@ -1537,7 +1558,15 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
           return reasons.length > 0 && <div className={styles.dropNotice} role="status"><strong>No drop suggested</strong>{reasons}</div>;
         })()}
         </div>
-        {workspace.context.provider === "manual" && <details className={styles.rosterEntryTools} data-has-roster={roster.length > 0} open={roster.length === 0 || workspace.unresolvedNames.length > 0}><summary><span className={styles.addGlyph} aria-hidden="true">+</span>Add roster</summary><label className={styles.field}>Find a player<input id="rso-roster-input" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name or team" /></label>{query.length >= 2 && <ul className={styles.searchResults}>{matches.map((player) => <li key={player.id}><span>{player.name} · {player.teamAbbreviation ?? "—"} · {player.eligiblePositions.join("/")}</span><button onClick={() => addRoster(player, resolvingName)} disabled={rosterIds.has(player.id) && !resolvingName} aria-describedby={rosterIds.has(player.id) ? `rso-roster-add-${player.id}` : undefined}>{resolvingName ? "Resolve" : "Add"}</button>{rosterIds.has(player.id) && <small id={`rso-roster-add-${player.id}`}>Already in your roster.</small>}</li>)}</ul>}<label className={styles.field}>Paste roster names<textarea value={paste} onChange={(event) => setPaste(event.target.value)} placeholder="One name per line" /></label><button onClick={importRoster} disabled={!paste.trim() || !players.length} aria-describedby={!paste.trim() || !players.length ? "rso-paste-reason" : "rso-action-status"}>Review pasted names</button>{!paste.trim() ? <small id="rso-paste-reason">Paste at least one roster name to review.</small> : !players.length && <small id="rso-paste-reason">Player names are still loading.</small>}{workspace.unresolvedNames.length > 0 && <div className={styles.unresolved}><strong>Unresolved — excluded from analysis</strong>{workspace.unresolvedNames.map((name) => <div key={name}>{name}<button onClick={() => setQuery(name)}>Find match</button><button onClick={() => edit((current) => ({ ...current, unresolvedNames: current.unresolvedNames.filter((item) => item !== name) }))}>Dismiss</button></div>)}</div>}</details>}
+        {workspace.context.provider === "manual" && <details className={styles.rosterEntryTools} data-has-roster={roster.length > 0} open={roster.length === 0 || workspace.unresolvedNames.length > 0}><summary><span className={styles.addGlyph} aria-hidden="true">+</span>Add roster</summary><label className={styles.field}>Find a player<input id="rso-roster-input" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name or team" /></label>{query.length >= 2 && <ul className={styles.searchResults}>{matches.map((player) => <li key={player.id}><span>{player.name} · {player.teamAbbreviation ?? "—"} · {player.eligiblePositions.join("/")}</span><button onClick={() => addRoster(player, resolvingName)} disabled={rosterIds.has(player.id) && !resolvingName} aria-describedby={rosterIds.has(player.id) ? `rso-roster-add-${player.id}` : undefined}>{resolvingName ? "Resolve" : "Add"}</button>{rosterIds.has(player.id) && <small id={`rso-roster-add-${player.id}`}>Already in your roster.</small>}</li>)}</ul>}<label className={styles.field}>Paste roster names<textarea value={paste} onChange={(event) => setPaste(event.target.value)} placeholder="One name per line" /></label><button onClick={importRoster} disabled={!paste.trim() || !players.length} aria-describedby={!paste.trim() || !players.length ? "rso-paste-reason" : "rso-action-status"}>Review pasted names</button>{!paste.trim() ? <small id="rso-paste-reason">Paste at least one roster name to review.</small> : !players.length && <small id="rso-paste-reason">Player names are still loading.</small>}<label className={styles.field}>Fantrax roster file (CSV)<input type="file" accept=".csv,text/csv" disabled={!players.length} onChange={(event) => { void readFantraxFile(event.target.files?.[0]); event.target.value = ""; }} /></label>
+          {fantraxFile && !fantraxFile.ok && <p className={styles.limitation} role="alert">{fantraxFile.error}</p>}
+          {fantraxFile?.ok && <div aria-label="Fantrax file review" role="group"><p>{fantraxFile.rows.length} players: {fantraxFile.rows.filter(row => row.match.kind === "matched").length} matched, {fantraxFile.rows.filter(row => row.match.kind === "ambiguous").length} need a match, {fantraxFile.rows.filter(row => row.match.kind === "unmatched").length} not found. Slots are this period&apos;s lineup spots, not positions.</p>
+            <ul>{fantraxFile.rows.map(row => <li key={row.line}>{row.name} · {row.team ?? "—"} · slot {row.slot} · eligible {row.eligiblePositions.join("/")} · {row.status === "active" ? "active" : row.status === "bench" ? "bench" : row.status === "NA" ? "minors (NA)" : row.status}{row.match.kind === "ambiguous" ? ` — needs a match: ${row.match.reason}` : row.match.kind === "unmatched" ? " — not found" : ""}</li>)}</ul>
+            <label><input type="checkbox" checked={fantraxPositionsConfirmed} onChange={(event) => setFantraxPositionsConfirmed(event.target.checked)} />Positions in this file match my league</label>
+            <button onClick={addFantraxFile} disabled={readOnlySaved || Boolean(fantraxBlock)} aria-describedby={fantraxBlock ? "rso-fantrax-file-reason" : "rso-action-status"}>Add to {workspace.context.leagueId.trim() && workspace.context.leagueId !== "manual" ? workspace.context.leagueId : "this roster"}</button>
+            {fantraxBlock && <small id="rso-fantrax-file-reason">{fantraxBlock}</small>}
+            <button onClick={() => setFantraxFile(null)}>Discard file</button></div>}
+          {workspace.unresolvedNames.length > 0 && <div className={styles.unresolved}><strong>Unresolved — excluded from analysis</strong>{workspace.unresolvedNames.map((name) => <div key={name}>{name}<button onClick={() => setQuery(name)}>Find match</button><button onClick={() => edit((current) => ({ ...current, unresolvedNames: current.unresolvedNames.filter((item) => item !== name) }))}>Dismiss</button></div>)}</div>}</details>}
 
         {result && <HealthyReserveAlert reserves={healthyReserves} dtd={snapshot ? dtdReserves(snapshot) : []} nameOf={nameOf} onSelect={selectPlayer} />}
         {benchDaysOpen ? <div id="rso-bench-days"><BenchDays roster={roster} players={players} contributions={contributions} today={today} onSelect={selectPlayer} /></div> : <>

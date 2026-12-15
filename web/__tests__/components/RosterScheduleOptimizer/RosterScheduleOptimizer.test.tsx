@@ -2299,6 +2299,34 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(screen.getByRole("textbox", { name: "Paste roster names" })).toBeTruthy();
     expect(requests.mock.calls.some(([url]) => String(url).includes("/roster-schedule-optimizer/provider"))).toBe(false);
   });
+  // Native Fantrax roster CSV (TJ 2026-12-15, via Chef): parsed in the browser, reviewed, and added only to an empty,
+  // named Manual roster. Synthetic file; the header set is FHFH's documented contract.
+  it("reviews a Fantrax roster file and adds it only to an empty, named Manual roster", async () => {
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, provider: "manual", leagueId: "League A", teamId: "manual" };
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<RosterScheduleOptimizer />);
+    const input = await screen.findByLabelText("Fantrax roster file (CSV)") as HTMLInputElement;
+    await waitFor(() => expect(input.disabled).toBe(false));
+    const file = (text: string) => new File([text], "roster.csv", { type: "text/csv" });
+    await act(async () => { fireEvent.change(input, { target: { files: [file("Pos,Player,Team,Eligible,Status\nC,Alpha Center,CAR,C,Act")] } }); });
+    expect((await screen.findByText(/Unrecognized columns: Status\. Nothing was added\./)).getAttribute("role")).toBe("alert");
+    await act(async () => { fireEvent.change(input, { target: { files: [file("Pos,Player,Team,Eligible,Salary\nSKT,\"Center, Alpha\",CAR,\"C,LW\",5000000\nMin,Prospect Nobody,ZZZ,C,1")] } }); });
+    const review = within(await screen.findByRole("group", { name: "Fantrax file review" }));
+    expect(review.getByText("2 players: 1 matched, 0 need a match, 1 not found. Slots are this period's lineup spots, not positions.")).toBeTruthy();
+    expect(review.getByText("Alpha Center · CAR · slot SKT · eligible C/LW · active")).toBeTruthy();
+    fireEvent.click(review.getByRole("checkbox", { name: "Positions in this file match my league" }));
+    fireEvent.click(review.getByRole("button", { name: "Add to League A" }));
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!)).toMatchObject({
+      roster: [{ playerId: "fhfh:1", position: "active" }], unresolvedNames: ["Prospect Nobody"] }));
+    expect(JSON.parse(window.localStorage.getItem(activeKey())!).manualPlayers[0]).toMatchObject({ eligiblePositions: ["C", "LW"], eligibilityVerified: true });
+    expect(window.localStorage.getItem(activeKey())).not.toContain("5000000");
+    await act(async () => { fireEvent.change(screen.getByLabelText("Fantrax roster file (CSV)"), { target: { files: [file("Pos,Player,Team,Eligible\nC,Alpha Center,CAR,C")] } }); });
+    const again = within(await screen.findByRole("group", { name: "Fantrax file review" }));
+    expect((again.getByRole("button", { name: "Add to League A" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(again.getByText(/This roster already holds 1 player\. Remove them from My roster before importing a file; renaming the league keeps them\./)).toBeTruthy();
+  });
   it("keeps a non-empty roster's name when a Fantrax manager moves to Manual, so another league's players are never relabelled", async () => {
     authState.user = { id: "owner" };
     authState.teams = [{ id: "fx-0", external_league_id: "fx-league", team_name: "Fantrax team", provider: "fantrax", team_metadata: { is_owned: true }, external_leagues: { league_name: "Fantrax League" } }];
