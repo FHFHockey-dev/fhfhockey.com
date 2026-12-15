@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { FantraxRosterRead } from "lib/integrations/fantrax/rosterRead";
 import {
-  applyFantraxRosterRead, fantraxLoadBlock, fantraxReadAnswers, fantraxSourceMatches, fantraxSyncStale, fantraxSyncStorageKey,
+  applyFantraxRosterRead, fantraxLoadBlock, fantraxRecordFor, fantraxReadAnswers, fantraxSourceMatches, fantraxSyncStale, fantraxSyncStorageKey,
   readFantraxSync, writeFantraxSync, type FantraxLoadGap, type FantraxLoadRequest, type FantraxSyncRecord,
 } from "lib/rosterScheduleOptimizer/fantraxRosterLoad";
 import type { PlanningPlayer, PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
@@ -50,7 +50,9 @@ export function FantraxRosterLoader({ workspace, edit, catalog, linkedTeams, pri
   onLoaded: (text: string) => void;
 }) {
   const storageKey = fantraxSyncStorageKey(principalId, workspace.context);
-  const [record, setRecord] = useState<FantraxSyncRecord | null>(null);
+  const [storedRecord, setRecord] = useState<FantraxSyncRecord | null>(null);
+  // Shown and used only while it still describes this roster (see fantraxRecordFor).
+  const record = fantraxRecordFor(workspace, storedRecord);
   const [mode, setMode] = useState<"linked" | "league">(linkedTeams.length ? "linked" : "league");
   const [linkedId, setLinkedId] = useState("");
   const [leagueInput, setLeagueInput] = useState("");
@@ -122,7 +124,7 @@ export function FantraxRosterLoader({ workspace, edit, catalog, linkedTeams, pri
       }
       const read = body.roster;
       if (!fantraxReadAnswers(read, requested)) { setError("Fantrax answered for a different team; nothing was loaded."); setFailedAt(new Date().toISOString()); return; }
-      const options = { requested, synced: record, syncedAt: new Date().toISOString() };
+      const options = { requested, synced: fantraxRecordFor(latest.current, storedRecord), syncedAt: new Date().toISOString() };
       const base = latest.current;
       let result: ReturnType<typeof applyFantraxRosterRead>;
       // The destination rule is checked again here, against the roster as it is now, not as it was when Load was pressed.

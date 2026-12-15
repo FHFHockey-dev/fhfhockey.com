@@ -284,11 +284,14 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       throw error;
     });
   }, []);
+  // Read-only Fantrax loads: held while preservation suspends requests, but kept out of trackedFetch so a read the
+  // manager abandons (a new choice aborts it) is never counted as a write with an uncertain outcome.
   const fantraxRequest = useCallback<FantraxRequest>(async (body, signal) => {
+    if (preservationRef.current.phase !== "idle" && preservationRef.current.phase !== "testing") throw new Error("Preservation has suspended application requests.");
     const headers = await authHeaders();
-    const response = await trackedFetch("/api/v1/roster-schedule-optimizer/provider", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+    const response = await fetch("/api/v1/roster-schedule-optimizer/provider", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
     return { status: response.status, body: await response.json().catch(() => null) };
-  }, [trackedFetch]);
+  }, []);
   const history = useRef<PlanningWorkspace[]>([]);
   const workspaceElement = useRef<HTMLDivElement>(null);
   const providerAbort = useRef<AbortController | null>(null);

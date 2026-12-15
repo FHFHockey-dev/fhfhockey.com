@@ -116,6 +116,17 @@ describe("Load from Fantrax panel", () => {
     expect(status.textContent).toMatch(/Last good snapshot from .*; Fantrax's roster period 7 has ended\./);
   });
 
+  it("ignores an old record once the roster was rebuilt by hand, so Sync again cannot overwrite it", () => {
+    const workspace = named("Old", { roster: [{ playerId: "9003", position: "active" }] });
+    window.localStorage.setItem(fantraxSyncStorageKey("user-1", workspace.context), JSON.stringify({ version: 1,
+      source: { access: "verified_owner", leagueKey: "LA", teamKey: "ta", teamId: "t-1" }, leagueName: "League LA", teamName: "Team ta",
+      period: { number: 7, startDate: "2026-12-15", endDate: "2026-12-15" }, syncedAt: "2026-12-15T17:00:00.000Z", sample: false, playerIds: ["9001"], gaps: [], unresolvedAdded: [] }));
+    render(<Harness initial={workspace} request={vi.fn()} linked={[{ id: "t-1", teamName: "Team ta", leagueName: "League LA" }]} />);
+    expect(within(group()).queryByRole("status", { name: "Fantrax sync" })).toBeNull();
+    expect((screen.getByRole("button", { name: "Load roster" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(group()).getByText(/already holds 1 player\. Remove them from My roster/)).toBeTruthy();
+  });
+
   it("drops a late reply for a team the manager has moved away from (A → B → A)", async () => {
     let releaseA: (value: { status: number; body: unknown }) => void = () => {};
     const request = vi.fn<FantraxRequest>((body) => body.read === "league-teams" ? Promise.resolve(ok({ success: true, league: teamsA }))

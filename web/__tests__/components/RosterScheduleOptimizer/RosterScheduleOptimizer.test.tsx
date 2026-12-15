@@ -20,6 +20,12 @@ import { leagueConfirmationsKey, readLeagueConfirmations, writeLeagueConfirmatio
 const { authState, planningState } = vi.hoisted(() => ({ authState: { user: null as { id: string } | null, teams: [] as unknown[], preferences: [] as unknown[] }, planningState: { evaluate: null as null | ((snapshot: PlanningSnapshot, intent: PlanIntent) => PlanningResult), metrics: undefined as unknown } }));
 vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async importOriginal => ({ ...await importOriginal<typeof import("components/RosterScheduleOptimizer/canonicalSchedule")>(), useCanonicalSchedule: vi.fn(() => ({ games: [], teams: [], complete: false, error: "Isolated canonical calendar fixture" })) }));
 vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => authState }));
+// The Load from Fantrax panel is a build switch (default off); one test turns it on.
+const fantraxUi = vi.hoisted(() => ({ on: false }));
+vi.mock("components/RosterScheduleOptimizer/FantraxRosterLoader", async importOriginal => {
+  const actual = await importOriginal<typeof import("components/RosterScheduleOptimizer/FantraxRosterLoader")>();
+  return { ...actual, get FANTRAX_ROSTER_LOAD_UI() { return fantraxUi.on; } };
+});
 // Pass-through: counts the private Yahoo planning reads the page sets up.
 vi.mock("hooks/yahooPlanningReadBroker", async importOriginal => {
   const actual = await importOriginal<typeof import("hooks/yahooPlanningReadBroker")>();
@@ -2330,6 +2336,47 @@ describe("RosterScheduleOptimizer workspace", () => {
     const again = within(await screen.findByRole("group", { name: "Fantrax file review" }));
     expect((again.getByRole("button", { name: "Add to League A" }) as HTMLButtonElement).disabled).toBe(true);
     expect(again.getByText(/This roster already holds 1 player\. Remove them from My roster before importing a file; renaming the league keeps them\./)).toBeTruthy();
+  });
+  it("shows Load from Fantrax under Add roster only with the build switch on, and loads a chosen team through the provider route", async () => {
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, provider: "manual", leagueId: "League A", teamId: "manual" };
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    vi.stubGlobal("fetch", fetchMock);
+    const off = render(<RosterScheduleOptimizer />);
+    await screen.findByLabelText("Fantrax roster file (CSV)");
+    expect(screen.queryByRole("group", { name: "Load from Fantrax" })).toBeNull();
+    off.unmount();
+    fantraxUi.on = true;
+    try {
+      const reads: unknown[] = [];
+      vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+        if (!url.endsWith("/provider")) return fetchMock(url);
+        const body = JSON.parse(String(init?.body));
+        reads.push(body);
+        const answer = body.read === "league-teams"
+          ? { success: true, league: { access: "chosen_by_user", league: { externalLeagueKey: "leagueA01", name: "League A on Fantrax" }, teams: [{ teamKey: "ta", name: "Team A" }] } }
+          : { success: true, roster: { access: "chosen_by_user", accessNote: "Chosen by you, not verified: Fantrax was not asked whether this team is yours.",
+            league: { externalLeagueId: null, externalLeagueKey: "leagueA01", name: "League A on Fantrax" }, team: { externalTeamId: null, externalTeamKey: "ta", name: "Team A" },
+            period: { number: 7, startDate: body.date, endDate: body.date, selectedForDate: body.date },
+            players: [{ fantraxPlayerId: "fx-1", nhlPlayerId: 1, identity: "matched", status: "bench", slot: "Skt", eligiblePositions: ["C", "LW"], eligibilityVerified: false }],
+            gaps: { missingIds: [], ambiguousIds: [], noEligibilityIds: [] },
+            provenance: { source: "fantrax_getTeamRosters", apiVersion: "v1.8 (Beta)", fetchedAt: "2026-12-15T17:00:00.000Z", shape: "probe-seen-one-league", fantraxRequests: 3 },
+            capabilities: { roster: true, availability: false, rules: false, matchup: false, acquisitions: false, limitations: [] } } };
+        return Promise.resolve({ ok: true, status: 200, json: async () => answer });
+      }));
+      render(<RosterScheduleOptimizer />);
+      const panel = within(await screen.findByRole("group", { name: "Load from Fantrax" }));
+      fireEvent.click(panel.getByRole("button", { name: "League ID" }));
+      fireEvent.change(panel.getByLabelText("Fantrax league ID or league page address"), { target: { value: "leagueA01" } });
+      fireEvent.click(panel.getByRole("button", { name: "Find teams" }));
+      await waitFor(() => expect((panel.getByRole("button", { name: "Load roster" }) as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(panel.getByRole("button", { name: "Load roster" }));
+      // The planner's catalog carries NHL ids, so the matched player joins with his Fantrax status and eligibility.
+      await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!)).toMatchObject({ roster: [{ playerId: "fhfh:1", position: "bench" }] }));
+      expect(JSON.parse(window.localStorage.getItem(activeKey())!).manualPlayers[0]).toMatchObject({ eligiblePositions: ["C", "LW"], eligibilityVerified: false });
+      expect(reads).toEqual([{ provider: "fantrax", read: "league-teams", leagueId: "leagueA01" }, expect.objectContaining({ provider: "fantrax", read: "chosen-roster", leagueId: "leagueA01", teamKey: "ta" })]);
+      expect(panel.getByRole("status", { name: "Fantrax sync" }).textContent).toContain("Chosen by you, not verified: Team A · League A on Fantrax");
+    } finally { fantraxUi.on = false; }
   });
   it("keeps a non-empty roster's name when a Fantrax manager moves to Manual, so another league's players are never relabelled", async () => {
     authState.user = { id: "owner" };

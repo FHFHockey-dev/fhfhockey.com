@@ -58,6 +58,15 @@ export function fantraxSourceOf(read: FantraxRosterRead): FantraxLoadSource {
 }
 
 /**
+ * The record only speaks for the roster it filled: once every loaded player is gone and others stand in their place (a
+ * pasted or hand-built roster, or a league renamed back to an old name), the record no longer describes this roster.
+ */
+export function fantraxRecordFor(workspace: PlanningWorkspace, synced: FantraxSyncRecord | null): FantraxSyncRecord | null {
+  if (!synced) return null;
+  return !workspace.roster.length || workspace.roster.some((entry) => synced.playerIds.includes(entry.playerId)) ? synced : null;
+}
+
+/**
  * Fix A's destination rule, extended to syncing: a Fantrax roster goes only into a named Manual roster that is empty, or
  * that this same Fantrax team (same league, team and access) filled before. Any other roster stays as it is.
  */
@@ -65,9 +74,10 @@ export function fantraxLoadBlock(workspace: PlanningWorkspace, synced: FantraxSy
   if (workspace.context.provider !== "manual") return "Switch Source to Manual first.";
   if (!workspace.context.leagueId.trim() || workspace.context.leagueId === "manual") return "Name this roster's league in setup first, so each league keeps its own roster.";
   if (!workspace.roster.length) return null;
-  if (synced && fantraxSourceMatches(synced.source, requested)) return null;
-  return synced
-    ? `This roster was loaded from ${synced.teamName} in ${synced.leagueName}. Load another team into a new Manual roster: rename the league in setup to start one.`
+  const current = fantraxRecordFor(workspace, synced);
+  if (current && fantraxSourceMatches(current.source, requested)) return null;
+  return current
+    ? `This roster was loaded from ${current.teamName} in ${current.leagueName}. Load another team into a new Manual roster: rename the league in setup to start one.`
     : `This roster already holds ${workspace.roster.length} ${workspace.roster.length === 1 ? "player" : "players"}. Remove them from My roster before loading from Fantrax, or rename the league in setup to start a new roster.`;
 }
 

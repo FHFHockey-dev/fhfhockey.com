@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { FantraxRosterRead } from "lib/integrations/fantrax/rosterRead";
 
-import { applyFantraxRosterRead, fantraxLoadBlock, fantraxReadAnswers, fantraxSyncStale, fantraxSyncStorageKey, readFantraxSync, writeFantraxSync,
+import { applyFantraxRosterRead, fantraxLoadBlock, fantraxRecordFor, fantraxReadAnswers, fantraxSyncStale, fantraxSyncStorageKey, readFantraxSync, writeFantraxSync,
   type FantraxLoadRequest } from "./fantraxRosterLoad";
 import type { PlanningPlayer } from "./planningTypes";
 import { defaultWorkspace } from "./workspace";
@@ -70,6 +70,16 @@ describe("Load from Fantrax into a Manual roster", () => {
     expect(fantraxLoadBlock(linked.workspace, linked.record, { access: "verified_owner", teamId: "t-1" })).toBeNull();
     expect(fantraxLoadBlock(linked.workspace, linked.record, { access: "verified_owner", teamId: "t-2" })).toMatch(/loaded from/);
     expect(() => apply(first.workspace, chosenB, rowsA, first.record)).toThrow(/loaded from/);
+  });
+
+  it("stops speaking for a roster once every loaded player is gone and others stand in their place", () => {
+    const first = apply();
+    const handBuilt = { ...first.workspace, roster: [{ playerId: "9003", position: "active" as const }] };
+    expect(fantraxRecordFor(handBuilt, first.record)).toBeNull();
+    expect(fantraxLoadBlock(handBuilt, first.record, chosenA)).toMatch(/already holds 1 player\. Remove them/);
+    const trimmed = { ...first.workspace, roster: [...first.workspace.roster.slice(0, 1), { playerId: "9003", position: "active" as const }] };
+    expect(fantraxRecordFor(trimmed, first.record)).toBe(first.record);
+    expect(fantraxRecordFor({ ...first.workspace, roster: [] }, first.record)).toBe(first.record);
   });
 
   it("syncs the same team by replacing its roster and its own match-list names, keeping the manager's others", () => {
