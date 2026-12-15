@@ -24,7 +24,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (body.provider === "fantrax" && body.read === "roster" && isFantraxRsoRosterReadEnabled()) {
       if (typeof body.teamId !== "string" || typeof body.date !== "string") return res.status(400).json({ success: false, error: "Select a Fantrax team and a date." });
       try {
-        return res.status(200).json({ success: true, roster: await loadFantraxTeamRoster({ db: serviceRoleClient, userId: user.id, teamId: body.teamId, date: body.date }) });
+        return res.status(200).json({ success: true, roster: await loadFantraxTeamRoster({ db: serviceRoleClient, userId: user.id, teamId: body.teamId, date: body.date,
+          period: Number.isInteger(body.period) && body.period > 0 ? body.period : undefined }) });
       } catch (error) {
         if (!(error instanceof FantraxIntegrationError)) throw error;
         // Curated messages only; the last good roster stays with the client.

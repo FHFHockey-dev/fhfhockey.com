@@ -5,14 +5,19 @@ vi.mock("lib/integrations/providerSyncAccessServer", () => ({
   ProviderSyncAccessError: class extends Error {}, requireProviderSyncAccess: vi.fn(),
 }));
 
-import { loadFantraxTeamRoster, normalizeFantraxTeamRoster, selectFantraxRosterPeriod } from "./rosterRead";
+import { fantraxLeagueSlotsAndEligibility, loadFantraxTeamRoster, normalizeFantraxTeamRoster, selectFantraxRosterPeriod } from "./rosterRead";
 
-// SYNTHETIC fixtures. Fantrax v1.8 does not document getTeamRosters' fields; these follow the assumed shape in
-// rosterRead.ts and prove FHFH's handling only. No value here came from a real league, account or player feed.
-const PERIODS = [
-  { number: 6, startDate: "2026-11-09", endDate: "2026-11-15" },
-  { number: 7, startDate: "2026-11-16", endDate: "2026-11-22" },
+// SYNTHETIC values in the shapes a keyless probe of a real draft-only league returned (2026-12-15, redacted receipt):
+// timestamped daily rosterPeriods, positionConstraints slots incl. Skt, playerInfo.eligiblePos incl. Skt, ACTIVE/RESERVE.
+// No value here came from a real league, account or player.
+const DAILY = [
+  { number: 1, startDate: "2026-11-09T17:00:00.0-0500", endDate: "2026-11-10T18:59:59.0-0500" },
+  { number: 2, startDate: "2026-11-10T19:00:00.0-0500", endDate: "2026-11-11T18:59:59.0-0500" },
+  { number: 3, startDate: "2026-11-11T19:00:00.0-0500", endDate: "2026-11-12T18:59:59.0-0500" },
 ];
+const SLOTS = { C: { maxActive: 2 }, D: { maxActive: 4 }, RW: { maxActive: 2 }, G: { maxActive: 2 }, LW: { maxActive: 2 }, Skt: { maxActive: 1 } };
+const PLAYER_INFO = { "fx-a1": { eligiblePos: "RW,D,Skt", status: "T" }, "fx-a2": { eligiblePos: "G", status: "T" }, "fx-a3": { eligiblePos: "LW,RW,Skt", status: "T" },
+  "fx-b1": { eligiblePos: "C,Skt", status: "T" }, "fx-b2": { eligiblePos: "D,Skt", status: "T" }, "fx-b3": { eligiblePos: "D,Skt", status: "T" }, "fx-free": { eligiblePos: "C,Skt", status: "FA" } };
 type Row = Record<string, unknown>;
 const KEY = "synthetic-key";
 
@@ -24,6 +29,7 @@ function fakeDb(tables: Record<string, Row[]>, tokens: Record<string, string>) {
       select: () => builder,
       eq: (column: string, value: unknown) => { filters.push((row) => row[column] === value); return builder; },
       in: (column: string, values: unknown[]) => { filters.push((row) => values.includes(row[column])); return builder; },
+      is: (column: string, value: unknown) => { filters.push((row) => (row[column] ?? null) === value); return builder; },
       maybeSingle: async () => ({ data: result().data[0] ?? null, error: null }),
       then: (resolve: (value: ReturnType<typeof result>) => unknown) => resolve(result()),
     };
@@ -36,6 +42,7 @@ function fakeDb(tables: Record<string, Row[]>, tokens: Record<string, string>) {
   return { from, rpc } as never;
 }
 
+const verified = { verification_status: "verified", merged_into_id: null };
 const tables = {
   external_teams: [
     { id: "t-a", user_id: "u1", provider: "fantrax", external_league_id: "l-a", connected_account_id: "acct-1", external_team_key: "ta", team_name: "Alpha Skaters" },
@@ -59,34 +66,30 @@ const tables = {
     { provider: "fantrax", context_key: "nhl", external_player_id: "fx-b3", fhfh_player_id: 5, verification_status: "verified" },
   ],
   fhfh_player_identities: [
-    { id: 1, nhl_player_id: 8470001, verification_status: "verified", merged_into_id: null },
-    { id: 2, nhl_player_id: 8470002, verification_status: "verified", merged_into_id: null },
-    { id: 3, nhl_player_id: 8470003, verification_status: "verified", merged_into_id: null },
-    { id: 4, nhl_player_id: 8470004, verification_status: "verified", merged_into_id: null },
-    { id: 5, nhl_player_id: 8470004, verification_status: "verified", merged_into_id: null },
+    { id: 1, nhl_player_id: 8470001, ...verified }, { id: 2, nhl_player_id: 8470002, ...verified },
+    { id: 3, nhl_player_id: 8470003, ...verified }, { id: 4, nhl_player_id: 8470004, ...verified }, { id: 5, nhl_player_id: 8470004, ...verified },
+    // Not mapped yet: matched read-only from Fantrax's player list by name, team and position.
+    { id: 6, nhl_player_id: 8470006, canonical_name: "Casey Charlie", canonical_position: "L", current_nhl_team_id: 60, ...verified },
   ],
+  teams: [{ id: 60, abbreviation: "CCC" }],
+  fhfh_player_identity_aliases: [],
 };
+const CATALOG = { "fx-a3": { name: "Charlie, Casey", fantraxId: "fx-a3", team: "CCC", position: "LW" } };
 
 const rosters: Record<string, Row> = {
   LA: {
+    // A dual RW/D player in the flexible Skt slot: the slot never becomes his eligibility.
     ta: { teamName: "Alpha Skaters", rosterItems: [
-      // A dual RW/D player in a flexible SKT slot: the slot never becomes his eligibility.
-      { id: "fx-a1", position: "SKT", status: "ACTIVE", eligiblePos: "RW,D", salary: 9_999_999, contract: { years: 3 } },
-      { id: "fx-a2", position: "G", status: "INJURED_RESERVE", eligiblePos: "G" },
-      { id: "fx-a3", position: "C", status: "MINORS" },
-    ] },
-    tx: { teamName: "Not Mine", rosterItems: [{ id: "fx-x1", position: "C", status: "ACTIVE", salary: 1 }] },
+      { id: "fx-a1", position: "Skt", status: "ACTIVE" }, { id: "fx-a2", position: "G", status: "RESERVE" }, { id: "fx-a3", position: "LW", status: "ACTIVE" }] },
+    tx: { teamName: "Not Mine", rosterItems: [{ id: "fx-x1", position: "C", status: "ACTIVE" }] },
   },
   LB: {
     tb: { teamName: "Beta Blades", rosterItems: [
-      { id: "fx-b1", position: "C", status: "RESERVE", eligiblePos: "C,LW" },
-      { id: "fx-b2", position: "D", status: "ACTIVE", eligiblePos: "D" },
-      { id: "fx-b3", position: "D", status: "ACTIVE", eligiblePos: "D" },
-    ] },
+      { id: "fx-b1", position: "C", status: "RESERVE" }, { id: "fx-b2", position: "D", status: "ACTIVE" }, { id: "fx-b3", position: "D", status: "ACTIVE" }] },
   },
 };
 
-function fantrax(overrides: { rosters?: (league: string, period: number) => unknown } = {}) {
+function fantrax(overrides: { rosters?: (league: string, period: number) => unknown; periods?: unknown } = {}) {
   const calls: Array<{ endpoint: string; body: Row }> = [];
   const fetchImpl = vi.fn(async (url: string | URL, init?: RequestInit) => {
     const endpoint = String(url).split("/").pop()!;
@@ -96,100 +99,113 @@ function fantrax(overrides: { rosters?: (league: string, period: number) => unkn
       ? body.userSecretId === "secret-1" ? [{ id: "LA", name: "League A", sport: "NHL", teams: [{ id: "ta", name: "Alpha Skaters" }] },
         { id: "LB", name: "League B", sport: "NHL", teams: [{ id: "tb", name: "Beta Blades" }] }] : []
       : endpoint === "getLeagueInfo"
-        ? { leagueName: String(body.leagueId), rosterInfo: { positionConstraints: {} }, scoringSystem: { type: "POINTS_BASED", scoringCategorySettings: [] }, teamInfo: {}, rosterPeriods: PERIODS }
-        : overrides.rosters ? overrides.rosters(String(body.leagueId), Number(body.period))
-          : { period: Number(body.period), rosters: rosters[String(body.leagueId)] };
-    return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
+        ? { leagueName: String(body.leagueId), rosterInfo: { positionConstraints: SLOTS, maxTotalPlayers: 20 }, scoringSystem: { type: "POINTS_BASED", scoringCategorySettings: [] },
+          teamInfo: {}, rosterPeriods: overrides.periods ?? DAILY, playerInfo: PLAYER_INFO }
+        : endpoint === "getPlayerIds" ? CATALOG
+          : overrides.rosters ? overrides.rosters(String(body.leagueId), Number(body.period))
+            : { period: Number(body.period), rosters: rosters[String(body.leagueId)] };
+    return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "text/plain" } });
   });
   return { calls, fetchOptions: { fetchImpl: fetchImpl as unknown as typeof fetch, apiKey: KEY, maxAttempts: 1 } };
 }
 
 const db = () => fakeDb(tables, { "acct-1": "secret-1" });
-const read = (teamId: string, date: string, provider = fantrax(), userId = "u1") =>
-  loadFantraxTeamRoster({ db: db(), userId, teamId, date, now: new Date("2026-11-15T12:00:00Z"), fetchOptions: provider.fetchOptions });
+const read = (teamId: string, date: string, provider = fantrax(), extra: { period?: number } = {}) =>
+  loadFantraxTeamRoster({ db: db(), userId: "u1", teamId, date, now: new Date("2026-11-15T12:00:00Z"), fetchOptions: provider.fetchOptions, ...extra });
+const slots = new Set(Object.keys(SLOTS));
 
 describe("Fantrax roster period", () => {
-  it("chooses the one period containing the date, at both boundaries", () => {
-    const info = { rosterPeriods: PERIODS };
-    expect(selectFantraxRosterPeriod(info, "2026-11-15").number).toBe(6);
-    expect(selectFantraxRosterPeriod(info, "2026-11-16").number).toBe(7);
+  it("reads timestamped daily periods: the period that starts on the date wins, an explicit period must cover it", () => {
+    const info = { rosterPeriods: DAILY };
+    expect(selectFantraxRosterPeriod(info, "2026-11-09").number).toBe(1);
+    expect(selectFantraxRosterPeriod(info, "2026-11-10")).toEqual(DAILY[1]);
+    expect(selectFantraxRosterPeriod(info, "2026-11-10", 1).number).toBe(1);
+    expect(() => selectFantraxRosterPeriod(info, "2026-11-10", 3)).toThrow(expect.objectContaining({ code: "FANTRAX_PERIOD_UNRESOLVED" }));
   });
-  it("refuses dates outside or across overlapping periods, malformed calendars and bad dates", () => {
-    expect(() => selectFantraxRosterPeriod({ rosterPeriods: PERIODS }, "2026-12-01")).toThrow(expect.objectContaining({ code: "FANTRAX_PERIOD_UNRESOLVED" }));
-    expect(() => selectFantraxRosterPeriod({ rosterPeriods: [...PERIODS, { number: 8, startDate: "2026-11-15", endDate: "2026-11-15" }] }, "2026-11-15"))
-      .toThrow(expect.objectContaining({ code: "FANTRAX_PERIOD_UNRESOLVED" }));
-    expect(() => selectFantraxRosterPeriod({ rosterPeriods: [{ number: 6, startDate: "Nov 9", endDate: "Nov 15" }] }, "2026-11-10"))
+  it("reads weekly date-only periods by containment", () => {
+    const weekly = { rosterPeriods: [{ number: 5, startDate: "2026-11-09", endDate: "2026-11-15" }, { number: 6, startDate: "2026-11-16", endDate: "2026-11-22" }] };
+    expect(selectFantraxRosterPeriod(weekly, "2026-11-12").number).toBe(5);
+    expect(selectFantraxRosterPeriod(weekly, "2026-11-16").number).toBe(6);
+  });
+  it("refuses dates outside the calendar, unreadable calendars and bad dates", () => {
+    expect(() => selectFantraxRosterPeriod({ rosterPeriods: DAILY }, "2026-12-01")).toThrow(expect.objectContaining({ code: "FANTRAX_PERIOD_UNRESOLVED" }));
+    expect(() => selectFantraxRosterPeriod({ rosterPeriods: [{ number: 1, startDate: "Nov 9", endDate: "Nov 10" }] }, "2026-11-09"))
       .toThrow(expect.objectContaining({ code: "FANTRAX_SCHEMA_MISMATCH" }));
-    expect(() => selectFantraxRosterPeriod({ rosterPeriods: [{ number: 6, startDate: "2026-11-09T05:00:00Z", endDate: "2026-11-16T04:59:59Z" }] }, "2026-11-10"))
+    expect(() => selectFantraxRosterPeriod({ rosterPeriods: [{ ...DAILY[0], endDate: "2026-11-08T00:00:00.0-0500" }] }, "2026-11-09"))
       .toThrow(expect.objectContaining({ code: "FANTRAX_SCHEMA_MISMATCH" }));
     expect(() => selectFantraxRosterPeriod({}, "2026-11-10")).toThrow(expect.objectContaining({ code: "FANTRAX_SCHEMA_MISMATCH" }));
-    expect(() => selectFantraxRosterPeriod({ rosterPeriods: PERIODS }, "11/10/2026")).toThrow(expect.objectContaining({ code: "FANTRAX_DATE_INVALID" }));
+    expect(() => selectFantraxRosterPeriod({ rosterPeriods: DAILY }, "11/10/2026")).toThrow(expect.objectContaining({ code: "FANTRAX_DATE_INVALID" }));
   });
 });
 
 describe("Fantrax roster normalization", () => {
-  it("keeps the SKT slot apart from RW/D eligibility and never infers eligibility", () => {
-    expect(normalizeFantraxTeamRoster({ period: 6, rosters: rosters.LA }, "ta", 6)).toEqual([
-      { fantraxPlayerId: "fx-a1", status: "active", slot: "SKT", eligiblePositions: ["RW", "D"] },
-      { fantraxPlayerId: "fx-a2", status: "IR", slot: "G", eligiblePositions: ["G"] },
-      { fantraxPlayerId: "fx-a3", status: "minors", slot: "C", eligiblePositions: null },
-    ]);
+  it("keeps the Skt slot apart from RW/D eligibility, which drops Skt", () => {
+    expect(normalizeFantraxTeamRoster({ period: 2, rosters: rosters.LA }, "ta", 2, slots)).toEqual([
+      { fantraxPlayerId: "fx-a1", status: "active", slot: "Skt" }, { fantraxPlayerId: "fx-a2", status: "bench", slot: "G" },
+      { fantraxPlayerId: "fx-a3", status: "active", slot: "LW" }]);
+    const { eligibility } = fantraxLeagueSlotsAndEligibility({ rosterInfo: { positionConstraints: SLOTS }, playerInfo: PLAYER_INFO });
+    expect([eligibility("fx-a1"), eligibility("fx-a2"), eligibility("fx-a3"), eligibility("unknown")]).toEqual([["RW", "D"], ["G"], ["LW", "RW"], null]);
   });
-  it("fails visibly on unknown statuses, unknown eligibility, empty or missing rosters and the wrong period", () => {
-    const one = (item: Row) => ({ period: 6, rosters: { ta: { rosterItems: [item] } } });
-    expect(() => normalizeFantraxTeamRoster(one({ id: "p", position: "C", status: "WAIVERS" }), "ta", 6)).toThrow(expect.objectContaining({ code: "FANTRAX_SCHEMA_MISMATCH" }));
-    expect(() => normalizeFantraxTeamRoster(one({ id: "p", position: "SKT", status: "ACTIVE", eligiblePos: "SKT" }), "ta", 6)).toThrow(expect.objectContaining({ code: "FANTRAX_SCHEMA_MISMATCH" }));
-    expect(() => normalizeFantraxTeamRoster({ period: 6, rosters: { ta: { rosterItems: [] } } }, "ta", 6)).toThrow(expect.objectContaining({ code: "FANTRAX_ROSTER_EMPTY" }));
-    expect(() => normalizeFantraxTeamRoster({ period: 6, rosters: {} }, "ta", 6)).toThrow(expect.objectContaining({ code: "FANTRAX_TEAM_ROSTER_MISSING" }));
-    expect(() => normalizeFantraxTeamRoster({ period: 7, rosters: rosters.LA }, "ta", 6)).toThrow(expect.objectContaining({ code: "FANTRAX_PERIOD_MISMATCH" }));
+  it("fails visibly on unseen statuses, unknown slots or eligibility, empty or missing rosters and the wrong period", () => {
+    const one = (item: Row) => ({ period: 2, rosters: { ta: { rosterItems: [item] } } });
+    expect(() => normalizeFantraxTeamRoster(one({ id: "p", position: "C", status: "INJURED_RESERVE" }), "ta", 2, slots))
+      .toThrow(expect.objectContaining({ code: "FANTRAX_SCHEMA_MISMATCH", message: expect.stringContaining("player status INJURED_RESERVE") }));
+    expect(() => normalizeFantraxTeamRoster(one({ id: "p", position: "F", status: "ACTIVE" }), "ta", 2, slots)).toThrow(expect.objectContaining({ code: "FANTRAX_SCHEMA_MISMATCH" }));
+    const { eligibility } = fantraxLeagueSlotsAndEligibility({ rosterInfo: { positionConstraints: SLOTS }, playerInfo: { p: { eligiblePos: "C,UT" } } });
+    expect(() => eligibility("p")).toThrow(expect.objectContaining({ code: "FANTRAX_SCHEMA_MISMATCH" }));
+    expect(() => normalizeFantraxTeamRoster({ period: 2, rosters: { ta: { rosterItems: [] } } }, "ta", 2, slots)).toThrow(expect.objectContaining({ code: "FANTRAX_ROSTER_EMPTY" }));
+    expect(() => normalizeFantraxTeamRoster({ period: 2, rosters: {} }, "ta", 2, slots)).toThrow(expect.objectContaining({ code: "FANTRAX_TEAM_ROSTER_MISSING" }));
+    expect(() => normalizeFantraxTeamRoster({ period: 3, rosters: rosters.LA }, "ta", 2, slots)).toThrow(expect.objectContaining({ code: "FANTRAX_PERIOD_MISMATCH" }));
+    expect(() => normalizeFantraxTeamRoster({ rosters: rosters.LA }, "ta", 2, slots)).toThrow(expect.objectContaining({ code: "FANTRAX_PERIOD_MISMATCH" }));
   });
 });
 
 describe("loadFantraxTeamRoster", () => {
   it("re-verifies ownership, sends an explicit period and returns only the owned team's roster", async () => {
     const provider = fantrax();
-    const result = await read("t-a", "2026-11-15", provider);
-    expect(provider.calls.map((call) => call.endpoint)).toEqual(["getLeagues", "getLeagueInfo", "getTeamRosters"]);
-    expect(provider.calls[1].body).toMatchObject({ leagueId: "LA", excludePlayerInfo: true, apiKey: KEY });
-    expect(provider.calls[2].body).toMatchObject({ leagueId: "LA", period: 6 });
+    const result = await read("t-a", "2026-11-10", provider);
+    expect(provider.calls.map((call) => call.endpoint)).toEqual(["getLeagues", "getLeagueInfo", "getTeamRosters", "getPlayerIds"]);
+    expect(provider.calls[1].body).toEqual({ leagueId: "LA", apiKey: KEY });
+    expect(provider.calls[2].body).toMatchObject({ leagueId: "LA", period: 2 });
     expect(result).toMatchObject({ league: { externalLeagueId: "l-a", name: "League A" }, team: { externalTeamId: "t-a", name: "Alpha Skaters" },
-      period: { number: 6, startDate: "2026-11-09", endDate: "2026-11-15", selectedForDate: "2026-11-15" },
-      provenance: { source: "fantrax_getTeamRosters", shape: "assumed-unqualified", fetchedAt: "2026-11-15T12:00:00.000Z" },
+      period: { ...DAILY[1], selectedForDate: "2026-11-10" },
+      provenance: { source: "fantrax_getTeamRosters", shape: "probe-seen-one-league", fantraxRequests: 4, fetchedAt: "2026-11-15T12:00:00.000Z" },
       capabilities: { roster: true, availability: false, acquisitions: false, rules: false, matchup: false } });
-    expect(result.players.map((player) => [player.fantraxPlayerId, player.nhlPlayerId, player.identity])).toEqual([
-      ["fx-a1", 8470001, "verified"], ["fx-a2", 8470002, "verified"], ["fx-a3", null, "missing"]]);
-    expect(result.gaps).toEqual({ missingIds: ["fx-a3"], ambiguousIds: [] });
+    expect(result.players.map((player) => [player.fantraxPlayerId, player.nhlPlayerId, player.identity, player.slot, player.eligiblePositions?.join("/")])).toEqual([
+      ["fx-a1", 8470001, "verified", "Skt", "RW/D"], ["fx-a2", 8470002, "verified", "G", "G"], ["fx-a3", 8470006, "matched", "LW", "LW/RW"]]);
+    expect(result.gaps).toEqual({ missingIds: [], ambiguousIds: [], noEligibilityIds: [] });
     const wire = JSON.stringify(result);
-    for (const leaked of ["fx-x1", "Not Mine", "salary", "contract", "9999999", "secret-1", KEY]) expect(wire).not.toContain(leaked);
+    for (const leaked of ["fx-x1", "Not Mine", "fx-free", "secret-1", KEY]) expect(wire).not.toContain(leaked);
   });
 
-  it("keeps two leagues apart across A → B → A", async () => {
+  it("keeps two leagues apart across A → B → A, and needs no player list when every id is mapped", async () => {
     const provider = fantrax();
-    const a1 = await read("t-a", "2026-11-12", provider);
-    const b = await read("t-b", "2026-11-18", provider);
-    const a2 = await read("t-a", "2026-11-12", provider);
+    const a1 = await read("t-a", "2026-11-09", provider);
+    const b = await read("t-b", "2026-11-11", provider);
+    const a2 = await read("t-a", "2026-11-09", provider);
     expect(a1.players.map((player) => player.fantraxPlayerId)).toEqual(["fx-a1", "fx-a2", "fx-a3"]);
     expect(a2).toEqual(a1);
-    expect(b).toMatchObject({ league: { name: "League B" }, team: { name: "Beta Blades" }, period: { number: 7 } });
-    expect(b.players.map((player) => [player.fantraxPlayerId, player.status, player.identity])).toEqual([
-      ["fx-b1", "bench", "verified"], ["fx-b2", "active", "ambiguous"], ["fx-b3", "active", "ambiguous"]]);
+    expect(b).toMatchObject({ league: { name: "League B" }, team: { name: "Beta Blades" }, period: { number: 3 }, provenance: { fantraxRequests: 3 } });
+    expect(b.players.map((player) => [player.fantraxPlayerId, player.status, player.identity, player.nhlPlayerId])).toEqual([
+      ["fx-b1", "bench", "verified", 8470003], ["fx-b2", "active", "ambiguous", null], ["fx-b3", "active", "ambiguous", null]]);
     expect(b.gaps.ambiguousIds).toEqual(["fx-b2", "fx-b3"]);
-    expect(provider.calls.filter((call) => call.endpoint === "getTeamRosters").map((call) => call.body.leagueId)).toEqual(["LA", "LB", "LA"]);
+    expect(provider.calls.filter((call) => call.endpoint === "getTeamRosters").map((call) => [call.body.leagueId, call.body.period])).toEqual([["LA", 1], ["LB", 3], ["LA", 1]]);
   });
 
   it("refuses a team Fantrax does not list as owned, even when stored metadata says owned", async () => {
     const provider = fantrax();
-    await expect(read("t-x", "2026-11-12", provider)).rejects.toMatchObject({ statusCode: 403, code: "FANTRAX_TEAM_NOT_OWNED" });
+    await expect(read("t-x", "2026-11-10", provider)).rejects.toMatchObject({ statusCode: 403, code: "FANTRAX_TEAM_NOT_OWNED" });
     expect(provider.calls.map((call) => call.endpoint)).toEqual(["getLeagues"]);
   });
 
   it("refuses another user's team, a manual-import-only account and a missing API key before calling Fantrax", async () => {
     const provider = fantrax();
-    await expect(read("t-other", "2026-11-12", provider)).rejects.toMatchObject({ statusCode: 404, code: "FANTRAX_TEAM_UNAVAILABLE" });
-    await expect(read("t-m", "2026-11-12", provider)).rejects.toMatchObject({ statusCode: 409, code: "FANTRAX_RECONNECT_REQUIRED" });
+    await expect(loadFantraxTeamRoster({ db: db(), userId: "u2", teamId: "t-a", date: "2026-11-10", fetchOptions: provider.fetchOptions }))
+      .rejects.toMatchObject({ statusCode: 404, code: "FANTRAX_TEAM_UNAVAILABLE" });
+    await expect(read("t-m", "2026-11-10", provider)).rejects.toMatchObject({ statusCode: 409, code: "FANTRAX_RECONNECT_REQUIRED" });
     expect(provider.calls).toEqual([]);
     vi.stubEnv("FANTRAX_API_KEY", "");
-    await expect(loadFantraxTeamRoster({ db: db(), userId: "u1", teamId: "t-a", date: "2026-11-12", fetchOptions: { fetchImpl: provider.fetchOptions.fetchImpl, maxAttempts: 1 } }))
+    await expect(loadFantraxTeamRoster({ db: db(), userId: "u1", teamId: "t-a", date: "2026-11-10", fetchOptions: { fetchImpl: provider.fetchOptions.fetchImpl, maxAttempts: 1 } }))
       .rejects.toMatchObject({ statusCode: 409, code: "FANTRAX_API_KEY_MISSING" });
     vi.unstubAllEnvs();
     expect(provider.calls).toEqual([]);
@@ -197,20 +213,23 @@ describe("loadFantraxTeamRoster", () => {
 
   it("keeps Fantrax's rate-limit and timeout codes so the route can say when to retry", async () => {
     const limited = vi.fn(async () => new Response("{}", { status: 429, headers: { "retry-after": "120" } }));
-    await expect(loadFantraxTeamRoster({ db: db(), userId: "u1", teamId: "t-a", date: "2026-11-12",
+    await expect(loadFantraxTeamRoster({ db: db(), userId: "u1", teamId: "t-a", date: "2026-11-10",
       fetchOptions: { fetchImpl: limited as unknown as typeof fetch, apiKey: KEY, maxAttempts: 1 } }))
       .rejects.toMatchObject({ name: "FantraxIntegrationError", statusCode: 429, code: "FANTRAX_RATE_LIMITED", retryAfterSeconds: 120 });
     const hanging = vi.fn((_url: string | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) =>
       init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })))));
-    await expect(loadFantraxTeamRoster({ db: db(), userId: "u1", teamId: "t-a", date: "2026-11-12",
+    await expect(loadFantraxTeamRoster({ db: db(), userId: "u1", teamId: "t-a", date: "2026-11-10",
       fetchOptions: { fetchImpl: hanging as unknown as typeof fetch, apiKey: KEY, maxAttempts: 1, timeoutMs: 5 } }))
       .rejects.toMatchObject({ name: "FantraxIntegrationError", statusCode: 502, code: "FANTRAX_TIMEOUT" });
   });
 
-  it("fails instead of returning an empty or stale-period roster", async () => {
-    await expect(read("t-a", "2026-11-12", fantrax({ rosters: (league, period) => ({ period, rosters: { ta: { rosterItems: [] } } }) })))
+  it("fails instead of returning an empty or other-period roster, and honours an explicit period", async () => {
+    await expect(read("t-a", "2026-11-10", fantrax({ rosters: (league, period) => ({ period, rosters: { ta: { rosterItems: [] } } }) })))
       .rejects.toMatchObject({ code: "FANTRAX_ROSTER_EMPTY" });
-    await expect(read("t-a", "2026-11-12", fantrax({ rosters: () => ({ period: 7, rosters: rosters.LA }) })))
+    await expect(read("t-a", "2026-11-10", fantrax({ rosters: () => ({ period: 3, rosters: rosters.LA }) })))
       .rejects.toMatchObject({ code: "FANTRAX_PERIOD_MISMATCH" });
+    const provider = fantrax();
+    await expect(read("t-a", "2026-11-10", provider, { period: 1 })).resolves.toMatchObject({ period: { number: 1 } });
+    expect(provider.calls.find((call) => call.endpoint === "getTeamRosters")?.body.period).toBe(1);
   });
 });

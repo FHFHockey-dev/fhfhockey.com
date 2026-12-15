@@ -1,3 +1,7 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import type { Database } from "lib/supabase/database-generated.types";
+
 import type { FantraxPlayerInfo } from "./client";
 
 type Team = { id: number; abbreviation: string };
@@ -98,4 +102,34 @@ export function matchFantraxPlayerIds(
     identityUse.set(identity.id, (identityUse.get(identity.id) ?? 0) + 1);
   }
   return new Map([...candidates].filter(([, identity]) => identityUse.get(identity.id) === 1));
+}
+
+/** Read-only: candidate FHFH identities for Fantrax ids, from the getPlayerIds catalog's name, team and position and
+ * FHFH's verified identities and aliases. Writes nothing; callers decide whether to record the matches. */
+export async function findFantraxIdentityMatches(client: SupabaseClient<Database>, ids: string[], catalog: Record<string, FantraxPlayerInfo>) {
+  const playerNames = [...new Set(ids.map((id) => catalog[id] ? fantraxPlayerName(catalog[id]) : null).filter((name): name is string => Boolean(name)))];
+  const names = [...new Set(playerNames.map(normalizeName))];
+  const abbreviations = [...new Set(ids.map((id) => catalog[id]?.team).filter((team): team is string => Boolean(team && team !== "(N/A)")))];
+  if (!names.length) return new Map<string, Identity>();
+  const [teamsResult, aliasesResult, canonicalResult] = await Promise.all([
+    abbreviations.length
+      ? client.from("teams").select("id,abbreviation").in("abbreviation", abbreviations)
+      : Promise.resolve({ data: [], error: null }),
+    client.from("fhfh_player_identity_aliases")
+      .select("fhfh_player_id,normalized_alias").in("normalized_alias", names).eq("verification_status", "verified"),
+    client.from("fhfh_player_identities")
+      .select("id,canonical_name,canonical_position,current_nhl_team_id,nhl_player_id")
+      .in("canonical_name", playerNames).eq("verification_status", "verified").is("merged_into_id", null),
+  ]);
+  if (teamsResult.error || aliasesResult.error || canonicalResult.error) throw teamsResult.error ?? aliasesResult.error ?? canonicalResult.error;
+  const identityIds = [...new Set((aliasesResult.data ?? []).map((alias) => alias.fhfh_player_id))];
+  const identitiesResult = identityIds.length
+    ? await client.from("fhfh_player_identities")
+      .select("id,canonical_name,canonical_position,current_nhl_team_id,nhl_player_id")
+      .in("id", identityIds).eq("verification_status", "verified").is("merged_into_id", null)
+    : { data: [], error: null };
+  if (identitiesResult.error) throw identitiesResult.error;
+  const identities = [...new Map([...(identitiesResult.data ?? []), ...(canonicalResult.data ?? [])]
+    .map((identity) => [identity.id, identity])).values()];
+  return matchFantraxPlayerIds(ids, catalog, teamsResult.data ?? [], identities, aliasesResult.data ?? []);
 }
