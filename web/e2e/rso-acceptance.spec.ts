@@ -121,7 +121,8 @@ test("RSO inputs reuse connected answers on reload without selecting a plan or c
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.steps).toEqual([]);
   missingAllowance = true;
   await page.getByRole("button", { name: "Refresh provider", exact: true }).click();
-  await expect(candidates).toContainText("Enter the acquisition cost and remaining allowance for the planning period.");
+  // Adds used per pickup is still set, so the banner names only the missing Adds left.
+  await expect(candidates).toContainText("Enter Adds left for the planning period.");
   await expect(candidates.getByRole("button", { name: /^Confirm / })).toHaveCount(0);
   await expect(useSwap).toHaveCount(0);
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.steps).toEqual([]);

@@ -1011,12 +1011,14 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     currentRange.source, currentRange.startDate, currentRange.endDate, edit]);
   // RSO prod bug 2026-12-17: a saved range that has already ended reopened as is, so the page planned a week with every
   // game played (recorded lineups only, no projections, no adds, an empty Optimize). On open only, it moves to the
-  // current week as "Current week" does; a past week the manager picks during the visit stays.
+  // current week as "Current week" does; a past week the manager picks during the visit stays. Moves selected in the
+  // ended week can no longer be made, so they do not come along.
   useEffect(() => {
     if (!hydrated || !endedRangeOnOpen.current) return;
     endedRangeOnOpen.current = false;
     if (readOnlySaved || planHeld || !planningRangeEnded(workspace.context, new Date())) return;
-    edit(current => ({ ...current, context: { ...current.context, startDate: currentRange.startDate, endDate: currentRange.endDate } }), "current");
+    edit(current => ({ ...current, context: { ...current.context, startDate: currentRange.startDate, endDate: currentRange.endDate },
+      intent: current.intent.steps.length ? { ...current.intent, steps: [], revision: current.intent.revision + 1 } : current.intent }), "current");
   }, [hydrated, readOnlySaved, planHeld, workspace.context, currentRange.startDate, currentRange.endDate, edit]);
   const rangeCrossed = workspace.context.startDate > workspace.context.endDate;
   const rangeTooLong = Date.parse(workspace.context.endDate) - Date.parse(workspace.context.startDate) > 366 * 86_400_000;
