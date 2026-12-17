@@ -196,6 +196,12 @@ export function currentPlanningRange(now: Date, timeZone: string, period?: { sta
   return { startDate: new Date(monday).toISOString().slice(0, 10), endDate: new Date(monday + 6 * 86400000).toISOString().slice(0, 10), source: "calendar" as const };
 }
 
+/** A range whose last day is before today in the league's zone: every game in it has been played, so nothing is left to
+ * plan. A zone that cannot be read is not called ended. */
+export function planningRangeEnded(context: Pick<PlanningContext, "endDate" | "timeZone">, now: Date) {
+  try { return context.endDate < localDate(now.toISOString(), context.timeZone); } catch { return false; }
+}
+
 export function currentProviderPeriod(snapshot: PlanningSnapshot | null, context: PlanningContext, now: Date) {
   const evidence = snapshot?.acquisitionEvidence;
   if (!snapshot || snapshot.context.provider !== "yahoo" || context.provider !== "yahoo"

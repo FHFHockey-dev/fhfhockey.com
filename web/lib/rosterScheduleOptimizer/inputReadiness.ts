@@ -53,9 +53,12 @@ export function planningInputIssues(snapshot: PlanningSnapshot | null, overrides
       message: `Yahoo add timing is inferred as ${rules.acquisitionTiming === "same_day" ? "same-day" : "next-day"}. Check it against your league.`,
       confirmation: { key, label: `Confirm ${rules.acquisitionTiming === "same_day" ? "same-day" : "next-day"} adds` } });
   }
-  if (rules.acquisitionCost === null || !rules.periods.some(period => period.remaining !== null && period.source !== "unknown")) {
-    issues.push({ id: "budget", target: "acquisitions", message: "Enter the acquisition cost and remaining allowance for the planning period." });
-  }
+  // Name the input still missing in the editor's own words: timing and Adds used per pickup alone leave Adds left blank.
+  const costMissing = rules.acquisitionCost === null;
+  const allowanceMissing = !rules.periods.some(period => period.remaining !== null && period.source !== "unknown");
+  if (costMissing || allowanceMissing) issues.push({ id: "budget", target: "acquisitions", message: costMissing && allowanceMissing
+    ? "Enter the acquisition cost and remaining allowance for the planning period."
+    : costMissing ? "Enter Adds used per pickup." : "Enter Adds left for the planning period." });
   if (context.provider === "yahoo" && rules.periods.some(period => period.source === "provider" && period.id.startsWith("yahoo-week-"))) {
     const key = `rso-input:weekly-reset:${context.timeZone}`;
     if (!confirmed(key)) issues.push({ id: "weekly-reset", target: "acquisitions", message: `The weekly acquisition reset is assumed to be midnight in ${context.timeZone}. Check that boundary before selecting an acquisition plan.`,

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import type { PlanningWorkspace } from "./planningTypes";
-import { acquirePreservationWriter, capturePreservation, preservationChecksum, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, currentPlanningRange, currentProviderPeriod, defaultContext, defaultWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, writeWorkspace, WORKSPACE_HISTORY_LIMIT, WORKSPACE_KEY, ANONYMOUS_WORKSPACE_KEY, anonymousWorkspace, migrateLegacyWorkspace, workspaceContextKey, preservationKeys, workspaceStorageKey } from "./workspace";
+import { acquirePreservationWriter, capturePreservation, preservationChecksum, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, currentPlanningRange, currentProviderPeriod, planningRangeEnded, defaultContext, defaultWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, writeWorkspace, WORKSPACE_HISTORY_LIMIT, WORKSPACE_KEY, ANONYMOUS_WORKSPACE_KEY, anonymousWorkspace, migrateLegacyWorkspace, workspaceContextKey, preservationKeys, workspaceStorageKey } from "./workspace";
 
 const player = { id: "fhfh:1", nhlId: 1, name: "Alpha Center", teamAbbreviation: "CAR", eligiblePositions: ["C"], playerClass: "skater" as const, availability: "unknown" as const, ownership: null, canDrop: null, holdValue: null, reserveEligibility: [] };
 describe("manual workspace", () => {
@@ -334,6 +334,15 @@ describe("workspace preservation", () => {
 
 
 describe("current league planning range", () => {
+  it("calls a range ended only once its last day is before today in the league's zone", () => {
+    // 2026-12-17 03:00Z is still Dec 16 in New York: a week through Dec 16 has not ended there, but has in UTC.
+    const now = new Date("2026-12-17T03:00:00Z");
+    expect(planningRangeEnded({ endDate: "2026-12-13", timeZone: "America/New_York" }, now)).toBe(true);
+    expect(planningRangeEnded({ endDate: "2026-12-16", timeZone: "America/New_York" }, now)).toBe(false);
+    expect(planningRangeEnded({ endDate: "2026-12-16", timeZone: "UTC" }, now)).toBe(true);
+    expect(planningRangeEnded({ endDate: "2026-12-20", timeZone: "UTC" }, now)).toBe(false);
+    expect(planningRangeEnded({ endDate: "2026-12-13", timeZone: "Not/A_Zone" }, now)).toBe(false);
+  });
   it.each([
     ["2026-10-14T12:00:00Z", "America/New_York", "2026-10-12", "2026-10-18"],
     ["2026-10-19T02:00:00Z", "America/New_York", "2026-10-12", "2026-10-18"],

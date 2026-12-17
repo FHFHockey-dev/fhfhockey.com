@@ -4594,6 +4594,26 @@ describe("current-week date controls", () => {
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).intent.protectedPlayerIds).toEqual([player.id]));
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).unresolvedNames).toEqual(["Retained manager input"]);
   });
+  it("opens a saved range that has already ended on the current week, keeping manager intent", async () => {
+    // RSO prod bug 2026-12-17: a week saved last week reopened as an elapsed range with nothing left to plan.
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-19T02:00:00Z"));
+    vi.stubGlobal("fetch", fetchMock);
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, startDate: "2026-10-05", endDate: "2026-10-11", timeZone: "America/New_York" };
+    workspace.intent.protectedPlayerIds = [player.id];
+    writeWorkspace(window.localStorage, workspace, [], null);
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(input("From").value).toBe("2026-10-12"));
+    expect(input("Through").value).toBe("2026-10-18");
+    expect(screen.queryByText(/Showing your saved dates/)).toBeNull();
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).context.startDate).toBe("2026-10-12"));
+    expect(JSON.parse(window.localStorage.getItem(activeKey())!).intent.protectedPlayerIds).toEqual([player.id]);
+    // A past week the manager picks in this session stays put.
+    fireEvent.change(input("From"), { target: { value: "2026-10-05" } });
+    fireEvent.change(input("Through"), { target: { value: "2026-10-11" } });
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).context.endDate).toBe("2026-10-11"));
+    expect(input("From").value).toBe("2026-10-05");
+  });
   it("retains a custom date range across timezone edits and reopen", async () => {
     const view = setup(); await waitFor(() => expect(planningTimeText()).toBeTruthy());
     fireEvent.change(input("From"), { target: { value: "2026-10-09" } });

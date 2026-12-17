@@ -21,7 +21,7 @@ import { forgetLeagueConfirmation, leagueConfirmationItems } from "lib/rosterSch
 import { useLeagueSettings } from "lib/rosterScheduleOptimizer/leagueSettingsAccount";
 import { comparablePointsDelta } from "lib/rosterScheduleOptimizer/pointsComparison";
 import type { LeagueRules, LockedAssignment, ManagerRuleOverrides, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningData, PlanningGame, PlanningPlayer, PlanningSnapshot, PlanningWorkspace, ProviderCapabilities, RevisionProposal } from "lib/rosterScheduleOptimizer/planningTypes";
-import { acquirePreservationWriter, assertPreservedKeys, capturePreservation, preservationChecksum, preservationJson, preservationKeys, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, WORKSPACE_PRESERVATION_JOURNAL, type PreservedKey, type PreservationProvider, type WorkspacePreservation, currentPlanningRange, currentProviderPeriod, anonymousWorkspace, defaultWorkspace, migrateLegacyWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, workspaceContextKey, writeWorkspace, WORKSPACE_HISTORY_LIMIT, prepareAccountWorkspaceSave, SHARED_FORECAST_SAVE_NOTE } from "lib/rosterScheduleOptimizer/workspace";
+import { acquirePreservationWriter, assertPreservedKeys, capturePreservation, preservationChecksum, preservationJson, preservationKeys, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, WORKSPACE_PRESERVATION_JOURNAL, type PreservedKey, type PreservationProvider, type WorkspacePreservation, currentPlanningRange, currentProviderPeriod, planningRangeEnded, anonymousWorkspace, defaultWorkspace, migrateLegacyWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, workspaceContextKey, writeWorkspace, WORKSPACE_HISTORY_LIMIT, prepareAccountWorkspaceSave, SHARED_FORECAST_SAVE_NOTE } from "lib/rosterScheduleOptimizer/workspace";
 import supabase from "lib/supabase/client";
 import styles from "./RosterScheduleOptimizer.module.scss";
 import ForecastEvidence, { forecastSummary } from "./ForecastEvidence";
@@ -187,6 +187,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   useEffect(() => { rsoDebug("auth", { user: user?.id ?? null, loading: authLoading }); }, [user?.id, authLoading]);
   const [workspace, setWorkspace] = useState<PlanningWorkspace>(() => manualScenario?.workspace ?? defaultWorkspace());
   const dateRangeOrigin = useRef<"default" | "restored" | "custom" | "current">("default");
+  // Set when the page opens a saved range that has already ended; the first render after hydration moves it to the current week.
+  const endedRangeOnOpen = useRef(false);
   const [hydrated, setHydrated] = useState(!!manualScenario);
   const [benchDaysOpen, setBenchDaysOpen] = useState(false);
   // The principal whose local slot holds `workspace` (null: the anonymous manual slot); set with it.
@@ -333,7 +335,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     const saved = stored && !scope ? anonymousWorkspace(stored) : stored;
     const switched = loadedScopeRef.current !== undefined;
     history.current = saved ? saved === stored ? readWorkspaceHistory(window.localStorage, saved, scope) : [] : switched ? [] : history.current;
-    if (saved) { dateRangeOrigin.current = "restored"; setWorkspace(saved); }
+    if (saved) { dateRangeOrigin.current = "restored"; endedRangeOnOpen.current = planningRangeEnded(saved.context, new Date()); setWorkspace(saved); }
     // Edits made while auth was resolving belong to this visitor; only an account change starts empty.
     else if (switched) { dateRangeOrigin.current = "default"; setWorkspace(defaultWorkspace()); }
     if (switched) setViewingSaved(false);
@@ -1007,6 +1009,15 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     edit(current => ({ ...current, context: { ...current.context, startDate: currentRange.startDate, endDate: currentRange.endDate } }), "current");
   }, [hydrated, networkSuspended, readOnlySaved, workspace.intent.steps.length, workspace.context.startDate, workspace.context.endDate,
     currentRange.source, currentRange.startDate, currentRange.endDate, edit]);
+  // RSO prod bug 2026-12-17: a saved range that has already ended reopened as is, so the page planned a week with every
+  // game played (recorded lineups only, no projections, no adds, an empty Optimize). On open only, it moves to the
+  // current week as "Current week" does; a past week the manager picks during the visit stays.
+  useEffect(() => {
+    if (!hydrated || !endedRangeOnOpen.current) return;
+    endedRangeOnOpen.current = false;
+    if (readOnlySaved || planHeld || !planningRangeEnded(workspace.context, new Date())) return;
+    edit(current => ({ ...current, context: { ...current.context, startDate: currentRange.startDate, endDate: currentRange.endDate } }), "current");
+  }, [hydrated, readOnlySaved, planHeld, workspace.context, currentRange.startDate, currentRange.endDate, edit]);
   const rangeCrossed = workspace.context.startDate > workspace.context.endDate;
   const rangeTooLong = Date.parse(workspace.context.endDate) - Date.parse(workspace.context.startDate) > 366 * 86_400_000;
   const matchupWeeks = data?.matchupWeeks ?? [];

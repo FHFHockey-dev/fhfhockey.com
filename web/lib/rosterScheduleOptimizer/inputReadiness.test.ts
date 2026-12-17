@@ -27,6 +27,19 @@ describe("planning input readiness", () => {
     expect(questions.map(issue => issue.id)).toEqual(["scoring", "timing", "budget"]);
     expect(questions.every(issue => issue.confirmation === undefined)).toBe(true);
   });
+  it("names the add-rule input still missing, so setting timing and adds per pickup alone says Adds left is needed", () => {
+    const message = (snapshot: PlanningSnapshot) => planningInputIssues(snapshot, { timeZone: "UTC" }, { acquisitions: true })
+      .find(issue => issue.id === "budget")?.message;
+    const snapshot = fixture();
+    snapshot.rules.periods = [{ ...snapshot.rules.periods[0], remaining: null, source: "manager" }];
+    expect(message(snapshot)).toBe("Enter Adds left for the planning period.");
+    snapshot.rules.acquisitionCost = null;
+    expect(message(snapshot)).toBe("Enter the acquisition cost and remaining allowance for the planning period.");
+    snapshot.rules.periods[0].remaining = 3;
+    expect(message(snapshot)).toBe("Enter Adds used per pickup.");
+    snapshot.rules.acquisitionCost = 1;
+    expect(message(snapshot)).toBeUndefined();
+  });
   it("does not require acquisition details to inspect a no-acquisition lineup", () => {
     const snapshot = fixture(); snapshot.rules.acquisitionTiming = "unknown"; snapshot.rules.periods = [];
     expect(ids(snapshot, { timeZone: "UTC" }, false)).toEqual([]);
