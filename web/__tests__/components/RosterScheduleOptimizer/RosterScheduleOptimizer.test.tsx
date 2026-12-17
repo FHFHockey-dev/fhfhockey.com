@@ -1063,7 +1063,8 @@ describe("RosterScheduleOptimizer workspace", () => {
     vi.stubGlobal("fetch", fetchMock);
     vi.stubGlobal("innerWidth", 1440);
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-10-07T12:00:00Z"));
+    // The page opens on today's week (TJ #171), so today is the seeded week's Monday.
+    vi.setSystemTime(new Date("2026-10-12T12:00:00Z"));
     authState.user = { id: "display-owner-a" };
     planningState.evaluate = planRoster;
     const workspace = defaultWorkspace();
@@ -1075,7 +1076,8 @@ describe("RosterScheduleOptimizer workspace", () => {
     window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
     return workspace;
   };
-  it.each(["owner", "league", "team", "horizon", "timezone"] as const)("resumes a display day without aliasing a different %s or rewriting the plan", async scope => {
+  // A different saved horizon no longer opens as itself: it opens on today's week (TJ #171), the same horizon as the plan.
+  it.each(["owner", "league", "team", "timezone"] as const)("resumes a display day without aliasing a different %s or rewriting the plan", async scope => {
     const workspace = seedFutureDisplayWorkspace();
     let view = render(<RosterScheduleOptimizer />);
     const slider = () => visibleScheduleSlider();
@@ -1093,7 +1095,6 @@ describe("RosterScheduleOptimizer workspace", () => {
     if (scope === "owner") authState.user = { id: "display-owner-b" };
     if (scope === "league") other.context.leagueId = "display-league-b";
     if (scope === "team") other.context.teamId = "display-team-b";
-    if (scope === "horizon") other.context.endDate = "2026-10-25";
     if (scope === "timezone") other.context.timeZone = "America/Los_Angeles";
     window.localStorage.setItem(activeKey(), JSON.stringify(other));
     view = render(<RosterScheduleOptimizer />);
@@ -1429,7 +1430,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-10T15:00:00Z"));
     const workspace = defaultWorkspace();
-    workspace.context = { ...workspace.context, startDate: "2026-10-10", endDate: "2026-10-10" };
+    workspace.context = { ...workspace.context, startDate: "2026-10-05", endDate: "2026-10-11" };
     workspace.intent.protectedPlayerIds = [player.id];
     window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
     vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: {
@@ -1452,7 +1453,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-10T15:00:00Z"));
     const workspace = defaultWorkspace();
-    workspace.context = { ...workspace.context, startDate: "2026-10-10", endDate: "2026-10-10" };
+    workspace.context = { ...workspace.context, startDate: "2026-10-05", endDate: "2026-10-11" };
     window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
     vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: {
       ...data, games: [{ id: "near-game", date: "2026-10-10", startsAt: "2026-10-10T16:00:00Z", teamAbbreviation: "CAR", opponent: "NJD", home: true, status: "scheduled" }],
@@ -1471,7 +1472,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-10T13:00:00Z"));
     const workspace = defaultWorkspace();
-    workspace.context = { ...workspace.context, startDate: "2026-10-10", endDate: "2026-10-10" };
+    workspace.context = { ...workspace.context, startDate: "2026-10-05", endDate: "2026-10-11" };
     workspace.roster = [{ playerId: player.id, position: "active" }];
     workspace.intent.protectedPlayerIds = [player.id];
     window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
@@ -2145,41 +2146,26 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(slider().value).toBe("2");
     expect(screen.queryByRole("button", { name: "Full week" })).toBeNull();
   });
-  it("shows the whole week from a restored Thursday start and plans the full week again", async () => {
+  it("opens a saved Thursday start on the whole current week, planning from today (TJ #171)", async () => {
     pinMidweek(); // Wednesday 10-14 of the Mon 10-12 – Sun 10-18 week.
     const workspace = defaultWorkspace();
     workspace.context = { ...workspace.context, startDate: "2026-10-15" }; // Saved by the first slider, which moved the range.
     window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
-    const evaluated: PlanningSnapshot[] = [];
-    planningState.evaluate = (snapshot, intent) => { evaluated.push(snapshot); return planRoster(snapshot, intent); };
+    planningState.evaluate = planRoster;
     vi.stubGlobal("fetch", fetchMock);
     render(<RosterScheduleOptimizer />);
     const range = () => [(screen.getByLabelText("From") as HTMLInputElement).value, (screen.getByLabelText("Through") as HTMLInputElement).value];
     const slider = () => screen.getByRole("slider", { name: "Plan from day" }) as HTMLInputElement;
     const greyed = () => [...screen.getByRole("table", { name: "Lineup by position" }).querySelectorAll("th[data-greyed]")].map(cell => cell.getAttribute("data-date"));
     fireEvent.click(await screen.findByRole("button", { name: "By position" }));
-    await waitFor(() => expect(evaluated.at(-1)?.context.startDate).toBe("2026-10-15"));
-    expect(range()).toEqual(["2026-10-15", "2026-10-18"]);
-    // Every view shows Mon–Sun; Mon–Wed are greyed (the plan starts Thursday).
+    await waitFor(() => expect(range()).toEqual(["2026-10-12", "2026-10-18"]));
+    // Every view shows Mon–Sun; planning starts today, and the played Monday and Tuesday stay greyed.
     expect([...screen.getByRole("table", { name: "Lineup by position" }).querySelectorAll("th[data-date]")].map(cell => cell.getAttribute("data-date")))
       .toEqual(["2026-10-12", "2026-10-13", "2026-10-14", "2026-10-15", "2026-10-16", "2026-10-17", "2026-10-18"]);
-    expect(greyed()).toEqual(["2026-10-12", "2026-10-13", "2026-10-14"]);
-    expect(slider().max).toBe("6");
-    expect(slider().value).toBe("3");
-    fireEvent.click(screen.getByRole("button", { name: "Show lineup by player" }));
-    expect(screen.getAllByRole("button", { name: /^Select (Mon|Tue|Wed|Thu|Fri|Sat|Sun), Oct/ })).toHaveLength(7);
-    expect((screen.getByRole("button", { name: /^Select Wed, Oct 14/ }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Streaming itinerary" }));
-    expect(slider().max).toBe("6");
-    expect(screen.getByText(/^Planning from .*15.*; earlier days are greyed and left out\./)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Full week" }));
-    // The range returns to the whole week; planning starts today, and the played Monday and Tuesday stay greyed.
-    await waitFor(() => expect(range()).toEqual(["2026-10-12", "2026-10-18"]));
-    await waitFor(() => expect(evaluated.at(-1)?.context.startDate).toBe("2026-10-12"));
-    expect(screen.queryByRole("button", { name: "Full week" })).toBeNull();
-    expect(slider().value).toBe("2");
-    fireEvent.click(screen.getByRole("button", { name: "By position" }));
     expect(greyed()).toEqual(["2026-10-12", "2026-10-13"]);
+    expect(slider().max).toBe("6");
+    expect(slider().value).toBe("2");
+    expect(screen.queryByRole("button", { name: "Full week" })).toBeNull();
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).context.startDate).toBe("2026-10-12"));
   });
   it("labels unverified lineups as schedule capacity", async () => {
@@ -2686,7 +2672,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-10T12:03:00Z"));
     const workspace = defaultWorkspace();
-    workspace.context = { ...workspace.context, startDate: "2026-10-10", endDate: "2026-10-10", timeZone: "America/New_York" };
+    workspace.context = { ...workspace.context, startDate: "2026-10-05", endDate: "2026-10-11", timeZone: "America/New_York" };
     workspace.rules.acquisitionTiming = "same_day";
     workspace.rules.acquisitionCost = 1;
     workspace.rules.periods = [{ id: "week", start: "2026-10-06T04:00:00Z", end: "2026-10-13T04:00:00Z", remaining: 1, source: "manager" }];
@@ -4585,16 +4571,14 @@ describe("current-week date controls", () => {
     fireEvent.change(input("League time zone"), { target: { value: "America/New_York" } });
     expect(input("From").value).toBe("2026-10-19"); expect(input("Through").value).toBe("2026-10-25");
   });
-  it("retains legacy saved ranges until an explicit Current week action and preserves manager intent", async () => {
-    setup(true); await waitFor(() => expect(planningTimeText()).toBeTruthy());
-    expect(input("From").value).toBe("2026-10-09"); expect(input("Through").value).toBe("2026-10-22");
-    expect(screen.getByText(/Showing your saved dates/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Current week" }));
-    expect(input("From").value).toBe("2026-10-12"); expect(input("Through").value).toBe("2026-10-18");
+  it("opens a wider saved range on the current week and preserves manager intent (TJ #171)", async () => {
+    setup(true);
+    await waitFor(() => expect(input("From").value).toBe("2026-10-12")); expect(input("Through").value).toBe("2026-10-18");
+    expect(screen.queryByText(/Showing your saved dates/)).toBeNull();
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).intent.protectedPlayerIds).toEqual([player.id]));
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).unresolvedNames).toEqual(["Retained manager input"]);
   });
-  it("opens a saved range that has already ended on the current week, keeping protections and clearing its past moves", async () => {
+  it("opens a saved week that has ended on the current week, keeping protections and clearing its past moves", async () => {
     // RSO prod bug 2026-12-17: a week saved last week reopened as an elapsed range with nothing left to plan.
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-19T02:00:00Z"));
     vi.stubGlobal("fetch", fetchMock);
@@ -4618,17 +4602,56 @@ describe("current-week date controls", () => {
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).context.endDate).toBe("2026-10-11"));
     expect(input("From").value).toBe("2026-10-05");
   });
-  it("retains a custom date range across timezone edits and reopen", async () => {
+  it.each([
+    ["a future saved week", "2026-10-19", "2026-10-25", []],
+    ["the current saved week", "2026-10-12", "2026-10-18", ["now"]],
+  ] as const)("opens %s on the current week, keeping only the current week's moves", async (_label, startDate, endDate, kept) => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-19T02:00:00Z"));
+    vi.stubGlobal("fetch", fetchMock);
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, startDate, endDate, timeZone: "America/New_York" };
+    workspace.intent.protectedPlayerIds = [player.id];
+    const day = startDate === "2026-10-12" ? "2026-10-18" : "2026-10-20";
+    workspace.intent.steps = [{ id: "now", type: "add", playerId: "fhfh:2", at: `${day}T16:00:00.000Z`, effectiveAt: `${day}T16:00:00.000Z`, conditional: false, dependsOn: [] }];
+    writeWorkspace(window.localStorage, workspace, [], null);
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(input("From").value).toBe("2026-10-12"));
+    expect(input("Through").value).toBe("2026-10-18");
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).context.startDate).toBe("2026-10-12"));
+    const saved = JSON.parse(window.localStorage.getItem(activeKey())!);
+    expect(saved.intent.protectedPlayerIds).toEqual([player.id]);
+    expect(saved.intent.steps.map((step: PlanStep) => step.id)).toEqual(kept);
+  });
+  it("says a past week picked by hand is over instead of loading, ranking or optimizing it, and goes back to the current week", async () => {
+    setup(); await waitFor(() => expect(planningTimeText()).toBeTruthy());
+    expect(screen.queryByText(/This week is over/)).toBeNull();
+    fireEvent.change(input("From"), { target: { value: "2026-10-05" } });
+    fireEvent.change(input("Through"), { target: { value: "2026-10-11" } });
+    const notice = await screen.findByText(/^This week is over\. Every game has been played/);
+    await waitFor(() => expect(screen.queryByText("Loading schedule and projections…")).toBeNull());
+    const optimize = screen.getByRole("button", { name: "Optimize lineup" }) as HTMLButtonElement;
+    expect(optimize.disabled).toBe(true);
+    expect(optimize.getAttribute("aria-describedby")).toBe(notice.id);
+    expect(screen.getByText("This week is over, so no pickup can help it. Go to the current week to rank free agents.")).toBeTruthy();
+    expect(screen.queryByText("Schedule not loaded yet")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Projections, to do" }));
+    expect(screen.getByText("This week is over. Projections cover games still to play.")).toBeTruthy();
+    fireEvent.click(within(notice).getByRole("button", { name: "Go to current week" }));
+    expect(input("From").value).toBe("2026-10-12"); expect(input("Through").value).toBe("2026-10-18");
+    await waitFor(() => expect(screen.queryByText(/This week is over/)).toBeNull());
+    expect((screen.getByRole("button", { name: "Optimize lineup" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("retains a custom date range across timezone edits, and reopens on the current week", async () => {
     const view = setup(); await waitFor(() => expect(planningTimeText()).toBeTruthy());
     fireEvent.change(input("From"), { target: { value: "2026-10-09" } });
     fireEvent.change(input("Through"), { target: { value: "2026-10-22" } });
     fireEvent.change(input("League time zone"), { target: { value: "America/Chicago" } });
     expect(input("From").value).toBe("2026-10-09"); expect(input("Through").value).toBe("2026-10-22");
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).context.endDate).toBe("2026-10-22"));
+    // Reopening starts on today's week (TJ #171); the custom dates stay only for the visit that chose them.
     view.unmount(); render(<RosterScheduleOptimizer />);
-    await waitFor(() => expect(input("From").value).toBe("2026-10-09"));
-    expect(input("Through").value).toBe("2026-10-22");
-    expect(screen.getByText(/Showing your saved dates/)).toBeTruthy();
+    await waitFor(() => expect(input("From").value).toBe("2026-10-12"));
+    expect(input("Through").value).toBe("2026-10-18");
   });
 });
 

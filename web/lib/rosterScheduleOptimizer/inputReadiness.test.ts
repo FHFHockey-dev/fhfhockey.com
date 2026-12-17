@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultWorkspace } from "./workspace";
 import type { ManagerRuleOverrides, PlanningSnapshot } from "./planningTypes";
-import { INFERRED_ACQUISITION_TIMING_KEY, INFERRED_ACQUISITION_TIMING_SOURCE } from "./providerRules";
+import { INFERRED_ACQUISITION_TIMING_KEY, INFERRED_ACQUISITION_TIMING_SOURCE, supplementProviderRules, withoutSupersededWeekEntries } from "./providerRules";
 import { manualLineupConfirmation, planningInputIssues, rememberInputConfirmation } from "./inputReadiness";
 
 function fixture(): PlanningSnapshot {
@@ -39,6 +39,26 @@ describe("planning input readiness", () => {
     expect(message(snapshot)).toBe("Enter Adds used per pickup.");
     snapshot.rules.acquisitionCost = 1;
     expect(message(snapshot)).toBeUndefined();
+  });
+  it("keeps the manager's add rules on a current Yahoo week with no reported limit, and clears the banner once Adds left is in", () => {
+    // RSO symptom 5 (2026-12-17), checked on the current week: Yahoo infers same-day adds but reports no weekly limit, so
+    // it supplies no add period and no cost. The manager's answers fill them; none is pruned as superseded on refresh.
+    const yahoo = fixture(); yahoo.rules.acquisitionCost = null; yahoo.rules.periods = [];
+    const budget = (overrides: ManagerRuleOverrides) => {
+      const supplemented = supplementProviderRules(yahoo, overrides);
+      expect(withoutSupersededWeekEntries(overrides, supplemented.superseded)).toBe(overrides);
+      return planningInputIssues(supplemented.snapshot, { ...overrides, timeZone: "UTC" }, { acquisitions: true }).find(issue => issue.id === "budget")?.message;
+    };
+    expect(budget({})).toBe("Enter the acquisition cost and remaining allowance for the planning period.");
+    const chosen: ManagerRuleOverrides = { acquisitionTiming: "same_day", acquisitionCost: 1 };
+    expect(budget(chosen)).toBe("Enter Adds left for the planning period.");
+    expect(budget({ ...chosen, periods: [{ id: "Period 1", start: "2026-11-09T00:00:00Z", end: "2026-11-16T00:00:00Z", remaining: 3, source: "manager" }] })).toBeUndefined();
+  });
+  it("needs no add-rule answers when Yahoo reports this week's adds left", () => {
+    const yahoo = fixture();
+    yahoo.rules.periods = [{ id: "yahoo-week-7", start: "2026-11-09T00:00:00Z", end: "2026-11-16T00:00:00Z", remaining: 4, source: "provider" }];
+    expect(planningInputIssues(supplementProviderRules(yahoo, {}).snapshot, { timeZone: "UTC" }, { acquisitions: true }).map(issue => issue.id))
+      .not.toContain("budget");
   });
   it("does not require acquisition details to inspect a no-acquisition lineup", () => {
     const snapshot = fixture(); snapshot.rules.acquisitionTiming = "unknown"; snapshot.rules.periods = [];

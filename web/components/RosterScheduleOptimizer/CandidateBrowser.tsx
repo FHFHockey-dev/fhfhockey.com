@@ -42,6 +42,8 @@ type Props = {
   alternativeCount?: 5 | 10 | 20;
   onAlternativeCount?: (count: 5 | 10 | 20) => void;
   snapshot: PlanningSnapshot | null;
+  /** The planning dates have all been played: no pickup can help them, so no card is ranked or shown. */
+  weekOver?: boolean;
   intent: PlanIntent;
   fits: PlanningResult["scheduleFits"];
   manual: boolean;
@@ -100,7 +102,7 @@ export function noRankingReason(diagnostics: CandidateDiagnostic[] | undefined):
   return count(rows.filter(row => !["filtered", "not_selected"].includes(row.status))) ?? count(rows.filter(row => row.status === "filtered"));
 }
 
-export default function CandidateBrowser({ toolbarSlot = null, detailSlot = null, selectedId = null, readOnly = false, emptyRoster = false, projectionsLoaded, projections, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf }: Props) {
+export default function CandidateBrowser({ toolbarSlot = null, detailSlot = null, selectedId = null, readOnly = false, emptyRoster = false, projectionsLoaded, projections, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf, weekOver = false }: Props) {
   const [view, setView] = useState<"team" | "all">("all");
   const [localQuery, setLocalQuery] = useState("");
   const query = searchQuery ?? localQuery;
@@ -249,6 +251,7 @@ export default function CandidateBrowser({ toolbarSlot = null, detailSlot = null
     {/* One toolbar (sort, then find & filter), then one slot for status lines, then the cards. */}
     {toolbarSlot ? createPortal(toolbar, toolbarSlot) : toolbar}
     {detailSlot && detailFacts.length > 0 && createPortal(<p className={styles.detailMetrics}>{detailFacts.join(" · ")}</p>, detailSlot)}
+    {weekOver ? <p className={styles.candidateStatus} role="status">This week is over, so no pickup can help it. Go to the current week to rank free agents.</p> : <>
     <div className={styles.candidateStatus}>
       {expired && !planningExpired && <p id="rso-candidate-evidence-expired" className={`${styles.limitation} ${styles.expiredBanner}`} role="status">Out of date. Reload the page before using a swap.</p>}
       {categories && <p className={styles.limitation}>Ranked by more starts. Each card shows the category gains and losses for the whole swap.</p>}
@@ -267,6 +270,6 @@ export default function CandidateBrowser({ toolbarSlot = null, detailSlot = null
     {filtered.length === 0 ? <p>No candidates match these filters.</p> : view === "all" ? lists(filtered) : grouped.map(group => <details key={group.name} className={styles.alternative}><summary>{group.name} · {group.rows.length} players</summary>{lists(group.rows)}</details>)}
     {!loading && unrankedReasons.length > 0 && <details className={styles.unrankedDisclosure}><summary>Why some players aren&apos;t ranked</summary>
       <ul aria-label="Why some players aren't ranked">{unrankedReasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
-    </details>}
+    </details>}</>}
   </section>;
 }

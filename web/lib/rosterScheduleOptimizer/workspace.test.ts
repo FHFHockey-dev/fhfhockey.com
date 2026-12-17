@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import type { PlanningWorkspace } from "./planningTypes";
-import { acquirePreservationWriter, capturePreservation, preservationChecksum, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, currentPlanningRange, currentProviderPeriod, planningRangeEnded, defaultContext, defaultWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, writeWorkspace, WORKSPACE_HISTORY_LIMIT, WORKSPACE_KEY, ANONYMOUS_WORKSPACE_KEY, anonymousWorkspace, migrateLegacyWorkspace, workspaceContextKey, preservationKeys, workspaceStorageKey } from "./workspace";
+import { acquirePreservationWriter, capturePreservation, preservationChecksum, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, currentPlanningRange, currentProviderPeriod, planningRangeEnded, moveToPlanningRange, defaultContext, defaultWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, writeWorkspace, WORKSPACE_HISTORY_LIMIT, WORKSPACE_KEY, ANONYMOUS_WORKSPACE_KEY, anonymousWorkspace, migrateLegacyWorkspace, workspaceContextKey, preservationKeys, workspaceStorageKey } from "./workspace";
 
 const player = { id: "fhfh:1", nhlId: 1, name: "Alpha Center", teamAbbreviation: "CAR", eligiblePositions: ["C"], playerClass: "skater" as const, availability: "unknown" as const, ownership: null, canDrop: null, holdValue: null, reserveEligibility: [] };
 describe("manual workspace", () => {
@@ -334,6 +334,46 @@ describe("workspace preservation", () => {
 
 
 describe("current league planning range", () => {
+  it("moves a saved week to the current week with its roster and settings, leaving the other week's moves, adds and totals", () => {
+    // TJ #171 (2026-12-17): adds reset every Monday, so nothing from another week rolls forward.
+    const saved = defaultWorkspace(new Date("2026-12-08T17:00:00Z"));
+    saved.context = { ...saved.context, provider: "yahoo", leagueId: "l", teamId: "t", startDate: "2026-12-07", endDate: "2026-12-13", timeZone: "America/New_York" };
+    saved.roster = [{ playerId: "7", position: "active" }];
+    saved.rules = { ...saved.rules, acquisitionTiming: "same_day", acquisitionCost: 1,
+      periods: [{ id: "Period 1", start: "2026-12-07T05:00:00.000Z", end: "2026-12-14T05:00:00.000Z", remaining: 3, source: "manager" }],
+      goalieMinimum: { ...saved.rules.goalieMinimum, required: 3, credited: 2, periodStart: "2026-12-07", periodEnd: "2026-12-14" } };
+    saved.managerRuleOverrides = { timeZone: "America/New_York", acquisitionCost: 1, confirmedRuleNotes: ["rso-input:add-timing:same_day"],
+      periods: saved.rules.periods, goalieMinimum: { required: 3, credited: 2, counts: "starts" }, waivers: { mode: "budget", remainingBudget: 40 } };
+    saved.intent = { ...saved.intent, revision: 4, protectedPlayerIds: ["7"], steps: [{ id: "old", type: "add", playerId: "9",
+      at: "2026-12-10T05:00:00.000Z", effectiveAt: "2026-12-10T05:00:00.000Z", conditional: false, dependsOn: [] }] };
+    saved.lockedAssignments = [{ date: "2026-12-10", playerId: "7", slotId: "C#1", source: "manager" }];
+    saved.realized = { GOALS: 4 };
+    const moved = moveToPlanningRange(saved, { startDate: "2026-12-14", endDate: "2026-12-20" });
+    expect(moved.context).toMatchObject({ startDate: "2026-12-14", endDate: "2026-12-20", provider: "yahoo", teamId: "t" });
+    expect(moved.roster).toEqual(saved.roster);
+    expect(moved.intent).toMatchObject({ steps: [], protectedPlayerIds: ["7"], revision: 5 });
+    expect(moved.lockedAssignments).toEqual([]);
+    expect(moved.rules).toMatchObject({ acquisitionTiming: "same_day", acquisitionCost: 1, periods: [] });
+    expect(moved.rules.goalieMinimum).toMatchObject({ required: 3, credited: null, periodStart: null, periodEnd: null });
+    expect(moved.managerRuleOverrides).toEqual({ timeZone: "America/New_York", acquisitionCost: 1, confirmedRuleNotes: ["rso-input:add-timing:same_day"],
+      goalieMinimum: { required: 3, counts: "starts" }, waivers: { mode: "budget", remainingBudget: null } });
+    expect(moved.realized).toEqual({});
+    expect(moved.opponent).toBeNull();
+  });
+  it("keeps a wider saved range's moves, locks and adds that fall in the current week, and returns the same workspace when already there", () => {
+    const saved = defaultWorkspace(new Date("2026-12-08T17:00:00Z"));
+    saved.context = { ...saved.context, startDate: "2026-12-07", endDate: "2026-12-20", timeZone: "UTC" };
+    const step = (id: string, day: string, dependsOn: string[] = []) => ({ id, type: "add" as const, playerId: id, at: `${day}T12:00:00.000Z`,
+      effectiveAt: `${day}T12:00:00.000Z`, conditional: false, dependsOn });
+    saved.intent = { ...saved.intent, steps: [step("a", "2026-12-15"), step("b", "2026-12-16", ["a"]), step("c", "2026-12-09"), step("d", "2026-12-17", ["c"])] };
+    saved.rules = { ...saved.rules, periods: [{ id: "next", start: "2026-12-14T00:00:00.000Z", end: "2026-12-21T00:00:00.000Z", remaining: 2, source: "manager" }] };
+    saved.realized = { GOALS: 1 };
+    const moved = moveToPlanningRange(saved, { startDate: "2026-12-14", endDate: "2026-12-20" });
+    expect(moved.intent.steps.map(row => row.id)).toEqual(["a", "b"]);
+    expect(moved.rules.periods).toEqual(saved.rules.periods);
+    expect(moved.realized).toEqual({ GOALS: 1 });
+    expect(moveToPlanningRange(moved, { startDate: "2026-12-14", endDate: "2026-12-20" })).toBe(moved);
+  });
   it("calls a range ended only once its last day is before today in the league's zone", () => {
     // 2026-12-17 03:00Z is still Dec 16 in New York: a week through Dec 16 has not ended there, but has in UTC.
     const now = new Date("2026-12-17T03:00:00Z");

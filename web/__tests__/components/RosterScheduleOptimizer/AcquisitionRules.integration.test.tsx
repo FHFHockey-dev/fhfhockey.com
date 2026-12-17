@@ -50,7 +50,8 @@ class LocalPlanningWorker {
   terminate() { this.stopped = true; this.session.close(); }
 }
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-04T12:00:00Z"));
+  // Monday morning after the 3:00 a.m. ET reset: the fixture week is today's week, which RSO opens on (TJ #171).
+  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-05T12:00:00Z"));
   vi.stubGlobal("Worker", LocalPlanningWorker);
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { callback(0); return 0; });
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
@@ -66,7 +67,7 @@ function fixture(provider: "manual" | "yahoo") {
   auth.user = provider === "yahoo" ? { id: "synthetic-rules-manager" } : null;
   const workspace = defaultWorkspace();
   workspace.context = { ...workspace.context, provider, leagueId: "fixture-league", teamId: "fixture-team",
-    startDate: "2026-10-05", endDate: "2026-10-06", timeZone: "America/New_York" };
+    startDate: "2026-10-05", endDate: "2026-10-11", timeZone: "America/New_York" };
   const players = ["a", "b", "c"].map((id, index) => ({ id, nhlId: index + 1, nhlTeamId: index + 1,
     rosterRevision: `fixture-roster-${id}`, name: id === "c" ? "Candidate schedule gain" : `Original ${id}`,
     teamAbbreviation: id.toUpperCase(), eligiblePositions: ["C"], eligibilityVerified: true, playerClass: "skater" as const,
@@ -77,7 +78,7 @@ function fixture(provider: "manual" | "yahoo") {
     scoring: { mode: "points", weights: { GOALS: 3 }, categories: [] } };
   // b has no game left (a known 0 on a complete schedule), so he can be the drop; without forecasts a player with games is
   // unknown and never a proposed drop (decisions 3, 47).
-  const data: PlanningData = { players, games: players.filter(player => player.id !== "b").map(player => { const date = player.id === "c" ? "2026-10-05" : "2026-10-06";
+  const data: PlanningData = { players, games: players.filter(player => player.id !== "b").map(player => { const date = player.id === "c" ? "2026-10-06" : "2026-10-07";
     return { id: `game-${player.id}`, date, startsAt: `${date}T20:00:00Z`, teamAbbreviation: player.teamAbbreviation, opponent: "X", home: true, status: "scheduled" }; }),
     forecasts: [], evidence: { schedule: { source: "Complete synthetic schedule", asOf: workspace.context.asOf,
       seasonId: workspace.context.seasonId, completeness: "complete", limitations: [] } },

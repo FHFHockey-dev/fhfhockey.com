@@ -1,7 +1,7 @@
 import type { LeagueRules, PlanIntent, PlanningContext, PlanningData, PlanningPlayer, PlanningSnapshot, PlanningWorkspace, ProviderCapabilities, RevisionProposal } from "./planningTypes";
 import { saveWorkspaceSchema, snapshotSchema, workspaceSchema, WORKSPACE_SAVE_BYTE_BUDGET, WORKSPACE_SAVE_UNPACKED_BYTE_BUDGET } from "lib/in-season/workspaceSchema";
 import { jsonUtf8Bytes, packPlanningSnapshots } from "lib/rosterScheduleData/bridgeForecastWire";
-import { localDate } from "./planningDates";
+import { localDate, nextLocalMidnight, zonedMidnight } from "./planningDates";
 
 export const WORKSPACE_KEY = "fhfh:rso:workspace:v1";
 export const WORKSPACE_HISTORY_LIMIT = 20;
@@ -200,6 +200,48 @@ export function currentPlanningRange(now: Date, timeZone: string, period?: { sta
  * plan. A zone that cannot be read is not called ended. */
 export function planningRangeEnded(context: Pick<PlanningContext, "endDate" | "timeZone">, now: Date) {
   try { return context.endDate < localDate(now.toISOString(), context.timeZone); } catch { return false; }
+}
+
+/** TJ #171 (2026-12-17): RSO opens on the current week. The roster and league settings come along; what belongs to
+ * another week does not, because adds reset every Monday: selected moves and manager locks outside the new dates, and
+ * add periods that do not cover them. Week values (remaining waiver budget, goalie starts credited and their period,
+ * matchup totals) are cleared when the new dates start outside the old range. Returns the same object when the dates
+ * already match. */
+export function moveToPlanningRange(workspace: PlanningWorkspace, range: { startDate: string; endDate: string }): PlanningWorkspace {
+  const { context } = workspace, zone = context.timeZone;
+  if (context.startDate === range.startDate && context.endDate === range.endDate) return workspace;
+  const inRange = (date: string) => date >= range.startDate && date <= range.endDate;
+  const onDay = (instant: string) => { try { return inRange(localDate(instant, zone)); } catch { return false; } };
+  let from = NaN, until = NaN;
+  try { from = Date.parse(zonedMidnight(range.startDate, zone)); until = Date.parse(nextLocalMidnight(range.endDate, zone)); } catch { /* no period overlaps */ }
+  const covers = (period: LeagueRules["periods"][number]) => Date.parse(period.end) > from && Date.parse(period.start) < until;
+  const kept = new Set<string>();
+  const steps = workspace.intent.steps.filter(step => {
+    const keep = onDay(step.effectiveAt) && step.dependsOn.every(id => kept.has(id));
+    if (keep) kept.add(step.id);
+    return keep;
+  });
+  const sameWeek = context.startDate <= range.startDate && range.startDate <= context.endDate;
+  const rules: LeagueRules = { ...workspace.rules, periods: workspace.rules.periods.filter(covers),
+    ...(sameWeek ? {} : { goalieMinimum: { ...workspace.rules.goalieMinimum, credited: null, periodStart: null, periodEnd: null },
+      ...(workspace.rules.waivers ? { waivers: { ...workspace.rules.waivers, remainingBudget: null } } : {}) }) };
+  let overrides = workspace.managerRuleOverrides;
+  if (overrides) {
+    overrides = { ...overrides, ...(overrides.periods ? { periods: overrides.periods.filter(covers) } : {}) };
+    if (overrides.periods && !overrides.periods.length) delete overrides.periods;
+    if (!sameWeek) {
+      if (overrides.waivers) overrides.waivers = { ...overrides.waivers, remainingBudget: null };
+      if (overrides.goalieMinimum) {
+        const { credited: _credited, periodStart: _start, periodEnd: _end, ...goalie } = overrides.goalieMinimum;
+        if (Object.keys(goalie).length) overrides.goalieMinimum = goalie; else delete overrides.goalieMinimum;
+      }
+    }
+  }
+  return { ...workspace, context: { ...context, startDate: range.startDate, endDate: range.endDate }, rules,
+    ...(overrides ? { managerRuleOverrides: overrides } : {}),
+    ...(workspace.lockedAssignments ? { lockedAssignments: workspace.lockedAssignments.filter(lock => inRange(lock.date)) } : {}),
+    intent: steps.length === workspace.intent.steps.length ? workspace.intent : { ...workspace.intent, steps, revision: workspace.intent.revision + 1 },
+    ...(sameWeek ? {} : { realized: {}, opponent: null }) };
 }
 
 export function currentProviderPeriod(snapshot: PlanningSnapshot | null, context: PlanningContext, now: Date) {
