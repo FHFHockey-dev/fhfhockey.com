@@ -6,7 +6,6 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import supabase from "lib/supabase/server";
 import { teamsInfo } from "lib/teamsInfo";
 import Fetch from "lib/cors-fetch";
-import { buildNhlStatsScoringGameTypeCayenne } from "lib/NHL/playoffs";
 import adminOnly from "utils/adminOnlyMiddleware";
 
 // Every NHL request is bounded: on 2026-11-16 this step hung inside the pipeline
@@ -26,7 +25,7 @@ function fetchNhl(url: string) {
   return Fetch(url, { signal: nhlRequestSignal() });
 }
 
-type NhlSeasonRow = { id: number; startDate: string; endDate?: string | null };
+type NhlSeasonRow = { id: number; startDate: string; endDate?: string | null; regularSeasonEndDate?: string | null };
 
 /** The NHL season whose dates contain `today` (YYYY-MM-DD). The list's first row
  * is not trusted: it can be a published future season. */
@@ -64,10 +63,20 @@ export async function responseSnippet(res: { text?: () => Promise<string> }): Pr
 export const TEAM_LOG_PAGE_SIZE = 100;
 export const MAX_TEAM_LOG_PAGES = 5;
 
-/** One page of a franchise's goalie game logs for a season. Filters by season
- * id, not gameDate: the stats API refuses this query's gameDate filter since
- * 2026-12-17 ("Unsupported request (GAME_DATE)"); dates are filtered locally. */
-export function buildTeamGoalieLogUrl(franchiseId: number, seasonId: number, start: number) {
+/** Game types whose logs count by `today`: regular season (2), and playoffs (3)
+ * once the regular season has ended. The stats API takes one gameTypeId per
+ * query; it refuses an OR (2026-12-17: "Unsupported request (GAME_TYPE)"). */
+export function goalieLogGameTypes(season: NhlSeasonRow, today: string): number[] {
+  const regularEnd = typeof season.regularSeasonEndDate === "string" ? season.regularSeasonEndDate.slice(0, 10) : null;
+  return regularEnd !== null && today > regularEnd ? [2, 3] : [2];
+}
+
+/** One page of a franchise's goalie game logs for one game type and season.
+ * Since 2026-12-17 the stats API accepts only NHL.com's canonical filter
+ * (franchiseId, gameTypeId, then the seasonId range, in that order); it refuses
+ * gameDate ranges, an OR of game types and other orders. Probed 2026-12-17
+ * (TJ #173, get11): this exact shape answered 200. Dates are filtered locally. */
+export function buildTeamGoalieLogUrl(franchiseId: number, seasonId: number, gameTypeId: number, start: number) {
   const params = new URLSearchParams();
   params.append("isAggregate", "false");
   params.append("isGame", "true");
@@ -77,7 +86,7 @@ export function buildTeamGoalieLogUrl(franchiseId: number, seasonId: number, sta
   params.append("factCayenneExp", "gamesPlayed>=1");
   params.append(
     "cayenneExp",
-    `franchiseId=${franchiseId} and seasonId<=${seasonId} and seasonId>=${seasonId} and ${buildNhlStatsScoringGameTypeCayenne()}`
+    `franchiseId=${franchiseId} and gameTypeId=${gameTypeId} and seasonId<=${seasonId} and seasonId>=${seasonId}`
   );
   return `https://api.nhle.com/stats/rest/en/goalie/summary?${params.toString().replace(/\+/g, "%20")}`;
 }
@@ -366,15 +375,16 @@ const handler = async (
 
       const franchiseId = teamData.franchiseId;
       const seasonId = Number(currentSeason.id);
+      const gameTypes = goalieLogGameTypes(currentSeason, today);
 
       try {
         // Season start through today, paged; logs outside that span are dropped here.
         const logs: any[] = [];
-        for (let page = 0; ; page += 1) {
+        for (const gameTypeId of gameTypes) for (let page = 0; ; page += 1) {
           if (page >= MAX_TEAM_LOG_PAGES) {
             throw new Error(`more than ${MAX_TEAM_LOG_PAGES * TEAM_LOG_PAGE_SIZE} goalie logs`);
           }
-          const res = await fetchNhl(buildTeamGoalieLogUrl(franchiseId, seasonId, page * TEAM_LOG_PAGE_SIZE));
+          const res = await fetchNhl(buildTeamGoalieLogUrl(franchiseId, seasonId, gameTypeId, page * TEAM_LOG_PAGE_SIZE));
           if (!res.ok) {
             const body = await responseSnippet(res);
             failedTeamLogFetches += 1;

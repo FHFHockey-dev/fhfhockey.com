@@ -77,6 +77,8 @@ vi.mock("lib/supabase/server", () => ({
 }));
 
 import handler, {
+  buildTeamGoalieLogUrl,
+  goalieLogGameTypes,
   historicalGoalieTeams,
   MAX_TEAM_LOG_PAGES,
   NHL_FETCH_TIMEOUT_MS,
@@ -328,18 +330,33 @@ describe("update-goalie-projections-v2 endDate", () => {
     errorSpy.mockRestore();
   });
 
-  it("asks for the season's logs by season id, sorted and 100 a page, never by gameDate", async () => {
+  it("asks in NHL's canonical order (franchise, one game type, season range), sorted and 100 a page", async () => {
     const res = await run({});
     expect(res.statusCode).toBe(200);
     const logUrls = fetchMock.mock.calls.map(([url]) => new URL(url as string)).filter(url => url.pathname.endsWith("/goalie/summary"));
     expect(logUrls).toHaveLength(2);
     for (const url of logUrls) {
-      expect(url.searchParams.get("cayenneExp")).toMatch(/^franchiseId=\d+ and seasonId<=20262027 and seasonId>=20262027 and \(gameTypeId=2 or gameTypeId=3\)$/);
+      // 2026-12-17 probes: gameDate ranges, an OR of game types and other orders answer 400.
+      expect(url.searchParams.get("cayenneExp")).toMatch(/^franchiseId=\d+ and gameTypeId=2 and seasonId<=20262027 and seasonId>=20262027$/);
+      expect(url.searchParams.get("cayenneExp")).not.toContain(" or ");
       expect(url.searchParams.get("cayenneExp")).not.toContain("gameDate");
       expect(url.searchParams.get("limit")).toBe("100");
       expect(url.searchParams.get("start")).toBe("0");
       expect(JSON.parse(url.searchParams.get("sort")!)).toEqual([{ property: "gameDate", direction: "ASC" }, { property: "playerId", direction: "ASC" }]);
     }
+  });
+
+  it("asks for playoff logs as a second game type once the regular season has ended", async () => {
+    vi.setSystemTime(new Date("2027-04-20T10:00:00.000Z"));
+    storedGameDate.value = "2027-04-20";
+    const normalFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string) => url.includes("/season?")
+      ? { ok: true, json: async () => ({ data: [{ id: 20262027, startDate: "2026-10-07T00:00:00", regularSeasonEndDate: "2027-04-10T00:00:00", endDate: "2027-06-10T00:00:00" }] }) }
+      : normalFetch(url));
+    await run({});
+    const types = fetchMock.mock.calls.map(([url]) => new URL(url as string)).filter(url => url.pathname.endsWith("/goalie/summary"))
+      .map(url => url.searchParams.get("cayenneExp")!.match(/gameTypeId=(\d)/)![1]);
+    expect(types.sort()).toEqual(["2", "2", "3", "3"]);
   });
 
   it("uses the season that contains today when a future season is listed first", async () => {
@@ -565,5 +582,18 @@ describe("selectSeasonContaining", () => {
   it("ignores rows without an end date and non-arrays", () => {
     expect(() => selectSeasonContaining([{ id: 20262027, startDate: "2026-09-29T00:00:00" }], "2026-12-17")).toThrow();
     expect(() => selectSeasonContaining(null, "2026-12-17")).toThrow();
+  });
+});
+
+describe("canonical goalie log query", () => {
+  it("builds the exact URL NHL accepted on 2026-12-17 (TJ #173, get11: 200, 35 rows)", () => {
+    expect(buildTeamGoalieLogUrl(1, 20262027, 2, 0)).toBe(
+      "https://api.nhle.com/stats/rest/en/goalie/summary?isAggregate=false&isGame=true&sort=%5B%7B%22property%22%3A%22gameDate%22%2C%22direction%22%3A%22ASC%22%7D%2C%7B%22property%22%3A%22playerId%22%2C%22direction%22%3A%22ASC%22%7D%5D&start=0&limit=100&factCayenneExp=gamesPlayed%3E%3D1&cayenneExp=franchiseId%3D1%20and%20gameTypeId%3D2%20and%20seasonId%3C%3D20262027%20and%20seasonId%3E%3D20262027");
+  });
+  it.each([["2027-04-10", [2]], ["2027-04-11", [2, 3]], ["2026-12-17", [2]]])("game types on %s", (today, types) => {
+    expect(goalieLogGameTypes({ id: 20262027, startDate: "2026-09-29T17:00:00", endDate: "2027-06-10T00:00:00", regularSeasonEndDate: "2027-04-10T00:00:00" }, today)).toEqual(types);
+  });
+  it("asks for regular-season logs only when the end of the regular season is unknown", () => {
+    expect(goalieLogGameTypes({ id: 20262027, startDate: "2026-09-29T17:00:00", endDate: "2027-06-10T00:00:00" }, "2027-05-01")).toEqual([2]);
   });
 });
