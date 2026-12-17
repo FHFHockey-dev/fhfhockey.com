@@ -139,6 +139,7 @@ import {
   WGODaysLeftStat,
 } from "lib/NHL/types";
 import { updateAllGoaliesStats } from "lib/supabase/utils/updateAllGoalies";
+import { canonicalDateCayenne, gameTypeIdForDate, type NhlStatsGameTypeId } from "lib/NHL/canonicalStatsCayenne";
 import adminOnly from "utils/adminOnlyMiddleware";
 import { withNhlOffSeasonSkip } from "lib/cron/nhlOffSeason";
 import {
@@ -630,7 +631,13 @@ async function updateGoalieStats(
   const seasonId = season.id; // Use the ID from the 'seasons' table
 
   // Fetch data specifically for this date
-  const dataForDate = await fetchAllDataForDate(formattedDate, WGO_PAGE_LIMIT);
+  // One game type per request (NHL's canonical filter): a date's games are all
+  // regular season or all playoffs.
+  const dataForDate = await fetchAllDataForDate(
+    formattedDate,
+    WGO_PAGE_LIMIT,
+    gameTypeIdForDate(formattedDate, season.regularSeasonEndDate),
+  );
   const goalieStats = dataForDate.goalieStats;
   const advancedGoalieStats = dataForDate.advancedGoalieStats;
   const daysRestStats = dataForDate.daysRestStats;
@@ -771,9 +778,27 @@ async function updateGoalieStats(
  * @param limit - The maximum number of records to fetch per request.
  * @returns An object containing goalieStats and advancedGoalieStats arrays.
  */
+/** The three per-date WGO goalie report URLs for one game type, in NHL's
+ * canonical filter (lib/NHL/canonicalStatsCayenne): the stats API refuses the
+ * old (gameTypeId=2 or gameTypeId=3) form since 2026-12-17. */
+export function buildWgoGoalieDateUrls(
+  formattedDate: string,
+  gameTypeId: NhlStatsGameTypeId,
+  start: number,
+  limit: number,
+) {
+  const cayenne = encodeURIComponent(canonicalDateCayenne(formattedDate, gameTypeId));
+  return {
+    goalieStatsUrl: `https://api.nhle.com/stats/rest/en/goalie/summary?isAggregate=false&isGame=true&sort=%5B%7B%22property%22:%22wins%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22savePct%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22playerId%22,%22direction%22:%22ASC%22%7D%5D&start=${start}&limit=${limit}&factCayenneExp=gamesPlayed%3E=0&cayenneExp=${cayenne}`,
+    advancedGoalieStatsUrl: `https://api.nhle.com/stats/rest/en/goalie/advanced?isAggregate=false&isGame=true&sort=%5B%7B%22property%22:%22qualityStart%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22goalsAgainstAverage%22,%22direction%22:%22ASC%22%7D,%7B%22property%22:%22playerId%22,%22direction%22:%22ASC%22%7D%5D&start=${start}&limit=${limit}&factCayenneExp=gamesPlayed%3E=0&cayenneExp=${cayenne}`,
+    daysRestUrl: `https://api.nhle.com/stats/rest/en/goalie/daysrest?isAggregate=false&isGame=true&sort=%5B%7B%22property%22:%22wins%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22savePct%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22playerId%22,%22direction%22:%22ASC%22%7D%5D&start=${start}&limit=${limit}&cayenneExp=${cayenne}`,
+  };
+}
+
 async function fetchAllDataForDate(
   formattedDate: string,
   limit: number,
+  gameTypeId: NhlStatsGameTypeId,
 ): Promise<{
   goalieStats: WGOGoalieStat[];
   advancedGoalieStats: WGOAdvancedGoalieStat[];
@@ -790,10 +815,8 @@ async function fetchAllDataForDate(
 
   // Loop to fetch all pages of data from the API
   while (moreDataAvailable) {
-    // Include both regular season (gameTypeId=2) and playoff games (gameTypeId=3)
-    const goalieStatsUrl = `https://api.nhle.com/stats/rest/en/goalie/summary?isAggregate=false&isGame=true&sort=%5B%7B%22property%22:%22wins%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22savePct%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22playerId%22,%22direction%22:%22ASC%22%7D%5D&start=${start}&limit=${limit}&factCayenneExp=gamesPlayed%3E=0&cayenneExp=gameDate%3C%3D%22${formattedDate}%2023%3A59%3A59%22%20and%20gameDate%3E%3D%22${formattedDate}%22%20and%20(gameTypeId%3D2%20or%20gameTypeId%3D3)`; // Include both regular season and playoffs
-    const advancedGoalieStatsUrl = `https://api.nhle.com/stats/rest/en/goalie/advanced?isAggregate=false&isGame=true&sort=%5B%7B%22property%22:%22qualityStart%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22goalsAgainstAverage%22,%22direction%22:%22ASC%22%7D,%7B%22property%22:%22playerId%22,%22direction%22:%22ASC%22%7D%5D&start=${start}&limit=${limit}&factCayenneExp=gamesPlayed%3E=0&cayenneExp=gameDate%3C%3D%22${formattedDate}%2023%3A59%3A59%22%20and%20gameDate%3E%3D%22${formattedDate}%22%20and%20(gameTypeId%3D2%20or%20gameTypeId%3D3)`; // Include both regular season and playoffs
-    const daysRestUrl = `https://api.nhle.com/stats/rest/en/goalie/daysrest?isAggregate=false&isGame=true&sort=%5B%7B%22property%22:%22wins%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22savePct%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22playerId%22,%22direction%22:%22ASC%22%7D%5D&start=${start}&limit=${limit}&cayenneExp=gameDate%3C%3D%22${formattedDate}%2023%3A59%3A59%22%20and%20gameDate%3E%3D%22${formattedDate}%22%20and%20(gameTypeId%3D2%20or%20gameTypeId%3D3)`; // Include both regular season and playoffs
+    const { goalieStatsUrl, advancedGoalieStatsUrl, daysRestUrl } =
+      buildWgoGoalieDateUrls(formattedDate, gameTypeId, start, limit);
 
     const [goalieStatsPage, advancedGoalieStatsPage, daysRestStatsPage] =
       await Promise.all([

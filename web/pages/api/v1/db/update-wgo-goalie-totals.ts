@@ -17,6 +17,30 @@ import {
   mapWgoRowsByPlayerId,
   parseWgoSeasonId,
 } from "lib/cron/wgoIngestion";
+import { canonicalSeasonCayenne } from "lib/NHL/canonicalStatsCayenne";
+
+/** One page of a season's aggregate goalie report in NHL's canonical filter
+ * (lib/NHL/canonicalStatsCayenne): seasonId=S answers 400
+ * "Unsupported request (SEASON)" since 2026-12-17. NOT YET PROBED in this
+ * exact form: get15 (with gamesPlayed>0) passed the season check and was
+ * refused only for its fact filter. */
+export function buildWgoGoalieTotalsUrl(report: string, seasonId: string, start: number, limit: number, factFilter = true) {
+  const params = new URLSearchParams({
+    cayenneExp: canonicalSeasonCayenne(seasonId, 2),
+    isAggregate: report === "bios" ? "false" : "true",
+    isGame: "false",
+    limit: String(limit),
+    sort: '[{"property":"playerId","direction":"ASC"}]',
+    start: String(start),
+  });
+  if (factFilter) {
+    // NHL's canonical fact filter: gamesPlayed>0 answers 400
+    // "Unsupported request (FACT_FILTER)" (2026-12-17, get15).
+    params.set("factCayenneExp", "gamesPlayed>=1");
+  }
+  return `https://api.nhle.com/stats/rest/en/goalie/${report}?${params}`;
+}
+
 
 // Query parameters:
 // - no season or season=current: refresh the current season
@@ -42,23 +66,9 @@ async function fetchTotalsDataForSeason(
   console.log(
     `Starting aggregate goalie totals fetch for season ${seasonId}.`,
   );
-  const seasonFilter = `gameTypeId=2 and seasonId=${seasonId}`;
   const fetchPages = <T>(report: string, label: string, factFilter = true) =>
     fetchAllWgoStatsPages<T>({
-      buildUrl: (start) => {
-        const params = new URLSearchParams({
-          cayenneExp: seasonFilter,
-          isAggregate: report === "bios" ? "false" : "true",
-          isGame: "false",
-          limit: String(limit),
-          sort: '[{"property":"playerId","direction":"ASC"}]',
-          start: String(start),
-        });
-        if (factFilter) {
-          params.set("factCayenneExp", "gamesPlayed>0");
-        }
-        return `https://api.nhle.com/stats/rest/en/goalie/${report}?${params}`;
-      },
+      buildUrl: (start) => buildWgoGoalieTotalsUrl(report, seasonId, start, limit, factFilter),
       concurrency: 3,
       label,
       pageSize: limit,

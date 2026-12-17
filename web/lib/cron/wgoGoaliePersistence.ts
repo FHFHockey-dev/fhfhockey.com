@@ -1,3 +1,5 @@
+import { nhlErrorBodySnippet } from "lib/NHL/canonicalStatsCayenne";
+
 const MAX_FAILURE_SAMPLES = 5;
 const MAX_ERROR_MESSAGE_LENGTH = 300;
 const MAX_ERROR_CODE_LENGTH = 64;
@@ -75,6 +77,7 @@ export interface WgoGoaliePageResponse {
   ok: boolean;
   status: number;
   json: () => Promise<unknown>;
+  text?: () => Promise<string>;
 }
 
 export interface FetchRequiredWgoGoaliePageOptions {
@@ -382,7 +385,9 @@ export async function fetchRequiredWgoGoaliePage<T>(
       const status = Number.isFinite(response.status)
         ? Math.max(0, Math.trunc(response.status))
         : 0;
-      throw new Error(`Upstream returned HTTP ${status}.`);
+      // NHL's body says why it refused (e.g. "Unsupported request (GAME_TYPE)").
+      const body = await nhlErrorBodySnippet(response);
+      throw new Error(`Upstream returned HTTP ${status}.${body ? ` ${body}` : ""}`);
     }
 
     const payload = await response.json();

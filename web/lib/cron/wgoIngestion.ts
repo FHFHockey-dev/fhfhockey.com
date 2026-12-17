@@ -1,3 +1,4 @@
+import { nhlErrorBodySnippet } from "lib/NHL/canonicalStatsCayenne";
 import Fetch from "lib/cors-fetch";
 
 export class WgoIntegrityError extends Error {
@@ -133,8 +134,9 @@ async function fetchWgoStatsPage<T>(
   const response = await Fetch(url);
   const contentType = response.headers?.get("content-type") ?? "";
   if (!response.ok || (contentType && !contentType.includes("application/json"))) {
+    const body = await nhlErrorBodySnippet(response);
     throw new Error(
-      `NHL stats request failed for ${label}: ${response.status} ${response.statusText}.`,
+      `NHL stats request failed for ${label}: ${response.status} ${response.statusText}.${body ? ` ${body}` : ""}`,
     );
   }
   const payload = (await response.json()) as Partial<WgoStatsPage<T>>;

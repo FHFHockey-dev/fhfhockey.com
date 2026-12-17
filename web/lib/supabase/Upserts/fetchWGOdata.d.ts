@@ -1,6 +1,8 @@
 // /web/types/fetchWGOdata.d.ts
 
 declare module "lib/supabase/Upserts/fetchWGOdata.js" {
+  /** The 11 per-date team report URLs in NHL's canonical stats filter. */
+  export function buildWgoTeamDateUrls(formattedDate: string, gameTypeId: 2 | 3): string[];
   export function main(options?: {
     /** Process all dates for each season in scope */
     allDates?: boolean;

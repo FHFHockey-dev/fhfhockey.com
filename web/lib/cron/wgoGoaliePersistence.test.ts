@@ -350,6 +350,16 @@ describe("fetchRequiredWgoGoaliePage", () => {
         expectedError: "Upstream returned HTTP 503.",
       },
       {
+        // 2026-12-17: NHL's refusal names the reason; it travels with the error.
+        request: async () => ({
+          ok: false,
+          status: 400,
+          json: async () => ({}),
+          text: async () => '{"message":"Unsupported request (GAME_TYPE)"}',
+        }),
+        expectedError: 'Upstream returned HTTP 400. {"message":"Unsupported request (GAME_TYPE)"}',
+      },
+      {
         request: async () => ({
           ok: true,
           status: 200,

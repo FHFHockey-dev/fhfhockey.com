@@ -2,6 +2,7 @@ import { persistManualCronAudit, withManualCronAuditResponse } from "lib/cron/ma
 import { NextApiRequest, NextApiResponse } from "next";
 import adminOnly from "utils/adminOnlyMiddleware";
 import { withNhlOffSeasonSkip } from "lib/cron/nhlOffSeason";
+import { canonicalSeasonCayenne } from "lib/NHL/canonicalStatsCayenne";
 import supabase from "lib/supabase/server";
 import { getCurrentSeason } from "lib/NHL/server";
 import { fetchCurrentSeason } from "utils/fetchCurrentSeason";
@@ -39,6 +40,13 @@ type SkaterTotalsTable =
 // ?season=all: Triggers the processSeasons backfill/historical update logic.
 // ?season=current (or no parameter): Updates only the current season.
 // ?season=<seasonId>: Updates a specific historical season.
+
+/** One page of the season skater summary totals in NHL's canonical filter
+ * (lib/NHL/canonicalStatsCayenne). Every totals report here shares this filter. */
+export function buildWgoSkaterTotalsSummaryUrl(season: string, gameType: number, start: number) {
+  const cayenneExp = encodeURIComponent(canonicalSeasonCayenne(season, gameType === 3 ? 3 : 2));
+  return `https://api.nhle.com/stats/rest/en/skater/summary?isAggregate=true&isGame=true&sort=%5B%7B%22property%22:%22points%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22goals%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22assists%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22playerId%22,%22direction%22:%22ASC%22%7D%5D&start=${start}&limit=100&factCayenneExp=gamesPlayed%3E=1&cayenneExp=${cayenneExp}`;
+}
 
 // --------------------------
 // Helper: Concurrently fetch all pages for one endpoint.
@@ -100,10 +108,12 @@ async function fetchAllTotalsForSeason(
   const gameTypeName = gameType === 2 ? "Regular Season" : "Playoffs";
   console.log(`Fetching ${gameTypeName} data for season ${season}...`);
 
-  const cayenneExp = `gameTypeId=${gameType} and seasonId=${season}`;
+  // NHL's canonical filter (lib/NHL/canonicalStatsCayenne): seasonId=S answers
+  // 400 "Unsupported request (SEASON)" since 2026-12-17.
+  const cayenneExp = encodeURIComponent(canonicalSeasonCayenne(season, gameType === 3 ? 3 : 2));
 
   const buildSkaterTotalStatsUrl = (start: number) =>
-    `https://api.nhle.com/stats/rest/en/skater/summary?isAggregate=true&isGame=true&sort=%5B%7B%22property%22:%22points%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22goals%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22assists%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22playerId%22,%22direction%22:%22ASC%22%7D%5D&start=${start}&limit=100&factCayenneExp=gamesPlayed%3E=1&cayenneExp=${cayenneExp}`;
+    buildWgoSkaterTotalsSummaryUrl(season, gameType, start);
   const buildSkatersBioUrl = (start: number) =>
     `https://api.nhle.com/stats/rest/en/skater/bios?isAggregate=false&isGame=false&sort=%5B%7B%22property%22:%22lastName%22,%22direction%22:%22ASC_CI%22%7D,%7B%22property%22:%22skaterFullName%22,%22direction%22:%22ASC_CI%22%7D,%7B%22property%22:%22playerId%22,%22direction%22:%22ASC%22%7D%5D&start=${start}&limit=100&cayenneExp=${cayenneExp}`;
   const buildMiscSkaterTotalsUrl = (start: number) =>
