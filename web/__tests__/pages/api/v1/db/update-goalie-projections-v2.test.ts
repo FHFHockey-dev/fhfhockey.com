@@ -78,7 +78,10 @@ vi.mock("lib/supabase/server", () => ({
 
 import handler, {
   historicalGoalieTeams,
+  MAX_TEAM_LOG_PAGES,
   NHL_FETCH_TIMEOUT_MS,
+  selectSeasonContaining,
+  TEAM_LOG_PAGE_SIZE,
   pruneIneligibleGoalieProjectionRows,
   upsertGoalieProjectionRows
 } from "pages/api/v1/db/update-goalie-projections-v2";
@@ -116,7 +119,7 @@ describe("update-goalie-projections-v2 endDate", () => {
       ok: true,
       json: async () =>
         url.includes("/season?")
-          ? { data: [{ id: 20262027, startDate: "2026-10-07T00:00:00" }] }
+          ? { data: [{ id: 20262027, startDate: "2026-10-07T00:00:00", endDate: "2027-06-10T00:00:00" }] }
           : {
               data: [
                 {
@@ -312,6 +315,94 @@ describe("update-goalie-projections-v2 endDate", () => {
     expect(upsertMock).not.toHaveBeenCalled();
   });
 
+  it("carries the NHL refusal body into the log and the error (2026-12-17 GAME_DATE 400)", async () => {
+    const normalFetch = fetchMock.getMockImplementation()!;
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    fetchMock.mockImplementation(async (url: string) => url.includes("/season?") ? normalFetch(url)
+      : { ok: false, status: 400, text: async () => '{"message":"Unsupported request (GAME_DATE)"}' });
+    const res = await run({});
+    expect(res.statusCode).toBe(500);
+    expect(res.body.error).toContain('First failure: team 1: 400 {"message":"Unsupported request (GAME_DATE)"}');
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("Unsupported request (GAME_DATE)"));
+    expect(upsertMock).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+  });
+
+  it("asks for the season's logs by season id, sorted and 100 a page, never by gameDate", async () => {
+    const res = await run({});
+    expect(res.statusCode).toBe(200);
+    const logUrls = fetchMock.mock.calls.map(([url]) => new URL(url as string)).filter(url => url.pathname.endsWith("/goalie/summary"));
+    expect(logUrls).toHaveLength(2);
+    for (const url of logUrls) {
+      expect(url.searchParams.get("cayenneExp")).toMatch(/^franchiseId=\d+ and seasonId<=20262027 and seasonId>=20262027 and \(gameTypeId=2 or gameTypeId=3\)$/);
+      expect(url.searchParams.get("cayenneExp")).not.toContain("gameDate");
+      expect(url.searchParams.get("limit")).toBe("100");
+      expect(url.searchParams.get("start")).toBe("0");
+      expect(JSON.parse(url.searchParams.get("sort")!)).toEqual([{ property: "gameDate", direction: "ASC" }, { property: "playerId", direction: "ASC" }]);
+    }
+  });
+
+  it("uses the season that contains today when a future season is listed first", async () => {
+    const normalFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string) => url.includes("/season?")
+      ? { ok: true, json: async () => ({ data: [
+        { id: 20272028, startDate: "2027-10-05T00:00:00", endDate: "2028-06-15T00:00:00" },
+        { id: 20262027, startDate: "2026-10-07T00:00:00", endDate: "2027-06-10T00:00:00" }] }) }
+      : normalFetch(url));
+    const res = await run({});
+    expect(res.statusCode).toBe(200);
+    const logUrl = fetchMock.mock.calls.map(([url]) => url as string).find(url => url.includes("/goalie/summary"))!;
+    expect(new URL(logUrl).searchParams.get("cayenneExp")).toContain("seasonId>=20262027");
+  });
+
+  it("fails before any team request when no listed season contains today", async () => {
+    fetchMock.mockImplementation(async () => ({ ok: true, json: async () => ({ data: [
+      { id: 20272028, startDate: "2027-10-05T00:00:00", endDate: "2028-06-15T00:00:00" }] }) }));
+    const res = await run({});
+    expect(res.statusCode).toBe(500);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(upsertMock).not.toHaveBeenCalled();
+  });
+
+  it("pages past 100 logs and keeps only logs from season start through today", async () => {
+    const normalFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string) => {
+      const response = await normalFetch(url);
+      if (url.includes("/season?")) return response;
+      const payload = await response.json();
+      const start = new URL(url).searchParams.get("start");
+      // Page 1: 100 logs outside the span (before season start, after today); page 2: the real one.
+      const data = start === "0"
+        ? Array.from({ length: TEAM_LOG_PAGE_SIZE }, (_, i) => ({ ...payload.data[0], gameDate: i % 2 ? "2026-09-01" : "2026-10-25", saves: 0, shotsAgainst: 40 }))
+        : payload.data;
+      return { ok: true, json: async () => ({ data }) };
+    });
+    const res = await run({});
+    expect(res.statusCode).toBe(200);
+    const starts = fetchMock.mock.calls.map(([url]) => new URL(url as string)).filter(url => url.pathname.endsWith("/goalie/summary"))
+      .map(url => url.searchParams.get("start"));
+    expect(starts.sort()).toEqual(["0", "0", "100", "100"]);
+    const rows = (upsertMock.mock.calls[0] as any[])[0];
+    expect(rows.length).toBeGreaterThan(0);
+    // Only the 2026-10-20 log counts: the 50 pre-season-start rows would otherwise be prior games.
+    expect(rows.map((row: any) => row.games_played)).toContain(1);
+    expect(rows.every((row: any) => row.games_played <= 1)).toBe(true);
+  });
+
+  it("fails a team whose logs never end instead of paging forever", async () => {
+    const normalFetch = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string) => {
+      const response = await normalFetch(url);
+      if (url.includes("/season?")) return response;
+      const payload = await response.json();
+      return { ok: true, json: async () => ({ data: Array.from({ length: TEAM_LOG_PAGE_SIZE }, () => payload.data[0]) }) };
+    });
+    const res = await run({});
+    expect(res.statusCode).toBe(500);
+    expect(res.body.error).toContain(`more than ${MAX_TEAM_LOG_PAGES * TEAM_LOG_PAGE_SIZE} goalie logs`);
+    expect(upsertMock).not.toHaveBeenCalled();
+  });
+
   it("bounds every NHL request and answers when one hangs instead of waiting for the function kill", async () => {
     // 2026-11-16: a hung NHL request held the pipeline's goalie step until the 240 s kill.
     const signals: AbortController[] = [];
@@ -457,4 +548,22 @@ describe("goalie stale-candidate reconciliation", () => {
       expect(result.failures).toHaveLength(1);
       expect(from).toHaveBeenCalledTimes(1);
     });
+});
+
+describe("selectSeasonContaining", () => {
+  const rows = [
+    { id: 20272028, startDate: "2027-10-05T00:00:00", endDate: "2028-06-15T00:00:00" },
+    { id: 20262027, startDate: "2026-09-29T17:00:00", endDate: "2027-06-10T00:00:00" }
+  ];
+  it.each([["2026-09-29", 20262027], ["2026-12-17", 20262027], ["2027-06-10", 20262027], ["2027-10-05", 20272028]])(
+    "picks the season containing %s", (today, id) => {
+      expect(selectSeasonContaining(rows, today).id).toBe(id);
+    });
+  it.each([["2027-07-01"], ["2026-09-28"]])("throws when no season contains %s", today => {
+    expect(() => selectSeasonContaining(rows, today)).toThrow(`No NHL season contains ${today}.`);
+  });
+  it("ignores rows without an end date and non-arrays", () => {
+    expect(() => selectSeasonContaining([{ id: 20262027, startDate: "2026-09-29T00:00:00" }], "2026-12-17")).toThrow();
+    expect(() => selectSeasonContaining(null, "2026-12-17")).toThrow();
+  });
 });

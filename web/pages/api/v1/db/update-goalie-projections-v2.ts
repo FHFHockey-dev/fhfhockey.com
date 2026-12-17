@@ -26,11 +26,60 @@ function fetchNhl(url: string) {
   return Fetch(url, { signal: nhlRequestSignal() });
 }
 
+type NhlSeasonRow = { id: number; startDate: string; endDate?: string | null };
+
+/** The NHL season whose dates contain `today` (YYYY-MM-DD). The list's first row
+ * is not trusted: it can be a published future season. */
+export function selectSeasonContaining(rows: unknown, today: string): NhlSeasonRow {
+  const season = (Array.isArray(rows) ? rows as NhlSeasonRow[] : []).find(row =>
+    row && Number.isSafeInteger(Number(row.id)) && typeof row.startDate === "string" && typeof row.endDate === "string"
+    && row.startDate.slice(0, 10) <= today && today <= row.endDate.slice(0, 10));
+  if (!season) throw new Error(`No NHL season contains ${today}.`);
+  return season;
+}
+
 // Helper to fetch current season info
-async function fetchCurrentSeasonInfo() {
+async function fetchCurrentSeasonInfo(today: string) {
   const url = `https://api.nhle.com/stats/rest/en/season?sort=[{"property":"id","direction":"DESC"}]`;
-  const response = await fetchNhl(url).then((res) => res.json());
-  return response.data[0];
+  const res = await fetchNhl(url);
+  if (!res.ok) throw new Error(`NHL season list failed: ${res.status} ${await responseSnippet(res)}`);
+  const response = await res.json();
+  return selectSeasonContaining(response?.data, today);
+}
+
+/** The first 300 characters of an error response, so a refusal says why
+ * (2026-12-17: every team log answered 400 "Unsupported request (GAME_DATE)"). */
+export async function responseSnippet(res: { text?: () => Promise<string> }): Promise<string> {
+  if (typeof res.text !== "function") return "";
+  try {
+    return (await res.text()).slice(0, 300);
+  } catch {
+    return "";
+  }
+}
+
+// Game logs come 100 a page (the stats API's safe page size, as our proxy
+// enforces), sorted so pages are stable; a franchise plays far fewer than
+// MAX_TEAM_LOG_PAGES * 100 goalie games in a season.
+export const TEAM_LOG_PAGE_SIZE = 100;
+export const MAX_TEAM_LOG_PAGES = 5;
+
+/** One page of a franchise's goalie game logs for a season. Filters by season
+ * id, not gameDate: the stats API refuses this query's gameDate filter since
+ * 2026-12-17 ("Unsupported request (GAME_DATE)"); dates are filtered locally. */
+export function buildTeamGoalieLogUrl(franchiseId: number, seasonId: number, start: number) {
+  const params = new URLSearchParams();
+  params.append("isAggregate", "false");
+  params.append("isGame", "true");
+  params.append("sort", JSON.stringify([{ property: "gameDate", direction: "ASC" }, { property: "playerId", direction: "ASC" }]));
+  params.append("start", String(start));
+  params.append("limit", String(TEAM_LOG_PAGE_SIZE));
+  params.append("factCayenneExp", "gamesPlayed>=1");
+  params.append(
+    "cayenneExp",
+    `franchiseId=${franchiseId} and seasonId<=${seasonId} and seasonId>=${seasonId} and ${buildNhlStatsScoringGameTypeCayenne()}`
+  );
+  return `https://api.nhle.com/stats/rest/en/goalie/summary?${params.toString().replace(/\+/g, "%20")}`;
 }
 
 // Create a lookup map for team IDs to team info
@@ -234,7 +283,7 @@ const handler = async (
 
   try {
     console.log("Starting goalie projection update...");
-    const currentSeason = await fetchCurrentSeasonInfo();
+    const currentSeason = await fetchCurrentSeasonInfo(today);
     const seasonStartDate = currentSeason.startDate.split("T")[0];
 
     // 1. Determine Start Date for Processing
@@ -306,6 +355,7 @@ const handler = async (
     const teamLogsMap: Record<number, any[]> = {};
     let missingTeamMetadata = 0;
     let failedTeamLogFetches = 0;
+    let firstTeamLogFailure: string | undefined;
 
     await processBatched(Array.from(teamIds), 5, async (teamId) => {
       const teamData = teamIdMap[teamId];
@@ -315,32 +365,33 @@ const handler = async (
       }
 
       const franchiseId = teamData.franchiseId;
-      const params = new URLSearchParams();
-      params.append("isGame", "true");
-      params.append("start", "0");
-      params.append("limit", "200"); // Cover full season
-      params.append("factCayenneExp", "gamesPlayed>=1");
-      // Fetch everything from season start up to today (or lastDateToProcess to be safe, but today is fine)
-      params.append(
-        "cayenneExp",
-        `franchiseId=${franchiseId} and gameDate>="${seasonStartDate}" and gameDate<="${today}" and ${buildNhlStatsScoringGameTypeCayenne()}`
-      );
-
-      const queryString = params.toString().replace(/\+/g, "%20");
-      const url = `https://api.nhle.com/stats/rest/en/goalie/summary?${queryString}`;
+      const seasonId = Number(currentSeason.id);
 
       try {
-        const res = await fetchNhl(url);
-        if (res.ok) {
-          const json = await res.json();
-          teamLogsMap[teamId] = json.data || [];
-        } else {
-          failedTeamLogFetches += 1;
-          console.error(
-            `Failed to fetch logs for team ${teamId}: ${res.status}`
-          );
+        // Season start through today, paged; logs outside that span are dropped here.
+        const logs: any[] = [];
+        for (let page = 0; ; page += 1) {
+          if (page >= MAX_TEAM_LOG_PAGES) {
+            throw new Error(`more than ${MAX_TEAM_LOG_PAGES * TEAM_LOG_PAGE_SIZE} goalie logs`);
+          }
+          const res = await fetchNhl(buildTeamGoalieLogUrl(franchiseId, seasonId, page * TEAM_LOG_PAGE_SIZE));
+          if (!res.ok) {
+            const body = await responseSnippet(res);
+            failedTeamLogFetches += 1;
+            firstTeamLogFailure ??= `team ${teamId}: ${res.status}${body ? ` ${body}` : ""}`;
+            console.error(
+              `Failed to fetch logs for team ${teamId}: ${res.status}${body ? ` ${body}` : ""}`
+            );
+            return;
+          }
+          const rows: any[] = (await res.json())?.data ?? [];
+          logs.push(...rows);
+          if (rows.length < TEAM_LOG_PAGE_SIZE) break;
         }
+        teamLogsMap[teamId] = logs.filter(log => typeof log.gameDate === "string"
+          && log.gameDate.slice(0, 10) >= seasonStartDate && log.gameDate.slice(0, 10) <= today);
       } catch (e) {
+        firstTeamLogFailure ??= `team ${teamId}: ${e instanceof Error ? e.message : String(e)}`;
         failedTeamLogFetches += 1;
         console.error(`Error fetching logs for team ${teamId}:`, e);
       }
@@ -350,7 +401,7 @@ const handler = async (
     ).length;
 
     if (failedTeamLogFetches > 0 || missingTeamMetadata > 0) {
-      throw new Error(`Goalie inputs incomplete: ${failedTeamLogFetches} team log fetches failed; ${missingTeamMetadata} teams lack metadata. No rows written.`);
+      throw new Error(`Goalie inputs incomplete: ${failedTeamLogFetches} team log fetches failed; ${missingTeamMetadata} teams lack metadata.${firstTeamLogFailure ? ` First failure: ${firstTeamLogFailure}.` : ""} No rows written.`);
     }
     const candidateIds = [...new Set(Object.values(teamLogsMap).flat().map(log => log.playerId))];
     const currentTeams = filteredGames.some(game => game.date >= today)
