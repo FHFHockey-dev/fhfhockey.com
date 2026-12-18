@@ -33,6 +33,7 @@ import {
 } from "lib/NHL/types";
 import adminOnly from "utils/adminOnlyMiddleware";
 import { normalizeShiftIntervals } from "lib/supabase/Upserts/nhlShiftStints";
+import { readNhlStatsPage } from "lib/NHL/canonicalStatsCayenne";
 
 /**
  * Query params:
@@ -700,42 +701,22 @@ async function fetchAllDataForDate(
       shotTypeResponse,
       timeOnIceResponse,
     ] = await Promise.all([
-      Fetch(skaterStatsUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(skaterBioUrl).then((res) => res.json() as Promise<NHLApiResponse>),
-      Fetch(miscSkaterStatsUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(faceOffStatsUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(faceoffWinLossUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(goalsForAgainstUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(penaltiesUrl).then((res) => res.json() as Promise<NHLApiResponse>),
-      Fetch(penaltyKillUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(powerPlayUrl).then((res) => res.json() as Promise<NHLApiResponse>),
-      Fetch(puckPossessionUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(satCountsUrl).then((res) => res.json() as Promise<NHLApiResponse>),
-      Fetch(satPercentagesUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(scoringRatesUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(scoringPerGameUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(shotTypeUrl).then((res) => res.json() as Promise<NHLApiResponse>),
-      Fetch(timeOnIceUrl).then((res) => res.json() as Promise<NHLApiResponse>),
+      Fetch(skaterStatsUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "skaterStatsUrl")),
+      Fetch(skaterBioUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "skaterBioUrl")),
+      Fetch(miscSkaterStatsUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "miscSkaterStatsUrl")),
+      Fetch(faceOffStatsUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "faceOffStatsUrl")),
+      Fetch(faceoffWinLossUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "faceoffWinLossUrl")),
+      Fetch(goalsForAgainstUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "goalsForAgainstUrl")),
+      Fetch(penaltiesUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "penaltiesUrl")),
+      Fetch(penaltyKillUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "penaltyKillUrl")),
+      Fetch(powerPlayUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "powerPlayUrl")),
+      Fetch(puckPossessionUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "puckPossessionUrl")),
+      Fetch(satCountsUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "satCountsUrl")),
+      Fetch(satPercentagesUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "satPercentagesUrl")),
+      Fetch(scoringRatesUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "scoringRatesUrl")),
+      Fetch(scoringPerGameUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "scoringPerGameUrl")),
+      Fetch(shotTypeUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "shotTypeUrl")),
+      Fetch(timeOnIceUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "timeOnIceUrl")),
     ]);
 
     // Concatenate the fetched data to the accumulated array
@@ -1831,42 +1812,22 @@ async function fetchDataForPlayer(
       shotTypeResponse,
       timeOnIceResponse,
     ] = await Promise.all([
-      Fetch(skaterStatsURL).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(skatersBioURL).then((res) => res.json() as Promise<NHLApiResponse>),
-      Fetch(miscSkaterStatsURL).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(faceOffStatsURL).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(faceoffWinLossUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(goalsForAgainstUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(penaltiesUrl).then((res) => res.json() as Promise<NHLApiResponse>),
-      Fetch(penaltyKillUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(powerPlayUrl).then((res) => res.json() as Promise<NHLApiResponse>),
-      Fetch(puckPossessionUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(satCountsUrl).then((res) => res.json() as Promise<NHLApiResponse>),
-      Fetch(satPercentagesUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(scoringRatesUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(scoringPerGameUrl).then(
-        (res) => res.json() as Promise<NHLApiResponse>,
-      ),
-      Fetch(shotTypesUrl).then((res) => res.json() as Promise<NHLApiResponse>),
-      Fetch(timeOnIceUrl).then((res) => res.json() as Promise<NHLApiResponse>),
+      Fetch(skaterStatsURL).then((res) => readNhlStatsPage<NHLApiResponse>(res, "skaterStatsURL")),
+      Fetch(skatersBioURL).then((res) => readNhlStatsPage<NHLApiResponse>(res, "skatersBioURL")),
+      Fetch(miscSkaterStatsURL).then((res) => readNhlStatsPage<NHLApiResponse>(res, "miscSkaterStatsURL")),
+      Fetch(faceOffStatsURL).then((res) => readNhlStatsPage<NHLApiResponse>(res, "faceOffStatsURL")),
+      Fetch(faceoffWinLossUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "faceoffWinLossUrl")),
+      Fetch(goalsForAgainstUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "goalsForAgainstUrl")),
+      Fetch(penaltiesUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "penaltiesUrl")),
+      Fetch(penaltyKillUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "penaltyKillUrl")),
+      Fetch(powerPlayUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "powerPlayUrl")),
+      Fetch(puckPossessionUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "puckPossessionUrl")),
+      Fetch(satCountsUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "satCountsUrl")),
+      Fetch(satPercentagesUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "satPercentagesUrl")),
+      Fetch(scoringRatesUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "scoringRatesUrl")),
+      Fetch(scoringPerGameUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "scoringPerGameUrl")),
+      Fetch(shotTypesUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "shotTypesUrl")),
+      Fetch(timeOnIceUrl).then((res) => readNhlStatsPage<NHLApiResponse>(res, "timeOnIceUrl")),
     ]);
 
     skaterStats = skaterStats.concat(

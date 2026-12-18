@@ -4,6 +4,7 @@ import adminOnly from "utils/adminOnlyMiddleware";
 import { NextApiRequest, NextApiResponse } from "next";
 import supabase from "lib/supabase/server";
 import Fetch from "lib/cors-fetch";
+import { readNhlStatsPage } from "lib/NHL/canonicalStatsCayenne";
 
 async function handler(req: NextApiRequest, res: NextApiResponse) {
   const startTime = Date.now();
@@ -39,7 +40,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       const url = `https://api.nhle.com/stats/rest/en/team/summary?isAggregate=false&isGame=false&sort=%5B%7B%22property%22:%22points%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22wins%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22teamId%22,%22direction%22:%22ASC%22%7D%5D&start=0&limit=50&cayenneExp=gameTypeId=2%20and%20seasonId%3C%3D${seasonId}%20and%20seasonId%3E%3D${seasonId}`;
       console.log(`Requesting URL: ${url}`);
       const response = await Fetch(url);
-      const json = await response.json();
+      // A refused request fails the run (500) instead of reading as "no data".
+      const json = await readNhlStatsPage(response, `team summary ${seasonId}`);
 
       // 4. Extract the data array.
       const teamData = json.data;

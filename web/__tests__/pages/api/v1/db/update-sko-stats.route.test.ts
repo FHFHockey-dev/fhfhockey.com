@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { authGetUserMock, getCurrentSeasonMock } = vi.hoisted(() => ({
+const { authGetUserMock, getCurrentSeasonMock, fetchMock } = vi.hoisted(() => ({
   authGetUserMock: vi.fn(),
   getCurrentSeasonMock: vi.fn(),
+  fetchMock: vi.fn(),
 }));
+
+vi.mock("lib/cors-fetch", () => ({ default: fetchMock }));
 
 vi.mock("../../../../../lib/cron/withCronJobAudit", () => ({
   withCronJobAudit: (handler: unknown) => handler,
@@ -120,5 +123,30 @@ describe("/api/v1/db/update-sko-stats route", () => {
       source: "supabase_or_proxy",
       htmlLike: true,
     });
+  });
+
+  it("fails loudly with NHL's reason when a stats report is refused (2026-12-17)", async () => {
+    getCurrentSeasonMock.mockResolvedValue({ regularSeasonStartDate: "2026-10-07" });
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: async () => ({ message: "Unsupported request (GAME_TYPE)" }),
+      text: async () => '{"message":"Unsupported request (GAME_TYPE)"}',
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const req: any = {
+      method: "GET",
+      headers: { authorization: "Bearer current-secret" },
+      query: { playerId: "8478402", playerFullName: "Connor McDavid" },
+    };
+    const res = createMockRes();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.success).toBe(false);
+    expect(res.body.message).toContain("HTTP 400");
+    expect(res.body.message).toContain("Unsupported request (GAME_TYPE)");
+    errorSpy.mockRestore();
   });
 });

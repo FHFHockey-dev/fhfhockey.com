@@ -42,3 +42,24 @@ export async function nhlErrorBodySnippet(response: { text?: () => Promise<strin
     return "";
   }
 }
+
+/** The JSON page of an NHL stats/rest response, or a thrown error that names the
+ * report, the HTTP status and NHL's reason. A refused or malformed page never
+ * reads as "no rows" (2026-12-17: routes that skipped this check turned 400s
+ * into empty, successful runs). */
+export async function readNhlStatsPage<T extends { data: unknown[] } = { data: any[]; total?: number }>(
+  response: { ok: boolean; status: number; json: () => Promise<unknown>; text?: () => Promise<string> },
+  label: string,
+): Promise<T> {
+  if (!response.ok) {
+    const body = await nhlErrorBodySnippet(response);
+    const message = `NHL stats request failed for ${label}: HTTP ${response.status}${body ? ` ${body}` : ""}`;
+    console.error(message);
+    throw new Error(message);
+  }
+  const payload = (await response.json()) as { data?: unknown } | null;
+  if (!payload || typeof payload !== "object" || !Array.isArray(payload.data)) {
+    throw new Error(`NHL stats response for ${label} has no data array.`);
+  }
+  return payload as T;
+}
