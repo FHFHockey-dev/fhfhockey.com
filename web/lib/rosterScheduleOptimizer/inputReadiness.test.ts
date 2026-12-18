@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultWorkspace } from "./workspace";
+import { defaultWorkspace, moveToPlanningRange } from "./workspace";
 import type { ManagerRuleOverrides, PlanningSnapshot } from "./planningTypes";
 import { INFERRED_ACQUISITION_TIMING_KEY, INFERRED_ACQUISITION_TIMING_SOURCE, supplementProviderRules, withoutSupersededWeekEntries } from "./providerRules";
 import { manualLineupConfirmation, planningInputIssues, rememberInputConfirmation } from "./inputReadiness";
@@ -53,6 +53,23 @@ describe("planning input readiness", () => {
     const chosen: ManagerRuleOverrides = { acquisitionTiming: "same_day", acquisitionCost: 1 };
     expect(budget(chosen)).toBe("Enter Adds left for the planning period.");
     expect(budget({ ...chosen, periods: [{ id: "Period 1", start: "2026-11-09T00:00:00Z", end: "2026-11-16T00:00:00Z", remaining: 3, source: "manager" }] })).toBeUndefined();
+  });
+  it("keeps filled add rules for the same week on the next visit, and asks only for Adds left in a new week", () => {
+    // TJ 2026-12-17: the add-rules banner kept coming back. Timing (league record) and Adds used per pickup carry on;
+    // Adds left belongs to its week, because adds reset every Monday at 3:00 a.m. ET.
+    const yahoo = fixture(); yahoo.rules.acquisitionCost = null; yahoo.rules.periods = [];
+    const workspace = defaultWorkspace(new Date("2026-11-10T12:00:00Z"));
+    workspace.context = { ...yahoo.context, startDate: "2026-11-09", endDate: "2026-11-15" };
+    workspace.managerRuleOverrides = { timeZone: "UTC", acquisitionTiming: "same_day", acquisitionCost: 1,
+      periods: [{ id: "Period 1", start: "2026-11-09T00:00:00.000Z", end: "2026-11-16T00:00:00.000Z", remaining: 3, source: "manager" }] };
+    const budget = (saved: typeof workspace) => planningInputIssues(supplementProviderRules({ ...yahoo, context: saved.context }, saved.managerRuleOverrides!).snapshot,
+      saved.managerRuleOverrides, { acquisitions: true }).find(issue => issue.id === "budget")?.message;
+    expect(budget(workspace)).toBeUndefined();
+    const reopened = moveToPlanningRange(structuredClone(workspace), { startDate: "2026-11-09", endDate: "2026-11-15" });
+    expect(budget(reopened)).toBeUndefined();
+    const nextWeek = moveToPlanningRange(workspace, { startDate: "2026-11-16", endDate: "2026-11-22" });
+    expect(nextWeek.managerRuleOverrides).toMatchObject({ acquisitionTiming: "same_day", acquisitionCost: 1 });
+    expect(budget(nextWeek)).toBe("Enter Adds left for the planning period.");
   });
   it("needs no add-rule answers when Yahoo reports this week's adds left", () => {
     const yahoo = fixture();
