@@ -355,7 +355,7 @@ async function fetchProcessAndUpsert(
   season: string,
   gameType: number,
   tableName: SkaterTotalsTable,
-): Promise<{ playersUpdated: number; totalErrors: number }> {
+): Promise<{ playersUpdated: number; totalErrors: number; errors: string[] }> {
   const gameTypeName = gameType === 2 ? "Regular Season" : "Playoffs";
   console.log(
     `Starting update for ${gameTypeName} (table: ${tableName}) for season ${season}`,
@@ -363,6 +363,9 @@ async function fetchProcessAndUpsert(
 
   let playersUpdated = 0;
   let totalErrors = 0;
+  // Each caught failure's message, so the audit row names NHL's reason
+  // instead of "Unknown error" (the 2026-12-18 07:40Z run).
+  const errors: string[] = [];
 
   try {
     const {
@@ -388,7 +391,7 @@ async function fetchProcessAndUpsert(
       console.log(
         `No ${gameTypeName} data found for season ${season}. Skipping processing and upsert.`,
       );
-      return { playersUpdated: 0, totalErrors: 0 };
+      return { playersUpdated: 0, totalErrors: 0, errors };
     }
 
     console.log(
@@ -691,16 +694,22 @@ async function fetchProcessAndUpsert(
   } catch (e: any) {
     console.error(`Fatal error in fetchProcessAndUpsert for ${tableName}:`, e);
     totalErrors++;
+    errors.push(`${tableName}: ${e?.message ?? String(e)}`);
   }
 
-  return { playersUpdated, totalErrors };
+  return { playersUpdated, totalErrors, errors };
 }
 
 // --------------------------
 // updateSkaterTotals calls the helper for regular season and playoffs separately.
 async function updateSkaterTotals(
   season: string,
-): Promise<{ updated: boolean; playersUpdated: number; totalErrors: number }> {
+): Promise<{
+  updated: boolean;
+  playersUpdated: number;
+  totalErrors: number;
+  errors: string[];
+}> {
   console.log(`Starting to update skater totals for season ${season}`);
   const startTime = Date.now();
 
@@ -736,6 +745,7 @@ async function updateSkaterTotals(
     updated: totalErrors === 0,
     playersUpdated,
     totalErrors,
+    errors: [...regularSeasonResult.errors, ...playoffResult.errors],
   };
 }
 
@@ -786,6 +796,7 @@ async function handler(
         playersUpdated: result.playersUpdated,
         totalErrors: result.totalErrors,
         season: seasonValue,
+        ...(result.errors.length > 0 ? { error: result.errors.join("; ") } : {}),
       };
       responseBody = {
         message: `Updated ${rowsAffected} players for current season ${seasonValue}.`,
@@ -820,6 +831,7 @@ async function handler(
       playersUpdated: result.playersUpdated,
       totalErrors: result.totalErrors,
       season: seasonValue,
+      ...(result.errors.length > 0 ? { error: result.errors.join("; ") } : {}),
     };
     responseBody = {
       message: `Updated ${rowsAffected} players for ${seasonValue}.`,
