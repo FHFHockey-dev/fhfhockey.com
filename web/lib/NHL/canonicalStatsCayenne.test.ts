@@ -16,7 +16,7 @@ const PROBED = {
   job14WgoSkaterTotals: "https://api.nhle.com/stats/rest/en/skater/summary?isAggregate=true&isGame=true&sort=%5B%7B%22property%22:%22points%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22goals%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22assists%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22playerId%22,%22direction%22:%22ASC%22%7D%5D&start=0&limit=100&factCayenneExp=gamesPlayed%3E=1&cayenneExp=gameTypeId%3D2%20and%20seasonId%3C%3D20262027%20and%20seasonId%3E%3D20262027",
 };
 // get15 sent this URL with factCayenneExp=gamesPlayed>0 and NHL refused only the
-// fact filter (FACT_FILTER); the fix sends gamesPlayed>=1 (NHL's own form). Not probed.
+// fact filter (FACT_FILTER); the fix sends gamesPlayed>=1, which get27 proved (200, 81 rows).
 const JOB76_EXPECTED = "https://api.nhle.com/stats/rest/en/goalie/summary?cayenneExp=gameTypeId%3D2+and+seasonId%3C%3D20262027+and+seasonId%3E%3D20262027&isAggregate=true&isGame=false&limit=100&sort=%5B%7B%22property%22%3A%22playerId%22%2C%22direction%22%3A%22ASC%22%7D%5D&start=0&factCayenneExp=gamesPlayed%3E%3D1";
 
 describe("canonical NHL stats filters", () => {
@@ -74,7 +74,7 @@ describe("WGO routes build the URLs NHL accepted", () => {
     expect(buildWgoSkaterTotalsSummaryUrl("20262027", 2, 0)).toBe(PROBED.job14WgoSkaterTotals);
     expect(buildWgoSkaterTotalsSummaryUrl("20262027", 3, 100)).toContain("start=100&limit=100&factCayenneExp=gamesPlayed%3E=1&cayenneExp=gameTypeId%3D3%20and%20seasonId");
   });
-  it("job 76 update-wgo-goalie-totals: canonical season filter and gamesPlayed>=1 (get15 refused only gamesPlayed>0)", async () => {
+  it("job 76 update-wgo-goalie-totals: canonical season filter and gamesPlayed>=1 (get27)", async () => {
     const { buildWgoGoalieTotalsUrl } = await import("pages/api/v1/db/update-wgo-goalie-totals");
     expect(buildWgoGoalieTotalsUrl("summary", "20262027", 0, 100)).toBe(JOB76_EXPECTED);
     expect(buildWgoGoalieTotalsUrl("bios", "20262027", 0, 100, false)).not.toContain("factCayenneExp");

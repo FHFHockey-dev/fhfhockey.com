@@ -21,9 +21,8 @@ import { canonicalSeasonCayenne } from "lib/NHL/canonicalStatsCayenne";
 
 /** One page of a season's aggregate goalie report in NHL's canonical filter
  * (lib/NHL/canonicalStatsCayenne): seasonId=S answers 400
- * "Unsupported request (SEASON)" since 2026-12-17. NOT YET PROBED in this
- * exact form: get15 (with gamesPlayed>0) passed the season check and was
- * refused only for its fact filter. */
+ * "Unsupported request (SEASON)" since 2026-12-17. This exact URL answered
+ * 200 on 2026-12-17 (get27); with gamesPlayed>0 it was refused (get15). */
 export function buildWgoGoalieTotalsUrl(report: string, seasonId: string, start: number, limit: number, factFilter = true) {
   const params = new URLSearchParams({
     cayenneExp: canonicalSeasonCayenne(seasonId, 2),
