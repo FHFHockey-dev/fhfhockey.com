@@ -5,6 +5,7 @@ const fetchMock = vi.hoisted(() => vi.fn());
 vi.mock("lib/cors-fetch", () => ({ default: fetchMock }));
 
 import {
+  buildWgoTeamGameLogUrl,
   fetchAllWgoStatsPages,
   fetchCompletedWgoSeasonGameDates,
   mapWgoRowsByPlayerId,
@@ -85,46 +86,39 @@ describe("WGO ingestion integrity", () => {
     ).toThrow("duplicate player row 8477492");
   });
 
-  it("returns only completed regular-season and playoff game dates", async () => {
-    fetchMock.mockResolvedValue({
-      headers: { get: () => "application/json" },
-      json: async () => ({
-        data: [
-          {
-            gameDate: "2026-01-01",
-            gameStateId: 7,
-            gameType: 2,
-            id: 2025020001,
-            season: 20252026,
-          },
-          {
-            gameDate: "2026-05-01",
-            gameStateId: 7,
-            gameType: 3,
-            id: 2025030001,
-            season: 20252026,
-          },
-          {
-            gameDate: "2026-05-02",
-            gameStateId: 1,
-            gameType: 3,
-            id: 2025030002,
-            season: 20252026,
-          },
-        ],
-        total: 3,
-      }),
-      ok: true,
-      status: 200,
-      statusText: "OK",
+  it("builds the team game-log URL NHL accepted on 2026-12-17 (get28: 200, 1,100 rows)", () => {
+    expect(buildWgoTeamGameLogUrl(20262027, 2, 0)).toBe("https://api.nhle.com/stats/rest/en/team/summary?cayenneExp=gameTypeId%3D2+and+seasonId%3C%3D20262027+and+seasonId%3E%3D20262027&factCayenneExp=gamesPlayed%3E%3D1&isAggregate=false&isGame=true&limit=100&sort=%5B%7B%22property%22%3A%22gameDate%22%2C%22direction%22%3A%22ASC%22%7D%2C%7B%22property%22%3A%22gameId%22%2C%22direction%22%3A%22ASC%22%7D%2C%7B%22property%22%3A%22teamId%22%2C%22direction%22%3A%22ASC%22%7D%5D&start=0");
+    expect(decodeURIComponent(buildWgoTeamGameLogUrl(20262027, 3, 100))).toContain("cayenneExp=gameTypeId=3+and+seasonId<=20262027+and+seasonId>=20262027");
+  });
+
+  it("returns played regular-season and playoff game dates from team game logs, never the /game report", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      expect(url).toContain("/stats/rest/en/team/summary?");
+      const type = new URL(url).searchParams.get("cayenneExp")!.match(/gameTypeId=(\d)/)![1];
+      const data = type === "2"
+        ? [
+            { gameDate: "2026-01-01", gameId: 2025020001, teamId: 1 },
+            { gameDate: "2026-01-01", gameId: 2025020001, teamId: 2 },
+            { gameDate: "2025-09-01", gameId: 2025020000, teamId: 1 },
+          ]
+        : [{ gameDate: "2026-05-01", gameId: 2025030001, teamId: 1 }];
+      return { headers: { get: () => "application/json" }, json: async () => ({ data, total: data.length }), ok: true, status: 200, statusText: "OK" };
     });
 
     await expect(
-      fetchCompletedWgoSeasonGameDates({
-        endDate: "2026-06-30",
-        seasonId: 20252026,
-        startDate: "2025-10-01",
-      }),
+      fetchCompletedWgoSeasonGameDates({ endDate: "2026-06-30", seasonId: 20252026, startDate: "2025-10-01" }),
     ).resolves.toEqual(["2026-01-01", "2026-05-01"]);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/stats/rest/en/game?"))).toBe(false);
+  });
+
+  it("rejects a team game row whose gameId belongs to another game type", async () => {
+    fetchMock.mockResolvedValue({
+      headers: { get: () => "application/json" },
+      json: async () => ({ data: [{ gameDate: "2026-01-01", gameId: 2025030001, teamId: 1 }], total: 1 }),
+      ok: true, status: 200, statusText: "OK",
+    });
+    await expect(
+      fetchCompletedWgoSeasonGameDates({ endDate: "2026-06-30", seasonId: 20252026, startDate: "2025-10-01" }),
+    ).rejects.toThrow("expected 2");
   });
 });

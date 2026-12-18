@@ -1,4 +1,4 @@
-import { nhlErrorBodySnippet } from "lib/NHL/canonicalStatsCayenne";
+import { canonicalSeasonCayenne, nhlErrorBodySnippet, type NhlStatsGameTypeId } from "lib/NHL/canonicalStatsCayenne";
 import Fetch from "lib/cors-fetch";
 
 export class WgoIntegrityError extends Error {
@@ -211,13 +211,29 @@ export async function fetchAllWgoStatsPages<T>(options: {
   return rows;
 }
 
-type WgoScheduleGame = {
+type WgoTeamGameRow = {
   gameDate: string;
-  gameStateId: number;
-  gameType: number;
-  id: number;
-  season: number;
+  gameId: number;
+  teamId: number;
 };
+
+/** One page of a season's team game logs for one game type, in NHL's canonical
+ * filter. The stats /game report refuses every cayenneExp but a single id
+ * (400 "Invalid filter", since about 2026-12-04; probe get16), so completed
+ * game dates come from team/summary game rows instead: two rows per played
+ * game, and only played games have rows. */
+export function buildWgoTeamGameLogUrl(seasonId: number, gameTypeId: NhlStatsGameTypeId, start: number) {
+  const params = new URLSearchParams({
+    cayenneExp: canonicalSeasonCayenne(seasonId, gameTypeId),
+    factCayenneExp: "gamesPlayed>=1",
+    isAggregate: "false",
+    isGame: "true",
+    limit: "100",
+    sort: '[{"property":"gameDate","direction":"ASC"},{"property":"gameId","direction":"ASC"},{"property":"teamId","direction":"ASC"}]',
+    start: String(start),
+  });
+  return `https://api.nhle.com/stats/rest/en/team/summary?${params}`;
+}
 
 export async function fetchCompletedWgoSeasonGameDates(options: {
   endDate: string;
@@ -225,47 +241,28 @@ export async function fetchCompletedWgoSeasonGameDates(options: {
   startDate: string;
 }): Promise<string[]> {
   const { endDate, seasonId, startDate } = options;
-  const games = await fetchAllWgoStatsPages<WgoScheduleGame>({
-    buildUrl: (start) => {
-      const params = new URLSearchParams({
-        cayenneExp: `season=${seasonId}`,
-        isAggregate: "false",
-        isGame: "false",
-        limit: "100",
-        sort: '[{"property":"gameDate","direction":"ASC"},{"property":"id","direction":"ASC"}]',
-        start: String(start),
-      });
-      return `https://api.nhle.com/stats/rest/en/game?${params}`;
-    },
-    concurrency: 4,
-    label: `NHL games for ${seasonId}`,
-    maxPages: 25,
-    pageSize: 100,
-  });
-
   const dates = new Set<string>();
-  for (const game of games) {
-    if (game.season !== seasonId) {
-      throw new WgoIntegrityError(
-        `NHL game schedule returned season ${game.season} while fetching ${seasonId}.`,
-      );
-    }
-    if (
-      game.gameStateId !== 7 ||
-      ![2, 3].includes(game.gameType) ||
-      game.gameDate < startDate ||
-      game.gameDate > endDate
-    ) {
-      continue;
-    }
-    resolveWgoGameIdentity({
-      row: { gameDate: game.gameDate, gameId: game.id },
-      expectedDate: game.gameDate,
-      expectedSeasonId: seasonId,
-      allowedGameTypes: [game.gameType],
-      source: "NHL game schedule",
+  for (const gameTypeId of [2, 3] as const) {
+    // A full regular season is about 2,624 team rows (27 pages of 100).
+    const rows = await fetchAllWgoStatsPages<WgoTeamGameRow>({
+      buildUrl: (start) => buildWgoTeamGameLogUrl(seasonId, gameTypeId, start),
+      concurrency: 4,
+      label: `NHL team games for ${seasonId} type ${gameTypeId}`,
+      maxPages: 40,
+      pageSize: 100,
     });
-    dates.add(game.gameDate);
+    for (const row of rows) {
+      const gameDate = typeof row.gameDate === "string" ? row.gameDate.slice(0, 10) : "";
+      if (gameDate < startDate || gameDate > endDate) continue;
+      resolveWgoGameIdentity({
+        row: { gameDate, gameId: row.gameId },
+        expectedDate: gameDate,
+        expectedSeasonId: seasonId,
+        allowedGameTypes: [gameTypeId],
+        source: "NHL team game logs",
+      });
+      dates.add(gameDate);
+    }
   }
   return [...dates].sort();
 }
