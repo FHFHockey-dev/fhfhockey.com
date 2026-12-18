@@ -11,4 +11,6 @@ export const ACCEPTED = {
   get14WgoSkaterTotals: "https://api.nhle.com/stats/rest/en/skater/summary?isAggregate=true&isGame=true&sort=%5B%7B%22property%22:%22points%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22goals%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22assists%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22playerId%22,%22direction%22:%22ASC%22%7D%5D&start=0&limit=100&factCayenneExp=gamesPlayed%3E=1&cayenneExp=gameTypeId%3D2%20and%20seasonId%3C%3D20262027%20and%20seasonId%3E%3D20262027",
   // get27: 2026-12-18T00:18:23.606Z, HTTP 200, 81 rows
   get27WgoGoalieTotalsSummary: "https://api.nhle.com/stats/rest/en/goalie/summary?cayenneExp=gameTypeId%3D2+and+seasonId%3C%3D20262027+and+seasonId%3E%3D20262027&isAggregate=true&isGame=false&limit=100&sort=%5B%7B%22property%22%3A%22playerId%22%2C%22direction%22%3A%22ASC%22%7D%5D&start=0&factCayenneExp=gamesPlayed%3E%3D1",
+  // get29: 2026-12-18T14:01:10.518Z, HTTP 200, 81 rows (TJ #187)
+  get29WgoGoalieTotalsBios: "https://api.nhle.com/stats/rest/en/goalie/bios?cayenneExp=gameTypeId%3D2+and+seasonId%3C%3D20262027+and+seasonId%3E%3D20262027&isAggregate=false&isGame=false&limit=100&sort=%5B%7B%22property%22%3A%22playerId%22%2C%22direction%22%3A%22ASC%22%7D%5D&start=0",
 } as const;

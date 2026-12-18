@@ -79,7 +79,11 @@ vi.mock("@supabase/supabase-js", () => ({
   }),
 }));
 
-import { main } from "lib/supabase/Upserts/fetchWGOdata.js";
+vi.mock("utils/adminOnlyMiddleware", () => ({ default: (h: unknown) => h }));
+vi.mock("lib/cron/withCronJobAudit", () => ({ withCronJobAudit: (h: unknown) => h }));
+vi.mock("lib/cron/nhlOffSeason", () => ({ withNhlOffSeasonSkip: (h: unknown) => h }));
+
+import handler from "../../pages/api/v1/db/run-fetch-wgo-data";
 
 function jsonResponse(payload: unknown) {
   return {
@@ -103,8 +107,8 @@ describe("Dec 18 #5 run-fetch-wgo-data team request for 2026-12-16", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it("asks for team/summary exactly as get13, and all 11 team reports with the canonical day filter and one game type", async () => {
-    const seasonId = 20262027;
+  const seasonId = 20262027;
+  function installNhl() {
     mocks.expectedTeamId = 68;
     mocks.fetch.mockImplementation(async (url: string) => {
       if (url.includes("/season?")) {
@@ -115,14 +119,33 @@ describe("Dec 18 #5 run-fetch-wgo-data team request for 2026-12-16", () => {
       }
       return jsonResponse({ data: [] });
     });
+  }
+  const teamUrls = () =>
+    mocks.fetch.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith("https://api.nhle.com/stats/rest/en/team/"));
+  const res = () => ({ statusCode: 200, status(c: number) { this.statusCode = c; return this; }, json() { return this; } }) as any;
+  const DAY_FILTER = "cayenneExp=gameDate%3C%3D%222026-12-16%2023%3A59%3A59%22%20and%20gameDate%3E%3D%222026-12-16%22%20and%20gameTypeId%3D2";
 
-    await main({ date: "2026-12-16", recent: false, allSeasons: true }).catch(() => undefined);
+  it("cron path (no query → recent, last stored 2026-12-16): the route's first team request is exactly get13", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-18T09:35:00.000Z"));
+    mocks.latestProcessedDate = "2026-12-16";
+    installNhl();
 
-    const teamUrls = mocks.fetch.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith("https://api.nhle.com/stats/rest/en/team/"));
-    expect(teamUrls[0]).toBe(ACCEPTED.get13WgoTeamDate);
-    expect(teamUrls).toHaveLength(11);
-    for (const url of teamUrls) {
-      expect(url.endsWith("cayenneExp=gameDate%3C%3D%222026-12-16%2023%3A59%3A59%22%20and%20gameDate%3E%3D%222026-12-16%22%20and%20gameTypeId%3D2")).toBe(true);
-    }
+    await handler({ method: "GET", query: {} } as any, res());
+    vi.useRealTimers();
+
+    expect(teamUrls()[0]).toBe(ACCEPTED.get13WgoTeamDate);
+    for (const url of teamUrls().slice(0, 11)) expect(url.endsWith(DAY_FILTER)).toBe(true);
+  });
+
+  it("?date=2026-12-16: all 11 team reports use the canonical day filter and one game type", async () => {
+    mocks.latestProcessedDate = null;
+    installNhl();
+
+    await handler({ method: "GET", query: { date: "2026-12-16", allSeasons: "true" } } as any, res());
+
+    expect(teamUrls()[0]).toBe(ACCEPTED.get13WgoTeamDate);
+    expect(teamUrls()).toHaveLength(11);
+    for (const url of teamUrls()) expect(url.endsWith(DAY_FILTER)).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-// Dec 18 failure #3 (update-wgo-goalie-totals, cron 76): summary must match get27; bios must use the same season filter.
+// Dec 18 failure #3 (update-wgo-goalie-totals, cron 76): summary must match get27; bios must match get29.
 import { describe, expect, it, vi } from "vitest";
 import { ACCEPTED } from "./acceptedProbes";
 
@@ -24,7 +24,7 @@ vi.mock("lib/NHL/server", () => ({ getCurrentSeason: vi.fn(async () => ({ season
 import handler from "../../pages/api/v1/db/update-wgo-goalie-totals";
 
 describe("Dec 18 #3 update-wgo-goalie-totals requests", () => {
-  it("asks for goalie summary exactly as get27, and goalie bios in the same season filter without a fact filter", async () => {
+  it("asks for goalie summary exactly as get27 and goalie bios exactly as get29", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "error").mockImplementation(() => {});
     fetchMock.mockImplementation(async () => new Response(JSON.stringify({ data: [], total: 0 }), { status: 200 }));
@@ -34,8 +34,6 @@ describe("Dec 18 #3 update-wgo-goalie-totals requests", () => {
 
     const urls = fetchMock.mock.calls.map(([u]) => String(u));
     expect(urls.find((u) => u.includes("/goalie/summary?"))).toBe(ACCEPTED.get27WgoGoalieTotalsSummary);
-    const bios = new URL(urls.find((u) => u.includes("/goalie/bios?"))!);
-    expect(bios.searchParams.get("cayenneExp")).toBe(new URL(ACCEPTED.get27WgoGoalieTotalsSummary).searchParams.get("cayenneExp"));
-    expect(bios.searchParams.has("factCayenneExp")).toBe(false);
+    expect(urls.find((u) => u.includes("/goalie/bios?"))).toBe(ACCEPTED.get29WgoGoalieTotalsBios);
   });
 });
