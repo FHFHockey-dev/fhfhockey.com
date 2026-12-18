@@ -131,6 +131,7 @@ import {
   WGOShotTypeSkaterStat,
   WGOToiSkaterStat,
 } from "lib/NHL/types";
+import { readNhlStatsPage } from "lib/NHL/canonicalStatsCayenne";
 
 // Types
 interface NHLApiResponse {
@@ -2005,7 +2006,7 @@ async function updateAllStatsForAllSeasons(
   };
 }
 
-async function fetchDataForPlayer(playerId: string, playerName: string) {
+export async function fetchDataForPlayer(playerId: string, playerName: string) {
   console.log(`Fetching data for player ${playerName} (${playerId})`);
   const today = new Date();
   const formattedDate = formatISO(today, { representation: "date" });
@@ -2019,8 +2020,9 @@ async function fetchDataForPlayer(playerId: string, playerName: string) {
   const fetchPlayerDataForGameType = async (gameTypeId: number) => {
     const cayenneExp = `gameDate<="${formattedDate} 23:59:59" and gameDate>="${seasonStartDate}" and gameTypeId=${gameTypeId} and playerId=${playerId}`;
     const url = `https://api.nhle.com/stats/rest/en/skater/summary?isAggregate=false&isGame=false&sort=[{"property":"points","direction":"DESC"}]&factCayenneExp=gamesPlayed>=1&cayenneExp=${encodeURIComponent(cayenneExp)}`;
-    const response = await Fetch(url).then(
-      (res) => res.json() as Promise<NHLApiResponse>,
+    // A refused read fails the request instead of answering success with no data.
+    const response = await Fetch(url).then((res) =>
+      readNhlStatsPage<NHLApiResponse>(res, `skater summary ${playerId} type ${gameTypeId}`),
     );
     return response.data;
   };

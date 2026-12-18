@@ -26,6 +26,7 @@ import {
   lastPerShotTypeSkaterStat,
   lastPerToiSkaterStat,
 } from "lib/NHL/types";
+import { readNhlStatsPage } from "lib/NHL/canonicalStatsCayenne";
 
 // Define the structure of the NHL API response for skater stats
 interface NHLApiResponse {
@@ -50,7 +51,14 @@ interface NHLApiResponse {
 
 // Function to fetch data from the NHL API
 async function fetchNHLApiData(urls: string[]): Promise<NHLApiResponse[]> {
-  return Promise.all(urls.map((url) => Fetch(url).then((res) => res.json())));
+  // A refused read fails the run with NHL's reason instead of a TypeError on missing data.
+  return Promise.all(
+    urls.map((url) =>
+      Fetch(url).then((res) =>
+        readNhlStatsPage<NHLApiResponse>(res, new URL(url).pathname.replace("/stats/rest/en/", "")),
+      ),
+    ),
+  );
 }
 
 // Function to fetch all skater data for a specific date

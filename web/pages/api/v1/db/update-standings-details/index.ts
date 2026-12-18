@@ -116,7 +116,21 @@ export default adminOnly(withCronJobAudit(withNhlOffSeasonSkip(async function ha
             message: "Invalid date format. Use YYYY-MM-DD."
           });
         }
-        await updateStandingsForDate(supabase, seasonId, specificDate);
+        const dateResult = await updateStandingsForDate(
+          supabase,
+          seasonId,
+          specificDate
+        );
+        // 207 (a failure to the cron audit) when the NHL standings read for the
+        // one requested date never succeeded: nothing was written.
+        if (dateResult.skipped) {
+          return res.status(207).json({
+            success: false,
+            message: `Standings for ${date} were not updated: ${dateResult.reason}.`,
+            skippedDates: [dateResult.date],
+            skippedReasons: [`${dateResult.date}: ${dateResult.reason}`]
+          });
+        }
         return res.json({
           success: true,
           message: `Updated standings for ${date}.`

@@ -138,6 +138,8 @@ export default adminOnly(withCronJobAudit(withNhlOffSeasonSkip(async (req, res) 
         .throwOnError();
     }
 
+    // Games still failing after the one retry; reported, never answered as success.
+    let unrecovered: { gameId: unknown; reason: string }[] = [];
     // Handle failed results: log and retry
     if (failedResults.length > 0) {
       console.error("Failed to fetch some play-by-play data:", failedResults);
@@ -203,8 +205,22 @@ export default adminOnly(withCronJobAudit(withNhlOffSeasonSkip(async (req, res) 
 
       if (failedRetries.length > 0) {
         console.error("Failed to fetch after retrying:", failedRetries);
-        // Optionally, send a warning to the client about partial failures
+        unrecovered = failedRetries.map((error: any) => ({
+          gameId: error?.gameId ?? null,
+          reason: String(error?.message ?? error).slice(0, 300),
+        }));
       }
+    }
+
+    // 207 (recorded as a failure by the cron audit) when any game's NHL read
+    // still failed: a refused play-by-play must not read as a clean run.
+    if (unrecovered.length > 0) {
+      return res.status(207).json({
+        message: `Processed ${successfulResults.length} games; ${unrecovered.length} still failed after a retry.`,
+        success: false,
+        failed: failedResults.length,
+        unrecovered,
+      });
     }
 
     res.status(200).json({

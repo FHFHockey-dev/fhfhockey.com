@@ -189,6 +189,7 @@ describe("/api/v1/db/update-PbP compatibility adapter", () => {
   });
 
   it("keeps games=all on the authenticated legacy compatibility path", async () => {
+    legacyMainMock.mockResolvedValueOnce({ unfetchedGameIds: [] });
     const req: any = {
       method: "POST",
       query: {
@@ -215,6 +216,26 @@ describe("/api/v1/db/update-PbP compatibility adapter", () => {
       success: true,
       mode: "legacy-games-all",
       message: "Play-by-play full-history compatibility run completed",
+    });
+  });
+
+  it("answers games=all with 207 when the NHL play-by-play read failed for a game", async () => {
+    legacyMainMock.mockResolvedValueOnce({ unfetchedGameIds: [2026020500] });
+    const req: any = {
+      method: "POST",
+      query: { games: "all" },
+      body: {},
+      headers: {},
+    };
+    const res = createMockRes();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(207);
+    expect(res.body).toMatchObject({
+      success: false,
+      mode: "legacy-games-all",
+      unfetchedGameIds: [2026020500],
     });
   });
 

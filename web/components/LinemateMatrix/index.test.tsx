@@ -8,6 +8,7 @@ import LinemateMatrix, {
   PlayerData,
   TOIData,
   fetchGamecenterJson,
+  fetchTOIRawData,
   getKey,
   sortByLineCombination,
   sortByPPTOI
@@ -78,6 +79,22 @@ function diagonalToi(players: PlayerData[], toiById: Record<number, number>) {
     return table;
   }, {});
 }
+
+describe("fetchTOIRawData", () => {
+  it("fails the game with NHL's reason when the shiftcharts read is refused", async () => {
+    const fixture = gameFixture();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("shiftcharts")
+      ? new Response(JSON.stringify({ message: "Invalid filter" }), { status: 400 })
+      : new Response(JSON.stringify(url.includes("boxscore") ? fixture.box : fixture.pbp), {
+          headers: { "content-type": "application/json" }
+        })));
+
+    await expect(fetchTOIRawData(fixture.box.id)).rejects.toThrow(
+      /shiftcharts .*HTTP 400.*Invalid filter/
+    );
+  });
+});
 
 describe("LinemateMatrix", () => {
   it("does not crash when PP TOI data is empty", () => {

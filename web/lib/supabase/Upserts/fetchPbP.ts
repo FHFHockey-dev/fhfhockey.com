@@ -122,6 +122,10 @@ async function determineCurrentSeason(
   return currentSeason;
 }
 
+// Games whose play-by-play read failed every attempt during the current main()
+// run. main() returns them so the route can report a partial run, not a clean one.
+let unfetchedGameIds: Array<string | number> = [];
+
 /**
  * Fetch play-by-play data from the NHL API with retry logic.
  */
@@ -159,6 +163,7 @@ async function fetchPlayByPlayData(
         console.error(
           `Max retries reached for game ${gameId}. Skipping this game.`
         );
+        unfetchedGameIds.push(gameId);
         return null;
       }
     }
@@ -672,8 +677,10 @@ export async function main(
   gameId?: string,
   startDate?: string,
   endDate?: string
-): Promise<void> {
+): Promise<{ unfetchedGameIds: Array<string | number> }> {
+  unfetchedGameIds = [];
   await processPlayByPlayData(fullProcess, gameId, startDate, endDate);
+  return { unfetchedGameIds: [...unfetchedGameIds] };
 }
 
 if (require.main === module) {

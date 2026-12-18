@@ -26,6 +26,7 @@ import Tooltip from "components/Tooltip";
 import Select from "components/Select";
 import Image from "next/image";
 import { setDifference } from "utils/setDifference";
+import { readNhlStatsPage } from "lib/NHL/canonicalStatsCayenne";
 
 // C:\Users\timbr\Desktop\FHF\fhfhockey.com-3\web\components\LinemateMatrix\index.tsx
 
@@ -185,9 +186,11 @@ export type TOIData = {
 export async function fetchTOIRawData(id: number) {
   const [{ data: shiftsData }, { rostersMap, teams }, { plays }] =
     await Promise.all([
+      // A refused or failed shift read must fail the game, not read as "no shifts"
+      // and write line combinations from empty data.
       Fetch(
         `https://api.nhle.com/stats/rest/en/shiftcharts?cayenneExp=gameId=${id}`
-      ).then((res) => res.json()),
+      ).then((res) => readNhlStatsPage(res, `shiftcharts ${id}`)),
       getRostersMap(id),
       fetchGamecenterJson<{ plays: any }>(id, "play-by-play")
     ]);

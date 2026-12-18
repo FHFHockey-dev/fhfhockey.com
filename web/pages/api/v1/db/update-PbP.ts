@@ -28,6 +28,7 @@ type AdapterResponse = {
   message?: string;
   success?: boolean;
   mode?: "legacy-games-all";
+  unfetchedGameIds?: Array<string | number>;
 };
 
 const CONTROL_KEYS = ["gameId", "startDate", "endDate", "games"] as const;
@@ -168,7 +169,22 @@ async function handler(
     // It is no longer reachable anonymously because adminOnly wraps this route.
     if (requestedGames === "all") {
       const { main } = await import("lib/supabase/Upserts/fetchPbP");
-      await main(true, undefined, requestedStartDate, requestedEndDate);
+      const { unfetchedGameIds } = await main(
+        true,
+        undefined,
+        requestedStartDate,
+        requestedEndDate
+      );
+      // 207 (a failure to the cron audit) when any game's NHL read failed
+      // every attempt: skipped games must not read as a completed run.
+      if (unfetchedGameIds.length > 0) {
+        return res.status(207).json({
+          success: false,
+          mode: "legacy-games-all",
+          message: `Play-by-play full-history run finished with ${unfetchedGameIds.length} game(s) the NHL read failed for`,
+          unfetchedGameIds,
+        });
+      }
       return res.status(200).json({
         success: true,
         mode: "legacy-games-all",
