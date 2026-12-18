@@ -244,6 +244,27 @@ export function moveToPlanningRange(workspace: PlanningWorkspace, range: { start
     ...(sameWeek ? {} : { realized: {}, opponent: null }) };
 }
 
+/** TJ #181 (2026-12-18): one line saying what opening on the current week left behind, or null when nothing was.
+ * Counts selected moves, lineup locks and the manager's own Adds left entries; provider-reported periods are not his. */
+export function clearedWeekNotice(before: PlanningWorkspace, after: PlanningWorkspace): string | null {
+  const managerPeriods = (workspace: PlanningWorkspace) => workspace.rules.periods.filter(period => period.source === "manager").length
+    + (workspace.managerRuleOverrides?.periods?.length ?? 0);
+  const cleared = [
+    after.intent.steps.length < before.intent.steps.length && "planned moves",
+    (after.lockedAssignments?.length ?? 0) < (before.lockedAssignments?.length ?? 0) && "lineup locks",
+    managerPeriods(after) < managerPeriods(before) && "Adds left",
+  ].filter((item): item is string => Boolean(item));
+  if (!cleared.length) return null;
+  const list = cleared.length === 1 ? cleared[0] : `${cleared.slice(0, -1).join(", ")} and ${cleared.at(-1)}`;
+  const day = (date: string) => new Date(`${date}T12:00:00Z`);
+  const month = (date: string) => day(date).toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+  const { startDate, endDate } = before.context;
+  const range = month(startDate) === month(endDate) ? `${month(startDate)} ${day(startDate).getUTCDate()}–${day(endDate).getUTCDate()}`
+    : `${month(startDate)} ${day(startDate).getUTCDate()}–${month(endDate)} ${day(endDate).getUTCDate()}`;
+  const plural = cleared.length > 1 || cleared[0] !== "Adds left";
+  return `${list[0].toUpperCase()}${list.slice(1)} for ${range} ${plural ? "were" : "was"} cleared; adds reset Monday.`;
+}
+
 export function currentProviderPeriod(snapshot: PlanningSnapshot | null, context: PlanningContext, now: Date) {
   const evidence = snapshot?.acquisitionEvidence;
   if (!snapshot || snapshot.context.provider !== "yahoo" || context.provider !== "yahoo"

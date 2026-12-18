@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import type { PlanningWorkspace } from "./planningTypes";
-import { acquirePreservationWriter, capturePreservation, preservationChecksum, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, currentPlanningRange, currentProviderPeriod, planningRangeEnded, moveToPlanningRange, defaultContext, defaultWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, writeWorkspace, WORKSPACE_HISTORY_LIMIT, WORKSPACE_KEY, ANONYMOUS_WORKSPACE_KEY, anonymousWorkspace, migrateLegacyWorkspace, workspaceContextKey, preservationKeys, workspaceStorageKey } from "./workspace";
+import { acquirePreservationWriter, capturePreservation, preservationChecksum, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, currentPlanningRange, currentProviderPeriod, planningRangeEnded, moveToPlanningRange, clearedWeekNotice, defaultContext, defaultWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, writeWorkspace, WORKSPACE_HISTORY_LIMIT, WORKSPACE_KEY, ANONYMOUS_WORKSPACE_KEY, anonymousWorkspace, migrateLegacyWorkspace, workspaceContextKey, preservationKeys, workspaceStorageKey } from "./workspace";
 
 const player = { id: "fhfh:1", nhlId: 1, name: "Alpha Center", teamAbbreviation: "CAR", eligiblePositions: ["C"], playerClass: "skater" as const, availability: "unknown" as const, ownership: null, canDrop: null, holdValue: null, reserveEligibility: [] };
 describe("manual workspace", () => {
@@ -359,6 +359,24 @@ describe("current league planning range", () => {
       goalieMinimum: { required: 3, counts: "starts" }, waivers: { mode: "budget", remainingBudget: null } });
     expect(moved.realized).toEqual({});
     expect(moved.opponent).toBeNull();
+    // TJ #181: the manager hears once what was left behind.
+    expect(clearedWeekNotice(saved, moved)).toBe("Planned moves, lineup locks and Adds left for Dec 7–13 were cleared; adds reset Monday.");
+  });
+  it("names only what opening on the current week cleared, and says nothing when nothing was", () => {
+    const saved = defaultWorkspace(new Date("2026-12-08T17:00:00Z"));
+    saved.context = { ...saved.context, startDate: "2026-11-30", endDate: "2026-12-06", timeZone: "UTC" };
+    const range = { startDate: "2026-12-14", endDate: "2026-12-20" };
+    expect(clearedWeekNotice(saved, moveToPlanningRange(saved, range))).toBeNull();
+    saved.intent = { ...saved.intent, steps: [{ id: "old", type: "add", playerId: "9", at: "2026-12-02T12:00:00.000Z",
+      effectiveAt: "2026-12-02T12:00:00.000Z", conditional: false, dependsOn: [] }] };
+    expect(clearedWeekNotice(saved, moveToPlanningRange(saved, range))).toBe("Planned moves for Nov 30–Dec 6 were cleared; adds reset Monday.");
+    const addsOnly = { ...saved, intent: { ...saved.intent, steps: [] }, managerRuleOverrides: { periods: [{ id: "Period 1",
+      start: "2026-11-30T00:00:00.000Z", end: "2026-12-07T00:00:00.000Z", remaining: 2, source: "manager" as const }] } };
+    expect(clearedWeekNotice(addsOnly, moveToPlanningRange(addsOnly, range))).toBe("Adds left for Nov 30–Dec 6 was cleared; adds reset Monday.");
+    // Provider-reported periods are Yahoo's, not the manager's: leaving them behind is not news.
+    const provider = { ...saved, intent: { ...saved.intent, steps: [] }, rules: { ...saved.rules, periods: [{ id: "yahoo-week-9",
+      start: "2026-11-30T00:00:00.000Z", end: "2026-12-07T00:00:00.000Z", remaining: 2, source: "provider" as const }] } };
+    expect(clearedWeekNotice(provider, moveToPlanningRange(provider, range))).toBeNull();
   });
   it("keeps a wider saved range's moves, locks and adds that fall in the current week, and returns the same workspace when already there", () => {
     const saved = defaultWorkspace(new Date("2026-12-08T17:00:00Z"));

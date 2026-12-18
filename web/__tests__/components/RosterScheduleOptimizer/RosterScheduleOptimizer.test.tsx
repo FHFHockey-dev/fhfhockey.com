@@ -4596,6 +4596,10 @@ describe("current-week date controls", () => {
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).context.startDate).toBe("2026-10-12"));
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).intent.protectedPlayerIds).toEqual([player.id]);
     expect(JSON.parse(window.localStorage.getItem(activeKey())!).intent.steps).toEqual([]);
+    // TJ #181: one line says what was left behind, until dismissed.
+    const cleared = await screen.findByText(/^Planned moves for Oct 5–11 were cleared; adds reset Monday\./);
+    fireEvent.click(within(cleared).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/were cleared; adds reset Monday/)).toBeNull();
     // A past week the manager picks in this session stays put.
     fireEvent.change(input("From"), { target: { value: "2026-10-05" } });
     fireEvent.change(input("Through"), { target: { value: "2026-10-11" } });
@@ -4603,9 +4607,9 @@ describe("current-week date controls", () => {
     expect(input("From").value).toBe("2026-10-05");
   });
   it.each([
-    ["a future saved week", "2026-10-19", "2026-10-25", []],
-    ["the current saved week", "2026-10-12", "2026-10-18", ["now"]],
-  ] as const)("opens %s on the current week, keeping only the current week's moves", async (_label, startDate, endDate, kept) => {
+    ["a future saved week", "2026-10-19", "2026-10-25", [], "Planned moves for Oct 19–25 were cleared; adds reset Monday."],
+    ["the current saved week", "2026-10-12", "2026-10-18", ["now"], null],
+  ] as const)("opens %s on the current week, keeping only the current week's moves", async (_label, startDate, endDate, kept, notice) => {
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-19T02:00:00Z"));
     vi.stubGlobal("fetch", fetchMock);
     const workspace = defaultWorkspace();
@@ -4621,6 +4625,8 @@ describe("current-week date controls", () => {
     const saved = JSON.parse(window.localStorage.getItem(activeKey())!);
     expect(saved.intent.protectedPlayerIds).toEqual([player.id]);
     expect(saved.intent.steps.map((step: PlanStep) => step.id)).toEqual(kept);
+    if (notice) expect(await screen.findByText(notice, { exact: false })).toBeTruthy();
+    else expect(screen.queryByText(/were cleared; adds reset Monday/)).toBeNull();
   });
   it("says a past week picked by hand is over instead of loading, ranking or optimizing it, and goes back to the current week", async () => {
     setup(); await waitFor(() => expect(planningTimeText()).toBeTruthy());
