@@ -1903,6 +1903,117 @@ ${JSON.stringify(jobs)}
     expect(briefings.audits.find((job: any) => job.jobName === "late")).toMatchObject({ status: "failure" });
   });
 
+  describe("forecast SQL submissions", () => {
+    const ids = [394, 396, 397];
+    const inventory = JSON.parse(readFileSync("../tasks/TASKS/cron-operations/cron-schedule.md", "utf8")
+      .match(/\x60\x60\x60json\s*([\s\S]*?)\x60\x60\x60/)![1]);
+    const jobs = ids.map((id) => inventory.find((entry: any) => entry.jobid === id));
+    function run(id: number, offset: number, failed = false, runid = id + 1000) {
+      const i = ids.indexOf(id);
+      const start = Date.parse("2026-12-19T" + ["10:00", "12:20", "12:55"][i] + ":00Z") + offset;
+      return { jobid: id, runid, jobname: jobs[i].jobname, sql_text: jobs[i].command,
+        status: failed ? "failed" : "succeeded", return_message: failed ? "ERROR: dispatch failed" : "1 row",
+        scheduled_time: new Date(start).toISOString(), end_time: new Date(start + 50).toISOString() };
+    }
+    async function report(runs: ReturnType<typeof run>[], audits: unknown[] = []) {
+      vi.setSystemTime(new Date("2026-12-19T13:01:00Z"));
+      readFileMock.mockResolvedValue("\x60\x60\x60json\n" + JSON.stringify(jobs) + "\n\x60\x60\x60");
+      cronJobReportSelectMock.mockResolvedValue({ data: runs, error: null });
+      cronJobAuditSelectMock.mockResolvedValue({ data: audits, error: null });
+      const res = createMockRes();
+      await handler({ method: "GET" } as any, res);
+      expect(res.statusCode).toBe(200);
+      const props = cronAuditEmailMock.mock.calls.at(-1)![0];
+      const rows = ids.map((_, i) => props.audits.find((r: any) =>
+        r.jobName === jobs[i].jobname && r.observationKind === "scheduled"));
+      return { rows, counts: res.body.counts, dispatches: res.body.scheduleInventory.forecastDispatches,
+        props, subject: resendSendMock.mock.calls.at(-1)![0].subject };
+    }
+
+    it.each([150, 59_999, 60_000, 120_000])("reports queued POSTs and no execution credit at +%i ms", async (delay) => {
+      const result = await report(ids.map((id) => run(id, delay)));
+      expect(result.counts).toMatchObject({ jobsOkLast: 0, jobsUnknownLast: 3, jobsMissingLast: 0 });
+      expect(result.subject).toContain("3 unknown");
+      expect(result.dispatches).toEqual(jobs.map((job) => ({
+        jobName: job.jobname, dispatchStatus: "queued", executionStatus: "unknown", dryRun: job.jobid === 397,
+      })));
+      for (const row of result.rows) {
+        expect(row).toMatchObject({ method: "POST", status: "unknown", dispatchStatus: "queued",
+          rowsAffected: null, rowsUpserted: null, durationMs: null, lastKnownSuccessDisplay: null });
+        expect(row.reason).toMatch(/queued.*unknown/i);
+        expect(row.reason).not.toMatch(/killed|1 row/i);
+      }
+      const { CronAuditEmail } = await vi.importActual<typeof import("components/CronReportEmail/CronAuditEmail")>("components/CronReportEmail/CronAuditEmail");
+      const html = renderToStaticMarkup(createElement(CronAuditEmail, result.props));
+      expect(html).toContain("3 unknown");
+      expect(html).toContain("dryRun=true");
+    });
+
+    it.each([150, 59_999, 60_000, 120_000])("fails the scheduled dispatch and leaves application execution unknown at +%i ms", async (delay) => {
+      const { counts, rows, subject, dispatches, props } = await report(ids.map((id) => run(id, delay, true)));
+      expect(counts).toMatchObject({ jobsOkLast: 0, jobsFailingLast: 3, jobsUnknownLast: 0, jobsMissingLast: 0, cronFailures: 3 });
+      expect(dispatches).toEqual(jobs.map((job) => ({
+        jobName: job.jobname, dispatchStatus: "failed", executionStatus: "unknown", dryRun: job.jobid === 397,
+      })));
+      expect(subject).toContain("3 of 3 due pg_cron jobs failed");
+      for (const row of rows) expect(row).toMatchObject({
+        status: "failure", dispatchStatus: "failed", reason: expect.stringContaining("dispatch failed"),
+      });
+      const { CronAuditEmail } = await vi.importActual<typeof import("components/CronReportEmail/CronAuditEmail")>("components/CronReportEmail/CronAuditEmail");
+      const html = renderToStaticMarkup(createElement(CronAuditEmail, props));
+      expect(html).toContain("3 of 3 failed");
+      expect(html).toContain("ERROR: dispatch failed");
+    });
+
+    it("keeps the original inclusive bound for daily and hourly scheduler evidence", async () => {
+      const inside = await report([run(394, 1_800_000), run(396, 1_800_000, true)]);
+      expect(inside.rows.map(r => r.dispatchStatus)).toEqual(["queued", "failed", "unknown"]);
+      const outside = await report([run(394, 1_800_001), run(396, 1_800_001, true)]);
+      expect(outside.counts).toMatchObject({ jobsMissingLast: 3, jobsFailingLast: 0, cronFailures: 1 });
+      expect(outside.dispatches).toEqual(jobs.map((job) => ({
+        jobName: job.jobname, dispatchStatus: "unknown", executionStatus: "unknown", dryRun: job.jobid === 397,
+      })));
+    });
+
+    it("keeps adjacent drain attempts separate and does not credit a tie or early start", async () => {
+      const adjacent = await report([run(397, -240_000, true, 10), run(397, 60_000), run(397, 300_000, true, 11)]);
+      expect(adjacent.rows[2]).toMatchObject({ status: "unknown", dispatchStatus: "queued" });
+      expect(adjacent.counts).toMatchObject({ jobsFailingLast: 0, cronFailures: 2 });
+      for (const offset of [-60_000, 150_000, 150_001]) {
+        expect((await report([run(397, offset)])).rows[2].dispatchStatus).toBe("unknown");
+      }
+    });
+
+    it("withholds queue credit for competing runs, preserving a known failure in either order", async () => {
+      const a = run(397, 0), b = run(397, 60_000, false, 91), f = run(397, 60_000, true, 92);
+      for (const records of [[a, b], [a, a]]) {
+        expect((await report(records)).rows[2]).toMatchObject({ status: "unknown", dispatchStatus: "unknown" });
+      }
+      for (const records of [[a, f], [f, a]]) {
+        expect((await report(records)).rows[2]).toMatchObject({ status: "failure", dispatchStatus: "failed" });
+      }
+    });
+
+    it("never binds a synthetic positive audit, even with exact-looking scheduler IDs", async () => {
+      const daily = run(394, 60_000);
+      const synthetic = { job_name: daily.jobname, run_time: "2026-12-19T10:01:02Z", status: "success",
+        details: { method: "POST", url: "/api/v1/player-forecasts/jobs/daily", statusCode: 200, jobid: 394, runid: daily.runid,
+          response: JSON.stringify({ success: true, scopes: 2, scheduleRevisions: 1, queued: 2 }) } };
+      const result = await report([daily], [synthetic]);
+      expect(result.counts).toMatchObject({ jobsOkLast: 0, auditSuccesses: 0 });
+      expect(result.rows[0]).toMatchObject({ status: "unknown", dispatchStatus: "queued", lastKnownSuccessDisplay: null });
+      expect((await report([run(394, 60_000, true)], [synthetic])).rows[0].status).toBe("failure");
+    });
+
+    it("requires a known run, exact command including mode, and a one-row acknowledgement", async () => {
+      const rows = [run(394, 0, false, -1), { ...run(396, 0), return_message: "0 rows" },
+        { ...run(397, 0), sql_text: jobs[2].command.replace("?dryRun=true", "") }];
+      const result = await report(rows);
+      expect(result.counts).toMatchObject({ jobsOkLast: 0, jobsUnknownLast: 3 });
+      expect(result.rows.map(r => r.dispatchStatus)).toEqual(["unknown", "unknown", "unknown"]);
+    });
+  });
+
   describe("BLSH native capture scheduler receipts", () => {
     const route = "/api/v1/db/blsh-native-capture";
     const jobs = [

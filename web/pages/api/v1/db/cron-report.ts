@@ -59,6 +59,13 @@ const SELF_AUDIT_WRITE_GRACE_MS = 5 * 60 * 1000;
 const MATCH_WINDOW_MS = 30 * 60 * 1000;
 const RECURRING_SLOT_GRACE_MS = 5 * 60 * 1000;
 const BLSH_NATIVE_CAPTURE_ROUTE = "/api/v1/db/blsh-native-capture";
+const FORECAST_ROUTES = new Map([
+  ["player-forecasts-daily-seed", "/api/v1/player-forecasts/jobs/daily"],
+  ["player-forecasts-settlement", "/api/v1/player-forecasts/jobs/settle"],
+  ["player-forecasts-queue-drain", "/api/v1/player-forecasts/jobs/drain?dryRun=true"],
+]);
+const FORECAST_PATHS = new Set(Array.from(FORECAST_ROUTES.values(), (route) => route.split("?")[0]));
+type DispatchStatus = "queued" | "failed" | "unknown";
 const MAX_UNSCHEDULED_ALERTS = 8;
 const ROUTE_AUDIT_MISSING_WARNING =
   "Cron submission was recorded, but no route audit payload was recorded; route execution is unverified.";
@@ -240,6 +247,7 @@ type ScheduledCronJob = {
 };
 
 type CronScheduleJsonEntry = {
+  command?: string;
   jobid?: number;
   jobname?: string;
   schedule?: string;
@@ -288,6 +296,7 @@ type AuditRow = {
 };
 
 type RunRow = {
+  runid: number | null;
   jobid: number | null;
   id: string;
   jobName: string;
@@ -307,6 +316,7 @@ type RunRow = {
 };
 
 type JobSummary = {
+  dispatchStatus?: DispatchStatus;
   jobKey: string;
   jobName: string;
   displayName: string;
@@ -346,6 +356,7 @@ type JobSummary = {
 };
 
 type RunDigest = {
+  dispatchStatus?: DispatchStatus;
   key: string;
   label: string;
   jobName: string;
@@ -1067,6 +1078,12 @@ function parseRowsAffectedFromReturnMessage(
   return null;
 }
 
+function forecastCommandRoute(command: unknown): string | null {
+  if (typeof command !== "string") return null;
+  const path = command.trim().match(/^select\s+fhfh_internal\.invoke_player_forecast_endpoint\s*\(\s*'([^']+)'\s*\)\s*;?$/i)?.[1];
+  return path && FORECAST_PATHS.has(path.split("?")[0]) ? path : null;
+}
+
 function parseCronInvocation(sqlText: string | null, scheduledAt?: string | null): {
   method: ScheduleMethod;
   url: string | null;
@@ -1076,6 +1093,9 @@ function parseCronInvocation(sqlText: string | null, scheduledAt?: string | null
   if (!sqlText) {
     return { method: "UNKNOWN", url: null, route: null, routePath: null };
   }
+
+  const forecastRoute = forecastCommandRoute(sqlText);
+  if (forecastRoute) return { method: "POST", url: forecastRoute, ...parseUrlPieces(forecastRoute) };
 
   const blshRoute = sqlText.trim().match(/^select\s+fhfh_internal\.invoke_blsh_endpoint\(\s*'([^']+)'\s*\)\s*;?$/i)?.[1];
   if (blshRoute === BLSH_NATIVE_CAPTURE_ROUTE) {
@@ -1217,8 +1237,9 @@ async function loadScheduledCronJobs(
     .map((entry, index) => {
       const name = String(entry.jobname ?? "").trim();
       const cronExpression = String(entry.schedule ?? "").trim();
+      const forecast = FORECAST_ROUTES.get(name);
       const entryRoute = typeof entry.route === "string" ? entry.route : null;
-      const entryUrl = typeof entry.url === "string" ? entry.url : entryRoute;
+      const entryUrl = forecast ?? (typeof entry.url === "string" ? entry.url : entryRoute);
       const literalInvocation = parseUrlPieces(entryUrl);
       const entryMethod =
         entry.method === "GET" ||
@@ -1248,11 +1269,11 @@ async function loadScheduledCronJobs(
         name,
         cronExpression,
         scheduleTimeDisplay: formatScheduleTime(cronExpression),
-        method: entryMethod ?? definition?.method ?? "UNKNOWN",
+        method: forecast ? "POST" as const : entryMethod ?? definition?.method ?? "UNKNOWN",
         url: resolvedUrl ?? definition?.url ?? null,
         route: entryInvocation.route ?? definition?.route ?? null,
         routePath: entryInvocation.routePath ?? definition?.routePath ?? null,
-        sqlText: definition?.sqlText ?? null,
+        sqlText: forecast ? entry.command ?? null : definition?.sqlText ?? null,
         expectedRunAt,
         sortOrder: index,
       };
@@ -1330,6 +1351,10 @@ function candidateMatchesSchedule(
     routePath: string | null;
   }
 ): boolean {
+  // Only scheduler rows carry the registration ID. Keep the normal time bounds
+  // for them, including late failures. Route audits cannot fill forecast slots.
+  const forecast = FORECAST_ROUTES.has(job.name);
+  if (forecast && (job.jobid == null || candidate.jobid !== job.jobid || candidate.jobName !== job.name)) return false;
   if (isBlshNativeCaptureSlot(job)) {
     // The shared route audit carries neither scheduler job ID. Match only a
     // scheduler receipt from the configured UTC minute for this job ID.
@@ -1358,7 +1383,7 @@ function candidateMatchesSchedule(
 
   const candidateMethod = candidate.method?.toUpperCase() ?? null;
   if (
-    job.method !== "SQL" &&
+    !forecast && job.method !== "SQL" &&
     candidateMethod &&
     candidateMethod !== "UNKNOWN" &&
     candidateMethod !== job.method &&
@@ -1421,16 +1446,22 @@ function latestRequiredRecurringSlot(job: ScheduledCronJob, since: Date, until: 
   return null;
 }
 
-function closestRecurringSlot(job: ScheduledCronJob, time: string, since: Date, until: Date): string | null {
+function closestRecurringSlot(job: ScheduledCronJob, time: string, since: Date, until: Date, requireUnique = false): string | null {
   const timeMs = Date.parse(time);
   let closest: number | null = null;
+  let tied = false;
   for (let minute = Math.ceil((timeMs - MATCH_WINDOW_MS) / 60_000); minute <= Math.floor((timeMs + MATCH_WINDOW_MS) / 60_000); minute++) {
     const slot = minute * 60_000;
     if (slot < since.getTime() || slot > until.getTime()) continue;
-    if (recurringSlotMatches(job, slot) &&
-        (closest == null || Math.abs(slot - timeMs) < Math.abs(closest - timeMs))) closest = slot;
+    if (!recurringSlotMatches(job, slot)) continue;
+    if (closest == null || Math.abs(slot - timeMs) < Math.abs(closest - timeMs)) {
+      closest = slot;
+      tied = false;
+    } else if (Math.abs(slot - timeMs) === Math.abs(closest - timeMs)) {
+      tied = true;
+    }
   }
-  return closest == null ? null : new Date(closest).toISOString();
+  return closest == null || (requireUnique && tied) ? null : new Date(closest).toISOString();
 }
 
 function assignObservations(jobs: ScheduledCronJob[], rows: Array<{
@@ -1461,11 +1492,31 @@ function assignObservations(jobs: ScheduledCronJob[], rows: Array<{
   const occupiedSlots = new Set<string>();
   for (const edge of edges) {
     const slotKey = `${edge.job.key}:${edge.slot}`;
-    if (assignments.has(edge.row.id) || occupiedSlots.has(slotKey)) continue;
+    // Retain competing forecast attempts in their own slot. A second run
+    // prevents queue credit, and its failure must remain visible.
+    if (assignments.has(edge.row.id) || (occupiedSlots.has(slotKey) && !FORECAST_ROUTES.has(edge.job.name))) continue;
     assignments.set(edge.row.id, edge.job.key);
     occupiedSlots.add(slotKey);
   }
   return assignments;
+}
+
+function forecastDispatchStatus(
+  job: ScheduledCronJob, current: RunRow[], slot: string | null, complete: boolean, since: Date, now: Date
+): DispatchStatus {
+  if (current.some((row) => row.status === "failure")) return "failed";
+  if (!complete || !slot || current.length !== 1) return "unknown";
+  const [row] = current;
+  const expected = FORECAST_ROUTES.get(job.name);
+  // scheduled_time is the actual start. Do not credit an early, equidistant,
+  // or competing observation, even if it matched for failure reporting.
+  if (!expected || !Number.isSafeInteger(job.jobid) || (job.jobid ?? 0) <= 0 ||
+      !Number.isSafeInteger(row.runid) || (row.runid ?? 0) <= 0 || row.status !== "success" ||
+      !/^1 row$/i.test(row.returnMessage?.trim() ?? "") ||
+      forecastCommandRoute(job.sqlText) !== expected || forecastCommandRoute(row.sqlText) !== expected ||
+      Date.parse(row.time) < Date.parse(slot) ||
+      (!job.expectedRunAt && closestRecurringSlot(job, row.time, since, now, true) !== slot)) return "unknown";
+  return "queued";
 }
 
 function statusSortValue(status: ReportJobStatus): number {
@@ -1667,7 +1718,7 @@ function compactUnscheduledRuns(runs: RunDigest[]): RunDigest[] {
 
 function collectMissingObservationWarnings(job: {
   jobName: string;
-  blshSchedulerOnly: boolean;
+  schedulerOnly: boolean;
   lastStatus: ReportJobStatus;
   runsCount: number;
   auditRunsCount: number;
@@ -1680,7 +1731,7 @@ function collectMissingObservationWarnings(job: {
   auditGapGraceStartedAt: string | null;
   observationTime: string;
 }): string[] {
-  if (job.blshSchedulerOnly) {
+  if (job.schedulerOnly) {
     return job.lastStatus === "missing" ? ["No cron or audit observation matched this scheduled slot."] : [];
   }
 
@@ -1867,6 +1918,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       detailsMessage: extractDetailsMessage(row.details),
       parsed: parseAuditDetails(row.details),
     };
+    // These handlers emit no trusted scheduler-to-application binding. Even
+    // matching-looking IDs in audit details cannot certify a terminal result.
+    if (FORECAST_ROUTES.has(auditRow.jobName) || FORECAST_PATHS.has(auditRow.parsed.routePath ?? "")) {
+      auditRow.status = auditRow.status === "failure" || (auditRow.parsed.statusCode ?? 0) >= 400
+        ? "failure" : "unknown";
+      auditRow.rowsAffected = null;
+      auditRow.parsed.rowsUpserted = null;
+    }
     return { ...auditRow, expectedWorkWarning: expectedWorkWarning(auditRow, seasonWindow, gameDataRoutes) };
   };
   const auditRows = audits.map(toAuditRow);
@@ -1950,7 +2009,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     const invocation = parseCronInvocation(
       (row.sql_text ?? null) as string | null, row.scheduled_time
     );
-    const timing = invocation.method === "SQL" ? buildSqlCronTimingObservation({
+    const forecast = FORECAST_ROUTES.has(row.jobname) || FORECAST_PATHS.has(invocation.routePath ?? "");
+    const timing = !forecast && invocation.method === "SQL" ? buildSqlCronTimingObservation({
       jobname: (row.jobname ?? null) as string | null,
       scheduled_time: (row.scheduled_time ?? null) as string | null,
       end_time: (row.end_time ?? null) as string | null,
@@ -1961,6 +2021,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return {
       id: `run:${row.runid}`,
       jobid: row.jobid ?? null,
+      runid: row.runid ?? null,
       jobName: String(row.jobname ?? ""),
       time: String(row.scheduled_time ?? ""),
       rawStatus: row.status,
@@ -1968,7 +2029,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       returnMessage: (row.return_message ?? null) as string | null,
       sqlText: (row.sql_text ?? null) as string | null,
       endTime: (row.end_time ?? null) as string | null,
-      rowsAffected: parseRowsAffectedFromReturnMessage(
+      rowsAffected: forecast ? null : parseRowsAffectedFromReturnMessage(
         (row.return_message ?? null) as string | null
       ),
       timing,
@@ -1995,7 +2056,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   const today = now.toISOString().slice(0, 10);
   const jobSummaries: JobSummary[] = scheduledJobs
     .map((job) => {
-      const blshSchedulerOnly = isBlshNativeCaptureSlot(job);
+      const forecast = FORECAST_ROUTES.has(job.name);
+      const schedulerOnly = forecast || isBlshNativeCaptureSlot(job);
       const assignedAudits = auditRows.filter((row) => auditAssignments.get(row.id) === job.key);
       // A planned continuation is resumed by extra calls to the same route; keep
       // those calls, including the one that completes the run, with this job.
@@ -2016,15 +2078,18 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       const currentRuns = job.expectedRunAt ? matchingRuns : matchingRuns.filter((row) =>
         closestRecurringSlot(job, row.time, sinceDate, now) === requiredSlot);
       const lastAudit = currentAudits[0] ?? null;
-      const lastRun = currentRuns[0] ?? null;
+      const dispatchStatus = forecast
+        ? forecastDispatchStatus(job, currentRuns, requiredSlot, runDataAvailable, sinceDate, now) : undefined;
+      const failedDispatch = dispatchStatus === "failed" ? currentRuns.find((row) => row.status === "failure") : null;
+      const lastRun = failedDispatch ?? currentRuns[0] ?? null;
       if (lastAudit) reportedAuditIds.add(lastAudit.id);
       if (lastRun) reportedRunIds.add(lastRun.id);
       const lastAuditTs = lastAudit ? Date.parse(lastAudit.time) : -Infinity;
       const lastRunTs = lastRun ? Date.parse(lastRun.time) : -Infinity;
       const preferAudit = lastAuditTs >= lastRunTs;
-      const blshSchedulerSucceeded = blshSchedulerOnly && lastRun?.status === "success";
+      const schedulerSucceeded = schedulerOnly && lastRun?.status === "success";
       const hasFullCoverageForMissing =
-        job.method === "SQL" || blshSchedulerOnly
+        job.method === "SQL" || schedulerOnly
           ? runDataAvailable
           : runDataAvailable && auditDataAvailable;
 
@@ -2037,7 +2102,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             ? (lastAudit?.status ?? "unknown")
             : (lastRun?.status ?? "unknown");
       const observedStatus: ObservedJobStatus =
-        blshSchedulerSucceeded ? "unknown"
+        schedulerSucceeded ? "unknown"
           : lastAudit && preferAudit ? classifyAuditStatus(lastAudit)
           : lastRun ? classifyCronStatus(lastRun) : rawLastStatus;
       // A SQL HTTP receipt proves submission only; partial reads cannot prove
@@ -2083,7 +2148,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             : null;
 
       const okCount24h =
-        blshSchedulerOnly || matchingAudits.length > 0
+        schedulerOnly || matchingAudits.length > 0
           ? matchingAudits.filter((row) => classifyAuditStatus(row) === "success").length
           : matchingRuns.filter((row) => row.status === "success").length;
       const skippedCount24h = matchingAudits.filter((row) => classifyAuditStatus(row) === "skipped").length;
@@ -2106,7 +2171,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       const failedRowSamples = lastAudit?.parsed.failedRowSamples ?? [];
       const route = job.route ?? job.sqlText;
       const routePath = job.routePath;
-      const lastKnownSuccessDisplay = blshSchedulerOnly ? null : findLastKnownSuccessDisplay(
+      const lastKnownSuccessDisplay = schedulerOnly ? null : findLastKnownSuccessDisplay(
         lastKnownSuccessMap,
         {
           jobName: job.name,
@@ -2141,7 +2206,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       const benchmarkAnnotations = getBenchmarkAnnotations(job.name);
       const missingObservationWarnings = collectMissingObservationWarnings({
         jobName: job.name,
-        blshSchedulerOnly,
+        schedulerOnly,
         lastStatus,
         runsCount: currentRuns.length,
         auditRunsCount: currentAudits.length,
@@ -2156,7 +2221,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       });
 
       const notes: string[] = [];
-      if (blshSchedulerSucceeded) {
+      if (forecast) {
+        if (job.route?.endsWith("?dryRun=true")) notes.push("Configured dry run (dryRun=true). No forecast publication established.");
+        if (dispatchStatus === "queued") notes.push("POST queued. Application outcome unknown.");
+        else if (lastStatus === "unknown") notes.push("Dispatch and application outcome unverified.");
+      } else if (schedulerSucceeded) {
         notes.push("Scheduler succeeded; application outcome unverified.");
       }
       if (lastAudit && classifyAuditStatus(lastAudit) === "skipped") {
@@ -2192,8 +2261,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         missingObservationWarnings.push(warning);
       }
       if (lastStatus === "missing") {
-        notes.push(blshSchedulerOnly ? "No scheduler record matched this slot." : "No cron or audit entry matched this scheduled slot.");
-        if (!blshSchedulerOnly && job.method !== "SQL") notes.push(KILLED_AT_LIMIT_WARNING);
+        notes.push(schedulerOnly ? "No scheduler record matched this slot." : "No cron or audit entry matched this scheduled slot.");
+        if (!schedulerOnly && job.method !== "SQL") notes.push(KILLED_AT_LIMIT_WARNING);
       }
       if (lastStatus === "disabled") {
         notes.push(
@@ -2252,6 +2321,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
 
       return {
         jobKey: job.key,
+        dispatchStatus,
         jobName: job.name,
         displayName: job.displayName,
         lastStatus,
@@ -2262,6 +2332,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           ? formatReportTime(requiredSlot)
           : job.scheduleTimeDisplay,
         lastRunDisplay:
+          forecast ? (lastRun ? formatReportTime(lastRun.time) : "—") :
           matchingAudits[0]?.time || matchingRuns[0]?.time
             ? formatReportTime(matchingAudits[0]?.time ?? matchingRuns[0]?.time ?? "")
             : "—",
@@ -2377,6 +2448,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     (job) =>
       ({
         key: job.jobKey,
+        dispatchStatus: job.dispatchStatus,
         label: job.route ?? job.displayName,
         jobName: job.displayName,
         status: job.lastStatus === "missing" ? "unknown" : job.lastStatus,
@@ -2720,7 +2792,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     countScope: "observed",
     scheduleInventory: { denominatorScope: "pg_cron entries enabled in repository inventory and due in this window; hosted activation separately reconciled",
       notDueJobs: notDueJobs.map((job) => ({ name: job.name, schedule: job.cronExpression })),
-      configuredVercelSchedules, vercelActivationVerified: false, edgeFunctionDispatches },
+      configuredVercelSchedules, vercelActivationVerified: false, edgeFunctionDispatches,
+      forecastDispatches: jobSummaries.filter((job) => job.dispatchStatus).map((job) => ({
+        // Scheduler evidence alone cannot establish an application outcome.
+        jobName: job.jobName, dispatchStatus: job.dispatchStatus, executionStatus: "unknown",
+        // dryRun describes repository configuration. The actual execution mode is unverified.
+        dryRun: job.route?.endsWith("?dryRun=true") ?? false,
+      })) },
     rowMetricScope: "Confirmed writes in latest scheduled receipts; partial coverage, never generic affected/attempted counts",
     totals: {
       auditRuns: auditSource.complete ? counts.auditRuns : null,
