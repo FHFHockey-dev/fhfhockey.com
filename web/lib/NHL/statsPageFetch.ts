@@ -310,38 +310,29 @@ export async function fetchStatsData(season?: Season): Promise<StatsPageData> {
     loadGoalies()
   ]);
 
-  if (skaterResult.error) {
+  // A failed skater read empties only the skater boards; the goalie boards
+  // still come from their own read below.
+  const skaterReadFailed = Boolean(skaterResult.error);
+  if (skaterReadFailed) {
     console.error("Error fetching skater stats:", skaterResult.error);
-    return {
-      goalieQualifier: await currentQualifier,
-      skaterSeasonLabel,
-      goalieSeasonLabel,
-      pointsLeaders: [],
-      goalsLeaders: [],
-      pppLeaders: [],
-      bshLeaders: [],
-      skaterLeadersByPosition: {},
-      goalieLeadersWins: [],
-      goalieLeadersSavePct: [],
-      goalieLeadersGAA: [],
-      goalieLeadersQS: []
-    };
   }
-  const skaters = skaterResult.skaters;
+  const skaters = skaterReadFailed ? [] : skaterResult.skaters;
 
   const { pointsLeaders, goalsLeaders, pppLeaders, bshLeaders } =
     buildSkaterLeaderboards(skaters);
   // Filter the full season dataset before taking each position's top five.
   // NHL player metadata uses L/R as well as LW/RW for wings.
-  const skaterLeadersByPosition = Object.fromEntries(
-    ["C", "LW", "RW", "D"].map((position) => [
-      position,
-      buildSkaterLeaderboards(skaters.filter((skater) => {
-        const code = skater.position?.trim().toUpperCase();
-        return (code === "L" ? "LW" : code === "R" ? "RW" : code) === position;
-      }))
-    ])
-  );
+  const skaterLeadersByPosition = skaterReadFailed
+    ? {}
+    : Object.fromEntries(
+        ["C", "LW", "RW", "D"].map((position) => [
+          position,
+          buildSkaterLeaderboards(skaters.filter((skater) => {
+            const code = skater.position?.trim().toUpperCase();
+            return (code === "L" ? "LW" : code === "R" ? "RW" : code) === position;
+          }))
+        ])
+      );
 
   const { goalieData, goalieError, goaliePlayersMap } = goalieResult;
   if (goalieError) {
