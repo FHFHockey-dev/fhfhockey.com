@@ -120,7 +120,7 @@ describe("lineup gap report", () => {
     const baseline = evaluatePlan(data, intent, "outcome", [], false);
     expect(baseline.legal).toBe(false);
     const [blocker] = lineupGapReport(data, intent, baseline).projectionBlockers;
-    expect(blocker).toEqual({ playerId: null, reason: expect.stringMatching(/^the no-move lineup fails a rule check \(.*Locked assignment for a on 2026-10-05 cannot be verified\./) });
+    expect(blocker).toEqual({ playerId: null, reason: expect.stringMatching(/^the no-move lineup fails a rule check \(.*Locked player a is not eligible for D#1 on 2026-10-05\./) });
     expect(blocker.reason).not.toContain("inputs are incomplete");
   });
 
