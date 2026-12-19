@@ -53,12 +53,12 @@ function goalieStatus(minimum: StreamingGoalieMinimum, chain: StreamingChain, ch
  * Ranked by the average of projected FPts and last-10 FPts/G over the games each player would start; totals show projections.
  * Days from today before `from` (the plan start) or after `through` (the range end) are listed greyed, unplanned.
  * `confirm` contains the relevant input questions beside the disabled reason. */
-const REVIEW_RULES = "Review League & Scoring.";
+const REVIEW_RULES = "Review Acquisitions.";
 
 export default function StreamingItinerary({ dropFacts, plan, dates, from, through, today, nameOf, teamOf, selectDisabled, confirm, onSelect, onReviewRules, defaultOpen = true, title = "Streaming plan", collapsible = true }: {
   plan: StreamingPlanWithAlternatives | undefined; dates: string[]; from?: string; through?: string; today: string; nameOf: (id: string) => string;
   teamOf: (id: string) => string | null; selectDisabled: string | null; confirm?: ReactNode; onSelect: (steps: PlanStep[]) => void;
-  /** Opens the League rules panel when the empty state asks for a rules review. */
+  /** Opens the Acquisitions tab when the empty state asks for an acquisition rules review (TJ 2026-12-19, #229). */
   onReviewRules?: () => void;
   /** The drop-safety facts for a dropped player: ownership, points and AGP he still adds (TJ 2026-11-23). */
   dropFacts?: (playerId: string) => string;
@@ -97,7 +97,7 @@ export default function StreamingItinerary({ dropFacts, plan, dates, from, throu
     const plain = plainPlanNote(reason);
     // The planner ends some reasons with a rules-review prompt; make it the action.
     if (onReviewRules && reason.endsWith(REVIEW_RULES)) {
-      return section(<p className={styles.note}>{plain ?? reason.slice(0, -REVIEW_RULES.length).trim()}{" "}<button type="button" className={styles.noteAction} onClick={onReviewRules}>Review League & Scoring</button></p>);
+      return section(<p className={styles.note}>{plain ?? reason.slice(0, -REVIEW_RULES.length).trim()}{" "}<button type="button" className={styles.noteAction} onClick={onReviewRules}>Review Acquisitions</button></p>);
     }
     return section(<p className={styles.note}>{plain ?? reason}</p>);
   }

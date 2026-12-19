@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.resetModules(); });
 
 const notes = [
-  "Add/drop plans need acquisition-effective timing. Review League & Scoring.",
+  "Add/drop plans need acquisition-effective timing. Review Acquisitions.",
   "Comparable conditional ability breaks schedule-capacity ties assuming participation; it does not establish projected totals or a start/sit recommendation.",
   "Beam width pruned feasible plans; search is incomplete.",
 ];
@@ -13,7 +13,7 @@ describe("PlanNotes", () => {
   it("maps known planner notes to plain lines and leaves unknown ones without a line", async () => {
     const { plainPlanNote } = await import("./PlanNotes");
     expect(plainPlanNote(notes[0])).toBe("Set when adds take effect in Acquisitions.");
-    expect(plainPlanNote("Streaming chains need acquisition timing and cost. Review League & Scoring.")).toBe("To plan pickups, set when adds take effect and adds used per pickup.");
+    expect(plainPlanNote("Streaming chains need acquisition timing and cost. Review Acquisitions.")).toBe("To plan pickups, set when adds take effect and adds used per pickup.");
     expect(plainPlanNote(notes[2])).toBeNull();
   });
 

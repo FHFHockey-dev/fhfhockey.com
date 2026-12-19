@@ -111,7 +111,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     ? required - baseline.goalie.projected : 0;
   if (rules.lineupMode !== "daily") { plan.limitations.push("Streaming chains need a daily lineup league."); return plan; }
   if (rules.acquisitionTiming === "unknown" || rules.acquisitionCost === null || rules.acquisitionCost <= 0) {
-    plan.limitations.push("Streaming chains need acquisition timing and cost. Review League & Scoring."); return plan;
+    plan.limitations.push("Streaming chains need acquisition timing and cost. Review Acquisitions."); return plan;
   }
   const today = localDate(asOf, zone);
   const dates: string[] = [];

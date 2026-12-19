@@ -3726,6 +3726,22 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(previous.disabled).toBe(true); expect(next.disabled).toBe(true);
   });
 
+  it("opens the Acquisitions tab from the streaming plan's review prompt (TJ 2026-12-19, #229)", async () => {
+    vi.stubGlobal("fetch", fetchMock);
+    const workspace = defaultWorkspace();
+    workspace.roster = [{ playerId: player.id, position: "bench" }]; workspace.manualPlayers = [player];
+    planningState.evaluate = (snapshot, intent) => ({ ...planRoster(snapshot, intent), streaming: { policyVersion: "rso-stream-v1", recommended: null,
+      limitations: ["Streaming chains need acquisition timing and cost. Review Acquisitions."], chains: [] } });
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    render(<RosterScheduleOptimizer />);
+    fireEvent.click(await screen.findByRole("button", { name: "Plan" }));
+    document.getElementById("rso-acquisition-rules")!.scrollIntoView = vi.fn();
+    fireEvent.click(await screen.findByRole("button", { name: "Review Acquisitions" }));
+    await waitFor(() => expect(document.getElementById("rso-setup-tab-acquisitions")!.getAttribute("aria-selected")).toBe("true"));
+    expect(document.getElementById("rso-setup-acquisitions")!.hidden).toBe(false);
+    expect(document.getElementById("rso-setup-body")!.hidden).toBe(false);
+  });
+
   it("asks only for missing manual lineup settings, preserves points, then explicitly selects a swap", async () => {
     vi.stubGlobal("fetch", fetchMock);
     const workspace = defaultWorkspace(), day = workspace.context.endDate;

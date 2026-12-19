@@ -179,7 +179,7 @@ describe("RSO daily beta: connected Yahoo acceptance packet", () => {
       expect(Object.keys(snapshot.evidence)).not.toContain("rules");
       // Planning against provider rules alone discloses the gap and refuses acquisitions instead of assuming timing.
       const result = planRoster(snapshot, intent(), { maxSteps: 1, maxCandidates: 2, maxEvaluations: 40 });
-      expect(result.search.limitations).toContain("Add/drop plans need acquisition-effective timing. Review League & Scoring.");
+      expect(result.search.limitations).toContain("Add/drop plans need acquisition-effective timing. Review Acquisitions.");
       expect(result.alternatives.every(plan => plan.steps.length === 0)).toBe(true);
       expect(evaluatePlan(snapshot, intent(), "agp", [add("x", "fa1")]).legal).toBe(false);
     });
