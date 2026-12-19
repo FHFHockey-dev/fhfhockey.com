@@ -31,6 +31,24 @@ function unwrapProxyPayload(payload: any, context: string): any {
   return payload;
 }
 
+// NHL accepts only its canonical filter (probes 2026-12-17, forge-rso/f46-goalie-400): one game type first,
+// then the season as a <= / >= range, with the games-played fact filter. A seasonId equality is refused
+// ("Unsupported request (SEASON)"). The order and encoding follow probe get11 (200), minus its franchise clause.
+export function goalieGamePageUrl(seasonId: number, start: number): string {
+  const params: Array<[string, string]> = [
+    ["isAggregate", "false"],
+    ["isGame", "true"],
+    ["sort", '[{"property":"gameDate","direction":"ASC"},{"property":"playerId","direction":"ASC"}]'],
+    ["start", String(start)],
+    ["limit", String(GOALIE_GAME_PAGE_SIZE)],
+    ["factCayenneExp", "gamesPlayed>=1"],
+    ["cayenneExp", `gameTypeId=2 and seasonId<=${seasonId} and seasonId>=${seasonId}`]
+  ];
+  return `https://api.nhle.com/stats/rest/en/goalie/summary?${params
+    .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
+    .join("&")}`;
+}
+
 const sleep = (ms: number) =>
   new Promise((resolve) => {
     setTimeout(resolve, ms);
@@ -206,17 +224,7 @@ const GoalieShareChart: React.FC = () => {
   // parallel batches.
   const fetchGoalieGames = useCallback(async (seasonId: number): Promise<void> => {
     const context = "Goalie game request failed";
-    const pageUrl = (start: number) => {
-      const params = new URLSearchParams({
-        isAggregate: "false",
-        isGame: "true",
-        start: String(start),
-        limit: String(GOALIE_GAME_PAGE_SIZE),
-        sort: '[{"property":"gameDate","direction":"ASC"},{"property":"gameId","direction":"ASC"},{"property":"playerId","direction":"ASC"}]',
-        cayenneExp: `seasonId=${seasonId} and gameTypeId=2`
-      });
-      return `https://api.nhle.com/stats/rest/en/goalie/summary?${params.toString()}`;
-    };
+    const pageUrl = (start: number) => goalieGamePageUrl(seasonId, start);
     const readPage = async (start: number): Promise<{ rows: GoalieGameRow[]; total: number }> => {
       const response = await fetchJsonWithRetry(pageUrl(start), context);
       const payload = unwrapProxyPayload(response, context);
