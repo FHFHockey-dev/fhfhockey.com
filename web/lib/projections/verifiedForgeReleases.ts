@@ -355,6 +355,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "Front Office planning changes the RSO current planning read. The exact release verifier cleared all 245 producer modules.",
   },
+  {
+    closureSha256: "120f84bc5df7ef5c1a26a199f9289fff0692f91cb55e741a587c88b621dcaea0",
+    commit: "0ffad9a2da7f125b60dca1e9902fb04cf57d506c",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/0ffad9a2da7f125b60dca1e9902fb04cf57d506c.json",
+    receiptSha256: "9b8f83a1c019441be2abe80833e9f73090e1dc1c7d2832d910ef19e1d9661ca6",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "Goalie priors and the WGO jobs ask NHL in its canonical stats filter form, failed NHL reads fail loudly (the 2026-12-17 refusals), and RSO opens on the current week. The exact release verifier cleared all 245 producer modules.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
