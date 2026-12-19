@@ -73,7 +73,8 @@ async function open(page: Page, state: State, width: number, height: number) {
   await page.waitForTimeout(1500);
   // clean: answer the manual-league confirmations through the page itself (local workspace only), so no gate remains.
   if (state === "clean") for (let round = 0; round < 4; round++) {
-    const confirm = page.getByRole("button", { name: /^Confirm / }).first();
+    // The Confirm buttons sit in a Planner Setup panel that may be hidden; click them through the DOM.
+    const confirm = page.locator("button").filter({ hasText: /^Confirm / }).first();
     if (!await confirm.count()) break;
     await confirm.evaluate(node => (node as HTMLButtonElement).click());
     await page.waitForTimeout(800);

@@ -1231,3 +1231,5 @@ details.alternative .candidateRow button { width: auto; }
 .setupQuestions > div { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xxs v.$space-sm; margin: 0 0 v.$space-xs; padding: v.$space-xs v.$space-sm; border-left: 4px solid v.$warning-color; border-radius: v.$radius-xs s.$radius-small s.$radius-small v.$radius-xs; background: color-mix(in srgb, #{v.$warning-color} 10%, transparent); color: s.$ink; line-height: 1.35; }
 .setupQuestions > div > span { flex: 1 1 220px; min-width: 0; }
 .setupQuestions button { min-height: 26px; padding: v.$space-xxs v.$space-sm; font-size: s.$text-sm; white-space: nowrap; }
+.setupRuleRoot:focus { outline: none; }
+.setupRuleRoot:focus-visible { @include s.focus-ring(1px); }
