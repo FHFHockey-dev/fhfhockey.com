@@ -13,6 +13,10 @@ import {
 } from "components/GoaliePage/goalieCalculations";
 import { parseMinimumGamesPlayedInput } from "components/Variance/varianceFilters";
 import {
+  buildGoalieSeasonWeekOptions,
+  parseSeasonLastDay,
+} from "components/Variance/goalieSeasonWeeks";
+import {
   GOALIE_ADVANCED_STRENGTH_OPTIONS,
   GOALIE_VALUE_TIER_DEFAULT_MIN_STARTS,
   applyGoalieValueTiers,
@@ -21,14 +25,7 @@ import {
 } from "components/GoaliePage/goalieMetrics";
 
 import styles from "styles/Goalies.module.scss";
-import {
-  parseISO,
-  eachWeekOfInterval,
-  endOfWeek,
-  addDays,
-  format,
-  startOfWeek,
-} from "date-fns";
+import { parseISO, format } from "date-fns";
 
 const statColumns = [
   { label: "GP", value: "gamesPlayed" },
@@ -498,43 +495,22 @@ const GoalieTrends = () => {
         ).then((res) => res.json());
         let seasonData = response.data[0];
         let seasonStart = parseISO(seasonData.startDate);
-        let seasonEnd = parseISO(seasonData.regularSeasonEndDate);
+        let seasonEnd = parseSeasonLastDay(seasonData.regularSeasonEndDate);
         const today = new Date();
 
         if (today < seasonStart) {
           seasonData = response.data[1];
           seasonStart = parseISO(seasonData.startDate);
-          seasonEnd = parseISO(seasonData.regularSeasonEndDate);
+          seasonEnd = parseSeasonLastDay(seasonData.regularSeasonEndDate);
         }
 
         setSeason({ start: seasonStart, end: seasonEnd });
         setSeasonId(seasonData.id);
 
-        const firstSunday = endOfWeek(seasonStart, { weekStartsOn: 1 });
-        const firstWeek = {
-          start: seasonStart,
-          end: firstSunday,
-        };
+        const weekOptions = buildGoalieSeasonWeekOptions(seasonStart, seasonEnd);
+        const allWeeks = weekOptions.map((week) => week.value);
 
-        const remainingWeeks = eachWeekOfInterval({
-          start: addDays(firstSunday, 7),
-          end: seasonEnd,
-        }).map((weekStart) => ({
-          start: startOfWeek(weekStart, { weekStartsOn: 1 }),
-          end: endOfWeek(weekStart, { weekStartsOn: 1 }),
-        }));
-
-        const allWeeks = [firstWeek, ...remainingWeeks];
-
-        setWeeks(
-          allWeeks.map((week, index) => ({
-            label: `Week ${index + 1} || ${format(
-              week.start,
-              "MM/dd/yyyy",
-            )} - ${format(week.end, "MM/dd/yyyy")}`,
-            value: week,
-          })),
-        );
+        setWeeks(weekOptions);
         setSelectedWeek(allWeeks[0]);
         setSelectedRange({ start: 0, end: allWeeks.length - 1 });
         setAdvancedMetricsWindow(
