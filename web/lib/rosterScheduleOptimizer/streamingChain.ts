@@ -381,6 +381,13 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   const categoryLeague = rules.scoring.mode === "categories";
   const ratioTradeoff = (chain: StreamingChain) => categoryLeague && ratioCategoriesWorse(snapshot, chain.evaluation, baseline).length > 0;
   const chainBetter = (a: StreamingChain, b: StreamingChain) => ratioTradeoff(a) !== ratioTradeoff(b) ? !ratioTradeoff(a) : chainOrder(objectiveBetter)(a, b);
+  // Dec 19 audit R1: a chain is offered for a goal only when it beats holding (the optimized no-move lineup, same week,
+  // rules and objective). Most starts: more active games. Best projected points: a known net points gain, or equal points
+  // (within 1e-9) with more active games; an unknown net never supports a points chain (decision 49). A full tie goes to
+  // holding. Meeting a goalie minimum the roster misses stays the explicit exception.
+  const winsGoal = (chain: StreamingChain) => need > 0 && meets(chain) || (pointsFirst
+    ? chain.netPoints !== null && (chain.netPoints > 1e-9 || chain.netPoints >= -1e-9 && chain.netGames > 0)
+    : chain.netGames > 0);
   const certifyAll = (proposals: SpotPlan[][]) => {
     const seen = new Set<string>();
     return proposals.flatMap(spots => {
@@ -425,20 +432,21 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     if (bestPair) pairs.push(bestPair.spots);
   }
   const twos = certifyAll(pairs);
-  const one = top(ones, chainBetter), two = top(twos, chainBetter);
+  const one = top(ones.filter(winsGoal), chainBetter), two = top(twos.filter(winsGoal), chainBetter);
   // A two-spot split is suggested only when it ranks above the one-spot chain; the one-spot chain is always offered.
   if (one && two && chainBetter(two, one)) { plan.recommended = 2; plan.chains = [two, one]; }
   else if (one) { plan.recommended = 1; plan.chains = [one]; }
   else if (two) { plan.recommended = 2; plan.chains = [two]; }
   if (skipped) plan.limitations.push("Streaming search reached its work or time limit; some drop candidates were not tried.");
-  if (!plan.chains.length) plan.limitations.push("No streaming chain adds active games over holding the roster.");
+  if (!plan.chains.length) plan.limitations.push(pointsFirst ? "No streaming chain adds projected points over holding the roster."
+    : "No streaming chain adds active games over holding the roster.");
   // Meeting the minimum is never traded silently: the best chain that misses it is offered beside the one that meets it.
-  const unconstrained = top([...ones, ...twos], objectiveBetter);
+  const unconstrained = top([...ones, ...twos].filter(winsGoal), objectiveBetter);
   if (targeted && unconstrained && !meets(unconstrained) && plan.chains.length && meets(plan.chains[0]) && !plan.chains.includes(unconstrained)) plan.chains.push(unconstrained);
   // A chain that loses to one with a different first drop stays as that drop's alternative (searched drops only).
   const initialDrops = (chain: StreamingChain) => chain.legs.filter(leg => !leg.step.dependsOn.length).map(leg => leg.dropPlayerId).sort().join("|");
   const offered = new Set(plan.chains.map(initialDrops)), byDrop = new Map<string, StreamingChain>();
-  for (const chain of [...ones, ...twos]) {
+  for (const chain of [...ones, ...twos].filter(winsGoal)) {
     const key = initialDrops(chain), best = byDrop.get(key);
     if (!offered.has(key) && (!best || chainBetter(chain, best))) byDrop.set(key, chain);
   }
@@ -446,7 +454,8 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   const goal: StreamingGoal = pointsFirst ? "points" : "games", otherGoal: StreamingGoal = pointsFirst ? "games" : "points";
   const kept = ranked.slice(0, ALTERNATIVE_DROPS).map(([, chain]) => chain);
   // The other goal's best different-drop chain is never cut by the cap (VORP S4): it joins when no kept one starts with its drop.
-  const otherBest = top([...ones, ...twos].filter(chain => !offered.has(initialDrops(chain))), chainOrder(objectiveOrder(!pointsFirst)));
+  // Offered only beside a suggestion: with none, the itinerary would show it first, as if it beat holding.
+  const otherBest = plan.chains.length ? top([...ones, ...twos].filter(chain => !offered.has(initialDrops(chain))), chainOrder(objectiveOrder(!pointsFirst))) : null;
   plan.alternatives = kept.map(chain => ({ ...chain, wins: chain === otherBest ? [goal, otherGoal] : [goal] }));
   if (otherBest && !kept.some(chain => initialDrops(chain) === initialDrops(otherBest))) plan.alternatives.push({ ...otherBest, wins: [otherGoal] });
   plan.alternativesTruncated = ranked.length - plan.alternatives.length;

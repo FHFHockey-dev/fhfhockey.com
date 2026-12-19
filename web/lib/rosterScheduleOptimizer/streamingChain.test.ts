@@ -641,7 +641,9 @@ describe("streaming alternatives cover both goals (VORP S4)", () => {
     const plan = planRoster(week(more, { remaining: 1, slots: { C: 1, D: 6, BN: 0 } }), { ...intent(), objective: "outcome" }).streaming as StreamingPlanWithAlternatives;
     expect(plan.chains.map(first)).toEqual(["dF"]);
     expect(plan.alternatives!.map(chain => [first(chain), chain.wins])).toEqual([["dE", ["points"]], ["dA", ["points", "games"]], ["dD", ["points"]]]);
-    expect(plan.alternativesTruncated).toBe(2);
+    // dG's chain (+3 games, -0.1 points) loses to holding under Best projected points, so it is not a hidden alternative
+    // either (Dec 19 audit R1); before, it was counted here as the second truncated chain.
+    expect(plan.alternativesTruncated).toBe(1);
   });
 });
 
@@ -673,5 +675,42 @@ describe("Out free agents (TJ, 2026-11-16)", () => {
     const plan = legSummary(crowded("DTD")) as StreamingPlanWithAlternatives;
     expect(plan.chains[0].legs[0].playerId).toMatch(/^out/);
     expect(plan.chains[0].netGames).toBe(7);
+  });
+});
+
+/** Dec 19 audit R1 (TJ, Chef ticket 2026-12-19): the suggested stream must beat holding (the optimized no-move lineup)
+ * under the selected goal. One C slot, no bench, one add: "drop" plays Wednesday, "a" plays the days listed. */
+describe("streaming chains must beat holding the roster", () => {
+  const holdOrStream = (dropPoints: number, days: number[], perGame: number, objective: "agp" | "outcome") =>
+    planRoster(week([{ id: "drop", team: "DRP", days: [2], perGame: dropPoints, rostered: true }, { id: "a", team: "AAA", days, perGame }],
+      { remaining: 1, slots: { C: 1, BN: 0 } }), { ...intent(), objective }).streaming as StreamingPlanWithAlternatives;
+
+  it("offers no points chain that loses to holding, while Most starts keeps the extra games as its own tradeoff", () => {
+    // Hold 10 on Wednesday, or buy 1 a game Monday to Wednesday: +2 AGP and -7 projected points.
+    const points = holdOrStream(10, [0, 1, 2], 1, "outcome");
+    expect(points.chains).toEqual([]);
+    expect(points.alternatives).toEqual([]);
+    expect(points.limitations).toContain("No streaming chain adds projected points over holding the roster.");
+    const starts = holdOrStream(10, [0, 1, 2], 1, "agp");
+    expect(starts.chains[0].legs.map(leg => leg.playerId)).toEqual(["a"]);
+    expect(starts.chains[0].netGames).toBe(2);
+    expect(starts.chains[0].netPoints).toBeCloseTo(-7);
+  });
+
+  it("still suggests a chain that adds points over holding", () => {
+    const points = holdOrStream(1, [0, 1, 2], 1, "outcome");
+    expect(points.chains[0].legs.map(leg => leg.playerId)).toEqual(["a"]);
+    expect(points.chains[0].netGames).toBe(2);
+    expect(points.chains[0].netPoints).toBeCloseTo(2);
+  });
+
+  it("breaks a points tie on active games, and a full tie goes to holding", () => {
+    // Tie rule: equal points (within 1e-9) need more active games; equal points and games keep the roster.
+    const moreGames = holdOrStream(2, [0, 2], 1, "outcome");
+    expect(moreGames.chains[0].netGames).toBe(1);
+    expect(moreGames.chains[0].netPoints).toBeCloseTo(0);
+    const fullTie = holdOrStream(2, [2], 2, "outcome");
+    expect(fullTie.chains).toEqual([]);
+    expect(fullTie.limitations).toContain("No streaming chain adds projected points over holding the roster.");
   });
 });

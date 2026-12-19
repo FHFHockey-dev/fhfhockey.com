@@ -5,6 +5,7 @@ import { requireApiUser } from "lib/api/requireApiUser";
 import { loadInSeasonAccess, requireInSeasonCapability } from "lib/in-season/server";
 import { contextSchema, saveWorkspaceSchema, WORKSPACE_SAVE_BYTE_BUDGET, WORKSPACE_TRANSPORT_BYTE_BUDGET, workspaceQuerySchema } from "lib/in-season/workspaceSchema";
 import { isDraftProOwner } from "lib/draft-pro/ownerAccess";
+import { lineupLockProblem } from "lib/rosterScheduleOptimizer/lineupLocks";
 import { preservationJson, validatePreservation, workspaceContextKey, type WorkspacePreservation } from "lib/rosterScheduleOptimizer/workspace";
 import { jsonUtf8Bytes, packPlanningSnapshots, unpackPlanningSnapshots } from "lib/rosterScheduleData/bridgeForecastWire";
 import serviceRoleClient from "lib/supabase/server";
@@ -28,6 +29,23 @@ const preservationReceipts = new Map<string, PreservationReceipt>();
 const hash = (value: unknown) => createHash("sha256").update(preservationJson(value)).digest("hex");
 const payload = (row: any) => preservationJson(row ? { workspace: row.workspace, snapshot: row.snapshot } : null);
 
+// Validate new writes only. Historical rows and sealed backups must still be readable and restorable.
+const workspaceWriteSchema = saveWorkspaceSchema.transform((value, ctx) => {
+  // Resolve dates only after the underlying schema has accepted the dates and time zone.
+  const { workspace, snapshot } = value;
+  // Saved manager choices and the effective provider lineup are separate lock sets.
+  if (workspace.lockedAssignments?.length) {
+    const players = [...(snapshot?.players ?? []), ...workspace.manualPlayers];
+    const problem = lineupLockProblem(workspace, new Map(players.map(player => [player.id, player])));
+    if (problem) ctx.addIssue({ code: "custom", path: ["workspace", "lockedAssignments"], message: problem });
+  }
+  if (snapshot?.lockedAssignments.length) {
+    const problem = lineupLockProblem(snapshot, new Map(snapshot.players.map(player => [player.id, player])));
+    if (problem) ctx.addIssue({ code: "custom", path: ["snapshot", "lockedAssignments"], message: problem });
+  }
+  return value;
+});
+
 async function preserve(req: NextApiRequest, res: NextApiResponse, userId: string) {
   const db = serviceRoleClient as any;
   // Do not use entitlement loaders or grant helpers here, including on a failed owner check.
@@ -36,7 +54,7 @@ async function preserve(req: NextApiRequest, res: NextApiResponse, userId: strin
   const mode = req.query.preservation;
   if (req.method === "PUT" && mode !== "restore" && mode !== "write" || req.method === "GET" && !["read", "seal", "verify", "ack", "local_ack", "release"].includes(String(mode))) return fail(res, 400, "invalid_preservation", "Unsupported preservation operation.");
   const restored = mode === "restore" ? z.object({ backup: z.any(), expectedVersion: z.number().int().positive() }).strict().parse(req.body) : null;
-  const saved = mode === "write" ? saveWorkspaceSchema.parse(req.body) : null;
+  const saved = mode === "write" ? workspaceWriteSchema.parse(req.body) : null;
   const rawContext = restored?.backup?.workspace?.context ?? saved?.workspace.context ?? { ...req.query, seasonId: Number(req.query.seasonId) };
   const context = contextSchema.parse(Object.fromEntries(["provider", "seasonId", "leagueId", "teamId", "startDate", "endDate", "timeZone", "asOf"].map(key => [key, rawContext[key]])));
   if (context.provider !== "yahoo") return fail(res, 409, "owned_team_required", "Preservation requires the selected owned Yahoo team.");
@@ -141,7 +159,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       if (error) throw error;
       return ok(res, { data: output(data) });
     }
-    const parsed = saveWorkspaceSchema.parse(req.body);
+    const parsed = workspaceWriteSchema.parse(req.body);
     const { provider, seasonId, leagueId, teamId, startDate, endDate } = parsed.workspace.context;
     const context = workspaceQuerySchema.parse({ provider, seasonId, leagueId, teamId, startDate, endDate });
     requireInSeasonCapability(await loadInSeasonAccess(user.id), "rso_account_save");

@@ -74,6 +74,88 @@ function snapshot(): PlanningSnapshot {
 }
 
 describe("planning engine", () => {
+  function setR2Window(data: PlanningSnapshot, mode: "daily" | "weekly") {
+    data.rules.lineupMode = mode;
+    data.rules.lineupPeriods = [{ id: "w", start: "2026-10-05T00:00:00Z", end: "2026-10-12T00:00:00Z", lockAt: "2026-10-05T00:00:00Z" }];
+  }
+  it.each([
+    ["daily", ["C"], ["C#1", "UTIL#1"], false],
+    ["daily", ["C"], ["C#1", null], false],
+    ["daily", ["C"], ["C#1", "C#1"], true],
+    ["weekly", ["LW"], ["C#1"], false],
+    ["weekly", ["LW"], ["LW#2"], false],
+    ["daily", ["C", "LW"], ["C#1"], true],
+    ["weekly", ["C", "LW"], ["LW#1"], true],
+  ] as const)("R2 checks %s eligibility %j and locks %j", (mode, positions, slots, valid) => {
+    const data = snapshot();
+    setR2Window(data, mode);
+    data.rules.rosterSlots = { C: 1, LW: 1, UTIL: 1 };
+    data.roster = [data.roster[0]];
+    data.players[0].eligiblePositions = [...positions];
+    data.games = data.games.filter(g => g.id === "A0");
+    data.forecasts = [issuedForecast(data, "a", "A0")];
+    data.lockedAssignments = slots.map(slotId => ({ date: data.context.startDate, playerId: "a", slotId, source: "provider" }));
+    for (const result of [evaluatePlan(data, intent, "outcome", [], false), planRoster(data, intent, { maxSteps: 0 }).baseline]) {
+      expect(result).toMatchObject({ legal: valid, comparisonEligible: valid, recommendation: { eligible: valid } });
+      if (valid) {
+        expect(result.activeGames).toBe(1);
+        expect(result.assignments).toEqual([expect.objectContaining({ playerId: "a", gameId: "A0", slotId: slots[0] })]);
+      } else {
+        expect(result).toMatchObject({ activeGames: 0, assignments: [], projectedValue: null, knownComparison: null });
+      }
+    }
+  });
+  it.each(["daily", "weekly"] as const)("R2 %s enforces slot ownership across the lineup window", mode => {
+    const data = snapshot();
+    setR2Window(data, mode);
+    data.lockedAssignments = [{ date: data.context.startDate, playerId: "a", slotId: "C#1" },
+      { date: data.context.endDate, playerId: "b", slotId: "C#1" }];
+    const result = evaluatePlan(data, intent, "outcome", [], false);
+    expect(result).toMatchObject(mode === "daily" ? { legal: true, activeGames: 2 } : { legal: false, assignments: [], projectedValue: null });
+    data.lockedAssignments[1].date = data.context.startDate;
+    expect(evaluatePlan(data, intent, "outcome", [], false)).toMatchObject({ legal: false, assignments: [], projectedValue: null });
+  });
+  it.each(["daily", "weekly"] as const)("R2 %s category refinement respects a slot held without a game", mode => {
+    const data = snapshot();
+    setR2Window(data, mode);
+    data.rules.scoring = { mode: "categories", weights: {}, categories: [{ key: "pts", direction: "higher" }] };
+    data.opponent = { roster: [], realized: { pts: 0 }, remaining: { pts: 1 } };
+    // A named identity gap holds a daily seat. A weekly lock also holds when its date has no games.
+    if (mode === "daily") Object.assign(data.players[0], { identityGap: true, nhlId: null, nhlTeamId: undefined, teamAbbreviation: null });
+    data.games = data.games.filter(game => game.id === (mode === "daily" ? "B0" : "B1"));
+    data.forecasts = [issuedForecast(data, "b", data.games[0].id)];
+    data.lockedAssignments = [{ date: data.context.startDate, playerId: "a", slotId: "C#1", source: "provider" }];
+    expect(evaluatePlan(data, intent, "outcome", [], false)).toMatchObject({ legal: true, activeGames: 0, assignments: [] });
+    data.lockedAssignments = [];
+    expect(evaluatePlan(data, intent, "outcome", [], false)).toMatchObject({ legal: true, activeGames: 1 });
+  });
+  it.each(["daily", "weekly"] as const)("R2 %s counts a repeated team-game once and preserves its opponent and distinct games", mode => {
+    const data = snapshot();
+    setR2Window(data, mode);
+    data.rules.rosterSlots = { C: 1, UTIL: 2 };
+    data.games = data.games.filter(g => g.teamAbbreviation !== "C");
+    const [home, away] = data.games;
+    home.opponent = "B";
+    Object.assign(away, { id: home.id, home: false, opponent: "A", scheduleRevision: home.scheduleRevision });
+    data.forecasts = data.games.map(game => issuedForecast(data, game.teamAbbreviation.toLowerCase(), game.id));
+    for (const repeat of [false, true]) {
+      if (repeat) data.games.push({ ...home });
+      const result = evaluatePlan(data, intent, "outcome", [], false);
+      expect(result).toMatchObject({ legal: true, activeGames: 4, scheduledGames: 4, benchGames: 0, projectedValue: 6 });
+      expect(result.assignments.map(r => [r.playerId, r.gameId]).sort()).toEqual([["a", "A0"], ["a", "A1"], ["b", "A0"], ["b", "B1"]]);
+    }
+  });
+  it("R2 a repeated game cannot win weekly slot selection", () => {
+    const data = snapshot();
+    setR2Window(data, "weekly");
+    data.games = data.games.filter(g => ["A0", "B0"].includes(g.id));
+    data.forecasts = [issuedForecast(data, "a", "A0", { stats: { pts: 1.5 } }), issuedForecast(data, "b", "B0")];
+    for (const repeat of [false, true]) {
+      if (repeat) data.games.push({ ...data.games[0] });
+      expect(evaluatePlan(data, intent, "outcome", [], false)).toMatchObject({ legal: true, projectedValue: 2, activeGames: 1,
+        assignments: [expect.objectContaining({ playerId: "b", gameId: "B0" })] });
+    }
+  });
   describe("hypothetical schedule-only full-roster swaps", () => {
     function scheduleOnlySwap() {
       const data = snapshot();

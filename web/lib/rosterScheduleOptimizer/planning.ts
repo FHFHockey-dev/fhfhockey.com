@@ -6,6 +6,7 @@ import { summarizeContributionCoverage, type ResolvedContribution } from "../pla
 import { lineupPeriodAtDate, localDate, nextLocalMidnight, zonedMidnight } from "./planningDates";
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
 import { expandActiveSlots } from "./slots";
+import { lineupLockProblem } from "./lineupLocks";
 import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, type BenchEvaluationBudget } from "./benchDecisions";
 import { comparablePointsDelta, ratioCategoriesWorse } from "./pointsComparison";
@@ -30,6 +31,16 @@ function conflictFingerprint(value: unknown): string {
   return (hash >>> 0).toString(36);
 }
 export function sanitizeForecastInputs<T extends ContributionPlanningSnapshot>(snapshot: T): T {
+  // A schedule has one row per side. Only identical rows repeat an opportunity.
+  const seenGames = new Set<string>();
+  const games = snapshot.games.filter(game => {
+    const key = JSON.stringify([game.id, game.teamAbbreviation, game.date, game.startsAt, game.scheduleRevision,
+      game.opponent, game.home, game.status]);
+    if (seenGames.has(key)) return false;
+    seenGames.add(key);
+    return true;
+  });
+  if (games.length !== snapshot.games.length) snapshot = { ...snapshot, games };
   const groups = new Map<string, GameForecast[]>();
   for (const forecast of snapshot.forecasts) {
     const key = `${forecast.playerId}:${forecast.gameId}`;
@@ -520,22 +531,26 @@ function competitorCoverage(snapshot: PlanningSnapshot, playsByDate: Map<string,
   }
   return { requiredCount, assignmentEligibleCount, totalsEligibleCount, comparisonEligibleCount, exclusions };
 }
-function assign(snapshot: PlanningSnapshot, intent: PlanIntent, objective: PlanningObjective, plays: Play[], date: string, locked: Array<{ playerId: string; slotId: string | null }>, limitations: Set<string>, applicability: Applicability, unresolved: CoverageIssue[], allowNoGameLocks = false, forcePlayerId?: string): PlanningAssignment[] {
+function assign(snapshot: PlanningSnapshot, intent: PlanIntent, objective: PlanningObjective, plays: Play[], date: string, locked: Array<{ playerId: string; slotId: string | null }>, limitations: Set<string>, applicability: Applicability, unresolved: CoverageIssue[], weeklyReservations?: Map<string, string>, forcePlayerId?: string): PlanningAssignment[] {
   const expanded = expandActiveSlots(snapshot.rules.rosterSlots).activeSlots;
   const slots = [...expanded];
   const output: PlanningAssignment[] = [];
   const benchLocked = new Set(locked.filter(lock => lock.slotId === null).map(lock => lock.playerId));
   for (const lock of locked) {
-    if (lock.slotId === null) continue;
+    if (lock.slotId === null || benchLocked.has(lock.playerId) || output.some(row => row.playerId === lock.playerId)) continue;
     const play = plays.find(item => item.player.id === lock.playerId);
     const slotIndex = slots.findIndex(slot => slot.id === lock.slotId);
     const slotType = expanded.find(slot => slot.id === lock.slotId)?.type;
     const player = play?.player ?? snapshot.players.find(item => item.id === lock.playerId);
     // A named identity gap (ticket 2a) has no known games, but a slot Yahoo locked for him stays his: no one else takes it.
-    if ((!play && !allowNoGameLocks && !player?.identityGap) || slotIndex < 0 || !slotType || !player || !canEligibilityOccupySlot(normalizeEligibility(player.eligiblePositions), slotType)) { limitations.add(`Locked assignment for ${lock.playerId} on ${date} cannot be verified.`); continue; }
+    if ((!play && snapshot.rules.lineupMode !== "weekly" && !player?.identityGap) || slotIndex < 0 || !slotType || !player || !canEligibilityOccupySlot(normalizeEligibility(player.eligiblePositions), slotType)) { limitations.add(`Locked assignment for ${lock.playerId} on ${date} cannot be verified.`); continue; }
     const [slot] = slots.splice(slotIndex, 1);
     if (play) output.push({ date, playerId: play.player.id, gameId: play.game.id, slotId: slot.id, locked: true });
-    else benchLocked.add(player.id);
+    else {
+      // Only a validated no-game lock reserves a weekly slot without an assignment.
+      benchLocked.add(player.id);
+      weeklyReservations?.set(slot.id, player.id);
+    }
   }
   const fixed = new Set(output.map(row => row.playerId));
   const candidate = plays.filter(play => !fixed.has(play.player.id) && !benchLocked.has(play.player.id))
@@ -687,17 +702,21 @@ function refineOutcomeLineup(
     return relation === "better" ? 1 : relation === "worse" ? -1 : 0;
   };
   const key = (rows: PlanningAssignment[]) => rows.map(row => `${row.date}:${row.slotId}:${row.playerId}`).sort().join("|");
+  // A lock can reserve a slot even when its player or its date has no remaining games.
+  const weeklyLocks = snapshot.rules.lineupMode === "weekly" ? snapshot.lockedAssignments.map(lock => ({
+    ...lock, window: lineupPeriodAtDate(lock.date, snapshot.rules.lineupPeriods, snapshot.context.timeZone)?.id,
+  })) : [];
   function* neighbors(rows: PlanningAssignment[]): Generator<PlanningAssignment[]> {
     if (snapshot.rules.lineupMode === "weekly") {
       for (const [window, candidates] of weeklyCandidates) {
         const dates = [...windowByDate].filter(([, id]) => id === window).map(([date]) => date);
         for (const slot of slots) {
-          if (dates.some(date => snapshot.lockedAssignments.some(lock => lock.date === date && lock.slotId === slot.id))) continue;
+          if (weeklyLocks.some(lock => lock.window === window && lock.slotId === slot.id)) continue;
           const current = rows.find(row => dates.includes(row.date) && row.slotId === slot.id)?.playerId;
           for (const player of [null, ...candidates]) {
             if (player?.player.id === current) continue;
             if (player && !canEligibilityOccupySlot(normalizeEligibility(player.player.eligiblePositions), slot.type)) continue;
-            if (player && dates.some(date => snapshot.lockedAssignments.some(lock => lock.date === date && lock.playerId === player.player.id && lock.slotId === null))) continue;
+            if (player && weeklyLocks.some(lock => lock.window === window && lock.playerId === player.player.id && lock.slotId === null)) continue;
             const retained = rows.filter(row => !(dates.includes(row.date) && row.slotId === slot.id));
             if (!player) { yield retained; continue; }
             const replacement = dates.flatMap(date => playsByDate.get(date)?.filter(play => play.player.id === player.player.id).map(play =>
@@ -710,7 +729,7 @@ function refineOutcomeLineup(
     } else {
       for (const [date, plays] of playsByDate) for (const slot of slots) {
         const current = rows.find(row => row.date === date && row.slotId === slot.id);
-        if (current?.locked) continue;
+        if (current?.locked || snapshot.lockedAssignments.some(lock => lock.date === date && lock.slotId === slot.id)) continue;
         const retained = rows.filter(row => !(row.date === date && row.slotId === slot.id));
         if (current) yield retained;
         for (const play of plays) {
@@ -815,6 +834,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   const playsByDate = new Map<string, Play[]>();
   const windowByDate = new Map<string, string>();
   const weeklyCandidates = new Map<string, Play[]>();
+  const lockProblem = lineupLockProblem(snapshot, players);
   let invalidLocks = false;
   let weeklyEvidenceMissing = false;
   let scheduledGames = 0, forecastedOpportunities = 0;
@@ -826,7 +846,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   const today = localDate(snapshot.context.asOf, snapshot.context.timeZone);
   const slotLocked = (playerId: string, date: string) => snapshot.lockedAssignments.some(lock => lock.date === date && lock.playerId === playerId && lock.slotId !== null);
   const startedPlays: Play[] = [], startedRows: PlanningAssignment[] = [];
-  if (snapshot.rules.lineupMode === "daily" && today >= snapshot.context.startDate && today <= snapshot.context.endDate) {
+  if (!lockProblem && snapshot.rules.lineupMode === "daily" && today >= snapshot.context.startDate && today <= snapshot.context.endDate) {
     const todayGames = snapshot.games.filter(game => game.date === today && ["scheduled", "live", "final"].includes(game.status));
     const started = (game: PlanningGame) => game.startsAt ? time(game.startsAt) <= time(snapshot.context.asOf) : game.status !== "scheduled";
     if (todayGames.some(started)) {
@@ -886,6 +906,21 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
     scheduledGames += plays.length;
   }
   if (injuredOut.size) limitations.add(`Not lined up while injured (provider IR/out): ${[...injuredOut].sort().join(", ")}.`);
+  if (lockProblem) {
+    // Keep the schedule and transaction diagnostics, but never score a partial or inferred lineup.
+    timeline.at("9999-12-31T23:59:59Z");
+    const reasons = [lockProblem, ...limitations, ...timeline.limitations];
+    const { credited, required } = snapshot.rules.goalieMinimum;
+    return {
+      objective, steps, legal: false, budgetVerified: timeline.budgetVerified, acquisitions: { ...timeline.acquisitions },
+      assignments: [], scheduledGames, activeGames: 0, benchGames: scheduledGames, projectedStats: { ...snapshot.realized },
+      projectedValue: null, assignmentValue: null, comparisonEligible: false, knownComparison: null, categoryResults: [],
+      forecastInputs: [], forecastManifestId: snapshot.forecastManifest?.id ?? snapshot.id,
+      recommendation: { eligible: false, mode: "schedule_capacity", reasons, unresolved: [] }, limitations: reasons,
+      goalie: { credited, required, confirmed: 0, projected: null, expectedStarts: null,
+        risk: required !== null && required > 0 && (credited === null || credited < required) },
+    };
+  }
   // Record game-time ownership before choosing a weekly lineup. The mutable
   // timeline cannot answer an earlier lock-time query after a later transaction.
   for (const date of dates) {
@@ -922,27 +957,17 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
           aggregate.push({ player, game: playerGames[0], gamesCount: playerGames.length, forecast: missing ? null : { ...forecasts.get(`${id}:${playerGames[0].id}`)!, stats, assignmentStats: stats, contributions: undefined, allowedUses: { assignment: true, totals: false, comparison: false, conditionalTieBreak: false } } });
         }
         const locks = snapshot.lockedAssignments.filter(item => lineupPeriodForDate(item.date)?.id === window);
-        const slotOwners = new Map<string, string>(), playerSlots = new Map<string, string | null>();
-        const uniqueLocks: typeof locks = [];
-        for (const lock of locks) {
-          if ((lock.slotId !== null && slotOwners.has(lock.slotId) && slotOwners.get(lock.slotId) !== lock.playerId) ||
-            (playerSlots.has(lock.playerId) && playerSlots.get(lock.playerId) !== lock.slotId)) {
-            limitations.add(`Conflicting weekly locks in ${window}.`);
-            invalidLocks = true;
-            continue;
-          }
-          if (lock.slotId !== null) slotOwners.set(lock.slotId, lock.playerId);
-          playerSlots.set(lock.playerId, lock.slotId);
-          if (!uniqueLocks.some(item => item.playerId === lock.playerId && item.slotId === lock.slotId)) uniqueLocks.push(lock);
-        }
-        for (const lock of uniqueLocks) if (!rosterAtWindow.has(lock.playerId)) {
+        const uniqueLocks = [...new Map(locks.map(lock => [lock.playerId, lock])).values()].filter(lock => {
+          const member = rosterAtWindow.get(lock.playerId);
+          if (member && (lock.slotId === null || !["IR", "IR+", "NA"].includes(member.position))) return true;
           limitations.add(`Locked weekly player ${lock.playerId} is not rostered in ${window}.`);
           invalidLocks = true;
-        }
+          return false;
+        });
         weeklyCandidates.set(window, aggregate);
-        const seed = assign(snapshot, intent, objective, aggregate, date, uniqueLocks, limitations, applicability, unresolved, true);
-        locked = new Map(seed.map(row => [row.slotId, row.playerId]));
-        for (const lock of uniqueLocks) if (lock.slotId !== null) locked.set(lock.slotId, lock.playerId);
+        locked = new Map();
+        const seed = assign(snapshot, intent, objective, aggregate, date, uniqueLocks, limitations, applicability, unresolved, locked);
+        for (const row of seed) locked.set(row.slotId, row.playerId);
         weekly.set(window, locked);
         if (lockAt && time(snapshot.context.asOf) > time(lockAt) && locks.length === 0) {
           limitations.add("Current weekly lineup lock lacks authoritative slot evidence.");
@@ -1236,7 +1261,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
       const scope = scopeForDate(lock.date), window = windowByDate.get(lock.date);
       const candidates = snapshot.rules.lineupMode === "weekly" ? weeklyCandidates.get(window!) ?? [] : playsByDate.get(lock.date) ?? [];
       const placed = assign(snapshot, intent, objective, candidates, lock.date, scope.locks,
-        new Set<string>(), applicability, [], snapshot.rules.lineupMode === "weekly", lock.playerId)
+        new Set<string>(), applicability, [], undefined, lock.playerId)
         .filter(row => snapshot.players.find(item => item.id === row.playerId)?.playerClass === "skater");
       const replacement = scope.dates.flatMap(date => placed.flatMap(row => {
         const play = playsByDate.get(date)?.find(item => item.player.id === row.playerId);

@@ -80,6 +80,55 @@ beforeEach(() => {
 });
 
 describe("in-season workspace routes", () => {
+  it.each([
+    ["daily", ["C#1", "UTIL#1"], "C", false],
+    ["weekly", ["C#1"], "LW", false],
+    ["weekly", ["LW#2"], "LW", false],
+    ["daily", ["C#1"], "C", true],
+    ["weekly", ["LW#1"], "LW", true],
+  ] as const)("R2 new saves validate %s locks %j for %s", async (lineupMode, slots, position, valid) => {
+    state.capabilities = ["rso_account_save"];
+    const player = { id: "p", nhlId: 1, name: "Synthetic", teamAbbreviation: "AAA", eligiblePositions: [position],
+      eligibilityVerified: true, playerClass: "skater", availability: "rostered", ownership: null,
+      canDrop: true, holdValue: null, reserveEligibility: [] };
+    const fixtureRules = { ...rules, lineupMode, rosterSlots: { C: 1, LW: 1, UTIL: 1 },
+      lineupPeriods: [{ id: "w", start: "2026-10-01T04:00:00Z", end: "2026-10-08T04:00:00Z", lockAt: "2026-10-01T18:00:00Z" }] };
+    const roster = [{ playerId: player.id, position: "active" }];
+    const lockedAssignments = slots.map(slotId => ({ date: context.startDate, playerId: player.id, slotId, source: "manager" }));
+    const local = { ...workspace, rules: fixtureRules, roster, manualPlayers: [player] };
+    const snap = { ...snapshot, rules: fixtureRules, roster, players: [player], lockedAssignments,
+      games: [{ id: "g", date: context.startDate, startsAt: "2026-10-01T22:00:00Z", home: true,
+        teamAbbreviation: "AAA", opponent: "BBB", status: "scheduled" }] };
+    // A saved manager choice can be retained for review when the effective provider lineup differs.
+    const retained = { workspace: { ...local, manualPlayers: [], lockedAssignments }, snapshot: { ...snap,
+      lockedAssignments: [{ date: context.startDate, playerId: player.id, slotId: "UTIL#1", source: "provider" }] } };
+    for (const payload of [{ workspace: { ...local, lockedAssignments }, snapshot: null }, { workspace: local, snapshot: snap },
+      ...(valid ? [retained] : [])]) {
+      state.rows = [];
+      const response = res();
+      await workspaceHandler(req("PUT", { ...payload, expectedVersion: null }), response);
+      expect.soft([response.statusCode, state.rows.length]).toEqual(valid ? [200, 1] : [400, 0]);
+    }
+  });
+  it("R2 leaves malformed weekly dates to the structural parser before resolving a lineup window", async () => {
+    const invalid = { ...workspace, rules: { ...rules, lineupMode: "weekly" },
+      lockedAssignments: [{ date: "bad-date", playerId: "p", slotId: "C#1" }] };
+    const response = res();
+    await workspaceHandler(req("PUT", { workspace: invalid, snapshot: null, expectedVersion: null }), response);
+    expect(response.statusCode).toBe(400);
+    expect(state.loadAccess).not.toHaveBeenCalled();
+    expect(state.writes).toEqual([]);
+  });
+  it("R2 keeps an older saved workspace readable without writes", async () => {
+    const prior = savedRow("owner-a");
+    const lockedAssignments = ["C#1", "UTIL#1"].map(slotId => ({ date: context.startDate, playerId: "p", slotId }));
+    state.rows = [{ ...prior, workspace: { ...prior.workspace, lockedAssignments } }];
+    const response = res();
+    await workspaceHandler(req("GET"), response);
+    expect(response.body.data.workspace.lockedAssignments).toEqual(lockedAssignments);
+    expect(state.writes).toEqual([]);
+    expect(state.loadAccess).not.toHaveBeenCalled();
+  });
   it("rejects anonymous access before loading capabilities or workspaces", async () => {
     state.requireUser.mockImplementation(async (_req, _res, options) => { options.onUnauthorized("Authentication required."); return null; });
     for (const [handler, request] of [
@@ -198,8 +247,9 @@ describe("owner preservation route", () => {
     const params = { ...original.context, seasonId: String(original.context.seasonId), preservation: "read" };
     return { original, params };
   }
-  async function prepare(absent = false) {
+  async function prepare(absent = false, legacyLocks = false) {
     const { original, params } = owned(); if (absent) state.rows = [];
+    if (legacyLocks) original.lockedAssignments = [{ date: original.context.startDate, playerId: "old", slotId: "C#999" }];
     const read = res(); await workspaceHandler(req("GET", undefined, params), read);
     expect(read.statusCode).toBe(200);
     const values = new Map<string, string>(); const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
@@ -236,6 +286,24 @@ describe("owner preservation route", () => {
     const { checksum: _checksum, ...payload } = changed; changed.checksum = await preservationChecksum(payload);
     const reseal = res(); await workspaceHandler(req("GET", undefined, { ...params, preservation: "seal", receipt: backup.remote.receiptId, checksum: changed.checksum }), reseal); expect(reseal.statusCode).toBe(409);
     const restore = res(); await workspaceHandler(req("PUT", { backup: changed, expectedVersion: 2 }, { ...params, preservation: "restore" }), restore); expect(restore.statusCode).toBe(409); expect(state.writes).toEqual([]);
+  });
+  it("R2 rejects invalid preservation writes and still restores a previously sealed legacy row", async () => {
+    const { original, params, backup } = await prepare(false, true);
+    const write = { ...params, preservation: "write", receipt: backup.remote.receiptId };
+    const rejected = res();
+    await workspaceHandler(req("PUT", { workspace: original, snapshot: null, expectedVersion: 2 }, write), rejected);
+    expect(rejected.statusCode).toBe(400);
+    expect(state.writes).toEqual([]);
+    const saved = res();
+    await workspaceHandler(req("PUT", { workspace: { ...original, lockedAssignments: [] }, snapshot: null, expectedVersion: 2 }, write), saved);
+    expect(saved.body.data.version).toBe(3);
+    const ack = res();
+    await workspaceHandler(req("GET", undefined, { ...write, preservation: "ack", version: "3" }), ack);
+    expect(ack.statusCode).toBe(200);
+    const restored = res();
+    await workspaceHandler(req("PUT", { backup, expectedVersion: 3 }, { ...params, preservation: "restore" }), restored);
+    expect(restored.body.data).toMatchObject({ version: 4, workspace: original });
+    expect(state.loadAccess).not.toHaveBeenCalled();
   });
   it("tracks only this writer's acknowledged saves and restores the original with CAS", async () => {
     const { original, params, backup } = await prepare();
