@@ -24,6 +24,10 @@ import {
   fetchGoalieAdvancedMetricsRows,
 } from "components/GoaliePage/goalieMetrics";
 
+import {
+  buildGoalieGameSummaryUrl,
+  buildGoalieWeeklySummaryUrl,
+} from "components/Variance/goalieNhlRequests";
 import styles from "styles/Goalies.module.scss";
 import { parseISO, format } from "date-fns";
 
@@ -166,22 +170,9 @@ const fetchAllNhlPages = async (buildUrl) => {
   return allRows;
 };
 
-const formatApiDateTime = (value) =>
-  format(new Date(value), "yyyy-MM-dd HH:mm:ss");
+const buildWeeklySummaryUrl = buildGoalieWeeklySummaryUrl;
 
-const buildWeeklySummaryUrl = (weekRange, start, limit) =>
-  `https://api.nhle.com/stats/rest/en/goalie/summary?isAggregate=true&isGame=true&sort=%5B%7B%22property%22:%22wins%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22savePct%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22playerId%22,%22direction%22:%22ASC%22%7D%5D&start=${start}&limit=${limit}&cayenneExp=gameDate%3C=%22${formatApiDateTime(
-    weekRange.end,
-  )}%22%20and%20gameDate%3E=%22${formatApiDateTime(
-    weekRange.start,
-  )}%22%20and%20gameTypeId=2`;
-
-const buildGameSummaryUrl = (startDate, endDate, start, limit) =>
-  `https://api.nhle.com/stats/rest/en/goalie/summary?isAggregate=false&isGame=true&sort=%5B%7B%22property%22:%22gameDate%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22playerId%22,%22direction%22:%22ASC%22%7D%5D&start=${start}&limit=${limit}&cayenneExp=gameDate%3C=%22${formatApiDateTime(
-    endDate,
-  )}%22%20and%20gameDate%3E=%22${formatApiDateTime(
-    startDate,
-  )}%22%20and%20gameTypeId=2`;
+const buildGameSummaryUrl = buildGoalieGameSummaryUrl;
 
 const mapWeeklyApiRow = (row, weekRange, weekNumber, matchupSeason) => ({
   matchup_season: matchupSeason,
