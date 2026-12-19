@@ -13,7 +13,7 @@ const OUT = process.env.RSO_CAPTURE_DIR;
 const TAG = process.env.RSO_CAPTURE_TAG ?? "shot";
 test.skip(!OUT, "RSO_CAPTURE_DIR is not set; this spec only writes review captures.");
 
-type State = "populated" | "clean" | "blocked" | "empty" | "yahoo" | "noTopFive";
+type State = "populated" | "clean" | "blocked" | "empty" | "yahoo" | "noTopFive" | "goalie";
 const STATES: State[] = ["populated", "clean", "blocked", "empty", "yahoo", "noTopFive"];
 const TEAMS = ["NJD", "NYI", "TOR", "BOS", "MTL", "TBL"];
 
@@ -30,6 +30,8 @@ function fixture(state: State) {
   const workspace = { ...base.workspace, manualPlayers: all, context: { ...base.workspace.context, leagueId: "Fixture League" } };
   workspace.roster = state === "empty" ? [] : base.workspace.roster;
   if (state === "blocked") workspace.rules = { ...workspace.rules, acquisitionCost: null, periods: workspace.rules.periods.map(period => ({ ...period, remaining: null, source: "unknown" as const })) };
+  // goalie: a league goalie minimum, so the Goalie starts summary card renders.
+  if (state === "goalie") workspace.rules = { ...workspace.rules, goalieMinimum: { ...workspace.rules.goalieMinimum, required: 3, credited: null } };
   if (state === "yahoo") {
     workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "fixture-league", teamId: "fixture-team" };
     workspace.manualPlayers = [];
@@ -106,8 +108,8 @@ async function dump(page: Page, state: State, name: string, principal: string | 
   writeFileSync(`${OUT}/${TAG}-${state}-${name}.json`, JSON.stringify(evidence, null, 2));
 }
 
-const VIEWPORTS: Array<[string, number, number]> = [["1440", 1440, 900], ["1920", 1920, 1080], ["390", 390, 844], ["768", 768, 1024], ["1024", 1024, 768], ["1180", 1180, 820]];
-for (const state of STATES) {
+const VIEWPORTS: Array<[string, number, number]> = [["1440", 1440, 900], ["1920", 1920, 1080], ["390", 390, 844], ["768", 768, 1024], ["1024", 1024, 768], ["1180", 1180, 820], ["1600", 1600, 900]];
+for (const state of [...STATES, "goalie"] as State[]) {
   for (const [name, width, height] of VIEWPORTS) {
     test(`capture ${state} ${name}`, async ({ page }) => {
       const { principal } = await open(page, state, width, height);
@@ -354,4 +356,82 @@ for (const state of ["populated", "clean", "blocked", "yahoo"] as State[]) for (
   const same = Object.fromEntries(Object.keys(before).map(key => [key, JSON.stringify(before[key as keyof typeof before]) === JSON.stringify(after[key as keyof typeof after])]));
   console.log(`reload ${TAG} ${state} ${width}`, JSON.stringify(same));
   expect(same).toEqual({ summary: true, grid: true, cards: true, rosterRows: true, workspace: true });
+});
+
+// Steps inside the Workspace tab (below 1600px) and in the title bar (1600px+): the current step's popover opens fully in
+// view (not clipped by the tab panel) and its action works.
+for (const [width, height] of [[1920, 1080], [1440, 900], [1180, 820], [768, 1024], [390, 844]] as const) test(`steps popover ${width}`, async ({ page }) => {
+  await open(page, "blocked", width, height);
+  const header = page.getByRole("button", { name: /^Planner setup/ });
+  if (await header.count() && await header.getAttribute("aria-expanded") === "false") await header.click();
+  await page.locator('nav[aria-label="Setup steps"] button[aria-current="step"]').click();
+  await page.waitForTimeout(300);
+  const panel = page.locator('nav[aria-label="Setup steps"] [role="group"]');
+  const check = await panel.evaluate(node => { const r = node.getBoundingClientRect(); const points = [[r.left + 4, r.top + 4], [r.right - 4, r.top + 4], [r.left + 4, r.bottom - 4], [r.right - 4, r.bottom - 4]];
+    return { rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], visible: points.every(([x, y]) => { const hit = document.elementFromPoint(x, y); return Boolean(hit && node.contains(hit)); }), text: (node as HTMLElement).innerText.replace(/\s+/g, " ").slice(0, 120) }; });
+  await page.screenshot({ path: `${OUT}/${TAG}-steps-popover-${width}.png` });
+  const action = panel.locator("button, a").first();
+  const label = await action.count() ? (await action.innerText()).trim() : null;
+  if (label) { await action.click(); await page.waitForTimeout(500); }
+  const after = await page.evaluate(() => ({ tab: document.querySelector('[role="tab"][aria-selected="true"]')?.id, focus: document.activeElement?.id || document.activeElement?.getAttribute("aria-label") || document.activeElement?.tagName }));
+  console.log(`steps ${width}`, JSON.stringify({ ...check, action: label, after }));
+  expect(check.visible).toBe(true);
+});
+
+// Plan view: Confirm buttons outside the rules section (the unit test that counted two prompts on base).
+test("plan view confirms blocked", async ({ page }) => {
+  await open(page, "blocked", 1440, 900);
+  const list = async () => page.locator("button").filter({ hasText: /^Confirm / }).evaluateAll(nodes => nodes.map(node => ({ text: (node as HTMLElement).textContent?.trim(), visible: node.getClientRects().length > 0,
+    inRules: Boolean(node.closest("#rso-rule-settings")), region: node.closest("[aria-label]")?.getAttribute("aria-label") })));
+  const week = await list();
+  await page.getByRole("button", { name: "Plan", exact: true }).first().click();
+  await page.waitForTimeout(600);
+  console.log("confirms week view", JSON.stringify(week), "| plan view", JSON.stringify(await list()));
+});
+
+// ☰ at 390: after a shortcut, the focused control is the topmost element at its centre (not covered by the open menu).
+test("menu cover 390", async ({ page }) => {
+  await open(page, "blocked", 390, 844);
+  const out: Record<string, unknown> = {};
+  for (const item of ["League settings", "Planning preferences", "Filters & options"]) {
+    const menu = page.getByRole("group", { name: "Planning command bar" }).locator("details:has(> summary[aria-label='Settings and tools'])");
+    if (!await menu.evaluate(node => (node as HTMLDetailsElement).open)) await menu.locator("> summary").click();
+    await page.getByRole("button", { name: new RegExp(`^${item}`) }).click();
+    await page.waitForTimeout(400);
+    out[item] = await page.evaluate(() => { const node = document.activeElement as HTMLElement; const r = node.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, Math.min(r.top + r.height / 2, innerHeight - 2));
+      return { focus: node.id, topmost: Boolean(hit && (node.contains(hit) || hit.contains(node))), coveredBy: hit && !(node.contains(hit) || hit.contains(node)) ? String(hit.closest("[class]")?.className ?? "").slice(0, 40) : null }; });
+    await page.screenshot({ path: `${OUT}/${TAG}-menu-390-${item.split(" ")[0]}.png` });
+  }
+  console.log("menu cover 390", JSON.stringify(out));
+});
+
+// Does the ☰ menu stay open after a shortcut? (Same check on base and on the layout build.)
+for (const width of [1440, 390]) test(`menu stays open ${width}`, async ({ page }) => {
+  await open(page, "blocked", width, width === 390 ? 844 : 900);
+  const menu = page.getByRole("group", { name: "Planning command bar" }).locator("details:has(> summary[aria-label='Settings and tools'])");
+  await menu.locator("> summary").click();
+  await page.getByRole("button", { name: /^League settings/ }).click();
+  await page.waitForTimeout(400);
+  console.log(`menu ${TAG} ${width} open after shortcut:`, await menu.evaluate(node => (node as HTMLDetailsElement).open));
+});
+
+// Vertical budget: how much height the roster table keeps at short desktop viewports (compact e2e regression check).
+for (const [width, height] of [[1920, 1080], [1440, 900], [1440, 720]] as const) test(`height budget ${width}x${height}`, async ({ page }) => {
+  await open(page, "populated", width, height);
+  const strip = page.getByRole("button", { name: /^Top 5 team schedules/ });
+  if (await strip.count() && await strip.getAttribute("aria-expanded") === "true") await strip.click();
+  await page.waitForTimeout(300);
+  const out = await page.evaluate(() => {
+    const h = (sel: string) => { const n = document.querySelector(sel); return n ? Math.round(n.getBoundingClientRect().height) : null; };
+    const table = document.querySelector('table[aria-label="Individual player weekly schedule"]') as HTMLElement | null;
+    const view = table?.parentElement?.getBoundingClientRect();
+    const head = table?.querySelector("thead")?.getBoundingClientRect();
+    const rows = [...(table?.querySelectorAll("tr[data-player-id]") ?? [])].filter(r => { const b = r.getBoundingClientRect(); return view && head && b.top >= Math.max(view.top, head.bottom) && b.bottom <= view.bottom; }).length;
+    const named = [...document.querySelectorAll("[class]")].find(n => /upperBand/.test(String(n.className)));
+    const tables = [...document.querySelectorAll("table")].map(t => (t.getAttribute("aria-label") || t.querySelector("caption")?.textContent || "?").slice(0, 40));
+    const region = (name: string) => { const n = document.querySelector(`[aria-label="${name}"]`); return n ? Math.round(n.getBoundingClientRect().height) : null; };
+    return { tables, roster: region("Roster and setup"), week: region("Optimized week"), nav: h('[aria-label="Planning command bar"]'), upper: named ? Math.round(named.getBoundingClientRect().height) : null,
+      summary: h('[class*="summaryBar"]'), tableView: view ? Math.round(view.height) : null, rowsFullyVisible: rows, scrollH: document.documentElement.scrollHeight };
+  });
+  console.log(`budget ${TAG} ${width}x${height}`, JSON.stringify(out));
 });

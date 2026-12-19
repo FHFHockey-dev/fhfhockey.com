@@ -3754,9 +3754,12 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(described(use)).toContain("Check this manual league:");
     expect(described(swap)).toBe(described(use));
     const prompts = () => screen.queryAllByRole("button", { name: "Confirm manual lineup settings" }).filter(button => !button.closest("#rso-rule-settings"));
+    // Layout brief (TJ 2026-12-19, approval #218): Best Fit's banner no longer repeats the Confirm button (base: 2 prompts
+    // outside the rules section, Best Fit's and the streaming plan's). The streaming plan keeps its prompt; Best Fit's cue
+    // links to the Confirm in League & Scoring, so the test follows that link to the same confirmation.
+    await waitFor(() => expect(prompts()).toHaveLength(1));
     const panel = screen.getByRole("region", { name: "Candidates and detail" });
-    // Layout brief (TJ 2026-12-19, approval #218): Best Fit's banner no longer repeats the Confirm button. Its cue links to the
-    // one Confirm in League & Scoring, so the test follows that link to the same confirmation.
+    expect(within(panel).queryByRole("button", { name: "Confirm manual lineup settings" })).toBeNull();
     const cueLink = await within(panel).findByRole("button", { name: "Edit league rules" });
     // Confirmation enables selecting a move; it must not hide available projected points.
     const beforeConfirmation = within(panel).getByLabelText("Net plan comparison").textContent;
