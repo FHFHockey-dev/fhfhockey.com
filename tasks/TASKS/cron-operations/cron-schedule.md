@@ -1,3 +1,20 @@
+-- 2026-12-17 read-only catalog reconciliation (Chef, TJ #167; receipt
+-- ~/fhfh-release-evidence-20261204/chef/cron-inventory-20261217/). Production cron.job reports
+-- 84 jobs: 67 active and 17 inactive (17, 234, 251, 275, 277, 278, 280, 281, 308, 319, 327, 330,
+-- 370, 371, 372, 376, 408). Appended at the end of the JSON (new since the last snapshot): 398
+-- opponent-skater-allowed-refresh, 400 x-timeline-poll, 401 x-timeline-watchdog, 402
+-- x-timeline-poll-capture, 408 forge-pregame-hosted-dispatch (inactive), 466 forge-h10-shadow-nightly,
+-- 558 forge-served-capture, 559 rankings-daily-publication. Jobs 79 and 393 are no longer in
+-- cron.job (unscheduled 2026-10-22 and 2026-10-21); their entries stay below as history.
+-- Changed: job 6's route now carries ?dryRun=false; job 278 was paused at this read (active=false
+-- since 2026-12-11).
+-- 2026-12-19 (K-116; receipt ~/fhfh-release-evidence-20261204/k1/run-resume-278-20261219/, written
+-- 15:26Z): job 278 resumed, read back active=true with schedule '15 8 * * 0' and command md5
+-- 2de371e1 unchanged. Derived from the 12-17 read plus this one change (no new full read): 68
+-- active and 16 inactive. Also scheduled
+-- outside pg_cron: 32 Vercel crons (web/vercel.json) and 1 GitHub Actions schedule
+-- (.github/workflows/x-twscrape-fallback.yml, 7,22,37,52 * * * *).
+
 -- 2026-11-24 job 466 forge-h10-shadow-nightly (*/15 8-12 UTC, select forge_v2_private.forge_h10_tick_v1('nightly'))
 -- is the FORGE Full-NHL H1-H10 nightly shadow tick, scheduled 2026-11-23 by explicit TJ approval. Each tick
 -- signs one dispatch to POST /api/v1/db/forge-h10-shadow; run key nightly:<ET date>, frozen at the 04:00 ET
@@ -118,7 +135,7 @@
     "run_time_utc": "02:00 UTC",
     "active": true,
     "method": "GET",
-    "route": "/api/v1/db/update-players"
+    "route": "/api/v1/db/update-players?dryRun=false"
   },
   {
     "jobid": 7,
@@ -789,6 +806,78 @@
     "run_time_utc": "12:52 UTC",
     "active": true,
     "method": "SQL"
+  },
+  {
+    "jobid": 398,
+    "jobname": "opponent-skater-allowed-refresh",
+    "schedule": "42 9 * * *",
+    "run_time_utc": "09:42 UTC",
+    "active": true,
+    "method": "SQL",
+    "command": "refresh materialized view concurrently public.opponent_skater_allowed_by_position"
+  },
+  {
+    "jobid": 400,
+    "jobname": "x-timeline-poll",
+    "schedule": "*/2 * * * *",
+    "run_time_utc": null,
+    "active": true,
+    "method": "POST",
+    "route": "/functions/v1/x-timeline-poll"
+  },
+  {
+    "jobid": 401,
+    "jobname": "x-timeline-watchdog",
+    "schedule": "*/5 * * * *",
+    "run_time_utc": null,
+    "active": true,
+    "method": "SQL",
+    "command": "select public.x_timeline_watchdog()"
+  },
+  {
+    "jobid": 402,
+    "jobname": "x-timeline-poll-capture",
+    "schedule": "*/5 * * * *",
+    "run_time_utc": null,
+    "active": true,
+    "method": "SQL",
+    "command": "select public.x_timeline_capture_poll_runs()"
+  },
+  {
+    "jobid": 408,
+    "jobname": "forge-pregame-hosted-dispatch",
+    "schedule": "* * * * *",
+    "run_time_utc": null,
+    "active": false,
+    "method": "SQL",
+    "command": "select forge_pregame_capture.hosted_tick_v1()"
+  },
+  {
+    "jobid": 466,
+    "jobname": "forge-h10-shadow-nightly",
+    "schedule": "*/15 8-12 * * *",
+    "run_time_utc": null,
+    "active": true,
+    "method": "SQL",
+    "command": "select forge_v2_private.forge_h10_tick_v1('nightly')"
+  },
+  {
+    "jobid": 558,
+    "jobname": "forge-served-capture",
+    "schedule": "45 12 * * *",
+    "run_time_utc": "12:45 UTC",
+    "active": true,
+    "method": "SQL",
+    "command": "select forge_served_capture.fire_v1()"
+  },
+  {
+    "jobid": 559,
+    "jobname": "rankings-daily-publication",
+    "schedule": "46 13 * * *",
+    "run_time_utc": "13:46 UTC",
+    "active": true,
+    "method": "GET",
+    "route": "/api/internal/rankings-daily-publication"
   }
 ]
 ```

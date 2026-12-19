@@ -45,18 +45,59 @@ export type CronAuthCoverageFinding = {
   reason: string | null;
 };
 
-// Exemptions must remain rare, route-specific, and justified. An empty map means
-// every active scheduled HTTP route currently has an audit-producing owner.
-export const CRON_AUDIT_EXEMPTIONS: Readonly<Record<string, string>> = {};
+// Exemptions must remain rare, route-specific, and justified. Every other active
+// scheduled HTTP route has an audit-producing owner.
+export const CRON_AUDIT_EXEMPTIONS: Readonly<Record<string, string>> = {
+  // pg_cron job 559 (2026-12-17 inventory snapshot). Writes no cron_job_audit
+  // row: its durable receipt is the ranking_publication_dispatches ledger.
+  "/api/internal/rankings-daily-publication":
+    "K1 daily Rankings publication; receipts go to ranking_publication_dispatches (claim/record RPCs), not cron_job_audit. Refusals before a claim (method, bearer, query, closed or late window, unapproved release, atomic pair absent) write no row.",
+};
 
-// This destructive internal route intentionally accepts only the exact cron
-// bearer. It has no browser-admin contract; update-yahoo-players is its sole
-// static server caller and already forwards CRON_SECRET.
+// Scheduled HTTP targets that are not Next.js Pages API routes. Exact paths
+// only: a new Edge Function job stays a finding until it is reviewed here.
+// pg_cron invokes these through pg_net; they write no cron_job_audit row, and
+// their own authorization is outside this Pages-route audit.
+export const CRON_NON_PAGES_TARGETS: Readonly<Record<string, string>> = {
+  // pg_cron job 400 (2026-12-17 inventory snapshot).
+  "/functions/v1/x-timeline-poll":
+    "Supabase Edge Function (FxTwitter X timeline poller); not a Pages API route.",
+};
+
+// These internal routes intentionally accept only the exact cron bearer. They
+// have no browser-admin contract. update-yahoo-players is the sheet sync's sole
+// static server caller and already forwards CRON_SECRET; Rankings daily
+// publication (job 559) is called by pg_cron alone.
 export const CRON_AUTH_DIRECT_SECRET_ROUTES: Readonly<Record<string, string>> =
   {
+    "/api/internal/rankings-daily-publication":
+      "Daily Rankings publication; exact cron bearer (invokedByCron) only.",
     "/api/internal/sync-yahoo-players-to-sheet":
       "Internal destructive sheet sync; exact cron bearer only.",
   };
+
+function scheduledPagesJobsByRoute(scheduleMarkdown: string) {
+  const jobsByRoute = new Map<string, string[]>();
+
+  for (const job of parseCronInventoryFromMarkdown(scheduleMarkdown)) {
+    if ((job.method !== "GET" && job.method !== "POST") || !job.routePath) {
+      continue;
+    }
+    if (
+      job.routePath.startsWith("/functions/v1/") &&
+      CRON_NON_PAGES_TARGETS[job.routePath]
+    ) {
+      continue;
+    }
+
+    jobsByRoute.set(job.routePath, [
+      ...(jobsByRoute.get(job.routePath) ?? []),
+      job.name,
+    ]);
+  }
+
+  return jobsByRoute;
+}
 
 // Active routes omitted from this map have no non-test static source caller
 // beyond pg_cron. The manifest freezes every browser/manual or server-chain
@@ -277,18 +318,7 @@ export function inspectScheduledCronAuditCoverage(args: {
   exemptions?: Readonly<Record<string, string>>;
 }): CronAuditCoverageFinding[] {
   const exemptions = args.exemptions ?? CRON_AUDIT_EXEMPTIONS;
-  const jobsByRoute = new Map<string, string[]>();
-
-  for (const job of parseCronInventoryFromMarkdown(args.scheduleMarkdown)) {
-    if ((job.method !== "GET" && job.method !== "POST") || !job.routePath) {
-      continue;
-    }
-
-    jobsByRoute.set(job.routePath, [
-      ...(jobsByRoute.get(job.routePath) ?? []),
-      job.name,
-    ]);
-  }
+  const jobsByRoute = scheduledPagesJobsByRoute(args.scheduleMarkdown);
 
   return Array.from(jobsByRoute.entries())
     .sort(([left], [right]) => left.localeCompare(right))
@@ -335,6 +365,23 @@ export function classifyCronAuthSource(source: string): CronAuthCoverageMode {
     return "admin-or-cron";
   }
 
+  // The exact-bearer helper counts only when imported from its reviewed module
+  // and used as a negated guard that returns 401/403 before any awaited work.
+  const invokedByCronGuard =
+    /if\s*\(\s*!\s*invokedByCron\s*\(\s*req\.headers\.authorization\s*\?\?\s*""\s*\)\s*\)\s*\{?\s*return\s+res\.status\(\s*40[13]\s*\)/.exec(
+      source,
+    );
+  const firstAwait = source.search(/\bawait\b/);
+  if (
+    invokedByCronGuard &&
+    /import\s*\{[^}]*\binvokedByCron\b[^}]*\}\s*from\s*["']utils\/adminOnlyMiddleware["']/.test(
+      source,
+    ) &&
+    (firstAwait === -1 || invokedByCronGuard.index < firstAwait)
+  ) {
+    return "cron-secret-only";
+  }
+
   if (/token\s*!==\s*process\.env\.CRON_SECRET/.test(source)) {
     return "cron-secret-only";
   }
@@ -346,18 +393,7 @@ export function inspectScheduledCronAuthCoverage(args: {
   scheduleMarkdown: string;
   webRoot: string;
 }): CronAuthCoverageFinding[] {
-  const jobsByRoute = new Map<string, string[]>();
-
-  for (const job of parseCronInventoryFromMarkdown(args.scheduleMarkdown)) {
-    if ((job.method !== "GET" && job.method !== "POST") || !job.routePath) {
-      continue;
-    }
-
-    jobsByRoute.set(job.routePath, [
-      ...(jobsByRoute.get(job.routePath) ?? []),
-      job.name,
-    ]);
-  }
+  const jobsByRoute = scheduledPagesJobsByRoute(args.scheduleMarkdown);
 
   return Array.from(jobsByRoute.entries())
     .sort(([left], [right]) => left.localeCompare(right))

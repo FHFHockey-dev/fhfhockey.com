@@ -7,13 +7,16 @@ import ts from "typescript";
 import {
   CRON_AUDIT_EXEMPTIONS,
   CRON_AUTH_DIRECT_SECRET_ROUTES,
+  CRON_NON_PAGES_TARGETS,
   classifyCronAuditSource,
   classifyCronAuthSource,
   inspectScheduledCronAuditCoverage,
   inspectScheduledCronAuthCoverage,
   inspectVercelCronCoverage,
   classifyVercelCronSource,
+  resolveCronRouteFile,
 } from "lib/cron/cronAuditCoverage";
+import { parseCronInventoryFromMarkdown } from "lib/cron/cronInventory";
 
 describe("scheduled cron audit coverage", () => {
   const webRoot = process.cwd();
@@ -53,7 +56,49 @@ describe("scheduled cron audit coverage", () => {
       "/api/v1/db/update-wgo-totals",
     ]);
     expect(unexpectedModes).toEqual([]);
-    expect(CRON_AUDIT_EXEMPTIONS).toEqual({});
+    // 2026-12-17 snapshot: pg_cron job 559 (rankings-daily-publication) keeps its
+    // receipts in ranking_publication_dispatches and writes no cron_job_audit row.
+    expect(CRON_AUDIT_EXEMPTIONS).toEqual({
+      "/api/internal/rankings-daily-publication":
+        "K1 daily Rankings publication; receipts go to ranking_publication_dispatches (claim/record RPCs), not cron_job_audit. Refusals before a claim (method, bearer, query, closed or late window, unapproved release, atomic pair absent) write no row.",
+    });
+    expect(
+      findings.filter((finding) => finding.mode === "exempt").map((finding) => finding.jobNames),
+    ).toEqual([["rankings-daily-publication"]]);
+    const exemptSource = fs.readFileSync(
+      path.resolve(webRoot, "pages/api/internal/rankings-daily-publication.ts"),
+      "utf8",
+    );
+    expect(classifyCronAuditSource(exemptSource)).toBeNull();
+  });
+
+  it("keeps reviewed non-Pages targets exact and out of the Pages-route audit", () => {
+    // 2026-12-17 snapshot: pg_cron job 400 (x-timeline-poll) POSTs a Supabase
+    // Edge Function. Its own authorization is not checked by this audit.
+    expect(CRON_NON_PAGES_TARGETS).toEqual({
+      "/functions/v1/x-timeline-poll":
+        "Supabase Edge Function (FxTwitter X timeline poller); not a Pages API route.",
+    });
+    for (const target of Object.keys(CRON_NON_PAGES_TARGETS)) {
+      expect(target.startsWith("/functions/v1/")).toBe(true);
+      expect(resolveCronRouteFile(webRoot, target)).toBeNull();
+      expect(findings.some((finding) => finding.routePath === target)).toBe(false);
+      expect(authFindings.some((finding) => finding.routePath === target)).toBe(false);
+    }
+    const inventoryTargets = parseCronInventoryFromMarkdown(scheduleMarkdown)
+      .filter((job) => job.routePath?.startsWith("/functions/v1/"))
+      .map((job) => `${job.name} ${job.method} ${job.routePath}`);
+    expect(inventoryTargets).toEqual(["x-timeline-poll POST /functions/v1/x-timeline-poll"]);
+    // An unreviewed Edge Function job stays a finding.
+    const unreviewed = scheduleMarkdown.replace(
+      '"route": "/functions/v1/x-timeline-poll"',
+      '"route": "/functions/v1/unreviewed-function"',
+    );
+    expect(unreviewed).not.toBe(scheduleMarkdown);
+    expect(
+      inspectScheduledCronAuditCoverage({ scheduleMarkdown: unreviewed, webRoot })
+        .find((finding) => finding.routePath === "/functions/v1/unreviewed-function"),
+    ).toMatchObject({ filePath: null, mode: null });
   });
 
   it("freezes every active HTTP job, route auth mode, and non-cron caller shape before rollout", () => {
@@ -84,20 +129,26 @@ describe("scheduled cron audit coverage", () => {
     // 2026-11-19: BLSH jobs 404/405 (blsh-native-capture primary and backup, cron-only, one route)
     // and SQL jobs 406/407 entered the inventory with the L7 NST registration.
     // The Nov. 12 pause removed job 327 from the active cron-only routes.
-    expect(authFindings).toHaveLength(46);
+    // 2026-12-17 snapshot (TJ #167): job 559 (rankings-daily-publication, cron-only,
+    // exact cron bearer) entered; job 400 (x-timeline-poll) is a Supabase Edge
+    // Function outside this Pages-route set. 2026-12-19 (K-116): job 278
+    // (update-rolling-player-averages, internal-server callers) resumed after its
+    // 2026-12-11 pause.
+    expect(authFindings).toHaveLength(47);
     expect(
       authFindings.reduce(
         (jobCount, finding) => jobCount + finding.jobNames.length,
         0,
       ),
-    ).toBe(51);
+    ).toBe(52);
     expect(modeCounts).toEqual({
       "admin-or-cron": 46,
+      "cron-secret-only": 1,
     });
     expect(callerCounts).toEqual({
       "browser-admin": 5,
       "browser-admin-and-internal": 4,
-      "cron-only": 28,
+      "cron-only": 29,
       "internal-server": 9,
     });
     expect(authFindings.some((finding) => finding.routePath === "/api/v1/db/cron-report")).toBe(false);
@@ -148,9 +199,37 @@ describe("scheduled cron audit coverage", () => {
       ),
     ).toBe(true);
     expect(CRON_AUTH_DIRECT_SECRET_ROUTES).toEqual({
+      "/api/internal/rankings-daily-publication":
+        "Daily Rankings publication; exact cron bearer (invokedByCron) only.",
       "/api/internal/sync-yahoo-players-to-sheet":
         "Internal destructive sheet sync; exact cron bearer only.",
     });
+    expect(
+      authFindings.filter((finding) => finding.currentMode === "cron-secret-only")
+        .map(({ routePath, targetMode }) => ({ routePath, targetMode })),
+    ).toEqual([{ routePath: "/api/internal/rankings-daily-publication", targetMode: "cron-secret-only" }]);
+  });
+
+  it("qualifies the Rankings exact-bearer guard only as an imported, negated, early rejection", () => {
+    const source = fs.readFileSync(
+      path.resolve(webRoot, "pages/api/internal/rankings-daily-publication.ts"),
+      "utf8",
+    );
+    const guard = 'if (!invokedByCron(req.headers.authorization ?? "")) {';
+    expect(source).toContain(guard);
+    expect(classifyCronAuthSource(source)).toBe("cron-secret-only");
+    expect(classifyCronAuthSource(`// comments are not a contract change\n${source}`)).toBe("cron-secret-only");
+    for (const drifted of [
+      source.replace(guard, 'if (invokedByCron(req.headers.authorization ?? "")) {'),
+      source.replace(guard, "if (false) {"),
+      source.replace('"utils/adminOnlyMiddleware"', '"unreviewed/auth"'),
+      source.replace("return res.status(401)", "res.status(401)"),
+      source.replace(guard, `await doWork();\n  ${guard}`),
+      `import { invokedByCron } from "utils/adminOnlyMiddleware";\nconst unused = invokedByCron("x");\nexport default async function handler() {}`,
+    ]) {
+      expect(drifted).not.toBe(source);
+      expect(classifyCronAuthSource(drifted)).toBe("unprotected");
+    }
   });
 });
 
