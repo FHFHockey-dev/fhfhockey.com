@@ -29,6 +29,8 @@ const goalieRow = (playerId: number, gameId: number, saves: number, shots: numbe
 const log = (goalieId: number, gameId: number, started: number, saves: number, shots: number) => ({
   goalie_id: goalieId,
   game_id: gameId,
+  team_abbreviation: "NJD",
+  opponent_team_abbrev: "NYI",
   games_played: 1,
   games_started: started,
   saves,
@@ -95,10 +97,15 @@ describe("Splits nullable goalie source coverage", () => {
   const games = [1, 2].map(id => ({ id, homeTeamId: 1, awayTeamId: 2, type: 2 }));
   const row = (id: number, saveShotsAgainst: string | null, goalsAgainst: number, toi: string | null) =>
     ({ playerId: 1, gameId: id, saveShotsAgainst, goalsAgainst, toi });
-  const build = async (rows: ReturnType<typeof row>[], officialLogs = [log(1, 1, 1, 20, 22), log(1, 2, 1, 10, 11)]) => {
+  const build = async (
+    rows: ReturnType<typeof row>[],
+    officialLogs: Parameters<typeof buildGoalieRows>[0]["officialLogs"] = [
+      log(1, 1, 1, 20, 22), log(1, 2, 1, 10, 11),
+    ]
+  ) => {
     fixtures.goalieRows = rows;
     const roster = await buildGoalieRows({ teamId: 1, opponentTeamId: 2, games, rosterPlayers: [player], officialLogs });
-    const landing = buildLandingGoalieLeaders({ goalieRows: rows, gamesById: new Map(games.map(g => [g.id, g])),
+    const landing = buildLandingGoalieLeaders({ goalieRows: rows, officialLogs, gamesById: new Map(games.map(g => [g.id, g])),
       playerDirectory: { byPlayerId: new Map([[1, player]]), byTeamId: new Map([[1, [player]]]) } });
     return { roster: roster[0], landing: landing[0] };
   };
@@ -107,7 +114,7 @@ describe("Splits nullable goalie source coverage", () => {
     const result = await build([row(1, "20/22", 2, "60:00"), row(2, "0/0", 0, "60:00")]);
     expect(result.roster).toMatchObject({ gamesPlayed: 2, shotsAgainst: 22, goalsAllowed: 2, savePct: 0.909, goalsAllowedAverage: 1 });
     expect(result.landing).toMatchObject({ gamesPlayed: 2, shotsAgainst: 22, goalsAgainst: 2, savePct: 0.909 });
-    const zero = await build([row(1, "0/0", 0, "60:00")]);
+    const zero = await build([row(1, "0/0", 0, "60:00")], [log(1, 1, 1, 0, 0)]);
     expect(zero.roster).toMatchObject({ gamesPlayed: 1, shotsAgainst: 0, goalsAllowed: 0, goalsAllowedAverage: 0, savePct: null });
   });
 
@@ -126,25 +133,201 @@ describe("Splits nullable goalie source coverage", () => {
   });
 
   it("uses existing official appearance evidence for an otherwise unknown zero-event row", async () => {
-    const result = await build([row(2, null, 0, null)]);
+    const result = await build([row(2, null, 0, null)], [log(1, 2, 1, 0, 0)]);
     expect(result.roster).toMatchObject({ gamesPlayed: 1, gamesStarted: 1, shotsAgainst: null, goalsAllowedAverage: null });
-    // Landing has no official-log join: it must disclose unknown participation.
-    expect(result.landing).toMatchObject({ gamesPlayed: null, shotsAgainst: null });
+    expect(result.landing).toMatchObject({ gamesPlayed: 1, shotsAgainst: null });
   });
 
   it("does not count unproved participation as zero or an appearance", async () => {
     const result = await build([row(1, null, 0, null)], []);
     expect(result.roster).toMatchObject({ gamesPlayed: null, shotsAgainst: null, qualityStarts: null });
-    expect(result.landing).toMatchObject({ gamesPlayed: null, shotsAgainst: null });
+    expect(result.roster.identityIncomplete).toBe(true);
+    expect(result.landing).toBeUndefined();
     const backup = await build([row(1, "0/0", 0, "00:00")], []);
     expect(backup.roster).toMatchObject({ gamesPlayed: 0, shotsAgainst: 0, goalsAllowed: 0 });
     expect(backup.landing).toBeUndefined();
   });
 
   it("preserves a measured penalty-shot appearance with a zero-duration clock", async () => {
-    const result = await build([row(1, "0/1", 1, "00:00")], []);
+    const box = row(1, "0/1", 1, "00:00");
+    const unknown = await build([box], []);
+    expect(unknown.roster).toMatchObject({ identityIncomplete: true, gamesPlayed: null, savePct: null });
+    expect(unknown.landing).toBeUndefined();
+    const result = await build([box], [log(1, 1, 0, 0, 1)]);
     expect(result.roster).toMatchObject({ gamesPlayed: 1, shotsAgainst: 1, goalsAllowed: 1, savePct: 0, goalsAllowedAverage: null });
     expect(result.landing).toMatchObject({ gamesPlayed: 1, shotsAgainst: 1, savePct: 0 });
+  });
+
+  it("keeps both complete box scores in the matchup", async () => {
+    const result = await build([row(1, "20/20", 0, "60:00"), row(2, "15/20", 5, "60:00")],
+      [log(1, 1, 1, 20, 20), log(1, 2, 1, 15, 20)]);
+    expect(result.roster).toMatchObject({ gamesPlayed: 2, gamesStarted: 2, shotsAgainst: 40,
+      goalsAllowed: 5, savePct: 0.875, goalsAllowedAverage: 2.5, qualityStartsPct: 0.5 });
+    expect(result.roster.missingBoxScores).toBeUndefined();
+    expect(result.landing).toMatchObject({ gamesPlayed: 2, shotsAgainst: 40, savePct: 0.875 });
+  });
+
+  it.each([1, 2])("withholds totals for a matchup with %i missing box scores", async count => {
+    const result = await build(count === 1 ? [row(1, "20/20", 0, "60:00")] : [],
+      [log(1, 1, 1, 20, 20), log(1, 2, 1, 15, 20)]);
+    expect(result.roster).toMatchObject({ missingBoxScores: count, gamesPlayed: 2, gamesStarted: 2,
+      wins: null, losses: null, otl: null, goalsAllowed: null, shotsAgainst: null, savePct: null,
+      goalsAllowedAverage: null, shutouts: null, qualityStarts: null, qualityStartsPct: null });
+    expect(result.landing).toBeUndefined();
+  });
+
+  it("does not infer a start for a reliever or unknown starter", async () => {
+    const relief = log(1, 1, 0, 5, 6);
+    expect((await build([], [relief])).roster).toMatchObject({
+      gamesPlayed: 1, gamesStarted: 0, missingBoxScores: 1,
+    });
+    expect((await build([], [{ ...relief, games_started: null }])).roster).toMatchObject({
+      gamesPlayed: 1, gamesStarted: null, missingBoxScores: 1,
+    });
+  });
+
+  it("keeps a true zero when neither source records an appearance", async () => {
+    const result = await build([], []);
+    expect(result.roster).toMatchObject({ gamesPlayed: 0, gamesStarted: 0, goalsAllowed: 0, shotsAgainst: 0 });
+    expect(result.roster.missingBoxScores).toBeUndefined();
+    expect(result.landing).toBeUndefined();
+  });
+
+  it("ignores a nonappearance, unrelated game and different player", async () => {
+    const start = log(1, 1, 1, 20, 20);
+    const result = await build([], [
+      { ...start, games_played: 0, games_started: 0 },
+      log(1, 3, 1, 20, 20), log(2, 2, 1, 20, 20),
+    ]);
+    expect(result.roster).toMatchObject({ gamesPlayed: 0, gamesStarted: 0, goalsAllowed: 0, shotsAgainst: 0 });
+    expect(result.roster.missingBoxScores).toBeUndefined();
+    expect(result.landing).toBeUndefined();
+  });
+
+  it("removes the false 100% leader when a known team's second start lacks a box and opponent", async () => {
+    const result = await build([row(1, "20/20", 0, "60:00")], [
+      log(1, 1, 1, 20, 20), { ...log(1, 2, 1, 15, 20), opponent_team_abbrev: null },
+    ]);
+    expect(result.landing).toBeUndefined();
+    expect(result.roster).toMatchObject({ gamesPlayed: 2, gamesStarted: 2, missingBoxScores: 1,
+      savePct: null, goalsAllowedAverage: null, shutouts: null });
+  });
+
+  it.each([
+    { team_abbreviation: "NJD", opponent_team_abbrev: null },
+    { team_abbreviation: null, opponent_team_abbrev: "NYI" },
+    { team_abbreviation: null, opponent_team_abbrev: null },
+    { team_abbreviation: "NJD", opponent_team_abbrev: "PIT" },
+  ])("withholds an unsupported shutout for a missing relief box with %j", async identity => {
+    const result = await build([row(1, "20/20", 0, "45:00")], [
+      log(1, 1, 1, 20, 20), { ...log(2, 1, 0, 5, 6), ...identity },
+    ]);
+    expect(result.roster.shutouts).toBeNull();
+    expect(result.roster).toMatchObject({ gamesPlayed: 1, gamesStarted: 1, savePct: 1 });
+  });
+
+  it.each([
+    { team_abbreviation: null, opponent_team_abbrev: "NYI" },
+    { team_abbreviation: null, opponent_team_abbrev: null },
+    { team_abbreviation: "NJD", opponent_team_abbrev: "PIT" },
+    { team_abbreviation: "PIT", opponent_team_abbrev: "NYI" },
+    { team_abbreviation: "NJD", opponent_team_abbrev: "???" },
+  ])("keeps only confirmed counts for unresolved identity %j, with or without a box", async identity => {
+    const first = row(1, "20/20", 0, "60:00");
+    for (const boxes of [[first], [first, row(2, "15/20", 5, "60:00")]]) {
+      const result = await build(boxes, [log(1, 1, 1, 20, 20), { ...log(1, 2, 1, 15, 20), ...identity }]);
+      expect(result.landing).toBeUndefined();
+      expect(result.roster).toMatchObject({ gamesPlayed: 1, gamesStarted: 1, identityIncomplete: true,
+        wins: null, losses: null, otl: null, goalsAllowed: null, shotsAgainst: null,
+        savePct: null, goalsAllowedAverage: null, shutouts: null, qualityStarts: null, qualityStartsPct: null });
+      expect(result.roster.missingBoxScores).toBeUndefined();
+    }
+  });
+
+  it("does not assign a pre-trade box from current membership when its log is missing", async () => {
+    const result = await build([row(1, "20/20", 0, "60:00"), row(2, "10/20", 10, "60:00")],
+      [log(1, 1, 1, 20, 20)]);
+    expect(result.roster).toMatchObject({ identityIncomplete: true, gamesPlayed: 1, gamesStarted: 1,
+      savePct: null, goalsAllowedAverage: null, shutouts: null });
+    expect(result.landing).toBeUndefined();
+  });
+
+  it("distinguishes a completely unattributed appearance from a confirmed zero", async () => {
+    const result = await build([], [{ ...log(1, 1, 1, 20, 20), team_abbreviation: null }]);
+    expect(result.roster).toMatchObject({ identityIncomplete: true, gamesPlayed: null,
+      gamesStarted: null, savePct: null, shutouts: null });
+    expect(result.landing).toBeUndefined();
+  });
+
+  it("uses a known game-time side for a blank opponent even across a trade", async () => {
+    const result = await build([row(1, "20/20", 0, "60:00"), row(2, "10/20", 10, "60:00")], [
+      { ...log(1, 1, 1, 20, 20), opponent_team_abbrev: " " },
+      { ...log(1, 2, 1, 10, 20), team_abbreviation: "NYI", opponent_team_abbrev: null },
+    ]);
+    expect(result.roster).toMatchObject({ gamesPlayed: 1, gamesStarted: 1, savePct: 1, shutouts: 1 });
+    expect(result.landing).toMatchObject({ gamesPlayed: 1, savePct: 1 });
+  });
+
+  it("does not block a shutout for a confirmed opposing goalie or a nonparticipant", async () => {
+    const result = await build([row(1, "20/20", 0, "60:00")], [
+      log(1, 1, 1, 20, 20),
+      { ...log(2, 1, 1, 15, 20), team_abbreviation: "NYI", opponent_team_abbrev: null },
+      { ...log(3, 1, 0, 0, 0), team_abbreviation: null, games_played: 0 },
+    ]);
+    expect(result.roster.shutouts).toBe(1);
+  });
+
+  it("counts an agreed appearance once if duplicate records disagree about the start", async () => {
+    const start = log(1, 1, 1, 20, 20);
+    const relief = { ...start, games_started: 0 };
+    for (const logs of [[start, relief], [relief, start]]) {
+      const result = await build([], logs);
+      expect(result.roster).toMatchObject({ gamesPlayed: 1, gamesStarted: null,
+        missingBoxScores: 1, savePct: null, shutouts: null });
+      expect(result.landing).toBeUndefined();
+    }
+  });
+
+  it("does not let conflicting logs choose a side by row order", async () => {
+    const a = log(1, 2, 1, 15, 20);
+    const b = { ...a, team_abbreviation: "NYI", opponent_team_abbrev: "NJD" };
+    for (const logs of [[a, b], [b, a]]) {
+      const result = await build([row(1, "20/20", 0, "60:00")], [log(1, 1, 1, 20, 20), ...logs]);
+      expect(result.roster).toMatchObject({ gamesPlayed: 1, identityIncomplete: true, savePct: null });
+      expect(result.landing).toBeUndefined();
+    }
+  });
+
+  it("retains verified missing boxes separately from unresolved games and unknown starts", async () => {
+    const result = await build([], [
+      { ...log(1, 1, 1, 20, 20), games_started: null, opponent_team_abbrev: null },
+      { ...log(1, 2, 1, 10, 20), team_abbreviation: null },
+    ]);
+    expect(result.roster).toMatchObject({ gamesPlayed: 1, gamesStarted: null, missingBoxScores: 1,
+      identityIncomplete: true, savePct: null, shutouts: null });
+    expect(result.landing).toBeUndefined();
+  });
+
+  it("excludes pre-trade games for the other side, with or without a box", async () => {
+    const logs = [
+      { ...log(1, 1, 1, 18, 20), team_abbreviation: " njd ", opponent_team_abbrev: "nyi" },
+      { ...log(1, 2, 1, 10, 20), team_abbreviation: "NYI", opponent_team_abbrev: "NJD" },
+    ];
+    const own = row(1, "18/20", 2, "60:00");
+    for (const boxes of [[own], [own, row(2, "10/20", 10, "60:00")]]) {
+      const result = await build(boxes, logs);
+      expect(result.roster).toMatchObject({ gamesPlayed: 1, gamesStarted: 1, goalsAllowed: 2, savePct: 0.9 });
+      expect(result.roster.missingBoxScores).toBeUndefined();
+      expect(result.landing).toMatchObject({ gamesPlayed: 1, savePct: 0.9 });
+    }
+  });
+
+  it.each([true, false])("withholds a shutout for a missing relief box (still on roster = %s)", async onRoster => {
+    fixtures.goalieRows = [row(1, "20/20", 0, "45:00")];
+    const result = await buildGoalieRows({ teamId: 1, opponentTeamId: 2, games,
+      rosterPlayers: onRoster ? [player, { ...player, playerId: 2 }] : [player],
+      officialLogs: [log(1, 1, 1, 20, 20), log(2, 1, 0, 5, 6)] });
+    expect(result.find(r => r.playerId === 1)?.shutouts).toBeNull();
   });
 
   it("does not manufacture a shutout by excluding a possible relief appearance", async () => {

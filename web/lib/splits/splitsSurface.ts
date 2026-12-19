@@ -62,11 +62,13 @@ export type SplitGoalieRow = {
   playerId: number;
   playerName: string;
   gamesPlayed: number | null;
-  gamesStarted: number;
-  wins: number;
-  losses: number;
-  otl: number;
-  goalsAllowed: number;
+  gamesStarted: number | null;
+  missingBoxScores?: number;
+  identityIncomplete?: boolean;
+  wins: number | null;
+  losses: number | null;
+  otl: number | null;
+  goalsAllowed: number | null;
   shotsAgainst: number | null;
   savePct: number | null;
   goalsAllowedAverage: number | null;

@@ -90,6 +90,8 @@ type GameRow = {
 type CreditedGoalieStartRow = {
   goalie_id: number;
   game_id: number | null;
+  team_abbreviation: string | null;
+  opponent_team_abbrev: string | null;
   games_played: number | null;
   games_started: number | null;
   saves: number | null;
@@ -542,7 +544,95 @@ function buildLandingSkaterLeaders(args: {
     .slice(0, 10);
 }
 
+// Game-time team must come from the official log. Only a blank opponent
+// can be filled from the schedule. A conflicting or unknown code is evidence
+// of uncertainty, not permission to substitute the current roster.
+function officialGoalieTeam(log: CreditedGoalieStartRow, game: GameRow) {
+  const team = resolveTeamLookup(log.team_abbreviation)?.id;
+  if (game.homeTeamId === game.awayTeamId ||
+      (team !== game.homeTeamId && team !== game.awayTeamId)) return null;
+  const opponent = team === game.homeTeamId ? game.awayTeamId : game.homeTeamId;
+  if (log.opponent_team_abbrev?.trim() && resolveTeamLookup(log.opponent_team_abbrev)?.id !== opponent) {
+    return null;
+  }
+  return team;
+}
+
+function matchGoalieBoxes(args: {
+  goalieRows: readonly GoalieGameRow[];
+  officialLogs: readonly CreditedGoalieStartRow[];
+  gamesById: ReadonlyMap<number, GameRow>;
+  playersById: ReadonlyMap<number, PlayerDirectoryEntry>;
+  rosterTeamId?: number;
+}) {
+  type Entry = {
+    playerId: number;
+    gameId: number;
+    logs: CreditedGoalieStartRow[];
+    box?: GoalieGameRow;
+  };
+  const entries = new Map<string, Entry>();
+  function entry(playerId: number, gameId: number) {
+    const key = `${playerId}:${gameId}`;
+    const existing = entries.get(key);
+    if (existing) return existing;
+    const created: Entry = { playerId, gameId, logs: [] };
+    entries.set(key, created);
+    return created;
+  }
+  for (const log of args.officialLogs) {
+    if (log.game_id != null && args.gamesById.has(log.game_id)) {
+      entry(log.goalie_id, log.game_id).logs.push(log);
+    }
+  }
+  for (const box of args.goalieRows) entry(box.playerId, box.gameId).box = box;
+
+  const rows = [];
+  const logs = [];
+  const missing = [];
+  const unresolved = new Set<string>();
+  const uncertainGames = new Set<number>();
+  for (const { playerId, gameId, logs: evidence, box } of entries.values()) {
+    const game = args.gamesById.get(gameId);
+    // The roster scopes the result. Only the log can establish the historical team.
+    // Include departed teammates when checking an individual shutout.
+    const selected = args.rosterTeamId ?? args.playersById.get(playerId)?.teamId;
+    if (!game || selected == null || (selected !== game.homeTeamId && selected !== game.awayTeamId)) continue;
+    const opponentId = selected === game.homeTeamId ? game.awayTeamId : game.homeTeamId;
+    const positive = evidence.some(log => log.games_played === 1 || log.games_started === 1);
+    let log = evidence[0];
+    if (!positive && (!box || goalieAppearance(box, log) === false)) continue;
+
+    const team = log && officialGoalieTeam(log, game);
+    const conflict = evidence.length > 1 && evidence.some(other =>
+      officialGoalieTeam(other, game) !== team ||
+      other.games_played !== log.games_played ||
+      (log.games_played !== 1 && other.games_started !== log.games_started)
+    );
+    if (team == null || conflict) {
+      unresolved.add(`${playerId}:${opponentId}`);
+      uncertainGames.add(gameId);
+      continue;
+    }
+    if (team !== selected) continue;
+
+    // A disagreement about the start cannot erase an agreed appearance.
+    if (evidence.length > 1 && evidence.some(other => other.games_started !== log.games_started)) {
+      log = { ...log, games_started: null };
+    }
+    logs.push(log);
+    if (box) {
+      rows.push({ ...box, appearance: goalieAppearance(box, log), started: log.games_started });
+    } else {
+      missing.push({ ...log, game_id: gameId, opponentId });
+      uncertainGames.add(gameId);
+    }
+  }
+  return { rows, missing, logs, unresolved, uncertainGames };
+}
+
 export function buildLandingGoalieLeaders(args: {
+  officialLogs: readonly CreditedGoalieStartRow[];
   goalieRows: readonly GoalieGameRow[];
   gamesById: Map<number, GameRow>;
   playerDirectory: PlayerDirectory;
@@ -559,7 +649,12 @@ export function buildLandingGoalieLeaders(args: {
     }
   >();
 
-  for (const row of args.goalieRows) {
+  const { rows, missing, unresolved } = matchGoalieBoxes({
+    ...args,
+    playersById: args.playerDirectory.byPlayerId,
+  });
+  const incomplete = new Set(missing.map(log => `${log.goalie_id}:${log.opponentId}`));
+  for (const row of rows) {
     const player = args.playerDirectory.byPlayerId.get(row.playerId);
     const game = args.gamesById.get(row.gameId);
     if (!player || player.positionCode !== "G" || !game) {
@@ -579,6 +674,7 @@ export function buildLandingGoalieLeaders(args: {
     if (appearance === false) continue;
     const saveShots = parseSaveShotsAgainst(row.saveShotsAgainst);
     const key = `${row.playerId}:${opponentTeamId}`;
+    if (incomplete.has(key) || unresolved.has(key)) continue;
     const current =
       grouped.get(key) ?? {
         playerId: row.playerId,
@@ -842,7 +938,7 @@ async function fetchOfficialGoalieGameLogs(seasonId: number) {
   return fetchAllSupabasePages<CreditedGoalieStartRow>(({ from, to }) =>
     serviceRoleClient
       .from("wgo_goalie_stats")
-      .select("goalie_id, game_id, games_played, games_started, saves, shots_against")
+      .select("goalie_id, game_id, team_abbreviation, opponent_team_abbrev, games_played, games_started, saves, shots_against")
       .eq("season_id", seasonId)
       .order("game_id", { ascending: true })
       .order("goalie_id", { ascending: true })
@@ -901,6 +997,7 @@ export function aggregateSplitGoalieGames(args: {
   rowsByGame: ReadonlyMap<number, readonly GoalieGameRow[]>;
   creditedStartersByGame: ReadonlyMap<number, readonly number[]>;
   outcomeByGameId: ReadonlyMap<number, string>;
+  uncertainGames?: ReadonlySet<number>;
   leagueSavePct: number | null;
 }) {
   const aggregateByPlayerId = new Map<number, SplitGoalieAggregate>();
@@ -936,7 +1033,7 @@ export function aggregateSplitGoalieGames(args: {
 
         if (safeNumber(row.goalsAgainst) === 0) {
           const otherRows = possibleAppearances.filter(other => other.playerId !== row.playerId);
-          if (otherRows.length === 0) current.shutouts += 1;
+          if (otherRows.length === 0 && !args.uncertainGames?.has(gameId)) current.shutouts += 1;
           else if (!otherRows.some(other => goalieAppearance(other) === true)) current.shutoutsUnavailable = true;
         }
 
@@ -976,15 +1073,15 @@ export async function buildGoalieRows(args: {
   officialLogs: readonly CreditedGoalieStartRow[];
 }): Promise<SplitGoalieRow[]> {
   const goalies = args.rosterPlayers.filter((player) => player.positionCode === "G");
-  const teamGameIds = args.games
+  const teamGames = args.games
     .filter(
       (game) =>
         ((game.homeTeamId === args.teamId &&
           game.awayTeamId === args.opponentTeamId) ||
           (game.awayTeamId === args.teamId &&
             game.homeTeamId === args.opponentTeamId))
-    )
-    .map((game) => game.id);
+    );
+  const teamGameIds = teamGames.map((game) => game.id);
 
   const [goalieRows, outcomeByGameId] = await Promise.all([
     fetchGoalieRowsForGames(teamGameIds),
@@ -993,15 +1090,16 @@ export async function buildGoalieRows(args: {
       gameIds: teamGameIds,
     }),
   ]);
-  const goalieIds = new Set(goalies.map((goalie) => goalie.playerId));
-
-  const officialByPlayerGame = new Map(args.officialLogs.map(log => [`${log.goalie_id}:${log.game_id}`, log]));
-  const qualifiedRows = goalieRows.map(row => ({ ...row,
-    appearance: goalieAppearance(row, officialByPlayerGame.get(`${row.playerId}:${row.gameId}`)),
-  }));
+  const { rows: qualifiedRows, missing, logs, unresolved, uncertainGames } = matchGoalieBoxes({
+    goalieRows,
+    officialLogs: args.officialLogs,
+    gamesById: new Map(teamGames.map(game => [game.id, game])),
+    playersById: new Map(goalies.map(goalie => [goalie.playerId, goalie])),
+    rosterTeamId: args.teamId,
+  });
   const rowsByGame = new Map<number, GoalieGameRow[]>();
   for (const row of qualifiedRows) {
-    if (!goalieIds.has(row.playerId) || row.appearance === false) {
+    if (row.appearance === false) {
       continue;
     }
 
@@ -1015,7 +1113,8 @@ export async function buildGoalieRows(args: {
   );
   const aggregateByPlayerId = aggregateSplitGoalieGames({
     rowsByGame,
-    creditedStartersByGame: creditedStartersByGame(args.officialLogs),
+    creditedStartersByGame: creditedStartersByGame(logs),
+    uncertainGames,
     outcomeByGameId,
     leagueSavePct: leagueSavePctFromOfficialLogs({
       logs: args.officialLogs,
@@ -1032,6 +1131,33 @@ export async function buildGoalieRows(args: {
       const rawRows = qualifiedRows.filter(
         (row) => row.playerId === goalie.playerId && row.appearance !== false
       );
+      const gaps = missing.filter(log => log.goalie_id === goalie.playerId);
+      const identityIncomplete = unresolved.has(`${goalie.playerId}:${args.opponentTeamId}`);
+      if (gaps.length || identityIncomplete) {
+        // Unassigned games contribute neither a start nor an appearance.
+        // Distinguish no verified count from a confirmed nonappearance.
+        const confirmed = rawRows.filter(row => row.appearance === true);
+        const starts = [...confirmed.map(row => row.started), ...gaps.map(log => log.games_started)];
+        return {
+          playerId: goalie.playerId,
+          playerName: goalie.playerName,
+          ...(gaps.length ? { missingBoxScores: gaps.length } : {}),
+          ...(identityIncomplete ? { identityIncomplete: true } : {}),
+          gamesPlayed: starts.length || null,
+          gamesStarted: starts.length > 0 && starts.every(value => value === 0 || value === 1)
+            ? starts.filter(value => value === 1).length : null,
+          wins: null,
+          losses: null,
+          otl: null,
+          goalsAllowed: null,
+          shotsAgainst: null,
+          savePct: null,
+          goalsAllowedAverage: null,
+          shutouts: null,
+          qualityStarts: null,
+          qualityStartsPct: null,
+        } satisfies SplitGoalieRow;
+      }
       const totals = rawRows.reduce(
         (acc, row) => {
           const saveShots = parseSaveShotsAgainst(row.saveShotsAgainst);
@@ -1149,9 +1275,12 @@ export async function buildSplitsSurface(args: {
       : resolveTeamLookup(effectiveOpponentAbbreviation);
 
   const gamesById = new Map(games.map((game) => [game.id, game]));
-  const allGoalieRows = includeLanding
-    ? await fetchGoalieRowsForGames(games.map((game) => game.id))
-    : [];
+  const [allGoalieRows, officialLogs] = await Promise.all([
+    includeLanding ? fetchGoalieRowsForGames(games.map((game) => game.id)) : [],
+    includeLanding || (selectedTeam && effectiveOpponent)
+      ? fetchOfficialGoalieGameLogs(currentSeason.id)
+      : [],
+  ]);
 
   const rosterPlayers =
     selectedTeam == null
@@ -1172,7 +1301,7 @@ export async function buildSplitsSurface(args: {
             rosterPlayers,
             opponentTeamId: effectiveOpponent.id,
             games,
-            officialLogs: await fetchOfficialGoalieGameLogs(currentSeason.id),
+            officialLogs,
           }),
         }
       : null;
@@ -1196,6 +1325,7 @@ export async function buildSplitsSurface(args: {
       topGoalies: includeLanding
         ? buildLandingGoalieLeaders({
             goalieRows: allGoalieRows,
+            officialLogs,
             gamesById,
             playerDirectory,
           })

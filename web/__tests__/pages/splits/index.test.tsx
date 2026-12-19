@@ -177,6 +177,43 @@ describe("Splits page", () => {
       })
     ).toBeTruthy();
   });
+  it.each([1, 2])("marks %i missing boxes and renders only supported counts", count => {
+    const goalie = rosterData.roster.goalies[0];
+    const original = { ...goalie };
+    Object.assign(goalie, {
+      missingBoxScores: count, gamesPlayed: 2, gamesStarted: 2,
+      wins: null, losses: null, otl: null, goalsAllowed: null, shotsAgainst: null,
+      savePct: null, goalsAllowedAverage: null, shutouts: null, qualityStarts: null, qualityStartsPct: null,
+    });
+    try {
+      render(<SplitsPage />);
+      const cells = within(screen.getByText("Stuart Skinner").closest("tr")!).getAllByRole("cell");
+      expect(cells[0].textContent).toContain(count === 1 ? "1 missing box score" : "2 missing box scores");
+      expect(cells.slice(1).map(cell => cell.textContent)).toEqual(["2", "2", ...Array(10).fill("—")]);
+    } finally {
+      rosterData.roster.goalies[0] = original;
+    }
+  });
+
+  it("labels confirmed GP and GS when another game cannot be assigned to a team", () => {
+    const goalie = rosterData.roster.goalies[0];
+    const original = { ...goalie };
+    Object.assign(goalie, {
+      identityIncomplete: true, gamesPlayed: 1, gamesStarted: 1,
+      wins: null, losses: null, otl: null, goalsAllowed: null, shotsAgainst: null,
+      savePct: null, goalsAllowedAverage: null, shutouts: null, qualityStarts: null, qualityStartsPct: null,
+    });
+    try {
+      render(<SplitsPage />);
+      const cells = within(screen.getByText("Stuart Skinner").closest("tr")!).getAllByRole("cell");
+      expect(cells[0].textContent).toContain("Team identity incomplete");
+      expect(cells[0].textContent).toContain("confirmed counts only");
+      expect(cells.slice(1).map(cell => cell.textContent)).toEqual(["1", "1", ...Array(10).fill("—")]);
+    } finally {
+      rosterData.roster.goalies[0] = original;
+    }
+  });
+
   it("shows missing goalie counts as a dash while preserving measured zero", () => {
     const goalie = rosterData.roster.goalies[0];
     const original = { ...goalie };
@@ -188,6 +225,7 @@ describe("Splits page", () => {
       expect(cells[6].textContent).toBe("0");
       expect(cells[7].textContent).toBe("—");
       expect(cells[10].textContent).toBe("—");
+      expect(cells[0].textContent).toContain("Shutout coverage incomplete");
       expect(cells[11].textContent).toBe("—");
       expect(screen.getByText(/Incomplete goalie data/)).toBeTruthy();
     } finally { Object.assign(goalie, original); }

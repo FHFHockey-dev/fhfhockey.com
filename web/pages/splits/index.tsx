@@ -253,7 +253,7 @@ export default function SplitsPage() {
             <section className={styles.section}>
               <div className={styles.sectionHeader}>
                 <h2>Top Goalies vs Any Team</h2>
-                <p>Best current-season save percentages against a specific opponent. Incomplete goalie data is shown as —.</p>
+                <p>Best current-season save percentages against a specific opponent. Matchups with missing box scores or unresolved team identity are excluded.</p>
               </div>
 
               <div className={styles.tableWrap}>
@@ -422,13 +422,24 @@ export default function SplitsPage() {
                   <tbody>
                     {rosterData.roster.goalies.map((row) => (
                       <tr key={row.playerId}>
-                        <td>{row.playerName}</td>
+                        <td>
+                          {row.playerName}
+                          {row.identityIncomplete ? (
+                            <small><br />Team identity incomplete, confirmed counts only</small>
+                          ) : null}
+                          {row.shutouts == null && !row.identityIncomplete && !row.missingBoxScores ? (
+                            <small><br />Shutout coverage incomplete</small>
+                          ) : null}
+                          {row.missingBoxScores ? (
+                            <small> · {row.missingBoxScores} missing box {row.missingBoxScores === 1 ? "score" : "scores"}</small>
+                          ) : null}
+                        </td>
                         <td>{row.gamesPlayed ?? "—"}</td>
-                        <td>{row.gamesStarted}</td>
-                        <td>{row.wins}</td>
-                        <td>{row.losses}</td>
-                        <td>{row.otl}</td>
-                        <td>{row.goalsAllowed}</td>
+                        <td>{row.gamesStarted ?? "—"}</td>
+                        <td>{row.wins ?? "—"}</td>
+                        <td>{row.losses ?? "—"}</td>
+                        <td>{row.otl ?? "—"}</td>
+                        <td>{row.goalsAllowed ?? "—"}</td>
                         <td>{row.shotsAgainst ?? "—"}</td>
                         <td>{formatPercent(row.savePct, 2)}</td>
                         <td>{formatRate(row.goalsAllowedAverage)}</td>
