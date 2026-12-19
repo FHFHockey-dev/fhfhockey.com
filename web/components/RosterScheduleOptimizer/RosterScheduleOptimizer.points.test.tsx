@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultWorkspace, writeWorkspace } from "lib/rosterScheduleOptimizer/workspace";
 import type { PlanningData, PlanningPlayer, StatLine } from "lib/rosterScheduleOptimizer/planningTypes";
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
-import RosterScheduleOptimizer from "./RosterScheduleOptimizer";
+import RosterScheduleOptimizer, { opponentNeedNote } from "./RosterScheduleOptimizer";
 
 vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => ({ user: null, teams: [] }) }));
 vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession: async () => ({ data: { session: null } }) } } }));
@@ -146,5 +146,85 @@ describe("RSO live grid points callback", () => {
     expect(cell.getByLabelText("Fantasy points if starts: unavailable")).toBeTruthy();
     expect(cell.queryByText("2.3 exp")).toBeNull();
     expect(cell.queryByText("4.2 if GS")).toBeNull();
+  });
+});
+
+describe("RSO Best Fit player details", () => {
+  // The live workspace record (per-context copies and undo history are kept under longer keys).
+  const savedIntent = () => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!).intent;
+  async function openDetails() {
+    await mount({ stats: { GOALS: 1, ASSISTS: 0 }, freeAgents: true });
+    const browser = screen.getByRole("region", { name: "Candidate browser" });
+    const card = await within(browser).findByRole("article", { name: "Free agent 24 compared acquisition" });
+    const link = within(card).getByRole("button", { name: /^Free agent 24, MIN/ });
+    link.focus();
+    fireEvent.click(link);
+    const panel = await screen.findByRole("region", { name: "Player details for Free agent 24" });
+    return { link, panel: within(panel) };
+  }
+
+  it("reads as neutral player details, not a warning", async () => {
+    const { panel } = await openDetails();
+    expect(panel.getByText("Player details")).toBeTruthy();
+    expect(panel.getByRole("checkbox", { name: "Exclude from suggestions" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Player details for Free agent 24" }).getAttribute("role")).toBe("region");
+  });
+
+  it("closes with the labelled × button and returns focus to the player link", async () => {
+    const { link, panel } = await openDetails();
+    fireEvent.click(panel.getByRole("button", { name: "Close player details" }));
+    expect(screen.queryByRole("region", { name: "Player details for Free agent 24" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(link));
+  });
+
+  it("closes on Escape from inside the panel and returns focus", async () => {
+    const { link, panel } = await openDetails();
+    const exclude = panel.getByRole("checkbox", { name: "Exclude from suggestions" });
+    exclude.focus();
+    fireEvent.keyDown(exclude, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Player details for Free agent 24" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(link));
+  });
+
+  it("reopens with the same click after closing", async () => {
+    const { link, panel } = await openDetails();
+    fireEvent.click(panel.getByRole("button", { name: "Close player details" }));
+    expect(screen.queryByRole("region", { name: "Player details for Free agent 24" })).toBeNull();
+    fireEvent.click(link);
+    expect(await screen.findByRole("region", { name: "Player details for Free agent 24" })).toBeTruthy();
+  });
+
+  it("keeps an exclusion and the plan unchanged after closing", async () => {
+    const { link, panel } = await openDetails();
+    fireEvent.click(panel.getByRole("checkbox", { name: "Exclude from suggestions" }));
+    await waitFor(() => expect(savedIntent().excludedPlayerIds).toContain("124"));
+    const before = savedIntent();
+    const summary = screen.getByRole("region", { name: "Plan summary" }).textContent;
+    fireEvent.click(panel.getByRole("button", { name: "Close player details" }));
+    expect(savedIntent()).toEqual(before);
+    expect(screen.getByRole("region", { name: "Plan summary" }).textContent).toBe(summary);
+    fireEvent.click(link);
+    const reopened = within(await screen.findByRole("region", { name: "Player details for Free agent 24" }));
+    expect((reopened.getByRole("checkbox", { name: "Exclude from suggestions" }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("leaves the real out-of-date projections warning and its Reload projections button in place", async () => {
+    await mount({ stats: { GOALS: 1, ASSISTS: 0 }, freeAgents: true });
+    vi.setSystemTime(new Date("2026-10-24T00:05:00.000Z")); // past the fixture forecasts' 2026-10-24 expiry
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    const reload = await screen.findByRole("button", { name: "Reload projections" });
+    expect(reload.closest("[role=status]")?.textContent).toMatch(/^Out of date\. Reload projections before using this plan\./);
+    const browser = screen.getByRole("region", { name: "Candidate browser" });
+    const link = within(await within(browser).findByRole("article", { name: "Free agent 24 compared acquisition" })).getByRole("button", { name: /^Free agent 24, MIN/ });
+    link.focus(); fireEvent.click(link);
+    const panel = within(await screen.findByRole("region", { name: "Player details for Free agent 24" }));
+    fireEvent.click(panel.getByRole("button", { name: "Close player details" }));
+    expect(screen.getByRole("button", { name: "Reload projections" })).toBe(reload);
+  });
+
+  it("words an inferred opponent need as a neutral note", () => {
+    expect(opponentNeedNote("C", "Oct 23", 1, 2)).toBe("Note: your opponent has 1 of 2 C spots filled with games on Oct 23. Their lineup plans aren't known.");
+    expect(opponentNeedNote("C", "Oct 23", 1, 2)).not.toMatch(/shortage|warning/i);
   });
 });

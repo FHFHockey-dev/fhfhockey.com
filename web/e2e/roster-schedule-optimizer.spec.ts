@@ -2581,3 +2581,57 @@ test("plans tonight's goalie from Yahoo's Starting and Not Starting marks and sh
   await expect(starter.getByLabel(/Expected fantasy points:/)).toContainText("5.0");
   expect(privateReads).toBe(1);
 });
+
+// TJ 2026-12-19: Best Fit's player details are a neutral panel with a close button. Closing hides it only: the plan and
+// any exclusion stay, focus goes back to the player link, and the same click opens it again.
+for (const [width, height] of [[1440, 900], [375, 812]] as const) {
+  test(`Best Fit player details close, reopen and keep the plan at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height });
+    await page.route("**/*", route => ["127.0.0.1", "localhost"].includes(new URL(route.request().url()).hostname)
+      ? route.fallback() : route.abort());
+    await installPlanningClock(page, { time: new Date("2026-10-04T00:00:00Z") });
+    const owned = { ...fixturePlayer(1, "Owned Center", "NJD"), ownership: 5 };
+    const low = fixturePlayer(2, "Four Low Value Games", "CAR");
+    const high = fixturePlayer(3, "Three High Value Games", "SEA");
+    const members = [owned, low, high];
+    const games = [fixtureGame("NJD5", 5, "NJD"), fixtureGame("NJD6", 6, "NJD"),
+      ...[5, 6, 7, 8].map(day => fixtureGame(`CAR${day}`, day, "CAR")), ...[5, 6, 7].map(day => fixtureGame(`SEA${day}`, day, "SEA"))];
+    const forecasts = games.flatMap(game => members.filter(member => member.teamAbbreviation === game.teamAbbreviation)
+      .map(member => fixtureForecast(member, game, member.id === high.id ? 10 : member.id === low.id ? 1 : 2)));
+    const workspace = fixtureWorkspace(members);
+    workspace.context.endDate = date(8);
+    await seedWorkspace(page, workspace);
+    await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players: members, games, forecasts, evidence: {} } } }));
+    await page.goto("/roster-schedule-optimizer");
+    if (width < 641) await page.getByRole("navigation", { name: "Workspace views" }).getByRole("button", { name: "Candidates" }).click();
+    const browser = page.getByRole("region", { name: "Candidate browser" });
+    await openDisclosure(page, "Find & filter");
+    // Phones portal the filters into the panel head, outside the browser region.
+    const allPlayers = page.getByRole("button", { name: "All players", exact: true });
+    if (await allPlayers.getAttribute("aria-pressed") !== "true") await allPlayers.click();
+    await page.locator("summary").filter({ hasText: "Find & filter" }).click();
+    const link = browser.locator('[data-rso-candidate-id="fhfh:3"]').getByRole("button", { name: /^Three High Value Games, SEA/ });
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!));
+    await link.click();
+    const detail = page.getByRole("region", { name: "Player details for Three High Value Games", exact: true });
+    await expect(detail).toBeVisible();
+    await detail.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath(`player-details-open-${width}.png`) });
+    await detail.getByRole("checkbox", { name: "Exclude from suggestions" }).check();
+    await expect.poll(async () => (await saved()).intent.excludedPlayerIds).toContain("fhfh:3");
+    const before = await saved();
+    await detail.getByRole("button", { name: "Close player details" }).click();
+    await expect(detail).toHaveCount(0);
+    await expect(link).toBeFocused();
+    expect((await saved()).intent).toEqual(before.intent);
+    await page.screenshot({ path: testInfo.outputPath(`player-details-closed-${width}.png`) });
+    await link.click();
+    await expect(detail).toBeVisible();
+    await expect(detail.getByRole("checkbox", { name: "Exclude from suggestions" })).toBeChecked();
+    await detail.getByRole("checkbox", { name: "Exclude from suggestions" }).focus();
+    await page.keyboard.press("Escape");
+    await expect(detail).toHaveCount(0);
+    await expect(link).toBeFocused();
+    expect((await saved()).intent).toEqual(before.intent);
+  });
+}

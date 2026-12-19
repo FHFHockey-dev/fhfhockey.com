@@ -186,12 +186,17 @@
 .sensitivity { padding: v.$space-sm 0; border-top: v.$border-subtle; }
 .sensitivity > div { display: flex; justify-content: space-between; gap: v.$space-sm; padding: v.$space-xs 0; border-bottom: v.$border-subtle; }
 .limitation, .evidence { font-size: s.$text-sm; color: s.$ink-muted; }
-.detail { display: grid; gap: v.$space-xs; padding: v.$space-sm; border-left: 4px solid v.$primary-color; background: v.$background-header; }
+// Player details (TJ 2026-12-19): a neutral panel with a close button, not a warning-style notice.
+.detail { display: grid; gap: v.$space-xs; margin-bottom: v.$space-sm; padding: v.$space-xs v.$space-sm v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-surface-raised; }
+.detailHead { display: flex; align-items: center; justify-content: space-between; gap: v.$space-sm; }
+.detailLabel { color: s.$ink-muted; font-size: s.$text-xs; }
+.detail .detailClose { display: inline-grid; place-items: center; flex: none; width: v.$control-height-xs; height: v.$control-height-xs; min-height: v.$control-height-xs; padding: 0; border: 1px solid transparent; border-radius: s.$radius-small; background: transparent; color: s.$ink-muted; font-size: s.$text-lg; line-height: 1; }
+.detail .detailClose:hover:not(:disabled) { border-color: v.$draft-border; color: s.$ink; }
+@media (max-width: 640px) { .detail .detailClose { width: v.$control-height-sm; height: v.$control-height-sm; min-height: v.$control-height-sm; } }
+.detailNote { color: s.$ink-muted; font-size: s.$text-sm; }
 // The selected candidate's projection, Net Pts and Net AGP (the card shows only one; TJ 2026-12-06).
 .detailMetricsSlot:empty { display: none; }
 .detail .detailMetrics { margin: 0; color: s.$ink; font-variant-numeric: tabular-nums; }
-.formChip { color: s.$warn; font-size: s.$text-sm; }
-.demandHint { color: s.$warn; font-size: s.$text-sm; }
 .alternative { align-items: flex-start; padding: v.$space-sm; margin: v.$space-sm 0; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-surface-raised; }
 .alternative > div { min-width: 0; display: flex; flex-direction: column; gap: v.$space-xs; }
 .alternative button { flex-shrink: 0; }
