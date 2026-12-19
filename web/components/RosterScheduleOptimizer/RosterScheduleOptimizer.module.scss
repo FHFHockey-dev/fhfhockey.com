@@ -1233,3 +1233,35 @@ details.alternative .candidateRow button { width: auto; }
 .setupQuestions button { min-height: 26px; padding: v.$space-xxs v.$space-sm; font-size: s.$text-sm; white-space: nowrap; }
 .setupRuleRoot:focus { outline: none; }
 .setupRuleRoot:focus-visible { @include s.focus-ring(1px); }
+// Narrow screens (≤1100px): the band stacks (setup above the schedules) and the setup label reads horizontally as a
+// one-line, collapsible header, closed by default like the Top 5's; the stepper and tabs get room inside the panel.
+.setupBody[hidden] { display: none; }
+@media (max-width: 1100px) {
+  .plannerSetup { grid-template-columns: minmax(0, 1fr); }
+  .bandLabel { border-right: 0; background: transparent; }
+  .plannerSetup[data-open="true"] .bandLabel { border-bottom: 1px solid v.$draft-border; }
+  .plannerSetup .bandToggle { display: flex; align-items: center; gap: v.$space-xs; width: 100%; min-height: v.$touch-target-min; padding: v.$space-xs v.$space-sm; writing-mode: horizontal-tb; transform: none; text-align: left; cursor: pointer; }
+  .plannerSetup .bandToggle:focus-visible { @include s.focus-ring(-2px); }
+  .bandChevron { width: 0; height: 0; margin-left: auto; border-block: 5px solid transparent; border-left: 7px solid currentColor; color: s.$ink-muted; transition: transform 120ms ease; }
+  .bandToggle[aria-expanded="true"] .bandChevron { transform: rotate(90deg); }
+  .setupTabs { flex-wrap: wrap; }
+  .workspace .setupTabs .setupTab { min-height: v.$touch-target-min; }
+  .setupRow { display: flex; }
+  .setupRow .providerControl { flex: 1 1 auto; }
+  .setupRow .navStepper { display: flex; align-items: stretch; }
+  .setupRow .navStepper button { min-height: v.$touch-target-min; min-width: 36px; padding: 0 v.$space-sm; border: 0; border-radius: 0; background: transparent; color: s.$accent; font-size: s.$text-lg; line-height: 1; }
+  .setupRow .navStepper button:disabled { color: s.$ink-muted; }
+  .setupRow .navStepper .stepperWeek { position: relative; display: grid; border-inline: 1px solid v.$draft-border; }
+  .setupRow .navStepper select { min-height: v.$touch-target-min; padding: 0 v.$space-xs-plus; border: 0; border-radius: 0; background: transparent; font-size: s.$text-sm; }
+  .setupRow .navStepper .nowDot { position: absolute; bottom: 4px; left: 50%; width: 4px; height: 4px; border-radius: 50%; background: s.$accent; transform: translateX(-50%); pointer-events: none; }
+  .setupRow .navWeek { flex: 1 1 100%; }
+  .setupRow .navWeek .currentWeekButton { min-height: v.$touch-target-min; }
+}
+@media (prefers-reduced-motion: reduce) { .bandChevron { transition: none; } }
+// Phone title bar after the layout brief: the week context moved into Planner Setup, so ☰ joins the title and ↶ on
+// row 1; League checks (when present) leads row 2 ahead of the status line and steps.
+@media (max-width: 640px) {
+  .navBar .navTitle { flex-basis: calc(100% - 90px); }
+  .navBar .navMenu { order: 2; align-self: center; }
+  .navBar > .leagueChecksButton { order: 6; }
+}

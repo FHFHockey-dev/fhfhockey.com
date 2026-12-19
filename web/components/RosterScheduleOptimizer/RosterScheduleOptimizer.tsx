@@ -317,10 +317,10 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   }, []);
   const accountSaveRequest = useRef<{ key: string; userId: string } | null>(null);
   const reachInput = (view: Tab, selector: string) => {
-    setTab(view);
-    // A control inside Planner Setup opens its tab first (hidden panels stay mounted, so the selector still finds it).
+    // A control inside Planner Setup opens its tab first (hidden panels stay mounted, so the selector still finds it);
+    // the band sits above the views, so the phone view stays where it is.
     const setupPanel = workspaceElement.current?.querySelector<HTMLElement>(selector)?.closest<HTMLElement>("[data-setup-tab]");
-    if (setupPanel) { setSetupTab(setupPanel.dataset.setupTab as SetupTab); setSetupExpanded(true); }
+    if (setupPanel) { setSetupTab(setupPanel.dataset.setupTab as SetupTab); setSetupExpanded(true); } else setTab(view);
     requestAnimationFrame(() => {
       const control = workspaceElement.current?.querySelector<HTMLElement>(selector);
       const disclosure = control?.closest("details");
@@ -1570,8 +1570,10 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
         panels stay mounted and hidden, so ids, deep links, uncontrolled inputs and the Filters portal survive a tab switch. */}
     <div className={styles.upperBand}>
       <section className={styles.plannerSetup} aria-labelledby="rso-planner-setup-title" data-open={setupExpanded}>
-        <h2 id="rso-planner-setup-title" className={styles.bandLabel}>{desktop ? <span className={styles.bandToggle}>Planner setup</span> : <button type="button" className={styles.bandToggle} aria-expanded={setupExpanded} aria-controls="rso-setup-body" onClick={() => setSetupExpanded(value => !value)}>Planner setup</button>}</h2>
-        <div id="rso-setup-body" className={styles.setupBody}>
+        <h2 id="rso-planner-setup-title" className={styles.bandLabel}>{desktop ? <span className={styles.bandToggle}>Planner setup</span> : <button type="button" className={styles.bandToggle} aria-expanded={setupExpanded} aria-controls="rso-setup-body" onClick={() => setSetupExpanded(value => !value)}>
+          {/* Narrow screens: a one-line header like the Top 5's; collapsed, the badge still says a tab needs action. */}
+          <span>Planner setup</span>{SETUP_TABS.some(([id]) => setupAttention[id]) && <><span className={styles.scheduleSrOnly}>, needs attention</span><span className={styles.attentionBadge} aria-hidden="true">!</span></>}<span className={styles.bandChevron} aria-hidden="true" /></button>}</h2>
+        <div id="rso-setup-body" className={styles.setupBody} hidden={!desktop && !setupExpanded}>
         <div className={styles.setupTabs} role="tablist" aria-label="Planner setup">
           {SETUP_TABS.map(([id, label]) => <button key={id} type="button" role="tab" className={styles.setupTab} id={`rso-setup-tab-${id}`} aria-selected={setupTab === id} aria-controls={`rso-setup-${id}`} tabIndex={setupTab === id ? 0 : -1}
             onClick={() => setSetupTab(id)} onKeyDown={event => { const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0; if (event.key !== "Home" && event.key !== "End" && !step) return; event.preventDefault();
