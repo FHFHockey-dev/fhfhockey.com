@@ -32,6 +32,9 @@ type Props = {
   emptyRoster?: boolean;
   /** Phones: where the sort tabs and filter control render (the panel head); null keeps them in the browser. */
   toolbarSlot?: HTMLElement | null;
+  /** Planner Setup's Filters tab: the find & filter fields render there; the toolbar keeps sort and one button that opens it. */
+  filterSlot?: HTMLElement | null;
+  openFilters?: () => void;
   /** The player detail's metrics slot and its player: a candidate's projection, Net Pts and Net AGP render there. */
   detailSlot?: HTMLElement | null;
   selectedId?: string | null;
@@ -102,7 +105,7 @@ export function noRankingReason(diagnostics: CandidateDiagnostic[] | undefined):
   return count(rows.filter(row => !["filtered", "not_selected"].includes(row.status))) ?? count(rows.filter(row => row.status === "filtered"));
 }
 
-export default function CandidateBrowser({ toolbarSlot = null, detailSlot = null, selectedId = null, readOnly = false, emptyRoster = false, projectionsLoaded, projections, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf, weekOver = false }: Props) {
+export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null, openFilters, detailSlot = null, selectedId = null, readOnly = false, emptyRoster = false, projectionsLoaded, projections, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf, weekOver = false }: Props) {
   const [view, setView] = useState<"team" | "all">("all");
   const [localQuery, setLocalQuery] = useState("");
   const query = searchQuery ?? localQuery;
@@ -221,23 +224,25 @@ export default function CandidateBrowser({ toolbarSlot = null, detailSlot = null
       {visibleUnranked.map((item, index) => row(item, index, false))}
       {rows.length > limit && <button onClick={showMore}>{`Show more recommendations (${rows.length - limit})`}</button>}</>;
   };
+  // Find & filter fields: in the Filters tab when it exists (TJ 2026-12-19), else under the toolbar disclosure.
+  const filterFields = (inline: boolean) => <div className={styles.candidateFilters}>
+        <label className={styles.field}>Find candidate<input id="rso-candidate-search" type="search" value={query} onChange={event => { setQuery(event.target.value); resetExpansion(); }} /></label>
+        <label className={styles.field}>Team<select value={team} onChange={event => { setTeam(event.target.value); resetExpansion(); closePhoneFilters(); }}><option value="">All teams</option>{teams.map(value => <option key={value}>{value}</option>)}</select></label>
+        <label className={styles.field}>Position<select value={position} onChange={event => { setPosition(event.target.value); resetExpansion(); closePhoneFilters(); }}><option value="">All positions</option>{positions.map(value => <option key={value}>{value}</option>)}</select></label>
+        {inline && alternativeCount && onAlternativeCount && <label className={`${styles.field} ${styles.phoneOnly}`}>Plans to compare<select disabled={readOnly} value={alternativeCount} onChange={event => onAlternativeCount(Number(event.target.value) as 5 | 10 | 20)}><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label>}
+        <div className={styles.candidateViews} role="group" aria-label="Candidate views">
+          <button aria-pressed={view === "team"} onClick={() => setView("team")}>By Team</button>
+          <button aria-pressed={view === "all"} onClick={() => setView("all")}>All players</button>
+        </div>
+        </div>;
   // One toolbar (sort, then find & filter); phones portal it into the panel head.
   const toolbar = <div className={styles.candidateToolbar}>
       {!categories && <div className={`${styles.candidateViews} ${styles.tabRow}`} role="group" aria-label="Sort recommendations">
         <button aria-pressed={sort === "points"} onClick={() => setSort("points")}><span className={styles.headLong}>By projected points</span><span className={styles.headShort} aria-hidden="true">Points</span></button>
         <button aria-pressed={sort === "schedule"} onClick={() => setSort("schedule")}><span className={styles.headLong}>By more starts</span><span className={styles.headShort} aria-hidden="true">Starts</span></button>
       </div>}
-      <details ref={filtersRef} className={styles.candidateFilterDetails}><summary><svg className={styles.filterGlyph} aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5L3 5Z" /></svg><span className={styles.headLong}>Find & filter</span><span className={styles.headShort} aria-hidden="true">Filters</span>{activeFilters > 0 && <b className={styles.filterCount}>{activeFilters}<span className={styles.scheduleSrOnly}> active</span></b>}</summary><div className={styles.candidateFilters}>
-        <label className={styles.field}>Find candidate<input id="rso-candidate-search" type="search" value={query} onChange={event => { setQuery(event.target.value); resetExpansion(); }} /></label>
-        <label className={styles.field}>Team<select value={team} onChange={event => { setTeam(event.target.value); resetExpansion(); closePhoneFilters(); }}><option value="">All teams</option>{teams.map(value => <option key={value}>{value}</option>)}</select></label>
-        <label className={styles.field}>Position<select value={position} onChange={event => { setPosition(event.target.value); resetExpansion(); closePhoneFilters(); }}><option value="">All positions</option>{positions.map(value => <option key={value}>{value}</option>)}</select></label>
-        {alternativeCount && onAlternativeCount && <label className={`${styles.field} ${styles.phoneOnly}`}>Plans to compare<select disabled={readOnly} value={alternativeCount} onChange={event => onAlternativeCount(Number(event.target.value) as 5 | 10 | 20)}><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label>}
-        <div className={styles.candidateViews} role="group" aria-label="Candidate views">
-          <button aria-pressed={view === "team"} onClick={() => setView("team")}>By Team</button>
-          <button aria-pressed={view === "all"} onClick={() => setView("all")}>All players</button>
-        </div>
-        </div>
-      </details>
+      {filterSlot ? <button type="button" className={styles.filterOpen} onClick={openFilters}><svg className={styles.filterGlyph} aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5L3 5Z" /></svg><span className={styles.headLong}>Find & filter</span><span className={styles.headShort} aria-hidden="true">Filters</span>{activeFilters > 0 && <b className={styles.filterCount}>{activeFilters}<span className={styles.scheduleSrOnly}> active</span></b>}</button>
+        : <details ref={filtersRef} className={styles.candidateFilterDetails}><summary><svg className={styles.filterGlyph} aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5L3 5Z" /></svg><span className={styles.headLong}>Find & filter</span><span className={styles.headShort} aria-hidden="true">Filters</span>{activeFilters > 0 && <b className={styles.filterCount}>{activeFilters}<span className={styles.scheduleSrOnly}> active</span></b>}</summary>{filterFields(true)}</details>}
     </div>;
   // The card shows only the metric that ranks it; the player detail shows all three (TJ 2026-12-06). A row with no plan
   // lists its projection only, never an "unknown" plan figure.
@@ -250,6 +255,7 @@ export default function CandidateBrowser({ toolbarSlot = null, detailSlot = null
   return <section aria-label="Candidate browser" aria-busy={loading}>
     {/* One toolbar (sort, then find & filter), then one slot for status lines, then the cards. */}
     {toolbarSlot ? createPortal(toolbar, toolbarSlot) : toolbar}
+    {filterSlot && createPortal(filterFields(false), filterSlot)}
     {detailSlot && detailFacts.length > 0 && createPortal(<p className={styles.detailMetrics}>{detailFacts.join(" · ")}</p>, detailSlot)}
     {weekOver ? <p className={styles.candidateStatus} role="status">This week is over, so no pickup can help it. Go to the current week to rank free agents.</p> : <>
     <div className={styles.candidateStatus}>

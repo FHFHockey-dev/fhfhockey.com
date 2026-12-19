@@ -1147,3 +1147,87 @@ details.alternative .candidateRow button { width: auto; }
   .summaryBar .comparison { grid-template-columns: auto auto auto; }
   .summaryBar .comparison > span { grid-column: auto; }
 }
+
+// ── Layout brief (TJ 2026-12-19) ─────────────────────────────────────────────────────────────────────────────────────
+// Slim title bar (page-wide status and actions only), then an upper band: Planner Setup tabs beside the Top 5 team
+// schedules, about half each, equal height. Setup content scrolls inside its panel so the band never pushes the
+// working columns down; the band takes the Top 5's height (or a floor when Top 5 has nothing verified to show).
+.upperBand { flex-shrink: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: v.$space-sm; align-items: stretch; min-width: 0; }
+.upperBand > * { min-width: 0; }
+.upperBand > :only-child { grid-column: 1 / -1; } // Top 5 hidden by its own rules: setup takes the row
+.plannerSetup { display: grid; grid-template-columns: auto minmax(0, 1fr); min-height: 196px; contain: size; border: 1px solid v.$draft-border; border-radius: s.$radius-card; background: v.$draft-surface; overflow: hidden; }
+// The sideways label strip matches the Top 5's (vertical-rl turned 180deg reads bottom to top).
+.bandLabel { display: flex; margin: 0; background: v.$draft-surface-raised; border-right: 1px solid v.$draft-border; }
+.plannerSetup .bandToggle { min-height: 0; padding: v.$space-sm v.$space-xs-plus; border: 0; border-radius: 0; background: transparent; color: s.$ink; font-size: s.$text-xs; font-weight: s.$weight-bold; letter-spacing: .06em; text-transform: uppercase; writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; cursor: default; }
+.setupBody { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.setupTabs { display: flex; flex-shrink: 0; gap: v.$space-xxs; padding: v.$space-xs v.$space-xs 0; border-bottom: 1px solid v.$draft-border; overflow-x: auto; }
+.workspace .setupTabs .setupTab { position: relative; display: inline-flex; align-items: center; gap: v.$space-xs; min-height: v.$control-height-sm; margin-bottom: -1px; padding: v.$space-xxs v.$space-sm; border: 1px solid transparent; border-radius: s.$radius-small s.$radius-small 0 0; background: transparent; color: s.$ink-muted; font-size: s.$text-sm; white-space: nowrap; }
+.workspace .setupTabs .setupTab:hover { color: s.$ink; border-color: transparent; }
+.workspace .setupTabs .setupTab[aria-selected="true"] { @include s.toggle-on; border-radius: s.$radius-small s.$radius-small 0 0; }
+// Attention badge: only on the tab that holds the fix; the tab's name carries ", needs attention" for screen readers.
+.attentionBadge { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: s.$radius-round; background: v.$warning-color; color: s.$on-accent; font-size: s.$text-micro; font-weight: s.$weight-bold; line-height: 1; }
+.setupPanel { flex: 1 1 0; min-height: 0; overflow: auto; padding: v.$space-xs-plus v.$space-sm v.$space-sm; font-size: s.$text-sm; }
+.setupPanel[hidden] { display: none; }
+// One-line reason inside the badged tab: the approved 4px left rule (left radius = rule width), no other border.
+.setupAttention, .swapCue { margin: 0 0 v.$space-xs-plus; padding: v.$space-xs v.$space-sm; border-left: 4px solid v.$warning-color; border-radius: v.$radius-xs s.$radius-small s.$radius-small v.$radius-xs; background: color-mix(in srgb, #{v.$warning-color} 10%, transparent); color: s.$ink; font-size: s.$text-sm; line-height: 1.35; }
+.setupRow { display: inline-flex; flex-wrap: wrap; max-width: 100%; margin-bottom: v.$space-xs-plus; }
+.setupRow .providerControl { display: flex; align-items: center; gap: v.$space-xs-plus; min-height: 30px; padding: v.$space-xxs v.$space-sm; text-align: left; }
+.setupRow .providerMark { width: 26px; height: 26px; font-size: s.$text-sm; }
+.setupRow .providerControl strong { font-size: s.$text-sm; line-height: 1.15; }
+.setupRow .providerControl small { margin-top: 0; font-size: s.$text-micro; line-height: 1.15; white-space: nowrap; }
+.setupRow .rangeText { display: inline-flex; align-items: center; padding: 0 v.$space-sm; color: s.$ink; font-size: s.$text-sm; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (min-width: 1101px) {
+  .setupRow .navStepper { display: flex; align-items: stretch; }
+  .setupRow .navStepper button { min-height: 30px; padding: 0 v.$space-sm; border: 0; border-radius: 0; background: transparent; color: s.$accent; font-size: s.$text-lg; line-height: 1; }
+  .setupRow .navStepper button:disabled { color: s.$ink-muted; }
+  .setupRow .navStepper .stepperWeek { position: relative; display: grid; border-inline: 1px solid v.$draft-border; }
+  .setupRow .navStepper select { min-height: 30px; padding: 0 v.$space-xs-plus; border: 0; border-radius: 0; background: transparent; font-size: s.$text-sm; }
+  .setupRow .navStepper .nowDot { position: absolute; bottom: 3px; left: 50%; width: 4px; height: 4px; border-radius: 50%; background: s.$accent; transform: translateX(-50%); pointer-events: none; }
+}
+.setupFields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: v.$space-xs-plus v.$space-sm; min-width: 0; margin: 0 0 v.$space-xs-plus; padding: 0; border: 0; }
+.setupFields > legend { float: left; width: 100%; margin-bottom: v.$space-xxs; padding: 0; color: s.$ink; font-size: s.$text-sm; font-weight: s.$weight-bold; }
+.setupFields label { display: flex; flex-direction: column; gap: v.$space-xxs; color: s.$ink-muted; font-size: s.$text-xs; }
+.setupFields label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; align-self: center; gap: v.$space-xs; color: s.$ink; font-size: s.$text-sm; }
+.setupFields :is(input:not([type="checkbox"]), select) { min-height: 30px; font-size: s.$text-sm; }
+.setupFields input[type="date"] { max-width: 150px; }
+.setupFields .setupNote { align-self: center; margin: 0; color: s.$ink-muted; font-size: s.$text-sm; }
+.setupFields .setupNote a { color: s.$accent; }
+.setupRules > p:first-child { margin: 0 0 v.$space-xs; color: s.$ink-muted; }
+.setupRules :is(h3, legend) { margin: v.$space-sm 0 v.$space-xs; color: s.$ink; font-size: s.$text-sm; }
+.setupRules > fieldset { margin: 0; padding: 0; border: 0; }
+.setupChecks, .setupSection { margin-bottom: v.$space-xs-plus; }
+.setupChecks h3, .setupSection h3 { margin: 0 0 v.$space-xxs; color: s.$ink; font-size: s.$text-sm; }
+.setupChecks p { margin: 0 0 v.$space-xxs; color: s.$ink-muted; }
+.setupChecks ul { margin: 0; padding-left: v.$space-md; }
+.setupFilters { display: flex; flex-direction: column; gap: v.$space-xs-plus; }
+.setupFilters .headerShowCount { display: flex; align-items: center; gap: v.$space-xs; color: s.$ink-muted; font-size: s.$text-sm; }
+.filterSlot .candidateFilters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: v.$space-xs-plus v.$space-sm; }
+.filterSlot .candidateFilters .field { flex: 1 1 140px; margin: 0; }
+.filterSlot .candidateFilters > .candidateViews { flex-basis: 100%; margin: 0; }
+// Title bar: League checks as one compact entry that opens its tab.
+.navBar .leagueChecksButton { display: inline-flex; align-items: center; gap: v.$space-xs; flex-shrink: 0; min-height: 30px; padding: v.$space-xxs v.$space-sm; border: 1px solid v.$warning-color; border-radius: s.$radius-small; background: transparent; color: s.$ink; font-size: s.$text-sm; white-space: nowrap; }
+.navBar .leagueChecksButton span { color: s.$warn; font-weight: s.$weight-bold; }
+// Best Fit: one plain line and one link where the yellow banner was; the Edit/Confirm inputs live in the badged tab.
+.swapCue { display: flex; flex-wrap: wrap; align-items: baseline; gap: v.$space-xxs v.$space-sm; }
+.swapCue > span { flex: 1 1 160px; min-width: 0; }
+.workspace .swapCue .swapLink { min-height: 0; padding: 0; border: 0; background: none; color: v.$primary-color; font: inherit; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.workspace .candidateToolbar .filterOpen { display: inline-flex; align-items: center; gap: v.$space-xs; margin-left: auto; }
+@media (max-width: 1100px) {
+  .upperBand { grid-template-columns: minmax(0, 1fr); }
+  .plannerSetup { contain: none; min-height: 0; }
+  .setupPanel { max-height: 50vh; }
+}
+// The slimmer title bar holds one row from 1600px (below, the steps keep their second row): status, League checks, steps, then the actions.
+@media (min-width: 1600px) {
+  .navBar { flex-wrap: nowrap; }
+  .navBar > nav[aria-label="Setup steps"] { order: 0; flex: 1 1 300px; min-width: 0; padding: 0; border-top: 0; }
+  .navBar > .commandActions, .navBar > .navMenu { order: 1; flex-shrink: 0; }
+  .navBar > .navStatus { flex: 1 1 140px; }
+}
+// Open rule questions lead their tab, each on the approved warning rule; nothing renders when none are open.
+.setupQuestions:empty { display: none; }
+.setupQuestions:focus { outline: none; }
+.setupQuestions:focus-visible { @include s.focus-ring(1px); }
+.setupQuestions > div { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xxs v.$space-sm; margin: 0 0 v.$space-xs; padding: v.$space-xs v.$space-sm; border-left: 4px solid v.$warning-color; border-radius: v.$radius-xs s.$radius-small s.$radius-small v.$radius-xs; background: color-mix(in srgb, #{v.$warning-color} 10%, transparent); color: s.$ink; line-height: 1.35; }
+.setupQuestions > div > span { flex: 1 1 220px; min-width: 0; }
+.setupQuestions button { min-height: 26px; padding: v.$space-xxs v.$space-sm; font-size: s.$text-sm; white-space: nowrap; }

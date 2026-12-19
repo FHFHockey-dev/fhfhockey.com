@@ -1,0 +1,220 @@
+import { expect, test, type Page } from "@playwright/test";
+import { routeCurrentPlanning, RSO_FIXTURE_PRINCIPAL, setPlanningTime } from "./roster-schedule-optimizer-fixtures";
+import { routeTeamSchedule } from "./fixtures/rso-acceptance";
+import { writeFileSync } from "node:fs";
+import { workspaceStorageKey } from "../lib/rosterScheduleOptimizer/workspace";
+import { compactWorkspace, fixtureForecast, fixtureGame, fixturePlayer, grantedAccess, isolateNetwork, seedWorkspace, signIn } from "./fixtures/rso-continuity";
+
+// RSO layout review captures (2026-12-19): matched before/after shots from one fictional fixture.
+// Loopback-only network; every API is mocked. Run against an isolated dev server:
+//   PLAYWRIGHT_BASE_URL=http://127.0.0.1:<port> PLAYWRIGHT_SKIP_WEB_SERVER=1 RSO_CAPTURE_DIR=<dir> RSO_CAPTURE_TAG=before \
+//   npx playwright test e2e/rso-layout-captures.spec.ts
+const OUT = process.env.RSO_CAPTURE_DIR;
+const TAG = process.env.RSO_CAPTURE_TAG ?? "shot";
+test.skip(!OUT, "RSO_CAPTURE_DIR is not set; this spec only writes review captures.");
+
+type State = "populated" | "clean" | "blocked" | "empty" | "yahoo" | "noTopFive";
+const STATES: State[] = ["populated", "clean", "blocked", "empty", "yahoo", "noTopFive"];
+const TEAMS = ["NJD", "NYI", "TOR", "BOS", "MTL", "TBL"];
+
+function fixture(state: State) {
+  const base = compactWorkspace(20);
+  const players = base.players.map((player, index) => ({ ...player, teamAbbreviation: TEAMS[index % TEAMS.length] }));
+  const freeAgents = Array.from({ length: 6 }, (_, index) => ({ ...fixturePlayer(100 + index, `Free Agent${index + 1}`, TEAMS[(index + 2) % TEAMS.length]),
+    availability: "free_agent" as const, eligiblePositions: [["C", "LW"], ["RW"], ["D"], ["LW", "RW"], ["C"], ["D"]][index], ownership: 10 + index * 4 }));
+  const all = [...players, ...freeAgents];
+  const days = Array.from({ length: 7 }, (_, index) => `2026-10-${String(index + 5).padStart(2, "0")}`);
+  const games = TEAMS.flatMap((team, teamIndex) => days.filter((_, dayIndex) => (dayIndex + teamIndex) % 2 === 0).map(day => fixtureGame(`${team}-${day}`, day, team)));
+  // Forecasts expire at puck drop; only games after the fixture clock carry one.
+  const forecasts = all.flatMap((player, index) => games.filter(game => game.teamAbbreviation === player.teamAbbreviation && (process.env.RSO_ALL_FORECASTS ? true : game.date >= "2026-10-07")).map(game => fixtureForecast(player, game, 0.2 + (index % 5) * 0.1)));
+  const workspace = { ...base.workspace, manualPlayers: all, context: { ...base.workspace.context, leagueId: "Fixture League" } };
+  workspace.roster = state === "empty" ? [] : base.workspace.roster;
+  if (state === "blocked") workspace.rules = { ...workspace.rules, acquisitionCost: null, periods: workspace.rules.periods.map(period => ({ ...period, remaining: null, source: "unknown" as const })) };
+  if (state === "yahoo") {
+    workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "fixture-league", teamId: "fixture-team" };
+    workspace.manualPlayers = [];
+  }
+  return { workspace, players: all, games, forecasts };
+}
+
+async function open(page: Page, state: State, width: number, height: number) {
+  await page.setViewportSize({ width, height });
+  await isolateNetwork(page);
+  const data = fixture(state);
+  const principal = state === "yahoo" ? RSO_FIXTURE_PRINCIPAL : null;
+  if (state === "yahoo") {
+    await signIn(page);
+    await page.route("**/api/v1/roster-schedule-optimizer/access", route => route.fulfill({ json: grantedAccess() }));
+    await page.route("**/api/v1/roster-schedule-optimizer/workspace?**", route => route.fulfill({ json: { data: null } }));
+    await page.route("**/rest/v1/external_teams**", route => route.fulfill({ json: [{ id: "fixture-team", external_league_id: "fixture-league", team_name: "Fixture Team",
+      provider: "yahoo", team_metadata: { is_owned: true }, external_leagues: { league_name: "Fixture League" } }] }));
+    await page.route("**/api/v1/roster-schedule-optimizer/provider", route => route.fulfill({ json: { success: true,
+      snapshot: { id: "fixture-yahoo", context: data.workspace.context, players: data.players, roster: data.workspace.roster, rules: data.workspace.rules, lockedAssignments: [],
+        games: data.games, forecasts: [], realized: {}, opponent: null,
+        evidence: { roster: { source: "Fixture Yahoo roster", asOf: "2026-10-07T12:00:00Z", seasonId: 20262027, completeness: "complete", limitations: [] } } },
+      capabilities: { roster: true, availability: true, rules: true, matchup: false, acquisitions: false, limitations: [] } } }));
+  } else {
+    await page.route("**/api/v1/roster-schedule-optimizer/access", route => route.fulfill({ json: { data: { eligible: false, capabilities: [], grantingSources: [], expiresAt: null, reason: "manual" } } }));
+    await page.route("**/api/v1/roster-schedule-optimizer/workspace?**", route => route.fulfill({ status: 401, json: { error: "unauthorized" } }));
+  }
+  await setPlanningTime(page, new Date("2026-10-07T12:00:00Z"));
+  await seedWorkspace(page, data.workspace, principal);
+  // noTopFive: the schedule cache read fails, so the Top 5 strip returns null and the band must cope.
+  if (state === "noTopFive") await page.route("**/api/v1/roster-schedule-optimizer/schedule?**", route => route.fulfill({ status: 503, json: { success: false } }));
+  else await routeTeamSchedule(page, "2026-10-05", "2026-10-12", "2026-10-07T06:00:00Z", ["2026-10-08"]);
+  await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players: data.players, games: data.games, forecasts: data.forecasts, evidence: {},
+    matchupWeeks: [{ gameKey: "fixture-2026", week: 1, startDate: "2026-10-05", endDate: "2026-10-11" }] } } }));
+  if (process.env.RSO_CAPTURE_DEBUG) page.on("console", message => { if (message.text().includes("TOP5")) console.log(message.text()); });
+  if (process.env.RSO_CAPTURE_DEBUG) page.on("request", request => { if (request.url().includes("roster-schedule-optimizer")) console.log("REQ", request.method(), request.url().slice(0, 180)); });
+  await page.goto("/roster-schedule-optimizer");
+  await expect(page.getByRole("heading", { name: "Roster Schedule Optimizer", level: 1 })).toBeVisible();
+  await expect(page.locator("[aria-label=\"Roster and setup\"]")).toBeAttached();
+  if (!["empty", "noTopFive"].includes(state)) await page.locator("#rso-team-schedules-title").waitFor({ state: "attached", timeout: 15_000 }).catch(() => console.log(`no top-5 strip for ${state} ${width}`));
+  await page.waitForTimeout(1500);
+  // clean: answer the manual-league confirmations through the page itself (local workspace only), so no gate remains.
+  if (state === "clean") for (let round = 0; round < 4; round++) {
+    const confirm = page.getByRole("button", { name: /^Confirm / }).first();
+    if (!await confirm.count()) break;
+    await confirm.evaluate(node => (node as HTMLButtonElement).click());
+    await page.waitForTimeout(800);
+  }
+  // next/image decodes asynchronously; wait for team logos before the shot.
+  await page.locator("img").evaluateAll(images => Promise.race([Promise.all(images.map(image => { (image as HTMLImageElement).loading = "eager"; return (image as HTMLImageElement).decode().catch(() => undefined); })), new Promise(resolve => setTimeout(resolve, 5000))]));
+  return { principal };
+}
+
+/** Text evidence for identical outputs: summary, slot grid, candidate cards, roster rows, saved workspace, focus order. */
+async function dump(page: Page, state: State, name: string, principal: string | null) {
+  const text = (selector: string) => page.locator(selector).evaluateAll(nodes => nodes.map(node => (node as HTMLElement).innerText.replace(/\s+/g, " ").trim()));
+  const evidence = {
+    summary: await text('[aria-label="Plan summary"] article, [aria-label="Lineup comparison"], [class*="goalieChip"]'),
+    grid: await text('table[aria-label="Lineup by position"] tbody tr'),
+    cards: await text('[aria-label="Candidate browser"] article'),
+    rosterRows: await page.locator('[aria-label="Roster and setup"] [class*="rosterRow"]').count(),
+    workspace: await page.evaluate(key => localStorage.getItem(key), workspaceStorageKey(principal)),
+    focus: [] as string[],
+  };
+  const order: string[] = [];
+  await page.locator("body").focus();
+  for (let index = 0; index < 60; index++) {
+    await page.keyboard.press("Tab");
+    order.push(await page.evaluate(() => { const node = document.activeElement as HTMLElement | null; if (!node || node === document.body) return "body";
+      const label = node.getAttribute("aria-label") ?? node.innerText?.replace(/\s+/g, " ").trim().slice(0, 40) ?? ""; return `${node.tagName.toLowerCase()}:${label}`; }));
+  }
+  evidence.focus = order;
+  writeFileSync(`${OUT}/${TAG}-${state}-${name}.json`, JSON.stringify(evidence, null, 2));
+}
+
+const VIEWPORTS: Array<[string, number, number]> = [["1440", 1440, 900], ["1920", 1920, 1080], ["390", 390, 844]];
+for (const state of STATES) {
+  for (const [name, width, height] of VIEWPORTS) {
+    test(`capture ${state} ${name}`, async ({ page }) => {
+      const { principal } = await open(page, state, width, height);
+      await page.screenshot({ path: `${OUT}/${TAG}-${state}-${name}.png`, fullPage: true });
+      const frame = await page.evaluate(() => ({ width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight,
+        topFive: document.querySelector("#rso-team-schedules-title")?.getBoundingClientRect().top ?? null }));
+      console.log(`frame ${state} ${name} ${JSON.stringify(frame)}`);
+      if (name !== "1920") await dump(page, state, name, principal);
+    });
+  }
+}
+
+// Superstyle pass 0: the rendered toenail detector (accent edge thinner than the radius it meets), copied from the
+// superstyle skill's toenails.cjs so it runs on this fixture. Disclosures are opened so their rails are measured too.
+function toenails() {
+  const px = (value: string) => parseFloat(value) || 0;
+  const out: string[] = [];
+  const sides = [["left", "borderTopLeftRadius", "borderBottomLeftRadius"], ["right", "borderTopRightRadius", "borderBottomRightRadius"],
+    ["top", "borderTopLeftRadius", "borderTopRightRadius"], ["bottom", "borderBottomLeftRadius", "borderBottomRightRadius"]] as const;
+  for (const el of document.querySelectorAll<HTMLElement>("body *")) {
+    const box = el.getBoundingClientRect();
+    if (box.width < 8 || box.height < 8) continue;
+    const s = getComputedStyle(el);
+    if (s.visibility === "hidden" || s.display === "none") continue;
+    const w: Record<string, number> = { left: px(s.borderLeftWidth), right: px(s.borderRightWidth), top: px(s.borderTopWidth), bottom: px(s.borderBottomWidth) };
+    const c: Record<string, string> = { left: s.borderLeftColor, right: s.borderRightColor, top: s.borderTopColor, bottom: s.borderBottomColor };
+    const st: Record<string, string> = { left: s.borderLeftStyle, right: s.borderRightStyle, top: s.borderTopStyle, bottom: s.borderBottomStyle };
+    const cls = (typeof el.className === "string" ? el.className : "").split(" ").filter(Boolean).slice(0, 2).join(".");
+    for (const [side, ra, rb] of sides) {
+      if (!w[side] || st[side] === "none" || /rgba\(0, 0, 0, 0\)/.test(c[side])) continue;
+      const others = Object.keys(w).filter(key => key !== side);
+      const drawn = others.filter(key => w[key] > 0 && st[key] !== "none");
+      const thicker = others.every(key => w[side] > w[key]);
+      const uniqueColour = drawn.length >= 2 && drawn.every(key => c[key] === c[drawn[0]]) && c[drawn[0]] !== c[side];
+      if (!thicker && drawn.length !== 0 && !uniqueColour) continue;
+      const radius = Math.max(px(s[ra]), px(s[rb]));
+      if (radius > w[side] + 0.5) out.push(`${el.tagName.toLowerCase()}.${cls} ${side} ${w[side]}px vs ${radius}px "${(el.textContent ?? "").trim().slice(0, 40)}"`);
+    }
+    if (s.boxShadow.includes("inset")) for (const part of s.boxShadow.split(/,(?![^(]*\))/)) {
+      if (!part.includes("inset")) continue;
+      const nums = (part.replace(/rgba?\([^)]*\)|color\([^)]*\)/g, "").match(/-?\d+(\.\d+)?px/g) ?? []).map(px);
+      const [x = 0, y = 0, blur = 0, spread = 0] = nums, rail = Math.max(Math.abs(x), Math.abs(y)), radius = Math.max(px(s.borderTopLeftRadius), px(s.borderTopRightRadius));
+      if (rail > 0 && blur === 0 && spread === 0 && radius > rail + 0.5) out.push(`${el.tagName.toLowerCase()}.${cls} inset ${rail}px vs ${radius}px`);
+    }
+  }
+  return out;
+}
+for (const state of STATES) for (const [name, width, height] of [["1440", 1440, 900], ["390", 390, 844]] as const) {
+  test(`toenails ${state} ${name}`, async ({ page }) => {
+    await open(page, state, width, height);
+    const closed = await page.evaluate(toenails);
+    await page.evaluate(() => document.querySelectorAll("details").forEach(node => { (node as HTMLDetailsElement).open = true; }));
+    await page.waitForTimeout(300);
+    const opened = await page.evaluate(toenails);
+    console.log(`toenails ${state} ${name}: ${JSON.stringify([...new Set([...closed, ...opened])])}`);
+  });
+}
+
+// Control inventory: every rendered control with its accessible name, state and the region it sits in (all disclosures open).
+for (const state of STATES) test(`inventory ${state}`, async ({ page }) => {
+  await open(page, state, 1440, 900);
+  await page.evaluate(() => document.querySelectorAll("details").forEach(node => { (node as HTMLDetailsElement).open = true; }));
+  await page.waitForTimeout(400);
+  const controls = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("main button, main select, main input, main textarea, main summary, main a[href]")].map(node => {
+    const region = node.closest("[aria-label], details")!;
+    const where = [...(function* () { let at: Element | null = node.parentElement; while (at && at.tagName !== "MAIN") { if (at.tagName === "DETAILS") yield `details:${at.querySelector(":scope > summary")?.textContent?.trim().slice(0, 40)}`;
+      else if (at.getAttribute("aria-label")) yield at.getAttribute("aria-label"); at = at.parentElement; } })()].reverse().join(" > ");
+    const label = node.getAttribute("aria-label") ?? (node.closest("label")?.innerText ?? node.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+    return { tag: node.tagName.toLowerCase(), type: (node as HTMLInputElement).type ?? "", label, id: node.id || undefined, disabled: (node as HTMLButtonElement).disabled || node.closest("fieldset:disabled") !== null || undefined,
+      visible: node.getClientRects().length > 0, where: where || (region ? "" : "") };
+  }));
+  writeFileSync(`${OUT}/inventory-${state}.json`, JSON.stringify(controls, null, 1));
+});
+
+// Planner Setup tabs, one shot per tab (desktop), with the attention badges as rendered.
+for (const state of ["yahoo", "blocked", "clean"] as State[]) test(`tabs ${state}`, async ({ page }) => {
+  await open(page, state, 1440, 900);
+  const tablist = page.getByRole("tablist", { name: "Planner setup" });
+  if (!await tablist.count()) { console.log(`no planner tabs for ${state}`); return; }
+  for (const name of ["workspace", "league", "acquisitions", "locks", "filters"]) {
+    const tab = page.locator(`#rso-setup-tab-${name}`);
+    await tab.click();
+    await page.locator('section[aria-labelledby="rso-planner-setup-title"]').screenshot({ path: `${OUT}/${TAG}-tab-${state}-${name}.png` });
+    console.log(`tab ${state} ${name}: ${await tab.evaluate(node => node.textContent)} | ${await tab.getAttribute("aria-selected")}`);
+  }
+});
+
+// Blocking cue → setting: Best Fit's one-line cue opens the badged tab and focuses the field; badge names read in full.
+test("deep link blocked", async ({ page }) => {
+  await open(page, "blocked", 1440, 900);
+  const names = await page.getByRole("tab").evaluateAll(tabs => tabs.map(tab => `${tab.textContent} [${tab.getAttribute("aria-selected")}]`));
+  const accessible = [] as string[];
+  for (const tab of await page.getByRole("tab").all()) accessible.push((await tab.evaluate(node => node.id)) + " → " + await page.evaluate(id => { const el = document.getElementById(id)!; return el.innerText.replace(/\s+/g, " "); }, await tab.evaluate(node => node.id)));
+  const cue = page.locator("#rso-swap-reason");
+  console.log("cue:", await cue.textContent(), "| use-swap describedby →", await page.locator('[aria-describedby="rso-swap-reason"]').count());
+  const link = page.locator('[aria-label="Candidates and detail"] p[role="note"] button');
+  console.log("cue link:", await link.textContent());
+  await link.click();
+  await page.waitForTimeout(300);
+  const after = await page.evaluate(() => ({ selected: document.querySelector('[role="tab"][aria-selected="true"]')?.id, focus: document.activeElement?.closest("label")?.textContent?.slice(0, 40) ?? document.activeElement?.tagName }));
+  console.log("tabs:", JSON.stringify(names), "| after click:", JSON.stringify(after));
+  console.log(await page.getByRole("tablist", { name: "Planner setup" }).ariaSnapshot());
+  // Confirm the open rule, then the cue moves to the next issue (acquisitions) and its link opens that tab.
+  await page.getByRole("button", { name: "Confirm manual lineup settings" }).first().click();
+  await page.waitForTimeout(800);
+  console.log("cue now:", await page.locator("#rso-swap-reason").textContent(), "| link:", await link.textContent());
+  await link.click();
+  await page.waitForTimeout(300);
+  console.log("after 2nd:", JSON.stringify(await page.evaluate(() => ({ selected: document.querySelector('[role="tab"][aria-selected="true"]')?.id, focus: document.activeElement?.closest("label")?.textContent?.slice(0, 40) ?? document.activeElement?.tagName }))));
+  console.log(await page.getByRole("tablist", { name: "Planner setup" }).ariaSnapshot());
+});
