@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { routeCurrentPlanning, showScheduleView, openDisclosure, expectQualityReadiness, setPlanningTime, installPlanningClock, RSO_FIXTURE_BRIDGE, RSO_FIXTURE_PRINCIPAL } from "./roster-schedule-optimizer-fixtures";
+import { routeCurrentPlanning, showScheduleView, openDisclosure, openSetupTab, expectQualityReadiness, setPlanningTime, installPlanningClock, RSO_FIXTURE_BRIDGE, RSO_FIXTURE_PRINCIPAL } from "./roster-schedule-optimizer-fixtures";
 import { writeFile } from "node:fs/promises";
 import { installDraftProAuthenticatedFixtures } from "./draft-pro-fixtures";
 import type { GameForecast, LeagueRules, PlanningPlayer, PlanningSnapshot, PlanningWorkspace } from "../lib/rosterScheduleOptimizer/planningTypes";
@@ -45,15 +45,14 @@ async function openPlanDetails(page: import("@playwright/test").Page) {
 }
 async function openPlanningSetup(page: import("@playwright/test").Page) {
   // Desktop opens setup from the date range; phones (no range row) from the source control. Both share aria-expanded.
-  const toggle = page.locator('button[aria-controls="rso-planning-setup"]:visible').first();
-  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+  await openSetupTab(page, "Workspace");
 }
 async function expectDesktopFrameVisible(page: import("@playwright/test").Page) {
   const frame = await page.evaluate(() => {
     const banner = document.querySelector("header")?.getBoundingClientRect();
     const title = document.querySelector("h1")?.getBoundingClientRect();
     const setupElement = document.querySelector('[aria-label="Planning setup"]');
-    const setup = (setupElement?.getBoundingClientRect().height ? setupElement : document.querySelector('[aria-controls="rso-planning-setup"]'))?.getBoundingClientRect();
+    const setup = (setupElement?.getBoundingClientRect().height ? setupElement : [...document.querySelectorAll('[aria-controls="rso-setup-body"]')].find(node => node.getClientRects().length))?.getBoundingClientRect();
     const summary = document.querySelector('[aria-label="Plan summary"]')?.getBoundingClientRect();
     return { scrollY: window.scrollY, htmlScroll: document.documentElement.scrollHeight, bodyScroll: document.body.scrollHeight, height: window.innerHeight, bannerBottom: banner?.bottom ?? 0, titleTop: title?.top ?? -1, setupTop: setup?.top ?? -1, summaryTop: summary?.top ?? -1 };
   });
@@ -88,14 +87,14 @@ test("connected refresh fixtures preserve nonzero intent through offline, cooldo
   const network = (value: boolean) => page.evaluate(value => { Object.defineProperty(navigator, "onLine", { configurable: true, get: () => value }); window.dispatchEvent(new Event(value ? "online" : "offline")); }, value);
   await page.setViewportSize({ width: 1440, height: 900 }); await page.goto("/roster-schedule-optimizer");
   await expect.poll(() => reads).toBe(1); await expect(page.getByText("Updated from Yahoo. Your selected moves are kept.")).toBeVisible();
-  await openPlanningSetup(page); await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover"); const p2 = (await saved()).intent;
+  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover"); const p2 = (await saved()).intent;
   await visibility("hidden"); await visibility("visible"); expect(reads).toBe(1);
-  await page.getByRole("button", { name: "Refresh provider" }).click(); await expect(page.getByText(/but some league details are still missing/)).toBeVisible(); expect(reads).toBe(2); expect((await saved()).intent).toEqual(p2);
+  await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider" }).click(); await expect(page.getByText(/but some league details are still missing/)).toBeVisible(); expect(reads).toBe(2); expect((await saved()).intent).toEqual(p2);
   // A false navigator.onLine alone never blocks an explicit refresh.
-  await network(false); await page.clock.fastForward(5 * 60_000); await expect(page.getByRole("button", { name: "Refresh provider" })).toBeEnabled(); expect(reads).toBe(2);
-  await network(true); await visibility("hidden"); await visibility("visible"); await page.getByRole("button", { name: "Refresh provider" }).click(); await expect(page.getByText(/Provider refresh is paused until/)).toBeVisible(); expect(reads).toBe(2);
+  await openSetupTab(page, "Workspace"); await network(false); await page.clock.fastForward(5 * 60_000); await expect(page.getByRole("button", { name: "Refresh provider" })).toBeEnabled(); expect(reads).toBe(2);
+  await openSetupTab(page, "Workspace"); await network(true); await visibility("hidden"); await visibility("visible"); await page.getByRole("button", { name: "Refresh provider" }).click(); await expect(page.getByText(/Provider refresh is paused until/)).toBeVisible(); expect(reads).toBe(2);
   await page.clock.fastForward(30 * 60_000 + 1000); expect(reads).toBe(2);
-  await page.getByRole("button", { name: "Refresh provider" }).click(); await expect.poll(() => reads).toBe(3);
+  await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider" }).click(); await expect.poll(() => reads).toBe(3);
   await page.getByRole("button", { name: "Undo" }).click(); await expect.poll(async () => (await saved()).intent.goalieCoverage).toBe(workspace.intent.goalieCoverage); expect((await saved()).intent).toMatchObject({ steps: workspace.intent.steps, protectedPlayerIds: workspace.intent.protectedPlayerIds, goalieCoverage: workspace.intent.goalieCoverage });
   await page.reload(); await expect.poll(() => reads).toBe(4); expect((await saved()).intent.steps).toEqual(workspace.intent.steps); expect((await saved()).context.asOf).toBe("2026-10-11T12:01:00Z");
   await page.screenshot({ path: testInfo.outputPath("rso-refresh-fixture.png") });
@@ -132,8 +131,8 @@ test("manual workspace retains reviewed intent, protections and locks through re
     await manage.click();
     await expect(page.getByRole("button", { name: "Remove Alpha Center" })).toBeVisible();
     await manage.click();
-    await page.getByText("League rules and scoring", { exact: true }).click();
-    const confirm = page.getByRole("region", { name: "Roster and setup" }).getByRole("button", { name: "Confirm manual lineup settings", exact: true });
+    await openSetupTab(page, "League & Scoring");
+    const confirm = page.locator("#rso-rule-settings").getByRole("button", { name: "Confirm manual lineup settings", exact: true });
     await expect(confirm).toBeEnabled();
     await confirm.focus();
     await page.keyboard.press("Enter");
@@ -141,12 +140,12 @@ test("manual workspace retains reviewed intent, protections and locks through re
     await page.getByRole("combobox", { name: "Lineup mode", exact: true }).selectOption("weekly");
     await expect(page.getByRole("combobox", { name: "Lineup mode", exact: true })).toHaveValue("weekly");
     if (width === 1440) await expect(confirm).toBeEnabled();
-    await page.getByText("League rules and scoring", { exact: true }).click();
+    await openSetupTab(page, "League & Scoring");
     const weight = width === 1440 ? 2 : 3;
-    await page.getByText("Scoring, waiver budget and lineup locks", { exact: true }).click();
+    await openSetupTab(page, "League & Scoring");
     await page.getByRole("spinbutton", { name: "Weight", exact: true }).fill(String(weight));
     await expect(page.getByRole("spinbutton", { name: "Weight", exact: true })).toHaveValue(String(weight));
-    await page.getByText("Scoring, waiver budget and lineup locks", { exact: true }).click();
+    await openSetupTab(page, "League & Scoring");
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!))).toMatchObject({
       intent: saved.intent, lockedAssignments: saved.lockedAssignments, roster: saved.roster,
       rules: { scoring: { weights: { GOALS: weight } } },
@@ -156,10 +155,10 @@ test("manual workspace retains reviewed intent, protections and locks through re
     await page.getByLabel("Manage Alpha Center", { exact: true }).click();
     await expect(page.getByRole("button", { name: "Remove Alpha Center" })).toBeVisible();
     await page.getByLabel("Manage Alpha Center", { exact: true }).click();
-    await page.getByText("League rules and scoring", { exact: true }).click();
+    await openSetupTab(page, "League & Scoring");
     if (width === 1440) await expect(confirm).toBeEnabled();
     else await expect(confirm).toHaveCount(0);
-    await page.getByText("League rules and scoring", { exact: true }).click();
+    await openSetupTab(page, "League & Scoring");
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!))).toMatchObject({
       intent: saved.intent, lockedAssignments: saved.lockedAssignments, roster: saved.roster,
       rules: { lineupMode: "weekly", scoring: { weights: { GOALS: weight } } },
@@ -238,7 +237,7 @@ test("readiness controls reach existing inputs across the required viewports", a
     await expect(page.getByRole("searchbox", { name: "Find a player" })).toBeFocused();
     await page.getByRole("button", { name: "Review rules", exact: true }).focus();
     await page.keyboard.press("Space");
-    await expect(page.locator("#rso-rule-settings > summary")).toBeFocused();
+    await expect(page.locator("#rso-rule-settings")).toBeFocused();
     await expect(page.getByText("Your answers here are remembered until your league's settings change.", { exact: false })).toBeVisible();
     await expect(page.getByRole("combobox", { name: "Lineup mode", exact: true })).toHaveValue("daily");
     await page.getByRole("button", { name: "See matchup", exact: true }).focus();
@@ -255,8 +254,8 @@ test("readiness controls reach existing inputs across the required viewports", a
     await page.getByRole("button", { name: "Add", exact: true }).click();
     await page.getByRole("button", { name: "Review rules", exact: true }).focus();
     await page.keyboard.press("Enter");
-    await expect(page.locator("#rso-rule-settings > summary")).toBeFocused();
-    const confirm = page.getByRole("region", { name: "Roster and setup" }).getByRole("button", { name: "Confirm manual lineup settings", exact: true });
+    await expect(page.locator("#rso-rule-settings")).toBeFocused();
+    const confirm = page.locator("#rso-rule-settings").getByRole("button", { name: "Confirm manual lineup settings", exact: true });
     await expect(confirm).toBeVisible();
     await expect(confirm).toBeEnabled();
     await confirm.focus();
@@ -303,8 +302,8 @@ test("streams A to B to C through successive conditional acquisitions and keeps 
   await expect(page.getByText("Review inputs and rule checks before acting.", { exact: false })).toBeVisible();
   await showScheduleView(page, "player");
   await openPlanningSetup(page);
-  await page.getByText("League rules and scoring", { exact: true }).click();
-  await page.getByRole("region", { name: "Roster and setup" }).getByRole("button", { name: "Confirm manual lineup settings", exact: true }).click();
+  await openSetupTab(page, "League & Scoring");
+  await page.locator("#rso-rule-settings").getByRole("button", { name: "Confirm manual lineup settings", exact: true }).click();
   await openPlanDetails(page);
   await expect(page.getByText("Confirm this selected move with your provider.", { exact: false })).toBeVisible();
   await page.evaluate(() => {
@@ -315,11 +314,11 @@ test("streams A to B to C through successive conditional acquisitions and keeps 
   await page.reload();
   await openPlanDetails(page);
   await openPlanningSetup(page);
-  await page.getByText("League rules and scoring", { exact: true }).click();
-  await expect(page.getByRole("region", { name: "Roster and setup" }).getByRole("button", { name: "Confirm manual lineup settings", exact: true })).toHaveCount(0);
+  await openSetupTab(page, "League & Scoring");
+  await expect(page.locator("#rso-rule-settings").getByRole("button", { name: "Confirm manual lineup settings", exact: true })).toHaveCount(0);
   await expect(page.getByText("Review inputs and rule checks before acting.", { exact: false })).toBeVisible();
   await expect(page.getByText("Confirm this selected move with your provider.", { exact: false })).toHaveCount(0);
-  await page.getByText("Scoring, waiver budget and lineup locks", { exact: true }).click();
+  await openSetupTab(page, "League & Scoring");
   for (const [width, height] of [[1440, 900], [1920, 1080]]) {
     await page.setViewportSize({ width, height });
     await expectDesktopFrameVisible(page);
@@ -474,20 +473,19 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
   });
   await page.goto("/roster-schedule-optimizer");
   await openPlanDetails(page);
-  const health = page.locator("details").filter({ has: page.getByText("League checks", { exact: true }) });
-  await expect(health.locator("summary")).toContainText("2 items to review");
+  const health = page.locator("#rso-league-checks");
+  await expect(health.locator("p").first()).toContainText("2 items to review");
   await expect(health.getByRole("list")).toBeHidden();
-  await health.locator("summary").focus();
-  await page.keyboard.press("Enter");
+  await openSetupTab(page, "League & Scoring");
   await expect(health.getByRole("list")).toContainText("Yahoo doesn't share your league's time zone");
   await page.keyboard.press("Enter");
-  await page.getByText("League rules and scoring", { exact: true }).click();
+  await openSetupTab(page, "League & Scoring");
   const confirm = page.locator("#rso-rule-settings").getByRole("button", { name: /^Confirm .* day boundary$/ });
   await expect(confirm).toBeEnabled();
   await confirm.click();
   await expect(confirm).toHaveCount(0);
-  await page.getByText("League rules and scoring", { exact: true }).click();
-  await openDisclosure(page, "Find & filter");
+  await openSetupTab(page, "League & Scoring");
+  await openSetupTab(page, "Filters");
   await page.getByRole("searchbox", { name: "Find candidate" }).fill("Alpha");
   await page.getByRole("button", { name: "All players", exact: true }).click();
   await page.getByRole("button", { name: "Select add" }).click();
@@ -500,8 +498,8 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
   const refreshed = { ...selected, protectedPlayerIds: [] };
   await openPlanningSetup(page);
   holdRefresh = true;
-  await page.getByRole("button", { name: "Refresh provider" }).click();
-  await expect(page.getByRole("button", { name: "Refresh provider" })).toBeDisabled();
+  await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider" }).click();
+  await openSetupTab(page, "Workspace"); await expect(page.getByRole("button", { name: "Refresh provider" })).toBeDisabled();
   await expect(page.locator("#rso-provider-refresh-status")).toHaveText("Refreshing provider inputs…");
   await expect.poll(() => reads).toBe(2);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!).intent)).toEqual(selected);
@@ -515,18 +513,18 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
     intent: refreshed, lockedAssignments: retained.lockedAssignments,
     manualPlayers: expect.arrayContaining([expect.objectContaining({ id: lockedPlayer.id, name: "Locked Player", availability: "unknown" })]),
   });
-  await page.getByRole("button", { name: "Refresh provider" }).click();
+  await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider" }).click();
   await expect(page.locator("#rso-provider-refresh-status")).toHaveText("Yahoo has no changes. Your selected moves are kept.");
   const beforeFailure = await page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!));
   failRefresh = true;
-  await page.getByRole("button", { name: "Refresh provider" }).click();
+  await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Provider temporarily unavailable." })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Refresh provider" })).toBeEnabled();
+  await openSetupTab(page, "Workspace"); await expect(page.getByRole("button", { name: "Refresh provider" })).toBeEnabled();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:00000000-0000-4000-8000-000000000001")!))).toEqual(beforeFailure);
-  await page.getByRole("button", { name: "Refresh provider" }).click();
+  await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider" }).click();
   await expect(page.locator("#rso-provider-refresh-status")).toHaveText("Yahoo has no changes. Your selected moves are kept.");
   expect(reads).toBe(5);
-  await page.getByText("League rules and scoring", { exact: true }).click();
+  await openSetupTab(page, "League & Scoring");
   await expect(confirm).toHaveCount(0);
   await page.getByRole("button", { name: "Save to account" }).click();
   await expect(page.getByRole("button", { name: /Save to account|Saving/ })).toBeDisabled();
@@ -589,14 +587,14 @@ test("connected manager bench locks constrain the worker and preserve provider a
   await expect(page.getByText("Saved to account.", { exact: true })).toBeVisible();
   expect(accountSnapshot!.lockedAssignments).toEqual([{ ...workspace.lockedAssignments[0], source: "manager" }]);
   await openPlanningSetup(page);
-  await page.getByRole("combobox", { name: "Goalie minimum", exact: true }).selectOption("cover");
+  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Goalie minimum", exact: true }).selectOption("cover");
   providerConflict = true;
   await openPlanningSetup(page);
-  await page.getByRole("button", { name: "Refresh provider" }).click();
+  await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider" }).click();
   await expect(page.getByText(/has its own lineup lock on .+, so your lock for .+ isn't used/)).toBeVisible();
   await expect(outcome).toHaveText("8");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(page.getByRole("combobox", { name: "Goalie minimum", exact: true })).toHaveValue("accept_risk");
+  await openSetupTab(page, "League & Scoring"); await expect(page.getByRole("combobox", { name: "Goalie minimum", exact: true })).toHaveValue("accept_risk");
   await expect(outcome).toHaveText("8");
   await page.getByRole("button", { name: "Save to account" }).click();
   await expect(page.getByText("Saved to account.", { exact: true })).toBeVisible();
@@ -680,13 +678,13 @@ test("shows sequential stream occupants with real games and retains workspace la
   await openRosterEntry(page);
   await page.getByRole("textbox", { name: "Paste roster names" }).fill("Alpha Center\nBravo Center");
   await page.getByRole("button", { name: "Review pasted names" }).click();
-  await page.getByText("League rules and scoring", { exact: true }).click();
+  await openSetupTab(page, "League & Scoring");
   await page.getByLabel("C", { exact: true }).fill("1");
   await showScheduleView(page, "itinerary");
   await expect(page.getByRole("region", { name: "Week" }).getByRole("table").first()).toContainText("A. Center");
   await expect(page.getByRole("region", { name: "Week" }).getByRole("table").first()).toContainText("B. Center");
   await showScheduleView(page, "player");
-  await page.getByText("Scoring, waiver budget and lineup locks", { exact: true }).click({ timeout: 10000 });
+  await openSetupTab(page, "League & Scoring");
   await expectDesktopFrameVisible(page);
   await page.screenshot({ path: testInfo.outputPath("roster-optimizer-1440.png"), fullPage: true });
 });
@@ -748,7 +746,7 @@ test("Yahoo timeout retains schedule analysis and matchup-week navigation withou
   await expect(page.getByText("Retained roster · roster, locks & availability unverified.", { exact: true })).toBeVisible();
   await showScheduleView(page, "itinerary");
   await expect(page.getByRole("region", { name: "Week", exact: true }).getByRole("table")).toContainText("A. Center");
-  await openDisclosure(page, "Find & filter");
+  await openSetupTab(page, "Filters");
   await page.getByRole("button", { name: "All players", exact: true }).click();
   const candidateBrowser = page.getByRole("region", { name: "Candidate browser" });
   await expect(candidateBrowser.getByRole("button", { name: /^Use this swap/ })).toHaveCount(0);
@@ -764,7 +762,7 @@ test("Yahoo timeout retains schedule analysis and matchup-week navigation withou
   await page.getByRole("button", { name: "Next matchup week" }).click();
   await expect(page.getByLabel("From", { exact: true })).toHaveValue("2026-10-05");
   await expect(page.getByRole("region", { name: "Week", exact: true }).getByRole("table")).toContainText("A. Center");
-  await openDisclosure(page, "Find & filter");
+  await openSetupTab(page, "Filters");
   await page.getByRole("button", { name: "All players", exact: true }).click();
   await expect(candidateBrowser.getByRole("button", { name: /^Use this swap/ })).toHaveCount(0);
   await expect(candidateBrowser.getByText("Net AGP", { exact: true })).toHaveCount(0);
@@ -812,14 +810,14 @@ test("mixed Kaprizov coverage stays unresolved until complete evidence supports 
     await readiness.locator(":scope > summary").focus();
     await page.keyboard.press("Enter");
     await page.getByRole("button", { name: "Review rules", exact: true }).click();
-    await openDisclosure(page, /^League rules and scoring$/);
-    const confirm = page.getByRole("region", { name: "Roster and setup" }).getByRole("button", { name: "Confirm manual lineup settings", exact: true });
+    await openSetupTab(page, "League & Scoring");
+    const confirm = page.locator("#rso-rule-settings").getByRole("button", { name: "Confirm manual lineup settings", exact: true });
     if (await confirm.count()) {
       await confirm.focus();
       await page.keyboard.press("Space");
     }
     await expect(confirm).toHaveCount(0);
-    await page.locator("#rso-rule-settings > summary").click();
+    await openSetupTab(page, "League & Scoring");
     await page.getByRole("button", { name: "View plan", exact: true }).click();
     await openPlanDetails(page);
     await page.getByText("Why some players sit", { exact: true }).click();
@@ -950,7 +948,7 @@ test("goalie competition stays unresolved across the worker and evidence view", 
   await expect(late).toContainText("Late · Thu–Sun");
   await expect(late).toContainText("0.4 projected in 1 of 2 games");
   await expect(late).toContainText("1 goalie with availability not known");
-  await page.getByRole("button", { name: /Planning setup ·/ }).click();
+  await openSetupTab(page, "Workspace");
   await expectDesktopFrameVisible(page);
   await page.screenshot({ path: testInfo.outputPath("goalie-windows-desktop.png"), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1064,7 +1062,7 @@ test("connected refresh and account save preserve forecast permissions and exclu
   await expectQualityReadiness(page, true);
   refreshed = true;
   await openPlanningSetup(page);
-  await page.getByRole("button", { name: "Refresh provider" }).click();
+  await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider" }).click();
   await expectQualityReadiness(page, false);
   await page.getByRole("button", { name: "Save to account" }).click();
   await expect(page.getByText("Saved to account.")).toBeVisible();
@@ -1076,7 +1074,7 @@ test("connected refresh and account save preserve forecast permissions and exclu
   switching = true;
   const providerRequest = page.waitForRequest("**/api/v1/roster-schedule-optimizer/provider");
   await openPlanningSetup(page);
-  await page.getByRole("button", { name: "Refresh provider" }).click();
+  await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider" }).click();
   const pendingProviderRequest = await providerRequest;
   const saveRequest = page.waitForRequest(request => request.url().endsWith("/workspace") && request.method() === "PUT");
   await page.getByRole("button", { name: "Save to account" }).click();
@@ -1095,7 +1093,7 @@ test("connected refresh and account save preserve forecast permissions and exclu
   }, { key: storageKey, userId: secondUser });
   await expect.poll(() => accountReads.includes(secondUser)).toBe(true);
   // The second account opens its own local slot (empty here), never the first account's retained inputs.
-  await expect(page.getByRole("button", { name: "Refresh provider" })).toHaveCount(0);
+  await openSetupTab(page, "Workspace"); await expect(page.getByRole("button", { name: "Refresh provider" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save to account" })).toHaveCount(0);
   expect((await canceledProvider).failure()?.errorText).toContain("ERR_ABORTED");
   const completedSave = page.waitForResponse(response => response.request() === pendingSaveRequest);
@@ -1184,7 +1182,7 @@ test("points goalie coverage survives worker reload and benches harmful starts o
   await page.reload();
   await openPlanDetails(page);
   await expectCoverage();
-  await page.getByText("League rules and scoring", { exact: true }).click();
+  await openSetupTab(page, "League & Scoring");
   await page.getByLabel("Goalie credited", { exact: true }).fill("1");
   await expect(minimum).toHaveText("Goalie starts 1/1");
   await expect(itinerary).toContainText("Starting him would lower your score.");
@@ -1328,7 +1326,7 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
   refreshedRates = [originalRate, ...players.map(row => ({ ...originalRate,
     playerId: Number(row.id), nhlPlayerId: row.nhlId!, sourceId: `assists-${row.id}`, targetKey: "ASSISTS",
     cutoffAt: "2026-09-28T23:00:00Z", issuedAt: "2026-09-29T00:00:00Z", expiresAt: "2026-10-10T00:00:00Z" }))];
-  await openDisclosure(page, "Scoring, waiver budget and lineup locks");
+  await openSetupTab(page, "League & Scoring");
   await page.getByRole("button", { name: "Add point weight", exact: true }).click();
   await page.getByLabel("Statistic", { exact: true }).nth(1).fill("ASSISTS");
   await page.getByLabel("Statistic", { exact: true }).nth(1).press("Tab");
@@ -1417,7 +1415,7 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   });
   await page.goto("/roster-schedule-optimizer");
   const browser = page.getByRole("region", { name: "Candidate browser" });
-  await openDisclosure(page, "Find & filter");
+  await openSetupTab(page, "Filters");
   await browser.getByRole("button", { name: "By Team", exact: true }).click();
   await expect(browser.getByText("CAR · 2 players", { exact: true })).toBeVisible();
   await expect(page.getByText("Selected moves are a plan. Confirm roster changes with your provider.")).toHaveCount(0);
@@ -1435,8 +1433,8 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   await expect(browser.getByRole("list", { name: "Why some players aren't ranked" })).toContainText("Your league's add rules (timing or moves left) aren't set yet.");
   await browser.getByRole("button", { name: /^Zeta Free Agent/ }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("rso-feedback-by-team.png"), fullPage: true });
-  await openDisclosure(page, "Find & filter");
-  await browser.getByRole("button", { name: "All players", exact: true }).click();
+  await openSetupTab(page, "Filters");
+  await page.getByRole("button", { name: "All players", exact: true }).click();
   await expect(browser.getByRole("button", { name: /^Zeta Free Agent/ })).toHaveCount(1);
   await page.screenshot({ path: testInfo.outputPath("rso-feedback-all-players.png"), fullPage: true });
   await browser.getByRole("combobox", { name: "Position", exact: true }).selectOption("UTIL");
@@ -1447,7 +1445,7 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   await expect(browser.getByRole("list", { name: "Why some players aren't ranked" })).toContainText("Your league's add rules (timing or moves left) aren't set yet.");
   await expect(browser.getByRole("button", { name: "Select add", exact: true })).toHaveCount(0);
   await browser.getByRole("combobox", { name: "Team", exact: true }).selectOption("CAR");
-  await browser.getByRole("searchbox", { name: "Find candidate" }).fill("Alpha");
+  await page.getByRole("searchbox", { name: "Find candidate" }).fill("Alpha");
   await expect(browser.getByRole("button", { name: "Select add", exact: true })).toHaveCount(0);
   await browser.getByRole("button", { name: /^Alpha Unknown/ }).focus();
   await page.keyboard.press("Enter");
@@ -1481,9 +1479,9 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   }, null, 2));
   await page.screenshot({ path: testInfo.outputPath("rso-feedback-desktop.png"), fullPage: true });
   await page.reload();
-  await openDisclosure(page, "Find & filter");
+  await openSetupTab(page, "Filters");
   await page.getByRole("button", { name: "All players", exact: true }).click();
-  await browser.getByRole("searchbox", { name: "Find candidate" }).fill("Alpha");
+  await page.getByRole("searchbox", { name: "Find candidate" }).fill("Alpha");
   await browser.getByRole("button", { name: /^Alpha Unknown/ }).click();
   await detail.getByText("Edit player details", { exact: true }).click();
   await expect(detail.getByLabel("Eligible positions", { exact: true })).toHaveValue("C, LW");
@@ -1492,7 +1490,7 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("navigation", { name: "Workspace views" }).getByRole("button", { name: "Candidates", exact: true }).click();
   // Since the restyle (12bf4fde2) phone search sits in the Filters dropdown of the panel head, outside the list region.
-  await openDisclosure(page, "Find & filter");
+  await openSetupTab(page, "Filters");
   await expect(page.getByRole("searchbox", { name: "Find candidate" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({ path: testInfo.outputPath("rso-feedback-mobile.png"), fullPage: true });
@@ -1518,20 +1516,20 @@ test("keeps the full forecast pool through searching and replanning until reload
   });
   await page.goto("/roster-schedule-optimizer");
   const browser = page.getByRole("region", { name: "Candidate browser" });
-  await openDisclosure(page, "Find & filter");
-  const search = browser.getByRole("searchbox", { name: "Find candidate" });
+  await openSetupTab(page, "Filters");
+  const search = page.getByRole("searchbox", { name: "Find candidate" });
   await search.fill("Free agent 59");
   const score = browser.getByLabel("Projected fantasy points for the range");
   await expect(score).toContainText("59.0");
   await openPlanningSetup(page);
-  await page.getByRole("combobox", { name: "Goalie minimum", exact: true }).selectOption("cover");
+  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Goalie minimum", exact: true }).selectOption("cover");
   await expect(browser).toHaveAttribute("aria-busy", "false");
   await expect(score).toContainText("59.0");
   await search.fill("Free agent 0");
   await expect(score).toContainText("0.0");
   expect(reads).toBe(1);
   await page.reload();
-  await openDisclosure(page, "Find & filter");
+  await openSetupTab(page, "Filters");
   await search.fill("Free agent 59");
   await expect(score).toContainText("59.0");
   expect(reads).toBe(2);
@@ -1559,8 +1557,8 @@ test("projected candidate fit values usable points above schedule quantity", asy
   await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players: members, games, forecasts, evidence: {} } } }));
   await page.goto("/roster-schedule-optimizer");
   const browser = page.getByRole("region", { name: "Candidate browser" });
-  await openDisclosure(page, "Find & filter");
-  await browser.getByRole("button", { name: "All players", exact: true }).click();
+  await openSetupTab(page, "Filters");
+  await page.getByRole("button", { name: "All players", exact: true }).click();
   const order = browser.locator("button").filter({ hasText: /^(Four Low Value Games|Three High Value Games)/ });
   await expect(order.first()).toContainText("Three High Value Games");
   await expect(browser.locator('[data-rso-candidate-id="fhfh:3"]').getByText("Net Pts", { exact: true }).locator("..").locator("strong")).toHaveText("+26");
@@ -1574,8 +1572,8 @@ test("projected candidate fit values usable points above schedule quantity", asy
   await page.screenshot({ path: testInfo.outputPath("rso-schedule-first.png"), fullPage: true });
   await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players: members, games, forecasts: forecasts.filter(row => row.playerId !== owned.id), evidence: {} } } }));
   await page.reload();
-  await openDisclosure(page, "Find & filter");
-  await browser.getByRole("button", { name: "All players", exact: true }).click();
+  await openSetupTab(page, "Filters");
+  await page.getByRole("button", { name: "All players", exact: true }).click();
   // The only possible drop now has no projection: an unknown value is never an automatic drop (2ed7f404a, decisions 3
   // and 47), so no swap ranks and the roster says why.
   await expect(page.getByRole("status").filter({ hasText: "No drop suggested" })).toContainText("No projection yet: Owned Center.");
@@ -1647,7 +1645,7 @@ test("planning worker measures the full typical workload and cancels superseded 
   });
   await page.goto("/roster-schedule-optimizer");
   await openPlanningSetup(page);
-  const goalieChoice = page.getByRole("combobox", { name: "Goalie minimum", exact: true });
+  await openSetupTab(page, "League & Scoring"); const goalieChoice = page.getByRole("combobox", { name: "Goalie minimum", exact: true });
   await goalieChoice.evaluate(element => element.addEventListener("change", () => (window as any).__planningPerformance.edits.push({ at: performance.now(), value: (element as HTMLSelectElement).value })));
   const planner = (revision: number) => page.evaluate(revision => (window as any).__planningPerformance.workers
     .flatMap((worker: any) => worker.jobs).find((row: any) => row.roster === 25 && row.context.endDate === "2026-10-11" && row.revision === revision), revision);
@@ -1713,14 +1711,14 @@ test("candidate worker ranks the complete population without blocking filters an
   await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players: members, games, forecasts, evidence: {} } } }));
   await page.goto("/roster-schedule-optimizer");
   const browser = page.getByRole("region", { name: "Candidate browser" });
-  await openDisclosure(page, "Find & filter");
-  await browser.getByRole("button", { name: "All players", exact: true }).click();
+  await openSetupTab(page, "Filters");
+  await page.getByRole("button", { name: "All players", exact: true }).click();
   const best = browser.getByRole("button", { name: /^Last Candidate Best Quality,/ });
   await expect(best).toBeVisible();
   await expect(browser.locator('[data-rso-candidate-id="fhfh:1000"]').getByText("Net AGP", { exact: true }).locator("..").locator("strong")).toHaveText("0");
   await expect(browser.locator('[data-rso-candidate-id="fhfh:1000"]').getByText("Net Pts", { exact: true }).locator("..").locator("strong")).toHaveText("+16");
   await expect(browser.locator("[data-rso-candidate-id]").first()).toHaveAttribute("data-rso-candidate-id", "fhfh:1000");
-  await browser.getByRole("searchbox", { name: "Find candidate" }).fill("Candidate 42");
+  await page.getByRole("searchbox", { name: "Find candidate" }).fill("Candidate 42");
   await expect(best).toHaveCount(0);
   await expect(browser.getByRole("button", { name: /Candidate 42/ }).first()).toBeVisible();
   const metrics = await page.evaluate(() => (window as any).__candidatePerformance);
@@ -1733,7 +1731,7 @@ test("candidate worker ranks the complete population without blocking filters an
   expect(completePopulation.search.complete).toBe(false);
   expect(completePopulation.ticks).toBeGreaterThan(0);
   expect(completePopulation.maxGapMs).toBeLessThan(500);
-  await browser.getByRole("searchbox", { name: "Find candidate" }).fill("");
+  await page.getByRole("searchbox", { name: "Find candidate" }).fill("");
   await page.screenshot({ path: testInfo.outputPath("rso-worker-zero-agp.png"), fullPage: true });
 });
 
@@ -1780,9 +1778,9 @@ test("Audit1 native candidate Worker finds complete swaps before any plan is sel
   await expect(card.getByText("Net Pts", { exact: true }).locator("..").locator("strong")).toHaveText("+999");
   await expect(card).toContainText("Owned Weak");
   await expect(card.getByRole("button", { name: /^Use this swap: add Strongest Last Candidate, drop Owned Weak$/ })).toBeDisabled();
-  await page.getByText("League rules and scoring", { exact: true }).click();
-  await page.getByRole("region", { name: "Roster and setup" }).getByRole("button", { name: "Confirm manual lineup settings", exact: true }).click();
-  await page.getByText("League rules and scoring", { exact: true }).click();
+  await openSetupTab(page, "League & Scoring");
+  await page.locator("#rso-rule-settings").getByRole("button", { name: "Confirm manual lineup settings", exact: true }).click();
+  await openSetupTab(page, "League & Scoring");
   await expect(card.getByRole("button", { name: /^Use this swap: add Strongest Last Candidate, drop Owned Weak$/ })).toBeEnabled();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!).intent.steps)).toEqual([]);
   await page.reload();
@@ -2605,11 +2603,11 @@ for (const [width, height] of [[1440, 900], [375, 812]] as const) {
     await page.goto("/roster-schedule-optimizer");
     if (width < 641) await page.getByRole("navigation", { name: "Workspace views" }).getByRole("button", { name: "Candidates" }).click();
     const browser = page.getByRole("region", { name: "Candidate browser" });
-    await openDisclosure(page, "Find & filter");
+    await page.getByRole("button", { name: "Find & filter", exact: true }).click();
     // Phones portal the filters into the panel head, outside the browser region.
     const allPlayers = page.getByRole("button", { name: "All players", exact: true });
     if (await allPlayers.getAttribute("aria-pressed") !== "true") await allPlayers.click();
-    await page.locator("summary").filter({ hasText: "Find & filter" }).click();
+    await openSetupTab(page, "Workspace");
     const link = browser.locator('[data-rso-candidate-id="fhfh:3"]').getByRole("button", { name: /^Three High Value Games, SEA/ });
     const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!));
     await link.click();

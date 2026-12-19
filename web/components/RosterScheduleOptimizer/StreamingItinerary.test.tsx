@@ -7,7 +7,7 @@ import { STREAMING_NO_DROP } from "lib/rosterScheduleOptimizer/streamingChain";
 const plan = {
   chains: [],
   alternatives: [],
-  limitations: ["Streaming chains need acquisition timing and cost. Review League rules and scoring."]
+  limitations: ["Streaming chains need acquisition timing and cost. Review League & Scoring."]
 } as any;
 
 const props = {
@@ -35,7 +35,7 @@ describe("StreamingItinerary empty state", () => {
 
     expect(screen.getByText(/^To plan pickups, set when adds take effect and adds used per pickup\./)).toBeTruthy();
     expect(screen.queryByText(/acquisition/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Review league rules and scoring" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review League & Scoring" }));
     expect(onReviewRules).toHaveBeenCalledTimes(1);
   });
 

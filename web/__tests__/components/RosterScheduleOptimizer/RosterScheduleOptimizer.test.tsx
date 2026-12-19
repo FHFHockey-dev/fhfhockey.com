@@ -3754,19 +3754,14 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(described(use)).toContain("Check this manual league:");
     expect(described(swap)).toBe(described(use));
     const prompts = () => screen.queryAllByRole("button", { name: "Confirm manual lineup settings" }).filter(button => !button.closest("#rso-rule-settings"));
-    // Layout brief (TJ 2026-12-19, approval #218): Best Fit's banner no longer repeats the Confirm button (base: 2 prompts
-    // outside the rules section, Best Fit's and the streaming plan's). The streaming plan keeps its prompt; Best Fit's cue
-    // links to the Confirm in League & Scoring, so the test follows that link to the same confirmation.
-    await waitFor(() => expect(prompts()).toHaveLength(1));
+    await waitFor(() => expect(prompts()).toHaveLength(2));
     const panel = screen.getByRole("region", { name: "Candidates and detail" });
-    expect(within(panel).queryByRole("button", { name: "Confirm manual lineup settings" })).toBeNull();
-    const cueLink = await within(panel).findByRole("button", { name: "Edit league rules" });
+    expect(within(panel).getByRole("button", { name: "Confirm manual lineup settings" })).toBe(prompts().find(button => panel.contains(button)));
     // Confirmation enables selecting a move; it must not hide available projected points.
     const beforeConfirmation = within(panel).getByLabelText("Net plan comparison").textContent;
     expect(beforeConfirmation).toContain("+2");
     expect(beforeConfirmation).toContain("Net Pts");
-    document.getElementById("rso-lineup-mode")!.scrollIntoView = vi.fn(); // jsdom has no scrollIntoView (as the checklist test stubs it)
-    fireEvent.click(cueLink); fireEvent.click(rulesConfirm());
+    fireEvent.click(within(panel).getByRole("button", { name: "Confirm manual lineup settings" }));
     await waitFor(() => expect((screen.getByRole("button", { name: "Use this streaming plan" }) as HTMLButtonElement).disabled).toBe(false));
     const selectedSwap = screen.getByRole("button", { name: /^Use this swap: add Beta Wing/ }) as HTMLButtonElement;
     expect(selectedSwap.disabled).toBe(false);
@@ -4784,7 +4779,7 @@ describe("stored Yahoo eligibility while provider verification is pending", () =
     openSetupTab("League & Scoring"); const health = document.getElementById("rso-league-checks")!;
     expect(within(health).getByText("Vladimir Tarasenko isn't in our player list yet, so plans count no games for him.")).toBeTruthy();
     expect(screen.queryByText(/canonical identity/)).toBeNull();
-    const goalieItem = "Set how your goalie minimum counts, and its penalty, in League rules (Scoring, waiver budget and lineup locks).";
+    const goalieItem = "Set how your goalie minimum counts, and its penalty, in League & Scoring.";
     expect(within(health).getByText(goalieItem)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Goalie counting"), { target: { value: "starts" } });
     fireEvent.change(screen.getByLabelText("Goalie penalty"), { target: { value: "none" } });
@@ -4832,8 +4827,7 @@ describe("stored Yahoo eligibility while provider verification is pending", () =
     expect(within(health).getByText("1 item to review · Provider inputs complete")).toBeTruthy();
     // A manager value or a specific saved answer resolves the same timing question.
     if (answer === "manager override") fireEvent.change(screen.getByLabelText("When adds take effect"), { target: { value: "next_day" } });
-    // Layout brief (TJ 2026-12-19, #218): the same-day question moved from Best Fit's banner to the Acquisitions tab.
-    else { openSetupTab("Acquisitions"); fireEvent.click(within(document.getElementById("rso-setup-acquisitions")!).getByRole("button", { name: "Confirm same-day adds" })); }
+    else fireEvent.click(within(screen.getByRole("region", { name: "Candidates and detail" })).getByRole("button", { name: "Confirm same-day adds" }));
     expect(within(health).queryByText(timingNote)).toBeNull();
     expect(within(health).getByText("No items to review · Provider inputs complete")).toBeTruthy();
     expect(fetch.mock.calls.filter(([url]) => url.endsWith("/provider"))).toHaveLength(1);

@@ -90,6 +90,12 @@ export async function showScheduleView(page: Page, view: "player" | "position" |
   if (view === "details") await expect(page.getByRole("region", { name: "Plan details", exact: true })).toBeVisible();
 }
 
+/** Planner Setup tabs (layout brief, TJ 2026-12-19): opens the band when it is collapsed, then selects the tab. */
+export async function openSetupTab(page: Page, name: "Workspace" | "League & Scoring" | "Acquisitions" | "Lineup Locks" | "Filters") {
+  const band = page.locator('button[aria-controls="rso-setup-body"]:visible');
+  if (await band.getAttribute("aria-expanded") === "false") await band.click();
+  await page.getByRole("tab", { name: new RegExp(`^${name.replace(/[&]/g, "\\$&")}`) }).click();
+}
 export async function openDisclosure(page: Page, name: string | RegExp) {
   const summary = page.locator("summary").filter({ hasText: name });
   const details = summary.locator("..");

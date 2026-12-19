@@ -1,8 +1,8 @@
 /** The planner explains gaps in engineer text ("acquisition-effective timing", "conditional ability"). Fans see one plain
  * line per known note; the raw notes stay in development builds (superstyle rule 9). Unknown notes have no plain line. */
 const PLAIN: [RegExp, string | ((match: RegExpExecArray) => string)][] = [
-  [/acquisition-effective timing/, "Set when adds take effect in League rules and scoring."],
-  [/acquisition cost and remaining allowance/, "Set adds used per pickup and your add limits in League rules and scoring."],
+  [/acquisition-effective timing/, "Set when adds take effect in Acquisitions."],
+  [/acquisition cost and remaining allowance/, "Set adds used per pickup and your add limits in Acquisitions."],
   [/^Streaming chains need a daily lineup league/, "Streaming plans need a league with daily lineups."],
   [/^Streaming chains need acquisition timing and cost/, "To plan pickups, set when adds take effect and adds used per pickup."],
   [/^Streaming chains need the period's remaining adds/, "To plan pickups, set how many adds you have left this week."],

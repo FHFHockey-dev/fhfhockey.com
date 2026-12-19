@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { routeCurrentPlanning, RSO_FIXTURE_PRINCIPAL, setPlanningTime } from "./roster-schedule-optimizer-fixtures";
+import { routeCurrentPlanning, RSO_FIXTURE_PRINCIPAL, setPlanningTime, showScheduleView } from "./roster-schedule-optimizer-fixtures";
 import { routeTeamSchedule } from "./fixtures/rso-acceptance";
 import { writeFileSync } from "node:fs";
 import { workspaceStorageKey } from "../lib/rosterScheduleOptimizer/workspace";
@@ -434,4 +434,45 @@ for (const [width, height] of [[1920, 1080], [1440, 900], [1440, 720]] as const)
       summary: h('[class*="summaryBar"]'), tableView: view ? Math.round(view.height) : null, rowsFullyVisible: rows, scrollH: document.documentElement.scrollHeight };
   });
   console.log(`budget ${TAG} ${width}x${height}`, JSON.stringify(out));
+});
+
+// Where each control moved (for the e2e lookup update): the setup tab panel that holds it.
+test("control homes", async ({ page }) => {
+  await open(page, "populated", 1440, 900);
+  const out = await page.evaluate(() => {
+    const home = (node: Element | null) => node ? (node.closest('[role="tabpanel"]')?.id ?? node.closest("[aria-label]")?.getAttribute("aria-label") ?? "?") : "missing";
+    const byLabel = (text: string) => { const label = [...document.querySelectorAll("label, legend, summary, button, h3")].find(n => n.textContent?.trim() === text); return home(label ?? null); };
+    return { Weight: home(document.querySelector('input[aria-label="Weight"]') ?? [...document.querySelectorAll("label")].find(l => l.textContent?.trim().startsWith("Weight")) ?? null),
+      addPointWeight: byLabel("Add point weight"), lineupMode: home(document.querySelector('#rso-lineup-mode')), ruleSettings: home(document.querySelector("#rso-rule-settings")),
+      leagueChecks: home(document.querySelector("#rso-league-checks")), goalieCredited: home([...document.querySelectorAll("label")].find(l => l.textContent?.includes("Goalie credited")) ?? null),
+      slotC: home([...document.querySelectorAll("label")].find(l => l.textContent?.trim() === "C") ?? null), findCandidate: home(document.querySelector('input[type="search"]')),
+      allPlayers: byLabel("All players"), timing: byLabel("When adds take effect") };
+  });
+  console.log("HOMES", JSON.stringify(out));
+});
+
+// Chef #226 questions: with the Top 5 present (populated fixture), how the band row behaves and whether the player grid fits,
+// in the compact tests' view (By player, Date controls and Day capacity open). Variants: as loaded, Top 5 collapsed, setup open.
+for (const [width, height] of [[1920, 1080], [1440, 720]] as const) for (const variant of ["default", "top5Collapsed", "setupOpen"] as const) test(`top5 band ${width}x${height} ${variant}`, async ({ page }) => {
+  await open(page, "populated", width, height);
+  await showScheduleView(page, "player");
+  for (const name of [/^Date controls$/, /^Day capacity/]) { const summary = page.locator("summary").filter({ hasText: name }); if (await summary.count() && !await summary.locator("..").evaluate(node => (node as HTMLDetailsElement).open)) await summary.click(); }
+  if (variant === "top5Collapsed") await page.locator('button[aria-controls="rso-team-schedules"]').click();
+  if (variant === "setupOpen") { const toggle = page.locator('button[aria-controls="rso-setup-body"]:visible'); if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click(); }
+  await page.waitForTimeout(500);
+  const out = await page.evaluate(() => {
+    const box = (node: Element | null | undefined) => { if (!node || !node.getClientRects().length) return null; const r = node.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; };
+    const band = [...document.querySelectorAll("[class]")].find(n => /upperBand/.test(String(n.className)));
+    const setup = document.querySelector('section[aria-labelledby="rso-planner-setup-title"]');
+    const top5 = document.querySelector('section[aria-labelledby="rso-team-schedules-title"]');
+    const table = document.querySelector('table[aria-label="Individual player weekly schedule"]') as HTMLElement | null;
+    const view = table?.parentElement; const head = table?.querySelector("thead")?.getBoundingClientRect();
+    const rows = [...(table?.querySelectorAll("tr[data-player-id]") ?? [])];
+    const fully = rows.filter(r => { const b = r.getBoundingClientRect(), v = view!.getBoundingClientRect(); return b.top >= Math.max(v.top, head?.bottom ?? 0) - 0.5 && b.bottom <= v.bottom + 0.5; }).length;
+    return { band: box(band), setup: box(setup), top5: box(top5), top5Cards: top5?.querySelectorAll('#rso-team-schedules > *').length ?? 0, top5Open: top5?.getAttribute("data-open"),
+      barToggle: Boolean([...document.querySelectorAll('[aria-label="Planning command bar"] button[aria-controls="rso-setup-body"]')].find(n => n.getClientRects().length)),
+      summary: box(document.querySelector('[aria-label="Week summary"]'))?.[3], players: rows.length, fullyVisible: fully, scroll: view?.scrollHeight, client: view?.clientHeight, shortfall: view ? view.scrollHeight - view.clientHeight : null };
+  });
+  await page.screenshot({ path: `${OUT}/${TAG}-top5-${width}x${height}-${variant}.png` });
+  console.log(`TOP5 ${width}x${height} ${variant}`, JSON.stringify(out));
 });

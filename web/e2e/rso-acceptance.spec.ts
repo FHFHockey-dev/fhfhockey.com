@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { routeCurrentPlanning, showScheduleView, setPlanningTime, installPlanningClock, RSO_FIXTURE_PRINCIPAL } from "./roster-schedule-optimizer-fixtures";
+import { routeCurrentPlanning, showScheduleView, openSetupTab, setPlanningTime, installPlanningClock, RSO_FIXTURE_PRINCIPAL } from "./roster-schedule-optimizer-fixtures";
 import { routeTeamSchedule } from "./fixtures/rso-acceptance";
 import { compactWorkspace, connectedWorkspace, expectNoPageOverflow, fixturePlayer, fixtureGame, fixtureForecast, grantedAccess, isolateNetwork, openPlanningSetup, providerSnapshot, savedWorkspace, seedWorkspace, signIn } from "./fixtures/rso-continuity";
 import { INFERRED_ACQUISITION_TIMING_KEY, INFERRED_ACQUISITION_TIMING_SOURCE } from "../lib/rosterScheduleOptimizer/providerRules";
@@ -70,7 +70,7 @@ test("RSO loading recovers a stalled access check with one retry and preserves t
   expect(providerReads).toBe(0);
   await page.clock.runFor(3_000);
   await expect.poll(() => accessReads).toBe(2);
-  await expect(page.getByRole("button", { name: "Refresh provider" })).toBeEnabled();
+  await openSetupTab(page, "Workspace"); await expect(page.getByRole("button", { name: "Refresh provider" })).toBeEnabled();
   await expect.poll(() => providerReads).toBe(1);
   await expect(page.getByRole("button", { name: "Retry access check" })).toHaveCount(0);
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent).toEqual(workspace.intent);
@@ -120,7 +120,7 @@ test("RSO inputs reuse connected answers on reload without selecting a plan or c
   await expect(candidates.getByRole("button", { name: /^Confirm / })).toHaveCount(0);
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.steps).toEqual([]);
   missingAllowance = true;
-  await page.getByRole("button", { name: "Refresh provider", exact: true }).click();
+  await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider", exact: true }).click();
   // Adds used per pickup is still set, so the banner names only the missing Adds left.
   await expect(candidates).toContainText("Enter Adds left for the planning period.");
   await expect(candidates.getByRole("button", { name: /^Confirm / })).toHaveCount(0);
@@ -214,14 +214,14 @@ test("FR18 continuity: refresh, Undo and reopen keep the selected move, locks an
   await showScheduleView(page, "details");
   await expect(page.getByText("ADD Bravo Center", { exact: true })).toBeVisible();
   await openPlanningSetup(page);
-  await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
+  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieCoverage).toBe("cover");
-  await page.getByRole("button", { name: "Refresh provider" }).click();
+  await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider" }).click();
   await expect.poll(() => reads).toBe(2);
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieCoverage).toBe("accept_risk");
   // Goalie timing only shows while covering the minimum.
-  await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
+  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
   await page.getByRole("combobox", { name: "Goalie starts" }).selectOption({ index: 1 });
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieWindow).not.toBe("any");
   await page.reload();

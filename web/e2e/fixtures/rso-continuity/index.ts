@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import type { GameForecast, LeagueRules, PlanningPlayer, PlanningSnapshot, PlanningWorkspace } from "../../../lib/rosterScheduleOptimizer/planningTypes";
 import { workspaceStorageKey } from "../../../lib/rosterScheduleOptimizer/workspace";
-import { RSO_FIXTURE_BRIDGE, RSO_FIXTURE_PRINCIPAL } from "../../roster-schedule-optimizer-fixtures";
+import { openSetupTab, RSO_FIXTURE_BRIDGE, RSO_FIXTURE_PRINCIPAL } from "../../roster-schedule-optimizer-fixtures";
 
 // Fictional builders mirrored from roster-schedule-optimizer.spec.ts, which keeps them file-local.
 export const OTHER_PRINCIPAL = "00000000-0000-4000-8000-000000000002";
@@ -80,8 +80,7 @@ export const grantedAccess = (capabilities = ["rso_sync", "rso_auto_upkeep", "rs
 export const expiredAccess = { data: { eligible: false, capabilities: [], grantingSources: [], expiresAt: "2026-10-01T00:00:00Z", reason: "expired" } };
 
 export async function openPlanningSetup(page: Page) {
-  const toggle = page.getByRole("button", { name: /Planning setup ·/ });
-  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+  await openSetupTab(page, "Workspace");
 }
 /** Desktop frame: no page scroll, no horizontal overflow, header above the workspace. */
 export async function expectNoPageOverflow(page: Page) {

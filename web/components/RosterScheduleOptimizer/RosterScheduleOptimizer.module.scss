@@ -1210,7 +1210,9 @@ details.alternative .candidateRow button { width: auto; }
 // Best Fit: one plain line and one link where the yellow banner was; the Edit/Confirm inputs live in the badged tab.
 .swapCue { display: flex; flex-wrap: wrap; align-items: baseline; gap: v.$space-xxs v.$space-sm; }
 .swapCue > span { flex: 1 1 160px; min-width: 0; }
-.workspace .swapCue .swapLink { min-height: 0; padding: 0; border: 0; background: none; color: v.$primary-color; font: inherit; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.swapCue > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: v.$space-xxs v.$space-sm; }
+.swapCue > div > span { flex: 1 1 160px; min-width: 0; }
+.workspace .swapCue button { min-height: 0; padding: 0; border: 0; background: none; color: v.$primary-color; font: inherit; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
 .workspace .candidateToolbar .filterOpen { display: inline-flex; align-items: center; gap: v.$space-xs; margin-left: auto; }
 @media (max-width: 1100px) {
   .upperBand { grid-template-columns: minmax(0, 1fr); }
@@ -1347,3 +1349,29 @@ details.alternative .candidateRow button { width: auto; }
 // Contrast (axe, 2026-12-19): the house button's blue on a warning-tinted row measured 4.17:1. Open questions keep the 4px
 // warning rule on the plain panel surface, so their buttons read at the house-button contrast.
 .setupQuestions > div { background: v.$draft-surface; }
+
+// Desktop (TJ 2026-12-19, #225/#226): Planner Setup collapses into a title-bar toggle; under 1100px tall it starts
+// collapsed, so the band row holds only the Top 5 (full width) or disappears. Open, the left-edge label is the toggle.
+.plannerSetup .bandToggle { cursor: pointer; }
+.plannerSetup .bandToggle:focus-visible { @include s.focus-ring(-2px); }
+.plannerSetup[hidden] { display: none; }
+.upperBand:not(:has(> :not([hidden]))) { display: none; }
+.upperBand:has(> .plannerSetup[hidden]) > :not([hidden]) { grid-column: 1 / -1; }
+@media (min-width: 1101px) { .plannerSetup .bandChevron { display: none; } }
+.navBar .setupBarToggle { display: inline-flex; align-items: center; gap: v.$space-xs; flex-shrink: 0; min-height: 30px; padding: v.$space-xxs v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: transparent; color: s.$ink; font-size: s.$text-sm; font-weight: s.$weight-bold; white-space: nowrap; cursor: pointer; }
+.navBar .setupBarToggle:hover { border-color: v.$primary-color; }
+.navBar .setupBarToggle:focus-visible { @include s.focus-ring; }
+.navBar .setupBarToggle .bandChevron { width: 0; height: 0; border-block: 4px solid transparent; border-left: 6px solid currentColor; color: s.$ink-muted; }
+// Under 1100px tall the summary cards drop to two lines: the label, then the value with its context (TJ 2026-12-19, #226).
+@media (min-width: 1101px) and (max-height: 1099px) {
+  .summaryBar .metrics article, .summaryBar .metrics article:nth-child(n + 4) { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 v.$space-xs-plus; padding-block: 3px; }
+  .summaryBar .metrics article .metricLabel { flex: 0 0 100%; }
+  .summaryBar .metrics article strong { flex: none; font-size: s.$text-lg; line-height: 20px; }
+  .summaryBar .metrics article small { flex: 1 1 0; min-width: 0; }
+  .summaryBar .summaryFoot .goalieChip { max-width: none; padding-block: 3px; }
+  .summaryBar .summaryFoot .goalieChip .metricLabel { white-space: nowrap; }
+  .summaryBar .summaryFoot .goalieChip strong { font-size: s.$text-lg; line-height: 20px; }
+  .summaryBar .comparison { padding-block: 3px; }
+  .summaryBar .comparison > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+.workspace .swapCue button:focus-visible { @include s.focus-ring(2px, v.$primary-color); border-radius: 2px; }
