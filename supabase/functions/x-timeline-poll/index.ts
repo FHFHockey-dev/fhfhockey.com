@@ -23,6 +23,12 @@ const RUN_BUDGET_MS = 100_000; // Well inside the edge runtime's wall-clock limi
 const GAP_PAGES_PER_RUN = 16; // Older pages a run may read across all accounts, so one outage cannot use the budget.
 const unauthorized = () => Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
 
+// Some compatible feeds omit the API code. When present, it must agree with a successful timeline.
+function isTimelinePage(body: unknown): boolean {
+  const page = body as { code?: unknown; results?: unknown } | null;
+  return Array.isArray(page?.results) && (page.code === undefined || page.code === 200);
+}
+
 Deno.serve(async (req) => {
   const secret = req.headers.get("x-fhfh-poll-secret");
   if (req.method !== "POST" || !secret || secret.length > 128) return unauthorized();
@@ -50,8 +56,9 @@ Deno.serve(async (req) => {
     const capture = captureSources.has(account.sourceKey) ? new WeakMap<object, FxStatusEvidence>() : undefined;
     const fetchOptions = { deadline, capture };
     const feed = await fetchFxChain(profileStatusesPath(`id:${account.userId}`), plan, fetchOptions);
-    if (!feed.body) {
-      results.push({ sourceKey: account.sourceKey, ok: false, status: feed.status, attempts: feed.attempts });
+    if (!isTimelinePage(feed.body)) {
+      results.push({ sourceKey: account.sourceKey, ok: false, status: feed.status, attempts: feed.attempts,
+        ...(feed.status === 200 ? { error: "invalid_fx_timeline" } : {}) });
       continue;
     }
     // After an outage the page may not reach the last stored post: read older pages back to it.
@@ -59,8 +66,10 @@ Deno.serve(async (req) => {
       firstBody: feed.body, firstRows: mapFxProfileFeed(account, feed.body),
       mapPage: (body) => mapFxProfileFeed(account, body),
       lookupStored: (ids) => lookupStored(db, account.sourceKey, ids),
-      fetchPage: async (cursor) =>
-        (await fetchFxChain(profileStatusesPath(`id:${account.userId}`, cursor), plan, fetchOptions)).body,
+      fetchPage: async (cursor) => {
+        const page = await fetchFxChain(profileStatusesPath(`id:${account.userId}`, cursor), plan, fetchOptions);
+        return isTimelinePage(page.body) ? page.body : null;
+      },
       // Past half the run budget, stop paging (the gap is abandoned, page 1 still stored): later accounts get their reads.
       pageBudget: Date.now() > deadline - RUN_BUDGET_MS / 2 ? 0 : gapPagesLeft,
     });

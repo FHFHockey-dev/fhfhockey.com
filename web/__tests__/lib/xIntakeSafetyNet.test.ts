@@ -588,6 +588,37 @@ describe("x-timeline-poll receipt capture", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("rejects invalid HTTP-200 timelines while accepting a valid empty page", async () => {
+    const db = pollerDb();
+    const poll = await bindPoller(db, scope, async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path.includes(`id:${rosters.userId}/`)) return Response.json({ code: 500, results: [] });
+      if (path.includes(`id:${ccc.userId}/`)) return Response.json({ code: 200 });
+      return Response.json({ code: 200, results: [] });
+    });
+    const response = await poll("authenticated");
+    expect(response.status).toBe(207);
+    const body = await response.json();
+    for (const account of [rosters, ccc]) {
+      expect(body.results.find((row: { sourceKey: string }) => row.sourceKey === account.sourceKey))
+        .toMatchObject({ ok: false, status: 200, error: "invalid_fx_timeline" });
+    }
+    expect(body.results.find((row: { sourceKey: string }) => row.sourceKey === fhfh.sourceKey))
+      .toMatchObject({ ok: true, seen: 0, inserted: 0 });
+    expect(db.shadowUpsert).not.toHaveBeenCalled();
+  });
+
+  it("records an abandoned gap and keeps valid first-page rows on a malformed cursor page", async () => {
+    const db = pollerDb();
+    const poll = await bindPoller(db, undefined, async (input) => {
+      const url = new URL(String(input));
+      if (url.searchParams.has("cursor")) return Response.json({ code: 500, results: [] });
+      if (url.pathname.includes(`id:${rosters.userId}/`)) return Response.json(page(["90", "89"]));
+      return Response.json({ code: 200, results: [] });
+    });
+    expect(await pollRosters(poll)).toMatchObject({ gap: "abandoned", gapPages: 1, inserted: 2, enqueued: 2 });
+  });
+
   it("binds receipt evidence to the selected response across profile, gap and hydration while preserving old intake", async () => {
     const active = pollerDb();
     const activeFetch = pollerFetch();
@@ -901,6 +932,50 @@ describe("x-timeline-poll receipt capture", () => {
     expect(body2.results.find((r: { sourceKey: string }) => r.sourceKey === "fhfhockey")).toMatchObject({ inserted: 0, socialWritten: 0 });
     expect([...lineQueue.keys()].filter((k) => k === "dfofantasy:2131136740777758999")).toHaveLength(1);
     expect([...shadow.keys()].filter((k) => k === "dfofantasy:2131136740777758999")).toHaveLength(1);
+  });
+
+  // False-success fixtures (Dec 19): FxTwitter's real error body is {"code":500,"results":[],"cursor":{...}}. When it
+  // arrives inside an HTTP 200, the account must not be reported as a successful read.
+  const fxErrorBody = (code: number) => ({ code, results: [], cursor: { top: null, bottom: null } });
+
+  it("false-success fixture: a valid HTTP-200 timeline still counts as a successful read", async () => {
+    const db = pollerDb();
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === `/2/profile/id:${rosters.userId}/statuses`) return Response.json(page(["95", "94", "88"]));
+      return Response.json({ code: 200, results: [], cursor: { top: null, bottom: null } });
+    });
+    const response = await (await bindPoller(db, undefined, fetchImpl))("authenticated");
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.ok).toBe(true);
+    const result = body.results.find((row: { sourceKey: string }) => row.sourceKey === rosters.sourceKey);
+    // 88 is pre-seeded in the fake shadow store only (not its queue), and its fake first sighting is after the switch.
+    expect(result).toMatchObject({ ok: true, seen: 3, inserted: 2, enqueued: 3 });
+    expect(result.error).toBeUndefined();
+    expect(db.shadow.has("nhl_rosters:95")).toBe(true);
+    expect(db.queue.has("95")).toBe(true);
+  });
+
+  it("false-success fixture: an API error payload inside HTTP 200 does not count as a successful read", async () => {
+    const db = pollerDb();
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === `/2/profile/id:${rosters.userId}/statuses`) return Response.json(fxErrorBody(500));
+      if (url.pathname === `/2/profile/id:${ccc.userId}/statuses`) return Response.json(fxErrorBody(404));
+      return Response.json({ code: 200, results: [], cursor: { top: null, bottom: null } });
+    });
+    const response = await (await bindPoller(db, undefined, fetchImpl))("authenticated");
+    expect(response.status).toBe(207);
+    const body = await response.json();
+    expect(body.ok).toBe(false);
+    for (const account of [rosters, ccc]) {
+      const result = body.results.find((row: { sourceKey: string }) => row.sourceKey === account.sourceKey);
+      expect(result).toMatchObject({ ok: false, status: 200, attempts: 1, error: "invalid_fx_timeline" });
+      expect(result.seen).toBeUndefined();
+    }
+    expect(db.shadowUpsert).not.toHaveBeenCalled();
+    expect(db.queue.size).toBe(0);
   });
 });
 
