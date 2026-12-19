@@ -265,11 +265,15 @@ SELECT cron.schedule(
 
     expect(
       inventory.jobs.filter((job) => job.provider === "pg_cron"),
-    ).toHaveLength(61);
+    ).toHaveLength(68);
     expect(
       inventory.jobs.filter((job) => job.provider === "vercel"),
     ).toHaveLength(32);
-    expect(inventory.jobs).toHaveLength(93);
+    expect(inventory.jobs).toHaveLength(100);
+    // The reviewed 2026-12-19 cron packet (a3948690965c) added seven live pg_cron jobs:
+    // forge-h10-shadow-nightly, forge-served-capture, opponent-skater-allowed-refresh,
+    // rankings-daily-publication (559), x-timeline-poll (400), x-timeline-poll-capture
+    // and x-timeline-watchdog.
     // BLSH jobs 404-407 joined the inventory 2026-11-19 with the L7 NST registration.
     // pg_cron job 234 was intentionally disabled; the Vercel 13:00 UTC cron
     // is the sole daily report. Live SQL jobs 394/396/397 were added 2026-10-18.
