@@ -1212,7 +1212,8 @@ details.alternative .candidateRow button { width: auto; }
 .swapCue > span { flex: 1 1 160px; min-width: 0; }
 .swapCue > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: v.$space-xxs v.$space-sm; }
 .swapCue > div > span { flex: 1 1 160px; min-width: 0; }
-.workspace .swapCue button { min-height: 0; padding: 0; border: 0; background: none; color: v.$primary-color; font: inherit; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+// The warning tint drops the brand blue to 4.17:1, so these links use the lighter companion blue.
+.workspace .swapCue > div > button[type="button"] { min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: v.$color-blue-400; font: inherit; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
 .workspace .candidateToolbar .filterOpen { display: inline-flex; align-items: center; gap: v.$space-xs; margin-left: auto; }
 @media (max-width: 1100px) {
   .upperBand { grid-template-columns: minmax(0, 1fr); }
@@ -1374,4 +1375,4 @@ details.alternative .candidateRow button { width: auto; }
   .summaryBar .comparison { padding-block: 3px; }
   .summaryBar .comparison > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
-.workspace .swapCue button:focus-visible { @include s.focus-ring(2px, v.$primary-color); border-radius: 2px; }
+.workspace .swapCue > div > button[type="button"]:focus-visible { @include s.focus-ring(2px, v.$primary-color); border-radius: 2px; }
