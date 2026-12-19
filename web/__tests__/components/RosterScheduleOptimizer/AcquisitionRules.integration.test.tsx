@@ -102,6 +102,12 @@ function fixture(provider: "manual" | "yahoo") {
   return { workspace, snapshot, fetch };
 }
 function saved(context: PlanningWorkspace["context"]) { return readWorkspace(window.localStorage, context, auth.user?.id ?? null)!; }
+/** Opens a Planner Setup tab (layout brief, TJ 2026-12-19): below desktop widths the band header opens first. Lookup only. */
+function openSetupTab(name: string) {
+  const header = screen.queryByRole("button", { name: /^Planner setup/ });
+  if (header?.getAttribute("aria-expanded") === "false") fireEvent.click(header);
+  fireEvent.click(screen.getByRole("tab", { name: new RegExp(`^${name}`) }));
+}
 function candidate() { return document.querySelector<HTMLElement>('[data-rso-candidate-id="c"]')!; }
 
 it.each(["manual", "yahoo"] as const)("collects only missing %s acquisition rules and automatically compares an empty plan after workspace reopen", async provider => {
@@ -112,15 +118,14 @@ it.each(["manual", "yahoo"] as const)("collects only missing %s acquisition rule
   await waitFor(() => expect(within(screen.getByRole("list", { name: "Why some players aren't ranked" })).getByText("Your league's add rules (timing or moves left) aren't set yet.")).toBeTruthy());
   const initialEvaluations = LocalPlanningWorker.packets.length;
   const initialRequests = state.fetch.mock.calls.length;
-  if (provider === "manual") fireEvent.click(screen.getByRole("button", { name: /^League settings/ }));
-  else {
-    // Existing planner messages point to this disclosure; keep that entry actionable too.
-    fireEvent.click(screen.getByText("Scoring, waiver budget and lineup locks", { selector: "summary" }));
-    fireEvent.click(screen.getByRole("button", { name: "Adds and pickups" }));
-  }
+  // Layout brief (TJ 2026-12-19): the acquisition controls live in the Acquisitions tab; Best Fit's cue links there.
+  if (provider === "manual") { fireEvent.click(screen.getByRole("button", { name: /^League settings/ })); openSetupTab("Acquisitions"); }
+  // The yahoo path used to open "Adds and pickups", which focused the timing control. That button is now the Acquisitions
+  // tab, and a tab keeps focus on itself (ARIA tabs pattern), so its focus check is gone; Best Fit's "Edit acquisition
+  // rules" cue still lands on the timing control (e2e: rso-layout-captures "deep link blocked").
+  else openSetupTab("Acquisitions");
   // One existing entry point must expose the missing timing, counting cost and allowance controls together.
   const timing = screen.getByRole("combobox", { name: "When adds take effect" });
-  if (provider === "yahoo") expect(document.activeElement).toBe(timing);
   const cost = screen.getByRole("spinbutton", { name: "Adds used per pickup" });
   const addPeriod = screen.getByRole("button", { name: "Add a period" });
   for (const control of [timing, cost, addPeriod]) for (let parent = control.parentElement; parent; parent = parent.parentElement) {
@@ -168,7 +173,7 @@ it.each(["manual", "yahoo"] as const)("saves and reopens explicit Monday 03:00 %
   const first = render(<RosterScheduleOptimizer />);
   await waitFor(() => expect(candidate()).toBeTruthy());
   const initialRequests = state.fetch.mock.calls.length;
-  fireEvent.click(screen.getByRole("button", { name: /^League settings/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^League settings/ })); openSetupTab("Acquisitions");
   fireEvent.click(screen.getByRole("button", { name: "Add a period" }));
   const before = saved(state.workspace.context).rules.periods[0];
   expect(before.remaining).toBeNull(); expect(before).not.toHaveProperty("timeZone");

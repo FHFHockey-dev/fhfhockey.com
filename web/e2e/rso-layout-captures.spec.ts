@@ -106,7 +106,7 @@ async function dump(page: Page, state: State, name: string, principal: string | 
   writeFileSync(`${OUT}/${TAG}-${state}-${name}.json`, JSON.stringify(evidence, null, 2));
 }
 
-const VIEWPORTS: Array<[string, number, number]> = [["1440", 1440, 900], ["1920", 1920, 1080], ["390", 390, 844]];
+const VIEWPORTS: Array<[string, number, number]> = [["1440", 1440, 900], ["1920", 1920, 1080], ["390", 390, 844], ["768", 768, 1024], ["1024", 1024, 768], ["1180", 1180, 820]];
 for (const state of STATES) {
   for (const [name, width, height] of VIEWPORTS) {
     test(`capture ${state} ${name}`, async ({ page }) => {
@@ -248,4 +248,110 @@ test("deep link phone blocked", async ({ page }) => {
   expect(second.focus).toBe("rso-candidate-search");
   expect(second.focusInView).toBe(true);
   await page.screenshot({ path: `${OUT}/${TAG}-deeplink-phone-filters.png` });
+});
+
+// ☰ shortcuts (TJ 2026-12-19, #218 item 3): each opens and focuses its matching Planner Setup tab, at desktop and phone.
+for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`menu shortcuts ${width}`, async ({ page }) => {
+  await open(page, "blocked", width, height);
+  const results: Record<string, unknown> = {};
+  for (const [item, tab, focus] of [["League settings", "rso-setup-tab-league", "rso-rule-settings"], ["Planning preferences", "rso-setup-tab-league", "rso-goalie-coverage"], ["Filters & options", "rso-setup-tab-filters", "rso-candidate-search"]] as const) {
+    const menu = page.getByRole("group", { name: "Planning command bar" }).locator("details:has(> summary[aria-label='Settings and tools'])");
+    if (!await menu.evaluate(node => (node as HTMLDetailsElement).open)) await menu.locator("> summary").click();
+    await page.getByRole("button", { name: new RegExp(`^${item}`) }).click();
+    await page.waitForTimeout(400);
+    const state = await page.evaluate(() => ({ tab: document.querySelector('[role="tab"][aria-selected="true"]')?.id, focus: document.activeElement?.id,
+      inView: (() => { const r = document.activeElement!.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; })(),
+      menuOpen: (document.querySelector("summary[aria-label='Settings and tools']")?.parentElement as HTMLDetailsElement | null)?.open }));
+    results[item] = state;
+    expect(state.tab, item).toBe(tab);
+    expect(state.focus, item).toBe(focus);
+    expect(state.inView, item).toBe(true);
+  }
+  console.log(`menu ${width}`, JSON.stringify(results));
+});
+
+// Accessibility sweep (axe-core WCAG 2.1 A/AA + best-practice, as superstyle's axe.cjs) and a keyboard sweep (each Tab stop
+// must show a focus ring). Fixture states only; runs unchanged against base for before/after counts.
+const axeSummary = async (page: Page) => {
+  await page.addScriptTag({ path: require.resolve("axe-core/axe.min.js") });
+  return page.evaluate(async () => {
+    const result = await (window as unknown as { axe: { run: (context: Document, options: unknown) => Promise<{ violations: Array<{ id: string; impact: string; nodes: Array<{ target: string[]; any: Array<{ data?: { fgColor?: string; bgColor?: string; contrastRatio?: number } }> }> }> }> } })
+      .axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"] } });
+    return result.violations.map(v => ({ id: v.id, impact: v.impact, count: v.nodes.length, targets: v.nodes.slice(0, 4).map(n => n.target.join(" ") + (n.any[0]?.data?.contrastRatio ? ` [${n.any[0].data.fgColor} on ${n.any[0].data.bgColor} = ${n.any[0].data.contrastRatio}]` : "")) }));
+  });
+};
+for (const state of ["populated", "blocked", "yahoo", "empty"] as State[]) for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`a11y ${state} ${width}`, async ({ page }) => {
+  await open(page, state, width, height);
+  const report: Record<string, unknown> = { axe: await axeSummary(page) };
+  // Planner Setup tabs (layout build only): each panel's contents get the same scan.
+  const header = page.getByRole("button", { name: /^Planner setup/ });
+  if (await header.count() && await header.getAttribute("aria-expanded") === "false") await header.click();
+  const tabs = page.getByRole("tab");
+  if (await tabs.count()) {
+    const perTab: Record<string, unknown> = {};
+    for (const tab of await tabs.all()) { await tab.click(); await page.waitForTimeout(150); perTab[(await tab.getAttribute("id"))!] = await axeSummary(page); }
+    report.tabs = perTab;
+    if (await header.count()) await header.click();
+  }
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.mouse.click(1, 1);
+  const stops: Array<{ key: string; name: string; ring: boolean }> = [];
+  for (let index = 0; index < 150; index++) {
+    await page.keyboard.press("Tab");
+    const stop = await page.evaluate(() => {
+      const node = document.activeElement as HTMLElement | null;
+      if (!node || node === document.body) return null;
+      if (node.dataset.sweepSeen) return { done: true };
+      node.dataset.sweepSeen = "1";
+      const pick = (style: CSSStyleDeclaration) => `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}|${style.boxShadow}`;
+      const focused = pick(getComputedStyle(node)); node.blur(); const rest = pick(getComputedStyle(node)); node.focus({ preventScroll: true });
+      const [outline] = focused.split("|");
+      const ring = (outline.split(" ")[0] !== "none" && parseFloat(outline.split(" ")[1]) > 0) || focused !== rest;
+      const region = node.closest("[aria-label]")?.getAttribute("aria-label") ?? "";
+      return { key: `${node.tagName.toLowerCase()}${node.getAttribute("role") ? `[${node.getAttribute("role")}]` : ""} in ${region}`.slice(0, 80), name: (node.getAttribute("aria-label") || node.innerText || "").replace(/\s+/g, " ").trim().slice(0, 40), ring };
+    });
+    if (!stop) continue;
+    if ("done" in stop) break;
+    stops.push(stop as { key: string; name: string; ring: boolean });
+  }
+  report.focus = { stops: stops.length, noRing: stops.filter(stop => !stop.ring), order: stops.map(stop => stop.name) };
+  writeFileSync(`${OUT}/a11y-${TAG}-${state}-${width}.json`, JSON.stringify(report, null, 1));
+  console.log(`a11y ${TAG} ${state} ${width}`, JSON.stringify((report.axe as Array<{ id: string; count: number }>).map(v => `${v.id}×${v.count}`)), "tabs:",
+    report.tabs ? JSON.stringify(Object.fromEntries(Object.entries(report.tabs as Record<string, Array<{ id: string; count: number }>>).map(([k, v]) => [k.replace("rso-setup-tab-", ""), v.map(x => `${x.id}×${x.count}`)]))) : "-",
+    "focus:", stops.length, "noRing:", JSON.stringify(stops.filter(stop => !stop.ring).map(stop => stop.name)));
+});
+
+// Confirm parity: the same manual-lineup Confirm (the one in #rso-rule-settings) pressed on base and on the layout build,
+// at 390 and 1440, then the saved workspace. Also lists every "Confirm …" button in DOM order, to show which one the
+// clean-state script (first /^Confirm / button) pressed.
+for (const [width, height] of [[390, 844], [1440, 900]] as const) test(`confirm parity ${width}`, async ({ page }) => {
+  const { principal } = await open(page, "populated", width, height);
+  const buttons = await page.locator("button").filter({ hasText: /^Confirm / }).evaluateAll(nodes => nodes.map(node => ({ text: (node as HTMLElement).innerText.trim(),
+    disabled: (node as HTMLButtonElement).disabled, inRules: Boolean(node.closest("#rso-rule-settings")), region: node.closest("[aria-label]")?.getAttribute("aria-label") })));
+  const target = page.locator("#rso-rule-settings button").filter({ hasText: /^Confirm manual lineup settings$/ }).first();
+  await target.evaluate(node => (node as HTMLButtonElement).click());
+  await page.waitForTimeout(1200);
+  const workspace = JSON.parse(await page.evaluate(key => localStorage.getItem(key) ?? "null", workspaceStorageKey(principal)));
+  writeFileSync(`${OUT}/parity-${TAG}-${width}.json`, JSON.stringify({ buttons, workspace }, null, 1));
+  console.log(`parity ${TAG} ${width}`, JSON.stringify(buttons), "notes:", JSON.stringify(workspace?.managerRuleOverrides?.confirmedRuleNotes ?? null));
+});
+
+// Reload equality: summary, slot grid, candidate cards, roster rows and the saved workspace are the same after a reload.
+for (const state of ["populated", "clean", "blocked", "yahoo"] as State[]) for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`reload ${state} ${width}`, async ({ page }) => {
+  const { principal } = await open(page, state, width, height);
+  const read = async () => {
+    const text = (selector: string) => page.locator(selector).evaluateAll(nodes => nodes.map(node => (node as HTMLElement).innerText.replace(/\s+/g, " ").trim()));
+    return { summary: await text('[aria-label="Plan summary"] article, [aria-label="Lineup comparison"], [class*="goalieChip"]'), grid: await text('table[aria-label="Lineup by position"] tbody tr'),
+      cards: await text('[aria-label="Candidate browser"] article'), rosterRows: await page.locator('[aria-label="Roster and setup"] [class*="rosterRow"]').count(),
+      workspace: await page.evaluate(key => localStorage.getItem(key), workspaceStorageKey(principal)) };
+  };
+  const before = await read();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Roster Schedule Optimizer", level: 1 })).toBeVisible();
+  await page.waitForTimeout(2500);
+  const after = await read();
+  writeFileSync(`${OUT}/reload-${TAG}-${state}-${width}.json`, JSON.stringify({ before, after }, null, 1));
+  const same = Object.fromEntries(Object.keys(before).map(key => [key, JSON.stringify(before[key as keyof typeof before]) === JSON.stringify(after[key as keyof typeof after])]));
+  console.log(`reload ${TAG} ${state} ${width}`, JSON.stringify(same));
+  expect(same).toEqual({ summary: true, grid: true, cards: true, rosterRows: true, workspace: true });
 });

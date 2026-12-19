@@ -1265,3 +1265,85 @@ details.alternative .candidateRow button { width: auto; }
   .navBar .navMenu { order: 2; align-self: center; }
   .navBar > .leagueChecksButton { order: 6; }
 }
+// Steps (TJ 2026-12-19, #218): no row of their own. Desktop keeps them in the slim title bar between the status and the
+// actions from 1600px; narrower, they lead the Workspace tab (rendered there instead, see wideBar).
+@media (min-width: 1101px) {
+  .navBar { flex-wrap: nowrap; }
+  .navBar > .navStatus { order: 0; flex: 1 1 120px; min-width: 0; }
+  .navBar > .leagueChecksButton { flex-shrink: 0; }
+  .navBar > nav[aria-label="Setup steps"] { order: 0; flex: 0 1 auto; min-width: 0; padding: 0; border-top: 0; }
+  .navBar > .commandActions, .navBar > .navMenu { order: 1; flex-shrink: 0; }
+}
+.setupPanel > nav[aria-label="Setup steps"] { margin-bottom: v.$space-xs; padding-bottom: v.$space-xs; border-bottom: 1px solid v.$draft-border; }
+
+// Summary row (TJ 2026-12-19, #218): each group lines up with the column under it, as in the target mockup: Active and
+// Bench over My Roster, Projected / Drop / Opponent over Optimized Week, Goalie starts and Compare over Best Fit. The
+// tracks reuse .panels' columns: two half-tracks make the roster column and the gap between them is paid back
+// (11% - 4px twice + the 8px gap = 22%). Each group keeps its own canonical rail (the article ::before rail) and reads
+// label / value / context top to bottom.
+.goalieChip .metricLabel { display: inline; }
+@media (min-width: 1101px) {
+  .summaryBar { display: grid; grid-template-columns: repeat(2, minmax(calc(112.5px - #{v.$space-sm} / 2), calc(11% - #{v.$space-sm} / 2))) repeat(3, minmax(0, 1fr)) minmax(245px, 24%); gap: v.$space-sm; align-items: stretch; }
+  .summaryBar .metrics { grid-column: 1 / 6; display: grid; grid-template-columns: subgrid; column-gap: v.$space-sm; min-width: 0; }
+  .summaryBar .metrics article, .summaryBar .metrics article:nth-child(n + 4) { display: flex; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; padding: v.$space-xs v.$space-sm v.$space-xs 14px; }
+  .summaryBar .metrics article .metricLabel { min-height: 0; }
+  .summaryBar .metricLabel span { font-size: s.$text-micro; line-height: 14px; text-transform: uppercase; letter-spacing: .04em; color: s.$ink-muted; }
+  .summaryBar .metrics article strong { font-size: s.$text-xl; line-height: 24px; }
+  .summaryBar .metrics article small { font-size: s.$text-xs; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .summaryBar .summaryFoot { grid-column: 6; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: v.$space-sm; align-items: stretch; min-width: 0; }
+  .summaryBar .summaryFoot:not(:has(.goalieChip)) .comparison { grid-column: 1 / -1; }
+  .summaryBar .summaryFoot .goalieChip, .summaryBar .comparison { --position-color: #{v.$primary-color}; position: relative; box-sizing: border-box; height: auto; min-width: 0; padding: v.$space-xs v.$space-sm v.$space-xs 14px; border: 1px solid v.$draft-border; border-radius: s.$radius-card; background: v.$draft-surface; }
+  .summaryBar .comparison { --position-color: #{v.$color-neutral-400}; }
+  .summaryBar .summaryFoot .goalieChip::before, .summaryBar .comparison::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; border-radius: s.$radius-card 0 0 s.$radius-card; background: var(--position-color); pointer-events: none; }
+  .summaryBar .summaryFoot .goalieChip { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 1px; max-width: 84px; color: s.$ink; text-align: left; white-space: normal; }
+  .summaryBar .summaryFoot .goalieChip .metricLabel { display: block; font: s.$weight-regular #{s.$text-micro}/14px v.$font-family-primary; text-transform: uppercase; letter-spacing: .04em; color: s.$ink-muted; }
+  .summaryBar .summaryFoot .goalieChip strong { font: s.$weight-bold #{s.$text-xl}/24px v.$font-family-numbers; color: s.$ink-strong; }
+  .summaryBar .summaryFoot .goalieChip:hover { border-color: v.$primary-color; }
+  .summaryBar .summaryFoot .goalieChip:focus-visible { @include s.focus-ring; }
+  .summaryBar .comparison { display: flex; flex-direction: column; justify-content: center; gap: 1px; }
+  .summaryBar .comparison > span { font-size: s.$text-micro; line-height: 14px; }
+  .summaryBar .comparison p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 v.$space-xs; padding: 0 v.$space-xs; font-size: s.$text-xs; line-height: 18px; white-space: normal; }
+}
+// Phones (TJ 2026-12-19, #218 decision 5): the week stepper keeps its own full-width row in the title bar, as on base;
+// Planner Setup collapses below with its badge.
+@media (max-width: 640px) {
+  .navBar > .phoneWeek { order: 3; flex: 1 1 100%; }
+  .navBar > .phoneWeek .navStepper { flex: 1 1 auto; }
+}
+// Desktop .panels is minmax(300px, 1fr) | 2fr | minmax(300px, 1fr) with 8px gaps (L553). With W the bar width, the roster
+// column is max(300px, 25% - 4px); split in two around one 8px gap gives max(146px, 12.5% - 6px) each. Best Fit's column is
+// max(300px, 25% - 4px). The three week tracks share what is left, so their outer edges meet the week column's edges.
+@media (min-width: 1101px) {
+  .summaryBar { grid-template-columns: repeat(2, max(146px, calc(12.5% - 6px))) repeat(3, minmax(0, 1fr)) max(300px, calc(25% - 4px)); }
+  .summaryBar .comparison, .summaryBar .comparison > span { text-align: left; }
+  .summaryBar .comparison { align-items: stretch; }
+  .summaryBar .comparison p { justify-content: space-between; }
+  // The status messages keep room beside the steps; the step lines give way first.
+  .navBar > .navStatus { flex: 1 1 220px; min-width: 160px; }
+}
+// Tablets (641–1100px): the week stepper sits in the title bar too, after the title, in the input-box style.
+@media (min-width: 641px) and (max-width: 1100px) {
+  .navBar > .phoneWeek { order: 0; display: flex; flex: 0 0 auto; padding: 0; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-input; }
+  .navBar > .phoneWeek .navStepper { display: flex; align-items: stretch; }
+  .navBar > .phoneWeek .navStepper button { min-height: v.$touch-target-min; min-width: 36px; padding: 0 v.$space-sm; border: 0; border-radius: 0; background: transparent; color: s.$accent; font-size: s.$text-lg; line-height: 1; }
+  .navBar > .phoneWeek .navStepper button:disabled { color: s.$ink-muted; }
+  .navBar > .phoneWeek .navStepper .stepperWeek { position: relative; display: grid; align-content: center; border-inline: 1px solid v.$draft-border; }
+  .navBar > .phoneWeek .navStepper select { min-height: 26px; padding: 0 v.$space-xs-plus; border: 0; border-radius: 0; background: transparent; font-size: s.$text-sm; text-align: center; text-align-last: center; }
+  .navBar > .phoneWeek .navStepper .stepperRange { display: block; padding: 0 v.$space-xs-plus 2px; color: s.$ink-muted; font-size: s.$text-micro; text-align: center; }
+  .navBar > .phoneWeek .navStepper .nowDot { position: absolute; bottom: 3px; left: v.$space-xs; width: 4px; height: 4px; border-radius: 50%; background: s.$accent; pointer-events: none; }
+}
+// 1101–1279px: Top 5 keeps the width its badges, Score, GP and OFF need; Planner Setup takes the rest of the band.
+@media (min-width: 1101px) { .upperBand { grid-template-columns: minmax(0, 1fr) minmax(min(700px, 100%), 1fr); } }
+// A narrow Planner Setup (1101–1279px, beside the 700px Top 5) wraps its tab row instead of clipping Filters.
+.setupTabs { flex-wrap: wrap; }
+// Steps never squeeze their names into each other: only the joining lines give way, and in a narrow Workspace tab the
+// row wraps instead.
+@media (min-width: 641px) {
+  .navBar > nav[aria-label="Setup steps"] li, .setupPanel > nav[aria-label="Setup steps"] li { flex: none; }
+  .navBar > nav[aria-label="Setup steps"] li + li::before, .setupPanel > nav[aria-label="Setup steps"] li + li::before { flex: none; width: 16px; min-width: 0; margin-inline: v.$space-xs-plus; }
+  .setupPanel > nav[aria-label="Setup steps"] ol { flex-wrap: wrap; row-gap: v.$space-xs; }
+}
+@media (min-width: 1101px) { .navBar > .navStatus { min-width: 120px; } }
+// Contrast (axe, 2026-12-19): the house button's blue on a warning-tinted row measured 4.17:1. Open questions keep the 4px
+// warning rule on the plain panel surface, so their buttons read at the house-button contrast.
+.setupQuestions > div { background: v.$draft-surface; }
