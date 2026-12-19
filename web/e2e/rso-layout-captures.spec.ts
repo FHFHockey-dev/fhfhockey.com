@@ -219,3 +219,33 @@ test("deep link blocked", async ({ page }) => {
   console.log("after 2nd:", JSON.stringify(await page.evaluate(() => ({ selected: document.querySelector('[role="tab"][aria-selected="true"]')?.id, focus: document.activeElement?.closest("label")?.textContent?.slice(0, 40) ?? document.activeElement?.tagName }))));
   console.log(await page.getByRole("tablist", { name: "Planner setup" }).ariaSnapshot());
 });
+
+// Phones: from the Candidates view, the cue link and Find & filter open the collapsed Planner Setup header, switch
+// its tab and focus the target, without switching the phone view.
+test("deep link phone blocked", async ({ page }) => {
+  await open(page, "blocked", 390, 844);
+  const header = page.getByRole("button", { name: /^Planner setup/ });
+  await expect(header).toHaveAttribute("aria-expanded", "false");
+  await page.getByRole("button", { name: "Candidates", exact: true }).click();
+  const link = page.locator('[aria-label="Candidates and detail"] p[role="note"] button');
+  await link.click();
+  await page.waitForTimeout(400);
+  await expect(header).toHaveAttribute("aria-expanded", "true");
+  const state = () => page.evaluate(() => ({ tab: document.querySelector('[role="tab"][aria-selected="true"]')?.id, focus: document.activeElement?.id || document.activeElement?.closest("label")?.textContent?.slice(0, 40),
+    focusInView: (() => { const r = document.activeElement!.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })(), phoneView: document.querySelector(".mobileActive, [class*='mobileActive']")?.getAttribute("aria-label") }));
+  const first = await state();
+  console.log("phone cue link:", await link.textContent(), JSON.stringify(first));
+  expect(first.tab).toBe("rso-setup-tab-league");
+  expect(first.focusInView).toBe(true);
+  await page.screenshot({ path: `${OUT}/${TAG}-deeplink-phone-cue.png` });
+  await header.click();
+  await expect(header).toHaveAttribute("aria-expanded", "false");
+  await page.getByRole("button", { name: /Find & filter/ }).first().click();
+  await page.waitForTimeout(400);
+  const second = await state();
+  console.log("phone find & filter:", JSON.stringify(second));
+  expect(second.tab).toBe("rso-setup-tab-filters");
+  expect(second.focus).toBe("rso-candidate-search");
+  expect(second.focusInView).toBe(true);
+  await page.screenshot({ path: `${OUT}/${TAG}-deeplink-phone-filters.png` });
+});
