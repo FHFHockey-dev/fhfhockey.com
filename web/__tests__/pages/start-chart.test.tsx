@@ -1665,6 +1665,122 @@ describe("StartChartPage", () => {
     expect(screen.getAllByText("Goalie TBD")).toHaveLength(2);
   });
 
+  describe("game filter identity", () => {
+    const goalsForecast = (goals: number) => ({ conditioning: "unconditional", participationProbability: 1,
+      probabilityStatus: "uncalibrated_model", expected: { GOALS: goals, ASSISTS: 0, PP_POINTS: 0, SHOTS_ON_GOAL: 0, HITS: 0, BLOCKED_SHOTS: 0 },
+      conditional: null, distributionStatus: "means_only_unvalidated", evidence: [], conflicts: [] });
+    const game = (id: number, homeTeamId: number, awayTeamId: number, homeAbbrev: string, awayAbbrev: string) =>
+      ({ id, date: "2026-02-07", startTime: null, homeTeamId, awayTeamId, homeAbbrev, awayAbbrev, homeGoalies: [], awayGoalies: [] });
+    const center = (gameId: number, playerId: number, name: string, goals: number, team: Record<string, unknown> = {}) =>
+      player({ row_key: `fixture:${gameId}:${playerId}`, game_id: gameId, player_id: playerId, name, forecast: goalsForecast(goals), ...team });
+    const cards = () => Array.from(document.querySelectorAll("#start-chart-panel-C ol > li")).map((row) => ({
+      name: row.querySelector('a[href^="/forge/player/"]')?.textContent,
+      rank: row.querySelector('[class*="playerRank"]')?.textContent,
+      value: row.querySelector('[class*="primaryProjection"] strong')?.textContent,
+    }));
+    const sameTeamSlate = () => normalizeStartChartResponse({ ...buildApiData(), contractVersion: 2,
+      games: [game(1001, 10, 8, "TOR", "MTL"), game(1002, 10, 8, "TOR", "MTL")],
+      players: [
+        center(1001, 8478402, "Nick Suzuki", 0.4),
+        center(1001, 2, "Game one center", 0.2),
+        center(1002, 8478402, "Nick Suzuki", 0.9),
+        center(1002, 3, "Game two center", 0.3),
+      ] });
+
+    it("shows only the selected game's cards and values when two games have the same teams", () => {
+      swrState.data = sameTeamSlate();
+      routerState.router.query = { position: "C" };
+      render(<StartChartPage />);
+      fireEvent.change(screen.getByLabelText("Compare"), { target: { value: "categories" } });
+      fireEvent.change(screen.getByLabelText("Category"), { target: { value: "GOALS" } });
+      const full = cards();
+      expect(full.map(({ name, value }) => `${name} ${value}`)).toEqual(
+        ["Nick Suzuki 0.90", "Nick Suzuki 0.40", "Game two center 0.30", "Game one center 0.20"]);
+
+      fireEvent.click(screen.getAllByRole("button", { name: "MTL at TOR; apply game filter" })[0]);
+      expect(cards().map(({ name, value }) => `${name} ${value}`)).toEqual(["Nick Suzuki 0.40", "Game one center 0.20"]);
+      expect(screen.getAllByRole("link", { name: "Nick Suzuki" })).toHaveLength(1);
+      expect(screen.queryByRole("link", { name: "Game two center" })).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "MTL at TOR; apply game filter" }));
+      expect(cards().map(({ name, value }) => `${name} ${value}`)).toEqual(["Nick Suzuki 0.90", "Game two center 0.30"]);
+      expect(screen.queryByRole("link", { name: "Game one center" })).toBeNull();
+
+      fireEvent.change(screen.getByLabelText("Player"), { target: { value: "no match" } });
+      expect(document.querySelector("#start-chart-panel-C")?.textContent).toContain("No players match this position and filter set.");
+      fireEvent.change(screen.getByLabelText("Player"), { target: { value: "" } });
+      fireEvent.click(screen.getByRole("button", { name: "Clear game filter" }));
+      expect(cards()).toEqual(full);
+    });
+
+    it("keeps version 2 scoring and card order when a same-team game is selected", () => {
+      swrState.data = sameTeamSlate();
+      const original = JSON.stringify(swrState.data);
+      routerState.router.query = { position: "C" };
+      render(<StartChartPage />);
+      const full = cards();
+      expect(full.map(({ name }) => name)).toEqual(["Nick Suzuki", "Nick Suzuki", "Game two center", "Game one center"]);
+      expect(full.map(({ rank }) => rank)).toEqual(["1", "2", "3", "4"]);
+      expect(full).toEqual([
+        { name: "Nick Suzuki", rank: "1", value: "2.70" }, { name: "Nick Suzuki", rank: "2", value: "1.20" },
+        { name: "Game two center", rank: "3", value: "0.90" }, { name: "Game one center", rank: "4", value: "0.60" },
+      ]);
+
+      fireEvent.click(screen.getAllByRole("button", { name: "MTL at TOR; apply game filter" })[0]);
+      expect(cards()).toEqual([full[1], full[3]]);
+      fireEvent.click(screen.getByRole("button", { name: "MTL at TOR; remove game filter" }));
+      expect(cards()).toEqual(full);
+      expect(JSON.stringify(swrState.data)).toBe(original);
+    });
+
+    it("filters a one-game matchup to both of its teams, as before", () => {
+      swrState.data = normalizeStartChartResponse({ ...buildApiData(), contractVersion: 2,
+        games: [game(1001, 10, 8, "TOR", "MTL"), game(1003, 3, 6, "NYR", "BOS")],
+        players: [
+          center(1001, 8478402, "Nick Suzuki", 0.4),
+          center(1001, 4, "Toronto center", 0.5, { team_id: 10, team_abbrev: "TOR", opponent_team_id: 8, opponent_abbrev: "MTL" }),
+          center(1003, 5, "Boston center", 0.7, { team_id: 6, team_abbrev: "BOS", opponent_team_id: 3, opponent_abbrev: "NYR" }),
+        ] });
+      routerState.router.query = { position: "C" };
+      render(<StartChartPage />);
+      const full = cards();
+      expect(full.map(({ name }) => name)).toEqual(["Boston center", "Toronto center", "Nick Suzuki"]);
+
+      fireEvent.click(screen.getByRole("button", { name: "MTL at TOR; apply game filter" }));
+      expect(cards()).toEqual([full[1], full[2]]);
+      fireEvent.click(screen.getByRole("button", { name: "BOS at NYR; apply game filter" }));
+      expect(cards()).toEqual([full[0]]);
+      fireEvent.click(screen.getByRole("button", { name: "Clear game filter" }));
+      expect(cards()).toEqual(full);
+    });
+
+    it("filters by game identity even when two games have the same teams", () => {
+      swrState.data = { ...buildApiData(),
+        games: [1001, 1002].map(id => ({ id, date: "2026-02-07", startTime: null,
+          homeTeamId: 10, awayTeamId: 8, homeAbbrev: "TOR", awayAbbrev: "MTL", homeGoalies: [], awayGoalies: [] })),
+        players: [player(), player({ row_key: "second-game", game_id: 1002, name: "Second game player" })] };
+      render(<StartChartPage />);
+      fireEvent.click(screen.getAllByRole("button", { name: "MTL at TOR; apply game filter" })[0]);
+      expect(screen.getByRole("link", { name: "Nick Suzuki" })).toBeTruthy();
+      expect(screen.queryByRole("link", { name: "Second game player" })).toBeNull();
+      fireEvent.change(screen.getByLabelText("Player"), { target: { value: "no match" } });
+      expect(document.querySelector("#start-chart-panel-C")?.textContent).toContain("No players match this position and filter set.");
+    });
+
+    it("shows the full list when the selected game is no longer on the slate", () => {
+      swrState.data = sameTeamSlate();
+      routerState.router.query = { position: "C" };
+      const view = render(<StartChartPage />);
+      fireEvent.click(screen.getAllByRole("button", { name: "MTL at TOR; apply game filter" })[0]);
+      expect(cards()).toHaveLength(2);
+      swrState.data = normalizeStartChartResponse({ ...buildApiData(), contractVersion: 2,
+        games: [game(1002, 10, 8, "TOR", "MTL")],
+        players: [center(1002, 8478402, "Nick Suzuki", 0.9), center(1002, 3, "Game two center", 0.3)] });
+      view.rerender(<StartChartPage />);
+      expect(cards().map(({ name, value }) => `${name} ${value}`)).toEqual(["Nick Suzuki 2.70", "Game two center 0.90"]);
+    });
+  });
+
   it("reveals all ranked rows and resets the position limit when filters change", () => {
     swrState.data = {
       ...buildApiData(),

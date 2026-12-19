@@ -523,12 +523,6 @@ export default function StartChartPage() {
     setPositionLimits({ C: INITIAL_POSITION_LIMIT, LW: INITIAL_POSITION_LIMIT, RW: INITIAL_POSITION_LIMIT, D: INITIAL_POSITION_LIMIT, G: INITIAL_POSITION_LIMIT });
   }, [date, search, ownershipMax, selectedGameId, selectedTeam, scoring]);
 
-  const allowedGameTeamIds = useMemo(() => {
-    if (!selectedGameId) return null;
-    const game = data?.games.find((candidate) => candidate.id === selectedGameId);
-    return game ? new Set([game.homeTeamId, game.awayTeamId]) : null;
-  }, [data?.games, selectedGameId]);
-
   const gamesById = useMemo(
     () => new Map((data?.games ?? []).map((game) => [game.id, game] as const)),
     [data?.games],
@@ -539,15 +533,13 @@ export default function StartChartPage() {
     return (data?.players ?? []).filter((player) => {
       const passesSearch =
         !normalizedSearch || player.name.toLowerCase().includes(normalizedSearch);
-      const passesGame = allowedGameTeamIds
-        ? player.team_id != null && allowedGameTeamIds.has(player.team_id)
-        : true;
+      const passesGame = selectedGameId == null || !gamesById.has(selectedGameId) || player.game_id === selectedGameId;
       const passesTeam = selectedTeam
         ? player.team_abbrev === selectedTeam || String(player.team_id) === selectedTeam
         : true;
       return passesSearch && passesGame && passesTeam;
     });
-  }, [allowedGameTeamIds, data?.players, search, selectedTeam]);
+  }, [selectedGameId, gamesById, data?.players, search, selectedTeam]);
 
   const unknownOwnershipExcluded = useMemo(
     () =>
