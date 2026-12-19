@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { forecastFreshnessNote } from "lib/rosterScheduleOptimizer/forecastFreshness";
 import { PROVIDER_SYNC_UPSELL } from "lib/integrations/providerSyncAccess";
 import { expandBridgeForecasts, packPlanningSnapshots, unpackPlanningSnapshots } from "lib/rosterScheduleData/bridgeForecastWire";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1006,6 +1007,9 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     ? actionTime(sharedSchedule.asOf, workspace.context.timeZone) : "unknown";
   // Cache age advances on render; reader time and saved planning cutoffs retain their own meanings.
   const scheduleWarning = scheduleFreshnessWarning(sharedSchedule, data?.games ?? [], { ...workspace.context, asOf: new Date().toISOString() });
+  // TJ #197: a held FORGE update is said once, in production too; the full edition readout stays in diagnostics.
+  const forecastNote = forecastFreshnessNote(sharedForecasts?.editions,
+    { from: workspace.context.startDate, to: workspace.context.endDate }, workspace.context.timeZone);
   const scheduleTimeLabel = sharedSchedule?.source === "roster_optimizer_team_games" ? "Cache received" : "Evidence timestamp";
   const dates = useMemo(() => datesBetween(workspace.context.startDate, workspace.context.endDate), [contextKey]);
   // The display week: the planning range widened to its whole matchup week (Yahoo's dates once read, else Mon–Sun), so
@@ -1499,7 +1503,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   // The first unfinished setup step is the next thing to do wherever the page says it can't do something yet.
   const nextSetupStep = setupSteps.find(step => !step.done);
   const addDropNotes = result?.search.limitations.filter(limit => /Add\/drop plans|Safe drop recommendations/.test(limit)) ?? [];
-  const healthStrip = <div className={styles.healthStrip}>{!showDiagnostics && scheduleWarning && <p className={styles.limitation}>The game schedule may be out of date. Check game status before you set your lineup.</p>}
+  const healthStrip = <div className={styles.healthStrip}>{!showDiagnostics && scheduleWarning && <p className={styles.limitation}>The game schedule may be out of date. Check game status before you set your lineup.</p>}{forecastNote && <p className={styles.limitation} role="status">{forecastNote}</p>}
     {showDiagnostics && data && (sharedSchedule || sharedForecasts) && <details className={styles.dataHealth}>
       <summary><strong>Shared schedule: {sharedSchedule?.completeness ?? "unknown"}</strong><span>{scheduleWarning ? " · Recheck game status" : ""} · Forecasts {sharedForecasts?.completeness ?? "unknown"}</span></summary>
       <ul><li>{scheduleTimeLabel} {sharedScheduleTime}. {scheduleWarning} {sharedSchedule?.limitations[0]} {sharedForecasts?.limitations[0] ?? `Forecast coverage: ${sharedForecasts?.completeness ?? "unknown"}.`}</li>{Object.entries(data.evidence).map(([source, evidence]) => <li key={source}>{source}: {evidence.completeness} · {source === "schedule" && evidence.source === "roster_optimizer_team_games" ? "Cache received" : "Evidence timestamp"} {evidence.asOf ?? "unknown"}{evidence.limitations.length ? ` · ${evidence.limitations.join(" ")}` : ""}</li>)}{scheduleWarning && <li>Schedule cache receipt time is separate from upstream publication and model-fit time. Six hours, or two hours within 0–120 minutes before a covered scheduled game, are provisional warning thresholds, not forecast rejection limits. Recheck material news and game status before issuing a forecast.</li>}</ul>

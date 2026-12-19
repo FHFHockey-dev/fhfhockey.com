@@ -376,6 +376,9 @@ export type RunProjectionOptions = {
   issuedContextGuard?: (contexts: import("../issuedContext").ForgeIssuedContextV1[]) => void;
   horizonGames?: number;
   gameIds?: number[];
+  /** Publication holds (lib/projections/publicationHolds): the run keeps its rows but finalizes `failed` with
+   * `metrics.publication = { status: "degraded" }`, so no reader promotes it. */
+  publicationHolds?: readonly string[];
   /** Local execution pins are checked before reservation, snapshot storage and issuance. */
   executionGuard?: {
     codeVersion: string;
@@ -393,6 +396,8 @@ export type RunProjectionResult = {
   teamRowsUpserted: number;
   goalieRowsUpserted: number;
   timedOut: boolean;
+  /** Set when the run finished under publication holds: rows kept, edition held (status `failed`). */
+  publication?: import("../publicationHolds").ForgePublicationRecord;
   /**
    * Set for resumable runs. Counts cover the whole run. With `timedOut`, the
    * run stays `running` and the next call for the date projects the pending games.

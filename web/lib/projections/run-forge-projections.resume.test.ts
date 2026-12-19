@@ -454,6 +454,50 @@ describe("resumable FORGE projection run", () => {
     expect(await requireLatestSucceededRunId(date)).toBe("released-succeeded");
   });
 
+  // FORGE 207, 2026-12-19 (forge-gate-fix-20261219): seven editions finalized `succeeded` after the goalie step failed.
+  it("holds an edition whose goalie step failed: rows kept for diagnosis, run failed as degraded, readers keep the last good run", async () => {
+    seedRun({
+      run_id: "earlier-succeeded", status: "succeeded", created_at: "2026-10-20T06:00:00.000Z",
+      metrics: { input_provenance: buildForgeInputProvenance({ externalFantasyInputsExcluded: true }) },
+    });
+    // The last good run's date/game-scoped analytics sidecars, which the homepage reads, stay as they were.
+    db.tables.game_prediction_outputs = [{ snapshot_date: date, game_id: 1, model_name: "forge", from_run: "earlier-succeeded" }];
+    const sidecars = structuredClone(db.tables.game_prediction_outputs);
+    const result = await runProjectionV2ForDate(date, { deadlineMs: Date.now() + 200_000, publicationHolds: ["goalie_step_failed"] });
+    expect(result.publication).toMatchObject({ status: "degraded", holds: ["goalie_step_failed"] });
+    expect(db.tables.game_prediction_outputs).toEqual(sidecars);
+    const run = runs().find((row) => row.run_id === result.runId)!;
+    expect(run.status).toBe("failed");
+    expect(run.metrics).toMatchObject({ publication: { status: "degraded", holds: ["goalie_step_failed"] },
+      publication_holds: ["goalie_step_failed"], analytics_sidecar: { status: "omitted_publication_hold" } });
+    expect(playerRows(result.runId).length).toBeGreaterThan(0);
+    expect(await requireLatestSucceededRunId(date)).toBe("earlier-succeeded");
+
+    // The next call without holds (the goalie step succeeded) writes a new run, which promotes.
+    const next = await runProjectionV2ForDate(date, { deadlineMs: Date.now() + 200_000 });
+    expect(next.runId).not.toBe(result.runId);
+    expect(runs().find((row) => row.run_id === next.runId)).toMatchObject({ status: "succeeded" });
+    expect(await requireLatestSucceededRunId(date)).toBe(next.runId);
+  });
+
+  it("keeps a resumed call's first-call holds, though the resumed call skips the route preflight", async () => {
+    const first = await runProjectionV2ForDate(date, { deadlineMs: start + 65_000, publicationHolds: ["goalie_start_priors_stale"] });
+    expect(first).toMatchObject({ timedOut: true });
+    const second = await runProjectionV2ForDate(date, { deadlineMs: Date.now() + 200_000 });
+    expect(second.runId).toBe(first.runId);
+    expect(runs().find((row) => row.run_id === first.runId)).toMatchObject({ status: "failed",
+      metrics: { publication: { status: "degraded", holds: ["goalie_start_priors_stale"] } } });
+  });
+
+  it("finalizes a good run succeeded with no publication record", async () => {
+    const result = await runProjectionV2ForDate(date, { deadlineMs: Date.now() + 200_000 });
+    expect(result.publication).toBeUndefined();
+    const run = runs().find((row) => row.run_id === result.runId)!;
+    expect(run.status).toBe("succeeded");
+    expect(run.metrics.publication).toBeUndefined();
+    expect(await requireLatestSucceededRunId(date)).toBe(result.runId);
+  });
+
   it("refuses a killed run while its lease holds and through the takeover grace, then takes it over", async () => {
     // A killed invocation: game 1 finished, game 2 was in flight, no release.
     seedPausedRun({

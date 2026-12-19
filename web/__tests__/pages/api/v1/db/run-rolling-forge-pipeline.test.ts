@@ -2573,7 +2573,9 @@ describe("/api/v1/db/run-rolling-forge-pipeline", () => {
       ]);
     });
 
-    it("retries a failed goalie step on the next invocation even after the projection dates finished", async () => {
+    // Reversed by the publication gate (forge-gate-fix-20261219): before it, the dates projected under a failed goalie
+    // step finalized `succeeded` on stale priors and were never projected again (FORGE 207, 2026-12-19).
+    it("retries a failed goalie step on the next invocation and re-projects the dates it held", async () => {
       updateGoalieProjectionsV2Mock.mockImplementationOnce(async (_req: any, res: any) => {
         res.status(500).json({ success: false, message: "NHL goalie logs unavailable" });
       });
@@ -2587,7 +2589,9 @@ describe("/api/v1/db/run-rolling-forge-pipeline", () => {
         reason: "retry_on_next_invocation"
       });
       expect(runProjectionV2Mock).toHaveBeenCalledTimes(2);
-      expect(pipelineStateRows.get(stageKey("projection_execution"))).toMatchObject({ status: "failed", cursor_game_id: 2 });
+      expect(runProjectionV2Mock.mock.calls.every((call: any[]) => call[0].query.publicationHold === "goalie_step_failed")).toBe(true);
+      expect(pipelineStateRows.get(stageKey("projection_execution"))).toMatchObject({ status: "failed" });
+      expect(pipelineStateRows.get(stageKey("projection_execution"))?.cursor_game_id ?? 0).toBe(0);
       expect(pipelineStateRows.has(stageKey("projection_execution:goalie"))).toBe(false);
 
       const second = await invokeScheduled("2026-10-19T10:10:00.000Z");
@@ -2595,11 +2599,12 @@ describe("/api/v1/db/run-rolling-forge-pipeline", () => {
       expect(second.statusCode).toBe(200);
       expect(second.body.termination).toMatchObject({ state: "completed" });
       expect(updateGoalieProjectionsV2Mock).toHaveBeenCalledTimes(2);
-      // Only the goalie step repeats; the finished dates are not projected again.
+      // The goalie step repeats, then both dates are projected again without the hold, so they can promote.
       expect(stageStatus(second, "projection_execution").steps.map((step: any) => step.id)).toEqual([
-        "update-goalie-projections-v2"
+        "update-goalie-projections-v2", "run-projection-v2", "run-projection-v2"
       ]);
-      expect(runProjectionV2Mock).toHaveBeenCalledTimes(2);
+      expect(runProjectionV2Mock.mock.calls.slice(2).map((call: any[]) => call[0].query.date)).toEqual(["2026-10-19", "2026-10-20"]);
+      expect(runProjectionV2Mock.mock.calls.slice(2).every((call: any[]) => !("publicationHold" in call[0].query))).toBe(true);
       expect(pipelineStateRows.get(stageKey("projection_execution:goalie"))).toMatchObject({ status: "complete" });
     });
 
@@ -2668,6 +2673,85 @@ describe("/api/v1/db/run-rolling-forge-pipeline", () => {
         await invokeScheduled("2026-10-19T10:05:00.000Z");
         expect(updateGoalieProjectionsV2Mock.mock.calls[0][0].query).toEqual({ limit: "7" });
         expect(runProjectionV2Mock.mock.calls.map((call: any[]) => call[0].query.date)).toEqual(["2026-10-19"]);
+      });
+
+      // FORGE 207, 2026-12-19 (forge-gate-fix-20261219): the goalie step failed (32/32 NHL team-log fetches refused),
+      // yet the run's projections finalized `succeeded` and the dates cursor moved past them.
+      it("holds the run date's edition when the goalie step failed (the loop stops there), stores no progress, and re-projects every date once the step succeeds", async () => {
+        vi.stubEnv("FORGE_PROJECTION_DAYS_AHEAD", "3");
+        updateGoalieProjectionsV2Mock.mockImplementationOnce(async (_req: any, res: any) => {
+          res.status(500).json({ success: false,
+            error: "Goalie inputs incomplete: 32 team log fetches failed; 0 teams lack metadata. No rows written." });
+        });
+        // The route as patched: a requested hold comes back as a held (degraded) edition, a 207 failure.
+        runProjectionV2Mock.mockImplementationOnce(async (req: any, res: any) => {
+          if (req.query.publicationHold) {
+            res.status(207).json({ success: false, operationStatus: "degraded",
+              publication: { status: "degraded", holds: [req.query.publicationHold] }, error: "held" });
+          } else res.status(200).json({ success: true });
+        });
+
+        const first = await invokeScheduled("2026-10-19T10:10:00.000Z");
+        expect(first.statusCode).toBe(207);
+        expect(stageStatus(first, "projection_execution").status).toBe("failed");
+        expect(runProjectionV2Mock.mock.calls.map((call: any[]) => call[0].query))
+          .toEqual([{ date: "2026-10-19", publicationHold: "goalie_step_failed", maxDurationMs: expect.any(String) }]);
+        expect(pipelineStateRows.get(stageKey("projection_execution"))?.cursor_game_id ?? 0).toBe(0);
+
+        const second = await invokeScheduled("2026-10-19T10:15:00.000Z");
+        expect(second.statusCode).toBe(200);
+        const retried = runProjectionV2Mock.mock.calls.slice(1).map((call: any[]) => call[0].query);
+        expect(retried.map((query: any) => query.date)).toEqual(["2026-10-19", "2026-10-20", "2026-10-21", "2026-10-22"]);
+        expect(retried.every((query: any) => !("publicationHold" in query))).toBe(true);
+        expect(pipelineStateRows.get(stageKey("projection_execution"))).toMatchObject({ status: "complete", cursor_game_id: 4 });
+      });
+
+      // A date held for its own priors while the goalie step succeeded: re-running it today cannot refresh them, so
+      // it is passed like any failed date ahead and the run completes on the others.
+      it("passes a date held for stale priors under a successful goalie step, like a failed date ahead", async () => {
+        vi.stubEnv("FORGE_PROJECTION_DAYS_AHEAD", "3");
+        runProjectionV2Mock
+          .mockImplementationOnce(async (_req: any, res: any) => { res.status(200).json({ success: true }); })
+          .mockImplementationOnce(async (_req: any, res: any) => {
+            res.status(207).json({ success: false, operationStatus: "degraded",
+              publication: { status: "degraded", holds: ["goalie_start_priors_stale"] }, error: "held" });
+          });
+        const res = await invokeScheduled("2026-10-19T10:05:00.000Z");
+        expect(res.statusCode).toBe(200);
+        expect(runProjectionV2Mock.mock.calls.map((call: any[]) => call[0].query.date)).toEqual([
+          "2026-10-19", "2026-10-20", "2026-10-21", "2026-10-22"]);
+        expect(runProjectionV2Mock.mock.calls.every((call: any[]) => !("publicationHold" in call[0].query))).toBe(true);
+        expect(stageStatus(res, "projection_execution").steps[2]).toMatchObject({ status: "skipped",
+          reason: expect.stringContaining("Days-ahead projection for 2026-10-20 failed (non-blocking)") });
+        expect(pipelineStateRows.get(stageKey("projection_execution"))).toMatchObject({ status: "complete", cursor_game_id: 4 });
+      });
+
+      // The reachable index > 0 case: a no-games run date (12-24) succeeds, the slate after it is held, a later date
+      // fails its preflight. None of it may advance the cursor while the goalie step is failing.
+      it("stores no dates progress in an invocation whose goalie step failed, even past a no-games run date", async () => {
+        vi.stubEnv("FORGE_PROJECTION_DAYS_AHEAD", "2");
+        updateGoalieProjectionsV2Mock.mockImplementationOnce(async (_req: any, res: any) => {
+          res.status(500).json({ success: false, error: "Goalie inputs incomplete: 32 team log fetches failed. No rows written." });
+        });
+        runProjectionV2Mock
+          .mockImplementationOnce(async (_req: any, res: any) => { res.status(200).json({ success: true }); })
+          .mockImplementationOnce(async (_req: any, res: any) => {
+            res.status(207).json({ success: false, operationStatus: "degraded",
+              publication: { status: "degraded", holds: ["goalie_step_failed"] }, error: "held" });
+          })
+          .mockImplementationOnce(async (_req: any, res: any) => {
+            res.status(422).json({ success: false, error: "Preflight failed" });
+          });
+
+        const first = await invokeScheduled("2026-10-19T10:10:00.000Z");
+        expect(stageStatus(first, "projection_execution").status).toBe("failed");
+        expect(runProjectionV2Mock.mock.calls.map((call: any[]) => call[0].query.date)).toEqual(["2026-10-19", "2026-10-20", "2026-10-21"]);
+        expect(pipelineStateRows.get(stageKey("projection_execution"))?.cursor_game_id ?? 0).toBe(0);
+
+        const second = await invokeScheduled("2026-10-19T10:15:00.000Z");
+        expect(second.statusCode).toBe(200);
+        expect(runProjectionV2Mock.mock.calls.slice(3).map((call: any[]) => call[0].query.date)).toEqual(["2026-10-19", "2026-10-20", "2026-10-21"]);
+        expect(pipelineStateRows.get(stageKey("projection_execution"))).toMatchObject({ status: "complete", cursor_game_id: 3 });
       });
     });
 

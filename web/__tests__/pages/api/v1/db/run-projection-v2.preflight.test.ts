@@ -84,14 +84,18 @@ function addDays(date: string, days: number) {
 
 /** Teams 1 and 2 play `slateDate`. Each played its latest game on the given date, with line combinations and
  * derived skater, team and goalie rows for it; the slate has goalie start priors unless `goaliePriors` is false. */
-function seed(args: { slateDate: string; lastPlayed: Record<1 | 2, string>; goaliePriors?: boolean }) {
+function seed(args: { slateDate: string; lastPlayed: Record<1 | 2, string>; goaliePriors?: boolean;
+  /** When the slate's goalie start priors were written (absent: no updated_at, as the original fixture). */
+  goaliePriorsAt?: string; noSlateGame?: boolean; extraSlateGame?: boolean }) {
   const played = ([1, 2] as const).map((teamId) => ({
     id: 100 + teamId,
     date: args.lastPlayed[teamId],
     homeTeamId: teamId,
     awayTeamId: 30 + teamId,
   }));
-  tables.games = [...played, { id: 500, date: args.slateDate, homeTeamId: 1, awayTeamId: 2 }];
+  tables.games = [...played,
+    ...(args.noSlateGame ? [] : [{ id: 500, date: args.slateDate, homeTeamId: 1, awayTeamId: 2 }]),
+    ...(args.extraSlateGame ? [{ id: 501, date: args.slateDate, homeTeamId: 2, awayTeamId: 1 }] : [])];
   tables.teams = [{ id: 1 }, { id: 2 }];
   tables.players = [{ id: 1 }];
   tables.lineCombinations = played.map((game) => ({
@@ -105,7 +109,8 @@ function seed(args: { slateDate: string; lastPlayed: Record<1 | 2, string>; goal
   tables.forge_player_game_strength = derived;
   tables.forge_team_game_strength = derived;
   tables.forge_goalie_game = derived;
-  tables.goalie_start_projections = args.goaliePriors === false ? [] : [{ game_id: 500 }];
+  tables.goalie_start_projections = args.goaliePriors === false ? []
+    : [{ game_id: 500, ...(args.goaliePriorsAt ? { updated_at: args.goaliePriorsAt } : {}) }];
   tables.rosters = [];
 }
 
@@ -190,6 +195,56 @@ describe("runProjectionPreflightChecks freshness anchoring", () => {
     expect(failing(summary)).toEqual(
       expect.arrayContaining(["line_combinations", "skater_role_coverage", "skater_derived_freshness"]),
     );
+  });
+});
+
+// FORGE 207, 2026-12-19 (forge-gate-fix-20261219): the 12-19 editions passed goalie_start_priors_v2 on rows written 12-16.
+describe("goalie start prior publication holds", () => {
+  const fresh = { 1: addDays(TODAY, -1), 2: addDays(TODAY, -4) } as const;
+  const hoursAgo = (hours: number) => new Date(Date.parse(`${TODAY}T16:00:00.000Z`) - hours * 3_600_000).toISOString();
+
+  it("holds (does not block) a slate whose goalie priors are three days old", async () => {
+    seed({ slateDate: TODAY, lastPlayed: fresh, goaliePriorsAt: hoursAgo(72) });
+    const summary = await runProjectionPreflightChecks(TODAY, false);
+    expect(summary.status).toBe("PASS");
+    expect(summary.publicationHolds).toEqual(["goalie_start_priors_stale"]);
+    expect(summary.gates.find((gate) => gate.gate_key === "goalie_start_priors_v2")?.detail).toContain("held: goalie_start_priors_stale");
+  });
+
+  it("passes a good run's slates, the days ahead included, on priors written this morning", async () => {
+    for (const daysAhead of [0, 1, 6]) {
+      const slateDate = addDays(TODAY, daysAhead);
+      seed({ slateDate, lastPlayed: fresh, goaliePriorsAt: hoursAgo(5) });
+      const summary = await runProjectionPreflightChecks(slateDate, false);
+      expect(failing(summary)).toEqual([]);
+      expect(summary).toMatchObject({ status: "PASS", scheduledGameCount: 1 });
+      expect(summary.publicationHolds).toBeUndefined();
+    }
+  });
+
+  it("counts a true no-games date as no-games: no gate fails and nothing is held", async () => {
+    seed({ slateDate: TODAY, lastPlayed: fresh, noSlateGame: true, goaliePriors: false });
+    const summary = await runProjectionPreflightChecks(TODAY, false);
+    expect(failing(summary)).toEqual([]);
+    expect(summary.scheduledGameCount).toBe(0);
+    expect(summary.publicationHolds).toBeUndefined();
+  });
+
+  it("counts a scheduled slate with some games' priors missing as missing (held), and all missing as the blocking FAIL", async () => {
+    seed({ slateDate: TODAY, lastPlayed: fresh, extraSlateGame: true, goaliePriorsAt: hoursAgo(5) });
+    const partial = await runProjectionPreflightChecks(TODAY, false);
+    expect(partial).toMatchObject({ status: "PASS", scheduledGameCount: 2, publicationHolds: ["goalie_start_priors_missing_games"] });
+    seed({ slateDate: TODAY, lastPlayed: fresh, goaliePriors: false });
+    const none = await runProjectionPreflightChecks(TODAY, false);
+    expect(failing(none)).toEqual(["goalie_start_priors_v2"]);
+  });
+
+  it("does not hold a past slate (backfill or replay) for the age of its priors", async () => {
+    const slateDate = addDays(TODAY, -1);
+    seed({ slateDate, lastPlayed: { 1: addDays(TODAY, -2), 2: addDays(TODAY, -5) }, goaliePriorsAt: hoursAgo(24 * 9) });
+    const summary = await runProjectionPreflightChecks(slateDate, false);
+    expect(summary.scheduledGameCount).toBe(1);
+    expect(summary.publicationHolds).toBeUndefined();
   });
 });
 

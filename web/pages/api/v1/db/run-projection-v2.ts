@@ -105,6 +105,14 @@ import {
   readRunResumeState,
 } from "lib/projections/queries/run-lifecycle-queries";
 import supabase from "lib/supabase/server";
+import {
+  type ForgePublicationHold,
+  type ForgePublicationRecord,
+  type GoaliePriorRow,
+  goaliePriorPublicationHolds,
+  mergePublicationHolds,
+  parsePublicationHoldParam,
+} from "lib/projections/publicationHolds";
 import adminOnly from "utils/adminOnlyMiddleware";
 
 // vercel.json kills pages/api functions at 240 s. The route answers by this
@@ -160,6 +168,10 @@ type PreflightSummary = {
   bypassed: boolean;
   status: "PASS" | "FAIL";
   gates: PreflightGate[];
+  /** Non-blocking: the run still writes its rows, but its edition is held (finalized `failed`, never promoted). */
+  publicationHolds?: ForgePublicationHold[];
+  /** Games stored for the date. 0 is a true no-games date: nothing on it depends on goalie inputs, so it is never held. */
+  scheduledGameCount?: number;
 };
 
 type DataQualityWarning = {
@@ -352,6 +364,7 @@ type Result =
         teamRowsUpserted: number;
         goalieRowsUpserted: number;
         timedOut: boolean;
+        publication?: ForgePublicationRecord;
       }>;
       processedDates?: string[];
       preflightSkipped?: "resumed_run";
@@ -391,11 +404,17 @@ type Result =
         teamRowsUpserted: number;
         goalieRowsUpserted: number;
         timedOut: boolean;
+        publication?: ForgePublicationRecord;
       }>;
       processedDates?: string[];
       preflightSkipped?: "resumed_run";
     } & (
-      | { error: string }
+      | {
+          error: string;
+          // A held edition (publicationHolds.ts): rows written, run finalized `failed`, never promoted.
+          operationStatus?: "degraded";
+          publication?: ForgePublicationRecord | { status: "degraded"; heldDates: string[]; holds: ForgePublicationHold[] };
+        }
       // Unfinished, not failed: the resumable run continues on the next call.
       | { operationStatus: "partial"; resume: ProjectionResumeReceipt; error?: never }
     );
@@ -805,16 +824,19 @@ export async function runProjectionPreflightChecks(
     );
   }
 
+  let publicationHolds: ForgePublicationHold[] = [];
   if (scheduledGameIds.length > 0) {
-    const { count: goalieStartRows, error: goalieStartErr } = await supabase
-      .from("goalie_start_projections")
-      .select("game_id", { count: "exact", head: true })
-      .in("game_id", scheduledGameIds);
-    if (goalieStartErr) throw goalieStartErr;
+    const goaliePriors = await readGoaliePriorPublication(asOfDate, scheduledGameIds);
+    const goalieStartRows = goaliePriors.rowCount;
+    publicationHolds = goaliePriors.holds;
     gates.push({
       gate_key: "goalie_start_priors_v2",
-      status: (goalieStartRows ?? 0) > 0 ? "PASS" : "FAIL",
-      detail: `scheduled_games=${scheduledGameIds.length}, goalie_start_rows=${goalieStartRows ?? 0}`,
+      status: goalieStartRows > 0 ? "PASS" : "FAIL",
+      detail: `scheduled_games=${scheduledGameIds.length}, goalie_start_rows=${goalieStartRows}` +
+        (goaliePriors.holds.length
+          ? `; held: ${goaliePriors.holds.join(",")} (stale_games=${goaliePriors.staleGameIds.length}, ` +
+            `missing_games=${goaliePriors.missingGameIds.length}, oldest_latest_at=${goaliePriors.oldestLatestAt ?? "none"})`
+          : ""),
       action: `Run /api/v1/db/update-goalie-projections-v2?date=${asOfDate}.`,
     });
   } else {
@@ -941,7 +963,32 @@ export async function runProjectionPreflightChecks(
     bypassed: false,
     status: failed ? "FAIL" : "PASS",
     gates,
+    scheduledGameCount: scheduledGameIds.length,
+    ...(publicationHolds.length ? { publicationHolds } : {}),
   };
+}
+
+/** The holds a run's edition carries: the caller's (the pipeline's goalie step) and the preflight's, none on a true
+ * no-games date. */
+function editionHolds(requested: ForgePublicationHold[], preflight: PreflightSummary): ForgePublicationHold[] {
+  if (preflight.scheduledGameCount === 0) return [];
+  return mergePublicationHolds(requested, preflight.publicationHolds);
+}
+
+/**
+ * Goalie start priors of the scheduled games, judged for publication: rows for every game, each game's newest rows
+ * written within GOALIE_PRIOR_MAX_AGE_HOURS of now (future and today's slates only). The 12-19 editions passed the
+ * row-count gate on priors written 12-16 (forge-207-20261219).
+ */
+export async function readGoaliePriorPublication(asOfDate: string, scheduledGameIds: number[]) {
+  const { data, error } = await supabase
+    .from("goalie_start_projections")
+    .select("game_id,updated_at")
+    .in("game_id", scheduledGameIds);
+  if (error) throw error;
+  const rows = (data ?? []) as GoaliePriorRow[];
+  return { rowCount: rows.length,
+    ...goaliePriorPublicationHolds({ asOfDate, scheduledGameIds, rows, now: new Date() }) };
 }
 
 function buildGoalieObservability(args: {
@@ -1067,6 +1114,8 @@ async function handler(
     "projection_execution",
   );
   const bypassPreflight = parseBooleanParam(getParam(req, "bypassPreflight"));
+  // Set by the rolling pipeline when this run's goalie step failed (publicationHolds.ts).
+  const requestedHolds = parsePublicationHoldParam(getParam(req, "publicationHold"));
   const defaultPreflight: PreflightSummary = {
     asOfDate: "",
     bypassed: bypassPreflight,
@@ -1268,10 +1317,12 @@ async function handler(
       (await hasPausedResumableRun(asOfDate, horizonGames, gameIds))
     ) {
       preflightSkipped = "resumed_run";
+      // The paused run carries the holds its first call found (metrics.publication_holds), so they still apply.
       preflight = { ...defaultPreflight, asOfDate };
     } else {
       preflight = await runProjectionPreflightChecks(asOfDate, bypassPreflight);
     }
+    const publicationHolds = editionHolds(requestedHolds, preflight);
 
     if (rangeDates.length > 0) {
       const effectiveRangeStart =
@@ -1295,6 +1346,7 @@ async function handler(
         teamRowsUpserted: number;
         goalieRowsUpserted: number;
         timedOut: boolean;
+        publication?: ForgePublicationRecord;
       }> = [];
       const rangePostRunFailures: Array<{ asOfDate: string; failure: PostRunFailure }> = [];
       for (const date of limitedRangeDates) {
@@ -1454,6 +1506,10 @@ async function handler(
           runProjectionV2ForDate(date, {
             deadlineMs,
             horizonGames,
+            ...(() => {
+              const holds = editionHolds(requestedHolds, rangePreflight);
+              return holds.length ? { publicationHolds: holds } : {};
+            })(),
           }),
           answerByMs,
         );
@@ -1470,8 +1526,10 @@ async function handler(
           teamRowsUpserted: out.teamRowsUpserted,
           goalieRowsUpserted: out.goalieRowsUpserted,
           timedOut: out.timedOut,
+          ...(out.publication ? { publication: out.publication } : {}),
         });
       }
+      const heldDates = results.filter((r) => r.publication).map((r) => r.asOfDate);
       const last = results[results.length - 1];
       const rangeObservability = buildGoalieObservability({
         preflight,
@@ -1488,9 +1546,17 @@ async function handler(
           .filter((r) => r.goalieRowsUpserted === 0)
           .map((r) => r.asOfDate),
       });
-      return res.status(200).json(
+      return res.status(heldDates.length ? 207 : 200).json(
         withTiming({
-          success: true,
+          ...(heldDates.length
+            ? {
+                success: false as const,
+                operationStatus: "degraded" as const,
+                publication: { status: "degraded" as const, heldDates,
+                  holds: mergePublicationHolds(...results.map((r) => r.publication?.holds)) },
+                error: `FORGE editions held as degraded for ${heldDates.join(", ")}; rows kept for diagnosis, not promoted.`,
+              }
+            : { success: true as const }),
           asOfDate: last?.asOfDate ?? asOfDate,
           startDate: effectiveRangeStart,
           endDate,
@@ -1617,6 +1683,7 @@ async function handler(
         deadlineMs,
         horizonGames,
         gameIds,
+        ...(publicationHolds.length ? { publicationHolds } : {}),
       }),
       answerByMs,
     );
@@ -1713,9 +1780,19 @@ async function handler(
     const postRunWarnings = out.postRunFailure
       ? postRunFailureWarnings([{ asOfDate, failure: out.postRunFailure }])
       : [];
-    return res.status(200).json(
+    // A held edition: rows written for diagnosis, run finalized `failed`, never promoted. The 207 makes the
+    // pipeline step and the cron audit count it as a failure.
+    const held = out.publication ?? null;
+    return res.status(held ? 207 : 200).json(
       withTiming({
-        success: true,
+        ...(held
+          ? {
+              success: false as const,
+              operationStatus: "degraded" as const,
+              publication: held,
+              error: `FORGE edition for ${asOfDate} held as degraded (${held.holds.join(", ")}); rows kept for diagnosis, not promoted.`,
+            }
+          : { success: true as const }),
         asOfDate,
         startDate,
         endDate,

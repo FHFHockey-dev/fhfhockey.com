@@ -23,7 +23,12 @@ export type SourceEvidence = {
   completeness: "complete" | "partial" | "unknown";
   seasonId: number | null;
   limitations: string[];
+  /** Forecasts only, from the interim FORGE bridge: which edition serves each scheduled date (forge-gate-fix-20261219). */
+  editions?: ForecastEditionState[];
 };
+/** current: issued this morning; last_good: an older good edition serves the date because today's update was held,
+ * failed or has not finished; unavailable: no good edition. */
+export type ForecastEditionState = { date: string; state: "current" | "last_good" | "unavailable"; issuedAt: string | null };
 export type PlayerAvailability = "free_agent" | "waivers" | "rostered" | "manager_available" | "unknown";
 export type PlanningPlayer = {
   nhlTeamId?: number;

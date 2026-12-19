@@ -67,7 +67,9 @@ const dataShape = z.object({ players: z.array(z.object({ id: z.string(), nhlId: 
     rsoUsePolicy: z.object({ version: z.literal("rso-target-use-v1"), revision: z.string().min(1), bridgeRevisionIds: strings }).strict().optional(),
   }).passthrough().optional(),
   evidence: z.record(z.object({ source: z.string(), asOf: clock.nullable(), seasonId: positive.nullable(),
-    completeness: z.enum(["complete", "partial", "unknown"]), limitations: strings }).strict()),
+    completeness: z.enum(["complete", "partial", "unknown"]), limitations: strings,
+    editions: z.array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), state: z.enum(["current", "last_good", "unavailable"]),
+      issuedAt: clock.nullable() }).strict()).max(31).optional() }).strict()),
   matchupWeeks: rows(z.object({ gameKey: z.string(), week: positive, startDate: z.string(), endDate: z.string() }).strict()).optional(),
   // VORP S3 (flag on only): the separate later-impact scenario payload; absent, later impact is unknown.
   laterImpactScenario: laterImpactScenarioSchema.optional() }).strict();

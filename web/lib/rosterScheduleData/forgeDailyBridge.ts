@@ -233,7 +233,49 @@ function reconcileSaves(line: StatLine): StatLine {
  * team xG priors for a game FORGE has not projected yet. */
 export type BridgeTeamWin = { gameId: string; team: string; probability: number; source: "forge" | "forge_paired" | "forge_model" };
 /** `runProofs`: each served run's external-input proof (basis, release and closure), for the response wire only. */
-export type ForgeDailyBridgeResult = { forecasts: GameForecast[]; limitations: string[]; teamWins: BridgeTeamWin[]; runProofs: BridgeRunProof[] };
+export type ForgeDailyBridgeResult = { forecasts: GameForecast[]; limitations: string[]; teamWins: BridgeTeamWin[]; runProofs: BridgeRunProof[];
+  /** Per slate date with scheduled games, today through the newest date any served run covers: which edition serves it. */
+  editions?: ForgeEditionState[] };
+
+/** current: issued within FORGE_EDITION_CURRENT_HOURS; last_good: an older successful edition still serves the date
+ * (a newer run was held, failed or has not finished); unavailable: no successful edition, or only one past VALID_DAYS. */
+export type ForgeEditionState = { date: string; state: "current" | "last_good" | "unavailable"; runId: string | null;
+  issuedAt: string | null; ageHours: number | null };
+/** A good morning run issues every date it covers; an edition a day and a quarter old means that morning's run did not. */
+export const FORGE_EDITION_CURRENT_HOURS = 30;
+
+/** Pure. Held (degraded) editions finalize `failed`, so they never reach `runs`; the date's last good edition serves
+ * instead, and this says how old it is (TJ, 2026-12-19). */
+export function forgeEditionStates(runs: Iterable<{ runId: string; asOfDate: string; issuedAt: string }>, games: PlanningGame[],
+  now: Date): ForgeEditionState[] {
+  const today = now.toISOString().slice(0, 10);
+  const byDate = new Map<string, { runId: string; issuedAt: string }>();
+  for (const run of runs) {
+    const previous = byDate.get(run.asOfDate);
+    if (!previous || run.issuedAt > previous.issuedAt) byDate.set(run.asOfDate, run);
+  }
+  const lastCovered = [...byDate.keys()].sort().at(-1) ?? today;
+  const dates = [...new Set(games.filter(game => game.status === "scheduled" && game.date >= today && game.date <= lastCovered)
+    .map(game => game.date))].sort();
+  return dates.map(date => {
+    const newest = byDate.get(date);
+    if (!newest) return { date, state: "unavailable", runId: null, issuedAt: null, ageHours: null };
+    const ageHours = Math.max(0, Math.floor((now.getTime() - Date.parse(newest.issuedAt)) / 3_600_000));
+    const state = ageHours > VALID_DAYS * 24 ? "unavailable" : ageHours > FORGE_EDITION_CURRENT_HOURS ? "last_good" : "current";
+    return { date, state, runId: newest.runId, issuedAt: newest.issuedAt, ageHours };
+  });
+}
+
+function editionLimitation(editions: ForgeEditionState[]): string[] {
+  const stale = editions.filter(edition => edition.state !== "current");
+  if (!stale.length) return [];
+  const parts = stale.map(edition => edition.state === "last_good"
+    ? `${edition.date} uses the last good edition, issued ${edition.issuedAt!.slice(0, 16).replace("T", " ")}Z (${edition.ageHours} h old)`
+    : edition.issuedAt
+      ? `${edition.date} is unavailable (its last good edition, issued ${edition.issuedAt.slice(0, 10)}, has expired)`
+      : `${edition.date} is unavailable (no good FORGE edition)`);
+  return [`FORGE edition freshness: ${parts.join("; ")}. Newer runs for these dates were held, failed or have not finished.`];
+}
 type SeasonRates = Record<string, number | null> & { gwgShare: number | null };
 
 /** Per-game rates for the stats FORGE does not project, blended over this season and half of last, pulled toward the league rate.
@@ -382,7 +424,8 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
     runs.set(row.run_id, { runId: row.run_id, asOfDate: row.as_of_date,
       orderKey: row.as_of_date + "|" + instant, issuedAt: instant.replace(/(\.\d{3})000Z$/, "$1Z"), gitSha: row.git_sha ?? null, proof: row.proof ?? null });
   }
-  if (!runs.size) return { forecasts: [], teamWins: [], runProofs: [], limitations: [withheldRuns
+  const editions = forgeEditionStates(runs.values(), games, now);
+  if (!runs.size) return { forecasts: [], teamWins: [], runProofs: [], editions, limitations: [withheldRuns
     ? `Interim FORGE projections: no FORGE run in the last week can prove it excluded third-party fantasy projections (${withheldRuns} withheld), so planning is schedule-only.`
     : "Interim FORGE projections: no successful FORGE run in the last week, so planning is schedule-only."] };
   const order = (row: Row) => runs.get(row.run_id)!.orderKey;
@@ -847,10 +890,11 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
       return `FORGE reserve lines moved: ${games} player-games have no FORGE row for their own game, so each uses that player's latest reserve line, moved from ${shown}${sources.length > MOVED_RESERVE_SOURCES_LISTED ? ` and ${sources.length - MOVED_RESERVE_SOURCES_LISTED} more source games` : ""}.`;
     })()] : []),
     ...(priors.size && missingPriors.size ? [`${missingPriors.size} opponents have no team-strength prior, so lines projected against or moved to them skip the opponent adjustment.`] : []),
+    ...editionLimitation(editions),
   ];
   const servedTeams = new Set(forecasts.map(row => `${row.gameId}:${row.issuedContext!.teamId}`));
   const servedRuns = new Set(forecasts.map(row => row.revisionId));
-  return { forecasts, limitations,
+  return { forecasts, limitations, editions,
     teamWins: [...teamWins].flatMap(([key, win]) => win && servedTeams.has(key) ? [win] : []),
     runProofs: [...runs.values()].flatMap(run => run.proof && servedRuns.has(`${FORGE_DAILY_BRIDGE_VERSION}:${run.runId}`) ? [run.proof] : []) };
 }

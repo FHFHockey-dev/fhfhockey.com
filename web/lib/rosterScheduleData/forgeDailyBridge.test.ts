@@ -7,7 +7,7 @@ import type { PlanningData, PlanningGame, PlanningPlayer, PlanningSnapshot } fro
 import { runHorizonFilter } from "lib/projections/releasedRunFence";
 import { goalieWinPopulations, STARTER_DECISION_SHARE, teamWinProbability } from "lib/projections/goalie/goalieOutcomes";
 import { buildGoalieCandidatesContract, type GoalieCandidateLine } from "lib/projections/goalie/goalieCandidates";
-import { buildForgeDailyBridgeForecasts, FORGE_DAILY_BRIDGE_SEASON_RATED, FORGE_DAILY_BRIDGE_VERSION, forgeBridgeTimingSummary, loadForgeDailyBridgeForecasts, opponentTilts, teamStrengthPriors, teamWinProbability as ledgerTeamWin, type ForgeBridgeTiming, type ForgeDailyBridgeInputs } from "./forgeDailyBridge";
+import { buildForgeDailyBridgeForecasts, forgeEditionStates, FORGE_DAILY_BRIDGE_SEASON_RATED, FORGE_DAILY_BRIDGE_VERSION, forgeBridgeTimingSummary, loadForgeDailyBridgeForecasts, opponentTilts, teamStrengthPriors, teamWinProbability as ledgerTeamWin, type ForgeBridgeTiming, type ForgeDailyBridgeInputs } from "./forgeDailyBridge";
 import { league, LINEUP as LINEUP_SIZE, now as weekNow, seasonId as weekSeasonId, type Shape } from "./forgeReservePayload.fixture";
 import { bridgeRunProofs, compactBridgeForecasts, expandBridgeForecasts, packPlanningSnapshots, RESERVE_FORECAST_NOTES, reserveCodeOf, unpackPlanningSnapshots } from "./bridgeForecastWire";
 import { preservationJson } from "lib/rosterScheduleOptimizer/workspace";
@@ -351,7 +351,7 @@ describe("FORGE daily bridge", () => {
       const data = inputs();
       for (const run of data.runs) (run as Record<string, unknown>).external_input_proven = flag;
       expect(buildForgeDailyBridgeForecasts(data, players, games, now, 20262027, policy)).toEqual({ forecasts: [], teamWins: [], runProofs: [],
-        limitations: ["Interim FORGE projections: no FORGE run in the last week can prove it excluded third-party fantasy projections (2 withheld), so planning is schedule-only."] });
+        editions: expect.any(Array), limitations: ["Interim FORGE projections: no FORGE run in the last week can prove it excluded third-party fantasy projections (2 withheld), so planning is schedule-only."] });
     });
 
     // forge_runs rows newest first; each run's snapshot (or none) decides whether it is proven.
@@ -368,12 +368,51 @@ describe("FORGE daily bridge", () => {
             rows = rows.filter(row => values.includes(row[column]));
             return builder;
           };
+          // forge_runs.status, as the database applies it (rows without one are succeeded runs).
+          if (property === "eq") return (column: string, value: unknown) => {
+            if (table === "forge_runs" && column === "status") rows = rows.filter(row => (row.status ?? "succeeded") === value);
+            return builder;
+          };
           return () => builder;
         } });
         return builder;
       } };
       return { db, runIdReads, proofReads, attributionReads };
     }
+
+    // FORGE 207, 2026-12-19 (forge-gate-fix-20261219): today's editions are held (finalized `failed`, degraded).
+    it("keeps serving a date's last good edition past a held run, and says how old it is", async () => {
+      const runRows = [
+        { run_id: "held-today", as_of_date: "2026-10-19", created_at: "2026-10-19T10:10:48Z", git_sha: "abc", status: "failed",
+          metrics: { publication: { status: "degraded", holds: ["goalie_step_failed"] } } },
+        { run_id: "good-yesterday", as_of_date: "2026-10-19", created_at: "2026-10-18T10:11:00Z", git_sha: "abc" },
+      ];
+      const { db } = proofDb(runRows, [provenSnapshotRow("held-today"), provenSnapshotRow("good-yesterday")],
+        [{ ...skater("held-today", "2026-10-19", 1, 101, 10), proj_goals_es: 0.9 }, skater("good-yesterday", "2026-10-19", 1, 101, 10)]);
+      const result = await loadForgeDailyBridgeForecasts(db as never, players, games, now, 20262027, Date.now() + 5000, policy);
+      expect(new Set(result.forecasts.map(row => row.revisionId))).toEqual(new Set([`${FORGE_DAILY_BRIDGE_VERSION}:good-yesterday`]));
+      expect(result.editions).toEqual([{ date: "2026-10-19", state: "last_good", runId: "good-yesterday",
+        issuedAt: "2026-10-18T10:11:00.000Z", ageHours: 31 }]);
+      expect(result.limitations).toContain(
+        "FORGE edition freshness: 2026-10-19 uses the last good edition, issued 2026-10-18 10:11Z (31 h old). Newer runs for these dates were held, failed or have not finished.");
+    });
+
+    it("shows a held date with no good edition as unavailable, and a date issued this morning as current", async () => {
+      const runRows = [
+        { run_id: "held-today", as_of_date: "2026-10-19", created_at: "2026-10-19T10:10:48Z", git_sha: "abc", status: "failed" },
+        { run_id: "good-ahead", as_of_date: "2026-10-21", created_at: "2026-10-19T10:12:00Z", git_sha: "abc" },
+      ];
+      const { db } = proofDb(runRows, [provenSnapshotRow("held-today"), provenSnapshotRow("good-ahead")],
+        [skater("held-today", "2026-10-19", 1, 101, 10), skater("good-ahead", "2026-10-21", 2, 101, 10)]);
+      const result = await loadForgeDailyBridgeForecasts(db as never, players, games, now, 20262027, Date.now() + 5000, policy);
+      expect(result.editions).toEqual([
+        { date: "2026-10-19", state: "unavailable", runId: null, issuedAt: null, ageHours: null },
+        { date: "2026-10-20", state: "unavailable", runId: null, issuedAt: null, ageHours: null },
+        { date: "2026-10-21", state: "current", runId: "good-ahead", issuedAt: "2026-10-19T10:12:00.000Z", ageHours: 7 },
+      ]);
+      expect(result.limitations).toContain("FORGE edition freshness: 2026-10-19 is unavailable (no good FORGE edition); "
+        + "2026-10-20 is unavailable (no good FORGE edition). Newer runs for these dates were held, failed or have not finished.");
+    });
 
     it("reads runs dated through seven days ahead, and lets a later run of a date supersede an earlier one", async () => {
       // Two proven runs of 10-21 (game 2): the one written later wins for that game.
@@ -531,9 +570,32 @@ describe("FORGE daily bridge", () => {
     });
   });
 
+  describe("forgeEditionStates (forge-gate-fix-20261219)", () => {
+    const at = new Date("2026-12-19T13:00:00Z");
+    const slate = (date: string) => game(date, "TOR", `${date}T23:00:00Z`);
+    const run = (runId: string, asOfDate: string, issuedAt: string) => ({ runId, asOfDate, issuedAt });
+
+    it("lists only dates with scheduled games: the 12-24 and 12-25 no-games editions are not unavailable dates", () => {
+      const states = forgeEditionStates([run("a", "2026-12-19", "2026-12-19T10:10:48.000Z"), run("b", "2026-12-24", "2026-12-19T10:17:01.000Z"),
+        run("c", "2026-12-25", "2026-12-19T10:17:07.000Z")], [slate("2026-12-19"), slate("2026-12-23"), slate("2026-12-26")], at);
+      expect(states.map(state => [state.date, state.state])).toEqual([["2026-12-19", "current"], ["2026-12-23", "unavailable"]]);
+    });
+
+    it("counts an edition past the forecasts' valid window as unavailable", () => {
+      const states = forgeEditionStates([run("old", "2026-12-19", "2026-12-10T10:00:00.000Z")], [slate("2026-12-19")], at);
+      expect(states).toEqual([{ date: "2026-12-19", state: "unavailable", runId: "old", issuedAt: "2026-12-10T10:00:00.000Z", ageHours: 219 }]);
+    });
+
+    it("calls this morning's edition current and the newest of a date's editions the one that counts", () => {
+      const states = forgeEditionStates([run("older", "2026-12-19", "2026-12-17T10:00:00.000Z"),
+        run("newer", "2026-12-19", "2026-12-19T10:11:00.000Z")], [slate("2026-12-19")], at);
+      expect(states).toEqual([{ date: "2026-12-19", state: "current", runId: "newer", issuedAt: "2026-12-19T10:11:00.000Z", ageHours: 2 }]);
+    });
+  });
+
   it("is empty with a plain reason when no run exists", () => {
     expect(buildForgeDailyBridgeForecasts({ runs: [], skaters: [], goalies: [] }, players, games, now, 20262027, policy))
-      .toEqual({ forecasts: [], teamWins: [], runProofs: [], limitations: [expect.stringContaining("no successful FORGE run")] });
+      .toEqual({ forecasts: [], teamWins: [], runProofs: [], editions: expect.any(Array), limitations: [expect.stringContaining("no successful FORGE run")] });
   });
 
   it("travels compactly and is rebuilt exactly, leaving anything it cannot rebuild as it is", () => {

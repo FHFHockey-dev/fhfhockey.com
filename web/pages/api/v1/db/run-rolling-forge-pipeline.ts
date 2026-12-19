@@ -1294,6 +1294,9 @@ async function runStage(args: {
       // Goalie priors run once per run: the resumable run stores the step's
       // success, so a resumed invocation skips its external NHL fetches. A
       // failed step stays unmarked and runs again on the next invocation.
+      // Set when this invocation's goalie step failed: the projections still run (their rows are kept for
+      // diagnosis), but each edition is held as degraded and never promoted (lib/projections/publicationHolds).
+      let goalieHold: { publicationHold: string } | Record<string, never> = {};
       if (!args.goalieStepDone) {
         const goalieStep = await invoke({
           id: "update-goalie-projections-v2",
@@ -1307,6 +1310,7 @@ async function runStage(args: {
           }
         });
         steps.push(goalieStep);
+        if (goalieStep.status !== "success") goalieHold = { publicationHold: "goalie_step_failed" };
         if (goalieStep.status === "success" && args.persistGoalieStepDone) {
           try {
             await args.persistGoalieStepDone();
@@ -1324,7 +1328,8 @@ async function runStage(args: {
           handler: runProjectionV2Handler,
           query: {
             startDate: args.startDate,
-            endDate: args.endDate
+            endDate: args.endDate,
+            ...goalieHold
           }
         });
         break;
@@ -1332,6 +1337,10 @@ async function runStage(args: {
       {
         const dates = Array.from({ length: 1 + (args.projectDaysAhead ?? 0) }, (_, index) => addDays(args.date, index));
         const datesDone = args.projectionDatesDone ?? 0;
+        // An invocation whose goalie step failed stores no progress at all: every date it projected (held,
+        // failed, or a no-games date) is projected again once the step succeeds. A date held for its priors under
+        // a successful goalie step is passed like any failed date ahead: re-running it today cannot refresh them.
+        const goalieStepFailed = "publicationHold" in goalieHold;
         for (let index = datesDone; index < dates.length; index += 1) {
           // Measured after the goalie step, which runs first. The first date of
           // an invocation always gets its minimum; a later one waits for the
@@ -1362,18 +1371,21 @@ async function runStage(args: {
               date: dates[index],
               ...(remainingMs != null
                 ? { maxDurationMs: String(Math.max(MIN_PROJECTION_RUNTIME_MS, remainingMs)) }
-                : {})
+                : {}),
+              ...goalieHold
             }
           });
           steps.push(step);
           if (step.requiresReview || step.timedOut) break;
+          // A held edition never advances the dates cursor: the next invocation, once its goalie step
+          // succeeds, projects the date again and can promote it.
           if (step.status === "failed" && index > 0) {
             // A date ahead is best effort: its failure is recorded on the step,
             // never blocks the run date's downstream stages, and does not stop
             // the dates after it.
             step.status = "skipped";
             step.reason = `Days-ahead projection for ${dates[index]} failed (non-blocking): ${describeStepFailure(step)}`;
-            if (args.persistProjectionDatesDone) {
+            if (args.persistProjectionDatesDone && !goalieStepFailed) {
               try {
                 await args.persistProjectionDatesDone(index + 1);
               } catch (error) {
@@ -1383,7 +1395,7 @@ async function runStage(args: {
             continue;
           }
           if (step.status !== "success") break;
-          if (args.persistProjectionDatesDone) {
+          if (args.persistProjectionDatesDone && !goalieStepFailed) {
             try {
               await args.persistProjectionDatesDone(index + 1);
             } catch (error) {

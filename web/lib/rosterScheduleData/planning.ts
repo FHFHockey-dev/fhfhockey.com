@@ -20,7 +20,7 @@ import { loadModeledSkaterParticipation, loadFrozenWindowSkaterParticipation, lo
 import { forecastCalendarPolicy } from "lib/player-forecasts/contributions";
 import type { ForgeGameRevision } from "lib/projections/gameRevisions";
 import { starterBoardCanaryGameIds, starterBoardFlags } from "lib/projections/starterBoardFlags";
-import type { ForecastDiscoveryExclusion, ForecastExclusionReason, ForecastManifest, GameForecast, PlanningData, SourceEvidence } from "lib/rosterScheduleOptimizer/planningTypes";
+import type { ForecastDiscoveryExclusion, ForecastEditionState, ForecastExclusionReason, ForecastManifest, GameForecast, PlanningData, SourceEvidence } from "lib/rosterScheduleOptimizer/planningTypes";
 import { GOALIE_RECENT_COLUMNS, lastFiveTotals, recentTotals, SKATER_RECENT_COLUMNS } from "lib/rosterScheduleOptimizer/recentForm";
 
 export function parsePlanningDataQuery(query: Record<string, unknown>): PlanningDataQuery {
@@ -225,6 +225,7 @@ export async function loadPlanningData(db: SupabaseClient<any>, query: PlanningD
     if (exclusionRows.length < 15000) exclusionRows.push({ gameId, reasons: [reason] });
   };
   const forecastProblems: string[] = [];
+  let bridgeEditions: ForecastEditionState[] = [];
   let canary: number[] | null = null;
   let rolloutValid = true;
   try { canary = starterBoardCanaryGameIds(); }
@@ -323,6 +324,7 @@ export async function loadPlanningData(db: SupabaseClient<any>, query: PlanningD
       const bridge = await loadForgeDailyBridgeForecasts(db, players, games, now, query.seasonId, deadline, calendarPolicy,
         scenarioOn ? captured => { observation = captured; } : undefined, timing, readBudgetMs);
       forecastProblems.push(...bridge.limitations);
+      bridgeEditions = (bridge.editions ?? []).map(({ date, state, issuedAt }) => ({ date, state, issuedAt }));
       if (bridge.forecasts.length) {
         forecasts = bridge.forecasts; bridged = true;
         options.onBridgeRunProofs?.(bridge.runProofs);
@@ -377,6 +379,7 @@ export async function loadPlanningData(db: SupabaseClient<any>, query: PlanningD
     participation.sources.map(source => source.issuedAt).sort()[0] ?? null, query.seasonId, participation.limitations);
   forecastProblems.push("Only issued unconditional game forecasts are used. Conditional-only, missing, or out-of-horizon statistics are unknown, not zero.");
   sources.forecasts = evidence(bridged ? "Interim FORGE daily projections" : "selected FORGE game revisions", forecasts.map((row) => row.issuedAt).sort()[0] ?? null, query.seasonId, [...new Set(forecastProblems)]);
+  if (bridgeEditions.length) sources.forecasts.editions = bridgeEditions;
 
   // Ownership is platform-wide context, never league availability. This season-scoped view may be absent/stale.
   if (!ownershipRead) {

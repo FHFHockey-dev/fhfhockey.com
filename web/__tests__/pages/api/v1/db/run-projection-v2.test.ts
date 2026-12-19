@@ -432,6 +432,64 @@ describe("/api/v1/db/run-projection-v2", () => {
     }
   });
 
+  // FORGE 207, 2026-12-19 (forge-gate-fix-20261219).
+  it("passes the pipeline's goalie hold to the run and answers a held edition as a 207 failure, never success", async () => {
+    vi.mocked(runProjectionV2ForDate).mockResolvedValueOnce({
+      runId: "run-held",
+      gamesProcessed: 9,
+      playerRowsUpserted: 324,
+      teamRowsUpserted: 18,
+      goalieRowsUpserted: 18,
+      timedOut: false,
+      publication: { status: "degraded", holds: ["goalie_step_failed"], held_at: "2026-12-19T10:10:48.000Z" },
+    });
+    const res = createMockRes();
+
+    await handler({ method: "GET",
+      query: { date: "2026-12-19", bypassPreflight: "true", publicationHold: "goalie_step_failed,not_a_hold" } } as any, res);
+
+    expect(vi.mocked(runProjectionV2ForDate).mock.calls[0]?.[1]).toMatchObject({ publicationHolds: ["goalie_step_failed"] });
+    expect(res.statusCode).toBe(207);
+    expect(res.body).toMatchObject({
+      success: false,
+      operationStatus: "degraded",
+      runId: "run-held",
+      publication: { status: "degraded", holds: ["goalie_step_failed"] },
+      error: expect.stringContaining("held as degraded"),
+    });
+    expect(auditInsertMock.mock.calls[0]?.[0]?.status).toBe("failure");
+  });
+
+  it("holds every date of a range run under the pipeline's goalie hold and answers 207 naming them", async () => {
+    for (const runId of ["range-1", "range-2"]) {
+      vi.mocked(runProjectionV2ForDate).mockResolvedValueOnce({
+        runId, gamesProcessed: 4, playerRowsUpserted: 144, teamRowsUpserted: 8, goalieRowsUpserted: 8, timedOut: false,
+        publication: { status: "degraded", holds: ["goalie_step_failed"], held_at: "2026-12-19T10:10:48.000Z" },
+      });
+    }
+    const res = createMockRes();
+    await handler({ method: "GET", query: { startDate: "2026-12-19", endDate: "2026-12-20", bypassPreflight: "true",
+      publicationHold: "goalie_step_failed" } } as any, res);
+    expect(vi.mocked(runProjectionV2ForDate).mock.calls.map((call) => call[1]?.publicationHolds)).toEqual([
+      ["goalie_step_failed"], ["goalie_step_failed"]]);
+    expect(res.statusCode).toBe(207);
+    expect(res.body).toMatchObject({ success: false, operationStatus: "degraded",
+      publication: { status: "degraded", heldDates: ["2026-12-19", "2026-12-20"], holds: ["goalie_step_failed"] } });
+    expect(auditInsertMock.mock.calls[0]?.[0]?.status).toBe("failure");
+  });
+
+  it("asks a run without holds for none, and answers its success as before", async () => {
+    vi.mocked(runProjectionV2ForDate).mockResolvedValueOnce({
+      runId: "run-good", gamesProcessed: 9, playerRowsUpserted: 324, teamRowsUpserted: 18, goalieRowsUpserted: 18, timedOut: false,
+    });
+    const res = createMockRes();
+    await handler({ method: "GET", query: { date: "2026-12-20", bypassPreflight: "true" } } as any, res);
+    expect(vi.mocked(runProjectionV2ForDate).mock.calls[0]?.[1]).not.toHaveProperty("publicationHolds");
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ success: true, runId: "run-good" });
+    expect(res.body).not.toHaveProperty("publication");
+  });
+
   it("keeps a non-resumable timeout as an unsuccessful 200", async () => {
     vi.mocked(runProjectionV2ForDate).mockResolvedValueOnce({
       runId: "run-2",

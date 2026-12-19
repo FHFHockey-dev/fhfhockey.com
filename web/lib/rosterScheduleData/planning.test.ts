@@ -462,6 +462,23 @@ describe("public RSO data boundary", () => {
     expect((await loadPlanningData(db as never, publicQuery, { ...publicOptions, forgeDailyBridge: true })).forecasts).toEqual([]);
   });
 
+  // TJ #197 (forge-gate-fix-20261219): today's FORGE update was held, so the date's last good edition serves it, and
+  // the forecasts evidence says so for RSO's production note. The strict transport keeps it.
+  it("carries the bridge's edition freshness on the forecasts evidence, through the transport", async () => {
+    const { db, tables } = formDb([], []);
+    Object.assign(tables, {
+      forge_runs: [{ run_id: "run-old", as_of_date: "2026-10-10", created_at: "2026-10-09T02:00:00Z", git_sha: "abc" }],
+      forge_player_projections: [{ run_id: "run-old", as_of_date: "2026-10-10", horizon_games: 1, game_id: 2026020001, player_id: 847001, team_id: 1,
+        proj_goals_es: 0.3, proj_goals_pp: 0.1, proj_assists_es: 0.4, proj_assists_pp: 0.1, proj_shots_es: 2, proj_shots_pp: 0.5,
+        proj_toi_es_seconds: 900, proj_toi_pp_seconds: 120, proj_hits: 1, proj_blocks: 0.4 }],
+      forge_goalie_projections: [], goalie_start_projections: [], player_forecast_source_observations: [provenSnapshotRow("run-old")] });
+    const bridged = await loadPlanningData(db as never, publicQuery, { ...publicOptions, forgeDailyBridge: true, consumer: "rso" });
+    expect(bridged.evidence.forecasts.editions).toEqual([{ date: "2026-10-10", state: "last_good", issuedAt: "2026-10-09T02:00:00.000Z" }]);
+    const roundTrip = decodePlanningDataTransport(JSON.parse(JSON.stringify(encodePlanningDataTransport(bridged))));
+    expect(roundTrip.evidence.forecasts.editions).toEqual(bridged.evidence.forecasts.editions);
+    expect((await loadPlanningData(db as never, publicQuery, publicOptions)).evidence.forecasts.editions).toBeUndefined();
+  });
+
   describe("bridge read budget (2026-11-23: a slow FORGE read served Daily RSO no forecasts)", () => {
     /** One proven run with one skater line; `slow` delays every read of that table by `delayMs` (fake timers). */
     function bridgeDb(slow?: { table: string; delayMs: number }, extra: Partial<Parameters<typeof formDb>[3]> = {}, fail?: string) {

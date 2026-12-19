@@ -1479,6 +1479,39 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(screen.queryByText(/Schedule cache receipt time is separate/)).toBeNull();
     expect(screen.queryByText(/^schedule: complete/)).toBeNull();
   });
+  // TJ #197 (forge-gate-fix-20261219): a held FORGE update is said in production as one plain line.
+  it("says in a production build when today's forecast update is held and which day's forecasts are shown", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-10T15:00:00Z"));
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, startDate: "2026-10-05", endDate: "2026-10-11", timeZone: "America/New_York" };
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: {
+      ...data,
+      evidence: { ...data.evidence, forecasts: { source: "Interim FORGE daily projections", asOf: "2026-10-09T10:11:00Z", seasonId: 20262027,
+        completeness: "partial", limitations: [], editions: [{ date: "2026-10-10", state: "last_good", issuedAt: "2026-10-09T10:11:00.000Z" }] } },
+    } }) })));
+    render(<RosterScheduleOptimizer />);
+    expect(await screen.findByText("Forecasts from Oct 9; today's update is held.")).toBeTruthy();
+    expect(screen.queryByText(/^Shared schedule:/)).toBeNull();
+  });
+  it("shows no forecast freshness line when every planned edition is current", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-10T15:00:00Z"));
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, startDate: "2026-10-05", endDate: "2026-10-11" };
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: {
+      ...data,
+      evidence: { ...data.evidence, forecasts: { source: "Interim FORGE daily projections", asOf: "2026-10-10T10:11:00Z", seasonId: 20262027,
+        completeness: "partial", limitations: [], editions: [{ date: "2026-10-10", state: "current", issuedAt: "2026-10-10T10:11:00.000Z" }] } },
+    } }) })));
+    render(<RosterScheduleOptimizer />);
+    await screen.findAllByText(/./);
+    await waitFor(() => expect(screen.queryByText(/today's update is held/)).toBeNull());
+  });
   it.each([
     { hours: 2, now: "2026-10-10T15:00:00Z", startsAt: "2026-10-10T16:00:00Z" },
     { hours: 6, now: "2026-10-10T19:00:00Z", startsAt: "2026-10-10T23:00:00Z" },

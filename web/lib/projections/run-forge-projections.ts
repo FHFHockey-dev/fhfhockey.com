@@ -1,4 +1,5 @@
 import supabase from "lib/supabase/server";
+import { forgeRunPublication, mergePublicationHolds } from "lib/projections/publicationHolds";
 import { resolveNullableCompatibilityValue } from "lib/rollingPlayerMetricCompatibility";
 import { buildForgeInputProvenance } from "lib/projections/calibrationEligibility";
 import { fetchRecentTeamLineCombinations } from "lib/projections/queries/line-combo-queries";
@@ -618,7 +619,8 @@ export async function runProjectionV2ForDate(
       return { ...capture.result, postRunFailure: { step: "save_input_snapshot", message: getErrorMessage(error) } };
     }
     let publishedGames = 0;
-    if (compute && snapshot.horizonGames === 1 && snapshot.replayClassification === "captured_live") {
+    // A held edition is never published to the Starter Board (its run is not `succeeded`).
+    if (compute && !capture.result.publication && snapshot.horizonGames === 1 && snapshot.replayClassification === "captured_live") {
       verifyExecution({ phase: "before_publish", runId, inputSnapshotId });
       publishedGames = await publishForgeGameRevisions(runId, inputSnapshotId);
     }
@@ -1040,6 +1042,10 @@ async function runProjectionCalculations(
 ): Promise<RunProjectionResult> {
   const skaterRollout = resolveSkaterRolloutConfig();
   const completedGameIds = new Set(claim?.completedGameIds ?? []);
+  // Holds from this call and, for a resumed run, from its first call. A held run keeps its run-keyed rows but
+  // writes nothing shared: the per-game analytics sidecar (read by the homepage by date and game) is skipped.
+  const priorHolds = claim?.resumed ? (claim.priorMetrics as Record<string, any>).publication_holds : undefined;
+  const publicationHolds = mergePublicationHolds(opts?.publicationHolds, Array.isArray(priorHolds) ? priorHolds : undefined);
 
   const metrics: Record<string, any> = {
     as_of_date: asOfDate,
@@ -1050,12 +1056,15 @@ async function runProjectionCalculations(
     analytics_sidecar: {
       version: "forge-analytics-sidecar-scope-v1",
       status: opts?.localAttempt ? "omitted_fenced_local_attempt"
-        : lifecycle?.omitPregameSidecars ? "omitted_fenced_pregame_publication" : "enabled",
+        : lifecycle?.omitPregameSidecars ? "omitted_fenced_pregame_publication"
+          : publicationHolds.length ? "omitted_publication_hold" : "enabled",
     },
     execution_scope: {
       mode: opts?.gameIds?.length ? "selected_games" : "full_slate",
       requested_game_ids: opts?.gameIds ?? [],
     },
+    // Checkpointed with the run, so a resumed call (which skips the route preflight) keeps its first call's holds.
+    ...(publicationHolds.length ? { publication_holds: publicationHolds } : {}),
     started_at: new Date().toISOString(),
     skater_rollout: skaterRollout,
     games: 0,
@@ -1336,7 +1345,7 @@ async function runProjectionCalculations(
 
       // Issued revisions use the FORGE rows. The optional analytics replacement
       // deletes prior sidecar rows, outside the fenced local transport contract.
-      if (!opts?.localAttempt && !lifecycle?.omitPregameSidecars) {
+      if (!opts?.localAttempt && !lifecycle?.omitPregameSidecars && !publicationHolds.length) {
         await assertRunStillOwned();
         await persistPerGameAnalyticsOutputs({
           asOfDate,
@@ -1390,14 +1399,18 @@ async function runProjectionCalculations(
       timedOut,
     });
 
+    // A held edition keeps its rows but never finalizes `succeeded`, so no reader promotes it.
+    const finish = forgeRunPublication({ timedOut, holds: publicationHolds });
+    if (finish.publication) metrics.publication = finish.publication;
     if (claim) {
+      // Unchanged for an unheld claimed run: it finalized `succeeded` here before the gate, timed out or not.
       await writeClaimedRun(claim, {
-        status: "succeeded",
+        status: finish.publication ? "failed" : "succeeded",
         metrics,
         completedGameIds: [...completedGameIds],
       });
     } else {
-      await finalizeRun(runId, timedOut ? "failed" : "succeeded", metrics);
+      await finalizeRun(runId, finish.status, metrics);
     }
     return {
       runId,
@@ -1406,6 +1419,7 @@ async function runProjectionCalculations(
       teamRowsUpserted,
       goalieRowsUpserted,
       timedOut,
+      ...(finish.publication ? { publication: finish.publication } : {}),
       ...(claim ? { resume: resumeSummary() } : {}),
     };
   } catch (e) {
