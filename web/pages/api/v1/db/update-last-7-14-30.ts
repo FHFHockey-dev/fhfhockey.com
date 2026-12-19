@@ -5,7 +5,6 @@ import {
 } from "lib/cron/withOperationalRouteAuth";
 import { NextApiRequest, NextApiResponse } from "next";
 import supabase from "lib/supabase/server";
-import Fetch from "lib/cors-fetch";
 import { format, parseISO, addDays, isBefore } from "date-fns";
 import { getCurrentSeason } from "lib/NHL/server";
 import {
@@ -26,103 +25,15 @@ import {
   lastPerShotTypeSkaterStat,
   lastPerToiSkaterStat,
 } from "lib/NHL/types";
-import { readNhlStatsPage } from "lib/NHL/canonicalStatsCayenne";
+import { gameTypeIdForDate } from "lib/NHL/canonicalStatsCayenne";
+import { fetchDataForGameType } from "pages/api/v1/db/update-wgo-skaters";
 
-// Define the structure of the NHL API response for skater stats
-interface NHLApiResponse {
-  data:
-    | lastPerSummarySkaterStat[]
-    | lastPerSkatersBio[]
-    | lastPerRealtimeSkaterStat[]
-    | lastPerFaceoffSkaterStat[]
-    | lastPerFaceOffWinLossSkaterStat[]
-    | lastPerGoalsForAgainstSkaterStat[]
-    | lastPerPenaltySkaterStat[]
-    | lastPerPenaltyKillSkaterStat[]
-    | lastPerPowerPlaySkaterStat[]
-    | lastPerPuckPossessionSkaterStat[]
-    | lastPerSatCountSkaterStat[]
-    | lastPerSatPercentageSkaterStat[]
-    | lastPerScoringRatesSkaterStat[]
-    | lastPerScoringCountsSkaterStat[]
-    | lastPerShotTypeSkaterStat[]
-    | lastPerToiSkaterStat[];
-}
-
-// Function to fetch data from the NHL API
-async function fetchNHLApiData(urls: string[]): Promise<NHLApiResponse[]> {
-  // A refused read fails the run with NHL's reason instead of a TypeError on missing data.
-  return Promise.all(
-    urls.map((url) =>
-      Fetch(url).then((res) =>
-        readNhlStatsPage<NHLApiResponse>(res, new URL(url).pathname.replace("/stats/rest/en/", "")),
-      ),
-    ),
-  );
-}
-
-// Function to fetch all skater data for a specific date
-async function fetchAllDataForDate(formattedDate: string, limit: number) {
-  let start = 0;
-  let moreDataAvailable = true;
-  const allStats: { [key: string]: any[] } = {
-    skaterStats: [],
-    skatersBio: [],
-    miscSkaterStats: [],
-    faceOffStats: [],
-    faceoffWinLossStats: [],
-    goalsForAgainstStats: [],
-    penaltiesStats: [],
-    penaltyKillStats: [],
-    powerPlayStats: [],
-    puckPossessionStats: [],
-    satCountsStats: [],
-    satPercentagesStats: [],
-    scoringRatesStats: [],
-    scoringPerGameStats: [],
-    shotTypeStats: [],
-    timeOnIceStats: [],
-  };
-
-  const endpoints = [
-    "skater/summary",
-    "skater/bios",
-    "skater/realtime",
-    "skater/faceoffpercentages",
-    "skater/faceoffwins",
-    "skater/goalsForAgainst",
-    "skater/penalties",
-    "skater/penaltykill",
-    "skater/powerplay",
-    "skater/puckPossessions",
-    "skater/summaryshooting",
-    "skater/percentages",
-    "skater/scoringRates",
-    "skater/scoringpergame",
-    "skater/shottype",
-    "skater/timeonice",
-  ];
-
-  while (moreDataAvailable) {
-    const urls = endpoints.map(
-      (endpoint) =>
-        `https://api.nhle.com/stats/rest/en/${endpoint}?isAggregate=false&isGame=true&start=${start}&limit=100&cayenneExp=gameDate%3C=%22${formattedDate}%2023%3A59%3A59%22%20and%20gameDate%3E=%22${formattedDate}%22`
-    );
-
-    const responses = await fetchNHLApiData(urls);
-
-    responses.forEach((response, index) => {
-      const key = Object.keys(allStats)[index];
-      allStats[key] = allStats[key].concat(response.data);
-    });
-
-    moreDataAvailable = responses.some(
-      (response) => response.data.length === limit
-    );
-    start += limit;
-  }
-
-  return allStats;
+// Fetch all 16 skater reports for one date (#190, 2026-12-19). NHL refuses this route's old request
+// (day filter, no game type, no sort, no fact filter: 400). The reports, sorts, fact filter, day filter,
+// game type and paging are job 9's (update-wgo-skaters, fetchDataForGameType), the form NHL accepted for
+// skater/summary on 2026-12-17 (probe get7: 200, 144 rows). The result keys are this route's own.
+async function fetchAllDataForDate(formattedDate: string, regularSeasonEndDate: string | null | undefined) {
+  return fetchDataForGameType(gameTypeIdForDate(formattedDate, regularSeasonEndDate), formattedDate, -1, formattedDate);
 }
 
 // Function to upsert skater stats into the Supabase database
@@ -310,7 +221,6 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
       "yyyy-MM-dd"
     );
     const formattedEndDate = format(parseISO(endDate as string), "yyyy-MM-dd");
-    const limit = 100;
 
     if (
       isBefore(
@@ -330,7 +240,7 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
       format(currentDate, "yyyy-MM-dd") === formattedEndDate
     ) {
       const formattedDate = format(currentDate, "yyyy-MM-dd");
-      const skaterStats = await fetchAllDataForDate(formattedDate, limit);
+      const skaterStats = await fetchAllDataForDate(formattedDate, currentSeason.regularSeasonEndDate);
       await upsertSkaterStats(skaterStats, formattedDate);
       currentDate = addDays(currentDate, 1);
     }

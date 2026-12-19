@@ -43,7 +43,8 @@ describe("/api/v1/db/update-last-7-14-30 NHL refusal", () => {
 
   it("fails the run and logs NHL's reason instead of writing from a refused read", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    fetchMock.mockResolvedValue(
+    // A fresh refusal per request, as fetch gives (#190: the reports are read four at a time).
+    fetchMock.mockImplementation(async () =>
       new Response(JSON.stringify({ message: "Invalid cayenneExp: GAME_TYPE" }), {
         status: 400,
       }),
@@ -59,7 +60,7 @@ describe("/api/v1/db/update-last-7-14-30 NHL refusal", () => {
     expect(upsertMock).not.toHaveBeenCalled();
     expect(
       errorSpy.mock.calls.flat().map(String).join(" "),
-    ).toMatch(/HTTP 400.*GAME_TYPE/);
+    ).toMatch(/\b400\b.*GAME_TYPE/);
     errorSpy.mockRestore();
   });
 });
