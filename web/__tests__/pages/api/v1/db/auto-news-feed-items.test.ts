@@ -3,6 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("utils/adminOnlyMiddleware", () => ({ default: (handler: unknown) => handler }));
 vi.mock("lib/cron/withCronJobAudit", () => ({ withCronJobAudit: (handler: unknown) => handler }));
 vi.mock("pages/api/v1/db/tweet-pattern-review", () => ({ syncTweetPatternReviewItems: vi.fn() }));
+// The route awaits the alias switch refresh; keep it on the OFF snapshot these cases were written for, with no request.
+vi.mock("lib/sources/aliasReview/switches.server", async () => {
+  const { ALIAS_SWITCHES_OFF } = await import("lib/sources/aliasReview/flags");
+  return { loadAliasSwitches: async () => ALIAS_SWITCHES_OFF };
+});
 
 import handler, { persistAutomatedNewsItem } from "pages/api/v1/db/auto-news-feed-items";
 

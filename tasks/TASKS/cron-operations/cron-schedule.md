@@ -895,6 +895,35 @@
 > `cron_secret`; the command preserves the JSON content type and no manual
 > cron invocation was used for the publication checkpoint.
 
+## Deploy-safe crons and the daily push blackout
+
+**Daily production push blackout: 10:00–13:50 UTC.** That is 5:00–8:50 a.m. EST, or 6:00–9:50 a.m. EDT from Mar 8, 2027. The jobs are fixed in UTC, so the local times move with daylight saving.
+- It replaces the 19:30–07:00 UTC game-night window from Sat Dec 19, 2026 (TJ #168).
+- Inside it, a promote can leave a run withheld or refused, because these jobs check the deployed version mid-run:
+  - the daily FORGE pipeline (10:05–10:55): a run whose invocations ran different producer closures is not served;
+  - the Sustainability score cycle on a qualification date: pages throw when the release changes between them;
+  - the Rankings daily publication (13:46) when `RANKINGS_DAILY_PUBLICATION` is not `daily`: an SHA pin.
+- **19:30–07:00 UTC was assessed and is deploy-safe:** no game-night job corrupts data when a promote lands mid-run.
+- **07:00–10:00 UTC is unassessed.** About 35 daily jobs run then; no one has checked them for promote safety.
+- **Still a hard gate at any hour:** a FORGE live per-game run (`forge-live-*` jobs) or hosted dispatch job 408 that is armed. Dormant as of the 2026-12-17 read.
+
+Evidence: `tasks/artifacts/deploy-safe-imports/REPORT.md`.
+
+### Checklist for a new or changed cron
+
+A promote is an atomic switch. A request already running finishes on the old build. The next cron firing, pg_net call or chained request lands on the new one.
+
+1. **One invocation, one committed unit.** Write through a single RPC or transaction, or an idempotent upsert keyed on natural identity. Never delete-then-insert across two calls.
+2. **State lives in the database.** Cursors, leases and claims are rows. Nothing that matters exists only in memory or in a request body.
+3. **Leases are fenced and self-expiring.** Use an owner token and a TTL just above the function's max duration, so a killed invocation frees its lease without help.
+4. **Cross-deployment payloads are N−1 compatible.** If one step hands the next a payload over HTTP, or saves a `next_query`, the new build accepts the previous shape for one release, or pauses rather than fails.
+5. **No exact-SHA hard gates on recurring work.** Record the code version as provenance. If a run truly must be single-version, check the version at each step and skip-and-retry on the next tick on a mismatch. Never void.
+6. **One-shot triggers get a catch-up sweep.** pg_net never retries, so anything fired once needs a scheduled repair path. Example: job 381 repairs game-end underlying-stats calls at 09:35 UTC.
+7. **Migrations expand, then contract.** The schema works with the old and the new code at once. Apply it before the code that needs it, and drop old columns a release later.
+8. **Flags and env move with the deploy.** A flag flip is that deploy's risk. Await runtime switches before reading them, and never act on a cold default.
+9. **Call the production domain, not `VERCEL_URL`,** and assume any chained call may land on the next build.
+10. **State the job's promote class in its doc comment:** safe, safe-if-schema-compatible, or version-gated. A version-gated job needs a line in the blackout notes above.
+
 ## Inbound scheduled-route authentication boundary
 
 The machine-checked inventory in `web/lib/cron/cronAuditCoverage.ts` and

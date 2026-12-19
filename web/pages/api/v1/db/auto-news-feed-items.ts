@@ -5,6 +5,7 @@ import { tweetPipelineFlags } from "lib/sources/tweetInterpretation";
 import type { NextApiResponse } from "next";
 
 import { withCronJobAudit } from "lib/cron/withCronJobAudit";
+import { loadAliasSwitches } from "lib/sources/aliasReview/switches.server";
 import {
   normalizeNewsTeamId,
   resolveAutomatedNewsCardStatus,
@@ -561,6 +562,8 @@ export default withCronJobAudit(
       });
     }
 
+    // Candidate building reads the alias.grouped switch; a cold instance holds OFF until this refresh resolves.
+    await loadAliasSwitches();
     const limit = parseLimit(req.query.limit, 200);
     const flags = tweetPipelineFlags();
     const dryRun = (flags.interpretation && !flags.publishing) || (
