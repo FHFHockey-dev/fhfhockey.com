@@ -62,6 +62,12 @@ describe("complete acquisition card presentation", () => {
     expect(range.textContent).not.toContain("Projected FP");
   });
 
+  it("hides an unknown projection instead of showing \"FP —\" (TJ 2026-12-19)", () => {
+    const view = render(<CandidateCard {...props} plan={undefined} projection={{ total: null, knownGames: 0, games: [] }} />);
+    expect(screen.queryByLabelText("Projected fantasy points for the range")).toBeNull();
+    expect(view.container.textContent).not.toContain("—FP");
+  });
+
   it("previews the exact compared steps of a conditional swap without a recheck line (TJ 2026-12-06)", () => {
     render(<CandidateCard {...props} />);
     expect(screen.queryByText(/Recheck/)).toBeNull();
@@ -118,6 +124,17 @@ describe("complete acquisition card presentation", () => {
     expect(shown(view)).toEqual(["games"]);
     view.rerender(<CandidateCard {...props} projection={projection} emphasis="games" plan={undefined} />);
     expect(shown(view)).toEqual(["projection"]);
+    // With no plan, "By more starts" shows the upcoming-games count when it is known (TJ 2026-12-19); points keeps FP.
+    view.rerender(<CandidateCard {...props} projection={projection} emphasis="games" plan={undefined} upcomingGames={1} />);
+    expect(shown(view)).toEqual(["starts"]);
+    expect(view.container.querySelector("[data-metric=starts]")!.textContent).toBe("1Starts");
+    view.rerender(<CandidateCard {...props} projection={projection} emphasis="points" plan={undefined} upcomingGames={1} />);
+    expect(shown(view)).toEqual(["projection"]);
+    view.rerender(<CandidateCard {...props} projection={projection} emphasis="games" plan={undefined} upcomingGames={2} player={{ ...player, playerClass: "goalie", eligiblePositions: ["G"] }} />);
+    expect(view.container.querySelector("[data-metric=starts]")!.textContent).toBe("2Games");
+    // A category league is always ordered by starts, whatever the (hidden) sort says.
+    view.rerender(<CandidateCard {...props} projection={projection} emphasis="points" categories plan={undefined} upcomingGames={1} />);
+    expect(shown(view)).toEqual(["starts"]);
     // The hidden metrics stay in the card for screen readers.
     view.rerender(<CandidateCard {...props} projection={projection} emphasis="games" />);
     expect(screen.getByLabelText("Net plan comparison").textContent).toBe("+4Net Pts+1Net AGP");
@@ -248,9 +265,10 @@ describe("complete acquisition card presentation", () => {
     expect([...chip.children].map(part => [part.textContent, part.getAttribute("data-tier")])).toEqual([["L1", "1"], ["PP1", "1"]]);
     unmount();
     const { unmount: second } = render(<CandidateCard {...props} player={{ ...player, deployment: { line: "D2", powerPlayUnit: null, asOf: "2026-10-12", stale: true } }} />);
-    const stale = screen.getByRole("img", { name: "Pair 2, No power play. Lines as of Oct 12 · may be out of date" });
+    // No power-play unit: no empty "PP–" badge (TJ 2026-12-19).
+    const stale = screen.getByRole("img", { name: "Pair 2. Lines as of Oct 12 · may be out of date" });
     expect(stale.getAttribute("data-stale")).toBe("true");
-    expect([...stale.children].map(part => [part.textContent, part.getAttribute("data-tier")])).toEqual([["D2", "2"], ["PP–", "0"]]);
+    expect([...stale.children].map(part => [part.textContent, part.getAttribute("data-tier")])).toEqual([["D2", "2"]]);
     second();
     const { unmount: third } = render(<CandidateCard {...props} player={{ ...player, deployment: { line: null, powerPlayUnit: 2, asOf: "2026-10-26", stale: false } }} />);
     expect([...screen.getByRole("img", { name: /^Not on a line, PP2\./ }).children].map(part => [part.textContent, part.getAttribute("data-tier")])).toEqual([["L–", "0"], ["PP2", "3"]]);

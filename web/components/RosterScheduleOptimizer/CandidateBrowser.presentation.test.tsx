@@ -170,7 +170,7 @@ it("says nobody is marked available, not that rankings are loading, once project
   const props = discoveryFixture();
   const loaded = { ...props.snapshot!, forecasts: [{ playerId: "alpha", gameId: "g1" }] } as unknown as PlanningSnapshot;
   render(<CandidateBrowser {...props} snapshot={loaded} manual />);
-  expect(screen.getByRole("status").textContent).toBe("No one is marked available yet. Mark players available from a card's ⋯ menu, or import your Yahoo league.");
+  expect(screen.getByRole("status").textContent).toBe("Showing all players: none are marked available in your league yet. Import Yahoo or use a card's ⋯ menu to mark them.");
 });
 
 it("closes the phone Filters dropdown after a team is picked, and keeps it open on desktop (TJ 2026-11-23)", () => {

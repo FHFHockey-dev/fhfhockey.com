@@ -267,7 +267,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
         : !hasEvaluatedFit && <p role="status" data-empty-roster={emptyRoster || undefined}>{emptyRoster ? "Add your roster to rank free agents for it." : noAddsRemain(snapshot) ? "No adds remain this period; adds return when the period resets."
           // After load, an empty ranking usually means nobody is available yet (a manual roster marks free agents itself).
           : snapshot && (projectionsLoaded ?? snapshot.forecasts.length > 0) && !players.some(row => ["free_agent", "manager_available", "waivers"].includes(row.availability))
-            ? manual ? "No one is marked available yet. Mark players available from a card's ⋯ menu, or import your Yahoo league." : "No available players came back from your league yet."
+            ? manual ? "Showing all players: none are marked available in your league yet. Import Yahoo or use a card's ⋯ menu to mark them." : "No available players came back from your league yet."
             : snapshot && (projectionsLoaded ?? snapshot.forecasts.length > 0) && metrics
               ? `No swap could be ranked for these dates. ${noRankingReason(metrics.diagnostics) ?? "No legal add/drop was found for your roster."}`
               : "Rankings appear once projections and schedules load."}</p>}

@@ -14,5 +14,5 @@
 | /roster-schedule-optimizer | Title-bar KPIs | Show a reason ("Needs scoring") instead of bare "–"; one summary line per mode | Declined (TJ 12-19) | 8 |
 | /roster-schedule-optimizer | Top 5 (TeamScheduleContext) | Tie caption + shared ranks when scores tie | Declined (TJ 12-19) | 8 |
 | /roster-schedule-optimizer | Phone controls ≤640px | 26–34px tap targets; invisible ::after hit areas to ~44px | Declined (TJ 12-19) | 9 |
-| /roster-schedule-optimizer | Best Fit (CandidateBrowser/CandidateCard) | Reword "No one is marked available yet"; show active sort value; hide empty FP/PP badges | Approved, pending (own session) | 8 |
+| /roster-schedule-optimizer | Best Fit (CandidateBrowser/CandidateCard) | Reword "No one is marked available yet"; show active sort value; hide empty FP/PP badges | Done (CandidateBrowser/CandidateCard, 12-19) | 8 |
 | /roster-schedule-optimizer | Stepper 11px date line / summary labels | 11px text carries info on phones | Low, logged | 9 |

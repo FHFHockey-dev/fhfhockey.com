@@ -102,7 +102,10 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   // Unknown reads "unknown" and a known-part total reads "partial", never a verified gain (TJ 2026-11-23).
   // One metric shows on the card: the one that ranks it (TJ 2026-12-06). Net Pts when the points sort ranks it, Net AGP
   // for any other plan, the projection when there is no plan. The others stay for screen readers and show in the detail.
-  const shown = plan ? (emphasis === "points" && !categories && plan.netPoints !== null ? "points" : "games") : "projection";
+  // With no plan, "By more starts" (always, in a category league) shows the upcoming-games count that orders those cards (TJ 2026-12-19).
+  const startsKnown = !plan && upcomingGames != null;
+  const shown = plan ? (emphasis === "points" && !categories && plan.netPoints !== null ? "points" : "games")
+    : (emphasis === "games" || categories) && startsKnown ? "starts" : "projection";
   const number = (label: string, value: number | null | undefined, partial = false) => <span data-metric={label === "Net AGP" ? "games" : "points"} data-shown={shown === (label === "Net AGP" ? "games" : "points") || undefined}>
     <strong data-unknown={value == null || undefined} data-sign={value == null ? undefined : value > 0 ? "positive" : value < 0 ? "negative" : "zero"}
       title={value == null ? "Not enough projection data yet" : partial ? "Counted on projected players only; some of your roster's games have no projection" : undefined}>{value == null ? "unknown" : signed(value)}</strong>
@@ -133,14 +136,20 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
               const lineTier = deployment.line ? Number(deployment.line.slice(1)) : 0, ppTier = deployment.powerPlayUnit === 1 ? 1 : deployment.powerPlayUnit === 2 ? 3 : 0;
               const defense = deployment.line ? deployment.line.startsWith("D") : player.eligiblePositions.length > 0 && player.eligiblePositions.every(position => position === "D");
               const lineSpoken = deployment.line ? `${defense ? "Pair" : "Line"} ${lineTier}` : `Not on a ${defense ? "pair" : "line"}`;
-              const ppSpoken = deployment.powerPlayUnit ? `PP${deployment.powerPlayUnit}` : "No power play";
-              return <span className={styles.deployChip} role="img" data-stale={deployment.stale} title={linesAsOf} aria-label={`${lineSpoken}, ${ppSpoken}. ${linesAsOf}`}>
-                <b data-tier={lineTier}>{deployment.line ?? (defense ? "D–" : "L–")}</b><b data-tier={ppTier}>{deployment.powerPlayUnit ? `PP${deployment.powerPlayUnit}` : "PP–"}</b>
+              // No power-play unit shows no PP badge (TJ 2026-12-19), rather than an empty "PP–".
+              const ppSpoken = deployment.powerPlayUnit ? `, PP${deployment.powerPlayUnit}` : "";
+              return <span className={styles.deployChip} role="img" data-stale={deployment.stale} title={linesAsOf} aria-label={`${lineSpoken}${ppSpoken}. ${linesAsOf}`}>
+                <b data-tier={lineTier}>{deployment.line ?? (defense ? "D–" : "L–")}</b>{deployment.powerPlayUnit ? <b data-tier={ppTier}>PP{deployment.powerPlayUnit}</b> : null}
               </span>;
             })()}</span>
-        {(projection || plan) && <div className={styles.metricLine} data-emphasis={emphasis}>
-        {projection && <div className={styles.metrics} aria-label="Projected fantasy points for the range">
-          {(projection.total !== null || conditionalPoints.length === 0) && <span data-metric="projection" data-shown={shown === "projection" || undefined}><strong data-unknown={projection.total === null || undefined}>{projection.total?.toFixed(1) ?? "—"}</strong><small><span className={styles.srOnly}>Projected </span>FP</small>
+        {(projection?.total != null || conditionalPoints.length > 0 || plan || startsKnown) && <div className={styles.metricLine} data-emphasis={emphasis}>
+        {/* Visual only: screen readers get the "N upcoming games" line below. */}
+        {startsKnown && <div className={styles.metrics} aria-hidden="true">
+          <span data-metric="starts" data-shown={shown === "starts" || undefined}><strong>{upcomingGames}</strong><small>{player.playerClass === "goalie" ? "Games" : "Starts"}</small></span>
+        </div>}
+        {/* An unknown projection shows nothing rather than "FP —" (TJ 2026-12-19). */}
+        {projection && (projection.total !== null || conditionalPoints.length > 0) && <div className={styles.metrics} aria-label="Projected fantasy points for the range">
+          {projection.total !== null && <span data-metric="projection" data-shown={shown === "projection" || undefined}><strong>{projection.total.toFixed(1)}</strong><small><span className={styles.srOnly}>Projected </span>FP</small>
             {projection.knownGames > 0 && projection.knownGames < projection.games.length && <small>{projection.knownGames}/{projection.games.length} games</small>}
           </span>}
           {conditionalPoints.length > 0 && <span data-metric="projection" data-shown={(shown === "projection" && projection.total === null) || undefined}><strong>{conditionalPoints.reduce((sum, value) => sum + value, 0).toFixed(1)}</strong>
