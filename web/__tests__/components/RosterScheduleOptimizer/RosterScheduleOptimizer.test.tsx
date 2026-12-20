@@ -1490,11 +1490,54 @@ describe("RosterScheduleOptimizer workspace", () => {
     vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: {
       ...data,
       evidence: { ...data.evidence, forecasts: { source: "Interim FORGE daily projections", asOf: "2026-10-09T10:11:00Z", seasonId: 20262027,
-        completeness: "partial", limitations: [], editions: [{ date: "2026-10-10", state: "last_good", issuedAt: "2026-10-09T10:11:00.000Z" }] } },
+        completeness: "partial", limitations: [], editions: [{ date: "2026-10-10", state: "held", issuedAt: "2026-10-09T10:11:00.000Z",
+          heldAt: "2026-10-10T10:05:00.000Z" }] } },
     } }) })));
     render(<RosterScheduleOptimizer />);
     expect(await screen.findByText("Forecasts from Oct 9; today's update is held.")).toBeTruthy();
     expect(screen.queryByText(/^Shared schedule:/)).toBeNull();
+  });
+  // Brief 2 (forge-held-edition): the plan period RSO opens on and the note agree at the Monday 00:00–03:00 ET edge.
+  it.each([
+    { zone: "America/New_York", range: ["2026-12-21", "2026-12-27"], note: "Forecasts from Dec 19; today's update is held." },
+    // A Pacific league is still on Sunday's week at 00:30 ET Monday, so Monday's hold is outside its plan.
+    { zone: "America/Los_Angeles", range: ["2026-12-14", "2026-12-20"], note: null },
+  ])("names a held Monday at 00:30 ET in a production build only when the plan has reached Monday ($zone)", async ({ zone, range, note }) => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-21T05:30:00Z"));
+    const workspace = defaultWorkspace();
+    // Stored on the week RSO computes for this zone at this instant (a restore across the week change is a separate path).
+    workspace.context = { ...workspace.context, startDate: range[0], endDate: range[1], timeZone: zone };
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: {
+      ...data,
+      evidence: { ...data.evidence, forecasts: { source: "Interim FORGE daily projections", asOf: "2026-12-19T10:11:00Z", seasonId: 20262027,
+        completeness: "partial", limitations: [], editions: [{ date: "2026-12-21", state: "held", issuedAt: "2026-12-19T10:11:00.000Z",
+          heldAt: "2026-12-20T10:05:00.000Z" }] } },
+    } }) })));
+    render(<RosterScheduleOptimizer />);
+    await screen.findAllByText(/./);
+    // RSO reads the plan period it computed for the league zone at that instant.
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.map(call => String(call[0])))
+      .toContainEqual(expect.stringContaining(`/data?seasonId=20262027&startDate=${range[0]}&endDate=${range[1]}&`)));
+    if (note) expect(await screen.findByText(note)).toBeTruthy();
+    else await waitFor(() => expect(screen.queryByText(/today's update/)).toBeNull());
+  });
+  it("says in a production build when today's forecast update could not be checked", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-10T15:00:00Z"));
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, startDate: "2026-10-05", endDate: "2026-10-11", timeZone: "America/New_York" };
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: {
+      ...data,
+      evidence: { ...data.evidence, forecasts: { source: "Interim FORGE daily projections", asOf: "2026-10-10T10:11:00Z", seasonId: 20262027,
+        completeness: "partial", limitations: [], editions: [{ date: "2026-10-10", state: "unknown", issuedAt: "2026-10-10T10:11:00.000Z" }] } },
+    } }) })));
+    render(<RosterScheduleOptimizer />);
+    expect(await screen.findByText("Forecasts from Oct 10; today's update could not be checked.")).toBeTruthy();
   });
   it("shows no forecast freshness line when every planned edition is current", async () => {
     vi.stubEnv("NODE_ENV", "production");

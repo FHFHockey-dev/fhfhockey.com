@@ -26,11 +26,12 @@ export type SourceEvidence = {
   /** Forecasts only, from the interim FORGE bridge: which edition serves each scheduled date (forge-gate-fix-20261219). */
   editions?: ForecastEditionState[];
 };
-/** current: issued this morning; last_good: an older good edition serves the date because today's update failed or has
- * not finished; held: today's update was held, so the last good edition (issuedAt) serves the date; unavailable: no good
- * edition. heldAt: when the held update started (held dates, and unavailable ones whose update was held). */
-export type ForecastEditionState = { date: string; state: "current" | "last_good" | "held" | "unavailable"; issuedAt: string | null;
-  heldAt?: string };
+/** current: issued on today's slate date; pending: yesterday's edition, today's run has not run for the date yet;
+ * last_good: an older good edition serves the date and today's update has not arrived; held / failed: today's update was
+ * held or failed, so the last good edition (issuedAt) serves the date; unknown: whether today's update was held or failed
+ * could not be read; unavailable: no good edition. heldAt / failedAt: when that update started (also on unavailable dates). */
+export type ForecastEditionState = { date: string; state: "current" | "pending" | "last_good" | "held" | "failed" | "unknown" | "unavailable";
+  issuedAt: string | null; heldAt?: string; failedAt?: string };
 export type PlayerAvailability = "free_agent" | "waivers" | "rostered" | "manager_available" | "unknown";
 export type PlanningPlayer = {
   nhlTeamId?: number;
