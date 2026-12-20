@@ -371,6 +371,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "FORGE publication gate (editions built without fresh goalie inputs are held, never promoted, and RSO says so; FORGE 207, 2026-12-19; TJ #197) with the RSO frozen-row read (TJ #241). The exact release verifier cleared all 246 producer modules.",
   },
+  {
+    closureSha256: "33c650f06adbdb612b1235c7620c406ef2bd1deebb5017f35f9b3d472f04de68",
+    commit: "b0243b0b4ddc34c4128cb81c73a14da66031a96d",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/b0243b0b4ddc34c4128cb81c73a14da66031a96d.json",
+    receiptSha256: "74a778629e0df4a3102b0966b17aa71d9ac6a355b428a36dbd404f115f095fbf",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "RSO names a held FORGE edition at once (the held state and its time in planningTypes and the strict planning transport), instead of when its last good edition turns 30 h old. The exact release verifier cleared all 246 producer modules.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
