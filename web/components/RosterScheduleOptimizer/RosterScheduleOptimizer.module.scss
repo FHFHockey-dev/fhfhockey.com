@@ -533,6 +533,10 @@ details.alternative .candidateRow button { width: auto; }
 .dropChip { background: v.$color-coral-500; color: s.$on-accent; }
 .unprojectedChip { margin-left: v.$space-xs-plus; padding: 0 5px; border: v.$border-subtle; border-radius: s.$radius-small; color: s.$ink-muted; font: normal s.$weight-bold s.$text-micro v.$font-family-primary; letter-spacing: .04em; vertical-align: middle; }
 .dropNotice { grid-column: 1 / -1; padding-block: v.$space-xxs; color: s.$ink-muted; font-size: s.$text-sm; }
+.suggestedDrop, .dropPlayer { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 v.$space-sm; }
+.suggestedDrop { margin: 0; color: s.$ink-muted; font-size: s.$text-sm; }
+.dropPlayer strong { color: s.$ink-strong; font-size: s.$text-lg; overflow-wrap: anywhere; }
+.dropOwnership { color: s.$warn; }
 .reserveChip { border: 1px solid v.$text-secondary; color: s.$ink-muted; }
 // Second roster line: team and positions, then the chips, which wrap below rather than being cut off.
 .playerButton .playerMeta { display: flex; flex-wrap: wrap; align-items: center; row-gap: 1px; max-width: 100%; min-width: 0; }

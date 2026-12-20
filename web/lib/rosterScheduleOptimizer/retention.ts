@@ -125,6 +125,10 @@ export function droppedOwnership(steps: Array<{ type: string; playerId: string; 
 }
 
 const percent = (value: number) => Number.isInteger(value) ? String(value) : value.toFixed(1);
+/** TJ 2026-11-23: the suggested-drop line names the Yahoo share only for a current high-demand reading (stale or below the cutoff say nothing). */
+export function highDemandOwnershipLabel(caution?: RetentionCaution): string | null {
+  return caution?.level === "high_demand" && caution.ownership !== null ? `${percent(caution.ownership)}% rostered on Yahoo` : null;
+}
 /** W1/W2/W3: a reported 0 reads "0%"; a stale reading is labelled last known; anything missing reads "unknown", never "—%". */
 export const ownershipLabel = (player: Pick<PlanningPlayer, "ownership" | "ownershipEvidence"> | undefined) => {
   const ownership = knownOwnership(player), stale = staleOwnership(player);

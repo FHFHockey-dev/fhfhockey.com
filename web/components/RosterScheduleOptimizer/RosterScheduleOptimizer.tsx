@@ -36,7 +36,7 @@ import BenchDays from "./BenchDays";
 import SlotWeekGrid, { lastName } from "./SlotWeekGrid";
 import { lineupGapReport } from "lib/rosterScheduleOptimizer/lineupGaps";
 import { dtdReserves, withoutHealthyReserves } from "lib/rosterScheduleOptimizer/healthyReserves";
-import { dropEligible, HIGH_DEMAND_OWNERSHIP_PCT, knownOwnership, ownershipLabel, providerListsOut, reservedPlayerIds } from "lib/rosterScheduleOptimizer/retention";
+import { dropEligible, HIGH_DEMAND_OWNERSHIP_PCT, highDemandOwnershipLabel, knownOwnership, ownershipLabel, providerListsOut, reservedPlayerIds, userMarkedDrop } from "lib/rosterScheduleOptimizer/retention";
 import AcquisitionPeriodTimes from "./AcquisitionPeriodTimes";
 import CategoryGains from "./CategoryGains";
 import CompactSchedule, { defaultScheduleDate, scheduleWeek } from "./CompactSchedule";
@@ -1339,6 +1339,11 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const activeSlots = slotExpansion.activeSlots;
   // A readback of the no-move lineup (open slots, weakest droppable player); it runs no search of its own.
   const gapReport = useMemo(() => snapshot && result ? lineupGapReport(snapshot, workspace.intent, result.baseline) : null, [snapshot, result, workspace.intent]);
+  const suggestedDropId = gapReport?.bestDrop?.playerId;
+  const suggestedDropName = suggestedDropId && players.find(player => player.id === suggestedDropId)?.name;
+  const suggestedDropOwnership = highDemandOwnershipLabel(gapReport?.bestDrop?.caution);
+  // The manager's own tick reads "Selected drop"; only RSO's own pick is a "Suggested drop" (TJ 2026-12-20).
+  const dropSelected = !!suggestedDropId && userMarkedDrop({ id: suggestedDropId }, workspace.intent);
   // The healthy-reserve alert already names those players and the move; the drop notice keeps every other blocker.
   const dropBlockers = gapReport ? withoutHealthyReserves(gapReport.projectionBlockers, healthyReserves) : [];
   const pointsFor = useMemo(() => rules.scoring.mode === "points" && displaySnapshot
@@ -1863,11 +1868,17 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
 
         {result && <HealthyReserveAlert reserves={healthyReserves} dtd={snapshot ? dtdReserves(snapshot) : []} nameOf={nameOf} onSelect={selectPlayer} />}
         {benchDaysOpen ? <div id="rso-bench-days"><BenchDays roster={roster} players={players} contributions={contributions} today={today} onSelect={selectPlayer} /></div> : <>
+        {suggestedDropName && <p className={styles.suggestedDrop} role="status">
+          <span>{dropSelected ? "Selected drop" : "Suggested drop"}</span>{" "}
+          <span className={styles.dropPlayer}><strong>{suggestedDropName}</strong>
+            {suggestedDropOwnership && <>{" "}<span className={styles.dropOwnership}>{suggestedDropOwnership}</span></>}
+          </span>
+        </p>}
         <div className={styles.rosterColumns} aria-hidden="true"><span>Player · range</span><div><span>GP</span><span>AGP</span><span>DUST</span><span>Pts</span></div><span>Drop</span><span>More</span></div>
         {roster.map((entry) => { const player = players.find((item) => item.id === entry.playerId); if (!player) return <div key={entry.playerId} className={styles.rosterRow}>Unmatched ID {entry.playerId}<RosterContribution name={entry.playerId} contribution={contributions.get(entry.playerId)} nameOf={nameOf} /></div>; return <RosterPlayerRow key={player.id}
           player={player} entry={entry} contribution={contributions.get(player.id)} nameOf={nameOf}
           slot={assignments.find(row => row.date === focusedDate && row.playerId === player.id)?.slotId}
-          dropCandidate={gapReport?.bestDrop?.playerId === player.id} dropFacts={snapshot ? dropFactsFor(player.id) : null} unprojected={gapReport?.unprojectedDrops.includes(player.id) ?? false} unprojectedReason={gapReport?.projectionBlockers.find(row => row.playerId === player.id)?.reason} injuredWeek={injuredWeekOf(player.id)}
+          dropCandidate={suggestedDropId === player.id} dropFacts={snapshot ? dropFactsFor(player.id) : null} unprojected={gapReport?.unprojectedDrops.includes(player.id) ?? false} unprojectedReason={gapReport?.projectionBlockers.find(row => row.playerId === player.id)?.reason} injuredWeek={injuredWeekOf(player.id)}
           dropMarked={dropMarks.has(player.id)} manual={workspace.context.provider === "manual"} select={() => selectPlayer(player.id)}
           toggleDrop={() => editIntent((intent) => ({ ...intent, protectedPlayerIds: toggleDrop(rosterIdList, intent.protectedPlayerIds, player.id, droppable) }))}
           position={position => edit((current) => ({ ...current, roster: current.roster.map((row) => row.playerId === player.id ? { ...row, position } : row) }))}

@@ -15,14 +15,15 @@ vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async original =
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 const now = "2026-10-22T12:00:00.000Z";
-type Scenario = { weights?: Record<string, number>; goalie?: boolean; stats: StatLine; conditional?: StatLine; probability?: number | null; native?: boolean; reserve?: boolean; benchStats?: StatLine; freeAgents?: boolean };
+type Scenario = { weights?: Record<string, number>; goalie?: boolean; stats: StatLine; conditional?: StatLine; probability?: number | null; native?: boolean; reserve?: boolean; benchStats?: StatLine; freeAgents?: boolean ; ownership?: number; ownershipEvidence?: PlanningPlayer["ownershipEvidence"] };
 async function mount(scenario: Scenario) {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(now)); vi.stubGlobal("Worker", undefined);
   const workspace = defaultWorkspace(new Date(now));
   const revision = scenario.native ? "unreviewed-native:fixture" : "forge-daily-bridge-v1:display-fixture";
   const player: PlanningPlayer = { id: "7", nhlId: 77, nhlTeamId: 1, rosterRevision: "roster-a", name: "Synthetic player",
     teamAbbreviation: "MIN", eligiblePositions: [scenario.goalie ? "G" : "C"], playerClass: scenario.goalie ? "goalie" : "skater",
-    eligibilityVerified: true, availability: "rostered", ownership: null, canDrop: true, holdValue: null, reserveEligibility: [] };
+    eligibilityVerified: true, availability: "rostered", ownership: scenario.ownership ?? null, ownershipEvidence: scenario.ownershipEvidence,
+    canDrop: true, holdValue: null, reserveEligibility: [] };
   const game = { id: "30", date: "2026-10-23", startsAt: "2026-10-23T20:00:00Z", teamAbbreviation: "MIN",
     opponent: "TOR", home: true, status: "scheduled" as const, scheduleRevision: "schedule-a" };
   const data: PlanningData = { players: [player], games: [game], forecasts: [], baselineSources: [], participationSources: [],
@@ -126,6 +127,47 @@ describe("RSO live grid points callback", () => {
     const bench = screen.getByRole("button", { name: "Benched player, bench, has a game, 2026-10-23" });
     expect(within(bench).getByLabelText("Expected fantasy points: 10.0")).toBeTruthy();
     expect(fetcher.mock.calls.filter(([url]) => url.includes("/data?"))).toHaveLength(1);
+  });
+
+  // The line is "Selected drop" for the manager's own ticked pick and "Suggested drop" for RSO's own suggestion (TJ #258).
+  const dropLine = () => screen.getByText(/^(Selected|Suggested) drop$/).closest("p")!;
+
+  it("keeps priced games visible when a Drop box is ticked and cleared, with no further projection read", async () => {
+    const { cell, fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 2 }, ownership: 10, benchStats: { GOALS: 0, ASSISTS: 0 }, weights: { GOALS: 3, ASSISTS: 2 } });
+    const drop = screen.getByRole("checkbox", { name: "Drop Synthetic player" });
+    expect(dropLine().textContent).toMatch(/^Suggested drop\s*Benched player/);
+    for (const checked of [true, false]) {
+      fireEvent.click(drop);
+      expect((drop as HTMLInputElement).checked).toBe(checked);
+      expect(cell.getByLabelText("Expected fantasy points: 7.0")).toBeTruthy();
+      expect(dropLine().textContent).toMatch(checked ? /^Selected drop\s*Synthetic player/ : /^Suggested drop\s*Benched player/);
+      await waitFor(() => expect(screen.queryByText("Updating…")).toBeNull());
+    }
+    expect(fetcher.mock.calls.filter(([url]) => url.includes("/data?"))).toHaveLength(1);
+  });
+
+  it("calls RSO's own pick a suggestion and the manager's ticked pick a selection", async () => {
+    await mount({ stats: { GOALS: 1, ASSISTS: 2 }, ownership: 10 });
+    expect(dropLine().textContent).toMatch(/^Suggested drop\s*Synthetic player/);
+    expect(screen.queryByText("Selected drop")).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Drop Synthetic player" }));
+    expect(dropLine().textContent).toMatch(/^Selected drop\s*Synthetic player/);
+    expect(screen.queryByText("Suggested drop")).toBeNull();
+  });
+
+  it.each([
+    { ownership: 50, expected: "50% rostered on Yahoo" },
+    { ownership: 87.5, expected: "87.5% rostered on Yahoo" },
+    { ownership: 49.9, expected: null },
+    { ownershipEvidence: { provider: "yahoo", value: 95, observedOn: "2026-10-01", status: "stale" } as const, expected: null },
+  ])("shows current high Yahoo ownership beside a selected drop the manager ticked", async ({ expected, ...ownership }) => {
+    // RSO's own picks stop below the high-ownership cutoff (TJ 2026-12-15), so a high or unknown share only reaches the line through a ticked Drop box.
+    await mount({ stats: { GOALS: 1, ASSISTS: 2 }, ...ownership });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Drop Synthetic player" }));
+    const drop = within(dropLine());
+    expect(drop.getByText("Selected drop")).toBeTruthy();
+    expect(drop.getByText("Synthetic player")).toBeTruthy();
+    expect(drop.queryByText(/rostered on Yahoo/)?.textContent ?? null).toBe(expected);
   });
 
   it("renders unavailable FP for a missing weighted key instead of the known subtotal", async () => {
