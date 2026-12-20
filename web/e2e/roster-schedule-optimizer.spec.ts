@@ -9,7 +9,7 @@ import { forecastCalendarPolicy } from "../lib/player-forecasts/contributions";
 import { currentRsoUsePolicy } from "../lib/player-forecasts/rsoUsePolicy";
 import { applyProviderGoalieStarts } from "../lib/rosterScheduleOptimizer/providerGoalieStarts";
 import { compactBridgeForecasts, unpackPlanningSnapshots } from "../lib/rosterScheduleData/bridgeForecastWire";
-import { workspaceStorageKey } from "../lib/rosterScheduleOptimizer/workspace";
+import { workspaceContextKey, workspaceStorageKey } from "../lib/rosterScheduleOptimizer/workspace";
 
 const player = { id: "fhfh:1", nhlId: 1, name: "Alpha Center", teamAbbreviation: "CAR", eligiblePositions: ["C"], playerClass: "skater" as const, availability: "unknown" as const, ownership: null, canDrop: null, holdValue: null, reserveEligibility: [] };
 const date = (day: number) => `2026-10-0${day}`;
@@ -107,7 +107,7 @@ test.beforeEach(async ({ page }) => {
     const host = new URL(route.request().url()).hostname;
     return ["127.0.0.1", "localhost"].includes(host) ? route.fallback() : route.abort();
   });
-  await setPlanningTime(page, new Date("2026-09-26T00:00:00Z"));
+  await setPlanningTime(page, new Date("2026-10-05T12:00:00Z"));
   await routeCurrentPlanning(page, (route) => route.fulfill({ json: { success: true, data: { players: [player], games: [], forecasts: [], evidence: {} } } }));
   await page.route("**/api/v1/roster-schedule-optimizer/access", (route) => route.fulfill({ json: { data: { eligible: false, capabilities: [], grantingSources: [], expiresAt: null, reason: "manual" } } }));
   await page.route("**/api/v1/roster-schedule-optimizer/workspace?**", (route) => route.fulfill({ status: 401, json: { error: "unauthorized" } }));
@@ -545,7 +545,8 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
 test("connected manager bench locks constrain the worker and preserve provider authority through undo and reload", async ({ page }) => {
   const members = [fixturePlayer(1, "Alpha Center", "CAR"), fixturePlayer(2, "Bravo Center", "NJD")];
   const workspace = fixtureWorkspace(members, { ...fixtureRules, rosterSlots: { C: 1, BN: 1 } });
-  workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "league", teamId: "team", endDate: date(6) };
+  // Pinned inside the seeded week (TJ #171 opens on the current week): the provider evidence is observed at the planning time.
+  workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "league", teamId: "team", endDate: date(6), asOf: "2026-10-05T12:00:00Z" };
   workspace.roster = members.map(member => ({ playerId: member.id, position: "active" }));
   workspace.lockedAssignments = [{ date: date(6), playerId: members[0].id, slotId: null }];
   workspace.intent.protectedPlayerIds = [members[0].id];
@@ -732,7 +733,7 @@ test("Yahoo timeout retains schedule analysis and matchup-week navigation withou
   await routeCurrentPlanning(page, route => {
     const start = route.request().method() === "POST" ? route.request().postDataJSON().startDate : new URL(route.request().url()).searchParams.get("startDate")!;
     const games = players.map(player => ({ ...fixtureGame(player.id, 5, player.teamAbbreviation!), date: start, startsAt: `${start}T23:00:00Z` }));
-    return route.fulfill({ json: { success: true, data: { players: players.map(player => ({ ...player, availability: "unknown" })), games, forecasts: [], evidence: {}, matchupWeeks: [{ gameKey: "477", week: 1, startDate: "2026-09-29", endDate: "2026-10-04" }, { gameKey: "477", week: 2, startDate: "2026-10-05", endDate: "2026-10-11" }] } } });
+    return route.fulfill({ json: { success: true, data: { players: players.map(player => ({ ...player, availability: "unknown" })), games, forecasts: [], evidence: {}, matchupWeeks: [{ gameKey: "477", week: 2, startDate: "2026-10-05", endDate: "2026-10-11" }, { gameKey: "477", week: 3, startDate: "2026-10-12", endDate: "2026-10-18" }] } } });
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/roster-schedule-optimizer");
@@ -750,11 +751,12 @@ test("Yahoo timeout retains schedule analysis and matchup-week navigation withou
   await openDisclosure(page, /^Why add\/drop plans may be unavailable$/);
   await expect(page.locator("details").filter({ has: page.locator(":scope > summary").getByText("Why add/drop plans may be unavailable", { exact: true }) })).toContainText("Add/drop plans need acquisition-effective timing");
   await openPlanningSetup(page);
-  await page.getByRole("button", { name: "Previous matchup week" }).click();
-  await expect(page.getByLabel("From", { exact: true })).toHaveValue("2026-09-29");
-  await expect(page.getByLabel("Through", { exact: true })).toHaveValue("2026-10-04");
-  await expect(page.getByRole("region", { name: "Week", exact: true }).getByRole("table")).toContainText("A. Center");
+  // The clock sits in matchup week 2 (TJ #171 opens there), so navigation goes to the following week and back.
   await page.getByRole("button", { name: "Next matchup week" }).click();
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("2026-10-12");
+  await expect(page.getByLabel("Through", { exact: true })).toHaveValue("2026-10-18");
+  await expect(page.getByRole("region", { name: "Week", exact: true }).getByRole("table")).toContainText("A. Center");
+  await page.getByRole("button", { name: "Previous matchup week" }).click();
   await expect(page.getByLabel("From", { exact: true })).toHaveValue("2026-10-05");
   await expect(page.getByRole("region", { name: "Week", exact: true }).getByRole("table")).toContainText("A. Center");
   await openSetupTab(page, "Filters");
@@ -927,17 +929,18 @@ test("goalie competition stays unresolved across the worker and evidence view", 
   await expect(pairs.getByText(/Starter reports conflict/)).toContainText("projected starts not known");
   await expect(pairs.getByText(/Starter reports conflict/)).toContainText("0 confirmed starts");
   await page.reload();
-  await page.getByRole("button", { name: "Matchup", exact: true }).click();
+  await expectMatchupKeptAcrossReload(page);
   await expect(pairs.getByText(/Starter reports conflict/)).toBeVisible();
   probability = 0.4;
   await page.reload();
-  await page.getByRole("button", { name: "Matchup", exact: true }).click();
+  await expectMatchupKeptAcrossReload(page);
   await expect(pairs.getByText(/0.4 projected in 1 of 2 games/)).toBeVisible();
   await expect(page.getByText(/Starter reports conflict/)).toHaveCount(0);
   await expect(early).toContainText("Early · Mon–Thu");
   await expect(early).toContainText("0.4 projected in 1 of 1 game");
   await expect(late).toContainText("projected starts not known");
   await openPlanningSetup(page);
+  await openSetupTab(page, "League & Scoring");
   await page.getByRole("combobox", { name: "Early week", exact: true }).selectOption("mon_wed");
   await expect(early).toContainText("No remaining scheduled games in this window.");
   await expect(late).toContainText("Late · Thu–Sun");
@@ -999,7 +1002,8 @@ test("connected refresh and account save preserve forecast permissions and exclu
   await page.route("**/rest/v1/**", route => route.fulfill({ json: [] }));
   const players = [fixturePlayer(1, "Alpha Center", "CAR"), fixturePlayer(2, "Bravo Center", "NJD")];
   const workspace = fixtureWorkspace(players, { ...fixtureRules, rosterSlots: { C: 1, BN: 1 } });
-  workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "league", teamId: "team" };
+  // Pinned inside the seeded week (TJ #171 opens on the current week): the provider evidence is observed at the planning time.
+  workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "league", teamId: "team", asOf: "2026-10-05T12:00:00Z" };
   workspace.roster.push({ playerId: players[1].id, position: "bench" });
   const games = [fixtureGame("alpha", 5, "CAR"), fixtureGame("bravo", 5, "NJD")];
   let refreshed = false;
@@ -1145,8 +1149,9 @@ test("points goalie coverage survives worker reload and benches harmful starts o
     stats: { GOALS_AGAINST_GOALIE: index ? 0.5 : 1 }, startProbability: index ? 0.25 : 1, confirmedStart: index === 0 }));
   const rules: LeagueRules = { ...fixtureRules, rosterSlots: { G: 1, BN: 1 },
     scoring: { mode: "points", weights: { GOALS_AGAINST_GOALIE: -1 }, categories: [] },
-    goalieMinimum: { required: 1, credited: 0, counts: "starts", penalty: "none", periodStart: "2026-10-05", periodEnd: "2026-10-06" } };
+    goalieMinimum: { required: 1, credited: 0, counts: "starts", penalty: "none", periodStart: "2026-10-05", periodEnd: "2026-10-12" } };
   const workspace = fixtureWorkspace(players, rules);
+  // Opening moves the plan to the current Mon-Sun week (TJ #171), so the minimum period is that week (end exclusive).
   workspace.context = { ...workspace.context, endDate: "2026-10-05", asOf: "2026-10-05T00:00:00Z" };
   workspace.roster.push({ playerId: players[1].id, position: "bench" });
   workspace.intent.goalieCoverage = "cover";
@@ -1270,7 +1275,13 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
     data: { players, games, forecasts: retained.forecasts, baselineSources: refreshedRates, forecastManifest, evidence: {} } } }));
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
+  // TJ #171: every open moves the plan to the current Mon-Sun week (Sep 28 - Oct 4 here). A manual plan for the seeded
+  // future week (Oct 8: far enough ahead for a blended forecast) is picked by hand after each open; that stays available.
+  const pickSeededWeek = async () => {
+    if (mode === "manual") await pickDatesByHand(page, "2026-10-08", "2026-10-08");
+  };
   await page.goto("/roster-schedule-optimizer");
+  await pickSeededWeek();
   await openPlanDetails(page);
   const projected = page.getByRole("region", { name: "Plan summary" }).getByRole("article").filter({
     has: page.getByText("Projected points", { exact: true }) });
@@ -1302,6 +1313,7 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
   await showScheduleView(page, "itinerary");
   await expect(page.getByRole("region", { name: "Week" }).getByRole("table").first()).toContainText("A. Center");
   await page.reload();
+  await pickSeededWeek();
   await openPlanDetails(page);
   await expectQualityReadiness(page, false);
   await expect(projected).toContainText("—");
@@ -1342,6 +1354,7 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
   await page.getByLabel("Statistic", { exact: true }).nth(1).fill("ASSISTS");
   await page.getByLabel("Statistic", { exact: true }).nth(1).press("Tab");
   await page.reload();
+  await pickSeededWeek();
   await openPlanDetails(page);
   await expectQualityReadiness(page, false);
   await expect(projected).toContainText("—");
@@ -1364,6 +1377,7 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
   }
   forecastManifest = { ...forecastManifest, id: "policy-21", calendarPolicy: forecastCalendarPolicy(21) };
   await page.reload();
+  await pickSeededWeek();
   await openPlanDetails(page);
   await expect(projected.locator("strong")).toHaveText("—");
   await expectMatchupKeptAcrossReload(page);
@@ -1373,6 +1387,7 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
   forecastManifest = { ...forecastManifest, id: "news-refresh", acceptedNewsRevision: "opaque-news-receipts",
     issuedRevisionIds: ["detail-2"] };
   await page.reload();
+  await pickSeededWeek();
   await openPlanDetails(page);
   await expectQualityReadiness(page, false);
   await expect(projected).toContainText("—");
@@ -1386,6 +1401,7 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
   responseAsOf = "2026-10-01T00:00:00Z";
   await setPlanningTime(page, responseAsOf);
   await page.reload();
+  await pickSeededWeek();
   await openPlanDetails(page);
   await expectQualityReadiness(page, false);
   await expect(projected).toContainText("—");
@@ -1419,7 +1435,7 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.route("**/*", route => ["127.0.0.1", "localhost"].includes(new URL(route.request().url()).hostname)
     ? route.fallback() : route.abort());
-  await installPlanningClock(page, { time: new Date("2026-10-04T00:00:00Z") });
+  await installPlanningClock(page, { time: new Date("2026-10-05T00:00:00Z") });
   const owned = fixturePlayer(1, "Owned Center", "NJD");
   const low = { ...fixturePlayer(2, "Alpha Unknown", "CAR"), availability: "unknown" as const, eligibilityVerified: false };
   const high = { ...fixturePlayer(3, "Zeta Free Agent", "CAR"), eligiblePositions: ["C", "Util"], availability: "free_agent" as const };
@@ -1446,8 +1462,9 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   });
   await page.goto("/roster-schedule-optimizer");
   const browser = page.getByRole("region", { name: "Candidate browser" });
+  const filters = page.getByRole("tabpanel", { name: "Filters" });
   await openSetupTab(page, "Filters");
-  await browser.getByRole("button", { name: "By Team", exact: true }).click();
+  await filters.getByRole("button", { name: "By Team", exact: true }).click();
   await expect(browser.getByText("CAR · 2 players", { exact: true })).toBeVisible();
   await expect(page.getByText("Selected moves are a plan. Confirm roster changes with your provider.")).toHaveCount(0);
   await openPlanDetails(page);
@@ -1468,14 +1485,14 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   await page.getByRole("button", { name: "All players", exact: true }).click();
   await expect(browser.getByRole("button", { name: /^Zeta Free Agent/ })).toHaveCount(1);
   await page.screenshot({ path: testInfo.outputPath("rso-feedback-all-players.png"), fullPage: true });
-  await browser.getByRole("combobox", { name: "Position", exact: true }).selectOption("UTIL");
+  await filters.getByRole("combobox", { name: "Position", exact: true }).selectOption("UTIL");
   await expect(browser.getByRole("button", { name: /^Alpha Unknown/ })).toHaveCount(0);
-  await browser.getByRole("combobox", { name: "Position", exact: true }).selectOption("");
-  await browser.getByRole("combobox", { name: "Team", exact: true }).selectOption("SEA");
+  await filters.getByRole("combobox", { name: "Position", exact: true }).selectOption("");
+  await filters.getByRole("combobox", { name: "Team", exact: true }).selectOption("SEA");
   await expect(browser.getByText("Net Pts", { exact: true })).toHaveCount(0);
   await expect(browser.getByRole("list", { name: "Why some players aren't ranked" })).toContainText("Your league's add rules (timing or moves left) aren't set yet.");
   await expect(browser.getByRole("button", { name: "Select add", exact: true })).toHaveCount(0);
-  await browser.getByRole("combobox", { name: "Team", exact: true }).selectOption("CAR");
+  await filters.getByRole("combobox", { name: "Team", exact: true }).selectOption("CAR");
   await page.getByRole("searchbox", { name: "Find candidate" }).fill("Alpha");
   await expect(browser.getByRole("button", { name: "Select add", exact: true })).toHaveCount(0);
   await browser.getByRole("button", { name: /^Alpha Unknown/ }).focus();
@@ -1533,7 +1550,7 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
 test("keeps the full forecast pool through searching and replanning until reload", async ({ page }) => {
   await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.fallback() : route.abort());
   await page.route("**/api/**", route => route.fulfill({ status: 503, json: { error: "Offline fixture" } }));
-  await setPlanningTime(page, "2026-10-04T12:00:00Z");
+  await setPlanningTime(page, "2026-10-05T12:00:00Z");
   const owned = fixturePlayer(1, "Roster center", "MIN");
   const pool = Array.from({ length: 60 }, (_, index) => ({ ...fixturePlayer(index + 2, `Free agent ${index}`, "MIN"), eligibilityVerified: false }));
   const game = fixtureGame("oct5", 5, "MIN");
@@ -1556,6 +1573,7 @@ test("keeps the full forecast pool through searching and replanning until reload
   await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Plan for the minimum", exact: true }).selectOption("cover");
   await expect(browser).toHaveAttribute("aria-busy", "false");
   await expect(score).toContainText("59.0");
+  await openSetupTab(page, "Filters");
   await search.fill("Free agent 0");
   await expect(score).toContainText("0.0");
   expect(reads).toBe(1);
@@ -1572,7 +1590,7 @@ test("projected candidate fit values usable points above schedule quantity", asy
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.route("**/*", route => ["127.0.0.1", "localhost"].includes(new URL(route.request().url()).hostname)
     ? route.fallback() : route.abort());
-  await installPlanningClock(page, { time: new Date("2026-10-04T00:00:00Z") });
+  await installPlanningClock(page, { time: new Date("2026-10-05T00:00:00Z") });
   // Automatic drops need a known, fresh ownership below the 50% cutoff (c868bdee3; retention.ts dropEligible).
   const owned = { ...fixturePlayer(1, "Owned Center", "NJD"), ownership: 5 };
   const low = fixturePlayer(2, "Four Low Value Games", "CAR");
@@ -1614,7 +1632,7 @@ test("projected candidate fit values usable points above schedule quantity", asy
 });
 
 test("planning worker measures the full typical workload and cancels superseded edits", async ({ page }, testInfo) => {
-  await setPlanningTime(page, new Date("2026-10-04T00:00:00Z"));
+  await setPlanningTime(page, new Date("2026-10-05T00:00:00Z"));
   await page.addInitScript(() => {
     const receipt = (window as any).__planningPerformance = { workers: [] as any[], edits: [] as any[], holdRevision: null as number | null, held: false, ticks: 0, maxGapMs: 0 };
     let previous = performance.now();
@@ -1792,6 +1810,8 @@ test("Audit1 native candidate Worker finds complete swaps before any plan is sel
   const workspace = fixtureWorkspace(players, { ...fixtureRules, rosterSlots: { C: 3, BN: 0 } });
   workspace.roster = owned.map(member => ({ playerId: member.id, position: "active" }));
   workspace.context.endDate = date(5);
+  // Pinned inside the seeded week (TJ #171 opens on the current week): the schedule evidence is observed at the planning time.
+  workspace.context.asOf = "2026-10-05T12:00:00Z";
   workspace.intent.steps = [];
   await seedWorkspace(page, workspace);
   await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true,
@@ -1844,6 +1864,23 @@ async function openCompactControls(page: import("@playwright/test").Page) {
   await showScheduleView(page, "player");
   await openDisclosure(page, /^Date controls$/);
   await openDisclosure(page, /^Day capacity/);
+}
+/** TJ #171 opens on the current week; any other range stays available by hand (Workspace › Custom dates). */
+async function pickDatesByHand(page: import("@playwright/test").Page, from: string, through: string) {
+  await openSetupTab(page, "Workspace");
+  const custom = page.getByRole("button", { name: "Custom dates", exact: true });
+  if (await custom.getAttribute("aria-expanded") !== "true") await custom.click();
+  await page.getByLabel("Through", { exact: true }).fill(through);
+  await page.getByLabel("From", { exact: true }).fill(from);
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue(from);
+  await expect(page.getByLabel("Through", { exact: true })).toHaveValue(through);
+}
+/** Where a signed-out workspace is stored under its own dates (the current-workspace pointer is separate). */
+const savedDraftKey = (context: PlanningWorkspace["context"]) => `${workspaceStorageKey()}:context:${encodeURIComponent(workspaceContextKey(context))}`;
+const anonymousWorkspace = (page: import("@playwright/test").Page) => page.evaluate(() => localStorage.getItem("fhfh:rso:workspace:v1:anonymous"));
+const storedDraft = (page: import("@playwright/test").Page, key: string) => page.evaluate(key => localStorage.getItem(key), key);
+async function seedSavedDraft(page: import("@playwright/test").Page, workspace: PlanningWorkspace) {
+  await page.addInitScript(({ key, value }) => { if (!localStorage.getItem(key)) localStorage.setItem(key, value); }, { key: savedDraftKey(workspace.context), value: JSON.stringify(workspace) });
 }
 async function installCompactFixture(page: import("@playwright/test").Page, count: number, customize?: (fixture: ReturnType<typeof compactWorkspace>) => void) {
   const fixture = compactWorkspace(count);
@@ -2287,6 +2324,11 @@ test.extend({ timezoneId: "Pacific/Kiritimati" })("compact future and partial we
   fixture.workspace.context.timeZone = "America/Los_Angeles";
   await setPlanningTime(page, new Date("2026-10-05T12:00:00Z"));
   await seedWorkspace(page, fixture.workspace);
+  // The saved Oct 5-18 draft is also stored under its own dates; opening on the current week must not overwrite it.
+  // It protects one player so that picking its dates again visibly restores it.
+  const twoWeekDraft: PlanningWorkspace = { ...fixture.workspace, intent: { ...fixture.workspace.intent, protectedPlayerIds: [fixture.players[0].id] } };
+  await seedSavedDraft(page, twoWeekDraft);
+  const draftKey = savedDraftKey(twoWeekDraft.context), draft = JSON.stringify(twoWeekDraft);
   await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: {
     players: fixture.players, games: fixture.games, forecasts: [], evidence: {},
   } } }));
@@ -2294,37 +2336,47 @@ test.extend({ timezoneId: "Pacific/Kiritimati" })("compact future and partial we
   await openCompactControls(page);
   const slider = page.getByRole("slider", { name: "Selected planning day" });
   await expect(slider).toHaveAttribute("aria-valuetext", "Mon, Oct 5");
-  const savedBeforeRead = await page.evaluate(() => localStorage.getItem("fhfh:rso:workspace:v1:anonymous"));
+  // TJ #171: this open advances the saved Oct 5-18 range to the current planning week (Oct 5-11), so it re-saves once.
+  const savedBeforeRead = await anonymousWorkspace(page);
+  const opened = JSON.parse(savedBeforeRead!) as PlanningWorkspace;
+  expect(opened.context).toMatchObject({ startDate: "2026-10-05", endDate: "2026-10-11", timeZone: "America/Los_Angeles" });
+  expect(await storedDraft(page, draftKey)).toBe(draft);
+  // The re-save may move the dates, but context.asOf is evidence time (TJ #273): the retained roster evidence and the
+  // retained planning snapshot read it, so opening must not refresh it.
+  expect(opened.context.asOf, "opening on the current week must not refresh context.asOf").toBe(fixture.workspace.context.asOf);
   await setPlanningTime(page, new Date("2026-10-07T01:00:00Z"));
   await page.reload();
   await openCompactControls(page);
   await expect(slider).toHaveAttribute("aria-valuetext", "Tue, Oct 6");
+  // Stale data is not shown as current: the elapsed Monday is marked, and the read is as of the planning time.
   await expect(page.getByRole("button", { name: "Select Mon, Oct 5" }).locator("..")).toHaveClass(/elapsedDay/);
   await expect(page.getByRole("button", { name: "Select Tue, Oct 6" }).locator("..")).not.toHaveClass(/elapsedDay/);
   await expect(page.getByRole("button", { name: "Select Wed, Oct 7" }).locator("..")).not.toHaveClass(/elapsedDay/);
   await expect.poll(() => page.evaluate(() => (window as any).__currentReadContexts)).toContainEqual({
     asOf: "2026-10-07T01:00:00.000Z", manifestAsOf: "2026-10-07T01:00:00.000Z",
   });
-  expect(await page.evaluate(() => localStorage.getItem("fhfh:rso:workspace:v1:anonymous"))).toBe(savedBeforeRead);
-  expect(JSON.parse(savedBeforeRead!).context.asOf).toBe(fixture.workspace.context.asOf);
+  // Reopening the same week unchanged saves nothing, and the historical draft is still untouched.
+  expect(await anonymousWorkspace(page)).toBe(savedBeforeRead);
+  expect(await storedDraft(page, draftKey)).toBe(draft);
   await writeFile(test.info().outputPath("current-read-preservation.json"), JSON.stringify({
-    contexts: await page.evaluate(() => (window as any).__currentReadContexts), savedAsOf: JSON.parse(savedBeforeRead!).context.asOf,
+    contexts: await page.evaluate(() => (window as any).__currentReadContexts), savedAsOf: opened.context.asOf, seededAsOf: fixture.workspace.context.asOf,
   }, null, 2));
+  // The full two-week horizon stays available by hand; day and week navigation inside it saves nothing.
+  await pickDatesByHand(page, "2026-10-05", "2026-10-18");
+  await openCompactControls(page);
+  await expect.poll(async () => JSON.parse((await anonymousWorkspace(page))!).intent.protectedPlayerIds).toEqual(twoWeekDraft.intent.protectedPlayerIds);
   await page.getByRole("button", { name: "Select Thu, Oct 8" }).click();
   await expect(slider).toHaveAttribute("aria-valuetext", "Thu, Oct 8");
-  const stored = await page.evaluate(() => localStorage.getItem("fhfh:rso:workspace:v1:anonymous"));
+  const stored = await anonymousWorkspace(page);
+  expect(JSON.parse(stored!).context).toMatchObject({ startDate: "2026-10-05", endDate: "2026-10-18" });
   await page.getByRole("button", { name: "Next schedule week" }).click();
   await expect(slider).toHaveAttribute("aria-valuetext", "Thu, Oct 15");
   await expectDaySliderAligned(page);
   await page.getByRole("button", { name: "Previous schedule week" }).click();
   await expect(slider).toHaveAttribute("aria-valuetext", "Thu, Oct 8");
-  expect(await page.evaluate(() => localStorage.getItem("fhfh:rso:workspace:v1:anonymous"))).toBe(stored);
-  await page.evaluate(() => {
-    const workspace = JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!);
-    workspace.context.startDate = "2026-10-07"; workspace.context.endDate = "2026-10-11";
-    localStorage.setItem("fhfh:rso:workspace:v1:anonymous", JSON.stringify(workspace));
-  });
-  await page.reload();
+  expect(await anonymousWorkspace(page)).toBe(stored);
+  // A partial week picked by hand uses league dates: the days before it are outside the range.
+  await pickDatesByHand(page, "2026-10-07", "2026-10-11");
   await openCompactControls(page);
   await expect(slider).toHaveAttribute("aria-valuetext", "Wed, Oct 7");
   await expectDaySliderAligned(page);
@@ -2332,16 +2384,29 @@ test.extend({ timezoneId: "Pacific/Kiritimati" })("compact future and partial we
   await expect(page.getByRole("button", { name: "Select Tue, Oct 6" })).toBeDisabled();
 });
 
-test("compact initial future week defaults to Monday and preserves clipped horizons", async ({ page }, testInfo) => {
+test("compact opens on the current week and keeps future weeks and clipped horizons by hand", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const fixture = compactWorkspace(20);
   fixture.workspace.context.startDate = "2026-10-12";
   fixture.workspace.context.endDate = "2026-10-18";
   await setPlanningTime(page, new Date("2026-10-07T12:00:00Z"));
   await seedWorkspace(page, fixture.workspace);
+  // The saved future-week draft, stored under its own dates. It protects one player so a restore is visible.
+  const futureDraft: PlanningWorkspace = { ...fixture.workspace, intent: { ...fixture.workspace.intent, protectedPlayerIds: [fixture.players[0].id] } };
+  await seedSavedDraft(page, futureDraft);
+  const draftKey = savedDraftKey(futureDraft.context), draft = JSON.stringify(futureDraft);
   await page.goto("/roster-schedule-optimizer");
   await openCompactControls(page);
   const slider = page.getByRole("slider", { name: "Selected planning day" });
+  // TJ #171: opens on the current planning week (Oct 5-11), with the plan starting today.
+  await expect(slider).toHaveAttribute("aria-valuetext", "Wed, Oct 7");
+  await expect(page.getByRole("button", { name: "Select Mon, Oct 5" }).locator("..")).toHaveClass(/elapsedDay/);
+  expect(JSON.parse((await anonymousWorkspace(page))!).context).toMatchObject({ startDate: "2026-10-05", endDate: "2026-10-11" });
+  expect(await storedDraft(page, draftKey)).toBe(draft);
+  // Future-week selection stays available by hand and brings back that week's saved draft.
+  await pickDatesByHand(page, "2026-10-12", "2026-10-18");
+  await openCompactControls(page);
+  await expect.poll(async () => JSON.parse((await anonymousWorkspace(page))!).intent.protectedPlayerIds).toEqual(futureDraft.intent.protectedPlayerIds);
   await expect(slider).toHaveAttribute("aria-valuetext", "Mon, Oct 12");
   await expect(slider).toHaveAttribute("min", "0");
   await expect(slider).toHaveAttribute("max", "6");
@@ -2355,13 +2420,11 @@ test("compact initial future week defaults to Monday and preserves clipped horiz
   await expectDesktopFrameVisible(page);
   await expectDaySliderAligned(page);
   await page.screenshot({ path: testInfo.outputPath("future-initial-monday.png") });
-  await page.evaluate(() => {
-    const workspace = JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!);
-    workspace.context.startDate = "2026-10-14";
-    workspace.context.endDate = "2026-10-20";
-    localStorage.setItem("fhfh:rso:workspace:v1:anonymous", JSON.stringify(workspace));
-  });
+  // Reopening moves back to the current week; a clipped future range picked by hand starts on its first day.
   await page.reload();
+  await openCompactControls(page);
+  await expect(slider).toHaveAttribute("aria-valuetext", "Wed, Oct 7");
+  await pickDatesByHand(page, "2026-10-14", "2026-10-20");
   await openCompactControls(page);
   await expect(slider).toHaveAttribute("aria-valuetext", "Wed, Oct 14");
   await expect(page.getByRole("button", { name: "Select Mon, Oct 12" })).toBeDisabled();
@@ -2370,7 +2433,8 @@ test("compact initial future week defaults to Monday and preserves clipped horiz
   await expect(page.getByRole("button", { name: "Select Tue, Oct 13" })).toHaveAccessibleDescription(/Disabled dates are outside selected range/);
   await expect(page.getByText(/Disabled dates are outside selected range\./)).toBeVisible();
   await expectDesktopFrameVisible(page);
-  const stored = await page.evaluate(() => localStorage.getItem("fhfh:rso:workspace:v1:anonymous"));
+  const stored = await anonymousWorkspace(page);
+  expect(JSON.parse(stored!).context).toMatchObject({ startDate: "2026-10-14", endDate: "2026-10-20" });
   await page.getByRole("button", { name: "Next schedule week" }).click();
   await expect(slider).toHaveAttribute("aria-valuetext", "Mon, Oct 19");
   await expect(page.getByRole("button", { name: "Next schedule week" })).toBeDisabled();
@@ -2378,14 +2442,26 @@ test("compact initial future week defaults to Monday and preserves clipped horiz
   await expect(page.getByText(/Disabled dates are outside selected range\./)).toBeVisible();
   await page.getByRole("button", { name: "Previous schedule week" }).click();
   await expect(slider).toHaveAttribute("aria-valuetext", "Wed, Oct 14");
-  expect(await page.evaluate(() => localStorage.getItem("fhfh:rso:workspace:v1:anonymous"))).toBe(stored);
+  expect(await anonymousWorkspace(page)).toBe(stored);
   await page.getByRole("button", { name: "Select Sun, Oct 18" }).click();
-  await page.reload();
-  await openCompactControls(page);
   await expect(slider).toHaveAttribute("aria-valuetext", "Sun, Oct 18");
-  expect(await page.evaluate(() => localStorage.getItem("fhfh:rso:workspace:v1:anonymous"))).toBe(stored);
+  // A selected day is a view preference, not a workspace change.
+  expect(await anonymousWorkspace(page)).toBe(stored);
+  // context.asOf is evidence time (TJ #273): reopening and picking a saved range again must bring that draft back exactly.
+  const reopenClippedRange = async () => {
+    await openCompactControls(page);
+    await expect(slider).toHaveAttribute("aria-valuetext", "Wed, Oct 7");
+    await pickDatesByHand(page, "2026-10-14", "2026-10-20");
+    await openCompactControls(page);
+  };
+  await page.reload();
+  await reopenClippedRange();
+  // The clipped range's selected day comes back with the range.
+  await expect(slider).toHaveAttribute("aria-valuetext", "Sun, Oct 18");
+  expect(await anonymousWorkspace(page)).toBe(stored);
   await page.screenshot({ path: testInfo.outputPath("partial-future-resumed-sunday.png") });
   const preferenceKey = await page.evaluate(() => Object.keys(localStorage).find(key => key.startsWith("fhfh:rso:view-date:v1:") && localStorage.getItem(key) === "2026-10-18")!);
+  expect(preferenceKey).toBeTruthy();
   const switchFixtureWorkspace = async (value: string, marker: string) => {
     await page.addInitScript(({ value, marker }) => {
       if (sessionStorage.getItem(marker)) return;
@@ -2393,23 +2469,25 @@ test("compact initial future week defaults to Monday and preserves clipped horiz
       sessionStorage.setItem(marker, "applied");
     }, { value, marker });
     await page.reload();
-  await openCompactControls(page);
+    await reopenClippedRange();
   };
   const other = JSON.parse(stored!);
   other.context.teamId = "other-manual-team";
   await switchFixtureWorkspace(JSON.stringify(other), "fixture-date-context-b");
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!).context.teamId)).toBe("other-manual-team");
+  await expect.poll(async () => JSON.parse((await anonymousWorkspace(page))!).context.teamId).toBe("other-manual-team");
   await expect(slider).toHaveAttribute("aria-valuetext", "Wed, Oct 14");
   await switchFixtureWorkspace(stored!, "fixture-date-context-a");
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!).context)).toEqual(JSON.parse(stored!).context);
+  await expect.poll(async () => JSON.parse((await anonymousWorkspace(page))!).context).toEqual(JSON.parse(stored!).context);
   await expect(slider).toHaveAttribute("aria-valuetext", "Sun, Oct 18");
   for (const value of ["not-a-date", "2026-10-21"]) {
     await page.evaluate(({ key, value }) => localStorage.setItem(key, value), { key: preferenceKey, value });
     await page.reload();
-  await openCompactControls(page);
+    await reopenClippedRange();
     await expect(slider).toHaveAttribute("aria-valuetext", "Wed, Oct 14");
-    expect(await page.evaluate(() => localStorage.getItem("fhfh:rso:workspace:v1:anonymous"))).toBe(stored);
+    expect(await anonymousWorkspace(page)).toBe(stored);
   }
+  // The saved Oct 12-18 draft is still stored under its own dates.
+  expect(JSON.parse((await storedDraft(page, draftKey))!).intent.protectedPlayerIds).toEqual(futureDraft.intent.protectedPlayerIds);
 });
 
 test("compact vacancies and non-playing holds survive day changes and Bench collapse", async ({ page }, testInfo) => {
