@@ -379,6 +379,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "RSO names a held FORGE edition at once (the held state and its time in planningTypes and the strict planning transport), instead of when its last good edition turns 30 h old. The exact release verifier cleared all 246 producer modules.",
   },
+  {
+    closureSha256: "25dfb8f847275f0430cc70196021b624885b0f41d6efdc333a099aeda0fc9ff1",
+    commit: "4af90ffb36a32fce5c1ce16938a5690ed038e7ed",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/4af90ffb36a32fce5c1ce16938a5690ed038e7ed.json",
+    receiptSha256: "e466acb078c180ac82a4c9234e6720c6edbee73ebea13602654cf18db292b5aa",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "RSO's FORGE edition states add pending, failed and unknown (planningTypes and the strict planning transport), so a failed or late failed-run read claims neither held nor current. The exact release verifier cleared all 246 producer modules.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
