@@ -156,7 +156,10 @@ it("keeps cached Yahoo positions out of later generations' schedule fallback", a
     { publicContext: true, yahooEligibility, refreshKey }), { initialProps: { refreshKey: "initial" } });
   await act(async () => MockWorker.instances[0].onmessage?.({ data: { result: plan, displaySnapshot: displayed, data: {} } }));
   rerender({ refreshKey: "manual" });
-  expect(MockWorker.instances[1].postMessage.mock.calls[0][0].snapshot).toBe(retainedSnapshot);
+  // The run captures its inputs on entry: the worker gets an equal copy, never the caller's object.
+  const posted = MockWorker.instances[1].postMessage.mock.calls[0][0].snapshot;
+  expect(posted).not.toBe(retainedSnapshot);
+  expect(posted).toStrictEqual(retainedSnapshot);
 });
 
 it("keeps the same-scope projection pool through edits, discards queued computations and refuses expired moves", async () => {

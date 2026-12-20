@@ -15,6 +15,7 @@ function createPlanningWorker() {
 }
 
 type Execution = { promise: Promise<RosterPlanningExecution>; users: number; cancel: () => void };
+const obsolete = () => new DOMException("Obsolete planning generation", "AbortError");
 const generations = new WeakMap<PlanningSnapshot, Map<string, Execution>>();
 
 /** Gives the mounted workspace one realm-local reader and independent, cancellable computations. */
@@ -115,16 +116,18 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
       .every(field => previousView.context[field] === snapshot.context[field]);
     // Retain schedule capacity across a failed subsequent read. This carries no
     // forecast authority; the adapter replaces/clears the whole numeric graph.
-    const input = options.publicContext && sameRange ? { ...snapshot,
+    // Capture the inputs once, on entry, including nested rows: later in-place edits to the caller's objects never
+    // reach this run or its delivered view. The run stays bound to the caller's snapshot (its input revision).
+    const input = structuredClone(options.publicContext && sameRange ? { ...snapshot,
       players: [...new Map([...previousView!.players, ...snapshot.players].map(row => [row.id, row])).values()],
-      games: previousView!.games, evidence: { ...previousView!.evidence, ...snapshot.evidence } } : snapshot;
+      games: previousView!.games, evidence: { ...previousView!.evidence, ...snapshot.evidence } } : snapshot);
     const controller = new AbortController();
     const broker = !session && input.context?.provider === "yahoo" && options.yahooPrincipalId && options.allowRead !== false
       ? yahooPlanningReadBroker(input.context, options.yahooPrincipalId, controller) : null;
     let worker: Worker | null = null;
     controller.signal.addEventListener("abort", () => { worker?.terminate(); worker = null; }, { once: true });
     // The session's reader provides the entire forecast graph. Repeated jobs send only planning inputs.
-    const promise = session?.run(capacityPlanningSnapshot(input), intent, options, ids, controller.signal) ?? new Promise<RosterPlanningExecution>((resolve, reject) => {
+    const computed = session?.run(capacityPlanningSnapshot(input), intent, options, ids, controller.signal) ?? new Promise<RosterPlanningExecution>((resolve, reject) => {
       if (typeof Worker !== "undefined") {
         try {
           worker = createPlanningWorker();
@@ -142,13 +145,22 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
           .then(resolve, reject).finally(() => broker?.close());
       }
     });
+    // A run released while still pending rejects at once, whichever path computes it; a late fallback result is dropped.
+    const promise = new Promise<RosterPlanningExecution>((resolve, reject) => {
+      controller.signal.addEventListener("abort", () => reject(obsolete()), { once: true });
+      computed.then(value => controller.signal.aborted ? reject(obsolete()) : resolve(value), reject);
+    });
+    promise.catch(() => {}); // each consumer handles its own rejection; an unobserved released run is not an error
     execution = { promise, users: 0, cancel: () => { controller.abort(); broker?.close(); worker?.terminate(); worker = null; } };
     entries.set(key, execution);
   }
   execution.users++;
   const current = execution;
   let released = false;
-  return { promise: current.promise, release: () => {
+  return { promise: current.promise,
+    /** False once released: publish a delivery only while its request is still the current one. */
+    isCurrent: () => !released,
+    release: () => {
     if (released) return; released = true;
     if (--current.users === 0) { current.cancel(); entries.delete(key); }
   } };
