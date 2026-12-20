@@ -383,7 +383,7 @@ export default function StartChartPage() {
   const [ownershipMax, setOwnershipMax] = useState(100);
   const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
   const [selectedTeam, setSelectedTeam] = useState<string | null>(null);
-  const [scoring, setScoring] = useState<BoardScoringRequest>(() => parseBoardScoringRequest({}));
+  const [selectedScoring, setScoring] = useState<BoardScoringRequest>(() => parseBoardScoringRequest({}));
   const [scoringTouched, setScoringTouched] = useState(false);
   const [expectationBasis, setExpectationBasis] = useState<StartChartExpectationBasis | null>(null);
   const selectedCategoryRef = useRef<string | null>(null);
@@ -454,6 +454,8 @@ export default function StartChartPage() {
     return () => window.clearTimeout(timer);
   }, [sourceExpiresAt, expiryClock]);
   const forecastsExpired = Number.isFinite(sourceExpiresAt) && sourceExpiresAt <= Date.now();
+  const scoring = !scoringTouched && publishedData?.contractVersion === 2 && publishedData.scoringProfile
+    ? publishedData.scoringProfile : selectedScoring;
   const data = useMemo(() => {
     if (publishedData && forecastsExpired) return { ...publishedData, players: [],
       games: publishedData.games.map(game => ({ ...game, homeGoalies: [], awayGoalies: [] })) };
@@ -521,7 +523,7 @@ export default function StartChartPage() {
 
   useEffect(() => {
     setPositionLimits({ C: INITIAL_POSITION_LIMIT, LW: INITIAL_POSITION_LIMIT, RW: INITIAL_POSITION_LIMIT, D: INITIAL_POSITION_LIMIT, G: INITIAL_POSITION_LIMIT });
-  }, [date, search, ownershipMax, selectedGameId, selectedTeam, scoring]);
+  }, [date, search, ownershipMax, selectedGameId, selectedTeam, selectedScoring]);
 
   const gamesById = useMemo(
     () => new Map((data?.games ?? []).map((game) => [game.id, game] as const)),

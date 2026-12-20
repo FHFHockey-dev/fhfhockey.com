@@ -765,6 +765,43 @@ describe("StartChartPage", () => {
     expect(rows().map(row => row.querySelector('[class*="playerRank"]')?.textContent)).toEqual(["—", "—", "—"]);
   });
 
+  it("uses supplied V2 scoring until a manual choice and keeps expanded rows on refresh", () => {
+    const slate = () => normalizeStartChartResponse({ ...buildApiData(), contractVersion: 2,
+      scoringProfile: { profile: { skater: { SHOTS_ON_GOAL: 10 } } },
+      players: Array.from({ length: 6 }, (_, index) => player({
+        player_id: index + 1, row_key: `center:${index}`, name: `Center ${index + 1}`,
+        proj_shots: 6 - index, proj_goals: index,
+      })),
+    });
+    swrState.data = slate();
+    const view = render(<StartChartPage />);
+    const first = () => document.querySelector("#start-chart-panel-C ol > li")!;
+    expect(first().textContent).toContain("Center 1");
+    expect(first().querySelector('[class*="primaryProjection"] strong')?.textContent).toBe("60.00");
+    fireEvent.click(screen.getByRole("button", { name: "View all C (6)" }));
+    swrState.data = slate();
+    view.rerender(<StartChartPage />);
+    expect(screen.getByText("Center 6")).toBeTruthy();
+
+    const form = screen.getByRole("button", { name: "Apply scoring" }).closest("form")!;
+    for (const input of form.querySelectorAll<HTMLInputElement>('input[name^="skater."]')) {
+      fireEvent.change(input, { target: { value: input.name === "skater.GOALS" ? "1" : "0" } });
+    }
+    fireEvent.submit(form);
+    swrState.data = slate();
+    view.rerender(<StartChartPage />);
+    expect(first().textContent).toContain("Center 6");
+    expect(first().querySelector('[class*="primaryProjection"] strong')?.textContent).toBe("5.00");
+  });
+
+  it("uses default V2 scoring when a supplied profile fails validation", () => {
+    swrState.data = normalizeStartChartResponse({ ...buildApiData(), contractVersion: 2,
+      scoringProfile: { profile: { skater: { GOALS: 101 } } }, players: [player()],
+    });
+    render(<StartChartPage />);
+    expect(document.querySelector('#start-chart-panel-C [class*="primaryProjection"] strong')?.textContent).toBe("4.22");
+  });
+
   it("re-scores custom points and ascending goalie categories without changing forecast inputs", () => {
     const forecast = (stats: Record<string, number>) => ({ conditioning: "unconditional", participationProbability: 0.5,
       probabilityStatus: "uncalibrated_model", expected: stats, conditional: null,
