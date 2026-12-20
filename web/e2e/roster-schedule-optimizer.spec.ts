@@ -1186,6 +1186,22 @@ test("points goalie coverage survives worker reload and benches harmful starts o
   expect(errors).toEqual([]);
 });
 
+// Since the 2026-12-19 Superstyle pass the workspace view lives in the URL (?view=…), so a reload keeps Matchup open and the
+// shared view toggle offers the way back to Candidates. Fails if Matchup is not open, not visible, or cannot be reopened.
+async function expectMatchupKeptAcrossReload(page: import("@playwright/test").Page) {
+  const matchup = page.getByRole("region", { name: "Matchup" });
+  const toggle = page.getByRole("group", { name: "Workspace actions" }).getByRole("button", { name: /^(Matchup|Candidates)$/ });
+  await expect(page).toHaveURL(/[?&]view=matchup(&|$)/);
+  await expect(matchup).toBeVisible();
+  await expect(toggle).toHaveText("Candidates");
+  await toggle.click();
+  await expect(toggle).toHaveText("Matchup");
+  await expect(matchup).toBeHidden();
+  await toggle.click();
+  await expect(toggle).toHaveText("Candidates");
+  await expect(matchup).toBeVisible();
+}
+
 for (const mode of ["manual", "connected"] as const) {
 test(`unapproved retained inputs stay denied across worker reload, account save and borrowed-participation expiry (${mode})`, async ({ page }, testInfo) => {
   await page.route("**/*", route => ["127.0.0.1", "localhost"].includes(new URL(route.request().url()).hostname)
@@ -1329,7 +1345,7 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
   await openPlanDetails(page);
   await expectQualityReadiness(page, false);
   await expect(projected).toContainText("—");
-  await page.getByRole("button", { name: "Matchup", exact: true }).click();
+  await expectMatchupKeptAcrossReload(page);
   await sources.locator("summary").click();
   await expect(sources).toContainText("Alpha Center · game 30 · ASSISTS");
   await expect(sources).toContainText("Unavailable");
@@ -1350,7 +1366,7 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
   await page.reload();
   await openPlanDetails(page);
   await expect(projected.locator("strong")).toHaveText("—");
-  await page.getByRole("button", { name: "Matchup", exact: true }).click();
+  await expectMatchupKeptAcrossReload(page);
   await sources.locator("summary").click();
   await expect(sources).toContainText("Unavailable");
   await expectSourceTimes(true);
@@ -1373,12 +1389,32 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
   await openPlanDetails(page);
   await expectQualityReadiness(page, false);
   await expect(projected).toContainText("—");
-  await page.getByRole("button", { name: "Matchup", exact: true }).click();
+  await expectMatchupKeptAcrossReload(page);
   await expect(page.getByText(/Can't test this yet/)).toBeVisible();
   await expect(page.locator("[data-nextjs-dialog]")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 }
+test("390 px: Matchup stays open across a reload, its tab stays current and on screen, and Roster → Matchup works", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/roster-schedule-optimizer");
+  await expect(page.getByRole("region", { name: "Week" })).toBeVisible();
+  const views = page.getByRole("navigation", { name: "Workspace views" });
+  const matchupTab = views.getByRole("button", { name: "Matchup", exact: true });
+  const matchup = page.getByRole("region", { name: "Matchup" });
+  await matchupTab.click();
+  await expect(matchup).toBeVisible();
+  await page.reload();
+  await expect(page).toHaveURL(/[?&]view=matchup(&|$)/);
+  await expect(matchup).toBeVisible();
+  await expect(matchupTab).toHaveAttribute("aria-current", "page");
+  await expect(matchupTab).toBeInViewport({ ratio: 1 });
+  await views.getByRole("button", { name: "Roster", exact: true }).click();
+  await expect(matchup).toBeHidden();
+  await matchupTab.click();
+  await expect(matchup).toBeVisible();
+  await expect(matchupTab).toHaveAttribute("aria-current", "page");
+});
 test("candidate feedback views preserve eligibility, availability and planned-add semantics", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.route("**/*", route => ["127.0.0.1", "localhost"].includes(new URL(route.request().url()).hostname)
@@ -1857,9 +1893,25 @@ async function measureDaySliderAlignment(page: import("@playwright/test").Page) 
   return Math.abs(thumbCenter - headerCenter);
 }
 
+async function summaryCellBorders(page: import("@playwright/test").Page) {
+  return page.getByRole("region", { name: "Plan summary" }).locator("article").evaluateAll(nodes => nodes.map(node => ({
+    width: getComputedStyle(node).borderLeftWidth, style: getComputedStyle(node).borderLeftStyle,
+    topLeftRadius: getComputedStyle(node).borderTopLeftRadius, bottomLeftRadius: getComputedStyle(node).borderBottomLeftRadius,
+    band: getComputedStyle(node).borderLeftColor, outlineColors: [getComputedStyle(node).borderTopColor, getComputedStyle(node).borderRightColor, getComputedStyle(node).borderBottomColor],
+    outlineWidths: [getComputedStyle(node).borderTopWidth, getComputedStyle(node).borderRightWidth, getComputedStyle(node).borderBottomWidth],
+    accentWidth: getComputedStyle(node, "::before").width, accentColor: getComputedStyle(node, "::before").backgroundColor,
+    accentDisplay: getComputedStyle(node, "::before").display,
+    before: getComputedStyle(node, "::before").content, after: getComputedStyle(node, "::after").content,
+  })));
+}
+
 for (const count of [19, 20, 29]) test(`compact layout accounts for ${count} slots with a maximum of 20 slot rows and internal labels`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await installCompactFixture(page, count);
+  // Planner Setup opens by default above 1100 px (Superstyle 2026-12-19; TJ #264).
+  const setupToggle = page.locator('button[aria-controls="rso-setup-body"]:visible');
+  await expect(setupToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("#rso-setup-body")).toBeVisible();
   await expectDaySliderAligned(page);
   const table = page.getByRole("table", { name: "Individual player weekly schedule" });
   await expect(table.locator('tr[data-player-id]')).toHaveCount(count);
@@ -1925,22 +1977,17 @@ for (const count of [19, 20, 29]) test(`compact layout accounts for ${count} slo
   for (const label of ["Active games", "Bench games", "Projected points"]) {
     await expect(page.getByRole("region", { name: "Plan summary" }).getByText(label, { exact: true })).toBeVisible();
   }
-  const articleBorders = await page.getByRole("region", { name: "Plan summary" }).locator("article").evaluateAll(nodes => nodes.map(node => ({
-    width: getComputedStyle(node).borderLeftWidth, style: getComputedStyle(node).borderLeftStyle,
-    topLeftRadius: getComputedStyle(node).borderTopLeftRadius, bottomLeftRadius: getComputedStyle(node).borderBottomLeftRadius,
-    band: getComputedStyle(node).borderLeftColor, outlineColors: [getComputedStyle(node).borderTopColor, getComputedStyle(node).borderRightColor, getComputedStyle(node).borderBottomColor],
-    outlineWidths: [getComputedStyle(node).borderTopWidth, getComputedStyle(node).borderRightWidth, getComputedStyle(node).borderBottomWidth],
-    accentWidth: getComputedStyle(node, "::before").width, accentColor: getComputedStyle(node, "::before").backgroundColor,
-    before: getComputedStyle(node, "::before").content, after: getComputedStyle(node, "::after").content,
-  })));
+  // Above 1100 px the plan summary sits in the title bar as flat cells divided by hairlines (Superstyle 2026-12-19);
+  // at 1100 px and below it keeps the summary row's outlined tiles. Both contracts are asserted.
+  const titleBarCells = await summaryCellBorders(page);
   // Active, Bench and Projected (the pinned contract), plus Drop candidate and Opponent since the full-width summary bar (TJ 2026-12-06).
-  expect(articleBorders).toHaveLength(5);
-  for (const border of articleBorders) {
-    expect(border.width).toBe("1px"); expect(border.style).toBe("solid"); expect(border.topLeftRadius).toBe("10px"); expect(border.bottomLeftRadius).toBe("10px");
-    expect(border.outlineColors).toEqual([border.band, border.band, border.band]); expect(border.outlineWidths).toEqual(["1px", "1px", "1px"]);
-    expect(border.before).toBe('""'); expect(border.accentWidth).toBe("4px");
-    expect(border.accentColor).not.toBe("rgba(0, 0, 0, 0)"); expect(border.after).toBe("none");
-  }
+  expect(titleBarCells).toHaveLength(5);
+  titleBarCells.forEach((cell, index) => {
+    expect(cell.width).toBe(index === 0 ? "0px" : "1px"); expect(cell.style).toBe(index === 0 ? "none" : "solid");
+    expect(cell.topLeftRadius).toBe("0px"); expect(cell.bottomLeftRadius).toBe("0px");
+    expect(cell.outlineWidths).toEqual(["0px", "0px", "0px"]);
+    expect(cell.accentDisplay).toBe("none"); expect(cell.after).toBe("none");
+  });
   await writeFile(testInfo.outputPath(`compact-${count}-metrics.json`), JSON.stringify(metrics, null, 2));
   for (const height of metrics.rowHeights) { expect(height).toBeGreaterThanOrEqual(28); expect(height).toBeLessThanOrEqual(48); }
   expect(metrics.visibleRows).toBeLessThanOrEqual(20);
@@ -2002,6 +2049,10 @@ for (const count of [19, 20, 29]) test(`compact layout accounts for ${count} slo
     // The open team schedules strip takes its height from the panels (TJ 2026-12-08); collapsed, all 20 rows fit.
     const strip = page.getByRole("button", { name: /^Top 5 team schedules/ });
     if (await strip.count() && await strip.getAttribute("aria-expanded") === "true") await strip.click();
+    // Planner Setup is open by default on desktop; collapsed, all 20 rows fit at 1920×1080 (TJ #264).
+    if (await setupToggle.getAttribute("aria-expanded") === "true") await setupToggle.click();
+    await expect(setupToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#rso-setup-body")).toBeHidden();
     expect(await table.locator('[data-player-id]').evaluateAll(rows => rows.every(row => {
       const box = row.getBoundingClientRect(), parent = row.closest("table")!.parentElement!.getBoundingClientRect();
       return box.top >= parent.top && box.bottom <= parent.bottom;
@@ -2030,6 +2081,17 @@ for (const count of [19, 20, 29]) test(`compact layout accounts for ${count} slo
     focusedStates.push(state);
   }
   await writeFile(testInfo.outputPath(`compact-${count}-focused-states.json`), JSON.stringify(focusedStates, null, 2));
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await expect(page.getByRole("region", { name: "Plan summary" }).locator("article").first()).toBeVisible();
+  const summaryTiles = await summaryCellBorders(page);
+  expect(summaryTiles).toHaveLength(5);
+  for (const tile of summaryTiles) {
+    expect(tile.width).toBe("1px"); expect(tile.style).toBe("solid"); expect(tile.topLeftRadius).toBe("10px"); expect(tile.bottomLeftRadius).toBe("10px");
+    expect(tile.outlineColors).toEqual([tile.band, tile.band, tile.band]); expect(tile.outlineWidths).toEqual(["1px", "1px", "1px"]);
+    expect(tile.before).toBe('""'); expect(tile.accentWidth).toBe("4px");
+    expect(tile.accentColor).not.toBe("rgba(0, 0, 0, 0)"); expect(tile.after).toBe("none");
+  }
+  await page.getByRole("region", { name: "Plan summary" }).locator("article").first().screenshot({ path: testInfo.outputPath("compact-article-border-1100.png") });
 });
 
 test("compact day and bench controls preserve saved intent and keyboard selection", async ({ page }, testInfo) => {
