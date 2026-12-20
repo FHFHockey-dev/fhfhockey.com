@@ -117,3 +117,52 @@
 .key i, .phoneKey i { flex: none; width: 12px; height: 12px; border-radius: 2px; background: color-mix(in srgb, #{v.$success-color} 24%, transparent); box-shadow: inset 0 0 0 1px v.$success-color; }
 .context .phoneKey { margin: 0 v.$space-sm v.$space-xs; }
 @media (min-width: 1101px) { .context .phoneKey { display: none; } }
+// Superstyle 2026-12-19 (TJ: more height for the panels): slimmer desktop rows, 24px instead of 32px, so the band
+// with Planner setup beside it ends near 156px. Logos and labels keep their size class; only the boxes tighten.
+@media (min-width: 1101px) {
+  .cards article { padding-block: v.$space-xxs; }
+  .days b { min-height: 20px; }
+  .days .opponentLogo { width: 18px; height: 18px; }
+  .dayHeads { min-height: 20px; }
+  .context[data-open="true"] .cards { padding-block: 0 v.$space-xs; }
+}
+// TJ 2026-12-19: the open desktop strip loses its collapse arrow (it is always open there) and its header shrinks to a
+// slim weekday line; the off-night key and the info glyph share that line's right end. Rows tighten to about 21px.
+@media (min-width: 1101px) {
+  .context .contextToggle { display: none; }
+  .context[data-open="true"] .contextToolbar { top: 1px; right: v.$space-sm; }
+  .context[data-open="true"] .contextToolbar button { position: relative; width: v.$control-checkbox-size; height: v.$control-checkbox-size; min-height: 0; }
+  .context[data-open="true"] .contextToolbar button::after { content: ""; position: absolute; inset: -3px; }
+  .dayHeads { min-height: 18px; }
+  .dayHeads small { font-size: s.$text-micro; line-height: 12px; }
+  .dayHeads .key { padding-right: v.$space-lg; font-size: s.$text-micro; line-height: 12px; }
+  .dayHeads .key i { width: 10px; height: 10px; }
+  .cards article { padding-block: 1px; }
+  .days b { min-height: 19px; }
+  .days .opponentLogo { width: v.$space-md; height: v.$space-md; }
+  .teamBand strong { font-size: s.$text-xs; line-height: 1; }
+}
+@media (min-width: 1101px) {
+  // The score figure set the row height (its 24px line box); one tight line keeps each row at the day box's height.
+  .teamMetrics :is(small, b), .teamMetrics .weekScore b { line-height: 18px; }
+  .teamBand { min-height: 19px; }
+}
+// The open desktop label is the band's tallest item, so it shortens to "Top 5 schedules" at the micro size; "team" and
+// the dates stay in the heading's accessible name (the weekday columns and the week row already show the dates).
+.titleTeam { display: inline; }
+@media (min-width: 1101px) {
+  .context[data-open="true"] .contextTitle { padding: v.$space-xs v.$space-xxs; font-size: s.$text-micro; letter-spacing: v.$mobile-letter-spacing-wide; }
+  .context[data-open="true"] .contextTitle :is(.titleTeam, .titleDates) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+// TJ 2026-12-19: Score / GP / OFF head their columns once; the off-night key moves to the team column's head.
+@media (min-width: 1101px) {
+  .dayHeads, .cards article { grid-template-columns: 64px minmax(0, 1fr) 180px; }
+  .dayHeads .key { padding-right: 0; }
+  .metricHeads { display: grid; grid-template-columns: 88px 40px 40px; gap: 0 v.$space-xs-plus; }
+  .metricHeads small { text-align: center; }
+  .teamMetrics > span { justify-content: center; }
+  .teamMetrics > span small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@media (max-width: 1100px) { .metricHeads { display: none; } }
+// The ⓘ button sits at the header's right edge: rows and header leave its width so OFF never sits under it.
+@media (min-width: 1101px) { .dayHeads, .cards article { padding-right: v.$space-lg; } }

@@ -32,9 +32,9 @@ describe("planning input readiness", () => {
       .find(issue => issue.id === "budget")?.message;
     const snapshot = fixture();
     snapshot.rules.periods = [{ ...snapshot.rules.periods[0], remaining: null, source: "manager" }];
-    expect(message(snapshot)).toBe("Enter Adds left for the planning period.");
+    expect(message(snapshot)).toBe("Enter how many adds you have left this week.");
     snapshot.rules.acquisitionCost = null;
-    expect(message(snapshot)).toBe("Enter the acquisition cost and remaining allowance for the planning period.");
+    expect(message(snapshot)).toBe("Enter adds used per pickup and how many adds you have left this week.");
     snapshot.rules.periods[0].remaining = 3;
     expect(message(snapshot)).toBe("Enter Adds used per pickup.");
     snapshot.rules.acquisitionCost = 1;
@@ -49,9 +49,9 @@ describe("planning input readiness", () => {
       expect(withoutSupersededWeekEntries(overrides, supplemented.superseded)).toBe(overrides);
       return planningInputIssues(supplemented.snapshot, { ...overrides, timeZone: "UTC" }, { acquisitions: true }).find(issue => issue.id === "budget")?.message;
     };
-    expect(budget({})).toBe("Enter the acquisition cost and remaining allowance for the planning period.");
+    expect(budget({})).toBe("Enter adds used per pickup and how many adds you have left this week.");
     const chosen: ManagerRuleOverrides = { acquisitionTiming: "same_day", acquisitionCost: 1 };
-    expect(budget(chosen)).toBe("Enter Adds left for the planning period.");
+    expect(budget(chosen)).toBe("Enter how many adds you have left this week.");
     expect(budget({ ...chosen, periods: [{ id: "Period 1", start: "2026-11-09T00:00:00Z", end: "2026-11-16T00:00:00Z", remaining: 3, source: "manager" }] })).toBeUndefined();
   });
   it("keeps filled add rules for the same week on the next visit, and asks only for Adds left in a new week", () => {
@@ -69,7 +69,7 @@ describe("planning input readiness", () => {
     expect(budget(reopened)).toBeUndefined();
     const nextWeek = moveToPlanningRange(workspace, { startDate: "2026-11-16", endDate: "2026-11-22" });
     expect(nextWeek.managerRuleOverrides).toMatchObject({ acquisitionTiming: "same_day", acquisitionCost: 1 });
-    expect(budget(nextWeek)).toBe("Enter Adds left for the planning period.");
+    expect(budget(nextWeek)).toBe("Enter how many adds you have left this week.");
   });
   it("needs no add-rule answers when Yahoo reports this week's adds left", () => {
     const yahoo = fixture();
@@ -92,12 +92,12 @@ describe("planning input readiness", () => {
     reopened.rules.rosterSlots.C += 1;
     expect(ids(reopened, saved)).toEqual(["lineup"]);
   });
-  it("asks again when the relevant league day boundary changes", () => {
+  // TJ 2026-12-19: a Yahoo league plans in the browser's time zone without asking, whatever zone it holds.
+  it("never asks a Yahoo league to confirm its day boundary", () => {
     const snapshot = fixture();
-    expect(ids(snapshot)).toEqual(["timezone"]);
-    expect(ids(snapshot, { timeZone: "UTC" })).toEqual([]);
+    expect(ids(snapshot)).toEqual([]);
     snapshot.context.timeZone = "America/New_York";
-    expect(ids(snapshot, { timeZone: "UTC" })).toEqual(["timezone"]);
+    expect(ids(snapshot, { timeZone: "UTC" })).toEqual([]);
   });
   it("scopes add-timing confirmation to the inferred value and reuses existing exact-note answers", () => {
     const snapshot = fixture();

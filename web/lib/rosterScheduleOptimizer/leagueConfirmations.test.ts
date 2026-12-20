@@ -81,6 +81,9 @@ describe("per-league confirmations (F-25)", () => {
     expect(readLeagueConfirmations(storage, key)).toEqual(leagueConfirmationsFrom(confirmed));
     storage.setItem(key!, JSON.stringify({ version: 1, confirmedRuleNotes: ["ok", 4], timeZone: 7, acquisitionTiming: "later", goalieCounts: "starts", goaliePenalty: "huge" }));
     expect(readLeagueConfirmations(storage, key)).toEqual({ version: 1, confirmedRuleNotes: ["ok"], goalieCounts: "starts" });
+    storage.setItem(key!, JSON.stringify({ version: 1, confirmedRuleNotes: [], goaliePenalty: "lose_goalie_points" }));
+    expect(readLeagueConfirmations(storage, key)).toEqual({ version: 1, confirmedRuleNotes: [], goaliePenalty: "lose_goalie_points" });
+    expect(leagueConfirmationItems({ goalieMinimum: { penalty: "lose_goalie_points" } }).map(item => item.label)).toContain("Goalie minimum penalty: lose all goalie points");
     storage.setItem(key!, "{not json");
     expect(readLeagueConfirmations(storage, key)).toBeNull();
     writeLeagueConfirmations(storage, key, { version: 1, confirmedRuleNotes: [] });

@@ -188,7 +188,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
           // Game days get the box; an off day is its weekday alone and an unknown day reads "?" (TJ 2026-12-06). A game's
           // points line shows only when a number is known, so an unprojected week keeps one-line cells.
           const pointsKnown = ({ expected, ifDresses, ifStarts }: GameForecastPoints) => [expected, ifDresses, ifStarts].some(value => typeof value === "number" && Number.isFinite(value));
-          return <span key={date} data-game={dayGames.length > 0 || undefined} aria-label={`${date}: ${dayGames.length ? dayGames.map(game => `${game.home ? "vs" : "at"} ${game.opponent}`).join(", ") : unknown ? "Schedule unknown" : "No game"}`}>
+          return <span key={date} data-game={dayGames.length > 0 || undefined} aria-label={`${new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })}: ${dayGames.length ? dayGames.map(game => `${game.home ? "vs" : "at"} ${game.opponent}`).join(", ") : unknown ? "schedule unknown" : "no game"}`}>
             <small>{weekday.format(new Date(`${date}T12:00:00Z`))}{dates.length > 7 && ` ${Number(date.slice(-2))}`}</small>
             {dayGames.length ? <b><i className={styles.dot} />{dayGames.map(game => game.home ? "H" : "A").join("/")}</b> : unknown && <b className={styles.off}>?</b>}
             {dayForecasts.filter(({ points }) => injury === "out" || pointsKnown(points)).map(({ game, points }) => <span key={game.id} className={styles.dailyPoints}>

@@ -148,7 +148,7 @@ function workspaceControl(role: "button" | "combobox" | "textbox", name: string 
 }
 // The rules section's confirmation; an inline prompt may also offer one where selection is blocked.
 const rulesConfirm = () => { openSetupTab("League & Scoring"); return within(document.getElementById("rso-rule-settings")!).getByRole("button", { name: "Confirm manual lineup settings" }); };
-afterEach(() => { cleanup(); window.localStorage.clear(); window.sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); fetchMock.mockClear(); authState.user = null; authState.teams = []; authState.preferences = []; planningState.evaluate = null; planningState.metrics = undefined; });
+afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); window.localStorage.clear(); window.sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); fetchMock.mockClear(); authState.user = null; authState.teams = []; authState.preferences = []; planningState.evaluate = null; planningState.metrics = undefined; });
 /** An owned Yahoo team as Supabase returns it, for the My team list (the League ID and Team ID boxes are gone, TJ 2026-12-06). */
 const ownedTeam = (id: string, league: string) => ({ id, external_league_id: league, team_name: id, provider: "yahoo", team_metadata: { is_owned: true }, external_leagues: { league_name: league } });
 
@@ -915,7 +915,7 @@ describe("connected provider refresh lifecycle", () => {
   it("shares one in-flight request across return events and keeps deliberate Undo intent", async () => {
     let release!: (response: unknown) => void;
     const state = setup(async (snapshot, read) => read === 1 ? success(snapshot) : new Promise(resolve => { release = resolve; }));
-    await advance(); openSetupTab("League & Scoring"); fireEvent.change(screen.getByRole("combobox", { name: "Goalie minimum" }), { target: { value: "cover" } });
+    await advance(); openSetupTab("League & Scoring"); fireEvent.change(screen.getByRole("combobox", { name: "Plan for the minimum" }), { target: { value: "cover" } });
     const p2 = state.saved().intent;
     fireEvent.click(workspaceControl("button", "Refresh provider")); await advance();
     await returned(); await returned(); expect(state.reads()).toBe(2);
@@ -1908,6 +1908,15 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(screen.getByText(/Projected progress including credited results: selected 0.4; with Goalie 1/)).toBeTruthy();
     expect(screen.getByText(/Expected starts or appearances do not establish a satisfied minimum/)).toBeTruthy();
   });
+  it("reopens the setup tab named in the address bar and keeps the address in step with the tab", async () => {
+    window.history.replaceState(null, "", "/roster-schedule-optimizer?setup=locks");
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data }) })));
+    render(<RosterScheduleOptimizer />);
+    await screen.findByRole("searchbox", { name: "Find a player" });
+    expect(screen.getByRole("tab", { name: /Lineup Locks/, hidden: true }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: /Filters/, hidden: true }));
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("setup")).toBe("filters"));
+  });
   it("guides an empty manual workspace to existing inputs without implying acquisition readiness", async () => {
     const workspace = defaultWorkspace();
     const games: PlanningData["games"] = [{ id: "empty-roster-game", date: workspace.context.startDate,
@@ -1929,7 +1938,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Review rules" }));
     await waitFor(() => expect(document.activeElement).toBe(document.getElementById("rso-rule-settings")));
     expect(screen.getByRole("tab", { name: /^League & Scoring/ }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByText("Check these against your league settings.")).toBeTruthy();
+    expect(screen.getByLabelText("Lineup mode")).toBeTruthy();
   });
   // TJ 2026-12-06: with the rules in and no swap chosen, the checklist says so instead of "Some league rules are missing".
   it("tells a ready league with no chosen swap to pick one, not that rules are missing", async () => {
@@ -2938,7 +2947,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     const view = render(<RosterScheduleOptimizer />);
     await waitFor(() => expect(latest()?.snapshot.id).toMatch(/^connected-locks-old/));
     assertCalculation();
-    openSetupTab("League & Scoring"); fireEvent.change(screen.getByRole("combobox", { name: "Goalie minimum" }), { target: { value: "cover" } });
+    openSetupTab("League & Scoring"); fireEvent.change(screen.getByRole("combobox", { name: "Plan for the minimum" }), { target: { value: "cover" } });
     vi.setSystemTime(new Date(refreshed.context.asOf));
     fireEvent.click(workspaceControl("button", "Refresh provider"));
     await waitFor(() => expect(Date.parse(latest().snapshot.context.asOf)).toBe(Date.parse(refreshed.context.asOf)));
@@ -3393,7 +3402,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(within(screen.getByLabelText("Alpha Center range contribution")).getByLabelText("AGP: 1")).toBeTruthy();
     expect(within(screen.getByLabelText("Bravo Center range contribution")).getByLabelText("DUST/bench: 1")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Schedule details for Bravo Center, BN/ }).getAttribute("aria-label")).toContain("Local Bench");
-    openSetupTab("League & Scoring"); fireEvent.change(screen.getByRole("combobox", { name: "Goalie minimum" }), { target: { value: "cover" } });
+    openSetupTab("League & Scoring"); fireEvent.change(screen.getByRole("combobox", { name: "Plan for the minimum" }), { target: { value: "cover" } });
     fireEvent.click(workspaceControl("button", "Refresh provider"));
     await waitFor(() => expect(saved().context.asOf).toBe(refreshed.context.asOf));
     await assertReadback([[alpha.id, "C#1"], [bravo.id, "LW#1"]]);
@@ -3449,7 +3458,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     const saved = () => JSON.parse(window.localStorage.getItem(activeKey())!);
     const view = render(<RosterScheduleOptimizer />);
     await waitFor(() => expect(saved().context.asOf).toBe(initial.context.asOf));
-    openSetupTab("League & Scoring"); fireEvent.change(screen.getByRole("combobox", { name: "Goalie minimum" }), { target: { value: "cover" } });
+    openSetupTab("League & Scoring"); fireEvent.change(screen.getByRole("combobox", { name: "Plan for the minimum" }), { target: { value: "cover" } });
     fireEvent.click(workspaceControl("button", "Refresh provider"));
     await waitFor(() => expect(saved().context.asOf).toBe(refreshed.context.asOf));
     expect(screen.getByText("Updated from Yahoo. Your selected moves are kept.").getAttribute("role")).toBe("status");
@@ -3695,7 +3704,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(retry.disabled).toBe(true);
     await waitFor(() => expect(saves).toHaveLength(2));
     fireEvent.click(retry);
-    openSetupTab("League & Scoring"); fireEvent.change(screen.getByRole("combobox", { name: "Goalie minimum" }), { target: { value: "cover" } });
+    openSetupTab("League & Scoring"); fireEvent.change(screen.getByRole("combobox", { name: "Plan for the minimum" }), { target: { value: "cover" } });
     const payload = JSON.parse(saves[1].body as string);
     expect(payload.workspace).toEqual({ ...submitted, context: payload.snapshot.context });
     expect(payload.snapshot.context).toEqual({ ...submitted.context, asOf: payload.snapshot.context.asOf });
@@ -3843,7 +3852,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     const swap = await screen.findByRole("button", { name: /^Use this swap: add Beta Wing/ }) as HTMLButtonElement;
     const described = (button: HTMLElement) => document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent;
     expect(use.disabled).toBe(true); expect(swap.disabled).toBe(true);
-    expect(described(use)).toContain("Check this manual league:");
+    expect(described(use)).toContain("Check your league:");
     expect(described(swap)).toBe(described(use));
     const prompts = () => screen.queryAllByRole("button", { name: "Confirm manual lineup settings" }).filter(button => !button.closest("#rso-rule-settings"));
     await waitFor(() => expect(prompts()).toHaveLength(2));
@@ -3907,7 +3916,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     if (reason) {
       await waitFor(() => expect(select().disabled).toBe(true));
       const description = document.getElementById(select().getAttribute("aria-describedby")!)?.textContent;
-      if (reason === "manual-lineup") expect(description).toContain("Check this manual league:");
+      if (reason === "manual-lineup") expect(description).toContain("Check your league:");
       else expect(description).toBe(reason);
       fireEvent.click(select());
       expect(JSON.parse(window.localStorage.getItem(activeKey())!).intent).toEqual(workspace.intent);
@@ -3935,7 +3944,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     const view = render(<RosterScheduleOptimizer />);
     fireEvent.click(await screen.findByRole("button", { name: "Save to account" }));
     expect(await screen.findByText("Saved to account.")).toBeTruthy();
-    openSetupTab("League & Scoring"); fireEvent.change(screen.getByRole("combobox", { name: "Goalie minimum" }), { target: { value: "cover" } });
+    openSetupTab("League & Scoring"); fireEvent.change(screen.getByRole("combobox", { name: "Plan for the minimum" }), { target: { value: "cover" } });
     const localPlan = JSON.parse(window.localStorage.getItem(activeKey())!);
     fireEvent.click(screen.getByRole("button", { name: "Save to account" }));
     expect(await screen.findByText("Another device saved this workspace. Your local plan is intact; review the other version before saving again.")).toBeTruthy();
@@ -4043,7 +4052,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Continue manually" }));
     expect((screen.getByLabelText("Planning setup") as HTMLFieldSetElement).disabled).toBe(false);
     await waitFor(() => expect(rulesConfirm().hasAttribute("disabled")).toBe(false));
-    expect(screen.getAllByText(/Check this manual league:/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Check your league:/).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Remove Alpha Center" })).toBeTruthy();
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!)).toMatchObject({
       intent: saved.intent, lockedAssignments: saved.lockedAssignments, roster: saved.roster,
@@ -4808,6 +4817,17 @@ describe("stored Yahoo eligibility while provider verification is pending", () =
     expect(screen.queryByText("2 matching candidate(s) have unknown league availability.")).toBeNull();
     const knownCard = screen.getByRole("button", { name: "Partial Page Player, CAR, C/LW" }).closest("article")!;
     expect(within(knownCard).getByText("FA")).toBeTruthy();
+    // TJ 2026-12-19: the title-bar League checks button opens every item in place, each with the control that answers it.
+    const checksButton = screen.getByRole("button", { name: /^League checks/ });
+    fireEvent.click(checksButton);
+    const checksPanel = screen.getByRole("dialog", { name: /things? to finish$/ });
+    expect(within(checksPanel).getByText(/Enter your goalie starts so far this week/)).toBeTruthy();
+    expect(within(checksPanel).getByLabelText("Goalie starts so far this week")).toBeTruthy();
+    // The league time zone is never asked (TJ 2026-12-19): planning uses the browser's zone.
+    expect(within(checksPanel).queryByText(/time zone/)).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: /things? to finish$/ })).toBeNull();
+    expect(document.activeElement).toBe(checksButton);
     // League checks live in the League & Scoring tab (layout brief, TJ 2026-12-19); opening the tab stands in for the disclosure.
     const health = document.getElementById("rso-league-checks")!;
     expect(screen.getByRole("tab", { name: /^League & Scoring/, hidden: true }).getAttribute("aria-selected")).toBe("false");
@@ -4819,23 +4839,21 @@ describe("stored Yahoo eligibility while provider verification is pending", () =
       expect(within(health).queryByText("Provider diagnostics")).toBeNull();
       for (const line of discoverySummary) expect(screen.queryByText(line)).toBeNull();
       expect(within(health).queryByText(/Availability discovery reached its time budget/)).toBeNull();
-      expect(within(health).getByText("2 items to review")).toBeTruthy();
+      expect(within(health).getByText("1 item to review")).toBeTruthy();
     } else {
       // Diagnostics sit in a collapsed section and do not count as review items.
       const diagnostics = within(health).getByText("Provider diagnostics").closest("details")!;
       expect(diagnostics.open).toBe(false);
       for (const line of discoverySummary) expect(within(diagnostics).getByText(line)).toBeTruthy();
-      expect(within(health).getByText("3 items to review · Planning uses partial provider inputs")).toBeTruthy();
+      expect(within(health).getByText("2 items to review · Planning uses partial provider inputs")).toBeTruthy();
     }
     expect(within(health).getByText(/Enter your goalie starts so far this week \(Goalie credited, in League rules\)/)).toBeTruthy();
     expect(within(health).queryByText(/Verify goalie minimum progress/)).toBeNull();
-    fireEvent.change(screen.getByLabelText("Goalie credited"), { target: { value: "1" } });
-    expect(within(health).queryByText(/Enter your goalie starts so far this week/)).toBeNull();
-    // Yahoo reports no league time zone; the inline confirmation clears the item without another provider read.
-    expect(within(health).getByText(/Yahoo doesn't share your league's time zone/)).toBeTruthy();
-    fireEvent.click(within(health).getByRole("button", { name: "Confirm UTC time" }));
+    fireEvent.change(screen.getByLabelText("Played so far"), { target: { value: "1" } });
+    expect(screen.queryByText(/Enter your goalie starts so far this week/)).toBeNull();
+    // Yahoo reports no league time zone; planning uses the browser's zone without asking (TJ 2026-12-19).
     expect(screen.queryByText(/Yahoo doesn't share your league's time zone/)).toBeNull();
-    expect((screen.getByLabelText("This is my league's time zone") as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByLabelText("This is my league's time zone")).toBeNull();
     // With every check answered, production drops the box; development keeps the unanswerable provider note.
     if (build === "production") expect(screen.queryByText("League checks")).toBeNull();
     else expect(within(health).getByText("1 item to review · Planning uses partial provider inputs")).toBeTruthy();
@@ -4873,8 +4891,8 @@ describe("stored Yahoo eligibility while provider verification is pending", () =
     expect(screen.queryByText(/canonical identity/)).toBeNull();
     const goalieItem = "Set how your goalie minimum counts, and its penalty, in League & Scoring.";
     expect(within(health).getByText(goalieItem)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Goalie counting"), { target: { value: "starts" } });
-    fireEvent.change(screen.getByLabelText("Goalie penalty"), { target: { value: "none" } });
+    fireEvent.change(screen.getByLabelText("What counts"), { target: { value: "starts" } });
+    fireEvent.change(screen.getByLabelText("If you miss it"), { target: { value: "none" } });
     expect(within(health).queryByText(goalieItem)).toBeNull();
     // Ticket 2c: the week's add limits Yahoo now reports replace the stale entry by themselves, said once.
     expect(screen.getByText("Yahoo now reports your weekly add limits, so your earlier entry was removed.")).toBeTruthy();
@@ -5032,7 +5050,7 @@ describe("stored Yahoo eligibility while provider verification is pending", () =
 // Account-saved league settings (TJ 2026-12-06), scratch-copy check of the wiring.
 describe("league settings saved to the account", () => {
   const yahooFresh = () => { const workspace = defaultWorkspace(); workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "league", teamId: "team" }; return workspace; };
-  const goalie = () => (screen.getByRole("combobox", { name: "Goalie minimum", hidden: true }) as HTMLSelectElement).value;
+  const goalie = () => (screen.getByRole("combobox", { name: "Plan for the minimum", hidden: true }) as HTMLSelectElement).value;
   const starts = () => (screen.getByRole("combobox", { name: "Goalie starts", hidden: true }) as HTMLSelectElement).value;
 
   it("fills an untouched plan's goalie setup from the league record on a real page", async () => {

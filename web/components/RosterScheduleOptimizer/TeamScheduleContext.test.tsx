@@ -54,7 +54,7 @@ describe("RSO explanatory team schedule context", () => {
     expect(screen.queryByText(/America\/New_York/)).toBeNull();
   });
 
-  it("shows each game as the opponent's logo, off-nights in green, the team band in team colours and GP/OFF beneath the score", () => {
+  it("shows each game as the opponent's logo, off-nights in green, the team band in team colours without an outline and GP/OFF beneath the score", () => {
     const data = fixture();
     data.teams[0] = { ...data.teams[0], abbreviation: "NJD" }; data.teams[1] = { ...data.teams[1], abbreviation: "BOS" };
     show(data, dates.slice(1, 3));
@@ -71,7 +71,7 @@ describe("RSO explanatory team schedule context", () => {
     // under 4.5:1, so the abbreviation falls through to the jersey white.
     expect(band.style.background).toBe("rgb(0, 0, 0)");
     expect(band.style.color).toBe("rgb(255, 255, 255)");
-    expect(band.style.boxShadow).toBe("inset 0 0 0 2px #FFFFFF");
+    expect(band.style.boxShadow).toBe(""); // no jersey outline (TJ 2026-12-19)
     const metrics = within(card).getByLabelText(/^GP 1 · OFF 1 · Score /);
     expect([...metrics.querySelectorAll("small")].map(node => node.textContent)).toEqual(["Score", "GP", "OFF"]);
   });

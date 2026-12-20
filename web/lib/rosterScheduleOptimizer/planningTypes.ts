@@ -148,6 +148,8 @@ export type AcquisitionPeriod = {
   timeZone?: string;
   /** Weekly lineup lock, independently specified from acquisition resets. */
   lineupLockAt?: string | null;
+  /** The provider sets no weekly add limit; `remaining` is then a non-binding planning bound, shown as "No limit". */
+  unlimited?: true;
 };
 export type ScoringCategory = {
   key: string;
@@ -173,7 +175,7 @@ export type LeagueRules = {
     periodStart?: string | null;
     periodEnd?: string | null;
     counts: "starts" | "appearances" | "unknown";
-    penalty: "lose_goalie_categories" | "none" | "unknown";
+    penalty: "lose_goalie_categories" | "lose_goalie_points" | "none" | "unknown";
   };
   unsupported: string[];
 };
@@ -195,7 +197,7 @@ export type AcquisitionEvidence = {
   asOf: string | null;
   counter: { present: boolean; coverageType: string | null; coverageWeek: number | null;
     reportedValue: string | number | boolean | null; used: number | null };
-  limit: { present: boolean; reportedValue: string | number | boolean | null; verified: boolean };
+  limit: { present: boolean; reportedValue: string | number | boolean | null; verified: boolean; unlimited?: boolean };
   period: { week: number | null; startDate: string | null; endDate: string | null; containsHorizon: boolean };
   remaining: number | null;
   limitations: string[];
@@ -218,7 +220,9 @@ export type PlanningSnapshot = {
   lockedAssignments: LockedAssignment[];
   pastLineups?: PastLineup[];
   realized: StatLine;
-  opponent: { roster: RosterEntry[]; realized: StatLine; remaining: StatLine | null } | null;
+  /** teamName/points/projectedPoints come from Yahoo's matchup scoreboard; null when Yahoo did not report them. */
+  opponent: { roster: RosterEntry[]; realized: StatLine; remaining: StatLine | null;
+    teamName?: string | null; points?: number | null; projectedPoints?: number | null } | null;
   evidence: Record<string, SourceEvidence>;
 };
 /** Statistical resolution also serves diagnostics without inventing league rules. */

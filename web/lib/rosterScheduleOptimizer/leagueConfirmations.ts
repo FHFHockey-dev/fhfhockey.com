@@ -66,7 +66,7 @@ export function parseLeagueConfirmations(value: unknown): LeagueConfirmations | 
     ...(typeof raw.timeZone === "string" && raw.timeZone.length <= 64 ? { timeZone: raw.timeZone } : {}),
     ...(["same_day", "next_day"].includes(raw.acquisitionTiming) ? { acquisitionTiming: raw.acquisitionTiming } : {}),
     goalieMinimum: { ...(["starts", "appearances"].includes(raw.goalieCounts) ? { counts: raw.goalieCounts } : {}),
-      ...(["lose_goalie_categories", "none"].includes(raw.goaliePenalty) ? { penalty: raw.goaliePenalty } : {}) } }), parseSetup(raw.setup));
+      ...(["lose_goalie_categories", "lose_goalie_points", "none"].includes(raw.goaliePenalty) ? { penalty: raw.goaliePenalty } : {}) } }), parseSetup(raw.setup));
 }
 
 export function readLeagueConfirmations(storage: Pick<Storage, "getItem">, key: string | null): LeagueConfirmations | null {
@@ -158,7 +158,7 @@ export function leagueConfirmationItems(overrides: ManagerRuleOverrides = {}): L
     ...(record.timeZone ? [{ id: "timeZone", label: `${record.timeZone} day boundary` }] : []),
     ...(record.acquisitionTiming ? [{ id: "acquisitionTiming", label: `Adds take effect ${timing(record.acquisitionTiming)}` }] : []),
     ...(record.goalieCounts ? [{ id: "goalieCounts", label: `Goalie minimum counts ${record.goalieCounts}` }] : []),
-    ...(record.goaliePenalty ? [{ id: "goaliePenalty", label: `Goalie minimum penalty: ${record.goaliePenalty === "none" ? "none" : "lose goalie categories"}` }] : []),
+    ...(record.goaliePenalty ? [{ id: "goaliePenalty", label: `Goalie minimum penalty: ${record.goaliePenalty === "none" ? "none" : record.goaliePenalty === "lose_goalie_points" ? "lose all goalie points" : "lose goalie categories"}` }] : []),
     ...record.confirmedRuleNotes.map(note => ({ id: `note:${note}`, label: noteLabel(note) })),
   ];
 }

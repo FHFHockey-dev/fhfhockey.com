@@ -45,7 +45,7 @@ test("1. a nonzero selected-move refresh, Undo and reopen keep moves, locks, rev
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent).toMatchObject(kept);
 
   await openPlanningSetup(page);
-  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
+  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Plan for the minimum" }).selectOption("cover");
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieCoverage).toBe("cover");
   await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider" }).click();
   await expect.poll(provider.reads).toBe(2);
@@ -59,7 +59,7 @@ test("1. a nonzero selected-move refresh, Undo and reopen keep moves, locks, rev
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).lockedAssignments).toEqual(workspace.lockedAssignments);
 
   // A second edit leaves Undo history to carry across the reopen. Goalie timing only shows while covering the minimum.
-  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
+  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Plan for the minimum" }).selectOption("cover");
   await page.getByRole("combobox", { name: "Goalie starts" }).selectOption({ index: 1 });
   // Local persistence is asynchronous; wait for the edit to land before reading it.
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieWindow).not.toBe("any");
@@ -250,7 +250,7 @@ test("6a. an expired provider view is read-only and continues manually without l
   expect(manual.lockedAssignments).toEqual(workspace.lockedAssignments);
   await expect(page.getByText("Saved inputs are read-only and may be stale.")).toHaveCount(0);
   await openPlanningSetup(page);
-  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
+  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Plan for the minimum" }).selectOption("cover");
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieCoverage).toBe("cover");
   expect(providerReads).toBe(0);
 });
@@ -295,12 +295,12 @@ test("6c. an edit during a running plan supersedes it: one shared read, latest i
   await firstRead;
   await expect(page.getByText("Loading schedule and projections…")).toBeVisible();
   await openPlanningSetup(page);
-  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
+  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Plan for the minimum" }).selectOption("cover");
   await page.getByRole("combobox", { name: "Goalie starts" }).selectOption({ index: 1 });
   await expect.poll(async () => (await savedWorkspace(page)).intent.goalieCoverage).toBe("cover");
   release();
   await expect(page.getByText("Loading schedule and projections…")).toHaveCount(0);
-  await openSetupTab(page, "League & Scoring"); await expect(page.getByRole("combobox", { name: "Goalie minimum" })).toHaveValue("cover");
+  await openSetupTab(page, "League & Scoring"); await expect(page.getByRole("combobox", { name: "Plan for the minimum" })).toHaveValue("cover");
   expect((await savedWorkspace(page)).intent.goalieWindow).not.toBe("any");
   await expect(page.getByRole("status").filter({ hasText: /obsolete|Planning failed|Current read unavailable/ })).toHaveCount(0);
   // Bounded: the superseded generation may re-read once, never once per edit.

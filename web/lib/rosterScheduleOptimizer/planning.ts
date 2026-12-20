@@ -631,6 +631,22 @@ function goalieMinimumWindowVerified(snapshot: PlanningSnapshot): boolean {
   return !!minimum.periodStart && !!minimum.periodEnd && !!lastDate && snapshot.context.startDate >= minimum.periodStart.slice(0, 10)
     && snapshot.context.endDate >= lastDate && snapshot.context.endDate < minimum.periodEnd.slice(0, 10);
 }
+/** Realized goalie-only stats (Yahoo marks them with a _GOALIE suffix). A goalie's share of a shared stat, such as an
+ * assist, can't be separated from the team's realized line and stays with the skaters. */
+function realizedGoalieStats(realized: StatLine): StatLine {
+  return Object.fromEntries(Object.entries(realized).filter(([key]) => GOALIE_STATS.has(key.toUpperCase()) || key.toUpperCase().endsWith("_GOALIE")));
+}
+/** Fantasy points from goalie stats alone; a stat the goalies did not record adds nothing. */
+function goaliePoints(goalieStats: StatLine, weights: Record<string, number>): number {
+  return Object.entries(weights).reduce((sum, [key, weight]) => sum + (finite(goalieStats[key]) ? goalieStats[key]! * weight : 0), 0);
+}
+/** The minimum a points league forfeits every goalie point for missing (TJ 2026-12-19), when its progress is known. */
+function pointsForfeitTarget(snapshot: PlanningSnapshot): number | null {
+  const minimum = snapshot.rules.goalieMinimum;
+  return snapshot.rules.scoring.mode === "points" && minimum.penalty === "lose_goalie_points"
+    && countsStartsFloor(minimum.counts) && finite(minimum.required) && finite(minimum.credited)
+    && minimum.credited < minimum.required && goalieMinimumWindowVerified(snapshot) ? minimum.required : null;
+}
 function pointsGoalieCoverageTarget(snapshot: PlanningSnapshot, intent: PlanIntent): number | null {
   const minimum = snapshot.rules.goalieMinimum;
   return snapshot.rules.scoring.mode === "points" && intent.goalieCoverage === "cover"
@@ -649,7 +665,7 @@ function refineOutcomeLineup(
   snapshot: PlanningSnapshot, intent: PlanIntent, seed: PlanningAssignment[],
   playsByDate: Map<string, Play[]>, windowByDate: Map<string, string>, weeklyCandidates: Map<string, Play[]>,
   forecasts: Map<string, GameForecast>, opponent: StatLine | null, applicability: Applicability, limitations: Set<string>,
-  pointsCoverageTarget: number | null, objective: PlanningObjective,
+  pointsCoverageTarget: number | null, objective: PlanningObjective, rankCoverage = true,
 ): PlanningAssignment[] {
   const points = snapshot.rules.scoring.mode === "points";
   const slots = expandActiveSlots(snapshot.rules.rosterSlots).activeSlots.filter(slot => !points || slot.type === "G");
@@ -660,7 +676,8 @@ function refineOutcomeLineup(
   const invalid = { value: -Infinity, coverage: -Infinity, capacity: -Infinity, categories: null as Array<number | null> | null };
   const score = (rows: PlanningAssignment[]) => {
     const stats: StatLine = { ...snapshot.realized };
-    const goalieGroups = new Map<string, number>();
+    const goalieStats: StatLine = realizedGoalieStats(snapshot.realized);
+    const goalieGroups = new Map<string, number>(), plannedStarts = new Set<string>();
     for (const row of rows) {
       const play = playByKey.get(`${row.playerId}:${row.gameId}`);
       // A locked row with no plannable play (a game already under way, or a locked player listed out) holds its slot but adds nothing.
@@ -672,6 +689,7 @@ function refineOutcomeLineup(
         const value = assignmentStats(forecast)[key];
         if (!forecastAllows(forecast, key, "assignment") || !finite(value)) return invalid;
         stats[key] = (stats[key] ?? 0)! + value;
+        if (play.player.playerClass === "goalie") goalieStats[key] = (goalieStats[key] ?? 0)! + value;
       }
       if (play.player.playerClass === "goalie" && (points ? pointsCoverageTarget : categoryCoverageTarget) !== null) {
         const probability = forecast.confirmedStart ? 1 : forecast.startProbability;
@@ -681,12 +699,19 @@ function refineOutcomeLineup(
         const mass = (goalieGroups.get(key) ?? 0) + probability;
         if (mass > 1 + START_MASS_TOLERANCE) return invalid;
         goalieGroups.set(key, mass);
+        if (forecast.confirmedStart || probability > PLANNED_START_PROBABILITY) plannedStarts.add(key);
       }
     }
     const credited = snapshot.rules.goalieMinimum.credited;
     const projected = finite(credited) ? credited + [...goalieGroups.values()].reduce((sum, value) => sum + value, 0) : null;
-    if (points) return { value: [...needed].reduce((sum, key) => sum + (stats[key] ?? 0)! * snapshot.rules.scoring.weights[key], 0),
-      coverage: Math.min(pointsCoverageTarget!, projected!), capacity: rows.length, categories: null };
+    if (points) {
+      const coverage = Math.min(pointsCoverageTarget!, projected!);
+      // As in the evaluation: the minimum is met by lined-up planned starts or by projected starts.
+      const forfeited = snapshot.rules.goalieMinimum.penalty === "lose_goalie_points" && coverage < pointsCoverageTarget!
+        && credited! + plannedStarts.size < pointsCoverageTarget! ? goaliePoints(goalieStats, snapshot.rules.scoring.weights) : 0;
+      return { value: [...needed].reduce((sum, key) => sum + (stats[key] ?? 0)! * snapshot.rules.scoring.weights[key], 0) - forfeited,
+        coverage, capacity: rows.length, categories: null };
+    }
     const categories = snapshot.rules.scoring.categories.map(category => categoryValue(stats, category));
     if (!categories.length || !categories.every(finite)
       || snapshot.rules.scoring.categories.some(category => !finite(categoryValue(opponent!, category)))) return invalid;
@@ -694,7 +719,7 @@ function refineOutcomeLineup(
       capacity: rows.length, categories };
   };
   const compare = (a: ReturnType<typeof score>, b: ReturnType<typeof score>) => {
-    if (points) return a.coverage !== b.coverage ? a.coverage > b.coverage ? 1 : -1 : a.value === b.value ? 0 : a.value > b.value ? 1 : -1;
+    if (points) return rankCoverage && a.coverage !== b.coverage ? a.coverage > b.coverage ? 1 : -1 : a.value === b.value ? 0 : a.value > b.value ? 1 : -1;
     if (!a.categories || !b.categories) return 0;
     if (a.coverage !== b.coverage) return a.coverage > b.coverage ? 1 : -1;
     if (objective === "agp" && a.capacity !== b.capacity) return a.capacity > b.capacity ? 1 : -1;
@@ -1017,19 +1042,22 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
     && finite(requestedMinimum.required) && requestedMinimum.required > 0 && !(finite(requestedMinimum.credited) && requestedMinimum.credited >= requestedMinimum.required);
   const categoryCoverageSupported = !categoryCoverageRequested || categoryCoverageTarget !== null;
   const goalieSlots = expandActiveSlots(snapshot.rules.rosterSlots).activeSlots.filter(slot => slot.type === "G");
-  const coverageKnown = categoryCoverageSupported && (coverageTarget === null || [...playsByDate].flatMap(([date, plays]) => {
+  const goalieStartsKnown = [...playsByDate].flatMap(([date, plays]) => {
     const { locks } = scopeForDate(date);
     return plays.filter(play => play.player.playerClass === "goalie" && !locks.some(lock => lock.playerId === play.player.id && lock.slotId === null)
       && goalieSlots.some(slot => canEligibilityOccupySlot(normalizeEligibility(play.player.eligiblePositions), slot.type)
         && !locks.some(lock => lock.slotId === slot.id && lock.playerId !== play.player.id)));
   })
-    .every(play => play.forecast?.confirmedStart || finite(play.forecast?.startProbability)));
+    .every(play => play.forecast?.confirmedStart || finite(play.forecast?.startProbability));
+  const coverageKnown = categoryCoverageSupported && (coverageTarget === null || goalieStartsKnown);
+  // Without "cover", a points league that forfeits goalie points still compares goalie lineups on points after the forfeit.
+  const forfeitTarget = pointsCoverageTarget === null && goalieStartsKnown ? pointsForfeitTarget(snapshot) : null;
   if (!coverageKnown) limitations.add("Missing starter probabilities leave requested projected goalie coverage unresolved.");
-  if (!unresolved.length && coverageKnown && (snapshot.rules.scoring.mode === "categories" || objective === "outcome" && pointsCoverageTarget !== null)) {
+  if (!unresolved.length && coverageKnown && (snapshot.rules.scoring.mode === "categories" || objective === "outcome" && (pointsCoverageTarget ?? forfeitTarget) !== null)) {
     const opponent = opponentStats(snapshot);
     if (opponent || snapshot.rules.scoring.mode === "points") {
       const refined = refineOutcomeLineup(snapshot, intent, assignments, playsByDate, windowByDate, weeklyCandidates, forecasts,
-        opponent, applicability, limitations, pointsCoverageTarget, objective);
+        opponent, applicability, limitations, pointsCoverageTarget ?? forfeitTarget, objective, pointsCoverageTarget !== null);
       assignments.splice(0, assignments.length, ...refined);
       chosen.clear();
       for (const row of assignments) {
@@ -1050,6 +1078,9 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   }
   if (conflictingTargets.size) limitations.add("Conflicting forecast evidence prevents a player-quality recommendation.");
   const stats: StatLine = { ...snapshot.realized };
+  // Goalie points alone (realized goalie-only stats plus lined-up goalies' forecasts), which a points league forfeits
+  // when the goalie minimum is missed (TJ 2026-12-19).
+  const goalieStats: StatLine = realizedGoalieStats(snapshot.realized);
   const missing = new Set<string>();
   let missingSelectedForecast = false;
   for (const play of chosen.values()) {
@@ -1069,8 +1100,10 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
     if (!play.forecast) continue;
     for (const [key, value] of Object.entries(play.forecast.stats)) {
       if (!applies(key, play.player.playerClass, applicability)) continue;
-      if (forecastAllows(play.forecast, key, "totals") && finite(value)) stats[key] = (stats[key] ?? 0)! + value;
-      else missing.add(key);
+      if (forecastAllows(play.forecast, key, "totals") && finite(value)) {
+        stats[key] = (stats[key] ?? 0)! + value;
+        if (play.player.playerClass === "goalie") goalieStats[key] = (goalieStats[key] ?? 0)! + value;
+      } else missing.add(key);
     }
   }
   for (const key of [...missing, ...conflictingTargets]) stats[key] = null;
@@ -1141,6 +1174,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   const plannedMeets = hasMinimum && minimumWindowVerified && countsStartsFloor(minimum.counts) && finite(minimum.credited)
     && minimum.credited + plannedStartGames.size >= (minimum.required ?? 0);
   const risk = hasMinimum && !minimumAlreadyMet && !plannedMeets && (projected === null || projected < (minimum.required ?? 0));
+  const shortfallKnown = risk && projected !== null && !partialStarts;
   // A met minimum is not at risk, but an unknown upcoming start keeps the projected readout unknown, never a partial sum.
   if (partialStarts) projected = null;
   if (risk && intent.goalieCoverage === "cover") limitations.add("Goalie minimum coverage is not verified.");
@@ -1153,6 +1187,14 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   }
   if (hasMinimum && (minimum.counts === "unknown" || minimum.penalty === "unknown")) limitations.add("Goalie minimum semantics are incomplete.");
   if (risk && minimum.penalty === "lose_goalie_categories" && snapshot.rules.scoring.mode === "categories") { matchupKnown = false; limitations.add("Goalie-category forfeiture risk makes the matchup projection incomplete."); }
+  if (risk && minimum.penalty === "lose_goalie_points" && snapshot.rules.scoring.mode === "points") {
+    // Only a known shortfall forfeits; unknown progress keeps the goalie points and says so.
+    if (!shortfallKnown) limitations.add("Goalie minimum progress is unknown, so projected points still count goalie points that a missed minimum would wipe out.");
+    else if (projectedValue !== null) {
+      projectedValue -= goaliePoints(goalieStats, snapshot.rules.scoring.weights);
+      limitations.add("This plan misses the goalie minimum, so projected points leave out every goalie point, plus and minus: the league wipes them out.");
+    }
+  }
   if (totalsUnresolved.length || !opportunitiesComplete) { projectedValue = null; matchupKnown = false; }
   const legal = timeline.legal && !invalidLocks && !weeklyEvidenceMissing && !snapshot.rules.unsupported.length && snapshot.rules.lineupMode !== "unsupported" && (snapshot.rules.lineupMode !== "weekly" || dates.every(date => !!lineupPeriodForDate(date)?.lockAt)) && !slotDiagnostics.some(item => item.severity === "error");
   if ([...chosen.values()].some(play => ["baseline", "blended"].includes(play.forecast?.sourceKind ?? ""))) limitations.add("Includes provisional baseline estimates; no calibrated uncertainty.");

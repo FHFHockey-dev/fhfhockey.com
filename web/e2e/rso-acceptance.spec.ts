@@ -110,7 +110,7 @@ test("RSO inputs reuse connected answers on reload without selecting a plan or c
   await expect(useSwap).toBeDisabled();
   await expect(page.getByRole("button", { name: "Confirm planning inputs", exact: true })).toHaveCount(0);
   await expect(card.getByText("Net Pts", { exact: true }).locator("..").locator("strong")).toHaveText("+7");
-  for (const name of ["Confirm UTC day boundary", "Confirm same-day adds", "Confirm weekly acquisition reset"]) {
+  for (const name of ["Confirm same-day adds", "Confirm weekly acquisition reset"]) {
     await candidates.getByRole("button", { name, exact: true }).click();
   }
   await expect(useSwap).toBeEnabled();
@@ -122,7 +122,7 @@ test("RSO inputs reuse connected answers on reload without selecting a plan or c
   missingAllowance = true;
   await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider", exact: true }).click();
   // Adds used per pickup is still set, so the banner names only the missing Adds left.
-  await expect(candidates).toContainText("Enter Adds left for the planning period.");
+  await expect(candidates).toContainText("Enter how many adds you have left this week.");
   await expect(candidates.getByRole("button", { name: /^Confirm / })).toHaveCount(0);
   await expect(useSwap).toHaveCount(0);
   expect((await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.steps).toEqual([]);
@@ -214,14 +214,14 @@ test("FR18 continuity: refresh, Undo and reopen keep the selected move, locks an
   await showScheduleView(page, "details");
   await expect(page.getByText("ADD Bravo Center", { exact: true })).toBeVisible();
   await openPlanningSetup(page);
-  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
+  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Plan for the minimum" }).selectOption("cover");
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieCoverage).toBe("cover");
   await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider" }).click();
   await expect.poll(() => reads).toBe(2);
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieCoverage).toBe("accept_risk");
   // Goalie timing only shows while covering the minimum.
-  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover");
+  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Plan for the minimum" }).selectOption("cover");
   await page.getByRole("combobox", { name: "Goalie starts" }).selectOption({ index: 1 });
   await expect.poll(async () => (await savedWorkspace(page, RSO_FIXTURE_PRINCIPAL)).intent.goalieWindow).not.toBe("any");
   await page.reload();
@@ -314,8 +314,9 @@ async function expectTeamCards(page: Page, layout: "rows" | "cards") {
   expect(first.team).toMatch(/^[A-Z]{3}$/);
   expect(first.background).not.toBe("rgba(0, 0, 0, 0)");
   expect(first.writing).toBe(layout === "rows" ? "horizontal-tb" : "vertical-rl");
-  // Rows put Score beside GP; phone cards stack Score above GP.
-  expect(first.scoreAboveGp).toBe(layout === "cards");
+  // Phone cards stack Score above GP. Desktop rows label Score / GP / OFF once in the header (TJ 2026-12-19), so the
+  // per-row labels are visually hidden and have no position to compare.
+  if (layout === "cards") expect(first.scoreAboveGp).toBe(true);
   // A row's team label is as tall as its day boxes: the shared weekday header sits above the rows, not inside the first one.
   if (layout === "rows") expect(first.bandMatchesDay).toBe(true);
   expect(first.logos).toBeGreaterThan(0);

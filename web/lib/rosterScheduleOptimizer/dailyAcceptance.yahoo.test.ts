@@ -17,7 +17,7 @@ vi.mock("lib/integrations/yahoo/liveDraft", async original => ({ ...await origin
 vi.mock("lib/integrations/yahoo/providerClient", async original => ({ ...await original<typeof import("../integrations/yahoo/providerClient")>(),
   fetchYahooDraftResource: mocks.draftResource, fetchYahooBoardResource: mocks.boardResource, fetchYahooPlanningResource: mocks.planningResource }));
 
-import { loadYahooPlanningSnapshot } from "lib/integrations/yahoo/rosterPlanning";
+import { YAHOO_NO_LIMIT_ADDS, loadYahooPlanningSnapshot } from "lib/integrations/yahoo/rosterPlanning";
 import { loadYahooPlanningConfirmations } from "lib/integrations/yahoo/planningConfirmations";
 import { evaluatePlan, planRoster } from "./planning";
 import { reconcileIntent } from "./reconciliation";
@@ -119,7 +119,8 @@ function installProvider() {
   mocks.planningResource.mockImplementation(async ({ resource }: { resource: Row }) => {
     if (resource.type === "scoreboard" && world.scoreboard) return { payload: { league_key: LEAGUE_KEY, scoreboard: { matchups: collection([{ matchup: [
       { week_start: TODAY }, { week_end: world.endDate }, { teams: collection([{ team: [{ team_key: TEAM_KEY }, { team_stats: { stats: [] } }] },
-        { team: [{ team_key: "453.l.1.t.2" }, { team_stats: { stats: [] } }] }]) }] }]) } }, transport: transport() };
+        { team: [[{ team_key: "453.l.1.t.2" }, { name: "Opponent Skaters" }], { team_stats: { stats: [] } },
+          { team_points: { coverage_type: "week", total: "41.5" } }, { team_projected_points: { coverage_type: "week", total: "88.25" } }] }]) }] }]) } }, transport: transport() };
     if (resource.type === "league") return { payload: { league: [{ league_key: LEAGUE_KEY }, { current_week: world.currentWeek }] }, transport: transport() };
     if (resource.type === "team") return { payload: { team: [{ team_key: TEAM_KEY }, { is_owned_by_current_login: world.teamOwned }, { number_of_moves: world.numberOfMoves },
       ...(world.counter ? [{ roster_adds: world.counter }] : [])] }, transport: transport() };
@@ -173,7 +174,7 @@ describe("RSO daily beta: connected Yahoo acceptance packet", () => {
       mocks.settings.mockReturnValue({ ...mocks.settings(), weeklyDeadline: null });
       const { snapshot, capabilities } = await load();
       expect(snapshot.rules.acquisitionTiming).toBe("unknown");
-      expect(snapshot.rules.goalieMinimum).toMatchObject({ required: 3, credited: 0, counts: "appearances", penalty: "none", periodStart: TODAY, periodEnd: "2026-10-26" });
+      expect(snapshot.rules.goalieMinimum).toMatchObject({ required: 3, credited: 0, counts: "appearances", penalty: "lose_goalie_points", periodStart: TODAY, periodEnd: "2026-10-26" });
       expect(snapshot.evidence.goalieMinimumSemantics).toMatchObject({ source: "Inferred from Yahoo league type", completeness: "partial" });
       expect(capabilities.rules).toBe(false);
       expect(Object.keys(snapshot.evidence)).not.toContain("rules");
@@ -217,16 +218,17 @@ describe("RSO daily beta: connected Yahoo acceptance packet", () => {
       world.scoreboard = true;
       const { snapshot, capabilities } = await load();
       expect(snapshot.opponent).not.toBeNull();
+      expect(snapshot.opponent).toMatchObject({ teamName: "Opponent Skaters", points: 41.5, projectedPoints: 88.25 });
       expect(capabilities).toMatchObject({ roster: true, availability: true, acquisitions: true, matchup: true, rules: false });
       expect(snapshot.rules.acquisitionTiming).toBe("same_day");
       expect(capabilities.limitations).toEqual(["Add timing is inferred from Yahoo's weekly deadline (same-day); change it in League rules if your league differs.",
         "Goalie minimum counting is inferred: Yahoo counts goalie games played (appearances), not only starts; change it in League rules if your league differs.",
-        "Goalie minimum penalty is inferred: a points league has no goalie categories to forfeit; change it in League rules if your league differs.",
+        "Goalie minimum penalty is inferred: missing your goalie minimum wipes out all goalie points for the week, plus and minus; change it in League rules if your league differs.",
         "Yahoo does not report these league rules; confirm them in League rules: whether the add timing inferred from Yahoo's weekly deadline is right; "
         + "waiver mode and FAAB budget; the exact weekly add reset time (league-local midnight is assumed); whether the goalie minimum counting and penalty inferred from the league type are right."]);
       expect(snapshot.evidence.roster?.limitations).toEqual(capabilities.limitations);
       expect(snapshot.rules.waivers).toBeUndefined();
-      expect(snapshot.rules.goalieMinimum).toMatchObject({ counts: "appearances", penalty: "none" });
+      expect(snapshot.rules.goalieMinimum).toMatchObject({ counts: "appearances", penalty: "lose_goalie_points" });
     });
 
     it("infers goalie-minimum semantics by league type and never without a minimum or a recognised scoring type (RSO ticket 2b)", async () => {
@@ -387,20 +389,29 @@ describe("RSO daily beta: connected Yahoo acceptance packet", () => {
       ["season counter", (w: World) => { w.counter = { coverage_type: "season", coverage_value: "2026", value: "1" }; }],
       ["previous week counter", (w: World) => { w.counter = { coverage_type: "week", coverage_value: "1", value: "1" }; }],
       ["counter absent (season moves only)", (w: World) => { w.counter = null; }],
-      ["no weekly limit", (w: World) => { w.maxWeeklyAdds = "0"; }],
       ["horizon beyond the week", (w: World) => { w.endDate = "2026-10-27"; }],
-    ])("withholds the allowance when the counter is %s", async (label, change) => {
+    ])("withholds the allowance when the counter is %s", async (_label, change) => {
       change(world);
       const { snapshot, capabilities } = await load();
       expect(snapshot.acquisitionEvidence?.remaining).toBeNull();
       expect(snapshot.rules.periods).toEqual([]);
-      expect(snapshot.rules.acquisitionCost).toBeNull();
+      // One add per pickup is Yahoo's rule; only the allowance is withheld.
+      expect(snapshot.rules.acquisitionCost).toBe(1);
       expect(capabilities.acquisitions).toBe(false);
-      // The current-week dates stay usable when only the limit is missing; they never carry an allowance.
-      if (label === "no weekly limit") expect(currentProviderPeriod(snapshot, snapshot.context, NOW)).toMatchObject({ week: 2, containsHorizon: true });
-      else expect(currentProviderPeriod(snapshot, snapshot.context, NOW)).toBeUndefined();
+      expect(currentProviderPeriod(snapshot, snapshot.context, NOW)).toBeUndefined();
       expect(capabilities.limitations).toContain("Verify remaining acquisitions, reset periods and counting rules; these are not inferred from season transaction totals.");
       expect(evaluatePlan(withTiming(snapshot), intent(), "agp", [add("x", "fa1")]).legal).toBe(false);
+    });
+    // TJ 2026-12-19: a league without a positive weekly add limit plans with "No limit", whatever the counter says.
+    it("plans a league with no weekly add limit as unlimited", async () => {
+      world.maxWeeklyAdds = "0";
+      const { snapshot, capabilities } = await load();
+      expect(snapshot.acquisitionEvidence?.limit).toMatchObject({ verified: false, unlimited: true });
+      expect(snapshot.rules.periods).toEqual([expect.objectContaining({ source: "provider", remaining: YAHOO_NO_LIMIT_ADDS, unlimited: true })]);
+      expect(snapshot.rules.acquisitionCost).toBe(1);
+      expect(capabilities.acquisitions).toBe(true);
+      expect(currentProviderPeriod(snapshot, snapshot.context, NOW)).toMatchObject({ week: 2, containsHorizon: true });
+      expect(capabilities.limitations.some(item => /adds left|weekly add limit/i.test(item))).toBe(false);
     });
   });
 

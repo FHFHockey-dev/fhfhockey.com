@@ -87,7 +87,7 @@ test("connected refresh fixtures preserve nonzero intent through offline, cooldo
   const network = (value: boolean) => page.evaluate(value => { Object.defineProperty(navigator, "onLine", { configurable: true, get: () => value }); window.dispatchEvent(new Event(value ? "online" : "offline")); }, value);
   await page.setViewportSize({ width: 1440, height: 900 }); await page.goto("/roster-schedule-optimizer");
   await expect.poll(() => reads).toBe(1); await expect(page.getByText("Updated from Yahoo. Your selected moves are kept.")).toBeVisible();
-  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Goalie minimum" }).selectOption("cover"); const p2 = (await saved()).intent;
+  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Plan for the minimum" }).selectOption("cover"); const p2 = (await saved()).intent;
   await visibility("hidden"); await visibility("visible"); expect(reads).toBe(1);
   await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider" }).click(); await expect(page.getByText(/but some league details are still missing/)).toBeVisible(); expect(reads).toBe(2); expect((await saved()).intent).toEqual(p2);
   // A false navigator.onLine alone never blocks an explicit refresh.
@@ -238,7 +238,6 @@ test("readiness controls reach existing inputs across the required viewports", a
     await page.getByRole("button", { name: "Review rules", exact: true }).focus();
     await page.keyboard.press("Space");
     await expect(page.locator("#rso-rule-settings")).toBeFocused();
-    await expect(page.getByText("Your answers here are remembered until your league's settings change.", { exact: false })).toBeVisible();
     await expect(page.getByRole("combobox", { name: "Lineup mode", exact: true })).toHaveValue("daily");
     await page.getByRole("button", { name: "See matchup", exact: true }).focus();
     await page.keyboard.press("Enter");
@@ -474,15 +473,12 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
   await page.goto("/roster-schedule-optimizer");
   await openPlanDetails(page);
   const health = page.locator("#rso-league-checks");
-  await expect(health.locator("p").first()).toContainText("2 items to review");
+  await expect(health.locator("p").first()).toContainText("1 item to review");
   await expect(health.getByRole("list")).toBeHidden();
   await openSetupTab(page, "League & Scoring");
-  await expect(health.getByRole("list")).toContainText("Yahoo doesn't share your league's time zone");
-  await page.keyboard.press("Enter");
-  await openSetupTab(page, "League & Scoring");
+  // Yahoo leagues use the browser's time zone; there is no day-boundary question to answer (TJ 2026-12-19).
+  await expect(health).not.toContainText("time zone");
   const confirm = page.locator("#rso-rule-settings").getByRole("button", { name: /^Confirm .* day boundary$/ });
-  await expect(confirm).toBeEnabled();
-  await confirm.click();
   await expect(confirm).toHaveCount(0);
   await openSetupTab(page, "League & Scoring");
   await openSetupTab(page, "Filters");
@@ -535,7 +531,6 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
   await expect(page.getByText("Saved to account.")).toBeVisible();
   await page.getByRole("button", { name: "View account save" }).click();
   await expect(confirm).toHaveCount(0);
-  await expect(page.getByText(/Your answers here are remembered/)).toBeVisible();
   await page.locator('[class*="navStatus"]').hover();
   await page.getByRole("button", { name: "Continue manually" }).click();
   await expect(page.locator("#rso-rule-settings").getByRole("button", { name: "Confirm manual lineup settings", exact: true })).toBeEnabled();
@@ -587,14 +582,14 @@ test("connected manager bench locks constrain the worker and preserve provider a
   await expect(page.getByText("Saved to account.", { exact: true })).toBeVisible();
   expect(accountSnapshot!.lockedAssignments).toEqual([{ ...workspace.lockedAssignments[0], source: "manager" }]);
   await openPlanningSetup(page);
-  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Goalie minimum", exact: true }).selectOption("cover");
+  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Plan for the minimum", exact: true }).selectOption("cover");
   providerConflict = true;
   await openPlanningSetup(page);
   await openSetupTab(page, "Workspace"); await page.getByRole("button", { name: "Refresh provider" }).click();
   await expect(page.getByText(/has its own lineup lock on .+, so your lock for .+ isn't used/)).toBeVisible();
   await expect(outcome).toHaveText("8");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await openSetupTab(page, "League & Scoring"); await expect(page.getByRole("combobox", { name: "Goalie minimum", exact: true })).toHaveValue("accept_risk");
+  await openSetupTab(page, "League & Scoring"); await expect(page.getByRole("combobox", { name: "Plan for the minimum", exact: true })).toHaveValue("accept_risk");
   await expect(outcome).toHaveText("8");
   await page.getByRole("button", { name: "Save to account" }).click();
   await expect(page.getByText("Saved to account.", { exact: true })).toBeVisible();
@@ -1183,7 +1178,7 @@ test("points goalie coverage survives worker reload and benches harmful starts o
   await openPlanDetails(page);
   await expectCoverage();
   await openSetupTab(page, "League & Scoring");
-  await page.getByLabel("Goalie credited", { exact: true }).fill("1");
+  await page.getByLabel("Played so far", { exact: true }).fill("1");
   await expect(minimum).toHaveText("Goalie starts 1/1");
   await expect(itinerary).toContainText("Starting him would lower your score.");
   await showScheduleView(page, "position");
@@ -1522,7 +1517,7 @@ test("keeps the full forecast pool through searching and replanning until reload
   const score = browser.getByLabel("Projected fantasy points for the range");
   await expect(score).toContainText("59.0");
   await openPlanningSetup(page);
-  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Goalie minimum", exact: true }).selectOption("cover");
+  await openSetupTab(page, "League & Scoring"); await page.getByRole("combobox", { name: "Plan for the minimum", exact: true }).selectOption("cover");
   await expect(browser).toHaveAttribute("aria-busy", "false");
   await expect(score).toContainText("59.0");
   await search.fill("Free agent 0");
@@ -1645,7 +1640,7 @@ test("planning worker measures the full typical workload and cancels superseded 
   });
   await page.goto("/roster-schedule-optimizer");
   await openPlanningSetup(page);
-  await openSetupTab(page, "League & Scoring"); const goalieChoice = page.getByRole("combobox", { name: "Goalie minimum", exact: true });
+  await openSetupTab(page, "League & Scoring"); const goalieChoice = page.getByRole("combobox", { name: "Plan for the minimum", exact: true });
   await goalieChoice.evaluate(element => element.addEventListener("change", () => (window as any).__planningPerformance.edits.push({ at: performance.now(), value: (element as HTMLSelectElement).value })));
   const planner = (revision: number) => page.evaluate(revision => (window as any).__planningPerformance.workers
     .flatMap((worker: any) => worker.jobs).find((row: any) => row.roster === 25 && row.context.endDate === "2026-10-11" && row.revision === revision), revision);

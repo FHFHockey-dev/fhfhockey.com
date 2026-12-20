@@ -21,7 +21,7 @@ vi.mock("lib/integrations/yahoo/rosterPlanning", async (original) => ({
 }));
 
 import { yahooPlanningFormatLimitations, yahooPlanningReportedRules } from "./rosterPlanning";
-import { yahooCreditedGoalieAppearances, yahooInjury, yahooPastLineupPoints, yahooPlanningAcquisitions, yahooPlanningCategories, yahooPlanningEditable, yahooPlanningPlayers, yahooPlanningStats, yahooPlanningTeams, yahooStartingStatus } from "./rosterPlanning";
+import { YAHOO_NO_LIMIT_ADDS, yahooCreditedGoalieAppearances, yahooInjury, yahooPastLineupPoints, yahooPlanningAcquisitions, yahooPlanningCategories, yahooPlanningEditable, yahooPlanningPlayers, yahooPlanningStats, yahooPlanningTeams, yahooStartingStatus } from "./rosterPlanning";
 import type { YahooProviderJsonResult } from "./providerClient";
 import { YahooLiveDraftError } from "./liveDraft";
 import providerHandler from "../../../pages/api/v1/roster-schedule-optimizer/provider";
@@ -74,7 +74,7 @@ describe("Yahoo planning parsers", () => {
     const args = acquisitionInputs(), evidence = yahooPlanningAcquisitions(args);
     expect(evidence.counter).toEqual({ present: true, coverageType: "week", coverageWeek: 1, reportedValue: "3", used: 3 });
     expect(evidence.period).toEqual({ week: 1, startDate: "2026-09-29", endDate: "2026-10-04", containsHorizon: true });
-    expect(evidence.limit).toEqual({ present: true, reportedValue: "5", verified: true });
+    expect(evidence.limit).toEqual({ present: true, reportedValue: "5", verified: true, unlimited: false });
     expect(evidence.remaining).toBe(2);
     expect(evidence.limitations).toEqual([]);
     expect(evidence.asOf).toBe(args.now.toISOString());
@@ -87,14 +87,22 @@ describe("Yahoo planning parsers", () => {
       { roster_adds: { coverage_type: "week", coverage_value: 1, value } }] });
     expect(yahooPlanningAcquisitions(args).counter.used).toBe(value === 0 || value === "0" ? 0 : null);
   });
-  it.each([undefined, null, 0, "0", -1, "-1", "unlimited", ""])("keeps unverified limit encoding %s unknown", value => {
+  // TJ 2026-12-19: no positive max_weekly_adds in the league settings means no weekly add limit ("No limit").
+  it.each([undefined, null, 0, "0", -1, "-1", "unlimited", ""])("reads limit encoding %s as no weekly limit", value => {
     const args = acquisitionInputs();
     args.settings = args.response({ settings: value === undefined ? {} : { max_weekly_adds: value } });
     const evidence = yahooPlanningAcquisitions(args);
-    expect(evidence.limit).toEqual({ present: value !== undefined, reportedValue: value ?? null, verified: false });
-    expect(evidence.remaining).toBeNull();
+    expect(evidence.limit).toEqual({ present: value !== undefined, reportedValue: value ?? null, verified: false, unlimited: true });
+    expect(evidence.remaining).toBe(YAHOO_NO_LIMIT_ADDS);
     expect(evidence.counter.used).toBe(3);
-    expect(evidence.limitations).toContain("Yahoo did not report a positive weekly add limit. Remaining allowance is unknown; zero is not assumed to mean unlimited.");
+    expect(evidence.limitations).toEqual([]);
+  });
+  it("never reads a settings payload without a settings block as no limit", () => {
+    const args = acquisitionInputs();
+    args.settings = args.response({ league_key: "453.l.1" });
+    expect(yahooPlanningAcquisitions(args)).toMatchObject({ remaining: null, limit: { verified: false, unlimited: false },
+      limitations: ["Adds left is unknown: Yahoo's league settings didn't come through, so the weekly add limit isn't known."] });
+    expect(yahooPlanningAcquisitions({ ...acquisitionInputs(), settings: args.settings, endDate: "2026-10-05" }).remaining).toBeNull();
   });
   it("derives three remaining adds from the Oct 16 Yahoo capture values (limit 4, week counter 1)", () => {
     const args = acquisitionInputs();
@@ -108,7 +116,7 @@ describe("Yahoo planning parsers", () => {
     const args = acquisitionInputs();
     args.settings = args.response({ settings: { max_weekly_adds: "2" } });
     expect(yahooPlanningAcquisitions(args)).toMatchObject({ remaining: null, limit: { verified: true },
-      limitations: ["Yahoo weekly adds used exceed the reported weekly limit; remaining allowance is unknown."] });
+      limitations: ["Adds left is unknown: Yahoo reports more adds used than your weekly limit."] });
     args.settings = args.response({ settings: { max_weekly_adds: "5" } });
     expect(yahooPlanningAcquisitions({ ...args, endDate: "2026-10-05" }).remaining).toBeNull();
     expect(yahooPlanningAcquisitions({ ...args, league: null }).remaining).toBeNull();
@@ -244,7 +252,7 @@ describe("Yahoo snapshot evidence", () => {
       expect(known.reasons).not.toContain("League positional eligibility is unverified.");
       expect(known.reasons).not.toContain("League availability is not verified for acquisition.");
       expect(result.snapshot.rules.acquisitionTiming).toBe("unknown");
-      expect(result.snapshot.rules.acquisitionCost).toBeNull();
+      expect(result.snapshot.rules.acquisitionCost).toBe(1);
       expect(result.snapshot.rules.periods).toEqual([]);
       const repeated = mode === "repeated-next-page";
       const matches = unresolved ? 1 : 2;
@@ -435,7 +443,7 @@ describe("Yahoo snapshot evidence", () => {
     expect(limited.capabilities.limitations).toContain("Verify goalie minimum progress; these are not inferred from season transaction totals.");
     expect(limited.capabilities.limitations.some(item => /weekly add limit|remaining acquisitions|time zone/i.test(item))).toBe(false);
     const beyondWeek = await actual.loadYahooPlanningSnapshot({ db: db as any, userId: "owner-a", teamId: "team-a", startDate: "2026-10-01", endDate: "2026-10-07", timeZone: "America/New_York", now });
-    expect(beyondWeek.snapshot.rules).toMatchObject({ acquisitionCost: null, periods: [] });
+    expect(beyondWeek.snapshot.rules).toMatchObject({ acquisitionCost: 1, periods: [] });
     mocks.draftResource.mockResolvedValue({ payload: { league_key: "453.l.1", draft_status: "postdraft" }, transport });
     const unknownZone = await actual.loadYahooPlanningSnapshot({ db: db as any, userId: "owner-a", teamId: "team-a", startDate: "2026-10-01", endDate: "2026-10-03", now });
     expect(unknownZone.capabilities.limitations).toContain("League time zone is unknown; UTC is a display fallback and timing requires verification.");
@@ -782,11 +790,14 @@ describe("Yahoo goalie appearances already credited", () => {
   const lineup = (date: string) => ({ date, source: "yahoo" as const, entries: [
     { playerId: "dal", name: "dal", position: "G", slotId: "G#1", teamAbbreviation: "DAL" }, { playerId: "vgk", name: "vgk", position: "G", slotId: "G#2", teamAbbreviation: "VGK" },
     { playerId: "bench", name: "bench", position: "BN", slotId: null }] });
-  const db = (rows: Array<{ goalie_id: number; game_id: number; games_played: number }>) => ({ from: () => ({ select: () => ({
-    in: async (_column: string, ids: number[]) => ({ data: rows.filter(row => ids.includes(row.game_id)), error: null }) }) }) }) as any;
+  type WgoRow = { goalie_id: number; game_id: number; games_played: number; team_abbreviation?: string };
+  type ForgeRow = { goalie_id: number; game_id: number; team_id: number };
+  // Table-aware: wgo_goalie_stats rows, plus forge_goalie_game rows for the fallback.
+  const db = (rows: WgoRow[], forge: ForgeRow[] = []) => ({ from: (table: string) => ({ select: () => ({
+    in: async (_column: string, ids: number[]) => ({ data: (table === "forge_goalie_game" ? forge : rows).filter(row => ids.includes(row.game_id)), error: null }) }) }) }) as any;
   // DAL played both nights; VGK has an explicit zero-appearance row; the benched TOR goalie does not count.
-  const played = [{ goalie_id: 1, game_id: 101, games_played: 1 }, { goalie_id: 1, game_id: 102, games_played: 1 },
-    { goalie_id: 9, game_id: 103, games_played: 1 }, { goalie_id: 2, game_id: 103, games_played: 0 }, { goalie_id: 3, game_id: 104, games_played: 1 }];
+  const played: WgoRow[] = [{ goalie_id: 1, game_id: 101, games_played: 1, team_abbreviation: "DAL" }, { goalie_id: 1, game_id: 102, games_played: 1, team_abbreviation: "DAL" },
+    { goalie_id: 9, game_id: 103, games_played: 1, team_abbreviation: "VGK" }, { goalie_id: 2, game_id: 103, games_played: 0, team_abbreviation: "VGK" }, { goalie_id: 3, game_id: 104, games_played: 1, team_abbreviation: "TOR" }];
   const base = { periodStart: "2026-10-19", today: "2026-10-21", pastLineups: [lineup("2026-10-19"), lineup("2026-10-20")], slots, players, games };
 
   it("counts active-slot goalies who played on elapsed days", async () => {
@@ -797,9 +808,20 @@ describe("Yahoo goalie appearances already credited", () => {
       players: players.map(player => player.id === "dal" ? { ...player, teamAbbreviation: "SEA" } : player),
     })).resolves.toBe(2);
   });
-  it("does not count an absent or null own row as a settled non-appearance", async () => {
-    await expect(yahooCreditedGoalieAppearances(db(played.filter(row => row.goalie_id !== 2)), base)).resolves.toBeNull();
+  // TJ 2026-12-19: the sources list only goalies who appeared, so his team's landed row without his settles a sit.
+  it("counts a sat goalie as 0 once his team's goalie row for that game landed", async () => {
+    await expect(yahooCreditedGoalieAppearances(db(played.filter(row => row.goalie_id !== 2)), base)).resolves.toBe(2);
+  });
+  it("does not count a null own row, or a sit his team's rows cannot confirm, as a settled non-appearance", async () => {
     await expect(yahooCreditedGoalieAppearances(db(played.map(row => row.goalie_id === 2 ? { ...row, games_played: null } : row) as any), base)).resolves.toBeNull();
+    // Only the other team's goalie landed for game 103.
+    await expect(yahooCreditedGoalieAppearances(db(played.map(row => row.goalie_id === 9 ? { ...row, team_abbreviation: "OPP" } : row).filter(row => row.goalie_id !== 2)), base)).resolves.toBeNull();
+  });
+  it("falls back to forge_goalie_game for games wgo_goalie_stats has not landed", async () => {
+    const missing = played.filter(row => row.game_id !== 102 && row.game_id !== 103);
+    // DAL (team 25) played game 102; VGK (team 54) used another goalie in 103, so the VGK goalie sat.
+    await expect(yahooCreditedGoalieAppearances(db(missing, [{ goalie_id: 1, game_id: 102, team_id: 25 }, { goalie_id: 9, game_id: 103, team_id: 54 }]), base)).resolves.toBe(2);
+    await expect(yahooCreditedGoalieAppearances(db(missing, [{ goalie_id: 1, game_id: 102, team_id: 25 }]), base)).resolves.toBeNull();
   });
   it("does not mistake a Yahoo team alias or invalid dated team for an idle day", async () => {
     const pastLineups = base.pastLineups.map(day => ({ ...day, entries: day.entries.filter(entry => entry.playerId === "dal")

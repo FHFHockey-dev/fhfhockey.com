@@ -36,7 +36,7 @@ describe("drop blocker reasons", () => {
     expect(blockerLines([{ playerId: null, reason: "league or roster inputs are incomplete (Lineup mode is unsupported.)" }], nameOf))
       .toEqual(["Choose daily or weekly lineups in League rules."]);
     expect(blockerLines([{ playerId: null, reason: "league or roster inputs are incomplete (Roster slot LW/RW is not supported.)" }], nameOf))
-      .toEqual(["Some league or roster details are missing."]);
+      .toEqual(["We need a few more league or roster details first."]);
     expect(blockerLines([{ playerId: null, reason: "the no-move lineup fails a rule check (Locked assignment for a on 2026-10-05 cannot be verified.)" }], nameOf))
       .toEqual(["Your current lineup breaks a league rule."]);
   });

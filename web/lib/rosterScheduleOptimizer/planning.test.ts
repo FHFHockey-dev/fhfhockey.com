@@ -2615,3 +2615,104 @@ describe("distinct drop alternatives in the planner (VORP S1)", () => {
     expect(dropped.filter(id => id === "r1" || id === "r2")).toEqual([]);
   });
 });
+
+describe("points-league goalie minimum forfeits every goalie point (TJ 2026-12-19)", () => {
+  // Skater a scores 1 a game; goalie g plays both days. Goalie stats net -2 a game, and -6 already realized.
+  const goalieLocks = (data: PlanningSnapshot, slotId: string | null) => data.games.filter(game => game.teamAbbreviation === "G")
+    .map(game => ({ date: game.date, playerId: "g", slotId, source: "manager" as const }));
+  function goaliePointsSnapshot(penalty: PlanningSnapshot["rules"]["goalieMinimum"]["penalty"], required: number, goalieStats = { saves: 1, goalsAgainst: 3 }) {
+    const data = snapshot();
+    const goalie = { ...player("g", "G"), eligiblePositions: ["G"], playerClass: "goalie" as const };
+    data.players = [data.players[0], goalie];
+    data.roster = [{ playerId: "a", position: "active" }, { playerId: "g", position: "active" }];
+    data.games = data.games.filter(game => game.teamAbbreviation === "A").flatMap(game => [game, { ...game, id: game.id.replace("A", "G"), scheduleRevision: `schedule-${game.id.replace("A", "G")}`, teamAbbreviation: "G" }]);
+    data.rules.rosterSlots = { C: 1, G: 1 };
+    data.rules.scoring.weights = { pts: 1, saves: 1, goalsAgainst: -1 };
+    data.realized = { pts: 5, saves: 4, goalsAgainst: 10 };
+    data.rules.goalieMinimum = { required, credited: 0, counts: "starts", penalty, periodStart: "2026-10-05", periodEnd: "2026-10-07" };
+    data.forecasts = data.games.map(game => game.teamAbbreviation === "A" ? issuedForecast(data, "a", game.id, { stats: { pts: 1 } })
+      : issuedForecast(data, "g", game.id, { stats: goalieStats, startProbability: 1, confirmedStart: true }));
+    // The manager starts g on both days, so a losing goalie stays in the lineup.
+    data.lockedAssignments = goalieLocks(data, "G#1");
+    return data;
+  }
+  it("keeps goalie points when the plan meets the minimum", () => {
+    const result = evaluatePlan(goaliePointsSnapshot("lose_goalie_points", 2), intent, "outcome");
+    expect(result.goalie.risk).toBe(false);
+    // 5 realized pts + 2 skater - 6 realized goalie - 4 projected goalie.
+    expect(result.projectedValue).toBe(-3);
+  });
+  it("removes negative goalie points, realized and projected, when the minimum is missed", () => {
+    const data = goaliePointsSnapshot("lose_goalie_points", 3);
+    expect(snapshotSchema.safeParse(data).success).toBe(true);
+    const result = evaluatePlan(data, intent, "outcome");
+    expect(result.goalie.risk).toBe(true);
+    expect(result.projectedValue).toBe(7);
+    expect(result.limitations.some(note => note.includes("leave out every goalie point"))).toBe(true);
+    // The projected stat line itself is unchanged; only the score forfeits.
+    expect(result.projectedStats).toMatchObject({ saves: 6, goalsAgainst: 16 });
+  });
+  it("removes positive goalie points when the minimum is missed", () => {
+    const data = goaliePointsSnapshot("lose_goalie_points", 3, { saves: 5, goalsAgainst: 1 });
+    data.realized = { pts: 5, saves: 12, goalsAgainst: 2 };
+    expect(evaluatePlan(data, intent, "outcome").projectedValue).toBe(7);
+    data.rules.goalieMinimum.required = 2;
+    expect(evaluatePlan(data, intent, "outcome").projectedValue).toBe(7 + 10 + 8);
+  });
+  it("leaves goalie points alone when the league has no penalty", () => {
+    const result = evaluatePlan(goaliePointsSnapshot("none", 3), intent, "outcome");
+    expect(result.goalie.risk).toBe(true);
+    expect(result.projectedValue).toBe(-3);
+    expect(result.limitations.some(note => note.includes("leave out every goalie point"))).toBe(false);
+  });
+  it("lets a covering lineup outrank one that forfeits goalie points", () => {
+    const data = goaliePointsSnapshot("lose_goalie_points", 1, { saves: 5, goalsAgainst: 1 });
+    data.rules.rosterSlots = { C: 1, G: 1, BN: 1 };
+    data.realized = { pts: 5, saves: 12, goalsAgainst: 2 };
+    const gap = (penalty: PlanningSnapshot["rules"]["goalieMinimum"]["penalty"]) => {
+      data.rules.goalieMinimum.penalty = penalty;
+      data.lockedAssignments = goalieLocks(data, null);
+      const benched = evaluatePlan(data, intent, "outcome");
+      data.lockedAssignments = goalieLocks(data, "G#1");
+      const started = evaluatePlan(data, intent, "outcome");
+      expect(benched.goalie.risk).toBe(true);
+      expect(started.goalie.risk).toBe(false);
+      return started.projectedValue! - benched.projectedValue!;
+    };
+    // Benching g gives up his 8 projected points and, under the penalty, the 10 goalie points already scored.
+    expect(gap("none")).toBe(8);
+    expect(gap("lose_goalie_points")).toBe(18);
+  });
+  it.each(["accept_risk", "cover"] as const)("starts a slightly losing goalie to keep the goalie points already scored (%s)", goalieCoverage => {
+    const data = goaliePointsSnapshot("lose_goalie_points", 2, { saves: 1, goalsAgainst: 2 });
+    data.rules.rosterSlots = { C: 1, G: 1, BN: 1 };
+    data.realized = { pts: 5, saves: 12, goalsAgainst: 2 };
+    data.lockedAssignments = [];
+    const plan = (penalty: PlanningSnapshot["rules"]["goalieMinimum"]["penalty"]) => {
+      data.rules.goalieMinimum.penalty = penalty;
+      return evaluatePlan(data, { ...intent, goalieCoverage }, "outcome");
+    };
+    const started = plan("lose_goalie_points");
+    expect(started.assignments.filter(row => row.playerId === "g")).toHaveLength(2);
+    expect(started.goalie.risk).toBe(false);
+    expect(started.projectedValue).toBe(7 + 10 - 2);
+    if (goalieCoverage === "accept_risk") {
+      // With no penalty the planner benches him: each start loses a point.
+      const benched = plan("none");
+      expect(benched.assignments.some(row => row.playerId === "g")).toBe(false);
+      expect(benched.projectedValue).toBe(17);
+    }
+  });
+  it.each([
+    ["no credited progress", (data: PlanningSnapshot) => { data.rules.goalieMinimum.credited = null; }],
+    ["a range shorter than the minimum's period", (data: PlanningSnapshot) => { data.rules.goalieMinimum.periodEnd = "2026-10-09"; }],
+  ])("keeps goalie points and says so when progress is unknown (%s)", (_label, change) => {
+    const data = goaliePointsSnapshot("lose_goalie_points", 3);
+    change(data);
+    const result = evaluatePlan(data, intent, "outcome");
+    expect(result.goalie.risk).toBe(true);
+    expect(result.projectedValue).toBe(-3);
+    expect(result.limitations).toContain("Goalie minimum progress is unknown, so projected points still count goalie points that a missed minimum would wipe out.");
+    expect(result.limitations.some(note => note.includes("leave out every goalie point"))).toBe(false);
+  });
+});

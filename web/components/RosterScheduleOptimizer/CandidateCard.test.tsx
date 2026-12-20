@@ -25,7 +25,7 @@ describe("complete acquisition card presentation", () => {
       id: "range", players: [player], games: [game], forecasts: [], lockedAssignments: [], evidence: {}, opponent: null, realized: {} };
     render(<CandidateCard {...props} snapshot={snapshot} projection={{ total: 4, knownGames: 1, games: [{ game, points: { expected: 4, ifStarts: null } }] }} />);
     fireEvent.click(screen.getByRole("button", { name: "Show remaining 6 days" }));
-    const last = screen.getByLabelText("2026-10-25: vs OTT");
+    const last = screen.getByLabelText("Sun, Oct 25: vs OTT");
     expect(last.textContent).toContain("Sun 25");
     expect(last.contains(screen.getByLabelText("Expected fantasy points: 4.0"))).toBe(true);
   });
@@ -38,19 +38,19 @@ describe("complete acquisition card presentation", () => {
       id: "range", players: [player], games: [game], forecasts: [], lockedAssignments: [], evidence: { schedule }, opponent: null, realized: {} };
     const projection = { total: null, knownGames: 0, games: [{ game, points: { expected: null, ifStarts: null } }] };
     const view = render(<CandidateCard {...props} snapshot={snapshot} projection={projection} />);
-    const off = screen.getByLabelText("2026-10-13: No game"), on = screen.getByLabelText("2026-10-14: at OTT");
+    const off = screen.getByLabelText("Tue, Oct 13: no game"), on = screen.getByLabelText("Wed, Oct 14: at OTT");
     expect(off.textContent).toBe("Tue");
     expect(off.hasAttribute("data-game")).toBe(false);
     expect(on.getAttribute("data-game")).toBe("true");
     expect(on.textContent).toBe("WedA");
     expect(within(on).queryByLabelText(/fantasy points/)).toBeNull();
     view.rerender(<CandidateCard {...props} snapshot={{ ...snapshot, evidence: {} }} projection={projection} />);
-    expect(screen.getByLabelText("2026-10-13: Schedule unknown").textContent).toBe("Tue?");
+    expect(screen.getByLabelText("Tue, Oct 13: schedule unknown").textContent).toBe("Tue?");
     // With no known day at all, the card says so once instead of a "?" on every day.
     view.rerender(<CandidateCard {...props} snapshot={{ ...snapshot, evidence: {} }} projection={undefined} />);
     const cells = screen.getByRole("group", { name: `${player.name} NHL schedule` });
     expect(cells.textContent).toBe("Schedule not loaded yet");
-    expect(screen.queryByLabelText(/Schedule unknown/)).toBeNull();
+    expect(screen.queryByLabelText(/schedule unknown/)).toBeNull();
   });
 
   it("shows the range subtotal for reserve games with an issued conditional line", () => {

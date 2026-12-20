@@ -138,7 +138,8 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     if (item && !(time(period.start) <= time(item.at) && time(item.at) < time(period.end))) { timing[index] = null; periodEnds = true; }
   });
   if (periodEnds) plan.limitations.push("Streaming chains stop at the end of the current acquisition period.");
-  const budget = Math.floor(period.remaining / rules.acquisitionCost);
+  // A chain adds at most once per spot (two at most) per day, so a larger allowance (a no-limit league) never binds.
+  const budget = Math.min(Math.floor(period.remaining / rules.acquisitionCost), 2 * n);
   if (budget < 1) { plan.limitations.push("No adds remain this period; hold the roster."); return plan; }
 
   const claimable = (game: PlanningGame, effectiveAt: string) => game.startsAt ? time(effectiveAt) <= time(game.startsAt) : time(effectiveAt) < time(zonedMidnight(game.date, zone));

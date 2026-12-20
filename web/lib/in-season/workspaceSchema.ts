@@ -132,8 +132,8 @@ const forecastManifest = z.object({ version: z.literal("planning-forecasts-v1"),
   baselineChecksum: id.nullable(), participationRevisionIds: z.array(id).max(15000).optional(), participationChecksum: hash.nullable().optional(), requiredOpportunities: z.number().int().nonnegative(),
   forecastedOpportunities: z.number().int().nonnegative(),
   exclusionCounts: z.record(z.string().min(1).max(50), z.number().int().nonnegative()) }).strict();
-const period = z.object({ id, start: instant, end: instant, remaining: z.number().int().nonnegative().nullable(), source: z.enum(["provider", "manager", "unknown"]), timeZone: periodTimeZone.optional(), lineupLockAt: instant.nullable().optional() }).strict().refine((value) => Date.parse(value.start) < Date.parse(value.end) && (!value.lineupLockAt || Date.parse(value.lineupLockAt) <= Date.parse(value.end)), "Invalid acquisition period bounds.");
-const goalieMinimum = z.object({ required: z.number().int().nonnegative().nullable(), credited: z.number().int().nonnegative().nullable(), periodStart: date.nullable().optional(), periodEnd: date.nullable().optional(), counts: z.enum(["starts", "appearances", "unknown"]), penalty: z.enum(["lose_goalie_categories", "none", "unknown"]) }).strict();
+const period = z.object({ id, start: instant, end: instant, remaining: z.number().int().nonnegative().nullable(), source: z.enum(["provider", "manager", "unknown"]), timeZone: periodTimeZone.optional(), lineupLockAt: instant.nullable().optional(), unlimited: z.literal(true).optional() }).strict().refine((value) => Date.parse(value.start) < Date.parse(value.end) && (!value.lineupLockAt || Date.parse(value.lineupLockAt) <= Date.parse(value.end)), "Invalid acquisition period bounds.");
+const goalieMinimum = z.object({ required: z.number().int().nonnegative().nullable(), credited: z.number().int().nonnegative().nullable(), periodStart: date.nullable().optional(), periodEnd: date.nullable().optional(), counts: z.enum(["starts", "appearances", "unknown"]), penalty: z.enum(["lose_goalie_categories", "lose_goalie_points", "none", "unknown"]) }).strict();
 const goaliePeriodOrdered = (value: { periodStart?: string | null; periodEnd?: string | null }) => !value.periodStart || !value.periodEnd || value.periodStart <= value.periodEnd;
 const rules = z.object({
   lineupMode: z.enum(["daily", "weekly", "unsupported"]), rosterSlots: z.record(z.string().min(1), z.number().int().nonnegative()),
@@ -150,14 +150,15 @@ const managerRuleOverrides = rules.partial().extend({
   timeZone: timeZone.optional(),
   confirmedRuleNotes: z.array(z.string().max(1000)).max(20).optional(),
 });
-const opponent = z.object({ roster: z.array(rosterEntry), realized: statLine, remaining: statLine.nullable() }).strict().nullable();
+const opponent = z.object({ roster: z.array(rosterEntry), realized: statLine, remaining: statLine.nullable(),
+  teamName: z.string().max(200).nullable().optional(), points: z.number().finite().nullable().optional(), projectedPoints: z.number().finite().nullable().optional() }).strict().nullable();
 const step = z.object({ id, type: z.enum(["add", "drop", "reserve"]), playerId: id, dropPlayerId: id.optional(), reservePosition: z.enum(["IR", "IR+", "NA"]).optional(), at: instant, effectiveAt: instant, conditional: z.boolean(), waiverSpend: z.number().finite().nonnegative().nullable().optional(), dependsOn: stringArray }).strict();
 const intent = z.object({ revision: z.number().int().nonnegative(), steps: z.array(step).max(500), protectedPlayerIds: stringArray, excludedPlayerIds: stringArray, goalieCoverage: z.enum(["accept_risk", "cover"]), goalieWindow: z.enum(["early", "late", "any"]), goalieSplit: z.enum(["mon_thu", "mon_wed"]), alternativeCount: z.union([z.literal(5), z.literal(10), z.literal(20)]), objective: z.enum(["auto", "agp", "outcome"]).optional() }).strict();
 export const workspaceSchema: z.ZodType<PlanningWorkspace> = z.object({ version: z.literal(1), context: contextSchema, rules, managerRuleOverrides: managerRuleOverrides.optional(), roster: z.array(rosterEntry).max(200), lockedAssignments: z.array(lockedAssignment).max(1000).optional(), intent, manualPlayers: z.array(player).max(1000), unresolvedNames: stringArray, realized: statLine, opponent }).strict();
 const acquisitionEvidence = z.object({ source: id, fetchedAt: instant, asOf: instant.nullable(),
   counter: z.object({ present: z.boolean(), coverageType: z.string().max(100).nullable(), coverageWeek: z.number().int().positive().nullable(),
     reportedValue: z.union([z.string().max(100), z.number().finite(), z.boolean()]).nullable(), used: z.number().int().nonnegative().nullable() }).strict(),
-  limit: z.object({ present: z.boolean(), reportedValue: z.union([z.string().max(100), z.number().finite(), z.boolean()]).nullable(), verified: z.boolean() }).strict(),
+  limit: z.object({ present: z.boolean(), reportedValue: z.union([z.string().max(100), z.number().finite(), z.boolean()]).nullable(), verified: z.boolean(), unlimited: z.boolean().optional() }).strict(),
   period: z.object({ week: z.number().int().positive().nullable(), startDate: date.nullable(), endDate: date.nullable(), containsHorizon: z.boolean() }).strict(),
   remaining: z.number().int().nonnegative().nullable(), limitations: stringArray }).strict();
 // VORP S3: the later-impact rate scenario (S3-SCENARIO-CONTRACT v2), a separate versioned payload: never a GameForecast or a

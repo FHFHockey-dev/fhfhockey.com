@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { activeTeamAbbreviations } from "lib/teamsInfo";
+import { activeTeamAbbreviations, getTeamAbbreviationById } from "lib/teamsInfo";
 import type { BridgeRunProof } from "lib/rosterScheduleData/bridgeForecastWire";
 import { loadPlanningData, parsePlanningDataQuery } from "lib/rosterScheduleData/planning";
 import { INFERRED_ACQUISITION_TIMING_KEY, INFERRED_ACQUISITION_TIMING_SOURCE, INFERRED_GOALIE_MINIMUM_KEY, INFERRED_GOALIE_MINIMUM_SOURCE,
@@ -31,6 +31,8 @@ type DiscoveryScan = { rows: Row[]; pagesAttempted: number; pagesChecked: number
 const discoveryCache = yahooReadCache<DiscoveryScan>();
 /** Private elapsed-day lineups (D4 migration, not yet applied): player keys, slots and the dated NHL team when supplied. */
 const PAST_LINEUP_TABLE = "rso_yahoo_past_lineups";
+/** Adds left for a league with no weekly add limit: a bound no weekly plan reaches; the period is flagged `unlimited`. */
+export const YAHOO_NO_LIMIT_ADDS = 1000;
 type YahooPastLineup = Omit<PastLineup, "entries"> & {
   entries: Array<PastLineup["entries"][number] & { teamAbbreviation?: string | null }>;
 };
@@ -130,20 +132,35 @@ export async function yahooCreditedGoalieAppearances(db: SupabaseClient<any>, ar
   const dates = new Set(checks.map(check => check.date));
   const gameIds = new Set(args.games.filter(game => dates.has(game.date) && game.status === "final"
     && Number.isSafeInteger(Number(game.id))).map(game => Number(game.id)));
-  const { data, error } = gameIds.size ? await db.from("wgo_goalie_stats").select("goalie_id,game_id,games_played")
+  // Both sources list only goalies who appeared. wgo_goalie_stats first; forge_goalie_game for games wgo hasn't landed.
+  type GoalieRow = { goalie_id: number | null; game_id: number | null; games_played: number | null; team: string | null };
+  const { data, error } = gameIds.size ? await db.from("wgo_goalie_stats").select("goalie_id,game_id,games_played,team_abbreviation")
     .in("game_id", [...gameIds]) : { data: [], error: null };
   if (error) return null;
-  const rows = (data ?? []) as Array<{ goalie_id: number | null; game_id: number | null; games_played: number | null }>;
+  const rows: GoalieRow[] = ((data ?? []) as Array<{ goalie_id: number | null; game_id: number | null; games_played: number | null; team_abbreviation?: string | null }>)
+    .map(row => ({ goalie_id: row.goalie_id, game_id: row.game_id, games_played: row.games_played, team: datedTeamAbbreviation(row.team_abbreviation) }));
+  const unlanded = [...gameIds].filter(id => !rows.some(row => Number(row.game_id) === id));
+  if (unlanded.length) {
+    // An unreadable fallback leaves those games unlanded, so their checks stay unknown.
+    const forge = await (async () => { try { return await db.from("forge_goalie_game").select("goalie_id,game_id,team_id").in("game_id", unlanded); }
+      catch { return { data: null, error: true }; } })();
+    if (!forge.error) for (const row of (forge.data ?? []) as Array<{ goalie_id: number | null; game_id: number | null; team_id: number | null }>)
+      rows.push({ goalie_id: row.goalie_id, game_id: row.game_id, games_played: 1,
+        team: row.team_id === null ? null : datedTeamAbbreviation(getTeamAbbreviationById(Number(row.team_id))) });
+  }
   let credited = 0;
   for (const check of checks) {
     const datedGames = args.games.filter(game => game.date === check.date);
     const datedIds = new Set(datedGames.filter(game => game.status === "final").map(game => Number(game.id)));
     const ownRows = rows.filter(row => datedIds.has(Number(row.game_id)) && Number(row.goalie_id) === check.nhlId);
     if (!ownRows.length) {
-      // Only the dated lineup can establish an idle team; the player's current team cannot.
+      // Only the dated lineup can establish an idle team or a sat goalie; the player's current team cannot.
       if (!check.teamAbbreviation) return null;
       const teamGames = datedGames.filter(game => game.teamAbbreviation === check.teamAbbreviation);
       if (teamGames.every(game => game.status === "cancelled" || game.status === "postponed")) continue;
+      // His team's goalie row for that final game landed and none is his: he sat (TJ 2026-12-19). No rows stays unknown.
+      const teamFinalIds = new Set(teamGames.filter(game => game.status === "final").map(game => Number(game.id)));
+      if (teamFinalIds.size && rows.some(row => teamFinalIds.has(Number(row.game_id)) && row.team === check.teamAbbreviation)) continue;
       return null;
     }
     if (ownRows.length !== 1) return null;
@@ -280,19 +297,26 @@ export function yahooPlanningAcquisitions(args: {
   const counterValid = fresh && scope && counter.coverage_type === "week" && week !== null && week === coverageWeek && containsHorizon;
   const used = counterValid ? integer(counter.value) : null;
   const limit = positive(settings.max_weekly_adds);
-  const remaining = used !== null && limit !== null && used <= limit ? limit - used : null;
-  if (!fresh) limitations.push("Yahoo weekly acquisition counter or league freshness is unverified.");
-  if (!scope) limitations.push("Yahoo weekly acquisition counter ownership or league scope is unverified.");
-  if (counter.coverage_type !== "week" || week === null || week !== coverageWeek) limitations.push("Yahoo acquisition counter does not match the league's current week.");
-  if (!containsHorizon) limitations.push("Selected dates are not contained in one verified current Yahoo game week; its counter cannot describe this horizon.");
-  if (used === null) limitations.push("Weekly acquisitions used are unknown; season moves and transaction logs are not substitutes.");
-  if (limit === null) limitations.push("Yahoo did not report a positive weekly add limit. Remaining allowance is unknown; zero is not assumed to mean unlimited.");
-  else if (used !== null && used > limit) limitations.push("Yahoo weekly adds used exceed the reported weekly limit; remaining allowance is unknown.");
+  // TJ 2026-12-19: no positive max_weekly_adds in the league settings means the league has no weekly add limit.
+  // A settings read without a settings block says nothing about limits, so it never reads as unlimited.
+  const unlimited = limit === null && yahooValue(args.settings.payload, "settings") !== undefined;
+  const remaining = unlimited ? (containsHorizon ? YAHOO_NO_LIMIT_ADDS : null)
+    : used !== null && limit !== null && used <= limit ? limit - used : null;
+  // Each sentence names one failed check in plain words, so it reads on its own.
+  if (!unlimited) {
+    if (!fresh) limitations.push("Adds left is unknown: Yahoo's league or team read was not current enough to trust this week's add count.");
+    if (!scope) limitations.push("Adds left is unknown: Yahoo's add count wasn't confirmed as your team's in this league.");
+    if (counter.coverage_type !== "week" || week === null || week !== coverageWeek) limitations.push("Adds left is unknown: Yahoo's add count isn't for this matchup week.");
+    if (used === null) limitations.push("Adds used this week is unknown: Yahoo didn't report your weekly add count (season moves don't count as weekly adds).");
+    else if (limit !== null && used > limit) limitations.push("Adds left is unknown: Yahoo reports more adds used than your weekly limit.");
+    if (limit === null) limitations.push("Adds left is unknown: Yahoo's league settings didn't come through, so the weekly add limit isn't known.");
+  }
+  if (!containsHorizon) limitations.push("Adds left is unknown: the selected dates aren't inside one Yahoo matchup week.");
   return { source: "Yahoo team roster_adds and league current_week", fetchedAt: args.now.toISOString(),
     asOf: args.team?.transport.responseDate ?? null,
     counter: { present: Object.prototype.hasOwnProperty.call(team, "roster_adds"), coverageType: text(counter.coverage_type),
       coverageWeek, reportedValue: scalar(counter.value), used },
-    limit: { present: Object.prototype.hasOwnProperty.call(settings, "max_weekly_adds"), reportedValue: scalar(settings.max_weekly_adds), verified: limit !== null },
+    limit: { present: Object.prototype.hasOwnProperty.call(settings, "max_weekly_adds"), reportedValue: scalar(settings.max_weekly_adds), verified: limit !== null, unlimited },
     period: { week, startDate: datesValid ? period!.startDate : null, endDate: datesValid ? period!.endDate : null, containsHorizon },
     remaining, limitations };
 }
@@ -310,18 +334,18 @@ export function yahooPlanningFormatLimitations(payload: unknown): string[] {
 /**
  * The goalie minimum's counting unit and penalty, which Yahoo does not report (RSO ticket 2b), inferred from the league
  * type so fans don't have to set them. Yahoo's `min_games_played` counts goalie games played, so appearances (the unit
- * `yahooCreditedGoalieAppearances` already credits). Missing it forfeits the goalie categories in a categories league;
- * a points league has none to forfeit. Null without a positive minimum or a recognised scoring type. Each value is
+ * `yahooCreditedGoalieAppearances` already credits). Missing it forfeits the goalie categories in a categories league,
+ * and every goalie point for the week, plus and minus, in a points league (TJ 2026-12-19). Null without a positive minimum or a recognised scoring type. Each value is
  * labelled as inferred and yields to a manager entry (`supplementProviderRules`).
  */
 export function yahooInferredGoalieMinimum(settings: { minimumGoalieStarts: number | null; leagueType: "points" | "categories"; scoringTypeRecognized: boolean }):
-  { counts: "appearances"; penalty: "lose_goalie_categories" | "none"; notes: string[] } | null {
+  { counts: "appearances"; penalty: "lose_goalie_categories" | "lose_goalie_points"; notes: string[] } | null {
   if (!settings.scoringTypeRecognized || !((settings.minimumGoalieStarts ?? 0) > 0)) return null;
   const categories = settings.leagueType === "categories";
-  return { counts: "appearances", penalty: categories ? "lose_goalie_categories" : "none", notes: [
+  return { counts: "appearances", penalty: categories ? "lose_goalie_categories" : "lose_goalie_points", notes: [
     `${INFERRED_GOALIE_NOTE_PREFIX.counts}: Yahoo counts goalie games played (appearances), not only starts; change it in League rules if your league differs.`,
     `${INFERRED_GOALIE_NOTE_PREFIX.penalty}: ${categories ? "in a categories league, missing it forfeits the goalie categories"
-      : "a points league has no goalie categories to forfeit"}; change it in League rules if your league differs.`] };
+      : "missing your goalie minimum wipes out all goalie points for the week, plus and minus"}; change it in League rules if your league differs.`] };
 }
 
 /**
@@ -591,7 +615,8 @@ export async function loadYahooPlanningSnapshot(args: {
   const { remaining, period: week } = acquisitionEvidence;
   const periods: LeagueRules["periods"] = remaining !== null && week.week !== null && week.startDate && week.endDate && week.containsHorizon
     ? [{ id: `yahoo-week-${week.week}`, start: zonedMidnight(week.startDate, timeZone), end: nextLocalMidnight(week.endDate, timeZone),
-      remaining, source: "provider", ...(timeZone === "UTC" || timeZone.includes("/") ? { timeZone } : {}) }] : [];
+      remaining, source: "provider", ...(timeZone === "UTC" || timeZone.includes("/") ? { timeZone } : {}),
+      ...(acquisitionEvidence.limit.unlimited ? { unlimited: true as const } : {}) }] : [];
   // The goalie minimum covers the current matchup week from yahoo_matchup_weeks, including
   // combined two-week matchups; the rule's period end is exclusive.
   const goaliePeriod = week.startDate && week.endDate ? { periodStart: week.startDate,
@@ -608,7 +633,8 @@ export async function loadYahooPlanningSnapshot(args: {
     lineupMode: mode, rosterSlots: { ...settings.rosterConfig, ...reserveSlots },
     // TJ D6, with or without the diet flag: inferred from a fresh weekly deadline; anything else stays unknown.
     acquisitionTiming: inferredTiming ?? "unknown",
-    acquisitionCost: periods.length ? 1 : null, periods, scoring: { mode: settings.leagueType, weights: { ...settings.scoringCategories }, categories: yahooPlanningCategories(Object.keys(settings.categoryWeights)) },
+    // Yahoo charges one add per pickup against max_weekly_adds (TJ 2026-12-19), whether or not the counter is verified.
+    acquisitionCost: 1, periods, scoring: { mode: settings.leagueType, weights: { ...settings.scoringCategories }, categories: yahooPlanningCategories(Object.keys(settings.categoryWeights)) },
     goalieMinimum: { required: settings.minimumGoalieStarts, credited: null, counts: inferredGoalie?.counts ?? "unknown",
       penalty: inferredGoalie?.penalty ?? "unknown", ...goaliePeriod }, unsupported,
     ...(reportedRules.waivers ? { waivers: reportedRules.waivers } : {}),
@@ -769,7 +795,10 @@ export async function loadYahooPlanningSnapshot(args: {
       realized = yahooPlanningStats(yahooValue(ours, "team_stats"));
       const other = yahooPlanningTeams(matchup).find(row => row.team_key !== team.external_team_key);
       const otherRoster = leagueTeams.find(row => row.team_key === other?.team_key);
-      if (other) opponent = { roster: otherRoster ? yahooBoardPlayers(otherRoster).flatMap(row => { const player = resolve(row); return player ? [{ playerId: player.id, position: "active" as const }] : []; }) : [], realized: yahooPlanningStats(yahooValue(other, "team_stats")), remaining: null };
+      if (other) opponent = { roster: otherRoster ? yahooBoardPlayers(otherRoster).flatMap(row => { const player = resolve(row); return player ? [{ playerId: player.id, position: "active" as const }] : []; }) : [], realized: yahooPlanningStats(yahooValue(other, "team_stats")), remaining: null,
+        // Yahoo's matchup team name and totals; in a categories league team_points counts category wins.
+        teamName: text(other.name)?.slice(0, 200) ?? null, points: numeric(yahooFields(other.team_points).total),
+        projectedPoints: numeric(yahooFields(other.team_projected_points).total) };
     } else limitations.push("Current scoreboard does not cover the exact selected matchup; historical totals were not mixed into this horizon.");
   } else limitations.push("Current matchup scoreboard is unavailable.");
   // A live read that Yahoo refused for access purges this principal's caches; anything already taken from cache in

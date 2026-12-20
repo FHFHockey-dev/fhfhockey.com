@@ -14,6 +14,10 @@ const PLAIN: [RegExp, string | ((match: RegExpExecArray) => string)][] = [
   [/^Goalie appearances are projected from starts/, "Goalie appearances are counted from projected starts; relief appearances can only add more."],
   [/^Lineup mode is unsupported/, "Choose daily or weekly lineups in League rules."],
   [/^Weekly lineup window or lock time is unverified/, "Set your weekly lineup lock times in League rules."],
+  // TJ 2026-12-19 plain-language pass: the lineup-gap check's "inputs are incomplete" notes.
+  [/^Started games lack recorded lineup locks/, "Confirm who was in your lineup on the days already played."],
+  [/^inferred positions are provisional/i, "Some positions are our best guess until your league confirms them."],
+  [/^Confirm the active and bench assignments/, "Check who's active and who's on your bench."],
 ];
 
 export const plainPlanNote = (note: string) => {

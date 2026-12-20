@@ -655,7 +655,7 @@ details.alternative .candidateRow button { width: auto; }
 .toastSlot { padding: v.$space-sm 12px; border: 1px solid v.$draft-border; border-left: 4px solid v.$success-color; border-radius: v.$radius-xs s.$radius-small s.$radius-small v.$radius-xs; background: v.$draft-surface-raised; box-shadow: v.$shadow-panel; color: s.$ink; font-size: s.$text-sm; line-height: 1.4; animation: rsoToast 7s ease forwards; position: fixed; right: v.$space-md; bottom: calc(#{v.$space-md} + var(--toast-row, 0) * 52px); z-index: v.$z-desktop-toast; max-width: min(380px, calc(100vw - 32px)); }
 .toastSlot[hidden] { display: none; }
 // Hovering a toast holds it so a longer message can be read.
-.toastSlot:hover { animation-play-state: paused; }
+.toastSlot:is(:hover, :focus-within) { animation-play-state: paused; }
 // A new message switches to an identical animation so the fade starts again.
 .toastAgain { animation-name: rsoToastAgain; }
 @keyframes rsoToast { 0% { opacity: 0; transform: translateY(6px); } 4% { opacity: 1; transform: none; } 88% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
@@ -1266,14 +1266,14 @@ details.alternative .candidateRow button { width: auto; }
 @media (max-width: 640px) {
   .navBar .navTitle { flex-basis: calc(100% - 90px); }
   .navBar .navMenu { order: 2; align-self: center; }
-  .navBar > .leagueChecksButton { order: 6; }
+  .navBar > .checksDock { order: 6; }
 }
 // Steps (TJ 2026-12-19, #218): no row of their own. Desktop keeps them in the slim title bar between the status and the
 // actions from 1600px; narrower, they lead the Workspace tab (rendered there instead, see wideBar).
 @media (min-width: 1101px) {
   .navBar { flex-wrap: nowrap; }
   .navBar > .navStatus { order: 0; flex: 1 1 120px; min-width: 0; }
-  .navBar > .leagueChecksButton { flex-shrink: 0; }
+  .navBar > .checksDock { flex-shrink: 0; }
   .navBar > nav[aria-label="Setup steps"] { order: 0; flex: 0 1 auto; min-width: 0; padding: 0; border-top: 0; }
   .navBar > .commandActions, .navBar > .navMenu { order: 1; flex-shrink: 0; }
 }
@@ -1376,3 +1376,367 @@ details.alternative .candidateRow button { width: auto; }
   .summaryBar .comparison > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 .workspace .swapCue > div > button[type="button"]:focus-visible { @include s.focus-ring(2px, v.$primary-color); border-radius: 2px; }
+
+// Superstyle 2026-12-19 (TJ: summary into the title bar). Desktop only: the plan numbers sit as one centred row of
+// label-over-value cells between the title and the status rail, so the summary row is gone and the three panels
+// grow. Details stay in each value's tooltip and the accessible text; the cells are flat, divided by hairlines.
+.navSummary { display: none; }
+@media (min-width: 1101px) {
+  .navBar .navSummary { flex: 0 1 auto; display: flex; align-items: stretch; gap: v.$space-xs; min-width: 0; }
+  .navBar .navSummary .metrics { display: flex; gap: 0; min-width: 0; }
+  .navBar .navSummary .metrics article { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; min-width: 0; max-width: 150px; padding: 0 v.$space-sm; border: 0; border-radius: 0; background: transparent; text-align: center; }
+  .navBar .navSummary .metrics article + article { border-left: 1px solid v.$draft-border; }
+  .navBar .navSummary .metrics article::before { display: none; }
+  .navBar .navSummary .metricLabel { justify-content: center; min-height: 0; }
+  .navBar .navSummary .metricLabel span { color: s.$ink-muted; font-size: s.$text-xs; line-height: 16px; letter-spacing: 0; text-transform: none; white-space: nowrap; }
+  .navBar .navSummary .metrics strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: s.$weight-bold #{s.$text-md}/18px v.$font-family-numbers; color: s.$ink-strong; }
+  .navBar .navSummary .metrics small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .navBar .navSummary .goalieChip { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; padding: 0 v.$space-sm; border: 0; border-left: 1px solid v.$draft-border; border-radius: 0; background: transparent; color: s.$ink; }
+  .navBar .navSummary .goalieChip .metricLabel { color: s.$ink-muted; font-size: s.$text-xs; line-height: 16px; letter-spacing: 0; text-transform: none; white-space: nowrap; }
+  .navBar .navSummary .goalieChip strong { font: s.$weight-bold #{s.$text-md}/18px v.$font-family-numbers; }
+  .navBar .navSummary .goalieChip:hover { color: s.$accent; }
+  .navBar .navSummary .goalieChip:focus-visible { @include s.focus-ring(-2px); }
+  // The goal comparison beside the Points / Starts toggle: two short lines, the chosen goal outlined.
+  .itineraryPanel .panelHead > .comparison { flex: 0 1 auto; flex-direction: column-reverse; /* Points above Starts, as in the toggle */ gap: 0; padding: 0; border: 0; background: transparent; font-size: s.$text-xs; }
+  .itineraryPanel .panelHead > .comparison > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .itineraryPanel .panelHead > .comparison p { gap: v.$space-xs; padding: 0 v.$space-xs; line-height: 16px; white-space: nowrap; }
+}
+// The short goal names are drawn from data-short, so the comparison's text (read by tests and copy tools) is unchanged.
+.comparison .headShort::before { content: attr(data-short); }
+
+// Workspace tab in one row (TJ 2026-12-19 superstyle): Source · Season · week stepper and range · League name ·
+// Custom dates. The fieldset's labels join the row (display: contents keeps the fieldset's disabled state), and the
+// From / Through dates wait behind Custom dates on desktop. Phones and tablets keep the stacked layout.
+.customDatesToggle { display: none; }
+@media (min-width: 1101px) {
+  .workspaceRow { display: flex; flex-wrap: wrap; align-items: flex-end; gap: v.$space-xs-plus v.$space-sm; min-width: 0; }
+  .workspaceRow > .setupFields { display: contents; }
+  .workspaceRow > .setupFields > label { order: 4; }
+  .workspaceRow > .setupFields > label:nth-of-type(1) { order: 1; }
+  .workspaceRow > .setupFields > label:nth-of-type(2) { order: 2; }
+  .workspaceRow > .setupRow { order: 3; margin: 0; }
+  .workspaceRow .providerControl[data-provider="manual"] { display: none; }
+  .workspaceRow > .customDatesToggle { order: 5; display: inline-flex; align-items: center; min-height: v.$control-height-compact; padding: 0 v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: transparent; color: s.$accent; font-size: s.$text-sm; white-space: nowrap; cursor: pointer; }
+  .workspaceRow > .customDatesToggle:hover { border-color: v.$primary-color; }
+  .workspaceRow > .customDatesToggle[aria-expanded="true"] { @include s.toggle-on; }
+  .workspaceRow > .customDatesToggle:focus-visible { @include s.focus-ring; }
+  .workspaceRow .customDates { order: 6; display: none; }
+  .workspaceRow .customDates[data-open="true"] { display: contents; }
+  .workspaceRow .customDates label { order: 6; }
+}
+@media (min-width: 1101px) {
+  // Labels beside their fields, so the two Workspace rows are control-height, not label + control.
+  .workspaceRow { align-items: center; }
+  .workspaceRow > .setupFields > label, .workspaceRow .customDates label { flex-direction: row; align-items: center; gap: v.$space-xs; white-space: nowrap; }
+  .workspaceRow > .setupFields select { max-width: 130px; }
+  .workspaceRow > .setupFields input:not([type="date"], [type="checkbox"]) { width: 140px; }
+  // The band takes the Top 5's height; setup scrolls inside it when a tab runs longer.
+  .plannerSetup { min-height: 0; }
+}
+
+// Superstyle 2026-12-19 (TJ): the week picker is the page's most used setting, so on desktop it gets its own row in
+// the Game Grid week-nav anatomy: a dark rail with 4px padding, Prev / Next as tinted blue buttons with a 2px ring,
+// the week select and date range between them, Current week beside. Rail radius 10 = 6px buttons + 4px padding.
+.stepperWord { display: none; }
+@media (min-width: 1101px) {
+  .workspaceRow > .setupRow { order: 0; flex: 1 1 100%; display: flex; align-items: center; gap: v.$space-sm; border: 0; border-radius: 0; background: transparent; }
+  .workspaceRow > .setupRow .navStepper { align-items: center; gap: v.$space-xs; padding: v.$space-xxs; border: 1px solid v.$draft-border; border-radius: s.$radius-card; background: v.$draft-input; }
+  .workspaceRow > .setupRow .navStepper > button, .workspaceRow > .setupRow .navWeek .currentWeekButton { min-height: v.$control-height-compact; padding: 0 v.$space-sm; border: 0; border-radius: s.$radius-small; background: color-mix(in srgb, #{v.$primary-color} 12%, transparent); box-shadow: inset 0 0 0 2px v.$primary-color; color: s.$accent; font-size: s.$text-sm; font-weight: s.$weight-bold; line-height: 1; white-space: nowrap; cursor: pointer; }
+  .workspaceRow > .setupRow .navStepper > button:hover:not(:disabled), .workspaceRow > .setupRow .navWeek .currentWeekButton:hover:not(:disabled) { background: color-mix(in srgb, #{v.$primary-color} 24%, transparent); color: v.$color-white; }
+  .workspaceRow > .setupRow .navStepper > button:disabled, .workspaceRow > .setupRow .navWeek .currentWeekButton:disabled { box-shadow: inset 0 0 0 2px v.$draft-border; background: transparent; color: s.$ink-muted; cursor: not-allowed; }
+  .workspaceRow > .setupRow .navStepper > button:focus-visible, .workspaceRow > .setupRow .navWeek .currentWeekButton:focus-visible { @include s.focus-ring; }
+  .workspaceRow > .setupRow .stepperWord { display: inline; }
+  .workspaceRow > .setupRow .navStepper .stepperWeek { border-inline: 0; }
+  .workspaceRow > .setupRow .navStepper select { min-height: v.$control-height-compact; font-weight: s.$weight-bold; text-align: center; }
+  .workspaceRow > .setupRow .navWeek { display: flex; align-items: center; gap: v.$space-sm; }
+  .workspaceRow > .setupRow .rangeText { padding: 0; font-weight: s.$weight-bold; }
+  // Steps spread across the tab: the connectors stretch between evenly spaced steps.
+  .setupPanel > nav[aria-label="Setup steps"] ol { justify-content: space-between; flex-wrap: nowrap; }
+  .setupPanel > nav[aria-label="Setup steps"] li + li { flex: 1 1 0; }
+  .setupPanel > nav[aria-label="Setup steps"] li + li::before { flex: 1 1 auto; width: auto; min-width: v.$space-md; }
+  // The band takes the taller of the Top 5 and the Workspace tab; a longer tab scrolls inside that height.
+  .plannerSetup { contain: inline-size; }
+  .setupPanel { max-height: 136px; }
+}
+@media (min-width: 1101px) {
+  // TJ: whitespace inside a stretched control is still whitespace. Every Workspace control keeps its natural width and
+  // they wrap together as one group (week rail, Current week, Source, Season, League name, Custom dates); only the
+  // League name field grows to finish its line. The dates sit in the rail beside the week.
+  .workspaceRow > .setupRow { display: contents; }
+  .workspaceRow > .setupRow > * { order: 0; }
+  .workspaceRow > .setupRow .navStepper .stepperWeek { display: flex; align-items: center; gap: v.$space-xs-plus; padding-inline: v.$space-xs; }
+  .workspaceRow > .setupRow .navStepper .stepperRange { position: static; display: inline; color: s.$ink; font-size: s.$text-sm; font-weight: s.$weight-bold; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .workspaceRow > .setupRow .navWeek { flex: none; border: 0; }
+  .workspaceRow > .setupRow .rangeText { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .workspaceRow > .setupFields > label > select { width: auto; }
+  .workspaceRow > .setupFields > label:last-of-type { flex: 1 1 120px; }
+  .workspaceRow > .setupFields > label:last-of-type > input { flex: 1 1 auto; width: auto; min-width: 0; }
+  .workspaceRow > .customDatesToggle { flex: none; }
+}
+@media (min-width: 1101px) { .workspaceRow > .setupRow .navStepper .nowDot { position: static; flex: none; width: v.$space-xs-plus; height: v.$space-xs-plus; margin: 0; } }
+@media (min-width: 1101px) {
+  // TJ: like with like. Row one holds the dates (week rail, Current week, Custom dates and, when open, From/Through);
+  // row two the league: Source, the Yahoo/Fantrax connection, and the league or team name. The break is a flex item.
+  .workspaceRow::after { content: ""; order: 3; flex-basis: 100%; height: 0; }
+  .workspaceRow > .customDatesToggle { order: 1; }
+  .workspaceRow .customDates label { order: 2; flex: none; }
+  .workspaceRow > .setupFields > label:nth-of-type(1), .workspaceRow > .setupRow .providerControl, .workspaceRow > .setupRow .refreshButton { order: 4; }
+  .workspaceRow > .setupFields > label:nth-of-type(n + 2), .workspaceRow > .setupFields > .setupNote { order: 5; }
+  .workspaceRow > .setupFields > label:last-of-type { flex: 1 1 160px; }
+}
+
+// Setup progress ring (TJ 2026-12-19): the five steps rest as a ring in the title bar, filled clockwise in brand blue by
+// the share done, with the count inside. Hover, keyboard focus or an open step panel slides the steps out to the ring's
+// left over the bar; leaving snaps them back. Reduced motion skips the slide.
+.stepsDock { display: none; }
+@media (min-width: 1101px) {
+  .navBar .stepsDock { position: relative; flex: none; display: flex; align-items: center; }
+  .stepsRing { position: relative; display: grid; place-items: center; width: v.$control-height-sm; height: v.$control-height-sm; border-radius: 50%; background: conic-gradient(#{v.$primary-color} calc(var(--progress, 0) * 1turn), #{v.$draft-border} 0); cursor: pointer; }
+  .stepsRing::before { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: v.$draft-surface; }
+  .stepsRing > span { position: relative; color: s.$ink; font: s.$weight-bold #{s.$text-micro}/1 v.$font-family-numbers; }
+  .navBar .stepsDock > nav { position: absolute; top: 50%; right: calc(100% + #{v.$space-xs}); z-index: 30; padding: v.$space-xxs v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-card; background: v.$draft-surface-raised; box-shadow: v.$shadow-panel; white-space: nowrap; transform: translateY(-50%); clip-path: inset(0 0 0 100% round #{s.$radius-card}); opacity: 0; pointer-events: none; transition: clip-path 280ms v.$ease-desktop-standard, opacity 180ms v.$ease-desktop-standard; }
+  .navBar .stepsDock:is(:hover, :focus-within, [data-open], :has(nav [aria-expanded="true"])) > nav { clip-path: inset(0 round #{s.$radius-card}); opacity: 1; pointer-events: auto; }
+  .navBar .stepsDock:is(:hover, :focus-within) .stepsRing { box-shadow: 0 0 0 2px v.$primary-color; }
+}
+@media (min-width: 1101px) and (prefers-reduced-motion: reduce) { .navBar .stepsDock > nav { transition: none; } }
+// Row one's date controls spread across the row (TJ); row two's league name field already grows to fill its line.
+@media (min-width: 1101px) { .workspaceRow { justify-content: space-between; } }
+@media (min-width: 1101px) {
+  .navBar .stepsDock > nav { width: max-content; }
+  .navBar .stepsDock > nav ol { flex-wrap: nowrap; }
+  .navBar .stepsDock > nav li + li { flex: none; }
+  .navBar .stepsDock > nav li + li::before { width: v.$space-lg; }
+}
+
+// League checks panel (TJ 2026-12-19, "idiot-proof the setup"): opens under its title-bar button with every item and the
+// one control that answers it; Escape, × or a click outside closes it and focus returns to the button.
+.checksDock { position: relative; display: inline-flex; flex-shrink: 0; }
+.checksPanel { position: absolute; top: calc(100% + #{v.$space-xs}); right: 0; z-index: 40; width: min(420px, calc(100vw - 24px)); max-height: 70vh; overflow: auto; padding: v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-card; background: v.$draft-surface-raised; box-shadow: v.$shadow-panel; color: s.$ink; font-size: s.$text-sm; text-align: left; white-space: normal; }
+.checksPanelHead { display: flex; align-items: center; justify-content: space-between; gap: v.$space-sm; margin-bottom: v.$space-xs; }
+.checksPanelHead strong { font-size: s.$text-md; }
+.checksPanelHead button { display: grid; place-items: center; width: v.$control-height-compact; height: v.$control-height-compact; padding: 0; border: 0; border-radius: s.$radius-small; background: transparent; color: s.$ink-muted; font-size: s.$text-lg; cursor: pointer; }
+.checksPanelHead button:hover { color: s.$ink; }
+.checksPanel :is(button, select, input):focus-visible { @include s.focus-ring; }
+.checksPanel ol { display: grid; gap: v.$space-xs; margin: 0; padding: 0; list-style: none; }
+.checksPanel li { display: grid; gap: v.$space-xs; padding: v.$space-xs v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-surface; }
+.checksPanel li p { margin: 0; line-height: 1.4; }
+.checkFix { display: flex; flex-wrap: wrap; align-items: flex-end; gap: v.$space-xs v.$space-sm; }
+.checkFix label { display: flex; flex-direction: column; gap: v.$space-xxs; color: s.$ink-muted; font-size: s.$text-xs; }
+.checkFix :is(select, input) { min-height: v.$control-height-compact; font-size: s.$text-sm; }
+.checkFix input[type="number"] { width: 90px; }
+.checkFix button { min-height: v.$control-height-compact; padding: 0 v.$space-sm; border: 0; border-radius: s.$radius-small; background: color-mix(in srgb, #{v.$primary-color} 12%, transparent); box-shadow: inset 0 0 0 2px v.$primary-color; color: s.$accent; font-size: s.$text-sm; font-weight: s.$weight-bold; cursor: pointer; }
+.checkFix button:hover:not(:disabled) { background: color-mix(in srgb, #{v.$primary-color} 24%, transparent); color: v.$color-white; }
+.checkFix button:disabled { box-shadow: inset 0 0 0 2px v.$draft-border; color: s.$ink-muted; cursor: not-allowed; }
+// TJ 2026-12-19: no scrollbar on the setup tab row. overflow-x: auto also made overflow-y auto, and the selected tab's
+// -1px bottom overlap overflowed it by a pixel, which shows a bar where scrollbars are always visible. The five
+// tabs fit on desktop, so the row simply doesn't scroll there.
+@media (min-width: 1101px) { .setupTabs { overflow: visible; flex-wrap: nowrap; } }
+
+// League & Scoring, Acquisitions and Lineup Locks tabs (TJ 2026-12-19: like with like, no dead space). On desktop every
+// field keeps its natural width with its label beside it, and fields flow in rows; numbers are short boxes; the
+// roster spots read as one row; section headings sit inline at the start of their group; add buttons fit their text.
+@media (min-width: 1101px) {
+  .setupPanel:is([data-setup-tab="league"], [data-setup-tab="acquisitions"], [data-setup-tab="locks"]) {
+    .setupRules > p { display: inline; margin: 0 v.$space-xs 0 0; color: s.$ink-muted; font-size: s.$text-xs; }
+    .settingsGrid, .setupFields { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs v.$space-md; padding-top: v.$space-xs; margin: 0 0 v.$space-xs; }
+    :is(.settingsGrid, .setupFields, .ruleRow) label { flex-direction: row; align-items: center; gap: v.$space-xs; white-space: nowrap; color: s.$ink-muted; font-size: s.$text-xs; }
+    :is(.settingsGrid, .setupFields, .ruleRow, .setupRules) :is(input, select) { width: auto; min-height: v.$control-height-compact; font-size: s.$text-sm; }
+    :is(.settingsGrid, .setupFields, .ruleRow, .setupRules) input[type="number"] { width: 56px; text-align: center; }
+    :is(.settingsGrid, .setupFields, .setupRules) > legend { float: none; width: auto; margin: 0 v.$space-xs 0 0; }
+    .setupRules h3 { margin: v.$space-sm 0 v.$space-xxs; font-size: s.$text-xs; letter-spacing: v.$mobile-letter-spacing-wide; text-transform: uppercase; color: s.$ink-muted; }
+    .ruleRow { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs v.$space-sm; margin-bottom: v.$space-xxs; }
+    .setupRules button:not([aria-label]) { width: auto; min-height: v.$control-height-compact; padding: 0 v.$space-sm; }
+  }
+}
+@media (min-width: 1101px) {
+  .setupPanel:is([data-setup-tab="league"], [data-setup-tab="acquisitions"], [data-setup-tab="locks"]) {
+    .ruleFields { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs v.$space-md; padding-top: v.$space-xs; }
+    .ruleFields > :is(h3, p, .ruleRow, small) { flex: 1 1 100%; margin-block: v.$space-xxs 0; }
+    .ruleFields > label { flex-direction: row; align-items: center; gap: v.$space-xs; white-space: nowrap; font-size: s.$text-xs; }
+    .ruleFields > label > :is(input, select) { width: auto; min-height: v.$control-height-compact; font-size: s.$text-sm; }
+    .ruleFields > button, .setupRules > button { flex: none; width: auto; min-height: v.$control-height-compact; padding: 0 v.$space-sm; }
+    .ruleRow { border-bottom: 0; padding-bottom: 0; }
+    .ruleRow label { flex: none; }
+  }
+}
+// Goalies group: its heading, the minimum and starts so far, then the counting, penalty and dates in one flow.
+.goalieGroup > h3 { margin: v.$space-sm 0 v.$space-xs; color: s.$ink; font-size: s.$text-sm; }
+@media (min-width: 1101px) {
+  .setupPanel[data-setup-tab="league"] .goalieGroup { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs v.$space-md; margin-top: v.$space-xs; }
+  .setupPanel[data-setup-tab="league"] .goalieGroup > h3 { flex: 1 1 100%; margin: 0; font-size: s.$text-xs; letter-spacing: v.$mobile-letter-spacing-wide; text-transform: uppercase; color: s.$ink-muted; }
+  .setupPanel[data-setup-tab="league"] .goalieGroup > label { display: flex; flex-direction: row; align-items: center; gap: v.$space-xs; white-space: nowrap; color: s.$ink-muted; font-size: s.$text-xs; }
+  .setupPanel[data-setup-tab="league"] .goalieGroup > label > input { width: 56px; min-height: v.$control-height-compact; text-align: center; }
+  .setupPanel[data-setup-tab="league"] .goalieGroup > .ruleFields { display: contents; }
+  .setupPanel[data-setup-tab="league"] [id="rso-goalie-plan"] { margin-top: v.$space-xs; }
+}
+// Filters tab in one row (TJ 2026-12-19): Show, Find candidate, Team, Position and the By team / All players switch,
+// labels beside their fields; the search field takes what width is left.
+@media (min-width: 1101px) {
+  .setupFilters { flex-direction: row; align-items: center; gap: v.$space-xs v.$space-md; }
+  .setupFilters > .filterSlot { flex: 1 1 auto; min-width: 0; }
+  .filterSlot .candidateFilters { align-items: center; gap: v.$space-xs v.$space-md; }
+  .filterSlot .candidateFilters .field { flex: 0 1 auto; flex-direction: row; align-items: center; gap: v.$space-xs; white-space: nowrap; font-size: s.$text-xs; }
+  .filterSlot .candidateFilters .field:first-child { flex: 1 1 160px; }
+  .filterSlot .candidateFilters .field :is(input, select) { width: auto; min-width: 0; min-height: v.$control-height-compact; font-size: s.$text-sm; }
+  .filterSlot .candidateFilters .field:first-child input { flex: 1 1 auto; width: 100%; }
+  .filterSlot .candidateFilters > .candidateViews { flex: none; flex-basis: auto; }
+  .setupFilters .headerShowCount select { min-height: v.$control-height-compact; }
+}
+// TJ 2026-12-19: labels above their inputs; like with like in shared rows. League tab: time zone, lineup mode and
+// scoring on one line, the seven roster spots on the next; every goalie field on one line. A section heading shares
+// its line with its add button while the section is empty.
+@media (min-width: 1101px) {
+  .setupPanel:is([data-setup-tab="league"], [data-setup-tab="acquisitions"], [data-setup-tab="locks"]) {
+    :is(.settingsGrid, .setupFields, .ruleRow, .ruleFields, .goalieGroup) label { flex-direction: column; align-items: flex-start; gap: v.$space-xxs; }
+    :is(.settingsGrid, .setupFields, .ruleFields, .goalieGroup) { align-items: flex-end; gap: v.$space-xs v.$space-sm; }
+    .settingsGrid > label:nth-child(n+4) { order: 2; }
+    .settingsGrid::after { content: ""; order: 1; flex-basis: 100%; height: 0; }
+    .ruleFields > h3 { flex: 0 0 auto; align-self: center; margin: 0 v.$space-xs 0 0; }
+    .ruleFields > h3 + :is(.ruleRow, small, p) { flex-basis: 100%; }
+    .ruleFields > .ruleRow + button { margin-right: v.$space-md; }
+    .goalieGroup > h3 { flex: 0 0 100%; }
+  }
+}
+@media (min-width: 1101px) {
+  .setupPanel:is([data-setup-tab="league"], [data-setup-tab="acquisitions"], [data-setup-tab="locks"]) {
+    // :nth-child(n) lifts the heading past the earlier `:is(h3, …, .ruleRow)` full-width rule.
+    .ruleFields > h3:nth-child(n) { flex: 0 0 auto; }
+  }
+  // Goalies: the minimum, played so far, what counts and the penalty; then the period dates with the goalie plan.
+  .setupPanel[data-setup-tab="league"] .goalieGroup {
+    &::after { content: ""; order: 1; flex-basis: 100%; height: 0; }
+    > .ruleFields > label:nth-of-type(n+3), > [id="rso-goalie-plan"] { order: 2; }
+    > [id="rso-goalie-plan"] { display: flex; align-items: flex-end; gap: v.$space-xs v.$space-sm; margin: 0 0 0 v.$space-md; padding: 0 0 0 v.$space-md; border: 0; border-left: v.$border-subtle; }
+    > [id="rso-goalie-plan"] > legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
+}
+// Waiver mode nests its own .ruleFields inside the add rules; it flows as part of that row.
+.ruleFields > .ruleFields { display: contents; }
+// Lineup Locks: the locked-spots heading, its one-line note and the add button share a row.
+@media (min-width: 1101px) {
+  .setupPanel[data-setup-tab="locks"] .setupSection[aria-labelledby="rso-locked-spots-title"] {
+    display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs v.$space-sm;
+    > h3 { margin: 0; }
+    > p { margin: 0; color: s.$ink-muted; font-size: s.$text-xs; }
+    > :not(h3, p, button, small) { flex-basis: 100%; }
+    > small { color: s.$ink-muted; font-size: s.$text-xs; }
+  }
+}
+
+// TJ 2026-12-19 whitespace pass. A section's heading sits above its add button like any field label.
+.ruleHead { display: flex; flex-direction: column; align-items: flex-start; gap: v.$space-xxs; }
+.ruleHead > h3 { margin: 0; }
+@media (min-width: 1101px) {
+  .setupPanel:is([data-setup-tab="league"], [data-setup-tab="acquisitions"], [data-setup-tab="locks"]) .ruleHead > h3:nth-child(n) {
+    margin: 0; color: s.$ink-muted; font-size: s.$text-xs; font-weight: 400; letter-spacing: 0; text-transform: none;
+  }
+  // League: time zone, lineup mode, scoring, points per stat and the roster spots flow as one band; stat rows and
+  // the goalie settings follow at full width.
+  .setupPanel[data-setup-tab="league"] .setupRules {
+    display: flex; flex-wrap: wrap; align-items: flex-end; gap: v.$space-xs v.$space-sm;
+    > [id="rso-league-confirmations"] { order: -1; flex-basis: 100%; }
+    > .settingsGrid { display: contents; }
+    > .settingsGrid::after { display: none; }
+    > .settingsGrid > label:nth-child(n) { order: 0; }
+    > .settingsGrid > label:nth-child(n+4) { order: 2; }
+    > .settingsGrid > label:nth-child(n+4) > input { width: 40px; padding-inline: 0; }
+    > .ruleFields { display: contents; }
+    > .ruleFields > .ruleHead { order: 1; }
+    > .ruleFields > :not(.ruleHead) { order: 3; flex-basis: 100%; }
+    > .goalieGroup { order: 4; flex-basis: 100%; margin-top: v.$space-xxs; }
+  }
+  // Acquisitions: the tab name already says what this is; the fields, waivers and add limits share one row.
+  .setupPanel[data-setup-tab="acquisitions"] [id="rso-acquisition-rules"] {
+    display: flex; flex-wrap: wrap; align-items: flex-end; gap: v.$space-xs v.$space-sm; margin: 0; padding: 0; border: 0; min-width: 0;
+    > legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    > p { flex-basis: 100%; margin: 0; color: s.$ink-muted; font-size: s.$text-xs; }
+    > .ruleFields { display: contents; }
+    > .ruleFields > .ruleHead { order: 1; margin-left: v.$space-sm; }
+    > .ruleFields > :is(.ruleRow, small) { order: 2; flex-basis: 100%; }
+  }
+  // Lineup Locks: weekly windows and locked spots side by side.
+  .setupPanel[data-setup-tab="locks"] .setupRules {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); align-items: start; gap: v.$space-md;
+    > * + * { padding-left: v.$space-md; border-left: v.$border-subtle; }
+    > .ruleFields { padding-top: 0; }
+  }
+}
+@media (min-width: 1101px) {
+  // Selects fit the chosen option rather than the longest one, so a row holds more fields.
+  .setupPanel:is([data-setup-tab="league"], [data-setup-tab="acquisitions"], [data-setup-tab="locks"]) select { field-sizing: content; min-width: 72px; }
+  // Locked lineup spots reads like the windows column beside it: a field-style heading and a short note.
+  .setupPanel[data-setup-tab="locks"] .setupSection[aria-labelledby="rso-locked-spots-title"] > h3 {
+    color: s.$ink-muted; font-size: s.$text-xs; font-weight: 400; letter-spacing: 0; text-transform: none; flex-basis: 100%;
+  }
+}
+// The roster spots are one-digit boxes: a tighter column gap keeps all seven on the settings row.
+@media (min-width: 1101px) { .setupPanel[data-setup-tab="league"] .setupRules { column-gap: v.$space-xs; } }
+// TJ 2026-12-19 whitespace killer, League tab in three rows:
+//   1. time zone · lineup mode · scoring · points per stat · goalie period start · end
+//   2. the seven roster spots, spread across the row
+//   3. goalie games needed · played so far · what counts · if you miss it | plan for the minimum · early week
+// The goalie group flows into the tab's own row layout (its heading stays for screen readers).
+@media (min-width: 1101px) {
+  .setupPanel[data-setup-tab="league"] .setupRules {
+    &::before { content: ""; order: 2; flex-basis: 100%; height: 0; }
+    &::after { content: ""; order: 4; flex-basis: 100%; height: 0; }
+    > .settingsGrid > label:nth-child(n+4) { order: 3; flex: 1 1 0; }
+    > .settingsGrid > label:nth-child(n+4) > input { width: 100%; padding-inline: v.$space-xs; }
+    > .ruleFields > :not(.ruleHead) { order: 6; }
+    > .goalieGroup { display: contents; }
+    > .goalieGroup::after { display: none; }
+    > .goalieGroup > h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    > .goalieGroup > label, > .goalieGroup > .ruleFields > label { order: 5; }
+    > .goalieGroup > .ruleFields > label:nth-of-type(n+3) { order: 1; }
+    > .goalieGroup > [id="rso-goalie-plan"] { order: 5; margin-left: v.$space-xs; }
+  }
+}
+@media (min-width: 1101px) { .setupPanel[data-setup-tab="league"] .setupRules > .settingsGrid > label:nth-child(n+4) { align-items: center; } }
+// Phones and tablets (TJ 2026-12-19 whitespace pass): roster spots four to a row, goalie fields in the same two-column
+// grid with labels above, and the locked-lineup reason on its own line under its button.
+@media (max-width: 1100px) {
+  // 21 columns: the three league choices take a third each, the seven roster spots one row of seven.
+  .setupPanel[data-setup-tab="league"] .settingsGrid { grid-template-columns: repeat(21, minmax(0, 1fr)); column-gap: v.$space-xs; }
+  .setupPanel[data-setup-tab="league"] .settingsGrid > label:nth-child(-n+3) { grid-column: span 7; }
+  .setupPanel[data-setup-tab="league"] .settingsGrid > label:nth-child(n+4) { grid-column: span 3; align-items: center; }
+  .setupPanel[data-setup-tab="league"] .settingsGrid > label:nth-child(n+4) input { padding-inline: 0; }
+  .setupPanel[data-setup-tab="league"] .settingsGrid > label:nth-child(n+4) input { text-align: center; }
+  .goalieGroup { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: v.$space-sm; align-items: end; }
+  .goalieGroup > h3, .goalieGroup > [id="rso-goalie-plan"] { grid-column: 1 / -1; }
+  .goalieGroup > .ruleFields { display: contents; }
+  .goalieGroup label { display: flex; flex-direction: column; gap: v.$space-xs; color: s.$ink-muted; font-size: s.$text-sm; }
+  .goalieGroup :is(input, select) { width: 100%; }
+  .setupSection[aria-labelledby="rso-locked-spots-title"] > small { display: block; margin-top: v.$space-xs; }
+}
+
+// Superstyle passes 9-10 fixes (TJ 2026-12-19).
+// The ring is a real button now: no default button chrome, a focus ring, and a hover bridge across the 4px gap to the steps.
+.stepsRing { padding: 0; border: 0; color: inherit; font: inherit; }
+.stepsRing:focus-visible { @include s.focus-ring; }
+@media (min-width: 1101px) { .navBar .stepsDock > nav::after { content: ""; position: absolute; inset: 0 calc(-1 * #{v.$space-sm}) 0 100%; } }
+// League checks: the panel's own scroll never drags the page, and on phones it docks across the screen with 44px targets.
+.checksPanel { overscroll-behavior: contain; }
+.checksPanel [id="rso-league-checks-panel-title"]:focus-visible { @include s.focus-ring; }
+@media (max-width: 640px) {
+  .checksPanel { position: fixed; inset-inline: v.$space-sm; top: auto; bottom: v.$space-xxxl; width: auto; }
+  .checksPanelHead button, .checkFix :is(button, select, input), .navBar .leagueChecksButton { min-height: v.$touch-target-min; }
+  .checksPanelHead button { min-width: v.$touch-target-min; }
+}
+// One setup checklist (TJ 2026-12-19): under the open steps, every missing input with its own button.
+.finishSetup { margin-left: v.$space-xs; min-height: v.$control-height-compact; padding: 0 v.$space-sm; border-radius: s.$radius-small; @include s.house-button; font-size: s.$text-sm; }
+.finishSetup:focus-visible { @include s.focus-ring; }
+.setupTodo { display: none; }
+@media (min-width: 1101px) {
+  .navBar .stepsDock .setupTodo { position: absolute; top: calc(100% + #{v.$space-xs}); right: 0; z-index: 30; display: grid; gap: v.$space-xs; width: min(420px, 80vw); margin: 0; padding: v.$space-sm; list-style: none;
+    border: 1px solid v.$draft-border; border-radius: s.$radius-card; background: v.$draft-surface-raised; box-shadow: v.$shadow-hover;
+    opacity: 0; pointer-events: none; transition: opacity 180ms v.$ease-desktop-standard; }
+  .navBar .stepsDock:is([data-open], :focus-within) .setupTodo { opacity: 1; pointer-events: auto; }
+  .setupTodo li { display: flex; align-items: center; justify-content: space-between; gap: v.$space-sm; color: s.$ink; font-size: s.$text-sm; }
+  .setupTodo button { flex: none; min-height: v.$control-height-compact; padding: 0 v.$space-sm; border-radius: s.$radius-small; @include s.house-button; font-size: s.$text-sm; }
+  .setupTodo button:focus-visible { @include s.focus-ring; }
+}
+@media (min-width: 1101px) and (prefers-reduced-motion: reduce) { .navBar .stepsDock .setupTodo { transition: none; } }
+// Optimize is an action, not a view (TJ 2026-12-19, superstyle pass 8): it keeps the button look (blue text on the 12%
+// tint, 2px ring) even while its result shows, and stands apart from the Position / Player / Streaming / Plan toggles.
+.workspace .optimizeButton[aria-pressed="true"] { border: 2px solid v.$primary-color; background: color-mix(in srgb, #{v.$primary-color} 12%, #{v.$draft-surface}); color: v.$primary-color; box-shadow: none; }
+@media (min-width: 1101px) { .workspace .itineraryPanel .panelHead .optimizeButton { margin-right: v.$space-md; } }

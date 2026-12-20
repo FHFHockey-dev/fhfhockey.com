@@ -12,7 +12,7 @@ const plainReasons = (reason: string): string[] => {
   if (noMove) {
     const notes = (noMove[2] ?? "").split(/\.\s+/).filter(Boolean), lines = notes.map(plainPlanNote);
     return notes.length && lines.every(Boolean) ? [...new Set(lines as string[])].map(line => line.replace(/\.$/, ""))
-      : [noMove[1] === "league or roster inputs are incomplete" ? "Some league or roster details are missing" : "Your current lineup breaks a league rule"];
+      : [noMove[1] === "league or roster inputs are incomplete" ? "We need a few more league or roster details first" : "Your current lineup breaks a league rule"];
   }
   return [reason.startsWith("projected points are unknown") ? "Projected points are unknown"
     : reason.startsWith("in ") && reason.includes("eligibility") ? "In a reserve spot your league hasn't confirmed"

@@ -37,7 +37,7 @@ export default function CategoryGains({ baseline, plan, scoring, label, reviewed
     const diagnostics = process.env.NODE_ENV !== "production";
     return <details className={styles.settings}>
       <summary>{label}: points vs. no moves</summary>
-      {diagnostics && <p>Actual startable plan totals over this date range, including displaced roster contributions and league scoring.</p>}
+      {diagnostics && <p>Totals from the players you can actually start in these dates, after your swaps, scored your league's way.</p>}
       {known ? <>
         <p>No moves {formatPoints(before)} → with plan {formatPoints(after)}{finite(absoluteDifference) ? ` (${after >= before ? "+" : "−"}${formatPoints(absoluteDifference)})` : ""}</p>
         {similar && <p>About the same (within 5%)</p>}
