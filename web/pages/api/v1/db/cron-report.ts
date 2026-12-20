@@ -590,8 +590,35 @@ function isRollingForge207({ parsed, jobName }: Pick<AuditRow, "parsed" | "jobNa
     (!parsed.routePath && jobName === "run-rolling-forge-pipeline"));
 }
 
+const ROLLING_PLAYER_ROUTE = "/api/v1/db/update-rolling-player-averages";
+
+/** The rolling player route's daily-window cursor: in the intact receipt, or in the structured outcome withCronJobAudit keeps for a cut preview. */
+function rollingPlayerCursor({ parsed }: Pick<AuditRow, "parsed">) {
+  if (parsed.routePath !== ROLLING_PLAYER_ROUTE) return null;
+  const receipt = parsed.responseOutcome ?? (parsed.response && typeof parsed.response === "object" && !Array.isArray(parsed.response)
+    ? parsed.response as Record<string, unknown> : null);
+  const cursor = receipt?.resumeCursor;
+  if (!cursor || typeof cursor !== "object" || Array.isArray(cursor)) return null;
+  const { v, windowStartDate, windowEndDate, strengths, status } = cursor as Record<string, unknown>;
+  if (v !== 1 || typeof windowStartDate !== "string" || typeof windowEndDate !== "string" || typeof strengths !== "string") return null;
+  return { window: JSON.stringify([windowStartDate, windowEndDate, strengths]), windowStartDate, windowEndDate, status };
+}
+
+/** Without a cursor, a rolling call continues only the same requested dates (a pipeline's explicit-date call is another run). */
+function rollingPlayerScope({ parsed }: Pick<AuditRow, "parsed">): string {
+  const query = new URLSearchParams((parsed.route ?? "").split("?")[1] ?? "");
+  return JSON.stringify([query.get("startDate"), query.get("endDate")]);
+}
+
+/** A writer-classified budget stop: continued, HTTP 207 and a partial cursor in the structured outcome. */
+function isRollingPlayerBudgetStop(row: Pick<AuditRow, "continued" | "parsed">): boolean {
+  return row.continued && row.parsed.statusCode === 207 && rollingPlayerCursor(row)?.status === "partial";
+}
+
 function incompleteAuditResponseWarning(row: AuditRow): string | null {
   if (classifyIntentionalSkip(row) === "skipped") return null;
+  // The structured outcome carries the continuation; the cut preview is not needed to classify it.
+  if (isRollingPlayerBudgetStop(row)) return null;
   if (isRollingForge207(row)) {
     if (row.continued) return null;
     if (row.status === "failure" && row.parsed.responseIncomplete) {
@@ -1937,6 +1964,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       auditRow.status = status === "failure" || auditRow.parsed.failureStage ? "failure" : "unknown";
       if (auditRow.status === "failure") auditRow.continued = false;
     }
+    if (isRollingPlayerBudgetStop(auditRow)) {
+      // Upserts reported before a budget stop are not a verified write.
+      auditRow.rowsAffected = null;
+      auditRow.parsed.rowsUpserted = null;
+    }
     // These handlers emit no trusted scheduler-to-application binding. Even
     // matching-looking IDs in audit details cannot certify a terminal result.
     if (FORECAST_ROUTES.has(auditRow.jobName) || FORECAST_PATHS.has(auditRow.parsed.routePath ?? "")) {
@@ -2081,8 +2113,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       // A planned continuation is resumed by extra calls to the same route; keep
       // those calls, including the one that completes the run, with this job.
       const continuedDays = new Set(assignedAudits.filter((row) => row.continued).map((row) => utcDay(row.time)));
+      // A cursor-bearing continuation links only calls for its own cursor window (not, say, a pipeline's explicit-date call).
+      const continuedWindows = new Set(assignedAudits.filter((row) => row.continued)
+        .map((row) => rollingPlayerCursor(row)?.window).filter(Boolean));
+      const continuedScopes = new Set(assignedAudits.filter((row) => row.continued).map(rollingPlayerScope));
       const followUpAudits = continuedDays.size === 0 || !job.routePath ? [] : auditRows.filter((row) =>
-        !auditAssignments.has(row.id) && row.parsed.routePath === job.routePath && continuedDays.has(utcDay(row.time)));
+        !auditAssignments.has(row.id) && row.parsed.routePath === job.routePath && continuedDays.has(utcDay(row.time)) &&
+        (continuedWindows.size > 0 ? continuedWindows.has(rollingPlayerCursor(row)?.window)
+          : job.routePath !== ROLLING_PLAYER_ROUTE || continuedScopes.has(rollingPlayerScope(row))));
       const matchingAudits = [...assignedAudits, ...followUpAudits]
         .sort((a, b) => Date.parse(b.time) - Date.parse(a.time) || a.id.localeCompare(b.id));
       const matchingRuns = runRows.filter((row) => runAssignments.get(row.id) === job.key)
@@ -2271,6 +2309,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }
       if (lastStatus === "continued") {
         notes.push(`In progress / continued: the latest call stopped at its runtime budget and will resume (${continuations.callsByDay.get(today) ?? 1} continued call(s) today). Flagged only if the UTC day ends without a completing run.`);
+        const cursor = lastAudit && isRollingPlayerBudgetStop(lastAudit) ? rollingPlayerCursor(lastAudit) : null;
+        if (cursor) notes.push(`Partial run: stopped at its runtime budget with a resume cursor for ${cursor.windowStartDate} to ${cursor.windowEndDate}. Completion and durable output are unverified; route-reported upserts are not credited.`);
       } else if (lastStatus === "success" && lastAuditDay && continuations.callsByDay.has(lastAuditDay)) {
         notes.push(`Completed after ${continuations.callsByDay.get(lastAuditDay)} continued call(s).`);
       }
@@ -2686,6 +2726,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
                     ? `⚠️ Daily Cron Report — goalie coverage ${goalieFreshness.status}`
                     : pollerHealth.status === "critical"
                       ? "⚠️ Daily Cron Report — X poller problem"
+                    // A planned continuation is not a completion, so it gets no check mark.
+                    : counts.jobsContinuedLast > 0
+                      ? `⏳ Daily Cron Report — ${counts.jobsContinuedLast} continued / partial, ${counts.jobsOkLast}/${counts.scheduledJobs} jobs ok`
                     : `✅ Daily Cron Report — ${counts.jobsOkLast}/${counts.scheduledJobs} jobs ok`,
           forgeServing),
         react: CronAuditEmail({

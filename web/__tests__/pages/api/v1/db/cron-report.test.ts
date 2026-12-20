@@ -2173,6 +2173,156 @@ ${JSON.stringify(jobs)}
     });
   });
 
+  describe("job 278 weekly budget stop (R1, 2026-12-20)", () => {
+    // R1 retains only the scheduler run, each audit row's status, route, run_time and rows_affected.
+    // Every response body here is SYNTHETIC: it follows the shape update-rolling-player-averages.ts
+    // responds with, and the real withCronJobAudit writer persists it. HTTP codes, cursors, padding
+    // and player counts are constructed, not retained evidence.
+    const route = "/api/v1/db/update-rolling-player-averages";
+    // A bare GET applies the route's implicit 14-day window ending today, with the "default" strength key.
+    const window = { v: 1, windowStartDate: "2026-12-06", windowEndDate: "2026-12-20", strengths: "default" };
+    const padding = { synthetic: "x".repeat(5000) }; // Pushes the writer's preview past its 4,000-character cut.
+    const summary = (rowsUpserted: number, stoppedReason: string, remainingPlayerCount: number, nextResumeFrom: number | null) => ({
+      processedPlayers: 355, rowsUpserted, playersWithRows: 355, remainingPlayerCount, nextResumeFrom, stoppedReason,
+      freshnessBlockers: 0, abandonedPlayerCount: 0, sourceTracking: {} });
+    const budgetStop = { resumeCursor: { ...window, status: "partial", nextResumeFrom: 8478402 }, dryRunUpsert: false,
+      message: "Rolling player averages stopped at the runtime budget before every player was processed; resume required.",
+      success: false, operationStatus: "partial", warning: null, executionProfile: "daily_incremental",
+      executionScope: { startDate: window.windowStartDate, endDate: window.windowEndDate, implicitDailyWindowApplied: true },
+      resume: { required: true, nextResumeFrom: 8478402, remainingPlayerCount: 412, request: { resumeFrom: 8478402 },
+        guidance: "Continue on the same UTC day with continueDailyWindow=true, or send resume.request." },
+      dependencyContract: padding, runSummary: summary(7100, "runtime_budget", 412, 8478402),
+      freshnessGate: { status: "PASS", blockerCount: 0, bypassed: false, action: "None." } };
+    // The daily FORGE pipeline calls the route with explicit dates (run-rolling-forge-pipeline.ts baseQuery),
+    // so the route builds no daily cursor for it.
+    const pipelineCall = (rowsUpserted: number, cut: boolean) => ({ dryRunUpsert: false,
+      message: "Rolling player averages processed successfully.", success: true, operationStatus: "success", warning: null,
+      executionProfile: "daily_incremental", executionScope: { startDate: "2026-12-19", endDate: "2026-12-19", implicitDailyWindowApplied: false },
+      ...(cut ? { dependencyContract: padding } : {}), runSummary: summary(rowsUpserted, "complete", 0, null) });
+    const pipelineTimes: Array<[string, number]> = [["10:06:14.166Z", 80], ["10:06:49.377Z", 300], ["10:07:17.628Z", 300],
+      ["10:07:41.413Z", 300], ["10:08:00.902Z", 300], ["10:10:34.042Z", 80], ["10:10:45.980Z", 260]];
+
+    async function write(start: string, end: string, url: string, status: number, body: Record<string, unknown>) {
+      vi.setSystemTime(new Date(start));
+      cronJobAuditInsertMock.mockResolvedValueOnce({ error: null });
+      await withCronJobAudit(async (_req, res) => { vi.setSystemTime(new Date(end)); res.status(status).json(body); },
+        { includeFinalAuditReceipt: "after_authorization" })({ method: "GET", url, headers: {} } as any, createMockRes());
+      return { ...structuredClone(cronJobAuditInsertMock.mock.calls.at(-1)![0]), run_time: end };
+    }
+    const stop = () => write("2026-12-20T08:15:00.400Z", "2026-12-20T08:18:02.432Z", route, 207, budgetStop);
+    async function pipeline(cut: boolean) {
+      const calls = [];
+      for (const [time, rows] of pipelineTimes) {
+        const end = `2026-12-20T${time}`;
+        calls.push(await write(new Date(Date.parse(end) - 9000).toISOString(), end,
+          `${route}?startDate=2026-12-19&endDate=2026-12-19&fastMode=true&executionProfile=daily_incremental&bypassFreshnessBlockers=true`,
+          200, pipelineCall(rows, cut)));
+      }
+      return calls;
+    }
+
+    async function report(audits: unknown[]) {
+      vi.setSystemTime(new Date("2026-12-20T13:00:48.000Z"));
+      readFileMock.mockResolvedValue("```json\n" + JSON.stringify([
+        { jobid: 278, jobname: "update-rolling-player-averages", schedule: "15 8 * * 0", active: true, method: "GET", route },
+      ]) + "\n```");
+      cronJobReportSelectMock.mockResolvedValue({ data: [{ jobid: 278, runid: 359392, jobname: "update-rolling-player-averages",
+        scheduled_time: "2026-12-20T08:15:00.200177Z", end_time: "2026-12-20T08:15:00.325164Z", status: "succeeded",
+        return_message: "1 row", sql_text: `select net.http_get(url:='https://fhfhockey.com${route}');` }], error: null });
+      cronJobAuditSelectMock.mockResolvedValue({ data: audits, error: null });
+      const res = createMockRes();
+      await handler({ method: "GET" } as any, res);
+      expect(res.statusCode).toBe(200);
+      const props = cronAuditEmailMock.mock.calls.at(-1)![0];
+      const row = props.audits.find((audit: any) => audit.jobName === "update-rolling-player-averages" && audit.observationKind !== "extra");
+      return { row, props, counts: res.body.counts, subject: resendSendMock.mock.calls.at(-1)![0].subject as string };
+    }
+
+    it("the writer stores the R1 shape: continued, 7,100 rows, a cut preview and the structured cursor", async () => {
+      const stored = await stop();
+      expect(stored).toMatchObject({ job_name: route, status: "continued", rows_affected: 7100 });
+      expect(stored.details).toMatchObject({ statusCode: 207, responseTruncated: true,
+        responseOutcome: { resumeCursor: { ...window, status: "partial", nextResumeFrom: 8478402 },
+          runSummary: { stoppedReason: "runtime_budget", remainingPlayerCount: 412 } } });
+      for (const call of await pipeline(true)) expect(call).toMatchObject({ job_name: route, status: "success",
+        details: { statusCode: 200, responseTruncated: true } });
+      expect((await pipeline(true)).map((call) => call.rows_affected)).toEqual(pipelineTimes.map(([, rows]) => rows));
+    });
+
+    it.each([true, false])("shows continued / partial, not the later unlinked pipeline calls (pipeline previews cut: %s)", async (cut) => {
+      const calls = await pipeline(cut);
+      cronJobAuditHistorySelectMock.mockResolvedValue({ data: calls, error: null });
+      const { row, props, counts, subject } = await report([await stop(), ...calls]);
+      // Success keys carry the query, so the pipeline's explicit-date calls never become 278's last success.
+      expect(row.lastKnownSuccessDisplay).toBeNull();
+      expect(subject).toMatch(/^⏳ Daily Cron Report — 1 continued \/ partial, 0\/1 jobs ok/u);
+      expect(subject).not.toContain("✅");
+      expect(row).toMatchObject({ status: "continued", rowsAffected: null, rowsUpserted: null });
+      expect(row.reason).toContain("In progress / continued");
+      expect(row.reason).toContain("Partial run: stopped at its runtime budget with a resume cursor for 2026-12-06 to 2026-12-20");
+      expect(row.reason).not.toMatch(/malformed|Completed after/);
+      expect(row.missingObservationWarnings.join(" ")).not.toContain("malformed");
+      expect(counts).toMatchObject({ jobsContinuedLast: 1, jobsOkLast: 0, jobsUnknownLast: 0, jobsFailingLast: 0,
+        jobsMissingLast: 0, auditContinued: 1, auditFailures: 0, unscheduledRuns: 7, totalRowsUpserted: 0 });
+      const { CronAuditEmail } = await vi.importActual<typeof import("components/CronReportEmail/CronAuditEmail")>("components/CronReportEmail/CronAuditEmail");
+      const html = renderToStaticMarkup(createElement(CronAuditEmail, props));
+      expect(html).toContain("CONTINUED / IN PROGRESS");
+      expect(html).toContain("Partial run: stopped at its runtime budget");
+      expect(html).toContain("0 succeeded");
+      expect(html).not.toContain("Runs look healthy.");
+    });
+
+    it("credits a same-window cursor completion, and keeps a same-window partial call continued", async () => {
+      const completion = await write("2026-12-20T08:20:00.000Z", "2026-12-20T08:22:30.000Z", `${route}?continueDailyWindow=true`, 200,
+        { resumeCursor: { ...window, status: "complete", nextResumeFrom: null }, dryRunUpsert: false, success: true,
+          operationStatus: "success", message: "Rolling player averages processed successfully.", runSummary: summary(2400, "complete", 0, null) });
+      const done = await report([await stop(), completion, ...await pipeline(true)]);
+      expect(done.row.status).toBe("success");
+      expect(done.subject).toMatch(/^✅ Daily Cron Report — 1\/1 jobs ok/u);
+      expect(done.row.reason).toContain("Completed after 1 continued call(s).");
+      expect(done.counts).toMatchObject({ jobsOkLast: 1, jobsContinuedLast: 0, unscheduledRuns: 7 });
+
+      const again = await write("2026-12-20T08:20:00.000Z", "2026-12-20T08:23:02.000Z", `${route}?continueDailyWindow=true`, 207,
+        { ...budgetStop, resumeCursor: { ...window, status: "partial", nextResumeFrom: 8480001 } });
+      const partial = await report([await stop(), again, ...await pipeline(true)]);
+      expect(partial.row.status).toBe("continued");
+      expect(partial.row.reason).toContain("2 continued call(s) today");
+      expect(partial.counts).toMatchObject({ jobsContinuedLast: 1, jobsOkLast: 0 });
+
+      const other = await write("2026-12-20T08:20:00.000Z", "2026-12-20T08:22:30.000Z", `${route}?continueDailyWindow=true`, 200,
+        { resumeCursor: { ...window, windowStartDate: "2026-12-07", status: "complete", nextResumeFrom: null }, success: true });
+      const unlinked = await report([await stop(), other]);
+      expect(unlinked.row.status).toBe("continued");
+      expect(unlinked.counts).toMatchObject({ jobsContinuedLast: 1, jobsOkLast: 0, unscheduledRuns: 1 });
+    });
+
+    it("keeps an explicit failure red and malformed evidence without a continuation unknown", async () => {
+      const failed = await write("2026-12-20T08:15:00.400Z", "2026-12-20T08:16:10.000Z", route, 500,
+        { resumeCursor: { ...window, status: "partial", nextResumeFrom: 8478402 }, message: "write failed", runSummary: summary(0, "complete", 0, null) });
+      const red = await report([failed, ...await pipeline(true)]);
+      expect(red.row).toMatchObject({ status: "failure" });
+      expect(red.row.reason).not.toMatch(/Partial run|In progress/);
+      expect(red.counts).toMatchObject({ jobsFailingLast: 1, jobsContinuedLast: 0, jobsOkLast: 0 });
+
+      const malformed = { job_name: route, status: "success", rows_affected: 7100, run_time: "2026-12-20T08:18:02.432Z",
+        details: { method: "GET", url: route, statusCode: 207, response: '{"resumeCursor":{"v":1,"windowStartDate":"2026-12-06",…', responseTruncated: true } };
+      const unknown = await report([malformed]);
+      expect(unknown.row.status).toBe("unknown");
+      expect(unknown.row.reason).toContain("Audit response is truncated or malformed");
+      expect(unknown.row.reason).not.toMatch(/Partial run|In progress/);
+      expect(unknown.counts).toMatchObject({ jobsUnknownLast: 1, jobsContinuedLast: 0, jobsOkLast: 0 });
+
+      const bare = { ...malformed, status: "continued", details: { ...malformed.details, responseOutcome: { success: false } } };
+      for (const cut of [true, false]) {
+        const continued = await report([bare, ...await pipeline(cut)]);
+        expect(continued.row.status).toBe("continued");
+        expect(continued.row.reason).toContain("Audit response is truncated or malformed");
+        expect(continued.row.reason).not.toMatch(/Partial run|Completed after/);
+        expect(continued.counts).toMatchObject({ jobsContinuedLast: 1, jobsOkLast: 0, unscheduledRuns: 7 });
+      }
+    });
+  });
+
   it("excludes arrivals beyond the fixed window end", async () => {
     cronJobAuditSelectMock.mockResolvedValue({ data: [{ job_name: "future", run_time: "2026-03-20T12:11:00.000Z", status: "failure" }], error: null });
     const res = createMockRes();
