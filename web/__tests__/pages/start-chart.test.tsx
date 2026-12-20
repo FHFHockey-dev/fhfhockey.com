@@ -458,6 +458,58 @@ describe("StartChartPage", () => {
     }
   });
 
+  it("does not certify freshness from a timestamp and names a refresh failure over cached projections", () => {
+    const published = (admitted: boolean) => normalizeStartChartResponse({ ...buildApiData(), contractVersion: 2,
+      games: [{ id: 1001, date: "2026-02-07", homeTeamId: 10, awayTeamId: 8 }],
+      gameRevisions: admitted ? [{ gameId: 1001, revisionId: "fixture-revision", runId: "fixture-run",
+        decisionAsOf: "2026-02-07T12:00:00Z", publishedAt: "2026-02-07T12:01:00Z" }] : [],
+      players: admitted ? [player()] : [],
+      sourceStatus: { ...readySourceStatus, projection: { ...readySourceStatus.projection, updatedAt: "2021-10-01T04:00:00Z" } },
+      newsStatus: { available: true, pendingGames: 0, freshnessBreachedGames: 0, unresolvedConflicts: 0 },
+    });
+    swrState.data = published(true);
+    const view = render(<StartChartPage />);
+    const status = () => screen.getByRole("status", { name: "Starter Board status" }).textContent;
+    const banner = () => document.querySelector('[aria-label="Slate news freshness"] strong')?.textContent;
+    expect(status()).toContain("Published slate");
+    expect(status()).not.toContain("Up to date");
+    expect(banner()).toBe("Latest published projections");
+
+    swrState.error = new Error("fixture refresh failed");
+    view.rerender(<StartChartPage />);
+    expect(status()).toContain("Unavailable");
+    expect(banner()).toBe("Last successful publication · refresh failed");
+    expect(screen.getByText(/Published 2021-10-01T04:00:00Z/)).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("fixture refresh failed");
+    expect(document.querySelectorAll('[class*="cardList"] li')).toHaveLength(0);
+
+    swrState.data = published(false);
+    view.rerender(<StartChartPage />);
+    expect(banner()).toBe("No admitted game forecasts · refresh failed");
+  });
+
+  it("separates no games, missing position projections and a filter miss in the position panels", () => {
+    const panel = () => document.querySelector("#start-chart-panel-C")?.textContent ?? "";
+    swrState.data = { ...buildApiData(), players: [], games: [],
+      serving: { mode: "no_games", message: "No eligible same-season slate exists." } };
+    const view = render(<StartChartPage />);
+    expect(panel()).toContain("No scheduled games.");
+    expect(screen.queryAllByText("No players match this position and filter set.")).toHaveLength(0);
+
+    swrState.data = { ...buildApiData(), players: [],
+      serving: { mode: "partial", message: "Scheduled games are missing projections." } };
+    view.rerender(<StartChartPage />);
+    expect(panel()).toContain("No C projections available for this slate.");
+    expect(screen.queryAllByText("No players match this position and filter set.")).toHaveLength(0);
+
+    swrState.data = { ...buildApiData(), players: [player()] };
+    view.rerender(<StartChartPage />);
+    expect(screen.getByRole("link", { name: "Nick Suzuki" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Player"), { target: { value: "no match" } });
+    expect(panel()).toContain("No players match this position and filter set.");
+    expect(panel()).not.toContain("projections available");
+  });
+
   it("replaces historical URLs with today and prevents past-date selection", () => {
     routerState.router.query = { date: "2026-02-05", position: "LW" };
     render(<StartChartPage />);

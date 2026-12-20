@@ -749,7 +749,7 @@ export default function StartChartPage() {
           <div><dt>Input</dt><dd title={data?.sourceStatus.projection.inputVersion ?? undefined}>{data?.sourceStatus.projection.inputVersion ?? "Unverified"}</dd></div>
         </dl>
         <div className={`${styles.headerStatus} ${isFallback || isPartial || isDegraded ? styles.statusAmber : ""}`} role="status" aria-label="Starter Board status">
-          <strong><span aria-hidden="true">{isFallback || isPartial || isDegraded ? "◷" : "◉"}</span> {error ? "Unavailable" : forecastsExpired ? "Forecasts expired" : !data ? "Loading" : data.serving.mode === "no_games" ? "No scheduled games" : isFallback ? fallbackStatus : isPartial || isDegraded || data.newsStatus?.freshnessBreachedGames || data.newsStatus?.unresolvedConflicts ? "Review coverage" : data.newsStatus?.available === false ? "News unavailable" : data.newsStatus?.pendingGames ? "Refreshing" : data.newsStatus?.available && data.serving.mode === "exact" && data.requestedDate === data.resolvedDate && data.resolvedDate === easternDate() && data.sourceStatus.projection.updatedAt ? "Up to date" : "Published slate"}</strong>
+          <strong><span aria-hidden="true">{isFallback || isPartial || isDegraded ? "◷" : "◉"}</span> {error ? "Unavailable" : forecastsExpired ? "Forecasts expired" : !data ? "Loading" : data.serving.mode === "no_games" ? "No scheduled games" : isFallback ? fallbackStatus : isPartial || isDegraded || data.newsStatus?.freshnessBreachedGames || data.newsStatus?.unresolvedConflicts ? "Review coverage" : data.newsStatus?.available === false ? "News unavailable" : data.newsStatus?.pendingGames ? "Refreshing" : "Published slate"}</strong>
           <span>Page refresh · 30 seconds</span>
         </div>
         <details className={styles.mobileProvenance}>
@@ -801,7 +801,8 @@ export default function StartChartPage() {
 
       {data?.contractVersion === 2 ? <div className={styles.statusBanner} aria-label="Slate news freshness"
         data-board-revisions={JSON.stringify((data.gameRevisions ?? []).map((revision) => revision.revisionId))}>
-        <strong>{data.gameExpectations ? "Daily game expectations" : data.newsStatus?.available === false ? "News freshness unavailable" : data.newsStatus?.pendingGames ? `${data.newsStatus.pendingGames} games refreshing` : data.gameRevisions?.length ? "Latest published projections" : "No admitted game forecasts"}</strong>
+        <strong>{error ? `${data.gameExpectations ? "Last daily game expectations" : data.gameRevisions?.length ? "Last successful publication" : "No admitted game forecasts"} · refresh failed`
+          : data.gameExpectations ? "Daily game expectations" : data.newsStatus?.available === false ? "News freshness unavailable" : data.newsStatus?.pendingGames ? `${data.newsStatus.pendingGames} games refreshing` : data.gameRevisions?.length ? "Latest published projections" : "No admitted game forecasts"}</strong>
         <span>{data.gameExpectations ? `Read ${data.gameExpectations.readAsOf} · original source clocks in player details`
           : data.sourceStatus.projection.updatedAt ? `Published ${data.sourceStatus.projection.updatedAt}` : "Publication pending"} · refreshes every 30 seconds</span>
         {data.gameExpectations ? <span>Conditional values apply if playing or starting. Unknown participation and missing categories remain unavailable.</span> : null}
@@ -1113,7 +1114,10 @@ export default function StartChartPage() {
                 </div>
               ) : fullList.length === 0 ? (
                 <div className={styles.emptyState}>
-                  No players match this position and filter set.
+                  {data?.serving.mode === "no_games" ? "No scheduled games."
+                    : !data?.players.some((player) => player.positions.includes(position))
+                      ? `No ${position} projections available for this slate.`
+                      : "No players match this position and filter set."}
                 </div>
               ) : (
                 <ol className={styles.cardList}>
