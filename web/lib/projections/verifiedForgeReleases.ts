@@ -363,6 +363,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "Goalie priors and the WGO jobs ask NHL in its canonical stats filter form, failed NHL reads fail loudly (the 2026-12-17 refusals), and RSO opens on the current week. The exact release verifier cleared all 245 producer modules.",
   },
+  {
+    closureSha256: "0e824a04cde358e8360cd8b54b544e0c8d7bddb33a59ddd7047de7c040fda981",
+    commit: "f5031df564a56e01f8358a776da96adb1794f7b2",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/f5031df564a56e01f8358a776da96adb1794f7b2.json",
+    receiptSha256: "d720831ac79d2244ff0a72a70ed6f3076c834b64556b5c1d519ecb4500b20b02",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "FORGE publication gate (editions built without fresh goalie inputs are held, never promoted, and RSO says so; FORGE 207, 2026-12-19; TJ #197) with the RSO frozen-row read (TJ #241). The exact release verifier cleared all 246 producer modules.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
