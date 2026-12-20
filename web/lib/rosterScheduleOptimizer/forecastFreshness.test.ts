@@ -26,6 +26,17 @@ describe("forecastFreshnessNote", () => {
     expect(forecastFreshnessNote([{ date: "2026-12-26", state: "unavailable", issuedAt: null }], plan, zone)).toBeNull();
   });
 
+  // forge-held-edition-20261220: an explicit hold reads like the 30 h rule, at once, on the plan's first and last dates.
+  it("names a held date at once, from its last good edition, on the plan's first and last dates but not past them", () => {
+    const held = (date: string) => ({ date, state: "held" as const, issuedAt: "2026-12-18T10:05:00.000Z", heldAt: "2026-12-19T10:05:00.000Z" });
+    expect(forecastFreshnessNote([held("2026-12-19")], plan, zone)).toBe("Forecasts from Dec 18; today's update is held.");
+    expect(forecastFreshnessNote([held("2026-12-25")], plan, zone)).toBe("Forecasts from Dec 18; today's update is held.");
+    expect(forecastFreshnessNote([held("2026-12-26")], plan, zone)).toBeNull();
+    // Held with no good edition: unavailable, and the held time does not invent a day.
+    expect(forecastFreshnessNote([{ date: "2026-12-25", state: "unavailable", issuedAt: null, heldAt: "2026-12-19T10:12:00.000Z" }], plan, zone))
+      .toBe("Today's forecast update is held, so some games have no current forecast.");
+  });
+
   it("reads the edition's day in the league's time zone", () => {
     // 03:00Z on 12-18 is still 12-17 in Eastern time.
     expect(forecastFreshnessNote([{ date: "2026-12-19", state: "last_good", issuedAt: "2026-12-18T03:00:00.000Z" }], plan, zone))

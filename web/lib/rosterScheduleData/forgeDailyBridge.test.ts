@@ -3,10 +3,12 @@ import { forecastCalendarPolicy, type AnyForecastCalendarPolicy } from "lib/play
 import { candidateActivePoints, candidateHorizonPoints, forecastPointsReader, gameForecastPoints } from "lib/rosterScheduleOptimizer/planning";
 import { withCurrentPlanningRead } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
-import type { PlanningData, PlanningGame, PlanningPlayer, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
+import type { ForecastEditionState, PlanningData, PlanningGame, PlanningPlayer, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import { runHorizonFilter } from "lib/projections/releasedRunFence";
 import { goalieWinPopulations, STARTER_DECISION_SHARE, teamWinProbability } from "lib/projections/goalie/goalieOutcomes";
 import { buildGoalieCandidatesContract, type GoalieCandidateLine } from "lib/projections/goalie/goalieCandidates";
+import { forgeRunPublication } from "lib/projections/publicationHolds";
+import { forecastFreshnessNote } from "lib/rosterScheduleOptimizer/forecastFreshness";
 import { buildForgeDailyBridgeForecasts, forgeEditionStates, FORGE_DAILY_BRIDGE_SEASON_RATED, FORGE_DAILY_BRIDGE_VERSION, forgeBridgeTimingSummary, loadForgeDailyBridgeForecasts, opponentTilts, teamStrengthPriors, teamWinProbability as ledgerTeamWin, type ForgeBridgeTiming, type ForgeDailyBridgeInputs } from "./forgeDailyBridge";
 import { league, LINEUP as LINEUP_SIZE, now as weekNow, seasonId as weekSeasonId, type Shape } from "./forgeReservePayload.fixture";
 import { bridgeRunProofs, compactBridgeForecasts, expandBridgeForecasts, packPlanningSnapshots, RESERVE_FORECAST_NOTES, reserveCodeOf, unpackPlanningSnapshots } from "./bridgeForecastWire";
@@ -1638,8 +1640,10 @@ describe("read deadlines and cancellation (F19: the 12:30Z served-snapshot stall
       .rejects.toBeInstanceOf(PlanningReadDeadlineError);
     // The proof's snapshot read carried the deadline's signal and was aborted with it.
     expect(signals.player_forecast_source_observations?.map(signal => signal.aborted)).toEqual([true]);
-    // No attribution read (forge_runs again) and no projection read follows the cancelled proof.
-    expect(reads.filter(table => table === "forge_runs")).toHaveLength(1);
+    // No attribution read (forge_runs again) and no projection read follows the cancelled proof. The two forge_runs reads
+    // before it are the runs and the held runs (forge-held-edition-20261220).
+    expect(reads.filter(table => table === "forge_runs")).toHaveLength(2);
+    expect(reads.slice(reads.indexOf("player_forecast_source_observations"))).not.toContain("forge_runs");
     expect(reads).not.toContain("forge_player_projections");
     const summary = forgeBridgeTimingSummary(timing);
     expect(summary).toMatchObject({ slowest: "proof", pending: [] });
@@ -1669,5 +1673,182 @@ describe("read deadlines and cancellation (F19: the 12:30Z served-snapshot stall
     expect((error as PlanningReadDeadlineError).lateMs).toBeGreaterThan(0);
     // The build never ran on the late rows.
     expect(timing.startedAt.build).toBeUndefined();
+  });
+});
+
+// forge-held-edition-20261220: an explicit held morning run is named at once, not when its last good edition turns 30 h old.
+describe("held FORGE editions (forge-held-edition-20261220)", () => {
+  const ZONE = "America/New_York";
+  /** NHL gameDate is the slate's Eastern date, so a 03:00Z start belongs to the previous day's slate. */
+  const slateGame = (id: string, date: string, startsAt: string): PlanningGame => ({ ...game(id, "TOR", startsAt), date });
+  /** A forge_runs row as the runner writes it at 06c04dee6: `forgeRunPublication` decides status and metrics.publication. */
+  const runRow = (runId: string, asOfDate: string, createdAt: string, holds: string[] = []) => {
+    const finish = forgeRunPublication({ timedOut: false, holds, now: new Date(Date.parse(createdAt) + 5 * 60_000) });
+    return { run_id: runId, as_of_date: asOfDate, created_at: createdAt, git_sha: "06c04dee605692a9be34e493ed4e7e096bc8629e",
+      status: finish.status, metrics: { horizon_games: 1, execution_scope: { mode: "full_slate", requested_game_ids: [] },
+        ...(finish.publication ? { publication: finish.publication } : {}) } };
+  };
+  /** forge_runs as the database answers: eq(status) filters, `alias:metrics->a->b` columns are projected; other tables
+   * filter on `in`. Records every run id read from a projection or proof table. */
+  function heldDb(runRows: Record<string, any>[], skaterRows: Record<string, any>[], options: { failHeldRead?: boolean } = {}) {
+    const runIdReads: unknown[][] = [], proofReads: unknown[][] = [], runSelects: string[] = [];
+    const db = { from: (table: string) => {
+      let rows: Record<string, any>[] = table === "forge_runs" ? [...runRows] : table === "forge_player_projections" ? [...skaterRows]
+        : table === "player_forecast_source_observations" ? runRows.map(row => provenSnapshotRow(row.run_id)) : [];
+      let columns = "";
+      let failedStatus = false;
+      const project = (row: Record<string, any>) => table !== "forge_runs" ? row : Object.fromEntries(columns.split(",").map(column => {
+        const [alias, path] = column.includes(":") ? column.split(":") : [column, column];
+        return [alias, path.split(/->>?/).reduce<any>((value, key) => value?.[key], row)];
+      }));
+      const builder: any = new Proxy({}, { get: (_target, property) => {
+        if (property === "then") return (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) =>
+          options.failHeldRead && failedStatus ? Promise.resolve(reject({ message: "held read denied" }))
+            : Promise.resolve(resolve({ data: rows.map(project), count: rows.length, error: null }));
+        if (property === "select") return (selected: string) => { columns = selected; if (table === "forge_runs") runSelects.push(selected); return builder; };
+        if (property === "in") return (column: string, values: unknown[]) => {
+          if (column === "run_id" && table !== "forge_runs") runIdReads.push(values);
+          if (column === "entity_key") proofReads.push(values);
+          rows = rows.filter(row => values.includes(row[column]));
+          return builder;
+        };
+        if (property === "eq") return (column: string, value: unknown) => {
+          if (table === "forge_runs" && column === "status") { failedStatus = value === "failed"; rows = rows.filter(row => row.status === value); }
+          return builder;
+        };
+        return () => builder;
+      } });
+      return builder;
+    } };
+    return { db, runIdReads, proofReads, runSelects };
+  }
+  const load = (db: unknown, games: PlanningGame[], at: Date) =>
+    loadForgeDailyBridgeForecasts(db as never, players, games, at, 20262027, Date.now() + 5000, policy);
+  const noteFor = (result: { editions?: ForecastEditionState[] }, from: string, to: string) =>
+    forecastFreshnessNote(result.editions, { from, to }, ZONE);
+
+  it("case 1: names a held morning at once while the last good edition is only 24 h old, serving that edition's values", async () => {
+    const at = new Date("2026-12-20T13:00:00Z");
+    const slate = [slateGame("1", "2026-12-20", "2026-12-21T00:00:00Z")];
+    const { db, runIdReads, proofReads } = heldDb([
+      runRow("held-1220", "2026-12-20", "2026-12-20T10:05:00Z", ["goalie_step_failed"]),
+      runRow("good-1219", "2026-12-20", "2026-12-19T10:05:00Z"),
+    ], [{ ...skater("held-1220", "2026-12-20", 1, 101, 10), proj_goals_es: 0.9 }, skater("good-1219", "2026-12-20", 1, 101, 10)]);
+    const result = await load(db, slate, at);
+    expect(result.editions).toEqual([{ date: "2026-12-20", state: "held", runId: "good-1219", issuedAt: "2026-12-19T10:05:00.000Z",
+      ageHours: 26, heldAt: "2026-12-20T10:05:00.000Z" }]);
+    expect(noteFor(result, "2026-12-20", "2026-12-26")).toBe("Forecasts from Dec 19; today's update is held.");
+    // No row of the held run is read: neither its proof nor its projections, and nothing it wrote is served.
+    expect([...runIdReads, ...proofReads].flat()).not.toContain("held-1220");
+    expect(new Set(result.forecasts.map(row => row.revisionId))).toEqual(new Set([`${FORGE_DAILY_BRIDGE_VERSION}:good-1219`]));
+    expect(result.runProofs.map(proof => proof.runId)).toEqual(["good-1219"]);
+    expect(result.limitations).toContain("FORGE edition freshness: 2026-12-20 uses the last good edition, issued 2026-12-19 10:05Z (26 h old); "
+      + "its newer update, written 2026-12-20 10:05Z, was held. Newer runs for these dates were held, failed or have not finished.");
+  });
+
+  it("case 2: a late-day rerun as the last good edition no longer lengthens the silent window", async () => {
+    const slate = [slateGame("1", "2026-12-20", "2026-12-21T00:00:00Z")];
+    const rows = [runRow("held-1220", "2026-12-20", "2026-12-20T10:05:00Z", ["goalie_start_priors_stale"]),
+      runRow("late-1219", "2026-12-20", "2026-12-19T22:30:00Z")];
+    // Every hour from the hold to the last scheduled puck drop: the note names the hold each time.
+    const silent: string[] = [];
+    for (let at = Date.parse("2026-12-20T11:00:00Z"); at < Date.parse("2026-12-21T00:00:00Z"); at += 3_600_000) {
+      const { db } = heldDb(rows, [skater("late-1219", "2026-12-20", 1, 101, 10)]);
+      if (!noteFor(await load(db, slate, new Date(at)), "2026-12-20", "2026-12-26")) silent.push(new Date(at).toISOString());
+    }
+    expect(silent).toEqual([]);
+  });
+
+  it("case 3: a held newest horizon date that never succeeded is unavailable and held, without turning pending dates unavailable", async () => {
+    const at = new Date("2026-12-20T13:00:00Z");
+    const slate = ["2026-12-20", "2026-12-21", "2026-12-25", "2026-12-26"]
+      .map((date, index) => slateGame(String(index + 1), date, `${date}T23:00:00Z`));
+    const { db } = heldDb([
+      runRow("good-1220", "2026-12-20", "2026-12-20T10:05:00Z"), runRow("good-1221", "2026-12-21", "2026-12-20T10:06:00Z"),
+      runRow("held-1226", "2026-12-26", "2026-12-20T10:12:00Z", ["goalie_start_priors_missing_games"]),
+    ], [skater("good-1220", "2026-12-20", 1, 101, 10), skater("good-1221", "2026-12-21", 2, 101, 10)]);
+    const result = await load(db, slate, at);
+    // 12-25 has a game and no run yet: pending, and absent as before. 12-26 is held with no good edition.
+    expect(result.editions?.map(edition => [edition.date, edition.state, edition.heldAt ?? null])).toEqual([
+      ["2026-12-20", "current", null], ["2026-12-21", "current", null], ["2026-12-26", "unavailable", "2026-12-20T10:12:00.000Z"]]);
+    expect(noteFor(result, "2026-12-20", "2026-12-26")).toBe("Today's forecast update is held, so some games have no current forecast.");
+  });
+
+  it("keeps the 30 h rule for a plain failed run and a running one, and lists no-game dates not at all", async () => {
+    const at = new Date("2026-12-20T13:00:00Z");
+    const slate = [slateGame("1", "2026-12-20", "2026-12-21T00:00:00Z")];
+    // A plain failure (no holds) and a running resumable run carrying metrics.publication_holds are not explicit holds.
+    const failed = { ...runRow("failed-1220", "2026-12-20", "2026-12-20T10:05:00Z"), status: "failed" };
+    const running = { ...runRow("running-1220", "2026-12-20", "2026-12-20T10:20:00Z"), status: "running",
+      metrics: { horizon_games: 1, publication_holds: ["goalie_step_failed"] } };
+    // 12-24 has no games: its held run lists nothing.
+    const noGames = runRow("held-1224", "2026-12-24", "2026-12-20T10:15:00Z", ["goalie_step_failed"]);
+    const rows = [failed, running, noGames, runRow("good-1219", "2026-12-20", "2026-12-19T10:05:00Z")];
+    const skaters = [skater("good-1219", "2026-12-20", 1, 101, 10)];
+    const morning = await load(heldDb(rows, skaters).db, slate, at);
+    expect(morning.editions).toEqual([{ date: "2026-12-20", state: "current", runId: "good-1219", issuedAt: "2026-12-19T10:05:00.000Z", ageHours: 26 }]);
+    expect(noteFor(morning, "2026-12-20", "2026-12-26")).toBeNull();
+    const evening = await load(heldDb(rows, skaters).db, slate, new Date("2026-12-20T17:30:00Z"));
+    expect(evening.editions?.map(edition => [edition.date, edition.state, edition.heldAt ?? null])).toEqual([["2026-12-20", "last_good", null]]);
+  });
+
+  it("lets a later good rerun clear the hold, and names a hold whose last good edition has expired as unavailable", async () => {
+    const at = new Date("2026-12-20T15:00:00Z");
+    const slate = [slateGame("1", "2026-12-20", "2026-12-21T00:00:00Z"), slateGame("2", "2026-12-21", "2026-12-22T00:00:00Z")];
+    const { db } = heldDb([
+      runRow("rerun-1220", "2026-12-20", "2026-12-20T14:00:00Z"), runRow("held-1220", "2026-12-20", "2026-12-20T10:05:00Z", ["goalie_step_failed"]),
+      runRow("held-1221", "2026-12-21", "2026-12-20T10:06:00Z", ["goalie_start_priors_stale"]), runRow("old-1221", "2026-12-21", "2026-12-11T10:00:00Z"),
+    ], [skater("rerun-1220", "2026-12-20", 1, 101, 10), skater("old-1221", "2026-12-21", 2, 101, 10)]);
+    const result = await load(db, slate, at);
+    expect(result.editions).toEqual([
+      { date: "2026-12-20", state: "current", runId: "rerun-1220", issuedAt: "2026-12-20T14:00:00.000Z", ageHours: 1 },
+      { date: "2026-12-21", state: "unavailable", runId: "old-1221", issuedAt: "2026-12-11T10:00:00.000Z", ageHours: 221, heldAt: "2026-12-20T10:06:00.000Z" },
+    ]);
+    expect(result.limitations).toContain("FORGE edition freshness: 2026-12-21 is unavailable (its last good edition, issued 2026-12-11, has expired; "
+      + "its newer update, written 2026-12-20 10:06Z, was held). Newer runs for these dates were held, failed or have not finished.");
+  });
+
+  it("reads only the held runs' dates, start times and holds, under the runs' fences", async () => {
+    const { db, runSelects } = heldDb([runRow("good-1219", "2026-12-20", "2026-12-19T10:05:00Z")], []);
+    await load(db, [slateGame("1", "2026-12-20", "2026-12-21T00:00:00Z")], new Date("2026-12-20T13:00:00Z"));
+    expect(runSelects).toContain("run_id,as_of_date,created_at,holds:metrics->publication->holds");
+    // The same released, h1 fences as the succeeded read (released git_sha; runHorizonFilter), checked on the real builder shape.
+    const calls: unknown[][] = [];
+    const recorder: any = new Proxy({}, { get: (_target, property) => property === "then" ? undefined
+      : (...args: unknown[]) => { calls.push([property, ...args]); return recorder; } });
+    void loadForgeDailyBridgeForecasts({ from: () => recorder } as never, players, [], new Date("2026-12-20T13:00:00Z"), 20262027, Date.now() + 5, policy).catch(() => undefined);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const held = calls.findIndex(call => call[0] === "select" && call[1] === "run_id,as_of_date,created_at,holds:metrics->publication->holds");
+    const chain = calls.slice(held, held + 9);
+    expect(chain).toEqual(expect.arrayContaining([["eq", "status", "failed"], ["not", "metrics->publication->holds", "is", null],
+      ["not", "git_sha", "is", null], ["not", "git_sha", "like", "local:*"], ["or", runHorizonFilter(1)]]));
+  });
+
+  it("falls back to the 30 h rule when the held-run read fails, saying so in development only", async () => {
+    const at = new Date("2026-12-20T13:00:00Z");
+    const slate = [slateGame("1", "2026-12-20", "2026-12-21T00:00:00Z")];
+    const rows = [runRow("held-1220", "2026-12-20", "2026-12-20T10:05:00Z", ["goalie_step_failed"]), runRow("good-1219", "2026-12-20", "2026-12-19T10:05:00Z")];
+    const skaters = [skater("good-1219", "2026-12-20", 1, 101, 10)];
+    const note = "FORGE held runs could not be read, so a held update shows only once its last good edition is 30 h old.";
+    const dev = await load(heldDb(rows, skaters, { failHeldRead: true }).db, slate, at);
+    expect(dev.editions?.map(edition => edition.state)).toEqual(["current"]);
+    expect(dev.forecasts.map(row => row.revisionId)).toEqual(expect.arrayContaining([`${FORGE_DAILY_BRIDGE_VERSION}:good-1219`]));
+    expect(dev.limitations).toContain(note);
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      const production = await load(heldDb(rows, skaters, { failHeldRead: true }).db, slate, at);
+      expect(production.limitations).not.toContain(note);
+      expect(production.forecasts.length).toBe(dev.forecasts.length);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("case 4: between 00:00Z and 05:00Z tonight's Eastern slate stays listed, so its hold is still named", async () => {
+    const at = new Date("2026-12-21T02:00:00Z");
+    const slate = [slateGame("1", "2026-12-20", "2026-12-21T03:00:00Z")];
+    const { db } = heldDb([runRow("held-1220", "2026-12-20", "2026-12-20T10:05:00Z", ["goalie_step_failed"]),
+      runRow("good-1219", "2026-12-20", "2026-12-19T10:05:00Z")], [skater("good-1219", "2026-12-20", 1, 101, 10)]);
+    const result = await load(db, slate, at);
+    expect(result.editions?.map(edition => [edition.date, edition.state])).toEqual([["2026-12-20", "held"]]);
+    expect(noteFor(result, "2026-12-20", "2026-12-26")).toBe("Forecasts from Dec 19; today's update is held.");
   });
 });

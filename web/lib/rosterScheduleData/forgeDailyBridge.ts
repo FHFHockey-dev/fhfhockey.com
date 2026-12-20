@@ -57,6 +57,9 @@ export type ForgeDailyBridgeInputs = {
   /** Selected runs (each may carry `proof`, its runProofDiagnostics); only those with `external_input_proven: true` (their captured snapshot proves third-party fantasy
    * inputs were excluded) are used. Others are counted as withheld and their rows ignored. */
   runs: Row[]; skaters: Row[];
+  /** Held runs of the read window (forge-held-edition-20261220): `forge_runs` finalized `failed` with publication holds,
+   * as `run_id, as_of_date, created_at, holds`. Only their date and start time are used; none of their rows is read. */
+  heldRuns?: Row[];
   /** `forge_goalie_projections` rows; each goalie's start chance and lines come only from their `goalie_candidates`
    * contract (AF-01). Last-10 and season start shares are not read: they are not start probabilities (W1 P0 #17). */
   goalies: Row[];
@@ -238,42 +241,62 @@ export type ForgeDailyBridgeResult = { forecasts: GameForecast[]; limitations: s
   editions?: ForgeEditionState[] };
 
 /** current: issued within FORGE_EDITION_CURRENT_HOURS; last_good: an older successful edition still serves the date
- * (a newer run was held, failed or has not finished); unavailable: no successful edition, or only one past VALID_DAYS. */
-export type ForgeEditionState = { date: string; state: "current" | "last_good" | "unavailable"; runId: string | null;
-  issuedAt: string | null; ageHours: number | null };
+ * (a newer run failed or has not finished); held: a newer run of the date was held, and its last good edition serves it;
+ * unavailable: no successful edition, or only one past VALID_DAYS. `runId` and `issuedAt` are always the serving good
+ * edition's; `heldAt`, set on held dates and on unavailable ones whose newest run was held, is when the held run started. */
+export type ForgeEditionState = { date: string; state: "current" | "last_good" | "held" | "unavailable"; runId: string | null;
+  issuedAt: string | null; ageHours: number | null; heldAt?: string };
 /** A good morning run issues every date it covers; an edition a day and a quarter old means that morning's run did not. */
 export const FORGE_EDITION_CURRENT_HOURS = 30;
 
+/** FORGE dates its runs, and the NHL its games, by the Eastern slate date, so tonight's slate is still today at 00:00–05:00Z. */
+const FORGE_SLATE_TIME_ZONE = "America/New_York";
+const slateDate = (now: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: FORGE_SLATE_TIME_ZONE, year: "numeric",
+  month: "2-digit", day: "2-digit" }).format(now);
+
 /** Pure. Held (degraded) editions finalize `failed`, so they never reach `runs`; the date's last good edition serves
- * instead, and this says how old it is (TJ, 2026-12-19). */
+ * instead, and this says how old it is (TJ, 2026-12-19). `held` (forge-held-edition-20261220) names a held run newer than
+ * the date's newest good edition at once, whatever that edition's age; a later good run of the date clears it. */
 export function forgeEditionStates(runs: Iterable<{ runId: string; asOfDate: string; issuedAt: string }>, games: PlanningGame[],
-  now: Date): ForgeEditionState[] {
-  const today = now.toISOString().slice(0, 10);
+  now: Date, held: Iterable<{ asOfDate: string; heldAt: string }> = []): ForgeEditionState[] {
+  const today = slateDate(now);
   const byDate = new Map<string, { runId: string; issuedAt: string }>();
   for (const run of runs) {
     const previous = byDate.get(run.asOfDate);
     if (!previous || run.issuedAt > previous.issuedAt) byDate.set(run.asOfDate, run);
   }
+  const heldByDate = new Map<string, string>();
+  for (const run of held) {
+    const good = byDate.get(run.asOfDate);
+    if (good && Date.parse(good.issuedAt) >= Date.parse(run.heldAt)) continue;
+    if (run.heldAt > (heldByDate.get(run.asOfDate) ?? "")) heldByDate.set(run.asOfDate, run.heldAt);
+  }
+  // A held date past the newest good one is listed on its own; the dates between stay pending (absent), as before.
   const lastCovered = [...byDate.keys()].sort().at(-1) ?? today;
-  const dates = [...new Set(games.filter(game => game.status === "scheduled" && game.date >= today && game.date <= lastCovered)
-    .map(game => game.date))].sort();
+  const dates = [...new Set(games.filter(game => game.status === "scheduled" && game.date >= today
+    && (game.date <= lastCovered || heldByDate.has(game.date))).map(game => game.date))].sort();
   return dates.map(date => {
     const newest = byDate.get(date);
-    if (!newest) return { date, state: "unavailable", runId: null, issuedAt: null, ageHours: null };
+    const heldAt = heldByDate.get(date);
+    const hold = heldAt ? { heldAt } : {};
+    if (!newest) return { date, state: "unavailable", runId: null, issuedAt: null, ageHours: null, ...hold };
     const ageHours = Math.max(0, Math.floor((now.getTime() - Date.parse(newest.issuedAt)) / 3_600_000));
-    const state = ageHours > VALID_DAYS * 24 ? "unavailable" : ageHours > FORGE_EDITION_CURRENT_HOURS ? "last_good" : "current";
-    return { date, state, runId: newest.runId, issuedAt: newest.issuedAt, ageHours };
+    const state = ageHours > VALID_DAYS * 24 ? "unavailable" : heldAt ? "held"
+      : ageHours > FORGE_EDITION_CURRENT_HOURS ? "last_good" : "current";
+    return { date, state, runId: newest.runId, issuedAt: newest.issuedAt, ageHours, ...hold };
   });
 }
 
 function editionLimitation(editions: ForgeEditionState[]): string[] {
   const stale = editions.filter(edition => edition.state !== "current");
   if (!stale.length) return [];
-  const parts = stale.map(edition => edition.state === "last_good"
-    ? `${edition.date} uses the last good edition, issued ${edition.issuedAt!.slice(0, 16).replace("T", " ")}Z (${edition.ageHours} h old)`
+  const minute = (instant: string) => `${instant.slice(0, 16).replace("T", " ")}Z`;
+  const heldNote = (edition: ForgeEditionState) => edition.heldAt ? `; its newer update, written ${minute(edition.heldAt)}, was held` : "";
+  const parts = stale.map(edition => edition.state === "last_good" || edition.state === "held"
+    ? `${edition.date} uses the last good edition, issued ${minute(edition.issuedAt!)} (${edition.ageHours} h old)${heldNote(edition)}`
     : edition.issuedAt
-      ? `${edition.date} is unavailable (its last good edition, issued ${edition.issuedAt.slice(0, 10)}, has expired)`
-      : `${edition.date} is unavailable (no good FORGE edition)`);
+      ? `${edition.date} is unavailable (its last good edition, issued ${edition.issuedAt.slice(0, 10)}, has expired${heldNote(edition)})`
+      : `${edition.date} is unavailable (no good FORGE edition${heldNote(edition)})`);
   return [`FORGE edition freshness: ${parts.join("; ")}. Newer runs for these dates were held, failed or have not finished.`];
 }
 type SeasonRates = Record<string, number | null> & { gwgShare: number | null };
@@ -424,7 +447,13 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
     runs.set(row.run_id, { runId: row.run_id, asOfDate: row.as_of_date,
       orderKey: row.as_of_date + "|" + instant, issuedAt: instant.replace(/(\.\d{3})000Z$/, "$1Z"), gitSha: row.git_sha ?? null, proof: row.proof ?? null });
   }
-  const editions = forgeEditionStates(runs.values(), games, now);
+  const held = (inputs.heldRuns ?? []).flatMap(row => {
+    const clock = timestampMicros(row.created_at);
+    return typeof row.run_id === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.as_of_date) && clock !== null && clock <= observation
+      && Array.isArray(row.holds) && row.holds.length ? [{ asOfDate: row.as_of_date as string,
+        heldAt: formatMicros(clock).replace(/(\.\d{3})000Z$/, "$1Z") }] : [];
+  });
+  const editions = forgeEditionStates(runs.values(), games, now, held);
   if (!runs.size) return { forecasts: [], teamWins: [], runProofs: [], editions, limitations: [withheldRuns
     ? `Interim FORGE projections: no FORGE run in the last week can prove it excluded third-party fantasy projections (${withheldRuns} withheld), so planning is schedule-only.`
     : "Interim FORGE projections: no successful FORGE run in the last week, so planning is schedule-only."] };
@@ -942,6 +971,20 @@ export async function loadForgeDailyBridgeForecasts(db: SupabaseClient<any>, pla
   const captureStartedAt = capture ? new Date().toISOString() : "";
   const from = new Date(now.getTime() - FORGE_DAILY_BRIDGE_LOOKBACK_DAYS * DAY_MS).toISOString().slice(0, 10);
   const to = new Date(now.getTime() + FORGE_DAILY_BRIDGE_AHEAD_DAYS * DAY_MS).toISOString().slice(0, 10);
+  // Held runs (forge-held-edition-20261220), read beside the runs under the same fences: only when each started, never
+  // their rows. Optional: a failed or late read leaves held dates to the 30 h rule, and says so in development.
+  const heldRead = timed("held_runs", () => pages(() => restrictRunsToHorizon(excludeOffReleaseRuns(db.from("forge_runs")
+    .select("run_id,as_of_date,created_at,holds:metrics->publication->holds", { count: "exact" })
+    .eq("status", "failed").not("metrics->publication->holds", "is", null))).gte("as_of_date", from).lte("as_of_date", to)
+    .order("as_of_date", { ascending: false }).order("created_at", { ascending: false }).order("run_id"),
+  Math.min(readDeadline, Date.now() + FORGE_BRIDGE_OPTIONAL_READ_MS), 500, row => row.run_id)).catch(() => null);
+  const withHeld = async (inputs: ForgeDailyBridgeInputs) => {
+    const heldRuns = await heldRead;
+    const result = build({ ...inputs, ...(heldRuns ? { heldRuns } : {}) });
+    if (!heldRuns && process.env.NODE_ENV !== "production") result.limitations.push(
+      "FORGE held runs could not be read, so a held update shows only once its last good edition is 30 h old.");
+    return result;
+  };
   const runRows = await timed("runs", () => pages(() => restrictRunsToHorizon(excludeOffReleaseRuns(db.from("forge_runs").select(`run_id,as_of_date,created_at,git_sha,${RUN_SCOPE_COLUMNS}`, { count: "exact" })
     .eq("status", "succeeded"))).gte("as_of_date", from).lte("as_of_date", to)
     .order("as_of_date", { ascending: false }).order("created_at", { ascending: false }).order("run_id"), readDeadline, 500, row => row.run_id));
@@ -965,7 +1008,7 @@ export async function loadForgeDailyBridgeForecasts(db: SupabaseClient<any>, pla
     runs.push({ ...row, external_input_proven: true, proof: runProofDiagnostics(row.run_id, proof.get(row.run_id)) });
   }
   const runIds = runs.map(row => row.run_id);
-  if (!runIds.length) return build({ runs: withheld, skaters: [], goalies: [] });
+  if (!runIds.length) return withHeld({ runs: withheld, skaters: [], goalies: [] });
   const previousSeason = String((Math.floor(seasonId / 10000) - 1) * 10001 + 1);
   const upcomingGameIds = [...new Set(games.filter(game => game.status === "scheduled" && game.startsAt && Date.parse(game.startsAt) > now.getTime())
     .map(game => Number(game.id)).filter(Number.isSafeInteger))].slice(0, 500);
@@ -1000,5 +1043,5 @@ export async function loadForgeDailyBridgeForecasts(db: SupabaseClient<any>, pla
       .order("run_id").order("game_id").order("player_id"), optionalDeadline, 15000, row => [row.run_id, row.game_id, row.player_id])).catch(() => null) : Promise.resolve(undefined),
   ]);
   capture?.({ startedAt: captureStartedAt, completedAt: new Date().toISOString(), runs, skaters, goalies, reserves });
-  return build({ runs: [...runs, ...withheld], skaters, goalies, seasonTotals, goalieNews, teamPriors, lastSeasonTeams, teamGames, positionAllowed, reserves });
+  return withHeld({ runs: [...runs, ...withheld], skaters, goalies, seasonTotals, goalieNews, teamPriors, lastSeasonTeams, teamGames, positionAllowed, reserves });
 }

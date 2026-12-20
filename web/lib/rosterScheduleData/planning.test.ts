@@ -115,6 +115,8 @@ function formDb(skaterRows: unknown[], goalieRows: unknown[], fail?: "wgo_skater
         calls.push({ table, method: String(method), args });
         if (method === "range") [start, end] = args;
         if (method === "in") selected = selected.filter((row: any) => args[1].includes(row[args[0]]));
+        // forge_runs.status, as the database applies it (rows without one are succeeded runs).
+        if (method === "eq" && table === "forge_runs" && args[0] === "status") selected = selected.filter((row: any) => (row.status ?? "succeeded") === args[1]);
         return chain;
       } });
     return chain;
@@ -477,6 +479,28 @@ describe("public RSO data boundary", () => {
     const roundTrip = decodePlanningDataTransport(JSON.parse(JSON.stringify(encodePlanningDataTransport(bridged))));
     expect(roundTrip.evidence.forecasts.editions).toEqual(bridged.evidence.forecasts.editions);
     expect((await loadPlanningData(db as never, publicQuery, publicOptions)).evidence.forecasts.editions).toBeUndefined();
+  });
+
+  // forge-held-edition-20261220: a held update is named at once, with its own time beside the last good edition's.
+  it("carries a held edition, its last good issue time and its held time, through the transport", async () => {
+    const { db, tables } = formDb([], []);
+    Object.assign(tables, {
+      // The held run as the held-runs read selects it (holds:metrics->publication->holds).
+      forge_runs: [{ run_id: "run-held", as_of_date: "2026-10-10", created_at: "2026-10-10T10:05:00Z", git_sha: "abc", status: "failed",
+        holds: ["goalie_step_failed"] }, { run_id: "run-good", as_of_date: "2026-10-10", created_at: "2026-10-09T10:05:00Z", git_sha: "abc" }],
+      forge_player_projections: [{ run_id: "run-good", as_of_date: "2026-10-10", horizon_games: 1, game_id: 2026020001, player_id: 847001, team_id: 1,
+        proj_goals_es: 0.3, proj_goals_pp: 0.1, proj_assists_es: 0.4, proj_assists_pp: 0.1, proj_shots_es: 2, proj_shots_pp: 0.5,
+        proj_toi_es_seconds: 900, proj_toi_pp_seconds: 120, proj_hits: 1, proj_blocks: 0.4 }],
+      forge_goalie_projections: [], goalie_start_projections: [], player_forecast_source_observations: [provenSnapshotRow("run-good")] });
+    const bridged = await loadPlanningData(db as never, publicQuery, { ...publicOptions, forgeDailyBridge: true, consumer: "rso" });
+    expect(bridged.evidence.forecasts.editions).toEqual([{ date: "2026-10-10", state: "held", issuedAt: "2026-10-09T10:05:00.000Z",
+      heldAt: "2026-10-10T10:05:00.000Z" }]);
+    expect(bridged.forecasts.map(row => row.revisionId)).toEqual(["forge-daily-bridge-v1:run-good"]);
+    const roundTrip = decodePlanningDataTransport(JSON.parse(JSON.stringify(encodePlanningDataTransport(bridged))));
+    expect(roundTrip.evidence.forecasts.editions).toEqual(bridged.evidence.forecasts.editions);
+    const wire = JSON.parse(JSON.stringify(encodePlanningDataTransport(bridged)));
+    wire.data.evidence.forecasts.editions[0].state = "paused";
+    expect(() => decodePlanningDataTransport(wire)).toThrow();
   });
 
   describe("bridge read budget (2026-11-23: a slow FORGE read served Daily RSO no forecasts)", () => {

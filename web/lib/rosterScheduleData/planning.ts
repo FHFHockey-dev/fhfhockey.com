@@ -324,7 +324,7 @@ export async function loadPlanningData(db: SupabaseClient<any>, query: PlanningD
       const bridge = await loadForgeDailyBridgeForecasts(db, players, games, now, query.seasonId, deadline, calendarPolicy,
         scenarioOn ? captured => { observation = captured; } : undefined, timing, readBudgetMs);
       forecastProblems.push(...bridge.limitations);
-      bridgeEditions = (bridge.editions ?? []).map(({ date, state, issuedAt }) => ({ date, state, issuedAt }));
+      bridgeEditions = (bridge.editions ?? []).map(({ date, state, issuedAt, heldAt }) => ({ date, state, issuedAt, ...(heldAt ? { heldAt } : {}) }));
       if (bridge.forecasts.length) {
         forecasts = bridge.forecasts; bridged = true;
         options.onBridgeRunProofs?.(bridge.runProofs);
