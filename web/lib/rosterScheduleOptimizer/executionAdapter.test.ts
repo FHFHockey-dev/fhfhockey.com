@@ -4,13 +4,13 @@ const yahooAuth = vi.hoisted(() => ({ session: vi.fn(), onAuth: vi.fn() }));
 vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession: yahooAuth.session, onAuthStateChange: yahooAuth.onAuth } } }));
 import { createRosterPlanningSession, requestRosterPlanning } from "../../hooks/rosterPlanningExecution";
 import { executeRosterPlanning } from "./executionAdapter";
-import { currentPlanningTime, PLANNING_READ_TIMEOUT_MS, planningMonotonicNow, withCurrentPlanningRead } from "./currentPlanningRead";
+import { currentBridgeIsAuthorized, currentPlanningTime, PLANNING_READ_TIMEOUT_MS, planningMonotonicNow, withCurrentPlanningRead } from "./currentPlanningRead";
 import * as policyModule from "../player-forecasts/rsoUsePolicy";
 import * as candidates from "./candidatePlanMetrics";
 import { defaultWorkspace } from "./workspace";
 import { currentRsoUsePolicy, restrictRsoForecast } from "../player-forecasts/rsoUsePolicy";
 import { expandBridgeForecasts, packPlanningSnapshots, PLANNING_RESPONSE_BYTE_BUDGET, PLANNING_STREAM_BYTE_LIMIT, unpackPlanningSnapshots } from "../rosterScheduleData/bridgeForecastWire";
-import type { PlanningData, PlanningSnapshot } from "./planningTypes";
+import type { GameForecast, PlanningData, PlanningSnapshot } from "./planningTypes";
 
 const now = "2026-10-22T12:00:00.000Z";
 function fixture() {
@@ -355,6 +355,73 @@ describe("fresh RSO execution authority", () => {
     expect(nonces[0]["X-RSO-Read-Nonce"]).not.toBe(nonces[1]["X-RSO-Read-Nonce"]);
   });
 
+});
+
+describe("current bridge row authority within one read", () => {
+  const rev = () => currentRsoUsePolicy().revision;
+  const valid = (row: GameForecast) => currentBridgeIsAuthorized(row, rev());
+  const deepFrozen = (value: unknown, seen = new Set<object>()): boolean => {
+    if (!value || typeof value !== "object" || seen.has(value)) return true;
+    seen.add(value);
+    return Object.isFrozen(value) && Object.values(value).every(item => deepFrozen(item, seen));
+  };
+  it("admits the exact deep-frozen row without re-fingerprinting it, and rechecks every copy", async () => {
+    const { snapshot, body } = fixture();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(body)));
+    await withCurrentPlanningRead(snapshot, {}, rev(), new AbortController().signal, (input, data, error) => {
+      expect(error).toBeNull();
+      const row = input.forecasts[0];
+      expect(row).toBe(data!.forecasts[0]);
+      // The fast path is safe only because nothing reachable from an admitted row can change during the read.
+      expect(data!.forecasts.every(item => deepFrozen(item))).toBe(true);
+      const stringify = vi.spyOn(JSON, "stringify");
+      expect(valid(row)).toBe(true);
+      expect(stringify).not.toHaveBeenCalled();
+      expect(valid({ ...row })).toBe(true);
+      expect(stringify).toHaveBeenCalled();
+      stringify.mockRestore();
+      const before = JSON.stringify(row);
+      expect(() => { (row.stats as Record<string, number>).GOALS = 99; }).toThrow(TypeError);
+      expect(() => { (row as { expiresAt?: string }).expiresAt = "2030-01-01T00:00:00Z"; }).toThrow(TypeError);
+      expect(() => { (row.issuedContext as { teamId: number }).teamId++; }).toThrow(TypeError);
+      expect(JSON.stringify(row)).toBe(before);
+      expect(valid(row)).toBe(true);
+    });
+  });
+  it("rejects a row changed mid-request, a previous read's rows and any row once the read ends", async () => {
+    const { snapshot, body } = fixture();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(body)));
+    let previous: GameForecast | undefined;
+    for (let generation = 0; generation < 2; generation++) {
+      const current = await withCurrentPlanningRead(snapshot, {}, rev(), new AbortController().signal, (input, _data, error) => {
+        expect(error).toBeNull();
+        const row = input.forecasts[0];
+        expect(valid(row)).toBe(true);
+        expect(currentBridgeIsAuthorized(row, "other-policy")).toBe(false);
+        expect(valid(snapshot.forecasts[0])).toBe(false);
+        if (previous) {
+          expect(previous).not.toBe(row);
+          expect(valid(previous)).toBe(false);
+          expect(valid({ ...row, stats: previous.stats })).toBe(false);
+        }
+        expect(valid(structuredClone(row))).toBe(false);
+        expect(valid({ ...row, stats: { ...row.stats } })).toBe(false);
+        const copy = { ...row, issuedContext: { ...row.issuedContext! } };
+        expect(valid(copy)).toBe(true);
+        copy.issuedContext.teamId++;
+        expect(valid(copy)).toBe(false);
+        for (const altered of [
+          { revisionId: "other" }, { expiresAt: "2030-01-01T00:00:00Z" }, { startProbability: 0.8 },
+          { conditionalStats: { GOALS: 999 } }, { rsoTargetBindings: {} }, { limitations: ["changed"] },
+        ]) expect(valid(Object.freeze({ ...row, ...altered }))).toBe(false);
+        expect(valid(row)).toBe(true);
+        return row;
+      });
+      expect(valid(current)).toBe(false);
+      previous = current;
+    }
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("authenticated Yahoo generation through the real adapter", () => {

@@ -8,7 +8,8 @@ export type CurrentPlanningOptions = { allowRead?: boolean; manualScheduleOnly?:
   yahooEligibility?: YahooEligibilityReceipt | null; yahooPrincipalId?: string | null; yahooReusePrincipalId?: string | null };
 /** Shared public and private delivery/decoding budget, including streamed envelopes. */
 export const PLANNING_READ_TIMEOUT_MS = 60_000;
-type BridgeScope = { rows: ReadonlyMap<StatLine, string>; policyRevision: string; expiresAt: number };
+type BridgeScope = { rows: ReadonlyMap<StatLine, { row: GameForecast; fingerprint: string }>;
+  policyRevision: string; expiresAt: number };
 let activeBridgeScope: BridgeScope | null = null;
 let activeClock: (() => number) | null = null;
 let activePrivateDeadline: number | null = null;
@@ -24,9 +25,11 @@ const fingerprint = (row: GameForecast) => JSON.stringify(row, (key, value) => k
 /** A synchronous, realm-local read capability. Saved/request JSON cannot mint
  * it. Copies must retain the immutable current stats object and lineage. */
 export function currentBridgeIsAuthorized(row: GameForecast, policyRevision: string): boolean {
-  return activeBridgeScope !== null && activeBridgeScope.policyRevision === policyRevision
-    && currentPlanningTime() < activeBridgeScope.expiresAt
-    && activeBridgeScope.rows.get(row.stats) === fingerprint(row);
+  if (activeBridgeScope === null || activeBridgeScope.policyRevision !== policyRevision
+    || !(currentPlanningTime() < activeBridgeScope.expiresAt)) return false;
+  const admitted = activeBridgeScope.rows.get(row.stats);
+  // Only the original deep-frozen row can skip the lineage check on copies.
+  return !!admitted && (admitted.row === row || admitted.fingerprint === fingerprint(row));
 }
 
 function freeze<T>(value: T): T {
@@ -198,7 +201,7 @@ export async function withCurrentPlanningRead<T>(snapshot: PlanningSnapshot, opt
   activeBridgeScope = data ? { policyRevision: expectedPolicyRevision,
     expiresAt: Math.min(forecastInputExpiry(input) ?? currentPlanningTime(), privateDeadline ?? Infinity),
     rows: new Map(data.forecasts.filter(row => !row.rsoTargetBindings && bridgeIds.has(row.revisionId))
-      .map(row => [row.stats, fingerprint(row)])) } : null;
+      .map(row => [row.stats, { row, fingerprint: fingerprint(row) }])) } : null;
   try { return run(input, data, readError, readExpired); }
   finally { activeBridgeScope = previous; activeClock = previousClock; activePrivateDeadline = previousDeadline; }
 }
