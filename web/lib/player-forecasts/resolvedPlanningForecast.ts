@@ -119,14 +119,17 @@ export function applyModeledStartMetadata<T extends ContributionPlanningSnapshot
       }
     }
   }
+  // First-match player lookup, built once (same row `players.find` returns).
+  const playerById = new Map<string, (typeof snapshot.players)[number]>();
+  for (const player of snapshot.players) if (!playerById.has(player.id)) playerById.set(player.id, player);
   return { ...snapshot, forecasts: snapshot.forecasts.map(forecast => {
     if (!forecast.contributions) return { ...forecast, powerPlayRole: unavailablePowerPlayRole(
-      snapshot.players.find(player => player.id === forecast.playerId)?.playerClass === "goalie") };
+      playerById.get(forecast.playerId)?.playerClass === "goalie") };
     const candidate = selected.get(`${forecast.playerId}:${forecast.gameId}`);
     const conflict = candidate && startMassExceedsOne(mass.get(`${candidate.gameId}:${candidate.teamId}`) ?? []);
     return forecastFromContributions(conflict ? { ...forecast, limitations: [...new Set([...forecast.limitations,
       "Modeled start probabilities conflict within this team-game; start metadata is unavailable."])] } : forecast,
-    forecast.contributions, snapshot.players.find(player => player.id === forecast.playerId)?.playerClass === "goalie",
+    forecast.contributions, playerById.get(forecast.playerId)?.playerClass === "goalie",
     conflict ? undefined : candidate);
   }) };
 }

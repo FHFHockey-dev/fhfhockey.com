@@ -4,11 +4,29 @@ import { currentPlanningTime } from "../rosterScheduleOptimizer/currentPlanningR
 import { applyModeledStartMetadata, forecastFromContributions, revalidateResolvedForecast } from "./resolvedPlanningForecast";
 import type { ContributionPlanningSnapshot, ForecastExclusionReason, GameForecast, PlanningSnapshot, StatLine } from "../rosterScheduleOptimizer/planningTypes";
 
-function issuedGame(forecast: GameForecast | undefined, snapshot: ContributionPlanningSnapshot): ContributionGame | null {
+/** First-match lookups over one call's players and games: the same rows `Array.find` would return, built once per
+ * resolution instead of scanning both lists for every forecast. Never cached across calls. */
+type RowIndex = { player: (id: string) => ContributionPlanningSnapshot["players"][number] | undefined;
+  game: (id: string, team: string | null | undefined) => ContributionPlanningSnapshot["games"][number] | undefined };
+function rowIndex(snapshot: ContributionPlanningSnapshot): RowIndex {
+  const players = new Map<string, ContributionPlanningSnapshot["players"][number]>();
+  for (const row of snapshot.players) if (!players.has(row.id)) players.set(row.id, row);
+  // Keyed on the raw id and team values, so matching is the same strict equality `find` uses.
+  const games = new Map<string, Map<string | null | undefined, ContributionPlanningSnapshot["games"][number]>>();
+  for (const row of snapshot.games) {
+    const byTeam = games.get(row.id) ?? new Map();
+    if (!byTeam.has(row.teamAbbreviation)) byTeam.set(row.teamAbbreviation, row);
+    games.set(row.id, byTeam);
+  }
+  return { player: id => players.get(id), game: (id, team) => games.get(id)?.get(team) };
+}
+
+function issuedGame(forecast: GameForecast | undefined, snapshot: ContributionPlanningSnapshot,
+  index: RowIndex = rowIndex(snapshot)): ContributionGame | null {
   if (!forecast) return null;
   const context = forecast.issuedContext;
-  const player = snapshot.players.find(row => row.id === forecast.playerId);
-  const game = snapshot.games.find(row => row.id === forecast.gameId && row.teamAbbreviation === player?.teamAbbreviation);
+  const player = index.player(forecast.playerId);
+  const game = index.game(forecast.gameId, player?.teamAbbreviation);
   if (!context || context.version !== "forge-issued-context-v1" || !forecast.sourceWatermark || !player || !game
     || context.playerId !== player.id || context.gameId !== game.id
     || context.nhlPlayerId !== player.nhlId || context.seasonId !== snapshot.context.seasonId
@@ -50,6 +68,8 @@ export function resolvePlanningContributions(snapshot: ContributionPlanningSnaps
     snapshot = { ...snapshot, forecasts: snapshot.forecasts.map(row => restrictRsoForecast(
       row, snapshot.forecastManifest, policyNow, policy)) };
   }
+  // Players and games are fixed for the rest of this call; only forecasts and exclusions are rebuilt below.
+  const index = rowIndex(snapshot);
   const calendarPolicy = snapshot.forecastManifest?.calendarPolicy ?? forecastCalendarPolicy();
   const exclusions = [...(snapshot.forecastInputExclusions ?? [])];
   const exclude = (gameId: string, playerId: string, reason: ForecastExclusionReason) => {
@@ -72,7 +92,7 @@ export function resolvePlanningContributions(snapshot: ContributionPlanningSnaps
     if (forecast.startParticipation !== undefined) forecast = { ...forecast, startParticipation: undefined };
     if (forecast.conditioning !== "unconditional") return reject(forecast, "unsupported_conditioning",
       "Raw detailed forecasts require unconditional contributions before reconstruction.");
-    if (forecast.sourceKind !== "detailed" || !issuedGame(forecast, snapshot)
+    if (forecast.sourceKind !== "detailed" || !issuedGame(forecast, snapshot, index)
       || !forecast.revisionId?.trim() || !forecast.modelVersion?.trim()) {
       return reject(forecast, "identity_conflict");
     }
@@ -91,7 +111,7 @@ export function resolvePlanningContributions(snapshot: ContributionPlanningSnaps
   const playerById = new Map(snapshot.players.map(player => [player.id, player]));
   if (snapshot.forecasts.some(forecast => forecast.contributions)) {
     snapshot = { ...snapshot, forecasts: snapshot.forecasts.map(forecast => forecast.contributions
-      ? revalidateResolvedForecast(forecast, snapshot, issuedGame(forecast, snapshot), true,
+      ? revalidateResolvedForecast(forecast, snapshot, issuedGame(forecast, snapshot, index), true,
         !options.playerIds || options.playerIds.has(forecast.playerId))
       : forecast) };
   }
@@ -123,7 +143,7 @@ export function resolvePlanningContributions(snapshot: ContributionPlanningSnaps
   if (invalidGoalieGroups.size) snapshot = { ...snapshot, forecasts: snapshot.forecasts.map(forecast => {
     if (!invalidGoalieGroups.has(`${forecast.gameId}:${playerById.get(forecast.playerId)?.nhlTeamId}`)) return forecast;
     const rejected = forecast.contributions
-      ? revalidateResolvedForecast(forecast, snapshot, issuedGame(forecast, snapshot), false)
+      ? revalidateResolvedForecast(forecast, snapshot, issuedGame(forecast, snapshot, index), false)
       : forecast;
     const result = reject(rejected, "unsupported_conditioning",
       "Goalie starter evidence conflicts within this team-game; dependent forecasts and start claims are unavailable.");
@@ -132,7 +152,7 @@ export function resolvePlanningContributions(snapshot: ContributionPlanningSnaps
   if (!snapshot.baselineSources?.length) {
     const forecasts = snapshot.forecasts.map((forecast) => {
       if (forecast.contributions) return forecast;
-      const identity = issuedGame(forecast, snapshot);
+      const identity = issuedGame(forecast, snapshot, index);
       if (identity && (!validForecastCalendarPolicy(calendarPolicy)
         || !(calendarLeadDay(identity.scheduledAt, snapshot.context.asOf, calendarPolicy, identity.scheduleDate) < calendarPolicy.calendarDays))) {
         return reject(forecast, "outside_horizon",
@@ -169,7 +189,7 @@ export function resolvePlanningContributions(snapshot: ContributionPlanningSnaps
       const key = `${player.id}:${game.id}`, original = forecasts.get(key);
       if (original?.contributions) continue;
       if (!rates.length && (!original || !original.cutoffAt && !original.expiresAt)) continue;
-      const issuedIdentity = issuedGame(original, snapshot);
+      const issuedIdentity = issuedGame(original, snapshot, index);
       const originalFresh = !!issuedIdentity && !!original?.cutoffAt && !!original.expiresAt
         && Date.parse(original.expiresAt) > Date.parse(snapshot.context.asOf)
         && Date.parse(original.cutoffAt) <= Date.parse(original.issuedAt)
