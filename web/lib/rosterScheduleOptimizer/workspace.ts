@@ -244,6 +244,14 @@ export function moveToPlanningRange(workspace: PlanningWorkspace, range: { start
     ...(sameWeek ? {} : { realized: {}, opponent: null }) };
 }
 
+/** TJ #273 (2026-12-20): context.asOf is evidence time (the retained roster and retained schedule are read as of it), so
+ * only a manual edit of the workspace stamps it. A week move (opening on the current week, Current week, a time-zone change
+ * that recomputes the week) and a draft restored under its own dates keep the as-of they had. */
+export function stampManualEdit(workspace: PlanningWorkspace, now: Date, transition: "edit" | "week_move" | "restored"): PlanningWorkspace {
+  return workspace.context.provider === "manual" && transition === "edit"
+    ? { ...workspace, context: { ...workspace.context, asOf: now.toISOString() } } : workspace;
+}
+
 /** TJ #181 (2026-12-18): one line saying what opening on the current week left behind, or null when nothing was.
  * Counts selected moves, lineup locks and the manager's own Adds left entries; provider-reported periods are not his. */
 export function clearedWeekNotice(before: PlanningWorkspace, after: PlanningWorkspace): string | null {

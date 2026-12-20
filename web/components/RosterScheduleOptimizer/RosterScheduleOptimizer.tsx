@@ -22,7 +22,7 @@ import { forgetLeagueConfirmation, leagueConfirmationItems } from "lib/rosterSch
 import { useLeagueSettings } from "lib/rosterScheduleOptimizer/leagueSettingsAccount";
 import { comparablePointsDelta } from "lib/rosterScheduleOptimizer/pointsComparison";
 import type { LeagueRules, LockedAssignment, ManagerRuleOverrides, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningData, PlanningGame, PlanningPlayer, PlanningSnapshot, PlanningWorkspace, ProviderCapabilities, RevisionProposal } from "lib/rosterScheduleOptimizer/planningTypes";
-import { acquirePreservationWriter, assertPreservedKeys, capturePreservation, preservationChecksum, preservationJson, preservationKeys, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, WORKSPACE_PRESERVATION_JOURNAL, type PreservedKey, type PreservationProvider, type WorkspacePreservation, currentPlanningRange, currentProviderPeriod, planningRangeEnded, moveToPlanningRange, clearedWeekNotice, anonymousWorkspace, defaultWorkspace, migrateLegacyWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, workspaceContextKey, writeWorkspace, WORKSPACE_HISTORY_LIMIT, prepareAccountWorkspaceSave, SHARED_FORECAST_SAVE_NOTE } from "lib/rosterScheduleOptimizer/workspace";
+import { acquirePreservationWriter, assertPreservedKeys, capturePreservation, preservationChecksum, preservationJson, preservationKeys, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, WORKSPACE_PRESERVATION_JOURNAL, type PreservedKey, type PreservationProvider, type WorkspacePreservation, currentPlanningRange, currentProviderPeriod, planningRangeEnded, moveToPlanningRange, stampManualEdit, clearedWeekNotice, anonymousWorkspace, defaultWorkspace, migrateLegacyWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, workspaceContextKey, writeWorkspace, WORKSPACE_HISTORY_LIMIT, prepareAccountWorkspaceSave, SHARED_FORECAST_SAVE_NOTE } from "lib/rosterScheduleOptimizer/workspace";
 import supabase from "lib/supabase/client";
 import styles from "./RosterScheduleOptimizer.module.scss";
 import ForecastEvidence, { forecastSummary } from "./ForecastEvidence";
@@ -509,7 +509,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
           dateRangeOrigin.current = rangeOrigin;
       }
       history.current = changedContext ? readWorkspaceHistory(window.localStorage, next, scope) : [...history.current.slice(-(WORKSPACE_HISTORY_LIMIT - 1)), current];
-      if (next.context.provider === "manual" && !manualScenario) next = { ...next, context: { ...next.context, asOf: new Date().toISOString() } };
+      if (!manualScenario) next = stampManualEdit(next, new Date(), restoredContext ? "restored" : rangeOrigin === "current" ? "week_move" : "edit");
     }
     return next;
   }), [readOnlySaved, manualScenario]);

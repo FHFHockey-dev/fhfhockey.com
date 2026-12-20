@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import type { PlanningWorkspace } from "./planningTypes";
-import { acquirePreservationWriter, capturePreservation, preservationChecksum, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, currentPlanningRange, currentProviderPeriod, planningRangeEnded, moveToPlanningRange, clearedWeekNotice, defaultContext, defaultWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, writeWorkspace, WORKSPACE_HISTORY_LIMIT, WORKSPACE_KEY, ANONYMOUS_WORKSPACE_KEY, anonymousWorkspace, migrateLegacyWorkspace, workspaceContextKey, preservationKeys, workspaceStorageKey } from "./workspace";
+import { acquirePreservationWriter, capturePreservation, preservationChecksum, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, currentPlanningRange, currentProviderPeriod, planningRangeEnded, moveToPlanningRange, stampManualEdit, clearedWeekNotice, defaultContext, defaultWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, writeWorkspace, WORKSPACE_HISTORY_LIMIT, WORKSPACE_KEY, ANONYMOUS_WORKSPACE_KEY, anonymousWorkspace, migrateLegacyWorkspace, workspaceContextKey, preservationKeys, workspaceStorageKey } from "./workspace";
 
 const player = { id: "fhfh:1", nhlId: 1, name: "Alpha Center", teamAbbreviation: "CAR", eligiblePositions: ["C"], playerClass: "skater" as const, availability: "unknown" as const, ownership: null, canDrop: null, holdValue: null, reserveEligibility: [] };
 describe("manual workspace", () => {
@@ -362,6 +362,19 @@ describe("current league planning range", () => {
     // TJ #181: the manager hears once what was left behind.
     expect(clearedWeekNotice(saved, moved)).toBe("Planned moves, lineup locks and Adds left for Dec 7–13 were cleared; adds reset Monday.");
   });
+  it("keeps context.asOf, which is evidence time, across a week move and a restored draft; a manual edit stamps it", () => {
+    const saved: PlanningWorkspace = { ...defaultWorkspace(new Date("2026-09-26T00:00:00Z")), context: { ...defaultWorkspace().context,
+      startDate: "2026-10-05", endDate: "2026-10-18", timeZone: "UTC", asOf: "2026-09-26T00:00:00Z" } };
+    const now = new Date("2026-10-05T12:00:00Z");
+    const moved = moveToPlanningRange(saved, { startDate: "2026-10-05", endDate: "2026-10-11" });
+    expect(stampManualEdit(moved, now, "week_move")).toBe(moved);
+    expect(stampManualEdit(moved, now, "week_move").context.asOf).toBe("2026-09-26T00:00:00Z");
+    expect(stampManualEdit(saved, now, "restored")).toBe(saved);
+    expect(stampManualEdit(saved, now, "edit").context).toEqual({ ...saved.context, asOf: "2026-10-05T12:00:00.000Z" });
+    const connected = { ...saved, context: { ...saved.context, provider: "yahoo" as const } };
+    expect(stampManualEdit(connected, now, "edit")).toBe(connected);
+  });
+
   it("names only what opening on the current week cleared, and says nothing when nothing was", () => {
     const saved = defaultWorkspace(new Date("2026-12-08T17:00:00Z"));
     saved.context = { ...saved.context, startDate: "2026-11-30", endDate: "2026-12-06", timeZone: "UTC" };
