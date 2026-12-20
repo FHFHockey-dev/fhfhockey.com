@@ -2489,6 +2489,159 @@ ${JSON.stringify(jobs)}
   });
 
 
+  describe("rolling FORGE HTTP 207 receipts", () => {
+    const name = "run-rolling-forge-pipeline";
+    const url = "/api/v1/db/" + name;
+    const first = { stageId: "projection_execution", stepId: "goalie", code: "source_rejected", statusCode: 400 };
+    const stop = { stageId: "projection_execution", code: "attempts_exhausted" };
+    const blocked = { state: "stopped_on_blocking_failure", resumeRequired: false };
+    const body = { success: false, failureSummary: { failedStepCount: 0,
+      firstFailure: { ...stop, stepId: null, statusCode: 207, error: "Earlier invocations failed" },
+      terminalStop: stop, degradedSteps: [] }, termination: blocked };
+
+    async function show(details: Record<string, unknown>, status = "failure", rows: number | null = null) {
+      readFileMock.mockResolvedValue("```json\n" + JSON.stringify([
+        { jobid: 10001, jobname: name, method: "POST", route: url, active: true, schedule: "0 12 * * *" },
+      ]) + "\n```");
+      cronJobReportSelectMock.mockResolvedValue({ data: [], error: null });
+      cronJobAuditSelectMock.mockResolvedValue({ data: [{ job_name: name, status, rows_affected: rows,
+        run_time: "2026-03-20T12:00:01.000Z", details: { method: "POST", url, statusCode: 207, ...details },
+      }], error: null });
+      const report = createMockRes();
+      await handler({ method: "GET" } as any, report);
+      expect(report.statusCode).toBe(200);
+      const props = cronAuditEmailMock.mock.calls.at(-1)![0];
+      return { row: props.audits[0], counts: report.body.counts, props };
+    }
+
+    it.each([
+      [4000, false], [4001, false], [9600, false], [9600, true],
+    ] as const)("keeps the failed stage for a %i-character writer response (legacy %s)", async (size, legacy) => {
+      const full = { ...body, dependencyContract: "" };
+      full.dependencyContract = "x".repeat(size - JSON.stringify({ ...full,
+        finalAudit: { owner: "withCronJobAudit", status: "persisted" } }).length);
+      const output = createMockRes();
+      await withCronJobAudit(async (_req, res) => res.status(207).json(full), {
+        jobName: name, includeFinalAuditReceipt: true,
+      })({ method: "POST", url } as any, output);
+      const stored = structuredClone(cronJobAuditInsertMock.mock.calls.at(-1)![0]);
+      expect(JSON.stringify(output.body)).toHaveLength(size);
+      expect(stored.details.responseTruncated).toBe(size > 4000);
+      if (legacy) delete stored.details.responseOutcome;
+      const { row, counts } = await show(stored.details, stored.status);
+      expect(row).toMatchObject({ status: "failure", failureStage: "projection_execution",
+        reason: "projection_execution (attempts_exhausted) [HTTP 207]", rowsUpserted: null, rowsAffected: null });
+      expect(counts).toMatchObject({ jobsOkLast: 0, jobsFailingLast: 1 });
+    });
+
+    it.each(["projection_execution", "downstream_projection_consumers"])("retains the first child before a later %s stop", async (stageId) => {
+      const responseOutcome = { success: false, termination: blocked, failureSummary: {
+        firstFailure: { ...first, error: "untrusted raw child error" }, terminalStop: { ...stop, stageId },
+      } };
+      const { row, props } = await show({ response: '{"success":false,"pipeline":[…', responseTruncated: true, responseOutcome });
+      expect(row).toMatchObject({ status: "failure", failureStage: first.stageId, rowsUpserted: null });
+      expect(row.reason).toContain("projection_execution/goalie (source_rejected) [HTTP 400]");
+      expect(row.reason).toContain(stageId + " (attempts_exhausted)");
+      expect(row.reason).not.toContain("untrusted raw child error");
+      const { CronAuditEmail } = await vi.importActual<typeof import("components/CronReportEmail/CronAuditEmail")>("components/CronReportEmail/CronAuditEmail");
+      const html = renderToStaticMarkup(createElement(CronAuditEmail, props));
+      expect(html).toContain("projection_execution/goalie (source_rejected) [HTTP 400]");
+      expect(html).not.toContain("untrusted raw child error");
+    });
+
+    it.each([
+      '{"success":false,"failureSummary":{"firstFailure":{"stageId":"projection_execution","code":"source_rejected"},',
+      '{"success":false,"graph":{"failureSummary":{"firstFailure":{"stageId":"projection_execution"}},"termination":{},',
+      '{"success":true,"failureSummary":{"firstFailure":{"stageId":"projection_execution"}},"termination":{},',
+      '{"success":false,"failureSummary":{"firstFailure":{"stageId":"unsafe child detail"}},"termination":{},',
+      '{"success":false,"failureSummary":{"firstFailure":null,"firstFailure":{"stageId":"projection_execution"}},"termination":{},',
+    ])("refuses a broken, nested, contradictory or unsafe preview member %#", async (prefix) => {
+      const { row } = await show({ response: prefix.padEnd(3999, "x") + "…", responseTruncated: true });
+      expect(row).toMatchObject({ status: "failure", rowsUpserted: null, rowsAffected: null });
+      expect(row.failureStage).toBeUndefined();
+      expect(row.reason).toMatch(/root cause (?:is )?unavailable/);
+      expect(row.reason).not.toContain("unsafe child detail");
+    });
+
+    it("prefers the structured outcome over a conflicting cut preview and preserves a planned continuation", async () => {
+      const preview = JSON.stringify({ ...body, padding: "x".repeat(5000) }).slice(0, 3999) + "…";
+      const failed = await show({ response: preview, responseTruncated: true, responseOutcome: {
+        success: false, failureSummary: { firstFailure: first, terminalStop: null }, termination: blocked,
+      } });
+      expect(failed.row.reason).toBe("projection_execution/goalie (source_rejected) [HTTP 400]");
+      const continued = await show({ response: preview, responseTruncated: true, responseOutcome: {
+        success: true, termination: { state: "continuation_required", resumeRequired: true },
+      } }, "continued");
+      expect(continued.row.status).toBe("continued");
+      expect(continued.row.failureStage).toBeUndefined();
+      expect(continued.row.reason).not.toMatch(/attempts_exhausted|malformed/);
+    });
+
+    it.each([url, null])("withholds success for an ambiguous 207 despite serving evidence (URL %s)", async (receiptUrl) => {
+      readForgeServingHealthMock.mockResolvedValueOnce({ status: "ok", servedRun: { servable: true } });
+      const { row, counts } = await show({ url: receiptUrl, response: { success: true, rowsUpserted: 91 } }, "success", 91);
+      expect(row.reason).toContain("HTTP 207 alone cannot confirm completion");
+      expect(row).toMatchObject({ status: "unknown", rowsAffected: null, rowsUpserted: null, lastKnownSuccessDisplay: null });
+      expect(counts).toMatchObject({ jobsOkLast: 0, jobsUnknownLast: 1, auditSuccesses: 0 });
+    });
+
+    it("keeps an intact HTTP 200 completion healthy and ignores conflicting fallback telemetry", async () => {
+      const { row, counts } = await show({ statusCode: 200, response: { success: true }, responseOutcome: body }, "success");
+      expect(row).toMatchObject({ status: "success", statusCode: 200 });
+      expect(row.failureStage).toBeUndefined();
+      expect(counts).toMatchObject({ jobsOkLast: 1, jobsFailingLast: 0, auditSuccesses: 1 });
+    });
+
+    it("keeps a malformed response unknown without assigning it a success or a failure", async () => {
+      const { row, counts } = await show({ response: '{"success":true,"incomplete":' }, "success", 99);
+      expect(row).toMatchObject({ status: "unknown", rowsAffected: null, rowsUpserted: null, lastKnownSuccessDisplay: null });
+      expect(row.failureStage).toBeUndefined();
+      expect(counts).toMatchObject({ jobsUnknownLast: 1, auditFailures: 0, auditSuccesses: 0 });
+    });
+
+    it("requires a failed audit and the exact writer cutoff for a legacy summary", async () => {
+      const preview = JSON.stringify({ ...body, padding: "x".repeat(5000) }).slice(0, 3999) + "…";
+      for (const details of [{ response: preview }, { response: preview.slice(1), responseTruncated: true },
+        { response: preview, responseTruncated: true, responseOutcome: {} }]) {
+        const { row } = await show(details);
+        expect(row.status).toBe("failure");
+        expect(row.failureStage).toBeUndefined();
+        expect(row.reason).not.toContain("attempts_exhausted");
+      }
+      const { row } = await show({ response: preview, responseTruncated: true }, "success");
+      expect(row.status).toBe("unknown");
+      expect(row.failureStage).toBeUndefined();
+    });
+
+    it("retains the terminal stop when the first failure is absent", async () => {
+      const { row } = await show({ response: { success: false, failureSummary: { firstFailure: null, terminalStop: stop } } });
+      expect(row).toMatchObject({ status: "failure", failureStage: stop.stageId,
+        reason: "projection_execution (attempts_exhausted)" });
+    });
+
+    it.each(["verified", "short", "mismatch", "prior", "dry-run", "parent-dry", "failed-operations",
+      "missing-audit", "cut", "failed-stage", "duplicate", "stage-dry", "step-dry", "invalid-failures",
+      "error-count", "stage-error", "step-skipped"])(
+      "only describes verified child output under a failed parent (%s)", async (mode) => {
+        const stage = { id: "projection_input_ingest", status: mode === "failed-stage" ? "failure" : "success",
+          completedEarlier: mode === "prior", dryRun: mode === "stage-dry", error: mode === "stage-error" ? "rejected" : null,
+          steps: [{
+            id: "ingest-projection-inputs", route: "/api/v1/db/ingest-projection-inputs", statusCode: 200, status: "success",
+            dryRun: mode === "step-dry", skipped: mode === "step-skipped",
+            summary: { success: true, rowsUpserted: 7, rowsVerified: mode === "short" ? 6 : mode === "mismatch" ? 8 : 7,
+              dryRun: mode === "dry-run", failedRows: mode === "failed-operations" ? 1 : mode === "invalid-failures" ? "1" : 0,
+              errors: mode === "error-count" ? { count: 1 } : [],
+              finalAudit: mode === "missing-audit" ? null : { status: "persisted" } },
+          }] };
+        const response = { ...body, dryRun: mode === "parent-dry", stages: mode === "duplicate" ? [stage, stage] : [stage] };
+        const { row, counts } = await show({ response, responseTruncated: mode === "cut" }, "failure", 7);
+        expect(row).toMatchObject({ status: "failure", rowsAffected: null, rowsUpserted: null, lastKnownSuccessDisplay: null });
+        expect(counts).toMatchObject({ jobsFailingLast: 1, jobsOkLast: 0, totalRowsUpserted: 0 });
+        if (mode === "verified") expect(row.reason).toContain("Verified partial output from ingest-projection-inputs (7 upserts)");
+        else expect(row.reason).not.toContain("Verified partial output");
+      });
+  });
+
   it("reports retained rolling FORGE terminal failure without inferring writes", async () => {
     cronJobReportSelectMock.mockResolvedValue({ data: [], error: null });
     cronJobAuditSelectMock.mockResolvedValue({ data: [{
@@ -2513,7 +2666,7 @@ ${JSON.stringify(jobs)}
       reason: "upstream_skater_sources/nst (nst_persistence_unconfirmed) [HTTP 207]",
     });
     expect(row.missingObservationWarnings).toContain(
-      "Audit response is truncated or malformed; operation outcome and durable output are unverified.");
+      "The audit recorded a failure. The incomplete preview cannot verify durable output.");
   });
 
   it("uses retained responseOutcome failures when the response preview is truncated", async () => {

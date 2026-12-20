@@ -14,7 +14,8 @@ import {
   hasBenchmarkAnnotationKind,
   type BenchmarkAnnotation,
 } from "lib/cron/benchmarkNotes";
-import { withCronJobAudit, cronClassificationFromAuditDetails, rollingForgeFailureSummary } from "lib/cron/withCronJobAudit";
+import { withCronJobAudit, cronClassificationFromAuditDetails } from "lib/cron/withCronJobAudit";
+import { ROLLING_FORGE_ROUTE, rollingForgeReport } from "lib/cron/rollingForgeReport";
 import {
   buildSlowJobWarning,
   SLOW_JOB_DENOTATION,
@@ -270,6 +271,7 @@ type ParsedAuditDetails = {
   error: string | null;
   response: unknown;
   responseOutcome: Record<string, unknown> | null;
+  failureStage?: string;
   responseMessage: string | null;
   goalieRowsProcessed: number | null;
   skaterRowsProcessed: number | null;
@@ -342,6 +344,7 @@ type JobSummary = {
   rowsUpsertedLast: number | null;
   rowsAffectedLast: number | null;
   failedRowsLast: number | null;
+  failureStage?: string;
   failedOperations: number | null;
   repositoryLimitMs: number | null;
   timingProvenance: string;
@@ -377,6 +380,7 @@ type RunDigest = {
   timingProvenance: string;
   runtimeBudgetMs: number | null;
   observationKind?: "scheduled" | "extra";
+  failureStage?: string;
   observedExecutionStatus?: ObservedJobStatus;
   reason: string | null;
   lastKnownSuccessDisplay: string | null;
@@ -581,8 +585,22 @@ function incompleteYahooReceiptWarning(row: AuditRow): string | null {
   return notes.join(" ");
 }
 
+function isRollingForge207({ parsed, jobName }: Pick<AuditRow, "parsed" | "jobName">): boolean {
+  return parsed.statusCode === 207 && (parsed.routePath === ROLLING_FORGE_ROUTE ||
+    (!parsed.routePath && jobName === "run-rolling-forge-pipeline"));
+}
+
 function incompleteAuditResponseWarning(row: AuditRow): string | null {
   if (classifyIntentionalSkip(row) === "skipped") return null;
+  if (isRollingForge207(row)) {
+    if (row.continued) return null;
+    if (row.status === "failure" && row.parsed.responseIncomplete) {
+      return "The audit recorded a failure. The incomplete preview cannot verify durable output.";
+    }
+    if (row.status === "unknown" && !row.parsed.responseIncomplete) {
+      return "HTTP 207 alone cannot confirm completion or durable output.";
+    }
+  }
   return row.parsed.responseIncomplete ? "Audit response is truncated or malformed; operation outcome and durable output are unverified." : null;
 }
 
@@ -937,7 +955,7 @@ function inferTargetTable(
   return null;
 }
 
-function parseAuditDetails(details: unknown): ParsedAuditDetails {
+function parseAuditDetails(details: unknown, failedAudit = false): ParsedAuditDetails {
   const empty: ParsedAuditDetails = {
     responseIncomplete: false,
     timing: null,
@@ -1008,23 +1026,15 @@ function parseAuditDetails(details: unknown): ParsedAuditDetails {
     .map((entry) => formatFailureSample(entry))
     .filter((entry): entry is string => Boolean(entry))
     .slice(0, 3);
-  const forgeFailure = routePath === "/api/v1/db/run-rolling-forge-pipeline"
-    ? rollingForgeFailureSummary(outcome ?? response) : null;
-  const failureStage = forgeFailure?.terminalStop ?? forgeFailure?.firstFailure;
-  const failureStep = forgeFailure?.firstFailure?.stageId === failureStage?.stageId
-    ? forgeFailure?.firstFailure : null;
-  const failureCode = failureStage?.code ?? failureStep?.code;
-  const forgeFailureMessage = failureStage
-    ? [failureStage.stageId,
-      failureStep?.stepId ? `/${failureStep.stepId}` : "",
-      failureCode ? ` (${failureCode})` : "",
-      failureStep?.statusCode ? ` [HTTP ${failureStep.statusCode}]` : ""].join("")
-    : null;
+  const forge = routePath === ROLLING_FORGE_ROUTE ? rollingForgeReport(obj, response, outcome, failedAudit) : null;
+  const incomplete = obj.responseTruncated === true || malformedResponse;
+  const unknownCause = routePath === ROLLING_FORGE_ROUTE && obj.statusCode === 207 && incomplete && !forge
+    ? "Audit response is truncated or malformed. The root cause is unavailable." : null;
 
   const metrics = readReportMetrics(response, routePath);
 
   return {
-    responseIncomplete: obj.responseTruncated === true || malformedResponse,
+    responseIncomplete: incomplete,
     timing,
     durationMs: timing?.durationMs ?? toFiniteNumber(obj.durationMs),
     statusCode: toFiniteNumber(obj.statusCode),
@@ -1032,11 +1042,12 @@ function parseAuditDetails(details: unknown): ParsedAuditDetails {
     route,
     routePath,
     method: typeof obj.method === "string" ? obj.method.toUpperCase() : null,
-    error: extractPrimaryMessage(obj.error),
+    error: (forge?.failureStage ? forge.message : null) ?? extractPrimaryMessage(obj.error),
     response,
     responseOutcome: outcome,
-    responseMessage: forgeFailureMessage ?? (outcome ? extractPrimaryMessage({ ...outcome, errors: outcomeSamples }) : null)
-      ?? extractPrimaryMessage(response),
+    failureStage: forge?.failureStage,
+    responseMessage: forge?.message ?? (outcome ? extractPrimaryMessage({ ...outcome, errors: outcomeSamples }) : null)
+      ?? unknownCause ?? extractPrimaryMessage(response),
     goalieRowsProcessed,
     skaterRowsProcessed,
     skaterFreshnessFailureCount,
@@ -1581,6 +1592,7 @@ function buildRunDigestFromAudit(
     statusCode: row.parsed.statusCode,
     durationMs: row.parsed.durationMs,
     rowsUpserted: row.parsed.rowsUpserted,
+    failureStage: row.parsed.failureStage,
     rowsAffected: row.rowsAffected,
     failedRows: row.parsed.failedRows,
     failedOperations: row.parsed.failedOperations,
@@ -1906,18 +1918,25 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return route ? [route] : [];
   }));
   const toAuditRow = (row: any): AuditRow => {
+    const status = normalizeStatus(row.status);
     const auditRow = {
       id: `audit:${reportRowIdentity(row)}`,
       jobName: String(row.job_name ?? ""),
       time: String(row.run_time ?? ""),
       rowsAffected: (row.rows_affected ?? null) as number | null,
       rawStatus: row.status,
-      status: normalizeStatus(row.status),
+      status,
       continued: String(row.status ?? "").trim().toLowerCase() === "continued",
       details: row.details,
       detailsMessage: extractDetailsMessage(row.details),
-      parsed: parseAuditDetails(row.details),
+      parsed: parseAuditDetails(row.details, status === "failure"),
     };
+    if (isRollingForge207(auditRow)) {
+      // A multi-status receipt cannot establish parent success or aggregate child writes.
+      auditRow.rowsAffected = null;
+      auditRow.status = status === "failure" || auditRow.parsed.failureStage ? "failure" : "unknown";
+      if (auditRow.status === "failure") auditRow.continued = false;
+    }
     // These handlers emit no trusted scheduler-to-application binding. Even
     // matching-looking IDs in audit details cannot certify a terminal result.
     if (FORECAST_ROUTES.has(auditRow.jobName) || FORECAST_PATHS.has(auditRow.parsed.routePath ?? "")) {
@@ -2352,6 +2371,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         rowsUpsertedLast,
         rowsAffectedLast,
         failedRowsLast,
+        failureStage: lastAudit?.parsed.failureStage,
         failedOperations,
         repositoryLimitMs,
         timingProvenance,
@@ -2463,6 +2483,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         rowsUpserted: job.rowsUpsertedLast,
         rowsAffected: job.rowsAffectedLast,
         failedRows: job.failedRowsLast,
+        failureStage: job.failureStage,
         failedOperations: job.failedOperations,
         repositoryLimitMs: job.repositoryLimitMs,
         timingProvenance: job.timingProvenance,
