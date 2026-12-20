@@ -387,6 +387,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "RSO's FORGE edition states add pending, failed and unknown (planningTypes and the strict planning transport), so a failed or late failed-run read claims neither held nor current. The exact release verifier cleared all 246 producer modules.",
   },
+  {
+    closureSha256: "219b3c146c2b2eb1ab8a69ab7c4f655d08b6faba35c9fb69d5278261869e25a4",
+    commit: "1db6d32cd67a02cf1198bff5222dcd934bacbd8d",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/1db6d32cd67a02cf1198bff5222dcd934bacbd8d.json",
+    receiptSha256: "350852123f133d0acfa21ac11a63127658f0c216ee78013836215e70d52a0adc",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "RSO Superstyle pass (goalie forfeit and the Yahoo goalie and adds inputs) and the Best Fit label, restacked on 75b7b414 without the session diaries and with the CategoryGains apostrophe escaped (the RSO held-edition read). The exact release verifier cleared all 246 producer modules.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
