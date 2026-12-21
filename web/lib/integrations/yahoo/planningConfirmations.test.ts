@@ -56,6 +56,12 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(now); vi.clearAllMocks()
 afterEach(() => vi.useRealTimers());
 
 describe("owned current Yahoo confirmations", () => {
+  it("rejects the next day's roster at 12:30 a.m. ET instead of using its goalie marks", async () => {
+    const f = fixture(); const at = new Date("2026-10-24T04:30:00Z"); vi.setSystemTime(at);
+    f.response.transport.responseDate = at.toISOString(); f.response.payload.roster.date = "2026-10-24";
+    await expect(loadYahooPlanningConfirmations({ ...f.args, now: at, query: { ...f.args.query, timeZone: "America/New_York" } })).rejects.toThrow("could not be verified");
+    expect(mocks.roster).toHaveBeenCalledOnce();
+  });
   it.each([
     ["America/New_York", "2026-10-24T04:30:00Z", "2026-10-23"], ["America/New_York", "2026-10-24T06:59:59Z", "2026-10-23"],
     ["America/New_York", "2026-10-24T07:00:00Z", "2026-10-24"], ["UTC", "2026-10-24T01:00:00Z", "2026-10-23"],

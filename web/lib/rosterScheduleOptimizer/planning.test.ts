@@ -2035,6 +2035,15 @@ describe("games already under way", () => {
     }
     expect(today(at("2026-10-06T07:00:00Z"))).toEqual([]);
   });
+  it("certifies no plan between midnight and 3:00 a.m. ET when a started game has no recorded lock", () => {
+    const data = underway("2026-10-06T05:30:00Z");
+    data.context.timeZone = "America/New_York";
+    data.evidence.schedule = { ...data.evidence.schedule!, asOf: data.context.asOf };
+    const result = evaluatePlan(data, intent, "agp", [], false);
+    expect(result.legal).toBe(false);
+    expect(result.recommendation?.eligible).toBe(false);
+    expect(result.limitations).toContain("Started games lack recorded lineup locks; inferred positions are provisional. Confirm the active and bench assignments before acting.");
+  });
   it("locks each player at his own puck drop to the second, whatever the planning day says (A04)", () => {
     // A 1:15 a.m. ET start is dated Tuesday while Monday is still the planning day: only the start instant decides.
     const start = "2026-10-06T05:15:00Z";

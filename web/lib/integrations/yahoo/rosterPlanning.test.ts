@@ -367,6 +367,40 @@ describe("Yahoo snapshot evidence", () => {
     expect(snapshot.pastLineups?.map(row => row.date)).toEqual(elapsed);
     expect(snapshot.lockedAssignments).toEqual(lockedSlot ? [{ date: lockDate, playerId: "player-1", slotId: lockedSlot }] : []);
   });
+  // Chef's fail-safe for the 00:00-03:00 ET window: Yahoo's real answer for the prior date is unverified live, so any answer
+  // that isn't exactly that date's roster yields no snapshot at all, and no other date is tried in its place.
+  it.each([
+    ["refuses", () => { throw new YahooLiveDraftError("Yahoo refused the date.", 400, "yahoo_bad_request"); }],
+    ["answers with an empty roster for", () => ({ date: "2026-10-05", players: [] })],
+    ["answers with the next day instead of", () => ({ date: "2026-10-06", players: { count: 1, 0: { player: [{ player_key: "453.p.1" }, { selected_position: { position: "C" } }] } } })],
+    ["answers without a date for", () => ({ players: { count: 1, 0: { player: [{ player_key: "453.p.1" }, { selected_position: { position: "C" } }] } } })],
+  ] as Array<[string, () => Record<string, unknown>]>)("gives no roster or locks when Yahoo %s the planning day at 12:30 a.m. ET", async (label, answer) => {
+    const db = { from(table: string) {
+      const query = {
+        select() { return query; }, order() { return query; }, eq() { return query; },
+        async maybeSingle() { return { data: table === "external_teams"
+          ? { id: "team-refused", team_metadata: { is_owned: true }, connected_account_id: `refused-${label}`, external_league_id: "league-a", external_team_key: "453.l.1.t.1" }
+          : { id: "league-a", connected_account_id: `refused-${label}`, external_league_key: "453.l.1" }, error: null }; },
+        async range() { return { data: [{ nhl_player_id: 1, yahoo_player_id: 1 }], error: null }; },
+      };
+      return query;
+    } };
+    const now = new Date("2026-10-06T04:30:00Z"), transport = { responseDate: now.toISOString(), ageSeconds: 0 };
+    mocks.planningData.mockResolvedValue({ players: [], games: [], forecasts: [], evidence: {} });
+    mocks.settings.mockReturnValue({ rosterType: "date", rosterConfig: { C: 1 }, scoringTypeRecognized: true, unsupportedStatIds: [],
+      unsupportedRosterSlots: [], leagueType: "points", scoringCategories: {}, categoryWeights: {}, minimumGoalieStarts: null });
+    mocks.draftResource.mockResolvedValue({ payload: { league_key: "453.l.1", time_zone: "America/New_York", draft_status: "postdraft" }, transport });
+    mocks.boardResource.mockReset();
+    mocks.boardResource.mockImplementation(async ({ resource }: any) => {
+      if (resource.type !== "roster") throw new Error("Synthetic optional read unavailable");
+      return { payload: { team_key: "453.l.1.t.1", is_owned_by_current_login: "1", roster: { coverage_type: "date", is_editable: "1", ...answer() } }, transport };
+    });
+    mocks.planningResource.mockRejectedValue(new Error("Synthetic optional read unavailable"));
+    const actual = await vi.importActual<typeof import("./rosterPlanning")>("./rosterPlanning");
+    await expect(actual.loadYahooPlanningSnapshot({ db: db as any, userId: "owner-a", teamId: "team-refused", startDate: "2026-10-05", endDate: "2026-10-11", now })).rejects.toThrow();
+    const dates = mocks.boardResource.mock.calls.map(([args]: any) => args.resource).filter((resource: any) => resource.type === "roster").map((resource: any) => resource.date);
+    expect([...new Set(dates)]).toEqual(["2026-10-05"]);
+  });
   it.each([false, true])("reads nested roster collections and infers acquisition timing from the weekly deadline (empty: %s)", async (empty) => {
     const mappingRanges: Array<[number, number]> = [];
     const db = { from(table: string) {
