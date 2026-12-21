@@ -8,7 +8,8 @@
  *   (the validated manifest's committed completion time), or the game's
  *   `statsUpdateStatus` row (outcome complete, contract 1, observed = expected);
  * - underlying stats: the game's `underlying_stats_summary_status` row built from its
- *   current, complete normalization. Its stamp is shared by the whole batch upsert.
+ *   current, complete normalization, whose play-by-play and shift snapshot heads still
+ *   point at the normalized payloads. Its stamp is shared by the whole batch upsert.
  * Any other job is never recovered. Receipts come first; at most two batched,
  * read-only lookups run, only for games that receipts cannot settle, and any lookup
  * error, timeout or cap leaves the game unverified.
@@ -128,6 +129,19 @@ const abbreviation = (team: unknown) => {
   return typeof value === "string" && /^[A-Z]{2,3}$/.test(value) ? value : null;
 };
 
+// The normalization row plus, through its raw-payload FKs, the snapshot heads that still point at those exact payloads
+// (the heads' composite FK covers id, game_id, endpoint and payload_hash). A head that moved on returns no row.
+const HEADS = "heads:nhl_api_game_payload_snapshot_heads!nhl_raw_snapshot_head_exact_payload_fkey(endpoint,snapshot_version)";
+export const NORMALIZATION_SELECT = "game_id,status,normalization_fingerprint,normalization_version," +
+  "expected_roster_rows,observed_roster_rows,expected_event_rows,observed_event_rows,expected_shift_rows,observed_shift_rows," +
+  "pbp_raw_snapshot_version,shift_raw_snapshot_version," +
+  `pbp:nhl_api_game_payloads_raw!nhl_api_game_normalization_status_pbp_raw_payload_id_fkey(id,${HEADS}),` +
+  `shift:nhl_api_game_payloads_raw!nhl_api_game_normalization_status_shift_raw_payload_id_fkey(id,${HEADS})`;
+const headIsCurrent = (payload: unknown, endpoint: string, version: unknown) => {
+  const heads = (one(payload) as any)?.heads;
+  return Array.isArray(heads) && heads.some((head: any) => head?.endpoint === endpoint && head?.snapshot_version === version);
+};
+
 async function lookup(client: LookupClient, table: string, select: string, key: string, gameIds: number[], timeoutMs: number) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -239,9 +253,7 @@ export async function buildRecoveryProofs(args: {
     const [gamesResult, normalizationResult] = await Promise.allSettled([
       lookup(args.client, "games", select, "id", capped, timeoutMs),
       underlyingIds.length > 0
-        ? lookup(args.client, "nhl_api_game_normalization_status", "game_id,status,normalization_fingerprint,normalization_version," +
-          "expected_roster_rows,observed_roster_rows,expected_event_rows,observed_event_rows,expected_shift_rows,observed_shift_rows",
-          "game_id", underlyingIds, timeoutMs)
+        ? lookup(args.client, "nhl_api_game_normalization_status", NORMALIZATION_SELECT, "game_id", underlyingIds, timeoutMs)
         : Promise.resolve(null),
     ]);
     if (gamesResult.status === "fulfilled") games = gamesResult.value;
@@ -273,7 +285,9 @@ export async function buildRecoveryProofs(args: {
       summary.normalization_fingerprint === normal.normalization_fingerprint &&
       summary.normalization_version === normal.normalization_version &&
       normal.observed_roster_rows === normal.expected_roster_rows && normal.observed_event_rows === normal.expected_event_rows &&
-      normal.observed_shift_rows === normal.expected_shift_rows && timeOf(summary.summaries_completed_at) > state.latestFailureAt;
+      normal.observed_shift_rows === normal.expected_shift_rows && timeOf(summary.summaries_completed_at) > state.latestFailureAt &&
+      headIsCurrent(normal.pbp, "play-by-play", normal.pbp_raw_snapshot_version) &&
+      headIsCurrent(normal.shift, "shiftcharts", normal.shift_raw_snapshot_version);
     if (!current) return { verdict: "unverified", at: null };
     // A one-game batch stamp is that game's own completion; a shared or unknown batch is labelled as a batch time.
     const size = state.batchSizes.get(timeOf(summary.summaries_completed_at));

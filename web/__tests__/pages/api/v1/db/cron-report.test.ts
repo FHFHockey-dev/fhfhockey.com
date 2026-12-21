@@ -2605,7 +2605,10 @@ ${JSON.stringify(jobs)}
     const summaryStatus = { normalization_fingerprint: fingerprint, normalization_version: 1, summaries_completed_at: "2026-12-21T09:35:30.11+00:00" };
     const normalizationRow = (overrides: Record<string, unknown> = {}) => ({ game_id: 2026020578, status: "complete",
       normalization_fingerprint: fingerprint, normalization_version: 1, expected_roster_rows: 40, observed_roster_rows: 40,
-      expected_event_rows: 336, observed_event_rows: 336, expected_shift_rows: 735, observed_shift_rows: 735, ...overrides });
+      expected_event_rows: 336, observed_event_rows: 336, expected_shift_rows: 735, observed_shift_rows: 735,
+      pbp_raw_snapshot_version: 1, shift_raw_snapshot_version: 1,
+      pbp: { id: 9001, heads: [{ endpoint: "play-by-play", snapshot_version: 1 }] },
+      shift: { id: 9002, heads: [{ endpoint: "shiftcharts", snapshot_version: 1 }] }, ...overrides });
     const run = async (rows: unknown[], options: { complete?: boolean } = {}) => {
       vi.setSystemTime(new Date("2026-12-21T13:00:00.000Z"));
       readFileMock.mockResolvedValue("```json\n" + JSON.stringify([
@@ -2650,6 +2653,8 @@ ${JSON.stringify(jobs)}
       expect(games.select).toContain("underlying_stats_summary_status(");
       expect(games.select).toContain("home:teams!games_homeTeamId_fkey(abbreviation)");
       expect(normalizationLookupMock.mock.calls[0][0]).toMatchObject({ key: "game_id", ids: [2026020578] });
+      // Heads ride in the normalization lookup through the raw-payload FKs: still two requests.
+      expect(normalizationLookupMock.mock.calls[0][0].select).toContain("nhl_raw_snapshot_head_exact_payload_fkey(endpoint,snapshot_version)");
     });
 
     it("takes each game's committed time from post-release receipts, across a minute boundary, and reads only labels", async () => {
@@ -2704,6 +2709,14 @@ ${JSON.stringify(jobs)}
       normalizationLookupMock.mockResolvedValueOnce({ data: [normalizationRow({ observed_event_rows: 335 })], error: null });
       const incomplete = await run([underlyingFailure, underlyingSuccess]);
       expect(scopeOf(incomplete.props, underlyingRoute)).toEqual([{ gameId: 2026020578, label: "TBL-DET", verdict: "unverified", at: null }]);
+
+      // A newer raw snapshot replaced the inputs after the summaries were built: the head no longer points at them.
+      for (const moved of [{ pbp: { id: 9001, heads: [] } }, { shift: { id: 9002, heads: [{ endpoint: "shiftcharts", snapshot_version: 2 }] } }]) {
+        gamesLookupMock.mockResolvedValueOnce({ data: [gameRow(2026020578, "TBL", "DET", { underlying_stats_summary_status: summaryStatus })], error: null });
+        normalizationLookupMock.mockResolvedValueOnce({ data: [normalizationRow(moved)], error: null });
+        const stale = await run([underlyingFailure, underlyingSuccess]);
+        expect(scopeOf(stale.props, underlyingRoute)[0].verdict).toBe("unverified");
+      }
     });
 
     it("fails closed on a lookup timeout or error, keeping receipt-only completion distinct from a recovery time", async () => {
