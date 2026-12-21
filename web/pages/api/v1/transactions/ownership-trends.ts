@@ -25,6 +25,8 @@ type TrendPlayer = {
   previous: number;
   delta: number;
   deltaPct: number;
+  movementStartDate: string;
+  movementEndDate: string;
   sparkline: TrendPoint[];
 };
 
@@ -515,6 +517,8 @@ export default async function handler(
         previous,
         delta,
         deltaPct,
+        movementStartDate: previousPoint.date,
+        movementEndDate: latestPoint.date,
         sparkline: sparkSlice
       };
 

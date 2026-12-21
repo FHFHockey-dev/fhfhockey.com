@@ -521,6 +521,17 @@ describe("ownership snapshot provenance", () => {
       expect(reads).toEqual([]);
     });
 
+    it("dates each comparison, so a player whose observations stopped is not read as current", async () => {
+      database({ yahoo_players_with_normalized_history: [
+        player(477, 1, 2026, ends("2026-12-21", [10, 11, 12, 13])), player(477, 7, 2026, ends("2026-11-20", [20, 26])),
+      ] });
+      const { body } = await get({ window: "3" }, "2026-12-21T12:00:00Z");
+      expect(body.risers).toMatchObject([
+        { playerKey: "477.p.7", movementStartDate: "2026-11-19", movementEndDate: "2026-11-20" },
+        { playerKey: "477.p.1", movementStartDate: "2026-12-18", movementEndDate: "2026-12-21" },
+      ]);
+    });
+
     it("dates ADP from the served season's captures", async () => {
       const captures = (player_key: string, points: Array<{ date: string; value: number }>) =>
         points.map(({ date, value }) => ({ player_key, captured_at: `${date}T08:40:00Z`, average_draft_pick: value }));
