@@ -8,6 +8,8 @@ import {
   getFantraxPlayerIds,
   getFantraxTeamRosters,
 } from "./client";
+import categoriesFixture from "./__fixtures__/nhl-categories.json";
+import pointsFixture from "./__fixtures__/nhl-points.json";
 
 function jsonResponse(payload: unknown, status = 200, headers?: HeadersInit) {
   return new Response(JSON.stringify(payload), {
@@ -180,6 +182,29 @@ describe("Fantrax FXEA client", () => {
       rosterInfo: { additiveRosterField: "kept" },
       scoringSystem: { additiveScoringField: 1 },
     });
+  });
+
+  // Control tests for the getLeagueInfo schema (TJ #298): the current valid shapes still pass, and an auth/error
+  // envelope fails closed with a named code, whatever compatibility fix follows the probe.
+  it.each([["points", pointsFixture], ["categories", categoriesFixture]])("accepts the current valid %s league shape", async (_kind, fixture) => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(fixture));
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    await expect(getFantraxLeagueInfo("league-1", { fetchImpl, maxAttempts: 1 })).resolves.toMatchObject({
+      leagueName: fixture.leagueName, rosterInfo: expect.any(Object), scoringSystem: expect.any(Object), teamInfo: expect.any(Object),
+    });
+  });
+
+  it.each([
+    ["an error body", { error: "synthetic refusal", code: 401 }],
+    ["an empty object", {}],
+    ["a message-only body", { message: "synthetic refusal" }],
+  ])("fails closed with a named code on %s", async (_kind, envelope) => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(envelope));
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const error = await getFantraxLeagueInfo("league-1", { fetchImpl, maxAttempts: 1 }).catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ code: "FANTRAX_SCHEMA_MISMATCH", statusCode: 502,
+      schemaIssue: { endpoint: "getLeagueInfo", issuePath: "leagueName", issueCode: "invalid_type" } });
+    expect(JSON.stringify((error as { schemaIssue: unknown }).schemaIssue)).not.toContain("synthetic");
   });
 
   it("retries network failures at most three times", async () => {
