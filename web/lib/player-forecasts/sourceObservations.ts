@@ -90,6 +90,41 @@ function validDate(value: string | null | undefined): string {
   return Number.isFinite(parsed) ? new Date(parsed).toISOString() : new Date().toISOString();
 }
 
+const GOALIE_CAPTURE_STATUSES = ["confirmed", "likely", "projected", "unconfirmed", "ruled_out"];
+
+/**
+ * capture_starter_board_goalies rejects a whole capture with one message. Name which of its checks the inputs fail,
+ * so a failed event says why without its text. Only `watermark_in_future` can clear on a retry of identical inputs; it
+ * is judged on this server's clock, while the RPC uses the database clock.
+ */
+function goalieCaptureRejection(error: { code?: string; message?: string }, captureKey: string | null, observations: Array<{
+  game_id: number | null; team_id: number | null; player_id: number | null; raw_player_name: string | null; observation_status: string;
+  source_capture_key: string | null; source_account: string | null; source_key: string | null; observed_at: string; available_at: string;
+  accepted: boolean;
+}>) {
+  const first = observations[0]!;
+  const reasons = new Set<string>();
+  for (const item of observations) {
+    if (item.game_id !== first.game_id || item.team_id !== first.team_id || item.source_capture_key !== first.source_capture_key
+      || item.available_at !== first.available_at || item.observed_at !== first.observed_at
+      || item.source_account !== first.source_account || item.source_key !== first.source_key) reasons.add("mixed_members");
+    if (item.accepted !== true) reasons.add("not_accepted");
+    const available = Date.parse(item.available_at), observed = Date.parse(item.observed_at);
+    if (!Number.isFinite(available) || !Number.isFinite(observed)) reasons.add("missing_timestamps");
+    else {
+      if (available < observed) reasons.add("watermark_before_observed");
+      if (available > Date.now()) reasons.add("watermark_in_future");
+    }
+    if (!GOALIE_CAPTURE_STATUSES.includes(item.observation_status)) {
+      reasons.add(`observation_status_invalid:${/^[a-z_]{1,32}$/.test(String(item.observation_status)) ? item.observation_status : "other"}`);
+    }
+    if (item.player_id == null && !item.raw_player_name?.trim()) reasons.add("missing_goalie_identity");
+  }
+  const reason = reasons.size ? [...reasons].join(",") : "unclassified";
+  return Object.assign(new Error(`Goalie capture rejected (${reason}) for ${captureKey}: Invalid or mixed goalie capture`), {
+    code: error.code, reason, retryable: reason === "watermark_in_future" });
+}
+
 function availableAt(row: ForecastLineSourceRow): string {
   const observed = validDate(row.observed_at);
   const posted = row.tweet_posted_at ? validDate(row.tweet_posted_at) : observed;
@@ -426,7 +461,10 @@ export async function capturePlayerForecastSourceRows(args: {
       }));
       if ((starterBoardFlags().capture || interpretation) && observations.length) {
         const { data: captured, error } = await args.supabase.rpc("capture_starter_board_goalies", { p_observations: observations });
-        if (error) throwCaptureWriteError(error, row, "capture_starter_board_goalies", observations);
+        if (error) {
+          if (error.message === "Invalid or mixed goalie capture") throw goalieCaptureRejection(error, row.capture_key, observations);
+          throwCaptureWriteError(error, row, "capture_starter_board_goalies", observations);
+        }
         summary.goalieObservations += captured.insertedObservations;
         summary.conflicts += captured.insertedConflicts;
       } else for (const observation of observations) {

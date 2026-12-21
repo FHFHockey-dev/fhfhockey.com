@@ -42,15 +42,20 @@ export async function claimTweetEvents<T extends { id: string }>(supabase: any, 
 }
 
 export async function finishTweetEvents(supabase: any, events: object[]) {
-  for (const event of events) {
-    await settleEvent(supabase, event, "complete");
-  }
+  await settleEach(events, (event) => settleEvent(supabase, event, "complete"));
 }
 
 export async function failTweetEvents(supabase: any, events: object[], stage: string) {
+  await settleEach(events, (event) => settleEvent(supabase, event, "failed", stage));
+}
+
+// One event's lost acknowledgment must not leave its batch-mates' leases unsettled.
+async function settleEach(events: object[], settle: (event: object) => Promise<void>) {
+  let first: unknown;
   for (const event of events) {
-    await settleEvent(supabase, event, "failed", stage);
+    try { await settle(event); } catch (error) { first ??= error; }
   }
+  if (first !== undefined) throw first;
 }
 
 export async function finishTweetClaimShadowEvent(supabase: any, event: { id: string }, args: {

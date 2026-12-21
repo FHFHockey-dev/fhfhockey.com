@@ -1,4 +1,6 @@
 import { claimTweetEvents, finishTweetEvents, failTweetEvents } from "lib/sources/tweetProcessingJobs";
+import { dropFailedTweetEvents, everyTweetEventFailed, runTweetEventStage, settleTweetEventFailures, tweetEventFailureReport,
+  type TweetEventFailures } from "lib/sources/tweetEventIsolation";
 import { persistTweetProjectionReports, enrichTweetInjuryHistory } from "lib/sources/tweetProjectionStorage";
 import { admitTweetClaimEvaluationIntake, tweetClaimEvaluationIntakeWindow } from "lib/sources/tweetClaimEvaluationIntake";
 import { processTweetClaimShadowBatch } from "lib/sources/tweetClaimRegistry";
@@ -451,11 +453,18 @@ export default withCronJobAudit(
       updated_at: string;
     }> = [];
     let processingStage = "interpretation";
+    // One event's failure fails only that event; its batch-mates go on to finish.
+    const eventFailures: TweetEventFailures = new Map();
     try {
     const parsedCandidates: ReturnType<
       typeof buildLinesCccSourceFromIftttEvent
     >[] = [];
     const parsedEvents: LineSourceIftttEventInput[] = [];
+    const dropFailedEvents = (...aligned: unknown[][]) => {
+      dropFailedTweetEvents(eventFailures, parsedEvents.map((event) => event.id), parsedCandidates, parsedEvents, ...aligned);
+      const everyFailure = everyTweetEventFailed(eventFailures, pendingEvents);
+      if (everyFailure !== undefined) throw everyFailure;
+    };
     let oembedFetchSuccessCount = 0;
     let oembedBackfillCacheHitCount = 0;
     let oembedBackfillDeferred429Count = 0;
@@ -464,6 +473,7 @@ export default withCronJobAudit(
     let quotedTweetResolveFailedCount = 0;
 
     for (const event of pendingEvents) {
+      try {
       const candidateBase = buildLinesCccSourceFromIftttEvent({
         event,
         snapshotDate: requestedDate,
@@ -608,10 +618,20 @@ export default withCronJobAudit(
         ...event,
         raw_payload: nextRawPayload,
       });
+      } catch (error) {
+        eventFailures.set(event.id, { stage: "interpretation", error });
+      }
     }
+    dropFailedEvents();
 
-    await retainIndependentPowerPlayReports({ supabase: req.supabase, candidates: parsedCandidates, events: parsedEvents, rosters,
-      gameIdByTeamId, eventRosters });
+    await runTweetEventStage({ stage: "interpretation", eventIds: parsedEvents.map((event) => event.id), failures: eventFailures,
+      run: async (indices) => {
+        const candidates = indices.map((index) => parsedCandidates[index]!);
+        await retainIndependentPowerPlayReports({ supabase: req.supabase, candidates, events: indices.map((index) => parsedEvents[index]!),
+          rosters, gameIdByTeamId, eventRosters });
+        indices.forEach((index, position) => { parsedCandidates[index] = candidates[position]!; });
+      } });
+    dropFailedEvents();
 
     const claimSources = parsedCandidates.flatMap((source, index) => expandLinesCccGoalieClaims({ source, teams: teamDirectory, gameIdByTeamId })
       .map((candidate) => ({ candidate, event: parsedEvents[index]! })));
@@ -621,6 +641,9 @@ export default withCronJobAudit(
     reviewTweetApplicability(parsedCandidates, requestedDate, gameIdByTeamId);
 
     if (process.env.TWEET_CLAIMS_MODE === "shadow") {
+      // Shadow mode keeps its whole-batch failure contract.
+      const firstFailure = [...eventFailures.values()][0];
+      if (firstFailure) throw firstFailure.error;
       processingStage = "claim_shadow";
       const shadow = await processTweetClaimShadowBatch({ supabase: req.supabase, table: "line_source_ifttt_events",
         sources: parsedCandidates, events: parsedEvents, pendingEvents, deferredUpdates: deferredEventUpdates });
@@ -628,7 +651,9 @@ export default withCronJobAudit(
     }
 
     processingStage = "injury_history";
-    await enrichTweetInjuryHistory(req.supabase, parsedCandidates);
+    await runTweetEventStage({ stage: processingStage, eventIds: parsedEvents.map((event) => event.id), failures: eventFailures,
+      run: (indices) => enrichTweetInjuryHistory(req.supabase, indices.map((index) => parsedCandidates[index]!)) });
+    dropFailedEvents();
     processingStage = "snapshot_storage";
     const rowsToUpsert = parsedCandidates.map((candidate, index) =>
       toLineSourceSnapshotRow({
@@ -748,28 +773,37 @@ export default withCronJobAudit(
       rowsToUpsert.length -
       new Set(rowsToUpsert.map((row) => row.capture_key)).size;
 
-    for (const row of rowsToUpsert) {
-      await persistLineSourceSnapshotRow({
-        supabase: req.supabase,
-        row,
-      });
+    const forecastCaptures: Array<Awaited<ReturnType<typeof capturePlayerForecastSourceRows>>> = [];
+    let forecastCaptureError: string | null = null;
+    await runTweetEventStage({ stage: processingStage, eventIds: parsedEvents.map((event) => event.id), failures: eventFailures,
+      run: async (indices) => {
+        for (const index of indices) {
+          await persistLineSourceSnapshotRow({
+            supabase: req.supabase,
+            row: rowsToUpsert[index]!,
+          });
+        }
+        try {
+          forecastCaptures.push(await capturePlayerForecastSourceRows({
+            supabase: req.supabase,
+            rows: indices.filter((index) => !parsedCandidates[index]?.metadata?.interpretation)
+              .map((index) => rowsToUpsert[index]!) as unknown as ForecastLineSourceRow[],
+          }));
+        } catch (error) {
+          // Preserve pending raw events so the capture-enabled pipeline can retry.
+          // Legacy source ingestion retains its existing best-effort behavior.
+          if (starterBoardFlags().capture) throw error;
+          forecastCaptureError = error instanceof Error ? error.message : String(error);
+        }
+      } });
+    dropFailedEvents(rowsToUpsert);
+    const capturedTotal = { goalieObservations: 0, lineupSnapshots: 0, lineupAssignments: 0, conflicts: 0, jobsQueued: 0 };
+    for (const part of forecastCaptures) {
+      for (const key of Object.keys(capturedTotal) as Array<keyof typeof capturedTotal>) capturedTotal[key] += part?.[key] ?? 0;
     }
-    let playerForecastCapture:
+    const playerForecastCapture:
       | Awaited<ReturnType<typeof capturePlayerForecastSourceRows>>
-      | { error: string };
-    try {
-      playerForecastCapture = await capturePlayerForecastSourceRows({
-        supabase: req.supabase,
-        rows: rowsToUpsert.filter((_row, index) => !parsedCandidates[index]?.metadata?.interpretation) as unknown as ForecastLineSourceRow[],
-      });
-    } catch (error) {
-      // Preserve pending raw events so the capture-enabled pipeline can retry.
-      // Legacy source ingestion retains its existing best-effort behavior.
-      if (starterBoardFlags().capture) throw error;
-      playerForecastCapture = {
-        error: error instanceof Error ? error.message : String(error),
-      };
-    }
+      | { error: string } = forecastCaptureError != null ? { error: forecastCaptureError } : capturedTotal;
     let playerForecastConflictEmail: { requested: boolean; error?: string } = {
       requested: false,
     };
@@ -825,13 +859,23 @@ export default withCronJobAudit(
       };
     }
     processingStage = "projection_storage";
-    await persistTweetProjectionReports(req.supabase, parsedCandidates);
-    await processLineSnapshotEvidence(req.supabase, parsedCandidates, scheduledTeamIds);
+    await runTweetEventStage({ stage: processingStage, eventIds: parsedEvents.map((event) => event.id), failures: eventFailures,
+      run: async (indices) => {
+        const sources = indices.map((index) => parsedCandidates[index]!);
+        await persistTweetProjectionReports(req.supabase, sources);
+        await processLineSnapshotEvidence(req.supabase, sources, scheduledTeamIds);
+      } });
+    dropFailedEvents(rowsToUpsert);
     processingStage = "review_queue";
-    const unresolvedNamesQueued = await persistUnresolvedPlayerNames({
-      supabase: req.supabase,
-      rows: rowsToUpsert,
-    });
+    let unresolvedNamesQueued = 0;
+    await runTweetEventStage({ stage: processingStage, eventIds: parsedEvents.map((event) => event.id), failures: eventFailures,
+      run: async (indices) => {
+        unresolvedNamesQueued += await persistUnresolvedPlayerNames({
+          supabase: req.supabase,
+          rows: indices.map((index) => rowsToUpsert[index]!),
+        });
+      } });
+    dropFailedEvents(rowsToUpsert);
     processingStage = "event_finalization";
     const processedEventUpdates = parsedCandidates.map((candidate, index) => {
       const event = parsedEvents[index]!;
@@ -876,13 +920,19 @@ export default withCronJobAudit(
           updated_at: update.updated_at,
         })
         .eq("id", update.id);
-      if (error) throw error;
+      if (error) eventFailures.set(update.id, { stage: processingStage, error });
     }
+    const everyFailure = everyTweetEventFailed(eventFailures, pendingEvents);
+    if (everyFailure !== undefined) throw everyFailure;
 
-    await finishTweetEvents(req.supabase, pendingEvents.filter((event) => processedEventUpdates.some((update) => update.id === event.id)));
+    await finishTweetEvents(req.supabase, pendingEvents.filter((event) => !eventFailures.has(event.id)
+      && processedEventUpdates.some((update) => update.id === event.id)));
+    await settleTweetEventFailures(req.supabase, pendingEvents, eventFailures);
     await failTweetEvents(req.supabase, pendingEvents, "enrichment_deferred");
-    return res.json({
-      success: true,
+    // A partial batch is still a failed run, so Starter Board and the audit see it; finished events stay finished.
+    return res.status(eventFailures.size ? 500 : 200).json({
+      success: eventFailures.size === 0,
+      ...(eventFailures.size ? { partial: true, failedEvents: tweetEventFailureReport(pendingEvents, eventFailures) } : {}),
       route: "/api/v1/db/update-line-sources",
       date: requestedDate,
       batchSize,
@@ -927,6 +977,7 @@ export default withCronJobAudit(
         eventsRejected: processedEventUpdates.filter(
           (event) => event.processing_status === "rejected",
         ).length,
+        eventsFailed: eventFailures.size,
         bySourceAccount,
         bySourceKey,
       },
@@ -948,7 +999,8 @@ export default withCronJobAudit(
         "line source processor route parsed pending events, upserted source snapshots, synchronized eligible first-arrival line combinations, and updated source event statuses.",
     });
     } catch (error) {
-      await failTweetEvents(req.supabase, pendingEvents, processingStage);
+      try { await settleTweetEventFailures(req.supabase, pendingEvents, eventFailures); }
+      finally { await failTweetEvents(req.supabase, pendingEvents, processingStage); }
       if (error instanceof ForecastScheduleError) {
         const receipt = error.receipt;
         return res.status(500).json(withCronJobTiming({

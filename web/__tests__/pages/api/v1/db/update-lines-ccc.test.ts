@@ -437,6 +437,21 @@ describe("/api/v1/db/update-lines-ccc", () => {
     });
   });
 
+  it("finishes the innocent batch-mate when one CCC event's projection storage is rejected (12-20 02:54Z pair)", async () => {
+    const { eventUpdateMock, eventUpdateEqMock } = createSupabaseMocks();
+    const projection = vi.spyOn(tweetProjectionStorage, "persistTweetProjectionReports").mockImplementation(async (_db, sources) => {
+      if (sources.some((source) => source.tweetId === "2047809041154625899")) throw new Error("Invalid or mixed goalie capture");
+    });
+    const res = createMockRes();
+    try { await handler(createMockReq(), res); } finally { projection.mockRestore(); }
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toMatchObject({ success: false, partial: true, summary: { eventsLoaded: 2, eventsRejected: 1, eventsFailed: 1 },
+      failedEvents: [{ eventId: "event-nhl", tweetId: "2047809041154625899", sourceKey: null, stage: "projection_storage",
+        error: "Invalid or mixed goalie capture" }] });
+    expect(eventUpdateMock).toHaveBeenCalledTimes(1);
+    expect(eventUpdateEqMock.mock.calls).toEqual([["id", "event-ahl"]]);
+  });
+
   it("resolves quoted tweet text for headline-only CCC wrappers", async () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (url === "https://t.co/9cZkBXydVn") {

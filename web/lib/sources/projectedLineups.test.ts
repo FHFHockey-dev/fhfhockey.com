@@ -426,6 +426,66 @@ describe("projected unit publishing", () => {
     await expect(persistTweetProjectionReports(database.db, [fixture.source])).rejects.toThrow("version conflict");
     expect(parent).toEqual(before); expect(database.calls.filter((call) => call.startsWith("rpc:"))).toHaveLength(rpcCount);
   });
+  it("replays a stored report whose goalie capture was rejected with identical capture inputs and no duplicate output", async () => {
+    enableLivePublishing();
+    const fixture = liveProjectionFixture("goalie");
+    const database = projectionDatabase([fixture]);
+    const rpc = database.db.rpc;
+    const sent: any[] = [];
+    let reject = true;
+    database.db.rpc = async (name: string, args: any) => {
+      if (name !== "capture_starter_board_goalies") return rpc(name, args);
+      sent.push(structuredClone(args.p_observations));
+      // The atomic RPC writes nothing when it rejects (12-20 02:40-03:00Z).
+      if (reject) return { data: null, error: { code: "P0001", message: "Invalid or mixed goalie capture" } };
+      return rpc(name, args);
+    };
+    const counts = () => Object.fromEntries(["tweet_projection_reports", "tweet_player_events", "line_source_snapshots"]
+      .map((table) => [table, database.tables.get(table)?.size ?? 0]));
+    await expect(persistTweetProjectionReports(database.db, [fixture.source])).rejects.toThrow(
+      /^Goalie capture rejected \(unclassified\) for [0-9a-f]{64}:59:test:goalie: Invalid or mixed goalie capture$/);
+    // Partial state, as observed for three of the six tweets: the report and its derivation exist, the observation does not.
+    const afterFailure = counts();
+    expect(afterFailure).toMatchObject({ tweet_projection_reports: 1, line_source_snapshots: 2 });
+    expect(database.children.size).toBe(0);
+
+    reject = false;
+    vi.setSystemTime(new Date("2026-10-04T16:08:00Z"));
+    // A replay rebuilds the source, so its own interpretedAt differs; the stored report and derivation win.
+    await persistTweetProjectionReports(database.db, [structuredClone(fixture.source)]);
+    await persistTweetProjectionReports(database.db, [structuredClone(fixture.source)]);
+    expect(sent).toHaveLength(3);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[2]).toEqual(sent[0]);
+    expect(sent[0]).toMatchObject([{ available_at: "2026-10-04T15:05:00.000Z", observed_at: "2026-10-04T15:01:00.000Z" }]);
+    expect(counts()).toEqual(afterFailure);
+    expect(database.children.size).toBe(1);
+  });
+
+  it("names the warmup 'observed' goalie state the capture RPC rejects (12-20 follow-up; not changed here)", async () => {
+    enableLivePublishing();
+    const fixture = liveProjectionFixture("goalie");
+    const text = "Norris leads the team out for warmups";
+    const events = extractTweetPlayerEvents({ text, players: [{ playerId: 2, fullName: "Josh Norris", lastName: "Norris", position: "G" }],
+      publishedAt: fixture.source.tweetPostedAt });
+    expect(events).toMatchObject([{ kind: "goalie", observation: "warmup", state: "observed" }]);
+    Object.assign(fixture.source, { rawText: text, metadata: { interpretation: { ...fixture.source.metadata.interpretation, events } } });
+    Object.assign(fixture.snapshot, { raw_text: text, metadata: fixture.source.metadata });
+    const database = projectionDatabase([fixture]);
+    const rpc = database.db.rpc;
+    database.db.rpc = async (name: string, args: any) => {
+      // capture_starter_board_goalies (20260916060521:44) accepts only these statuses.
+      if (name === "capture_starter_board_goalies" && args.p_observations.some((item: any) =>
+        !["confirmed", "likely", "projected", "unconfirmed", "ruled_out"].includes(item.observation_status))) {
+        return { data: null, error: { code: "P0001", message: "Invalid or mixed goalie capture" } };
+      }
+      return rpc(name, args);
+    };
+    await expect(persistTweetProjectionReports(database.db, [fixture.source])).rejects.toThrow(
+      /^Goalie capture rejected \(observation_status_invalid:observed\) for .+: Invalid or mixed goalie capture$/);
+    expect(database.children.size).toBe(0);
+  });
+
   it("pairs cross-reporter complementary units atomically", () => {
     const sets = selectProjectedUnitSets([report("a", 1), report("b", 2, { publishedAt: "2026-09-18T16:00:00Z" })]);
     expect(sets).toHaveLength(1);

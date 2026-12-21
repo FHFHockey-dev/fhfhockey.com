@@ -819,6 +819,209 @@ describe("/api/v1/db/update-line-sources", () => {
     expect(eventUpdateMock).toHaveBeenCalledWith(expect.objectContaining({ processing_status: "processed" }));
   });
 
+  describe("per-event failure isolation (12-20 projection_storage exhaustion)", () => {
+    const BAD = "2134477144512479572";
+    const rejection = () => Object.assign(new Error(
+      "Goalie capture rejected (observation_status_invalid:observed) for k:59:v:goalie: Invalid or mixed goalie capture"), { code: "P0001" });
+
+    // In-memory tweet_pipeline_jobs. The claim mirrors claim_tweet_pipeline_job (20260919005608) and the settle
+    // update mirrors settleEvent's owner/status/lease filters; neither is verified against the database here.
+    function jobTable() {
+      const jobs = new Map<string, any>();
+      const lease = (now: number) => new Date(now + 300_000).toISOString();
+      const claim = async (name: string, args: any) => {
+        if (name !== "claim_tweet_pipeline_job") return { data: true, error: null };
+        const now = Date.now();
+        const job = jobs.get(args.p_key);
+        if (!job) {
+          jobs.set(args.p_key, { job_key: args.p_key, status: "running", owner: args.p_owner, lease_expires_at: lease(now),
+            attempts: 1, failure_stage: null, next_attempt_at: new Date(now).toISOString() });
+          return { data: true, error: null };
+        }
+        const claimable = (job.status !== "complete" || args.p_reprocess)
+          && (job.status !== "running" || Date.parse(job.lease_expires_at) < now)
+          && (job.attempts < 8 || args.p_reprocess) && Date.parse(job.next_attempt_at) <= now;
+        if (!claimable) return { data: false, error: null };
+        Object.assign(job, { status: "running", owner: args.p_owner, lease_expires_at: lease(now), attempts: job.attempts + 1 });
+        return { data: true, error: null };
+      };
+      const table = {
+        select: () => {
+          const filters: Record<string, unknown> = {};
+          const query: any = { eq: (key: string, value: unknown) => { filters[key] = value; return query; },
+            maybeSingle: async () => ({ data: jobs.get(filters.job_key as string) ?? null, error: null }) };
+          return query;
+        },
+        update: (values: Record<string, unknown>) => {
+          const filters: Record<string, unknown> = {};
+          let leaseAfter = "";
+          const query: any = { eq: (key: string, value: unknown) => { filters[key] = value; return query; },
+            gt: (_key: string, value: string) => { leaseAfter = value; return query; }, select: () => query,
+            maybeSingle: async () => {
+              const job = jobs.get(filters.job_key as string);
+              if (!job || job.owner !== filters.owner || job.status !== filters.status
+                || !(Date.parse(job.lease_expires_at) > Date.parse(leaseAfter))) return { data: null, error: null };
+              Object.assign(job, values);
+              return { data: { ...job }, error: null };
+            } };
+          return query;
+        },
+      };
+      return { jobs, claim, table };
+    }
+
+    function isolatedBatch(count: number) {
+      vi.stubEnv("TWEET_CLAIMS_MODE", "");
+      vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+      vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-04-29T23:00:00Z"));
+      const events = Array.from({ length: count }, (_, index) => buildEvent({ id: index === 0 ? "bad" : `good-${index}`,
+        sourceKey: "gamedaylines", sourceAccount: "GameDayLines", tweetId: index === 0 ? BAD : `20496266192210086${60 + index}`,
+        text: "#Habs lines\nCaufield - Suzuki - Slafkovsky" }));
+      const { lineSourceSnapshotsUpsertMock } = createSupabaseMocks(events);
+      const baseFrom = mocks.from.getMockImplementation()!;
+      const jobs = jobTable();
+      const eventUpdates: Array<{ id: unknown; values: Record<string, unknown> }> = [];
+      mocks.from.mockImplementation((table: string) => {
+        if (table === "tweet_pipeline_jobs") return jobs.table;
+        if (["rosters", "tweet_player_memberships", "fhfh_player_identities", "fhfh_player_identity_aliases"].includes(table)) {
+          return { select: () => paginatedRoster({ data: [], error: null }) };
+        }
+        if (table === "line_source_ifttt_events") return {
+          select: () => createLineSourceEventsQuery(events),
+          update: (values: Record<string, unknown>) => {
+            const filters: Record<string, unknown> = {};
+            const query: any = { eq: (key: string, value: unknown) => { filters[key] = value; return query; },
+              then: (resolve: any, reject: any) => {
+                for (const row of events as any[]) {
+                  if (Object.entries(filters).every(([key, value]) => row[key] === value)) {
+                    Object.assign(row, values);
+                    eventUpdates.push({ id: row.id, values });
+                  }
+                }
+                return Promise.resolve({ error: null }).then(resolve, reject);
+              } };
+            return query;
+          },
+        };
+        return baseFrom(table);
+      });
+      mocks.rpc.mockImplementation(jobs.claim);
+      const projection = vi.spyOn(tweetProjectionStorage, "persistTweetProjectionReports")
+        .mockImplementation(async (_db, sources) => { if (sources.some((source) => source.tweetId === BAD)) throw rejection(); });
+      return { events, jobs, eventUpdates, projection, lineSourceSnapshotsUpsertMock };
+    }
+
+    const run = async (query: Record<string, unknown> = {}) => {
+      const res = createMockRes();
+      await handler(createMockReq({ query: { date: "2026-04-29", limit: "5", ...query } }), res);
+      return res;
+    };
+
+    it("fails only the rejected event of a mixed batch (1 bad + 4 good) and finishes its batch-mates", async () => {
+      const { events, jobs, eventUpdates, projection } = isolatedBatch(5);
+      try {
+        const res = await run();
+        expect(res.statusCode, JSON.stringify(res.body)).toBe(500);
+        expect(res.body).toMatchObject({ success: false, partial: true, summary: { eventsLoaded: 5, eventsFailed: 1 } });
+        // No roster fixture here, so the four finish as rejected; what matters is that they are finalized.
+        expect(res.body.summary.eventsProcessed + res.body.summary.eventsRejected).toBe(4);
+        expect(res.body.failedEvents).toEqual([{ eventId: "bad", tweetId: BAD, sourceKey: "gamedaylines", stage: "projection_storage",
+          error: expect.stringContaining("observation_status_invalid:observed") }]);
+        expect(JSON.stringify(res.body.failedEvents)).not.toContain("Caufield");
+        // The batch ran together once, then each event alone to find the one that fails.
+        expect(projection.mock.calls.map(([, sources]) => sources.map((source) => source.tweetId).sort()))
+          .toEqual([events.map((event) => event.tweet_id).sort(), ...events.map((event) => [event.tweet_id])]);
+        const job = (id: string) => jobs.jobs.get(`ingest:line_source_ifttt_events:${id}`);
+        expect(job("bad")).toMatchObject({ status: "failed", failure_stage: "projection_storage", attempts: 1 });
+        for (const event of events.slice(1)) expect(job(event.id)).toMatchObject({ status: "complete", failure_stage: null, attempts: 1 });
+        expect(eventUpdates.map(({ id }) => id)).toEqual(events.slice(1).map((event) => event.id));
+        for (const { values } of eventUpdates) expect(["processed", "rejected"]).toContain(values.processing_status);
+        expect(events[0]!.processing_status).toBe("pending");
+        const audit = mocks.auditInsert.mock.calls.at(-1)![0];
+        expect(audit).toMatchObject({ status: "failure", details: { statusCode: 500 } });
+      } finally { projection.mockRestore(); }
+    });
+
+    it("exhausts only the poison event after 8 attempts, leaves it explicitly replayable, and replays it without new keys", async () => {
+      const { events, jobs, projection, lineSourceSnapshotsUpsertMock } = isolatedBatch(5);
+      const job = (id: string) => jobs.jobs.get(`ingest:line_source_ifttt_events:${id}`);
+      try {
+        for (let attempt = 1; attempt <= 8; attempt += 1) {
+          const res = await run();
+          expect(res.statusCode).toBe(500);
+          expect(job("bad")).toMatchObject({ status: "failed", failure_stage: "projection_storage", attempts: attempt });
+          // The 60 s backoff passes before the next scheduler minute.
+          vi.setSystemTime(Date.now() + 61_000);
+        }
+        for (const event of events.slice(1)) expect(job(event.id)).toMatchObject({ status: "complete", attempts: 1 });
+        // A ninth automatic run cannot claim it: the event leaves the pending head, and nothing else changes.
+        const drained = await run();
+        expect(drained.statusCode).toBe(200);
+        expect(drained.body.summary).toMatchObject({ eventsFetched: 1, eventsLoaded: 0 });
+        expect(events[0]!.processing_status).toBe("failed");
+        expect(job("bad")).toMatchObject({ status: "failed", attempts: 8 });
+        expect(await run()).toMatchObject({ statusCode: 200, body: { summary: { eventsFetched: 0 } } });
+
+        // Explicit replay still claims it; with the cause still present it fails closed with the same reason.
+        const stillRejected = await run({ reprocess: "true", tweetId: BAD });
+        expect(stillRejected.statusCode).toBe(500);
+        expect(stillRejected.body.error).toContain("observation_status_invalid:observed");
+        expect(job("bad")).toMatchObject({ status: "failed", failure_stage: "projection_storage", attempts: 9 });
+        vi.setSystemTime(Date.now() + 61_000);
+
+        projection.mockImplementation(async () => undefined);
+        const replayed = await run({ reprocess: "true", tweetId: BAD });
+        expect(replayed.statusCode, JSON.stringify(replayed.body)).toBe(200);
+        expect(replayed.body.summary).toMatchObject({ eventsLoaded: 1, eventsFailed: 0 });
+        expect(replayed.body.summary.eventsProcessed + replayed.body.summary.eventsRejected).toBe(1);
+        expect(job("bad")).toMatchObject({ status: "complete", attempts: 10 });
+        expect(["processed", "rejected"]).toContain(events[0]!.processing_status);
+        for (const event of events.slice(1)) expect(job(event.id)).toMatchObject({ status: "complete", attempts: 1 });
+        // Every attempt wrote the same capture keys, one per event: a retry adds no new snapshot identity.
+        const keys = getUpsertedRows(lineSourceSnapshotsUpsertMock).map((row: any) => row.capture_key);
+        expect(new Set(keys).size).toBe(5);
+      } finally { projection.mockRestore(); }
+    });
+
+    it("keeps leases through a run that outlives Starter Board's 25 s abort, so the next minute claims nothing twice", async () => {
+      const { events, jobs, projection } = isolatedBatch(2);
+      let release!: () => void;
+      projection.mockImplementation((_db, sources) => sources.length ? new Promise<void>((resolve) => { release = resolve; }) : Promise.resolve());
+      try {
+        const slow = run();
+        await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+        vi.setSystemTime(Date.now() + 61_000);
+        const next = await run();
+        expect(next.statusCode).toBe(200);
+        expect(next.body.summary).toMatchObject({ eventsFetched: 2, eventsLoaded: 0 });
+        release();
+        const finished = await slow;
+        expect(finished.statusCode, JSON.stringify(finished.body)).toBe(200);
+        for (const event of events) {
+          expect(jobs.jobs.get(`ingest:line_source_ifttt_events:${event.id}`)).toMatchObject({ status: "complete", attempts: 1 });
+        }
+        expect(projection.mock.calls.map(([, sources]) => sources.length)).toEqual([2, 0]);
+      } finally { projection.mockRestore(); }
+    });
+
+    it("keeps a whole-batch failure when every claimed event fails", async () => {
+      const { events, jobs, projection } = isolatedBatch(2);
+      projection.mockImplementation(async () => { throw rejection(); });
+      try {
+        const res = await run();
+        expect(res.statusCode).toBe(500);
+        expect(res.body).toMatchObject({ success: false, error: expect.stringContaining("Invalid or mixed goalie capture") });
+        expect(res.body.partial).toBeUndefined();
+        for (const event of events) {
+          expect(jobs.jobs.get(`ingest:line_source_ifttt_events:${event.id}`)).toMatchObject({ status: "failed", failure_stage: "projection_storage" });
+        }
+      } finally { projection.mockRestore(); }
+    });
+  });
+
   it("replays the frozen 11 regression and 24 candidate records equivalently through GDL and CCC with mocked enrichment and storage", async () => {
     const outcomes = new Map<string, unknown>();
     vi.useFakeTimers({ toFake: ["Date"] });
