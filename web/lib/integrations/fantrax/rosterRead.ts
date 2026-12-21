@@ -363,7 +363,7 @@ async function pastedLeagueInfo(leagueKey: string, fetchOptions: FetchOptions, q
   try {
     return await getFantraxLeagueInfo(leagueKey, fetchOptions, query);
   } catch (error) {
-    if (error instanceof FantraxApiError && (error.code === "FANTRAX_SCHEMA_MISMATCH" || error.code === "FANTRAX_HTTP_ERROR")) {
+    if (error instanceof FantraxApiError && (error.code === "FANTRAX_SCHEMA_MISMATCH" || error.code === "FANTRAX_PROVIDER_REFUSED" || error.code === "FANTRAX_HTTP_ERROR")) {
       throw new FantraxIntegrationError(FANTRAX_LEAGUE_UNREADABLE, 404, "FANTRAX_LEAGUE_TEAMS_UNAVAILABLE");
     }
     throw error;

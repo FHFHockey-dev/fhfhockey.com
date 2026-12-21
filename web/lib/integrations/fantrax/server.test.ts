@@ -200,6 +200,24 @@ it("records a league schema mismatch's endpoint and schema path, never payload v
     expect(JSON.stringify(client.updates)).not.toContain("paid-fixture");
   } finally { vi.unstubAllEnvs(); }
 });
+it("records a refused league request as FANTRAX_PROVIDER_REFUSED with a cooldown, never provider text", async () => {
+  vi.clearAllMocks(); vi.stubEnv("FANTRAX_API_ENABLED", "true");
+  const client = storedClient({ external_leagues: [{ id: "league", external_league_key: "league-key", connected_account_id: "account", user_id: "owner", imported_at: null, league_metadata: { api_sync_enabled: true } }], connected_accounts: [{ id: "account", user_id: "owner" }] });
+  client.rpc.mockResolvedValue({ data: { access_token: "paid-fixture", token_type: "fantrax_user_secret_id" }, error: null });
+  mocks.getFantraxLeagues.mockResolvedValue({});
+  mocks.getFantraxLeagueInfo.mockRejectedValue(new FantraxApiError("Fantrax refused the league request.", "FANTRAX_PROVIDER_REFUSED", 502, null,
+    { endpoint: "getLeagueInfo", issuePath: "(envelope)", issueCode: "provider_refused" }));
+  const now = new Date("2026-10-21T12:00Z");
+  vi.useFakeTimers({ now, toFake: ["Date"] });
+  try {
+    expect(await runFantraxScheduledSync({ client: client as any, now })).toEqual({ processed: 0, changed: 0, failed: 1,
+      firstFailure: "league:FANTRAX_PROVIDER_REFUSED getLeagueInfo (envelope) (provider_refused)" });
+    expect(client.updates).toContainEqual(["provider_sync_runs", expect.objectContaining({ status: "failed",
+      cooldown_until: "2026-10-21T13:00:00.000Z",
+      error_details: { code: "FANTRAX_PROVIDER_REFUSED", statusCode: 502, endpoint: "getLeagueInfo", issuePath: "(envelope)", issueCode: "provider_refused" } })]);
+    expect(JSON.stringify(client.updates)).not.toContain("paid-fixture");
+  } finally { vi.useRealTimers(); vi.unstubAllEnvs(); }
+});
 it("reports a run where every due league is still cooling down as a cooldown skip, not a sync", async () => {
   vi.clearAllMocks(); vi.stubEnv("FANTRAX_API_ENABLED", "true");
   const leagues = [0, 1].map(i => ({ id: `league-${i}`, external_league_key: `league-${i}`, connected_account_id: "account", user_id: "owner", imported_at: null, league_metadata: { api_sync_enabled: true } }));

@@ -195,16 +195,30 @@ describe("Fantrax FXEA client", () => {
   });
 
   it.each([
-    ["an error body", { error: "synthetic refusal", code: 401 }],
-    ["an empty object", {}],
-    ["a message-only body", { message: "synthetic refusal" }],
-  ])("fails closed with a named code on %s", async (_kind, envelope) => {
+    ["an error body", { error: "synthetic refusal", code: 401 }, "FANTRAX_PROVIDER_REFUSED", "(envelope)", "provider_refused"],
+    ["an empty object", {}, "FANTRAX_SCHEMA_MISMATCH", "leagueName", "invalid_type"],
+    ["a message-only body", { message: "synthetic refusal" }, "FANTRAX_SCHEMA_MISMATCH", "leagueName", "invalid_type"],
+    ["the keyless refusal shape", { error: { onScreen: false, code: "SYNTHETIC_CODE", message: "synthetic refusal" } },
+      "FANTRAX_PROVIDER_REFUSED", "(envelope)", "provider_refused"],
+    ["league fields beside an error key", { error: "synthetic refusal", teamInfo: {} }, "FANTRAX_SCHEMA_MISMATCH", "leagueName", "invalid_type"],
+    ["a bad league field beside stray message and status keys", { ...pointsFixture, message: "synthetic", status: "synthetic", teamInfo: "synthetic" },
+      "FANTRAX_SCHEMA_MISMATCH", "teamInfo", "invalid_type"],
+  ])("fails closed with a named code on %s", async (_kind, envelope, code, issuePath, issueCode) => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(envelope));
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const error = await getFantraxLeagueInfo("league-1", { fetchImpl, maxAttempts: 1 }).catch((caught: unknown) => caught);
-    expect(error).toMatchObject({ code: "FANTRAX_SCHEMA_MISMATCH", statusCode: 502,
-      schemaIssue: { endpoint: "getLeagueInfo", issuePath: "leagueName", issueCode: "invalid_type" } });
-    expect(JSON.stringify((error as { schemaIssue: unknown }).schemaIssue)).not.toContain("synthetic");
+    expect(error).toMatchObject({ code, statusCode: 502, schemaIssue: { endpoint: "getLeagueInfo", issuePath, issueCode } });
+    // No provider text reaches the error, its schema issue or the request log.
+    expect(JSON.stringify([(error as Error).message, (error as { schemaIssue: unknown }).schemaIssue, warn.mock.calls]))
+      .not.toMatch(/synthetic/i);
+  });
+
+  it("keeps a valid league with stray message and status keys on the strict schema", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({ ...pointsFixture, message: "ok", status: "OK" }));
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    await expect(getFantraxLeagueInfo("league-1", { fetchImpl, maxAttempts: 1 })).resolves.toMatchObject({
+      leagueName: pointsFixture.leagueName, teamInfo: expect.any(Object),
+    });
   });
 
   it("retries network failures at most three times", async () => {

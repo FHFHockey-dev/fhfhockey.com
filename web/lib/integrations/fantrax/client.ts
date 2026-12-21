@@ -125,7 +125,23 @@ function logRequest(args: {
   }
 }
 
+// A league-info body with no league field but a top-level error key is Fantrax refusing the request (as a keyless call
+// does: HTTP 200 with `{ error: { … } }`), not a new league shape. Anything with a league field, and anything without
+// an error key, still goes through the strict schema below. No provider text is kept.
+const LEAGUE_INFO_FIELDS = ["leagueName", "rosterInfo", "scoringSystem", "teamInfo"];
+const REFUSAL_FIELDS = ["error", "errors", "errorCode", "errorMessage"];
+
+function isLeagueInfoRefusal(payload: unknown) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const keys = Object.keys(payload);
+  return !keys.some((key) => LEAGUE_INFO_FIELDS.includes(key)) && keys.some((key) => REFUSAL_FIELDS.includes(key));
+}
+
 function parseResponse(endpoint: FantraxEndpoint, payload: unknown): unknown {
+  if (endpoint === "getLeagueInfo" && isLeagueInfoRefusal(payload)) {
+    throw new FantraxApiError("Fantrax refused the league request.", "FANTRAX_PROVIDER_REFUSED", 502, null,
+      { endpoint, issuePath: "(envelope)", issueCode: "provider_refused" });
+  }
   const parsed =
     endpoint === "getLeagues"
       ? leaguesResponseSchema.safeParse(payload)
