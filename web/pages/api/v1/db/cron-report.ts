@@ -2095,6 +2095,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   const matchedAuditIds = new Set<string>();
   const matchedRunIds = new Set<string>();
   const reportedAuditIds = new Set<string>();
+  // The email names a job's latest-slot audit by the job's display name; every other audit digest keeps its own job name.
+  const reportedAuditJobNames = new Map<string, string>();
   const reportedRunIds = new Set<string>();
   const runDataAvailable = runSource.complete;
   const auditDataAvailable = auditSource.complete;
@@ -2139,7 +2141,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         ? forecastDispatchStatus(job, currentRuns, requiredSlot, runDataAvailable, sinceDate, now) : undefined;
       const failedDispatch = dispatchStatus === "failed" ? currentRuns.find((row) => row.status === "failure") : null;
       const lastRun = failedDispatch ?? currentRuns[0] ?? null;
-      if (lastAudit) reportedAuditIds.add(lastAudit.id);
+      if (lastAudit) { reportedAuditIds.add(lastAudit.id); reportedAuditJobNames.set(lastAudit.id, job.displayName); }
       if (lastRun) reportedRunIds.add(lastRun.id);
       const lastAuditTs = lastAudit ? Date.parse(lastAudit.time) : -Infinity;
       const lastRunTs = lastRun ? Date.parse(lastRun.time) : -Infinity;
@@ -2539,6 +2541,25 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }) satisfies Omit<RunDigest, "status"> & { status: ReportStatus | "continued" }
   );
 
+  // Failed audit receipts per email job group (same failure test as auditFailures, so the two lists sum to it).
+  // A receipt whose job has no failure entry in the email (alert cap, or a scheduler-only job shown as unknown) is ungrouped.
+  const failureEntryJobNames = new Set([...auditBriefings, ...notableUnscheduledRuns]
+    .filter((row) => row.status === "failure").map((row) => row.jobName));
+  const failedReceiptsByJobName = auditRows.filter((row) => classifyAuditStatus(row) === "failure")
+    .reduce((byJob, row) => {
+      const jobName = reportedAuditJobNames.get(row.id) ?? row.jobName;
+      const entry = byJob.get(jobName) ?? { jobName, failed: 0, firstAt: row.time, lastAt: row.time };
+      entry.failed++;
+      if (Date.parse(row.time) < Date.parse(entry.firstAt)) entry.firstAt = row.time;
+      if (Date.parse(row.time) > Date.parse(entry.lastAt)) entry.lastAt = row.time;
+      return byJob.set(jobName, entry);
+    }, new Map<string, { jobName: string; failed: number; firstAt: string; lastAt: string }>());
+  const failedReceiptsByJob = Array.from(failedReceiptsByJobName.values())
+    .filter((entry) => failureEntryJobNames.has(entry.jobName)).sort((a, b) => b.failed - a.failed || a.jobName.localeCompare(b.jobName));
+  const ungroupedFailures = Array.from(failedReceiptsByJobName.values())
+    .filter((entry) => !failureEntryJobNames.has(entry.jobName)).sort((a, b) => b.failed - a.failed || a.jobName.localeCompare(b.jobName))
+    .map(({ jobName, failed }) => ({ jobName, failed }));
+
   const WARN_SLOW: SlowJobWarning[] = jobSummaries
     .filter((job) => isNearRepositoryLimit(job.lastDurationMs, job.repositoryLimitMs))
     .map((job) =>
@@ -2759,6 +2780,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             auditFailures: counts.auditFailures,
             cronFailures: counts.cronFailures,
             omittedFailureObservations: counts.omittedFailureObservations,
+            failedReceiptsByJob,
+            ungroupedFailures,
             auditUnknown: counts.auditUnknown,
             auditSkipped: counts.auditSkipped,
             auditDisabled: counts.auditDisabled,

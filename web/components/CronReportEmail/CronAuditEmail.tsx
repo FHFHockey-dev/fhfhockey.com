@@ -69,6 +69,9 @@ interface CronAuditEmailProps {
     auditFailures: number;
     cronFailures?: number;
     omittedFailureObservations?: number;
+    // Failed audit receipts per failure group, and those whose job has no group here; together they sum to auditFailures.
+    failedReceiptsByJob?: Array<{ jobName: string; failed: number; firstAt: string; lastAt: string }>;
+    ungroupedFailures?: Array<{ jobName: string; failed: number }>;
     auditUnknown: number;
     auditSkipped?: number;
     auditDisabled?: number;
@@ -126,6 +129,19 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
     const successTime = isoOf(lastSuccess);
     return { jobName, rows, latest, lastSuccess, recovered: latestTime != null && successTime != null && successTime > latestTime };
   });
+  // Receipt counts render only when the report supplies them; older callers keep the entry-count wording.
+  const receiptCounts = summary.failedReceiptsByJob ? new Map(summary.failedReceiptsByJob.map((entry) => [entry.jobName, entry])) : null;
+  const receiptsOf = (group: FailureGroup) => receiptCounts?.get(group.jobName) ?? null;
+  // A job's latest-slot entry and an earlier failure can share one route; only distinct method + route variants count.
+  const routeVariants = (group: FailureGroup) => new Set(group.rows.map((row) => `${row.method ?? ""} ${row.route ?? row.jobName}`)).size;
+  const receipts = (count: number) => `${count.toLocaleString("en-US")} failed receipt${count === 1 ? "" : "s"}`;
+  const reportLocal = (iso: string) => localOf(formatReportTime(iso));
+  const repeatFailures = failureGroups.map((group) => ({ jobName: group.jobName, repeats: Math.max(0, (receiptsOf(group)?.failed ?? 0) - group.rows.length) }))
+    .filter((entry) => entry.repeats > 0).sort((a, b) => b.repeats - a.repeats || a.jobName.localeCompare(b.jobName));
+  const ungroupedFailures = summary.ungroupedFailures ?? [];
+  const ungroupedCount = ungroupedFailures.reduce((total, entry) => total + entry.failed, 0);
+  // Failed scheduler receipts are not itemized per job; whatever the itemization does not cover stays an explicit remainder.
+  const unitemizedFailures = Math.max(0, (summary.omittedFailureObservations ?? 0) - repeatFailures.reduce((total, entry) => total + entry.repeats, 0) - ungroupedCount);
   const openFailures = failureGroups.filter((group) => !group.recovered);
   const recovered = failureGroups.filter((group) => group.recovered);
 
@@ -153,7 +169,8 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
     ].filter(Boolean).join(" · ");
     return <div key={group.jobName} style={{ padding: "12px 14px", marginBottom: 10, border: "1px solid #E1E3E0", borderLeft: `3px solid ${red}`, borderRadius: 8, backgroundColor: "#FFFFFF", overflowWrap: "anywhere" }}>
       <div><strong style={{ color: red, fontSize: 12, marginRight: 8 }}>FAIL</strong>{" "}<strong style={{ fontSize: 15 }}>{group.jobName}</strong>
-        {group.rows.length > 1 ? <span style={muted}> · {group.rows.length} failures</span> : null}
+        {receiptsOf(group) ? <span style={muted}> · {receipts(receiptsOf(group)!.failed)} in 24 h (first {reportLocal(receiptsOf(group)!.firstAt)}){routeVariants(group) > 1 ? ` · ${routeVariants(group)} routes` : ""}</span>
+          : group.rows.length > 1 ? <span style={muted}> · {group.rows.length} failures</span> : null}
         {nearLimit(row) ? <strong style={{ color: amber, fontSize: 12 }}> · {isNearRepositoryLimit(row.durationMs, row.repositoryLimitMs ?? null) ? "NEAR LIMIT" : "NEAR BUDGET"}</strong> : null}</div>
       <div style={muted}>{localOf(row.runTimeDisplay)}{row.route && row.route !== row.jobName ? ` · ${row.method ?? ""} ${row.route}` : ""}</div>
       {causes.length > 0 ? causes.slice(0, 2).map((cause, index) => <div key={index} style={{ fontSize: 13, color: red, marginTop: 4 }}>{clean(cause)}</div>)
@@ -213,15 +230,23 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
       {openFailures.map(renderFailure)}
       <div style={muted}><a href="https://vercel.com/fhfhockeydevs-projects/fhfhockey/logs" style={{ color: "#1D4ED8" }}>Inspect execution logs (sign in)</a> · search by route and the time shown.</div>
     </> : null}
-    {(summary.omittedFailureObservations ?? 0) > 0 ? <p style={{ color: red, fontSize: 13 }}>The 24-hour counts include {summary.omittedFailureObservations} failed observation{summary.omittedFailureObservations === 1 ? "" : "s"} omitted from the job groups. Recovery status unknown.</p> : null}
+    {!receiptCounts && (summary.omittedFailureObservations ?? 0) > 0 ? <p style={{ color: red, fontSize: 13 }}>The 24-hour counts include {summary.omittedFailureObservations} failed observation{summary.omittedFailureObservations === 1 ? "" : "s"} omitted from the job groups. Recovery status unknown.</p> : null}
 
     {recovered.length > 0 ? <>
       {sectionTitle("Recovered since failing")}
       {recovered.map((group) => <div key={group.jobName} style={{ fontSize: 13, padding: "6px 0", borderBottom: "1px solid #E1E3E0", overflowWrap: "anywhere" }}>
         <strong>{group.jobName}</strong>
-        <span style={muted}>{` · failed ${localOf(group.latest.runTimeDisplay)}${group.rows.length > 1 ? ` (${group.rows.length}×)` : ""} · OK ${localOf(group.lastSuccess!)}`}</span>
+        <span style={muted}>{receiptsOf(group)
+          ? ` · ${receipts(receiptsOf(group)!.failed)} · last failed ${reportLocal(receiptsOf(group)!.lastAt)} · a later run succeeded ${localOf(group.lastSuccess!)}`
+          : ` · failed ${localOf(group.latest.runTimeDisplay)}${group.rows.length > 1 ? ` (${group.rows.length}×)` : ""} · OK ${localOf(group.lastSuccess!)}`}</span>
         {details(group.latest)[0] ? <div style={muted}>{concise(details(group.latest)[0], 140)}</div> : null}
       </div>)}
+      {receiptCounts ? <div style={{ ...muted, marginTop: 6 }}>A later success does not show that the failed work was redone; queue-backed jobs may have dropped it.</div> : null}
+    </> : null}
+    {receiptCounts ? <>
+      {repeatFailures.length > 0 ? <p style={{ ...muted, fontSize: 13 }}>Repeat failures included above: {repeatFailures.map((entry) => `${entry.jobName} ${entry.repeats.toLocaleString("en-US")}`).join(", ")}.</p> : null}
+      {ungroupedCount > 0 ? <p style={{ color: red, fontSize: 13 }}>{receipts(ungroupedCount)} belong{ungroupedCount === 1 ? "s" : ""} to jobs not shown above: {ungroupedFailures.map((entry) => `${entry.jobName} ${entry.failed.toLocaleString("en-US")}`).join(", ")}.</p> : null}
+      {unitemizedFailures > 0 ? <p style={{ color: red, fontSize: 13 }}>The 24-hour counts include {unitemizedFailures} failed observation{unitemizedFailures === 1 ? "" : "s"} not itemized by job. Recovery status unknown.</p> : null}
     </> : null}
 
     {exceptionLines.length > 0 ? <>

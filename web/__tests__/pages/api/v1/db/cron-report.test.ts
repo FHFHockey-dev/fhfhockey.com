@@ -2005,6 +2005,20 @@ ${JSON.stringify(jobs)}
       expect((await report([run(394, 60_000, true)], [synthetic])).rows[0].status).toBe("failure");
     });
 
+    it("shows a failed forecast route audit as its own failure entry, so its receipt is never counted but hidden", async () => {
+      const daily = run(394, 60_000);
+      const failed = { job_name: daily.jobname, run_time: "2026-12-19T10:01:02Z", status: "failure",
+        details: { method: "POST", url: "/api/v1/player-forecasts/jobs/daily", statusCode: 500, jobid: 394, runid: daily.runid, error: "seed failed" } };
+      const result = await report([daily], [failed]);
+      expect(result.rows[0]).toMatchObject({ status: "unknown", dispatchStatus: "queued" });
+      expect(result.props.audits.filter((row: any) => row.status === "failure")).toMatchObject([
+        { jobName: "player-forecasts-daily-seed", observationKind: "extra", reason: "seed failed" }]);
+      expect(result.props.summary.failedReceiptsByJob).toEqual([
+        { jobName: "player-forecasts-daily-seed", failed: 1, firstAt: "2026-12-19T10:01:02Z", lastAt: "2026-12-19T10:01:02Z" }]);
+      expect(result.props.summary.ungroupedFailures).toEqual([]);
+      expect(result.counts).toMatchObject({ auditFailures: 1, omittedFailureObservations: 0 });
+    });
+
     it("requires a known run, exact command including mode, and a one-row acknowledgement", async () => {
       const rows = [run(394, 0, false, -1), { ...run(396, 0), return_message: "0 rows" },
         { ...run(397, 0), sql_text: jobs[2].command.replace("?dryRun=true", "") }];
@@ -2066,6 +2080,19 @@ ${JSON.stringify(jobs)}
       const html = renderToStaticMarkup(createElement(CronAuditEmail, props));
       expect(html).toContain("0 missing · 2 unknown");
       expect(html).toContain("Scheduler succeeded; application outcome unverified.");
+    });
+
+    it("groups failed shared BLSH audits that no slot claims under their own failure entry", async () => {
+      cronJobAuditSelectMock.mockResolvedValue({ data: sharedAudits.map((audit) => ({ ...audit, status: "failure",
+        details: { ...audit.details, statusCode: 500, response: JSON.stringify({ success: false, error: "capture failed" }) } })), error: null });
+      const res = createMockRes();
+      await handler({ method: "GET" } as any, res);
+      const props = cronAuditEmailMock.mock.calls.at(-1)![0];
+      expect(res.body.counts).toMatchObject({ auditFailures: 2, jobsUnknownLast: 2, jobsFailingLast: 0, omittedFailureObservations: 1 });
+      expect(props.audits.filter((row: any) => row.status === "failure").map((row: any) => row.jobName)).toEqual(["blsh-native-capture"]);
+      expect(props.summary.failedReceiptsByJob).toEqual([{ jobName: "blsh-native-capture", failed: 2,
+        firstAt: "2026-11-27T12:05:02.005883Z", lastAt: "2026-11-27T12:20:02.405771Z" }]);
+      expect(props.summary.ungroupedFailures).toEqual([]);
     });
 
     it.each([
@@ -2513,6 +2540,140 @@ ${JSON.stringify(jobs)}
     cronJobAuditSelectMock.mockResolvedValue({data:[{job_name:"recurring-lines",run_time:"2026-03-19T12:25:01.000Z",status:"success",rows_affected:10,details:{method:"POST",url:"/api/v1/db/update-line-combinations?count=10",durationMs:1000,response:{success:true,rowsUpserted:10}}}],error:null});
     const res=createMockRes();await handler({method:"GET"} as any,res);
     expect(res.body.counts.jobsOkLast).toBe(0);
+  });
+
+  describe("per-job failed receipt counts (12-20 report shape)", () => {
+    const at = (start: string, stepMinutes: number, count: number) =>
+      Array.from({ length: count }, (_, index) => new Date(Date.parse(start) + index * stepMinutes * 60_000).toISOString());
+    const audit = (job: string, url: string, runTime: string, status: string, statusCode: number, error?: string) =>
+      ({ job_name: job, run_time: runTime, status, details: { method: "POST", url, statusCode, ...(error ? { error } : {}) } });
+    const starter = "/api/internal/starter-board";
+    const lines = "/api/v1/db/update-line-sources";
+    const fantrax = "/api/internal/fantrax-sync";
+    const ccc = "/api/v1/db/update-lines-ccc";
+    const yahoo = "/api/v1/db/update-yahoo-players";
+    const fantraxHours = at("2026-12-19T14:17:00.000Z", 60, 23);
+    const rows = [
+      ...at("2026-12-19T16:56:00.000Z", 34, 34).map((time) => audit(starter, starter, time, "failure", 503, "Starter Board dispatch unavailable")),
+      audit(starter, starter, "2026-12-20T12:40:00.000Z", "success", 200),
+      ...at("2026-12-19T20:01:00.000Z", 13, 16).map((time) => audit(lines, `${lines}?source=gamedaylines`, time, "failure", 422, "Invalid or mixed goalie capture")),
+      ...at("2026-12-19T20:07:00.000Z", 13, 16).map((time) => audit(lines, `${lines}?source=ccc`, time, "failure", 422, "Invalid or mixed goalie capture")),
+      audit(lines, `${lines}?source=gamedaylines`, "2026-12-20T03:30:00.000Z", "success", 200),
+      audit(lines, `${lines}?source=ccc`, "2026-12-20T03:31:00.000Z", "success", 200),
+      ...fantraxHours.filter((_, index) => ![1, 3, 5].includes(index)).map((time) => audit(fantrax, fantrax, time, "failure", 200)),
+      ...[1, 3, 5].map((index) => audit(fantrax, fantrax, fantraxHours[index], "success", 200)),
+      ...at("2026-12-20T02:40:00.000Z", 2, 8).map((time) => audit(ccc, ccc, time, "failure", 422, "Invalid or mixed goalie capture")),
+      audit(ccc, ccc, "2026-12-20T02:58:00.000Z", "success", 200),
+      // Raw "failure" (HTTP 207) that the report classifies as an ownership-only unknown: counted in neither list.
+      { job_name: yahoo, run_time: "2026-12-20T08:40:48.000Z", rows_affected: 1624, status: "failure",
+        details: { method: "GET", url: yahoo, statusCode: 207, response: {
+          success: false, status: "partial", completeSnapshot: false, gameId: 477,
+          sourceRows: 1624, succeeded: 1624, rowsUpserted: 1624,
+          failedRows: 0, providerOmitted: 0, deferredRows: 0, errorCategory: null,
+          omitted: 1038, ownershipOmitted: 1038, ownershipHistoryUpserted: 586,
+          ownershipDiagnostics: { observed: 586, unavailable: 1038, shapeCounts: { absent: 1038, invalid: 0, unrecognized: 0 } },
+          sheetExport: { attempted: false, succeeded: false, reason: "incomplete_player_receipt" } } } },
+    ];
+    const run = async (render = false) => {
+      vi.setSystemTime(new Date("2026-12-20T13:00:48.293Z"));
+      readFileMock.mockResolvedValue("```json\n" + JSON.stringify([
+        { jobid: 106, jobname: "update-yahoo-players", schedule: "40 8 * * *", active: true, method: "GET", route: yahoo },
+      ]) + "\n```");
+      cronJobReportSelectMock.mockResolvedValue({ data: [], error: null });
+      cronJobAuditSelectMock.mockResolvedValue({ data: rows, error: null });
+      if (render) {
+        const { CronAuditEmail } = await vi.importActual<typeof import("components/CronReportEmail/CronAuditEmail")>("components/CronReportEmail/CronAuditEmail");
+        cronAuditEmailMock.mockImplementationOnce((props: any) => createElement(CronAuditEmail, props));
+      }
+      const res = createMockRes();
+      await handler({ method: "GET" } as any, res);
+      return { res, props: cronAuditEmailMock.mock.calls.at(-1)![0] };
+    };
+
+    it("counts failed receipts per displayed job, and the lists sum to auditFailures", async () => {
+      const { res, props } = await run();
+      expect(res.body.counts).toMatchObject({ auditFailures: 94, omittedFailureObservations: 89 });
+      expect(props.audits.filter((row: any) => row.status === "failure")).toHaveLength(5);
+      expect(props.audits.find((row: any) => row.jobName === "update-yahoo-players").status).toBe("unknown");
+      expect(props.summary.failedReceiptsByJob).toEqual([
+        { jobName: starter, failed: 34, firstAt: "2026-12-19T16:56:00.000Z", lastAt: "2026-12-20T11:38:00.000Z" },
+        { jobName: lines, failed: 32, firstAt: "2026-12-19T20:01:00.000Z", lastAt: "2026-12-19T23:22:00.000Z" },
+        { jobName: fantrax, failed: 20, firstAt: "2026-12-19T14:17:00.000Z", lastAt: "2026-12-20T12:17:00.000Z" },
+        { jobName: ccc, failed: 8, firstAt: "2026-12-20T02:40:00.000Z", lastAt: "2026-12-20T02:54:00.000Z" },
+      ]);
+      expect(props.summary.ungroupedFailures).toEqual([]);
+      const listed = [...props.summary.failedReceiptsByJob, ...props.summary.ungroupedFailures];
+      expect(listed.reduce((total: number, entry: any) => total + entry.failed, 0)).toBe(res.body.counts.auditFailures);
+      expect(listed.map((entry: any) => entry.jobName)).not.toContain(yahoo);
+      expect(listed.map((entry: any) => entry.jobName)).not.toContain("update-yahoo-players");
+    });
+
+    it("renders receipt counts, an exact repeat itemization and a recovery caveat", async () => {
+      await run(true);
+      const html = renderToStaticMarkup(resendSendMock.mock.calls.at(-1)![0].react);
+      expect(html).toContain("94 failed audit receipts");
+      expect(html).toContain("20 failed receipts in 24 h (first 12/19/2026, 9:17:00 AM EST)");
+      expect(html).toContain("34 failed receipts · last failed 12/20/2026, 6:38:00 AM EST · a later run succeeded");
+      expect(html).toContain("32 failed receipts · last failed 12/19/2026, 6:22:00 PM EST · a later run succeeded");
+      expect(html).toContain("8 failed receipts · last failed 12/19/2026, 9:54:00 PM EST · a later run succeeded");
+      expect(html).toContain(
+        `Repeat failures included above: ${starter} 33, ${lines} 30, ${fantrax} 19, ${ccc} 7.`);
+      expect(html).toContain("A later success does not show that the failed work was redone; queue-backed jobs may have dropped it.");
+      expect(html).not.toContain("omitted from the job groups");
+      expect(html).not.toContain("Recovery status unknown");
+      expect(html).not.toContain("belong to jobs not shown above");
+      expect(html).not.toContain("(2×)");
+      expect(html).not.toContain(" · OK ");
+      // Unchanged: the section title and the headline rule.
+      expect(html).toContain("Recovered since failing");
+      expect(html).toContain("Failures need attention.");
+    });
+
+    it("keys a pg_cron job's latest and earlier failures to one card without counting one route twice", async () => {
+      readFileMock.mockResolvedValue("```json\n" + JSON.stringify([
+        { jobid: 901, jobname: "update-teams", schedule: "0 * * * *", active: true, method: "GET", route: "/api/v1/db/update-teams" },
+      ]) + "\n```");
+      cronJobReportSelectMock.mockResolvedValue({ data: [], error: null });
+      cronJobAuditSelectMock.mockResolvedValue({ data: ["10:00:01", "11:00:01", "12:00:01"].map((time) => ({ job_name: "update-teams", run_time: `2026-03-20T${time}.000Z`, status: "failure",
+        details: { method: "GET", url: "/api/v1/db/update-teams", statusCode: 500, error: "teams failed" } })), error: null });
+      const { CronAuditEmail } = await vi.importActual<typeof import("components/CronReportEmail/CronAuditEmail")>("components/CronReportEmail/CronAuditEmail");
+      cronAuditEmailMock.mockImplementationOnce((props: any) => createElement(CronAuditEmail, props));
+      const res = createMockRes();
+      await handler({ method: "GET" } as any, res);
+      const props = cronAuditEmailMock.mock.calls.at(-1)![0];
+      expect(props.audits.filter((row: any) => row.status === "failure").map((row: any) => row.jobName)).toEqual(["update-teams", "update-teams"]);
+      expect(props.summary.failedReceiptsByJob).toEqual([{ jobName: "update-teams", failed: 3, firstAt: "2026-03-20T10:00:01.000Z", lastAt: "2026-03-20T12:00:01.000Z" }]);
+      expect(props.summary.ungroupedFailures).toEqual([]);
+      expect(res.body.counts).toMatchObject({ auditFailures: 3, omittedFailureObservations: 1 });
+      const html = renderToStaticMarkup(resendSendMock.mock.calls.at(-1)![0].react);
+      expect(html.match(/>update-teams</g)).toHaveLength(1);
+      expect(html).toContain("3 failed receipts in 24 h (first 3/20/2026, 6:00:01 AM EDT)");
+      expect(html).not.toContain(" routes");
+      expect(html).toContain("Repeat failures included above: update-teams 1.");
+    });
+
+    it("lists receipts beyond the alert cap as ungrouped, still summing to auditFailures", async () => {
+      cronJobReportSelectMock.mockResolvedValue({ data: [], error: null });
+      const failures = Array.from({ length: 10 }, (_, index) => ({ job_name: `failed-${index}`, run_time: "2026-03-20T10:00:00.000Z", status: "failure", details: { method: "POST", url: `/extra/${index}`, error: `failure ${index}` } }));
+      cronJobAuditSelectMock.mockResolvedValue({ data: [...failures, ...[0, 9].map((index) => ({ ...failures[index], run_time: "2026-03-20T10:30:00.000Z" }))], error: null });
+      const { CronAuditEmail } = await vi.importActual<typeof import("components/CronReportEmail/CronAuditEmail")>("components/CronReportEmail/CronAuditEmail");
+      cronAuditEmailMock.mockImplementationOnce((props: any) => createElement(CronAuditEmail, props));
+      const res = createMockRes();
+      await handler({ method: "GET" } as any, res);
+      const props = cronAuditEmailMock.mock.calls.at(-1)![0];
+      const grouped = props.summary.failedReceiptsByJob;
+      const ungrouped = props.summary.ungroupedFailures;
+      expect(grouped).toHaveLength(8);
+      expect(ungrouped).toHaveLength(2);
+      expect([...grouped, ...ungrouped].reduce((total: number, entry: any) => total + entry.failed, 0)).toBe(res.body.counts.auditFailures);
+      expect(res.body.counts.auditFailures).toBe(12);
+      const html = renderToStaticMarkup(resendSendMock.mock.calls.at(-1)![0].react);
+      const shown = new Set(grouped.map((entry: any) => entry.jobName));
+      expect(html).toContain(`${ungrouped.reduce((total: number, entry: any) => total + entry.failed, 0)} failed receipts belong to jobs not shown above: `);
+      for (const entry of ungrouped) expect(html).toContain(`${entry.jobName} ${entry.failed}`);
+      expect(ungrouped.every((entry: any) => !shown.has(entry.jobName))).toBe(true);
+      expect(html).not.toContain("Recovery status unknown");
+    });
   });
 
   it("puts failures ahead of eight newer unknown routes and reports omitted failure detail counts", async () => {

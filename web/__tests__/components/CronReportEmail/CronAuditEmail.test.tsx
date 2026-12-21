@@ -275,6 +275,52 @@ describe("CronAuditEmail", () => {
     expect(html).toContain("Failures need attention.");
   });
 
+  it("shows failed receipt counts per group, itemizes repeats exactly and never calls a later success a recovery", () => {
+    const base = { label: "job", method: "POST", targetTable: null, statusCode: 500, durationMs: 1000,
+      rowsUpserted: null, rowsAffected: null, failedRows: null, failedRowSamples: [], reason: "boom" };
+    const html = renderToStaticMarkup(<CronAuditEmail sinceDate="2026-12-19T13:00:48.293Z"
+      summary={{ auditRuns: 60, auditSuccesses: 10, auditFailures: 48, cronFailures: 2, omittedFailureObservations: 46,
+        auditUnknown: 0, totalRowsUpserted: 0, totalFailedRows: 0,
+        failedReceiptsByJob: [
+          { jobName: "lines", failed: 32, firstAt: "2026-12-19T20:01:00.000Z", lastAt: "2026-12-19T23:22:00.000Z" },
+          { jobName: "fantrax", failed: 13, firstAt: "2026-12-19T14:17:00.000Z", lastAt: "2026-12-20T12:17:00.000Z" },
+        ],
+        ungroupedFailures: [{ jobName: "player-forecasts-h1", failed: 3 }] }}
+      audits={[
+        { ...base, key: "fx", jobName: "fantrax", status: "failure", route: "/fantrax", routePath: "/fantrax", runTimeDisplay: "2026-12-20T12:17:00.000Z / 7:17 AM EST", lastKnownSuccessDisplay: "2026-12-19T19:17:00.000Z / 2:17 PM EST" },
+        { ...base, key: "l1", jobName: "lines", status: "failure", route: "/lines?a=1", routePath: "/lines", runTimeDisplay: "2026-12-19T23:16:00.000Z / 6:16 PM EST", lastKnownSuccessDisplay: "2026-12-20T03:30:00.000Z / 10:30 PM EST" },
+        { ...base, key: "l2", jobName: "lines", status: "failure", route: "/lines?a=2", routePath: "/lines", runTimeDisplay: "2026-12-19T23:22:00.000Z / 6:22 PM EST", lastKnownSuccessDisplay: null },
+      ]} />);
+    expect(html).toContain("13 failed receipts in 24 h (first 12/19/2026, 9:17:00 AM EST)");
+    expect(html).toContain("32 failed receipts · last failed 12/19/2026, 6:22:00 PM EST · a later run succeeded 10:30 PM EST");
+    expect(html).toContain("Repeat failures included above: lines 30, fantrax 12.");
+    expect(html).toContain("3 failed receipts belong to jobs not shown above: player-forecasts-h1 3.");
+    // 46 omitted = 42 repeats + 3 ungrouped + 1 scheduler receipt that no job group itemizes.
+    expect(html).toContain("1 failed observation not itemized by job. Recovery status unknown.");
+    expect(html).toContain("A later success does not show that the failed work was redone; queue-backed jobs may have dropped it.");
+    expect(html).not.toContain("omitted from the job groups");
+    const recoveredLine = html.slice(html.indexOf("<strong>lines</strong>"), html.indexOf("A later success"));
+    expect(recoveredLine).not.toMatch(/recover/i);
+    expect(recoveredLine).not.toContain("(2×)");
+    expect(html).toContain("Failures need attention.");
+  });
+
+  it("marks a failing group with more than one route variant", () => {
+    const base = { label: "job", method: "POST", targetTable: null, statusCode: 500, durationMs: 1000, routePath: "/lines",
+      rowsUpserted: null, rowsAffected: null, failedRows: null, failedRowSamples: [], reason: "boom", lastKnownSuccessDisplay: null };
+    const html = renderToStaticMarkup(<CronAuditEmail sinceDate="2026-12-19T13:00:48.293Z"
+      summary={{ auditRuns: 5, auditSuccesses: 0, auditFailures: 5, omittedFailureObservations: 3, auditUnknown: 0, totalRowsUpserted: 0, totalFailedRows: 0,
+        failedReceiptsByJob: [{ jobName: "lines", failed: 5, firstAt: "2026-12-19T20:01:00.000Z", lastAt: "2026-12-19T23:22:00.000Z" }], ungroupedFailures: [] }}
+      audits={[
+        { ...base, key: "l1", jobName: "lines", status: "failure", route: "/lines?a=1", runTimeDisplay: "2026-12-19T23:16:00.000Z / 6:16 PM EST" },
+        { ...base, key: "l2", jobName: "lines", status: "failure", route: "/lines?a=2", runTimeDisplay: "2026-12-19T23:22:00.000Z / 6:22 PM EST" },
+      ]} />);
+    expect(html).toContain("5 failed receipts in 24 h (first 12/19/2026, 3:01:00 PM EST) · 2 routes");
+    expect(html).not.toContain("2 failures");
+    expect(html).toContain("Repeat failures included above: lines 3.");
+    expect(html).not.toContain("not itemized");
+  });
+
   it("renders the FORGE runtime proof failure and leads with it when nothing else failed", () => {
     const summary = { auditRuns: 0, auditSuccesses: 0, auditFailures: 0, auditUnknown: 0, totalRowsUpserted: 0, totalFailedRows: 0 };
     const servedRun = { runId: "1109-as-of-1113", createdAt: "2026-11-09T10:30:00Z", createdOn: "2026-11-09", status: "succeeded",
