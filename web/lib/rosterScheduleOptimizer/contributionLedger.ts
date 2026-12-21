@@ -1,5 +1,5 @@
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
-import { localDate, zonedMidnight } from "./planningDates";
+import { localDate, undatedGameCutoff, zonedMidnight } from "./planningDates";
 import { playerAssignedPoints } from "./planning";
 import { buildTimeline } from "./planningTimeline";
 import { expandActiveSlots } from "./slots";
@@ -60,7 +60,7 @@ export function contributionLedger(snapshot: PlanningSnapshot | null, evaluation
         days.push(day);
         if (game.status === "cancelled" || game.status === "postponed") { day.state = "cancelled"; continue; }
         if (game.status === "final") { day.state = "elapsed"; continue; }
-        const today = localDate(snapshot.context.asOf, snapshot.context.timeZone);
+        const today = undatedGameCutoff(snapshot.context.asOf, snapshot.context.timeZone);
         if (!game.startsAt && date >= today && (date === today || evaluation?.steps.some(step =>
           (step.playerId === playerId || step.dropPlayerId === playerId)
             && localDate(step.effectiveAt, snapshot.context.timeZone) === date))) {

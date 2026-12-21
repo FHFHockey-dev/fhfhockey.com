@@ -3,7 +3,7 @@ import Image from "next/image";
 import { getLocalTeamLogoPath, fallbackTeamLogo } from "lib/images";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
 import { canEligibilityOccupySlot, normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
-import { lineupPeriodAtDate, localDate, nextLocalMidnight } from "lib/rosterScheduleOptimizer/planningDates";
+import { lineupPeriodAtDate, nextLocalMidnight, planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { buildTimeline } from "lib/rosterScheduleOptimizer/planningTimeline";
 import type { LeagueRules, PastLineup, PlanIntent, PlanningAssignment, PlanningPlayer, PlanningSnapshot, RosterEntry } from "lib/rosterScheduleOptimizer/planningTypes";
 import styles from "./RosterScheduleOptimizer.module.scss";
@@ -36,7 +36,7 @@ export type CompactGroup = { position: string; rows: CompactRow[] };
 
 /** The provider's recorded lineup for an elapsed day, if the snapshot carries one. */
 export const recordedPastLineup = (snapshot: PlanningSnapshot | null, date: string) =>
-  snapshot && date < localDate(snapshot.context.asOf, snapshot.context.timeZone) ? snapshot.pastLineups?.find(day => day.date === date) : undefined;
+  snapshot && date < planningDay(snapshot.context.asOf) ? snapshot.pastLineups?.find(day => day.date === date) : undefined;
 
 /** An elapsed day exactly as the provider recorded it: who held each active slot, the bench and reserves. */
 function pastLineupGroups(snapshot: PlanningSnapshot, past: PastLineup, rules: LeagueRules, players: PlanningPlayer[], date: string): CompactGroup[] {
@@ -74,7 +74,7 @@ export function compactGroups({ snapshot, roster, rules, players, assignments, i
     : new Map(roster.map(entry => [entry.playerId, entry]));
   const window = rules.lineupMode === "weekly" && snapshot ? lineupPeriodAtDate(date, rules.lineupPeriods, snapshot.context.timeZone) : null;
   const windowVerified = rules.lineupMode === "daily" || rules.lineupMode === "weekly" && Boolean(window);
-  const actionableDate = !snapshot || date >= localDate(snapshot.context.asOf, snapshot.context.timeZone);
+  const actionableDate = !snapshot || date >= planningDay(snapshot.context.asOf);
   const inWindow = (day: string) => window && snapshot ? lineupPeriodAtDate(day, rules.lineupPeriods, snapshot.context.timeZone)?.id === window.id : day === date;
   const locks = snapshot?.lockedAssignments.filter(lock => inWindow(lock.date)) ?? [];
   const dayAssignments = assignments.filter(row => row.date === date);
@@ -286,7 +286,7 @@ export default function CompactSchedule({ admittedSnapshot, snapshot, roster, ru
   };
   return <div className={styles.compactSchedule}>
 
-    <div className={styles.scheduleLegend}><span>{recordedPastLineup(snapshot, date) ? "Recorded Yahoo lineup" : !ready ? "Assignments unverified" : snapshot && date < localDate(snapshot.context.asOf, snapshot.context.timeZone) ? "Past lineup unverified" : "Range totals"}{!completeSchedule && " · partial/unknown"}</span>
+    <div className={styles.scheduleLegend}><span>{recordedPastLineup(snapshot, date) ? "Recorded Yahoo lineup" : !ready ? "Assignments unverified" : snapshot && date < planningDay(snapshot.context.asOf) ? "Past lineup unverified" : "Range totals"}{!completeSchedule && " · partial/unknown"}</span>
       <details className={styles.scheduleControlDisclosure}><summary>Day capacity · {daySummary.occupied}/{daySummary.capacity}{daySummary.unresolved ? ` · ${daySummary.unresolved} unresolved` : ""}</summary>    <section className={styles.daySummary} aria-label="Selected-day lineup summary">
       <div title="Verified occupied starting fantasy slots, including held slots without an NHL game; excludes Bench and reserves"><span>Active slots</span><strong>{daySummary.occupied}{daySummary.unresolved ? " known" : ""}/{daySummary.capacity}</strong></div>
       <div title="Verified vacant starting fantasy slots; an occupied no-game slot is not open"><span>Open slots</span><strong>{daySummary.unresolved ? `${daySummary.open ? `${daySummary.open} verified · ` : ""}${daySummary.unresolved} unresolved` : daySummary.open}</strong></div>

@@ -3,7 +3,7 @@ import { weightedAssignment } from "../projections/weightedAssignment";
 import { resolvePlanningContributions } from "../player-forecasts/planningContributions";
 import { currentRsoUsePolicy } from "../player-forecasts/rsoUsePolicy";
 import { summarizeContributionCoverage, type ResolvedContribution } from "../player-forecasts/contributions";
-import { lineupPeriodAtDate, localDate, nextLocalMidnight, zonedMidnight } from "./planningDates";
+import { lineupPeriodAtDate, localDate, nextLocalMidnight, planningDay, slateDay, undatedGameCutoff, zonedMidnight } from "./planningDates";
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
 import { expandActiveSlots } from "./slots";
 import { lineupLockProblem } from "./lineupLocks";
@@ -64,7 +64,7 @@ const time = (value: string) => Date.parse(value);
 const gameTime = (game: PlanningGame, zone: string) => game.startsAt ?? zonedMidnight(game.date, zone);
 const eligibleGame = (game: PlanningGame, snapshot: PlanningSnapshot) => game.startsAt
   ? time(game.startsAt) > time(snapshot.context.asOf)
-  : game.date > localDate(snapshot.context.asOf, snapshot.context.timeZone);
+  : game.date > undatedGameCutoff(snapshot.context.asOf, snapshot.context.timeZone);
 const preferredGoalieDate = (date: string, intent: PlanIntent) => {
   const weekday = (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7 + 1;
   const early = weekday <= (intent.goalieSplit === "mon_wed" ? 3 : 4);
@@ -868,11 +868,15 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   // Daily providers lock each player at his game time for the rest of the day. Players whose game today has
   // started keep the slot the provider locked, else the slot today's lineup gave them before puck drop, so a
   // later game cannot take it. These rows are shown but never planned, valued or counted as remaining games.
-  const today = localDate(snapshot.context.asOf, snapshot.context.timeZone);
+  // "Today" is RSO's day, which lasts until 3:00 a.m. New York time (A04); its games keep the league's own date, which in a
+  // zone ahead of New York can be the next one. A start instant alone decides whether a game has started.
+  const today = planningDay(snapshot.context.asOf);
   const slotLocked = (playerId: string, date: string) => snapshot.lockedAssignments.some(lock => lock.date === date && lock.playerId === playerId && lock.slotId !== null);
   const startedPlays: Play[] = [], startedRows: PlanningAssignment[] = [];
-  if (!lockProblem && snapshot.rules.lineupMode === "daily" && today >= snapshot.context.startDate && today <= snapshot.context.endDate) {
-    const todayGames = snapshot.games.filter(game => game.date === today && ["scheduled", "live", "final"].includes(game.status));
+  const slateGames = lockProblem || snapshot.rules.lineupMode !== "daily" ? [] : snapshot.games.filter(game => ["scheduled", "live", "final"].includes(game.status)
+    && game.date >= snapshot.context.startDate && game.date <= snapshot.context.endDate && slateDay(game) === today);
+  for (const slateDate of new Set(slateGames.map(game => game.date))) {
+    const todayGames = slateGames.filter(game => game.date === slateDate), startedToday: Play[] = [];
     const started = (game: PlanningGame) => game.startsAt ? time(game.startsAt) <= time(snapshot.context.asOf) : game.status !== "scheduled";
     if (todayGames.some(started)) {
       const allForecasts = new Map(snapshot.forecasts.map(forecast => [`${forecast.playerId}:${forecast.gameId}`, forecast]));
@@ -883,26 +887,28 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
         for (const game of todayGames.filter(game => game.teamAbbreviation === player.teamAbbreviation)) {
           const gameStarted = started(game);
           // Current injury status does not establish where a player was locked at puck drop.
-          if (!gameStarted && providerListsOut(player) && !slotLocked(player.id, today)) continue;
+          if (!gameStarted && providerListsOut(player) && !slotLocked(player.id, slateDate)) continue;
           const play = { player, game, forecast: allForecasts.get(`${player.id}:${game.id}`) ?? null };
           preStart.push(play);
-          if (gameStarted) startedPlays.push(play);
+          if (gameStarted) startedToday.push(play);
         }
       }
-      const locks = snapshot.lockedAssignments.filter(lock => lock.date === today);
-      const unlocked = startedPlays.some(play => !locks.some(lock => lock.playerId === play.player.id));
+      const locks = snapshot.lockedAssignments.filter(lock => lock.date === slateDate);
+      const unlocked = startedToday.some(play => !locks.some(lock => lock.playerId === play.player.id));
       if (unlocked) {
         invalidLocks = true;
         limitations.add("Started games lack recorded lineup locks; inferred positions are provisional. Confirm the active and bench assignments before acting.");
       }
-      const beforeStart = unlocked ? assign(snapshot, intent, objective, preStart, today, locks, new Set(), applicability, []) : [];
-      for (const play of startedPlays) {
+      const beforeStart = unlocked ? assign(snapshot, intent, objective, preStart, slateDate, locks, new Set(), applicability, []) : [];
+      startedPlays.push(...startedToday);
+      for (const play of startedToday) {
         const lock = locks.find(item => item.playerId === play.player.id);
         const slotId = lock ? lock.slotId : beforeStart.find(row => row.playerId === play.player.id)?.slotId ?? null;
-        if (slotId) startedRows.push({ date: today, playerId: play.player.id, gameId: play.game.id, slotId, locked: true });
+        if (slotId) startedRows.push({ date: slateDate, playerId: play.player.id, gameId: play.game.id, slotId, locked: true });
       }
     }
   }
+  const startedOn = (date: string) => startedPlays.filter(play => play.game.date === date);
   const injuredOut = new Set<string>();
   // An out player the provider has locked into a daily slot still occupies it: held rows add no value or remaining game.
   const heldByDate = new Map<string, Play[]>(), heldKeys = new Set<string>();
@@ -1009,10 +1015,10 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
         if (lock.slotId === null ? rows.some(row => row.playerId === lock.playerId) : !inactiveLock && !rows.some(row => row.playerId === lock.playerId && row.slotId === lock.slotId))
           limitations.add(`Locked assignment for ${lock.playerId} on ${date} conflicts with weekly lineup.`);
       }
-    } else rows = date === today && startedPlays.length
-      ? assign(snapshot, intent, objective, [...plays, ...startedPlays, ...heldByDate.get(date) ?? []], date, [
-        ...snapshot.lockedAssignments.filter(item => item.date === date && !startedPlays.some(play => play.player.id === item.playerId)),
-        ...startedPlays.map(play => ({ playerId: play.player.id, slotId: startedRows.find(row => row.playerId === play.player.id)?.slotId ?? null })),
+    } else rows = startedOn(date).length
+      ? assign(snapshot, intent, objective, [...plays, ...startedOn(date), ...heldByDate.get(date) ?? []], date, [
+        ...snapshot.lockedAssignments.filter(item => item.date === date && !startedOn(date).some(play => play.player.id === item.playerId)),
+        ...startedOn(date).map(play => ({ playerId: play.player.id, slotId: startedRows.find(row => row.date === date && row.playerId === play.player.id)?.slotId ?? null })),
       ], limitations, applicability, unresolved)
       : assign(snapshot, intent, objective, [...plays, ...heldByDate.get(date) ?? []], date, snapshot.lockedAssignments.filter(item => item.date === date), limitations, applicability, unresolved);
     for (const lock of snapshot.lockedAssignments.filter(item => item.date === date)) {
@@ -1027,7 +1033,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
       if (play) chosen.set(`${row.playerId}:${row.gameId}`, play);
     }
   }
-  if (startedRows.length && !dates.includes(today)) assignments.push(...startedRows);
+  assignments.push(...startedRows.filter(row => !dates.includes(row.date)));
   const scopeForDate = (date: string) => {
     const window = windowByDate.get(date);
     return { dates: snapshot.rules.lineupMode === "weekly" ? dates.filter(item => windowByDate.get(item) === window) : [date],

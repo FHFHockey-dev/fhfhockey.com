@@ -23,6 +23,37 @@ export function localDate(value: string, zone: string): string {
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
+const newYorkClock = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", hourCycle: "h23" });
+const planningDays = new Map<string, string>();
+/** RSO's day (TJ A04): it turns at 3:00 a.m. New York time for every league, whatever the league's zone, and carries New
+ * York's date; until then last night is still today. It reads New York's wall clock, so both clock changes hold (a fixed
+ * three-hour subtraction would not). It decides only which day and week RSO is on. Puck drops, provider matchup dates,
+ * add periods and add-effective times keep their own instants (`localDate`, `zonedMidnight`). */
+export function planningDay(instant: string): string {
+  const known = planningDays.get(instant);
+  if (known) return known;
+  const parts = newYorkClock.formatToParts(new Date(instant));
+  const part = (kind: string) => Number(parts.find(item => item.type === kind)?.value);
+  const day = new Date(Date.UTC(part("year"), part("month") - 1, part("day") - (part("hour") < 3 ? 1 : 0))).toISOString().slice(0, 10);
+  if (planningDays.size >= 4000) planningDays.clear();
+  planningDays.set(instant, day);
+  return day;
+}
+
+/** The planning day a game is played on: its start's, else its own date. In a zone ahead of New York an evening game carries
+ * the league's next date, so `game.date` alone would miss tonight's slate there. */
+export function slateDay(game: { date: string; startsAt: string | null }): string {
+  return game.startsAt && Number.isFinite(Date.parse(game.startsAt)) ? planningDay(game.startsAt) : game.date;
+}
+
+/** A game with no start time counts as still to play only after this date: the earlier of RSO's day and the league's own
+ * date, so neither clock alone closes a slate that cannot have begun. */
+export function undatedGameCutoff(asOf: string, zone: string): string {
+  const day = planningDay(asOf), local = localDate(asOf, zone);
+  return day < local ? day : local;
+}
+
 /** The start of a local day: the first instant whose local date is `date` (Astra PR6). Usually local midnight; where a
  * clock change skips midnight (Cairo, Beirut, Havana spring-forward) it is the first instant after the gap, never a time
  * on the day before. */

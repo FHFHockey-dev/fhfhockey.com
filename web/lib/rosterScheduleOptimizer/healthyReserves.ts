@@ -1,6 +1,6 @@
 import { evaluatePlan } from "./planning";
 import { comparablePointsDelta } from "./pointsComparison";
-import { lineupPeriodAtDate, localDate } from "./planningDates";
+import { lineupPeriodAtDate, planningDay, slateDay } from "./planningDates";
 import { expandActiveSlots } from "./slots";
 import type { LockedAssignment, PlanEvaluation, PlanIntent, PlanningPlayer, PlanningSnapshot, RosterEntry } from "./planningTypes";
 
@@ -37,8 +37,8 @@ export function isHealthyReserve(snapshot: PlanningSnapshot, entry: RosterEntry,
  * may play, so the alert adds a soft note (never a warning); no note on days his team doesn't play. */
 export function dtdReserves(snapshot: PlanningSnapshot): string[] {
   if (snapshot.context.provider !== "yahoo" || snapshot.evidence.roster?.completeness !== "complete") return [];
-  const today = localDate(snapshot.context.asOf, snapshot.context.timeZone);
-  const playing = new Set(snapshot.games.filter(game => game.date === today && game.status === "scheduled").map(game => game.teamAbbreviation));
+  const today = planningDay(snapshot.context.asOf);
+  const playing = new Set(snapshot.games.filter(game => slateDay(game) === today && game.status === "scheduled").map(game => game.teamAbbreviation));
   const players = new Map(snapshot.players.map(player => [player.id, player]));
   return snapshot.roster.filter(entry => {
     const player = players.get(entry.playerId);
@@ -68,7 +68,7 @@ export function healthyReserves(snapshot: PlanningSnapshot, intent: PlanIntent):
   // TJ 2026-10-25 (policy 3, option A): the planner's weekly rule seats only players rostered outside reserve at the
   // window's lock, so once the current weekly window has locked an activated player sits on the bench until the next
   // window. Weekly leagues only; the same `asOf > lockAt` test the planner uses for a locked window.
-  const zone = snapshot.context.timeZone, today = localDate(snapshot.context.asOf, zone);
+  const zone = snapshot.context.timeZone, today = planningDay(snapshot.context.asOf);
   const window = snapshot.rules.lineupMode === "weekly" ? lineupPeriodAtDate(today, snapshot.rules.lineupPeriods, zone) : undefined;
   const lockedDates = window?.lockAt && Date.parse(snapshot.context.asOf) > Date.parse(window.lockAt)
     ? [...new Set(snapshot.games.map(game => game.date))].filter(date => date >= today

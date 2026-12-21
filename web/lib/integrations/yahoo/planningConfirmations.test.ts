@@ -56,6 +56,15 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(now); vi.clearAllMocks()
 afterEach(() => vi.useRealTimers());
 
 describe("owned current Yahoo confirmations", () => {
+  it.each([
+    ["America/New_York", "2026-10-24T04:30:00Z", "2026-10-23"], ["America/New_York", "2026-10-24T06:59:59Z", "2026-10-23"],
+    ["America/New_York", "2026-10-24T07:00:00Z", "2026-10-24"], ["UTC", "2026-10-24T01:00:00Z", "2026-10-23"],
+  ])("asks Yahoo for the planning day in a %s league at %s (A04)", async (timeZone, instant, date) => {
+    const f = fixture(); const at = new Date(instant); vi.setSystemTime(at);
+    mocks.roster.mockRejectedValue(new Error("Only the requested date matters here"));
+    await loadYahooPlanningConfirmations({ ...f.args, now: at, query: { ...f.args.query, timeZone } }).catch(() => undefined);
+    expect(mocks.roster).toHaveBeenCalledWith(expect.objectContaining({ resource: { type: "roster", teamKey: "453.l.1.t.1", date } }));
+  });
   it.each([true, false])("applies explicit starting=%s only to participation, preserving conditional ability and unknown stats", async starting => {
     const f = fixture(); f.providerRow.starting_status.is_starting = starting;
     const before = JSON.stringify(f.data), result = await loadYahooPlanningConfirmations(f.args);

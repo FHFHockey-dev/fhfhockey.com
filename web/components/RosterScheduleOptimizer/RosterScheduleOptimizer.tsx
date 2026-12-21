@@ -13,7 +13,7 @@ import { capacityPlanningSnapshot } from "lib/rosterScheduleOptimizer/currentPla
 import { contributionLedger } from "lib/rosterScheduleOptimizer/contributionLedger";
 import { gameForecastPointsReader, hasKnownPointsComparison, injuredOutPointsReader, injuredOutWeek, latestEquivalentActionAt, playerRangeProjections } from "lib/rosterScheduleOptimizer/planning";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
-import { datesBetween, localDate } from "lib/rosterScheduleOptimizer/planningDates";
+import { datesBetween, planningDay, undatedGameCutoff } from "lib/rosterScheduleOptimizer/planningDates";
 import { acquisitionEffectiveAt } from "lib/rosterScheduleOptimizer/planningTimeline";
 import { reconcileIntent } from "lib/rosterScheduleOptimizer/reconciliation";
 import { supplementProviderRules, withoutSupersededWeekEntries, type SupersededKey } from "lib/rosterScheduleOptimizer/providerRules";
@@ -871,7 +871,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
         seasonId: workspace.context.seasonId, asOf: null, limitations: ["The provider roster has not loaded."] } } };
   }, [workspaceReady, workspace, supplemented, viewingSaved, account, manualScenario]);
   // Keep the planning range anchored until context changes or the manager reloads shared inputs.
-  const scheduleToday = useMemo(() => leagueDate(manualScenario?.workspace.context.asOf ?? new Date().toISOString(), workspace.context.timeZone),
+  const scheduleToday = useMemo(() => planningDay(manualScenario?.workspace.context.asOf ?? new Date().toISOString()),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [accountKey, contextKey, workspace.context.timeZone, sharedRefreshToken, manualScenario]);
   // Plan from a later day: the slider narrows only the snapshot planning runs on (its start date), so the workspace
@@ -1101,7 +1101,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url);
   }, [tab, setupTab, weekIndex, workspace.context.startDate]);
   const selectWeek = (index: number) => { const week = matchupWeeks[index]; if (week) edit(current => ({ ...current, context: { ...current.context, startDate: week.startDate, endDate: week.endDate } })); };
-  const today = manualScenario ? scheduleToday : leagueDate(new Date().toISOString(), workspace.context.timeZone);
+  const today = manualScenario ? scheduleToday : planningDay(new Date().toISOString()); // turns at 3:00 a.m. New York time (A04)
   const { startDate: rangeStart, endDate: rangeEnd } = workspace.context;
   // A week picked after it ended (TJ #171 opens on today's week; ‹ can still go back): every game has been played, so
   // the page says so instead of waiting on projections, an Optimize with no day left, or Best Fit schedules.
@@ -2012,10 +2012,10 @@ export function GoalieEvidence({ snapshot, admittedSnapshot, goalieSplit = "mon_
   admittedSnapshot?: PlanningSnapshot | null; goalieSplit?: PlanIntent["goalieSplit"] }) {
   const resolved = admittedSnapshot?.id === snapshot?.id ? admittedSnapshot : snapshot ? capacityPlanningSnapshot(snapshot) : null;
   if (!snapshot || !resolved) return <p>Goalie starts show once the schedule loads.</p>;
-  const today = localDate(snapshot.context.asOf, snapshot.context.timeZone);
+  const undatedCutoff = undatedGameCutoff(snapshot.context.asOf, snapshot.context.timeZone);
   const remainingGames = [...new Map(snapshot.games.filter(game => game.status === "scheduled"
     && game.date >= snapshot.context.startDate && game.date <= snapshot.context.endDate
-    && (Number.isFinite(Date.parse(game.startsAt ?? "")) ? Date.parse(game.startsAt!) > Date.parse(snapshot.context.asOf) : game.date >= today))
+    && (Number.isFinite(Date.parse(game.startsAt ?? "")) ? Date.parse(game.startsAt!) > Date.parse(snapshot.context.asOf) : game.date >= undatedCutoff))
     .map(game => [`${game.id}:${game.teamAbbreviation}`, game])).values()];
   const evidence = (games: PlanningGame[]) => {
     const teams = new Set(games.map(game => game.teamAbbreviation));

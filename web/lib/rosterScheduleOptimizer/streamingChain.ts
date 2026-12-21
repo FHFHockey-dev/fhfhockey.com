@@ -1,4 +1,4 @@
-import { localDate, zonedMidnight } from "./planningDates";
+import { localDate, planningDay, undatedGameCutoff, zonedMidnight } from "./planningDates";
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
 import { expandActiveSlots } from "./slots";
 import { acquisitionEffectiveAt } from "./planningTimeline";
@@ -113,7 +113,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   if (rules.acquisitionTiming === "unknown" || rules.acquisitionCost === null || rules.acquisitionCost <= 0) {
     plan.limitations.push("Streaming chains need acquisition timing and cost. Review Acquisitions."); return plan;
   }
-  const today = localDate(asOf, zone);
+  const today = planningDay(asOf), undatedCutoff = undatedGameCutoff(asOf, zone);
   const dates: string[] = [];
   for (let date = snapshot.context.startDate > today ? snapshot.context.startDate : today; date <= snapshot.context.endDate; date = addDays(date, 1)) dates.push(date);
   const n = dates.length;
@@ -143,7 +143,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   if (budget < 1) { plan.limitations.push("No adds remain this period; hold the roster."); return plan; }
 
   const claimable = (game: PlanningGame, effectiveAt: string) => game.startsAt ? time(effectiveAt) <= time(game.startsAt) : time(effectiveAt) < time(zonedMidnight(game.date, zone));
-  const open = (game: PlanningGame) => game.status === "scheduled" && (game.startsAt ? time(game.startsAt) >= time(asOf) : game.date > today);
+  const open = (game: PlanningGame) => game.status === "scheduled" && (game.startsAt ? time(game.startsAt) >= time(asOf) : game.date > undatedCutoff);
   const gameOn = new Map<string, PlanningGame>();
   for (const game of snapshot.games) if (open(game)) gameOn.set(`${game.teamAbbreviation}:${game.date}`, game);
   const elig = (player: PlanningPlayer): Elig => { const value = normalizeEligibility(player.eligiblePositions); return { ...value, key: value.positions.join(",") }; };

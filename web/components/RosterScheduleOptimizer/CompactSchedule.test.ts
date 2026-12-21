@@ -25,6 +25,12 @@ const snapshot = {
 const groups = (date: string) => compactGroups({ snapshot, roster: snapshot.roster, rules, players, assignments: [], intent: {} as PlanIntent, date, ready: true });
 
 describe("compactGroups on elapsed days", () => {
+  it("counts last night as elapsed only from 3:00 a.m. New York time, even in a Chicago league (A04)", () => {
+    const at = (asOf: string) => recordedPastLineup({ ...snapshot, context: { ...snapshot.context, asOf } }, "2026-10-20")?.date ?? null;
+    expect(at("2026-10-21T05:30:00Z")).toBeNull(); // 12:30 a.m. in Chicago, 1:30 a.m. in New York
+    expect(at("2026-10-21T06:59:59Z")).toBeNull();
+    expect(at("2026-10-21T07:00:00Z")).toBe("2026-10-20");
+  });
   it("shows the lineup Yahoo recorded, not planner assignments", () => {
     expect(groups("2026-10-20").map(group => [group.position, group.rows.map(row => [row.playerId ?? null, row.assigned, row.status])])).toEqual([
       ["C", [["p1", true, "Fantasy assigned"]]],

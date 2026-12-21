@@ -7,7 +7,7 @@ import { INFERRED_ACQUISITION_TIMING_KEY, INFERRED_ACQUISITION_TIMING_SOURCE, IN
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
 import { GOALIE_RECENT_COLUMNS, SKATER_RECENT_COLUMNS } from "lib/rosterScheduleOptimizer/recentForm";
 import { normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
-import { nextLocalMidnight, zonedMidnight } from "lib/rosterScheduleOptimizer/planningDates";
+import { nextLocalMidnight, planningDay, slateDay, zonedMidnight } from "lib/rosterScheduleOptimizer/planningDates";
 import type { AcquisitionEvidence, LeagueRules, PastLineup, PlanningData, PlanningGame, PlanningPlayer, PlanningSnapshot, ProviderCapabilities, RosterEntry, ScoringCategory, StatLine } from "lib/rosterScheduleOptimizer/planningTypes";
 import { assertYahooLeagueGameContext, resolveYahooGameContext } from "./gameContext";
 import { parseYahooBoardSettings, YAHOO_STAT_KEY_BY_ID, YahooLiveDraftError } from "./liveDraft";
@@ -439,8 +439,9 @@ export async function loadYahooPlanningSnapshot(args: {
   const providerTimeZone = text(yahooValue(settingsResponse.payload, "time_zone"));
   const timeZone = providerTimeZone ?? args.timeZone ?? "UTC";
   try { new Intl.DateTimeFormat("en", { timeZone }).format(now); } catch { throw new YahooLiveDraftError("Choose a valid league time zone.", 400, "invalid_time_zone"); }
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-  // Elapsed days of the selected matchup (league-local), read as Yahoo recorded them; a combined matchup has at most 13.
+  // The roster date is RSO's day (A04): until 3:00 a.m. New York time last night's roster and locks are still today's.
+  const today = planningDay(now.toISOString());
+  // Elapsed days of the selected matchup, read as Yahoo recorded them; a combined matchup has at most 13.
   const pastDates: string[] = [];
   for (let time = Date.parse(`${query.startDate}T12:00:00Z`); pastDates.length < 13; time += 86400000) {
     const day = new Date(time).toISOString().slice(0, 10);
@@ -646,13 +647,14 @@ export async function loadYahooPlanningSnapshot(args: {
     // A named identity gap (ticket 2a) keeps any slot Yahoo has locked for him, so no one else is planned into it.
     const player = resolve(row) ?? data.players.find(entry => entry.identityGap && entry.id === `yahoo-identity-gap:${row.player_key}`);
     if (!player) continue;
-    const game = data.games.find(entry => entry.date === today && entry.teamAbbreviation === player.teamAbbreviation);
+    // The game of today's slate, which in a zone ahead of New York can carry the league's next date; its lock keeps that date.
+    const game = data.games.find(entry => entry.teamAbbreviation === player.teamAbbreviation && slateDay(entry) === today);
     const started = game && (game.startsAt === null || Date.parse(game.startsAt) <= now.getTime());
     if (yahooPlanningEditable(rosterPayload.is_editable, row.is_editable, fresh, Boolean(started), daily)) continue;
     const selected = positions.get(player.id)?.toUpperCase();
     const slot = slots.find(entry => entry.type === selected && !usedSlots.has(entry.id));
     if (slot) usedSlots.add(slot.id);
-    lockedAssignments.push({ date: today, playerId: player.id, slotId: slot?.id ?? null });
+    lockedAssignments.push({ date: game?.date ?? today, playerId: player.id, slotId: slot?.id ?? null });
   }
   const pastLineups: YahooPastLineup[] = [];
   for (const { date, rows } of await pastRosterReads) {

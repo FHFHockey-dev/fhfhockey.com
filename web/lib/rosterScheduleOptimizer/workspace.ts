@@ -1,7 +1,7 @@
 import type { LeagueRules, PlanIntent, PlanningContext, PlanningData, PlanningPlayer, PlanningSnapshot, PlanningWorkspace, ProviderCapabilities, RevisionProposal } from "./planningTypes";
 import { saveWorkspaceSchema, snapshotSchema, workspaceSchema, WORKSPACE_SAVE_BYTE_BUDGET, WORKSPACE_SAVE_UNPACKED_BYTE_BUDGET } from "lib/in-season/workspaceSchema";
 import { jsonUtf8Bytes, packPlanningSnapshots } from "lib/rosterScheduleData/bridgeForecastWire";
-import { localDate, nextLocalMidnight, zonedMidnight } from "./planningDates";
+import { localDate, nextLocalMidnight, planningDay, slateDay, zonedMidnight } from "./planningDates";
 
 export const WORKSPACE_KEY = "fhfh:rso:workspace:v1";
 export const WORKSPACE_HISTORY_LIMIT = 20;
@@ -19,8 +19,8 @@ export function prepareAccountWorkspaceSave(input: AccountWorkspaceSave): { body
   const { snapshot } = input;
   if (snapshot) {
     // A private Yahoo read can reprice every goalie in a team-game with a mark, but only for today's games.
-    const date = localDate(snapshot.context.asOf, snapshot.context.timeZone);
-    const todayGames = new Set(snapshot.games.filter(game => game.date === date).map(game => game.id));
+    const date = planningDay(snapshot.context.asOf);
+    const todayGames = new Set(snapshot.games.filter(game => slateDay(game) === date).map(game => game.id));
     const goalies = new Set(snapshot.players.filter(player => player.playerClass === "goalie").map(player => player.id));
     const forecasts = snapshot.context.provider === "yahoo" ? snapshot.forecasts.filter(row =>
       todayGames.has(row.gameId) && goalies.has(row.playerId)
@@ -185,8 +185,11 @@ export async function acquirePreservationWriter(locks: LockManager | undefined):
   });
 }
 
-export function currentPlanningRange(now: Date, timeZone: string, period?: { startDate: string | null; endDate: string | null }) {
-  const today = localDate(now.toISOString(), timeZone);
+/** The week RSO is on. The day turns at 3:00 a.m. New York time in every league (`planningDay`), so the Mon–Sun week resets
+ * at Monday 3:00 a.m. there and the league's zone does not move it. A provider matchup that holds that day keeps its own
+ * dates: it is entered at 3:00 a.m. on its first day and left at 3:00 a.m. after its last, never re-dated or split. */
+export function currentPlanningRange(now: Date, _timeZone: string, period?: { startDate: string | null; endDate: string | null }) {
+  const today = planningDay(now.toISOString());
   const valid = (date: string | null): date is string => Boolean(date && /^\d{4}-\d{2}-\d{2}$/.test(date)
     && Number.isFinite(Date.parse(`${date}T12:00:00Z`)) && new Date(`${date}T12:00:00Z`).toISOString().slice(0, 10) === date);
   if (period && valid(period.startDate) && valid(period.endDate) && period.startDate <= today && today <= period.endDate)
@@ -196,10 +199,11 @@ export function currentPlanningRange(now: Date, timeZone: string, period?: { sta
   return { startDate: new Date(monday).toISOString().slice(0, 10), endDate: new Date(monday + 6 * 86400000).toISOString().slice(0, 10), source: "calendar" as const };
 }
 
-/** A range whose last day is before today in the league's zone: every game in it has been played, so nothing is left to
+/** A range whose last day is before RSO's day (it turns at 3:00 a.m. New York time): every game in it has been played, so nothing is left to
  * plan. A zone that cannot be read is not called ended. */
 export function planningRangeEnded(context: Pick<PlanningContext, "endDate" | "timeZone">, now: Date) {
-  try { return context.endDate < localDate(now.toISOString(), context.timeZone); } catch { return false; }
+  try { new Intl.DateTimeFormat("en", { timeZone: context.timeZone }); } catch { return false; }
+  return context.endDate < planningDay(now.toISOString());
 }
 
 /** TJ #171 (2026-12-17): RSO opens on the current week. The roster and league settings come along; what belongs to
@@ -291,7 +295,7 @@ export function currentProviderPeriod(snapshot: PlanningSnapshot | null, context
 
 export function defaultContext(now = new Date(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"): PlanningContext {
   const range = currentPlanningRange(now, timeZone);
-  const today = localDate(now.toISOString(), timeZone);
+  const today = planningDay(now.toISOString());
   const year = Number(today.slice(0, 4)) - (Number(today.slice(5, 7)) < 8 ? 1 : 0);
   return { provider: "manual", seasonId: year * 10000 + year + 1, leagueId: "manual", teamId: "manual", startDate: range.startDate, endDate: range.endDate, timeZone, asOf: now.toISOString() };
 }

@@ -34,6 +34,13 @@ describe("Yahoo goalie starting status", () => {
     expect(find(result, "g1", "2")).toBe(forecasts[3]);
   });
 
+  it("matches the mark to tonight's slate in a league ahead of New York, where the game carries the next date (A04)", () => {
+    // 7 p.m. ET Monday is 1 a.m. Tuesday in Paris: Yahoo's roster date is Monday, the league's game date Tuesday.
+    const paris = games.map(game => game.id === "1" ? { ...game, date: "2026-10-20" } : game);
+    const result = applyProviderGoalieStarts(forecasts, { marked: [goalie("g1", mark(true))], catalog, games: paris, bridgeRevisionIds: new Set(["bridge:r1"]), now });
+    expect(find(result, "g1")).toMatchObject({ startProbability: 1, confirmedStart: true });
+  });
+
   it("gives a Not Starting goalie 0 and rescales his teammates to a full start", () => {
     const result = apply(forecasts, [goalie("g2", mark(false))]);
     expect(find(result, "g2")).toMatchObject({ startProbability: 0, confirmedStart: false, stats: { SAVES_GOALIE: 0 } });

@@ -1,3 +1,4 @@
+import { slateDay } from "./planningDates";
 import type { GameForecast, PlanningGame, PlanningPlayer, ProviderStartingStatus } from "./planningTypes";
 
 const round = (value: number) => Math.round(value * 10000) / 10000;
@@ -26,7 +27,7 @@ export function applyProviderGoalieStarts(forecasts: GameForecast[], args: {
   for (const player of args.marked) {
     const status = player.startingStatus;
     if (!status || player.playerClass !== "goalie" || !player.nhlTeamId) continue;
-    const game = args.games.find(row => row.date === status.date && row.teamAbbreviation === player.teamAbbreviation);
+    const game = args.games.find(row => slateDay(row) === status.date && row.teamAbbreviation === player.teamAbbreviation);
     if (!game || game.status !== "scheduled" || !game.startsAt || Date.parse(game.startsAt) <= args.now) continue;
     const key = `${game.id}:${player.nhlTeamId}`;
     marks.set(key, [...(marks.get(key) ?? []), { player, status }]);

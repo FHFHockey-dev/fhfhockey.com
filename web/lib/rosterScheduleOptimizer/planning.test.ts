@@ -2020,6 +2020,47 @@ describe("games already under way", () => {
     expect(live.activeGames).toBe(live.assignments.filter(row => row.date !== "2026-10-05").length);
   });
 
+  it.each(["UTC", "America/New_York", "America/Los_Angeles"])("keeps last night's locked slots until 3:00 a.m. New York time in a %s league, then lets the day go (A04)", zone => {
+    const lock = [{ date: "2026-10-05", playerId: "a", slotId: "C#1" }, { date: "2026-10-05", playerId: "b", slotId: null }];
+    const at = (asOf: string) => {
+      const data = underway(asOf, lock);
+      data.context.timeZone = zone;
+      data.evidence.schedule = { ...data.evidence.schedule!, asOf };
+      data.games = data.games.map(game => game.date === "2026-10-05" ? { ...game, status: "final" as const } : game);
+      return evaluatePlan(data, intent, "agp", [], false);
+    };
+    for (const asOf of ["2026-10-06T03:59:00Z", "2026-10-06T05:30:00Z", "2026-10-06T06:59:59Z"]) {
+      expect(today(at(asOf)), asOf).toContain("a@C#1:locked");
+      expect(at(asOf).legal, asOf).toBe(true);
+    }
+    expect(today(at("2026-10-06T07:00:00Z"))).toEqual([]);
+  });
+  it("locks each player at his own puck drop to the second, whatever the planning day says (A04)", () => {
+    // A 1:15 a.m. ET start is dated Tuesday while Monday is still the planning day: only the start instant decides.
+    const start = "2026-10-06T05:15:00Z";
+    const at = (asOf: string, startsAt: string, date: string) => {
+      const data = underway(asOf);
+      data.context.timeZone = "America/New_York";
+      data.evidence.schedule = { ...data.evidence.schedule!, asOf };
+      data.games = data.games.filter(game => game.id === "A0").map(game => ({ ...game, date, startsAt, status: "scheduled" as const }));
+      return evaluatePlan(data, intent, "agp", [], false).activeGames;
+    };
+    expect(at("2026-10-06T05:14:59Z", start, "2026-10-06")).toBe(1);
+    expect(at("2026-10-06T05:15:00Z", start, "2026-10-06")).toBe(0);
+    // The turn itself opens and closes nothing: a 7 p.m. ET game is still ahead on both sides of 3:00 a.m.
+    for (const asOf of ["2026-10-06T06:59:59Z", "2026-10-06T07:00:00Z"]) expect(at(asOf, "2026-10-06T23:00:00Z", "2026-10-06"), asOf).toBe(1);
+  });
+  it("keeps the started lock on the league's own game date in a zone ahead of New York (A04)", () => {
+    // 8 p.m. ET Monday is 2 a.m. Tuesday in Paris: the game carries Tuesday's date there and Monday is the planning day.
+    const data = underway("2026-10-06T00:30:00Z", [{ date: "2026-10-06", playerId: "a", slotId: "C#1" }]);
+    data.context.timeZone = "Europe/Paris";
+    data.games = data.games.filter(game => game.id === "A0" || game.id === "B0").map(game => ({ ...game, date: "2026-10-06",
+      startsAt: game.id === "A0" ? "2026-10-06T00:00:00Z" : "2026-10-06T02:00:00Z", status: game.id === "A0" ? "live" as const : "scheduled" as const }));
+    const rows = evaluatePlan(data, intent, "agp", [], false).assignments;
+    expect(rows).toContainEqual(expect.objectContaining({ playerId: "a", date: "2026-10-06", slotId: "C#1", locked: true }));
+    expect(rows.some(row => row.playerId === "b" && row.slotId === "C#1")).toBe(false);
+  });
+
   describe("injured started-game locks", () => {
     function injured(status: string, locks: PlanningSnapshot["lockedAssignments"] = []) {
       const data = underway(undefined, locks);

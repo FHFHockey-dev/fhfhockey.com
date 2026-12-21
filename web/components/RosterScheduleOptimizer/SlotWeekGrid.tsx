@@ -5,6 +5,7 @@ import { canEligibilityOccupySlot, normalizeEligibility } from "lib/rosterSchedu
 import type { ActiveSlotInstance } from "lib/rosterScheduleOptimizer/types";
 import type { GameForecastPoints, InjuredOutValue } from "lib/rosterScheduleOptimizer/planning";
 import type { GameForecast, PastLineup, PlanningAssignment, PlanningGame, PlanningPlayer, RosterEntry } from "lib/rosterScheduleOptimizer/planningTypes";
+import { slateDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { providerStartNote } from "lib/rosterScheduleOptimizer/providerGoalieStarts";
 import { injuryDisplay, notCountedText } from "lib/rosterScheduleOptimizer/retention";
 import InfoTooltip from "./InfoTooltip";
@@ -65,7 +66,7 @@ function NotCountedPoints({ player, value }: { player: PlanningPlayer; value: In
 }
 
 
-/** Yahoo's goalie mark for this date, and whether it set that game's start chance. */
+/** Yahoo's goalie mark for this slate date, and whether it set that game's start chance. */
 function yahooStartMark(player: PlanningPlayer, date: string, forecast: GameForecast | undefined) {
   const status = player.playerClass === "goalie" && player.startingStatus?.date === date ? player.startingStatus : null;
   if (!status) return null;
@@ -212,7 +213,7 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
     if (!player) return <td key={date} role="cell" {...columnAttrs(date)}><span className={styles.empty}>Empty</span></td>;
     const game = gameFor(player, date, assignment?.gameId);
     const forecast = game ? forecastAt.get(`${player.id}|${game.id}`) : undefined;
-    let mark: { glyph: string; text: string; out?: boolean } | null = yahooStartMark(player, date, forecast);
+    let mark: { glyph: string; text: string; out?: boolean } | null = yahooStartMark(player, game ? slateDay(game) : date, forecast);
     if (!mark && slot.type === "G" && forecast) {
       if (forecast.confirmedStart) mark = { glyph: "✓", text: "Confirmed starter" };
       else if ((forecast.startProbability ?? 0) >= 0.5) mark = { glyph: "~", text: `Likely starter (${Math.round((forecast.startProbability ?? 0) * 100)}%)` };
@@ -247,7 +248,7 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
     const futureGame = game?.status === "scheduled" && !pastByDate.has(date);
     const value = futureGame && out ? injuredFor?.(player.id, game.id) : null;
     const points = futureGame && !out ? pointsFor?.(player.id, game.id) : null;
-    const mark = game && yahooStartMark(player, date, forecastAt.get(`${player.id}|${game.id}`));
+    const mark = game && yahooStartMark(player, slateDay(game), forecastAt.get(`${player.id}|${game.id}`));
     const label = `${player.name}, ${position}, ${game ? "has a game" : "no game"}, ${date}${value ? `, ${notCountedText(player, value)}` : ""}`;
     return <td key={date} role="cell" {...columnAttrs(date)}>
       {wrap(player.id, label, <>

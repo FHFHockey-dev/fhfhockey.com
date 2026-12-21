@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PlanningData, PlanningPlayer } from "lib/rosterScheduleOptimizer/planningTypes";
+import { planningDay, slateDay } from "lib/rosterScheduleOptimizer/planningDates";
 import type { PlanningDataQuery } from "lib/rosterScheduleData/planning";
 import { applyProviderGoalieStarts } from "lib/rosterScheduleOptimizer/providerGoalieStarts";
 import { assertYahooLeagueGameContext, resolveYahooGameContext } from "./gameContext";
@@ -40,7 +41,7 @@ export async function loadYahooPlanningConfirmations(args: {
   const context = await resolveYahooGameContext(db);
   assertYahooLeagueGameContext(league.external_league_key, context);
   if (context.targetSeasonId !== query.seasonId) throw unavailable();
-  const date = new Intl.DateTimeFormat("en-CA", { timeZone: query.timeZone ?? "UTC" }).format(now);
+  const date = planningDay(now.toISOString()); // the roster date RSO is on (A04), as the snapshot reads it
   if (date < query.startDate || date > query.endDate) return { data, expiresAt: null };
   // RSO Yahoo diet (flag RSO_YAHOO_DIET): share the snapshot's current today-roster read, and skip Yahoo when a
   // recent read shows no rostered goalie whose team plays today (absent marks stay unknown, as when Yahoo omits them).
@@ -50,7 +51,7 @@ export async function loadYahooPlanningConfirmations(args: {
   const rosterKey = cacheKey(userId, account ?? "", team.external_team_key, date);
   if (account) {
     const recent = todayRosterCache.get(rosterKey, GOALIE_SKIP_WINDOW_MS, Date.now());
-    const playing = new Set(data.games.filter(game => game.date === date).map(game => game.teamAbbreviation));
+    const playing = new Set(data.games.filter(game => slateDay(game) === date).map(game => game.teamAbbreviation));
     let recentRows: Record<string, any>[] | null = null;
     try { recentRows = recent ? yahooPlanningPlayers(recent.value.payload) : null; } catch { recentRows = null; }
     if (recentRows && !recentRows.some(row => isGoalieRow(row) && playing.has(teamAbbreviation(row.editorial_team_abbr))))
@@ -91,7 +92,7 @@ export async function loadYahooPlanningConfirmations(args: {
     for (const row of rows) {
       const id = identities.get(String(row.player_key)), catalog = id === undefined ? [] : data.players.filter(player => player.id === id);
       const player = catalog.length === 1 ? catalog[0] : undefined, status = yahooStartingStatus(row, date, response.transport.responseDate);
-      const games = player && data.games.filter(game => game.date === date && game.teamAbbreviation === player.teamAbbreviation);
+      const games = player && data.games.filter(game => slateDay(game) === date && game.teamAbbreviation === player.teamAbbreviation);
       if (!player || player.playerClass !== "goalie" || !status || teamAbbreviation(row.editorial_team_abbr) !== player.teamAbbreviation || games?.length !== 1) continue;
       verifiedMarks.push({ ...player, startingStatus: status });
     }
@@ -120,7 +121,7 @@ export async function loadYahooPlanningConfirmations(args: {
     const catalog = data.players.filter(player => player.nhlId === nhlId);
     const player = catalog.length === 1 ? catalog[0] : undefined;
     const status = yahooStartingStatus(row, date, response.transport.responseDate);
-    const games = player && data.games.filter(game => game.date === date && game.teamAbbreviation === player.teamAbbreviation);
+    const games = player && data.games.filter(game => slateDay(game) === date && game.teamAbbreviation === player.teamAbbreviation);
     if (!player || nhlId === null || byNhl.get(nhlId)?.size !== 1 || player.playerClass !== "goalie" || !status
       || teamAbbreviation(row.editorial_team_abbr) !== player.teamAbbreviation || games?.length !== 1) continue;
     marked.push({ ...player, startingStatus: status });

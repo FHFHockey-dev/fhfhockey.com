@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { localDate } from "lib/rosterScheduleOptimizer/planningDates";
 import { evaluatePlan } from "lib/rosterScheduleOptimizer/planning";
 import { acquisitionEffectiveAt } from "lib/rosterScheduleOptimizer/planningTimeline";
 import { supplementProviderRules } from "lib/rosterScheduleOptimizer/providerRules";
@@ -323,6 +324,48 @@ describe("Yahoo snapshot evidence", () => {
       expect(result.snapshot.acquisitionEvidence?.remaining).toBeNull();
       expect(network).not.toHaveBeenCalled();
     } finally { network.mockRestore(); }
+  });
+  it.each([
+    ["11:59 p.m. ET", "2026-10-06T03:59:00Z", "2026-10-05", ["2026-10-04"], "C#1"],
+    ["12:30 a.m. ET", "2026-10-06T04:30:00Z", "2026-10-05", ["2026-10-04"], "C#1"],
+    ["2:59 a.m. ET", "2026-10-06T06:59:59Z", "2026-10-05", ["2026-10-04"], "C#1"],
+    ["3:00 a.m. ET", "2026-10-06T07:00:00Z", "2026-10-06", ["2026-10-04", "2026-10-05"], null],
+    // 8:30 p.m. ET Monday in Paris: Yahoo's roster date is Monday, and the lock keeps the league's own date for that game.
+    ["8:30 p.m. ET in a Paris league", "2026-10-06T00:30:00Z", "2026-10-05", ["2026-10-04"], "C#1", "Europe/Paris", "2026-10-06"],
+  ] as Array<[string, string, string, string[], string | null, string?, string?]>)("reads the planning day's roster and locks at %s (A04)", async (_label, instant, day, elapsed, lockedSlot, zone = "America/New_York", lockDate = day) => {
+    const db = { from(table: string) {
+      const query = {
+        select() { return query; }, order() { return query; }, eq() { return query; },
+        async maybeSingle() { return { data: table === "external_teams"
+          ? { id: "team-turn", team_metadata: { is_owned: true }, connected_account_id: `account-${instant}`, external_league_id: "league-a", external_team_key: "453.l.1.t.1" }
+          : { id: "league-a", connected_account_id: `account-${instant}`, external_league_key: "453.l.1" }, error: null }; },
+        async range() { return { data: [{ nhl_player_id: 1, yahoo_player_id: 1 }], error: null }; },
+      };
+      return query;
+    } };
+    const now = new Date(instant), transport = { responseDate: now.toISOString(), ageSeconds: 0 };
+    // Monday's 7 p.m. ET game has started; Tuesday's has not at any of these instants.
+    const games = [["mon", "2026-10-05T23:00:00Z"], ["tue", "2026-10-06T23:00:00Z"]].map(([id, startsAt]) =>
+      ({ id, date: localDate(startsAt, zone), startsAt, teamAbbreviation: "TOR", opponent: "MTL", home: true, status: Date.parse(startsAt) <= now.getTime() ? "live" : "scheduled" }));
+    mocks.planningData.mockResolvedValue({ players: [{ id: "player-1", nhlId: 1, name: "Player 1", teamAbbreviation: "TOR", eligiblePositions: ["C"],
+      eligibilityVerified: false, playerClass: "skater", availability: "unknown", ownership: null, canDrop: null, holdValue: null, reserveEligibility: [] }],
+      games, forecasts: [], evidence: {} });
+    mocks.settings.mockReturnValue({ rosterType: "date", rosterConfig: { C: 1 }, scoringTypeRecognized: true, unsupportedStatIds: [],
+      unsupportedRosterSlots: [], leagueType: "points", scoringCategories: {}, categoryWeights: {}, minimumGoalieStarts: null });
+    mocks.draftResource.mockResolvedValue({ payload: { league_key: "453.l.1", time_zone: zone }, transport });
+    mocks.boardResource.mockReset();
+    mocks.boardResource.mockImplementation(async ({ resource }: any) => {
+      if (resource.type !== "roster") throw new Error("Synthetic optional read unavailable");
+      return { payload: { team_key: "453.l.1.t.1", is_owned_by_current_login: "1", roster: { date: resource.date, coverage_type: "date", is_editable: "1",
+        players: { count: 1, 0: { player: [{ player_key: "453.p.1" }, { selected_position: { position: "C" } }, { eligible_positions: { position: "C" } }, { is_editable: "1" }] } } } }, transport };
+    });
+    mocks.planningResource.mockRejectedValue(new Error("Synthetic optional read unavailable"));
+    const actual = await vi.importActual<typeof import("./rosterPlanning")>("./rosterPlanning");
+    const { snapshot } = await actual.loadYahooPlanningSnapshot({ db: db as any, userId: "owner-a", teamId: "team-turn", startDate: "2026-10-04", endDate: "2026-10-11", now });
+    const asked = mocks.boardResource.mock.calls.map(([args]: any) => args.resource).filter((resource: any) => resource.type === "roster").map((resource: any) => resource.date);
+    expect([...asked].sort()).toEqual([...elapsed, day].sort());
+    expect(snapshot.pastLineups?.map(row => row.date)).toEqual(elapsed);
+    expect(snapshot.lockedAssignments).toEqual(lockedSlot ? [{ date: lockDate, playerId: "player-1", slotId: lockedSlot }] : []);
   });
   it.each([false, true])("reads nested roster collections and infers acquisition timing from the weekly deadline (empty: %s)", async (empty) => {
     const mappingRanges: Array<[number, number]> = [];

@@ -1497,17 +1497,17 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(await screen.findByText("Forecasts from Oct 9; today's update is held.")).toBeTruthy();
     expect(screen.queryByText(/^Shared schedule:/)).toBeNull();
   });
-  // Brief 2 (forge-held-edition): the plan period RSO opens on and the note agree at the Monday 00:00–03:00 ET edge.
-  it.each([
-    { zone: "America/New_York", range: ["2026-12-21", "2026-12-27"], note: "Forecasts from Dec 19; today's update is held." },
-    // A Pacific league is still on Sunday's week at 00:30 ET Monday, so Monday's hold is outside its plan.
-    { zone: "America/Los_Angeles", range: ["2026-12-14", "2026-12-20"], note: null },
-  ])("names a held Monday at 00:30 ET in a production build only when the plan has reached Monday ($zone)", async ({ zone, range, note }) => {
+  // The plan period RSO opens on and the note agree on both sides of Monday's 3:00 a.m. ET reset (A04), in any league zone.
+  it.each(["America/New_York", "America/Los_Angeles"].flatMap(zone => [
+    // At 00:30 ET Monday every league is still on Sunday's week, so Monday's hold is outside its plan.
+    { zone, instant: "2026-12-21T05:30:00Z", range: ["2026-12-14", "2026-12-20"], note: null },
+    { zone, instant: "2026-12-21T08:00:00Z", range: ["2026-12-21", "2026-12-27"], note: "Forecasts from Dec 19; today's update is held." },
+  ]))("names a held Monday in a production build only once the plan has reached Monday ($zone at $instant)", async ({ zone, instant, range, note }) => {
     vi.stubEnv("NODE_ENV", "production");
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-12-21T05:30:00Z"));
+    vi.setSystemTime(new Date(instant));
     const workspace = defaultWorkspace();
-    // Stored on the week RSO computes for this zone at this instant (a restore across the week change is a separate path).
+    // Stored on the week RSO computes at this instant (a restore across the week change is a separate path).
     workspace.context = { ...workspace.context, startDate: range[0], endDate: range[1], timeZone: zone };
     window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
     vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: {
@@ -1518,7 +1518,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     } }) })));
     render(<RosterScheduleOptimizer />);
     await screen.findAllByText(/./);
-    // RSO reads the plan period it computed for the league zone at that instant.
+    // RSO reads the plan period it computed at that instant.
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.map(call => String(call[0])))
       .toContainEqual(expect.stringContaining(`/data?seasonId=20262027&startDate=${range[0]}&endDate=${range[1]}&`)));
     if (note) expect(await screen.findByText(note)).toBeTruthy();
@@ -4665,9 +4665,14 @@ describe("owner plan preservation", () => {
 
 
 describe("current-week date controls", () => {
-  function setup(saved = false) {
+  function setup(saved = false, zone?: string) {
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-19T02:00:00Z"));
     vi.stubGlobal("fetch", fetchMock);
+    if (zone) {
+      const workspace = defaultWorkspace();
+      workspace.context = { ...workspace.context, startDate: "2026-10-12", endDate: "2026-10-18", timeZone: zone };
+      writeWorkspace(window.localStorage, workspace, [], authState.user?.id ?? null);
+    }
     if (saved) {
       const workspace = defaultWorkspace();
       workspace.context = { ...workspace.context, startDate: "2026-10-09", endDate: "2026-10-22", timeZone: "America/New_York" };
@@ -4678,14 +4683,39 @@ describe("current-week date controls", () => {
     return render(<RosterScheduleOptimizer />);
   }
   const input = (name: string) => screen.getByLabelText(name, { exact: true }) as HTMLInputElement;
-  it("starts with local current Mon–Sun and rederives a fresh range when the manager changes timezone", async () => {
+  it("resets the week at Monday 3:00 a.m. New York time, and a time-zone change never moves it (A04)", async () => {
     setup(); await waitFor(() => expect(planningTimeText()).toBeTruthy());
-    // 05:00Z is late Sunday in Pacific and early Monday in Eastern, so the two listed zones land in different weeks.
+    // Each step uses a zone not used before: going back to one restores its own draft, which keeps its own dates.
+    // 05:00Z is 1:00 a.m. Monday in New York, midnight in Chicago and 11 p.m. Sunday in Denver: all are on Sunday's week.
     vi.setSystemTime(new Date("2026-10-19T05:00:00Z"));
-    fireEvent.change(input("League time zone"), { target: { value: "America/Los_Angeles" } });
-    expect(input("From").value).toBe("2026-10-12"); expect(input("Through").value).toBe("2026-10-18");
-    fireEvent.change(input("League time zone"), { target: { value: "America/New_York" } });
-    expect(input("From").value).toBe("2026-10-19"); expect(input("Through").value).toBe("2026-10-25");
+    for (const zone of ["America/Chicago", "America/Denver"]) {
+      fireEvent.change(input("League time zone"), { target: { value: zone } });
+      expect(input("From").value, zone).toBe("2026-10-12"); expect(input("Through").value, zone).toBe("2026-10-18");
+    }
+    // 07:00Z is 3:00 a.m. in New York, midnight in Los Angeles and 9 p.m. Sunday in Honolulu: all move together.
+    vi.setSystemTime(new Date("2026-10-19T07:00:00Z"));
+    for (const zone of ["America/Los_Angeles", "Pacific/Honolulu"]) {
+      fireEvent.change(input("League time zone"), { target: { value: zone } });
+      expect(input("From").value, zone).toBe("2026-10-19"); expect(input("Through").value, zone).toBe("2026-10-25");
+    }
+  });
+  it.each([["2026-10-19T06:59:59Z", "2026-10-12", "2026-10-18", true], ["2026-10-19T07:00:00Z", "2026-10-19", "2026-10-25", false]] as const)(
+    "restores last week's draft at %s on %s–%s, keeping its as-of either way (A04)", async (instant, from, through, sameWeek) => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(instant));
+    vi.stubGlobal("fetch", fetchMock);
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, startDate: "2026-10-12", endDate: "2026-10-18", timeZone: "America/New_York", asOf: "2026-10-18T20:00:00.000Z" };
+    // Sunday's late game: the move belongs to last week and stays with it until the reset.
+    workspace.intent.steps = [{ id: "sunday", type: "add", playerId: "fhfh:2", at: "2026-10-18T21:00:00.000Z", effectiveAt: "2026-10-18T21:00:00.000Z", conditional: false, dependsOn: [] }];
+    writeWorkspace(window.localStorage, workspace, [], null);
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(input("From").value).toBe(from)); expect(input("Through").value).toBe(through);
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).context.startDate).toBe(from));
+    const saved = JSON.parse(window.localStorage.getItem(activeKey())!);
+    expect(saved.context.asOf).toBe("2026-10-18T20:00:00.000Z");
+    expect(saved.intent.steps.map((step: PlanStep) => step.id)).toEqual(sameWeek ? ["sunday"] : []);
+    if (sameWeek) { expect(screen.queryByText(/This week is over/)).toBeNull(); expect(screen.queryByText(/were cleared; adds reset Monday/)).toBeNull(); }
+    else expect(await screen.findByText(/^Planned moves for Oct 12–18 were cleared; adds reset Monday\./)).toBeTruthy();
   });
   it("opens a wider saved range on the current week and preserves manager intent (TJ #171)", async () => {
     setup(true);
@@ -4745,7 +4775,9 @@ describe("current-week date controls", () => {
     else expect(screen.queryByText(/were cleared; adds reset Monday/)).toBeNull();
   });
   it("says a past week picked by hand is over instead of loading, ranking or optimizing it, and goes back to the current week", async () => {
-    setup(); await waitFor(() => expect(planningTimeText()).toBeTruthy());
+    // The league zone is the fixture's, never the machine's: this must read the same under TZ=UTC and New York.
+    setup(false, "America/New_York"); await waitFor(() => expect(planningTimeText()).toBeTruthy());
+    expect((screen.getByLabelText("League time zone") as HTMLSelectElement).value).toBe("America/New_York");
     expect(screen.queryByText(/This week is over/)).toBeNull();
     fireEvent.change(input("From"), { target: { value: "2026-10-05" } });
     fireEvent.change(input("Through"), { target: { value: "2026-10-11" } });

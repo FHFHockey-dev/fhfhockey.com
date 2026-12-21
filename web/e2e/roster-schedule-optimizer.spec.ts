@@ -356,14 +356,14 @@ for (const { candidateShots, candidateLock, label } of [
   { candidateShots: 7, candidateLock: false, label: "gains" },
   { candidateShots: 2, candidateLock: true, label: "unavailable baseline" },
 ]) test(`fixture category ${label} use only startable post-acquisition games on desktop and mobile`, async ({ page }, testInfo) => {
-  await setPlanningTime(page, new Date("2026-10-05T00:00:00Z"));
+  await setPlanningTime(page, new Date("2026-10-05T12:00:00Z"));
   const players = [fixturePlayer(1, "Alpha Center", "CAR"), fixturePlayer(2, "Drop Center", "BOS"), fixturePlayer(3, "Candidate Center", "NJD")];
   const rules: LeagueRules = { ...fixtureRules, rosterSlots: { C: 1, BN: 1 }, acquisitionTiming: "next_day",
     periods: [{ id: "Before reset", start: `${date(5)}T00:00:00Z`, end: `${date(6)}T00:00:00Z`, remaining: 1, source: "manager" },
       { id: "After reset", start: `${date(6)}T00:00:00Z`, end: `${date(8)}T00:00:00Z`, remaining: 0, source: "manager" }],
     scoring: { mode: "categories", weights: {}, categories: [{ key: "GOALS", direction: "higher" }, { key: "SHOTS", direction: "higher" }] } };
   const workspace = fixtureWorkspace(players, rules);
-  workspace.context.asOf = `${date(5)}T00:00:00Z`;
+  workspace.context.asOf = `${date(5)}T12:00:00Z`;
   workspace.roster.push({ playerId: players[1].id, position: "bench" });
   workspace.realized = { GOALS: 0, SHOTS: 0 };
   workspace.opponent = { roster: [], realized: { GOALS: 2.5, SHOTS: 10 }, remaining: { GOALS: 0, SHOTS: 0 } };
@@ -1141,7 +1141,7 @@ test("conflicting forecasts keep capacity planning and show the affected target"
 test("points goalie coverage survives worker reload and benches harmful starts once credited", async ({ page }) => {
   await page.route("**/*", route => ["127.0.0.1", "localhost"].includes(new URL(route.request().url()).hostname)
     ? route.fallback() : route.abort());
-  await setPlanningTime(page, "2026-10-05T00:00:00Z");
+  await setPlanningTime(page, "2026-10-05T12:00:00Z");
   const players = [fixturePlayer(1, "Coverage Goalie", "CAR"), fixturePlayer(2, "Lower Penalty Goalie", "NJD")]
     .map(row => ({ ...row, playerClass: "goalie" as const, eligiblePositions: ["G"] }));
   const games = players.map((row, index) => fixtureGame(String(30 + index), 5, row.teamAbbreviation!));
@@ -1152,7 +1152,7 @@ test("points goalie coverage survives worker reload and benches harmful starts o
     goalieMinimum: { required: 1, credited: 0, counts: "starts", penalty: "none", periodStart: "2026-10-05", periodEnd: "2026-10-12" } };
   const workspace = fixtureWorkspace(players, rules);
   // Opening moves the plan to the current Mon-Sun week (TJ #171), so the minimum period is that week (end exclusive).
-  workspace.context = { ...workspace.context, endDate: "2026-10-05", asOf: "2026-10-05T00:00:00Z" };
+  workspace.context = { ...workspace.context, endDate: "2026-10-05", asOf: "2026-10-05T12:00:00Z" };
   workspace.roster.push({ playerId: players[1].id, position: "bench" });
   workspace.intent.goalieCoverage = "cover";
   workspace.realized = { GOALS_AGAINST_GOALIE: 0 };
@@ -1435,7 +1435,7 @@ test("candidate feedback views preserve eligibility, availability and planned-ad
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.route("**/*", route => ["127.0.0.1", "localhost"].includes(new URL(route.request().url()).hostname)
     ? route.fallback() : route.abort());
-  await installPlanningClock(page, { time: new Date("2026-10-05T00:00:00Z") });
+  await installPlanningClock(page, { time: new Date("2026-10-05T12:00:00Z") });
   const owned = fixturePlayer(1, "Owned Center", "NJD");
   const low = { ...fixturePlayer(2, "Alpha Unknown", "CAR"), availability: "unknown" as const, eligibilityVerified: false };
   const high = { ...fixturePlayer(3, "Zeta Free Agent", "CAR"), eligiblePositions: ["C", "Util"], availability: "free_agent" as const };
@@ -1590,7 +1590,7 @@ test("projected candidate fit values usable points above schedule quantity", asy
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.route("**/*", route => ["127.0.0.1", "localhost"].includes(new URL(route.request().url()).hostname)
     ? route.fallback() : route.abort());
-  await installPlanningClock(page, { time: new Date("2026-10-05T00:00:00Z") });
+  await installPlanningClock(page, { time: new Date("2026-10-05T12:00:00Z") });
   // Automatic drops need a known, fresh ownership below the 50% cutoff (c868bdee3; retention.ts dropEligible).
   const owned = { ...fixturePlayer(1, "Owned Center", "NJD"), ownership: 5 };
   const low = fixturePlayer(2, "Four Low Value Games", "CAR");
@@ -1632,7 +1632,7 @@ test("projected candidate fit values usable points above schedule quantity", asy
 });
 
 test("planning worker measures the full typical workload and cancels superseded edits", async ({ page }, testInfo) => {
-  await setPlanningTime(page, new Date("2026-10-05T00:00:00Z"));
+  await setPlanningTime(page, new Date("2026-10-05T12:00:00Z"));
   await page.addInitScript(() => {
     const receipt = (window as any).__planningPerformance = { workers: [] as any[], edits: [] as any[], holdRevision: null as number | null, held: false, ticks: 0, maxGapMs: 0 };
     let previous = performance.now();

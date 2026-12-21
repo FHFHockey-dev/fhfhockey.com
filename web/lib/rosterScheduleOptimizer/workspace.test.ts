@@ -405,25 +405,65 @@ describe("current league planning range", () => {
     expect(moved.realized).toEqual({ GOALS: 1 });
     expect(moveToPlanningRange(moved, { startDate: "2026-12-14", endDate: "2026-12-20" })).toBe(moved);
   });
-  it("calls a range ended only once its last day is before today in the league's zone", () => {
-    // 2026-12-17 03:00Z is still Dec 16 in New York: a week through Dec 16 has not ended there, but has in UTC.
-    const now = new Date("2026-12-17T03:00:00Z");
-    expect(planningRangeEnded({ endDate: "2026-12-13", timeZone: "America/New_York" }, now)).toBe(true);
-    expect(planningRangeEnded({ endDate: "2026-12-16", timeZone: "America/New_York" }, now)).toBe(false);
-    expect(planningRangeEnded({ endDate: "2026-12-16", timeZone: "UTC" }, now)).toBe(true);
-    expect(planningRangeEnded({ endDate: "2026-12-20", timeZone: "UTC" }, now)).toBe(false);
-    expect(planningRangeEnded({ endDate: "2026-12-13", timeZone: "Not/A_Zone" }, now)).toBe(false);
+  it("calls a range ended only from 3:00 a.m. New York time after its last day, in any league zone (A04)", () => {
+    const ended = (endDate: string, timeZone: string, instant: string) => planningRangeEnded({ endDate, timeZone }, new Date(instant));
+    for (const zone of ["America/New_York", "America/Los_Angeles", "UTC", "Europe/Paris"]) {
+      expect(ended("2026-12-13", zone, "2026-12-17T03:00:00Z"), zone).toBe(true);
+      expect(ended("2026-12-16", zone, "2026-12-17T03:00:00Z"), zone).toBe(false);
+      expect(ended("2026-12-16", zone, "2026-12-17T07:59:59Z"), zone).toBe(false);
+      expect(ended("2026-12-16", zone, "2026-12-17T08:00:00Z"), zone).toBe(true);
+      expect(ended("2026-12-20", zone, "2026-12-17T08:00:00Z"), zone).toBe(false);
+    }
+    expect(ended("2026-12-13", "Not/A_Zone", "2026-12-17T03:00:00Z")).toBe(false);
   });
   it.each([
     ["2026-10-14T12:00:00Z", "America/New_York", "2026-10-12", "2026-10-18"],
     ["2026-10-19T02:00:00Z", "America/New_York", "2026-10-12", "2026-10-18"],
-    ["2026-10-19T04:00:00Z", "America/New_York", "2026-10-19", "2026-10-25"],
+    // Monday 12:00 and 2:59 a.m. EDT stay in Sunday's week; it resets at 3:00.
+    ["2026-10-19T04:00:00Z", "America/New_York", "2026-10-12", "2026-10-18"],
+    ["2026-10-19T06:59:59Z", "America/New_York", "2026-10-12", "2026-10-18"],
+    ["2026-10-19T07:00:00Z", "America/New_York", "2026-10-19", "2026-10-25"],
+    ["2026-12-21T07:59:59Z", "America/New_York", "2026-12-14", "2026-12-20"],
+    ["2026-12-21T08:00:00Z", "America/New_York", "2026-12-21", "2026-12-27"],
+    // The clocks change on a Sunday, inside a week; the Monday after each change still resets at 3:00 a.m. New York time.
     ["2026-11-01T06:30:00Z", "America/New_York", "2026-10-26", "2026-11-01"],
+    ["2026-11-02T07:59:59Z", "America/New_York", "2026-10-26", "2026-11-01"],
+    ["2026-11-02T08:00:00Z", "America/New_York", "2026-11-02", "2026-11-08"],
     ["2026-03-08T07:30:00Z", "America/New_York", "2026-03-02", "2026-03-08"],
-    ["2026-10-19T02:00:00Z", "Asia/Tokyo", "2026-10-19", "2026-10-25"],
-  ])("uses local Mon–Sun at %s in %s", (instant, zone, startDate, endDate) => {
+    ["2027-03-15T06:59:59Z", "America/New_York", "2027-03-08", "2027-03-14"],
+    ["2027-03-15T07:00:00Z", "America/New_York", "2027-03-15", "2027-03-21"],
+    // Every league zone turns at that same instant.
+    ["2026-10-19T06:59:59Z", "America/Los_Angeles", "2026-10-12", "2026-10-18"],
+    ["2026-10-19T07:00:00Z", "America/Los_Angeles", "2026-10-19", "2026-10-25"],
+    ["2026-10-19T07:00:00Z", "Pacific/Honolulu", "2026-10-19", "2026-10-25"],
+    ["2026-10-19T06:59:59Z", "UTC", "2026-10-12", "2026-10-18"],
+    ["2026-10-19T02:00:00Z", "Asia/Tokyo", "2026-10-12", "2026-10-18"],
+  ])("uses the Mon–Sun of the 3 a.m. New York planning day at %s in %s", (instant, zone, startDate, endDate) => {
     expect(currentPlanningRange(new Date(instant), zone)).toEqual({ startDate, endDate, source: "calendar" });
     expect(defaultContext(new Date(instant), zone)).toMatchObject({ startDate, endDate, timeZone: zone });
+  });
+  it("keeps a provider matchup's own dates and only changes when it is entered and left", () => {
+    // A combined Fri–Thu matchup: last night's matchup stays until 3 a.m., and the next one is not opened early.
+    const period = { startDate: "2026-12-11", endDate: "2026-12-24" }, next = { startDate: "2026-12-25", endDate: "2026-12-31" };
+    const at = (instant: string, dates: typeof period) => currentPlanningRange(new Date(instant), "America/New_York", dates);
+    // The Monday reset inside a longer matchup does not split it.
+    expect(at("2026-12-21T07:59:59Z", period)).toEqual({ ...period, source: "provider" });
+    expect(at("2026-12-21T08:00:00Z", period)).toEqual({ ...period, source: "provider" });
+    // Both edges, 2:59 and 3:00 a.m. on Friday Dec 25.
+    expect(at("2026-12-25T07:59:59Z", period)).toEqual({ ...period, source: "provider" });
+    expect(at("2026-12-25T07:59:59Z", next)).toEqual({ startDate: "2026-12-21", endDate: "2026-12-27", source: "calendar" });
+    expect(at("2026-12-25T08:00:00Z", next)).toEqual({ ...next, source: "provider" });
+    expect(at("2026-12-25T08:00:00Z", period).source).toBe("calendar");
+  });
+  it("keeps a move timed at the new week's league-local midnight, which is a provider instant, when the week resets", () => {
+    const saved = defaultWorkspace(new Date("2026-12-20T17:00:00Z"));
+    saved.context = { ...saved.context, startDate: "2026-12-14", endDate: "2026-12-20", timeZone: "America/New_York" };
+    const step = (id: string, at: string) => ({ id, type: "add" as const, playerId: id, at, effectiveAt: at, conditional: false, dependsOn: [] });
+    saved.intent.steps = [step("sunday", "2026-12-20T17:00:00.000Z"), step("monday", "2026-12-21T05:00:00.000Z")];
+    const range = currentPlanningRange(new Date("2026-12-21T08:00:00Z"), "America/New_York");
+    const moved = moveToPlanningRange(saved, range);
+    expect(moved.intent.steps.map(row => row.id)).toEqual(["monday"]);
+    expect(moved.context.asOf).toBe(saved.context.asOf);
   });
   it("uses a known current nonstandard matchup and rejects expired or invalid dates", () => {
     const now = new Date("2026-10-13T12:00:00Z");

@@ -13,7 +13,7 @@ import { buildForgeDailyBridgeForecasts, forgeEditionStates, FORGE_DAILY_BRIDGE_
 import { league, LINEUP as LINEUP_SIZE, now as weekNow, seasonId as weekSeasonId, type Shape } from "./forgeReservePayload.fixture";
 import { bridgeRunProofs, compactBridgeForecasts, expandBridgeForecasts, packPlanningSnapshots, RESERVE_FORECAST_NOTES, reserveCodeOf, unpackPlanningSnapshots } from "./bridgeForecastWire";
 import { currentPlanningRange, preservationJson } from "lib/rosterScheduleOptimizer/workspace";
-import { localDate } from "lib/rosterScheduleOptimizer/planningDates";
+import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { resolveDailyBoardEvidence, type BoardGoalieEvidence } from "lib/projections/dailyBoardEvidence";
 import { provenSnapshotRow, unprovenSnapshotRow } from "lib/projections/externalInputProof.fixtures";
 import { PlanningReadDeadlineError } from "./planningInputs";
@@ -1957,8 +1957,8 @@ describe("held FORGE editions (forge-held-edition-20261220)", () => {
       const editions = forgeEditionStates(good.filter(started), games, at, held.filter(started).map(({ asOfDate, heldAt }) => ({ asOfDate, heldAt })));
       const range = currentPlanningRange(at, zone);
       const note = forecastFreshnessNote(editions, { from: range.startDate, to: range.endDate }, zone);
-      // RSO's today in the league zone; the dates the plan still has scheduled games on, from today on.
-      const rsoToday = localDate(at.toISOString(), zone);
+      // RSO's today (it turns at 3:00 a.m. ET, A04); the dates the plan still has scheduled games on, from today on.
+      const rsoToday = planningDay(at.toISOString());
       const plannedScheduled = [...new Set(games.filter(game => game.status === "scheduled" && game.date >= rsoToday
         && game.date >= range.startDate && game.date <= range.endDate).map(game => game.date))].sort();
       const listed = editions.map(edition => edition.date);
@@ -1969,9 +1969,9 @@ describe("held FORGE editions (forge-held-edition-20261220)", () => {
       // [label, Sunday slate date, instants (UTC), ET offset from UTC in hours on that Sunday evening]
       ["week boundary 12-20/12-21 (EST)", "2026-12-20", ["2026-12-21T04:59:00Z", "2026-12-21T05:00:00Z", "2026-12-21T07:59:00Z", "2026-12-21T08:00:00Z", "2026-12-21T08:01:00Z"], 5],
       ["DST end 2026-11-01 (EDT→EST at 02:00 EDT)", "2026-11-01", ["2026-11-01T03:59:00Z", "2026-11-01T04:00:00Z", "2026-11-01T07:59:00Z", "2026-11-01T08:00:00Z", "2026-11-01T08:01:00Z",
-        "2026-11-02T04:59:00Z", "2026-11-02T05:00:00Z"], 5],
+        "2026-11-02T04:59:00Z", "2026-11-02T05:00:00Z", "2026-11-02T07:59:00Z", "2026-11-02T08:00:00Z"], 5],
       ["DST start 2027-03-14 (EST→EDT at 02:00 EST)", "2027-03-14", ["2027-03-14T04:59:00Z", "2027-03-14T05:00:00Z", "2027-03-14T06:59:00Z", "2027-03-14T07:00:00Z", "2027-03-14T07:01:00Z",
-        "2027-03-15T03:59:00Z", "2027-03-15T04:00:00Z"], 4],
+        "2027-03-15T03:59:00Z", "2027-03-15T04:00:00Z", "2027-03-15T06:59:00Z", "2027-03-15T07:00:00Z", "2027-03-15T07:01:00Z"], 4],
     ];
     it.each(cases)("%s: every planned scheduled date is listed, and only planned held dates are named", (label, sunday, instants, offset) => {
       const rows = instants.flatMap(instant => ["America/New_York", "America/Los_Angeles", "Europe/Paris"].map(zone => boundary(sunday, new Date(instant), zone, offset)));
@@ -1988,8 +1988,10 @@ describe("held FORGE editions (forge-held-edition-20261220)", () => {
     it("pins the ET wall clock and the Eastern listing at the 00:00–03:01 ET edges", () => {
       const row = (instant: string) => boundary("2026-12-20", new Date(instant), "America/New_York", 5);
       expect(row("2026-12-21T04:59:00Z")).toMatchObject({ et: "2026-12-20 23:59", range: "2026-12-14..2026-12-20", listed: ["2026-12-21", "2026-12-22"], note: null });
-      for (const [instant, et] of [["2026-12-21T05:00:00Z", "2026-12-21 00:00"], ["2026-12-21T07:59:00Z", "2026-12-21 02:59"],
-        ["2026-12-21T08:00:00Z", "2026-12-21 03:00"], ["2026-12-21T08:01:00Z", "2026-12-21 03:01"]])
+      // FORGE's slate date turns at midnight; RSO's week does not until 3:00, so Monday's hold is not yet in the plan.
+      for (const [instant, et] of [["2026-12-21T05:00:00Z", "2026-12-21 00:00"], ["2026-12-21T07:59:00Z", "2026-12-21 02:59"]])
+        expect(row(instant)).toMatchObject({ et, range: "2026-12-14..2026-12-20", listed: ["2026-12-21", "2026-12-22"], named: [], note: null });
+      for (const [instant, et] of [["2026-12-21T08:00:00Z", "2026-12-21 03:00"], ["2026-12-21T08:01:00Z", "2026-12-21 03:01"]])
         expect(row(instant)).toMatchObject({ et, range: "2026-12-21..2026-12-27", listed: ["2026-12-21", "2026-12-22"], named: ["2026-12-21"],
           note: "Forecasts from Dec 19; today's update is held." });
       // DST start: 02:00–02:59 ET does not exist on 2027-03-14; 07:00Z is 03:00 EDT.
