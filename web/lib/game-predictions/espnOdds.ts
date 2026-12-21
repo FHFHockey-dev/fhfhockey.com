@@ -21,6 +21,8 @@ export type EspnGameOdds = {
   status: string | null;
   homeTeam: string;
   awayTeam: string;
+  /** ESPN's own labels, present only when one of them differs from ours. */
+  sourceTeamLabels?: { home: string; away: string };
   provider: string | null;
   moneyline: EspnMoneylineOdds;
   spread: {
@@ -168,6 +170,8 @@ export type EspnOddsIngestionResult = {
   postStartSkippedSnapshots: number;
   missingMoneylineSnapshots: number;
   unmappedGames: number;
+  /** ESPN labels with no team row, and how many games carried each. */
+  unmappedTeamLabels: Record<string, number>;
   provenanceRows: number;
   rejectedProvenanceRows: number;
   dryRun: boolean;
@@ -522,8 +526,25 @@ export function calculateNoVigMoneylineProbabilities(args: {
   };
 }
 
-function teamAbbreviation(competitor: Record<string, any>): string | null {
+// Only labels observed on ESPN's NHL scoreboard (November 2026). Any other label passes through unchanged,
+// so an unknown one stays unmapped and is counted instead of being guessed.
+const TEAM_ABBREVIATION_BY_ESPN_LABEL: ReadonlyMap<string, string> = new Map([
+  ["LA", "LAK"],
+  ["NJ", "NJD"],
+  ["SJ", "SJS"],
+  ["TB", "TBL"],
+]);
+
+function espnTeamLabel(competitor: Record<string, any>): string | null {
   return stringOrNull(competitor.team?.abbreviation);
+}
+
+function canonicalTeamAbbreviation(espnLabel: string): string {
+  return TEAM_ABBREVIATION_BY_ESPN_LABEL.get(espnLabel) ?? espnLabel;
+}
+
+function sourceTeamLabels(odds: EspnGameOdds): { home: string; away: string } {
+  return odds.sourceTeamLabels ?? { home: odds.homeTeam, away: odds.awayTeam };
 }
 
 function parseEvent(event: EspnEvent, requestedDate: string): EspnGameOdds | null {
@@ -537,9 +558,11 @@ function parseEvent(event: EspnEvent, requestedDate: string): EspnGameOdds | nul
   const awayTeam =
     competitors.find((competitor: Record<string, any>) => competitor.homeAway === "away") ??
     competitors[1];
-  const homeAbbreviation = homeTeam ? teamAbbreviation(homeTeam) : null;
-  const awayAbbreviation = awayTeam ? teamAbbreviation(awayTeam) : null;
-  if (!homeAbbreviation || !awayAbbreviation) return null;
+  const homeLabel = homeTeam ? espnTeamLabel(homeTeam) : null;
+  const awayLabel = awayTeam ? espnTeamLabel(awayTeam) : null;
+  if (!homeLabel || !awayLabel) return null;
+  const homeAbbreviation = canonicalTeamAbbreviation(homeLabel);
+  const awayAbbreviation = canonicalTeamAbbreviation(awayLabel);
 
   const oddsProvider = Array.isArray(competition?.odds)
     ? competition.odds[0]
@@ -554,6 +577,9 @@ function parseEvent(event: EspnEvent, requestedDate: string): EspnGameOdds | nul
     status: stringOrNull(event.status?.type?.description),
     homeTeam: homeAbbreviation,
     awayTeam: awayAbbreviation,
+    ...(homeAbbreviation !== homeLabel || awayAbbreviation !== awayLabel
+      ? { sourceTeamLabels: { home: homeLabel, away: awayLabel } }
+      : {}),
     provider: stringOrNull(
       oddsProvider?.provider?.displayName ?? oddsProvider?.provider?.name,
     ),
@@ -771,6 +797,7 @@ function buildEspnMarketOddsSnapshotInsert(args: {
       provider: "espn_site_api",
       source_name: ESPN_MARKET_ODDS_SOURCE_NAME,
       endpoint: ESPN_SCOREBOARD_URL,
+      source_team_labels: sourceTeamLabels(args.odds),
       guardrail:
         "eligible for model features only when captured_at is before prediction cutoff and puck drop",
       capture_recorded_at: args.captureRecordedAt,
@@ -834,6 +861,9 @@ export function buildMarketOddsSourceProvenanceRows(
         guardrail:
           "eligible for model features only when captured_at is before prediction cutoff and puck drop",
         oddsSnapshotSource: "game_prediction_market_odds_snapshots",
+        ...(isRecord(insert.provenance) && insert.provenance.source_team_labels
+          ? { sourceTeamLabels: insert.provenance.source_team_labels }
+          : {}),
         eventStartAt: eventStartAt ?? insert.event_start_at,
         captureRecordedAt:
           (isRecord(insert.metadata)
@@ -900,6 +930,9 @@ export function buildRejectedMarketOddsSourceProvenanceRows(
           guardrail:
             "not eligible for model features; no pre-cutoff market odds snapshot was persisted",
           canonicalObservedSourceName: ESPN_MARKET_ODDS_SOURCE_NAME,
+          ...(odds.sourceTeamLabels
+            ? { sourceTeamLabels: odds.sourceTeamLabels }
+            : {}),
           eventStartAt,
           captureRecordedAt,
         } as unknown as Json,
@@ -1369,9 +1402,15 @@ export async function ingestEspnNhlOddsSnapshots(args: {
     : { data: [], error: null };
   if (teamsError) throw teamsError;
 
-  const teamsByAbbreviation = new Map(
-    ((teams ?? []) as TeamRow[]).map((team) => [team.abbreviation, team]),
-  );
+  // Two clubs can share an abbreviation (UTA is 59 for 2024-25 and 68 after), so keep every row
+  // and let the scheduled game choose between them.
+  const teamsByAbbreviation = new Map<string, TeamRow[]>();
+  for (const team of (teams ?? []) as TeamRow[]) {
+    teamsByAbbreviation.set(team.abbreviation, [
+      ...(teamsByAbbreviation.get(team.abbreviation) ?? []),
+      team,
+    ]);
+  }
   const localDates = Array.from(
     new Set(odds.map((game) => game.localDate ?? game.requestedDate)),
   );
@@ -1383,28 +1422,44 @@ export async function ingestEspnNhlOddsSnapshots(args: {
     : { data: [], error: null };
   if (gamesError) throw gamesError;
 
-  const gamesByKey = new Map(
-    ((games ?? []) as GameRow[]).map((game) => [
-      gameKey(game.date, game.awayTeamId, game.homeTeamId),
-      game,
-    ]),
-  );
+  const gamesByKey = new Map<string, GameRow[]>();
+  for (const game of (games ?? []) as GameRow[]) {
+    const key = gameKey(game.date, game.awayTeamId, game.homeTeamId);
+    gamesByKey.set(key, [...(gamesByKey.get(key) ?? []), game]);
+  }
 
   let skippedSnapshots = 0;
   let postStartSkippedSnapshots = 0;
   let missingMoneylineSnapshots = 0;
   let unmappedGames = 0;
+  const unmappedTeamLabels = new Map<string, number>();
   const rejectedProvenanceInputs: RejectedMarketOddsProvenanceInput[] = [];
   const inserts = odds.flatMap((game) => {
-    const homeTeam = teamsByAbbreviation.get(game.homeTeam);
-    const awayTeam = teamsByAbbreviation.get(game.awayTeam);
-    if (!homeTeam || !awayTeam) {
+    const homeTeams = teamsByAbbreviation.get(game.homeTeam) ?? [];
+    const awayTeams = teamsByAbbreviation.get(game.awayTeam) ?? [];
+    if (homeTeams.length === 0 || awayTeams.length === 0) {
+      const labels = sourceTeamLabels(game);
+      for (const [label, candidates] of [
+        [labels.home, homeTeams],
+        [labels.away, awayTeams],
+      ] as const) {
+        if (candidates.length === 0) {
+          unmappedTeamLabels.set(label, (unmappedTeamLabels.get(label) ?? 0) + 1);
+        }
+      }
       unmappedGames += 1;
       return [];
     }
-    const matchedGame = gamesByKey.get(
-      gameKey(game.localDate ?? game.requestedDate, awayTeam.id, homeTeam.id),
+    const matchedGames = homeTeams.flatMap((homeTeam) =>
+      awayTeams.flatMap(
+        (awayTeam) =>
+          gamesByKey.get(
+            gameKey(game.localDate ?? game.requestedDate, awayTeam.id, homeTeam.id),
+          ) ?? [],
+      ),
     );
+    // Exactly one scheduled game must fit; none or several stays unmapped.
+    const matchedGame = matchedGames.length === 1 ? matchedGames[0] : null;
     if (!matchedGame) {
       unmappedGames += 1;
       return [];
@@ -1431,8 +1486,8 @@ export async function ingestEspnNhlOddsSnapshots(args: {
       capturedAt,
       captureRecordedAt,
       game: matchedGame,
-      homeTeamId: homeTeam.id,
-      awayTeamId: awayTeam.id,
+      homeTeamId: matchedGame.homeTeamId,
+      awayTeamId: matchedGame.awayTeamId,
     });
     if (!insert) {
       skippedSnapshots += 1;
@@ -1481,6 +1536,7 @@ export async function ingestEspnNhlOddsSnapshots(args: {
     postStartSkippedSnapshots,
     missingMoneylineSnapshots,
     unmappedGames,
+    unmappedTeamLabels: Object.fromEntries(unmappedTeamLabels),
     provenanceRows,
     rejectedProvenanceRows,
     dryRun: Boolean(args.dryRun),
@@ -1500,6 +1556,7 @@ export async function ingestEspnNhlOddsSnapshotsForWindow(args: {
       now: args.now,
     });
   const batches: EspnOddsIngestionResult[] = [];
+  const unmappedTeamLabels = new Map<string, number>();
 
   for (const dates of args.dateBatches) {
     if (dates.length === 0) continue;
@@ -1512,6 +1569,12 @@ export async function ingestEspnNhlOddsSnapshotsForWindow(args: {
         dryRun: args.dryRun,
       }),
     );
+  }
+
+  for (const batch of batches) {
+    for (const [label, count] of Object.entries(batch.unmappedTeamLabels)) {
+      unmappedTeamLabels.set(label, (unmappedTeamLabels.get(label) ?? 0) + count);
+    }
   }
 
   return {
@@ -1544,6 +1607,7 @@ export async function ingestEspnNhlOddsSnapshotsForWindow(args: {
       (sum, batch) => sum + batch.unmappedGames,
       0,
     ),
+    unmappedTeamLabels: Object.fromEntries(unmappedTeamLabels),
     provenanceRows: batches.reduce(
       (sum, batch) => sum + batch.provenanceRows,
       0,

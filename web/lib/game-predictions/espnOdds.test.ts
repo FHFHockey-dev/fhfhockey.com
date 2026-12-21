@@ -1168,3 +1168,165 @@ describe("ESPN NHL odds", () => {
     });
   });
 });
+
+describe("ESPN team labels", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const TEAMS = [
+    { id: 1, abbreviation: "NJD" }, { id: 3, abbreviation: "NYR" }, { id: 6, abbreviation: "BOS" },
+    { id: 8, abbreviation: "MTL" }, { id: 10, abbreviation: "TOR" }, { id: 14, abbreviation: "TBL" },
+    { id: 22, abbreviation: "EDM" }, { id: 26, abbreviation: "LAK" }, { id: 28, abbreviation: "SJS" },
+    { id: 53, abbreviation: "ARI" }, { id: 55, abbreviation: "SEA" },
+    // Both Utah clubs share one abbreviation, as in production.
+    { id: 68, abbreviation: "UTA" }, { id: 59, abbreviation: "UTA" },
+  ];
+  type Game = { id: number; date: string; startTime: string; homeTeamId: number; awayTeamId: number };
+
+  const event = (id: string, date: string, away: string, home: string) => ({
+    id, date, name: `${away} at ${home}`, status: { type: { description: "Scheduled" } },
+    competitions: [{
+      competitors: [
+        { homeAway: "home", team: { abbreviation: home } },
+        { homeAway: "away", team: { abbreviation: away } },
+      ],
+      odds: [{ provider: { displayName: "DraftKings" }, moneyline: {
+        home: { close: { odds: "-120" } }, away: { close: { odds: "+100" } },
+      } }],
+    }],
+  });
+  const stubEspn = (events: unknown[]) =>
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ events }) })));
+
+  async function ingest(events: unknown[], games: Game[], options: { teams?: typeof TEAMS; date?: string } = {}) {
+    stubEspn(events);
+    const teams = options.teams ?? TEAMS;
+    const inserts: any[] = [];
+    const provenance: any[] = [];
+    const from = vi.fn((table: string) => {
+      if (table === "teams") return { select: () => ({ in: async (_: string, labels: string[]) => ({
+        data: teams.filter((team) => labels.includes(team.abbreviation)), error: null }) }) };
+      if (table === "games") return { select: () => ({ in: async (_: string, dates: string[]) => ({
+        data: games.filter((game) => dates.includes(game.date)), error: null }) }) };
+      if (table === "game_prediction_market_odds_snapshots") return { insert: async (rows: any[]) => {
+        inserts.push(...rows); return { error: null }; } };
+      return { upsert: async (rows: any[]) => { provenance.push(...rows); return { error: null }; } };
+    });
+    const date = options.date ?? games[0]!.date;
+    const at = new Date(`${date}T15:00:00.000Z`);
+    const result = await ingestEspnNhlOddsSnapshots({ client: { from } as any, dates: [date], now: at });
+    return { result, inserts, provenance };
+  }
+
+  // Real 2026-27 schedule rows for the four labels observed on ESPN's scoreboard.
+  it.each([
+    ["LA", "LAK", "TOR", { id: 2026020347, date: "2026-11-19", startTime: "2026-11-20T00:00:00Z", homeTeamId: 10, awayTeamId: 26 }],
+    ["TB", "TBL", "EDM", { id: 2026020349, date: "2026-11-19", startTime: "2026-11-20T00:30:00Z", homeTeamId: 14, awayTeamId: 22 }],
+    ["SJ", "SJS", "SEA", { id: 2026020372, date: "2026-11-21", startTime: "2026-11-22T03:00:00Z", homeTeamId: 28, awayTeamId: 55 }],
+    ["NJ", "NJD", "MTL", { id: 2026020345, date: "2026-11-18", startTime: "2026-11-19T00:30:00Z", homeTeamId: 1, awayTeamId: 8 }],
+  ])("stores a game ESPN labels %s under %s and keeps the raw label in provenance", async (raw, canonical, other, game) => {
+    const rawIsHome = TEAMS.find((team) => team.abbreviation === canonical)!.id === game.homeTeamId;
+    const [away, home] = rawIsHome ? [other, raw] : [raw, other];
+    const { result, inserts, provenance } = await ingest([event("401", game.startTime, away, home)], [game]);
+
+    expect(result).toMatchObject({ insertedSnapshots: 1, unmappedGames: 0, unmappedTeamLabels: {} });
+    expect(inserts[0]).toMatchObject({
+      game_id: game.id, home_team_id: game.homeTeamId, away_team_id: game.awayTeamId,
+      home_team_abbreviation: rawIsHome ? canonical : other,
+      away_team_abbreviation: rawIsHome ? other : canonical,
+      provenance: { source_team_labels: { home, away } },
+    });
+    expect(provenance[0].metadata.sourceTeamLabels).toEqual({ home, away });
+  });
+
+  it("leaves labels that already match ours unchanged, with no extra public field", async () => {
+    const labels = ["ANA", "BOS", "BUF", "CAR", "CBJ", "CGY", "CHI", "COL", "DAL", "DET", "EDM", "FLA", "LAK", "MIN", "MTL", "NJD",
+      "NSH", "NYI", "NYR", "OTT", "PHI", "PIT", "SEA", "SJS", "STL", "TBL", "TOR", "UTA", "VAN", "VGK", "WPG", "WSH"];
+    stubEspn(labels.map((label, index) => event(String(index), "2026-11-03T23:00:00Z", label, labels[(index + 1) % labels.length]!)));
+    const odds = await fetchEspnNhlOdds(["2026-11-03"]);
+
+    expect(odds.map((game) => game.awayTeam)).toEqual(labels);
+    expect(new Set(odds.map((game) => game.awayTeam)).size).toBe(32);
+    expect(odds.every((game) => !("sourceTeamLabels" in game))).toBe(true);
+  });
+
+  it("never merges two teams that play on the same day", async () => {
+    stubEspn([
+      event("1", "2026-11-05T03:00:00Z", "SJ", "LA"),
+      event("2", "2026-11-05T00:30:00Z", "TB", "NJ"),
+      event("3", "2026-11-05T00:00:00Z", "NYR", "BOS"),
+    ]);
+    const odds = await fetchEspnNhlOdds(["2026-11-04"]);
+    expect(odds.map((game) => [game.awayTeam, game.homeTeam])).toEqual([["SJS", "LAK"], ["TBL", "NJD"], ["NYR", "BOS"]]);
+  });
+
+  // The Arizona and Utah labels here are ours; no earlier-season ESPN payload is retained.
+  it.each([
+    ["2023-24 Arizona", "ARI", 53, 2023020500, "2023-12-15"],
+    ["2024-25 Utah", "UTA", 59, 2024020500, "2024-12-15"],
+    ["2025-26 Utah", "UTA", 68, 2025020500, "2025-12-15"],
+    ["2026-27 Utah", "UTA", 68, 2026020236, "2026-11-03"],
+  ])("maps %s to the club in that season's game, whatever order the team rows arrive in", async (_, label, id, gameId, date) => {
+    const game = { id: gameId, date, startTime: `${date}T23:00:00Z`, homeTeamId: 10, awayTeamId: id };
+    for (const teams of [TEAMS, [...TEAMS].reverse()]) {
+      const { result, inserts } = await ingest([event("401", game.startTime, label, "TOR")], [game], { teams });
+      expect(result.unmappedGames).toBe(0);
+      expect(inserts).toMatchObject([{ game_id: gameId, away_team_id: id, away_team_abbreviation: label }]);
+    }
+  });
+
+  it.each([
+    ["no Utah game that day", [{ id: 2026020238, homeTeamId: 14, awayTeamId: 22 }]],
+    ["a Utah game against another club", [{ id: 2026020251, homeTeamId: 8, awayTeamId: 68 }]],
+    ["games for both Utah clubs", [{ id: 1, homeTeamId: 10, awayTeamId: 59 }, { id: 2, homeTeamId: 10, awayTeamId: 68 }]],
+    ["two games between the same clubs", [{ id: 1, homeTeamId: 10, awayTeamId: 68 }, { id: 2, homeTeamId: 10, awayTeamId: 68 }]],
+  ])("leaves Utah odds unmapped and counted with %s", async (_, rows) => {
+    const games = rows.map((row) => ({ ...row, date: "2026-11-03", startTime: "2026-11-03T23:00:00Z" }));
+    for (const teams of [TEAMS, [...TEAMS].reverse()]) {
+      const { result, inserts } = await ingest([event("401", "2026-11-03T23:00:00Z", "UTA", "TOR")], games, { teams });
+      expect(inserts).toEqual([]);
+      expect(result).toMatchObject({ unmappedGames: 1, unmappedTeamLabels: {} });
+    }
+  });
+
+  it("stores Utah under the scheduled club id and merges that row with the live one", async () => {
+    const game = { id: 2026020236, date: "2026-11-03", startTime: "2026-11-03T23:00:00Z", homeTeamId: 10, awayTeamId: 68 };
+    const { inserts } = await ingest([event("401", game.startTime, "UTA", "TOR")], [game]);
+    expect(inserts).toMatchObject([{ game_id: game.id, home_team_id: 10, away_team_id: 68 }]);
+    const live = await fetchEspnNhlOdds([game.date]);
+    const persisted = marketOddsSnapshotRowToEspnGameOdds(inserts[0]);
+    expect(persisted).toMatchObject({ gameId: live[0]!.gameId, awayTeam: live[0]!.awayTeam, homeTeam: live[0]!.homeTeam });
+    expect(mergeEspnOddsPreferPersisted({ live, persisted: [persisted] })).toEqual([persisted]);
+  });
+
+  it("does not turn an Arizona label into Utah", async () => {
+    const game = { id: 2026020236, date: "2026-11-03", startTime: "2026-11-03T23:00:00Z", homeTeamId: 10, awayTeamId: 68 };
+    const { result, inserts } = await ingest([event("401", game.startTime, "ARI", "TOR")], [game]);
+    expect(inserts).toEqual([]);
+    expect(result).toMatchObject({ unmappedGames: 1, unmappedTeamLabels: {} });
+  });
+
+  it("keeps unproven labels unmapped and counts each one", async () => {
+    const game = { id: 2026020236, date: "2026-11-03", startTime: "2026-11-03T23:00:00Z", homeTeamId: 10, awayTeamId: 68 };
+    const { result, inserts } = await ingest([
+      event("401", game.startTime, "UTAH", "TOR"),
+      event("402", game.startTime, "constructor", "UTAH"),
+    ], [game]);
+    expect(inserts).toEqual([]);
+    expect(result).toMatchObject({ unmappedGames: 2, unmappedTeamLabels: { UTAH: 2, constructor: 1 } });
+  });
+
+  it("returns one game when a live LA row meets a stored LAK row, and keeps the stored odds", async () => {
+    stubEspn([event("401", "2026-11-18T00:00:00Z", "LA", "BOS")]);
+    const [live] = await fetchEspnNhlOdds(["2026-11-17"]);
+    expect(live).toMatchObject({ awayTeam: "LAK", sourceTeamLabels: { home: "BOS", away: "LA" } });
+    const persisted = marketOddsSnapshotRowToEspnGameOdds({
+      game_id: 2026020333, espn_game_id: "401", requested_date: "2026-11-17", game_date: "2026-11-17",
+      home_team_abbreviation: "BOS", away_team_abbreviation: "LAK", home_moneyline: -150, away_moneyline: 130,
+      provider: "DraftKings", source_payload: {}, metadata: {},
+    } as any);
+    expect(mergeEspnOddsPreferPersisted({ live: [live!], persisted: [persisted] })).toEqual([persisted]);
+  });
+});
