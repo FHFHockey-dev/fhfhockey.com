@@ -313,7 +313,7 @@ describe("desktop NavbarItems disclosure", () => {
         .getAllByRole("link")
         .map((link) => link.getAttribute("href")),
     ).toEqual([
-      "/start-chart", "/roster-autopsy", "/roster-schedule-optimizer", "/lines", "/drm",
+      "/start-chart", "/roster-schedule-optimizer", "/lines", "/drm",
       "/wigoCharts", "/shiftChart", "/draft-dashboard", "/nhl-predictions",
     ]);
 
@@ -347,12 +347,12 @@ describe("desktop NavbarItems disclosure", () => {
 describe("cross-viewport navigation membership", () => {
   afterEach(cleanup);
 
-  it("keeps all 19 destinations and promotes the required desktop links without duplicates", async () => {
+  it("keeps all 18 public destinations and promotes the required desktop links without duplicates", async () => {
     const data = await import("components/Layout/NavbarItems/NavbarItemsData");
     const desktopLinks = data.default.flatMap((item) => item.type === "link" ? [item] : item.groups.flatMap((group) => group.items));
     const mobileLinks = [data.NAVIGATION_LINKS.home, ...data.MOBILE_NAVIGATION_GROUPS.flatMap((category) => category.groups.flatMap((group) => group.items))];
-    expect(new Set(desktopLinks.map((item) => item.href)).size).toBe(19);
-    expect(desktopLinks).toHaveLength(19);
+    expect(new Set(desktopLinks.map((item) => item.href)).size).toBe(18);
+    expect(desktopLinks).toHaveLength(18);
     expect(mobileLinks.map((item) => item.href).sort()).toEqual(desktopLinks.map((item) => item.href).sort());
     expect(data.default.filter((item) => item.type === "link").map((item) => item.label)).toEqual(["Home", "Game Grid", "Underlying Stats", "Blog"]);
   });
