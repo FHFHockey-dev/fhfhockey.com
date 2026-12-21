@@ -1,4 +1,5 @@
-import { claimTweetEvents, finishTweetEvents, failTweetEvents } from "lib/sources/tweetProcessingJobs";
+import { claimTweetEvents, closeUnreachableTweetEvents, finishTweetEvents, failTweetEvents, pinTweetEnrichment, selectDueTweetEvents, sharedTweetFailure } from "lib/sources/tweetProcessingJobs";
+import { takeTweetRetryPin } from "lib/sources/tweetRetryPolicy";
 import { dropFailedTweetEvents, everyTweetEventFailed, runTweetEventStage, settleTweetEventFailures, tweetEventFailureReport,
   type TweetEventFailures } from "lib/sources/tweetEventIsolation";
 import { persistTweetProjectionReports, enrichTweetInjuryHistory } from "lib/sources/tweetProjectionStorage";
@@ -77,6 +78,7 @@ function parseOptionalSourceKeys(value: string | string[] | undefined) {
 async function fetchPendingLineSourceEvents(args: {
   supabase: any;
   limit: number;
+  offset?: number;
   reprocess: boolean;
   tweetId: string | null;
   sourceGroup: string | null;
@@ -118,9 +120,10 @@ async function fetchPendingLineSourceEvents(args: {
     query = query.eq("processing_status", "pending");
   }
 
-  const { data, error } = await query
-    .order("received_at", { ascending: true })
-    .limit(cohort ? Math.min(args.limit,25) : args.limit);
+  const { offset } = args;
+  query = query.order("received_at", { ascending: true }).order("id", { ascending: true });
+  const { data, error } = await (offset ? query.range(offset, offset + args.limit - 1)
+    : query.limit(cohort ? Math.min(args.limit,25) : args.limit));
 
   if (error) throw error;
 
@@ -396,16 +399,28 @@ export default withCronJobAudit(
     const sourceGroup =
       parseStringQueryValue(req.query.sourceGroup) ?? "gdl_suite";
     const sourceKeys = parseOptionalSourceKeys(req.query.sourceKey);
-    let eventRows = await fetchPendingLineSourceEvents({
+    const currentDateOnly = parseBooleanFlag(req.query.currentDayOnly) ? requestedDate : null;
+    const readEvents = (offset: number, limit: number, date = currentDateOnly) => fetchPendingLineSourceEvents({
       supabase: req.supabase,
-      limit: batchSize,
+      limit,
+      offset,
       reprocess,
       tweetId: requestedTweetId,
       sourceGroup,
       sourceKeys,
-      currentDateOnly: parseBooleanFlag(req.query.currentDayOnly) ? requestedDate : null,
+      currentDateOnly: date,
     });
-    const eventsFetched = eventRows.length;
+    const selecting = !reprocess && !requestedTweetId && !tweetClaimEvaluationIntakeWindow();
+    const queue = selecting
+      ? await selectDueTweetEvents(req.supabase, "line_source_ifttt_events", batchSize, readEvents)
+      : { events: await readEvents(0, batchSize), waiting: 0, closed: 0 };
+    // The day-bounded poll never reads yesterday again. In the first minutes of each hour, stop what it left pending.
+    if (selecting && currentDateOnly && new Date().getUTCMinutes() < 5) {
+      const yesterday = moment.tz(currentDateOnly, "YYYY-MM-DD", "America/New_York").subtract(1, "day").format("YYYY-MM-DD");
+      queue.closed += await closeUnreachableTweetEvents(req.supabase, "line_source_ifttt_events", await readEvents(0, 50, yesterday));
+    }
+    let eventRows = queue.events;
+    const eventsFetched = eventRows.length + queue.closed;
     const intake = await admitTweetClaimEvaluationIntake(req.supabase,"line_source_ifttt_events",eventRows);
     if (intake.active && !intake.events.length) return res.json({ success: true,mode: "claim_shadow_stopped",reason: intake.reason,
       delivery: "not_requested",summary: { eventsFetched,eventsLoaded: 0,eventsProcessed: 0 } });
@@ -434,7 +449,8 @@ export default withCronJobAudit(
       }
     }
     for (const teamId of ambiguousGameTeams) gameIdByTeamId.delete(teamId);
-    const pendingEvents = await claimTweetEvents(req.supabase, "line_source_ifttt_events", eventRows, reprocess);
+    const pendingEvents = await claimTweetEvents(req.supabase, "line_source_ifttt_events", eventRows, reprocess,
+      (event) => event.received_at ? moment.tz(event.received_at, "America/New_York").endOf("day").valueOf() : null);
     const discoveredTweets = pendingEvents
       .map((event) => ({
         eventId: event.id,
@@ -472,7 +488,8 @@ export default withCronJobAudit(
     let quotedTweetResolveAttemptCount = 0;
     let quotedTweetResolveFailedCount = 0;
 
-    for (const event of pendingEvents) {
+    for (const pendingEvent of pendingEvents) {
+      const { event, pin } = takeTweetRetryPin(pendingEvent);
       try {
       const candidateBase = buildLinesCccSourceFromIftttEvent({
         event,
@@ -482,7 +499,7 @@ export default withCronJobAudit(
         gameIdByTeamId,
       });
       const existingWrapperState = readLinesCccWrapperOEmbedBackfillState(
-        event.raw_payload,
+        pin?.wrapper ? { linesCccOembed: { wrapper: pin.wrapper } } : event.raw_payload,
       );
       const tweetId = event.tweet_id ?? extractTweetId(event.link_to_tweet);
       const tweetUrl = normalizeTweetUrl(event.link_to_tweet, tweetId);
@@ -499,7 +516,7 @@ export default withCronJobAudit(
         });
         oembedBackfillCacheHitCount += 1;
       } else if (
-        shouldAttemptLinesCccWrapperOEmbedBackfill({
+        !pin && shouldAttemptLinesCccWrapperOEmbedBackfill({
           tweetId,
           tweetUrl,
           existingState: existingWrapperState,
@@ -549,11 +566,12 @@ export default withCronJobAudit(
       let quoteResolutionState: Record<string, unknown> | null = null;
       // Scraper rows carry their quote; IFTTT rows still need the t.co lookup.
       const fxtwitterQuote = quotedTweetFromFxtwitterPayload(event.raw_payload);
+      let lookedUpQuote: Awaited<ReturnType<typeof resolveLinesCccQuotedTweet>> | undefined;
       if (fxtwitterQuote || shouldResolveQuotedTweetForCandidate(candidate)) {
         if (!fxtwitterQuote) quotedTweetResolveAttemptCount += 1;
-        const quotedTweet = fxtwitterQuote ?? await resolveLinesCccQuotedTweet({
-          wrapperText: candidate.enrichedText ?? candidate.rawText ?? "",
-        });
+        if (!fxtwitterQuote) lookedUpQuote = pin?.quote !== undefined ? pin.quote as typeof lookedUpQuote
+          : await resolveLinesCccQuotedTweet({ wrapperText: candidate.enrichedText ?? candidate.rawText ?? "" });
+        const quotedTweet = fxtwitterQuote ?? lookedUpQuote ?? null;
         candidate = applyQuotedTweetPreference({
           source: candidate,
           quotedTweet,
@@ -613,6 +631,7 @@ export default withCronJobAudit(
         continue;
       }
 
+      pinTweetEnrichment(pendingEvent, { wrapper: wrapperState, ...(lookedUpQuote !== undefined ? { quote: lookedUpQuote } : {}) });
       parsedCandidates.push(candidate);
       parsedEvents.push({
         ...event,
@@ -928,7 +947,7 @@ export default withCronJobAudit(
     await finishTweetEvents(req.supabase, pendingEvents.filter((event) => !eventFailures.has(event.id)
       && processedEventUpdates.some((update) => update.id === event.id)));
     await settleTweetEventFailures(req.supabase, pendingEvents, eventFailures);
-    await failTweetEvents(req.supabase, pendingEvents, "enrichment_deferred");
+    await failTweetEvents(req.supabase, pendingEvents, "enrichment_deferred", { class: "transient", reason: "rate_limited" });
     // A partial batch is still a failed run, so Starter Board and the audit see it; finished events stay finished.
     return res.status(eventFailures.size ? 500 : 200).json({
       success: eventFailures.size === 0,
@@ -978,6 +997,8 @@ export default withCronJobAudit(
           (event) => event.processing_status === "rejected",
         ).length,
         eventsFailed: eventFailures.size,
+        eventsWaiting: queue.waiting,
+        eventsStopped: queue.closed,
         bySourceAccount,
         bySourceKey,
       },
@@ -1000,7 +1021,7 @@ export default withCronJobAudit(
     });
     } catch (error) {
       try { await settleTweetEventFailures(req.supabase, pendingEvents, eventFailures); }
-      finally { await failTweetEvents(req.supabase, pendingEvents, processingStage); }
+      finally { await failTweetEvents(req.supabase, pendingEvents, processingStage, sharedTweetFailure(error)); }
       if (error instanceof ForecastScheduleError) {
         const receipt = error.receipt;
         return res.status(500).json(withCronJobTiming({

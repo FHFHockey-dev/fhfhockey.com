@@ -1,4 +1,5 @@
-import { failTweetEvents } from "./tweetProcessingJobs";
+import { failTweetEvents, tweetRetryOutcome } from "./tweetProcessingJobs";
+import { classifyTweetFailure } from "./tweetRetryPolicy";
 
 /**
  * Per-event failure accounting for the tweet line-source processors (update-line-sources, update-lines-ccc).
@@ -72,7 +73,7 @@ export async function settleTweetEventFailures(supabase: any, claimed: readonly 
   for (const event of claimed) {
     const failure = failures.get(event.id);
     if (!failure) continue;
-    try { await failTweetEvents(supabase, [event], failure.stage); } catch (error) { first ??= error; }
+    try { await failTweetEvents(supabase, [event], failure.stage, classifyTweetFailure(failure.error)); } catch (error) { first ??= error; }
   }
   if (first !== undefined) throw first;
 }
@@ -82,7 +83,9 @@ export function tweetEventFailureReport(claimed: readonly { id: string; tweet_id
   failures: TweetEventFailures) {
   return claimed.flatMap((event) => {
     const failure = failures.get(event.id);
+    const retry = tweetRetryOutcome(event);
     return failure ? [{ eventId: event.id, tweetId: event.tweet_id ?? null, sourceKey: event.source_key ?? null,
-      stage: failure.stage, error: tweetEventFailureMessage(failure.error) }] : [];
+      stage: failure.stage, error: tweetEventFailureMessage(failure.error),
+      ...(retry ? { retry: { class: retry.class, reason: retry.reason, attempt: retry.attempt, nextAttemptAt: retry.nextAttemptAt, ended: retry.ended } } : {}) }] : [];
   });
 }

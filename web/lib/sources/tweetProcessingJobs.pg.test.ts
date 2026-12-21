@@ -1,0 +1,127 @@
+// @vitest-environment node
+import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { claimTweetEvents, failTweetEvents, finishTweetEvents, selectDueTweetEvents, tweetRetryOutcome } from "./tweetProcessingJobs";
+import { tweetRetryDelayMs } from "./tweetRetryPolicy";
+
+// The retry code against the real claim function. Needs a disposable cluster: FHFH_TWEET_RETRY_PG is its socket directory.
+const host = process.env.FHFH_TWEET_RETRY_PG;
+const TABLE = "line_source_ifttt_events";
+
+describe.skipIf(!host)("tweet retries on PostgreSQL", () => {
+  let pool: any, db: any;
+  beforeAll(async () => {
+    if (!host!.startsWith(tmpdir().replace(/\/$/, "")) && !host!.startsWith("/private/tmp/") && !host!.startsWith("/tmp/")) throw new Error("A disposable cluster is required");
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { Pool } = require("pg") as typeof import("pg");
+    pool = new Pool({ host, user: "postgres", database: "postgres", max: 12 });
+    const migration = readFileSync(resolve(process.cwd(), "../supabase/migrations/20260919005608_tweet_pipeline_reports_and_review.sql"), "utf8");
+    const jobs = migration.match(/create table public\.tweet_pipeline_jobs \([\s\S]*?\n\);/)![0];
+    const claim = migration.match(/create function public\.claim_tweet_pipeline_job[\s\S]*?end \$\$;/)![0];
+    await pool.query(`drop table if exists tweet_pipeline_jobs, ${TABLE}; drop function if exists claim_tweet_pipeline_job; ${jobs} ${claim}
+      create table ${TABLE}(id text primary key, processing_status text not null, raw_payload jsonb, received_at timestamptz, updated_at timestamptz)`);
+    db = client(pool);
+  });
+  afterAll(async () => { await pool?.end(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+  beforeEach(() => pool.query(`truncate tweet_pipeline_jobs, ${TABLE}`));
+
+  const add = async (id: string) => {
+    await pool.query(`insert into ${TABLE} values($1,'pending','{"a":1}',now(),now())`, [id]);
+    return { id, raw_payload: { a: 1 } };
+  };
+  const job = async (id: string) => (await pool.query("select * from tweet_pipeline_jobs where job_key=$1", [`ingest:${TABLE}:${id}`])).rows[0];
+  const age = (id: string, ms: number) => pool.query(`update tweet_pipeline_jobs set next_attempt_at=next_attempt_at-($2||' ms')::interval where job_key=$1`,
+    [`ingest:${TABLE}:${id}`, ms]);
+  const select = () => selectDueTweetEvents(db, TABLE, 5, async (offset, size) =>
+    (await pool.query(`select id, raw_payload from ${TABLE} where processing_status='pending' order by received_at, id offset $1 limit $2`, [offset, size])).rows);
+
+  it("lets the claim function hold every wait, and spends exactly eight attempts", async () => {
+    await add("a");
+    for (let attempt = 1; attempt <= 8; attempt += 1) {
+      const { events } = await select();
+      const [event] = await claimTweetEvents(db, TABLE, events as any[], false);
+      expect(event, `attempt ${attempt}`).toBeDefined();
+      await failTweetEvents(db, [event!], "projection_storage", { class: "transient", reason: "timeout" });
+      expect(await job("a")).toMatchObject({ status: "failed", attempts: attempt, failure_stage: "projection_storage" });
+      if (attempt === 8) break;
+      // A minute early the function itself refuses; at the wait it accepts.
+      await age("a", tweetRetryDelayMs(attempt) - 30_000);
+      expect(await claimTweetEvents(db, TABLE, [{ id: "a" }], false)).toEqual([]);
+      expect((await select()).waiting).toBe(1);
+      await age("a", 31_000);
+    }
+    expect((await job("a")).payload.retry).toMatchObject({ ended: "exhausted", attempt: 8 });
+    expect((await pool.query(`select processing_status from ${TABLE}`)).rows).toEqual([{ processing_status: "failed" }]);
+    expect(await claimTweetEvents(db, TABLE, [{ id: "a" }], false)).toEqual([]);
+    expect(await claimTweetEvents(db, TABLE, [{ id: "a" }], true)).toHaveLength(1);
+  });
+
+  it("gives twelve concurrent claims one lease", async () => {
+    await add("a");
+    const claims = await Promise.all(Array.from({ length: 12 }, () => claimTweetEvents(db, TABLE, [{ id: "a" }], false)));
+    expect(claims.flat()).toHaveLength(1);
+    await finishTweetEvents(db, claims.flat());
+    expect(await job("a")).toMatchObject({ status: "complete", attempts: 1 });
+  });
+
+  it("ends a wait for concurrent explicit replays with one lease", async () => {
+    const event = await add("a");
+    await claimTweetEvents(db, TABLE, [event], false);
+    await pool.query("update tweet_pipeline_jobs set attempts=6");
+    await failTweetEvents(db, [event], "projection_storage");
+    expect(tweetRetryOutcome(event)).toMatchObject({ attempt: 6, ended: null });
+    const replays = await Promise.all(Array.from({ length: 6 }, () => claimTweetEvents(db, TABLE, [{ id: "a" }], true)));
+    expect(replays.flat()).toHaveLength(1);
+    expect((await job("a")).attempts).toBe(7);
+  });
+
+  it("closes an ended event whose row write was lost, unless a replay holds it", async () => {
+    await add("a");
+    await pool.query(`insert into tweet_pipeline_jobs(job_key,status,attempts,payload,failure_stage) values($1,'failed',1,'{"keep":1,"retry":{"ended":"rejected"}}','projection_storage')`,
+      [`ingest:${TABLE}:a`]);
+    const [replay] = await claimTweetEvents(db, TABLE, [{ id: "a" }], true);
+    expect(await select()).toMatchObject({ closed: 0 });
+    await failTweetEvents(db, [replay!], "projection_storage", { class: "permanent", reason: "x" });
+    await pool.query(`update ${TABLE} set processing_status='pending'`);
+    expect(await select()).toMatchObject({ events: [], closed: 1 });
+    expect((await job("a")).payload).toMatchObject({ keep: 1, retry: { ended: "rejected", reason: "x" } });
+  });
+});
+
+/** The few supabase-js calls the module makes, as SQL. */
+function client(pool: any) {
+  const input = (value: unknown) => value && typeof value === "object" ? JSON.stringify(value) : value;
+  const run = async (sql: string, values: unknown[]) => {
+    try { return { data: (await pool.query(sql, values)).rows.map((row: any) => JSON.parse(JSON.stringify(row))), error: null }; }
+    catch (error) { return { data: null, error }; }
+  };
+  return {
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      const result = await run(`select ${name}(${Object.keys(args).map((key, index) => `${key} => $${index + 1}`).join(",")}) v`, Object.values(args));
+      return { data: result.data?.[0]?.v ?? null, error: result.error };
+    },
+    from: (table: string) => {
+      let columns = "", set: Record<string, unknown> | null = null;
+      const values: unknown[] = [], where: string[] = [];
+      const bind = (value: unknown) => `$${values.push(input(value))}`;
+      const execute = () => {
+        const sets = set && Object.entries(set).map(([key, value]) => `${key}=${bind(value)}`).join(",");
+        const filter = where.length ? ` where ${where.join(" and ")}` : "";
+        return run(set ? `update ${table} set ${sets}${filter}${columns ? ` returning ${columns}` : ""}` : `select ${columns} from ${table}${filter}`, values);
+      };
+      const query: any = {
+        select: (value: string) => { columns = value; return query; },
+        update: (value: Record<string, unknown>) => { set = value; return query; },
+        eq: (key: string, value: unknown) => { where.push(`${key}=${bind(value)}`); return query; },
+        gt: (key: string, value: unknown) => { where.push(`${key}>${bind(value)}`); return query; },
+        in: (key: string, items: unknown[]) => { where.push(`${key} in (${items.map(bind).join(",")})`); return query; },
+        maybeSingle: async () => { const result = await execute(); return { data: result.data?.[0] ?? null, error: result.error }; },
+        then: (ok: any, fail: any) => execute().then(ok, fail),
+      };
+      return query;
+    },
+  };
+}

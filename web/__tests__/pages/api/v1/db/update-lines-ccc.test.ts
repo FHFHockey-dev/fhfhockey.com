@@ -258,12 +258,11 @@ function createSupabaseMocks(args?: {
         const query: any = {
           eq: vi.fn(() => query),
           in: vi.fn(() => query),
-          order: vi.fn(() => ({
-            limit: vi.fn().mockResolvedValue({
-              data: args?.emptyQueue ? [] : eventRows,
-              error: args?.queueError ?? null,
-            }),
-          })),
+          order: vi.fn(() => query),
+          limit: vi.fn().mockResolvedValue({
+            data: args?.emptyQueue ? [] : eventRows,
+            error: args?.queueError ?? null,
+          }),
         };
         return query;
       }),

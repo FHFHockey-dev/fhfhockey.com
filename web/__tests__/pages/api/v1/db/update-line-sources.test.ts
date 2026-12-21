@@ -20,6 +20,13 @@ function matchedJobUpdate(values: Record<string, unknown>) {
   return query;
 }
 
+// A job table that holds no earlier attempt.
+function noStoredJobs() {
+  const query: any = { eq: () => query, maybeSingle: async () => ({ data: null, error: null }),
+    in: async () => ({ data: [], error: null }) };
+  return query;
+}
+
 const mocks = vi.hoisted(() => ({
   getCurrentSeason: vi.fn(),
   getTeams: vi.fn(),
@@ -581,9 +588,10 @@ describe("/api/v1/db/update-line-sources", () => {
       if (["rosters", "tweet_player_memberships", "fhfh_player_identities", "fhfh_player_identity_aliases"].includes(table)) {
         return { select: () => paginatedRoster({ data: [], error: null }) };
       }
-      if (table === "tweet_pipeline_jobs") return { select: () => ({ eq: () => ({ maybeSingle: async () => ({
-        data: { attempts: exhausted ? 8 : 1, status: exhausted ? "failed" : "running", lease_expires_at: "2099-01-01T00:00:00Z" }, error: null,
-      }) }) }) };
+      if (table === "tweet_pipeline_jobs") return { update: matchedJobUpdate, select: () => ({ in: async () => ({
+        data: [{ job_key: `ingest:${route === "gdl" ? "line_source" : "lines_ccc"}_ifttt_events:unclaimed`, attempts: exhausted ? 8 : 1,
+          status: exhausted ? "failed" : "running", lease_expires_at: "2099-01-01T00:00:00Z" }], error: null,
+      }) }) };
       if (table === "line_source_ifttt_events" || table === "lines_ccc_ifttt_events") {
         return { ...originalFrom("line_source_ifttt_events"), update: markFailed };
       }
@@ -596,7 +604,8 @@ describe("/api/v1/db/update-line-sources", () => {
       await (route === "gdl" ? handler : cccHandler)(createMockReq(), res);
       expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
       expect(res.body.summary).toMatchObject({ eventsFetched: 1, eventsLoaded: 0, eventsProcessed: 0, rowsUpserted: 0 });
-      expect(reconcile).toHaveBeenCalledWith(expect.anything(), [], [8, 14]);
+      // A stopped event is closed while the queue is read, so the CCC route has nothing left to process.
+      if (route === "gdl" || !exhausted) expect(reconcile).toHaveBeenCalledWith(expect.anything(), [], [8, 14]);
       expect(markFailed).toHaveBeenCalledTimes(exhausted ? 1 : 0);
       if (exhausted) expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ processing_status: "failed" }));
       expect(mocks.auditInsert).toHaveBeenCalledOnce();
@@ -653,9 +662,10 @@ describe("/api/v1/db/update-line-sources", () => {
       if (["rosters", "tweet_player_memberships", "fhfh_player_identities", "fhfh_player_identity_aliases"].includes(table)) {
         return { select: () => paginatedRoster({ data: [], error: null }) };
       }
-      if (table === "tweet_pipeline_jobs") return { select: () => ({ eq: () => ({ maybeSingle: async () => ({
-        data: { attempts: exhausted ? 8 : 1, status: exhausted ? "failed" : "running", lease_expires_at: "2099-01-01T00:00:00Z" }, error: null,
-      }) }) }) };
+      if (table === "tweet_pipeline_jobs") return { update: matchedJobUpdate, select: () => ({ in: async () => ({
+        data: [{ job_key: `ingest:${route === "gdl" ? "line_source" : "lines_ccc"}_ifttt_events:unclaimed`, attempts: exhausted ? 8 : 1,
+          status: exhausted ? "failed" : "running", lease_expires_at: "2099-01-01T00:00:00Z" }], error: null,
+      }) }) };
       if (table === "line_source_ifttt_events" || table === "lines_ccc_ifttt_events") {
         return { ...originalFrom("line_source_ifttt_events"), update: markFailed };
       }
@@ -668,7 +678,8 @@ describe("/api/v1/db/update-line-sources", () => {
       await (route === "gdl" ? handler : cccHandler)(createMockReq(), res);
       expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
       expect(res.body.summary).toMatchObject({ eventsFetched: 1, eventsLoaded: 0, eventsProcessed: 0, rowsUpserted: 0 });
-      expect(reconcile).toHaveBeenCalledWith(expect.anything(), [], [8, 14]);
+      // A stopped event is closed while the queue is read, so the CCC route has nothing left to process.
+      if (route === "gdl" || !exhausted) expect(reconcile).toHaveBeenCalledWith(expect.anything(), [], [8, 14]);
       expect(markFailed).toHaveBeenCalledTimes(exhausted ? 1 : 0);
       if (exhausted) expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ processing_status: "failed" }));
       expect(mocks.auditInsert).toHaveBeenCalledOnce();
@@ -742,7 +753,7 @@ describe("/api/v1/db/update-line-sources", () => {
     const baseFrom = mocks.from.getMockImplementation()!;
     const jobUpdate = vi.fn(matchedJobUpdate);
     mocks.from.mockImplementation((table: string) => {
-      if (table === "tweet_pipeline_jobs") return { update: jobUpdate };
+      if (table === "tweet_pipeline_jobs") return { select: noStoredJobs, update: jobUpdate };
       if (["rosters", "tweet_player_memberships", "fhfh_player_identities", "fhfh_player_identity_aliases"].includes(table)) {
         return { select: () => paginatedRoster({ data: [], error: null }) };
       }
@@ -751,9 +762,12 @@ describe("/api/v1/db/update-line-sources", () => {
     mocks.rpc.mockResolvedValue({ data: true, error: null });
     const projection = vi.spyOn(tweetProjectionStorage, "persistTweetProjectionReports").mockRejectedValueOnce(error);
     const res = createMockRes();
-    try { await handler(createMockReq(), res); } finally { projection.mockRestore(); }
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-04-29T23:12:00Z"));
+    try { await handler(createMockReq(), res); } finally { projection.mockRestore(); vi.useRealTimers(); }
     expect(jobUpdate).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", failure_stage: "projection_storage", lease_expires_at: null }));
-    expect(eventUpdateMock).not.toHaveBeenCalled();
+    // Only the enrichment is kept for the retry; the row stays pending.
+    expect(eventUpdateMock.mock.calls.map(([values]) => Object.keys(values))).toEqual([["raw_payload", "updated_at"]]);
     expect(res.statusCode).toBe(500);
     const audit = mocks.auditInsert.mock.calls.at(-1)![0];
     expect(audit).toMatchObject({ status: "failure", rows_affected: null, details: { statusCode: 500 } });
@@ -824,8 +838,8 @@ describe("/api/v1/db/update-line-sources", () => {
     const rejection = () => Object.assign(new Error(
       "Goalie capture rejected (observation_status_invalid:observed) for k:59:v:goalie: Invalid or mixed goalie capture"), { code: "P0001" });
 
-    // In-memory tweet_pipeline_jobs. The claim mirrors claim_tweet_pipeline_job (20260919005608) and the settle
-    // update mirrors settleEvent's owner/status/lease filters; neither is verified against the database here.
+    // In-memory tweet_pipeline_jobs. The claim mirrors claim_tweet_pipeline_job (20260919005608);
+    // tweetProcessingJobs.pg.test.ts runs the same module against the real function.
     function jobTable() {
       const jobs = new Map<string, any>();
       const lease = (now: number) => new Date(now + 300_000).toISOString();
@@ -835,32 +849,34 @@ describe("/api/v1/db/update-line-sources", () => {
         const job = jobs.get(args.p_key);
         if (!job) {
           jobs.set(args.p_key, { job_key: args.p_key, status: "running", owner: args.p_owner, lease_expires_at: lease(now),
-            attempts: 1, failure_stage: null, next_attempt_at: new Date(now).toISOString() });
+            attempts: 1, failure_stage: null,
+            next_attempt_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString(), payload: {} });
           return { data: true, error: null };
         }
         const claimable = (job.status !== "complete" || args.p_reprocess)
           && (job.status !== "running" || Date.parse(job.lease_expires_at) < now)
           && (job.attempts < 8 || args.p_reprocess) && Date.parse(job.next_attempt_at) <= now;
         if (!claimable) return { data: false, error: null };
-        Object.assign(job, { status: "running", owner: args.p_owner, lease_expires_at: lease(now), attempts: job.attempts + 1 });
+        Object.assign(job, { status: "running", owner: args.p_owner, lease_expires_at: lease(now), attempts: job.attempts + 1,
+          updated_at: new Date(now).toISOString() });
         return { data: true, error: null };
       };
       const table = {
         select: () => {
           const filters: Record<string, unknown> = {};
           const query: any = { eq: (key: string, value: unknown) => { filters[key] = value; return query; },
+            in: async (_key: string, keys: string[]) => ({ data: keys.flatMap((key) => jobs.has(key) ? [structuredClone(jobs.get(key))] : []), error: null }),
             maybeSingle: async () => ({ data: jobs.get(filters.job_key as string) ?? null, error: null }) };
           return query;
         },
         update: (values: Record<string, unknown>) => {
-          const filters: Record<string, unknown> = {};
-          let leaseAfter = "";
-          const query: any = { eq: (key: string, value: unknown) => { filters[key] = value; return query; },
-            gt: (_key: string, value: string) => { leaseAfter = value; return query; }, select: () => query,
+          const filters: Array<(job: any) => boolean> = [];
+          const query: any = { eq: (key: string, value: unknown) => { filters.push((job) => job[key] === value); return query; },
+            gt: (key: string, value: string) => { filters.push((job) => Date.parse(job[key]) > Date.parse(value)); return query; },
+            select: () => query,
             maybeSingle: async () => {
-              const job = jobs.get(filters.job_key as string);
-              if (!job || job.owner !== filters.owner || job.status !== filters.status
-                || !(Date.parse(job.lease_expires_at) > Date.parse(leaseAfter))) return { data: null, error: null };
+              const job = [...jobs.values()].find((candidate) => filters.every((filter) => filter(candidate)));
+              if (!job) return { data: null, error: null };
               Object.assign(job, values);
               return { data: { ...job }, error: null };
             } };
@@ -929,7 +945,8 @@ describe("/api/v1/db/update-line-sources", () => {
         // No roster fixture here, so the four finish as rejected; what matters is that they are finalized.
         expect(res.body.summary.eventsProcessed + res.body.summary.eventsRejected).toBe(4);
         expect(res.body.failedEvents).toEqual([{ eventId: "bad", tweetId: BAD, sourceKey: "gamedaylines", stage: "projection_storage",
-          error: expect.stringContaining("observation_status_invalid:observed") }]);
+          error: expect.stringContaining("observation_status_invalid:observed"),
+          retry: { class: "unknown", reason: "code:P0001", attempt: 1, nextAttemptAt: "2026-04-29T23:01:00.000Z", ended: null } }]);
         expect(JSON.stringify(res.body.failedEvents)).not.toContain("Caufield");
         // The batch ran together once, then each event alone to find the one that fails.
         expect(projection.mock.calls.map(([, sources]) => sources.map((source) => source.tweetId).sort()))
@@ -937,6 +954,9 @@ describe("/api/v1/db/update-line-sources", () => {
         const job = (id: string) => jobs.jobs.get(`ingest:line_source_ifttt_events:${id}`);
         expect(job("bad")).toMatchObject({ status: "failed", failure_stage: "projection_storage", attempts: 1 });
         for (const event of events.slice(1)) expect(job(event.id)).toMatchObject({ status: "complete", failure_stage: null, attempts: 1 });
+        // The bad event's only write keeps its enrichment for the retry.
+        const [kept] = eventUpdates.splice(eventUpdates.findIndex(({ id }) => id === "bad"), 1);
+        expect(Object.keys(kept!.values)).toEqual(["raw_payload", "updated_at"]);
         expect(eventUpdates.map(({ id }) => id)).toEqual(events.slice(1).map((event) => event.id));
         for (const { values } of eventUpdates) expect(["processed", "rejected"]).toContain(values.processing_status);
         expect(events[0]!.processing_status).toBe("pending");
@@ -953,16 +973,14 @@ describe("/api/v1/db/update-line-sources", () => {
           const res = await run();
           expect(res.statusCode).toBe(500);
           expect(job("bad")).toMatchObject({ status: "failed", failure_stage: "projection_storage", attempts: attempt });
-          // The 60 s backoff passes before the next scheduler minute.
-          vi.setSystemTime(Date.now() + 61_000);
+          if (attempt === 8) break;
+          expect(events[0]!.processing_status).toBe("pending");
+          vi.setSystemTime(Date.parse(job("bad").next_attempt_at));
         }
         for (const event of events.slice(1)) expect(job(event.id)).toMatchObject({ status: "complete", attempts: 1 });
-        // A ninth automatic run cannot claim it: the event leaves the pending head, and nothing else changes.
-        const drained = await run();
-        expect(drained.statusCode).toBe(200);
-        expect(drained.body.summary).toMatchObject({ eventsFetched: 1, eventsLoaded: 0 });
+        // The eighth failure takes the event out of the queue and says so; no later automatic run sees it.
         expect(events[0]!.processing_status).toBe("failed");
-        expect(job("bad")).toMatchObject({ status: "failed", attempts: 8 });
+        expect(job("bad")).toMatchObject({ status: "failed", attempts: 8, payload: { retry: { ended: "exhausted", nextAttemptAt: null } } });
         expect(await run()).toMatchObject({ statusCode: 200, body: { summary: { eventsFetched: 0 } } });
 
         // Explicit replay still claims it; with the cause still present it fails closed with the same reason.
@@ -970,7 +988,6 @@ describe("/api/v1/db/update-line-sources", () => {
         expect(stillRejected.statusCode).toBe(500);
         expect(stillRejected.body.error).toContain("observation_status_invalid:observed");
         expect(job("bad")).toMatchObject({ status: "failed", failure_stage: "projection_storage", attempts: 9 });
-        vi.setSystemTime(Date.now() + 61_000);
 
         projection.mockImplementation(async () => undefined);
         const replayed = await run({ reprocess: "true", tweetId: BAD });
@@ -1083,7 +1100,7 @@ describe("/api/v1/db/update-line-sources", () => {
           if (table === "games") return { select: () => ({ eq: (_column: string, date: string) => ({ order: async () => ({ data: frozenGames.filter((game: any) => game.date === date), error: null }) }) }) };
           if (table === "rosters") return { select: () => paginatedRoster({ data: rosterRows, error: null }) };
           if (["tweet_player_memberships", "fhfh_player_identities", "fhfh_player_identity_aliases", "player_status_history"].includes(table)) return { select: emptyQuery };
-          if (table === "tweet_pipeline_jobs") return { update: matchedJobUpdate };
+          if (table === "tweet_pipeline_jobs") return { select: noStoredJobs, update: matchedJobUpdate };
           if (table === "tweet_projection_reports") return { upsert: reportUpsert, select: () => {
             const filters: Record<string, unknown> = {};
             const query: any = { eq: (key: string, value: unknown) => { filters[key] = value; return query; }, order: () => query,
@@ -1172,7 +1189,7 @@ describe("/api/v1/db/update-line-sources", () => {
       if (["tweet_player_memberships", "fhfh_player_identities", "fhfh_player_identity_aliases"].includes(table)) {
         return { select: () => paginatedRoster({ data: [], error: null }) };
       }
-      if (table === "tweet_pipeline_jobs") return { update: matchedJobUpdate };
+      if (table === "tweet_pipeline_jobs") return { select: noStoredJobs, update: matchedJobUpdate };
       if (table === "lines_ccc_ifttt_events") return base("line_source_ifttt_events");
       if (table === "lines_ccc") return base("line_source_snapshots");
       return base(table);
@@ -1231,7 +1248,7 @@ describe("/api/v1/db/update-line-sources", () => {
       if (table === "rosters") return { select: () => paginatedRoster({ data: names.map((fullName, i) => ({
         teamId: 5, playerId: 1000 + i, players: { fullName, lastName: fullName.split(" ")[1], position: [0,5].includes(i) ? "D" : "C" } })), error: null }) };
       if (["tweet_player_memberships", "fhfh_player_identities", "fhfh_player_identity_aliases"].includes(table)) return { select: () => paginatedRoster({ data: [], error: null }) };
-      if (table === "tweet_pipeline_jobs") return { update: matchedJobUpdate };
+      if (table === "tweet_pipeline_jobs") return { select: noStoredJobs, update: matchedJobUpdate };
       const original = base(table);
       if (table === "line_source_snapshots") return { ...original, select: (cols: string) => cols.startsWith("team_id,source_url,primary_text_source") ? query : original.select(cols) };
       return original;
@@ -1275,7 +1292,7 @@ describe("/api/v1/db/update-line-sources", () => {
         { teamId: 4, playerId: 8478435, players: { fullName: "Dan Vladar", lastName: "Vladar", position: "G" } },
       ], error: null }) };
       if (["tweet_player_memberships", "fhfh_player_identities", "fhfh_player_identity_aliases"].includes(table)) return { select: emptyQuery };
-      if (table === "tweet_pipeline_jobs") return { update: matchedJobUpdate };
+      if (table === "tweet_pipeline_jobs") return { select: noStoredJobs, update: matchedJobUpdate };
       if (table === "lines_ccc_ifttt_events") return originalFrom("line_source_ifttt_events");
       if (table === "lines_ccc") return originalFrom("line_source_snapshots");
       return originalFrom(table);
