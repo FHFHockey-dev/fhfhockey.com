@@ -1338,6 +1338,8 @@ export default function StartChartPage() {
                           <div className={styles.uncertainty}>
                             NHL PTS range {formatNumber(player.context.projection_low, 2)}–
                             {formatNumber(player.context.projection_high, 2)}
+                            {" · typical (median) "}
+                            {formatNumber(player.context.projection_typical, 2)}
                           </div>
                         ) : null}
                         <ContextChips

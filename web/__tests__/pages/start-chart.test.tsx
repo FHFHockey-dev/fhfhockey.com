@@ -168,10 +168,23 @@ const player = (overrides: Record<string, unknown> = {}) => ({
     rest_delta: 1,
     trend_effect: "applied",
     projection_low: 2.1,
+    projection_typical: 3,
     projection_high: 6.4,
     flags: [],
   },
   ...overrides,
+});
+
+describe("stored typical value beside the range", () => {
+  const contextOf = (context: Record<string, unknown>) => normalizeStartChartResponse({ ...buildApiData(),
+    players: [{ ...player(), context: { ...player().context, ...context } }] }).players[0].context!;
+
+  it("keeps a stored median of 0 and never fills a missing one from the range", () => {
+    expect(contextOf({ projection_low: 0, projection_typical: 0, projection_high: 2 }))
+      .toMatchObject({ projection_low: 0, projection_typical: 0, projection_high: 2 });
+    expect(contextOf({ projection_low: 0, projection_typical: undefined, projection_high: 2 }))
+      .toMatchObject({ projection_low: 0, projection_typical: null, projection_high: 2 });
+  });
 });
 
 function expiringExpectationData(date: string, expiresAt: string, goals = 1) {
@@ -1157,7 +1170,7 @@ describe("StartChartPage", () => {
     expect(teamHref).toBe("/forge/team/MTL?date=2026-02-07&resolvedDate=2026-02-07");
     expect(screen.getByRole("link", { name: "Nick Suzuki" }).getAttribute("href")).toBe(`/forge/player/${player().player_id}?date=2026-02-07&resolvedDate=2026-02-07&mode=week`);
     expect(screen.getByText("Opp G Home Goalie · projected 72%")).toBeTruthy();
-    expect(screen.getAllByText("NHL PTS range 2.10–6.40")).toHaveLength(1);
+    expect(screen.getAllByText("NHL PTS range 2.10–6.40 · typical (median) 3.00")).toHaveLength(1);
     expect(screen.getAllByText(/7:00 PM EST/)).toHaveLength(2);
 
     fireEvent.keyDown(screen.getByRole("tab", { name: /^C 1$/ }), {

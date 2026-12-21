@@ -54,6 +54,7 @@ const player = (
     rest_delta: position === "G" ? null : 1,
     trend_effect: position === "G" ? null : "positive",
     projection_low: position === "G" ? null : 3.1,
+    projection_typical: position === "G" ? null : 5,
     projection_high: position === "G" ? null : 7.4,
     flags: rank === 30 ? ["ownership_unavailable"] : [],
   },

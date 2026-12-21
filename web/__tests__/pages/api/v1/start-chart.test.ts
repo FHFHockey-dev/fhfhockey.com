@@ -1307,6 +1307,18 @@ describe("/api/v1/start-chart", () => {
       expect(body.sourceStatus.degradedReasons).toContain("unproven_external_input_provenance");
     });
 
+    it.each([
+      ["a median of 0", { p10: 0, p50: 0, p90: 2 }, { projection_low: 0, projection_typical: 0, projection_high: 2 }],
+      ["an uneven range", { p10: 0, p50: 1, p90: 4 }, { projection_low: 0, projection_typical: 1, projection_high: 4 }],
+      ["no stored median", { p10: 0, p90: 4 }, { projection_low: 0, projection_typical: null, projection_high: 4 }],
+    ])("serves the range and typical value from one stored points distribution: %s", async (_, pts, expected) => {
+      const clean = run("clean-run", { input_provenance: buildForgeInputProvenance() });
+      clean.forge_player_projections[0] = { ...clean.forge_player_projections[0], uncertainty: { pts } } as any;
+      install([clean]);
+      const { skater } = await read();
+      expect(skater.context).toMatchObject(expected);
+    });
+
     it("serves a clean run proven by its snapshot as verified, although run-start metrics carry no claim", async () => {
       install([run("clean-run", { input_provenance: buildForgeInputProvenance() })]);
       const { body, skater } = await read();

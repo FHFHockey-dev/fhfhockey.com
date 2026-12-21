@@ -802,6 +802,7 @@ const emptyPlayerContext = (): StartChartPlayerContext => ({
   rest_delta: null,
   trend_effect: null,
   projection_low: null,
+  projection_typical: null,
   projection_high: null,
   flags: [],
 });
@@ -823,6 +824,7 @@ const buildPlayerContext = (uncertainty: unknown): StartChartPlayerContext => {
     rest_delta: drivers.rest.restDelta,
     trend_effect: drivers.trend.effectState,
     projection_low: range.points.floor,
+    projection_typical: range.points.typical,
     projection_high: range.points.ceiling,
     flags: [
       degraded?.usedLineComboFallback ? "line_combo_fallback" : null,

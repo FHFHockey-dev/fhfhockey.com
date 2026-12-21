@@ -87,6 +87,8 @@ export type StartChartPlayerContext = {
   rest_delta: number | null;
   trend_effect: string | null;
   projection_low: number | null;
+  /** Stored median (P50) of the same simulated outcomes as low (P10) and high (P90); never derived from them. */
+  projection_typical: number | null;
   projection_high: number | null;
   flags: string[];
 };
@@ -388,6 +390,7 @@ const normalizeContext = (value: unknown): StartChartPlayerContext => {
     rest_delta: finiteOrNull(row.rest_delta),
     trend_effect: stringOrNull(row.trend_effect),
     projection_low: finiteOrNull(row.projection_low),
+    projection_typical: finiteOrNull(row.projection_typical),
     projection_high: finiteOrNull(row.projection_high),
     flags: Array.isArray(row.flags)
       ? row.flags.filter((flag: unknown): flag is string => typeof flag === "string")
