@@ -462,28 +462,90 @@ describe("projected unit publishing", () => {
     expect(database.children.size).toBe(1);
   });
 
-  it("names the warmup 'observed' goalie state the capture RPC rejects (12-20 follow-up; not changed here)", async () => {
-    enableLivePublishing();
-    const fixture = liveProjectionFixture("goalie");
-    const text = "Norris leads the team out for warmups";
+  // TJ #279: a warmup-only goalie reading is captured as unconfirmed at the persistence boundary; the parser is unchanged.
+  function warmupFixture(text: string, number = 1) {
+    const fixture = liveProjectionFixture("goalie", number);
     const events = extractTweetPlayerEvents({ text, players: [{ playerId: 2, fullName: "Josh Norris", lastName: "Norris", position: "G" }],
       publishedAt: fixture.source.tweetPostedAt });
-    expect(events).toMatchObject([{ kind: "goalie", observation: "warmup", state: "observed" }]);
     Object.assign(fixture.source, { rawText: text, metadata: { interpretation: { ...fixture.source.metadata.interpretation, events } } });
     Object.assign(fixture.snapshot, { raw_text: text, metadata: fixture.source.metadata });
-    const database = projectionDatabase([fixture]);
+    return { fixture, events };
+  }
+  function allowListDatabase(fixtures: ReturnType<typeof liveProjectionFixture>[]) {
+    const database = projectionDatabase(fixtures);
     const rpc = database.db.rpc;
+    const sent: any[] = [];
+    const transient = { failures: 0 };
     database.db.rpc = async (name: string, args: any) => {
+      if (name !== "capture_starter_board_goalies") return rpc(name, args);
+      sent.push(structuredClone(args.p_observations));
+      if (transient.failures > 0) { transient.failures -= 1; return { data: null, error: { code: "55P03", message: "lock timeout" } }; }
       // capture_starter_board_goalies (20260916060521:44) accepts only these statuses.
-      if (name === "capture_starter_board_goalies" && args.p_observations.some((item: any) =>
-        !["confirmed", "likely", "projected", "unconfirmed", "ruled_out"].includes(item.observation_status))) {
+      if (args.p_observations.some((item: any) => !["confirmed", "likely", "projected", "unconfirmed", "ruled_out"].includes(item.observation_status))) {
         return { data: null, error: { code: "P0001", message: "Invalid or mixed goalie capture" } };
       }
       return rpc(name, args);
     };
-    await expect(persistTweetProjectionReports(database.db, [fixture.source])).rejects.toThrow(
-      /^Goalie capture rejected \(observation_status_invalid:observed\) for .+: Invalid or mixed goalie capture$/);
+    return { ...database, sent, transient };
+  }
+
+  it.each([
+    ["observed", "Norris leads the team out for warmups"],
+    ["unknown", "Norris leads the way out for warmups"],
+  ] as const)("captures a warmup-only %s reading as unconfirmed and keeps the parser state in its evidence", async (state, text) => {
+    enableLivePublishing();
+    const { fixture, events } = warmupFixture(text);
+    expect(events).toMatchObject([{ kind: "goalie", observation: "warmup", state }]);
+    const database = allowListDatabase([fixture]);
+    await persistTweetProjectionReports(database.db, [fixture.source]);
+    expect(database.sent).toHaveLength(1);
+    expect(database.sent[0]).toHaveLength(1);
+    const [observation] = database.sent[0];
+    expect(observation.observation_status).toBe("unconfirmed");
+    expect(["likely", "confirmed"]).not.toContain(observation.observation_status);
+    // The original parser state and provenance stay in the existing evidence record; no new field or text is added.
+    expect(observation.metadata.interpretation.events).toMatchObject([{ kind: "goalie", observation: "warmup", state, playerId: 2 }]);
+    expect(observation.metadata.projectionReports[0].provenance).toMatchObject({ relayTweetId: fixture.source.tweetId });
+    expect(observation.raw_status).toBe(text);
+    expect(database.children.size).toBe(1);
+    expect([...database.children.values()][0].observation_status).toBe("unconfirmed");
+  });
+
+  it("completes a mixed batch of a warmup reading and a starter report, passing the starter's state through", async () => {
+    enableLivePublishing();
+    const { fixture: warmup } = warmupFixture("Norris leads the team out for warmups", 2);
+    const starter = liveProjectionFixture("goalie", 1);
+    const starterState = starter.source.metadata.interpretation.events[0].state;
+    const database = allowListDatabase([starter, warmup]);
+    await persistTweetProjectionReports(database.db, [starter.source, warmup.source]);
+    expect(database.sent).toHaveLength(2);
+    const byTweet = new Map(database.sent.map((batch: any[]) => [batch[0].metadata.projectionReports[0].provenance.relayTweetId, batch[0]]));
+    expect(byTweet.get(warmup.source.tweetId).observation_status).toBe("unconfirmed");
+    expect(byTweet.get(starter.source.tweetId).observation_status).toBe(starterState);
+    expect(database.tables.get("tweet_projection_reports")!.size).toBe(2);
+    expect(database.children.size).toBe(2);
+  });
+
+  it("retries and reprocesses a warmup capture with identical inputs and no duplicate output", async () => {
+    enableLivePublishing();
+    const { fixture } = warmupFixture("Norris leads the team out for warmups");
+    const database = allowListDatabase([fixture]);
+    database.transient.failures = 1;
+    await expect(persistTweetProjectionReports(database.db, [fixture.source])).rejects.toThrow("lock timeout");
+    const counts = () => Object.fromEntries(["tweet_projection_reports", "tweet_player_events", "line_source_snapshots"]
+      .map((table) => [table, database.tables.get(table)?.size ?? 0]));
+    const afterFailure = counts();
     expect(database.children.size).toBe(0);
+    vi.setSystemTime(new Date("2026-10-04T16:01:00Z"));
+    await persistTweetProjectionReports(database.db, [structuredClone(fixture.source)]);
+    vi.setSystemTime(new Date("2026-10-04T16:09:00Z"));
+    await persistTweetProjectionReports(database.db, [structuredClone(fixture.source)]);
+    expect(database.sent).toHaveLength(3);
+    expect(database.sent[1]).toEqual(database.sent[0]);
+    expect(database.sent[2]).toEqual(database.sent[0]);
+    expect(database.sent[0][0].observation_status).toBe("unconfirmed");
+    expect(counts()).toEqual(afterFailure);
+    expect(database.children.size).toBe(1);
   });
 
   it("pairs cross-reporter complementary units atomically", () => {

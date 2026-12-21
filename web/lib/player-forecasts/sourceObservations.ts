@@ -93,6 +93,18 @@ function validDate(value: string | null | undefined): string {
 const GOALIE_CAPTURE_STATUSES = ["confirmed", "likely", "projected", "unconfirmed", "ruled_out"];
 
 /**
+ * The capture status of a reading's goalie event. A warmup-only reading (the goalie led the team out, or the lead could
+ * not be read) says nothing about who starts: its parser state, "observed" or "unknown", is outside the capture's status
+ * set, so it is captured as unconfirmed and never as likely or confirmed (TJ #279). The parser state and its provenance
+ * stay as read in the observation's metadata.interpretation.events; every other state passes through unchanged.
+ */
+function goalieCaptureStatus(event: { state?: string; observation?: string } | undefined, fallback: string): string {
+  if (!event?.state) return fallback;
+  if (event.observation === "warmup" && (event.state === "observed" || event.state === "unknown")) return "unconfirmed";
+  return event.state;
+}
+
+/**
  * capture_starter_board_goalies rejects a whole capture with one message. Name which of its checks the inputs fail,
  * so a failed event says why without its text. Only `watermark_in_future` can clear on a retry of identical inputs; it
  * is judged on this server's clock, while the RPC uses the database clock.
@@ -444,7 +456,7 @@ export async function capturePlayerForecastSourceRows(args: {
         team_id: row.team_id,
         player_id: goalie.playerId,
         raw_player_name: goalie.name,
-        observation_status: interpretation?.events?.find((event) => event.kind === "goalie" && event.playerId === goalie.playerId)?.state ?? status,
+        observation_status: goalieCaptureStatus(interpretation?.events?.find((event) => event.kind === "goalie" && event.playerId === goalie.playerId), status),
         confidence: null,
         raw_status: text,
         source_group: row.source_group,
