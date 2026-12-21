@@ -300,7 +300,7 @@ export async function buildRecoveryProofs(args: {
     scopes: Array.from(group.keys).map((key) => scopes.get(key)!).sort((a, b) => a.gameId - b.gameId).map((state) => {
       const game = games?.get(state.gameId);
       const away = abbreviation(game?.away), home = abbreviation(game?.home);
-      return { gameId: state.gameId, label: away && home ? `${away}-${home}` : null, ...decide(state) };
+      return { gameId: state.gameId, label: away && home ? `${away}\u2013${home}` : null, ...decide(state) };
     }),
   }));
   return { proofs, lookups, lookupErrors };

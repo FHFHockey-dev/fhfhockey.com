@@ -2552,9 +2552,9 @@ ${JSON.stringify(jobs)}
     expect(res.body.counts.jobsOkLast).toBe(0);
   });
 
-  describe("recovery proofs (TJ #285: LA-BUF stats and TBL-DET underlying stats)", () => {
+  describe("recovery proofs (TJ #285: LA–BUF stats and TBL–DET underlying stats)", () => {
     // Game ids, times and counts are Scout's sealed read-only readback (12-21). The team labels come from the mocked
-    // games lookup; the real game-to-team mapping is UNPROVEN by that read. The TBL-DET failure receipt is SYNTHETIC.
+    // games lookup; the real game-to-team mapping is UNPROVEN by that read. The TBL–DET failure receipt is SYNTHETIC.
     const statsRoute = "/api/v1/db/cron/update-stats-cron";
     const underlyingRoute = "/api/v1/db/update-player-underlying-stats";
     const starter = "/api/internal/starter-board";
@@ -2639,9 +2639,9 @@ ${JSON.stringify(jobs)}
       const { res, props, html } = await run(bothExamples);
 
       expect(res.statusCode).toBe(200);
-      expect(html).toContain("LA-BUF (2026020579): Recovered at 12/20/2026, 9:20:01 PM EST (verified).");
+      expect(html).toContain("LA–BUF (2026020579): Recovered at 12/20/2026, 9:20:01 PM EST (verified).");
       // The repair run's receipt is truncated (status unknown), so the failure stays under "Needs attention"; the card only gains the proof.
-      expect(html).toMatch(/Needs attention<\/h2>.*FAIL.*update-player-underlying-stats.*TBL-DET \(2026020578\): Recovered at 12\/21\/2026, 4:35:30 AM EST \(verified batch completion\)\..*Recovered since failing/);
+      expect(html).toMatch(/Needs attention<\/h2>.*FAIL.*update-player-underlying-stats.*TBL–DET \(2026020578\): Recovered at 12\/21\/2026, 4:35:30 AM EST \(verified batch completion\)\..*Recovered since failing/);
       // Starter Board's dropped events are never recovered.
       expect(html).toMatch(/\/api\/internal\/starter-board<\/strong><span[^>]*> · 2 failed receipts · last failed [^<]* · last success [^<]* · Later run succeeded; recovery unverified\.</);
       expect(props.summary.recoveryLookups).toBe(2);
@@ -2664,7 +2664,7 @@ ${JSON.stringify(jobs)}
         statsSuccess("2026-12-21T02:21:01.000Z", [2026020579, 2026020580],
           [completed(2026020579, "2026-12-21T02:20:59.912+00:00"), completed(2026020580, "2026-12-21T02:21:00.047+00:00")])]);
 
-      expect(html).toContain("LA-BUF (2026020579): Recovered at 12/20/2026, 9:20:59 PM EST (verified). NYR-BOS (2026020580): Recovered at 12/20/2026, 9:21:00 PM EST (verified).");
+      expect(html).toContain("LA–BUF (2026020579): Recovered at 12/20/2026, 9:20:59 PM EST (verified). NYR–BOS (2026020580): Recovered at 12/20/2026, 9:21:00 PM EST (verified).");
       expect(props.summary.recoveryLookups).toBe(1);
       expect(gamesLookupMock.mock.calls[0][0].select).not.toContain("statsUpdateStatus");
       expect(normalizationLookupMock).not.toHaveBeenCalled();
@@ -2677,22 +2677,22 @@ ${JSON.stringify(jobs)}
 
       lookupWith("2026-12-21T02:05:00.000+00:00");
       const between = await run(rows);
-      expect(scopeOf(between.props, statsRoute)).toEqual([{ gameId: 2026020579, label: "LA-BUF", verdict: "unverified", at: null }]);
-      expect(between.html).toContain("LA-BUF (2026020579): Later run succeeded; recovery unverified.");
+      expect(scopeOf(between.props, statsRoute)).toEqual([{ gameId: 2026020579, label: "LA–BUF", verdict: "unverified", at: null }]);
+      expect(between.html).toContain("LA–BUF (2026020579): Later run succeeded; recovery unverified.");
       expect(between.html).not.toContain("(verified");
 
       lookupWith("2026-12-21T02:20:01.094359+00:00");
       const after = await run(rows);
-      expect(after.html.match(/LA-BUF \(2026020579\)/g)).toHaveLength(1);
-      expect(after.html).toContain("LA-BUF (2026020579): Recovered at 12/20/2026, 9:20:01 PM EST (verified).");
+      expect(after.html.match(/LA–BUF \(2026020579\)/g)).toHaveLength(1);
+      expect(after.html).toContain("LA–BUF (2026020579): Recovered at 12/20/2026, 9:20:01 PM EST (verified).");
     });
 
     it("never takes an unrelated later success, a 200 or a moved queue as proof", async () => {
       gamesLookupMock.mockResolvedValueOnce({ data: [gameRow(2026020579, "LA", "BUF", { statsUpdateStatus: statsStatus(null as any, undefined, "pending") })], error: null });
       const { props, html } = await run([statsFailure("2026-12-21T02:00:02.833Z"),
         statsSuccess("2026-12-21T02:20:02.000Z", [2026020580, 2026020581]), statsSuccess("2026-12-21T02:40:02.000Z", [2026020582])]);
-      expect(scopeOf(props, statsRoute)).toEqual([{ gameId: 2026020579, label: "LA-BUF", verdict: "unverified", at: null }]);
-      expect(html).toContain("LA-BUF (2026020579): Later run succeeded; recovery unverified.");
+      expect(scopeOf(props, statsRoute)).toEqual([{ gameId: 2026020579, label: "LA–BUF", verdict: "unverified", at: null }]);
+      expect(html).toContain("LA–BUF (2026020579): Later run succeeded; recovery unverified.");
     });
 
     it("rejects mismatched work: other expected counts, a stale fingerprint or incomplete normalization", async () => {
@@ -2708,7 +2708,7 @@ ${JSON.stringify(jobs)}
       gamesLookupMock.mockResolvedValueOnce({ data: [gameRow(2026020578, "TBL", "DET", { underlying_stats_summary_status: summaryStatus })], error: null });
       normalizationLookupMock.mockResolvedValueOnce({ data: [normalizationRow({ observed_event_rows: 335 })], error: null });
       const incomplete = await run([underlyingFailure, underlyingSuccess]);
-      expect(scopeOf(incomplete.props, underlyingRoute)).toEqual([{ gameId: 2026020578, label: "TBL-DET", verdict: "unverified", at: null }]);
+      expect(scopeOf(incomplete.props, underlyingRoute)).toEqual([{ gameId: 2026020578, label: "TBL–DET", verdict: "unverified", at: null }]);
 
       // A newer raw snapshot replaced the inputs after the summaries were built: the head no longer points at them.
       for (const moved of [{ pbp: { id: 9001, heads: [] } }, { shift: { id: 9002, heads: [{ endpoint: "shiftcharts", snapshot_version: 2 }] } }]) {
@@ -2717,6 +2717,28 @@ ${JSON.stringify(jobs)}
         const stale = await run([underlyingFailure, underlyingSuccess]);
         expect(scopeOf(stale.props, underlyingRoute)[0].verdict).toBe("unverified");
       }
+    });
+
+    it("keeps lookup-1 stats verdicts and labels when lookup 2 hits a PostgREST relationship error, or a head list is empty", async () => {
+      const games = () => gamesLookupMock.mockResolvedValueOnce({ data: [
+        gameRow(2026020578, "TBL", "DET", { underlying_stats_summary_status: summaryStatus }),
+        gameRow(2026020579, "LA", "BUF", { statsUpdateStatus: statsStatus("2026-12-21T02:20:01.094359+00:00") })], error: null });
+      games();
+      normalizationLookupMock.mockResolvedValueOnce({ data: null, error: { code: "PGRST200",
+        message: "Could not find a relationship between 'nhl_api_game_normalization_status' and 'nhl_api_game_payloads_raw' in the schema cache" } });
+      const missing = await run(bothExamples);
+      expect(scopeOf(missing.props, underlyingRoute)).toEqual([{ gameId: 2026020578, label: "TBL\u2013DET", verdict: "unverified", at: null }]);
+      expect(scopeOf(missing.props, statsRoute)).toEqual([{ gameId: 2026020579, label: "LA\u2013BUF", verdict: "verified",
+        at: "2026-12-21T02:20:01.094359+00:00" }]);
+      expect(missing.html).toContain("LA\u2013BUF (2026020579): Recovered at 12/20/2026, 9:20:01 PM EST (verified).");
+      expect(missing.html).not.toContain("2026020578): Recovered");
+      expect(missing.res.body.sources.recovery).toEqual({ lookups: 2, errors: ["nhl_api_game_normalization_status lookup unavailable"] });
+
+      games();
+      normalizationLookupMock.mockResolvedValueOnce({ data: [normalizationRow({ pbp: { id: 9001, heads: [] }, shift: { id: 9002, heads: [] } })], error: null });
+      const empty = await run(bothExamples);
+      expect(scopeOf(empty.props, underlyingRoute)[0].verdict).toBe("unverified");
+      expect(scopeOf(empty.props, statsRoute)[0].verdict).toBe("verified");
     });
 
     it("fails closed on a lookup timeout or error, keeping receipt-only completion distinct from a recovery time", async () => {
@@ -2767,7 +2789,7 @@ ${JSON.stringify(jobs)}
 
       expect(scopeOf(props, statsRoute).map((scope: any) => scope.gameId)).toEqual(failed);
       expect(gamesLookupMock.mock.calls[0][0].ids).toEqual([2026020578, ...failed]);
-      expect(html).toContain("TBL-DET (2026020578): Recovered at 12/21/2026, 4:35:30 AM EST (verified).");
+      expect(html).toContain("TBL–DET (2026020578): Recovered at 12/21/2026, 4:35:30 AM EST (verified).");
       expect(html).not.toContain("verified batch completion");
     });
 

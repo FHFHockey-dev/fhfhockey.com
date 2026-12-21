@@ -535,6 +535,35 @@ describe("/api/v1/db/update-player-underlying-stats", () => {
     });
   });
 
+  it("receipts only the batch whose summary-status write stored, with that batch's own stamp, across a minute boundary", async () => {
+    const fp = "c".repeat(64);
+    resolvePlayerStatsIncrementalSelectionMock.mockResolvedValue({ mode: "incremental", seasonId: 20262027, requestedGameType: 2,
+      startDate: "2026-12-20", endDate: "2026-12-20", latestCoveredDate: "2026-12-20", gameIds: [2026020578, 2026020579, 2026020580] });
+    const raw = (gameId: number) => ({ gameId, rosterCount: 40, eventCount: 300, shiftCount: 700, rawEndpointsStored: 4, idempotent: false,
+      normalizationFingerprint: fp, normalizationVersion: 1 });
+    ingestNhlApiRawGamesBestEffortMock
+      .mockResolvedValueOnce({ results: [raw(2026020578), raw(2026020579)], failures: [] })
+      .mockResolvedValueOnce({ results: [raw(2026020580)], failures: [] });
+    refreshPlayerUnderlyingSummarySnapshotsForGameIdsMock
+      .mockResolvedValueOnce({ rowsUpserted: 2, migratedGameIds: [], rawBuildGameIds: [2026020578, 2026020579], summaryGameIds: [2026020578, 2026020579] })
+      .mockResolvedValueOnce({ rowsUpserted: 1, migratedGameIds: [], rawBuildGameIds: [2026020580], summaryGameIds: [2026020580] });
+    refreshTeamUnderlyingSummaryRowsForGameIdsMock
+      .mockResolvedValueOnce({ rowsUpserted: 4, gameIdsProcessed: [2026020578, 2026020579], gameIdsWithRows: [2026020578, 2026020579] })
+      .mockResolvedValueOnce({ rowsUpserted: 2, gameIdsProcessed: [2026020580], gameIdsWithRows: [2026020580] });
+    // Batch 1 stores its markers at 09:35:59.912Z; batch 2 (after the minute turns) fails to write them.
+    gateMocks.recordStatus
+      .mockResolvedValueOnce({ written: 2, completedAt: "2026-12-21T09:35:59.912Z" })
+      .mockResolvedValueOnce({ written: 0, error: "summary_status_write_failed" });
+    const { req, res } = createMockApiContext({ query: { incremental: "true", catchUp: "true", batchSize: "2" } });
+
+    await handler(req as never, res as never);
+
+    expect(gateMocks.recordStatus).toHaveBeenCalledTimes(2);
+    expect((res.body as any).summaryBatches).toEqual([{ completedAt: "2026-12-21T09:35:59.912Z", gameIds: [2026020578, 2026020579] }]);
+    expect(JSON.stringify((res.body as any).summaryBatches)).not.toContain("2026020580");
+    expect((res.body as any).summaryStatus).toEqual({ written: 2, error: "summary_status_write_failed" });
+  });
+
   it("supports batched catch-up mode for incremental refreshes", async () => {
     resolvePlayerStatsIncrementalSelectionMock.mockResolvedValue({
       mode: "incremental",
