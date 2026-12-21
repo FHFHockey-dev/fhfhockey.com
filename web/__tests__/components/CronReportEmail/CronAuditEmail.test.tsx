@@ -305,6 +305,41 @@ describe("CronAuditEmail", () => {
     expect(html).toContain("Failures need attention.");
   });
 
+  it("keeps the failure headline when every group later succeeded but repeat receipts were itemized", () => {
+    const base = { label: "job", method: "POST", targetTable: null, statusCode: 503, durationMs: 1000, rowsUpserted: null,
+      rowsAffected: null, failedRows: null, failedRowSamples: [], reason: "boom" };
+    const html = renderToStaticMarkup(<CronAuditEmail sinceDate="2026-12-19T13:00:48.293Z"
+      summary={{ auditRuns: 50, auditSuccesses: 8, auditFailures: 42, cronFailures: 0, omittedFailureObservations: 40,
+        auditUnknown: 0, totalRowsUpserted: 0, totalFailedRows: 0,
+        failedReceiptsByJob: [
+          { jobName: "starter-board", failed: 34, firstAt: "2026-12-19T16:56:00.000Z", lastAt: "2026-12-20T11:38:00.000Z" },
+          { jobName: "lines-ccc", failed: 8, firstAt: "2026-12-20T02:40:00.000Z", lastAt: "2026-12-20T02:54:00.000Z" },
+        ], ungroupedFailures: [] }}
+      audits={[
+        { ...base, key: "sb", jobName: "starter-board", status: "failure", route: "/sb", routePath: "/sb", runTimeDisplay: "2026-12-20T11:38:00.000Z / 6:38 AM EST", lastKnownSuccessDisplay: "2026-12-20T12:40:00.000Z / 7:40 AM EST" },
+        { ...base, key: "ccc", jobName: "lines-ccc", status: "failure", route: "/ccc", routePath: "/ccc", runTimeDisplay: "2026-12-20T02:54:00.000Z / 9:54 PM EST", lastKnownSuccessDisplay: "2026-12-20T02:58:00.000Z / 9:58 PM EST" },
+      ]} />);
+    expect(html).not.toContain("Needs attention");
+    expect(html).toContain("Repeat failures included above: starter-board 33, lines-ccc 7.");
+    expect(html).toContain("Failures need attention.");
+    expect(html).not.toContain("Earlier failures have recovered.");
+  });
+
+  it("does not say a later run succeeded when a receipt outside the shown entries failed after the last success", () => {
+    const base = { label: "job", method: "POST", targetTable: null, statusCode: 503, durationMs: 1000, rowsUpserted: null,
+      rowsAffected: null, failedRows: null, failedRowSamples: [], reason: "boom", jobName: "lines", routePath: "/lines" };
+    const html = renderToStaticMarkup(<CronAuditEmail sinceDate="2026-12-19T13:00:48.293Z"
+      summary={{ auditRuns: 12, auditSuccesses: 1, auditFailures: 10, omittedFailureObservations: 9, auditUnknown: 0, totalRowsUpserted: 0, totalFailedRows: 0,
+        failedReceiptsByJob: [{ jobName: "lines", failed: 10, firstAt: "2026-12-19T20:01:00.000Z", lastAt: "2026-12-20T05:00:00.000Z" }], ungroupedFailures: [] }}
+      audits={[{ ...base, key: "l1", status: "failure", route: "/lines?a=1", runTimeDisplay: "2026-12-19T23:16:00.000Z / 6:16 PM EST",
+        lastKnownSuccessDisplay: "2026-12-20T03:30:00.000Z / 10:30 PM EST" }]} />);
+    // The recovery rule is unchanged: the shown entry is older than the success, so the group is still listed as recovered.
+    expect(html).toContain("Recovered since failing");
+    expect(html).toContain("10 failed receipts · last failed 12/20/2026, 12:00:00 AM EST · last success 10:30 PM EST (before that failure)");
+    expect(html).not.toContain("a later run succeeded");
+    expect(html).toContain("Failures need attention.");
+  });
+
   it("marks a failing group with more than one route variant", () => {
     const base = { label: "job", method: "POST", targetTable: null, statusCode: 500, durationMs: 1000, routePath: "/lines",
       rowsUpserted: null, rowsAffected: null, failedRows: null, failedRowSamples: [], reason: "boom", lastKnownSuccessDisplay: null };

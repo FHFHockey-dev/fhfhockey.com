@@ -237,7 +237,9 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
       {recovered.map((group) => <div key={group.jobName} style={{ fontSize: 13, padding: "6px 0", borderBottom: "1px solid #E1E3E0", overflowWrap: "anywhere" }}>
         <strong>{group.jobName}</strong>
         <span style={muted}>{receiptsOf(group)
-          ? ` · ${receipts(receiptsOf(group)!.failed)} · last failed ${reportLocal(receiptsOf(group)!.lastAt)} · a later run succeeded ${localOf(group.lastSuccess!)}`
+          // A receipt the alert cap left out can be newer than the success that recovered the group's shown entries.
+          ? ` · ${receipts(receiptsOf(group)!.failed)} · last failed ${reportLocal(receiptsOf(group)!.lastAt)} · ${Date.parse(receiptsOf(group)!.lastAt) > (isoOf(group.lastSuccess) ?? 0)
+            ? `last success ${localOf(group.lastSuccess!)} (before that failure)` : `a later run succeeded ${localOf(group.lastSuccess!)}`}`
           : ` · failed ${localOf(group.latest.runTimeDisplay)}${group.rows.length > 1 ? ` (${group.rows.length}×)` : ""} · OK ${localOf(group.lastSuccess!)}`}</span>
         {details(group.latest)[0] ? <div style={muted}>{concise(details(group.latest)[0], 140)}</div> : null}
       </div>)}
