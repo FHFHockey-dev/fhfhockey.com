@@ -286,6 +286,49 @@ describe("createLineSourceIftttReceiver", () => {
     await pending;
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ dispatched: compute ? 16 : 0, capture: { attempted: 6, failed: 0 } });
+    expect(res.body).toMatchObject({ captureAttempted: 6, captureFailed: 0, captureTimedOut: 0, captureFailures: null });
+  });
+
+  it("audits which capture sub-calls failed, their status or 25 s timeout, and counts, without processor text", async () => {
+    vi.stubEnv("STARTER_BOARD_CAPTURE_ENABLED", "true");
+    vi.stubEnv("STARTER_BOARD_COMPUTE_ENABLED", "false");
+    vi.stubEnv("STARTER_BOARD_SCHEDULER_ENABLED", "true");
+    vi.stubEnv("STARTER_BOARD_WORKER_ORIGIN", "https://trusted.example");
+    vi.stubEnv("CRON_SECRET", "scheduler-test");
+    vi.useFakeTimers();
+    const request = vi.fn((url: URL, init: RequestInit) => {
+      const sourceKey = new URL(url).searchParams.get("sourceKey");
+      // A partial batch: the processor finished four events and failed one, and its body carries text the audit must not.
+      if (sourceKey === "gamedaygoalies") return Promise.resolve(new Response(JSON.stringify({ success: false, partial: true,
+        summary: { eventsFailed: 1, eventsProcessed: 4 }, failedEvents: [{ error: "PRIVATE_SENTINEL tweet text" }] }), { status: 500 }));
+      // A processor that outlives Starter Board's own 25 s abort.
+      if (sourceKey === "cccmiddleton") return new Promise<Response>((_resolve, reject) => init.signal!.addEventListener("abort",
+        () => reject(new DOMException("aborted", "AbortError"))));
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    });
+    vi.stubGlobal("fetch", request);
+    try {
+      const res = createMockRes();
+      const pending = scheduler(createMockReq({ method: "GET", headers: { authorization: "Bearer scheduler-test" } }), res);
+      await vi.advanceTimersByTimeAsync(24_999);
+      expect(res.statusCode).toBe(200);
+      expect(insertMock).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(res.statusCode).toBe(503);
+      expect(res.body).toMatchObject({ mode: "capture-only", captureAttempted: 6, captureFailed: 2, captureTimedOut: 1,
+        captureFailures: "gamedaygoalies:500:events_failed=1;cccmiddleton:timeout" });
+      expect((res.body as any).capture.results).toEqual(expect.arrayContaining([
+        { sourceKey: "gamedaygoalies", success: false, status: 500, timedOut: false, error: "Processor request failed", eventsFailed: 1, eventsProcessed: 4 },
+        { sourceKey: "cccmiddleton", success: false, status: null, timedOut: true, error: "Processor request failed" },
+      ]));
+      const audit = insertMock.mock.calls.at(-1)![0];
+      expect(audit).toMatchObject({ job_name: "/api/internal/starter-board", status: "failure", details: { statusCode: 503 } });
+      expect(JSON.parse(audit.details.response)).toEqual({ mode: "capture-only", captureAttempted: 6, captureFailed: 2, captureTimedOut: 1,
+        captureFailures: "gamedaygoalies:500:events_failed=1;cccmiddleton:timeout" });
+      expect(JSON.stringify(audit)).not.toContain("PRIVATE_SENTINEL");
+      expect(JSON.stringify(audit)).not.toContain("scheduler-test");
+    } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
   });
 
   it("routes a GameDayGoalies event into the generic queue with source metadata", async () => {

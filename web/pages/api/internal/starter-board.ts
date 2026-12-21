@@ -3,7 +3,7 @@ import { withCronJobAudit } from "lib/cron/withCronJobAudit";
 import supabase from "lib/supabase/server";
 import { starterBoardFlags } from "lib/projections/starterBoardFlags";
 import { dispatchStarterBoardJobs } from "lib/projections/starterBoardQueue";
-import { retryPendingLineSourceEvents } from "lib/sources/lineSourceIftttReceiver";
+import { lineSourceCaptureAudit, retryPendingLineSourceEvents } from "lib/sources/lineSourceIftttReceiver";
 
 export const config = { maxDuration: 240 };
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -45,6 +45,8 @@ const auditedWork = withCronJobAudit(async (req: NextApiRequest, res: NextApiRes
       mode: flags.compute ? "compute" : flags.capture ? "capture-only" : "idle",
       ...dispatch.value,
       capture: capture.value,
+      ...lineSourceCaptureAudit(capture.value),
     });
   } catch { return res.status(503).json({ error: "Starter Board dispatch unavailable" }); }
-}, { jobName: "/api/internal/starter-board", recordRowMetrics: false, responsePreviewKeys: ["mode", "disabled", "error"] });
+}, { jobName: "/api/internal/starter-board", recordRowMetrics: false, responsePreviewKeys: ["mode", "disabled", "error",
+  "captureAttempted", "captureFailed", "captureTimedOut", "captureFailures"] });

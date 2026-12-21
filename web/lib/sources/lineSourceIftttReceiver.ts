@@ -172,7 +172,32 @@ export async function retryPendingLineSourceEvents() {
       sourceKey, sourceGroup, date, limit: "5", currentDayOnly: "true",
     })),
   })));
-  return { attempted: results.length, failed: results.filter((result) => !result.success).length, results };
+  return { attempted: results.length, failed: results.filter((result) => !result.success).length,
+    timedOut: results.filter((result) => result.timedOut).length, results };
+}
+
+/**
+ * Flat audit fields for a Starter Board capture pass (the cron audit keeps scalars only): counts, and each failed
+ * sub-call as sourceKey:status-or-timeout, with the processor's own failed-event count when it reported one.
+ */
+export function lineSourceCaptureAudit(capture: { attempted: number; failed: number; timedOut?: number;
+  results?: Array<{ sourceKey: string; success: boolean; status: number | null; timedOut?: boolean; eventsFailed?: number }> }) {
+  const failures = (capture.results ?? []).filter((result) => !result.success).map((result) =>
+    `${result.sourceKey}:${result.timedOut ? "timeout" : result.status ?? "no_response"}${result.eventsFailed != null ? `:events_failed=${result.eventsFailed}` : ""}`);
+  return { captureAttempted: capture.attempted, captureFailed: capture.failed, captureTimedOut: capture.timedOut ?? 0,
+    captureFailures: failures.length ? failures.join(";") : null };
+}
+
+/** Only counts leave a failed processor body; its text, ids and errors stay in the processor's own audit. */
+async function processorEventCounts(response: Response) {
+  try {
+    const body = await response.json() as { summary?: Record<string, unknown> } | null;
+    const count = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
+    const eventsFailed = count(body?.summary?.eventsFailed), eventsProcessed = count(body?.summary?.eventsProcessed);
+    return { ...(eventsFailed != null ? { eventsFailed } : {}), ...(eventsProcessed != null ? { eventsProcessed } : {}) };
+  } catch {
+    return {};
+  }
 }
 
 async function requestLineSourceProcessor(path: string, params: URLSearchParams) {
@@ -199,18 +224,23 @@ async function requestLineSourceProcessor(path: string, params: URLSearchParams)
       return {
         success: false,
         status: response.status,
+        timedOut: false,
         error: "Processor request failed",
+        ...await processorEventCounts(response),
       };
     }
 
     return {
       success: true,
       status: response.status,
+      timedOut: false,
     };
   } catch {
+    // Starter Board's own 25 s abort: the processor may still finish, and its event leases stop a double claim.
     return {
       success: false,
       status: null,
+      timedOut: controller.signal.aborted,
       error: "Processor request failed",
     };
   } finally {
