@@ -1,3 +1,5 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ season: vi.fn(), injuries: vi.fn(), news: vi.fn(), pulse: vi.fn(), accuracy: vi.fn(), bracket: vi.fn() }));
 vi.mock("lib/NHL/server", () => ({ getCurrentSeason: mocks.season }));
@@ -17,7 +19,7 @@ vi.mock("lib/supabase/server", () => ({ default: { from: (table: string) => {
     then: (resolve: any) => Promise.resolve({ data: [], count: table === "players" ? 10 : null, error: null }).then(resolve),
   }; return q;
 } } }));
-import { getServerSideProps } from "../../pages/index";
+import Home, { getServerSideProps } from "../../pages/index";
 import { isSerializableProps } from "next/dist/lib/is-serializable-props";
 beforeEach(() => {
   vi.clearAllMocks();
@@ -35,6 +37,30 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 const run = () => getServerSideProps({ req: {}, res: { setHeader: vi.fn() } });
 describe("homepage loading", () => {
+  it.each([
+    { isOffseason: false, message: "Loading ownership movement" },
+    { isOffseason: true, message: "Loading ADP movement" },
+  ])("server-renders the standalone trends loader ($message) without fetching on render", async ({ isOffseason, message }) => {
+    const { props } = await run();
+    vi.mocked(fetch).mockClear();
+    const pageProps = { ...props, isOffseason, draftRankerHomepageEnabled: false };
+    const markup = renderToStaticMarkup(createElement(Home, pageProps));
+    const document = new DOMParser().parseFromString(markup, "text/html");
+    const panel = document.querySelector('section[aria-labelledby="trends-heading"]');
+    expect(panel?.getAttribute("aria-busy")).toBe("true");
+    expect(panel?.textContent).toContain(message);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the offseason draft switcher client-only", async () => {
+    const { props } = await run();
+    const pageProps = { ...props, isOffseason: true, draftRankerHomepageEnabled: true };
+    const markup = renderToStaticMarkup(createElement(Home, pageProps));
+    const document = new DOMParser().parseFromString(markup, "text/html");
+    expect(document.querySelector('[aria-label="Homepage fantasy tools"]')).toBeNull();
+    expect(document.getElementById("trends-heading")).toBeNull();
+  });
+
   it("uses one direct season lookup and no server-to-self requests", async () => {
     const result = await run();
     expect(mocks.season).toHaveBeenCalledTimes(1);

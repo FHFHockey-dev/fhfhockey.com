@@ -1,6 +1,6 @@
 // /Users/tim/Desktop/FHFH/fhfhockey.com/web/pages/index.tsx
 // @ts-nocheck
-import type { NextPage } from "next";
+import type { InferGetServerSidePropsType, NextPage } from "next";
 import { useState } from "react";
 import Head from "next/head";
 import Link from "next/link";
@@ -61,10 +61,12 @@ const HOMEPAGE_TOOL_TABS = [
   { id: "transaction-trends", label: "Transaction Trends" },
 ] as const;
 
+type HomeProps = InferGetServerSidePropsType<typeof getServerSideProps>;
+
 // DEV NOTE:
 // Integrate Live Period/Time Clock instead of just displaying "LIVE" for live games
 
-const Home: NextPage = ({
+const Home: NextPage<HomeProps> = ({
   initialGames,
   initialInjuries,
   initialStandings,
@@ -193,8 +195,8 @@ const Home: NextPage = ({
             </div>
           </section>
         ) : null}
-        <ClientOnly>
-          {draftRankerHomepageEnabled && isOffseason ? (
+        {draftRankerHomepageEnabled && isOffseason ? (
+          <ClientOnly>
             <div className={styles.homepageToolSwitcher}>
               <div
                 className={styles.homepageToolTabs}
@@ -246,12 +248,10 @@ const Home: NextPage = ({
                 ) : null}
               </div>
             </div>
-          ) : (
-            <TransactionTrends
-              defaultMetric={isOffseason ? "adp" : "ownership"}
-            />
-          )}
-        </ClientOnly>
+          </ClientOnly>
+        ) : (
+          <TransactionTrends defaultMetric={isOffseason ? "adp" : "ownership"} />
+        )}
 
         <section
           className={styles.insightsGrid}
