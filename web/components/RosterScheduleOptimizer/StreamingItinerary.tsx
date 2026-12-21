@@ -25,7 +25,7 @@ function totals(chain: StreamingChain, overrides: Record<number, string>) {
 export const STREAMING_PLAN_OPEN_KEY = "fhfh:rso:streaming-plan-open:v1";
 
 const meets = (chain: StreamingChain) => !chain.evaluation.goalie.risk;
-const firstDrops = (chain: StreamingChain) => chain.legs.filter(leg => !leg.step.dependsOn.length).map(leg => leg.dropPlayerId);
+const firstDrops = (chain: StreamingChain) => chain.legs.filter(leg => !leg.step.dependsOn.length).flatMap(leg => leg.dropPlayerId || []);
 /** The goal(s) an alternative is the best different-drop chain for (VORP S4). */
 const winsOf = (chain: StreamingChain) => (chain as Partial<StreamingAlternative>).wins ?? [];
 const goalsOf = (chain: StreamingChain) => winsOf(chain).map(goal => goal === "games" ? "most starts" : "best points").join(", ");
@@ -123,7 +123,7 @@ export default function StreamingItinerary({ dropFacts, plan, dates, from, throu
   return section(<>
     {chains.length > 1 && <div className={styles.spots} role="group" aria-label="Stream spots">{chains.map((option, index) =>
       <button key={index} aria-pressed={state.chain === index} onClick={() => update({ chain: index, overrides: {} })}>
-        {index >= plan.chains.length ? `Alternative${goalsOf(option) ? ` · ${goalsOf(option)}` : ""} · drop ${firstDrops(option).map(nameOf).join(" + ")}` : option.spots === 1 ? "One spot" : "Two spots"} · {signed(option.netGames)} AGP{index >= plan.chains.length && winsOf(option).includes("points") ? ` · ${signed(option.netPoints)} FPts` : ""}{plan.goalieMinimum ? ` · ${meets(option) ? "meets" : "misses"} G min` : ""}{index === 0 ? " · suggested" : ""}</button>)}</div>}
+        {index >= plan.chains.length ? `Alternative${goalsOf(option) ? ` · ${goalsOf(option)}` : ""} · ${firstDrops(option).length ? `drop ${firstDrops(option).map(nameOf).join(" + ")}` : "no drop"}` : option.spots === 1 ? "One spot" : "Two spots"} · {signed(option.netGames)} AGP{index >= plan.chains.length && winsOf(option).includes("points") ? ` · ${signed(option.netPoints)} FPts` : ""}{plan.goalieMinimum ? ` · ${meets(option) ? "meets" : "misses"} G min` : ""}{index === 0 ? " · suggested" : ""}</button>)}</div>}
     {alternative && <p className={styles.note}>Alternative with a different first drop, not the suggested plan.{bestFor(chain) ? ` Of the other first drops, it is the best for ${bestFor(chain)}.` : ""} Its totals are its own checked plan.</p>}
     <p className={styles.totals} aria-label="Streaming totals">Adds {noAddLimit ? `${chain.addsUsed} · no add limit` : `${chain.addsUsed}/${chain.addsAvailable}`} · {signed(total.games)} AGP · {signed(total.points)} proj FPts{estimated ? " (estimate after swaps)" : ""}</p>
     {goalie && <p className={styles.totals} aria-label="Goalie minimum">{goalie.status}{estimated ? " (before swaps)" : ""}</p>}
@@ -141,9 +141,9 @@ export default function StreamingItinerary({ dropFacts, plan, dates, from, throu
         const prior = chain.legs.slice(0, index).filter(item => item.spot === spot).at(-1), drop = prior ? playerFor(chain.legs.indexOf(prior)) : leg.dropPlayerId;
         const step = cumulative.get(index)!;
         return <div key={spot} className={styles.add}>
-          <p><span className={styles.verb}>{label}ADD</span> {describe(playerId)} · DROP {describe(drop)}{leg.actionDate !== leg.startDate ? ` · claim ${dateLabel(leg.actionDate)}` : ""}{optionFor(index)?.waiverClearsOn ? ` · waiver claim, clears ${dateLabel(optionFor(index)!.waiverClearsOn!)}` : ""}</p>
+          <p><span className={styles.verb}>{label}ADD</span> {describe(playerId)} · {drop ? `DROP ${describe(drop)}` : "open roster spot, nobody dropped"}{leg.actionDate !== leg.startDate ? ` · claim ${dateLabel(leg.actionDate)}` : ""}{optionFor(index)?.waiverClearsOn ? ` · waiver claim, clears ${dateLabel(optionFor(index)!.waiverClearsOn!)}` : ""}</p>
           <small>{noAddLimit ? `${step.adds} adds` : `${step.adds}/${chain.addsAvailable} adds`} · {signed(step.games)} AGP · {number(optionFor(index)?.points ?? leg.points)} proj FPts over {legGames(index)} game{legGames(index) === 1 ? "" : "s"}{optionFor(index)?.waiverClearsOn ? " · the claim may fail" : leg.step.conditional ? " · recheck availability" : ""}</small>
-          {dropFacts && <small className={styles.dropFacts}>Drop {nameOf(drop)}: {dropFacts(drop)}</small>}
+          {dropFacts && drop && <small className={styles.dropFacts}>Drop {nameOf(drop)}: {dropFacts(drop)}</small>}
           {leg.options.length > 1 && <ol className={styles.options} aria-label={`Options for ${dateLabel(leg.startDate)}`}>{leg.options.map(option =>
             <li key={option.playerId}><button aria-pressed={option.playerId === playerId} onClick={() => update({ overrides: { ...state.overrides, [index]: option.playerId } })}>
               <span>{describe(option.playerId)}</span>

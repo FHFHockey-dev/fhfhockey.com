@@ -608,9 +608,11 @@ describe("streaming alternatives cover both goals (VORP S4)", () => {
   // but dF's five games are worth almost nothing, so his chain has the fewest starts and the most points.
   const d = (id: string, games: number, perGame: number): Spec => ({ id, team: `T${id}`, days: [6, 5, 4, 3, 2].slice(0, games), perGame, rostered: true, positions: ["D"] });
   const specs: Spec[] = [d("dA", 1, 3), d("dB", 2, 1.4), d("dD", 3, 0.9), d("dE", 4, 0.6), d("dF", 5, 0.01),
+    // Holds the last roster place and never plays: with that place open, adding sC and dropping nobody would win outright (#308).
+    { id: "held", team: "HLD", days: [], perGame: 0, rostered: true, positions: ["C"] },
     { id: "sC", team: "SC", days: [0, 1, 2, 3, 4, 5, 6], perGame: 0.5, positions: ["C"] }];
   const run = (objective: PlanIntent["objective"]) => {
-    const result = planRoster(week(specs, { remaining: 1, slots: { C: 1, D: 5, BN: 0 } }), { ...intent(), objective });
+    const result = planRoster(week(specs, { remaining: 1, slots: { C: 1, D: 5, BN: 0 } }), { ...intent(), protectedPlayerIds: ["held"], objective });
     return { result, plan: result.streaming as StreamingPlanWithAlternatives };
   };
   const first = (chain: StreamingChain) => chain.legs[0].dropPlayerId;
@@ -638,7 +640,7 @@ describe("streaming alternatives cover both goals (VORP S4)", () => {
   it("adds nothing past the cap when a kept alternative already wins the other goal, and counts the rest as truncated", () => {
     // A cheaper dA (2.6 a game) is now second by points as well as first by starts; a sixth drop dG (4 games at 0.9) trails.
     const more = [...specs.map(spec => spec.id === "dA" ? { ...spec, perGame: 2.6 } : spec), d("dG", 4, 0.9)];
-    const plan = planRoster(week(more, { remaining: 1, slots: { C: 1, D: 6, BN: 0 } }), { ...intent(), objective: "outcome" }).streaming as StreamingPlanWithAlternatives;
+    const plan = planRoster(week(more, { remaining: 1, slots: { C: 1, D: 6, BN: 0 } }), { ...intent(), protectedPlayerIds: ["held"], objective: "outcome" }).streaming as StreamingPlanWithAlternatives;
     expect(plan.chains.map(first)).toEqual(["dF"]);
     expect(plan.alternatives!.map(chain => [first(chain), chain.wins])).toEqual([["dE", ["points"]], ["dA", ["points", "games"]], ["dD", ["points"]]]);
     // dG's chain (+3 games, -0.1 points) loses to holding under Best projected points, so it is not a hidden alternative
@@ -712,5 +714,108 @@ describe("streaming chains must beat holding the roster", () => {
     const fullTie = holdOrStream(2, [2], 2, "outcome");
     expect(fullTie.chains).toEqual([]);
     expect(fullTie.limitations).toContain("No streaming chain adds projected points over holding the roster.");
+  });
+});
+
+/** RSO correctness 1 (TJ #308, 2026-12-21): with an open roster spot, an add that drops nobody competes with every
+ * add/drop and with holding. "useful" plays Sunday for 3; "a" plays Monday and Tuesday for 2 a game. */
+describe("open roster spots", () => {
+  const core: Spec = { id: "core", team: "CORE", days: [0, 1, 2, 3, 4, 5, 6], perGame: 4, rostered: true };
+  const useful: Spec = { id: "useful", team: "USE", days: [6], perGame: 3, rostered: true };
+  const a: Spec = { id: "a", team: "AAA", days: [0, 1], perGame: 2 }, b: Spec = { id: "b", team: "BBB", days: [3, 4], perGame: 2 };
+  const OPEN = { C: 2, BN: 1 }, FULL = { C: 2, BN: 0 };
+  const run = (snapshot: PlanningSnapshot, objective: "agp" | "outcome", over: Partial<PlanIntent> = {}) =>
+    planRoster(snapshot, { ...intent(), protectedPlayerIds: ["core"], objective, ...over }).streaming as StreamingPlanWithAlternatives;
+  const moves = (chain: StreamingChain) => chain.steps.map(step => `${step.playerId}/${step.dropPlayerId ?? "-"}`);
+  const goals = ["agp", "outcome"] as const;
+
+  it.each(goals)("adds into the open spot instead of dropping a useful player (%s)", objective => {
+    const [chain] = run(week([core, useful, a], { remaining: 1, slots: OPEN }), objective).chains;
+    expect(moves(chain)).toEqual(["a/-"]);
+    expect("dropPlayerId" in chain.steps[0]).toBe(false);
+    expect([chain.netGames, chain.netPoints]).toEqual([2, 4]);
+    expect(chain.evaluation).toMatchObject({ legal: true, budgetVerified: true });
+  });
+
+  it.each(goals)("lets a later leg drop the player the open spot took (%s)", objective => {
+    const [chain] = run(week([core, useful, a, b], { remaining: 2, slots: OPEN }), objective).chains;
+    expect([chain.netGames, chain.netPoints]).toEqual([4, 8]);
+    expect(moves(chain)).toEqual(["a/-", "b/a"]);
+  });
+
+  it.each(goals)("still drops when the roster is full, exactly as before (%s)", objective => {
+    const [chain] = run(week([core, useful, a], { remaining: 1, slots: FULL }), objective).chains;
+    expect(moves(chain)).toEqual(["a/useful"]);
+    expect([chain.netGames, chain.netPoints]).toEqual([1, 1]);
+  });
+
+  it("plans an open spot when nobody can be dropped, and keeps the no-drop reason for a full roster", () => {
+    const nobody = { protectedPlayerIds: ["core", "useful"] };
+    const open = run(week([core, useful, a], { remaining: 1, slots: OPEN }), "agp", nobody);
+    expect(open.chains.map(moves)).toEqual([["a/-"]]);
+    expect(open.limitations).not.toContain(STREAMING_NO_DROP);
+    const full = run(week([core, useful, a], { remaining: 1, slots: FULL }), "agp", nobody);
+    expect(full.chains).toEqual([]);
+    expect(full.limitations).toEqual([STREAMING_NO_DROP]);
+  });
+
+  it("fills two open spots at once, and never proposes more no-drop spots than are open", () => {
+    const same = { ...b, days: [0, 1] };
+    const two = run(week([core, useful, a, same], { remaining: 2, slots: { C: 3, BN: 1 } }), "agp");
+    expect(two.chains[0]).toMatchObject({ spots: 2, netGames: 4, netPoints: 8 });
+    expect(moves(two.chains[0]).sort()).toEqual(["a/-", "b/-"]);
+    const one = run(week([core, useful, a, same], { remaining: 2, slots: { C: 3, BN: 0 } }), "agp");
+    expect(moves(one.chains[0]).sort()).toEqual(["a/-", "b/useful"]);
+    for (const plan of [two, one]) expect(plan.limitations.filter(text => text.includes("failed rule checks"))).toEqual([]);
+  });
+
+  it("prefers dropping nobody when a drop would score exactly the same", () => {
+    const [chain] = run(week([core, { ...useful, days: [], perGame: 0 }, a], { remaining: 1, slots: OPEN }), "agp").chains;
+    expect(moves(chain)).toEqual(["a/-"]);
+  });
+
+  it.each(goals)("holds when an open-spot add changes nothing (%s)", objective => {
+    // Both C slots are already full on a's only day, by better players.
+    const crowded = [core, { ...useful, id: "mate", days: [0], team: "MAT" }, { ...a, days: [0], perGame: 1 }];
+    const plan = run(week(crowded, { remaining: 1, slots: OPEN }), objective);
+    expect([plan.chains, plan.alternatives]).toEqual([[], []]);
+    expect(plan.recommended).toBeNull();
+  });
+
+  it("claims a waiver player into the open spot only once he clears", () => {
+    const [chain] = run(week([core, useful, { ...a, days: [0, 1, 2], waiverClearsAt: "2026-10-27T07:00:00Z" }],
+      { remaining: 1, slots: OPEN, waivers: { mode: "priority", remainingBudget: null } }), "agp").chains;
+    expect(moves(chain)).toEqual(["a/-"]);
+    expect(chain.steps[0].conditional).toBe(true);
+    expect(Date.parse(chain.steps[0].effectiveAt)).toBeGreaterThanOrEqual(Date.parse("2026-10-27T07:00:00Z"));
+  });
+
+  it("adds tonight around a provider lock that would block the drop", () => {
+    // 7:01 p.m.: "useful" is locked into tonight's lineup; a's game starts at 10 p.m.
+    const snapshot = week([core, { ...useful, days: [0, 6] }, a], { asOf: "2026-10-26T23:01:00Z", remaining: 1, slots: { C: 3, BN: 0 } });
+    snapshot.games.find(game => game.id === "AAA-0")!.startsAt = "2026-10-27T02:00:00Z";
+    snapshot.lockedAssignments = [{ date: WEEK[0], playerId: "core", slotId: "C#1", source: "provider" }, { date: WEEK[0], playerId: "useful", slotId: "C#2", source: "provider" }] as PlanningSnapshot["lockedAssignments"];
+    const [chain] = run(snapshot, "agp").chains;
+    expect(moves(chain)).toEqual(["a/-"]);
+    expect(chain).toMatchObject({ netGames: 2, evaluation: { legal: true } });
+  });
+
+  it("plans an open-spot add in a category league", () => {
+    const snapshot = week([core, useful, a], { remaining: 1, slots: OPEN });
+    snapshot.rules.scoring = { mode: "categories", weights: {}, categories: [{ key: "GOALS", direction: "higher" }] };
+    snapshot.opponent = { roster: [], realized: { GOALS: 0 }, remaining: { GOALS: 30 } };
+    snapshot.realized = { GOALS: 0 };
+    const [chain] = run(snapshot, "agp").chains;
+    expect(moves(chain)).toEqual(["a/-"]);
+    expect(chain.netGames).toBe(2);
+  });
+
+  it("never turns an unknown projection into a points gain, and says unknown under Most starts", () => {
+    const snapshot = week([core, useful, a], { remaining: 1, slots: OPEN });
+    snapshot.forecasts = snapshot.forecasts.filter(row => row.playerId !== "a");
+    expect(run(snapshot, "outcome").chains).toEqual([]);
+    const [chain] = run(snapshot, "agp").chains;
+    expect(moves(chain)).toEqual(["a/-"]);
+    expect([chain.netGames, chain.netPoints]).toEqual([2, null]);
   });
 });

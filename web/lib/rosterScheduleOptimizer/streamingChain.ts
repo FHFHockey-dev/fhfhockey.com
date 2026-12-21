@@ -18,7 +18,9 @@ import type { PlanEvaluation, PlanIntent, PlanStep, PlanningGame, PlanningPlayer
  * Goalie minimum (TJ, 2026-10-27): with goalie coverage set to cover, when the no-move plan falls short of the minimum, a second search
  * puts expected goalie starts (up to the shortfall) ahead of games, and certified chains that meet the minimum rank first.
  * Waiver claims (10-27): in priority-waiver leagues a waiver player can take a window that starts once he clears; the
- * step is conditional (the claim may fail) and free agents win near ties. Budget or unknown waiver policies aren't chained. */
+ * step is conditional (the claim may fail) and free agents win near ties. Budget or unknown waiver policies aren't chained.
+ * Open roster spots (TJ #308, 2026-12-21): while the roster has room, a spot may start with an add that drops nobody; its
+ * later legs drop the player it added. It competes with every add/drop chain and with holding on the same terms. */
 export type StreamingInputs = {
   snapshot: PlanningSnapshot; intent: PlanIntent;
   /** The no-move plan for the same objective the chains are evaluated with. */
@@ -46,12 +48,14 @@ type Value = { games: number; points: number; known: boolean; adds: number; star
 /** `points` is the projection shown; `score` is the same projection total that ranks (null when any game is unknown). */
 type Candidate = StreamingOption & { player: PlanningPlayer; playDays: number[]; score: number | null; starts: number };
 type Window = { start: number; end: number; ranked: Candidate[] };
-type SpotPlan = { start: number; drop: PlanningPlayer; windows: Window[]; chosen: Candidate[]; value: Value };
+type SpotPlan = { start: number; /** Null: the spot takes an open roster place. */ drop: PlanningPlayer | null; windows: Window[]; chosen: Candidate[]; value: Value };
 type Context = { removedFrom: Map<string, number>; extras: Elig[][] };
 
 const time = (value: string) => Date.parse(value);
 const STREAMABLE = new Set(["free_agent", "manager_available"]);
 const isWaiver = (player: PlanningPlayer) => player.availability === "waivers";
+/** A leg's `dropPlayerId` when its add takes an open roster place and drops nobody; its step carries no drop at all. */
+const OPEN_SPOT = "";
 const RESERVES = new Set(["IR", "IR+", "NA"]);
 /** Every droppable player is tried for one spot: the first GUARANTEED_DROPS (drop order) always, the rest while the
  * search's window × candidate work stays under EXTRA_WORK (a week fits every drop; a season-long range stops at the
@@ -184,7 +188,10 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   const drops = snapshot.roster.flatMap(entry => players.get(entry.playerId) ?? [])
     .filter(player => dropOrder.has(player.id) && dropEligible(player, intent, reserved))
     .sort((a, b) => dropOrder.get(a.id)! - dropOrder.get(b.id)!);
-  if (!drops.length) { plan.limitations.push(STREAMING_NO_DROP); return plan; }
+  // Open roster places, by the evaluator's own capacity rule (reserve slots hold no active or bench place).
+  const { activeSlots: capacitySlots, benchCapacity } = expandActiveSlots(rules.rosterSlots);
+  const openSpots = Math.max(0, capacitySlots.length + benchCapacity - snapshot.roster.filter(entry => !RESERVES.has(entry.position)).length);
+  if (!drops.length && !openSpots) { plan.limitations.push(STREAMING_NO_DROP); return plan; }
   const forms = new Map<string, number | null>();
   const recent = (player: PlanningPlayer) => {
     if (!forms.has(player.id)) forms.set(player.id, recentPointsPerGame(player, rules.scoring));
@@ -204,19 +211,19 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   };
 
   let work = 0;
-  /** Best chain for one spot that starts by dropping `drop`, on top of `context` (another spot's streamers). With a goalie
-   * `goal`, each window also offers its best goalie by expected starts, and starts up to `goal` outrank games. */
-  const runSpot = (context: Context, drop: PlanningPlayer, adds: number, used: ReadonlySet<string>, goal = 0): SpotPlan | null => {
-    const without: Context = { removedFrom: new Map([...context.removedFrom, [drop.id, 0]]), extras: context.extras };
+  /** Best chain for one spot that starts by dropping `drop` (nobody when null: an open roster place), on top of
+   * `context` (another spot's streamers). With a goalie `goal`, each window also offers its best goalie by expected starts, and starts up to `goal` outrank games. */
+  const runSpot = (context: Context, drop: PlanningPlayer | null, adds: number, used: ReadonlySet<string>, goal = 0): SpotPlan | null => {
+    const without: Context = drop ? { removedFrom: new Map([...context.removedFrom, [drop.id, 0]]), extras: context.extras } : context;
     const gain = new Map<string, number[]>();
     const gainFor = (value: Elig) => {
       if (!gain.has(value.key)) gain.set(value.key, dates.map((_, day) => capacity(day, without, value) - capacity(day, without)));
       return gain.get(value.key)!;
     };
     const lossGames = dates.map((_, day) => capacity(day, context) - capacity(day, without));
-    const lossRows = dates.map((date, day) => lossGames[day] > 0 ? baseline.assignments.find(item => item.playerId === drop.id && item.date === date) : undefined);
-    const lossPoints = lossRows.map(row => row ? blended(drop, row.gameId) : 0);
-    const lossStarts = lossRows.map(row => row ? startChance(drop, row.gameId) : 0);
+    const lossRows = dates.map((date, day) => drop && lossGames[day] > 0 ? baseline.assignments.find(item => item.playerId === drop.id && item.date === date) : undefined);
+    const lossPoints = lossRows.map(row => row ? blended(drop!, row.gameId) : 0);
+    const lossStarts = lossRows.map(row => row ? startChance(drop!, row.gameId) : 0);
     // Per player: games he would start on each day, their projected points and the first-day claim for each window start.
     const rows = pool.filter(player => !used.has(player.id)).map(player => {
       const gains = gainFor(elig(player));
@@ -306,7 +313,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     return { start: legs[0].start, drop, windows: legs, chosen: picks as Candidate[], value: chosen.value };
   };
   const contextWith = (base: Context, spot: SpotPlan): Context => ({
-    removedFrom: new Map([...base.removedFrom, [spot.drop.id, spot.start]]),
+    removedFrom: spot.drop ? new Map([...base.removedFrom, [spot.drop.id, spot.start]]) : base.removedFrom,
     extras: base.extras.map((items, day) => {
       const index = spot.windows.findIndex(window => window.start <= day && day < window.end);
       return index >= 0 && spot.chosen[index].playDays.includes(day) ? [...items, elig(spot.chosen[index].player)] : items;
@@ -316,8 +323,8 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
 
   const toLegs = (spots: SpotPlan[]): StreamingLeg[] => spots.flatMap((spot, index) => spot.windows.map((window, leg) => {
     const pick = spot.chosen[leg], item = timing[window.start]!;
-    const prior = leg ? spot.chosen[leg - 1].playerId : spot.drop.id;
-    const step: PlanStep = { id: `stream:${index}:${leg}:${pick.playerId}`, type: "add", playerId: pick.playerId, dropPlayerId: prior,
+    const prior = leg ? spot.chosen[leg - 1].playerId : spot.drop?.id ?? OPEN_SPOT;
+    const step: PlanStep = { id: `stream:${index}:${leg}:${pick.playerId}`, type: "add", playerId: pick.playerId, ...(prior ? { dropPlayerId: prior } : {}),
       at: item.at, effectiveAt: acquisitionEffectiveAt(snapshot, pick.player, item.at)!,
       conditional: time(item.at) > time(asOf) || isWaiver(pick.player), dependsOn: leg ? [`stream:${index}:${leg - 1}:${spot.chosen[leg - 1].playerId}`] : [] };
     const others = spots.flatMap(other => other === spot ? spot.chosen.filter((_, position) => position !== leg) : other.chosen).map(option => option.playerId);
@@ -366,12 +373,14 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   };
   /** The evaluator's certified net when known, else the projection over remaining assignments. */
   const pointsOf = (chain: StreamingChain) => chain.netPoints ?? chain.netScore ?? null;
+  /** Spots that drop nobody (always 0 on a full roster): an exact tie goes to the chain that keeps more of the roster. */
+  const openAdds = (chain: StreamingChain) => chain.legs.filter(leg => leg.dropPlayerId === OPEN_SPOT).length;
   // "Most starts": games, then points. "Best projected points": the week's points, then games.
   const objectiveOrder = (byPoints: boolean) => (a: StreamingChain, b: StreamingChain) => {
     const left = pointsOf(a), right = pointsOf(b);
     const points = left !== null && right !== null && Math.abs(left - right) > 1e-9 ? left > right : null;
     if (byPoints && points !== null) return points;
-    return a.netGames !== b.netGames ? a.netGames > b.netGames : points ?? a.addsUsed < b.addsUsed;
+    return a.netGames !== b.netGames ? a.netGames > b.netGames : points ?? (a.addsUsed !== b.addsUsed ? a.addsUsed < b.addsUsed : openAdds(a) > openAdds(b));
   };
   const objectiveBetter = objectiveOrder(pointsFirst);
   const meets = (chain: StreamingChain) => !chain.evaluation.goalie.risk;
@@ -392,7 +401,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   const certifyAll = (proposals: SpotPlan[][]) => {
     const seen = new Set<string>();
     return proposals.flatMap(spots => {
-      const key = spots.map(spot => `${spot.drop.id}:${spot.windows.map(window => window.start)}:${spot.chosen.map(option => option.playerId)}`).join("/");
+      const key = spots.map(spot => `${spot.drop?.id ?? OPEN_SPOT}:${spot.windows.map(window => window.start)}:${spot.chosen.map(option => option.playerId)}`).join("/");
       if (seen.has(key)) return [];
       seen.add(key);
       const chain = certify(spots);
@@ -404,7 +413,12 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   const deadline = inputs.deadline ?? Infinity;
   const extraAllowed = () => work <= EXTRA_WORK && Date.now() < deadline;
   let skipped = 0;
-  const singles: Array<{ drop: PlanningPlayer; spots: SpotPlan[] }> = [];
+  const singles: Array<{ drop: PlanningPlayer | null; spots: SpotPlan[] }> = [];
+  if (openSpots) {
+    // One extra spot search, outside the drop order and its work count, so the drops tried stay the same.
+    singles.push({ drop: null, spots: goals.flatMap(goal => runSpot(empty, null, budget, new Set(), goal) ?? []) });
+    work = 0;
+  }
   for (const [index, drop] of drops.entries()) {
     if (index >= GUARANTEED_DROPS && !extraAllowed()) { skipped = drops.length - index; break; }
     singles.push({ drop, spots: goals.flatMap(goal => runSpot(empty, drop, budget, new Set(), goal) ?? []) });
@@ -416,13 +430,9 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     .sort((a, b) => a.value && b.value ? (better(a.value, b.value, need, pointsFirst) ? -1 : better(b.value, a.value, need, pointsFirst) ? 1 : a.order - b.order)
       : a.value ? -1 : b.value ? 1 : a.order - b.order)
     .slice(0, PAIR_DROPS).map(item => item.drop);
-  // Two spots: the first spot keeps `split` adds, the second spends the rest on top of it (and any goalie shortfall left).
-  const pairs: SpotPlan[][] = [];
-  let pairCount = 0;
-  if (budget >= 2) for (const [index, firstDrop] of pairDrops.entries()) for (const secondDrop of pairDrops.slice(index + 1)) for (const goal of goals) {
-    if (pairCount++ >= GUARANTEED_DROPS * goals.length && !extraAllowed()) { skipped++; continue; }
+  const bestSplit = (orders: Array<[PlanningPlayer | null, PlanningPlayer | null]>, goal: number): SpotPlan[] | null => {
     let bestPair: { spots: SpotPlan[]; value: Value } | null = null;
-    for (const [a, b] of [[firstDrop, secondDrop], [secondDrop, firstDrop]]) for (let split = 1; split < budget; split++) {
+    for (const [a, b] of orders) for (let split = 1; split < budget; split++) {
       const spotA = runSpot(empty, a, split, new Set(), goal);
       if (!spotA) continue;
       const spotB = runSpot(contextWith(empty, spotA), b, budget - split, new Set(spotA.chosen.map(option => option.playerId)), Math.max(0, goal - spotA.value.starts));
@@ -430,7 +440,22 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
       const value = plus(spotA.value, spotB.value);
       if (!bestPair || better(value, bestPair.value, goal, pointsFirst)) bestPair = { spots: [spotA, spotB], value };
     }
-    if (bestPair) pairs.push(bestPair.spots);
+    return bestPair?.spots ?? null;
+  };
+  // Two spots: the first spot keeps `split` adds, the second spends the rest on top of it (and any goalie shortfall left).
+  // With an open roster place, "drop nobody" takes one of the PAIR_DROPS places, so the number of pairs is unchanged; only
+  // two or more open places add one pair, which drops nobody at all.
+  const pairs: SpotPlan[][] = [];
+  if (budget >= 2 && openSpots >= 2 && Date.now() < deadline) {
+    const spent = work;
+    pairs.push(...goals.flatMap(goal => { const pair = bestSplit([[null, null]], goal); return pair ? [pair] : []; }));
+    work = spent;
+  }
+  let pairCount = 0;
+  if (budget >= 2) for (const [index, firstDrop] of pairDrops.entries()) for (const secondDrop of pairDrops.slice(index + 1)) for (const goal of goals) {
+    if (pairCount++ >= GUARANTEED_DROPS * goals.length && !extraAllowed()) { skipped++; continue; }
+    const pair = bestSplit([[firstDrop, secondDrop], [secondDrop, firstDrop]], goal);
+    if (pair) pairs.push(pair);
   }
   const twos = certifyAll(pairs);
   const one = top(ones.filter(winsGoal), chainBetter), two = top(twos.filter(winsGoal), chainBetter);
@@ -476,7 +501,8 @@ export function streamingChainSteps(chain: Pick<StreamingChain, "legs">, overrid
     const waiver = !!leg.options.find(option => option.playerId === playerId)?.waiverClearsOn;
     const position = chain.legs.slice(0, index).filter(item => item.spot === leg.spot).length;
     const step: PlanStep = { ...leg.step, id: `stream:${leg.spot}:${position}:${playerId}`, playerId, conditional: leg.step.conditional || waiver,
-      dropPlayerId: prior ? prior.playerId : leg.dropPlayerId, dependsOn: prior ? [prior.id] : [] };
+      dependsOn: prior ? [prior.id] : [] };
+    if (prior) step.dropPlayerId = prior.playerId;
     lastBySpot.set(leg.spot, step);
     return step;
   });

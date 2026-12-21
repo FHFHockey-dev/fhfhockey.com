@@ -60,4 +60,18 @@ describe("StreamingItinerary drop safety (TJ 2026-11-23)", () => {
     expect(screen.getByText(/Ranked for each goal on projections only/)).toBeTruthy();
     expect(screen.queryByText(/average of projected fantasy points/)).toBeNull();
   });
+
+  it("says nobody is dropped when an add takes an open roster spot, and names it as an alternative (#308)", () => {
+    const { dropPlayerId: _none, ...openStep } = step;
+    const open = { ...chainPlan.chains[0], legs: [{ ...leg, step: openStep, dropPlayerId: "" }], steps: [openStep] };
+    const onSelect = vi.fn(), dropFacts = vi.fn(() => "facts");
+    const { container, rerender } = render(<StreamingItinerary {...props} plan={{ ...chainPlan, chains: [open] }} dropFacts={dropFacts} onSelect={onSelect} />);
+    expect(container.querySelector("ol p")!.textContent).toBe("ADD fa · open roster spot, nobody dropped");
+    expect(dropFacts).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Use this streaming plan" }));
+    expect(onSelect.mock.calls[0][0]).toHaveLength(1);
+    expect("dropPlayerId" in onSelect.mock.calls[0][0][0]).toBe(false);
+    rerender(<StreamingItinerary {...props} plan={{ ...chainPlan, alternatives: [{ ...open, wins: ["games"] }] }} />);
+    expect(screen.getByRole("button", { name: /^Alternative · most starts · no drop · \+1 AGP/ })).toBeTruthy();
+  });
 });
