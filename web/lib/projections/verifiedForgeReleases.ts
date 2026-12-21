@@ -395,6 +395,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "RSO Superstyle pass (goalie forfeit and the Yahoo goalie and adds inputs) and the Best Fit label, restacked on 75b7b414 without the session diaries and with the CategoryGains apostrophe escaped (the RSO held-edition read). The exact release verifier cleared all 246 producer modules.",
   },
+  {
+    closureSha256: "ac6fab68e82e41bb811635b1e560fae4b0ccdef5663ebe3ac903f3c309b1f197",
+    commit: "403d78dedd7fd78cf2609092cb17836c0dc61de6",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/403d78dedd7fd78cf2609092cb17836c0dc61de6.json",
+    receiptSha256: "ae2213d456d8a5798f10befd422b72c6523769b18e0e14696ce8cfffec8217bb",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "Starter Board audit names failed capture sub-calls, timeouts and counts, and RSO contribution resolution looks up players and games once per call, restacked on e09fe131b. The exact release verifier cleared all 246 producer modules.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
