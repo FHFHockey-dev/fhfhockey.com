@@ -9,7 +9,7 @@ import { expandActiveSlots } from "./slots";
 import { lineupLockProblem } from "./lineupLocks";
 import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, type BenchEvaluationBudget } from "./benchDecisions";
-import { comparablePointsDelta, ratioCategoriesWorse } from "./pointsComparison";
+import { againstHold, comparablePointsDelta, ratioCategoriesWorse } from "./pointsComparison";
 import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds } from "./retention";
 import { buildStreamingChains } from "./streamingChain";
 import type { ContributionPlanningSnapshot, ForecastExclusionReason, ForecastOpportunityExclusion, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningGame, PlanningObjective, PlanningPlayer, PlanningResult, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
@@ -1442,6 +1442,15 @@ function safeAlternative(snapshot: PlanningSnapshot, baseline: PlanEvaluation, e
   }
   return true;
 }
+/** TJ #308: a points-league plan that loses to holding on the selected goal is never offered as a plan alternative, whichever
+ * objective found it. Reaching more of a goalie minimum the manager chose to cover stays the explicit exception; category
+ * leagues keep their own partial order (compareCategoryEvaluations), where a tradeoff is the manager's call. */
+function losesToHold(baseline: PlanEvaluation, evaluation: PlanEvaluation, pointsCoverageTarget: number | null): boolean {
+  if (pointsCoverageTarget !== null && finite(baseline.goalie.projected) && finite(evaluation.goalie.projected)
+    && Math.min(pointsCoverageTarget, evaluation.goalie.projected) > Math.min(pointsCoverageTarget, baseline.goalie.projected)) return false;
+  return againstHold(baseline.objective === "outcome" ? "points" : "games", evaluation.activeGames - baseline.activeGames,
+    comparablePointsDelta(evaluation, baseline)) === "worse";
+}
 /** Marginal lineup capacity only: one hypothetical extra roster place, no acquisition/drop claim. */
 function defaultWorkQuotas(snapshot: PlanningSnapshot) {
   const startDay = Date.parse(`${snapshot.context.startDate}T00:00:00Z`);
@@ -1806,12 +1815,14 @@ export function planRoster(snapshot: PlanningSnapshot, intent: PlanIntent, optio
   if (depthPruned) limitations.add("Acquisition depth limit left additional sequences unexplored.");
   if (categoryMode) limitations.add("Category alternatives use projected means without calibrated joint scenarios and are not globally ranked. Presentation order is deterministic; incomparable supported tradeoffs remain available within search bounds.");
   orderStates(all, objective);
-  const supported = all.filter(state => state.steps.length && safeAlternative(snapshot, state.evaluation.objective === "agp" ? noMoveAgp : noMoveOutcome, state.evaluation, coverageTarget));
+  const offered = (state: State) => safeAlternative(snapshot, state.evaluation.objective === "agp" ? noMoveAgp : noMoveOutcome, state.evaluation, coverageTarget)
+    && (categoryMode || !losesToHold(baseline, state.evaluation, coverageTarget));
+  const supported = all.filter(state => state.steps.length && offered(state));
   const retained = categoryMode ? supported.filter(candidate => !supported.some(other => other.evaluation.objective === candidate.evaluation.objective
     && compareCategoryEvaluations(snapshot, other.evaluation, candidate.evaluation, coverageTarget) === "better")) : supported;
   // The best plan leads as before. Up to DISTINCT_DROP_SLOTS of the remaining places go first to the best plan of each
   // dropped-player set not yet shown (including reserve-pass plans, never above the best plan); the rest keep score order.
-  const extended = retained.length ? reserveAll.filter(state => safeAlternative(snapshot, state.evaluation.objective === "agp" ? noMoveAgp : noMoveOutcome, state.evaluation, coverageTarget)) : [];
+  const extended = retained.length ? reserveAll.filter(offered) : [];
   if (categoryMode) extended.splice(0, extended.length, ...extended.filter(candidate => ![...supported, ...extended].some(other => other.evaluation.objective === candidate.evaluation.objective
     && compareCategoryEvaluations(snapshot, other.evaluation, candidate.evaluation, coverageTarget) === "better")));
   const rest = [...retained.slice(1), ...extended];

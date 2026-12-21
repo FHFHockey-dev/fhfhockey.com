@@ -3,6 +3,7 @@ import { ownershipBrokeTie, type CandidateComparison, type CandidateDiagnostic, 
 import { categoryFormatter } from "lib/rosterScheduleOptimizer/categoryFormat";
 import { OWNERSHIP_TIE_NOTE, injuryDisplay, notCountedText, ownershipLabel, retentionCaution, retentionCautionText } from "lib/rosterScheduleOptimizer/retention";
 import type { GameForecastPoints, InjuredOutWeek, PlayerRangeProjection } from "lib/rosterScheduleOptimizer/planning";
+import { againstHold, type HoldVerdict, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
 import { datesBetween } from "lib/rosterScheduleOptimizer/planningDates";
 import ForecastPoints from "./ForecastPoints";
 import type { PlanningPlayer, PlanningSnapshot, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
@@ -37,9 +38,20 @@ function boxScore(player: PlanningPlayer): Array<[string, string]> | null {
   return items;
 }
 
+const fewerPoints = (value: number) => value < 0.05 ? "slightly fewer projected points" : `${number1(value)} fewer projected points`;
+const fewerGames = (value: number) => `${number1(value)} fewer active game${value === 1 ? "" : "s"}`;
+/** Why a swap that loses to holding on the goal is shown for reference only (TJ #308). */
+function lossFor(goal: LineupGoal, agp: number, pts: number | null): string {
+  const points = pts ?? 0;
+  if (goal === "points") return Math.abs(points) <= 1e-9 ? `No gain: same projected points as holding, ${fewerGames(-agp)}`
+    : `No gain: ${fewerPoints(-points)} than holding${agp > 0 ? ` (${games(agp)})` : ""}`;
+  return agp === 0 ? `No gain: same active games as holding, ${fewerPoints(-points)}`
+    : `No gain: ${fewerGames(-agp)} than holding${points > 0 ? ` (${signed(points)} projected points)` : ""}`;
+}
 /** One plain-language reason built only from the compared numbers. */
-function reasonFor(plan: CandidatePlan, categories: boolean, drops: number): string {
+function reasonFor(plan: CandidatePlan, categories: boolean, drops: number, goal: LineupGoal, verdict: HoldVerdict): string {
   const agp = plan.netAGP, pts = categories ? null : plan.netPoints;
+  if (verdict === "worse") return lossFor(goal, agp ?? 0, pts);
   if (agp === null) return pts !== null && pts > 0 ? `${signed(pts)} projected points` : "Not enough projection data yet";
   if (agp <= 0 && (pts === null || pts <= 0)) return "No gain this week";
   if (agp === 0 && pts !== null && pts > 0) return "Same games, more points";
@@ -49,7 +61,7 @@ function reasonFor(plan: CandidatePlan, categories: boolean, drops: number): str
 }
 
 export default function CandidateCard({ player, rank, plan, comparison, diagnostic, evaluationState = "completed", snapshot, categories, excluded,
-  select, add, selectPlan, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false, emphasis = "points",
+  select, add, selectPlan, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false, emphasis = "points", goal = emphasis,
   nameOf = id => (players ?? snapshot?.players)?.find(row => row.id === id)?.name ?? id }: {
   player: PlanningPlayer; rank: number | null; calendar?: CanonicalSchedule; upcomingGames?: number | null; plan?: CandidatePlan; comparison?: CandidateComparison;
   snapshot: PlanningSnapshot | null; categories: boolean; excluded: boolean;
@@ -61,6 +73,8 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   compare?: (id: string) => void; nameOf?: (id: string) => string; goalieBoost?: boolean;
   /** The list's sort (TJ 2026-12-06): its metric reads larger, Net AGP for starts, Net Pts (else projected FP) for points. */
   emphasis?: "points" | "games";
+  /** The lineup goal a swap is judged on against holding (TJ #308); the list's sort never changes it. */
+  goal?: LineupGoal;
   /** Player pool used to describe dropped players; falls back to the snapshot. */
   players?: PlanningPlayer[];
   /** His week when the provider lists him Out: shown greyed, never counted. */
@@ -80,12 +94,19 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
     : `Injured · not counted while he's listed ${player.injury!.label || player.injury!.status}.` : null;
   const drops = plan?.steps.flatMap(step => step.dropPlayerId ? [step.dropPlayerId] : []) ?? [];
   const reserves = plan?.steps.filter(step => step.type === "reserve") ?? [];
-  const gain = plan && plan.netAGP !== null && (plan.netAGP > 0 || plan.netPoints !== null && plan.netPoints > 0);
+  const judged = categories ? "games" : goal, verdict = plan ? againstHold(judged, plan.netAGP, categories ? null : plan.netPoints) : "unknown";
+  const gain = verdict === "better";
+  // An add that drops nobody and is known to add games may still be chosen while its points are unknown; it is not a gain.
+  const unknownAdd = plan && verdict === "unknown" && plan.dropped.length === 0 && plan.netAGP !== null && plan.netAGP > 0;
+  // Same starts as holding: a verified category swap is the manager's tradeoff only if some category improves.
+  const categoryChoice = plan?.categoryComparisonVerified === true && verdict !== "worse" && (gain || !plan.categoryBreakdown
+    || plan.categoryBreakdown.some(row => row.delta === null || row.delta * (row.direction === "higher" ? 1 : -1) > 0));
   // An Out player's swap is never the recommendation, in points or categories (TJ, 2026-11-16).
-  const selectionAvailable = plan && injuryDisplay(player) !== "out" && plan.netAGP !== null && (categories ? plan.categoryComparisonVerified === true
-    : (plan.dropped.length === 0 || plan.netPoints !== null) && gain) && plan.budgetVerified !== false;
+  const selectionAvailable = plan && injuryDisplay(player) !== "out" && plan.netAGP !== null && (categories ? categoryChoice
+    : gain && (plan.dropped.length === 0 || plan.netPoints !== null) || unknownAdd) && plan.budgetVerified !== false;
   // F-24: ranked under an unknown add allowance; the swap is shown but can't be used until the league's adds are set.
   const allowanceReasonId = canSelectPlan && plan?.budgetVerified === false ? `rso-allowance-${player.id}` : undefined;
+  const lossReasonId = verdict === "worse" && injury !== "out" ? `rso-no-gain-${player.id}` : undefined;
   const [showAllDays, setShowAllDays] = useState(false);
   const start = snapshot?.context?.startDate, end = snapshot?.context?.endDate;
   const dates = useMemo(() => start && end ? datesBetween(start, end) : [], [start, end]);
@@ -219,7 +240,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
           </p>}
           {injury === "out" ? <p className={styles.reason} data-injury="out">{injuredWeek?.points != null && <s className={styles.excludedPoints}>{injuredWeek.points.toFixed(1)}</s>}
             {injuredText}</p>
-            : plan && <p className={styles.reason}>{reasonFor(plan, categories, drops.length)}</p>}
+            : plan && <p id={lossReasonId} className={styles.reason}>{reasonFor(plan, categories, drops.length, judged, verdict)}</p>}
           {tieNote && <p className={styles.reason}>{OWNERSHIP_TIE_NOTE}</p>}
           {categories && plan?.categoryBreakdown && <p className={styles.reason} aria-label="Category changes for the whole swap">
             {plan.categoryBreakdown.map((row, index) => <span key={row.key}>{index ? " · " : ""}<span>{categoryChange(row)}</span></span>)}
@@ -233,7 +254,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
           {allowanceReasonId && <p id={allowanceReasonId} className={styles.warning}>Adds left for these dates are unknown. Set them in League rules to use this swap.</p>}
         </div>
         {plan && selectPlan ? <button className={styles.action} disabled={!canSelectPlan || !selectionAvailable}
-          aria-describedby={!canSelectPlan ? selectPlanReasonId : allowanceReasonId}
+          aria-describedby={!canSelectPlan ? selectPlanReasonId : lossReasonId ?? allowanceReasonId}
           aria-label={`Use this swap: add ${player.name}${drops.length ? `, drop ${drops.map(nameOf).join(", ")}` : ""}`}
           onClick={() => selectPlan(plan.steps)}>Use this swap</button> : null}
       </div>

@@ -1,5 +1,6 @@
 import { candidatePlanForSort, type CandidateComparison, type CandidatePlan } from "./candidatePlanMetrics";
 import { contributionLedger } from "./contributionLedger";
+import { againstHold } from "./pointsComparison";
 import { incompleteLegalityInputs, noGamesLeft, playerValueKnown } from "./planning";
 import { dropContribution, dropEligible, reservedPlayerIds, retentionCaution, suggestedDrop, type RetentionCaution } from "./retention";
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
@@ -106,9 +107,9 @@ export function lineupGapReport(snapshot: PlanningSnapshot, intent: PlanIntent, 
   const adds: GapAdd[] = [];
   for (const comparison of candidates) {
     const anyPoints = comparison.plans.some(plan => plan.netPoints !== null);
-    const plan = candidatePlanForSort(comparison.plans, points && anyPoints ? "points" : "schedule");
+    const byPoints = points && anyPoints, plan = candidatePlanForSort(comparison.plans, byPoints ? "points" : "schedule");
     const player = players.get(comparison.playerId);
-    if (!plan || !player || !((plan.netPoints ?? 0) > 0 || (plan.netAGP ?? 0) > 0)) continue;
+    if (!plan || !player || againstHold(byPoints ? "points" : "games", plan.netAGP, plan.netPoints) !== "better") continue;
     const dropsBest = !!bestDrop && plan.steps.some(step => step.dropPlayerId === bestDrop.playerId);
     const effective = plan.steps.find(step => step.type === "add" && step.playerId === player.id)?.effectiveAt;
     const eligibility = normalizeEligibility(player.eligiblePositions);

@@ -1,7 +1,7 @@
 import { contributionLedger } from "./contributionLedger";
 import { normalizeEligibility } from "./eligibility";
 import { candidateAcquisitionSteps, candidateHorizonPoints, evaluatePlan, playerValueKnown, scheduleAdmissionProblem, swapCategoryBreakdown, type CategorySwapRow } from "./planning";
-import { comparablePointsDelta } from "./pointsComparison";
+import { againstHold, comparablePointsDelta, type LineupGoal } from "./pointsComparison";
 import { dropContribution, droppedOwnership, knownDropOrder, providerListsOut } from "./retention";
 import { expandActiveSlots } from "./slots";
 import { planningDayEnd, planningDayStart } from "./planningDates";
@@ -70,16 +70,20 @@ function orderCandidatePlans(plans: CandidatePlan[], sort: "points" | "schedule"
   }
   return ordered;
 }
-export function candidatePlanForSort(plans: CandidatePlan[], sort: "points" | "schedule") {
-  return orderCandidatePlans(plans, sort)[0];
+const goalOf = (sort: "points" | "schedule"): LineupGoal => sort === "points" ? "points" : "games";
+/** The candidate's representative plan. `sort` orders the list; `goal` is the lineup goal (the sort's own unless given). A
+ * plan that loses to holding on the goal represents him only when every plan does (TJ #308). */
+export function candidatePlanForSort(plans: CandidatePlan[], sort: "points" | "schedule", goal: LineupGoal = goalOf(sort)) {
+  const ordered = orderCandidatePlans(plans, sort);
+  return ordered.find(plan => againstHold(goal, plan.netAGP, plan.netPoints) !== "worse") ?? ordered[0];
 }
 /** The best plan, in this sort order, that drops a different player set than the representative. It is an alternative
  * beside the representative, never a re-ranking; undefined when every evaluated plan drops the same players. */
-export function candidateAlternativeForSort(comparison: CandidateComparison, sort: "points" | "schedule") {
-  const representative = candidatePlanForSort(comparison.plans, sort);
+export function candidateAlternativeForSort(comparison: CandidateComparison, sort: "points" | "schedule", goal: LineupGoal = goalOf(sort)) {
+  const representative = candidatePlanForSort(comparison.plans, sort, goal);
   if (!representative) return undefined;
   const key = dropKey(representative);
-  return candidatePlanForSort([...comparison.plans, ...comparison.alternatives ?? []].filter(plan => dropKey(plan) !== key), sort);
+  return candidatePlanForSort([...comparison.plans, ...comparison.alternatives ?? []].filter(plan => dropKey(plan) !== key), sort, goal);
 }
 /** True when ownership alone chose this plan over an exactly equivalent one that drops a more-rostered player. */
 export function ownershipBrokeTie(plans: CandidatePlan[], plan: CandidatePlan) {
@@ -114,7 +118,10 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
   const outcomeBaseline = evaluatePlan(snapshot, originalIntent, "outcome", [], false);
   // A capacity-chosen outcome lineup is the AGP lineup; only a quality-chosen one is a distinct outcome baseline.
   const outcomeComparable = outcomeBaseline.comparisonEligible && outcomeBaseline.selectionMethod !== "schedule_capacity";
-  const baseline = snapshot.rules.scoring.mode === "points" && outcomeComparable ? outcomeBaseline : agpBaseline;
+  // Under Most starts, Hold and every swap are the most-starts lineups (TJ #308: the same objective). The points Hold may
+  // bench a player projected below zero, so against it a swap would show a start it doesn't add.
+  const pointsLineups = outcomeComparable && !(snapshot.rules.scoring.mode === "points" && intent.objective === "agp");
+  const baseline = snapshot.rules.scoring.mode === "points" && pointsLineups ? outcomeBaseline : agpBaseline;
   const baselineLedger = contributionLedger(snapshot, baseline, originalIntent);
   // Only a league goalie minimum that the original roster may miss boosts goalie candidates.
   // Unknown progress counts as zero credited starts; leagues without a minimum get no boost.
@@ -187,7 +194,7 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
   const proposals = selected.map(() => 0);
   const finished = selected.map(() => false);
   let evaluated = 2;
-  const objectives = outcomeComparable ? ["agp", "outcome"] as const : ["agp"] as const;
+  const objectives = pointsLineups ? ["agp", "outcome"] as const : ["agp"] as const;
   const rosterCoverageKnown = snapshot.roster.every(row => snapshot.players.some(player => player.id === row.playerId && (player.teamAbbreviation || player.identityGap)));
   // Same schedule admission as the planner: an expired witness gives no net games, even after a forecast refresh.
   const scheduleProblem = scheduleAdmissionProblem(snapshot);

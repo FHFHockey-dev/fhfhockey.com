@@ -201,8 +201,9 @@ describe("complete acquisition card presentation", () => {
     expect(selectPlan).not.toHaveBeenCalled();
     expect(screen.getByText("No gain this week")).toBeTruthy();
   });
-  it("retains AGP/points tradeoffs and reserve prerequisites", () => {
-    render(<CandidateCard {...props} plan={{ ...plan, netPoints: -3, steps: [
+  it("retains AGP/points tradeoffs under the starts goal, and reserve prerequisites", () => {
+    // Under the points goal the same swap loses to holding (TJ #308, below).
+    render(<CandidateCard {...props} goal="games" plan={{ ...plan, netPoints: -3, steps: [
       { id: "reserve", type: "reserve", playerId: "injured", reservePosition: "IR", at: plan.steps[0].at, effectiveAt: plan.steps[0].at, conditional: false, dependsOn: [] },
       ...plan.steps,
     ] }} />);
@@ -316,5 +317,53 @@ describe("injured free agents (TJ, 2026-11-16)", () => {
     expect(screen.getByText("DTD").getAttribute("title")).toBe("Day-to-Day: still counted. Check his status before adding.");
     expect(screen.getByText("+1 active game, +4 projected points")).toBeTruthy();
     expect(screen.queryByText("not counted")).toBeNull();
+  });
+});
+
+/** RSO correctness 2 (TJ #308): a swap that loses to holding on the goal is reference only. */
+describe("swaps against holding the roster", () => {
+  const show = (over: Partial<CandidatePlan>, extra: Record<string, unknown> = {}) => {
+    cleanup();
+    render(<CandidateCard {...props} {...extra} plan={{ ...plan, ...over }} />);
+    const card = screen.getByRole("article"), button = screen.getByRole("button", swap) as HTMLButtonElement;
+    return { gain: card.getAttribute("data-gain"), enabled: !button.disabled, reason: button.getAttribute("aria-describedby"), text: card.textContent! };
+  };
+  it("never highlights or enables extra games that cost projected points under the points goal", () => {
+    const card = show({ netAGP: 2, netPoints: -7 }, { goal: "points" });
+    expect(card).toMatchObject({ gain: "false", enabled: false });
+    expect(card.text).toContain("No gain: 7 fewer projected points than holding (+2 active games)");
+    expect(document.getElementById(card.reason!)!.textContent).toMatch(/^No gain: 7 fewer/);
+    // The list's sort never changes the goal.
+    expect(show({ netAGP: 2, netPoints: -7 }, { goal: "points", emphasis: "games" })).toMatchObject({ gain: "false", enabled: false });
+  });
+  it("judges the same swap by games under the starts goal", () => {
+    expect(show({ netAGP: 2, netPoints: -7 }, { goal: "games", emphasis: "games" })).toMatchObject({ gain: "true", enabled: true });
+    const fewer = show({ netAGP: -1, netPoints: 5 }, { goal: "games" });
+    expect(fewer).toMatchObject({ gain: "false", enabled: false });
+    expect(fewer.text).toContain("No gain: 1 fewer active game than holding (+5 projected points)");
+  });
+  it("breaks a tie on the other measure and gives a full tie to holding", () => {
+    expect(show({ netAGP: 1, netPoints: 0 }, { goal: "points" })).toMatchObject({ gain: "true", enabled: true });
+    expect(show({ netAGP: -1, netPoints: 0 }, { goal: "points" }).text).toContain("No gain: same projected points as holding, 1 fewer active game");
+    const tie = show({ netAGP: 0, netPoints: 0 }, { goal: "points" });
+    expect(tie).toMatchObject({ gain: "false", enabled: false });
+    expect(tie.text).toContain("No gain this week");
+  });
+  it("never calls unknown points a gain or a loss", () => {
+    const open = { netAGP: 2, netPoints: null, dropped: [], steps: [{ ...plan.steps[0], dropPlayerId: undefined }] };
+    cleanup();
+    render(<CandidateCard {...props} goal="points" plan={{ ...plan, ...open }} />);
+    expect(screen.getByRole("article").getAttribute("data-gain")).toBe("false");
+    expect(screen.queryByText(/^No gain/)).toBeNull();
+    // The add drops nobody and its extra games are known, so the manager may still choose it.
+    expect((screen.getByRole("button", { name: "Use this swap: add Available Wing" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("holds a verified category swap that loses starts or improves no category", () => {
+    const row = (delta: number, direction: "higher" | "lower" = "higher") => ({ key: "GAA", direction, ratio: true, multiplier: 1, before: 1, after: 1 + delta, delta, gain: null, sacrifice: null, components: null, opponent: 1, coverage: "known" as const, reason: null });
+    const category = (over: Partial<CandidatePlan>) => show({ netPoints: null, categoryComparisonVerified: true, ...over }, { categories: true }).enabled;
+    expect(category({ netAGP: -1 })).toBe(false);
+    expect(category({ netAGP: 0, categoryBreakdown: [row(0), row(0.2, "lower")] })).toBe(false);
+    expect(category({ netAGP: 0, categoryBreakdown: [row(0), row(-0.2, "lower")] })).toBe(true);
+    expect(category({ netAGP: 1, categoryBreakdown: [row(0.2, "lower")] })).toBe(true);
   });
 });

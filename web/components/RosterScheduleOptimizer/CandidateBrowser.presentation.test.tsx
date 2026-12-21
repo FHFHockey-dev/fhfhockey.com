@@ -57,7 +57,7 @@ it.each([6, 3])("shares one display budget across %i supported and unavailable p
     playerClass: "skater", availability: "free_agent", ownership: null, canDrop: true, holdValue: null, reserveEligibility: [] }));
   fixture.candidates = players.map((player, index) => ({ playerId: player.id, complete: true,
     plans: [{ objective: "outcome", steps: [], netAGP: index < count ? 1 : count * 2 - index,
-      netPoints: index < count ? 2 - index : null, dropped: [], displacedPlayerIds: [] }] }));
+      netPoints: index < count ? count - index : null, dropped: [], displacedPlayerIds: [] }] }));
   const props = { players: [...players].reverse(), rosterIds: new Set<string>(), snapshot: null,
     intent: { ...workspace.intent, alternativeCount: 5 as const }, fits: [], manual: true, select: vi.fn(), add: vi.fn(), markAvailable: vi.fn() };
   const view = render(<CandidateBrowser {...props} />);
@@ -264,11 +264,11 @@ it("orders unranked discovery by verified upcoming team games without inventing 
     expect(within(article).queryByLabelText("Net plan comparison")).toBeNull();
     expect(within(article).queryByRole("button", { name: /^Use this swap/ })).toBeNull();
   }
-  fixture.candidates = [{ playerId: "alpha", complete: true, plans: [{ objective: "outcome", steps: [], netAGP: 1, netPoints: -3, dropped: [], displacedPlayerIds: [] }] }];
+  fixture.candidates = [{ playerId: "alpha", complete: true, plans: [{ objective: "outcome", steps: [], netAGP: 1, netPoints: 3, dropped: [], displacedPlayerIds: [] }] }];
   view.rerender(<CandidateBrowser {...props} calendar={calendar} />);
   expect(screen.getAllByRole("article").map(article => article.getAttribute("data-rso-candidate-id"))).toEqual(["alpha", "zulu", "missing"]);
   expect(screen.getAllByLabelText(/^Result /)).toHaveLength(1);
-  expect(screen.getByText("-3")).toBeTruthy();
+  expect(screen.getByText("+3")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "By more starts" }));
   expect(screen.getAllByRole("article").map(article => article.getAttribute("data-rso-candidate-id"))).toEqual(["alpha", "zulu", "missing"]);
   fixture.candidates = undefined;
@@ -485,4 +485,33 @@ it.each([[false, "best"], [true, "best"], [false, "zero tie"], [true, "zero tie"
   fireEvent.click(screen.getByText("Find & filter"));
   fireEvent.change(screen.getByRole("searchbox", { name: "Find candidate" }), { target: { value: "Hurt" } });
   expect(ids()).toEqual(["out"]);
+});
+
+/** RSO correctness 2 (TJ #308): Best Fit never ranks a swap that loses to holding on the lineup goal. */
+it.each([["points", "loser"], ["schedule", "fewer"]] as const)("lists swaps that lose to holding after the ranked ones, unranked and unusable (%s goal)", (preferredSort, losing) => {
+  const workspace = defaultWorkspace();
+  const nets: Record<string, [number, number | null]> = { loser: [3, -7], fewer: [-1, 9], fit: [1, 2], mystery: [2, null] };
+  const players: PlanningPlayer[] = Object.keys(nets).map(id => ({ id, nhlId: null, name: id, teamAbbreviation: "CAR", eligiblePositions: ["C"], playerClass: "skater",
+    availability: "free_agent", ownership: null, canDrop: true, holdValue: null, reserveEligibility: [] }));
+  fixture.candidates = players.map(player => ({ playerId: player.id, complete: true, plans: [{ objective: "outcome", netAGP: nets[player.id][0], netPoints: nets[player.id][1], displacedPlayerIds: [],
+    dropped: [{ playerId: "d", lostAGP: 1, lostPoints: 1 }], steps: [{ id: player.id, type: "add", playerId: player.id, dropPlayerId: "d", at: "2026-10-05T00:00:00Z", effectiveAt: "2026-10-05T00:00:00Z", conditional: false, dependsOn: [] }] }] }));
+  const view = render(<CandidateBrowser players={players} rosterIds={new Set(["d"])} snapshot={null} intent={workspace.intent} fits={[]} manual preferredSort={preferredSort}
+    select={vi.fn()} add={vi.fn()} selectPlan={vi.fn()} canSelectPlan markAvailable={vi.fn()} />);
+  const check = () => {
+    const cards = screen.getAllByRole("article"), last = cards.at(-1)!;
+    expect(last.getAttribute("data-rso-candidate-id")).toBe(losing);
+    expect(cards.map(card => within(card).queryByLabelText(/^Result /)?.textContent ?? null)).toEqual(["1", "2", "3", null]);
+    expect(last.getAttribute("data-gain")).toBe("false");
+    expect((within(last).getByRole("button", { name: /^Use this swap/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(last).getByText(/^No gain: /)).toBeTruthy();
+  };
+  check();
+  // Re-sorting the list is not a change of goal.
+  fireEvent.click(screen.getByRole("button", { name: preferredSort === "points" ? "By more starts" : "By projected points" }));
+  check();
+  // With only losing swaps, holding is named as the better choice.
+  fixture.candidates = fixture.candidates!.filter(row => row.playerId === losing);
+  view.rerender(<CandidateBrowser players={players.filter(player => player.id === losing)} rosterIds={new Set(["d"])} snapshot={null} intent={workspace.intent} fits={[]} manual preferredSort={preferredSort}
+    select={vi.fn()} add={vi.fn()} selectPlan={vi.fn()} canSelectPlan markAvailable={vi.fn()} />);
+  expect(screen.getByText("No swap we compared beats holding your roster.")).toBeTruthy();
 });

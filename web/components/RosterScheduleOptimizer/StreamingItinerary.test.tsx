@@ -75,3 +75,37 @@ describe("StreamingItinerary drop safety (TJ 2026-11-23)", () => {
     expect(screen.getByRole("button", { name: /^Alternative · most starts · no drop · \+1 AGP/ })).toBeTruthy();
   });
 });
+
+/** RSO correctness 2 (TJ #308): a chain kept for the other goal may lose to holding on this one. */
+describe("StreamingItinerary against holding", () => {
+  afterEach(cleanup);
+  const chain = (netGames: number, netPoints: number | null, objective: "agp" | "outcome", over = {}) => {
+    const step = { id: "s1", type: "add", playerId: "fa", dropPlayerId: "drop", at: "2026-11-09T12:00:00Z", effectiveAt: "2026-11-09T12:00:00Z", conditional: false, dependsOn: [] };
+    return { spots: 1, steps: [step], legs: [{ spot: 0, step, actionDate: "2026-11-09", startDate: "2026-11-09", endDate: "2026-11-09", playerId: "fa", dropPlayerId: "drop", games: 1, gameDates: ["2026-11-09"], points: 3, options: [] }],
+      evaluation: { objective, goalie: { risk: false } }, netGames, netPoints, addsUsed: 1, addsAvailable: 2, ...over };
+  };
+  const shown = (row: object, extra = {}) => { cleanup(); render(<StreamingItinerary {...props} plan={{ chains: [row], alternatives: [], limitations: [], recommended: 1, ...extra } as any} />);
+    return screen.getByRole("button", { name: "Use this streaming plan" }) as HTMLButtonElement; };
+
+  it("shows a most-starts alternative that loses points, but can't be used under the points goal", () => {
+    render(<StreamingItinerary {...props} plan={{ chains: [chain(1, 4, "outcome")], alternatives: [{ ...chain(3, -7, "outcome"), wins: ["games"] }], limitations: [], recommended: 1 } as any} />);
+    const use = () => screen.getByRole("button", { name: "Use this streaming plan" }) as HTMLButtonElement;
+    expect(use().disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /^Alternative · most starts .* · loses to holding$/ }));
+    expect(use().disabled).toBe(true);
+    expect(document.getElementById(use().getAttribute("aria-describedby")!)!.textContent)
+      .toBe("This plan projects 7 fewer points than holding your roster. To use it, switch the lineup goal to Most starts.");
+  });
+  it("judges by games under the starts goal", () => {
+    expect(shown(chain(3, -7, "agp")).disabled).toBe(false);
+    expect(shown(chain(-1, 6, "agp")).disabled).toBe(true);
+    expect(screen.getByText("This plan plays 1 fewer active game than holding your roster. To use it, switch the lineup goal to Best projected points.")).toBeTruthy();
+  });
+  it("leaves unknown points usable, and keeps a chosen goalie minimum as the stated exception", () => {
+    expect(shown(chain(2, null, "outcome")).disabled).toBe(false);
+    const minimum = { goalieMinimum: { required: 3, baseline: 2, met: false, cover: true } };
+    expect(shown(chain(0, -2, "outcome", { evaluation: { objective: "outcome", goalie: { risk: false, projected: 3 } } }), minimum).disabled).toBe(false);
+    expect(screen.getByText("It covers your goalie minimum, but projects 2 fewer points than holding your roster.")).toBeTruthy();
+    expect(shown(chain(0, -2, "outcome", { evaluation: { objective: "outcome", goalie: { risk: true, projected: 2 } } }), minimum).disabled).toBe(true);
+  });
+});

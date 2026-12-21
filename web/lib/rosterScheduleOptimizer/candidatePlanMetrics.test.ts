@@ -774,3 +774,25 @@ describe("Preview swap legality across newer reads", () => {
     expect(pinned.limitations.join(" ")).toContain("must be conditional on availability recheck");
   });
 });
+
+/** RSO correctness 2 (TJ #308): the representative plan never loses to holding on the goal while another plan doesn't. */
+describe("representative plan against holding", () => {
+  const plan = (id: string, netAGP: number, netPoints: number | null): CandidatePlan => ({ objective: "outcome", netAGP, netPoints, dropped: [], displacedPlayerIds: [],
+    steps: [{ id, type: "add", playerId: "a", dropPlayerId: id, at: "2026-10-26T14:00:00Z", effectiveAt: "2026-10-26T14:00:00Z", conditional: false, dependsOn: [] }] });
+  const ids = (row: CandidatePlan | undefined) => row?.steps[0].id;
+  it("orders by the chosen sort only among plans that don't lose on the goal", () => {
+    const plans = [plan("loses", 2, -7), plan("wins", 1, 3)];
+    expect(ids(candidatePlanForSort(plans, "schedule", "points"))).toBe("wins");
+    expect(ids(candidatePlanForSort(plans, "schedule", "games"))).toBe("loses");
+    expect(ids(candidatePlanForSort(plans, "schedule"))).toBe("loses");
+    expect(ids(candidatePlanForSort([plan("fewer", -1, 9), plan("wins", 1, 3)], "points", "games"))).toBe("wins");
+  });
+  it("keeps a losing plan only when nothing else exists, and never treats unknown as a loss", () => {
+    expect(ids(candidatePlanForSort([plan("loses", 2, -7)], "points"))).toBe("loses");
+    expect(ids(candidatePlanForSort([plan("loses", 2, -7), plan("unknown", 1, null)], "points"))).toBe("unknown");
+  });
+  it("offers a losing different-drop plan only as an alternative", () => {
+    const comparison = { playerId: "a", complete: true, plans: [plan("wins", 1, 3), plan("loses", 2, -7)] };
+    expect(ids(candidateAlternativeForSort(comparison, "schedule", "points"))).toBe("loses");
+  });
+});

@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { STREAMING_NO_DROP, streamingChainSteps, type StreamingAlternative, type StreamingPlanWithAlternatives } from "lib/rosterScheduleOptimizer/streamingChain";
 import { HIGH_DEMAND_OWNERSHIP_PCT } from "lib/rosterScheduleOptimizer/retention";
+import { againstHold, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
 import type { PlanStep, StreamingChain, StreamingGoalieMinimum, StreamingLeg } from "lib/rosterScheduleOptimizer/planningTypes";
 import styles from "./StreamingItinerary.module.scss";
 import { plainPlanNote } from "./PlanNotes";
@@ -31,6 +32,14 @@ const winsOf = (chain: StreamingChain) => (chain as Partial<StreamingAlternative
 const goalsOf = (chain: StreamingChain) => winsOf(chain).map(goal => goal === "games" ? "most starts" : "best points").join(", ");
 const bestFor = (chain: StreamingChain) => winsOf(chain).map(goal => goal === "games" ? "starts" : "points").join(" and ");
 const chainName = (chain: StreamingChain) => `${chain.spots === 1 ? "one-spot" : "two-spot"} plan (${signed(chain.netGames)} AGP)`;
+const goalOf = (chain: StreamingChain): LineupGoal => chain.evaluation.objective === "outcome" ? "points" : "games";
+const losesToHold = (chain: StreamingChain, net = { games: chain.netGames, points: chain.netPoints }) => againstHold(goalOf(chain), net.games, net.points) === "worse";
+/** Why a plan that loses to holding on the lineup goal can't be used (TJ #308), and the goal it would serve. */
+function lossText(goal: LineupGoal, { games, points }: { games: number; points: number | null }) {
+  const fewerGames = `plays ${-games} fewer active game${games === -1 ? "" : "s"}`, fewerPoints = `projects ${number(-(points ?? 0))} fewer points`;
+  const loss = goal === "points" ? points ? fewerPoints : fewerGames : games ? fewerGames : fewerPoints;
+  return { loss, other: goal === "points" ? games > 0 ? "Most starts" : null : (points ?? 0) > 0 ? "Best projected points" : null };
+}
 /** Goalie-minimum readout for the shown chain, and what meeting it costs against a chain that misses it (never silent). */
 function goalieStatus(minimum: StreamingGoalieMinimum, chain: StreamingChain, chains: StreamingChain[]) {
   const status = `Goalie starts ${number(minimum.baseline)}/${minimum.required} → ${number(chain.evaluation.goalie.projected)}/${minimum.required} with this plan · ${meets(chain) ? "meets the minimum" : minimum.cover ? "misses the minimum" : "misses the minimum (risk accepted)"}`;
@@ -115,6 +124,12 @@ export default function StreamingItinerary({ dropFacts, plan, dates, from, throu
   const describe = (id: string) => `${nameOf(id)}${teamOf(id) ? ` (${teamOf(id)})` : ""}`;
   const update = (patch: Partial<typeof state>) => setChoice({ ...state, ...patch });
   const goalie = plan.goalieMinimum ? goalieStatus(plan.goalieMinimum, chain, plan.chains) : null;
+  // A chain for the other goal may lose to holding on this one: visible, never usable (TJ #308). A goalie minimum the
+  // manager chose to cover, and only this chain meets, is the one stated exception.
+  const loss = losesToHold(chain, total) ? lossText(goalOf(chain), total) : null;
+  const coversMinimum = Boolean(plan.goalieMinimum?.cover && !plan.goalieMinimum.met && meets(chain));
+  const blocked = selectDisabled ?? (loss && !coversMinimum
+    ? `This plan ${loss.loss} than holding your roster.${loss.other ? ` To use it, switch the lineup goal to ${loss.other}.` : ""}` : null);
   const legOn = (spot: number, date: string): { leg: StreamingLeg; index: number } | null => {
     const index = chain.legs.findIndex(leg => leg.spot === spot && leg.startDate <= date && date <= leg.endDate);
     return index < 0 ? null : { leg: chain.legs[index], index };
@@ -123,10 +138,11 @@ export default function StreamingItinerary({ dropFacts, plan, dates, from, throu
   return section(<>
     {chains.length > 1 && <div className={styles.spots} role="group" aria-label="Stream spots">{chains.map((option, index) =>
       <button key={index} aria-pressed={state.chain === index} onClick={() => update({ chain: index, overrides: {} })}>
-        {index >= plan.chains.length ? `Alternative${goalsOf(option) ? ` · ${goalsOf(option)}` : ""} · ${firstDrops(option).length ? `drop ${firstDrops(option).map(nameOf).join(" + ")}` : "no drop"}` : option.spots === 1 ? "One spot" : "Two spots"} · {signed(option.netGames)} AGP{index >= plan.chains.length && winsOf(option).includes("points") ? ` · ${signed(option.netPoints)} FPts` : ""}{plan.goalieMinimum ? ` · ${meets(option) ? "meets" : "misses"} G min` : ""}{index === 0 ? " · suggested" : ""}</button>)}</div>}
+        {index >= plan.chains.length ? `Alternative${goalsOf(option) ? ` · ${goalsOf(option)}` : ""} · ${firstDrops(option).length ? `drop ${firstDrops(option).map(nameOf).join(" + ")}` : "no drop"}` : option.spots === 1 ? "One spot" : "Two spots"} · {signed(option.netGames)} AGP{index >= plan.chains.length && winsOf(option).includes("points") ? ` · ${signed(option.netPoints)} FPts` : ""}{plan.goalieMinimum ? ` · ${meets(option) ? "meets" : "misses"} G min` : ""}{index === 0 ? " · suggested" : ""}{losesToHold(option) ? " · loses to holding" : ""}</button>)}</div>}
     {alternative && <p className={styles.note}>Alternative with a different first drop, not the suggested plan.{bestFor(chain) ? ` Of the other first drops, it is the best for ${bestFor(chain)}.` : ""} Its totals are its own checked plan.</p>}
     <p className={styles.totals} aria-label="Streaming totals">Adds {noAddLimit ? `${chain.addsUsed} · no add limit` : `${chain.addsUsed}/${chain.addsAvailable}`} · {signed(total.games)} AGP · {signed(total.points)} proj FPts{estimated ? " (estimate after swaps)" : ""}</p>
     {goalie && <p className={styles.totals} aria-label="Goalie minimum">{goalie.status}{estimated ? " (before swaps)" : ""}</p>}
+    {loss && coversMinimum && <p className={styles.note}>It covers your goalie minimum, but {loss.loss} than holding your roster.</p>}
     {goalie?.tradeoff && <p className={styles.note}>{goalie.tradeoff}</p>}
     <ol className={styles.days}>{dates.filter(date => date >= today).map(date => unplanned(date) ? <li key={date} className={`${styles.day} ${styles.greyedDay}`}>
       <strong className={styles.date}>{dateLabel(date)}</strong>
@@ -152,8 +168,8 @@ export default function StreamingItinerary({ dropFacts, plan, dates, from, throu
         </div>;
       })}</div>
     </li>)}</ol>
-    {selectDisabled && <div className={styles.gate}><small id="rso-streaming-reason">{selectDisabled}</small>{confirm}</div>}
-    <button className={styles.use} disabled={Boolean(selectDisabled)} aria-describedby={selectDisabled ? "rso-streaming-reason" : undefined}
+    {blocked && <div className={styles.gate}><small id="rso-streaming-reason">{blocked}</small>{selectDisabled && confirm}</div>}
+    <button className={styles.use} disabled={Boolean(blocked)} aria-describedby={blocked ? "rso-streaming-reason" : undefined}
       onClick={() => onSelect(streamingChainSteps(chain, state.overrides))}>Use this streaming plan</button>
     <p className={styles.note}>Ranked for each goal on projections only: projected fantasy points over the games each player would start, or active games added for most starts. Last-10 form is shown for reference and never ranks.</p>
   </>);

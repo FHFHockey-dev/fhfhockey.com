@@ -819,3 +819,27 @@ describe("open roster spots", () => {
     expect([chain.netGames, chain.netPoints]).toEqual([2, null]);
   });
 });
+
+/** RSO correctness 2 (TJ #308): Plan alternatives, priced on the known part when a rostered player has no projection. */
+describe("plan alternatives must not lose to holding on the selected goal", () => {
+  const lossy = (objective: "agp" | "outcome") => {
+    const snapshot = week([{ id: "mystery", team: "MYS", days: [5], perGame: 1, rostered: true }, { id: "drop", team: "DRP", days: [2], perGame: 10, rostered: true },
+      { id: "a", team: "AAA", days: [0, 1, 2], perGame: 1 }], { remaining: 1, slots: { C: 2, BN: 0 } });
+    snapshot.forecasts = snapshot.forecasts.filter(row => row.playerId !== "mystery");
+    const result = planRoster(snapshot, { ...intent(), alternativeCount: 10, objective });
+    expect(result.baseline.objective).toBe(objective);
+    return result.alternatives.filter(plan => plan.steps.length).map(plan => [plan.activeGames - result.baseline.activeGames, comparablePointsDelta(plan, result.baseline)]);
+  };
+  it("lists no plan that is known to lose points under Best projected points", () => {
+    expect(lossy("outcome").filter(([, points]) => points !== null && points < 0)).toEqual([]);
+  });
+  it("keeps the extra games as a plan under Most starts", () => {
+    expect(lossy("agp")).toContainEqual([2, -7]);
+  });
+  it("lists no plan with fewer active games under Most starts", () => {
+    // One slot: "idle" plays the weekend for 1 a game, "star" once on Friday for 9. Dropping idle for star is +7 points and one game fewer.
+    const result = planRoster(week([{ id: "idle", team: "IDL", days: [5, 6], perGame: 1, rostered: true }, { id: "star", team: "STR", days: [4], perGame: 9 }],
+      { remaining: 1, slots: { C: 1, BN: 0 } }), { ...intent(), alternativeCount: 10, objective: "agp" });
+    expect(result.alternatives.map(plan => plan.activeGames - result.baseline.activeGames).filter(games => games < 0)).toEqual([]);
+  });
+});

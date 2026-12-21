@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { useCandidateMetrics } from "hooks/useCandidateMetrics";
 import { normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
 import { candidateAlternativeForSort, candidatePlanForSort, type CandidateComparison, type CandidateDiagnostic, type CandidatePlan } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
+import { againstHold, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
 import type { PlanIntent, PlanningPlayer, PlanningResult, PlanningSnapshot, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { InjuredOutWeek, PlayerRangeProjection } from "lib/rosterScheduleOptimizer/planning";
 import { providerListsOut } from "lib/rosterScheduleOptimizer/retention";
@@ -19,7 +20,9 @@ type Candidate = { player: PlanningPlayer; activeGames: number | null; points: n
   eligibilityKnown?: boolean; availabilityKnown?: boolean;
   plan?: CandidatePlan; comparison?: CandidateComparison;
   /** The best plan with a different drop (VORP S1): shown under the card, never ranked. */
-  alternative?: CandidatePlan; diagnostic?: CandidateDiagnostic; upcomingGames?: number | null };
+  alternative?: CandidatePlan; diagnostic?: CandidateDiagnostic; upcomingGames?: number | null;
+  /** His best swap loses to holding on the lineup goal: listed for reference after every other plan, never ranked (TJ #308). */
+  losing?: boolean };
 type Props = {
   executionOptions?: RosterPlanningOptions;
   /** Follows the lineup goal (most starts → schedule, best projected points → points); the manager can still switch. */
@@ -69,8 +72,8 @@ const signed = (value: number | null) => value === null ? "unknown" : `${value >
 const knownInputs = (row: Candidate) => row.eligibilityKnown === true && row.availabilityKnown === true;
 const compareDiscovery = (a: Candidate, b: Candidate) => Number(knownInputs(b)) - Number(knownInputs(a))
   || (b.upcomingGames ?? -Infinity) - (a.upcomingGames ?? -Infinity) || byName(a, b);
-export const compareCandidateFits = (a: Candidate, b: Candidate, sort: "points" | "schedule") => sort === "schedule"
-  ? byFit(a, b) : (b.activePoints ?? -Infinity) - (a.activePoints ?? -Infinity) || byFit(a, b);
+export const compareCandidateFits = (a: Candidate, b: Candidate, sort: "points" | "schedule") => Number(a.losing ?? false) - Number(b.losing ?? false) || (sort === "schedule"
+  ? byFit(a, b) : (b.activePoints ?? -Infinity) - (a.activePoints ?? -Infinity) || byFit(a, b));
 const more = (a: number | null, b: number | null) => a !== null && b !== null && a > b + 1e-9;
 const atLeast = (a: number | null, b: number | null) => a !== null && b !== null && a >= b - 1e-9;
 /** VORP S4: a different-drop alternative shows on the card only when it is materially relevant: more Net AGP than the
@@ -122,6 +125,8 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const [sort, setSort] = useState<"points" | "schedule">(preferredSort ?? "points");
   useEffect(() => { if (preferredSort) setSort(preferredSort); }, [preferredSort]);
   const categories = snapshot?.rules?.scoring.mode === "categories";
+  // The lineup goal, not the list's sort, decides what beats holding (TJ #308). Category lists are judged on starts.
+  const goal: LineupGoal = categories || (preferredSort ?? sort) === "schedule" ? "games" : "points";
   // Manager-requested comparisons belong to the snapshot they were requested on.
   const [requested, setRequested] = useState<{ snapshotId: string | null; ids: string[] }>({ snapshotId: null, ids: [] });
   const requestedIds = requested.snapshotId === (snapshot?.id ?? null) ? requested.ids : [];
@@ -145,8 +150,9 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
         const eligibilityKnown = player.eligibilityVerified === true && eligibility.valid && eligibility.playerClass === player.playerClass;
         const availabilityKnown = ["free_agent", "manager_available", "waivers"].includes(player.availability);
         const comparison = metrics?.candidates?.find(row => row.playerId === player.id);
-        const plan = comparison ? candidatePlanForSort(comparison.plans, categories ? "schedule" : sort) : undefined;
-        const alternative = comparison && plan ? candidateAlternativeForSort(comparison, categories ? "schedule" : sort) : undefined;
+        const plan = comparison ? candidatePlanForSort(comparison.plans, categories ? "schedule" : sort, goal) : undefined;
+        const alternative = comparison && plan ? candidateAlternativeForSort(comparison, categories ? "schedule" : sort, goal) : undefined;
+        const losing = !!plan && againstHold(goal, plan.netAGP, categories ? null : plan.netPoints) === "worse";
         const teamKnown = Number.isSafeInteger(player.nhlTeamId) && player.nhlTeamId! > 0
           && (calendar?.teams.some(team => team.id === player.nhlTeamId)
             || calendar?.games.some(game => game.homeTeam.id === player.nhlTeamId || game.awayTeam.id === player.nhlTeamId));
@@ -155,9 +161,9 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
         const statesKnown = teamGames.every(game => typeof game.gameState === "string" && game.gameState.trim().length > 0);
         const upcomingGames = calendar?.complete && clocksKnown && statesKnown && teamKnown && Number.isFinite(discoveryAsOf)
           ? teamGames.filter(game => Date.parse(game.startTimeUTC ?? "") > discoveryAsOf && !["LIVE", "CRIT", "OFF", "FINAL", "CNCL", "POST"].includes(game.gameState ?? "")).length : null;
-        return { player, projection: projections?.get(player.id), eligibilityKnown, availabilityKnown, comparison, plan, alternative, diagnostic: diagnostics.get(player.id), upcomingGames, activeGames: plan?.netAGP ?? null, points: plan?.netPoints ?? null, activePoints: plan?.netPoints ?? null };
+        return { player, projection: projections?.get(player.id), eligibilityKnown, availabilityKnown, comparison, plan, alternative, diagnostic: diagnostics.get(player.id), upcomingGames, activeGames: plan?.netAGP ?? null, points: plan?.netPoints ?? null, activePoints: plan?.netPoints ?? null, losing };
       });
-  }, [players, rosterIds, projections, metrics, sort, categories, calendar, discoveryAsOf]);
+  }, [players, rosterIds, projections, metrics, sort, goal, categories, calendar, discoveryAsOf]);
   const teams = [...new Set(candidates.map(row => row.player.teamAbbreviation).filter((value): value is string => Boolean(value)))].sort();
   const positions = [...new Set(candidates.flatMap(row => normalizeEligibility(row.player.eligiblePositions).positions))].sort();
   const filtered = candidates.filter(({ player }) => (!team || player.teamAbbreviation === team)
@@ -169,6 +175,9 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   // Filters narrowing the list right now, for the phone badge.
   const activeFilters = [query.trim(), team, position].filter(Boolean).length;
   const hasEvaluatedFit = filtered.some(item => item.activeGames !== null || item.activePoints !== null);
+  const compared = filtered.filter(item => item.plan && !providerListsOut(item.player));
+  // Every comparison is known and none beats holding: say so, rather than leave the manager to infer it.
+  const holdWins = compared.length > 0 && compared.every(({ plan }) => ["same", "worse"].includes(againstHold(goal, plan!.netAGP, categories ? null : plan!.netPoints)));
   const inputsToVerify = filtered.filter(row => !knownInputs(row)).length;
   // Plain-language reasons, shown once in the collapsed panel footer.
   const unrankedReasons: string[] = [];
@@ -183,6 +192,8 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
     const notCompared = filtered.filter(row => !row.plan && row.diagnostic?.status === "not_selected").length;
     if (notCompared) unrankedReasons.push(`${notCompared} player${notCompared === 1 ? " wasn't" : "s weren't"} compared automatically. Use "Compare this player" to check one.`);
     if (metrics && !filtered.some(item => item.comparison?.plans.length)) unrankedReasons.push("No legal add/drop was found for your roster this week.");
+    const losers = filtered.filter(row => row.losing && !providerListsOut(row.player)).length;
+    if (losers) unrankedReasons.push(`${losers} player${losers === 1 ? "'s best swap loses" : "s' best swaps lose"} to holding your roster, so ${losers === 1 ? "it's" : "they're"} listed for reference only.`);
     const out = filtered.filter(row => providerListsOut(row.player)).length;
     if (out) unrankedReasons.push(`${out} player${out === 1 ? " is" : "s are"} listed out (IR or O), so ${out === 1 ? "his projection isn't" : "their projections aren't"} counted or ranked. Find one to see it greyed.`);
   }
@@ -195,9 +206,10 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
     .sort((a, b) => compareGroups([...a.rows].sort(compareGroups)[0], [...b.rows].sort(compareGroups)[0]) || a.name.localeCompare(b.name));
   const nameOf = (id: string) => players.find(player => player.id === id)?.name ?? id;
   const alternativeDrops = (plan: CandidatePlan) => plan.steps.flatMap(step => step.dropPlayerId ? [step.dropPlayerId] : []);
+  const alternativeLoses = (plan: CandidatePlan) => againstHold(goal, plan.netAGP, categories ? null : plan.netPoints) === "worse";
   const alternativeLine = (name: string, alternative: CandidatePlan) => <p className={styles.limitation} aria-label={`Alternative for ${name}`}>
     Alternative: {alternativeDrops(alternative).length ? `drop ${alternativeDrops(alternative).map(nameOf).join(", ")}` : "no drop"}
-    {!categories && ` · Net Pts ${signed(alternative.netPoints)}${pointsPartial && alternative.netPoints !== null ? " (partial)" : ""}`} · Net AGP {signed(alternative.netAGP)}</p>;
+    {!categories && ` · Net Pts ${signed(alternative.netPoints)}${pointsPartial && alternative.netPoints !== null ? " (partial)" : ""}`} · Net AGP {signed(alternative.netAGP)}{alternativeLoses(alternative) && " · loses to holding"}</p>;
   const row = ({ player, projection, plan, alternative, comparison, diagnostic, upcomingGames }: Candidate, index: number, ranked = true) => <Fragment key={player.id}><CandidateCard
     player={player} rank={ranked ? index + 1 : null} calendar={calendar} upcomingGames={upcomingGames} plan={plan} comparison={comparison} snapshot={snapshot} categories={categories}
     diagnostic={diagnostic} evaluationState={loading ? "loading" : error ? "error" : !snapshot ? "no_snapshot" : "completed"}
@@ -205,20 +217,22 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
     select={select} add={player => { if (!isExpired()) add(player); }}
     selectPlan={selectPlan && (steps => { if (!isExpired()) selectPlan(steps); })}
     canSelectPlan={canSelectPlan && !actionsExpired} selectPlanReasonId={expiredReasonId} actionsExpired={actionsExpired || readOnly} manual={manual && !readOnly} markAvailable={markAvailable} compare={compare}
-    projection={projection} injuredWeek={injuredWeekOf?.(player.id)} pointsPartial={pointsPartial} emphasis={sort === "schedule" ? "games" : "points"} />
-    {alternative && plan && (alternativeShown(plan, alternative, categories) ? alternativeLine(player.name, alternative)
+    projection={projection} injuredWeek={injuredWeekOf?.(player.id)} pointsPartial={pointsPartial} emphasis={sort === "schedule" ? "games" : "points"} goal={goal} />
+    {alternative && plan && (alternativeShown(plan, alternative, categories) && !alternativeLoses(alternative) ? alternativeLine(player.name, alternative)
       : <details className={cardStyles.otherDrop}><summary>Other drop</summary>{alternativeLine(player.name, alternative)}</details>)}</Fragment>;
   // A goalie minimum at risk lists goalie options that add expected starts first.
   const boosted = (row: Candidate) => Number(goalieBoost && (row.plan?.netGoalieStarts ?? 0) > 0);
   const lists = (rows: Candidate[]) => {
     const pointsFirst = !categories && sort === "points";
     // TJ 2026-11-16: an Out player stays searchable and inspectable, but never ranked, so he can't take a ranked slot.
-    const healthy = rows.filter(item => !providerListsOut(item.player));
+    // A swap that loses to holding on the goal isn't ranked either (TJ #308); it follows the ranked cards.
+    const healthy = rows.filter(item => !providerListsOut(item.player) && !item.losing);
     const forecasted = pointsFirst ? healthy.filter(item => item.activePoints !== null).sort((a, b) => boosted(b) - boosted(a) || compareCandidateFits(a, b, "points")) : [];
     const schedule = healthy.filter(item => item.activeGames !== null && (!pointsFirst || item.activePoints === null)).sort((a, b) => boosted(b) - boosted(a) || byFit(a, b));
     const ranked = new Set([...forecasted, ...schedule]);
     const unranked = rows.filter(item => !ranked.has(item))
-      .sort((a, b) => Number(providerListsOut(a.player)) - Number(providerListsOut(b.player)) || poolOrder(a, b));
+      .sort((a, b) => Number(providerListsOut(a.player)) - Number(providerListsOut(b.player))
+        || Number(b.losing ?? false) - Number(a.losing ?? false) || (a.losing && b.losing ? boosted(b) - boosted(a) || compareCandidateFits(a, b, pointsFirst ? "points" : "schedule") : poolOrder(a, b)));
     const visibleForecasted = forecasted.slice(0, limit);
     const visibleSchedule = schedule.slice(0, limit - visibleForecasted.length);
     const visibleUnranked = unranked.slice(0, limit - visibleForecasted.length - visibleSchedule.length);
@@ -266,6 +280,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
       {expired && !planningExpired && <p id="rso-candidate-evidence-expired" className={`${styles.limitation} ${styles.expiredBanner}`} role="status">Out of date. Reload the page before using a swap.</p>}
       {categories && <p className={styles.limitation}>Ranked by more starts. Each card shows the category gains and losses for the whole swap.</p>}
       {goalieBoost && <p className={styles.limitation}>Your goalie minimum may be missed, so goalies who add starts are listed first.</p>}
+      {holdWins && !loading && <p className={styles.limitation}>No swap we compared beats holding your roster.</p>}
       {retained && <p className={styles.limitation} role="status" aria-live="polite">Updating swaps for your Drop choices…</p>}
       {loading ? <p role="status" aria-live="polite">Comparing free agents…</p>
         : !hasEvaluatedFit && <p role="status" data-empty-roster={emptyRoster || undefined}>{emptyRoster ? "Add your roster to rank free agents for it." : noAddsRemain(snapshot) ? "No adds remain this period; adds return when the period resets."
