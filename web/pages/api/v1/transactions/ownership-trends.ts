@@ -1,6 +1,7 @@
 import { NextApiRequest, NextApiResponse } from "next";
 import { createClient } from "@supabase/supabase-js";
 import { createTrendRequestCache } from "lib/transactions/trendRequestCache";
+import { deriveYahooSeason } from "lib/dashboard/playerOwnership";
 import { normalizeDependencyError } from "lib/cron/normalizeDependencyError";
 import {
   normalizeTrendPositions,
@@ -40,6 +41,8 @@ type OwnershipTrendPayload = {
   generatedAt: string | null;
   sourceDate: string | null;
   requestedSeason: number | null;
+  /** Season of every returned row. Differs from the season asked for only when seasonFallbackApplied. */
+  servedSeason: number;
   seasonFallbackApplied: boolean;
   mappedPlayerCount: number;
   unmappedPlayerCount: number;
@@ -280,9 +283,21 @@ export async function fetchYahooToNhlMap(
   return map;
 }
 
+async function fetchNewestYahooSeason(
+  supabase: SupabaseQueryClient
+): Promise<number | null> {
+  const { data, error } = await supabase
+    .from("yahoo_players_with_normalized_history")
+    .select("season")
+    .order("season", { ascending: false, nullsFirst: false })
+    .range(0, 0);
+  if (error) throw error;
+  return data?.[0]?.season ?? null;
+}
+
 type TrendSnapshot = {
   rows: any[];
-  seasonFallbackApplied: boolean;
+  servedSeason: number;
   adpTimelines: Map<string, TrendPoint[]>;
   yahooToNhl: YahooToNhlMap;
 };
@@ -292,7 +307,7 @@ export function clearOwnershipTrendCache() { trendSnapshots.clear(); }
 async function loadTrendSnapshot(
   supabase: SupabaseQueryClient,
   metric: TrendMetric,
-  season?: number,
+  season: number,
 ): Promise<TrendSnapshot> {
     const metricSelect =
       metric === "adp"
@@ -301,37 +316,12 @@ async function loadTrendSnapshot(
     const selectWithMeta = `player_key, player_id, full_name, headshot_url, display_position, editorial_team_full_name, editorial_team_abbreviation, eligible_positions, uniform_number, ${metricSelect}`;
     const selectMinimal = `player_key, player_id, full_name, headshot_url, ${metricSelect}`;
 
-    let data: any[] = [];
-    let seasonFallbackApplied = false;
-    try {
-      data = await fetchYahooPlayerRows({
-        supabase,
-        select: selectWithMeta,
-        season
-      });
-    } catch (error: any) {
-      const msg = String(error.message || "").toLowerCase();
-      const missingCols =
-        msg.includes("display_position") ||
-        msg.includes("editorial_team_full_name") ||
-        msg.includes("editorial_team_abbreviation") ||
-        msg.includes("eligible_positions") ||
-        msg.includes("uniform_number") ||
-        msg.includes("column") ||
-        msg.includes("does not exist");
-      if (!missingCols) throw error;
-      data = await fetchYahooPlayerRows({
-        supabase,
-        select: selectMinimal,
-        season
-      });
-    }
-    if (data.length === 0 && season) {
-      seasonFallbackApplied = true;
+    const readRows = async (sourceSeason: number) => {
       try {
-        data = await fetchYahooPlayerRows({
+        return await fetchYahooPlayerRows({
           supabase,
-          select: selectWithMeta
+          select: selectWithMeta,
+          season: sourceSeason
         });
       } catch (error: any) {
         const msg = String(error.message || "").toLowerCase();
@@ -344,13 +334,24 @@ async function loadTrendSnapshot(
           msg.includes("column") ||
           msg.includes("does not exist");
         if (!missingCols) throw error;
-        data = await fetchYahooPlayerRows({
+        return fetchYahooPlayerRows({
           supabase,
-          select: selectMinimal
+          select: selectMinimal,
+          season: sourceSeason
         });
       }
+    };
+    let rows = await readRows(season);
+    let servedSeason = season;
+    if (rows.length === 0) {
+      // Yahoo opens each season's game weeks after the Aug 1 rollover. Until
+      // then serve one named season, never a mix of every stored one.
+      const newest = await fetchNewestYahooSeason(supabase);
+      if (newest !== null && newest !== season) {
+        servedSeason = newest;
+        rows = await readRows(newest);
+      }
     }
-    const rows: any[] = Array.isArray(data) ? data : [];
     let adpTimelines = new Map<string, TrendPoint[]>();
     if (metric === "adp") {
       const capturedAfter = new Date();
@@ -370,7 +371,7 @@ async function loadTrendSnapshot(
       rows.map((row) => String(row?.player_key ?? ""))
     );
 
-    return { rows, seasonFallbackApplied, adpTimelines, yahooToNhl };
+    return { rows, servedSeason, adpTimelines, yahooToNhl };
 }
 
 export default async function handler(
@@ -398,7 +399,13 @@ export default async function handler(
     const offset = Math.max(0, parseInt(String(req.query.offset ?? "0"), 10));
     const posFilterRaw = String(req.query.pos ?? "").trim();
     const posFilter = posFilterRaw ? posFilterRaw.toUpperCase() : null;
-    const season = req.query.season ? Number(req.query.season) : undefined;
+    const requestedSeason = req.query.season ? Number(req.query.season) : null;
+    if (requestedSeason !== null && !(Number.isSafeInteger(requestedSeason) && requestedSeason > 0)) {
+      return res.status(400).json({ success: false, error: "Invalid season" });
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    // Old seasons' rows keep their last move forever, so never default to all.
+    const season = requestedSeason ?? deriveYahooSeason(today);
     const playerIds = String(req.query.playerIds ?? "")
       .split(",")
       .map((value) => Number(value.trim()))
@@ -416,8 +423,8 @@ export default async function handler(
 
     // Share public source reads across pages/filters and simultaneous mounts.
     // Date remains part of the key because ownership windows use today's date.
-    const snapshotKey = JSON.stringify([url, metric, season ?? null, new Date().toISOString().slice(0, 10)]);
-    const { rows, seasonFallbackApplied, adpTimelines, yahooToNhl } =
+    const snapshotKey = JSON.stringify([url, metric, season, today]);
+    const { rows, servedSeason, adpTimelines, yahooToNhl } =
       await trendSnapshots.get(snapshotKey, () => loadTrendSnapshot(supabase, metric, season));
 
     const risers: TrendPlayer[] = [];
@@ -529,7 +536,7 @@ export default async function handler(
     const totalFallers = fallers.length;
     const sourceDate =
       metric === "adp"
-        ? latestTimelineDate(Array.from(adpTimelines.values()))
+        ? latestTimelineDate(rows.map((row) => adpTimelines.get(String(row.player_key)) ?? []))
         : latestOwnershipTimelineDate(rows);
     const mappedPlayerCount = rows.filter((row) => {
       return yahooToNhl.has(String(row?.player_key));
@@ -544,8 +551,9 @@ export default async function handler(
       windowDays,
       generatedAt: sourceDate ? `${sourceDate}T23:59:59.999Z` : null,
       sourceDate,
-      requestedSeason: season ?? null,
-      seasonFallbackApplied,
+      requestedSeason,
+      servedSeason,
+      seasonFallbackApplied: servedSeason !== season,
       mappedPlayerCount,
       unmappedPlayerCount,
       page: Math.floor(offset / limit) + 1,

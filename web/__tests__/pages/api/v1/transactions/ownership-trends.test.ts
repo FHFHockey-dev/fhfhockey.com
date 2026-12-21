@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { createClientMock } = vi.hoisted(() => ({
   createClientMock: vi.fn()
@@ -294,11 +294,29 @@ describe("ownership snapshot provenance", () => {
       // These small fixture histories fit in both the full and bounded views.
       const fixtureTable = table === "yahoo_players_with_trend_history" ? "yahoo_players_with_normalized_history" : table;
       let rows = tables[fixtureTable] ?? [];
+      let range = [0, 999];
+      const orders: Array<{ key: string; direction: number; nulls: number }> = [];
+      const compare = (left: Record<string, unknown>, right: Record<string, unknown>) => {
+        for (const { key, direction, nulls } of orders) {
+          const a = left[key] ?? null, b = right[key] ?? null;
+          if (a === b) continue;
+          if (a === null || b === null) return a === null ? nulls : -nulls;
+          return (a < b ? -1 : 1) * direction;
+        }
+        return 0;
+      };
       const query = {
-        select: () => query, order: () => query, range: () => query,
+        select: () => query,
+        order: (key: string, options: { ascending?: boolean; nullsFirst?: boolean } = {}) => {
+          const ascending = options.ascending !== false;
+          orders.push({ key, direction: ascending ? 1 : -1, nulls: (options.nullsFirst ?? !ascending) ? -1 : 1 });
+          return query;
+        },
+        range: (from: number, to: number) => { range = [from, to]; return query; },
+        gte: () => query, gt: () => query,
         in: (key: string, ids: unknown[]) => { rows = rows.filter(row => ids.map(String).includes(String(row[key]))); return query; },
         eq: (key: string, value: unknown) => { rows = rows.filter(row => row[key] === value); return query; },
-        then: (resolve: (result: unknown) => unknown) => Promise.resolve({ data: rows.slice(0, 1000), count: rows.length, error: null }).then(resolve)
+        then: (resolve: (result: unknown) => unknown) => Promise.resolve({ data: [...rows].sort(compare).slice(range[0], range[1] + 1), count: rows.length, error: null }).then(resolve)
       };
       return query;
     } });
@@ -337,7 +355,7 @@ describe("ownership snapshot provenance", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("counts source identities across seasons independently of trend eligibility and result filters", async () => {
+  it("counts only current-season source identities, independently of trend eligibility and result filters", async () => {
     // Synthetic census: the retained 2,065-unmapped smoke is an aggregate,
     // not evidence that each row is a distinct missing NHL player or mover.
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -361,8 +379,8 @@ describe("ownership snapshot provenance", () => {
       const response = createMockRes();
       await ownershipTrendsHandler({ method: "GET", query: { window: "3", playerIds: "12" } } as any, response);
       expect(response.body).toMatchObject({
-        requestedSeason: null, seasonFallbackApplied: false,
-        mappedPlayerCount: 2, unmappedPlayerCount: 4, totalRisers: 2, totalFallers: 0,
+        requestedSeason: null, servedSeason: 2026, seasonFallbackApplied: false,
+        mappedPlayerCount: 1, unmappedPlayerCount: 3, totalRisers: 2, totalFallers: 0,
       });
       expect(response.body.risers.map(({ playerKey, playerId }: any) => ({ playerKey, playerId }))).toEqual([
         { playerKey: "477.p.112", playerId: 12 },
@@ -372,7 +390,7 @@ describe("ownership snapshot provenance", () => {
 
       const filtered = createMockRes();
       await ownershipTrendsHandler({ method: "GET", query: { window: "3", pos: "D", limit: "1", offset: "20" } } as any, filtered);
-      expect(filtered.body).toMatchObject({ mappedPlayerCount: 2, unmappedPlayerCount: 4, totalRisers: 0, totalFallers: 0, risers: [], fallers: [] });
+      expect(filtered.body).toMatchObject({ mappedPlayerCount: 1, unmappedPlayerCount: 3, totalRisers: 0, totalFallers: 0, risers: [], fallers: [] });
       expect(reads).toHaveLength(3);
     } finally { vi.useRealTimers(); }
   });
@@ -399,21 +417,128 @@ describe("ownership snapshot provenance", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("keeps season-specific and fallback mapping counts distinct", async () => {
+  it("falls back to the newest stored season only, and names it", async () => {
     database({
       yahoo_players_with_normalized_history: [
         { player_key: "477.p.112", player_id: "112", season: 2026, ownership_timeline: [] },
         { player_key: "465.p.113", player_id: "113", season: 2025, ownership_timeline: [] },
+        { player_key: "453.p.114", player_id: "114", season: null, ownership_timeline: [] },
       ],
       yahoo_nhl_player_map_read: [{ yahoo_player_id: "477.p.112", nhl_player_id: 12 }],
     });
     const seasonal = createMockRes();
     await ownershipTrendsHandler({ method: "GET", query: { season: "2026" } } as any, seasonal);
-    expect(seasonal.body).toMatchObject({ requestedSeason: 2026, seasonFallbackApplied: false, mappedPlayerCount: 1, unmappedPlayerCount: 0 });
+    expect(seasonal.body).toMatchObject({ requestedSeason: 2026, servedSeason: 2026, seasonFallbackApplied: false, mappedPlayerCount: 1, unmappedPlayerCount: 0 });
 
     const fallback = createMockRes();
     await ownershipTrendsHandler({ method: "GET", query: { season: "2027" } } as any, fallback);
-    expect(fallback.body).toMatchObject({ requestedSeason: 2027, seasonFallbackApplied: true, mappedPlayerCount: 1, unmappedPlayerCount: 1 });
+    expect(fallback.body).toMatchObject({ requestedSeason: 2027, servedSeason: 2026, seasonFallbackApplied: true, mappedPlayerCount: 1, unmappedPlayerCount: 0 });
+  });
+
+  describe("season scope", () => {
+    const ends = (end: string, values: number[]) => values.map((value, index) => ({
+      date: new Date(Date.parse(end) - (values.length - 1 - index) * 86_400_000).toISOString().slice(0, 10), value,
+    }));
+    const player = (game: number, id: number, season: number | null, ownership_timeline: unknown[], extra = {}) =>
+      ({ player_key: `${game}.p.${id}`, player_id: String(id), season, ownership_timeline, ...extra });
+    const get = async (query: Record<string, string>, now: string) => {
+      vi.setSystemTime(new Date(now));
+      const response = createMockRes();
+      await ownershipTrendsHandler({ method: "GET", query } as any, response);
+      return response;
+    };
+    const keys = (rows: Array<{ playerKey: string }>) => rows.map(({ playerKey }) => playerKey);
+    beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("keeps last season's final move out of today's rankings, ties and selected players", async () => {
+      database({
+        yahoo_players_with_normalized_history: [
+          player(477, 1, 2026, ends("2026-12-21", [10, 11, 12, 13])),
+          player(465, 1, 2025, ends("2026-08-25", [80, 80, 90])),
+          player(453, 1, null, ends("2025-08-26", [10, 13])),
+          player(465, 9, 2025, ends("2026-08-25", [30, 12])),
+        ],
+        yahoo_nhl_player_map_read: [
+          { yahoo_player_id: "477.p.1", nhl_player_id: 11 }, { yahoo_player_id: "465.p.1", nhl_player_id: 11 },
+        ],
+      });
+      const { body } = await get({ window: "3", playerIds: "11" }, "2026-12-21T12:00:00Z");
+      expect(keys(body.risers)).toEqual(["477.p.1"]);
+      expect(body.fallers).toEqual([]);
+      expect(keys(body.selectedPlayers)).toEqual(["477.p.1"]);
+      expect(body).toMatchObject({ servedSeason: 2026, seasonFallbackApplied: false });
+    });
+
+    it("stays empty early in the season rather than filling the window with last season", async () => {
+      database({ yahoo_players_with_normalized_history: [
+        player(477, 1, 2026, ends("2026-09-02", [40, 44])), player(465, 1, 2025, ends("2026-08-25", [80, 90])),
+      ] });
+      const { body } = await get({ window: "10" }, "2026-09-02T12:00:00Z");
+      expect(body).toMatchObject({ servedSeason: 2026, seasonFallbackApplied: false, risers: [], fallers: [] });
+    });
+
+    it.each([
+      ["2026-07-31T23:59:00Z", 2025, false], // the Yahoo season rolls over on Aug 1 UTC
+      ["2026-08-01T00:01:00Z", 2025, true], // Yahoo has not opened the new game yet
+    ])("at %s serves %s only (fallback %s)", async (now, servedSeason, seasonFallbackApplied) => {
+      database({ yahoo_players_with_normalized_history: [
+        player(465, 1, 2025, ends("2026-08-01", [80, 81, 82, 83, 90])), player(453, 1, 2024, ends("2025-08-26", [10, 30])),
+      ] });
+      const { body } = await get({ window: "3" }, now);
+      expect(keys(body.risers)).toEqual(["465.p.1"]);
+      expect(body).toMatchObject({ requestedSeason: null, servedSeason, seasonFallbackApplied });
+    });
+
+    it.each(["2026-09-30T23:59:00Z", "2026-10-01T00:01:00Z"])("does not change season around opening night (%s)", async (now) => {
+      database({ yahoo_players_with_normalized_history: [
+        player(477, 1, 2026, ends("2026-10-01", [40, 41, 42, 43, 44])), player(465, 1, 2025, ends("2026-08-25", [80, 90])),
+      ] });
+      const { body } = await get({ window: "3" }, now);
+      expect(keys(body.risers)).toEqual(["477.p.1"]);
+      expect(body.servedSeason).toBe(2026);
+    });
+
+    it("keeps an explicit season, and never shares its cached rows with the default", async () => {
+      const reads = database({ yahoo_players_with_normalized_history: [
+        player(477, 1, 2026, ends("2026-12-21", [10, 11, 12, 13])), player(465, 1, 2025, ends("2026-08-25", [80, 90])),
+      ] });
+      const now = "2026-12-21T12:00:00Z";
+      expect(keys((await get({ window: "3" }, now)).body.risers)).toEqual(["477.p.1"]);
+      const old = await get({ window: "3", season: "2025" }, now);
+      expect(keys(old.body.risers)).toEqual(["465.p.1"]);
+      expect(old.body).toMatchObject({ requestedSeason: 2025, servedSeason: 2025, seasonFallbackApplied: false, sourceDate: "2026-08-25" });
+      const count = reads.length;
+      expect((await get({ window: "3", season: "2026" }, now)).body.requestedSeason).toBe(2026);
+      expect(reads).toHaveLength(count); // the default and explicit 2026 are the same snapshot
+    });
+
+    it.each(["abc", "2026.5", "-1", "0"])("rejects season=%s before reading", async (season) => {
+      const reads = database({});
+      const response = await get({ season }, "2026-12-21T12:00:00Z");
+      expect(response.statusCode).toBe(400);
+      expect(response.body).toEqual({ success: false, error: "Invalid season" });
+      expect(reads).toEqual([]);
+    });
+
+    it("dates ADP from the served season's captures", async () => {
+      const captures = (player_key: string, points: Array<{ date: string; value: number }>) =>
+        points.map(({ date, value }) => ({ player_key, captured_at: `${date}T08:40:00Z`, average_draft_pick: value }));
+      database({
+        yahoo_players_with_normalized_history: [
+          player(477, 1, 2026, [], { average_draft_pick: 50 }), player(465, 1, 2025, [], { average_draft_pick: 9 }),
+        ],
+        yahoo_player_draft_analysis_history: [
+          ...captures("477.p.1", ends("2026-09-05", [60, 58, 55, 52, 50])), ...captures("465.p.1", ends("2026-08-27", [20, 18, 15, 12, 9])),
+        ],
+      });
+      const now = "2026-09-05T12:00:00Z";
+      const current = await get({ window: "3", metric: "adp" }, now);
+      expect(keys(current.body.risers)).toEqual(["477.p.1"]);
+      expect(current.body.sourceDate).toBe("2026-09-05");
+      const old = await get({ window: "3", metric: "adp", season: "2025" }, now);
+      expect(old.body.sourceDate).toBe("2026-08-27");
+    });
   });
 
   it("does not substitute another season with the same numeric Yahoo id", async () => {

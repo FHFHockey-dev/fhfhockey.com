@@ -40,6 +40,7 @@ interface ApiResponse {
   generatedAt?: string | null;
   sourceDate?: string | null;
   seasonFallbackApplied?: boolean;
+  servedSeason?: number;
   page: number;
   pageSize: number;
   offset: number;
@@ -432,8 +433,19 @@ export default function TransactionTrends({
                 .
               </>
             ) : showData ? " Yahoo! data date unavailable." : null}
-            {data?.seasonFallbackApplied ? " Searched across seasons." : null}
           </p>
+          {data?.seasonFallbackApplied ? (
+            <div className={styles.staleNotice} role="status">
+              <span aria-hidden="true">●</span>{" "}
+              <span>
+                {`Current-season data isn't available yet. Showing ${
+                  data.servedSeason
+                    ? `the ${data.servedSeason}–${String(data.servedSeason + 1).slice(-2)}`
+                    : "an earlier"
+                } season.`}
+              </span>
+            </div>
+          ) : null}
           {modulePresentation.state === "stale" ? (
             <div className={styles.staleNotice} role="status">
               <span aria-hidden="true">●</span>{" "}

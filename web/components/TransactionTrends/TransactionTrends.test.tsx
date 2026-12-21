@@ -45,6 +45,7 @@ const makeResponse = (
     generatedAt?: string;
     sourceDate?: string | null;
     seasonFallbackApplied?: boolean;
+    servedSeason?: number;
     metric?: "ownership" | "adp";
     totalRisers?: number;
     totalFallers?: number;
@@ -56,6 +57,7 @@ const makeResponse = (
   generatedAt: options.generatedAt ?? new Date().toISOString(),
   sourceDate: options.sourceDate,
   seasonFallbackApplied: options.seasonFallbackApplied,
+  servedSeason: options.servedSeason,
   page: 1,
   pageSize: 10,
   offset: 0,
@@ -304,10 +306,27 @@ describe("TransactionTrends", () => {
     expect(fall.textContent).toContain("▼ -1.0 pp");
   });
 
-  it("discloses source date, season fallback, and actual comparison dates", async () => {
+  it.each([
+    [2025, "Current-season data isn't available yet. Showing the 2025–26 season."],
+    [1999, "Current-season data isn't available yet. Showing the 1999–00 season."],
+    [undefined, "Current-season data isn't available yet. Showing an earlier season."],
+  ])("names the older season as a notice, not in passing (%s)", async (servedSeason, message) => {
+    vi.stubGlobal("fetch", mockResponse(makeResponse(1, { seasonFallbackApplied: true, servedSeason })));
+    renderOwnershipTrends();
+    expect((await screen.findByText(message)).closest('[role="status"]')).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Top Risers" })).toBeTruthy();
+  });
+
+  it("shows no season notice for current-season data", async () => {
+    vi.stubGlobal("fetch", mockResponse(makeResponse(1, { seasonFallbackApplied: false, servedSeason: 2026 })));
+    renderOwnershipTrends();
+    await screen.findByRole("table", { name: "Top Risers" });
+    expect(screen.queryByText(/season data isn't available/)).toBeNull();
+  });
+
+  it("discloses source date and actual comparison dates", async () => {
     const response = makeResponse(2, {
       sourceDate: "2026-10-19",
-      seasonFallbackApplied: true,
     });
     Object.assign(response.risers[0], {
       movementStartDate: "2026-10-15",
@@ -323,7 +342,6 @@ describe("TransactionTrends", () => {
 
     const sourceDate = await screen.findByText("Oct 19, 2026");
     expect(sourceDate.getAttribute("datetime")).toBe("2026-10-19");
-    expect(sourceDate.parentElement?.textContent).toContain("Searched across seasons.");
     const risers = screen.getByRole("table", { name: "Top Risers" });
     expect(within(risers).getByRole("link", { name: "Rising Player 1" }).getAttribute("href"))
       .toBe("/trends/player/1");
