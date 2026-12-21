@@ -69,6 +69,17 @@ describe("underlyingStatsIngestGate", () => {
     expect(rpc).toHaveBeenCalledWith("release_underlying_stats_ingest_lease", { p_owner: "o" });
   });
 
+  it("returns the one batch stamp it stored for every row", async () => {
+    const upsert = vi.fn().mockResolvedValue({ error: null });
+    const result = await recordUnderlyingStatsSummaryStatus(client(vi.fn(), upsert), [
+      { gameId: 2026020578, normalizationFingerprint: fingerprint, normalizationVersion: 1 },
+      { gameId: 2026020579, normalizationFingerprint: fingerprint, normalizationVersion: 2 },
+    ]);
+    const stored = upsert.mock.calls[0][0].map((row: any) => row.summaries_completed_at);
+    expect(stored).toEqual([result.completedAt, result.completedAt]);
+    expect(result).toEqual({ written: 2, completedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
+  });
+
   it("records only well-formed fingerprints and never throws", async () => {
     const upsert = vi.fn().mockResolvedValue({ error: null });
     const result = await recordUnderlyingStatsSummaryStatus(client(vi.fn(), upsert), [
@@ -76,7 +87,7 @@ describe("underlyingStatsIngestGate", () => {
       { gameId: 2026020457, normalizationFingerprint: undefined, normalizationVersion: 1 },
       { gameId: 2026020458, normalizationFingerprint: "short", normalizationVersion: 1 },
     ]);
-    expect(result).toEqual({ written: 1 });
+    expect(result).toEqual({ written: 1, completedAt: expect.any(String) });
     expect(upsert).toHaveBeenCalledWith([expect.objectContaining({ game_id: 2026020456,
       normalization_fingerprint: fingerprint, normalization_version: 1 })], { onConflict: "game_id" });
 

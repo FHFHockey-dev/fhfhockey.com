@@ -812,6 +812,21 @@ describe("/api/v1/db/update-player-underlying-stats", () => {
       expect(gateMocks.releaseLease).toHaveBeenCalledWith({}, owner);
     });
 
+    it("receipts the stored batch stamp ahead of failures and results, and only for a fully stored batch", async () => {
+      gateMocks.recordStatus.mockResolvedValue({ written: 1, completedAt: "2026-12-21T09:35:30.110Z" });
+      const { req, res } = createMockApiContext({ query: triggerQuery });
+      await handler(req as never, res as never);
+      expect((res.body as any).summaryBatches).toEqual([{ completedAt: "2026-12-21T09:35:30.110Z", gameIds: [2026020456] }]);
+      const keys = Object.keys(res.body as any);
+      expect(keys.indexOf("summaryBatches")).toBeLessThan(keys.indexOf("results"));
+      expect(keys.indexOf("summaryBatches")).toBeLessThan(keys.indexOf("requestedGameCount"));
+
+      gateMocks.recordStatus.mockResolvedValue({ written: 0, error: "summary_status_write_failed" });
+      const failed = createMockApiContext({ query: triggerQuery });
+      await handler(failed.req as never, failed.res as never);
+      expect((failed.res.body as any).summaryBatches).toBeUndefined();
+    });
+
     it("records no marker for a game whose team phase built no rows, so the next trigger ingests it again", async () => {
       refreshTeamUnderlyingSummaryRowsForGameIdsMock.mockResolvedValue({
         rowsUpserted: 0, gameIdsProcessed: [2026020456], gameIdsWithRows: [] });

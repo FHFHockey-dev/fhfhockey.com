@@ -561,6 +561,29 @@ describe("/api/v1/db/cron/update-stats-cron", () => {
     });
     expect(updateStatsMock).toHaveBeenCalledWith(gameId, req.supabase);
     expect(from).not.toHaveBeenCalled();
+    // No validated manifest, no claimed completion time.
+    expect(res.body.completedGames).toEqual([]);
+  });
+
+  it("receipts each game's own committed completion time, across a minute boundary", async () => {
+    const manifest = (gameId: number, completedAt: string) => ({ gameId, outcome: "complete", contractVersion: 1,
+      expectedTeamRows: 2, observedTeamRows: 2, expectedSkaterRows: 36, observedSkaterRows: 36,
+      expectedGoalieRows: 4, observedGoalieRows: 4, prunedTeamRows: 0, prunedSkaterRows: 0, prunedGoalieRows: 0, completedAt });
+    updateStatsMock.mockImplementation(async (gameId: number) => gameId === 2026020578
+      ? manifest(gameId, "2026-12-21T02:20:59.912+00:00") : manifest(gameId, "2026-12-21T02:21:00.047+00:00"));
+    const req: any = { method: "GET", query: { count: "2" },
+      supabase: { rpc: createRpcForGameIds([2026020578, 2026020579]).rpc, from: vi.fn() } };
+    const res = createMockRes();
+
+    await handler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.completedGames).toEqual([
+      { gameId: 2026020578, completedAt: "2026-12-21T02:20:59.912+00:00", contractVersion: 1, teamRows: 2, skaterRows: 36, goalieRows: 4 },
+      { gameId: 2026020579, completedAt: "2026-12-21T02:21:00.047+00:00", contractVersion: 1, teamRows: 2, skaterRows: 36, goalieRows: 4 },
+    ]);
+    const keys = Object.keys(res.body);
+    expect(keys.indexOf("completedGames")).toBeLessThan(keys.indexOf("failures"));
   });
 
   it("reports a confirmed non-realized game separately from persisted updates", async () => {

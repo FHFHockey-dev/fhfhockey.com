@@ -72,6 +72,10 @@ interface CronAuditEmailProps {
     // Failed audit receipts per failure group, and those whose job has no group here; together they sum to auditFailures.
     failedReceiptsByJob?: Array<{ jobName: string; failed: number; firstAt: string; lastAt: string }>;
     ungroupedFailures?: Array<{ jobName: string; failed: number }>;
+    // Per failed game, whether durable evidence shows the same work completed after its latest failure.
+    recoveryProofs?: Array<{ jobName: string; unrecordedFailures: number;
+      scopes: Array<{ gameId: number; label: string | null; verdict: "verified" | "batch" | "receipt" | "unverified"; at: string | null }> }>;
+    recoveryLookups?: number;
     auditUnknown: number;
     auditSkipped?: number;
     auditDisabled?: number;
@@ -136,6 +140,23 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
   const routeVariants = (group: FailureGroup) => new Set(group.rows.map((row) => `${row.method ?? ""} ${row.route ?? row.jobName}`)).size;
   const receipts = (count: number) => `${count.toLocaleString("en-US")} failed receipt${count === 1 ? "" : "s"}`;
   const reportLocal = (iso: string) => localOf(formatReportTime(iso));
+  const recoveryByJob = summary.recoveryProofs ? new Map(summary.recoveryProofs.map((entry) => [entry.jobName, entry])) : null;
+  const UNVERIFIED = "Later run succeeded; recovery unverified.";
+  // Never a recovery claim without durable evidence for the same game and work; a shared batch stamp is labelled as one.
+  const recoveryText = (group: FailureGroup, laterSuccess: boolean) => {
+    const proof = recoveryByJob?.get(group.jobName);
+    const parts = (proof?.scopes ?? []).flatMap((scope) => {
+      const game = scope.label ? `${scope.label} (${scope.gameId})` : String(scope.gameId);
+      if (scope.verdict === "verified" && scope.at) return [`${game}: Recovered at ${reportLocal(scope.at)} (verified).`];
+      if (scope.verdict === "batch" && scope.at) return [`${game}: Recovered at ${reportLocal(scope.at)} (verified batch completion).`];
+      if (scope.verdict === "receipt" && scope.at) return [`${game}: Completion verified by the receipt at ${reportLocal(scope.at)}; no recorded completion time.`];
+      return laterSuccess ? [`${game}: ${UNVERIFIED}`] : [];
+    });
+    if (laterSuccess && (!proof || proof.scopes.length === 0 || proof.unrecordedFailures > 0)) {
+      parts.push(proof && proof.scopes.length > 0 ? `Failed work with no recorded game: ${UNVERIFIED}` : UNVERIFIED);
+    }
+    return parts.length > 0 ? ` · ${parts.join(" ")}` : "";
+  };
   const repeatFailures = failureGroups.map((group) => ({ jobName: group.jobName, repeats: Math.max(0, (receiptsOf(group)?.failed ?? 0) - group.rows.length) }))
     .filter((entry) => entry.repeats > 0).sort((a, b) => b.repeats - a.repeats || a.jobName.localeCompare(b.jobName));
   const ungroupedFailures = summary.ungroupedFailures ?? [];
@@ -180,6 +201,8 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
       {row.failedOperations != null && row.failedOperations > 0 ? <div style={{ color: red, fontSize: 13 }}>{row.failedOperations} failed operations; error-row count unknown.</div> : null}
       {metrics ? <div style={{ ...muted, marginTop: 4 }}>{metrics}{row.runtimeBudgetMs != null ? ` · Reported operation budget: ${formatExecutionDuration(row.runtimeBudgetMs)}` : ""}</div> : null}
       <div style={muted}>Last recorded success: {group.lastSuccess ? localOf(group.lastSuccess) : "Unknown; no matching success observed in the reported lookback."}</div>
+      {/* Display only: a verified recovery never moves the card or changes the headline. */}
+      {recoveryByJob && recoveryText(group, false) ? <div style={muted}>{recoveryText(group, false).slice(3)}</div> : null}
     </div>;
   };
 
@@ -239,7 +262,8 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
         <span style={muted}>{receiptsOf(group)
           // A receipt the alert cap left out can be newer than the success that recovered the group's shown entries.
           ? ` · ${receipts(receiptsOf(group)!.failed)} · last failed ${reportLocal(receiptsOf(group)!.lastAt)} · ${Date.parse(receiptsOf(group)!.lastAt) > (isoOf(group.lastSuccess) ?? 0)
-            ? `last success ${localOf(group.lastSuccess!)} (before that failure)` : `a later run succeeded ${localOf(group.lastSuccess!)}`}`
+            ? `last success ${localOf(group.lastSuccess!)} (before that failure)${recoveryByJob ? recoveryText(group, false) : ""}`
+            : recoveryByJob ? `last success ${localOf(group.lastSuccess!)}${recoveryText(group, true)}` : `a later run succeeded ${localOf(group.lastSuccess!)}`}`
           : ` · failed ${localOf(group.latest.runTimeDisplay)}${group.rows.length > 1 ? ` (${group.rows.length}×)` : ""} · OK ${localOf(group.lastSuccess!)}`}</span>
         {details(group.latest)[0] ? <div style={muted}>{concise(details(group.latest)[0], 140)}</div> : null}
       </div>)}

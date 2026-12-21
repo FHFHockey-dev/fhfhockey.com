@@ -340,6 +340,44 @@ describe("CronAuditEmail", () => {
     expect(html).toContain("Failures need attention.");
   });
 
+  it("words each recovery verdict exactly, falls back to the game id and keeps the cap-edge wording", () => {
+    const base = { label: "job", method: "GET", targetTable: null, statusCode: 500, durationMs: 1000, rowsUpserted: null,
+      rowsAffected: null, failedRows: null, failedRowSamples: [], reason: "boom" };
+    const html = renderToStaticMarkup(<CronAuditEmail sinceDate="2026-12-20T13:00:00.000Z"
+      summary={{ auditRuns: 9, auditSuccesses: 4, auditFailures: 5, cronFailures: 0, omittedFailureObservations: 2, auditUnknown: 0,
+        totalRowsUpserted: 0, totalFailedRows: 0,
+        failedReceiptsByJob: [
+          { jobName: "stats", failed: 2, firstAt: "2026-12-21T02:00:02.833Z", lastAt: "2026-12-21T02:00:02.900Z" },
+          { jobName: "underlying", failed: 1, firstAt: "2026-12-21T04:10:00.000Z", lastAt: "2026-12-21T04:10:00.000Z" },
+          { jobName: "capped", failed: 2, firstAt: "2026-12-21T01:00:00.000Z", lastAt: "2026-12-21T06:00:00.000Z" },
+        ], ungroupedFailures: [],
+        recoveryProofs: [
+          { jobName: "stats", unrecordedFailures: 0, scopes: [
+            { gameId: 2026020579, label: "LA-BUF", verdict: "verified", at: "2026-12-21T02:20:01.094359+00:00" },
+            { gameId: 2026020580, label: null, verdict: "receipt", at: "2026-12-21T02:20:02.100Z" },
+            { gameId: 2026020581, label: null, verdict: "unverified", at: null }] },
+          { jobName: "underlying", unrecordedFailures: 1, scopes: [
+            { gameId: 2026020578, label: "TBL-DET", verdict: "batch", at: "2026-12-21T09:35:30.11+00:00" }] },
+          { jobName: "capped", unrecordedFailures: 0, scopes: [{ gameId: 2026020582, label: null, verdict: "unverified", at: null }] },
+        ] }}
+      audits={[
+        { ...base, key: "s", jobName: "stats", status: "failure", route: "/s", routePath: "/s", runTimeDisplay: "2026-12-21T02:00:02.900Z / 9:00 PM EST", lastKnownSuccessDisplay: "2026-12-21T02:20:02.100Z / 9:20 PM EST" },
+        { ...base, key: "u", jobName: "underlying", status: "failure", route: "/u", routePath: "/u", runTimeDisplay: "2026-12-21T04:10:00.000Z / 11:10 PM EST", lastKnownSuccessDisplay: "2026-12-21T09:35:31.000Z / 4:35 AM EST" },
+        { ...base, key: "c", jobName: "capped", status: "failure", route: "/c", routePath: "/c", runTimeDisplay: "2026-12-21T01:00:00.000Z / 8:00 PM EST", lastKnownSuccessDisplay: "2026-12-21T02:00:00.000Z / 9:00 PM EST" },
+      ]} />);
+    expect(html).toContain("2 failed receipts · last failed 12/20/2026, 9:00:02 PM EST · last success 9:20 PM EST · " +
+      "LA-BUF (2026020579): Recovered at 12/20/2026, 9:20:01 PM EST (verified). " +
+      "2026020580: Completion verified by the receipt at 12/20/2026, 9:20:02 PM EST; no recorded completion time. " +
+      "2026020581: Later run succeeded; recovery unverified.");
+    expect(html).toContain("TBL-DET (2026020578): Recovered at 12/21/2026, 4:35:30 AM EST (verified batch completion). " +
+      "Failed work with no recorded game: Later run succeeded; recovery unverified.");
+    // Cap edge: no later success after the last failed receipt, so C1's wording stays and no unverified sentence is added.
+    expect(html).toContain("2 failed receipts · last failed 12/21/2026, 1:00:00 AM EST · last success 9:00 PM EST (before that failure)</span>");
+    // Grouping and headline rules are unchanged by any verdict.
+    expect(html).toContain("Recovered since failing");
+    expect(html).toContain("Failures need attention.");
+  });
+
   it("marks a failing group with more than one route variant", () => {
     const base = { label: "job", method: "POST", targetTable: null, statusCode: 500, durationMs: 1000, routePath: "/lines",
       rowsUpserted: null, rowsAffected: null, failedRows: null, failedRowSamples: [], reason: "boom", lastKnownSuccessDisplay: null };

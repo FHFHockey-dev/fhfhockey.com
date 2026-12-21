@@ -110,24 +110,26 @@ export type SummaryStatusRow = {
 export async function recordUnderlyingStatsSummaryStatus(
   client: RpcClient,
   rows: readonly SummaryStatusRow[],
-): Promise<{ written: number; error?: string }> {
+): Promise<{ written: number; completedAt?: string; error?: string }> {
   const valid = rows.filter((row) =>
     Number.isSafeInteger(row.gameId) && row.gameId > 0 &&
     typeof row.normalizationFingerprint === "string" && SHA256_HEX.test(row.normalizationFingerprint) &&
     Number.isSafeInteger(row.normalizationVersion) && Number(row.normalizationVersion) > 0);
   if (valid.length === 0) return { written: 0 };
+  // One stamp per batch upsert: it is the stored summaries_completed_at of every row written here.
+  const completedAt = new Date().toISOString();
   try {
     const { error } = await (client.from("underlying_stats_summary_status") as any).upsert(
       valid.map((row) => ({
         game_id: row.gameId,
         normalization_fingerprint: row.normalizationFingerprint,
         normalization_version: row.normalizationVersion,
-        summaries_completed_at: new Date().toISOString(),
+        summaries_completed_at: completedAt,
       })),
       { onConflict: "game_id" },
     );
     if (error) return { written: 0, error: "summary_status_write_failed" };
-    return { written: valid.length };
+    return { written: valid.length, completedAt };
   } catch {
     return { written: 0, error: "summary_status_write_failed" };
   }

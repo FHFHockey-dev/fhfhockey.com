@@ -289,6 +289,8 @@ async function handler(
     let teamSummaryRowsUpserted = 0;
     let summaryWriteBusyRetries = 0;
     const summaryStatus = { written: 0 } as { written: number; error?: string };
+    // Batches whose summary-status upsert stored every row, with the shared stamp it stored.
+    const summaryBatches: Array<{ completedAt: string; gameIds: number[] }> = [];
 
     for (let batchIndex = 0; batchIndex < gameIdBatches.length; batchIndex += 1) {
       const batchGameIds = gameIdBatches[batchIndex] ?? [];
@@ -357,6 +359,10 @@ async function handler(
         );
         summaryStatus.written += recorded.written;
         if (recorded.error) summaryStatus.error = recorded.error;
+        else if (recorded.completedAt && recorded.written === summarizedResults.length) {
+          summaryBatches.push({ completedAt: recorded.completedAt,
+            gameIds: summarizedResults.map((result: any) => Number(result.gameId)) });
+        }
       }
     }
 
@@ -374,6 +380,8 @@ async function handler(
       route: "/api/v1/db/update-player-underlying-stats",
       mode: selection.mode,
       seasonId: selection.seasonId,
+      // Kept ahead of failures and results so the audit's 4,000-character preview holds it whole.
+      ...(summaryBatches.length > 0 ? { summaryBatches } : {}),
       ...(selection.mode === "incremental"
         ? {
             startDate: selection.startDate,

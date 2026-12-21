@@ -134,19 +134,27 @@ export default adminOnly(withCronJobAudit(
       // Create an array of promises
       const updatePromises = boundedIds.map(async (id) => {
         console.log("updating the stats for game with id " + id);
-        await updateStats(id, supabase);
-        return id;
+        const manifest = await updateStats(id, supabase);
+        return { id, manifest };
       });
 
       // Wait for all promises to resolve
       const results = await Promise.allSettled(updatePromises);
 
       const updatedGameIds: number[] = [];
+      // Each game's committed completion, as the persistence RPC's validated manifest returned it.
+      const completedGames: Array<{ gameId: number; completedAt: string; contractVersion: number;
+        teamRows: number; skaterRows: number; goalieRows: number }> = [];
       const nonRealizedGameIds: number[] = [];
       const failures: StatsUpdateFailure[] = [];
       for (const [index, result] of results.entries()) {
         if (result.status === "fulfilled") {
-          updatedGameIds.push(result.value);
+          const { id, manifest } = result.value;
+          updatedGameIds.push(id);
+          if (manifest?.gameId === id && typeof manifest.completedAt === "string") {
+            completedGames.push({ gameId: id, completedAt: manifest.completedAt, contractVersion: manifest.contractVersion,
+              teamRows: manifest.observedTeamRows, skaterRows: manifest.observedSkaterRows, goalieRows: manifest.observedGoalieRows });
+          }
         } else {
           const failedGameId = boundedIds[index];
           try {
@@ -300,6 +308,7 @@ export default adminOnly(withCronJobAudit(
         seasonId: currentSeasonId,
         message,
         updatedGameIds,
+        completedGames,
         nonRealizedGameIds,
         failedGameIds,
         quarantinedGameIds,

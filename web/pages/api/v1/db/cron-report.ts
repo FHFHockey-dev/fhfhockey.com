@@ -22,6 +22,7 @@ import {
   type SlowJobWarning,
 } from "lib/cron/cronReportFlags";
 import { type CronJobTimingRecord } from "lib/cron/timingContract";
+import { buildRecoveryProofs } from "lib/cron/recoveryProofs";
 import { readReportSource, reportRowIdentity, formatReportTime, describeSourceError, REPORT_PAGE_SIZE } from "lib/cron/reportSource";
 import { resolveScheduledHttpUrl } from "lib/cron/scheduledHttpUrl";
 import { extractAuditTimingRecord } from "lib/cron/cronReportTiming";
@@ -2559,6 +2560,19 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   const ungroupedFailures = Array.from(failedReceiptsByJobName.values())
     .filter((entry) => !failureEntryJobNames.has(entry.jobName)).sort((a, b) => b.failed - a.failed || a.jobName.localeCompare(b.jobName))
     .map(({ jobName, failed }) => ({ jobName, failed }));
+  // Per failed game: durable proof that the same work completed later (receipts first, then at most two batched lookups).
+  const recovery = await buildRecoveryProofs({
+    client: supabase,
+    audits: auditRows.map((row) => {
+      const raw = parseJsonMaybe(row.details) as { response?: unknown } | null;
+      return { groupName: reportedAuditJobNames.get(row.id) ?? row.jobName, time: row.time,
+        failed: classifyAuditStatus(row) === "failure", routePath: row.parsed.routePath, url: row.parsed.url,
+        response: row.parsed.response, preview: typeof raw?.response === "string" ? raw.response : null };
+    }),
+    groupNames: new Set(failedReceiptsByJob.map((entry) => entry.jobName)),
+    auditComplete: auditSource.complete,
+    deadlineAt: sourceDeadlineAt,
+  });
 
   const WARN_SLOW: SlowJobWarning[] = jobSummaries
     .filter((job) => isNearRepositoryLimit(job.lastDurationMs, job.repositoryLimitMs))
@@ -2782,6 +2796,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             omittedFailureObservations: counts.omittedFailureObservations,
             failedReceiptsByJob,
             ungroupedFailures,
+            recoveryProofs: recovery.proofs,
+            recoveryLookups: recovery.lookups,
             auditUnknown: counts.auditUnknown,
             auditSkipped: counts.auditSkipped,
             auditDisabled: counts.auditDisabled,
@@ -2868,6 +2884,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     sources: {
       cron: { ...runSource, rows: undefined, error: sanitizeErrorMessage(runSource.error) },
       audit: { ...auditSource, rows: undefined, error: sanitizeErrorMessage(auditSource.error) },
+      // Not in the email: a lookup that keeps failing would otherwise read as "unverified" forever.
+      recovery: { lookups: recovery.lookups, errors: recovery.lookupErrors.map((error) => sanitizeErrorMessage(error)) },
       successHistory: successHistorySource ? { ...successHistorySource, rows: undefined, error: sanitizeErrorMessage(successHistorySource.error) } : null,
     },
     successHistory,

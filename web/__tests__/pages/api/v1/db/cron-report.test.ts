@@ -16,7 +16,12 @@ const {
   readGoalieFreshnessMock,
   readPollerHealthMock,
   readTweetBacklogMock,
+  gamesLookupMock,
+  normalizationLookupMock,
 } = vi.hoisted(() => ({
+  // Recovery-proof lookups: fixtures only; an unmocked call fails closed.
+  gamesLookupMock: vi.fn(async (_query: any): Promise<any> => ({ data: null, error: { message: "not mocked" } })),
+  normalizationLookupMock: vi.fn(async (_query: any): Promise<any> => ({ data: null, error: { message: "not mocked" } })),
   readGoalieFreshnessMock: vi.fn(),
   readPollerHealthMock: vi.fn(),
   readTweetBacklogMock: vi.fn(),
@@ -89,6 +94,11 @@ vi.mock("@supabase/supabase-js", () => ({
         return {
           select: (...args: unknown[]) => reportQuery(cronJobAuditSelectMock, args),
         };
+      }
+      if (table === "games" || table === "nhl_api_game_normalization_status") {
+        const lookup = table === "games" ? gamesLookupMock : normalizationLookupMock;
+        return { select: (select: string) => ({ in: (key: string, ids: number[]) => ({
+          abortSignal: (signal: AbortSignal) => lookup({ select, key, ids, signal }) }) }) };
       }
       throw new Error(`Unexpected table ${table}`);
     }),
@@ -2542,6 +2552,232 @@ ${JSON.stringify(jobs)}
     expect(res.body.counts.jobsOkLast).toBe(0);
   });
 
+  describe("recovery proofs (TJ #285: LA-BUF stats and TBL-DET underlying stats)", () => {
+    // Game ids, times and counts are Scout's sealed read-only readback (12-21). The team labels come from the mocked
+    // games lookup; the real game-to-team mapping is UNPROVEN by that read. The TBL-DET failure receipt is SYNTHETIC.
+    const statsRoute = "/api/v1/db/cron/update-stats-cron";
+    const underlyingRoute = "/api/v1/db/update-player-underlying-stats";
+    const starter = "/api/internal/starter-board";
+    const fingerprint = "a".repeat(64);
+    const statsFailure = (runTime: string, gameId = 2026020579, expected = { team: 2, skater: 36, goalie: 4 }) => ({
+      job_name: statsRoute, run_time: runTime, rows_affected: 0, status: "failure",
+      details: { method: "GET", url: `${statsRoute}?count=4`, statusCode: 500, failedRows: 42, responseTruncated: false,
+        response: JSON.stringify({ success: false, operationStatus: "failure", seasonId: "20262027",
+          message: "Stats backlog processing failed for games that remain pending retry.",
+          updatedGameIds: [], nonRealizedGameIds: [], failedGameIds: [gameId], quarantinedGameIds: [], deferredGameIds: [],
+          pendingRetryGameIds: [gameId], rowsUpserted: 0, failedRows: 42, attemptedGameIds: [gameId],
+          failures: [{ kind: "transactional_game_stats_persistence_failure", code: "TRANSACTIONAL_GAME_STATS_PERSISTENCE_FAILED",
+            phase: "persistence_rpc", gameId, requestedRows: 42, expectedTeamRows: expected.team, expectedSkaterRows: expected.skater,
+            expectedGoalieRows: expected.goalie, terminalError: { code: "40P01", message: "deadlock detected" } }],
+          statusAdvancementFailure: null }) } });
+    const statsSuccess = (runTime: string, updatedGameIds: number[], completedGames?: unknown[]) => ({
+      job_name: statsRoute, run_time: runTime, rows_affected: updatedGameIds.length, status: "success",
+      details: { method: "GET", url: `${statsRoute}?count=4`, statusCode: 200, responseTruncated: false,
+        response: JSON.stringify({ success: true, operationStatus: "success", seasonId: "20262027", message: "Processed stats backlog successfully.",
+          updatedGameIds, ...(completedGames ? { completedGames } : {}), nonRealizedGameIds: [], failedGameIds: [], quarantinedGameIds: [],
+          deferredGameIds: [], pendingRetryGameIds: [], rowsUpserted: updatedGameIds.length, failedRows: 0,
+          attemptedGameIds: updatedGameIds, failures: [], statusAdvancementFailure: null }) } });
+    // SYNTHETIC failure shape: a one-shot game-mode call whose stage failure body names no game.
+    const underlyingFailure = { job_name: underlyingRoute, run_time: "2026-12-21T04:10:00.000Z", status: "failure",
+      details: { method: "POST", url: `${underlyingRoute}?gameId=2026020578&skipIfComplete=true`, statusCode: 500,
+        response: JSON.stringify({ success: false, error: "Underlying stats raw_ingest failed (transient; SQLSTATE 57014). Writes may have committed; verify before retry.",
+          issues: ["Underlying stats raw_ingest failed."], stageFailure: { stage: "raw_ingest", classification: "transient", writes: "may_have_committed" } }) } };
+    // The 09:35 repair run: its preview is cut at 4,000 characters inside results[]; summaryBatches closes before the cut (R2a).
+    const underlyingBody = { success: true, route: underlyingRoute, mode: "range", seasonId: 20262027,
+      summaryBatches: [{ completedAt: "2026-12-21T09:35:30.110Z", gameIds: [2026020578, 2026020579] }],
+      processedGameCount: 2, failedGameCount: 0, requestedGameCount: 2, gameIds: [2026020578, 2026020579],
+      results: Array.from({ length: 40 }, (_, index) => ({ gameId: 2026020578 + (index % 2), endpoint: "play-by-play", telemetry: "x".repeat(120) })) };
+    const underlyingPreview = JSON.stringify(underlyingBody).slice(0, 3999) + "…";
+    const underlyingSuccess = { job_name: underlyingRoute, run_time: "2026-12-21T09:35:31.000Z", status: "success",
+      details: { method: "GET", url: `${underlyingRoute}?startDate=2026-12-20`, statusCode: 200, responseTruncated: true,
+        response: underlyingPreview, responseOutcome: { success: true } } };
+    const starterRows = [
+      ...["2026-12-21T01:00:00.000Z", "2026-12-21T01:01:00.000Z"].map((runTime) => ({ job_name: starter, run_time: runTime, status: "failure",
+        details: { method: "POST", url: starter, statusCode: 503, response: { mode: "capture-only", success: false } } })),
+      { job_name: starter, run_time: "2026-12-21T01:05:00.000Z", status: "success", details: { method: "POST", url: starter, statusCode: 200 } },
+    ];
+    const gameRow = (id: number, away: string, home: string, extra: Record<string, unknown> = {}) =>
+      ({ id, away: { abbreviation: away }, home: { abbreviation: home }, ...extra });
+    const statsStatus = (completedAt: string, expected = { team: 2, skater: 36, goalie: 4 }, outcome = "complete") => ({
+      outcome, contract_version: 1, expected_team_rows: expected.team, observed_team_rows: expected.team,
+      expected_skater_rows: expected.skater, observed_skater_rows: expected.skater, expected_goalie_rows: expected.goalie,
+      observed_goalie_rows: expected.goalie, completed_at: completedAt });
+    const summaryStatus = { normalization_fingerprint: fingerprint, normalization_version: 1, summaries_completed_at: "2026-12-21T09:35:30.11+00:00" };
+    const normalizationRow = (overrides: Record<string, unknown> = {}) => ({ game_id: 2026020578, status: "complete",
+      normalization_fingerprint: fingerprint, normalization_version: 1, expected_roster_rows: 40, observed_roster_rows: 40,
+      expected_event_rows: 336, observed_event_rows: 336, expected_shift_rows: 735, observed_shift_rows: 735, ...overrides });
+    const run = async (rows: unknown[], options: { complete?: boolean } = {}) => {
+      vi.setSystemTime(new Date("2026-12-21T13:00:00.000Z"));
+      readFileMock.mockResolvedValue("```json\n" + JSON.stringify([
+        { jobid: 106, jobname: "update-yahoo-players", schedule: "40 8 * * *", active: true, method: "GET", route: "/api/v1/db/update-yahoo-players" },
+      ]) + "\n```");
+      cronJobReportSelectMock.mockResolvedValue({ data: [], error: null });
+      cronJobAuditSelectMock.mockResolvedValue(options.complete === false
+        ? { data: rows, error: null, count: rows.length + 1 } : { data: rows, error: null });
+      const { CronAuditEmail } = await vi.importActual<typeof import("components/CronReportEmail/CronAuditEmail")>("components/CronReportEmail/CronAuditEmail");
+      cronAuditEmailMock.mockImplementationOnce((props: any) => createElement(CronAuditEmail, props));
+      const res = createMockRes();
+      await handler({ method: "GET" } as any, res);
+      const props = cronAuditEmailMock.mock.calls.at(-1)![0];
+      const html = renderToStaticMarkup(resendSendMock.mock.calls.at(-1)![0].react);
+      return { res, props, html };
+    };
+    const scopeOf = (props: any, jobName: string) => props.summary.recoveryProofs.find((entry: any) => entry.jobName === jobName)?.scopes;
+    const bothExamples = [statsFailure("2026-12-21T02:00:02.833Z"), statsSuccess("2026-12-21T02:20:02.100Z", [2026020579, 2026020580]),
+      underlyingFailure, underlyingSuccess, ...starterRows];
+
+    it("verifies both named examples from status rows, with labels from the same lookup and the batch stamp labelled", async () => {
+      gamesLookupMock.mockResolvedValueOnce({ data: [
+        gameRow(2026020578, "TBL", "DET", { underlying_stats_summary_status: summaryStatus, statsUpdateStatus: null }),
+        gameRow(2026020579, "LA", "BUF", { statsUpdateStatus: statsStatus("2026-12-21T02:20:01.094359+00:00"), underlying_stats_summary_status: null }),
+      ], error: null });
+      normalizationLookupMock.mockResolvedValueOnce({ data: [normalizationRow()], error: null });
+
+      const { res, props, html } = await run(bothExamples);
+
+      expect(res.statusCode).toBe(200);
+      expect(html).toContain("LA-BUF (2026020579): Recovered at 12/20/2026, 9:20:01 PM EST (verified).");
+      // The repair run's receipt is truncated (status unknown), so the failure stays under "Needs attention"; the card only gains the proof.
+      expect(html).toMatch(/Needs attention<\/h2>.*FAIL.*update-player-underlying-stats.*TBL-DET \(2026020578\): Recovered at 12\/21\/2026, 4:35:30 AM EST \(verified batch completion\)\..*Recovered since failing/);
+      // Starter Board's dropped events are never recovered.
+      expect(html).toMatch(/\/api\/internal\/starter-board<\/strong><span[^>]*> · 2 failed receipts · last failed [^<]* · last success [^<]* · Later run succeeded; recovery unverified\.</);
+      expect(props.summary.recoveryLookups).toBe(2);
+      expect(gamesLookupMock).toHaveBeenCalledTimes(1);
+      const games = gamesLookupMock.mock.calls[0][0];
+      expect(games.key).toBe("id");
+      expect(games.ids).toEqual([2026020578, 2026020579]);
+      expect(games.select).toContain("statsUpdateStatus(");
+      expect(games.select).toContain("underlying_stats_summary_status(");
+      expect(games.select).toContain("home:teams!games_homeTeamId_fkey(abbreviation)");
+      expect(normalizationLookupMock.mock.calls[0][0]).toMatchObject({ key: "game_id", ids: [2026020578] });
+    });
+
+    it("takes each game's committed time from post-release receipts, across a minute boundary, and reads only labels", async () => {
+      const completed = (gameId: number, completedAt: string) => ({ gameId, completedAt, contractVersion: 1, teamRows: 2, skaterRows: 36, goalieRows: 4 });
+      gamesLookupMock.mockResolvedValueOnce({ data: [gameRow(2026020579, "LA", "BUF"), gameRow(2026020580, "NYR", "BOS")], error: null });
+      const { props, html } = await run([statsFailure("2026-12-21T02:00:02.833Z"), statsFailure("2026-12-21T02:00:02.900Z", 2026020580),
+        statsSuccess("2026-12-21T02:21:01.000Z", [2026020579, 2026020580],
+          [completed(2026020579, "2026-12-21T02:20:59.912+00:00"), completed(2026020580, "2026-12-21T02:21:00.047+00:00")])]);
+
+      expect(html).toContain("LA-BUF (2026020579): Recovered at 12/20/2026, 9:20:59 PM EST (verified). NYR-BOS (2026020580): Recovered at 12/20/2026, 9:21:00 PM EST (verified).");
+      expect(props.summary.recoveryLookups).toBe(1);
+      expect(gamesLookupMock.mock.calls[0][0].select).not.toContain("statsUpdateStatus");
+      expect(normalizationLookupMock).not.toHaveBeenCalled();
+    });
+
+    it("keys duplicate failures to the latest one: a completion between two failures is not a recovery", async () => {
+      const lookupWith = (completedAt: string) => gamesLookupMock.mockResolvedValueOnce({ data: [
+        gameRow(2026020579, "LA", "BUF", { statsUpdateStatus: statsStatus(completedAt) })], error: null });
+      const rows = [statsFailure("2026-12-21T02:00:02.833Z"), statsFailure("2026-12-21T02:10:02.000Z"), statsSuccess("2026-12-21T02:40:02.000Z", [2026020580])];
+
+      lookupWith("2026-12-21T02:05:00.000+00:00");
+      const between = await run(rows);
+      expect(scopeOf(between.props, statsRoute)).toEqual([{ gameId: 2026020579, label: "LA-BUF", verdict: "unverified", at: null }]);
+      expect(between.html).toContain("LA-BUF (2026020579): Later run succeeded; recovery unverified.");
+      expect(between.html).not.toContain("(verified");
+
+      lookupWith("2026-12-21T02:20:01.094359+00:00");
+      const after = await run(rows);
+      expect(after.html.match(/LA-BUF \(2026020579\)/g)).toHaveLength(1);
+      expect(after.html).toContain("LA-BUF (2026020579): Recovered at 12/20/2026, 9:20:01 PM EST (verified).");
+    });
+
+    it("never takes an unrelated later success, a 200 or a moved queue as proof", async () => {
+      gamesLookupMock.mockResolvedValueOnce({ data: [gameRow(2026020579, "LA", "BUF", { statsUpdateStatus: statsStatus(null as any, undefined, "pending") })], error: null });
+      const { props, html } = await run([statsFailure("2026-12-21T02:00:02.833Z"),
+        statsSuccess("2026-12-21T02:20:02.000Z", [2026020580, 2026020581]), statsSuccess("2026-12-21T02:40:02.000Z", [2026020582])]);
+      expect(scopeOf(props, statsRoute)).toEqual([{ gameId: 2026020579, label: "LA-BUF", verdict: "unverified", at: null }]);
+      expect(html).toContain("LA-BUF (2026020579): Later run succeeded; recovery unverified.");
+    });
+
+    it("rejects mismatched work: other expected counts, a stale fingerprint or incomplete normalization", async () => {
+      gamesLookupMock.mockResolvedValueOnce({ data: [
+        gameRow(2026020578, "TBL", "DET", { underlying_stats_summary_status: { ...summaryStatus, normalization_fingerprint: "b".repeat(64) } }),
+        gameRow(2026020579, "LA", "BUF", { statsUpdateStatus: statsStatus("2026-12-21T02:20:01.094359+00:00", { team: 2, skater: 38, goalie: 4 }) }),
+      ], error: null });
+      normalizationLookupMock.mockResolvedValueOnce({ data: [normalizationRow()], error: null });
+      const mismatched = await run(bothExamples);
+      expect(scopeOf(mismatched.props, statsRoute)[0].verdict).toBe("unverified");
+      expect(scopeOf(mismatched.props, underlyingRoute)[0].verdict).toBe("unverified");
+
+      gamesLookupMock.mockResolvedValueOnce({ data: [gameRow(2026020578, "TBL", "DET", { underlying_stats_summary_status: summaryStatus })], error: null });
+      normalizationLookupMock.mockResolvedValueOnce({ data: [normalizationRow({ observed_event_rows: 335 })], error: null });
+      const incomplete = await run([underlyingFailure, underlyingSuccess]);
+      expect(scopeOf(incomplete.props, underlyingRoute)).toEqual([{ gameId: 2026020578, label: "TBL-DET", verdict: "unverified", at: null }]);
+    });
+
+    it("fails closed on a lookup timeout or error, keeping receipt-only completion distinct from a recovery time", async () => {
+      const timeout = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+      gamesLookupMock.mockRejectedValueOnce(timeout);
+      normalizationLookupMock.mockResolvedValueOnce({ data: null, error: { message: "canceling statement due to statement timeout" } });
+      const { res, props, html } = await run(bothExamples);
+      expect(res.statusCode).toBe(200);
+      expect(resendSendMock).toHaveBeenCalled();
+      expect(html).toContain("2026020579: Completion verified by the receipt at 12/20/2026, 9:20:02 PM EST; no recorded completion time.");
+      // The underlying-stats failure has no later success (its repair receipt is truncated), so it stays a FAIL card with no claim.
+      expect(html).not.toContain("2026020578: Recovered");
+      expect(html).not.toContain("(verified");
+      expect(scopeOf(props, statsRoute)[0]).toMatchObject({ label: null, verdict: "receipt" });
+    });
+
+    it("issues no lookup and claims nothing when the audit window read is incomplete", async () => {
+      const { res, props, html } = await run(bothExamples, { complete: false });
+      expect(res.body.sources.audit.complete).toBe(false);
+      expect(gamesLookupMock).not.toHaveBeenCalled();
+      expect(normalizationLookupMock).not.toHaveBeenCalled();
+      expect(props.summary.recoveryLookups).toBe(0);
+      expect(html).not.toContain("(verified");
+      expect(html).not.toContain("Completion verified");
+    });
+
+    it("reads the failed games and the one-game batch stamp from truncated previews (R2a)", async () => {
+      // Four failed games push the failure receipt past the 4,000-character cut inside failures[]; the id lists close first.
+      const failed = [2026020579, 2026020583, 2026020584, 2026020585];
+      const body = { success: false, operationStatus: "failure", seasonId: "20262027", message: "Stats backlog processing failed for games that remain pending retry.",
+        updatedGameIds: [], completedGames: [], nonRealizedGameIds: [], failedGameIds: failed, quarantinedGameIds: [], deferredGameIds: [],
+        pendingRetryGameIds: failed, rowsUpserted: 0, failedRows: 168, attemptedGameIds: failed,
+        failures: failed.map((gameId) => ({ kind: "transactional_game_stats_persistence_failure", phase: "persistence_rpc", gameId, requestedRows: 42,
+          expectedTeamRows: 2, expectedSkaterRows: 36, expectedGoalieRows: 4, playerIds: Array.from({ length: 40 }, (_, index) => 8470000 + index),
+          terminalError: { code: "40P01", message: "deadlock detected" } })) };
+      const cut = JSON.stringify(body).slice(0, 3999) + "…";
+      expect(cut.indexOf('"pendingRetryGameIds"')).toBeLessThan(cut.indexOf('"failures"'));
+      const truncatedFailure = { job_name: statsRoute, run_time: "2026-12-21T02:00:02.833Z", status: "failure",
+        details: { method: "GET", url: `${statsRoute}?count=4`, statusCode: 500, responseTruncated: true, response: cut } };
+      const single = { ...underlyingSuccess, details: { ...underlyingSuccess.details, response: JSON.stringify({ ...underlyingBody,
+        summaryBatches: [{ completedAt: "2026-12-21T09:35:30.110Z", gameIds: [2026020578] }] }).slice(0, 3999) + "…" } };
+      gamesLookupMock.mockResolvedValueOnce({ data: [
+        gameRow(2026020578, "TBL", "DET", { underlying_stats_summary_status: summaryStatus }),
+        ...failed.map((id) => gameRow(id, "LA", "BUF", { statsUpdateStatus: statsStatus("2026-12-21T02:20:01.094359+00:00") }))], error: null });
+      normalizationLookupMock.mockResolvedValueOnce({ data: [normalizationRow()], error: null });
+
+      const { props, html } = await run([truncatedFailure, statsSuccess("2026-12-21T02:20:02.100Z", failed), underlyingFailure, single]);
+
+      expect(scopeOf(props, statsRoute).map((scope: any) => scope.gameId)).toEqual(failed);
+      expect(gamesLookupMock.mock.calls[0][0].ids).toEqual([2026020578, ...failed]);
+      expect(html).toContain("TBL-DET (2026020578): Recovered at 12/21/2026, 4:35:30 AM EST (verified).");
+      expect(html).not.toContain("verified batch completion");
+    });
+
+    it("leaves the headline, grouping and receipt counts unchanged whatever the proofs say", async () => {
+      gamesLookupMock.mockResolvedValueOnce({ data: [
+        gameRow(2026020578, "TBL", "DET", { underlying_stats_summary_status: summaryStatus }),
+        gameRow(2026020579, "LA", "BUF", { statsUpdateStatus: statsStatus("2026-12-21T02:20:01.094359+00:00") })], error: null });
+      normalizationLookupMock.mockResolvedValueOnce({ data: [normalizationRow()], error: null });
+      const verified = await run(bothExamples);
+      const unverified = await run(bothExamples);
+      const shape = ({ props, html }: { props: any; html: string }) => ({
+        headline: html.match(/<h1[^>]*>([^<]*)<\/h1>/)?.[1],
+        audits: props.audits.map((row: any) => `${row.jobName}|${row.status}|${row.runTimeDisplay}`),
+        counts: props.summary.failedReceiptsByJob, ungrouped: props.summary.ungroupedFailures,
+        omitted: props.summary.omittedFailureObservations,
+        sections: Array.from(html.matchAll(/<h2[^>]*>([^<]*)</g), (match) => match[1]),
+      });
+      expect(scopeOf(verified.props, statsRoute)[0].verdict).toBe("verified");
+      expect(scopeOf(unverified.props, statsRoute)[0].verdict).not.toBe("verified");
+      expect(shape(verified)).toEqual(shape(unverified));
+    });
+  });
+
   describe("per-job failed receipt counts (12-20 report shape)", () => {
     const at = (start: string, stepMinutes: number, count: number) =>
       Array.from({ length: count }, (_, index) => new Date(Date.parse(start) + index * stepMinutes * 60_000).toISOString());
@@ -2606,6 +2842,11 @@ ${JSON.stringify(jobs)}
       expect(listed.reduce((total: number, entry: any) => total + entry.failed, 0)).toBe(res.body.counts.auditFailures);
       expect(listed.map((entry: any) => entry.jobName)).not.toContain(yahoo);
       expect(listed.map((entry: any) => entry.jobName)).not.toContain("update-yahoo-players");
+      // No failed game in a proof family (Starter Board and line sources have none): zero lookups.
+      expect(props.summary.recoveryProofs).toEqual([]);
+      expect(props.summary.recoveryLookups).toBe(0);
+      expect(gamesLookupMock).not.toHaveBeenCalled();
+      expect(normalizationLookupMock).not.toHaveBeenCalled();
     });
 
     it("renders receipt counts, an exact repeat itemization and a recovery caveat", async () => {
@@ -2613,9 +2854,9 @@ ${JSON.stringify(jobs)}
       const html = renderToStaticMarkup(resendSendMock.mock.calls.at(-1)![0].react);
       expect(html).toContain("94 failed audit receipts");
       expect(html).toContain("20 failed receipts in 24 h (first 12/19/2026, 9:17:00 AM EST)");
-      expect(html).toContain("34 failed receipts · last failed 12/20/2026, 6:38:00 AM EST · a later run succeeded");
-      expect(html).toContain("32 failed receipts · last failed 12/19/2026, 6:22:00 PM EST · a later run succeeded");
-      expect(html).toContain("8 failed receipts · last failed 12/19/2026, 9:54:00 PM EST · a later run succeeded");
+      expect(html).toContain("34 failed receipts · last failed 12/20/2026, 6:38:00 AM EST · last success 12/20/2026, 7:40:00 AM EST · Later run succeeded; recovery unverified.");
+      expect(html).toContain("32 failed receipts · last failed 12/19/2026, 6:22:00 PM EST · last success 12/19/2026, 10:31:00 PM EST · Later run succeeded; recovery unverified.");
+      expect(html).toContain("8 failed receipts · last failed 12/19/2026, 9:54:00 PM EST · last success 12/19/2026, 9:58:00 PM EST · Later run succeeded; recovery unverified.");
       expect(html).toContain(
         `Repeat failures included above: ${starter} 33, ${lines} 30, ${fantrax} 19, ${ccc} 7.`);
       expect(html).toContain("A later success does not show that the failed work was redone; queue-backed jobs may have dropped it.");
