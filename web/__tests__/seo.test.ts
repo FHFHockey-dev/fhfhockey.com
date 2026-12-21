@@ -28,7 +28,7 @@ describe("public SEO boundaries", () => {
     const config = withDefaultConfig(sitemapConfig);
     const paths = ["/", "/blog", "/auth", "/auth/callback", "/db", "/db/player-aliases", "/account", "/privacy", "/cssTestingGrounds", "/game-grid", "/game-grid/[mode]", "/stats/player/[playerId]", "/blog/substack/copied-post", "/server-sitemap.xml", "/social-share", "/social-share/[format]", "/social-share/game-grid", "/social-share/remaining-week"];
     const manifest = {
-      build: { pages: Object.fromEntries(paths.map((path) => [path, []])) },
+      build: { pages: Object.fromEntries([...paths, "/roster-autopsy", "/roster-schedule-optimizer"].map((path) => [path, []])) },
       preRender: { routes: { "/blog/published-post": {} }, notFoundRoutes: [] },
       routes: {},
     };
@@ -37,6 +37,7 @@ describe("public SEO boundaries", () => {
       SITE_URL,
       `${SITE_URL}/blog`,
       `${SITE_URL}/blog/published-post`,
+      `${SITE_URL}/roster-schedule-optimizer`,
       `${SITE_URL}/game-grid/10-Day-Forecast`,
       `${SITE_URL}/game-grid/7-Day-Forecast`,
     ].sort());

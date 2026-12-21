@@ -6,6 +6,7 @@ import { parseSlotCounts } from "lib/rosterAutopsy/manual";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
 import { canEligibilityOccupySlot, normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
 import { compareRound, type ScheduleLock } from "lib/frontOffice/playoffs";
+import { showFrontOffice } from "lib/frontOffice/visibility";
 import { nativeRsoScenario, parseRsoHandoff, rsoHandoffKey, type ReceivedScenario } from "lib/frontOffice/rsoHandoff";
 import { shortRange } from "./DateRange";
 import styles from "./PlayoffPlanning.module.scss";
@@ -93,6 +94,7 @@ export default function RsoReceivedPlan() {
   return <section className={styles.receiver}><h1>RSO daily planner</h1>
     {isLoading || loaded?.scope !== scope ? <p>Loading the account’s scenario…</p> : loaded.packet ? <DailyPlan key={scope} packet={loaded.packet} /> :
       <p>No valid Front Office comparison is available for this account in this tab.</p>}
-    <p><Link href="/roster-autopsy">Back to Fantasy Front Office</Link> · <Link href="/roster-schedule-optimizer">Open your regular RSO workspace</Link></p>
+    <p>{showFrontOffice && <><Link href="/roster-autopsy">Back to Fantasy Front Office</Link> · </>}
+      <Link href="/roster-schedule-optimizer">Open your regular RSO workspace</Link></p>
   </section>;
 }
