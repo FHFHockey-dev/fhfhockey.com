@@ -1935,6 +1935,61 @@ describe("held FORGE editions (forge-held-edition-20261220)", () => {
 
   // Brief 2 (A): RSO's plan period and the bridge agree on which dates are checked and named, at the ET day and week
   // boundaries and both DST changes. RSO's own day is midnight in the league zone (workspace.ts currentPlanningRange).
+  // The pipeline projects the run date first; a hold or failure there ends the pass, so the days ahead get no run at all.
+  describe("days ahead of a held or failed run date", () => {
+    const at = new Date("2026-12-21T15:00:00Z"); // 10:00 ET Monday, after the morning run
+    const days = ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"];
+    const slate = days.map((date, index) => slateGame(String(index + 1), date, `${date.slice(0, 8)}${Number(date.slice(8)) + 1}T00:00:00Z`));
+    const yesterday = days.map(date => ({ runId: `sunday-${date}`, asOfDate: date, issuedAt: "2026-12-20T10:05:00.000Z" }));
+    const heldAt = "2026-12-21T10:05:00.000Z";
+    const states = (runs: Parameters<typeof forgeEditionStates>[0], newer: Parameters<typeof forgeEditionStates>[3]) =>
+      forgeEditionStates(runs, slate, at, newer).map(edition => [edition.date.slice(8), edition.state, edition.heldAt ?? edition.failedAt ?? null]);
+
+    it("flags every later day as not updated, and only the run date as held", () => {
+      expect(states(yesterday, [{ asOfDate: "2026-12-21", heldAt }])).toEqual([
+        ["21", "held", heldAt], ["22", "last_good", null], ["23", "last_good", null], ["24", "last_good", null]]);
+    });
+    it("flags a later day even when its edition was issued earlier today, before the hold", () => {
+      const early = yesterday.map(run => run.asOfDate === "2026-12-22" ? { ...run, runId: "early", issuedAt: "2026-12-21T09:00:00.000Z" } : run);
+      expect(states(early, [{ asOfDate: "2026-12-21", heldAt }])[1]).toEqual(["22", "last_good", null]);
+    });
+    it("does the same after a plain failure of the run date", () => {
+      expect(states(yesterday, [{ asOfDate: "2026-12-21", failedAt: heldAt }])).toEqual([
+        ["21", "failed", heldAt], ["22", "last_good", null], ["23", "last_good", null], ["24", "last_good", null]]);
+    });
+    it("lets a later day speak for itself: its own hold, its own later good run", () => {
+      const own = [...yesterday, { runId: "good-23", asOfDate: "2026-12-23", issuedAt: "2026-12-21T10:40:00.000Z" }];
+      expect(states(own, [{ asOfDate: "2026-12-21", heldAt }, { asOfDate: "2026-12-22", heldAt: "2026-12-21T10:20:00.000Z" }])).toEqual([
+        ["21", "held", heldAt], ["22", "held", "2026-12-21T10:20:00.000Z"], ["23", "current", null], ["24", "last_good", null]]);
+    });
+    it("stops flagging once the run date gets a good run: the days ahead are waiting for theirs again", () => {
+      const rerun = [...yesterday, { runId: "good-21", asOfDate: "2026-12-21", issuedAt: "2026-12-21T12:00:00.000Z" }];
+      expect(states(rerun, [{ asOfDate: "2026-12-21", heldAt }])).toEqual([["21", "current", null], ["22", "pending", null], ["23", "pending", null], ["24", "pending", null]]);
+    });
+    it("does not spread a hold of one day ahead: the pass went on to the days after it", () => {
+      expect(states(yesterday, [{ asOfDate: "2026-12-22", heldAt }])).toEqual([["21", "pending", null], ["22", "held", heldAt], ["23", "pending", null], ["24", "pending", null]]);
+    });
+    it("does spread a goalie-step hold of a day ahead: that step covers every date its pass had left", async () => {
+      const rows = (hold: string) => [runRow("held-22", "2026-12-22", heldAt, [hold]), ...days.map(date => runRow(`sunday-${date}`, date, "2026-12-20T10:05:00Z"))];
+      const read = async (hold: string) => (await load(heldDb(rows(hold), []).db, slate, at)).editions?.map(edition => edition.state);
+      expect(await read("goalie_step_failed")).toEqual(["pending", "held", "last_good", "last_good"]);
+      expect(await read("goalie_start_priors_stale")).toEqual(["pending", "held", "pending", "pending"]);
+    });
+    it("claims nothing for the days ahead when the failed runs could not be read", () => {
+      expect(states(yesterday, null).map(row => row[1])).toEqual(["unknown", "unknown", "unknown", "unknown"]);
+    });
+    it("says so on a plan made only of later days, through the real reads", async () => {
+      const rows = [runRow("held-21", "2026-12-21", heldAt, ["goalie_step_failed"]), ...days.map(date => runRow(`sunday-${date}`, date, "2026-12-20T10:05:00Z"))];
+      const result = await load(heldDb(rows, []).db, slate, at);
+      expect(result.editions?.map(edition => edition.state)).toEqual(["held", "last_good", "last_good", "last_good"]);
+      expect(noteFor(result, "2026-12-22", "2026-12-24")).toBe("Forecasts from Dec 20; today's update has not arrived.");
+      expect(noteFor(result, "2026-12-21", "2026-12-24")).toBe("Forecasts from Dec 20; today's update is held.");
+      // A one-game rerun that failed on the run date is not the pass, so it flags nothing.
+      const oneGame = { ...runRow("one", "2026-12-21", heldAt), status: "failed", metrics: { horizon_games: 1, execution_scope: { mode: "selected_games", requested_game_ids: [1] } } };
+      const quiet = await load(heldDb([oneGame, ...rows.slice(1)], []).db, slate, at);
+      expect(quiet.editions?.map(edition => edition.state)).toEqual(["pending", "pending", "pending", "pending"]);
+    });
+  });
   describe("brief 2: planning-day boundaries", () => {
     const wall = (instant: Date, zone: string) => new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit",
       day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(instant).replace(", ", " ");

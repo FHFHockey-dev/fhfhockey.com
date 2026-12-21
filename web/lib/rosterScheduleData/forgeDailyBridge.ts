@@ -242,15 +242,17 @@ export type ForgeDailyBridgeResult = { forecasts: GameForecast[]; limitations: s
   editions?: ForgeEditionState[] };
 
 /** With no newer failed or held run: current, issued on today's slate date; pending, issued on an earlier one and within
- * FORGE_EDITION_CURRENT_HOURS (today's run has not run for the date yet); last_good, older than that. held / failed: the
+ * FORGE_EDITION_CURRENT_HOURS (today's run has not run for the date yet); last_good, older than that, or a day ahead whose
+ * update a held or failed run date stopped (nothing says the day itself was held, so it isn't called that). held / failed: the
  * date's newest run since its good edition was held (failed with publication holds) or failed without holds (full slate).
  * unknown: the failed runs could not be read, so an edition that would be current or pending cannot be confirmed.
  * unavailable: no successful edition, or only one past VALID_DAYS. `runId` and `issuedAt` are always the serving good
  * edition's; `heldAt` / `failedAt` is when the newer held or failed run started (also on unavailable dates). */
 export type ForgeEditionState = { date: string; state: "current" | "pending" | "last_good" | "held" | "failed" | "unknown" | "unavailable";
   runId: string | null; issuedAt: string | null; ageHours: number | null; heldAt?: string; failedAt?: string };
-/** A newer non-succeeded run of a date: held (heldAt) or failed without holds (failedAt). */
-export type ForgeNewerRun = { asOfDate: string; heldAt?: string; failedAt?: string };
+/** A newer non-succeeded run of a date: held (heldAt) or failed without holds (failedAt). `goalieStep`: held because the
+ * pass's goalie step failed, which leaves every date that pass had still to project without an update. */
+export type ForgeNewerRun = { asOfDate: string; heldAt?: string; failedAt?: string; goalieStep?: boolean };
 /** A good morning run issues every date it covers; an edition a day and a quarter old means that morning's run did not. */
 export const FORGE_EDITION_CURRENT_HOURS = 30;
 
@@ -272,14 +274,19 @@ export function forgeEditionStates(runs: Iterable<{ runId: string; asOfDate: str
     if (!previous || run.issuedAt > previous.issuedAt) byDate.set(run.asOfDate, run);
   }
   // Per date, the newest held or failed run started after its newest good edition.
-  const update = new Map<string, { at: string; held: boolean }>();
+  const update = new Map<string, { at: string; held: boolean; endsPass: boolean }>();
   for (const run of newer ?? []) {
     const at = run.heldAt ?? run.failedAt;
     if (!at) continue;
     const good = byDate.get(run.asOfDate);
     if (good && Date.parse(good.issuedAt) >= Date.parse(at)) continue;
-    if (at > (update.get(run.asOfDate)?.at ?? "")) update.set(run.asOfDate, { at, held: Boolean(run.heldAt) });
+    if (at > (update.get(run.asOfDate)?.at ?? "")) update.set(run.asOfDate, { at, held: Boolean(run.heldAt),
+      endsPass: run.asOfDate === today || run.goalieStep === true });
   }
+  // The pipeline projects the run date first and stops there when it is held or fails, so the days after it get no run of
+  // their own to read. Until a newer good run, a day ahead issued before that moment has missed today's update.
+  const missedUpdate = (date: string, issuedAt: string) => [...update].some(([from, stop]) => stop.endsPass && from < date
+    && Date.parse(issuedAt) < Date.parse(stop.at));
   // A held or failed date past the newest good one is listed on its own; the dates between stay absent, as before.
   const lastCovered = [...byDate.keys()].sort().at(-1) ?? today;
   const dates = [...new Set(games.filter(game => game.status === "scheduled" && game.date >= today
@@ -291,7 +298,7 @@ export function forgeEditionStates(runs: Iterable<{ runId: string; asOfDate: str
     if (!newest) return { date, state: "unavailable", runId: null, issuedAt: null, ageHours: null, ...mark };
     const ageHours = Math.max(0, Math.floor((now.getTime() - Date.parse(newest.issuedAt)) / 3_600_000));
     const state = ageHours > VALID_DAYS * 24 ? "unavailable" : outcome ? outcome.held ? "held" : "failed"
-      : ageHours > FORGE_EDITION_CURRENT_HOURS ? "last_good" : newer === null ? "unknown"
+      : ageHours > FORGE_EDITION_CURRENT_HOURS || missedUpdate(date, newest.issuedAt) ? "last_good" : newer === null ? "unknown"
         : slateDate(new Date(newest.issuedAt)) < today ? "pending" : "current";
     return { date, state, runId: newest.runId, issuedAt: newest.issuedAt, ageHours, ...mark };
   });
@@ -466,7 +473,7 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
     // A failure without holds is the date's failed update only for a full-slate run, not a failed one-game rerun.
     if (!held && forgeRunScopedGameIds(row) !== null) return [];
     const at = formatMicros(clock).replace(/(\.\d{3})000Z$/, "$1Z");
-    return [{ asOfDate: row.as_of_date, ...(held ? { heldAt: at } : { failedAt: at }) }];
+    return [{ asOfDate: row.as_of_date, ...(held ? { heldAt: at, ...(row.holds.includes("goalie_step_failed") ? { goalieStep: true } : {}) } : { failedAt: at }) }];
   });
   const editions = forgeEditionStates(runs.values(), games, now, newer);
   if (!runs.size) return { forecasts: [], teamWins: [], runProofs: [], editions, limitations: [withheldRuns
