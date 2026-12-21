@@ -128,6 +128,22 @@ test('goalie detail defines conditional win, handles keyboard focus and reopens 
   await expect(page.locator('[data-goalie-id="847001"]').first()).toContainText('Start 70%');
 });
 
+test('phone Tips describes the cells each player view renders', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixture(page);
+  const tips = page.getByRole('dialog', { name: 'Game Grid Legend', exact: true });
+  await page.getByRole('button', { name: /tips|legend/i }).first().click();
+  await expect(tips).toContainText('The corner flag marks H home or A away.');
+  await tips.getByRole('button', { name: 'Close legend' }).click();
+  await page.goto('/?view=goalies');
+  const surname = page.locator('td [data-goalie-id="847001"] > span').first();
+  await expect(surname).toHaveCSS('color', 'rgb(142, 237, 158)');
+  await page.getByRole('button', { name: /tips|legend/i }).first().click();
+  await expect(tips).toContainText('The name is green when the starter is confirmed and yellow when projected.');
+  await expect(tips).not.toContainText('corner flag');
+  await expect(tips).not.toContainText('heatmap');
+});
+
 test('mobile goalie cells truncate long names and open full accessible details by touch', async ({ browser }, testInfo) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const page = await context.newPage();

@@ -21,6 +21,7 @@ import {
   isGameGridDesktopViewport,
 } from "./GameGrid";
 import Header from "./Header";
+import { GoaliePresentationProvider } from "./contexts/GameGridContext";
 import switchStyles from "./Switch/Switch.module.scss";
 import TransposedGrid from "./TransposedGrid";
 import { OPPONENT_METRIC_COLUMNS } from "./utils/useOpponentMetricsData";
@@ -587,5 +588,26 @@ describe("public opponent and four-week cells", () => {
     expect(info.textContent).toContain("OPP% (opponents’ points %; lower is easier)");
     expect(info.textContent).toContain("Snapshot freshness unknown");
     expect(Array.from(container.querySelectorAll("p")).filter((p) => !p.closest("details"))).toHaveLength(0);
+  });
+
+  it("describes goalie cells as they render: name colours, no symbols, the same cells in every layout", () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    const empty = Object.fromEntries(OPPONENT_METRIC_COLUMNS.map(({ key }) => [key, null])) as never;
+    const grid = (requested: boolean) => <GoaliePresentationProvider value={{ requested, enabled: requested, contextKey: "", snapshot: null, asOf: "2026-10-07T16:00:00Z", status: "unavailable" }}>
+      <DesktopMasterTable start="2026-10-05" extended={false} scheduleRows={[]}
+        gamesPerDay={[0, 0, 0, 0, 0, 0, 0]} excludedDays={[]} setExcludedDays={vi.fn()}
+        opponentMetricsByTeamId={{}} opponentMetricColumns={OPPONENT_METRIC_COLUMNS} opponentLeagueAverages={empty}
+        opponentMetricsLoading={false} opponentMetricsError={null} opponentCoverageByTeamId={{}} opponentLeagueCoverage={empty}
+        fourWeekSummaryByTeamId={{}} fourWeekAverages={{ gamesPlayed: null, offNights: null, avgOpponentPointPct: null, score: null }} />
+    </GoaliePresentationProvider>;
+    render(grid(true));
+    fireEvent.click(screen.getByLabelText("Info about Game Grid metrics"));
+    const text = () => document.body.textContent!.replace(/\s+/g, " ");
+    expect(text()).toContain("The name is green when the starter is confirmed and yellow when projected; a dash means unavailable.");
+    expect(text()).toContain("Phone, transposed and Date Range layouts show the same goalie cells.");
+    expect(text()).not.toMatch(/[✓◇]|retain the existing schedule/);
+    cleanup();
+    render(grid(false));
+    expect(screen.getByLabelText("Info about Game Grid metrics").closest("details")!.textContent).not.toContain("goalie cell");
   });
 });

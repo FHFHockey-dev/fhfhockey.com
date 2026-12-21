@@ -1026,9 +1026,10 @@ export default function DesktopMasterTable({
               ? ["Some opponent strength values are unavailable. Check back after standings update."] : []),
       ]}>
         {/* Same plain-language wording as the phone Opponent and 4-Week panels; source and dates last. */}
-        {goaliePresentation.requested && <p><strong>{GOALIE_WIN_DEFINITION}</strong> Start % is the probability of starting.
-          Select a goalie cell for full names, written status, sources and unavailable reasons. ✓ Confirmed; ◇ Projected.
-          Narrow cells, mobile, transposed layout and Date Range retain the existing schedule content. Current forecasts stop at game start.</p>}
+        {goaliePresentation.requested && <p><strong>{GOALIE_WIN_DEFINITION}</strong> Start % is their chance of starting the game.
+          The name is green when the starter is confirmed and yellow when projected; a dash means unavailable.
+          Select a goalie cell for the full name, written status, sources and why a value is missing.
+          Phone, transposed and Date Range layouts show the same goalie cells. Forecasts stop at game start.</p>}
         <p>
           <strong>Attack</strong> and <strong>Defense</strong> rate each team&rsquo;s opponents from 0 to 100 against the
           league; 50 is average (the white tick). Attack uses the opponents&rsquo; expected goals for per game; Defense uses

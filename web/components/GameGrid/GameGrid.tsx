@@ -1141,12 +1141,18 @@ function GameGridInternal({
                 <section>
                   <h3>Matchups</h3>
                   <ul>
-                    <li>
-                      Each cell shows the opponent. The corner flag marks{" "}
-                      <span className={`${styles.legendFlag} ${styles.legendFlagHome}`}>H</span> home or{" "}
-                      <span className={`${styles.legendFlag} ${styles.legendFlagAway}`}>A</span> away.
-                    </li>
-                    <li>{goalieView ? "Win is the displayed goalie’s credited-win probability if starting; Start is their chance of starting. Tap for full name, status, alternatives and sources. A dash means unavailable." : "Tap a cell for that game’s win odds and scoring heatmap."}</li>
+                    {goalieView ? <>
+                      <li>Each cell shows one goalie and the opponent&rsquo;s logo. Win % is this goalie&rsquo;s chance of receiving the credited win if they start; Start % is their chance of starting the game.</li>
+                      <li>The name is green when the starter is confirmed and yellow when projected. A dash means unavailable.</li>
+                      <li>Tap a cell for the full name, home or away, written status, other candidates and sources. Forecasts stop at game start.</li>
+                    </> : <>
+                      <li>
+                        Each cell shows the opponent. The corner flag marks{" "}
+                        <span className={`${styles.legendFlag} ${styles.legendFlagHome}`}>H</span> home or{" "}
+                        <span className={`${styles.legendFlag} ${styles.legendFlagAway}`}>A</span> away.
+                      </li>
+                      <li>Tap a cell for that game&rsquo;s win odds and scoring heatmap.</li>
+                    </>}
                     <li>Faded logos are on days you&rsquo;ve switched off.</li>
                   </ul>
                 </section>
