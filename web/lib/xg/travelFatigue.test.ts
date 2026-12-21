@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import seasonAwareWriterTeams from "../NHL/seasonAwareWriterTeams.cjs";
 import {
   buildTeamGameTravelFatigueFeatures,
+  NHL_TEAM_TIMEZONES_BY_ID,
   type TravelFatigueGameRow,
 } from "./travelFatigue";
 
@@ -119,6 +121,28 @@ describe("buildTeamGameTravelFatigueFeatures", () => {
       venue_timezone: null,
       team_home_timezone: "America/Toronto",
       body_clock_delta_hours: null,
+    });
+  });
+});
+
+describe("NHL_TEAM_TIMEZONES_BY_ID", () => {
+  it.each([20232024, 20242025, 20252026, 20262027])("covers every club in the %i catalog", (seasonId) => {
+    const teams = Object.values(seasonAwareWriterTeams.createSeasonAwareWriterTeams(seasonId)) as Array<{ id: number }>;
+    expect(teams.filter((team) => !NHL_TEAM_TIMEZONES_BY_ID[team.id])).toEqual([]);
+  });
+
+  it.each([
+    ["Arizona Coyotes", 53, "America/Phoenix", "2026-06-30", 23.5],
+    ["Utah Hockey Club", 59, "America/Denver", "2026-07-01", 0.5],
+    ["Utah Mammoth", 68, "America/Denver", "2026-07-01", 0.5],
+  ])("keeps %s (%i) on %s", (_, homeTeamId, timezone, date, hour) => {
+    // Phoenix has no daylight saving time, so a summer instant separates it from Denver.
+    const rows = buildTeamGameTravelFatigueFeatures({
+      games: [game({ homeTeamId, date: "2026-06-30", startTime: "2026-07-01T06:30:00Z" })],
+      generatedAt: "2026-07-01T07:00:00Z",
+    });
+    expect(rows.find((row) => row.team_id === homeTeamId)).toMatchObject({
+      venue_timezone: timezone, team_home_timezone: timezone, local_puck_drop_date: date, local_puck_drop_hour: hour,
     });
   });
 });

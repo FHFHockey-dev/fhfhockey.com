@@ -5,6 +5,8 @@ import { interpretTweetUnits } from "./tweetInterpretation";
 import { extractTweetPlayerEvents } from "./tweetPlayerEvents";
 import { extractDurableTweetClaims, legacyTweetClaimAliases, type TweetClaimGame } from "./tweetClaimExtraction";
 import { goalieDateRevision, readGoalieStartDay } from "./tweetGoalieStartDate";
+import { reportedAbsenceDate } from "./reportedGameAbsence";
+import { expectedLineupEvent } from "./reportedLineupEntry";
 import { compareInterpretationVersions } from "./interpretationVersion";
 import { reviewTweetApplicability } from "./lineSourceProcessing";
 import { projectionReportFromSource } from "./tweetProjectionStorage";
@@ -225,4 +227,49 @@ it("only qualifies translated predicates after intake and before puck drop, with
   interpretation.identityContext.sourcePublishedAt = publishedAt;
   interpretation.events[0].state = "ruled_out";
   expect(check()).toBe("pending");
+});
+
+describe("Utah Mammoth source dates", () => {
+  const UTA = 68;
+  // A tweet ID carries its posting time, which the readers check against the clock.
+  const tweetIdAt = (posted: string) => String((BigInt(Date.parse(posted)) - BigInt("1288834974657")) << BigInt(22));
+  // November: Salt Lake City is UTC-7 and New York is UTC-5.
+  it.each([
+    ["before midnight Eastern", "2026-11-13T04:30:00Z", "2026-11-12", "2026-11-13"],
+    ["after midnight Eastern, before midnight Mountain", "2026-11-13T06:30:00Z", "2026-11-12", "2026-11-13"],
+    ["after midnight Mountain", "2026-11-13T07:30:00Z", "2026-11-13", "2026-11-14"],
+  ])("dates tonight and tomorrow %s", (_, posted, tonight, tomorrow) => {
+    for (const [day, date] of [["tonight", tonight], ["tomorrow", tomorrow]] as const) {
+      const text = `Vejmelka starts ${day}.`;
+      const subject = { start: 0, end: 8, text: "Vejmelka" }, clause = { start: 0, end: text.length, text };
+      expect(readGoalieStartDay(text, subject, clause, posted, UTA)).toMatchObject({ relative: day, date, timezone: "America/Denver" });
+      expect(reportedAbsenceDate(posted, UTA, day)).toBe(date);
+    }
+  });
+
+  it("binds a goalie start to Utah's game that night and leaves tomorrow's start without a game", () => {
+    const read = (text: string, posted: string) => {
+      const report = source(text), players = [{ playerId: 8478872, fullName: "Karel Vejmelka", lastName: "Vejmelka", position: "G", teamId: UTA }];
+      const tweetId = tweetIdAt(posted);
+      Object.assign(report, { tweetPostedAt: posted, observedAt: posted, snapshotDate: "2026-11-12", gameId: 2026020310, tweetId,
+        sourceUrl: `https://x.com/BeatWriter/status/${tweetId}`, team: { id: UTA, abbreviation: "UTA", name: "Utah Mammoth" } });
+      Object.assign(report.metadata.interpretation, {
+        identityContext: { basis: "publication_roster", sourcePublishedAt: posted, eventRosterRevision: "test" },
+        events: extractTweetPlayerEvents({ text, players, publishedAt: posted, claimAware: true }) });
+      const tonight = { ...game, id: 2026020310, homeTeamId: UTA, awayTeamId: 19, date: "2026-11-12", startTime: "2026-11-13T02:00:00Z" };
+      return extractDurableTweetClaims({ source: report, game: tonight, interpretedAt: posted })
+        .map(({ semantic }) => [semantic.fact?.kind, semantic.scope?.kind, semantic.reportedDay?.date]);
+    };
+    expect(read("Vejmelka starts tonight.", "2026-11-12T18:00:00Z")).toEqual([["starter", "game", "2026-11-12"]]);
+    expect(read("Vejmelka starts tomorrow.", "2026-11-12T18:00:00Z")).toEqual([["starter", undefined, "2026-11-13"]]);
+  });
+
+  it("dates an expected lineup return on Utah's own calendar day", () => {
+    const player = { playerId: 8477951, fullName: "Nick Schmaltz", lastName: "Schmaltz", teamId: UTA };
+    const text = "Nick Schmaltz: Line Change: Schmaltz is expected to draw back into the lineup vs. Toronto on Thursday.";
+    const posted = "2026-11-13T06:30:00Z", postId = tweetIdAt(posted);
+    const args = { rosters: new Map([[UTA, [player]]]), teamId: UTA, opponentId: 10, publishedAt: posted, postId, review: [] };
+    expect(expectedLineupEvent(text, { ...args, gameDate: "2026-11-12" })).toMatchObject({ playerId: 8477951, effectiveDate: "2026-11-12" });
+    expect(expectedLineupEvent(text, { ...args, gameDate: "2026-11-13" })).toBeNull();
+  });
 });

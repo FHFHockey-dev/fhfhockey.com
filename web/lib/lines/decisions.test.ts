@@ -12,6 +12,7 @@ import { readReviewedDecision } from "./trainerDecisions";
 import { detectTweetLineContext, extractTweetUnitChanges, lineupChangeEvents } from "lib/sources/tweetInterpretation";
 import { processLineSnapshotEvidence } from "./processor";
 import type { LineGame } from "./types";
+import { bindLineGame } from "./binding";
 
 const now = "2026-11-06T18:00:00Z";
 const BUF = 7, BOS = 6;
@@ -500,4 +501,19 @@ describe("native relay quote publication", () => {
     }
     expect(read(fixture(), wrapper)).toBeUndefined();
   });
+});
+
+it("binds Utah's relative day on Mountain time across midnight", () => {
+  const UTA = 68;
+  const utah = (id: number, date: string): LineGame => ({ ...game, id, date, homeTeamId: UTA, awayTeamId: BOS, homeAbbreviation: "UTA", scheduleIdentity: String(id) });
+  const games = [utah(1, "2026-11-12"), utah(2, "2026-11-13"), utah(3, "2026-11-14")];
+  const bound = (text: string, originalPublishedAt: string) => {
+    const { fields } = decideBinding(text, UTA, games);
+    expect(fields.timezone).toBe("America/Denver");
+    return bindLineGame({ teamId: UTA, ...fields, originalPublishedAt }, games).gameId;
+  };
+  expect(bound("Lines tonight", "2026-11-13T06:30:00Z")).toBe(1);
+  expect(bound("Lines tomorrow", "2026-11-13T06:30:00Z")).toBe(2);
+  expect(bound("Lines tonight", "2026-11-13T07:30:00Z")).toBe(2);
+  expect(bound("Lines tomorrow", "2026-11-13T07:30:00Z")).toBe(3);
 });

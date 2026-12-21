@@ -65,6 +65,8 @@ type TeamScheduleItem = {
   startDate: Date;
 };
 
+// A change here changes stored nhl_xg_team_game_travel_fatigue_features rows, for opponents too.
+// Rerun update-nhl-xg-travel-fatigue for a whole season or not at all, so old and new rows never mix.
 export const NHL_TEAM_TIMEZONES_BY_ID: Record<number, string> = {
   1: "America/New_York",
   2: "America/New_York",
@@ -98,7 +100,8 @@ export const NHL_TEAM_TIMEZONES_BY_ID: Record<number, string> = {
   53: "America/Phoenix",
   54: "America/Los_Angeles",
   55: "America/Los_Angeles",
-  59: "America/Denver",
+  59: "America/Denver", // Utah Hockey Club, 2024-25
+  68: "America/Denver", // Utah Mammoth, 2025-26 on
 };
 
 function roundMetric(value: number): number {
