@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const runFantraxScheduledSync = vi.hoisted(() => vi.fn());
 const auditInsert = vi.hoisted(() => vi.fn());
 
-vi.mock("lib/integrations/fantrax/server", () => ({
+vi.mock("lib/integrations/fantrax/server", async (importOriginal) => ({
+  ...await importOriginal<typeof import("lib/integrations/fantrax/server")>(),
   runFantraxScheduledSync,
 }));
 vi.mock("lib/supabase/server", () => ({ default: { from: vi.fn((table: string) => {
@@ -12,6 +13,7 @@ vi.mock("lib/supabase/server", () => ({ default: { from: vi.fn((table: string) =
 }) } }));
 
 import handler from "../../../../pages/api/internal/fantrax-sync";
+import { FantraxIntegrationError } from "lib/integrations/fantrax/server";
 
 function response() {
   return {
@@ -95,23 +97,31 @@ describe("internal Fantrax sync dispatcher", () => {
     expect(auditInsert).not.toHaveBeenCalled();
   });
 
+  const schemaFailure = "league:FANTRAX_SCHEMA_MISMATCH getLeagueInfo rosterInfo.positionConstraints (invalid_union)";
   it.each([
-    { name: "disabled", result: { processed: 0, changed: 0, failed: 0, disabled: true }, success: true },
-    { name: "empty", result: { processed: 0, changed: 0, failed: 0 }, success: true },
-    { name: "aggregate failure", result: { processed: 2, changed: 1, failed: 1 }, success: false },
-  ])("records one honest audit for an admitted $name result", async ({ result, success }) => {
+    { name: "disabled", result: { processed: 0, changed: 0, failed: 0, disabled: true }, status: "success", extra: {}, outcome: {} },
+    { name: "empty", result: { processed: 0, changed: 0, failed: 0 }, status: "success", extra: {}, outcome: {} },
+    { name: "aggregate failure", result: { processed: 2, changed: 1, failed: 1 }, status: "failure",
+      extra: { error: "1 Fantrax sync(s) failed; first unknown" }, outcome: { error: "1 Fantrax sync(s) failed; first unknown" } },
+    { name: "schema failure", result: { processed: 0, changed: 0, failed: 6, firstFailure: schemaFailure }, status: "failure",
+      extra: { error: `6 Fantrax sync(s) failed; first ${schemaFailure}` }, outcome: { error: `6 Fantrax sync(s) failed; first ${schemaFailure}` } },
+    { name: "all-cooldown", result: { processed: 0, changed: 0, failed: 0, cooldown: 6, skipped: true, reason: "cooldown" }, status: "skipped",
+      extra: {}, outcome: { skipped: true, reason: "cooldown" } },
+  ])("records one honest audit for an admitted $name result", async ({ result, status, extra, outcome }) => {
+    const success = status !== "failure";
     runFantraxScheduledSync.mockResolvedValue(result);
     const res = response();
     await handler({ method: "GET", url: "/api/internal/fantrax-sync", headers: { authorization: "Bearer cron-secret" } } as any, res);
     expect(res.statusCode).toBe(200);
-    expect(res.body).toEqual({ ...result, success });
+    expect(res.body).toEqual({ ...result, success, ...extra });
     expect(runFantraxScheduledSync).toHaveBeenCalledExactlyOnceWith({});
     expect(auditInsert).toHaveBeenCalledTimes(1);
     expect(auditInsert).toHaveBeenCalledWith(expect.objectContaining({
-      job_name: "/api/internal/fantrax-sync", status: success ? "success" : "failure", rows_affected: null,
-      details: expect.objectContaining({ statusCode: 200, rowsUpserted: null, failedRows: null, responseOutcome: { success } }),
+      job_name: "/api/internal/fantrax-sync", status, rows_affected: null,
+      details: expect.objectContaining({ statusCode: 200, rowsUpserted: null, failedRows: null, responseOutcome: { success, ...outcome } }),
     }));
-    expect(JSON.parse(auditInsert.mock.calls[0][0].details.response)).toEqual({ ...result, success });
+    const { firstFailure: _omitted, ...previewed } = result as Record<string, unknown>;
+    expect(JSON.parse(auditInsert.mock.calls[0][0].details.response)).toEqual({ ...previewed, success, ...extra });
     expect(JSON.stringify(auditInsert.mock.calls[0][0])).not.toContain("cron-secret");
   });
 
@@ -120,11 +130,21 @@ describe("internal Fantrax sync dispatcher", () => {
     const res = response();
     await handler({ method: "GET", headers: { authorization: "Bearer cron-secret" } } as any, res);
     expect(res.statusCode).toBe(500);
-    expect(res.body).toEqual({ error: "Fantrax sync failed." });
+    expect(res.body).toEqual({ error: "Fantrax sync failed: run:FANTRAX_INTERNAL_ERROR" });
     expect(auditInsert).toHaveBeenCalledTimes(1);
     expect(auditInsert).toHaveBeenCalledWith(expect.objectContaining({ status: "failure", rows_affected: null,
       details: expect.objectContaining({ statusCode: 500, rowsUpserted: null, failedRows: null }),
     }));
     expect(JSON.stringify(auditInsert.mock.calls[0][0])).not.toContain("private provider credential detail");
+  });
+
+  it("returns and audits a thrown Fantrax error's fixed code, not its message", async () => {
+    runFantraxScheduledSync.mockRejectedValue(new FantraxIntegrationError("private upstream detail", 409, "FANTRAX_RECONNECT_REQUIRED"));
+    const res = response();
+    await handler({ method: "GET", headers: { authorization: "Bearer cron-secret" } } as any, res);
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ error: "Fantrax sync failed: run:FANTRAX_RECONNECT_REQUIRED" });
+    expect(JSON.parse(auditInsert.mock.calls[0][0].details.response)).toEqual({ error: "Fantrax sync failed: run:FANTRAX_RECONNECT_REQUIRED" });
+    expect(JSON.stringify(auditInsert.mock.calls[0][0])).not.toContain("private upstream detail");
   });
 });

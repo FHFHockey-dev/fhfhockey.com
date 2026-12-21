@@ -1,5 +1,6 @@
 import { ProviderSyncAccessError, requireProviderSyncAccess } from "lib/integrations/providerSyncAccessServer";
 import { runFantraxScheduledSync, refreshFantrax } from "./server";
+import { FantraxApiError } from "./client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -9,7 +10,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("./client", () => ({
-  FantraxApiError: class FantraxApiError extends Error {},
+  FantraxApiError: class FantraxApiError extends Error {
+    constructor(message?: string, public code = "", public statusCode = 0, public retryAfterSeconds: number | null = null,
+      public schemaIssue: unknown = null) { super(message); }
+  },
   getFantraxLeagues: mocks.getFantraxLeagues,
   getFantraxLeagueInfo: mocks.getFantraxLeagueInfo,
 }));
@@ -125,6 +129,7 @@ function storedClient(rows: Record<string, unknown[]>) {
     const query: any = { select: (_columns?: string, options?: { head?: boolean }) => { head = options?.head === true; return query; }, eq: (key: string, value: unknown) => { filters.push([table, key, value]); return query; }, in: () => query, contains: () => query, or: () => query, order: () => query, limit: (size: number) => { last = size - 1; return query; },
       range: (from: number, to: number) => { first = from; last = to; ranges.push([from, to]); return query; },
       update: (value: unknown) => { updates.push([table, value]); return query; },
+      insert: () => query, single: () => Promise.resolve({ data: { id: `${table}-run` }, error: null }),
       maybeSingle: () => Promise.resolve({ data: rows[table]?.[0] ?? null, error: null }),
       then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: head ? null : (rows[table] ?? []).slice(first, last + 1), count: (rows[table] ?? []).length, error: null }).then(resolve) };
     return query;
@@ -174,10 +179,38 @@ it.each([403, 503])("scheduled Fantrax rechecks each account before credentials 
   vi.clearAllMocks(); vi.stubEnv("FANTRAX_API_ENABLED", "true");
   vi.mocked(requireProviderSyncAccess).mockRejectedValueOnce(new ProviderSyncAccessError(status, "fixture-denial", "Access denied"));
   const client = storedClient({ external_leagues: [{ id: "league", connected_account_id: "account", user_id: "owner", league_metadata: { api_sync_enabled: true } }], connected_accounts: [{ id: "account", user_id: "owner" }] });
-  expect(await runFantraxScheduledSync({ client: client as any })).toEqual({ processed: 0, changed: 0, failed: status === 503 ? 1 : 0 });
+  expect(await runFantraxScheduledSync({ client: client as any })).toEqual(status === 503
+    ? { processed: 0, changed: 0, failed: 1, firstFailure: "access:fixture-denial" } : { processed: 0, changed: 0, failed: 0 });
   expect(requireProviderSyncAccess).toHaveBeenCalledWith("owner");
   expect(client.rpc).not.toHaveBeenCalled(); expect(mocks.getFantraxLeagues).not.toHaveBeenCalled(); expect(mocks.getFantraxLeagueInfo).not.toHaveBeenCalled();
   vi.unstubAllEnvs();
+});
+it("records a league schema mismatch's endpoint and schema path, never payload values, and names it as the first failure", async () => {
+  vi.clearAllMocks(); vi.stubEnv("FANTRAX_API_ENABLED", "true");
+  const client = storedClient({ external_leagues: [{ id: "league", external_league_key: "league-key", connected_account_id: "account", user_id: "owner", imported_at: null, league_metadata: { api_sync_enabled: true } }], connected_accounts: [{ id: "account", user_id: "owner" }] });
+  client.rpc.mockResolvedValue({ data: { access_token: "paid-fixture", token_type: "fantrax_user_secret_id" }, error: null });
+  mocks.getFantraxLeagues.mockResolvedValue({});
+  mocks.getFantraxLeagueInfo.mockRejectedValue(new FantraxApiError("Fantrax returned an unsupported response shape.", "FANTRAX_SCHEMA_MISMATCH", 502, null,
+    { endpoint: "getLeagueInfo", issuePath: "rosterInfo.positionConstraints", issueCode: "invalid_union" }));
+  try {
+    expect(await runFantraxScheduledSync({ client: client as any, now: new Date("2026-10-21T12:00Z") })).toEqual({ processed: 0, changed: 0, failed: 1,
+      firstFailure: "league:FANTRAX_SCHEMA_MISMATCH getLeagueInfo rosterInfo.positionConstraints (invalid_union)" });
+    expect(client.updates).toContainEqual(["provider_sync_runs", expect.objectContaining({ status: "failed", error_details: {
+      code: "FANTRAX_SCHEMA_MISMATCH", statusCode: 502, endpoint: "getLeagueInfo", issuePath: "rosterInfo.positionConstraints", issueCode: "invalid_union" } })]);
+    expect(JSON.stringify(client.updates)).not.toContain("paid-fixture");
+  } finally { vi.unstubAllEnvs(); }
+});
+it("reports a run where every due league is still cooling down as a cooldown skip, not a sync", async () => {
+  vi.clearAllMocks(); vi.stubEnv("FANTRAX_API_ENABLED", "true");
+  const leagues = [0, 1].map(i => ({ id: `league-${i}`, external_league_key: `league-${i}`, connected_account_id: "account", user_id: "owner", imported_at: null, league_metadata: { api_sync_enabled: true } }));
+  const client = storedClient({ external_leagues: leagues, connected_accounts: [{ id: "account", user_id: "owner" }], provider_sync_runs: [{ cooldown_until: "2026-10-21T12:30Z" }] });
+  client.rpc.mockResolvedValue({ data: { access_token: "paid-fixture", token_type: "fantrax_user_secret_id" }, error: null });
+  mocks.getFantraxLeagues.mockResolvedValue({});
+  try {
+    expect(await runFantraxScheduledSync({ client: client as any, now: new Date("2026-10-21T12:00Z") }))
+      .toEqual({ processed: 0, changed: 0, failed: 0, cooldown: 2, skipped: true, reason: "cooldown" });
+    expect(mocks.getFantraxLeagueInfo).not.toHaveBeenCalled(); expect(client.updates).toEqual([]);
+  } finally { vi.unstubAllEnvs(); }
 });
 it("rejects a paid account's attempt to refresh another account before credentials", async () => {
   vi.clearAllMocks(); vi.stubEnv("FANTRAX_API_ENABLED", "true");

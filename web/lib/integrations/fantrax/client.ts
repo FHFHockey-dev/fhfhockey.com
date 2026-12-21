@@ -65,12 +65,30 @@ export type FantraxAdpRow = z.infer<typeof adpResponseSchema>[number];
 
 export type FantraxEndpoint = "getLeagues" | "getLeagueInfo" | "getDraftResults" | "getPlayerIds" | "getAdp" | "getTeamRosters";
 
+/** Where a response failed its schema: the endpoint, the first issue's path and its zod code. Never a payload value. */
+export type FantraxSchemaIssue = { endpoint: FantraxEndpoint; issuePath: string; issueCode: string };
+
+// Field names our schemas declare. Any other path segment is a response key (a team or player ID), shown as "*".
+const SCHEMA_FIELD_NAMES = new Set([
+  "leagueName", "rosterInfo", "positionConstraints", "scoringSystem", "type", "scoringCategorySettings", "teamInfo",
+  "draftSettings", "draftType", "draftState", "draftOrder", "draftPicks", "name", "fantraxId", "team", "position",
+  "rosters", "id", "pos", "ADP",
+]);
+
+function schemaIssue(endpoint: FantraxEndpoint, issue: z.ZodIssue | undefined): FantraxSchemaIssue {
+  const issuePath = (issue?.path ?? []).slice(0, 8)
+    .map((segment) => typeof segment === "number" ? `[${segment}]` : SCHEMA_FIELD_NAMES.has(segment) ? segment : "*")
+    .join(".");
+  return { endpoint, issuePath: issuePath || "(root)", issueCode: issue?.code ?? "unknown" };
+}
+
 export class FantraxApiError extends Error {
   constructor(
     message: string,
     public readonly code: string,
     public readonly statusCode: number,
     public readonly retryAfterSeconds: number | null = null,
+    public readonly schemaIssue: FantraxSchemaIssue | null = null,
   ) {
     super(message);
     this.name = "FantraxApiError";
@@ -125,6 +143,8 @@ function parseResponse(endpoint: FantraxEndpoint, payload: unknown): unknown {
       "Fantrax returned an unsupported response shape.",
       "FANTRAX_SCHEMA_MISMATCH",
       502,
+      null,
+      schemaIssue(endpoint, parsed.error.issues[0]),
     );
   }
   return parsed.data;

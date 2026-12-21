@@ -132,6 +132,23 @@ describe("Fantrax FXEA client", () => {
     ).rejects.toMatchObject({
       code: "FANTRAX_SCHEMA_MISMATCH",
       statusCode: 502,
+      schemaIssue: { endpoint: "getLeagueInfo", issuePath: "rosterInfo", issueCode: "invalid_type" },
+    });
+  });
+
+  it("names a schema mismatch by field names only, never response keys or values", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const players = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse({
+      "private-player-key": { name: "Private Name", fantraxId: 77, position: "C" },
+    }));
+    const error = await getFantraxPlayerIds({ fetchImpl: players, maxAttempts: 1 }).catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ code: "FANTRAX_SCHEMA_MISMATCH",
+      schemaIssue: { endpoint: "getPlayerIds", issuePath: "*.fantraxId", issueCode: "invalid_type" } });
+    expect(JSON.stringify((error as { schemaIssue: unknown }).schemaIssue)).not.toMatch(/private|77/i);
+
+    const leagues = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse("not-a-league-list"));
+    await expect(getFantraxLeagues("secret", { fetchImpl: leagues, maxAttempts: 1 })).rejects.toMatchObject({
+      schemaIssue: { endpoint: "getLeagues", issuePath: "(root)", issueCode: "invalid_union" },
     });
   });
 

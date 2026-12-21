@@ -7,6 +7,7 @@ import type { Database, Json } from "lib/supabase/database-generated.types";
 import { FANTRAX_PROVIDER } from "./config";
 import {
   FantraxApiError,
+  type FantraxSchemaIssue,
   getFantraxLeagueInfo,
   getFantraxLeagues,
 } from "./client";
@@ -43,6 +44,7 @@ export class FantraxIntegrationError extends Error {
     public readonly statusCode: number,
     public readonly code: string,
     public readonly retryAfterSeconds: number | null = null,
+    public readonly schemaIssue: FantraxSchemaIssue | null = null,
   ) {
     super(message);
     this.name = "FantraxIntegrationError";
@@ -134,6 +136,7 @@ export function mappedError(error: unknown): FantraxIntegrationError {
       error.statusCode,
       error.code,
       error.retryAfterSeconds,
+      error.schemaIssue ?? null,
     );
   }
   const databaseCode =
@@ -171,6 +174,16 @@ export function mappedError(error: unknown): FantraxIntegrationError {
     500,
     "FANTRAX_INTERNAL_ERROR",
   );
+}
+
+/** A fixed `stage:code` label for a scheduled-sync failure, plus endpoint and schema path for a schema mismatch. No raw text. */
+export function describeFantraxFailure(stage: string, error: unknown) {
+  if (error instanceof ProviderSyncAccessError) return `${stage}:${error.code}`;
+  const mapped = mappedError(error);
+  const issue = mapped.schemaIssue;
+  return issue
+    ? `${stage}:${mapped.code} ${issue.endpoint} ${issue.issuePath} (${issue.issueCode})`
+    : `${stage}:${mapped.code}`;
 }
 
 export function isFantraxApiEnabled(userId?: string | null) {
@@ -816,7 +829,7 @@ async function syncLeagueWithCredential(args: {
         status: mapped.statusCode === 429 ? "rate_limited" : "failed",
         finished_at: new Date().toISOString(),
         cooldown_until: new Date(Date.now() + cooldownSeconds * 1000).toISOString(),
-        error_details: asJson({ code: mapped.code, statusCode: mapped.statusCode }),
+        error_details: asJson({ code: mapped.code, statusCode: mapped.statusCode, ...(mapped.schemaIssue ?? {}) }),
       })
       .eq("id", run.id)
       .eq("user_id", args.account.user_id);
@@ -861,6 +874,7 @@ async function syncAccountLeagues(args: {
         skipped: true,
         reason: "failed",
         errorCode: mappedError(error).code,
+        failure: describeFantraxFailure("league", error),
       } as const);
     }
   }
@@ -1038,6 +1052,12 @@ export async function runFantraxScheduledSync(args: {
   let processed = 0;
   let changed = 0;
   let failed = 0;
+  let cooldown = 0;
+  let firstFailure: string | null = null;
+  const recordFailure = (stage: string, error: unknown) => {
+    failed += 1;
+    firstFailure ??= describeFantraxFailure(stage, error);
+  };
   let rateLimited = false;
   const hasRequestBudget = () =>
     !rateLimited && Date.now() - startedAt < CRON_RUNTIME_BUDGET_MS - SCHEDULED_REQUEST_HEADROOM_MS;
@@ -1084,7 +1104,7 @@ export async function runFantraxScheduledSync(args: {
       try { await requireProviderSyncAccess(account.user_id); eligibility.set(account.user_id, true); }
       catch (error) {
         eligibility.set(account.user_id, false);
-        if (!(error instanceof ProviderSyncAccessError && error.statusCode === 403)) failed += 1;
+        if (!(error instanceof ProviderSyncAccessError && error.statusCode === 403)) recordFailure("access", error);
       }
     }
     if (eligibility.get(account.user_id)) due.push(league);
@@ -1108,7 +1128,7 @@ export async function runFantraxScheduledSync(args: {
           });
         } catch (error) {
           if (error instanceof ProviderSyncAccessError && error.statusCode === 403) return [];
-          failed += 1;
+          recordFailure("account", error);
           if (mappedError(error).statusCode === 429) {
             rateLimited = true;
             throw error;
@@ -1124,7 +1144,10 @@ export async function runFantraxScheduledSync(args: {
     for (const accountResults of results) {
       for (const result of accountResults) {
         if (result.skipped) {
-          if (result.reason === "failed") failed += 1;
+          if (result.reason === "failed") {
+            failed += 1;
+            firstFailure ??= result.failure;
+          } else if (result.reason === "cooldown") cooldown += 1;
           continue;
         }
         processed += 1;
@@ -1132,5 +1155,12 @@ export async function runFantraxScheduledSync(args: {
       }
     }
   }
-  return { processed, changed, failed };
+  // Every due league was still cooling down from an earlier failure: nothing synced, so this is a skip, not a success.
+  const allCoolingDown = cooldown > 0 && cooldown === due.length && processed === 0 && failed === 0;
+  return {
+    processed, changed, failed,
+    ...(cooldown ? { cooldown } : {}),
+    ...(failed ? { firstFailure: firstFailure ?? "unknown" } : {}),
+    ...(allCoolingDown ? { skipped: true, reason: "cooldown" } : {}),
+  };
 }

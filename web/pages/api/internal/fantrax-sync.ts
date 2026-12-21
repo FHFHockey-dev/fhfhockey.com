@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { NextApiRequest, NextApiResponse } from "next";
 
-import { runFantraxScheduledSync } from "lib/integrations/fantrax/server";
+import { describeFantraxFailure, runFantraxScheduledSync } from "lib/integrations/fantrax/server";
 import { withCronJobAudit } from "lib/cron/withCronJobAudit";
 
 function bearerToken(req: NextApiRequest) {
@@ -26,12 +26,15 @@ function secretsMatch(received: string, expected: string) {
 const auditedSync = withCronJobAudit(async (_req: NextApiRequest, res: NextApiResponse) => {
   try {
     const result = await runFantraxScheduledSync({});
-    return res.status(200).json({ ...result, success: Number.isFinite(result.failed) && result.failed === 0 });
-  } catch {
-    return res.status(500).json({ error: "Fantrax sync failed." });
+    const success = Number.isFinite(result.failed) && result.failed === 0;
+    // A short, fixed error (count, first stage:code, endpoint and schema path) so the cron report can name the failure.
+    const error = success ? null : `${result.failed} Fantrax sync(s) failed; first ${("firstFailure" in result && result.firstFailure) || "unknown"}`;
+    return res.status(200).json({ ...result, success, ...(error ? { error } : {}) });
+  } catch (error) {
+    return res.status(500).json({ error: `Fantrax sync failed: ${describeFantraxFailure("run", error)}` });
   }
 }, { jobName: "/api/internal/fantrax-sync", recordRowMetrics: false,
-  responsePreviewKeys: ["success", "processed", "changed", "failed", "disabled"] });
+  responsePreviewKeys: ["success", "processed", "changed", "failed", "disabled", "cooldown", "skipped", "reason", "error"] });
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "GET") {
