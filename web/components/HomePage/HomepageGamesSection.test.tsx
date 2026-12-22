@@ -968,6 +968,44 @@ describe("HomepageGamesSection", () => {
     ).toBeNull();
   });
 
+  it.each([["light", 0], ["medium", 5], ["heavy", 11]])(
+    "never shows an old score or clock as current after a failed refresh (%s)", (_mode, extra) => {
+    vi.useFakeTimers({ now: new Date("2026-10-10T21:30:00Z"), toFake: ["Date"] });
+    const [live, started, ahead, final] = makeMixedGames(["LIVE", "FUT", "FUT", "FINAL"]);
+    const games = [
+      { ...live, startTimeUTC: "2026-10-10T20:00:00Z", clock: { timeRemaining: "07:42", inIntermission: false },
+        periodDescriptor: { number: 2, periodType: "REG" }, homeTeam: { abbrev: "BOS", score: 83 }, awayTeam: { abbrev: "NYR", score: 81 } },
+      // Still "scheduled" in the last good list, but its start time has passed.
+      { ...started, startTimeUTC: "2026-10-10T21:00:00Z", homeTeam: { abbrev: "MTL" }, awayTeam: { abbrev: "TOR" } },
+      { ...ahead, startTimeUTC: "2026-10-10T23:00:00Z", homeTeam: { abbrev: "SEA" }, awayTeam: { abbrev: "VAN" } },
+      { ...final, analytics: undefined, homeTeam: { abbrev: "CHI", score: 74 }, awayTeam: { abbrev: "STL", score: 72 } },
+      ...makeGames(extra).map((game) => ({ ...game, id: game.id + 100, startTimeUTC: "2026-10-10T23:30:00Z",
+        homeTeam: { abbrev: "DAL" }, awayTeam: { abbrev: "COL" } })),
+    ];
+    const onRetry = vi.fn();
+    const props = { currentDate: "2026-10-10", games, gamesHeaderText: "Today's", onChangeDate: () => {},
+      loading: false, error: null, lastUpdatedAt: "2026-10-10T20:40:00.000Z" };
+    const { container, rerender } = render(<HomepageGamesSection {...props} notUpdated onRetry={onRetry} />);
+    const text = container.textContent!;
+    expect(screen.getByRole("status").textContent).toMatch(/Not updated since \d+:40 [AP]M/);
+    for (const old of ["83", "81", "07:42", "2nd", "Live now", "1.82–2.35", "20–24"]) expect.soft(text, old).not.toContain(old);
+    expect(text).toContain("74");
+    const rows = (abbrevs: string) => screen.getAllByRole("link", { name: new RegExp(abbrevs) });
+    for (const row of [...rows("NYR at BOS"), ...rows("TOR at MTL")]) {
+      expect(row.getAttribute("aria-label")).toMatch(/Not updated$/);
+    }
+    for (const row of rows("VAN at SEA")) expect(row.getAttribute("aria-label")).toContain("Scheduled, pregame win probability");
+    // Hidden-score games are not counted among scheduled games lacking a prediction.
+    expect(text).not.toMatch(new RegExp(`of ${extra + 2} scheduled games`));
+    fireEvent.click(screen.getByRole("button", { name: "Try updating games again" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    rerender(<HomepageGamesSection {...props} />);
+    expect(screen.queryByText(/Not updated/)).toBeNull();
+    expect(container.textContent).toContain("83");
+    expect(container.textContent).toContain("07:42");
+  });
+
   it("omits stale live aggregates", () => {
     const { container } = renderGames([
       {

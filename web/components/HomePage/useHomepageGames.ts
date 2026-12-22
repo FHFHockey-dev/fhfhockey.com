@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import moment from "moment";
 
 import Fetch from "lib/cors-fetch";
@@ -6,40 +6,54 @@ import Fetch from "lib/cors-fetch";
 type UseHomepageGamesArgs = {
   initialGames: any[];
   nextGameDate: string;
+  /** When the server built initialGames; the page itself may be cached. */
+  initialUpdatedAt?: string;
 };
+
+type Slate = { date: string; games: any[]; updatedAt: string };
 
 export function useHomepageGames({
   initialGames,
-  nextGameDate
+  nextGameDate,
+  initialUpdatedAt
 }: UseHomepageGamesArgs) {
-  const todayDate = moment().format("YYYY-MM-DD");
-  const [currentDate, setCurrentDate] = useState(todayDate);
-  const [games, setGames] = useState(
-    currentDate === nextGameDate ? initialGames : []
+  const [currentDate, setCurrentDate] = useState(() =>
+    moment().format("YYYY-MM-DD")
   );
-  const visibleSsrSlateDate = useRef(
-    currentDate === nextGameDate && initialGames.length ? currentDate : null
+  // The last good response, tied to its date so it can never stand in for another day.
+  const [slate, setSlate] = useState<Slate | null>(() =>
+    currentDate === nextGameDate
+      ? {
+          date: currentDate,
+          games: initialGames,
+          updatedAt: initialUpdatedAt ?? new Date().toISOString()
+        }
+      : null
   );
+  const slateRef = useRef(slate);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(
-    currentDate === nextGameDate ? new Date().toISOString() : null
-  );
+  const [failure, setFailure] = useState<{ date: string; message: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    // Revalidate an already visible SSR slate without removing its cards.
-    // Once a different date is selected, do not reuse that initial snapshot.
-    if (visibleSsrSlateDate.current !== currentDate) {
-      visibleSsrSlateDate.current = null;
-    }
+    // Revalidate a slate that is already on screen without removing its cards.
+    const hasGamesForDate = () =>
+      slateRef.current?.date === currentDate && slateRef.current.games.length > 0;
+    const accept = (games: any[]) => {
+      if (cancelled) return;
+      const next = { date: currentDate, games, updatedAt: new Date().toISOString() };
+      slateRef.current = next;
+      setSlate(next);
+      setFailure(null);
+    };
+    const reject = (message: string) => {
+      if (!cancelled) setFailure({ date: currentDate, message });
+    };
 
     const fetchGamesForDate = async () => {
       try {
-        if (!cancelled) {
-          setLoading(visibleSsrSlateDate.current !== currentDate);
-          setError(null);
-        }
+        setLoading(!hasGamesForDate());
         const res = await fetch(`/api/v1/games?date=${currentDate}`);
         if (!res.ok) {
           let message = `Slate request failed (${res.status}).`;
@@ -51,20 +65,14 @@ export function useHomepageGames({
           } catch {
             // Preserve the status-based fallback message.
           }
-
-          if (!cancelled) {
-            setGames([]);
-            setError(message);
-            setLastUpdatedAt(new Date().toISOString());
-          }
+          reject(message);
           return;
         }
         const data = await res.json();
-        if (!Array.isArray(data)) {
-          if (!cancelled) {
-            setGames([]);
-            setLastUpdatedAt(new Date().toISOString());
-          }
+        // The games route also answers [] when its upstream body is malformed, so an
+        // empty answer for a date that has games is not proof they are gone.
+        if (!Array.isArray(data) || (data.length === 0 && hasGamesForDate())) {
+          reject("Unable to refresh the slate.");
           return;
         }
 
@@ -196,18 +204,12 @@ export function useHomepageGames({
           console.warn("standings/now fetch failed; records may be missing", error);
         }
 
-        if (!cancelled) {
-          setGames(gamesWithRecords);
-          setLastUpdatedAt(new Date().toISOString());
-        }
+        accept(gamesWithRecords);
       } catch (error) {
         console.warn("Error fetching homepage games:", error);
-        if (!cancelled) {
-          setGames([]);
-          setError(
-            error instanceof Error ? error.message : "Unable to refresh the slate."
-          );
-        }
+        reject(
+          error instanceof Error ? error.message : "Unable to refresh the slate."
+        );
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -218,18 +220,18 @@ export function useHomepageGames({
     return () => {
       cancelled = true;
     };
-  }, [currentDate]);
+  }, [currentDate, attempt]);
 
-  const gamesHeaderText = useMemo(() => {
-    const today = moment().format("YYYY-MM-DD");
-    const yesterday = moment().subtract(1, "days").format("YYYY-MM-DD");
-    const tomorrow = moment().add(1, "days").format("YYYY-MM-DD");
-
-    if (currentDate === today) return "Today's";
-    if (currentDate === yesterday) return "Yesterday's";
-    if (currentDate === tomorrow) return "Tomorrow's";
-    return "Upcoming";
-  }, [currentDate]);
+  // Read on every render: a page left open past midnight must not call yesterday "Today's".
+  const today = moment();
+  const gamesHeaderText =
+    currentDate === today.format("YYYY-MM-DD")
+      ? "Today's"
+      : currentDate === today.clone().subtract(1, "days").format("YYYY-MM-DD")
+        ? "Yesterday's"
+        : currentDate === today.clone().add(1, "days").format("YYYY-MM-DD")
+          ? "Tomorrow's"
+          : "Upcoming";
 
   const changeDate = (days: number) => {
     setCurrentDate((prevDate) =>
@@ -237,13 +239,20 @@ export function useHomepageGames({
     );
   };
 
+  const shown = slate?.date === currentDate ? slate : null;
+  const games = shown?.games ?? [];
+  const failed = failure?.date === currentDate;
+
   return {
     currentDate,
     games,
     gamesHeaderText,
     changeDate,
     loading,
-    error,
-    lastUpdatedAt
+    /** Set only when there is nothing to show; otherwise the kept slate is notUpdated. */
+    error: failed && games.length === 0 ? failure!.message : null,
+    notUpdated: failed && games.length > 0,
+    retry: () => setAttempt((value) => value + 1),
+    lastUpdatedAt: failed && games.length === 0 ? null : shown?.updatedAt ?? null
   };
 }

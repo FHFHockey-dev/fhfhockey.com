@@ -46,6 +46,8 @@ import {
   getHomepagePredictionNotice,
   getHomepageSlateMode,
   HOMEPAGE_EDGE_LABEL,
+  isUnconfirmedGame,
+  withholdUnconfirmedGames,
   type HomepageGameGroup,
   type HomepageSlateMode,
 } from "./homepageGamePresentation";
@@ -60,6 +62,9 @@ type HomepageGamesSectionProps = {
   loading: boolean;
   error: string | null;
   lastUpdatedAt: string | null;
+  /** The games shown are the last good list; the latest refresh failed. */
+  notUpdated?: boolean;
+  onRetry?: () => void;
   playoffsActive?: boolean;
   playoffBracket?: PlayoffBracketResponse | null;
   playoffSeasonYear?: number | null;
@@ -493,12 +498,14 @@ function MobileGameItem({
 
 export default function HomepageGamesSection({
   currentDate,
-  games,
+  games: loadedGames,
   gamesHeaderText,
   onChangeDate,
   loading,
   error,
   lastUpdatedAt,
+  notUpdated = false,
+  onRetry,
   playoffsActive = false,
   playoffBracket = null,
   playoffSeasonYear = null,
@@ -509,6 +516,7 @@ export default function HomepageGamesSection({
   openingNightDate = null,
   openingNightStartTime = null,
 }: HomepageGamesSectionProps) {
+  const games = notUpdated ? withholdUnconfirmedGames(loadedGames) : loadedGames;
   const liveGames = games.filter(
     (game) => game.gameState === "LIVE" || game.gameState === "CRIT",
   ).length;
@@ -714,7 +722,7 @@ export default function HomepageGamesSection({
     : "/game-grid/7-Day-Forecast";
   const slateMode = getHomepageSlateMode(games.length);
   const gameGroups: Array<{
-    key: HomepageGameGroup;
+    key: HomepageGameGroup | "unconfirmed";
     label: string;
     games: any[];
   }> = [
@@ -726,10 +734,15 @@ export default function HomepageGamesSection({
       ),
     },
     {
+      key: "unconfirmed" as const,
+      label: "Started, score not updated",
+      games: games.filter(isUnconfirmedGame),
+    },
+    {
       key: "scheduled" as const,
       label: "Scheduled",
       games: games.filter(
-        (game) => getHomepageGameGroup(game.gameState) === "scheduled",
+        (game) => getHomepageGameGroup(game.gameState) === "scheduled" && !isUnconfirmedGame(game),
       ),
     },
     {
@@ -1131,17 +1144,34 @@ export default function HomepageGamesSection({
             onClick={() => onChangeDate(1)}
             aria-label="Next day"
           ></button>
-          <div className={styles.gamesSummary} aria-label="Slate summary">
+          <div
+            className={styles.gamesSummary}
+            aria-label="Slate summary"
+            data-not-updated={notUpdated || undefined}
+          >
             <span>
               <strong>{games.length}</strong>
               Games
             </span>
-            <span data-live={liveGames > 0 || undefined}>
-              <strong>
-                {liveGames > 0 ? liveGames : liveGames + finalGames}
-              </strong>
-              {liveGames > 0 ? "Live" : "Games started"}
-            </span>
+            {notUpdated ? (
+              <span className={styles.gamesNotUpdated} role="status">
+                <span>
+                  Not updated since {lastUpdatedAt ? formatLocalStartTime(lastUpdatedAt) : "the page loaded"}
+                </span>
+                {onRetry ? (
+                  <button type="button" onClick={onRetry} aria-label="Try updating games again">
+                    Try again
+                  </button>
+                ) : null}
+              </span>
+            ) : (
+              <span data-live={liveGames > 0 || undefined}>
+                <strong>
+                  {liveGames > 0 ? liveGames : liveGames + finalGames}
+                </strong>
+                {liveGames > 0 ? "Live" : "Games started"}
+              </span>
+            )}
           </div>
         </div>
 
@@ -1211,7 +1241,7 @@ export default function HomepageGamesSection({
                 games={games}
                 playoffBracket={playoffBracket}
                 postseasonYear={playoffSeasonYear}
-                playoffWeekGames={playoffWeekGames}
+                playoffWeekGames={notUpdated ? withholdUnconfirmedGames(playoffWeekGames) : playoffWeekGames}
               />
             </div>
           ) : null}

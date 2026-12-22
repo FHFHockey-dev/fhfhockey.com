@@ -8,6 +8,7 @@ import {
   getDisplayGameState,
   isFinalGameState,
   isLiveGameState,
+  UNCONFIRMED_GAME_STATE,
 } from "./homepageGameFormatting";
 
 export type HomepageSlateMode = "light" | "medium" | "heavy";
@@ -58,6 +59,30 @@ export const getHomepageGameGroup = (
   return "scheduled";
 };
 
+/**
+ * After a failed refresh: a game that was in progress, or whose start time has
+ * passed, keeps its matchup, start time and starters but loses its score, clock,
+ * live totals and pregame odds. Finals and games still to come are unchanged.
+ */
+export const withholdUnconfirmedGames = (games: any[], now = Date.now()) =>
+  games.map((game) => {
+    const scheduledAhead = !isLiveGameState(game?.gameState) &&
+      !(Date.parse(game?.startTimeUTC) <= now);
+    if (isFinalGameState(game?.gameState) || scheduledAhead) return game;
+    const { clock, period, periodType, periodDescriptor, timeRemaining, inIntermission, ...kept } = game;
+    const { awayStarter, homeStarter } = game.analytics ?? {};
+    return {
+      ...kept,
+      gameState: UNCONFIRMED_GAME_STATE,
+      homeTeam: { ...game.homeTeam, score: undefined, sog: undefined },
+      awayTeam: { ...game.awayTeam, score: undefined, sog: undefined },
+      analytics: awayStarter || homeStarter ? { gameId: game.id, awayStarter, homeStarter } : null,
+    };
+  });
+
+export const isUnconfirmedGame = (game: any) =>
+  game?.gameState === UNCONFIRMED_GAME_STATE;
+
 export const compactHomepageMetric = (value: number) =>
   Number.isInteger(value) ? String(value) : value.toFixed(2);
 
@@ -79,7 +104,7 @@ export const getHomepagePredictionNotice = (
 ): string | null => {
   const scheduled = presentations.filter(
     (presentation): presentation is HomepageGamePresentation =>
-      presentation?.group === "scheduled",
+      presentation?.group === "scheduled" && !isUnconfirmedGame(presentation.game),
   );
   const unavailable = scheduled.filter(
     (presentation) => presentation.predictionUnavailable,
@@ -143,7 +168,7 @@ export const getHomepageGamePresentation = (
       analytics?.edgeTeamAbbreviation &&
       typeof analytics.edgePercentagePoints === "number",
   );
-  const predictionUnavailable = group === "scheduled" && !probabilitiesAvailable;
+  const predictionUnavailable = group === "scheduled" && !probabilitiesAvailable && !isUnconfirmedGame(game);
   const projectedGoalsAvailable = Boolean(
     group === "scheduled" &&
       analytics?.projectedGoalsFreshness !== "stale" &&

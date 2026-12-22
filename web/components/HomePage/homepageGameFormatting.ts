@@ -1,6 +1,8 @@
 import { formatClock, localTimeZone, zonedParts } from "./homepageTime";
 
 const LIVE_STATES = new Set(["LIVE", "CRIT"]);
+/** Local marker for a kept game that has started since the last good refresh. Never an NHL state. */
+export const UNCONFIRMED_GAME_STATE = "UNCONFIRMED";
 const FINAL_STATES = new Set(["OVER", "FINAL", "OFF"]);
 
 export const getDisplayGameState = (gameState: string) => {
@@ -11,7 +13,8 @@ export const getDisplayGameState = (gameState: string) => {
     FINAL: "Final",
     OFF: "Final",
     LIVE: "LIVE",
-    CRIT: "Critical"
+    CRIT: "Critical",
+    [UNCONFIRMED_GAME_STATE]: "Not updated"
   };
 
   return gameStateMapping[gameState] || gameState;

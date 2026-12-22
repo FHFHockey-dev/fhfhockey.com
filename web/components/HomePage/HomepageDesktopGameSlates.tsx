@@ -20,7 +20,7 @@ import {
 } from "./homepageGamePresentation";
 
 type GameGroup = {
-  key: HomepageGameGroup;
+  key: HomepageGameGroup | "unconfirmed";
   label: string;
   games: any[];
 };
@@ -512,7 +512,10 @@ function CompactGameTable({
   mode,
   group,
   games,
+  unconfirmedLabel,
 }: {
+  /** Set for started games kept after a failed refresh; they use the score-free scheduled rows. */
+  unconfirmedLabel?: string;
   mode: "medium" | "heavy";
   group: Exclude<HomepageGameGroup, "live">;
   games: any[];
@@ -524,6 +527,7 @@ function CompactGameTable({
         Boolean(presentation),
     );
   if (presentations.length === 0) return null;
+  const groupKey = unconfirmedLabel ? "unconfirmed" : group;
 
   const useTwoTables =
     mode === "heavy" &&
@@ -539,12 +543,12 @@ function CompactGameTable({
   return (
     <section
       className={styles.desktopRoutineGroup}
-      data-game-group={group}
+      data-game-group={groupKey}
       data-table-group={group}
-      aria-labelledby={`desktop-${group}-games`}
+      aria-labelledby={`desktop-${groupKey}-games`}
     >
-      <h3 id={`desktop-${group}-games`}>
-        {group === "scheduled" ? "Scheduled" : "Final"}{" "}
+      <h3 id={`desktop-${groupKey}-games`}>
+        {unconfirmedLabel ?? (group === "scheduled" ? "Scheduled" : "Final")}{" "}
         <span>({presentations.length})</span>
       </h3>
       <div
@@ -584,6 +588,7 @@ export default function HomepageDesktopGameSlates({
   const scheduledGames =
     groups.find((group) => group.key === "scheduled")?.games ?? [];
   const finalGames = groups.find((group) => group.key === "final")?.games ?? [];
+  const unconfirmed = groups.find((group) => group.key === "unconfirmed");
   const predictionNotice = getHomepagePredictionNotice(
     orderedGames.map(getHomepageGamePresentation),
   );
@@ -647,6 +652,15 @@ export default function HomepageDesktopGameSlates({
             })}
           </div>
         </section>
+      ) : null}
+
+      {mode !== "light" && unconfirmed ? (
+        <CompactGameTable
+          mode={mode}
+          group="scheduled"
+          games={unconfirmed.games}
+          unconfirmedLabel={unconfirmed.label}
+        />
       ) : null}
 
       {mode !== "light" && scheduledGames.length > 0 ? (

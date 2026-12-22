@@ -24,7 +24,7 @@ describe("useHomepageGames", () => {
 
     const { result } = renderHook(() =>
       useHomepageGames({
-        initialGames: [{ id: 1 }],
+        initialGames: [],
         nextGameDate: today,
       }),
     );
@@ -76,6 +76,76 @@ describe("useHomepageGames", () => {
     act(() => result.current.changeDate(1));
     expect(fetchMock).toHaveBeenCalledWith(`/api/v1/games?date=${tomorrow}`);
     expect(result.current.loading).toBe(true);
+  });
+
+  describe("after a failed refresh", () => {
+    const today = moment().format("YYYY-MM-DD");
+    const builtAt = "2026-12-21T15:00:00.000Z";
+    const mount = (...answers: Array<() => Promise<unknown>>) => {
+      const fetchMock = vi.fn();
+      answers.forEach((answer) => fetchMock.mockImplementationOnce(answer));
+      vi.stubGlobal("fetch", fetchMock);
+      vi.mocked(Fetch).mockResolvedValue({ json: async () => ({ standings: [] }) } as Response);
+      return renderHook(() => useHomepageGames({
+        initialGames: [{ id: 1 }], nextGameDate: today, initialUpdatedAt: builtAt,
+      }));
+    };
+    const ok = (body: unknown) => async () => ({ ok: true, json: async () => body });
+    const down = async () => ({ ok: false, status: 502, json: async () => ({ error: "Error fetching games" }) });
+
+    it.each([
+      ["an error response", down],
+      ["a network failure", async () => { throw new Error("offline"); }],
+      ["a body that is not a list", ok({ error: "upstream" })],
+      ["an empty list for a date that has games", ok([])],
+    ])("keeps the last good list and its own time after %s", async (_, answer) => {
+      const { result } = mount(answer);
+      await waitFor(() => expect(result.current.notUpdated).toBe(true));
+      expect(result.current.games).toEqual([{ id: 1 }]);
+      expect(result.current.lastUpdatedAt).toBe(builtAt);
+      expect(result.current.error).toBeNull();
+      expect(result.current.loading).toBe(false);
+    });
+
+    it("clears the notice when a retry succeeds", async () => {
+      const { result } = mount(down, ok([{ id: 2 }]));
+      await waitFor(() => expect(result.current.notUpdated).toBe(true));
+      act(() => result.current.retry());
+      expect(result.current.games).toEqual([{ id: 1 }]);
+      expect(result.current.notUpdated).toBe(true);
+      await waitFor(() => expect(result.current.notUpdated).toBe(false));
+      expect(result.current.games.map(({ id }) => id)).toEqual([2]);
+      expect(result.current.lastUpdatedAt).not.toBe(builtAt);
+    });
+
+    it("never carries the kept list to another date", async () => {
+      const { result } = mount(down, down);
+      await waitFor(() => expect(result.current.notUpdated).toBe(true));
+      act(() => result.current.changeDate(1));
+      expect(result.current.games).toEqual([]);
+      expect(result.current.notUpdated).toBe(false);
+      await waitFor(() => expect(result.current.error).toBe("Error fetching games"));
+      expect(result.current.games).toEqual([]);
+      expect(result.current.lastUpdatedAt).toBeNull();
+    });
+
+    it("stops calling the kept list Today's once midnight passes", async () => {
+      const { result, rerender } = mount(down);
+      await waitFor(() => expect(result.current.notUpdated).toBe(true));
+      vi.spyOn(Date, "now").mockReturnValue(moment().add(1, "day").valueOf());
+      rerender();
+      expect(result.current.currentDate).toBe(today);
+      expect(result.current.gamesHeaderText).toBe("Yesterday's");
+    });
+
+    it("still reports a date that truly has no games", async () => {
+      const fetchMock = vi.fn().mockImplementation(ok([]));
+      vi.stubGlobal("fetch", fetchMock);
+      vi.mocked(Fetch).mockResolvedValue({ json: async () => ({ standings: [] }) } as Response);
+      const { result } = renderHook(() => useHomepageGames({ initialGames: [], nextGameDate: today }));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current).toMatchObject({ games: [], error: null, notUpdated: false });
+    });
   });
 
   it("does not render a server slate for a different selected date", () => {

@@ -96,10 +96,13 @@ const Home: NextPage<HomeProps> = ({
     changeDate,
     loading,
     error,
+    notUpdated,
+    retry,
     lastUpdatedAt,
   } = useHomepageGames({
     initialGames,
     nextGameDate,
+    initialUpdatedAt: homepageSnapshotGeneratedAt,
   });
   const [expandedNewsId, setExpandedNewsId] = useState<string | null>(null);
   const [activeHomepageTool, setActiveHomepageTool] =
@@ -152,6 +155,8 @@ const Home: NextPage<HomeProps> = ({
           loading={loading}
           error={error}
           lastUpdatedAt={lastUpdatedAt}
+          notUpdated={notUpdated}
+          onRetry={retry}
           playoffsActive={playoffsActive}
           playoffBracket={playoffBracket}
           playoffSeasonYear={playoffSeasonYear}
