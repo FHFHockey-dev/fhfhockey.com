@@ -22,6 +22,14 @@ export function getDayStr(start: Date, date: Date): EXTENDED_DAY_ABBREVIATION {
     : `n${dayStr}` as EXTENDED_DAY_ABBREVIATION;
 }
 
+/**
+ * Slot keys for the days before today. `days` are positions from the grid's
+ * first date (as useSchedule stores them), not weekday names.
+ */
+export function getPastDays<T extends EXTENDED_DAY_ABBREVIATION>(start: Date, today: Date, days: readonly T[]): T[] {
+  return days.filter((_, index) => dateDiffInDays(start, today) > index);
+}
+
 export function addDays(date: Date, days: number) {
   var result = new Date(date);
   result.setDate(result.getDate() + days);

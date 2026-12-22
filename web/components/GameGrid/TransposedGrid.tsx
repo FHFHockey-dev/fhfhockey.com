@@ -10,6 +10,7 @@ import VerticalMatchupCell from "./VerticalMatchupCell";
 import GoalieMatchupCell from "./GoalieMatchupCell";
 import { useGoaliePresentation } from "./contexts/GameGridContext";
 import Toggle from "./Toggle";
+import { getDayStr } from "./utils/date-func";
 import { LoadingCell, LoadingRows } from "./LoadingCells";
 import { calcTotalGP, calcTotalOffNights } from "./TotalGamesPerDayRow";
 
@@ -229,16 +230,18 @@ export default function TransposedGrid({
         <tbody>
           {!scheduleReady ? <LoadingRows columns={34} rows={daysToRender.length + 3} teamColumn={-1} rowHeight={40} waiting={scheduleLoading} /> : <>
           {sortedDays.map((day, dayIndex) => {
-            const cellDate = format(addDays(parseISO(start), dayIndex), "M/d");
+            const date = addDays(parseISO(start), dayIndex);
+            const cellDate = format(date, "M/d");
+            const dayLabel = getDayStr(parseISO(start), date).replace(/^n/, "NEXT ");
             const isDisabled = excludedDays.includes(day as EXTENDED_DAY_ABBREVIATION);
             return (
               <tr key={day} className={isDisabled ? styles.disabledRow : ""}>
                 <th className={styles.dayHeader}>
                   <div className={styles.cellContent}>
-                    {String(day).replace(/^n/, "NEXT ")} {cellDate}
+                    {dayLabel} {cellDate}
                     <Toggle
                       checked={!isDisabled}
-                      aria-label={`Include ${String(day).replace(/^n/, "NEXT ")} games`}
+                      aria-label={`Include ${dayLabel} games`}
                       onChange={() => toggleDay(day as EXTENDED_DAY_ABBREVIATION)}
                     />
                   </div>

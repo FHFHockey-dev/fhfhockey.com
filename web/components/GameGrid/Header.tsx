@@ -8,7 +8,7 @@ import switchStyles from "./Switch/Switch.module.scss";
 import { addDays, formatDate, getDayStr } from "./utils/date-func";
 import Toggle from "./Toggle";
 import { getGamesPerDayIntensity } from "./TotalGamesPerDayRow";
-import { EXTENDED_DAY_ABBREVIATION, TeamDataWithTotals } from "lib/NHL/types";
+import { EXTENDED_DAYS, EXTENDED_DAY_ABBREVIATION, TeamDataWithTotals } from "lib/NHL/types";
 
 // Simple hook to detect mobile (<=480px)
 function useIsMobile() {
@@ -318,8 +318,10 @@ function getDayColumns(
   let current = startDate;
 
   for (let i = 0; i < numDays; i++) {
-    const day = getDayStr(startDate, current) as EXTENDED_DAY_ABBREVIATION;
-    const dayLabel = String(day).replace(/^n/, "NEXT ");
+    // Games and exclusions are stored by position from the first date; the weekday is only a label.
+    const day = EXTENDED_DAYS[i];
+    const dayName = getDayStr(startDate, current);
+    const dayLabel = dayName.replace(/^n/, "NEXT ");
     const numGames = gamesPerDay[i] ?? 0;
     // Same bands as the day cells, the GP/DAY totals and the Tips sheet: 6 or fewer / 7–8 / 9+.
     const intensity = getGamesPerDayIntensity(numGames);
@@ -342,7 +344,7 @@ function getDayColumns(
           <div className={styles.dayAndDate}>
             <span className={styles.dayAbbreviation}>
               {/* Next week's days use the same letters; their dates (9, 10, 11) tell them apart */}
-              {isMobile ? MOBILE_DAY_ABBR[String(day).replace(/^n/, "")] || dayLabel : dayLabel}
+              {isMobile ? MOBILE_DAY_ABBR[dayName.replace(/^n/, "")] || dayLabel : dayLabel}
             </span>
             {/* Phones: day of month only; the month is in the range under the title */}
             <span className={styles.dayDate}>{isMobile ? current.getDate() : formatDate(current)}</span>

@@ -349,13 +349,8 @@ export default function DesktopMasterTable({
   });
 
   const days = extended ? EXTENDED_DAYS : DAYS;
-  const dayKeys = useMemo(
-    () =>
-      days.map((_, index) =>
-        getDayStr(parseISO(start), addDays(parseISO(start), index)),
-      ),
-    [days, start],
-  );
+  // Games and exclusions are stored by position from the first date; the weekday is only a label.
+  const dayKeys = days;
   const rows = useMemo<MasterRow[]>(() => {
     return scheduleRows.map((row) => {
       const team = teamsMap[row.teamId];
@@ -788,6 +783,7 @@ export default function DesktopMasterTable({
         {dayKeys.map((day, index) => {
           const currentDate = addDays(parseISO(start), index);
           const weekDay = day as EXTENDED_DAY_ABBREVIATION;
+          const dayLabel = getDayStr(parseISO(start), currentDate);
           const isExcluded = excludedDays.includes(weekDay);
 
           return (
@@ -800,7 +796,7 @@ export default function DesktopMasterTable({
                 <div className={styles.masterDayHeaderLabel}>
                   <div className={styles.masterDayAndDate}>
                     <span className={styles.masterDayName}>
-                      {String(day).replace(/^n/, "N")}
+                      {dayLabel.replace(/^n/, "N")}
                     </span>
                     <span className={styles.masterDayDate}>
                       {formatDate(currentDate)}
@@ -813,7 +809,7 @@ export default function DesktopMasterTable({
                       size="small"
                       checked={!isExcluded}
                       onChange={() => toggleExcludedDay(weekDay)}
-                      aria-label={`Include ${String(day).replace(/^n/, "NEXT ")} games`}
+                      aria-label={`Include ${dayLabel.replace(/^n/, "NEXT ")} games`}
                     />
                   </div>
                 </div>

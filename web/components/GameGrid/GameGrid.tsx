@@ -21,7 +21,7 @@ import TotalGamesPerDayRow from "./TotalGamesPerDayRow";
 import FourWeekGrid from "./utils/FourWeekGrid";
 import PlayerPickupTable from "components/PlayerPickupTable/PlayerPickupTable";
 
-import { parseGameGridDateRange, startAndEndOfWeek } from "./utils/date-func";
+import { getPastDays, parseGameGridDateRange, startAndEndOfWeek } from "./utils/date-func";
 import { getRegularGamesPerDay } from "./utils/helper";
 import { WEEK_SCORE_VERSION } from "./utils/calcWeekScore";
 import { getSelectedOpponentIds, getTeamScheduleSummary, getFourWeekAverages } from "./utils/scheduleSummary";
@@ -584,7 +584,8 @@ function GameGridInternal({
     });
 
     if (withinInterval) {
-      setExcludedDays(getDaysBeforeToday());
+      // LOCAL time, so the default toggles reflect the user's timezone
+      setExcludedDays(getPastDays(new Date(start), new Date(), DAYS));
     } else {
       setExcludedDays([]);
     }
@@ -1736,16 +1737,6 @@ function GameGridInternal({
       )}
     </GoaliePresentationProvider>
   );
-}
-
-const mod = (n: number, d: number) => ((n % d) + d) % d;
-
-// Determine past days using LOCAL time so the default toggles reflect the user's timezone
-function getDaysBeforeToday() {
-  const today = new Date();
-  // JS getDay(): 0=Sun,1=Mon,...6=Sat. Convert to Monday=0..Sunday=6
-  const mondayBasedIndex = mod(today.getDay() - 1, 7);
-  return DAYS.slice(0, mondayBasedIndex);
 }
 
 export default function GameGrid({ mode, setMode, goalieReader, goalieWorkload, goalieWorkloadReader }: GameGridProps) {

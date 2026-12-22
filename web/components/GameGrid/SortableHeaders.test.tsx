@@ -117,7 +117,7 @@ describe("Game Grid sortable column headers", () => {
     const header = (excludedDays: EXTENDED_DAY_ABBREVIATION[]) => (
       <table>
         <Header
-          start="2026-01-02"
+          start="2026-01-05"
           end="2026-01-08"
           extended={false}
           setSortKeys={setSortKeys}
@@ -259,7 +259,7 @@ describe("Game Grid sortable column headers", () => {
         excludedDays={["MON"]}
         setExcludedDays={setExcludedDays}
         extended={false}
-        start="2026-01-02"
+        start="2026-01-05"
         mode="7-Day"
       />,
     );
