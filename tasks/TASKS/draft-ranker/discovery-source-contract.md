@@ -55,7 +55,7 @@ Repository sources:
 Rules:
 
 - `prior_adp` is the positive preseason value when present, otherwise the positive scalar fallback.
-- `previously_undrafted` means no valid positive value from either field. It does not mean rank 999 and never fabricates ADP.
+- No valid positive value from either field is `unknown`: Yahoo sends "-" and never states that a player went undrafted (TJ #414, 2026-12-22). `previously_undrafted` needs a source that states it; none does today. Neither means rank 999 or fabricates ADP.
 - Yahoo ADP is a prior-season comparison value, so its season must be the prior start year (`2025`) for target `20262027`; it is not subject to the projection freshness SLA.
 - Missing or unresolved Yahoo identity produces unavailable ADP evidence but does not exclude a verified player from the broader canonical universe.
 
@@ -116,7 +116,7 @@ Current audit finding: previous-season roster spots cover `1,063` players throug
 | Signal | Exact threshold | Required sources | Null/stale behavior |
 | --- | --- | --- | --- |
 | `projection_gap` | At least two sources and consensus rank at least 25 places better than personal rank, or prior ADP when personal rank is absent | Target-season projection consensus plus owner rank or prior Yahoo ADP | Suppress without current projection consensus or comparison rank |
-| `previously_undrafted` | No valid prior ADP, at least two sources, consensus rank `<= 300` | Target-season projection consensus plus prior Yahoo ADP state | Suppress when ADP state is unknown or projection consensus unavailable |
+| `previously_undrafted` | A source states the player went undrafted, at least two sources, consensus rank `<= 300` | Target-season projection consensus plus prior Yahoo ADP state | Suppress when ADP state is unknown or projection consensus unavailable |
 | `cutoff_challenger` | Personal rank `251–275`; consensus rank at least 25 better | Target-season projection consensus plus owner rank | Derived per request; suppress on either missing input |
 | `ownership_riser` | Seven-day gain `>= 5` percentage points or top-decile positive gain | Fresh Yahoo ownership timeline | Suppress flat, invalid, future, or stale timelines |
 | `opportunity_change` | Verified team/event change plus material projection/deployment corroboration | Current identity/team, prior roster/deployment, event or current projection, optional matched contract | Suppress unverified identity, unmatched-only contract, stale event, or absent corroboration |

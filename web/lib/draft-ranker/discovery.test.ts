@@ -11,10 +11,14 @@ import {
   buildProjectionBackedSignals,
   buildProjectionConsensus,
   deriveOwnerRelativeDiscovery,
+  priorAdpState,
   stableDiscoveryHash,
   type ProjectionRankObservation,
 } from "./discovery";
-import { buildDraftRankerDiscoverySnapshot } from "./discoveryServer";
+import {
+  buildDraftRankerDiscoverySnapshot,
+  loadYahooEvidence,
+} from "./discoveryServer";
 
 const AS_OF = "2026-09-01T12:00:00.000Z";
 const EXPIRES = "2026-09-03T12:00:00.000Z";
@@ -120,6 +124,100 @@ describe("Draft Ranker discovery algorithms", () => {
     ]);
     expect(signals[0].evidence).toMatchObject({ rankGap: 25 });
     expect(signals[1].evidence).toMatchObject({ consensusRank: 300 });
+  });
+
+  it("reads a missing pick as unknown, and undrafted only when a source states it", () => {
+    expect(priorAdpState(80)).toBe("known");
+    expect(priorAdpState(null)).toBe("unknown");
+    expect(priorAdpState(null, true)).toBe("previously_undrafted");
+    expect(priorAdpState(80, true)).toBe("known");
+  });
+
+  it("keeps a player with no Yahoo pick in the evidence as unknown, and fails the refresh when Yahoo cannot be read", async () => {
+    const picks: Record<string, unknown> = {
+      "465.p.1": { preseason_average_pick: "80.5" },
+      "465.p.2": { preseason_average_pick: "-", average_pick: "-", percent_drafted: "-" },
+      "465.p.3": null,
+    };
+    const client = (error: Error | null) => ({
+      from(table: string) {
+        const keys = Object.keys(picks);
+        const data =
+          table === "yahoo_players_with_normalized_history"
+            ? keys.map((player_key) => ({ player_key, draft_analysis: picks[player_key], average_draft_pick: null, ownership_timeline: [], last_updated: null, season: 2025 }))
+            : keys.map((external_player_id, index) => ({ external_player_id, fhfh_player_id: index + 1 }));
+        const query: any = new Proxy({}, {
+          get: (_target, property) =>
+            property === "then"
+              ? (resolve: (value: unknown) => unknown) => resolve({ data: error ? null : data, error })
+              : () => query,
+        });
+        return query;
+      },
+    });
+    const args = { asOf: AS_OF, offseason: true, targetSeasonId: 20262027 };
+    const { priorAdp } = await loadYahooEvidence({ ...args, client: client(null) as any });
+    expect(priorAdp.map((row) => [row.fhfhPlayerId, row.priorAdp, row.adpState])).toEqual([
+      [1, 80.5, "known"],
+      [2, null, "unknown"],
+      [3, null, "unknown"],
+    ]);
+    await expect(loadYahooEvidence({ ...args, client: client(new Error("Yahoo read failed")) as any })).rejects.toThrow("Yahoo read failed");
+  });
+
+  it("drops only the false undrafted signal for a missing pick, not the player", () => {
+    // 10 has a pick; 11 has none; 12 is stated undrafted; 13's Yahoo row did not load.
+    const consensus = buildProjectionConsensus({
+      asOf: AS_OF,
+      observations: [
+        [10, 55],
+        [11, 120],
+        [12, 200],
+        [13, 90],
+      ].flatMap(([fhfhPlayerId, projectionRank]) =>
+        ["a", "b"].map((sourceKey) =>
+          projection({ fhfhPlayerId, sourceKey, projectionRank }),
+        ),
+      ),
+    });
+    const signalsWhen11Is = (
+      adpState: "known" | "previously_undrafted" | "unknown",
+    ) =>
+      buildProjectionBackedSignals({
+        consensus,
+        priorAdp: [
+          { fhfhPlayerId: 10, priorAdp: 90, adpState: priorAdpState(90), sourceKey: "yahoo" },
+          { fhfhPlayerId: 11, priorAdp: null, adpState, sourceKey: "yahoo" },
+          { fhfhPlayerId: 12, priorAdp: null, adpState: priorAdpState(null, true), sourceKey: "yahoo" },
+        ],
+      });
+    const before = signalsWhen11Is("previously_undrafted");
+    const after = signalsWhen11Is(priorAdpState(null));
+
+    expect(before.map((signal) => [signal.fhfh_player_id, signal.signal_type, signal.score])).toEqual([
+      [10, "projection_gap", 35],
+      [11, "previously_undrafted", 181],
+      [12, "previously_undrafted", 101],
+    ]);
+    expect(after).toEqual(before.filter((signal) => signal.fhfh_player_id !== 11));
+    // The player keeps his consensus row, which feeds the board-relative cards, and his ownership signal.
+    expect(consensus.map((row) => row.fhfh_player_id)).toEqual([10, 13, 11, 12]);
+    expect(
+      buildOwnershipRiserSignals({
+        asOf: AS_OF,
+        offseason: true,
+        candidates: [
+          {
+            fhfhPlayerId: 11,
+            sourceKey: "yahoo",
+            timeline: [
+              { date: "2026-08-24", value: 10 },
+              { date: "2026-08-31", value: 30 },
+            ],
+          },
+        ],
+      }).map((signal) => [signal.fhfh_player_id, signal.signal_type]),
+    ).toEqual([[11, "ownership_riser"]]);
   });
 
   it("uses a real seven-day ownership baseline and suppresses stale timelines", () => {

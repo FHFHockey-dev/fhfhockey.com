@@ -248,6 +248,18 @@ export function buildProjectionConsensus(args: {
   );
 }
 
+/**
+ * A missing pick is unknown. Yahoo sends "-" for it and never says a player went undrafted,
+ * so only a source that states it outright may pass `statedUndrafted`; none does today.
+ */
+export function priorAdpState(
+  priorAdp: number | null,
+  statedUndrafted = false,
+): PriorAdpEvidence["adpState"] {
+  if (priorAdp != null) return "known";
+  return statedUndrafted ? "previously_undrafted" : "unknown";
+}
+
 export function buildProjectionBackedSignals(args: {
   consensus: ProjectionConsensus[];
   priorAdp: PriorAdpEvidence[];

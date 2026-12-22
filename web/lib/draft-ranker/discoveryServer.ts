@@ -9,6 +9,7 @@ import {
   buildOwnershipRiserSignals,
   buildProjectionBackedSignals,
   buildProjectionConsensus,
+  priorAdpState,
   stableDiscoveryHash,
   type DiscoverySourceHealth,
   type MaterializedDiscoverySignal,
@@ -122,7 +123,7 @@ function expiryFromDate(sourceDate: string, days: number): string {
   return new Date(timestamp + days * 86_400_000).toISOString();
 }
 
-async function loadYahooEvidence(args: {
+export async function loadYahooEvidence(args: {
   client: QueryClient;
   asOf: string;
   offseason: boolean;
@@ -169,7 +170,7 @@ async function loadYahooEvidence(args: {
     priorAdp.push({
       fhfhPlayerId,
       priorAdp: adp,
-      adpState: adp == null ? "previously_undrafted" : "known",
+      adpState: priorAdpState(adp),
       sourceKey: "yahoo_players.adp",
     });
     ownership.push({
