@@ -66,8 +66,12 @@ async function closeEvent(supabase: any, table: string, id: string, job: any, en
     if (created.error) throw created.error;
     if (!created.data?.length) return false;
   } else if (job.status === "running" || job.payload?.retry?.ended !== ended) {
-    const retry = { class: "unknown", reason: job.status === "running" ? "lease_expired" : "not_recorded", stage: job.failure_stage ?? "unknown",
-      failedAt: now, ...job.payload?.retry, attempt: job.attempts, nextAttemptAt: null, ended };
+    const last = job.payload?.retry;
+    // A dead run recorded nothing: the stored failure is the attempt before it, so it is kept beside this one.
+    const retry = job.status === "running"
+      ? { class: "unknown", reason: "lease_expired", stage: "unknown", failedAt: job.lease_expires_at, attempt: job.attempts, nextAttemptAt: null, ended,
+        ...(last ? { previous: { ...last, previous: undefined } } : {}) }
+      : { class: "unknown", reason: "not_recorded", stage: job.failure_stage ?? "unknown", failedAt: now, ...last, attempt: job.attempts, nextAttemptAt: null, ended };
     // Fenced on the exact state that was read: a run that claimed it since keeps it.
     const closed = await supabase.from("tweet_pipeline_jobs").update({ status: "failed", lease_expires_at: null, next_attempt_at: now,
       failure_stage: job.failure_stage ?? "lease_expired", payload: { ...job.payload, retry }, updated_at: now })
@@ -78,7 +82,7 @@ async function closeEvent(supabase: any, table: string, id: string, job: any, en
   const failed = await supabase.from(table).update({ processing_status: "failed", updated_at: now }).eq("id", id).eq("processing_status", "pending");
   if (failed.error) throw failed.error;
   console.warn("tweet event stopped", JSON.stringify({ table, eventId: id, ended, attempts: job?.attempts ?? 0,
-    reason: job ? job.payload?.retry?.reason ?? (job.status === "running" ? "lease_expired" : "not_recorded") : "never_attempted" }));
+    reason: !job ? "never_attempted" : job.status === "running" ? "lease_expired" : job.payload?.retry?.reason ?? "not_recorded" }));
   return true;
 }
 

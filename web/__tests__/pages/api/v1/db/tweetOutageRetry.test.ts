@@ -726,6 +726,15 @@ describe("the cleanup of expired posts", () => {
     expect(captures()).toEqual([]);
   });
 
+  it("names the dead run, not the failure before it, and keeps that failure", async () => {
+    addEvent("a", "2026-04-30T03:29:00Z");
+    const was = failed("a", { status: "running", attempts: 4, lease_expires_at: "2026-04-30T03:55:00.000Z" }).payload.retry;
+    vi.setSystemTime(new Date("2026-04-30T04:01:00Z"));
+    await poll();
+    expect(job("a")).toMatchObject({ status: "failed", attempts: 4, payload: { note: "kept",
+      retry: { ended: "day_closed", class: "unknown", reason: "lease_expired", attempt: 4, previous: { reason: was.reason, attempt: 3, failedAt: was.failedAt } } } });
+  });
+
   it("never marks a CCC post stopped only because its day ended", async () => {
     addEvent("a", "2026-04-29T20:00:00Z", "ccc");
     vi.setSystemTime(new Date("2026-04-30T04:01:00Z"));
