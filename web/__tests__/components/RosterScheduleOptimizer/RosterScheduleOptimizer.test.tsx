@@ -1195,6 +1195,21 @@ describe("RosterScheduleOptimizer workspace", () => {
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).intent.objective).toBe("outcome"));
     await waitFor(() => expect(points.getAttribute("aria-pressed")).toBe("true"));
   });
+  it("says what is left if a claim fails in whole active games, with projected goalie starts apart (TJ #342)", async () => {
+    const { scenario, fixturePolicy } = await import("lib/rosterScheduleOptimizer/objectiveSwitchScenario.fixture");
+    vi.spyOn(await import("lib/player-forecasts/rsoUsePolicy"), "currentRsoUsePolicy").mockReturnValue(fixturePolicy);
+    const workspace = defaultWorkspace(), at = `${workspace.context.startDate}T16:00:00Z`;
+    workspace.roster = [{ playerId: player.id, position: "active" }]; workspace.manualPlayers = [{ ...player, eligibilityVerified: true }];
+    workspace.intent = { ...workspace.intent, objective: "agp", steps: [{ id: "claim", type: "add", playerId: player.id, at, effectiveAt: at, conditional: true, dependsOn: [] }] };
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    // The real planner's own lineup for the synthetic week: 2 skater games and goalie games worth 1.8 projected starts.
+    planningState.evaluate = (snapshot, intent) => { const result = planRoster({ ...scenario(), id: snapshot.id }, { ...intent, steps: [] }, { maxSteps: 0 }); return { ...result, noClaimContinuations: [{ claimStepId: "claim", evaluation: result.noMoveAgp }] }; };
+    const schedule: PlanningData = { ...data, games: [{ id: "game", date: workspace.context.startDate, startsAt: null, teamAbbreviation: "CAR", opponent: "NYR", home: true, status: "scheduled" }],
+      evidence: { schedule: { source: "fixture", asOf: workspace.context.asOf, seasonId: workspace.context.seasonId, completeness: "complete", limitations: [] } } };
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: schedule }) })));
+    render(<RosterScheduleOptimizer />);
+    expect((await screen.findByText(/^If claim fails:/)).textContent).toBe("If claim fails: 2 active games, 1.8 projected goalie starts; prior legal steps remain.");
+  });
   it("objective switch acceptance (SYNTHETIC): the chosen goal reaches the real planner and the Compare strip shows both plans", async () => {
     const { scenario, fixturePolicy } = await import("lib/rosterScheduleOptimizer/objectiveSwitchScenario.fixture");
     const rsoPolicy = await import("lib/player-forecasts/rsoUsePolicy");
