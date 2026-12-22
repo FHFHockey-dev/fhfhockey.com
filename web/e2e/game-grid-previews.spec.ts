@@ -284,6 +284,8 @@ test('goalie workload opens from existing Info without layout shifts, with hones
   await page.setViewportSize({ width: 1024, height: 768 });
   await expect(page.locator('[data-goalie-cell]').first()).toBeVisible();
   await expect.poll(() => page.locator('[class*="masterTableScroll"]').evaluate(el => el.getBoundingClientRect().width)).toBeLessThan(1024);
+  // The table takes its new width a moment after its frame does; measure only once it has.
+  await expect.poll(async () => (await layout()).boxes[4][2]).toBeLessThan(before.boxes[4][2]);
   const narrowBefore = await layout();
   await info.press('Enter'); await expect(dialog).toBeVisible();
   expect(await layout()).toEqual(narrowBefore);
