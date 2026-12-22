@@ -37,7 +37,7 @@ export type DraftRankingExportPlayer = {
   identityStatus: string;
   yahooEligibility: "verified" | "unavailable";
   priorYahooAdp: number | null;
-  adpState: "numeric" | "previously_undrafted" | "unavailable";
+  adpState: "numeric" | "unavailable";
   communityRank: number | null;
   communityConfidence: string | null;
   projectionFptsPerGame: number | null;
@@ -46,6 +46,13 @@ export type DraftRankingExportPlayer = {
   watchlisted: boolean;
   updatedAt: string;
 };
+
+/** A missing pick is unavailable, whether Yahoo sent "-" or has no row; neither says the player went undrafted. */
+export function exportAdpState(
+  priorYahooAdp: number | null,
+): DraftRankingExportPlayer["adpState"] {
+  return priorYahooAdp == null ? "unavailable" : "numeric";
+}
 
 export type DraftRankingExportDocument = {
   schemaVersion: typeof DRAFT_RANKING_EXPORT_SCHEMA_VERSION;

@@ -95,7 +95,7 @@ describe("CommunityRankingsPage", () => {
     expect(screen.getByText("You: 3 later")).toBeTruthy();
   });
 
-  it("renders real emerging candidates with previously-undrafted state", () => {
+  it("renders real emerging candidates, and a missing pick as Pick unavailable", () => {
     queryState.data.emerging = [
       row({
         playerId: 99,
@@ -123,7 +123,9 @@ describe("CommunityRankingsPage", () => {
       screen.getByRole("heading", { name: "Emerging candidates" }),
     ).toBeTruthy();
     expect(screen.getByText("Verified Prospect")).toBeTruthy();
-    expect(screen.getByText("Previously undrafted")).toBeTruthy();
+    expect(screen.getByText("Pick unavailable")).toBeTruthy();
+    expect(screen.getByText("1.3")).toBeTruthy();
+    expect(screen.queryByText(/undrafted/i)).toBeNull();
   });
 
   it("pages without inventing client-side rows", () => {

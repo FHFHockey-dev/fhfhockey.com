@@ -4,6 +4,7 @@ import {
   DRAFT_RANKING_CSV_COLUMNS,
   DRAFT_RANKING_EXPORT_SCHEMA_VERSION,
   draftRankingExportFilename,
+  exportAdpState,
   serializeDraftRankingCsv,
   type DraftRankingExportDocument,
 } from "./export";
@@ -58,6 +59,17 @@ function document(): DraftRankingExportDocument {
 }
 
 describe("Draft Ranking export contract", () => {
+  it("exports a missing pick as unavailable, never as undrafted, with the same columns", () => {
+    expect(exportAdpState(1.3)).toBe("numeric");
+    expect(exportAdpState(null)).toBe("unavailable");
+    const exportDocument = document();
+    exportDocument.top250[0] = { ...exportDocument.top250[0], priorYahooAdp: null, adpState: exportAdpState(null) };
+    const csv = serializeDraftRankingCsv(exportDocument);
+    expect(csv.split("\r\n")[0]).toBe(DRAFT_RANKING_CSV_COLUMNS.join(","));
+    expect(csv).toContain("verified,,unavailable,1,");
+    expect(csv).not.toMatch(/undrafted/i);
+  });
+
   it("keeps the approved CSV column order and RFC-compatible escaping", () => {
     const csv = serializeDraftRankingCsv(document());
     const [header, row] = csv.split("\r\n");

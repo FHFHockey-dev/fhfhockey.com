@@ -119,6 +119,14 @@ describe("HomepageDraftRanker", () => {
     expect(screen.getByText("Reviewed")).toBeTruthy();
   });
 
+  it("shows a known pick, and a missing one as Pick unavailable, never undrafted", () => {
+    configureSignedIn();
+    const { container } = render(<HomepageDraftRanker />);
+    expect(container.textContent).toContain("Prior Yahoo ADP: 10.4");
+    expect(container.textContent).toContain("Prior Yahoo ADP: Pick unavailable");
+    expect(container.textContent).not.toMatch(/undrafted/i);
+  });
+
   it("maps explicit player, too-close, and skip actions to bounded outcomes", () => {
     configureSignedIn();
     render(<HomepageDraftRanker />);

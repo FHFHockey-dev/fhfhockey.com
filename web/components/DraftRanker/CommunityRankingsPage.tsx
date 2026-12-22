@@ -101,10 +101,8 @@ function RankingTable({ rows }: { rows: CommunityRankingRow[] }) {
                 <PlayerIdentity row={row} />
               </td>
               <td>
-                {row.previouslyUndrafted ? (
-                  <span className={styles.undrafted}>Previously undrafted</span>
-                ) : (
-                  (row.previousYahooAdp?.toFixed(1) ?? "—")
+                {row.previousYahooAdp?.toFixed(1) ?? (
+                  <span className={styles.noPick}>Pick unavailable</span>
                 )}
               </td>
               <td>

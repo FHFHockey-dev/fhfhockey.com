@@ -4,6 +4,7 @@ import { isCommunityDraftRankingsEnabled } from "./api";
 import type { DraftRankingExportQuery } from "./contracts";
 import {
   DRAFT_RANKING_EXPORT_SCHEMA_VERSION,
+  exportAdpState,
   type DraftRankingExportDocument,
   type DraftRankingExportPlayer,
 } from "./export";
@@ -271,12 +272,7 @@ export async function loadDraftRankingExport(
       identityStatus: identity.lifecycle_status,
       yahooEligibility: yahooKey ? "verified" : "unavailable",
       priorYahooAdp,
-      adpState:
-        priorYahooAdp != null
-          ? "numeric"
-          : yahooKey && yahoo
-            ? "previously_undrafted"
-            : "unavailable",
+      adpState: exportAdpState(priorYahooAdp),
       communityRank: community?.publicRank ?? null,
       communityConfidence: community?.confidence ?? null,
       projectionFptsPerGame:

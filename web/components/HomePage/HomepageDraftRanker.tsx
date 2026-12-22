@@ -67,9 +67,8 @@ function MatchupPlayer({
       <details className={styles.evidence}>
         <summary>View evidence</summary>
         <span>
-          Prior Yahoo ADP: {player.evidence.previouslyUndrafted
-            ? "Previously undrafted"
-            : player.evidence.yahooAdp?.toFixed(1)}
+          Prior Yahoo ADP: {player.evidence.yahooAdp?.toFixed(1) ??
+            "Pick unavailable"}
         </span>
       </details>
     </article>

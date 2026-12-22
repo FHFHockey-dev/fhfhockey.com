@@ -239,7 +239,7 @@ Rank-event summary may be included by option.
 
 Private comparison evidence is excluded by default.
 
-ADP states: Numeric value, previously_undrafted, or unavailable.
+ADP states: Numeric value or unavailable. (previously_undrafted was dropped 2026-12-22, TJ #412: no source states it.)
 
 Defaults: Top 250 only; user may include candidates and watchlist.
 
