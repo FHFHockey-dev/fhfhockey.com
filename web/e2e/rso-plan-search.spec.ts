@@ -61,6 +61,9 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`offers a
   await shot(page, `taken-${width}`);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   expect(reads()).toBe(1);
+  // The two times TJ reads after a release (ACCEPTANCE-CHECK.md): first plan, then the whole search.
+  const [firstPlan, finished] = await page.evaluate(() => ["rso-plan-first", "rso-plan-finished"].map(name => performance.getEntriesByName(name).at(-1)?.duration ?? null));
+  expect(firstPlan).toBeGreaterThan(0); expect(finished).toBeGreaterThan(firstPlan!);
 });
 
 test("a chosen early plan survives a better one arriving", async ({ page }) => {
@@ -83,19 +86,23 @@ test("stops at 15 seconds with the best plan found, and says when the data never
   await page.setViewportSize({ width: 1440, height: 900 });
   const { week } = await open(page, { holdMs: 60_000 });
   await expect(week.getByText("Still searching.")).toBeVisible({ timeout: 60_000 });
-  await expect(week.getByText("Search stopped at 15 seconds. The suggested plan is the best found.")).toBeVisible({ timeout: 16_000 });
+  await expect(week.getByText("Search stopped at 15 seconds, before every better plan was checked. The suggested plan is the best found so far.")).toBeVisible({ timeout: 16_000 });
   await shot(page, "stopped-1440");
 });
 
-test("a slow read stops the search, and searching again uses that same read", async ({ page }) => {
+test("a slow read still shows a first plan when it lands, and searching again uses that same read", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const { week, suggested, openPlan, reads } = await open(page, { readMs: 18_000 });
-  await expect(week.getByText("Your schedule and projections hadn't loaded yet.")).toBeVisible({ timeout: 60_000 });
+  await expect(week.getByText(/^Still loading your schedule and projections/)).toBeVisible({ timeout: 60_000 });
   await shot(page, "slow-read-1440");
-  await page.waitForTimeout(4_000);
-  await week.getByRole("button", { name: "Search again" }).click();
+  // The read lands at 18 seconds: its first plan appears by itself, marked as not fully searched.
+  await expect(week.getByText(/^Search stopped at 15 seconds, before every better plan was checked/)).toBeVisible({ timeout: 10_000 });
   await openPlan();
-  await expect(suggested.getByText(/Pickup (One|Two)/).first()).toBeVisible({ timeout: 10_000 });
+  await expect(suggested.getByText(/Pickup (One|Two)/).first()).toBeVisible();
+  await shot(page, "late-first-plan-1440");
+  await week.getByRole("button", { name: "Search again" }).click();
+  await expect(suggested.getByText("Pickup Two").first()).toBeVisible({ timeout: 10_000 });
+  await expect(suggested.getByText("Pickup One").first()).toBeVisible();
   await expect(week.getByRole("button", { name: "Search again" })).toHaveCount(0);
   expect(reads()).toBe(1);
 });

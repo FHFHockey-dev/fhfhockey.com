@@ -8,11 +8,11 @@ import { useCandidateMetrics } from "./useCandidateMetrics";
 import { useRosterPlanning, useRosterPlanningSession } from "./useRosterPlanning";
 
 class MockWorker {
-  static last: MockWorker;
+  static last: MockWorker; static made = 0;
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onerror: (() => void) | null = null;
   postMessage = vi.fn(); terminate = vi.fn();
-  constructor() { MockWorker.last = this; }
+  constructor() { MockWorker.last = this; MockWorker.made++; }
 }
 const snapshot = { id: "week", context: defaultWorkspace().context } as PlanningSnapshot, intent = defaultWorkspace().intent;
 const chain = (player: string, netGames: number, netPoints: number | null, addsUsed = 1) => ({ netGames, netPoints, addsUsed,
@@ -30,8 +30,14 @@ const open = () => renderHook(({ selected }: { selected: PlanIntent }) => {
   const session = useRosterPlanningSession("scope");
   return { page: useRosterPlanning(snapshot, selected, { session }), fits: useCandidateMetrics(snapshot, selected, [], { session }) };
 }, { initialProps: { selected: intent } });
-beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-22T12:00:00Z")); vi.stubGlobal("Worker", MockWorker); });
+beforeEach(() => { MockWorker.made = 0; vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-22T12:00:00Z")); vi.stubGlobal("Worker", MockWorker); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+it("loads the planning code as the page opens, before there is anything to plan", async () => {
+  renderHook(() => useRosterPlanning(null, intent, { session: useRosterPlanningSession("opening") })); await wait(0);
+  expect(MockWorker.last.postMessage).not.toHaveBeenCalled();
+  expect(MockWorker.made).toBe(1);
+});
 
 it("shows one answer when the full comparison is quick", async () => {
   const { result } = open(); await wait(0);
@@ -101,10 +107,25 @@ it("stops 15 seconds after the request with the best plan found, reads included,
 it("says so when the data itself takes 15 seconds, without a plan it can't support", async () => {
   const { result } = open(); await wait(15_000);
   expect(result.current.page).toMatchObject({ result: null, loading: false, search: { state: "stopped", offer: null } });
-  expect(result.current.page.error).toContain("hadn't loaded yet");
+  expect(result.current.page.error).toContain("A first plan shows as soon as they arrive");
   expect(result.current.page.search!.timing).toEqual({ firstMs: null, finishedMs: 15_000 });
-  await wait(60_000);
-  expect(jobs()).toHaveLength(1);
+  // The data lands at 31 seconds: its first legal plan is shown, marked stopped, and nothing more is searched.
+  await wait(16_000); expect(jobs()).toHaveLength(1); expect(cancelled()).toEqual([]);
+  await first(1);
+  expect(result.current.page).toMatchObject({ result: EARLY, error: null, loading: false, metricsPending: false, search: { state: "stopped", early: true, offer: null, timing: { firstMs: 31_000, finishedMs: 15_000 } } });
+  expect(cancelled()).toEqual([1]);
+  await planned(1); await done(1);
+  expect(result.current.page).toMatchObject({ result: EARLY, metrics: undefined });
+});
+
+it("drops the late search when the manager searches again first", async () => {
+  const { result } = open(); await wait(16_000);
+  await act(async () => result.current.page.searchAgain!());
+  expect(cancelled()).toEqual([1]);
+  await first(1); expect(result.current.page).toMatchObject({ result: null, loading: true });
+  await say(1, { cancelled: true });
+  const next = jobs()[1].requestId; await first(next); await planned(next); await done(next);
+  expect(result.current.page).toMatchObject({ result: BETTER, search: { state: "found" } });
 });
 
 it("marks a search the worker had to cut short as stopped", async () => {
@@ -151,14 +172,14 @@ it("reads plainly in the status strip", () => {
   rerender(<PlanSearchStatus {...base} search={{ state: "searching", early: true, offer: null, timing }} />);
   expect(strip()).toBe("Still searching. The suggested plan already works, but a better one may turn up.");
   rerender(<PlanSearchStatus {...base} hasSelectedPlan search={{ state: "stopped", early: true, offer: { games: 2, points: 3.04, adds: 1 }, timing }} />);
-  expect(strip()).toBe("Better plan found: +2 active games, +3 projected points, 1 more add. Your chosen plan won't change. Show better planSearch stopped at 15 seconds. This is the best plan found. Search again");
+  expect(strip()).toBe("Better plan found: +2 active games, +3 projected points, 1 more add. Your chosen plan won't change. Show better planSearch stopped at 15 seconds, before every better plan was checked. The better plan above is the best found. Search again");
   screen.getByRole("button", { name: "Show better plan" }).click(); screen.getByRole("button", { name: "Search again" }).click();
   expect([take, again].map(spy => spy.mock.calls.length)).toEqual([1, 1]);
   const stopped = { state: "stopped" as const, early: false, offer: null, timing };
   rerender(<PlanSearchStatus {...base} hasPlan={false} search={stopped} />);
-  expect(strip()).toBe("Search stopped at 15 seconds. No plan beat holding your roster. Search again");
+  expect(strip()).toBe("Search stopped at 15 seconds, before every better plan was checked. None of the plans checked beats holding your roster. Search again");
   rerender(<PlanSearchStatus {...base} loaded={false} hasPlan={false} search={stopped} />);
-  expect(strip()).toBe("Search stopped at 15 seconds. Your schedule and projections hadn't loaded yet. Search again");
+  expect(strip()).toBe("Still loading your schedule and projections, which is taking longer than 15 seconds. A first plan shows as soon as they arrive. Search again");
   rerender(<PlanSearchStatus {...base} search={{ state: "found", early: false, offer: null, timing }} />);
   expect(strip()).toBe("");
   expect(offerText({ games: -1, points: 4, adds: 0 }, "points")).toBe("+4 projected points, 1 fewer active game");

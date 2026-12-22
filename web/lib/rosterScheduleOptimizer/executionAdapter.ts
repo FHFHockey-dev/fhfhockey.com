@@ -12,6 +12,8 @@ import { cachedYahooPlayer, yahooEligibilityCycle } from "./yahooEligibility";
 
 /** The part of the time left that comparing plans may use; the rest is Best Fit's. */
 const PLAN_SHARE = .7;
+/** The least the first stage may use, so the 15-second stop never costs the manager the first plan. */
+const FIRST_ANSWER_MS = 3_000;
 
 export type PlanBoundary = "lock" | "day";
 /** When a plan made at the snapshot's as-of stops being usable, whatever evidence it has (TJ #309): the next puck drop,
@@ -114,7 +116,8 @@ function planningRun(intent: PlanIntent, options: CurrentPlanningOptions, candid
     const boundary = options.manualScheduleOnly ? null : planBoundaryAfter(input);
     const planOf = (current: PlanningSnapshot): PlanningResult => {
       if (before && search.stage === "done") return before.result;
-      const left = timeLeft();
+      // Data that arrives late still gets its first legal plan: that stage always has a moment, whatever the clock says.
+      const left = stage === "first" ? Math.max(FIRST_ANSWER_MS, timeLeft()) : timeLeft();
       if (before && left < 1) { stopped = true; return before.result; }
       const result = planRoster(current, intent, { firstAnswer: stage === "first", ...(left === Infinity ? {} : { timeBudgetMs: left * PLAN_SHARE }) });
       if (!(result.streaming as StreamingPlanWithAlternatives | undefined)?.stopped) return result;

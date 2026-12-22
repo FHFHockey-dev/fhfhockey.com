@@ -8,7 +8,7 @@ export const PLAN_SEARCH_LIMIT_MS = 15_000;
 export const PLAN_SEARCH_DELIVERY_MS = 1_000;
 /** An early plan is drawn only when the full comparison takes longer than this after it, so a quick search shows one answer. */
 export const EARLY_PLAN_GRACE_MS = 1_000;
-export const SEARCH_STOPPED_BEFORE_DATA = "RSO stopped after 15 seconds because your schedule and projections hadn't loaded yet. Search again to keep waiting for them.";
+export const SEARCH_STOPPED_BEFORE_DATA = "Your schedule and projections are taking longer than 15 seconds. A first plan shows as soon as they arrive.";
 
 /** The better plan minus the plan on screen. */
 export type PlanOffer = { games: number; points: number | null; adds: number };

@@ -1667,7 +1667,7 @@ test("planning worker measures the full typical workload and cancels superseded 
     const receipt = (window as any).__planningPerformance = { workers: [] as any[], edits: [] as any[], holdRevision: null as number | null, held: false, ticks: 0, maxGapMs: 0 };
     let previous = performance.now();
     setInterval(() => { const now = performance.now(); receipt.ticks++; receipt.maxGapMs = Math.max(receipt.maxGapMs, now - previous); previous = now; }, 10);
-    const NativeWorker = window.Worker;
+    const NativeWorker = window.Worker, heldEvents: MessageEvent[] = [];
     window.Worker = class extends NativeWorker {
       record: any;
       constructor(url: string | URL, options?: WorkerOptions) {
@@ -1687,9 +1687,10 @@ test("planning worker measures the full typical workload and cancels superseded 
       set onmessage(handler: Worker["onmessage"]) {
         super.onmessage = event => {
           const job = this.record.jobs.find((row: any) => row.requestId === event.data.requestId);
-          if (receipt.holdRevision !== null && job?.revision === receipt.holdRevision && event.data.result) {
-            receipt.held = true;
-            (window as any).__releasePlanning = () => { receipt.holdRevision = null; handler?.call(this, event); };
+          if (receipt.holdRevision !== null && job?.revision === receipt.holdRevision) {
+            // Everything the held job says waits: each answer, and that it was cancelled between two of them.
+            receipt.held = true; heldEvents.push(event);
+            (window as any).__releasePlanning = () => { receipt.holdRevision = null; for (const waiting of heldEvents.splice(0)) handler?.call(this, waiting); };
           } else handler?.call(this, event);
         };
       }

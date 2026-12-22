@@ -73,9 +73,11 @@ it("stops between stages when the request is superseded", async () => {
 });
 
 it("counts the time already spent, and calls what it has the best found instead of finished", async () => {
-  const stages: RosterPlanningExecution[] = [], done = await run(setup(), planningMonotonicNow() - 14_000, stage => stages.push(stage));
+  const stages: RosterPlanningExecution[] = [], done = await run(setup(), planningMonotonicNow() - 40_000, stage => stages.push(stage));
   expect(done).toMatchObject({ stage: "done", stopped: true, metrics: undefined });
   expect(done.result.baseline.legal).toBe(true);
+  // The first plan always gets through, however late its data came.
+  expect(done.result.streaming!.chains[0]).toMatchObject({ spots: 1, netPoints: 1 });
   expect((done.result.streaming as { bestFound?: boolean }).bestFound).toBe(true);
   expect(done.result.search.complete).toBe(false);
 });

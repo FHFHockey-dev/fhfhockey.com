@@ -24,6 +24,7 @@ export default function PlanSearchStatus({ search, goal, loaded, hasPlan, hasSel
   return <div className={styles.status} role="status" data-empty={!search || !waiting && !stopped && !search.offer || undefined}>
     {waiting && <p>{hasPlan ? "Still searching. The suggested plan already works, but a better one may turn up." : "Still searching. No plan beats holding your roster so far."}</p>}
     {search?.offer && <p><strong>Better plan found:</strong> {offerText(search.offer, goal)}.{hasSelectedPlan && " Your chosen plan won't change."} <button type="button" onClick={takeOffer}>Show better plan</button></p>}
-    {stopped && <p>Search stopped at 15 seconds.{search.offer ? " This is the best plan found." : !loaded ? " Your schedule and projections hadn't loaded yet." : hasPlan ? " The suggested plan is the best found." : " No plan beat holding your roster."} <button type="button" onClick={searchAgain}>Search again</button></p>}
+    {stopped && <p>{!loaded ? "Still loading your schedule and projections, which is taking longer than 15 seconds. A first plan shows as soon as they arrive."
+      : `Search stopped at 15 seconds, before every better plan was checked. ${search.offer ? "The better plan above is the best found." : hasPlan ? "The suggested plan is the best found so far." : "None of the plans checked beats holding your roster."}`} <button type="button" onClick={searchAgain}>Search again</button></p>}
   </div>;
 }
