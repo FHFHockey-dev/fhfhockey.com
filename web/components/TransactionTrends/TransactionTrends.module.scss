@@ -217,6 +217,24 @@
   min-width: 0;
 }
 
+// The message and the space it holds share one cell.
+.tablesFrame {
+  display: grid;
+  min-width: 0;
+
+  > * {
+    grid-area: 1 / 1;
+  }
+}
+
+.heldStatus {
+  align-self: start;
+}
+
+.heldSpace {
+  visibility: hidden;
+}
+
 .panel {
   min-width: 0;
   padding: 10px 12px 9px;
@@ -352,6 +370,18 @@
   height: 22px;
   border-radius: 50%;
   background: rgba(v.$color-white, 0.1);
+}
+
+// Static placeholders: one quiet bar per row, no shimmer.
+.loadingBar {
+  width: min(120px, 60%);
+  height: 8px;
+  border-radius: v.$radius-xs;
+  background: rgba(v.$color-white, 0.07);
+}
+
+.dataTable tbody .loadingRow:hover {
+  background: none;
 }
 
 .playerCopy {

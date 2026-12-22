@@ -91,6 +91,7 @@ function TrendPanel({
   sourceDate,
   offset,
   isMobileActive,
+  loading = false,
 }: {
   direction: TrendDirection;
   players: TrendPlayer[];
@@ -99,6 +100,8 @@ function TrendPanel({
   sourceDate?: string | null;
   offset: number;
   isMobileActive: boolean;
+  /** Holds a full page of empty rows, so arriving rows do not push the page down. */
+  loading?: boolean;
 }) {
   const isRise = direction === "risers";
   const isAdp = metric === "adp";
@@ -114,7 +117,7 @@ function TrendPanel({
       } ${isMobileActive ? styles.isMobileActive : ""}`}
       aria-labelledby={`${direction}-heading`}
     >
-      <h3 id={`${direction}-heading`} className={styles.tableTitle} tabIndex={-1}>
+      <h3 id={loading ? undefined : `${direction}-heading`} className={styles.tableTitle} tabIndex={-1}>
         {title} (Δ {windowDays}D)
       </h3>
       <table className={styles.dataTable} aria-label={title}>
@@ -141,6 +144,25 @@ function TrendPanel({
           </tr>
         </thead>
         <tbody>
+          {loading
+            ? Array.from({ length: PAGE_SIZE }, (_, index) => (
+                <tr key={index} className={styles.loadingRow}>
+                  <th scope="row" className={styles.rankCell} />
+                  <td className={styles.playerCell}>
+                    <div className={styles.playerIdentity}>
+                      <span className={`${styles.headshot} ${styles.headshotFallback}`} />
+                      <span className={styles.loadingBar} />
+                    </div>
+                  </td>
+                  <td className={styles.metadataCell} />
+                  <td className={styles.ownCell} />
+                  <td className={styles.sparkCell}>
+                    <span className={styles.sparkline} />
+                  </td>
+                  <td className={styles.deltaCell} />
+                </tr>
+              ))
+            : null}
           {players.map((player, index) => {
             const playerId = player.playerId;
             const hasNhlProfile =
@@ -402,6 +424,14 @@ export default function TransactionTrends({
   const supportingCopy = `${isAdp ? "Average draft pick" : "Ownership"} movement for a ${windowDays}-day target window.`;
   const sourceDate = Date.parse(data?.sourceDate ?? "");
   const showData = Boolean(data) && modulePresentation.state !== "empty";
+  // Once rows have been read here, a failed or empty answer keeps their space and
+  // shows its message in it. Before that, the space is released with no gap.
+  const [hadRows, setHadRows] = useState(false);
+  useEffect(() => {
+    if (showData) setHadRows(true);
+  }, [showData]);
+  const held = hadRows && !loading && !showData;
+  const showTables = loading || showData || held;
   const totalRisers = data?.totalRisers ?? data?.risers.length ?? 0;
   const totalFallers = data?.totalFallers ?? data?.fallers.length ?? 0;
   const hasNextPage = Math.max(totalRisers, totalFallers) > offset + PAGE_SIZE;
@@ -424,6 +454,7 @@ export default function TransactionTrends({
           </div>
           <p className={styles.subtitle}>
             {supportingCopy}
+            {loading ? <span role="status">{` ${modulePresentation.message}`}</span> : null}
             {Number.isFinite(sourceDate) ? (
               <>
                 {" Yahoo! data as of "}
@@ -534,6 +565,8 @@ export default function TransactionTrends({
       </div>
 
       {modulePresentation.panelState &&
+      !loading &&
+      !held &&
       modulePresentation.state !== "stale" ? (
         <PanelStatus
           state={modulePresentation.panelState}
@@ -542,7 +575,7 @@ export default function TransactionTrends({
         />
       ) : null}
 
-      {showData && data ? (
+      {showTables ? (
         <>
           <div
             className={styles.mobileDirectionNav}
@@ -569,30 +602,44 @@ export default function TransactionTrends({
             </button>
           </div>
 
-          <div className={styles.tablesWrapper}>
-            <TrendPanel
-              direction="risers"
-              players={data.risers}
-              metric={metric}
-              windowDays={data.windowDays}
-              sourceDate={data.sourceDate}
-              offset={offset}
-              isMobileActive={activeTable === "risers"}
-            />
-            <TrendPanel
-              direction="fallers"
-              players={data.fallers}
-              metric={metric}
-              windowDays={data.windowDays}
-              sourceDate={data.sourceDate}
-              offset={offset}
-              isMobileActive={activeTable === "fallers"}
-            />
+          <div className={styles.tablesFrame}>
+            {held ? (
+              <PanelStatus
+                state={modulePresentation.panelState ?? "empty"}
+                message={modulePresentation.message ?? ""}
+                className={`${styles.statusPanel} ${styles.heldStatus}`}
+              />
+            ) : null}
+            <div
+              className={`${styles.tablesWrapper} ${held ? styles.heldSpace : ""}`}
+              aria-hidden={loading || held || undefined}
+            >
+              <TrendPanel
+                direction="risers"
+                loading={loading || held}
+                players={data?.risers ?? []}
+                metric={metric}
+                windowDays={data?.windowDays ?? windowDays}
+                sourceDate={data?.sourceDate}
+                offset={offset}
+                isMobileActive={activeTable === "risers"}
+              />
+              <TrendPanel
+                direction="fallers"
+                loading={loading || held}
+                players={data?.fallers ?? []}
+                metric={metric}
+                windowDays={data?.windowDays ?? windowDays}
+                sourceDate={data?.sourceDate}
+                offset={offset}
+                isMobileActive={activeTable === "fallers"}
+              />
+            </div>
           </div>
         </>
       ) : null}
 
-      {showData || offset > 0 ? (
+      {showTables || offset > 0 ? (
         <footer className={styles.footer}>
           <div className={styles.footerCopy}>
             <div className={styles.pagerInfo}>
@@ -606,7 +653,7 @@ export default function TransactionTrends({
                 </>
               ) : null}
             </div>
-            {showData ? (
+            {showTables ? (
               <p className={styles.footNote}>
                 {isAdp
                   ? "Δ is the relative change in average draft pick. Lower average picks rank as risers."

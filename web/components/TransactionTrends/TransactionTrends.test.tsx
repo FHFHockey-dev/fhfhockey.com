@@ -130,6 +130,40 @@ const renderOwnershipTrends = () =>
   render(<TransactionTrends defaultMetric="ownership" />);
 
 describe("TransactionTrends", () => {
+  it("holds ten rows per table while loading and none once the answer is empty", async () => {
+    vi.stubGlobal("fetch", mockResponse(makeResponse(0)));
+    const { container } = renderOwnershipTrends();
+    expect(screen.getByRole("status").textContent).toContain("Loading ownership movement...");
+    const tables = container.querySelectorAll("table");
+    expect([...tables].map((table) => table.tBodies[0].rows.length)).toEqual([10, 10]);
+    // Placeholders are for the eye only.
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(container.querySelector("tbody")!.textContent).toBe("");
+    await screen.findByText("No ownership movement is available right now.");
+    expect(container.querySelector("table")).toBeNull();
+  });
+
+  it.each([
+    ["empty", () => ({ ok: true, status: 200, text: async () => JSON.stringify({ ...makeResponse(0), pos: "G" }) }),
+      "No ownership movement is available right now."],
+    ["failed", () => ({ ok: false, status: 503, text: async () => "" }),
+      "Transaction trend data is temporarily unavailable."],
+  ])("keeps the space, with its message, when a filter comes back %s after rows were shown", async (_, answer, message) => {
+    const rows = mockResponse(makeResponse());
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) =>
+      String(input).includes("pos=G") ? Promise.resolve(answer()) : rows(input)));
+    const { container } = renderOwnershipTrends();
+    await screen.findByRole("table", { name: "Top Risers" });
+    fireEvent.click(screen.getByRole("button", { name: "G" }));
+    expect(await screen.findAllByText(message)).toHaveLength(1);
+    expect(screen.queryByRole("table")).toBeNull();
+    expect([...container.querySelectorAll("table")].map((table) => table.tBodies[0].rows.length)).toEqual([10, 10]);
+
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    await screen.findByRole("table", { name: "Top Risers" });
+    expect(screen.queryByText(message)).toBeNull();
+  });
+
   it("shares the initial request through StrictMode remounts", async () => {
     const fetchMock = mockResponse(makeResponse());
     vi.stubGlobal("fetch", fetchMock);
