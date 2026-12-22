@@ -140,6 +140,7 @@
 .controlsSection {
   @include panel.panel-shell($padding: v.$space-md, $variant: soft, $overflow: visible);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   align-content: start;
   gap: v.$space-md;
@@ -171,6 +172,7 @@
 
 .timeframePanel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: v.$space-md;
   align-content: start;
   min-height: 100%;
@@ -218,6 +220,7 @@
 
 .filtersPanel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   gap: v.$space-md;
   min-height: 100%;
@@ -523,13 +526,27 @@
     min-height: auto;
   }
 
+  .segment {
+    flex: 0 0 auto;
+  }
+
   .rangeSelectContainer {
     flex-direction: column;
     align-items: stretch;
   }
 
+  // The desktop flex-basis is a width; stacked in a column it became a 16rem row height.
   .dropdownGroup {
+    flex: 0 0 auto;
     width: 100%;
+  }
+
+  .customSelect {
+    min-width: 0;
+  }
+
+  .checkboxContainer {
+    grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr));
   }
 
   .buttonPrimary {
