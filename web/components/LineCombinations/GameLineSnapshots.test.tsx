@@ -96,6 +96,19 @@ describe("game Lines presentation", () => {
     expect(entryPanel().textContent).not.toContain("Allen");
     expect(updatesPanel().textContent).not.toContain("Allen");
   });
+  it("never calls a report pregame when it reached us after the start, and shows both times", () => {
+    const start = Date.parse(fixtureGame.actualStart ?? fixtureGame.scheduledStart!), at = (minutes: number) => new Date(start + minutes * 60_000).toISOString();
+    const report = (id: string, received: number, more = {}) => { const base = fixtureClaim(id); return { ...base, time: { ...base.time, originalPublishedAt: at(-10), effectiveAt: at(-10), ingestedAt: at(received), interpretedAt: at(received + 1) }, ...more }; };
+    const unbound = { gameId: null, binding: { status: "unresolved" as const, evidence: ["no_game_binding_evidence"], resolverVersion: "fixture:1", scheduleIdentity: null } };
+    const data = fixtureResponse(0);
+    data.teams[0]!.observations = [report("in-time", -8), report("late", 4), report("late-unmatched", 4, unbound), report("at-start", 0)] as never;
+    render(<GameLineSnapshots data={data} />);
+    const row = (index: number) => within(updatesPanel()).getAllByRole("group", { name: /^Lineup report/ })[index]!.closest("li")!.textContent!;
+    const shown = [0, 1, 2, 3].map(row);
+    expect(shown.filter((text) => text.includes("Before the game"))).toHaveLength(1);
+    expect(shown.filter((text) => text.includes("Reached us after the start time"))).toHaveLength(3);
+    for (const text of shown) expect(text).toContain("Received");
+  });
   it("shows applicability, phase and plain-language review separately for mixed IGA and PP claims in one capture", () => {
     const data = fixtureResponse(0);
     const iga = fixtureClaim("iga", { kind: "iga", phase: "in_game", unit: null, text: "Mixed source evidence" });

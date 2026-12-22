@@ -253,11 +253,18 @@ function Entry({ team, games, entryView }: { team: GameTeamLines; games: LineGam
 const KIND_COPY: Record<LineClaim["kind"], string> = { entry: "Lineup report", iga: "In-game change", pp: "Power play", entry_correction: "Lineup correction", retraction: "Retraction" };
 const RELATION_COPY: Record<string, string> = { continuity: "Together", substitution: "Substitution", swap: "Swap", alternatives: "Alternating" };
 
+/** A pregame post counts as pregame only if it also reached us before the start. */
+function pregameCopy(claim: LineClaim, game: LineGame | undefined): string {
+  const start = Date.parse(game?.actualStart ?? game?.scheduledStart ?? ""), received = Date.parse(claim.time.ingestedAt);
+  if (!Number.isFinite(received)) return "Timing unclear";
+  return received >= start && !(Date.parse(claim.time.originalPublishedAt ?? "") >= start) ? "Reached us after the start time" : "Before the game";
+}
+
 function ClaimRow({ claim, games, selectedGameId }: { claim: LineClaim; games: LineGame[]; selectedGameId: number | null }) {
   const unit = claim.unit;
   const subject = unit ? unitLabel(unit) : claim.relationship ? RELATION_COPY[claim.relationship.kind] ?? "Line note" : "Line note";
-  const phase = claim.phase === "pregame" ? "Before the game" : claim.phase === "in_game" ? "During the game" : "Timing unclear";
   const game = claim.binding.status === "bound" ? games.find((candidate) => candidate.id === claim.gameId) : null;
+  const phase = claim.phase === "pregame" ? pregameCopy(claim, game ?? games.find((candidate) => candidate.id === selectedGameId)) : claim.phase === "in_game" ? "During the game" : "Timing unclear";
   const applies = claim.binding.status !== "bound" ? "Game not identified"
     : claim.gameId === selectedGameId || !game ? "This game" : `Applies to ${gameLabel(game)}`;
   const observed = claim.binding.status === "bound" && claim.phase === "in_game" && !claim.reviewReasons.length && claim.accepted;
