@@ -137,7 +137,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   const focusGain = !!focus && focusRow?.delta != null && focusRow.delta * (focus.direction === "higher" ? 1 : -1) > 1e-9;
   const focusReason = !plan || !focus ? null : focusRow?.delta == null ? `Change for ${focusLabel} isn't known yet`
     : `${focusGain ? "" : "No gain: "}${categoryFormatter(focusRow, short).delta(focusRow.delta)} for ${focusLabel}${plan.netAGP === null ? "; change in starts unknown"
-      : plan.netAGP < 0 ? `. Costs you ${number1(-plan.netAGP)} start${plan.netAGP === -1 ? "" : "s"}` : plan.netAGP > 0 ? `, and adds ${number1(plan.netAGP)} start${plan.netAGP === 1 ? "" : "s"}` : ", same number of starts"}`;
+      : plan.netAGP < 0 ? `. Costs you ${number1(-plan.netAGP)} start${plan.netAGP === -1 ? "" : "s"}` : plan.netAGP > 0 ? `, and adds ${number1(plan.netAGP)} start${plan.netAGP === 1 ? "" : "s"}` : ", same number of starts"}${plan.uncountedPlayerIds?.length && plan.netAGP !== null ? " (partial)" : ""}`;
   const inWeekPlan = plan && weekPlan?.length ? weekPlan.some(step => step.type === "add" && step.playerId === player.id) : null;
   const effective = plan && injuryDisplay(player) !== "out" ? effectiveText(plan, player, snapshot) : null;
   // An Out player's swap is never the recommendation, in points or categories (TJ, 2026-11-16).

@@ -388,6 +388,10 @@ describe("a swap ranked for the manager's category (TJ #344)", () => {
     expect(screen.getByText("+14 for SOG. Costs you 1 start")).toBeTruthy();
     expect(screen.getByText(/^HIT -2/)).toBeTruthy();
   });
+  it("marks the start count partial when a rostered player's team isn't confirmed", () => {
+    render_({ netAGP: -1, categoryBreakdown: shots, uncountedPlayerIds: ["drop"] });
+    expect(screen.getByText("+14 for SOG. Costs you 1 start (partial)")).toBeTruthy();
+  });
   it("keeps today's rule when no category is chosen", () => {
     const button = render_({ netAGP: -1, categoryBreakdown: shots }, null);
     expect([button.disabled, button.textContent]).toEqual([true, "Use this swap"]);
