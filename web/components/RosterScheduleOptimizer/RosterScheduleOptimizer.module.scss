@@ -1781,6 +1781,9 @@ details.alternative .candidateRow button { width: auto; }
   .panels { grid-template-columns: minmax(300px, 1fr) minmax(0, 2.3fr) minmax(300px, 1fr); }
   // The comparison keeps its full text; the row makes room for it instead of letting Optimize cover it.
   .itineraryPanel .panelHead > .comparison { flex-shrink: 0; }
+  // Narrower figures and a small "partial" keep a week's totals clear of Optimize at 1280 px, with the header still one row.
+  .itineraryPanel .panelHead > .comparison b { font-family: v.$font-family-primary; font-variant-numeric: tabular-nums; }
+  .itineraryPanel .panelHead > .comparison .comparisonPartial { color: s.$ink-muted; font-size: s.$text-micro; font-weight: v.$font-weight-regular; line-height: 1; }
 }
 // Too narrow for one line: the title sits over the Points / Starts toggle, which keeps the header its usual height.
 @media (min-width: 1280px) and (max-width: 1679px) {

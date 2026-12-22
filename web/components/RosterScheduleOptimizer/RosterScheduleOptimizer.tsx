@@ -2054,9 +2054,9 @@ function projectedTotal(plan: PlanEvaluation | undefined): string {
   return known && known.knownValue !== 0 ? number(known.knownValue) : "—";
 }
 /** The goal comparison's points: the full total, the known part marked partial, or a dash when nothing is known (TJ #331). */
-function comparisonPoints(plan: PlanEvaluation, without: string | null): string {
+function comparisonPoints(plan: PlanEvaluation, without: string | null) {
   const total = projectedTotal(plan);
-  return `${total} pts${total !== "—" && incompleteTotalDetail(plan, without) ? " partial" : ""}`;
+  return <>{total} pts{total !== "—" && incompleteTotalDetail(plan, without) && <small className={styles.comparisonPartial}> partial</small>}</>;
 }
 /** `without` names a scored stat nothing projects; it applies to every total. */
 function incompleteTotalDetail(plan: PlanEvaluation | undefined, without: string | null = null): string | null {
