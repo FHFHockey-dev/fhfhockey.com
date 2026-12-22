@@ -71,3 +71,58 @@ describe("bulk migration push", () => {
     expect(found).toEqual([]);
   });
 });
+
+// Numbers other work has claimed. A file may use one only under the name given here.
+// Two unrelated files shared 20261211120000, and two nearly shared 20261222150000.
+const RESERVED: Record<string, string> = {
+  "20261222100000": "rolling_catchup_change_capture",
+  "20261222110000": "rolling_catchup_queue",
+  "20261222160000": "x_timeline_watchdog_one_hour_rule",
+  "20261223100000": "cron_report_watchdog",
+  "20261223110000": "cron_report_slot_new_york",
+};
+
+export function migrationNumberProblems(names: string[]) {
+  const problems: string[] = [];
+  const seen = new Map<string, string>();
+  for (const name of names) {
+    const match = /^(\d{14})_([a-z0-9_]+)\.sql$/.exec(name);
+    if (!match) {
+      problems.push(`${name}: not <14 digits>_<name>.sql`);
+      continue;
+    }
+    const [, version, label] = match;
+    const other = seen.get(version);
+    if (other) problems.push(`${version}: used by ${other} and ${name}`);
+    seen.set(version, name);
+    if (RESERVED[version] && RESERVED[version] !== label)
+      problems.push(`${version}: reserved for ${RESERVED[version]}, used by ${name}`);
+  }
+  return problems;
+}
+
+describe("migration numbers", () => {
+  it("catches a shared number, a taken reservation and a malformed name", () => {
+    expect(
+      migrationNumberProblems([
+        "20261211120000_a.sql",
+        "20261211120000_b.sql",
+        "20261223100000_something_else.sql",
+        "2026_short.sql",
+      ]),
+    ).toEqual([
+      "20261211120000: used by 20261211120000_a.sql and 20261211120000_b.sql",
+      "20261223100000: reserved for cron_report_watchdog, used by 20261223100000_something_else.sql",
+      "2026_short.sql: not <14 digits>_<name>.sql",
+    ]);
+    expect(migrationNumberProblems(["20261223100000_cron_report_watchdog.sql"])).toEqual([]);
+  });
+
+  it("are unique, and never reuse a retired file's number", () => {
+    const sql = (dir: string) =>
+      readdirSync(path.join(repoRoot, "supabase", dir)).filter((name) => name.endsWith(".sql"));
+    const active = sql("migrations");
+    expect(active.length).toBeGreaterThan(200);
+    expect(migrationNumberProblems([...active, ...sql("migration-archive/retired-20261222")])).toEqual([]);
+  });
+});
