@@ -261,6 +261,27 @@ export default function TeamStatsPage({
   );
 }
 
+/** Teams for the dropdown, sorted by abbreviation; empty when they can't be read. Never rejects. */
+async function loadDropdownTeams() {
+  try {
+    const allTeams = await getTeams();
+    const teams = allTeams.map((team) => ({
+      team_id: team.id,
+      name: team.name,
+      abbreviation:
+        team.abbreviation?.trim() ||
+        getTeamAbbreviationById(team.id) ||
+        team.name
+    }));
+    return teams.sort((a, b) =>
+      (a?.abbreviation ?? "").localeCompare(b?.abbreviation ?? "")
+    );
+  } catch (error) {
+    console.error("Error fetching teams:", error);
+    return [];
+  }
+}
+
 export async function getServerSideProps(context: GetServerSidePropsContext) {
   const { teamAbbreviation } = context.query;
   if (!teamAbbreviation || Array.isArray(teamAbbreviation)) {
@@ -272,6 +293,8 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
   const canonicalTeamAbbreviation = teamAbbreviation as keyof typeof teamsInfo;
   const teamInfo = teamsInfo[canonicalTeamAbbreviation];
   const teamIdNum = teamInfo.id;
+  // Neither read needs the other. A team with no summaries is a 404 without waiting for the list.
+  const dropdownTeams = loadDropdownTeams();
   const { data } = await supabase
     .from("team_summary_years")
     .select("*")
@@ -282,33 +305,12 @@ export async function getServerSideProps(context: GetServerSidePropsContext) {
     return { notFound: true };
   }
 
-  // Get teams for the dropdown
-  let teams: { team_id: number; name: string; abbreviation: string }[] = [];
-  try {
-    const allTeams = await getTeams();
-    teams = allTeams.map((team) => ({
-      team_id: team.id,
-      name: team.name,
-      abbreviation:
-        team.abbreviation?.trim() ||
-        getTeamAbbreviationById(team.id) ||
-        team.name
-    }));
-    // Sort alphabetically by abbreviation
-    teams.sort((a, b) =>
-      (a?.abbreviation ?? "").localeCompare(b?.abbreviation ?? "")
-    );
-  } catch (error) {
-    console.error("Error fetching teams:", error);
-    // Continue without teams data if there's an error
-  }
-
   return {
     props: {
       teamName: data[0].team_full_name,
       summaries: data,
       teamAbbreviation: canonicalTeamAbbreviation,
-      teams,
+      teams: await dropdownTeams,
       teamColors: teamInfo
         ? {
             primary: teamInfo.primaryColor,

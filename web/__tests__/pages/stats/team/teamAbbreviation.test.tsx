@@ -30,7 +30,8 @@ vi.mock("components/LineCombinations/LineCombinationsGrid", () => ({
 }));
 vi.mock("components/TeamDropdown", () => ({ default: () => null }));
 vi.mock("components/SurfaceWorkflowLinks", () => ({ default: () => null }));
-vi.mock("lib/NHL/server", () => ({ getTeams: vi.fn() }));
+const { getTeamsMock } = vi.hoisted(() => ({ getTeamsMock: vi.fn() }));
+vi.mock("lib/NHL/server", () => ({ getTeams: getTeamsMock }));
 
 import TeamStatsPage, {
   formatOrdinal,
@@ -75,6 +76,88 @@ describe("TeamStatsPage", () => {
 
     expect(result).toEqual({ notFound: true });
     expect(fromMock).not.toHaveBeenCalled();
+  });
+
+  describe("getServerSideProps", () => {
+    const summary = { season_id: 20262027, team_id: 22, team_full_name: "Edmonton Oilers" };
+    const load = (teamAbbreviation = "EDM") => getServerSideProps({ query: { teamAbbreviation } } as any) as Promise<any>;
+    const answerSummaries = (answer: Promise<unknown>) => {
+      const started = vi.fn();
+      fromMock.mockImplementation(() => {
+        const chain = emptyQuery();
+        // Supabase sends a query only when something waits on it.
+        chain.then = (resolve: any, reject: any) => { started(); return answer.then(resolve, reject); };
+        return chain;
+      });
+      return started;
+    };
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    beforeEach(() => {
+      getTeamsMock.mockReset().mockResolvedValue([
+        { id: 10, name: "Toronto Maple Leafs", abbreviation: "TOR" },
+        { id: 22, name: "Edmonton Oilers", abbreviation: " EDM " },
+        { id: 6, name: "Boston Bruins", abbreviation: null },
+      ]);
+    });
+
+    it("starts the season summaries and the team list together", async () => {
+      let answer!: (value: unknown) => void;
+      const started = answerSummaries(new Promise((resolve) => { answer = resolve; }));
+      const result = load();
+      await flush();
+      expect(started).toHaveBeenCalledTimes(1);
+      expect(getTeamsMock).toHaveBeenCalledTimes(1);
+      answer({ data: [summary], error: null });
+      expect((await result).props.summaries).toEqual([summary]);
+    });
+
+    it("returns the same props as before", async () => {
+      answerSummaries(Promise.resolve({ data: [summary], error: null }));
+      const { props } = await load();
+      expect(Object.keys(props)).toEqual(["teamName", "summaries", "teamAbbreviation", "teams", "teamColors"]);
+      expect(props).toMatchObject({ teamName: "Edmonton Oilers", teamAbbreviation: "EDM", summaries: [summary] });
+      expect(props.teams).toEqual([
+        { team_id: 6, name: "Boston Bruins", abbreviation: "BOS" },
+        { team_id: 22, name: "Edmonton Oilers", abbreviation: "EDM" },
+        { team_id: 10, name: "Toronto Maple Leafs", abbreviation: "TOR" },
+      ]);
+      expect(props.teamColors).toEqual(expect.objectContaining({ primary: expect.any(String), alt: expect.any(String) }));
+    });
+
+    it.each([[[]], [null]])("is a 404 with no summaries (%j), without waiting for the team list", async (data) => {
+      answerSummaries(Promise.resolve({ data, error: null }));
+      getTeamsMock.mockReturnValue(new Promise(() => {}));
+      expect(await load()).toEqual({ notFound: true });
+    });
+
+    it("still renders with an empty team list when that read fails", async () => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      answerSummaries(Promise.resolve({ data: [summary], error: null }));
+      getTeamsMock.mockRejectedValue(new Error("teams down"));
+      expect((await load()).props).toMatchObject({ teamName: "Edmonton Oilers", teams: [] });
+      expect(log).toHaveBeenCalled();
+      log.mockRestore();
+    });
+
+    it("fails as before, with no stray rejection, when both reads fail", async () => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      const stray = vi.fn();
+      process.on("unhandledRejection", stray);
+      answerSummaries(Promise.reject(new Error("summaries down")));
+      getTeamsMock.mockRejectedValue(new Error("teams down"));
+      await expect(load()).rejects.toThrow("summaries down");
+      await flush();
+      expect(stray).not.toHaveBeenCalled();
+      process.off("unhandledRejection", stray);
+      log.mockRestore();
+    });
+
+    it("reads nothing for an unknown team", async () => {
+      expect(await load("ZZZ")).toEqual({ notFound: true });
+      expect(fromMock).not.toHaveBeenCalled();
+      expect(getTeamsMock).not.toHaveBeenCalled();
+    });
   });
 
   it("formats ordinary, teen, and unavailable rankings", () => {
