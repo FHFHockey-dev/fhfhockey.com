@@ -1,0 +1,9 @@
+@use "styles/vars" as v;
+@use "scale" as s;
+
+// One quiet line above the week while a plan is still being improved; it takes no room once there is nothing to say.
+.status { display: flex; flex-direction: column; gap: v.$space-xs; padding: v.$space-xs-plus v.$space-sm; border-bottom: v.$border-subtle; color: s.$ink-muted; font-size: s.$text-sm; line-height: 1.4; }
+.status[data-empty] { padding: 0; border: 0; }
+.status p { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xxs v.$space-xs; margin: 0; }
+.status strong { color: s.$ink; font-weight: s.$weight-bold; }
+.status button { @include s.house-button; }

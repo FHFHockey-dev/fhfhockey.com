@@ -4,6 +4,7 @@ import { expandActiveSlots } from "./slots";
 import { acquisitionEffectiveAt } from "./planningTimeline";
 import { dropEligible, HIGH_DEMAND_OWNERSHIP_PCT, providerListsOut, reservedPlayerIds } from "./retention";
 import { comparablePointsDelta, ratioCategoriesWorse } from "./pointsComparison";
+import { createJointSearch, type JointDrop, type JointPlan, type JointPlayer } from "./jointStreaming";
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
 import { recentPointsPerGame } from "./recentForm";
 import type { PlanEvaluation, PlanIntent, PlanStep, PlanningGame, PlanningPlayer, PlanningSnapshot, StreamingChain, StreamingLeg, StreamingOption, StreamingPlan } from "./planningTypes";
@@ -34,6 +35,8 @@ export type StreamingInputs = {
   points: (playerId: string, gameId: string) => number | null;
   /** Epoch ms after which no drop candidate beyond the first few is tried. */
   deadline?: number;
+  /** One spot only, for an early legal answer while the full search runs (blueprint B06). */
+  firstAnswer?: boolean;
 };
 /** The goal a streaming alternative is the best different-drop chain for: "games" (most starts) or "points" (best points). */
 export type StreamingGoal = "games" | "points";
@@ -49,7 +52,9 @@ export type StreamingAlternative = StreamingChain & StreamingChainDetail & { win
  * their own certified ones. `alternativesTruncated` counts the different-drop sets not shown. */
 export type StreamingPlanWithAlternatives = StreamingPlan & { alternatives?: StreamingAlternative[]; alternativesTruncated?: number;
   /** The search didn't cover every option, so the suggestion is the best found (blueprint, step 5). */
-  bestFound?: boolean };
+  bestFound?: boolean;
+  /** Its time ran out before the search ended by itself. */
+  stopped?: boolean };
 type Elig = ReturnType<typeof normalizeEligibility> & { key: string };
 /** `points`: projected FPts (see above); `starts`: expected goalie starts the streamers add, net of the drop's. */
 type Value = { games: number; points: number; known: boolean; adds: number; starts: number };
@@ -70,7 +75,7 @@ const RESERVES = new Set(["IR", "IR+", "NA"]);
 /** Every droppable player is tried for one spot: the first GUARANTEED_DROPS (drop order) always, the rest while the
  * search's window × candidate work stays under EXTRA_WORK (a week fits every drop; a season-long range stops at the
  * guaranteed ones) and before the deadline. Two-spot pairs come from the PAIR_DROPS best single-spot drops. */
-const OPTION_COUNT = 5, RANKED_COUNT = 12, GUARANTEED_DROPS = 3, PAIR_DROPS = 4, EXTRA_WORK = 2_000_000, ALTERNATIVE_DROPS = 3;
+const OPTION_COUNT = 5, RANKED_COUNT = 12, GUARANTEED_DROPS = 3, PAIR_DROPS = 4, EXTRA_WORK = 2_000_000, ALTERNATIVE_DROPS = 3, JOINT_CERTIFIED = 6;
 /** Paths tried per spot when the best one needs the same player twice; each reuses the spot's windows. */
 const REPEAT_SEARCHES = 12;
 const ZERO: Value = { games: 0, points: 0, known: true, adds: 0, starts: 0 };
@@ -229,6 +234,36 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     .map(lock => time(planningDayEnd(lock.date))));
   const deadline = inputs.deadline ?? Infinity;
   let work = 0;
+  /** Per player: games he would start on each day, their projected points and the first-day claim for each window start. */
+  const streamRows = (used: ReadonlySet<string>, gainsOf: (player: PlanningPlayer) => number[]) => pool.filter(player => !used.has(player.id)).map(player => {
+    const gains = gainsOf(player);
+    const games = dates.map(date => gameOn.get(`${player.teamAbbreviation}:${date}`));
+    const starts = games.map((game, day) => !!game && gains[day] > 0);
+    const points = games.map((game, day) => starts[day] ? inputs.points(player.id, game!.id) : 0);
+    const scores = games.map((game, day) => starts[day] ? blended(player, game!.id) : 0);
+    const chances = games.map((game, day) => starts[day] ? startChance(player, game!.id) : 0);
+    const firstDay = timing.map((item, day) => !!item && starts[day] && claimable(games[day]!, item.effectiveAt));
+    // A waiver player only takes a window effective once he has cleared.
+    const clears = isWaiver(player) ? time(player.waiverClearsAt!) : -Infinity;
+    return { player, starts, points, scores, chances, firstDay, clears, form: recent(player) };
+  });
+  type StreamRow = ReturnType<typeof streamRows>[number];
+  const optionOn = (row: StreamRow, playDays: number[]): Candidate => {
+    const sum = (values: Array<number | null>) => values.every(value => value !== null && Number.isFinite(value))
+      ? values.reduce<number>((total, value) => total + value!, 0) : null;
+    return { player: row.player, playerId: row.player.id, games: playDays.length, gameDates: playDays.map(day => dates[day]), playDays,
+      points: sum(playDays.map(day => row.points[day])), score: sum(playDays.map(day => row.scores[day])),
+      starts: playDays.reduce((sum, day) => sum + row.chances[day], 0),
+      recentPointsPerGame: row.form, recentGames: row.form === null ? null : row.player.recentTotals?.games ?? null,
+      ...(isWaiver(row.player) ? { waiverClearsOn: localDate(row.player.waiverClearsAt!, zone) } : {}) };
+  };
+  /** Everyone with a game to start in a window that begins on dates[start], unranked. */
+  const rankRows = (rows: StreamRow[], start: number, end: number) => rows.flatMap(row => {
+    if (row.clears > time(timing[start]!.effectiveAt)) return [];
+    const playDays = [...(row.firstDay[start] ? [start] : [])];
+    for (let day = start + 1; day < end; day++) if (row.starts[day]) playDays.push(day);
+    return playDays.length ? [optionOn(row, playDays)] : [];
+  });
   /** Best chain for one spot that starts by dropping `drop` (nobody when null: an open roster place), on top of
    * `context` (another spot's streamers). With a goalie `goal`, each window also offers its best goalie by expected starts, and starts up to `goal` outrank games. */
   const runSpot = (context: Context, drop: PlanningPlayer | null, adds: number, used: ReadonlySet<string>, goal = 0, byPoints = pointsFirst): SpotPlan | null => {
@@ -243,37 +278,11 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     const lossRows = dates.map((date, day) => drop && lossGames[day] > 0 ? baseline.assignments.find(item => item.playerId === drop.id && item.date === date) : undefined);
     const lossPoints = lossRows.map(row => row ? blended(drop!, row.gameId) : 0);
     const lossStarts = lossRows.map(row => row ? startChance(drop!, row.gameId) : 0);
-    // Per player: games he would start on each day, their projected points and the first-day claim for each window start.
-    const rows = pool.filter(player => !used.has(player.id)).map(player => {
-      const gains = gainFor(elig(player));
-      const games = dates.map(date => gameOn.get(`${player.teamAbbreviation}:${date}`));
-      const starts = games.map((game, day) => !!game && gains[day] > 0);
-      const points = games.map((game, day) => starts[day] ? inputs.points(player.id, game!.id) : 0);
-      const scores = games.map((game, day) => starts[day] ? blended(player, game!.id) : 0);
-      const chances = games.map((game, day) => starts[day] ? startChance(player, game!.id) : 0);
-      const firstDay = timing.map((item, day) => !!item && starts[day] && claimable(games[day]!, item.effectiveAt));
-      // A waiver player only takes a window effective once he has cleared.
-      const clears = isWaiver(player) ? time(player.waiverClearsAt!) : -Infinity;
-      return { player, games, starts, points, scores, chances, firstDay, clears, form: recent(player) };
-    });
+    const rows = streamRows(used, player => gainFor(elig(player)));
     work += rows.length * n * (n + 1) / 2;
     const windows: Window[][] = dates.map(() => []), goalieWindows: Window[][] = dates.map(() => []);
     for (let start = 0; start < n; start++) if (timing[start]) for (let end = start + 1; end <= n; end++) {
-      const ranked: Candidate[] = [];
-      for (const row of rows) {
-        if (row.clears > time(timing[start]!.effectiveAt)) continue;
-        const playDays = [...(row.firstDay[start] ? [start] : [])];
-        for (let day = start + 1; day < end; day++) if (row.starts[day]) playDays.push(day);
-        if (!playDays.length) continue;
-        const sum = (values: Array<number | null>) => values.every(value => value !== null && Number.isFinite(value))
-          ? values.reduce<number>((total, value) => total + value!, 0) : null;
-        ranked.push({ player: row.player, playerId: row.player.id, games: playDays.length, gameDates: playDays.map(day => dates[day]), playDays,
-          points: sum(playDays.map(day => row.points[day])), score: sum(playDays.map(day => row.scores[day])),
-          starts: playDays.reduce((sum, day) => sum + row.chances[day], 0),
-          recentPointsPerGame: row.form, recentGames: row.form === null ? null : row.player.recentTotals?.games ?? null,
-          ...(isWaiver(row.player) ? { waiverClearsOn: localDate(row.player.waiverClearsAt!, zone) } : {}) });
-      }
-      ranked.sort(rank);
+      const ranked = rankRows(rows, start, end).sort(rank);
       windows[start][end] = { start, end, ranked: ranked.slice(0, RANKED_COUNT) };
       if (goal > 0) goalieWindows[start][end] = { start, end, ranked: ranked.filter(option => option.starts > 0)
         .sort((a, b) => Math.min(goal, b.starts) - Math.min(goal, a.starts) || rank(a, b)).slice(0, RANKED_COUNT) };
@@ -448,8 +457,8 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   const winsGoal = (chain: StreamingChain) => need > 0 && meets(chain) || (pointsFirst
     ? chain.netPoints !== null && (chain.netPoints > 1e-9 || chain.netPoints >= -1e-9 && chain.netGames > 0)
     : chain.netGames > 0);
+  const seen = new Set<string>();
   const certifyAll = (proposals: SpotPlan[][]) => {
-    const seen = new Set<string>();
     return proposals.flatMap(spots => {
       const key = spots.map(spot => `${spot.drop?.id ?? OPEN_SPOT}:${spot.windows.map(window => window.start)}:${spot.chosen.map(option => option.playerId)}`).join("/");
       if (seen.has(key)) return [];
@@ -497,29 +506,91 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     }
     return bestPair?.spots ?? null;
   };
+  const rankTypes = [...new Set(activeSlots.map(slot => slot.type as string))];
+  const typeBits = (player: PlanningPlayer) => rankTypes.reduce((bits, type, index) => canEligibilityOccupySlot(elig(player), type as never) ? bits | (1 << index) : bits, 0);
+  const jointPlans = (): { ones: JointPlan[]; twos: JointPlan[]; complete: boolean } => {
+    // Under Most starts any start outranks any points; under Best projected points a game only breaks an exact tie.
+    const weight = (points: number | null) => pointsFirst ? (points ?? 0) + 1e-5 : 1e4 + (points ?? 0);
+    const players = pool.flatMap((player): JointPlayer[] => {
+      const games = dates.map(date => gameOn.get(`${player.teamAbbreviation}:${date}`)), clears = isWaiver(player) ? time(player.waiverClearsAt!) : -Infinity;
+      const points = games.map(game => game ? blended(player, game.id) : null);
+      // An unknown projection can't support a points plan (decision 49).
+      if (pointsFirst && games.some((game, day) => game && points[day] === null)) return [];
+      const held = games.map((game, day) => game ? weight(points[day]) : 0);
+      return [{ id: player.id, types: typeBits(player), held, droppable: droppable(player),
+        added: held.map((value, day) => games[day] && timing[day] && claimable(games[day]!, timing[day]!.effectiveAt) ? value : 0),
+        canEnter: timing.map(item => !!item && clears <= time(item.effectiveAt)) }];
+    });
+    const search = createJointSearch({ pool: players, budget, expired: () => Date.now() >= deadline,
+      days: days.map((day, index) => ({ slots: day.slots.map(slot => rankTypes.indexOf(slot)),
+        roster: day.flexible.map(player => ({ id: player.id, types: typeBits(player), weight: weight(blended(player, gameOn.get(`${player.teamAbbreviation}:${dates[index]}`)!.id)) })) })) });
+    const firsts: JointDrop[] = [...Array.from({ length: Math.min(2, openSpots) }, () => ({ id: null, from: 0 })), ...drops.map(player => {
+      const until = lockedUntil(player), from = timing.findIndex(item => !!item && time(item.effectiveAt) >= until);
+      return { id: player.id, from: from < 0 ? Infinity : from };
+    })];
+    const alone = firsts.map(first => ({ first, plan: search.plan([first]) }));
+    const worth = (plan: JointPlan | null) => plan?.value ?? 0, byValue = (a: JointPlan, b: JointPlan) => b.value - a.value;
+    // Most promising pairs first, so a search that runs out of time or work has tried those.
+    const together = alone.flatMap((a, index) => alone.slice(index + 1).map(b => ({ drops: [a.first, b.first], hint: worth(a.plan) + worth(b.plan) })))
+      .sort((a, b) => b.hint - a.hint).flatMap(({ drops }) => search.plan(drops) ?? []);
+    if (!search.isComplete()) plan.bestFound = true;
+    return { complete: search.isComplete(), ones: alone.flatMap(item => item.plan ?? []).sort(byValue).slice(0, JOINT_CERTIFIED),
+      twos: together.filter(item => item.spots.every(legs => legs.length)).sort(byValue).slice(0, JOINT_CERTIFIED) };
+  };
+  /** A joint plan as spots, with each leg's ranked options beside the other spot's plan. */
+  const toSpots = (joint: JointPlan): SpotPlan[] => {
+    const rank = pointsFirst ? ranks.points : ranks.games, everyGame = streamRows(new Set(), () => dates.map(() => 1));
+    const rowOf = new Map(everyGame.map(row => [row.player.id, row]));
+    const bare = joint.spots.map((legs, index): SpotPlan => ({ start: legs[0].start, drop: joint.drops[index].id === null ? null : players.get(joint.drops[index].id!)!, value: ZERO,
+      windows: legs.map(({ start, end }) => ({ start, end, ranked: [] })),
+      chosen: legs.map(({ playerId, start, end }) => { const row = rowOf.get(playerId)!;
+        return optionOn(row, dates.flatMap((_, day) => day === start && row.firstDay[day] || day > start && day < end && row.starts[day] ? [day] : [])); }) }));
+    return bare.map((spot, index) => {
+      const other = bare[1 - index], context = other ? contextWith(empty, other) : empty;
+      const without: Context = spot.drop ? { removedFrom: new Map([...context.removedFrom, [spot.drop.id, 0]]), extras: context.extras } : context;
+      const gains = new Map<string, number[]>();
+      const rows = streamRows(new Set(), player => { const value = elig(player);
+        if (!gains.has(value.key)) gains.set(value.key, dates.map((_, day) => capacity(day, without, value) - capacity(day, without)));
+        return gains.get(value.key)!; });
+      return { ...spot, windows: spot.windows.map((window, leg) => {
+        const ranked = rankRows(rows, window.start, window.end).sort(rank).slice(0, RANKED_COUNT), own = spot.chosen[leg];
+        return { ...window, ranked: ranked.slice(0, OPTION_COUNT).some(option => option.playerId === own.playerId) ? ranked : [own, ...ranked.filter(option => option.playerId !== own.playerId)] };
+      }) };
+    });
+  };
+  // Both spots planned together (blueprint B06): every droppable player is tried as a first drop, alone and in pairs. The
+  // one-spot search above stays in the running, so this can only improve on it.
+  const joint = inputs.firstAnswer ? { ones: [], twos: [], complete: true } : jointPlans();
+  ones.push(...certifyAll(joint.ones.map(toSpots)));
+  const jointTwos = certifyAll(joint.twos.map(toSpots));
+  // The split search below still covers what the joint one can't: a goalie minimum, a range too long to search whole, and
+  // a joint plan the rules refuse.
+  const splitGoals = inputs.firstAnswer ? [] : joint.complete && (jointTwos.length || !joint.twos.length) ? goals.filter(goal => goal > 0) : goals;
   // Two spots: the first spot keeps `split` adds, the second spends the rest on top of it (and any goalie shortfall left).
   // With an open roster place, "drop nobody" takes one of the PAIR_DROPS places, so the number of pairs is unchanged; only
   // two or more open places add one pair, which drops nobody at all.
   const pairs: SpotPlan[][] = [];
   if (budget >= 2 && openSpots >= 2 && Date.now() < deadline) {
     const spent = work;
-    pairs.push(...goals.flatMap(goal => { const pair = bestSplit([[null, null]], goal); return pair ? [pair] : []; }));
+    pairs.push(...splitGoals.flatMap(goal => { const pair = bestSplit([[null, null]], goal); return pair ? [pair] : []; }));
     work = spent;
   }
   let pairCount = 0;
-  if (budget >= 2) for (const [index, firstDrop] of pairDrops.entries()) for (const secondDrop of pairDrops.slice(index + 1)) for (const goal of goals) {
-    if (pairCount++ >= GUARANTEED_DROPS * goals.length && !extraAllowed()) { skipped++; continue; }
+  if (budget >= 2) for (const [index, firstDrop] of pairDrops.entries()) for (const secondDrop of pairDrops.slice(index + 1)) for (const goal of splitGoals) {
+    if (pairCount++ >= GUARANTEED_DROPS * splitGoals.length && !extraAllowed()) { skipped++; continue; }
     const pair = bestSplit([[firstDrop, secondDrop], [secondDrop, firstDrop]], goal);
     if (pair) pairs.push(pair);
   }
-  const twos = certifyAll(pairs);
+  const twos = [...jointTwos, ...certifyAll(pairs)];
   const one = top(ones.filter(winsGoal), chainBetter), two = top(twos.filter(winsGoal), chainBetter);
   // A two-spot split is suggested only when it ranks above the one-spot chain; the one-spot chain is always offered.
   if (one && two && chainBetter(two, one)) { plan.recommended = 2; plan.chains = [two, one]; }
   else if (one) { plan.recommended = 1; plan.chains = [one]; }
   else if (two) { plan.recommended = 2; plan.chains = [two]; }
   if (skipped) plan.limitations.push("Streaming search reached its work or time limit; some drop candidates were not tried.");
-  if (!plan.chains.length) plan.limitations.push(pointsFirst ? "No streaming chain adds projected points over holding the roster."
+  // The early answer has compared one-spot plans only, so it can't say that no plan helps.
+  if (!plan.chains.length && inputs.firstAnswer) plan.limitations.push("No one-spot plan beats holding the roster. Two-spot plans haven't been compared yet.");
+  else if (!plan.chains.length) plan.limitations.push(pointsFirst ? "No streaming chain adds projected points over holding the roster."
     : "No streaming chain adds active games over holding the roster.");
   // Meeting the minimum is never traded silently: the best chain that misses it is offered beside the one that meets it.
   const unconstrained = top([...ones, ...twos].filter(winsGoal), objectiveBetter);
@@ -543,7 +614,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   // Blueprint D7: under Most starts, a plan with fewer starts and more points stands beside the recommendation. The search
   // above ranks by starts, so the recommended plan's own drops are searched once more by points; nothing else is.
   const lead = plan.chains[0];
-  if (!pointsFirst && !categoryLeague && lead?.netPoints != null && Date.now() < deadline) {
+  if (!inputs.firstAnswer && !pointsFirst && !categoryLeague && lead?.netPoints != null && Date.now() < deadline) {
     const firstLegs = lead.legs.filter(leg => !leg.step.dependsOn.length), ids = firstLegs.map(leg => leg.dropPlayerId);
     const dropped = ids.map(id => id === OPEN_SPOT ? null : players.get(id)!), spent = work;
     const single = dropped.length === 1 ? runSpot(empty, dropped[0], budget, new Set(), 0, true) : null;
@@ -559,6 +630,8 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
       return { usable: evaluation.legal && evaluation.budgetVerified, netGames: evaluation.activeGames - baseline.activeGames, netPoints: comparablePointsDelta(evaluation, baseline) }; });
     if (Object.keys(keep).length) chain.keep = keep;
   }
+  if (inputs.firstAnswer) plan.bestFound = true;
+  if (Date.now() >= deadline) plan.bestFound = plan.stopped = true;
   if (need > 0 && plan.chains.length && !plan.chains.some(meets)) plan.limitations.push("No streaming chain reaches the goalie minimum with the adds left.");
   if (!priorityWaivers && snapshot.players.some(player => !owned.has(player.id) && isWaiver(player)))
     plan.limitations.push("Waiver claims are chained only in priority-waiver leagues; this league's waiver policy is a budget or unverified.");

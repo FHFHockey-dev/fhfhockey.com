@@ -15,7 +15,9 @@ import { buildStreamingChains, chainFromPlan, type StreamingPlanWithAlternatives
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
 import type { ContributionPlanningSnapshot, ForecastExclusionReason, ForecastOpportunityExclusion, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningGame, PlanningObjective, PlanningPlayer, PlanningResult, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
 
-export type PlanningSearchOptions = { maxEvaluations?: number; beamWidth?: number; maxCandidates?: number; maxSteps?: number; timeBudgetMs?: number; maxBenchEvaluations?: number };
+export type PlanningSearchOptions = { maxEvaluations?: number; beamWidth?: number; maxCandidates?: number; maxSteps?: number; timeBudgetMs?: number; maxBenchEvaluations?: number;
+  /** Hold and the best one-spot plan only: an early legal answer while the full search runs (blueprint B06). */
+  firstAnswer?: boolean };
 type Play = { player: PlanningPlayer; game: PlanningGame; forecast: GameForecast | null; gamesCount?: number;
   /** Weekly points leagues: the points of his games that have a projection, when at least one of the week's does not. */
   supported?: number };
@@ -1764,7 +1766,7 @@ function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: P
   const maxEvaluations = Math.max(3, options.maxEvaluations ?? defaultWorkQuotas(snapshot).evaluations);
   const beamWidth = Math.max(2, options.beamWidth ?? 8);
   const maxCandidates = Math.max(1, options.maxCandidates ?? 40);
-  const maxSteps = Math.max(0, options.maxSteps ?? 4);
+  const maxSteps = options.firstAnswer ? 0 : Math.max(0, options.maxSteps ?? 4);
   // Work quotas produce the same search frontier for the same snapshot. An explicit
   // wall-clock limit may stop at a completed phase checkpoint for responsiveness.
   const timeBudgetMs = options.timeBudgetMs == null ? Infinity : Math.max(1, options.timeBudgetMs);
@@ -1795,7 +1797,7 @@ function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: P
     const evaluation = evaluatePlan(snapshot, intent, objective, prefix, false);
     return evaluation.legal && evaluation.budgetVerified ? [{ claimStepId: step.id, evaluation }] : [];
   });
-  const fitResult = scheduleFits(snapshot, intent, noMoveAgp, timeBudgetMs === Infinity ? Infinity : Math.min(500, timeBudgetMs / 3));
+  const fitResult = scheduleFits(snapshot, intent, noMoveAgp, timeBudgetMs === Infinity ? Infinity : Math.min(2_000, timeBudgetMs / 3), options.firstAnswer ? 0 : undefined);
   const candidates = shortlist(snapshot, intent, maxCandidates, fitResult.fits);
   // The same drop order as Best Fit: lowest known no-move points first (points leagues), then lowest active games
   // for players whose points are unknown (the schedule-only plans), ownership only on exact ties. A player with
@@ -1859,6 +1861,8 @@ function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: P
   };
   const noMoves: Record<PlanningObjective, State> = { agp: { steps: [], evaluation: noMoveAgp }, outcome: { steps: [], evaluation: noMoveOutcome } };
   const frontiers: Record<PlanningObjective, State[]> = { agp: [noMoves.agp], outcome: [noMoves.outcome] };
+  // The sequence search may use half of a time limit; the rest is kept for the joint streaming search after it.
+  const sequenceBudgetMs = timeBudgetMs / 2;
   let evaluated = 3, generated = 0, maxDepthReached = 0, complete = true, beamPruned = false, phasePruned = false, timedOut = false;
   const phaseBudget = maxSteps ? Math.max(1, Math.floor((maxEvaluations - evaluated) / (maxSteps * 2))) : 0;
   const all: State[] = [], seen = new Set(["agp:", "outcome:"]);
@@ -1888,7 +1892,7 @@ function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: P
             maxDepthReached = Math.max(maxDepthReached, steps.filter(step => step.type === "add").length);
           }
           if (evaluated >= maxEvaluations) { complete = false; break; }
-          if (timeBudgetMs !== Infinity && Date.now() - start >= timeBudgetMs) {
+          if (timeBudgetMs !== Infinity && Date.now() - start >= sequenceBudgetMs) {
             timedOut = true;
             complete = false;
             all.length = completedCheckpoint;
@@ -1927,7 +1931,7 @@ function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: P
   const reserveAll: State[] = [];
   let reserveEvaluated = 0, reserveSkipped = complete ? 0 : reserved.length;
   if (complete) for (const [index, { objective: searchObjective, state }] of reserved.entries()) {
-    if (reserveEvaluated >= phaseBudget || timeBudgetMs !== Infinity && Date.now() - start >= timeBudgetMs) { reserveSkipped = reserved.length - index; break; }
+    if (reserveEvaluated >= phaseBudget || timeBudgetMs !== Infinity && Date.now() - start >= sequenceBudgetMs) { reserveSkipped = reserved.length - index; break; }
     for (const addition of extensions(snapshot, intent, state.steps, candidates, dropOrder)) {
       const steps = [...state.steps, ...addition];
       const key = `${searchObjective}:` + steps.map(step => `${step.type}:${step.playerId}:${step.dropPlayerId ?? ""}:${step.reservePosition ?? ""}:${step.effectiveAt}`).join("|");
@@ -1955,9 +1959,9 @@ function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: P
   const streamingPoints = forecastPointsReader(resolvePlanningContributions(sourceSnapshot, { playerIds: streamingPool, consumer: "rso", usePolicy: currentRsoUsePolicy() }));
   const evaluateStreaming = (steps: PlanStep[]) => evaluatePlan(sourceSnapshot, intent, objective, steps, false);
   const streaming: StreamingPlanWithAlternatives = timeBudgetMs !== Infinity && Date.now() - start >= timeBudgetMs
-    ? { policyVersion: "rso-stream-v1", recommended: null, chains: [], limitations: ["Search time limit reached before streaming chains were built."] }
+    ? { policyVersion: "rso-stream-v1", recommended: null, chains: [], limitations: ["Search time limit reached before streaming chains were built."], stopped: true }
     : buildStreamingChains({ snapshot: sourceSnapshot, intent, baseline, dropOrder, dueNow: latestEquivalentActionAt(sourceSnapshot),
-      deadline: start + timeBudgetMs, evaluate: evaluateStreaming, points: streamingPoints });
+      deadline: start + timeBudgetMs, evaluate: evaluateStreaming, points: streamingPoints, firstAnswer: options.firstAnswer });
   // One full-week answer (TJ #309): the strongest legal plan on the goal is the Suggested plan, whichever search found it,
   // and it leads the plan alternatives. Holding wins ties. Category plans keep their own partial order.
   const moves = (steps: PlanStep[]) => steps.map(step => `${step.type}:${step.playerId}:${step.dropPlayerId ?? ""}:${step.reservePosition ?? ""}:${planningDay(step.effectiveAt)}`).sort().join("|");
@@ -2023,7 +2027,7 @@ function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: P
     if (!explained.has(key)) {
       const needsEvidence = evaluation.objective === "outcome" && evaluation.recommendation?.eligible
         && evaluation.recommendation.exclusions?.some(row => !["locked_bench", "locked_capacity", "weekly_lock", "ineligible"].includes(row.reason));
-      explained.set(key, !needsEvidence ? evaluation : evaluation === lead && !listed.some(state => state.evaluation === lead) ? deferBenchDecisions(evaluation) : reserveBenchEvaluation(benchBudget)
+      explained.set(key, !needsEvidence ? evaluation : evaluation === lead && leads && !listed.some(state => state.evaluation === lead) ? deferBenchDecisions(evaluation) : reserveBenchEvaluation(benchBudget)
         ? evaluatePlan(snapshot, intent, evaluation.objective, evaluation.steps, true, benchBudget)
         : deferBenchDecisions(evaluation));
     }
@@ -2051,6 +2055,7 @@ function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: P
     ? "Bench explanations reached the response time limit; unchecked scoring decisions remain unresolved."
     : "Bench explanations reached their work quota; unchecked scoring decisions remain unresolved.");
   if (!complete || phasePruned || !coverageComplete || beamPruned || depthPruned) streaming.bestFound = true;
+  if (timedOut || fitResult.timeLimitReached) streaming.stopped = true;
   return { streaming, snapshotId: snapshot.id, intentRevision: intent.revision, baseline: baselineExplained,
     noMoveAgp: noMoveAgpExplained, noMoveOutcome: noMoveOutcomeExplained, selected: selectedExplained,
     alternatives: alternativesExplained, noClaimContinuations: continuationsExplained, scheduleFits: fitResult.fits,

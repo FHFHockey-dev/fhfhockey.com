@@ -1,17 +1,23 @@
-import { executeRosterPlanning } from "lib/rosterScheduleOptimizer/executionAdapter";
-import { createCurrentPlanningReadSession, type CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
+import { executeRosterPlanning, type RosterPlanningExecution } from "lib/rosterScheduleOptimizer/executionAdapter";
+import { createCurrentPlanningReadSession, planningMonotonicNow, type CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import type { CandidatePlanOptions } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
 import { executePlanCheck, type PlanCheckRequest } from "lib/rosterScheduleOptimizer/planCheck";
 import type { PlanIntent, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 
 type WorkerRequest = { snapshot: PlanningSnapshot; intent: PlanIntent; options?: CurrentPlanningOptions;
-  candidateOptions?: CandidatePlanOptions; requestId?: number; planCheck?: PlanCheckRequest };
+  candidateOptions?: CandidatePlanOptions; requestId?: number; planCheck?: PlanCheckRequest;
+  /** Search time already used when this was sent. */
+  spentMs?: number };
 const session = createCurrentPlanningReadSession();
 const running = new Map<number, AbortController>();
-let previousData: Awaited<ReturnType<typeof executeRosterPlanning>>["data"] = null;
+let previousData: RosterPlanningExecution["data"] = null;
+/** Large parts a later stage of the same job usually repeats; the page keeps its copy instead of receiving them again. */
+const REPEATED = ["result", "displaySnapshot", "healthyReserves"] as const;
+export type RepeatedPart = typeof REPEATED[number];
 
 export async function runWorkerRequest(event: MessageEvent<WorkerRequest>) {
-  const { snapshot, intent, options, candidateOptions, requestId, planCheck } = event.data;
+  const { snapshot, intent, options, candidateOptions, requestId, planCheck, spentMs } = event.data;
+  const startedAt = spentMs === undefined ? undefined : planningMonotonicNow() - spentMs;
   const controller = new AbortController(), reuse = requestId !== undefined;
   if (reuse) running.set(requestId, controller);
   try {
@@ -21,12 +27,18 @@ export async function runWorkerRequest(event: MessageEvent<WorkerRequest>) {
       if (!controller.signal.aborted) self.postMessage({ requestId, check });
       return;
     }
-    const execution = await executeRosterPlanning(snapshot, intent, options, candidateOptions, controller.signal, event.ports?.[0], reuse ? session : undefined);
-    if (!controller.signal.aborted) {
-      const reuseData = Boolean(reuse && execution.data && execution.data === previousData);
-      self.postMessage(reuse ? { ...execution, requestId, reuseData, data: reuseData ? null : execution.data } : execution);
-      if (reuse && execution.data) previousData = execution.data;
-    }
+    let sent: RosterPlanningExecution | null = null;
+    const post = (execution: RosterPlanningExecution, partial: boolean) => {
+      if (controller.signal.aborted) return;
+      if (!reuse) { self.postMessage(execution); return; }
+      const reuseData = Boolean(execution.data && execution.data === previousData), repeats = REPEATED.filter(part => sent && sent[part] === execution[part]);
+      self.postMessage({ ...execution, ...Object.fromEntries(repeats.map(part => [part, null])), requestId, reuseData, data: reuseData ? null : execution.data,
+        ...(partial ? { partial } : {}), ...(repeats.length ? { repeats } : {}) });
+      if (execution.data) previousData = execution.data;
+      sent = execution;
+    };
+    post(await executeRosterPlanning(snapshot, intent, options, candidateOptions, controller.signal, event.ports?.[0], reuse ? session : undefined,
+      startedAt === undefined ? undefined : { startedAt, ...(reuse ? { onStage: execution => post(execution, true) } : {}) }), false);
   } catch (error) {
     if (!controller.signal.aborted) self.postMessage({ requestId, error: error instanceof Error ? error.message : "Planning failed." });
   } finally {

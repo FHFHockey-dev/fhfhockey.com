@@ -4,9 +4,14 @@ import { candidatePlanMetrics, type CandidatePlanOptions } from "./candidatePlan
 import { forecastAllows, planRoster, sanitizeForecastInputs, withPreparedEvaluations } from "./planning";
 import { capacityPlanningSnapshot, currentPlanningTime, currentPrivatePlanningDeadline, forecastInputExpiry, planningMonotonicNow, withCurrentPlanningRead, type CurrentPlanningOptions, type CurrentPlanningReadSession } from "./currentPlanningRead";
 import { healthyReserves } from "./healthyReserves";
+import type { StreamingPlanWithAlternatives } from "./streamingChain";
 import { planningDay, planningDayEnd } from "./planningDates";
-import type { PlanIntent, PlanningSnapshot } from "./planningTypes";
+import type { PlanIntent, PlanningData, PlanningResult, PlanningSnapshot } from "./planningTypes";
+import { PLAN_SEARCH_DELIVERY_MS, PLAN_SEARCH_LIMIT_MS } from "./planSearch";
 import { cachedYahooPlayer, yahooEligibilityCycle } from "./yahooEligibility";
+
+/** The part of the time left that comparing plans may use; the rest is Best Fit's. */
+const PLAN_SHARE = .7;
 
 export type PlanBoundary = "lock" | "day";
 /** When a plan made at the snapshot's as-of stops being usable, whatever evidence it has (TJ #309): the next puck drop,
@@ -24,11 +29,65 @@ export function planBoundaryAfter(snapshot: PlanningSnapshot): { at: number; kin
   return { at: at - 60_000 > asOf ? at - 60_000 : at, kind: lock < day ? "lock" : "day" };
 }
 
-/** One current read feeds the plan, bounded candidate search and display view. */
+/** How a staged run reports: `first` is Hold and the best one-spot plan, `plan` the full comparison of plans, `done` adds Best Fit. */
+export type PlanningStage = "first" | "plan" | "done";
+export type PlanningProgress = {
+  /** When the plan was asked for, on `planningMonotonicNow`: the time limit counts from here, reads included. */
+  startedAt: number;
+  /** Receives each earlier stage. Without it the run is one stage, still within the limit. */
+  onStage?: (execution: RosterPlanningExecution) => void };
+export type RosterPlanningExecution = {
+  result: PlanningResult;
+  /** Undefined until Best Fit has been compared. */
+  metrics: ReturnType<typeof candidatePlanMetrics> | undefined;
+  displaySnapshot: PlanningSnapshot; healthyReserves: ReturnType<typeof healthyReserves>;
+  stage: PlanningStage;
+  /** The time limit ended the search. */
+  stopped: boolean;
+  data: PlanningData | null; readError: string | null; readExpired: boolean; privateLapsesFirst: boolean;
+  /** What ends this plan first: a lock, RSO's day turn, or (null) its evidence. */
+  boundary: PlanBoundary | null; expiresAt: number | null; expiresAtMonotonic: number | null;
+};
+
+/** One current read feeds the plan, bounded candidate search and display view. With `progress.onStage`, each stage is its
+ * own synchronous pass over the same admitted read (its projections are authorized only inside a pass), and the pauses
+ * between passes let the worker hear a cancellation. */
 export async function executeRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIntent,
   options: CurrentPlanningOptions = {}, candidateOptions: CandidatePlanOptions = {}, signal = new AbortController().signal,
-  privatePort?: MessagePort, session?: CurrentPlanningReadSession) {
-  return withCurrentPlanningRead(snapshot, options, currentRsoUsePolicy().revision, signal, (input, data, readError, readExpired) => {
+  privatePort?: MessagePort, session?: CurrentPlanningReadSession, progress?: PlanningProgress): Promise<RosterPlanningExecution> {
+  const run = (stage: PlanningStage, before?: RosterPlanningExecution) => withCurrentPlanningRead(snapshot, options, currentRsoUsePolicy().revision, signal,
+    planningRun(intent, options, candidateOptions, session, { stage, before, startedAt: progress?.startedAt }), privatePort, session);
+  // Only a session keeps its read for a second pass.
+  if (!progress?.onStage || !session) return run("done");
+  const first = await run("first");
+  // Evidence that lapsed was answered whole, without projections.
+  if (first.readExpired) return first;
+  progress.onStage(first);
+  await nextTask();
+  const plan = await run("plan", first);
+  if (plan.readExpired || plan.stage === "done") return plan;
+  progress.onStage(plan);
+  await nextTask();
+  return run("done", plan);
+}
+/** Whether `a`'s suggested plan is worth more than `b`'s on the goal; a missing plan is holding. */
+const leadsBy = (a: PlanningResult, b: PlanningResult) => {
+  const worth = (result: PlanningResult) => { const plan = result.streaming?.chains[0], points = plan ? plan.netPoints ?? -Infinity : 0, games = plan?.netGames ?? 0;
+    return result.baseline.objective === "outcome" ? [points, games] : [games, points]; };
+  const [left, right] = [worth(a), worth(b)];
+  return left[0] !== right[0] ? left[0] > right[0] : left[1] > right[1];
+};
+const nextTask = () => new Promise<void>(resolve => { setTimeout(resolve); });
+
+function planningRun(intent: PlanIntent, options: CurrentPlanningOptions, candidateOptions: CandidatePlanOptions, session: CurrentPlanningReadSession | undefined,
+  search: { stage: PlanningStage; before?: RosterPlanningExecution; startedAt?: number }) {
+  /** Search time left; Infinity when nobody is waiting on a limit. */
+  const timeLeft = () => search.startedAt === undefined ? Infinity
+    : Math.max(0, PLAN_SEARCH_LIMIT_MS - PLAN_SEARCH_DELIVERY_MS - (planningMonotonicNow() - search.startedAt));
+  return (input: PlanningSnapshot, data: PlanningData | null, readError: string | null, readExpired: boolean): RosterPlanningExecution => {
+    let stage = search.stage, stopped = false;
+    // A later stage builds on the one before only while the read behind both is the same.
+    let before = search.before && search.before.data === data && search.before.readError === readError && !readExpired ? search.before : undefined;
     const policy = currentRsoUsePolicy(), startedAt = new Date(currentPlanningTime()), startedAtIso = startedAt.toISOString();
     const { seasonId, provider } = input.context;
     const suppliedReceipt = options.yahooEligibility;
@@ -53,7 +112,26 @@ export async function executeRosterPlanning(snapshot: PlanningSnapshot, intent: 
     const privateLapsesFirst = deadline !== null && deadline === privateDeadline && !publicDeadlines.some(value => value <= deadline);
     // A what-if over an entered schedule isn't tied to the clock; every other plan ends at the next lock or day turn.
     const boundary = options.manualScheduleOnly ? null : planBoundaryAfter(input);
+    const planOf = (current: PlanningSnapshot): PlanningResult => {
+      if (before && search.stage === "done") return before.result;
+      const left = timeLeft();
+      if (before && left < 1) { stopped = true; return before.result; }
+      const result = planRoster(current, intent, { firstAnswer: stage === "first", ...(left === Infinity ? {} : { timeBudgetMs: left * PLAN_SHARE }) });
+      if (!(result.streaming as StreamingPlanWithAlternatives | undefined)?.stopped) return result;
+      stopped = true;
+      // Cut short, the full comparison may not have got back to what the first stage already found.
+      return before && leadsBy(before.result, result) ? before.result : result;
+    };
+    const metricsOf = (current: PlanningSnapshot) => {
+      if (stage !== "done") return undefined;
+      const left = timeLeft();
+      if (left < 1) { stopped = true; return undefined; }
+      const metrics = candidatePlanMetrics(current, intent, left === Infinity ? candidateOptions : { ...candidateOptions, deadline: Date.now() + left });
+      stopped ||= timeLeft() < 1;
+      return metrics;
+    };
     const evaluate = (current: PlanningSnapshot) => withPreparedEvaluations(() => {
+      if (before) return { result: planOf(current), metrics: metricsOf(current), displaySnapshot: before.displaySnapshot, healthyReserves: before.healthyReserves };
       const resolved = resolvePlanningContributions(sanitizeForecastInputs(current), { consumer: "rso", usePolicy: policy });
       const displaySnapshot = { ...resolved, forecasts: resolved.forecasts.map(row => {
         const numeric = Object.keys(row.stats).some(key => ["assignment", "totals", "comparison"]
@@ -65,7 +143,7 @@ export async function executeRosterPlanning(snapshot: PlanningSnapshot, intent: 
         ...(!numeric && !independentStart ? { startProbability: null, appearanceProbability: null,
           confirmedStart: false, startParticipation: undefined } : {}) };
       }) };
-      return { result: planRoster(current, intent), metrics: candidatePlanMetrics(current, intent, candidateOptions), displaySnapshot,
+      return { result: planOf(current), metrics: metricsOf(current), displaySnapshot,
         healthyReserves: healthyReserves(current, intent) };
     });
     let evaluated = evaluate({ ...input, players, evidence });
@@ -73,6 +151,8 @@ export async function executeRosterPlanning(snapshot: PlanningSnapshot, intent: 
     let remaining = deadline === null ? null : deadline - publishedServer;
     if (remaining !== null && remaining <= 0) {
       readExpired = Boolean(session);
+      // Nothing priced from the lapsed evidence may stay, so every part is answered again without it.
+      stage = "done"; before = undefined;
       evaluated = evaluate(capacityPlanningSnapshot(input)); remaining = null;
     }
     // Past evidence withdraws numbers above. A passed boundary withdraws none: the plan arrives (or becomes) out of date,
@@ -80,11 +160,9 @@ export async function executeRosterPlanning(snapshot: PlanningSnapshot, intent: 
     const untilBoundary = boundary && !readExpired ? boundary.at - publishedServer : null;
     const boundaryFirst = untilBoundary !== null && (remaining === null || untilBoundary < remaining);
     if (boundaryFirst) remaining = untilBoundary;
-    return { ...evaluated, data: readExpired ? null : data, readError, readExpired, privateLapsesFirst: remaining !== null && !boundaryFirst && privateLapsesFirst,
-      /** What ends this plan first: a lock, RSO's day turn, or (null) its evidence. */
+    return { ...evaluated, stage, stopped: stopped || !!search.before?.stopped, data: readExpired ? null : data, readError, readExpired, privateLapsesFirst: remaining !== null && !boundaryFirst && privateLapsesFirst,
       boundary: boundaryFirst ? boundary!.kind : null,
       expiresAt: remaining === null ? null : Date.now() + remaining,
       expiresAtMonotonic: remaining === null ? null : publishedMonotonic + remaining };
-  }, privatePort, session);
+  };
 }
-export type RosterPlanningExecution = Awaited<ReturnType<typeof executeRosterPlanning>>;

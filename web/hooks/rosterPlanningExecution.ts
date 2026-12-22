@@ -1,8 +1,10 @@
-import { capacityPlanningSnapshot, createCurrentPlanningReadSession, type CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
+import { capacityPlanningSnapshot, createCurrentPlanningReadSession, planningMonotonicNow, type CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
+import { EARLY_PLAN_GRACE_MS, PLAN_SEARCH_LIMIT_MS, planOffer, SEARCH_STOPPED_BEFORE_DATA, type PlanSearch } from "lib/rosterScheduleOptimizer/planSearch";
 import type { RosterPlanningExecution } from "lib/rosterScheduleOptimizer/executionAdapter";
 import type { PlanCheckRequest } from "lib/rosterScheduleOptimizer/planCheck";
 import type { PlanCheck } from "lib/rosterScheduleOptimizer/planning";
 import type { PlanIntent, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
+import type { RepeatedPart } from "./rosterPlanning.worker";
 import { yahooPlanningReadBroker } from "./yahooPlanningReadBroker";
 
 declare const __webpack_require__: unknown;
@@ -18,7 +20,13 @@ function createPlanningWorker() {
 
 /** The verdict on an edited plan, from the same snapshot, intent and read as the plan it edits; null when it can't be given. */
 export type RosterPlanCheck = (request: PlanCheckRequest) => Promise<PlanCheck | null>;
-type Execution = { promise: Promise<RosterPlanningExecution>; users: number; cancel: () => void; check?: RosterPlanCheck };
+/** What the page shows for one request. The suggested plan in `execution` never changes by itself once shown. */
+export type PlanDelivery = { execution?: RosterPlanningExecution; error?: string; search: PlanSearch | null;
+  /** Best Fit is still being compared. */
+  metricsPending: boolean };
+type Execution = { promise: Promise<RosterPlanningExecution>; users: number; cancel: () => void; check?: RosterPlanCheck;
+  delivery: () => PlanDelivery; listeners: Set<() => void>; takeOffer: () => void; searchAgain: () => void };
+type Search = { startedAt?: number; onStage?: (execution: RosterPlanningExecution) => void };
 type JobResult = RosterPlanningExecution & { check?: PlanCheck | null };
 const obsolete = () => new DOMException("Obsolete planning generation", "AbortError");
 const generations = new WeakMap<PlanningSnapshot, Map<string, Execution>>();
@@ -32,6 +40,8 @@ export function createRosterPlanningSession() {
   let owners = 0, nextJob = 0, readStarted = false;
   let activeJob: number | null = null, previousData: RosterPlanningExecution["data"] = null;
   const waiting = new Map<number, (worker: Worker) => void>();
+  // Plan checks don't queue behind a search: the worker answers them between its stages.
+  const checks = new Set<number>(), stages = new Map<number, (execution: RosterPlanningExecution) => void>();
   const jobs = new Map<number, (execution?: JobResult, error?: Error) => void>();
   const postNext = () => queueMicrotask(() => {
     if (!worker || activeJob !== null || !waiting.size) return;
@@ -47,7 +57,7 @@ export function createRosterPlanningSession() {
     for (const finish of jobs.values()) finish(undefined, workerFailure());
   }, { once: true });
 
-  const run = async (snapshot: PlanningSnapshot, intent: PlanIntent, options: CurrentPlanningOptions, ids: string[], signal: AbortSignal, planCheck?: PlanCheckRequest): Promise<JobResult> => {
+  const run = async (snapshot: PlanningSnapshot, intent: PlanIntent, options: CurrentPlanningOptions, ids: string[], signal: AbortSignal, planCheck?: PlanCheckRequest, search: Search = {}): Promise<JobResult> => {
     if (scope.signal.aborted || signal.aborted) throw new DOMException("Obsolete planning generation", "AbortError");
     const requestId = ++nextJob;
     const openRead = () => {
@@ -65,16 +75,22 @@ export function createRosterPlanningSession() {
     if (typeof Worker === "undefined") {
       const { executeRosterPlanning } = await import("lib/rosterScheduleOptimizer/executionAdapter");
       if (scope.signal.aborted || signal.aborted) throw new DOMException("Obsolete planning generation", "AbortError");
-      return executeRosterPlanning(snapshot, intent, options, candidateOptions, signal, openRead(), localRead);
+      return executeRosterPlanning(snapshot, intent, options, candidateOptions, signal, openRead(), localRead,
+        search.startedAt === undefined ? undefined : { startedAt: search.startedAt });
     }
     if (!worker) {
       worker = createPlanningWorker();
-      worker.onmessage = (event: MessageEvent<JobResult & { requestId: number; reuseData?: boolean; cancelled?: boolean; error?: string }>) => {
-        const { requestId, error, cancelled, reuseData, ...execution } = event.data;
-        if (activeJob !== requestId) return;
-        activeJob = null;
+      let last: { requestId: number; execution: JobResult } | null = null;
+      worker.onmessage = (event: MessageEvent<JobResult & { requestId: number; reuseData?: boolean; repeats?: RepeatedPart[]; partial?: boolean; cancelled?: boolean; error?: string }>) => {
+        const { requestId, error, cancelled, reuseData, repeats, partial, ...execution } = event.data;
+        const check = checks.has(requestId);
+        if (activeJob !== requestId && !check) return;
         if (execution.data) previousData = execution.data;
-        if (!cancelled) jobs.get(requestId)?.(error ? undefined : { ...execution, data: reuseData ? previousData : execution.data }, error ? new Error(error) : undefined);
+        const kept = last?.requestId === requestId ? last.execution : null;
+        const whole = { ...execution, data: reuseData ? previousData : execution.data, ...(kept ? Object.fromEntries((repeats ?? []).map(part => [part, kept[part]])) : {}) };
+        if (partial) { last = { requestId, execution: whole }; stages.get(requestId)?.(whole); return; }
+        if (check) checks.delete(requestId); else { activeJob = null; last = null; }
+        if (!cancelled) jobs.get(requestId)?.(error ? undefined : whole, error ? new Error(error) : undefined);
         postNext();
       };
       worker.onerror = () => scope.abort();
@@ -82,19 +98,25 @@ export function createRosterPlanningSession() {
     return new Promise<JobResult>((resolve, reject) => {
       const finish = (execution?: JobResult, error?: Error) => {
         signal.removeEventListener("abort", cancel);
-        jobs.delete(requestId);
+        jobs.delete(requestId); stages.delete(requestId);
         if (execution) resolve(execution); else reject(error ?? workerFailure());
       };
       const cancel = () => {
         waiting.delete(requestId);
-        if (activeJob === requestId) worker?.postMessage({ cancelId: requestId });
+        if (activeJob === requestId || checks.has(requestId)) worker?.postMessage({ cancelId: requestId });
         finish(undefined, new DOMException("Obsolete planning generation", "AbortError"));
       };
       jobs.set(requestId, finish);
       signal.addEventListener("abort", cancel, { once: true });
+      if (search.onStage) stages.set(requestId, search.onStage);
       const request = { snapshot, intent, options, candidateOptions, requestId, ...(planCheck ? { planCheck } : {}) };
+      if (planCheck && readStarted && worker) { checks.add(requestId); worker.postMessage(request); return; }
       waiting.set(requestId, worker => {
-        try { const port = openRead(); if (port) worker.postMessage(request, [port]); else worker.postMessage(request); }
+        try {
+          // Time spent so far, not a clock reading: the page's and the worker's clocks need not agree.
+          const timed = search.startedAt === undefined ? request : { ...request, spentMs: planningMonotonicNow() - search.startedAt };
+          const port = openRead(); if (port) worker.postMessage(timed, [port]); else worker.postMessage(timed);
+        }
         catch (error) {
           activeJob = null; finish(undefined, error instanceof Error ? error : workerFailure()); postNext();
         }
@@ -131,36 +153,88 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
       players: [...new Map([...previousView!.players, ...snapshot.players].map(row => [row.id, row])).values()],
       games: previousView!.games, evidence: { ...previousView!.evidence, ...snapshot.evidence } } : snapshot);
     const controller = new AbortController();
-    const broker = !session && input.context?.provider === "yahoo" && options.yahooPrincipalId && options.allowRead !== false
-      ? yahooPlanningReadBroker(input.context, options.yahooPrincipalId, controller) : null;
-    let worker: Worker | null = null;
-    controller.signal.addEventListener("abort", () => { worker?.terminate(); worker = null; }, { once: true });
+    const listeners = new Set<() => void>();
+    let shown: PlanDelivery = { search: null, metricsPending: true };
+    const show = (next: PlanDelivery) => { shown = next; for (const listener of [...listeners]) listener(); };
+    /** One search, from its request to its answer or the time limit. "Search again" starts another on the same inputs. */
+    const search = (): Promise<RosterPlanningExecution> => {
+      const startedAt = planningMonotonicNow(), job = new AbortController();
+      const stopJob = () => job.abort();
+      controller.signal.addEventListener("abort", stopJob, { once: true });
+      let latest: RosterPlanningExecution | null = null, better: RosterPlanningExecution | null = null, grace: ReturnType<typeof setTimeout> | undefined, settled = false;
+      const publish = (state: PlanSearch["state"]) => {
+        const execution = latest!, onScreen = shown.execution, metricsPending = state === "searching" && !execution.metrics;
+        const offer = onScreen ? planOffer(onScreen, execution) : null;
+        if (!onScreen) show({ execution, search: { state, early: execution.stage === "first", offer: null }, metricsPending });
+        // The manager may be reading or choosing from the plan on screen: keep it, and offer the better one beside it.
+        else if (offer) { better = execution; show({ execution: { ...execution, result: onScreen.result }, search: { state, early: true, offer }, metricsPending }); }
+        else show({ execution, search: { state, early: execution.stage === "first", offer: null }, metricsPending });
+      };
+      takeOffer = () => {
+        if (!better || !shown.search?.offer) return;
+        const execution = better; better = null;
+        show({ ...shown, execution, search: { ...shown.search, early: false, offer: null } });
+      };
+      const onStage = (execution: RosterPlanningExecution) => {
+        if (settled) return;
+        latest = execution;
+        // An early plan waits a moment for the full one, so a quick search shows a single answer.
+        if (execution.stage === "first") grace = setTimeout(() => { if (!settled) publish("searching"); }, EARLY_PLAN_GRACE_MS);
+        else { clearTimeout(grace); publish("searching"); }
+      };
+      return new Promise((resolve, reject) => {
+        const settle = () => { settled = true; clearTimeout(grace); clearTimeout(limit); controller.signal.removeEventListener("abort", stopJob); };
+        const answer = (execution: RosterPlanningExecution, stopped: boolean) => {
+          settle(); latest = execution; publish(stopped ? "stopped" : "found"); resolve(shown.execution!);
+        };
+        const fail = (error: Error) => { settle(); if (!controller.signal.aborted) show({ error: error.message, search: null, metricsPending: false }); reject(error); };
+        const limit = setTimeout(() => {
+          if (settled) return;
+          // The read behind an unfinished search goes on, so searching again picks it up instead of asking for it twice.
+          job.abort();
+          if (latest) { answer({ ...latest, stopped: true }, true); return; }
+          settle(); show({ error: SEARCH_STOPPED_BEFORE_DATA, search: { state: "stopped", early: false, offer: null }, metricsPending: false });
+          reject(new Error(SEARCH_STOPPED_BEFORE_DATA));
+        }, PLAN_SEARCH_LIMIT_MS);
+        controller.signal.addEventListener("abort", () => { settle(); reject(obsolete()); }, { once: true });
+        compute(job.signal, { startedAt, onStage }).then(execution => { if (!settled && !controller.signal.aborted) answer(execution, execution.stopped); },
+          error => { if (!settled) fail(error instanceof Error ? error : new Error("Planning failed.")); });
+      });
+    };
+    let takeOffer = () => {};
     // The session's reader provides the entire forecast graph. Repeated jobs send only planning inputs.
-    const computed = session?.run(capacityPlanningSnapshot(input), intent, options, ids, controller.signal) ?? new Promise<RosterPlanningExecution>((resolve, reject) => {
+    const compute = (signal: AbortSignal, search: Search): Promise<RosterPlanningExecution> => session?.run(capacityPlanningSnapshot(input), intent, options, ids, signal, undefined, search) ?? new Promise((resolve, reject) => {
+      const broker = input.context?.provider === "yahoo" && options.yahooPrincipalId && options.allowRead !== false
+        ? yahooPlanningReadBroker(input.context, options.yahooPrincipalId, controller) : null;
+      let worker: Worker | null = null;
+      const end = () => { worker?.terminate(); worker = null; broker?.close(); };
+      signal.addEventListener("abort", end, { once: true });
       if (typeof Worker !== "undefined") {
         try {
           worker = createPlanningWorker();
           worker.onmessage = (event: MessageEvent<RosterPlanningExecution & { error?: string }>) => {
-            worker?.terminate(); worker = null; broker?.close();
-            if (!controller.signal.aborted) event.data.error ? reject(new Error(event.data.error)) : resolve(event.data);
+            end();
+            if (!signal.aborted) event.data.error ? reject(new Error(event.data.error)) : resolve(event.data);
           };
-          worker.onerror = () => { worker?.terminate(); worker = null; broker?.close(); reject(new Error("Planning worker could not complete. Retry after reviewing the inputs.")); };
-          const request = { snapshot: input, intent, options, candidateOptions: { requestedPlayerIds: ids } };
+          worker.onerror = () => { end(); reject(new Error("Planning worker could not complete. Retry after reviewing the inputs.")); };
+          const request = { snapshot: input, intent, options, candidateOptions: { requestedPlayerIds: ids }, spentMs: planningMonotonicNow() - search.startedAt! };
           if (broker) worker.postMessage(request, [broker.port]); else worker.postMessage(request);
-        } catch (error) { worker?.terminate(); worker = null; broker?.close(); reject(error); }
+        } catch (error) { end(); reject(error); }
       } else {
         import("lib/rosterScheduleOptimizer/executionAdapter").then(({ executeRosterPlanning }) =>
-          executeRosterPlanning(input, intent, options, { requestedPlayerIds: ids }, controller.signal, broker?.port))
+          executeRosterPlanning(input, intent, options, { requestedPlayerIds: ids }, signal, broker?.port, undefined, { startedAt: search.startedAt! }))
           .then(resolve, reject).finally(() => broker?.close());
       }
     });
     // A run released while still pending rejects at once, whichever path computes it; a late fallback result is dropped.
-    const promise = new Promise<RosterPlanningExecution>((resolve, reject) => {
-      controller.signal.addEventListener("abort", () => reject(obsolete()), { once: true });
-      computed.then(value => controller.signal.aborted ? reject(obsolete()) : resolve(value), reject);
-    });
+    const promise = search();
     promise.catch(() => {}); // each consumer handles its own rejection; an unobserved released run is not an error
-    execution = { promise, users: 0, cancel: () => { controller.abort(); broker?.close(); worker?.terminate(); worker = null; },
+    execution = { promise, users: 0, cancel: () => controller.abort(), listeners, delivery: () => shown, takeOffer: () => takeOffer(),
+      searchAgain: () => {
+        if (shown.search?.state !== "stopped" || controller.signal.aborted) return;
+        show({ search: null, metricsPending: true });
+        search().catch(() => {});
+      },
       ...(session ? { check: (request: PlanCheckRequest) => session.run(capacityPlanningSnapshot(input), intent, options, ids, controller.signal, request)
         .then(result => result.check ?? null) } : {}) };
     entries.set(key, execution);
@@ -168,11 +242,15 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
   execution.users++;
   const current = execution;
   let released = false;
-  return { promise: current.promise, check: current.check,
+  const mine = new Set<() => void>();
+  return { promise: current.promise, check: current.check, delivery: current.delivery, takeOffer: current.takeOffer, searchAgain: current.searchAgain,
+    /** Called whenever `delivery()` changes, until released. */
+    subscribe: (listener: () => void) => { mine.add(listener); current.listeners.add(listener); },
     /** False once released: publish a delivery only while its request is still the current one. */
     isCurrent: () => !released,
     release: () => {
     if (released) return; released = true;
+    for (const listener of mine) current.listeners.delete(listener);
     if (--current.users === 0) { current.cancel(); entries.delete(key); }
   } };
 }

@@ -1,0 +1,164 @@
+// TJ #322, blueprint B05/B06: an early legal plan, a better one offered beside it, and a stop at 15 seconds.
+import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import PlanSearchStatus, { offerText } from "components/RosterScheduleOptimizer/PlanSearchStatus";
+import type { PlanIntent, PlanningResult, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
+import { defaultWorkspace } from "lib/rosterScheduleOptimizer/workspace";
+import { useCandidateMetrics } from "./useCandidateMetrics";
+import { useRosterPlanning, useRosterPlanningSession } from "./useRosterPlanning";
+
+class MockWorker {
+  static last: MockWorker;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  postMessage = vi.fn(); terminate = vi.fn();
+  constructor() { MockWorker.last = this; }
+}
+const snapshot = { id: "week", context: defaultWorkspace().context } as PlanningSnapshot, intent = defaultWorkspace().intent;
+const chain = (player: string, netGames: number, netPoints: number | null, addsUsed = 1) => ({ netGames, netPoints, addsUsed,
+  steps: [{ id: player, type: "add", playerId: player, dropPlayerId: "out", at: "2026-10-23T12:00:00Z", effectiveAt: "2026-10-23T12:00:00Z", conditional: false, dependsOn: [] }] });
+const planWith = (...chains: ReturnType<typeof chain>[]) => ({ snapshotId: "week", intentRevision: intent.revision, streaming: { chains }, alternatives: [] }) as unknown as PlanningResult;
+const EARLY = planWith(chain("early", 1, 2)), BETTER = planWith(chain("better", 3, 5), chain("early", 1, 2)), METRICS = { candidates: [] }, DATA = {}, SHOWN = { ...snapshot, forecasts: [{}] };
+const jobs = () => MockWorker.last.postMessage.mock.calls.map(([message]) => message).filter(message => message.intent);
+const cancelled = () => MockWorker.last.postMessage.mock.calls.flatMap(([message]) => message.cancelId ?? []);
+const say = (requestId: number, message: object) => act(async () => MockWorker.last.onmessage?.({ data: { requestId, data: DATA, displaySnapshot: SHOWN, stopped: false, ...message } }));
+const first = (id: number, result = EARLY) => say(id, { stage: "first", partial: true, result });
+const planned = (id: number, result = BETTER) => say(id, { stage: "plan", partial: true, result, displaySnapshot: null, data: null, reuseData: true, repeats: ["displaySnapshot"] });
+const done = (id: number, extra: object = {}) => say(id, { stage: "done", result: null, displaySnapshot: null, data: null, reuseData: true, repeats: ["result", "displaySnapshot"], metrics: METRICS, ...extra });
+const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const open = () => renderHook(({ selected }: { selected: PlanIntent }) => {
+  const session = useRosterPlanningSession("scope");
+  return { page: useRosterPlanning(snapshot, selected, { session }), fits: useCandidateMetrics(snapshot, selected, [], { session }) };
+}, { initialProps: { selected: intent } });
+beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-22T12:00:00Z")); vi.stubGlobal("Worker", MockWorker); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+it("shows one answer when the full comparison is quick", async () => {
+  const { result } = open(); await wait(0);
+  await first(1); await wait(900);
+  expect(result.current.page).toMatchObject({ result: null, loading: true, search: null });
+  await planned(1);
+  expect(result.current.page).toMatchObject({ result: BETTER, loading: false, metricsPending: true, search: { state: "searching", early: false, offer: null } });
+  expect(result.current.fits).toMatchObject({ loading: true, metrics: undefined });
+  await done(1);
+  expect(result.current.page).toMatchObject({ result: BETTER, metrics: METRICS, displaySnapshot: SHOWN, metricsPending: false, search: { state: "found", offer: null } });
+  expect(result.current.page.data).toBe(DATA);
+  expect(result.current.fits).toMatchObject({ loading: false, metrics: METRICS });
+});
+
+it("shows an early plan while the search goes on, then offers the better one without swapping it in", async () => {
+  const { result } = open(); await wait(0);
+  await first(1); await wait(1_000);
+  expect(result.current.page).toMatchObject({ result: EARLY, loading: false, search: { state: "searching", early: true, offer: null } });
+  await planned(1);
+  expect(result.current.page.result).toBe(EARLY);
+  expect(result.current.page.search).toEqual({ state: "searching", early: true, offer: { games: 2, points: 3, adds: 0 } });
+  await done(1);
+  expect(result.current.page).toMatchObject({ result: EARLY, metrics: METRICS, search: { state: "found", offer: { games: 2, points: 3, adds: 0 } } });
+  await act(async () => result.current.page.takeOffer!());
+  expect(result.current.page).toMatchObject({ result: BETTER, metrics: METRICS, search: { state: "found", early: false, offer: null } });
+  // Best Fit marks the plan on screen, so it follows the same choice.
+  expect(result.current.fits.weekPlan).toBe(BETTER.streaming!.chains[0].steps);
+});
+
+it("offers a plan against holding, and nothing for the same plan or an even trade", async () => {
+  for (const [shown, later, offer] of [[planWith(), BETTER, { games: 3, points: 5, adds: 1 }], [EARLY, planWith(chain("early", 1, 2), chain("other", 1, 1)), null],
+    [EARLY, planWith(chain("other", 1, 2)), null], [planWith(chain("a", 2, 4, 2)), planWith(chain("b", 2, 4)), { games: 0, points: 0, adds: -1 }],
+    [planWith(chain("a", 1, null)), planWith(chain("b", 2, null)), { games: 1, points: null, adds: 0 }]] as const) {
+    const { result, unmount } = open(); await wait(0);
+    const id = jobs().at(-1)!.requestId;
+    await first(id, shown); await wait(1_000); await planned(id, later); await done(id);
+    expect(result.current.page.search!.offer).toEqual(offer);
+    expect(result.current.page.result).toBe(offer ? shown : later);
+    unmount(); await wait(0);
+  }
+});
+
+it("stops 15 seconds after the request with the best plan found, reads included, and can search again on the same read", async () => {
+  const { result } = open(); await wait(0);
+  expect(jobs()[0].spentMs).toBeCloseTo(0, 0);
+  await wait(12_000); await first(1); await wait(1_000); await planned(1);
+  await wait(1_999);
+  expect(result.current.page.search!.state).toBe("searching");
+  await wait(1);
+  expect(result.current.page).toMatchObject({ result: EARLY, metricsPending: false, search: { state: "stopped", offer: { games: 2 } } });
+  expect(cancelled()).toEqual([1]);
+  // A late answer from the stopped search is ignored.
+  await say(1, { cancelled: true });
+  await done(1);
+  expect(result.current.page.metrics).toBeUndefined();
+  await act(async () => result.current.page.searchAgain!());
+  expect(result.current.page).toMatchObject({ result: null, loading: true });
+  // The new search has its own 15 seconds.
+  expect(jobs()[1].spentMs).toBeCloseTo(0, 0);
+  const next = jobs()[1].requestId;
+  await say(next, { stage: "plan", partial: true, result: BETTER }); await done(next);
+  expect(result.current.page).toMatchObject({ result: BETTER, metrics: METRICS, search: { state: "found", offer: null } });
+});
+
+it("says so when the data itself takes 15 seconds, without a plan it can't support", async () => {
+  const { result } = open(); await wait(15_000);
+  expect(result.current.page).toMatchObject({ result: null, loading: false, search: { state: "stopped", offer: null } });
+  expect(result.current.page.error).toContain("hadn't loaded yet");
+  await wait(60_000);
+  expect(jobs()).toHaveLength(1);
+});
+
+it("marks a search the worker had to cut short as stopped", async () => {
+  const { result } = open(); await wait(0);
+  await first(1); await done(1, { stopped: true, repeats: ["displaySnapshot"], result: BETTER });
+  expect(result.current.page).toMatchObject({ result: BETTER, search: { state: "stopped", early: false } });
+});
+
+it("keeps the manager's selected plan: choosing one starts a new search and drops the old one's late answers", async () => {
+  const { result, rerender } = open(); await wait(0);
+  await first(1); await wait(1_000);
+  const chosen = { ...intent, revision: intent.revision + 1, steps: EARLY.streaming!.chains[0].steps };
+  rerender({ selected: chosen }); await wait(0);
+  expect(cancelled()).toEqual([1]);
+  await planned(1);
+  expect(result.current.page).toMatchObject({ result: null, loading: true });
+  await say(1, { cancelled: true });
+  const id = jobs().at(-1)!.requestId, selected = { steps: chosen.steps }, own = { ...EARLY, intentRevision: chosen.revision, selected } as unknown as PlanningResult;
+  await first(id, own); await wait(1_000);
+  await planned(id, { ...BETTER, intentRevision: chosen.revision, selected } as unknown as PlanningResult); await done(id);
+  expect(result.current.page.result?.selected.steps).toBe(chosen.steps);
+  expect(result.current.page.search!.offer).toMatchObject({ games: 2 });
+  await act(async () => result.current.page.takeOffer!());
+  expect(result.current.page.result?.selected.steps).toBe(chosen.steps);
+  expect(result.current.page.result?.streaming!.chains[0].netGames).toBe(3);
+});
+
+it("checks an edited early plan at once instead of behind the rest of the search", async () => {
+  const { result } = open(); await wait(0);
+  await first(1); await wait(1_000);
+  let verdict: unknown;
+  await act(async () => { void result.current.page.checkPlan!({ steps: [], objective: "agp" }).then(value => { verdict = value; }); });
+  const check = jobs().find(job => job.planCheck)!;
+  await say(check.requestId, { check: { usable: true }, data: undefined, displaySnapshot: undefined });
+  expect(verdict).toEqual({ usable: true });
+  await planned(1); await done(1);
+  expect(result.current.page.search).toMatchObject({ state: "found", offer: { games: 2 } });
+});
+
+it("reads plainly in the status strip", () => {
+  const take = vi.fn(), again = vi.fn(), base = { goal: "games" as const, loaded: true, hasPlan: true, hasSelectedPlan: false, takeOffer: take, searchAgain: again };
+  const { rerender } = render(<PlanSearchStatus {...base} search={null} />), strip = () => screen.getByRole("status").textContent;
+  expect(strip()).toBe("");
+  rerender(<PlanSearchStatus {...base} search={{ state: "searching", early: true, offer: null }} />);
+  expect(strip()).toBe("Still searching. The suggested plan already works, but a better one may turn up.");
+  rerender(<PlanSearchStatus {...base} hasSelectedPlan search={{ state: "stopped", early: true, offer: { games: 2, points: 3.04, adds: 1 } }} />);
+  expect(strip()).toBe("Better plan found: +2 active games, +3 projected points, 1 more add. Your chosen plan won't change. Show better planSearch stopped at 15 seconds. This is the best plan found. Search again");
+  screen.getByRole("button", { name: "Show better plan" }).click(); screen.getByRole("button", { name: "Search again" }).click();
+  expect([take, again].map(spy => spy.mock.calls.length)).toEqual([1, 1]);
+  const stopped = { state: "stopped" as const, early: false, offer: null };
+  rerender(<PlanSearchStatus {...base} hasPlan={false} search={stopped} />);
+  expect(strip()).toBe("Search stopped at 15 seconds. No plan beat holding your roster. Search again");
+  rerender(<PlanSearchStatus {...base} loaded={false} hasPlan={false} search={stopped} />);
+  expect(strip()).toBe("Search stopped at 15 seconds. Your schedule and projections hadn't loaded yet. Search again");
+  rerender(<PlanSearchStatus {...base} search={{ state: "found", early: false, offer: null }} />);
+  expect(strip()).toBe("");
+  expect(offerText({ games: -1, points: 4, adds: 0 }, "points")).toBe("+4 projected points, 1 fewer active game");
+  expect(offerText({ games: 0, points: 0, adds: -1 }, "games")).toBe("1 fewer add");
+  expect(offerText({ games: 1, points: null, adds: 0 }, "games")).toBe("+1 active game, points unknown");
+});

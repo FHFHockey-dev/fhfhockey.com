@@ -1767,7 +1767,8 @@ test("candidate worker ranks the complete population without blocking filters an
         let ticks = 0, previous = started, maxGapMs = 0;
         const timer = window.setInterval(() => { const now = performance.now(); maxGapMs = Math.max(maxGapMs, now - previous); previous = now; ticks++; }, 20);
         const finish = (event: MessageEvent) => {
-          if (event.data.requestId !== message.requestId) return;
+          // Best Fit comes with the job's last answer; earlier ones are partial.
+          if (event.data.requestId !== message.requestId || event.data.partial) return;
           window.clearInterval(timer);
           this.removeEventListener("message", finish);
           if (event.data.metrics) (window as any).__candidatePerformance.push({ elapsedMs: performance.now() - started, ticks, maxGapMs, search: event.data.metrics.search,

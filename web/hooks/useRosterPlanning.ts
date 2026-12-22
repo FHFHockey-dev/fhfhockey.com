@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PlanIntent, PlanStep, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import { planningMonotonicNow, type CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import type { RosterPlanningExecution } from "lib/rosterScheduleOptimizer/executionAdapter";
-import { createRosterPlanningSession, requestRosterPlanning, type RosterPlanCheck, type RosterPlanningSession } from "./rosterPlanningExecution";
+import { createRosterPlanningSession, requestRosterPlanning, type PlanDelivery, type RosterPlanCheck, type RosterPlanningSession } from "./rosterPlanningExecution";
 
 export type RosterPlanningOptions = CurrentPlanningOptions & { readYahoo?: boolean; session?: RosterPlanningSession };
 
@@ -71,7 +71,8 @@ export function useRosterPlanning(snapshot: PlanningSnapshot | null, intent: Pla
     ids, options.yahooEligibility, options.yahooPrincipalId, options.yahooReusePrincipalId, options.manualScheduleOnly]);
   const readYahoo = Boolean(options.yahooPrincipalId) && (Boolean(session) || !ids.length) && options.readYahoo !== false;
   const [state, setState] = useState<{ snapshot: PlanningSnapshot; intent: PlanIntent; key: string;
-    session?: RosterPlanningSession; readYahoo: boolean; execution?: RosterPlanningExecution; check?: RosterPlanCheck; error?: string } | null>(null);
+    session?: RosterPlanningSession; readYahoo: boolean; delivery: PlanDelivery; execution?: RosterPlanningExecution; check?: RosterPlanCheck; error?: string;
+    takeOffer: () => void; searchAgain: () => void } | null>(null);
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!snapshot || previousView.current?.session !== session) previousView.current = undefined;
@@ -81,12 +82,17 @@ export function useRosterPlanning(snapshot: PlanningSnapshot | null, intent: Pla
     const request = requestRosterPlanning(snapshot, intent, { allowRead: allowRead ?? undefined,
       publicContext: publicContext ?? undefined, refreshKey: refreshKey ?? undefined, manualScheduleOnly: manualScheduleOnly ?? undefined,
       yahooEligibility, yahooPrincipalId: readYahoo ? yahooPrincipalId : null, yahooReusePrincipalId }, ids, previousView.current?.snapshot, session);
-    request.promise.then(execution => { if (!cancelled) {
-      if (execution.data && !(readYahoo && yahooPrincipalId) && !yahooReusePrincipalId && !yahooEligibility)
+    const deliver = () => {
+      if (cancelled) return;
+      const delivery = request.delivery(), { execution, error } = delivery;
+      if (!execution && !error) { setState(null); return; }
+      if (execution?.data && !(readYahoo && yahooPrincipalId) && !yahooReusePrincipalId && !yahooEligibility)
         previousView.current = { snapshot: execution.displaySnapshot, session };
-      setState({ snapshot, intent, key, session, readYahoo, execution, check: request.check });
-    } },
-      error => { if (!cancelled) setState({ snapshot, intent, key, session, readYahoo, error: error instanceof Error ? error.message : "Planning failed." }); });
+      setState({ snapshot, intent, key, session, readYahoo, delivery, execution, error, check: request.check, takeOffer: request.takeOffer, searchAgain: request.searchAgain });
+    };
+    request.subscribe(deliver);
+    // Another view of the same plan may already have its answer.
+    if (request.delivery().execution || request.delivery().error) deliver();
     return () => { cancelled = true; request.release(); };
   }, [snapshot, intent, key, session, readYahoo]);
   const current = state?.snapshot === snapshot && state?.intent === intent && state?.key === key && state.session === session && state.readYahoo === readYahoo ? state : null;
@@ -124,6 +130,11 @@ export function useRosterPlanning(snapshot: PlanningSnapshot | null, intent: Pla
   return { result: execution?.result ?? null, metrics: execution?.metrics, healthyReserves: execution?.healthyReserves ?? [],
     displaySnapshot: execution?.displaySnapshot ?? null, data: execution?.data ?? null,
     retainedDisplaySnapshot,
+    /** How far the search behind the plan on screen has got, and any better plan it found (TJ #322); null while loading. */
+    search: expired ? null : current?.delivery.search ?? null,
+    /** Shows the offered plan as the suggested one. A plan the manager selected stays selected. */
+    takeOffer: current?.takeOffer, searchAgain: current?.searchAgain,
+    metricsPending: Boolean(current?.delivery.metricsPending),
     error: current?.error ?? displayed?.readError ?? null, loading: Boolean(snapshot && !current && !kept),
     // Keep the same range and intent visible after expiry. Consumers must use the live fields for decisions.
     expired: expired ? { boundary: (expiredRead(publication) ? publication : priorRead)?.boundary ?? null, result: staleResult?.result ?? null,

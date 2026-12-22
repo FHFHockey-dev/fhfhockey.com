@@ -769,7 +769,7 @@ describe("open roster spots", () => {
     for (const plan of [two, one]) expect(plan.limitations.filter(text => text.includes("failed rule checks"))).toEqual([]);
   });
 
-  it("pairs all four ranked drops on a full roster, and gives one of those places to dropping nobody only when a spot is open", () => {
+  it("tries every pair of first drops, and pairs dropping nobody with each of them only when a spot is open", () => {
     // Four idle-ish drops, each missing a different day; two same-day streamers need two spots. d4 costs the most to drop.
     const drops: Spec[] = [1, 2, 3, 4].map(value => ({ id: `d${value}`, team: `DR${value}`, days: [6], perGame: value, rostered: true }));
     const pool: Spec[] = [{ id: "x", team: "XXX", days: [0, 1, 2], perGame: 5 }, { id: "y", team: "YYY", days: [0, 1, 2], perGame: 5 }];
@@ -781,7 +781,8 @@ describe("open roster spots", () => {
       return [...tried].sort();
     };
     expect(pairs({ C: 5, BN: 0 })).toEqual(["d1+d2", "d1+d3", "d1+d4", "d2+d3", "d2+d4", "d3+d4"]);
-    expect(pairs({ C: 5, BN: 1 })).toEqual(["-+d1", "-+d2", "-+d3", "d1+d2", "d1+d3", "d2+d3"]);
+    // Only the six best pairs are put to the evaluator.
+    expect(pairs({ C: 5, BN: 1 })).toEqual(["-+d1", "-+d2", "-+d3", "-+d4", "d1+d2", "d1+d3"]);
   });
   it("prefers dropping nobody when a drop would score exactly the same", () => {
     const [chain] = run(week([core, { ...useful, days: [], perGame: 0 }, a], { remaining: 1, slots: OPEN }), "agp").chains;
@@ -1042,16 +1043,15 @@ describe("one full-week answer", () => {
     expect(first.steps.map(step => [step.playerId, step.dropPlayerId])).toEqual(suggested.steps.map(step => [step.playerId, step.dropPlayerId]));
     return suggested;
   };
-  it("takes the better plan the planner's own search found, with its facts", () => {
-    // Swapping a bench player for a better starter adds 4 points and no starts, which the streaming search can't see.
+  it("takes a swap that replaces a weaker starter, with its facts", () => {
+    // Swapping a bench player for a better starter adds 4 points and no starts; it beats b, who adds a start and 1 point.
     const snapshot = week([{ id: "core", team: "COR", days: [0], perGame: 1, rostered: true }, { id: "drop", team: "DRP", days: [], perGame: 0, rostered: true },
       { id: "a", team: "AAA", days: [0], perGame: 5 }, { id: "b", team: "BBB", days: [1], perGame: 1 }], { remaining: 1, slots: { C: 1, BN: 1 } });
     const result = run(snapshot, "outcome"), suggested = agree(result) as StreamingChain & StreamingChainDetail;
     expect([suggested.netGames, suggested.netPoints, suggested.addsUsed, suggested.addsAvailable]).toEqual([0, 4, 1, 1]);
     expect(suggested.legs.map(leg => [leg.playerId, leg.dropPlayerId, leg.startDate, leg.endDate])).toEqual([["a", "drop", WEEK[0], WEEK[6]]]);
     expect(suggested.facts!.days.reduce((sum, day) => sum + day.netPoints!, 0)).toBe(4);
-    // The streaming plan it beat stays for comparison.
-    expect(result.streaming!.chains.slice(1).map(chain => [chain.steps[0].playerId, chain.netPoints])).toEqual([["b", 1]]);
+    expect(suggested.legs[0].options[0].playerId).toBe("a");
     // Under Most starts the same swap adds no start, so b's extra game is the answer.
     expect(agree(run(snapshot, "agp")).steps[0].playerId).toBe("b");
   });
