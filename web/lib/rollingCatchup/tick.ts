@@ -1,0 +1,168 @@
+// One catch-up tick: detect, claim, recompute, commit, then check source evidence with whatever budget is left.
+// Everything durable happens inside the RPCs, so a kill at any line here loses no work: the lease runs out and the unit
+// resumes after its last committed date.
+import { BUDGET, type CatchupMode, type ClaimedUnit, type QueueCounts, type TickOutcome, type TickResult, type TickTelemetry } from "./contract";
+import { chunkByDate, ComputeDeadlineError, type ComputedPlayer } from "./compute";
+import { packRecording, recordInputs, type SharedReads } from "./inputRecorder";
+import type { CatchupStore } from "./store";
+
+export type TickOptions = {
+  runId: string; mode: CatchupMode; season: number; gitSha: string; closureSha256: string;
+  /** Epoch ms: no commit starts or finishes after this (17:15Z). */
+  hardStopAt: number;
+  /** The day's last scheduled start: work still held now was held all day. */
+  lastTick?: boolean;
+  store: CatchupStore;
+  compute(request: { playerId: number; season: number; startDate: string; endDate: string; deadlineAt: number }): Promise<ComputedPlayer>;
+  now?: () => number;
+  claimMs?: number; deadlineMs?: number; concurrency?: number; maxPairs?: number; sweepPlayers?: number;
+};
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+export async function runCatchupTick(options: TickOptions): Promise<TickResult> {
+  const { store, runId, season } = options;
+  const now = options.now ?? Date.now;
+  const startedAt = now();
+  const deadlineAt = Math.min(startedAt + (options.deadlineMs ?? BUDGET.deadlineMs), options.hardStopAt);
+  const claimUntil = Math.min(startedAt + (options.claimMs ?? BUDGET.claimMs), deadlineAt);
+  const concurrency = options.concurrency ?? 4;
+  const telemetry: TickTelemetry = {
+    runId, mode: options.mode, gitSha: options.gitSha, closureSha256: options.closureSha256, inputHighWater: "none",
+    changesConsumed: 0, unitsEnqueued: 0, unitsClaimed: 0, playersProcessed: 0, playersRemaining: 0, playersAbandoned: 0,
+    rowsWritten: 0, rowsNoop: 0, rowsDeleted: 0, unitErrors: 0, staleCommits: 0, driftRejections: 0, sweepCompared: 0, sweepMismatched: 0, otherWriterPlayers: 0, killedTicks: 0,
+    deferredK1: 0, needsApproval: 0, absorbedWithoutApproval: 0, unitsFailedState: 0,
+    resumePosition: "none", coverage: "unknown", coverageReasons: "not_read", caughtUp: false, runnableExhausted: false, stopReason: "none",
+  };
+  const describe = (counts: QueueCounts) => {
+    telemetry.playersRemaining = counts.unresolved;
+    telemetry.deferredK1 = counts.by_state.deferred_k1 ?? 0;
+    telemetry.needsApproval = counts.by_state.needs_approval ?? 0;
+    telemetry.absorbedWithoutApproval = counts.by_state.absorbed_without_approval ?? 0;
+    telemetry.unitsFailedState = counts.by_state.failed ?? 0;
+    telemetry.coverage = counts.coverage.status;
+    telemetry.coverageReasons = counts.coverage.reasons.join(";") || "none";
+    telemetry.caughtUp = counts.caught_up;
+    telemetry.runnableExhausted = counts.runnable_exhausted;
+  };
+
+  const begun = await store.begin({ mode: options.mode, leaseSeconds: Math.ceil(BUDGET.functionMs / 1000), gitSha: options.gitSha, closureSha256: options.closureSha256 });
+  describe(begun.counts);
+  telemetry.inputHighWater = begun.highWater;
+  telemetry.killedTicks = begun.killedFound;
+  const killed = begun.killedFound > 0 ? `previous_tick_killed:${begun.killedFound}` : null;
+  if (!begun.started) {
+    telemetry.stopReason = [begun.reason ?? "not_started", killed].filter(Boolean).join(":");
+    return { outcome: killed ? "failure" : "skipped", error: null, telemetry };
+  }
+
+  let held: string | null = null;
+  let resume: string | null = null;
+  let waits = 0;
+  let outputsClean = false;
+  const abort = new AbortController();
+  const abortTimer = setTimeout(() => abort.abort(), Math.max(0, deadlineAt - now()));
+
+  const processUnit = async (unit: ClaimedUnit, cutoff: string, shared: SharedReads) => {
+    const release = async () => { telemetry.playersAbandoned += 1; resume ??= `${unit.playerId}@${unit.start}`; await store.release(unit.unitId, unit.token); };
+    try {
+      if (now() >= deadlineAt) return await release();
+      const { value, recording } = await recordInputs({ shared, signal: abort.signal }, () =>
+        options.compute({ playerId: unit.playerId, season, startDate: unit.start, endDate: cutoff, deadlineAt }));
+      const packed = packRecording(recording, `${Math.floor(season / 10000)}-09-01`);
+      for (const part of packed.shared) if (!(await store.keepShared(part.sha256))) await store.retainShared(part);
+      for (const chunk of chunkByDate(value, cutoff, options.maxPairs ?? 60)) {
+        if (now() >= deadlineAt) return await release();
+        const result = await store.commit({ unitId: unit.unitId, token: unit.token, through: chunk.through, metrics: chunk.metrics, support: chunk.support,
+          notAfterMs: options.hardStopAt, inputs: packed.inputs });
+        if (result.outcome === "stale_commit_rejected") { telemetry.staleCommits += 1; return; }
+        if (result.outcome === "input_drift_rejected") { telemetry.driftRejections += 1; return; }
+        if (result.outcome === "gate_held") { held ??= result.reason; resume ??= `${unit.playerId}@${unit.start}`; return; }
+        telemetry.rowsWritten += result.written;
+        telemetry.rowsNoop += result.noop;
+        telemetry.rowsDeleted += result.deleted;
+      }
+      telemetry.playersProcessed += 1;
+    } catch (error) {
+      // The deadline is a planned stop. So is running into the hard stop inside a commit, which rolled back whole.
+      if (error instanceof ComputeDeadlineError || abort.signal.aborted || now() >= deadlineAt || /ROLLING_CATCHUP_HARD_STOP/.test(message(error))) return release();
+      telemetry.unitErrors += 1;
+      await store.fail(unit.unitId, unit.token, message(error));
+    }
+  };
+
+  let outcome: TickOutcome;
+  let failure: string | null = null;
+  let counts: QueueCounts;
+  try {
+    for (;;) {
+      if (now() >= claimUntil) { telemetry.stopReason = now() >= options.hardStopAt ? "hard_stop" : "budget"; break; }
+      const detected = await store.consume(1500);
+      telemetry.changesConsumed += detected.consumed;
+      telemetry.unitsEnqueued += detected.enqueued;
+      if (detected.more) continue;
+      const claimed = await store.claim(concurrency * 2, Math.ceil((deadlineAt - now()) / 1000) + 15);
+      if (claimed.held) { held = claimed.held; break; }
+      if (claimed.units.length) {
+        outputsClean = false;
+        telemetry.unitsClaimed += claimed.units.length;
+        const shared: SharedReads = new Map();
+        const queue = [...claimed.units];
+        await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
+          for (let unit = queue.shift(); unit; unit = queue.shift()) await processUnit(unit, claimed.cutoff!, shared);
+        }));
+        if (held) break;
+        continue;
+      }
+      if (claimed.taken) continue;
+      // Our own work is done: did any other job write over a pair since we last left it?
+      const outputs = await store.checkOutputs();
+      telemetry.otherWriterPlayers += outputs.otherWriter;
+      outputsClean = outputs.otherWriter + outputs.unverified === 0;
+      if (!outputsClean) continue;
+      const sweep = await store.sweep(options.sweepPlayers ?? 25);
+      telemetry.sweepCompared += sweep.phase === "players" ? sweep.compared ?? 0 : 0;
+      telemetry.sweepMismatched += sweep.phase === "players" ? sweep.mismatched ?? 0 : 0;
+      // A reconciliation first waits for the transactions that were open when it began, its own first call included.
+      // Usually that is a moment. A long import keeps it waiting, and the next tick tries again.
+      if (sweep.phase === "waiting" && waits < 5) { waits += 1; await new Promise((resolve) => setTimeout(resolve, 300)); continue; }
+      if (!["players", "done", "changes_first"].includes(sweep.phase)) break;
+    }
+    if (now() < claimUntil) await store.prune(500);
+    counts = await store.status();
+  } catch (error) {
+    failure = message(error);
+    counts = await store.status().catch(() => begun.counts);
+  } finally {
+    clearTimeout(abortTimer);
+  }
+
+  describe(counts);
+  telemetry.resumePosition = resume ?? (counts.runnable > 0 ? "next_claimable" : "none");
+  if (held) telemetry.stopReason = held;
+  // Every alarm that applies, in one reason: a killed tick is reported only once, so nothing may hide it.
+  const alarms = [
+    failure ? "error" : null,
+    // Coverage and the two below are not tick errors, so they never trip the breaker. They are failures all the same:
+    // nobody may read this day as complete, and nobody works on a failed player until somebody retries it.
+    counts.coverage.status !== "complete" ? `coverage_${counts.coverage.status}` : null,
+    telemetry.unitsFailedState > 0 ? `failed_units:${telemetry.unitsFailedState}` : null,
+    killed,
+  ].filter(Boolean);
+  if (alarms.length) { outcome = "failure"; telemetry.stopReason = [...alarms, held].filter(Boolean).join(":"); }
+  else if (counts.caught_up && outputsClean) { outcome = "success"; telemetry.stopReason = "caught_up"; }
+  // Work a gate has held for a whole day is an alarm: some gates never open by themselves.
+  else if (held && telemetry.playersProcessed === 0 && !counts.progressed_today && (counts.held_yesterday || options.lastTick) && counts.unresolved + counts.unconsumed_changes > 0) {
+    outcome = "failure";
+    telemetry.stopReason = `held_all_day:${held}`;
+  }
+  else if (held && telemetry.playersProcessed === 0) outcome = "skipped";
+  else {
+    outcome = "continued";
+    if (telemetry.stopReason === "none") telemetry.stopReason = telemetry.deferredK1 ? "deferred_k1" : telemetry.needsApproval + telemetry.absorbedWithoutApproval ? "needs_approval" : "unresolved_units";
+  }
+  const after = await store.finish({ outcome, stopReason: telemetry.stopReason, error: failure, telemetry });
+  describe(after);
+  telemetry.stopReason = after.recorded!.stopReason;
+  return { outcome: after.recorded!.outcome, error: failure, telemetry };
+}
