@@ -13,7 +13,7 @@ import { urlFor } from "lib/sanity/sanity";
 import Container from "components/Layout/Container";
 import ArticleNewsletter from "components/ArticleNewsletter/ArticleNewsletter";
 import styles from "styles/Blog.module.scss";
-import { getSubstackPosts } from "lib/substack";
+import { loadSubstackPreviews, type SubstackStatus } from "lib/substackBuildCopy.server";
 
 export type PostPreviewData = {
   slug: string;
@@ -44,12 +44,12 @@ const postsQuery = groq`
   }
 `;
 
-const formatDate = (publishedAt: string) =>
+const formatDate = (publishedAt: string, timeZone = "UTC") =>
   new Date(publishedAt).toLocaleDateString("en-US", {
     month: "long",
     day: "numeric",
     year: "numeric",
-    timeZone: "UTC",
+    timeZone,
   });
 
 const fallbackImage = "/android-chrome-512x512.png";
@@ -93,7 +93,7 @@ export const getStaticProps: GetStaticProps = async () => {
     },
   );
 
-  const substackPosts = await getSubstackPosts();
+  const { posts: substackPosts, status: substack } = await loadSubstackPreviews();
   posts.push(
     ...substackPosts.map((post) => {
       const preview: PostPreviewData = {
@@ -118,8 +118,9 @@ export const getStaticProps: GetStaticProps = async () => {
   return {
     props: {
       posts,
+      substack,
     },
-    revalidate: 300,
+    revalidate: substack.state === "fresh" ? 300 : 60,
   };
 };
 
@@ -155,7 +156,7 @@ const initials = (name: string) =>
     .slice(0, 2)
     .toUpperCase();
 
-const Blog: NextPage<{ posts: PostPreviewData[] }> = ({ posts }) => {
+const Blog: NextPage<{ posts: PostPreviewData[]; substack?: SubstackStatus }> = ({ posts, substack }) => {
   const [query, setQuery] = useState("");
   const [topic, setTopic] = useState("");
   const featured = posts[0];
@@ -200,6 +201,16 @@ const Blog: NextPage<{ posts: PostPreviewData[] }> = ({ posts }) => {
             Analysis, insights, and practical fantasy hockey advice.
           </p>
         </header>
+        {substack?.state === "stale" && (
+          <p className={styles.feedNotice}>
+            Substack posts as of {formatDate(substack.asOf, "America/New_York")}.
+          </p>
+        )}
+        {substack?.state === "unavailable" && (
+          <p className={styles.feedNotice}>
+            Substack posts couldn&apos;t be loaded right now.
+          </p>
+        )}
         {featured ? (
           <section className={styles.featured} aria-labelledby="latest-article">
             <div className={styles.featuredLabel}>
@@ -249,7 +260,7 @@ const Blog: NextPage<{ posts: PostPreviewData[] }> = ({ posts }) => {
               </div>
             </div>
           </section>
-        ) : (
+        ) : substack?.state === "unavailable" ? null : (
           <section className={styles.emptyPublication}>
             <h2>No articles published yet.</h2>
             <p>Check back soon for the next FHFH article.</p>

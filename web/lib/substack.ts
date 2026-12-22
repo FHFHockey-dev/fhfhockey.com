@@ -64,5 +64,10 @@ export async function getSubstackPosts(): Promise<SubstackPost[]> {
     signal: AbortSignal.timeout(10000)
   });
   if (!response.ok) throw new Error(`Substack feed returned ${response.status}`);
-  return parseSubstackFeed(await response.text());
+  const xml = await response.text();
+  // The XML reader accepts a feed that stops partway, which would silently drop posts.
+  if (!/<\/rss>\s*$/.test(xml)) throw new Error("Substack feed is incomplete or not a feed");
+  const posts = parseSubstackFeed(xml);
+  if (!posts.length && /<item[\s>]/.test(xml)) throw new Error("Substack feed has no usable posts");
+  return posts;
 }

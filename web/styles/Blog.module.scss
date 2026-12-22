@@ -345,7 +345,8 @@
   text-decoration: none;
 }
 
-.noResults {
+.noResults,
+.feedNotice {
   color: v.$color-grey-text-sec;
 }
 .newsletter {
