@@ -54,6 +54,9 @@ begin
 end $$;
 create trigger alias_review_guard_write before insert or update or delete on public.fhfh_player_identities
   for each row execute function public.alias_review_fence_writer();
+create table public.games (id bigint primary key, "homeTeamId" smallint not null, "awayTeamId" smallint not null);
+create table public.forge_runs (run_id uuid primary key default gen_random_uuid(), status text not null, metrics jsonb not null default '{}', updated_at timestamptz not null default now());
+create table public.forge_game_update_queue (game_id bigint primary key, status text not null, lease_expires_at timestamptz);
 create role anon nologin; create role authenticated nologin; create role service_role nologin;
 grant usage on schema public to anon, authenticated, service_role;
 `;
@@ -100,6 +103,11 @@ function productionShapedSeed(): Seed {
   return { latest, staleIds, moves, activations, sql };
 }
 
+const syncCall = (latest: Seed["latest"], at = observedAt) => {
+  const receipt = currentOrganizationReceipt({ seasonId: 20262027, observedAt: at, complete: true,
+    players: latest.map((p) => ({ ...p, teamName: `Team ${p.teamId}`, teamAbbreviation: "TST" })) });
+  return `select public.sync_current_canonical_organizations('${receipt.serialized.replace(/'/g, "''")}', '${receipt.receiptHash}')::text;`;
+};
 let seed: Seed;
 let call = "";
 const STATE = `select md5(string_agg(t::text, '|' order by t::text)) from (select to_jsonb(i) - 'updated_at' t from public.fhfh_player_identities i
@@ -116,9 +124,7 @@ beforeAll(() => {
   psql(SCHEMA);
   psql(readFileSync(migration, "utf8"));
   psql(seed.sql);
-  const receipt = currentOrganizationReceipt({ seasonId: 20262027, observedAt, complete: true,
-    players: seed.latest.map((p) => ({ ...p, teamName: `Team ${p.teamId}`, teamAbbreviation: "TST" })) });
-  call = `select public.sync_current_canonical_organizations('${receipt.serialized.replace(/'/g, "''")}', '${receipt.receiptHash}')::text;`;
+  call = syncCall(seed.latest);
 }, 60_000);
 
 afterAll(() => {
@@ -126,20 +132,62 @@ afterAll(() => {
   if (directory) rmSync(directory, { force: true, recursive: true });
 });
 
-it.skipIf(!pgBin)("a confirm holding an identity key past 8 s cancels the sync with no writes", async () => {
+it.skipIf(!pgBin)("a confirm holding an identity key makes the sync give up quickly with no writes, so FORGE is not held back", async () => {
   const before = psql(STATE);
   const held = [...seed.moves.keys()][0];
   const lock = `select pg_advisory_xact_lock(public.alias_review_lock_key('fhfh_player_identities', 'nhl_player_id', '${held}'))`;
   const holder = new Promise<void>((resolve) => {
     const child = spawn(join(pgBin!, "psql"), ["-Xq", "-h", directory, "-d", "postgres", "-U", "postgres",
-      "-c", `begin; ${lock}; select pg_sleep(10); commit;`]);
+      "-c", `begin; ${lock}; select pg_sleep(3); commit;`]);
     child.on("exit", () => resolve());
   });
   await new Promise((resolve) => setTimeout(resolve, 500));
-  expect(() => asProduction(call)).toThrow(/canceling statement due to statement timeout/);
+  expect(() => asProduction(call)).toThrow(/canceling statement due to lock timeout/);
   await holder;
   expect(psql(STATE)).toBe(before);
 }, 30_000);
+
+it.skipIf(!pgBin)("refuses a refresh whose team page came back empty or cut short, though the caller says complete", () => {
+  const before = psql(STATE);
+  const team = seed.latest.filter((p) => p.teamId === TEAMS[0]);
+  for (const kept of [0, 10]) {
+    const partial = seed.latest.filter((p) => !team.slice(kept).includes(p));
+    expect(partial.length).toBeGreaterThan(600);
+    expect(() => asProduction(syncCall(partial))).toThrow(/CANONICAL_SYNC_TEAMS_INCOMPLETE/);
+  }
+  expect(psql(STATE)).toBe(before);
+});
+
+it.skipIf(!pgBin)("a run that waited behind another re-checks memberships and refuses a team the roster no longer shows", async () => {
+  const [id, team] = [...seed.moves][0];
+  const row = (t: number) => `update public.rosters set "teamId" = ${t} where "playerId" = ${id}`;
+  const before = psql(STATE);
+  const holder = new Promise<void>((resolve) => {
+    const child = spawn(join(pgBin!, "psql"), ["-Xq", "-h", directory, "-d", "postgres", "-U", "postgres", "-c",
+      `begin; select pg_advisory_xact_lock(hashtext('public.sync_current_canonical_organizations')); select pg_sleep(2); ${row(68)}; commit;`]);
+    child.on("exit", () => resolve());
+  });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(() => asProduction(call)).toThrow(/CANONICAL_SYNC_MEMBERSHIP_MISMATCH/);
+  await holder;
+  expect(psql(STATE)).toBe(before);
+  psql(row(team));
+}, 30_000);
+
+it.skipIf(!pgBin)("defers players whose game FORGE is forecasting, and applies them once the run is over", () => {
+  const before = psql(STATE);
+  const forge = (sql: string) => `begin; insert into public.games values (1, ${TEAMS[1]}, ${TEAMS[2]}); ${sql}; ${call} rollback;`;
+  const queued = "insert into public.forge_game_update_queue values (1, 'running', now() + interval '3 minutes')";
+  const run = `insert into public.forge_runs(status, metrics) values ('running', '{"execution_scope":{"requested_game_ids":[1]}}')`;
+  const changing = seed.latest.filter((p) => (seed.moves.has(p.id) || seed.activations.includes(p.id)) && [TEAMS[1], TEAMS[2]].includes(p.teamId));
+  for (const active of [queued, run]) {
+    const result = JSON.parse(psql(forge(active)));
+    const deferred = result.skipped.filter((s: { reason: string }) => s.reason === "forge_run_active").map((s: { nhlPlayerId: number }) => s.nhlPlayerId);
+    expect(deferred).toEqual(changing.map((p) => p.id).sort((a, b) => a - b));
+    expect(result.changedIds).toHaveLength(136 - changing.length);
+  }
+  expect(psql(STATE)).toBe(before);
+});
 
 it.skipIf(!pgBin)("production-shaped refresh: activates and moves only latest-refresh players, never the unstamped ones", () => {
   const staleBefore = psql(`select md5(string_agg(to_jsonb(i)::text, '|' order by i.id)) from public.fhfh_player_identities i
@@ -162,4 +210,5 @@ it.skipIf(!pgBin)("production-shaped refresh: activates and moves only latest-re
   const again = JSON.parse(asProduction(call));
   expect([again.changedIds.length, again.unchanged, again.skipped.length]).toEqual([0, 808, 2]);
   expect(psql(STATE)).toBe(after);
+  expect(() => asProduction(syncCall(seed.latest, new Date(Date.parse(observedAt) - 60e3).toISOString()))).toThrow(/CANONICAL_SYNC_RECEIPT_SUPERSEDED/);
 });

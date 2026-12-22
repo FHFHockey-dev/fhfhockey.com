@@ -71,8 +71,18 @@ describe("the restricted RPC migration (RSO ticket 1)", () => {
     expect(code).toMatch(/security definer\s+set search_path = ''/);
     expect(code).toContain("revoke all on function public.sync_current_canonical_organizations(text, text) from public, anon, authenticated;");
     expect(code).toContain("grant execute on function public.sync_current_canonical_organizations(text, text) to service_role;");
-    expect(code.match(/lifecycle_status = '([a-z_]+)'/g)).toEqual(["lifecycle_status = 'retired'", "lifecycle_status = 'active_nhl'", "lifecycle_status = 'active_nhl'"]);
+    expect(code.match(/lifecycle_status = '([a-z_]+)'/g)).toEqual(["lifecycle_status = 'active_nhl'", "lifecycle_status = 'active_nhl'"]);
+    expect(code).toContain("ident.lifecycle_status in ('retired', 'deceased')");
     expect(code).not.toMatch(/'inactive'|delete from/i);
     expect(code).toContain("official_seen_at >= observed_at - interval '5 minutes'");
+  });
+
+  it("measures completeness itself and checks memberships only after taking the lock", () => {
+    expect(code).toContain("count(*) <> 32 or pg_catalog.min(t.n) < 18");
+    const order = ["CANONICAL_SYNC_TEAMS_INCOMPLETE", "pg_advisory_xact_lock", "CANONICAL_SYNC_RECEIPT_SUPERSEDED", "for share of r",
+      "CANONICAL_SYNC_MEMBERSHIP_MISMATCH",
+      "for no key update", "'lock_timeout', '500ms'", "lock table public.forge_runs in share mode", "CANONICAL_SYNC_FORGE_HOLD_LIMIT", "'forge_run_active'", "update public."].map((text) => code.indexOf(text));
+    expect(order.every((at) => at > 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 });
