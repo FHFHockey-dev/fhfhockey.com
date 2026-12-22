@@ -44,6 +44,7 @@ import RosterContribution from "./RosterContribution";
 import RosterPlayerRow from "./RosterPlayerRow";
 import { carryDropMarks, choosePlan, chosenDrops, dropMarked, toggleDrop } from "./dropMarks";
 import HealthyReserveAlert from "./HealthyReserveAlert";
+import { openStartingSlots } from "lib/rosterScheduleOptimizer/lineupUtilization";
 import PlanSearchStatus from "./PlanSearchStatus";
 import StreamingItinerary, { firstDayDrops } from "./StreamingItinerary";
 import InfoTooltip from "./InfoTooltip";
@@ -1061,9 +1062,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const categoryComparisonAvailable = rules.scoring.mode === "categories" && result?.selected.comparisonEligible === true;
   const lineupSuggestionReady = actionableInputsReady && Boolean(result?.selected.legal && result.selected.recommendation?.eligible
     && (!workspace.intent.steps.length || result.selected.budgetVerified));
-  const scheduleDateCount = new Set(snapshot?.games.filter((game) => game.status !== "cancelled" && game.status !== "postponed").map((game) => game.date) ?? []).size;
   const activeSlotCount = expandActiveSlots(rules.rosterSlots).activeSlots.length;
-  const utilizationCapacity = scheduleDateCount * activeSlotCount;
+  const utilizationCapacity = snapshot && result ? openStartingSlots(snapshot.games, result.selected.assignments, activeSlotCount, { ...snapshot.context, today: scheduleToday }) : 0;
   const tally = rules.scoring.mode === "categories" && result ? categoryTally(result.selected.categoryResults, snapshot?.opponent) : null;
   const sharedSchedule = data?.evidence.schedule;
   const sharedForecasts = data?.evidence.forecasts;
