@@ -462,12 +462,15 @@ function adaptScoring(payload: unknown) {
   const scoringCategories: Record<string, number> = {};
   const categoryWeights: Record<string, number> = {};
   const unsupportedStatIds = new Set<string>();
+  // What Yahoo reports about a scored stat with no key of ours: its points value and direction, never a guess (TJ #331).
+  const unpricedStats: { statId: string; modifier: number | null; direction: "higher" | "lower" | null }[] = [];
   const categories = statCategoryRows(payload);
   const modifiers = new Map(
     statModifierRows(payload).map(({ statId, value }) => [statId, value]),
   );
   for (const { statId, abbreviation, sortOrder, displayOnly } of categories) {
     if (displayOnly) continue;
+    const direction = sortOrder === "1" ? "higher" : sortOrder === "0" ? "lower" : null;
     const labelKey = String(abbreviation ?? "")
       .toUpperCase()
       .replace(/\+\/-/g, "PLUSMINUS")
@@ -478,10 +481,12 @@ function adaptScoring(payload: unknown) {
     const statKey = byLabel ? (byId === byLabel ? byLabel : undefined) : byId;
     if (!statKey) {
       unsupportedStatIds.add(statId);
+      unpricedStats.push({ statId, modifier: modifiers.get(statId) ?? null, direction });
       continue;
     }
     if (byLabel && byId && byLabel !== byId) {
       unsupportedStatIds.add(statId);
+      unpricedStats.push({ statId, modifier: modifiers.get(statId) ?? null, direction });
       continue;
     }
     if (leagueType === "points") {
@@ -489,7 +494,6 @@ function adaptScoring(payload: unknown) {
       if (modifier === undefined) unsupportedStatIds.add(statId);
       else scoringCategories[statKey] = modifier;
     } else {
-      const direction = sortOrder === "1" ? "higher" : sortOrder === "0" ? "lower" : null;
       categoryWeights[statKey] = direction && direction !== resolveStatDirection(statKey) ? -1 : 1;
     }
   }
@@ -498,6 +502,7 @@ function adaptScoring(payload: unknown) {
     scoringCategories,
     categoryWeights,
     unsupportedStatIds: [...unsupportedStatIds].sort(),
+    unpricedStats,
     scoringTypeRaw: scoringType || null,
     scoringTypeRecognized,
   };

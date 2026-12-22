@@ -321,6 +321,18 @@ export function yahooPlanningAcquisitions(args: {
     remaining, limitations };
 }
 
+/** A scored Yahoo stat we can't map is a scoring gap, not a broken roster rule (TJ #331). It joins the scoring under its own
+ * key with Yahoo's reported value, so points that need it read unknown while legal lineups and starts still count.
+ * `complete` is false when Yahoo gives no value or direction for one; that still needs the manager's review. */
+export function yahooUnpricedScoring(settings: Pick<ReturnType<typeof parseYahooBoardSettings>, "leagueType" | "unsupportedStatIds"> &
+  Partial<Pick<ReturnType<typeof parseYahooBoardSettings>, "unpricedStats">>): { weights: Record<string, number>; categories: ScoringCategory[]; complete: boolean } {
+  const points = settings.leagueType === "points", key = (statId: string) => `YAHOO_STAT_${statId}`;
+  const stats = (settings.unpricedStats ?? []).filter(stat => points ? stat.modifier !== null : stat.direction !== null);
+  return { complete: settings.unsupportedStatIds.every(statId => stats.some(stat => stat.statId === statId)),
+    weights: points ? Object.fromEntries(stats.filter(stat => stat.modifier !== 0).map(stat => [key(stat.statId), stat.modifier!])) : {},
+    categories: points ? [] : stats.map(stat => ({ key: key(stat.statId), direction: stat.direction! })) };
+}
+
 export type YahooReportedRule = { rule: string; field: string; present: boolean; reportedValue: string | number | boolean | null; verified: boolean };
 
 /** The shared draft parser recognizes season formats that this short-horizon planner cannot model. */
@@ -604,7 +616,8 @@ export async function loadYahooPlanningSnapshot(args: {
   const daily = settings.rosterType === "date" || settings.rosterType === null && ["intraday", "tomorrow"].includes(settings.weeklyDeadline ?? "");
   const mode = daily ? "daily" : settings.rosterType === "week" ? "weekly" : "unsupported";
   const unsupported = yahooPlanningFormatLimitations(settingsResponse.payload);
-  if (!settings.scoringTypeRecognized || settings.unsupportedStatIds.length || settings.unsupportedRosterSlots.length) unsupported.push("Some league scoring or roster rules are unsupported.");
+  const unpriced = yahooUnpricedScoring(settings);
+  if (!settings.scoringTypeRecognized || !unpriced.complete || settings.unsupportedRosterSlots.length) unsupported.push("Some league scoring or roster rules are unsupported.");
   if (!providerTimeZone && !args.timeZone) unsupported.push("Verify the league time zone before time-sensitive planning.");
   if (mode === "weekly") unsupported.push("Supply verified weekly lineup windows; the roster response alone does not establish their exact locks.");
   // Identity gaps are roster players now (ticket 2a), so this only catches a row the loop could not represent.
@@ -635,7 +648,8 @@ export async function loadYahooPlanningSnapshot(args: {
     // TJ D6, with or without the diet flag: inferred from a fresh weekly deadline; anything else stays unknown.
     acquisitionTiming: inferredTiming ?? "unknown",
     // Yahoo charges one add per pickup against max_weekly_adds (TJ 2026-12-19), whether or not the counter is verified.
-    acquisitionCost: 1, periods, scoring: { mode: settings.leagueType, weights: { ...settings.scoringCategories }, categories: yahooPlanningCategories(Object.keys(settings.categoryWeights)) },
+    acquisitionCost: 1, periods, scoring: { mode: settings.leagueType, weights: { ...settings.scoringCategories, ...unpriced.weights },
+      categories: [...yahooPlanningCategories(Object.keys(settings.categoryWeights)), ...unpriced.categories] },
     goalieMinimum: { required: settings.minimumGoalieStarts, credited: null, counts: inferredGoalie?.counts ?? "unknown",
       penalty: inferredGoalie?.penalty ?? "unknown", ...goaliePeriod }, unsupported,
     ...(reportedRules.waivers ? { waivers: reportedRules.waivers } : {}),

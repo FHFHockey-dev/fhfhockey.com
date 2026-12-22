@@ -64,7 +64,9 @@ describe.each(["America/New_York", "UTC"])("why a value is missing (%s)", zone =
   });
   it("names the scored stat we don't project, in plain words", () => {
     expect(cause("g", data => { data.rules.scoring.weights = { GOALS: 3, SAVES_GOALIE: 0.2, LOSSES_GOALIE: -1 }; }))
-      .toEqual({ cause: "unscored_stat", short: "No goalie losses", text: "Your league scores goalie losses, which we don't project here." });
+      .toEqual({ cause: "unscored_stat", short: "No goalie losses", text: "We don't project goalie losses, which your league scores." });
+    expect(cause("a", data => { data.rules.scoring.weights = { GOALS: 3, YAHOO_STAT_998: 0.5 }; }))
+      .toEqual({ cause: "unscored_stat", short: "Stat not projected", text: "We don't project a stat your league scores." });
   });
   it("says a game is too far ahead, or that its date has no current forecast", () => {
     const far = (data: PlanningSnapshot) => { data.forecasts = []; data.context.endDate = "2026-10-20"; data.games[0] = { ...data.games[0], id: "A-2026-10-20", date: "2026-10-20", startsAt: "2026-10-20T23:00:00Z" }; };

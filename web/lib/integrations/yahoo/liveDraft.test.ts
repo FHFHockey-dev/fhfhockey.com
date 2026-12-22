@@ -96,6 +96,13 @@ describe("Yahoo live draft parser", () => {
     expect(result.excludedInjurySlots).toEqual({ "IR+": 1 });
     expect(result.minimumGoalieStarts).toBeNull();
   });
+  it("keeps what Yahoo reports about a scored stat it can't map, so planning can leave only its points unknown (TJ #331)", () => {
+    const stat_categories = { stats: [{ stat_id: "1", abbr: "G", sort_order: "1" }, { stat_id: "998", abbr: "TK", sort_order: "1" }, { stat_id: "999", abbr: "CUSTOM" }] };
+    const points = parseYahooBoardSettings({ scoring_type: "headpoint", stat_categories, stat_modifiers: { stats: [{ stat_id: "1", value: "3" }, { stat_id: "998", value: "0.5" }] } });
+    expect(points.unsupportedStatIds).toEqual(["998", "999"]);
+    expect(points.unpricedStats).toEqual([{ statId: "998", modifier: 0.5, direction: "higher" }, { statId: "999", modifier: null, direction: null }]);
+    expect(parseYahooBoardSettings({ scoring_type: "head", stat_categories }).unpricedStats.map(row => row.direction)).toEqual(["higher", null]);
+  });
   it("reads the weekly goalie minimum from Yahoo's separate min_games_played settings block", () => {
     const result = parseYahooBoardSettings({ fantasy_content: { league: [{ league_key: "477.l.1" },
       { settings: [{ scoring_type: "head", max_weekly_adds: "4" }, { min_games_played: "3" }] }] } });

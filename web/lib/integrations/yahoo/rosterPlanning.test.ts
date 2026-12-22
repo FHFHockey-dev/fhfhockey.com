@@ -21,7 +21,7 @@ vi.mock("lib/integrations/yahoo/rosterPlanning", async (original) => ({
   loadYahooPlanningSnapshot: mocks.snapshot,
 }));
 
-import { yahooPlanningFormatLimitations, yahooPlanningReportedRules } from "./rosterPlanning";
+import { yahooPlanningFormatLimitations, yahooPlanningReportedRules, yahooUnpricedScoring } from "./rosterPlanning";
 import { YAHOO_NO_LIMIT_ADDS, yahooCreditedGoalieAppearances, yahooInjury, yahooPastLineupPoints, yahooPlanningAcquisitions, yahooPlanningCategories, yahooPlanningEditable, yahooPlanningPlayers, yahooPlanningStats, yahooPlanningTeams, yahooStartingStatus } from "./rosterPlanning";
 import type { YahooProviderJsonResult } from "./providerClient";
 import { YahooLiveDraftError } from "./liveDraft";
@@ -53,6 +53,31 @@ describe("RSO format admission", () => {
   });
   it.each(["head", "headone", "headpoint"])("retains %s format admission", scoring_type => {
     expect(yahooPlanningFormatLimitations({ settings: { scoring_type } })).toEqual([]);
+  });
+});
+
+describe("a scored Yahoo stat we can't project (TJ #331)", () => {
+  const settings = { leagueType: "points" as const, unsupportedStatIds: ["998"], unpricedStats: [{ statId: "998", modifier: 0.5, direction: "higher" as const }] };
+  it("leaves the points unknown through its own scoring key, never a guessed or dropped weight", () => {
+    expect(yahooUnpricedScoring(settings)).toEqual({ weights: { YAHOO_STAT_998: 0.5 }, categories: [], complete: true });
+    expect(yahooUnpricedScoring({ ...settings, leagueType: "categories" })).toEqual({ weights: {}, categories: [{ key: "YAHOO_STAT_998", direction: "higher" }], complete: true });
+    expect(yahooUnpricedScoring({ ...settings, unpricedStats: [{ statId: "998", modifier: 0, direction: null }] })).toEqual({ weights: {}, categories: [], complete: true });
+  });
+  it("still asks for review when Yahoo gives the stat no value or direction", () => {
+    expect(yahooUnpricedScoring({ ...settings, unpricedStats: [{ statId: "998", modifier: null, direction: "higher" }] }).complete).toBe(false);
+    expect(yahooUnpricedScoring({ ...settings, leagueType: "categories", unpricedStats: [{ statId: "998", modifier: 1, direction: null }] }).complete).toBe(false);
+    expect(yahooUnpricedScoring({ leagueType: "points", unsupportedStatIds: ["998"] }).complete).toBe(false);
+  });
+  it.each(["agp", "outcome"] as const)("keeps the lineup legal and its starts counted, with points unknown (%s)", objective => {
+    const player = { id: "a", nhlId: 1, nhlTeamId: 1, rosterRevision: "r", name: "a", teamAbbreviation: "A", eligiblePositions: ["C"], eligibilityVerified: true, playerClass: "skater" as const,
+      availability: "rostered" as const, ownership: 5, canDrop: true, holdValue: null, reserveEligibility: [] };
+    const plan = evaluatePlan({ id: "s", context: { provider: "yahoo", seasonId: 20262027, leagueId: "l", teamId: "t", startDate: "2026-10-05", endDate: "2026-10-05", timeZone: "UTC", asOf: "2026-10-05T12:00:00Z" },
+      players: [player], roster: [{ playerId: "a", position: "active" }], forecasts: [], lockedAssignments: [], realized: {}, opponent: null,
+      games: [{ id: "1", date: "2026-10-05", startsAt: "2026-10-05T23:00:00Z", teamAbbreviation: "A", opponent: "B", home: true, status: "scheduled" }],
+      rules: { lineupMode: "daily", rosterSlots: { C: 1 }, acquisitionTiming: "same_day", acquisitionCost: 1, periods: [], scoring: { mode: "points", weights: { GOALS: 3, ...yahooUnpricedScoring(settings).weights }, categories: [] },
+        goalieMinimum: { required: null, credited: null, counts: "unknown", penalty: "none" }, unsupported: [] },
+      evidence: { schedule: { source: "fixture", asOf: "2026-10-05T12:00:00Z", seasonId: 20262027, completeness: "complete", limitations: [] } } }, defaultIntent(), objective, [], false);
+    expect([plan.legal, plan.activeGames, plan.projectedValue]).toEqual([true, 1, null]);
   });
 });
 

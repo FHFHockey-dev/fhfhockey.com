@@ -16,7 +16,7 @@ const STAT_NAMES: Record<string, string> = { LOSSES_GOALIE: "goalie losses", OTL
   PENALTY_MINUTES: "penalty minutes", PLUS_MINUS: "plus-minus", SH_GOALS: "shorthanded goals", SH_ASSISTS: "shorthanded assists",
   SH_POINTS: "shorthanded points", GAME_WINNING_GOALS: "game-winning goals", FACEOFFS_WON: "faceoffs won", FACEOFFS_LOST: "faceoffs lost",
   SHUTOUTS_GOALIE: "shutouts", PP_GOALS: "power-play goals", PP_ASSISTS: "power-play assists", PP_POINTS: "power-play points" };
-const statName = (key: string) => STAT_NAMES[key] ?? key.toLowerCase().replace(/_goalie$/, "").replaceAll("_", " ");
+const statName = (key: string) => STAT_NAMES[key] ?? (key.startsWith("YAHOO_STAT_") ? "a stat" : null) ?? key.toLowerCase().replace(/_goalie$/, "").replaceAll("_", " ");
 const list = (items: string[]) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value);
 
@@ -57,7 +57,8 @@ export function missingValueReader(snapshot: PlanningSnapshot): (playerId: strin
     if (code && NOT_IN_LINEUP.has(code)) return value("not_in_lineup", "Not in projected lineup", "Not in the team's projected lineup, so points aren't counted.");
     if (code && !code.endsWith("no_forge_line") && code !== "goalie:team_line") return value("status_unsettled", "Status not settled", "Playing status isn't settled for this game, so points aren't counted.");
     const known = weights.some(key => finite(forecast.stats[key])), gaps = gapsIn(forecast);
-    if (known && gaps.length) return value("unscored_stat", `No ${statName(gaps[0])}`, `Your league scores ${list(gaps.map(statName))}, which we don't project here.`);
+    if (known && gaps.length) return value("unscored_stat", gaps[0].startsWith("YAHOO_STAT_") ? "Stat not projected" : `No ${statName(gaps[0])}`,
+      `We don't project ${list([...new Set(gaps.map(statName))])}${gaps[0].startsWith("YAHOO_STAT_") ? " your league scores" : ", which your league scores"}.`);
     return NO_PROJECTION;
   };
 }
