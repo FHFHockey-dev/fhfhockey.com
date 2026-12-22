@@ -1,7 +1,7 @@
 import type { TweetSourceProvenance } from "lib/sources/linesCccIngestion";
 import type { ProjectionReport } from "lib/sources/projectedLineups";
 import { buildTeamDirectory } from "lib/sources/lineupSourceIngestion";
-import { detectTweetLineContext, type EvidenceSpan } from "lib/sources/tweetInterpretation";
+import { detectTweetLineContext, type EvidenceSpan, type TweetUnit } from "lib/sources/tweetInterpretation";
 import { tweetPublicationFromUrl } from "lib/sources/tweetPublicationTime";
 import { teamsInfo } from "lib/teamsInfo";
 import { sourceLocalDate } from "./binding";
@@ -36,6 +36,31 @@ for (const team of directory) {
   }
 }
 
+/** The names on a printed row, if it looks like a line (three) or a pair (two): "A - B - C", "A. B. C." or "A B C". */
+function printedNames(row: string): number {
+  const parts = row.trim().split(/\s*[-–—]\s*|\.\s+|\.$/u).filter(Boolean);
+  const names = parts.length > 1 ? parts : row.trim().split(/\s+/);
+  return names.length > 1 && names.every((name) => /^\p{Lu}/u.test(name)) ? Math.min(names.length, 3) : 0;
+}
+/** The reader can skip a row it cannot read and move every later line up one. Each number must match the printed place. */
+function numberedAsPrinted(text: string, units: TweetUnit[]): boolean {
+  const read = new Map<number, TweetUnit>();
+  for (const unit of units) {
+    if (unit.situation !== "es_forward" && unit.situation !== "es_defense") continue;
+    const at = unit.evidence?.[0]?.start;
+    if (at == null) return false;
+    read.set(text.slice(0, at).split("\n").length - 1, unit);
+  }
+  const printed = { es_forward: 0, es_defense: 0 }, last = Math.max(...read.keys());
+  return text.split("\n").every((row, index) => {
+    const unit = read.get(index);
+    if (unit) return unit.number === ++printed[unit.situation as keyof typeof printed];
+    const names = index > 0 && index < last ? printedNames(row) : 0;
+    if (names) printed[names === 3 ? "es_forward" : "es_defense"]++;
+    return true;
+  });
+}
+
 export type GameDayMatch = { fields: Pick<LineEvidenceContext, "opponentId" | "date" | "timezone">; spans: EvidenceSpan[]; basis: string[] };
 
 /**
@@ -59,7 +84,7 @@ export function bindSingleGameDay(args: { report: ProjectionReport; games: LineG
   const rows = interpretation.units.filter((unit) => unit.complete && (unit.situation === "es_forward" && unit.players.length === 3 || unit.situation === "es_defense" && unit.players.length === 2));
   const players = rows.flatMap((unit) => unit.players.map((player) => player.playerId));
   if (rows.filter((unit) => unit.situation === "es_forward").length < 3 || rows.filter((unit) => unit.situation === "es_defense").length < 2
-    || new Set(players).size !== players.length) return null;
+    || new Set(players).size !== players.length || !numberedAsPrinted(text, interpretation.units)) return null;
 
   // The clock must be the original post's own: its id carries the moment X created it.
   const id = publication.originalIdentity.match(/(?:^|\/status\/)(\d+)$/)?.[1];

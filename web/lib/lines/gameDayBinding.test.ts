@@ -201,6 +201,21 @@ describe("a lineup that names no day, on the club's only game day (TJ #383)", ()
     expect(late.entry?.units ?? []).toEqual([]);
   });
 
+  // The reader can skip a printed row without saying so, and then every later line moves up one.
+  const dotted = (rows: string[]) => `Jets warmup lines:\n${rows.join("\n")}`;
+  const FORWARDS = ["Connor. Scheifele. Vilardi.", "Perfetti. Lowry. Iafallo.", "Barron. Namestnikov. Niederreiter."], PAIRS = ["Morrissey. DeMelo.", "Samberg. Pionk."];
+  it.each([["first line", ["Ehlers. MS55. Laine.", ...FORWARDS, ...PAIRS]], ["middle line", [FORWARDS[0]!, "Ehlers. MS55. Laine.", ...FORWARDS.slice(1), ...PAIRS]], ["first pair", [...FORWARDS, "JM44. Schenn.", ...PAIRS]]])("refuses a lineup whose unread %s would shift the numbers", async (_name, rows) => {
+    expect((await run(dotted(rows))).bound).toEqual([null]);
+  });
+  it("saves the same style with its printed numbers when every row is read, whatever else the post says", async () => {
+    const { entry } = await run(`Jets warmup lines\nper the team:\n${[...FORWARDS, ...PAIRS].join("\n")}\nHellebuyck starts.\n7pm on the radio`);
+    expect(entry.units.filter((unit: any) => unit.unit.situation === "es_forward").map((unit: any) => [unit.unit.number, unit.unit.players[0].name])).toEqual([[1, "Kyle Connor"], [2, "Cole Perfetti"], [3, "Morgan Barron"]]);
+  });
+  it("keeps a lineup that shows a gap where a row was not read", async () => {
+    const { entry } = await run(`Jets warmup lines:\nConnor - Scheifele - Vilardi\nEhlers - Nobody - Laine\nPerfetti - Lowry - Iafallo\nBarron - Namestnikov - Niederreiter\nMorrissey - DeMelo\nSamberg - Pionk`);
+    expect(entry?.units.filter((unit: any) => unit.unit.situation === "es_forward").map((unit: any) => unit.unit.number)).toEqual([1, 3, 4]);
+  });
+
   it("leaves a post that says tonight to the existing rule", async () => {
     const { claims } = await run(`Jets lines tonight vs. Avalanche:\n${ROWS}`);
     expect(claims[0]!.gameId).toBe(1);
