@@ -2234,6 +2234,16 @@
     },
     {
       "order": 223,
+      "path": "supabase/migrations/20261222150000_user_table_browser_grants.sql",
+      "sha256": "fe5ed2e5f9015e5336c566f3165afdfff66ca33943b632ee1339c3044ec90549",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "security",
+      "rolloutGate": "Closes user_entitlements to browser roles and limits user_provider_preferences to owner select, insert and update. Never db push. Source authorization is not permission to apply; any hosted change needs its own approval. Rollback: supabase/tests/user_table_browser_grants_rollback.sql (37ea2ccf3e2c012e7de547cd1d5bd513c65e7d8e8500b4bfed6bfa83443661cc).",
+      "stateEvidence": "Not applied anywhere hosted: written 2026-12-22 offline. Tested on disposable PostgreSQL 15.19 with PostgREST 12.0.2 only."
+    },
+    {
+      "order": 224,
       "path": "supabase/migrations/20261223100000_cron_report_watchdog.sql",
       "sha256": "37ab783a74b831e70b8e9ae7bc6a59dd651f04a135a72579e8f033b2bdfce049",
       "sourceStatus": "source-authorized",

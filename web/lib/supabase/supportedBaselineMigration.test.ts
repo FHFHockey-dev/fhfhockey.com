@@ -65,8 +65,8 @@ describe("supported Supabase schema-baseline reconciliation", () => {
     ).toEqual(activeMigrationNames);
 
     expect(migrationAuthority.schemaVersion).toBe(1);
-    expect(migrationAuthorityRows).toHaveLength(223);
-    expect(new Set(activeMigrationNames)).toHaveLength(223);
+    expect(migrationAuthorityRows).toHaveLength(224);
+    expect(new Set(activeMigrationNames)).toHaveLength(224);
     expect(
       migrationAuthorityRows.map((row) => row.order),
     ).toEqual(migrationAuthorityRows.map((_row, index) => index + 1));
@@ -85,7 +85,7 @@ describe("supported Supabase schema-baseline reconciliation", () => {
       migrationAuthorityRows.filter(
         (row) => row.deploymentState === "pending",
       ),
-    ).toHaveLength(16);
+    ).toHaveLength(17);
 
     for (const row of migrationAuthorityRows) {
       expect(row.path).toBe(
@@ -238,6 +238,32 @@ describe("supported Supabase schema-baseline reconciliation", () => {
     ]);
     expect(migration).not.toMatch(/\bservice_role\b/);
     expect(migration).not.toMatch(/user_provider_preferences_\w+_own/);
+  });
+
+  it("closes entitlements to browsers and leaves preferences owner-scoped without delete", () => {
+    const migration = readMigration(
+      "20261222150000_user_table_browser_grants.sql",
+    );
+    const statements = migration
+      .replace(/--[^\n]*/g, "")
+      .split(";")
+      .map((statement) => statement.trim().replace(/\s+/g, " "))
+      .filter(Boolean);
+
+    // Freeze the whole scope: privileges and four policies, no data or schema change.
+    expect(statements).toEqual([
+      "begin",
+      "set local lock_timeout = '5s'",
+      "set local statement_timeout = '30s'",
+      "revoke all on table public.user_entitlements, public.user_provider_preferences from public, anon, authenticated",
+      "grant select, insert, update on table public.user_provider_preferences to authenticated",
+      ...["insert", "update", "delete"].map(
+        (command) =>
+          `drop policy if exists user_entitlements_${command}_own on public.user_entitlements`,
+      ),
+      "drop policy if exists user_provider_preferences_delete_own on public.user_provider_preferences",
+      "commit",
+    ]);
   });
 
   it("restores the private token vault the baseline wrappers call", () => {

@@ -205,7 +205,11 @@ declare
 begin
   execute 'set local role authenticated';
   perform set_config('request.jwt.claim.sub', '00000000-0000-4000-8000-000000000053', true);
-  select count(*) into visible_rows from public.user_entitlements where source_provider = 'complimentary';
+  -- Row security hides these rows; 20261222150000 also removes the table grant.
+  begin
+    select count(*) into visible_rows from public.user_entitlements where source_provider = 'complimentary';
+  exception when insufficient_privilege then visible_rows := 0;
+  end;
   if visible_rows <> 0 then raise exception 'browser unexpectedly read complimentary grants'; end if;
   begin
     insert into public.user_entitlements (user_id, source_provider, entitlement_key, entitlement_status, effective_from, effective_to)
@@ -231,11 +235,17 @@ begin
     raise exception 'browser unexpectedly converted an unrelated entitlement into a Draft Pro grant';
   exception when insufficient_privilege then null;
   end;
-  update public.user_entitlements
-  set entitlement_status = 'active', effective_to = '2027-07-01T04:00:00Z', metadata = '{"draft_pro_eligible":true}'
-  where source_reference = 'draft_pro_access_code:' || protected_code_id;
-  delete from public.user_entitlements
-  where source_reference = 'draft_pro_access_code:' || protected_code_id;
+  begin
+    update public.user_entitlements
+    set entitlement_status = 'active', effective_to = '2027-07-01T04:00:00Z', metadata = '{"draft_pro_eligible":true}'
+    where source_reference = 'draft_pro_access_code:' || protected_code_id;
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    delete from public.user_entitlements
+    where source_reference = 'draft_pro_access_code:' || protected_code_id;
+  exception when insufficient_privilege then null;
+  end;
   begin
     perform 1 from public.draft_pro_access_codes;
     raise exception 'browser unexpectedly read access-code table';
