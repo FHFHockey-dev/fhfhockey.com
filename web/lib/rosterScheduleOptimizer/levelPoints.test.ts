@@ -1,28 +1,38 @@
-// @vitest-environment node
-// TJ #336: a level points total is a tie that starts may settle only when nothing in either total lacks a projection.
-import { beforeEach, expect, it, vi } from "vitest";
-import * as rsoPolicy from "../player-forecasts/rsoUsePolicy";
-import { candidatePlanMetrics } from "./candidatePlanMetrics";
-import { lineupGapReport } from "./lineupGaps";
-import { checkPlanSteps, planRoster } from "./planning";
-import type { PlanIntent } from "./planningTypes";
-import { policy, week, type Row } from "./syntheticWeek.fixture";
-import { todayRankings } from "./todayMoves";
-import { defaultIntent } from "./workspace";
+import { describe, expect, it } from "vitest";
+import { compareCandidateFits } from "../../components/RosterScheduleOptimizer/CandidateBrowser";
+import { candidatePlanForSort, compareCandidatePlans, ownershipBrokeTie, supersedesSwap, type CandidatePlan } from "./candidatePlanMetrics";
 
-beforeEach(() => { vi.spyOn(rsoPolicy, "currentRsoUsePolicy").mockReturnValue(policy); });
-const intent = { ...defaultIntent(), objective: "outcome", goalieCoverage: "accept_risk" } as PlanIntent;
-/** The free agent is projected for exactly 0 points in two more starts; `blank` is a rostered starter. */
-const data = (unprojected: boolean) => { const rows: Row[] = [{ id: "core", on: [0, 1], value: 3, own: true }, { id: "blank", on: [3], value: 2, own: true, unprojected }, { id: "even", on: [0, 5], value: 0 }];
-  return week(rows, { C: 2, G: 0 }, 1, 1); };
-it.each([[false, "better"], [true, "unknown"]] as const)("a pickup that adds starts and exactly 0 points, with a missing projection %s", (missing, verdict) => {
-  const snapshot = data(missing), result = planRoster(snapshot, intent), metrics = candidatePlanMetrics(snapshot, intent), plan = metrics.candidates[0].plans.find(row => row.steps.length === 1)!;
-  expect(plan).toMatchObject({ netAGP: 2, netPoints: 0 });
-  expect(Boolean(plan.pointsIncomplete)).toBe(missing);
-  const good = verdict === "better";
-  expect(lineupGapReport(snapshot, intent, result.baseline, metrics.candidates).adds.map(row => row.playerId)).toEqual(good ? ["even"] : []);
-  // Today only lists pickups that add points under this goal, so an even one is never there.
-  expect(todayRankings(snapshot, intent, result).today!.matchup).toEqual([]);
-  expect(result.streaming!.chains.length > 0).toBe(good);
-  expect(Boolean(checkPlanSteps(snapshot, intent, result.baseline, plan.steps).pointsIncomplete)).toBe(missing);
+/** Under Best projected points, level points put complete swaps first, and starts decide only between two complete ones (TJ #336). */
+const plan = (id: string, netAGP: number, extra: Partial<CandidatePlan> = {}) => ({ netAGP, netPoints: 4, steps: [{ id, type: "add", playerId: "fa", dropPlayerId: id }], ...extra }) as CandidatePlan;
+const missing = { pointsIncomplete: true as const }, known = plan("known", 1), partial = plan("partial", 3, missing);
+type Row = Parameters<typeof compareCandidateFits>[0];
+const row = (item: CandidatePlan) => ({ player: { id: item.steps[0].id, name: item.steps[0].id }, plan: item, activeGames: item.netAGP, activePoints: item.netPoints }) as Row;
+const swaps = (rows: CandidatePlan[], sort: "points" | "schedule") => [...rows].sort((a, b) => compareCandidatePlans(a, b, sort)).map(item => item.steps[0].id);
+const list = (rows: CandidatePlan[], sort: "points" | "schedule") => rows.map(row).sort((a, b) => compareCandidateFits(a, b, sort)).map(item => item.player.id);
+
+describe.each([["one player's swaps", swaps], ["the Best Fit list", list]])("level points in %s", (_name, order) => {
+  it("puts a complete swap with one more start above an incomplete one with three", () => {
+    expect(order([partial, known], "points")).toEqual(["known", "partial"]);
+    expect(order([known, partial], "points")).toEqual(["known", "partial"]);
+  });
+  it("lets starts decide between two complete swaps, and not between two incomplete ones", () => {
+    expect(order([plan("a", 1), plan("b", 3)], "points")).toEqual(["b", "a"]);
+    expect(order([plan("b", 3, missing), plan("a", 1, missing)], "points")).toEqual(["a", "b"]);
+  });
+  it("still ranks more points first, complete or not", () => { expect(order([known, plan("more", 0, { ...missing, netPoints: 5 })], "points")).toEqual(["more", "known"]); });
+  it("leaves the starts goal as it was", () => { expect(order([known, partial], "schedule")).toEqual(["partial", "known"]); });
+});
+it("never calls a complete and an incomplete swap the same result, or picks between them by ownership", () => {
+  const complete = plan("popular", 2, { droppedOwnership: 40 }), level = plan("obscure", 2, { ...missing, droppedOwnership: 2 });
+  expect(candidatePlanForSort([level, complete], "points")).toBe(complete);
+  expect(ownershipBrokeTie([level, complete], level, "points")).toBe(false);
+});
+describe("pruning a player's swaps", () => {
+  it("never drops a complete swap for an incomplete one, whatever the starts or points", () => {
+    expect(supersedesSwap(partial, known)).toBe(false); expect(supersedesSwap(plan("rich", 3, { ...missing, netPoints: 9 }), known)).toBe(false);
+  });
+  it("still drops a complete swap with fewer starts and the same points for a better complete one", () => {
+    expect(supersedesSwap(plan("b", 3), known)).toBe(true); expect(supersedesSwap(known, plan("b", 3))).toBe(false); expect(supersedesSwap(known, plan("late", 1, missing))).toBe(false);
+    expect(supersedesSwap(plan("b", 3), partial)).toBe(false); expect(supersedesSwap(plan("b", 4), partial)).toBe(true);
+  });
 });

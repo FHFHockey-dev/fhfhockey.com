@@ -60,23 +60,36 @@ const dropped = (plan: CandidatePlan) => plan.steps.some(step => step.dropPlayer
 const dropKey = (plan: CandidatePlan) => plan.steps.flatMap(step => step.dropPlayerId ? [step.dropPlayerId] : []).sort().join("|");
 /** Distinct dropped-player sets kept per sort order beside the window winner (S1 of the VORP assessment). */
 const MAX_DROP_VARIANTS = 3;
+/** Two swaps with the same known points under Best projected points, when a projection is missing from either: the complete
+ * one leads, and between two incomplete ones starts settle nothing (TJ #336). Null when starts may decide. */
+export const levelPointsOrder = (a: Pick<CandidatePlan, "netPoints" | "pointsIncomplete"> | undefined, b: Pick<CandidatePlan, "netPoints" | "pointsIncomplete"> | undefined): number | null =>
+  a?.netPoints == null || b?.netPoints == null || !a.pointsIncomplete && !b.pointsIncomplete ? null : Number(!!a.pointsIncomplete) - Number(!!b.pointsIncomplete);
+const byShape = (a: CandidatePlan, b: CandidatePlan) => Number(dropped(a)) - Number(dropped(b)) || a.steps.length - b.steps.length
+  || a.steps.map(step => step.id).join("|").localeCompare(b.steps.map(step => step.id).join("|"));
 export function compareCandidatePlans(a: CandidatePlan, b: CandidatePlan, sort: "points" | "schedule") {
   const primary = sort === "points" ? number(b.netPoints) - number(a.netPoints) : byStarts(a, b);
   if (primary && !Number.isNaN(primary)) return primary;
+  if (sort === "points") { const complete = levelPointsOrder(a, b); if (complete !== null) return complete || byShape(a, b); }
   const secondary = sort === "points" ? byStarts(a, b) : number(b.netPoints) - number(a.netPoints);
   if (secondary && !Number.isNaN(secondary)) return secondary;
-  return Number(dropped(a)) - Number(dropped(b)) || a.steps.length - b.steps.length
-    || a.steps.map(step => step.id).join("|").localeCompare(b.steps.map(step => step.id).join("|"));
+  return byShape(a, b);
 }
-/** Exact equivalents: same known net points and games, drop shape and move count (what the comparator ranks before ids). */
-const equivalenceKey = (plan: CandidatePlan) => plan.netAGP !== null && plan.netPoints !== null
-  ? `${plan.netPoints}|${Math.round(plan.netAGP / START_TOLERANCE)}|${dropped(plan)}|${plan.steps.length}` : null;
+/** Whether `a` makes `b` pointless for the same pickup: at least as many starts and points, and more of one. An exact tie
+ * prunes only a swap dropping the same players, so the retention order can still choose between drops. A complete swap is
+ * never dropped for one with a projection missing (TJ #336). */
+export const supersedesSwap = (a: CandidatePlan, b: CandidatePlan) => !(a.pointsIncomplete && !b.pointsIncomplete) && a.netAGP != null && b.netAGP != null
+  && a.netPoints != null && b.netPoints != null && a.netAGP >= b.netAGP - START_TOLERANCE && a.netPoints >= b.netPoints
+  && (a.netAGP > b.netAGP + START_TOLERANCE || a.netPoints > b.netPoints || dropKey(a) === dropKey(b) && compareCandidatePlans(a, b, "points") <= 0);
+/** Exact equivalents: same known net points and games, drop shape and move count (what the comparator ranks before ids).
+ * By points, a complete swap and one with a projection missing are never the same result. */
+const equivalenceKey = (plan: CandidatePlan, sort: "points" | "schedule") => plan.netAGP !== null && plan.netPoints !== null
+  ? `${plan.netPoints}|${Math.round(plan.netAGP / START_TOLERANCE)}|${dropped(plan)}|${plan.steps.length}${sort === "points" && plan.pointsIncomplete ? "|incomplete" : ""}` : null;
 /** Within each exact-equivalent group whose drops all have known ownership, the less-rostered drop leads (R7).
  * Decided per group, never per pair, so the order stays transitive; unknown ownership leaves the id order. */
 function orderCandidatePlans(plans: CandidatePlan[], sort: "points" | "schedule") {
   const ordered = [...plans].sort((a, b) => compareCandidatePlans(a, b, sort));
   const groups = new Map<string, number[]>();
-  ordered.forEach((plan, index) => { const key = equivalenceKey(plan); if (key) groups.set(key, [...groups.get(key) ?? [], index]); });
+  ordered.forEach((plan, index) => { const key = equivalenceKey(plan, sort); if (key) groups.set(key, [...groups.get(key) ?? [], index]); });
   for (const indices of groups.values()) {
     const group = indices.map(index => ordered[index]);
     if (group.length < 2 || !group.every(plan => plan.droppedOwnership != null)) continue;
@@ -100,9 +113,9 @@ export function candidateAlternativeForSort(comparison: CandidateComparison, sor
   return candidatePlanForSort([...comparison.plans, ...comparison.alternatives ?? []].filter(plan => dropKey(plan) !== key), sort, goal);
 }
 /** True when ownership alone chose this plan over an exactly equivalent one that drops a more-rostered player. */
-export function ownershipBrokeTie(plans: CandidatePlan[], plan: CandidatePlan) {
-  const key = equivalenceKey(plan);
-  const group = key ? plans.filter(row => equivalenceKey(row) === key) : [];
+export function ownershipBrokeTie(plans: CandidatePlan[], plan: CandidatePlan, goal: LineupGoal = "points") {
+  const sort = goal === "points" ? "points" : "schedule", key = equivalenceKey(plan, sort);
+  const group = key ? plans.filter(row => equivalenceKey(row, sort) === key) : [];
   return group.length > 1 && group.every(row => row.droppedOwnership != null)
     && group.some(row => row.droppedOwnership! > plan.droppedOwnership!) && group.every(row => row.droppedOwnership! >= plan.droppedOwnership!);
 }
@@ -255,13 +268,9 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
     variants[index].set(key, { points: !best || compareCandidatePlans(plan, best.points.plan, "points") < 0 ? { plan, evaluation } : best.points,
       schedule: !best || compareCandidatePlans(plan, best.schedule.plan, "schedule") < 0 ? { plan, evaluation } : best.schedule });
     const rows = comparisons[index].plans;
-    // An exact tie prunes only a plan dropping the same players, so the retention order can still choose between drops.
-    const dominates = (a: CandidatePlan, b: CandidatePlan) => a.netAGP != null && b.netAGP != null
-      && a.netPoints != null && b.netPoints != null && a.netAGP >= b.netAGP - START_TOLERANCE && a.netPoints >= b.netPoints
-      && (a.netAGP > b.netAGP + START_TOLERANCE || a.netPoints > b.netPoints || dropKey(a) === dropKey(b) && compareCandidatePlans(a, b, "points") <= 0);
-    if (rows.some(row => dominates(row, plan))) return;
+    if (rows.some(row => supersedesSwap(row, plan))) return;
     explain(plan, evaluation);
-    comparisons[index].plans = [...rows.filter(row => !dominates(plan, row)), plan];
+    comparisons[index].plans = [...rows.filter(row => !supersedesSwap(plan, row)), plan];
   };
   /** Lost contributions (and category changes) of a kept plan's drops. */
   const explain = (plan: CandidatePlan, evaluation: PlanEvaluation) => {

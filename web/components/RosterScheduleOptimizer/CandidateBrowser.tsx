@@ -3,7 +3,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useCandidateMetrics } from "hooks/useCandidateMetrics";
 import { normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
-import { candidateAlternativeForSort, candidatePlanForSort, type CandidateComparison, type CandidateDiagnostic, type CandidatePlan } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
+import { candidateAlternativeForSort, candidatePlanForSort, levelPointsOrder, type CandidateComparison, type CandidateDiagnostic, type CandidatePlan } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
 import { signedStarts } from "lib/rosterScheduleOptimizer/startCounts";
 import { unprojectedNames } from "lib/rosterScheduleOptimizer/missingValues";
 import { againstHold, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
@@ -78,8 +78,11 @@ const signed = (value: number | null) => value === null ? "unknown" : `${value >
 const knownInputs = (row: Candidate) => row.eligibilityKnown === true && row.availabilityKnown === true;
 const compareDiscovery = (a: Candidate, b: Candidate) => Number(knownInputs(b)) - Number(knownInputs(a))
   || (b.upcomingGames ?? -Infinity) - (a.upcomingGames ?? -Infinity) || byName(a, b);
+/** Points first. On level points, complete swaps lead and starts decide only between two of them (TJ #336). */
+const comparePoints = (a: Candidate, b: Candidate) => { const points = (b.activePoints ?? -Infinity) - (a.activePoints ?? -Infinity), complete = levelPointsOrder(a.plan, b.plan);
+  return points || (complete === null ? byFit(a, b) : complete || byName(a, b)); };
 export const compareCandidateFits = (a: Candidate, b: Candidate, sort: "points" | "schedule") => Number(a.losing ?? false) - Number(b.losing ?? false) || (sort === "schedule"
-  ? byFit(a, b) : (b.activePoints ?? -Infinity) - (a.activePoints ?? -Infinity) || byFit(a, b));
+  ? byFit(a, b) : comparePoints(a, b));
 const more = (a: number | null, b: number | null) => a !== null && b !== null && a > b + 1e-9;
 const atLeast = (a: number | null, b: number | null) => a !== null && b !== null && a >= b - 1e-9;
 /** VORP S4: a different-drop alternative shows on the card only when it is materially relevant: more Net AGP than the

@@ -105,7 +105,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   /** "without goalie losses": a scored stat every points figure leaves out, because nothing projects it. */
   pointsWithout?: string | null;
 }) {
-  const tieNote = plan && comparison ? ownershipBrokeTie(comparison.plans, plan) : false;
+  const tieNote = plan && comparison ? ownershipBrokeTie(comparison.plans, plan, categories ? "games" : goal) : false;
   // TJ 2026-11-16: an Out free agent's week shows greyed and "not counted" (read from the display snapshot).
   const injury = injuryDisplay(player);
   const conditionalPoints = injury === "out" ? [] : (projection?.games ?? []).flatMap(({ points }) => {
