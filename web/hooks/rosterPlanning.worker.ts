@@ -12,7 +12,7 @@ const session = createCurrentPlanningReadSession();
 const running = new Map<number, AbortController>();
 let previousData: RosterPlanningExecution["data"] = null;
 /** Large parts a later stage of the same job usually repeats; the page keeps its copy instead of receiving them again. */
-const REPEATED = ["result", "displaySnapshot", "healthyReserves"] as const;
+const REPEATED = ["result", "today", "displaySnapshot", "healthyReserves"] as const;
 export type RepeatedPart = typeof REPEATED[number];
 
 export async function runWorkerRequest(event: MessageEvent<WorkerRequest>) {

@@ -4,6 +4,7 @@ import { candidatePlanMetrics, type CandidatePlanOptions } from "./candidatePlan
 import { forecastAllows, planRoster, sanitizeForecastInputs, withPreparedEvaluations } from "./planning";
 import { capacityPlanningSnapshot, currentPlanningTime, currentPrivatePlanningDeadline, forecastInputExpiry, planningMonotonicNow, withCurrentPlanningRead, type CurrentPlanningOptions, type CurrentPlanningReadSession } from "./currentPlanningRead";
 import { healthyReserves } from "./healthyReserves";
+import { todayRankings, type TodayRankings } from "./todayMoves";
 import type { StreamingPlanWithAlternatives } from "./streamingChain";
 import { planningDay, planningDayEnd } from "./planningDates";
 import type { PlanIntent, PlanningData, PlanningResult, PlanningSnapshot } from "./planningTypes";
@@ -42,6 +43,8 @@ export type RosterPlanningExecution = {
   result: PlanningResult;
   /** Undefined until Best Fit has been compared. */
   metrics: ReturnType<typeof candidatePlanMetrics> | undefined;
+  /** Today's moves and the next day's (blueprint D2, D3); undefined until ranked. */
+  today: TodayRankings | undefined;
   displaySnapshot: PlanningSnapshot; healthyReserves: ReturnType<typeof healthyReserves>;
   stage: PlanningStage;
   /** The time limit ended the search. */
@@ -125,6 +128,16 @@ function planningRun(intent: PlanIntent, options: CurrentPlanningOptions, candid
       // Cut short, the full comparison may not have got back to what the first stage already found.
       return before && leadsBy(before.result, result) ? before.result : result;
     };
+    // Ranked with the full comparison, so it is ready before Best Fit and shares the no-move plan.
+    const todayOf = (current: PlanningSnapshot, result: PlanningResult) => {
+      if (stage === "first") return undefined;
+      if (before?.today) return before.today;
+      const left = timeLeft();
+      if (left < 1) { stopped = true; return undefined; }
+      const today = todayRankings(current, intent, result, left === Infinity ? undefined : Date.now() + left);
+      stopped ||= timeLeft() < 1;
+      return today;
+    };
     const metricsOf = (current: PlanningSnapshot) => {
       if (stage !== "done") return undefined;
       const left = timeLeft();
@@ -134,7 +147,7 @@ function planningRun(intent: PlanIntent, options: CurrentPlanningOptions, candid
       return metrics;
     };
     const evaluate = (current: PlanningSnapshot) => withPreparedEvaluations(() => {
-      if (before) return { result: planOf(current), metrics: metricsOf(current), displaySnapshot: before.displaySnapshot, healthyReserves: before.healthyReserves };
+      if (before) { const result = planOf(current); return { result, today: todayOf(current, result), metrics: metricsOf(current), displaySnapshot: before.displaySnapshot, healthyReserves: before.healthyReserves }; }
       const resolved = resolvePlanningContributions(sanitizeForecastInputs(current), { consumer: "rso", usePolicy: policy });
       const displaySnapshot = { ...resolved, forecasts: resolved.forecasts.map(row => {
         const numeric = Object.keys(row.stats).some(key => ["assignment", "totals", "comparison"]
@@ -146,7 +159,8 @@ function planningRun(intent: PlanIntent, options: CurrentPlanningOptions, candid
         ...(!numeric && !independentStart ? { startProbability: null, appearanceProbability: null,
           confirmedStart: false, startParticipation: undefined } : {}) };
       }) };
-      return { result: planOf(current), metrics: metricsOf(current), displaySnapshot,
+      const result = planOf(current);
+      return { result, today: todayOf(current, result), metrics: metricsOf(current), displaySnapshot,
         healthyReserves: healthyReserves(current, intent) };
     });
     let evaluated = evaluate({ ...input, players, evidence });

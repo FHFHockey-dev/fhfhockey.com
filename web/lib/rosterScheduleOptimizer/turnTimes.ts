@@ -3,8 +3,8 @@ import type { LeagueRules } from "./planningTypes";
 
 /** The viewer's own zone, for showing times (blueprint D1). The cutoff itself is always New York's. */
 export const viewerZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-const clock = (instant: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" }).format(new Date(instant)).replace(/\u202f/g, " ");
-const moment = (instant: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+export const clock = (instant: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" }).format(new Date(instant)).replace(/\u202f/g, " ");
+export const moment = (instant: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
   .format(new Date(instant)).replace(/\u202f/g, " ");
 
 /** The one way RSO names its cutoff: "3:00 a.m. ET", with the viewer's own time beside it where that differs. */

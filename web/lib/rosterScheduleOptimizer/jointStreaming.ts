@@ -57,9 +57,10 @@ function useful(pool: JointPlayer[], budget: number): JointPlayer[] {
   });
 }
 
-export function createJointSearch({ days, pool: all, budget, maxWork = MAX_WORK, expired = () => false }: JointInputs) {
-  const n = days.length, pool = useful(all, budget), size = pool.length + 1;
-  const kinds = [...new Set(pool.map(player => player.types))], kindOf = [0, ...pool.map(player => kinds.indexOf(player.types))];
+/** A day's lineup without some drops: its value, and what one or two more starters of each kind push out of it. */
+type Table = { base: number; one: Float64Array; two: Float64Array };
+/** The heaviest lineup of each day, with some players removed and room made for one or two newcomers of given `kinds`. */
+function lineupTables(days: JointDay[], kinds: number[]) {
   const masks = days.map(day => (types: number) => day.slots.reduce((mask, type, slot) => types & (1 << type) ? mask | (1 << slot) : mask, 0));
   const kindMasks = days.map((_, day) => kinds.map(types => masks[day](types)));
   // Heaviest first: adding players in this order while a full matching exists gives the heaviest lineup (a matroid).
@@ -85,8 +86,6 @@ export function createJointSearch({ days, pool: all, budget, maxWork = MAX_WORK,
     }
     return total;
   };
-  /** A day's lineup without some drops: its value, and what one or two more starters of each kind push out of it. */
-  type Table = { base: number; one: Float64Array; two: Float64Array };
   const tables = new Map<string, Table>();
   const table = (day: number, removed: Array<string | null>): Table => {
     const gone = removed.filter(id => id !== null && rosters[day].some(row => row.id === id)).sort(), key = `${day}|${gone.join("|")}`;
@@ -101,6 +100,13 @@ export function createJointSearch({ days, pool: all, budget, maxWork = MAX_WORK,
     }
     return entry;
   };
+  return table;
+}
+
+export function createJointSearch({ days, pool: all, budget, maxWork = MAX_WORK, expired = () => false }: JointInputs) {
+  const n = days.length, pool = useful(all, budget), size = pool.length + 1;
+  const kinds = [...new Set(pool.map(player => player.types))], kindOf = [0, ...pool.map(player => kinds.indexOf(player.types))];
+  const table = lineupTables(days, kinds);
   const held = Array.from({ length: n }, (_, day) => Float64Array.from([NEVER, ...pool.map(player => player.held[day])]));
   const added = Array.from({ length: n }, (_, day) => Float64Array.from([NEVER, ...pool.map(player => player.added[day])]));
   let work = 0, complete = true;
@@ -236,4 +242,24 @@ export function createJointSearch({ days, pool: all, budget, maxWork = MAX_WORK,
       spots: found.spots.map(legs => legs.map(leg => ({ playerId: pool[leg.index - 1].id, start: leg.start, end: leg.end }))) };
   };
   return { plan, /** False once any part of the search was cut short. */ isComplete: () => complete, poolSize: pool.length, work: () => work };
+}
+
+export type SingleMove = { player: number; drop: number; /** Weight added on days in `first`, and over every day. */ first: number; total: number };
+/** Every newcomer with every drop, made once and kept: what each adds to the daily lineups. `held` is each newcomer's weight
+ * per day from when he can play; a drop leaves on day `from`. `isFirst` marks the days counted in `first`. */
+export function scoreSingleMoves(days: JointDay[], pool: Array<Pick<JointPlayer, "types" | "held">>, drops: JointDrop[], isFirst: boolean[]): SingleMove[] {
+  const kinds = [...new Set(pool.map(player => player.types))], table = lineupTables(days, kinds), hold = days.map((_, day) => table(day, []).base);
+  return drops.flatMap((drop, dropIndex) => {
+    const without = days.map((_, day) => table(day, day >= drop.from ? [drop.id] : []));
+    return pool.map((player, index) => {
+      const kind = kinds.indexOf(player.types);
+      let first = 0, total = 0;
+      for (let day = 0; day < days.length; day++) {
+        const { base, one } = without[day], gain = base + Math.max(0, player.held[day] > 0 ? player.held[day] - one[kind] : 0) - hold[day];
+        total += gain;
+        if (isFirst[day]) first += gain;
+      }
+      return { player: index, drop: dropIndex, first, total };
+    });
+  });
 }

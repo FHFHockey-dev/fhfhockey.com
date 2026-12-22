@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { todayWindow, windowChangesAt } from "./todayWindow";
+import type { AcquisitionPeriod, PlanningGame } from "./planningTypes";
+
+type Rules = Parameters<typeof todayWindow>[1];
+const period = (start: string, end: string, remaining: number | null, source: AcquisitionPeriod["source"] = "provider"): AcquisitionPeriod => ({ id: `${start}-${end}`, start, end, remaining, source });
+const rules = (over: Partial<Rules> = {}): Rules => ({ lineupMode: "daily", acquisitionTiming: "same_day", acquisitionCost: 1, periods: [period("2026-12-21T08:00:00Z", "2026-12-28T08:00:00Z", 2)], ...over });
+const game = (id: string, startsAt: string | null, date = "2026-12-22", status: PlanningGame["status"] = "scheduled") => ({ id, date, startsAt, status });
+// Tuesday: 7:00 and 10:00 p.m. ET. Nothing Wed Dec 23 to Fri Dec 25. Saturday from 1:00 p.m. ET.
+const holiday = [game("t1", "2026-12-23T00:00:00Z"), game("t2", "2026-12-23T03:00:00Z"), game("s1", "2026-12-26T18:00:00Z", "2026-12-26"), game("s2", "2026-12-27T00:00:00Z", "2026-12-26")];
+const at = (now: string, over?: Partial<Rules>, games = holiday, clears?: string[]) => todayWindow(games, rules(over), new Date(now), clears);
+
+describe("Today closes at the first lock (blueprint D3, TJ #343)", () => {
+  it("is open one second before the first puck drop and closed at it, whatever plays later", () => {
+    expect(at("2026-12-22T23:59:59Z")).toMatchObject({ state: "open", day: "2026-12-22", lockAt: "2026-12-23T00:00:00Z", next: { day: "2026-12-26" } });
+    for (const now of ["2026-12-23T00:00:00Z", "2026-12-23T00:00:01Z", "2026-12-23T02:59:59Z"])
+      expect(at(now)).toMatchObject({ state: "closed", lockAt: "2026-12-23T00:00:00Z", reopensAt: "2026-12-23T08:00:00.000Z", laterTonight: true });
+    expect(at("2026-12-23T03:00:00Z")).toMatchObject({ state: "closed", laterTonight: false });
+    expect(windowChangesAt(at("2026-12-22T20:00:00Z"))).toBe(Date.parse("2026-12-23T00:00:00Z"));
+    expect(windowChangesAt(at("2026-12-23T01:00:00Z"))).toBe(Date.parse("2026-12-23T08:00:00Z"));
+  });
+  it("closes when a game is under way before its listed start, and ignores postponed and cancelled games", () => {
+    expect(at("2026-12-22T23:00:00Z", {}, [{ ...holiday[0], status: "live" }, ...holiday.slice(1)]).state).toBe("closed");
+    expect(at("2026-12-23T01:00:00Z", {}, [{ ...holiday[0], status: "postponed" }, ...holiday.slice(1)])).toMatchObject({ state: "open", lockAt: "2026-12-23T03:00:00Z" });
+  });
+  it("turns at 3:00 a.m. New York, not at midnight", () => {
+    expect(at("2026-12-23T07:59:59Z")).toMatchObject({ state: "closed", day: "2026-12-22" });
+    expect(at("2026-12-23T08:00:00Z")).toMatchObject({ state: "off", day: "2026-12-23" });
+    // Daylight time: 3:00 a.m. is 07:00Z.
+    expect(at("2026-10-20T06:59:59Z", {}, [])).toMatchObject({ day: "2026-10-19", reopensAt: "2026-10-20T07:00:00.000Z" });
+  });
+  it("names the next games through the holiday break", () => {
+    for (const day of ["2026-12-23", "2026-12-24", "2026-12-25"]) expect(at(`${day}T17:00:00Z`)).toMatchObject({ state: "off", day, lockAt: null, next: { day: "2026-12-26", firstGameAt: "2026-12-26T18:00:00Z" }, addsEnd: null });
+    expect(at("2026-12-26T17:59:59Z").state).toBe("open");
+    expect(at("2026-12-27T17:00:00Z")).toMatchObject({ state: "off", next: null });
+  });
+  it("says when adds run out before the next game, and only when some are left", () => {
+    // Sunday off; the adds period ends Monday 3:00 a.m. ET and the next game is Tuesday.
+    const gap = [game("tue", "2026-12-30T00:00:00Z", "2026-12-29")], sunday = "2026-12-27T17:00:00Z";
+    expect(at(sunday, {}, gap).addsEnd).toEqual({ at: "2026-12-28T08:00:00Z", remaining: 2 });
+    expect(at(sunday, { acquisitionCost: 2 }, gap).addsEnd).toEqual({ at: "2026-12-28T08:00:00Z", remaining: 1 });
+    expect(at(sunday, { periods: [period("2026-12-21T08:00:00Z", "2026-12-28T08:00:00Z", 0)] }, gap).addsEnd).toBeNull();
+    expect(at(sunday, { periods: [period("2026-12-21T08:00:00Z", "2026-12-28T08:00:00Z", null, "unknown")] }, gap).addsEnd).toEqual({ at: "2026-12-28T08:00:00Z", remaining: null });
+    expect(at(sunday, { periods: [{ ...period("2026-12-21T08:00:00Z", "2026-12-28T08:00:00Z", null), unlimited: true }] }, gap).addsEnd).toBeNull();
+    // A period that outlasts the next game costs nothing, and while Today is open nothing is flagged.
+    expect(at("2026-12-24T17:00:00Z").addsEnd).toBeNull();
+    expect(at("2026-12-22T20:00:00Z").addsEnd).toBeNull();
+  });
+  it("gives a next-day league its last moment to add, and the first claim to clear before the next game", () => {
+    expect(at("2026-12-24T17:00:00Z", { acquisitionTiming: "next_day" })).toMatchObject({ nextDayAdds: true, addBy: "2026-12-26T08:00:00.000Z" });
+    expect(at("2026-12-24T17:00:00Z", {}, holiday, ["2026-12-24T10:00:00Z", "2026-12-26T10:00:00Z", "2026-12-25T10:00:00Z", "2026-12-28T10:00:00Z"]).waiversFrom).toBe("2026-12-25T10:00:00Z");
+  });
+  it("doesn't guess a lock it can't know, and has no Today for weekly lineups", () => {
+    expect(at("2026-12-22T20:00:00Z", {}, [...holiday, game("t3", null)]).state).toBe("unknown");
+    expect(at("2026-12-23T00:30:00Z", {}, [...holiday, game("t3", null)]).state).toBe("closed");
+    expect(at("2026-12-22T20:00:00Z", { lineupMode: "weekly" }).state).toBe("weekly");
+  });
+});
