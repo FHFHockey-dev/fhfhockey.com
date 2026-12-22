@@ -1638,6 +1638,28 @@ ${JSON.stringify(
     expect(resendSendMock).not.toHaveBeenCalled();
   });
 
+  it("stores the provider's message id where the Supabase watchdog looks for it", async () => {
+    // fhfh_internal.cron_report_watchdog_v1 reads this receipt with its own patterns; both must keep matching.
+    const sql = readFileSync("../supabase/migrations/20261223100000_cron_report_watchdog.sql", "utf8");
+    const id = new RegExp(sql.match(/substring\(a\.details->>'response' from '([^']+)'\)/)![1]!);
+    const preview = new RegExp(sql.match(/!~ '([^']+)'/)![1]!);
+    const stored = async (query: object) => {
+      cronJobAuditInsertMock.mockClear();
+      await handler({ method: "GET", url: "/api/v1/db/cron-report", query } as any, createMockRes());
+      const row = cronJobAuditInsertMock.mock.calls.at(-1)![0];
+      expect(row.job_name).toBe("daily-cron-report");
+      return row.details.response as string;
+    };
+    resendSendMock.mockResolvedValue({ data: { id: "49a3999c-0ce1-4ea6-ab68-afcd6dc2e794" }, error: null });
+    const sent = await stored({});
+    expect(sent.match(id)?.[1]).toBe("49a3999c-0ce1-4ea6-ab68-afcd6dc2e794");
+    expect(sent.indexOf("emailId")).toBeLessThan(300);
+    expect(preview.test(sent)).toBe(false);
+    resendSendMock.mockResolvedValue({ data: null, error: { message: "refused" } });
+    expect(id.test(await stored({}))).toBe(false);
+    expect(preview.test(await stored({ preview: "json" }))).toBe(true);
+  });
+
   it("fails closed when the packaged cron schedule inventory is unavailable", async () => {
     readFileMock.mockRejectedValue(new Error("ENOENT"));
 

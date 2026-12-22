@@ -2101,6 +2101,16 @@
       "migrationClass": "feature",
       "rolloutGate": "Nightly rolling catch-up, queue and commit functions (PRD prd-job278-nightly-rolling-catchup; TJ #303, #326, #327): new objects only, installed in mode off, 13 public functions for service_role only. Apply after 20261222100000, by exact version, with its own approval, never db push. Rollback: supabase/tests/rolling_catchup_queue_rollback.sql, which refuses while unrestored preimages exist. Source authorization is not permission to apply; any hosted change needs its own approval.",
       "stateEvidence": "Not applied anywhere hosted: written offline Dec 21-22 (job278-build, sealed commit c04b430c1). Production ledger read 2026-12-21T20:04:12Z (one read-only catalog statement, TJ #305; ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/fx-preflight/PREFLIGHT.result.json): its eight highest versions run 20261214120000, 20261212150000, 20261212140000 and lower, with neither catch-up version."
+    },
+    {
+      "order": 210,
+      "path": "supabase/migrations/20261223100000_cron_report_watchdog.sql",
+      "sha256": "37ab783a74b831e70b8e9ae7bc6a59dd651f04a135a72579e8f033b2bdfce049",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Daily cron report watchdog (TJ #357, offline only): one private table and two private functions in fhfh_internal. New objects only; nothing runs or sends until the job in supabase/tests/cron_report_watchdog_schedule.sql is scheduled. Apply by exact version, never db push. Rollback: supabase/tests/cron_report_watchdog_rollback.sql. The apply, the Vault heartbeat URL, the schedule and any test send each need their own approval.",
+      "stateEvidence": "Not applied anywhere hosted: written offline 2026-12-22 (lane cron-alerts)."
     }
   ],
   "sourceExtensionApproval": {
