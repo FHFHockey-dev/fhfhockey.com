@@ -227,6 +227,7 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 .netRow { padding-left: calc(var(--band) + 3px); padding-block: 0; row-gap: 0; }
 .netRow .netTitle { grid-column: 1 / -1; padding-inline: v.$space-xxs; color: s.$ink-muted; font-size: s.$text-micro; font-weight: s.$weight-medium; line-height: 13px; }
 .net { display: block; padding-inline: v.$space-xxs; overflow: hidden; color: s.$ink-muted; font: s.$text-xs v.$font-family-numbers; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.net[data-goalies] { font-family: v.$font-family-primary; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .net [data-sign="up"] { color: s.$good; }
 .net [data-sign="down"] { color: s.$bad; }
 .partial.partial { color: s.$warn; }

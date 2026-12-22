@@ -72,3 +72,17 @@ it("lists a day's roster the same way whatever order the roster arrives in", () 
   const rows = (roster: PlanningSnapshot["roster"]) => planFacts({ ...snapshot, roster }, baseline, baseline, [add("1", "b", 1)], points).days.map(day => day.roster);
   expect(rows([...snapshot.roster].reverse())).toEqual(rows(snapshot.roster));
 });
+it("keeps whole skater games and projected goalie starts apart, and names a goalie whose chance isn't known (TJ #342)", () => {
+  const row = (id: string, day: number, slotId = "C#1") => ({ date: days[day], playerId: id, gameId: `${id.toUpperCase()}-${day}`, slotId });
+  const priced = (rows: ReturnType<typeof row>[], goalieGames: Record<string, number>) => { const goalies = rows.filter(item => item.slotId === "G#1"), key = (item: (typeof rows)[number]) => `${item.playerId}:${item.gameId}`;
+    return { assignments: rows, activeGames: rows.length, projectedValue: 0, goalieGames, starts: { skaterGames: rows.length - goalies.length, goalieStarts: goalies.reduce((sum, item) => sum + (goalieGames[key(item)] ?? 0), 0), unknown: goalies.map(key).filter(id => !(id in goalieGames)) } } as unknown as PlanEvaluation; };
+  const hold = priced([row("core", 0), row("mate", 0, "G#1")], { "mate:MATE-0": .1 });
+  const plan = priced([row("core", 0), row("a", 0, "G#1"), row("a", 1, "G#1"), row("core", 1), row("b", 2, "G#1")], { "a:A-0": .95, "a:A-1": .2 });
+  const facts = planFacts(snapshot, hold, plan, [add("1", "a", 0, "mate"), add("2", "b", 2, "a", ["1"])], points);
+  const net = (day: (typeof facts.days)[number], name: "starts" | "totalStarts") => [day[name]!.skaterGames, +day[name]!.goalieStarts.toFixed(2), day[name]!.unknownPlayerIds];
+  expect(facts.days.map(day => net(day, "starts"))).toEqual([[0, .85, []], [1, .2, []], [0, 0, ["b"]]]);
+  expect(facts.days.map(day => net(day, "totalStarts"))).toEqual([[0, .85, []], [1, 1.05, []], [1, 1.05, ["b"]]]);
+  expect(facts.days.map(day => [day.netGames, day.totalGames])).toEqual([[0, 0], [1, 1], [0, 1]]);
+  expect(facts.days.map(day => [day.netGoalieStarts, day.totalGoalieStarts].map(value => value === null ? null : +value.toFixed(2)))).toEqual([[.85, .85], [.2, 1.05], [null, null]]);
+  expect(facts.plan).toMatchObject({ games: 2, unknownStarts: ["b"] }); expect(facts.hold).toMatchObject({ games: 1, goalieStarts: .1, unknownStarts: [] });
+});

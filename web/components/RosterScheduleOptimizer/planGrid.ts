@@ -1,6 +1,7 @@
 import type { PlanningAssignment } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { ActiveSlotInstance } from "lib/rosterScheduleOptimizer/types";
-import type { PlanFacts, PlanDay } from "lib/rosterScheduleOptimizer/planFacts";
+import { goalieStartsText, signedStarts } from "lib/rosterScheduleOptimizer/startCounts";
+import type { PlanFacts, PlanDay, StartsNet } from "lib/rosterScheduleOptimizer/planFacts";
 
 /** One add on the day it takes effect, with the player it drops. */
 export type PlanMove = { stepId: string; spot: number; playerId: string; dropPlayerId: string | null; effectiveAt: string;
@@ -18,18 +19,29 @@ export type PlanGrid = { facts: PlanFacts; days: Map<string, PlanDay>; moves: Ma
   streamers: Map<string, Map<string, number>>; spots: number; timeZone: string;
   /** A category league has no fantasy points: only starts are compared. */
   pointsLeague: boolean;
-  /** What a points net leaves out, in words; null when it is complete. */
-  partialText: (playerIds: string[]) => string | null; onMove?: (stepId: string) => void };
+  /** What a net leaves out, in words: unprojected starts (null: no points shown) and unknown goalie chances. Null when complete. */
+  partialText: (playerIds: string[] | null, goalieIds?: string[]) => string | null; onMove?: (stepId: string) => void };
 
 export const signed = (value: number, digits = 0) => `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toFixed(digits)}`;
 export const signedPoints = (value: number | null) => value === null ? "unknown" : signed(Math.abs(value) < 0.05 ? 0 : value, 1);
 /** What a points net leaves out: starts it changes for players with no projection, and a scored stat nothing projects. The
  * causes come from missingValues.ts (TJ #331). Null when the net is complete. */
-export function partialNetText(playerIds: string[], nameOf: (id: string) => string, causeOf?: (id: string) => string | null, without?: string | null): string | null {
-  const names = playerIds.map(id => { const cause = causeOf?.(id); return `${nameOf(id)}${cause && cause !== "No projection" ? ` (${cause})` : ""}`; });
-  const parts = [...names.length ? [`leaves out starts with no projected points: ${names.length < 2 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`}`] : [], ...without ? [without] : []];
+export function partialNetText(playerIds: string[] | null, nameOf: (id: string) => string, causeOf?: (id: string) => string | null, without?: string | null, goalieIds: string[] = []): string | null {
+  const names = (playerIds ?? []).map(id => { const cause = causeOf?.(id); return `${nameOf(id)}${cause && cause !== "No projection" ? ` (${cause})` : ""}`; });
+  const parts = [...names.length ? [`leaves out starts with no projected points: ${names.length < 2 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`}`] : [], ...without && playerIds ? [without] : [],
+    ...goalieIds.length ? [`start chance not known for ${goalieIds.map(nameOf).join(", ")}`] : []];
   return parts.length ? `Partial: ${parts.join("; ")}` : null;
 }
+const oneStart = (value: number) => Math.round(Math.abs(value) * 100) === 100;
+/** A net in starts: whole active games, and projected goalie starts under their own label (TJ #342). */
+export function startsNet(games: number, starts: StartsNet | undefined, unit: "short" | "long" = "short"): string {
+  if (!starts) return unit === "short" ? `${signed(games)} AGP` : `${signed(games)} active game${Math.abs(games) === 1 ? "" : "s"}`;
+  const parts = [...starts.skaterGames || !starts.goalieStarts ? [startsNet(starts.skaterGames, undefined, unit)] : [],
+    ...starts.goalieStarts ? [`${signedStarts(starts.goalieStarts)} ${unit === "short" ? `proj. G start${oneStart(starts.goalieStarts) ? "" : "s"}` : `projected goalie start${oneStart(starts.goalieStarts) ? "" : "s"}`}`] : []];
+  return parts.join(", ");
+}
+/** A lineup's own starts, kept apart the same way. */
+export const startsTotal = (games: number, goalieStarts: number) => `${games} AGP${goalieStarts ? `, ${goalieStartsText(goalieStarts).replace("projected goalie", "proj. G")}` : ""}`;
 /** High, mid and low thirds of a lineup's values; goalies are ranked apart because their scoring runs on another scale. */
 export function pointTiers(values: ReadonlyArray<{ playerClass: string; value: number | null | undefined }>) {
   const cutoffs = new Map<string, [number, number]>();

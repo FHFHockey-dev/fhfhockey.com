@@ -321,6 +321,14 @@ describe("StreamingItinerary partial nets", () => {
     for (const [item, extra] of [[row([]), {}], [row(["storm"], null), {}]] as const) { show([item], extra); expect(screen.queryByText(/artial/)).toBeNull(); }
     show([row(["storm"])], { pointsLeague: false }); expect(screen.queryByText(/^Partial:/)).toBeNull();
   });
+  it("never prints a goalie's start chances as active games, on the plan, the running net or an alternative (TJ #342)", () => {
+    const starts = { value: 2.95, skaterGames: 2, goalieStarts: .95, unknownPlayerIds: ["pax"] }, base = row([]);
+    const mixed = { ...base, netGames: 2.95, starts, facts: { ...base.facts, days: [{ ...base.facts.days[0], netGames: 2, totalGames: 2, starts, totalStarts: starts }] } };
+    show([mixed, { ...mixed, wins: ["games"] }]);
+    expect(screen.getByLabelText("Streaming totals").textContent).toContain("+2 AGP, +0.95 proj. G starts · +4 proj FPts partial");
+    expect(screen.getByText("Partial: start chance not known for pax.")).toBeTruthy(); expect(screen.getByText(/plan \+2 AGP, \+0\.95 proj\. G starts, \+4 FPts partial through/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Alternative/ }).textContent).toContain("+2 AGP, +0.95 proj. G starts partial (start chance not known: pax)"); expect(document.body.textContent).not.toMatch(/2\.95|3\.0 AGP|2\.9 AGP/);
+  });
 });
 
 /** TJ #334: credited, confirmed and projected goalie games stay apart, and a projection never says the minimum is met. */

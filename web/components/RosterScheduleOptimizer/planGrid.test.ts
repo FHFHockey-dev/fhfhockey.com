@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PlanningAssignment } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { ActiveSlotInstance } from "lib/rosterScheduleOptimizer/types";
-import { partialNetText, planLanes, pointTiers, spotLabel, type PlanMove } from "./planGrid";
+import { partialNetText, planLanes, pointTiers, spotLabel, startsNet, startsTotal, type PlanMove } from "./planGrid";
 
 const days = ["2026-10-05", "2026-10-06", "2026-10-07", "2026-10-08"], slot = (type: string, n: number) => ({ id: `${type}#${n}`, type } as ActiveSlotInstance);
 const slots = [slot("C", 1), slot("C", 2), slot("LW", 1), slot("LW", 2)];
@@ -46,5 +46,13 @@ describe("what the grid says", () => {
   it("rates goalies apart from skaters, and leaves unknown values out", () => {
     const tier = pointTiers([1, 2, 3, null].map(value => ({ playerClass: "skater", value })).concat([20, 21, 22].map(value => ({ playerClass: "goalie", value }))));
     expect([tier("skater", 1), tier("skater", 2), tier("skater", 3), tier("goalie", 20), tier("other", 5)]).toEqual(["low", "mid", "high", "low", "mid"]);
+  });
+  it("labels projected goalie starts apart from active games", () => {
+    const net = (skaterGames: number, goalieStarts: number) => ({ value: skaterGames + goalieStarts, skaterGames, goalieStarts, unknownPlayerIds: [] });
+    expect([startsNet(3, undefined), startsNet(2.95, net(2, .95)), startsNet(.95, net(0, .95)), startsNet(-1.05, net(-2, .95)), startsNet(1, net(0, 1)), startsNet(0, net(0, 0))])
+      .toEqual(["+3 AGP", "+2 AGP, +0.95 proj. G starts", "+0.95 proj. G starts", "−2 AGP, +0.95 proj. G starts", "+1 proj. G start", "0 AGP"]);
+    expect(startsNet(2.95, net(2, .95), "long")).toBe("+2 active games, +0.95 projected goalie starts");
+    expect([startsTotal(9, 0), startsTotal(9, 3.4)]).toEqual(["9 AGP", "9 AGP, 3.4 proj. G starts"]);
+    expect(partialNetText(null, nameOf, undefined, "without goalie losses", ["b"])).toBe("Partial: start chance not known for Pax Glover");
   });
 });

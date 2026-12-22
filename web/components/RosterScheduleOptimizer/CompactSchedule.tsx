@@ -7,6 +7,7 @@ import { lineupPeriodAtDate, planningDay, planningDayEnd } from "lib/rosterSched
 import { buildTimeline } from "lib/rosterScheduleOptimizer/planningTimeline";
 import type { LeagueRules, PastLineup, PlanIntent, PlanningAssignment, PlanningPlayer, PlanningSnapshot, RosterEntry } from "lib/rosterScheduleOptimizer/planningTypes";
 import styles from "./RosterScheduleOptimizer.module.scss";
+import { predictedStartChance, signedStarts } from "lib/rosterScheduleOptimizer/startCounts";
 import type { PlayerContribution } from "lib/rosterScheduleOptimizer/contributionLedger";
 import { injuredOutPointsReader, injuredOutWeek } from "lib/rosterScheduleOptimizer/planning";
 import { injuryDisplay, notCountedText } from "lib/rosterScheduleOptimizer/retention";
@@ -272,8 +273,8 @@ export default function CompactSchedule({ admittedSnapshot, snapshot, roster, ru
       const conflict = goalieEvidence?.forecastInputExclusions?.some(row => row.playerId === player.id && row.gameId === game.id && row.reasons.includes("unsupported_conditioning"));
       const forecast = goalieEvidence?.forecasts.find(row => row.playerId === player.id && row.gameId === game.id);
       detail += conflict ? " · Starter conflict" : forecast?.confirmedStart ? " · Confirmed goalie starter"
-        : forecast?.startProbability != null ? " · Projected goalie starter" : " · Starter unknown";
-      goalie = conflict ? "!" : forecast?.confirmedStart ? "✓" : forecast?.startProbability != null ? "~" : "?";
+        : predictedStartChance(forecast) !== null ? " · Projected goalie starter" : " · Starter unknown";
+      goalie = conflict ? "!" : forecast?.confirmedStart ? "✓" : predictedStartChance(forecast) !== null ? "~" : "?";
     }
     return { text: `${game.home ? "vs" : "@"}${game.opponent}`, detail, assigned, goalie };
   };
@@ -316,7 +317,7 @@ export default function CompactSchedule({ admittedSnapshot, snapshot, roster, ru
             }} />
         </div>
       </div></details>
-      <InfoTooltip label="About player schedule and range metrics">Displayed slots are local planning assignments, not provider placement. GP is remaining scheduled games while rostered; AGP is legal active-game assignments; DUST is evaluated bench games. Points exclude banked results. Totals cover the selected date range, which may extend beyond the displayed week. Scheduled goalie games are opportunities: ? unknown, ~ projected, ✓ confirmed, ! starter conflict.</InfoTooltip>
+      <InfoTooltip label="About player schedule and range metrics">Displayed slots are local planning assignments, not provider placement. GP is remaining scheduled games while rostered; AGP is legal active-game assignments (for goalies, G marks projected starts: our start chances added up); DUST is evaluated bench games. Points exclude banked results. Totals cover the selected date range, which may extend beyond the displayed week. Scheduled goalie games are opportunities: ? unknown, ~ projected, ✓ confirmed, ! starter conflict.</InfoTooltip>
       {previousWeekDisabled && <span className={styles.scheduleSrOnly} id={`${navigationReasonId}-previous`}> · No earlier week in selected range.</span>}
       {nextWeekDisabled && <span className={styles.scheduleSrOnly} id={`${navigationReasonId}-next`}> · No later week in selected range.</span>}
       {week.some(day => !dates.includes(day)) && <span className={styles.scheduleSrOnly} id={`${navigationReasonId}-dates`}> · Disabled dates are outside selected range.</span>}
@@ -348,7 +349,9 @@ export default function CompactSchedule({ admittedSnapshot, snapshot, roster, ru
           {group.rows.map((row, index) => {
             const contribution = row.playerId ? contributions?.get(row.playerId) : undefined;
             const count = (value: number | null | undefined, known: number | undefined) => value == null ? known ? `${known}+` : "?" : String(value);
-            const metrics = [count(contribution?.scheduledGames, contribution?.knownScheduledGames), count(contribution?.activeGames, contribution?.knownActiveGames),
+            // A goalie's column is projected starts, marked G, never whole active games (TJ #342).
+            const starts = contribution?.projectedStarts, shownStarts = (value: number) => `${value === 0 ? "0" : signedStarts(value).slice(1)}G`;
+            const metrics = [count(contribution?.scheduledGames, contribution?.knownScheduledGames), starts ? starts.value === null ? starts.known ? `${shownStarts(starts.known)}+` : "?" : shownStarts(starts.value) : count(contribution?.activeGames, contribution?.knownActiveGames),
               count(contribution?.benchGames, contribution?.knownBenchGames), contribution?.projectedPoints == null ? "—" : contribution.projectedPoints.toLocaleString("en-US", { maximumFractionDigits: 1 })];
             const injury = row.player ? injuryDisplay(row.player) : null;
             const injured = injury === "out" && row.playerId && goalieEvidence && injuredRead ? injuredOutWeek(goalieEvidence, row.playerId, injuredRead) : null;
@@ -366,7 +369,7 @@ export default function CompactSchedule({ admittedSnapshot, snapshot, roster, ru
             {week.map(day => { const cell = row.player ? gameLabel(row.player, day) : null; return <td key={day} title={`${dateLabel(day)} · ${cell?.detail ?? row.status}`} aria-label={`${dateLabel(day)} · ${cell?.detail ?? row.status}`}
               className={`${dayClass(day)} ${cell?.assigned ? styles.fantasyAssigned : ""}`}>{cell?.text ?? "—"}{cell?.goalie && <sup aria-hidden="true">{cell.goalie}</sup>}</td>; })}
             {metrics.map((value, index) => index === 3 && injured ? <td key={index} className={styles.rangeMetric} data-excluded="" title={injuredText!} aria-label={`Range active points: ${injuredText}`}>0.0</td>
-              : <td key={index} className={styles.rangeMetric} aria-label={`${["Range GP", "Range AGP", "Range DUST/bench", "Range active points"][index]}: ${row.playerId ? value === "—" ? "unavailable" : value === "?" ? "unknown" : value.endsWith("+") ? `${value.slice(0, -1)} known; total unknown` : value : "no player"}`}>{row.playerId ? value : "—"}</td>)}
+              : <td key={index} className={styles.rangeMetric} aria-label={`${["Range GP", starts ? "Range projected goalie starts" : "Range AGP", "Range DUST/bench", "Range active points"][index]}: ${row.playerId ? value === "—" ? "unavailable" : value === "?" ? "unknown" : value.endsWith("+") ? `${value.slice(0, -1)} known; total unknown` : value : "no player"}`}>{row.playerId ? value : "—"}</td>)}
           </tr>; })}
         </tbody>)}
       </table>

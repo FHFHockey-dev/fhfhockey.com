@@ -1,7 +1,8 @@
 import type { GameForecastPoints } from "lib/rosterScheduleOptimizer/planning";
+import type { StartsNet } from "lib/rosterScheduleOptimizer/planFacts";
 import type { PlanningGame, PlanningPlayer } from "lib/rosterScheduleOptimizer/planningTypes";
 import { lastName } from "./SlotWeekGrid";
-import { moveNote, moveTime, pointTiers, signed, signedPoints, stripLabel, type PlanGrid } from "./planGrid";
+import { moveNote, moveTime, pointTiers, signed, signedPoints, startsNet, stripLabel, type PlanGrid } from "./planGrid";
 import styles from "./PlanDayCards.module.scss";
 
 /** The Plan grid on a phone: one card a day, the streaming spot first, then the rest of that day's lineup. */
@@ -15,13 +16,13 @@ export default function PlanDayCards({ dates, plan, players, games, pointsFor }:
     return { slot: row?.slotId.split("#")[0] ?? "BN", opponent: game ? `${game.home ? "vs" : "@"} ${game.opponent}` : null,
       state: row ? "starts" : game ? "on the bench" : "no game", points: !row || !plan.pointsLeague ? null : typeof points === "number" ? points.toFixed(1) : "—",
       tier: typeof points === "number" ? tier(playerById.get(id)?.playerClass ?? "", points) : undefined }; };
-  const partial = (points: number | null, ids: string[]) => { const text = plan.pointsLeague && points !== null ? plan.partialText(ids) : null; return text && <em className={styles.partial} title={text}> partial<span className={styles.srOnly}>{text.replace("Partial", "")}</span></em>; };
+  const partial = (points: number | null, ids: string[], starts?: StartsNet) => { const text = plan.partialText(plan.pointsLeague && points !== null ? ids : null, starts?.unknownPlayerIds); return text && <em className={styles.partial} title={text}> partial<span className={styles.srOnly}>{text.replace("Partial", "")}</span></em>; };
   return <ol className={styles.days} aria-label="Plan by day">{dates.filter(date => plan.days.has(date)).map(date => {
     const day = plan.days.get(date)!, spots = plan.streamers.get(date) ?? new Map<string, number>(), moves = plan.moves.get(date) ?? [];
     const rest = plan.facts.assignments.filter(row => row.date === date && !spots.has(row.playerId));
     return <li key={date} className={styles.day}>
       <header><h4>{new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })}</h4>
-        <p><b data-sign={day.netGames > 0 ? "up" : day.netGames < 0 ? "down" : undefined}>{signed(day.netGames)} AGP</b>{plan.pointsLeague && ` · ${signedPoints(day.netPoints)} FPts`}{partial(day.netPoints, day.partial)} <span>vs Hold</span></p></header>
+        <p><b data-sign={day.netGames > 0 ? "up" : day.netGames < 0 ? "down" : undefined}>{startsNet(day.netGames, day.starts)}</b>{plan.pointsLeague && ` · ${signedPoints(day.netPoints)} FPts`}{partial(day.netPoints, day.partial, day.starts)} <span>vs Hold</span></p></header>
       {[...spots].map(([id, spot]) => { const move = moves.find(item => item.playerId === id), row = rows(id, date), note = move && moveNote(move);
         const meta = `${row.slot} · ${playerById.get(id)?.teamAbbreviation}${row.opponent ? ` ${row.opponent}` : ""}`;
         const body = <><small data-strip="" className={styles.strip}><span>{stripLabel(spot, plan.spots, move)}</span></small>
@@ -36,6 +37,6 @@ export default function PlanDayCards({ dates, plan, players, games, pointsFor }:
       {rest.length > 0 && <ul className={styles.rest} aria-label="Rest of the lineup">{rest.map(row => { const info = rows(row.playerId, date);
         return <li key={row.playerId}><b>{info.slot}</b><span>{lastName(nameOf(row.playerId))} <small>{info.opponent}</small></span><strong data-tier={info.tier}>{info.points}</strong></li>; })}</ul>}
       {day.displaced.length > 0 && <p className={styles.open}>Without {day.displaced.map(row => nameOf(row.playerId)).join(", ")}, who would start if you hold</p>}
-      <footer>Running total <b>{signed(day.totalGames)} AGP</b>{plan.pointsLeague && ` · ${signedPoints(day.totalPoints)} FPts`}{partial(day.totalPoints, day.totalPartial)}</footer>
+      <footer>Running total <b>{startsNet(day.totalGames, day.totalStarts)}</b>{plan.pointsLeague && ` · ${signedPoints(day.totalPoints)} FPts`}{partial(day.totalPoints, day.totalPartial, day.totalStarts)}</footer>
     </li>; })}</ol>;
 }

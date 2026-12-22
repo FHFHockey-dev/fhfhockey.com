@@ -12,7 +12,9 @@ import { injuryDisplay, notCountedText } from "lib/rosterScheduleOptimizer/reten
 import InfoTooltip from "./InfoTooltip";
 import ForecastPoints from "./ForecastPoints";
 import PlanFromSlider, { type PlanFrom } from "./PlanFromSlider";
-import { moveNote, moveTime, planLanes, pointTiers, signed, signedPoints, spotLabel, stripLabel, type PlanGrid, type PlanMove } from "./planGrid";
+import type { StartsNet } from "lib/rosterScheduleOptimizer/planFacts";
+import { predictedStartChance, signedStarts } from "lib/rosterScheduleOptimizer/startCounts";
+import { moveNote, moveTime, planLanes, pointTiers, signed, signedPoints, spotLabel, startsNet, stripLabel, type PlanGrid, type PlanMove } from "./planGrid";
 import styles from "./SlotWeekGrid.module.scss";
 
 export type Props = {
@@ -268,7 +270,7 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
     let mark: { glyph: string; text: string; out?: boolean } | null = yahooStartMark(player, game ? slateDay(game) : date, forecast);
     if (!mark && slot.type === "G" && forecast) {
       if (forecast.confirmedStart) mark = { glyph: "✓", text: "Confirmed starter" };
-      else if ((forecast.startProbability ?? 0) >= 0.5) mark = { glyph: "~", text: `Likely starter (${Math.round((forecast.startProbability ?? 0) * 100)}%)` };
+      else if ((predictedStartChance(forecast) ?? 0) >= 0.5) mark = { glyph: "~", text: `Likely starter (${Math.round(predictedStartChance(forecast)! * 100)}%)` };
     }
     // A provider-locked Out player holds his slot without value; his projection shows greyed, not counted.
     const held = game && injuredFor ? injuredFor(player.id, game.id) : null;
@@ -348,11 +350,12 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
           </tr>
           {/* Kept with the dates while the rows scroll: what each day gains over holding, and the total so far. */}
           {plan && <tr role="row" className={`${styles.row} ${styles.netRow}`}>
-            <th scope="row" role="rowheader" className={styles.netTitle}>Net against Hold that day, then the running total ({plan.pointsLeague ? "AGP · FPts" : "AGP"}){plan.pointsLeague && <>{plan.facts.partial.length > 0 && <> · <b className={styles.partial}>*</b> partial</>}{plan.partialText([]) && <> · <span className={styles.partial}>{plan.partialText([])}</span></>}</>}</th>
+            <th scope="row" role="rowheader" className={styles.netTitle}>Net against Hold that day, then the running total ({plan.facts.days.some(day => day.totalStarts || day.starts) ? "AGP, G: projected goalie starts" : "AGP"}{plan.pointsLeague && " · FPts"}){(plan.pointsLeague && plan.facts.partial.length > 0 || plan.facts.days.some(day => day.totalStarts?.unknownPlayerIds.length)) && <> · <b className={styles.partial}>*</b> partial</>}{plan.pointsLeague && <>{plan.partialText([]) && <> · <span className={styles.partial}>{plan.partialText([])}</span></>}</>}</th>
             {dates.map(date => {
               const day = plan.days.get(date), sign = (value: number | null) => !value ? undefined : value > 0 ? "up" : "down", nameOf = (id: string) => playerById.get(id)?.name ?? id;
-              const line = (label: string, games: number, points: number | null, partial: string[]) => <span className={styles.net}><span className={styles.srOnly}>{label} </span><b data-sign={sign(games)}>{signed(games)}<span className={styles.srOnly}> AGP</span></b>{plan.pointsLeague && <> · <span data-sign={sign(points)}>{points === null ? "—" : signedPoints(points)}<span className={styles.srOnly}>{points === null ? "points unknown" : " FPts"}</span></span>{points !== null && partial.length > 0 && <b className={styles.partial}><span aria-hidden="true">*</span><span className={styles.srOnly}> {plan.partialText(partial)}</span></b>}</>}</span>;
-              return <td key={date} role="cell" {...columnAttrs(date)} title={[day?.displaced.length && `Without ${day.displaced.map(row => nameOf(row.playerId)).join(", ")}, who would start if you hold`, plan.pointsLeague && day?.totalPartial.length && plan.partialText(day.totalPartial)].filter(Boolean).join(". ") || undefined}>{day && <>{line("That day", day.netGames, day.netPoints, day.partial)}{line("Running total", day.totalGames, day.totalPoints, day.totalPartial)}</>}</td>;
+              const missing = (points: number | null, partial: string[], starts?: StartsNet) => (plan.pointsLeague && points !== null && partial.length > 0 || starts?.unknownPlayerIds.length) ? plan.partialText(plan.pointsLeague && points !== null ? partial : null, starts?.unknownPlayerIds) : null;
+              const line = (label: string, games: number, points: number | null, partial: string[], starts?: StartsNet) => <span className={styles.net} data-goalies={starts ? "" : undefined}><span className={styles.srOnly}>{label} </span>{(!starts || starts.skaterGames !== 0 || starts.goalieStarts === 0) && <b data-sign={sign(starts ? starts.skaterGames : games)}>{signed(starts ? starts.skaterGames : games)}<span className={styles.srOnly}> AGP</span></b>}{starts && starts.goalieStarts !== 0 && <> <b data-sign={sign(starts.goalieStarts)}>{signedStarts(starts.goalieStarts).replace("0.", ".")}<span aria-hidden="true">G</span><span className={styles.srOnly}> projected goalie starts</span></b></>}{plan.pointsLeague && <> · <span data-sign={sign(points)}>{points === null ? "—" : signedPoints(points)}<span className={styles.srOnly}>{points === null ? "points unknown" : " FPts"}</span></span></>}{missing(points, partial, starts) && <b className={styles.partial}><span aria-hidden="true">*</span><span className={styles.srOnly}> {missing(points, partial, starts)}</span></b>}</span>;
+              return <td key={date} role="cell" {...columnAttrs(date)} title={[day?.displaced.length && `Without ${day.displaced.map(row => nameOf(row.playerId)).join(", ")}, who would start if you hold`, day?.totalStarts && startsNet(day.totalGames, day.totalStarts, "long") + " through this day", day && missing(day.totalPoints, day.totalPartial, day.totalStarts)].filter(Boolean).join(". ") || undefined}>{day && <>{line("That day", day.netGames, day.netPoints, day.partial, day.starts)}{line("Running total", day.totalGames, day.totalPoints, day.totalPartial, day.totalStarts)}</>}</td>;
             })}
           </tr>}
         </thead>

@@ -6,7 +6,9 @@ import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import type { PlanCheckRequest } from "lib/rosterScheduleOptimizer/planCheck";
 import type { PlanCheck } from "lib/rosterScheduleOptimizer/planning";
 import type { PlanStep, StreamingChain, StreamingLeg } from "lib/rosterScheduleOptimizer/planningTypes";
-import { partialNetText, type PlanGrid, type PlanMove } from "./planGrid";
+import type { StartsNet } from "lib/rosterScheduleOptimizer/planFacts";
+import { START_TOLERANCE } from "lib/rosterScheduleOptimizer/startCounts";
+import { partialNetText, startsNet, startsTotal, type PlanGrid, type PlanMove } from "./planGrid";
 import styles from "./StreamingItinerary.module.scss";
 import { plainPlanNote } from "./PlanNotes";
 
@@ -41,12 +43,20 @@ export const firstDayDrops = (chain: StreamingChain | undefined) => {
 const winsOf = (chain: StreamingChain) => (chain as Partial<StreamingAlternative>).wins ?? [];
 const goalsOf = (chain: StreamingChain) => winsOf(chain).map(goal => goal === "games" ? "most starts" : "best points").join(", ");
 const bestFor = (chain: StreamingChain) => winsOf(chain).map(goal => goal === "games" ? "starts" : "points").join(" and ");
-const chainName = (chain: StreamingChain) => `${["one", "two", "three", "four"][chain.spots - 1] ?? chain.spots}-spot plan (${signed(chain.netGames)} AGP)`;
+const startsOf = (chain: StreamingChain) => (chain as StreamingChainDetail).starts;
+/** The starts one plan has over another, in its parts when goalies are part of either. */
+function startsOver(a: StreamingChain, b: StreamingChain): StartsNet | undefined {
+  if (!startsOf(a) && !startsOf(b)) return undefined;
+  const part = (chain: StreamingChain) => startsOf(chain) ?? { skaterGames: chain.netGames, goalieStarts: 0 }, starts = part(a).goalieStarts - part(b).goalieStarts, skaterGames = part(a).skaterGames - part(b).skaterGames;
+  const goalieStarts = Math.abs(starts) <= START_TOLERANCE ? 0 : starts;
+  return { value: skaterGames + goalieStarts, skaterGames, goalieStarts, unknownPlayerIds: [] };
+}
+const chainName = (chain: StreamingChain) => `${["one", "two", "three", "four"][chain.spots - 1] ?? chain.spots}-spot plan (${startsNet(chain.netGames, startsOf(chain))})`;
 const goalOf = (chain: StreamingChain): LineupGoal => chain.evaluation.objective === "outcome" ? "points" : "games";
 const losesToHold = (chain: StreamingChain, net = { games: chain.netGames, points: chain.netPoints }) => againstHold(goalOf(chain), net.games, net.points) === "worse";
 /** Why a plan that loses to holding on the lineup goal can't be used (TJ #308), and the goal it would serve. */
-function lossText(goal: LineupGoal, { games, points }: { games: number; points: number | null }) {
-  const fewerGames = `plays ${-games} fewer active game${games === -1 ? "" : "s"}`, fewerPoints = `projects ${number(-(points ?? 0))} fewer points`;
+function lossText(goal: LineupGoal, { games, points, starts }: { games: number; points: number | null; starts?: StartsNet }) {
+  const fewerGames = starts ? `has fewer starts (${startsNet(games, starts, "long")})` : `plays ${-games} fewer active game${games === -1 ? "" : "s"}`, fewerPoints = `projects ${number(-(points ?? 0))} fewer points`;
   const loss = goal === "points" ? points ? fewerPoints : fewerGames : games ? fewerGames : fewerPoints;
   return { loss, other: goal === "points" ? games > 0 ? "Most starts" : null : (points ?? 0) > 0 ? "Best projected points" : null };
 }
@@ -55,7 +65,8 @@ function lossText(goal: LineupGoal, { games, points }: { games: number; points: 
 function pointsTradeoff(option: StreamingChain, suggested: StreamingChain): string | null {
   if (goalOf(suggested) !== "games" || option === suggested || option.netPoints === null || suggested.netPoints === null) return null;
   const games = suggested.netGames - option.netGames, points = option.netPoints - suggested.netPoints;
-  return games > 0 && points > 1e-9 ? `gives up ${plural(games, "start")} for ${points < 0.05 ? "slightly more" : `${number(points)} more`} projected points` : null;
+  const parts = startsOver(suggested, option), lost = parts ? startsNet(games, parts, "long").replace(/^\+/, "") : plural(games, "start");
+  return games > START_TOLERANCE && points > 1e-9 ? `gives up ${lost} for ${points < 0.05 ? "slightly more" : `${number(points)} more`} projected points` : null;
 }
 /** Goalie-minimum readout for the shown chain, and what meeting it costs against a chain that misses it (never silent).
  * Credited, confirmed and projected games stay apart, and only credited ones can say the minimum is met (TJ #334). */
@@ -71,7 +82,7 @@ function goalieStatus(minimum: StreamingGoalieMinimumDetail, chain: StreamingCha
   if (meets(chain)) {
     const other = chains.find(item => !meets(item) && (item.netGames > chain.netGames
       || item.netGames === chain.netGames && item.netPoints !== null && chain.netPoints !== null && item.netPoints > chain.netPoints));
-    if (other) tradeoff = `Meeting it costs ${other.netGames > chain.netGames ? `${other.netGames - chain.netGames} AGP` : `${number(other.netPoints! - chain.netPoints!)} proj FPts`} versus the ${chainName(other)}, which is projected to miss it.`;
+    if (other) tradeoff = `Meeting it costs ${other.netGames > chain.netGames + START_TOLERANCE ? startsNet(other.netGames - chain.netGames, startsOver(other, chain)).replace(/^\+/, "") : `${number(other.netPoints! - chain.netPoints!)} proj FPts`} versus the ${chainName(other)}, which is projected to miss it.`;
   } else {
     const other = chains.find(meets);
     if (other) tradeoff = `The ${chainName(other)} is projected to meet it instead.`;
@@ -87,7 +98,7 @@ function goalieStatus(minimum: StreamingGoalieMinimumDetail, chain: StreamingCha
  * `confirm` contains the relevant input questions beside the disabled reason. */
 const REVIEW_RULES = "Review Acquisitions.";
 
-export default function StreamingItinerary({ check, dropFacts, plan, dates, from, through, today, nameOf, teamOf, selectDisabled, confirm, onSelect, onReviewRules, defaultOpen = true, title = "Streaming plan", collapsible = true, noAddLimit = false, grid, timeZone = "America/New_York", chosen, pointsLeague = true, addPeriodAt, goalieRuleConfirmed = false, suggestedAsked = 0, partialText = ids => partialNetText(ids, nameOf) }: {
+export default function StreamingItinerary({ check, dropFacts, plan, dates, from, through, today, nameOf, teamOf, selectDisabled, confirm, onSelect, onReviewRules, defaultOpen = true, title = "Streaming plan", collapsible = true, noAddLimit = false, grid, timeZone = "America/New_York", chosen, pointsLeague = true, addPeriodAt, goalieRuleConfirmed = false, suggestedAsked = 0, partialText = (ids, goalies) => partialNetText(ids, nameOf, undefined, null, goalies) }: {
   plan: StreamingPlanWithAlternatives | undefined; dates: string[]; from?: string; through?: string; today: string; nameOf: (id: string) => string;
   teamOf: (id: string) => string | null; selectDisabled: string | null; confirm?: ReactNode; onSelect: (steps: PlanStep[]) => void;
   /** The evaluator's verdict on a whole edited plan (TJ #308), from the inputs this plan was computed from. Run only after
@@ -106,7 +117,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   /** The manager confirmed what RSO inferred the goalie minimum counts. */
   goalieRuleConfirmed?: boolean;
   /** What a points net leaves out, in words; null when it is complete (TJ #331). */
-  partialText?: (playerIds: string[]) => string | null;
+  partialText?: (playerIds: string[] | null, goalieIds?: string[]) => string | null;
   /** The manager's chosen steps: the plan they match opens first, so a new read never puts another plan in its place. */
   chosen?: PlanStep[];
   /** Opens the Acquisitions tab when the empty state asks for an acquisition rules review (TJ 2026-12-19, #229). */
@@ -188,19 +199,19 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   // A swapped plan shows the evaluator's totals, or none: never a sum of options that may not fit together.
   const checking = Boolean(swapped) && !settled;
   const problem = !swapped ? null : checking ? "Checking this mix against your league rules…" : swapProblem(checked, swapped, nameOf);
-  const total = swapped && checked ? { games: checked.netGames, points: checked.netPoints } : { games: chain.netGames, points: chain.netPoints };
+  const total = swapped && checked ? { games: checked.netGames, points: checked.netPoints, starts: checked.starts } : { games: chain.netGames, points: chain.netPoints, starts: startsOf(chain) };
   // Facts come from the same evaluation as the totals (TJ #309): the swapped plan's once it is checked, else the chain's.
   const detail = (swapped ? checked ?? {} : chain) as StreamingChainDetail, { facts } = detail;
   const sum = (values: Array<number | null>) => values.every(value => value !== null) ? values.reduce<number>((total, value) => total + value!, 0) : null;
   /** The plan's net against holding up to the next move, so the last row reads the plan's own total. Shown only when the
    * days add up to that total; points also need every differing game priced. */
   const running = (startDate: string) => {
-    if (!facts || problem || sum(facts.days.map(day => day.netGames)) !== total.games) return null;
+    if (!facts || problem || Math.abs(sum(facts.days.map(day => day.netGames))! - (total.starts?.skaterGames ?? total.games)) > START_TOLERANCE) return null;
     const next = ordered.find(({ leg }) => leg.startDate > startDate)?.leg.startDate, days = facts.days.filter(day => !next || day.date < next);
     const all = sum(facts.days.map(day => day.netPoints)), priced = all !== null && total.points !== null && Math.abs(all - total.points) < 0.05;
-    return days.length ? `plan ${signed(sum(days.map(day => day.netGames)))} AGP${priced ? `, ${signed(sum(days.map(day => day.netPoints)))} FPts${partialText(days.at(-1)!.totalPartial ?? []) ? " partial" : ""}` : ""} through ${weekday(days.at(-1)!.date)}` : null;
+    return days.length ? `plan ${startsNet(sum(days.map(day => day.netGames))!, days.at(-1)!.totalStarts)}${priced ? `, ${signed(sum(days.map(day => day.netPoints)))} FPts` : ""}${partialText(priced ? days.at(-1)!.totalPartial ?? [] : null, days.at(-1)!.totalStarts?.unknownPlayerIds) ? " partial" : ""} through ${weekday(days.at(-1)!.date)}` : null;
   };
-  const partial = pointsLeague && !problem && total.points !== null ? partialText(facts?.partial ?? []) : null;
+  const partial = !problem ? partialText(pointsLeague && total.points !== null ? facts?.partial ?? [] : null, total.starts?.unknownPlayerIds) : null;
   const partialMark = partial && <> <em className={styles.partial} title={partial}>partial</em></>;
   const partialNote = partial && <p className={styles.note}>{partial}.</p>;
   const spots = [...new Set(chain.legs.map(leg => leg.spot))];
@@ -220,18 +231,19 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
     const index = chain.legs.findIndex(leg => leg.spot === spot && leg.startDate <= date && date <= leg.endDate);
     return index < 0 ? null : { leg: chain.legs[index], index };
   };
+  const keepPartial = (keep: NonNullable<NonNullable<typeof detail.keep>[string]>) => partialText(pointsLeague && keep.netPoints !== null ? keep.partial ?? [] : null, keep.starts?.unknownPlayerIds);
   /** TJ #311: a short stay is allowed, never silent. The gain here and what lies past the range are kept apart. */
   const shortStay = (drop: string, lost: NonNullable<typeof facts>["drops"][string], keep: NonNullable<typeof detail.keep>[string] | undefined, id?: string) => <div id={id} className={styles.shortStay} role="note" aria-label={`Before you drop ${nameOf(drop)}`}>
             <strong>{nameOf(drop)} is rostered in {number(lost.ownership)}% of Yahoo leagues. Another team may claim this player after the drop.</strong>
-            <span>Now: this plan is {signed(total.games)} AGP{pointsLeague && `, ${signed(total.points)} proj FPts`}{partialMark} through {weekday(facts!.days.at(-1)!.date)}.</span>
+            <span>Now: this plan is {startsNet(total.games, total.starts)}{pointsLeague && `, ${signed(total.points)} proj FPts`}{partialMark} through {weekday(facts!.days.at(-1)!.date)}.</span>
             <span>Later: games after {dateLabel(facts!.days.at(-1)!.date)} are not priced here.</span>
-            {keep ? <span>Keep this player instead: {signed(keep.netGames)} AGP{pointsLeague && `, ${signed(keep.netPoints)} proj FPts`}{pointsLeague && keep.netPoints !== null && partialText(keep.partial ?? []) && <em className={styles.partial} title={partialText(keep.partial ?? [])!}> partial</em>}. <button type="button" disabled={Boolean(selectDisabled) || losesToHold(chain, { games: keep.netGames, points: keep.netPoints })} onClick={() => onSelect(keep.steps)}>Keep {nameOf(drop)}</button></span>
+            {keep ? <span>Keep this player instead: {startsNet(keep.netGames, keep.starts)}{pointsLeague && `, ${signed(keep.netPoints)} proj FPts`}{keepPartial(keep) && <em className={styles.partial} title={keepPartial(keep)!}> partial</em>}. <button type="button" disabled={Boolean(selectDisabled) || losesToHold(chain, { games: keep.netGames, points: keep.netPoints })} onClick={() => onSelect(keep.steps)}>Keep {nameOf(drop)}</button></span>
               : <span>There is no legal version of this plan that keeps this player.</span>}
           </div>;
   const tradeoffs = chains.flatMap((option, index) => { const text = pointsTradeoff(option, chains[0]); return text ? [{ index, text }] : []; });
   const sameFirstDrop = (option: StreamingChain) => firstDrops(option).sort().join() === firstDrops(chains[0]).sort().join();
   const unplanned = (date: string) => Boolean((from && date < from) || (through && date > through));
-  const optionName = (option: StreamingChain, index: number) => [index >= plan.chains.length ? `Alternative${goalsOf(option) ? ` · ${goalsOf(option)}` : ""} · ${firstDrops(option).length ? `drop ${firstDrops(option).map(nameOf).join(" + ")}` : "no drop"}` : `${["One", "Two", "Three", "Four"][option.spots - 1] ?? option.spots} spot${(option.spots as number) === 1 ? "" : "s"}`, ` · ${signed(option.netGames)} AGP`, index >= plan.chains.length && winsOf(option).includes("points") ? ` · ${signed(option.netPoints)} FPts${option.netPoints !== null && partialText((option as StreamingChainDetail).facts?.partial ?? []) ? ` partial${(option as StreamingChainDetail).facts?.partial?.length ? ` (no projection: ${(option as StreamingChainDetail).facts!.partial.map(nameOf).join(", ")})` : ""}` : ""}` : "", plan.goalieMinimum ? ` · projected to ${meets(option) ? "meet" : "miss"} G min` : "", index === 0 ? " · suggested" : "", index === chosenIndex ? " · selected" : "", losesToHold(option) ? " · loses to holding" : ""].join("");
+  const optionName = (option: StreamingChain, index: number) => [index >= plan.chains.length ? `Alternative${goalsOf(option) ? ` · ${goalsOf(option)}` : ""} · ${firstDrops(option).length ? `drop ${firstDrops(option).map(nameOf).join(" + ")}` : "no drop"}` : `${["One", "Two", "Three", "Four"][option.spots - 1] ?? option.spots} spot${(option.spots as number) === 1 ? "" : "s"}`, ` · ${startsNet(option.netGames, startsOf(option))}${startsOf(option)?.unknownPlayerIds.length ? ` partial (start chance not known: ${startsOf(option)!.unknownPlayerIds.map(nameOf).join(", ")})` : ""}`, index >= plan.chains.length && winsOf(option).includes("points") ? ` · ${signed(option.netPoints)} FPts${option.netPoints !== null && partialText((option as StreamingChainDetail).facts?.partial ?? []) ? ` partial${(option as StreamingChainDetail).facts?.partial?.length ? ` (no projection: ${(option as StreamingChainDetail).facts!.partial.map(nameOf).join(", ")})` : ""}` : ""}` : "", plan.goalieMinimum ? ` · projected to ${meets(option) ? "meet" : "miss"} G min` : "", index === 0 ? " · suggested" : "", index === chosenIndex ? " · selected" : "", losesToHold(option) ? " · loses to holding" : ""].join("");
   const remarks = <>
     {alternative && <p className={styles.note}>{sameFirstDrop(chain) ? "Alternative with the same first drop and more projected points, not the suggested plan."
       : `Alternative with a different first drop, not the suggested plan.${bestFor(chain) ? ` Of the other first drops, it is the best for ${bestFor(chain)}.` : ""}`} Its totals are its own checked plan.</p>}
@@ -294,7 +306,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
         effectiveAt: step.effectiveAt, number, limit: period.limit, claim: Boolean(optionFor(index)?.waiverClearsOn), recheck: step.conditional, addedHere: Boolean(lost?.addedHere), widelyRostered: lost?.widelyRostered ? lost.ownership : null }]);
     }
     const shown = facts && !problem ? facts : null, all = [...byDay.values()].flat(), warned = shown ? all.filter(move => move.addedHere && move.dropPlayerId) : [];
-    const totalsOf = (value: NonNullable<typeof facts>["hold"]) => <><b>{value.games} AGP</b>{pointsLeague && <> · {value.points === null ? "FPts unknown" : `${value.points.toFixed(1)} FPts`}{" "}
+    const totalsOf = (value: NonNullable<typeof facts>["hold"]) => <><b>{startsTotal(value.games, value.goalieStarts)}</b>{value.unknownStarts?.length > 0 && <>{" "}<em title={`Start chance not known for ${value.unknownStarts.map(nameOf).join(", ")}, so those games are not counted.`}>partial</em></>}{pointsLeague && <> · {value.points === null ? "FPts unknown" : `${value.points.toFixed(1)} FPts`}{" "}
       {value.points !== null && value.unpriced.length > 0 && <em title={`No projection for ${value.unpriced.map(nameOf).join(", ")}, so those starts add no points here.`}>partial</em>}</>}</>;
     const sizes = [...new Set(chains.map(option => option.spots))].sort((a, b) => a - b), named = (spots: number) => `${spots} ${spots === 1 ? "spot" : "spots"}`;
     const picker = chains.length > 1 && <label className={styles.picker}><span className={styles.srOnly}>Plan</span><select value={state.chain} onChange={event => update({ chain: Number(event.target.value), overrides: {} })}>
@@ -306,8 +318,8 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
       <div className={styles.planBar}><h3><span className={styles.srOnly}>{title}. </span>Plans: {counts}</h3>{picker}{use}</div>
       {browsing && <p className={styles.note}>You are looking at another plan. Your selected plan has not changed. <button type="button" onClick={() => update({ chain: chosenIndex, overrides: {} })}>Show my selected plan</button></p>}
       <div className={styles.against} role="group" aria-label="Plan against Hold">
-        {shown ? <><p><span>Hold</span> {totalsOf(shown.hold)}</p><p><span>Plan</span> {totalsOf(shown.plan)}</p><p data-net=""><span>Net gain</span> <b>{signed(total.games)} AGP</b>{pointsLeague && ` · ${signed(total.points)} FPts`}{partialMark}</p></>
-          : <p><span>Net gain</span> {checking ? "checking…" : problem ? "no totals for this mix" : `${signed(total.games)} AGP · ${signed(total.points)} FPts`}</p>}
+        {shown ? <><p><span>Hold</span> {totalsOf(shown.hold)}</p><p><span>Plan</span> {totalsOf(shown.plan)}</p><p data-net=""><span>Net gain</span> <b>{startsNet(total.games, total.starts)}</b>{pointsLeague && ` · ${signed(total.points)} FPts`}{partialMark}</p></>
+          : <p><span>Net gain</span> {checking ? "checking…" : problem ? "no totals for this mix" : `${startsNet(total.games, total.starts)} · ${signed(total.points)} FPts`}</p>}
         <p><span>Adds</span> <b>{noAddLimit ? `${chain.addsUsed} · no limit` : `${chain.addsUsed} of ${chain.addsAvailable}`}</b></p>
       </div>
       {remarks}{notes}
@@ -325,7 +337,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   }
   return section(<>
     {options}
-    <p className={styles.totals} aria-label="Streaming totals">Adds {noAddLimit ? `${chain.addsUsed} · no add limit` : `${chain.addsUsed}/${chain.addsAvailable}`} · {checking ? "checking totals…" : problem ? "no totals for this mix" : `${signed(total.games)} AGP · ${signed(total.points)} proj FPts${swapped ? " (checked after swaps)" : ""}`}{partialMark}</p>
+    <p className={styles.totals} aria-label="Streaming totals">Adds {noAddLimit ? `${chain.addsUsed} · no add limit` : `${chain.addsUsed}/${chain.addsAvailable}`} · {checking ? "checking totals…" : problem ? "no totals for this mix" : `${startsNet(total.games, total.starts)} · ${signed(total.points)} proj FPts${swapped ? " (checked after swaps)" : ""}`}{partialMark}</p>
     {partialNote}
     {notes}
     {list}
