@@ -383,6 +383,13 @@ describe("what a swap card says", () => {
     expect(screen.getByRole("article").getAttribute("data-gain")).toBe("false");
     expect((screen.getByRole("button", swap) as HTMLButtonElement).disabled).toBe(false);
   });
+  it("calls level points with a missing projection neither a gain nor a loss, whatever the starts (TJ #336)", () => {
+    const view = render(<CandidateCard {...props} goal="points" plan={{ ...plan, netAGP: 2, netPoints: 0, pointsIncomplete: true }} />);
+    expect(screen.getByText("+2 active games; level on known points, but some projections are missing")).toBeTruthy();
+    expect(screen.getByRole("article").getAttribute("data-gain")).toBe("false");
+    view.rerender(<CandidateCard {...props} goal="points" plan={{ ...plan, netAGP: 2, netPoints: 0 }} />);
+    expect(screen.getByRole("article").getAttribute("data-gain")).toBe("true");
+  });
   it("says when the add takes effect in league time, only when the league's timing is known", () => {
     const free = { ...player, availability: "free_agent" as const };
     const view = render(<CandidateCard {...props} player={free} plan={at("2026-10-26T22:59:00Z")} snapshot={snapshot("same_day")} />);

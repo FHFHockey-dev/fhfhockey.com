@@ -32,5 +32,11 @@ describe("againstHold", () => {
     // Unknown is never zero, a gain or a loss.
     ["points", 2, null, "unknown"], ["points", -2, null, "unknown"], ["games", null, 5, "unknown"], ["games", 0, null, "same"], ["points", null, 0, "same"], ["games", 1, null, "better"],
     ["points", 1, NaN, "unknown"],
-  ] as const)("goal %s, %s games, %s points: %s", (goal, games, points, verdict) => expect(againstHold(goal, games, points)).toBe(verdict));
+  ] as const)("goal %s, %s games, %s points: %s", (goal, games, points, verdict) => expect(againstHold(goal, games, points, true)).toBe(verdict));
+  // TJ #336: more starts settles a level points total only when neither total is missing a projection.
+  it.each([
+    ["points", 2, 0, "unknown"], ["points", -2, 0, "unknown"], ["points", 0.4, 1e-12, "unknown"], ["points", 0, 0, "same"], ["points", null, 0, "same"], ["points", 2, 3, "better"], ["points", 2, -3, "worse"], ["points", 2, null, "unknown"],
+    // Most starts compares starts, which need no projection.
+    ["games", 2, 0, "better"], ["games", -2, 0, "worse"], ["games", 0, 3, "same"],
+  ] as const)("with a projection missing: goal %s, %s games, %s points: %s", (goal, games, points, verdict) => expect(againstHold(goal, games, points, false)).toBe(verdict));
 });

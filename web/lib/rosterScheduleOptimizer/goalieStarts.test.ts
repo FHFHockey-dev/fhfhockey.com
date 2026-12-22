@@ -101,7 +101,7 @@ describe("net starts against Hold", () => {
     expect(startValue(plan)).toBeCloseTo(2.95, 12);
   });
   it("treats a gain under one start as a gain, and float noise as a tie", () => {
-    expect([againstHold("games", 0.05, 0), againstHold("games", 0.1 + 0.2 - 0.3, 0), againstHold("games", -0.05, 9)]).toEqual(["better", "same", "worse"]);
+    expect([againstHold("games", 0.05, 0, true), againstHold("games", 0.1 + 0.2 - 0.3, 0, true), againstHold("games", -0.05, 9, true)]).toEqual(["better", "same", "worse"]);
   });
   it("names a goalie whose unknown chance differs, and cancels one that doesn't", () => {
     const blank: Row = { id: "g", starts: [[0, null, 3]] }, hold = run(week([{ id: "sk", at: "C", starts: [[0, null, 1]] }])), both = run(week([blank]));

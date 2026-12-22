@@ -1,7 +1,7 @@
 import { contributionLedger, startsLeft } from "./contributionLedger";
 import { normalizeEligibility } from "./eligibility";
 import { candidateAcquisitionSteps, candidateHorizonPoints, dropAllowed, evaluatePlan, hasKnownPointsComparison, unprojectedStats, scheduleAdmissionProblem, swapCategoryBreakdown, type CategorySwapRow } from "./planning";
-import { againstHold, comparablePointsDelta, unknownStartChanges, type LineupGoal } from "./pointsComparison";
+import { againstHold, comparablePointsDelta, totalsComplete, unknownStartChanges, type LineupGoal } from "./pointsComparison";
 import { dropContribution, droppedOwnership, knownDropOrder, providerListsOut } from "./retention";
 import { expandActiveSlots } from "./slots";
 import { goalieNet, netStarts, startCounts, START_TOLERANCE, type NetStarts } from "./startCounts";
@@ -16,6 +16,8 @@ export type CandidatePlan = {
   starts?: NetStarts;
   /** Players without a projection whose starts this plan changes: `netPoints` is of supported points only (TJ #334, #336). */
   partialPlayerIds?: string[];
+  /** A projection is missing from the plan's points total or Hold's, so starts can't settle a level `netPoints` (TJ #336). */
+  pointsIncomplete?: true;
   /** Expected goalie starts added against the original roster; null when a start probability is missing. */
   netGoalieStarts?: number | null;
   categoryComparisonVerified?: boolean;
@@ -87,7 +89,7 @@ const goalOf = (sort: "points" | "schedule"): LineupGoal => sort === "points" ? 
  * plan that loses to holding on the goal represents him only when every plan does (TJ #308). */
 export function candidatePlanForSort(plans: CandidatePlan[], sort: "points" | "schedule", goal: LineupGoal = goalOf(sort)) {
   const ordered = orderCandidatePlans(plans, sort);
-  return ordered.find(plan => againstHold(goal, plan.netAGP, plan.netPoints) !== "worse") ?? ordered[0];
+  return ordered.find(plan => againstHold(goal, plan.netAGP, plan.netPoints, !plan.pointsIncomplete) !== "worse") ?? ordered[0];
 }
 /** The best plan, in this sort order, that drops a different player set than the representative. It is an alternative
  * beside the representative, never a re-ranking; undefined when every evaluated plan drops the same players. */
@@ -243,6 +245,7 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
       ...(agpKnown && goalieNet(net) ? { starts: net } : {}),
       ...(uncounted.length && agpKnown ? { uncountedPlayerIds: uncounted } : {}),
       netPoints: pointsDelta,
+      ...(pointsDelta !== null && !totalsComplete(evaluation, baseline) ? { pointsIncomplete: true as const } : {}),
       ...(pointsDelta !== null && unknownStartChanges(evaluation, baseline).length ? { partialPlayerIds: unknownStartChanges(evaluation, baseline) } : {}),
       netGoalieStarts: evaluation.goalie.expectedStarts != null && baseline.goalie.expectedStarts != null
         ? evaluation.goalie.expectedStarts - baseline.goalie.expectedStarts : null,

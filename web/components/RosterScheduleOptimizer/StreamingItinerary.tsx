@@ -53,7 +53,7 @@ function startsOver(a: StreamingChain, b: StreamingChain): StartsNet | undefined
 }
 const chainName = (chain: StreamingChain) => `${["one", "two", "three", "four"][chain.spots - 1] ?? chain.spots}-spot plan (${startsNet(chain.netGames, startsOf(chain))})`;
 const goalOf = (chain: StreamingChain): LineupGoal => chain.evaluation.objective === "outcome" ? "points" : "games";
-const losesToHold = (chain: StreamingChain, net = { games: chain.netGames, points: chain.netPoints }) => againstHold(goalOf(chain), net.games, net.points) === "worse";
+const losesToHold = (chain: StreamingChain, net: { games: number; points: number | null; incomplete?: boolean } = { games: chain.netGames, points: chain.netPoints, incomplete: (chain as StreamingChainDetail).pointsIncomplete }) => againstHold(goalOf(chain), net.games, net.points, !net.incomplete) === "worse";
 /** Why a plan that loses to holding on the lineup goal can't be used (TJ #308), and the goal it would serve. */
 function lossText(goal: LineupGoal, { games, points, starts }: { games: number; points: number | null; starts?: StartsNet }) {
   const fewerGames = starts ? `has fewer starts (${startsNet(games, starts, "long")})` : `plays ${-games} fewer active game${games === -1 ? "" : "s"}`, fewerPoints = `projects ${number(-(points ?? 0))} fewer points`;
@@ -199,7 +199,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   // A swapped plan shows the evaluator's totals, or none: never a sum of options that may not fit together.
   const checking = Boolean(swapped) && !settled;
   const problem = !swapped ? null : checking ? "Checking this mix against your league rules…" : swapProblem(checked, swapped, nameOf);
-  const total = swapped && checked ? { games: checked.netGames, points: checked.netPoints, starts: checked.starts } : { games: chain.netGames, points: chain.netPoints, starts: startsOf(chain) };
+  const total = swapped && checked ? { games: checked.netGames, points: checked.netPoints, starts: checked.starts, incomplete: checked.pointsIncomplete } : { games: chain.netGames, points: chain.netPoints, starts: startsOf(chain), incomplete: (chain as StreamingChainDetail).pointsIncomplete };
   // Facts come from the same evaluation as the totals (TJ #309): the swapped plan's once it is checked, else the chain's.
   const detail = (swapped ? checked ?? {} : chain) as StreamingChainDetail, { facts } = detail;
   const sum = (values: Array<number | null>) => values.every(value => value !== null) ? values.reduce<number>((total, value) => total + value!, 0) : null;

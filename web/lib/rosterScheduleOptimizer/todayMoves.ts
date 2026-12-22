@@ -7,7 +7,7 @@ import { evaluatePlan, forecastPointsReader, latestEquivalentActionAt, noMoveDro
 import { planningDay, planningDayEnd, planningDayStart, slateDay, undatedGameCutoff } from "./planningDates";
 import { acquisitionEffectiveAt } from "./planningTimeline";
 import type { PlanEvaluation, PlanIntent, PlanStep, PlanningGame, PlanningPlayer, PlanningResult, PlanningSnapshot } from "./planningTypes";
-import { againstHold, comparablePointsDelta, type LineupGoal } from "./pointsComparison";
+import { againstHold, comparablePointsDelta, totalsComplete, type LineupGoal } from "./pointsComparison";
 import { recentPointsPerGame } from "./recentForm";
 import { dropEligible, providerListsOut, reservedPlayerIds } from "./retention";
 import { expandActiveSlots } from "./slots";
@@ -17,7 +17,7 @@ import { goalieNet, netStarts, rowStarts, startChance, startScale, startWeight, 
  * lock and is then kept, with no other move made. Both gains are against holding the same roster: on that day, and from
  * that day to the end of the planning dates (which includes it). */
 export type Gain = { /** Skater games plus projected goalie starts (TJ #342): ranks only. */ games: number;
-  /** Its parts when goalies are part of it: never shown as one number. */ starts?: NetStarts; /** Null when a projection is missing; no game at all is a known 0. */ points: number | null };
+  /** Its parts when goalies are part of it: never shown as one number. */ starts?: NetStarts; /** Null when a projection is missing; no game at all is a known 0. */ points: number | null; /** A projection is missing from either points total (TJ #336). */ pointsIncomplete?: true };
 export type TodayMove = { playerId: string; steps: PlanStep[]; dropPlayerId: string | null; reserve: { playerId: string; position: string } | null;
   effectiveAt: string; /** A waiver claim that may fail. */ claim: boolean;
   /** False when the adds left for these dates aren't known: shown, but not usable yet. */
@@ -126,6 +126,7 @@ function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder
       unknown: goalies.flatMap((row, index) => chances[index] === null ? [`${row.playerId}:${row.gameId}`] : []).sort() } };
   };
   const gain = (plan: Pick<PlanEvaluation, "activeGames">, base: Pick<PlanEvaluation, "activeGames">) => { const net = netStarts(plan, base); return { games: net.value, ...(goalieNet(net) ? { starts: net } : {}) }; };
+  const missing = (plan: PlanEvaluation) => rules.scoring.mode === "points" && !totalsComplete(plan, hold) ? { pointsIncomplete: true as const } : {};
   const certify = (move: typeof scored[number]): TodayMove | null => {
     const { player, effectiveAt } = pool[move.player], room = rooms[move.drop], key = `${player.id}|${room.dropPlayerId ?? room.reserve?.playerId ?? ""}`;
     if (certified.has(key)) return certified.get(key)!;
@@ -138,11 +139,11 @@ function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder
     const known = rules.scoring.mode === "points" && values.every(value => value !== null);
     certified.set(key, !plan.legal ? null : { playerId: player.id, steps, dropPlayerId: room.dropPlayerId, reserve: room.reserve, effectiveAt, claim, budgetVerified: plan.budgetVerified,
       day: { ...gain(startsOn(plan), startsOn(hold)), points: known ? values.reduce<number>((sum, value) => sum + value!, 0) : null },
-      matchup: { ...gain(plan, hold), points: rules.scoring.mode === "points" ? comparablePointsDelta(plan, hold) : null } });
+      matchup: { ...gain(plan, hold), points: rules.scoring.mode === "points" ? comparablePointsDelta(plan, hold) : null, ...missing(plan) } });
     return certified.get(key)!;
   };
   const ranked = (value: (move: typeof scored[number]) => number, own: (move: TodayMove) => Gain, other: (move: TodayMove) => Gain) => shortlist(value).flatMap(move => Date.now() < deadline ? certify(move) ?? [] : [])
-    .filter(move => againstHold(goal, own(move).games, own(move).points) === "better")
+    .filter(move => againstHold(goal, own(move).games, own(move).points, !own(move).pointsIncomplete) === "better")
     .sort((a, b) => compare(goal, own(a), own(b)) || compare(goal, other(a), other(b)) || order(players.get(a.playerId)!, players.get(b.playerId)!));
   result.matchup = ranked(move => move.total, move => move.matchup, move => move.day);
   result.tonight = ranked(move => move.first, move => move.day, move => move.matchup);
@@ -151,5 +152,6 @@ function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder
 /** The goal's own number first; the other only settles an exact tie. */
 const compare = (goal: LineupGoal, a: Gain, b: Gain) => {
   const by = (left: number | null, right: number | null) => { const gap = (right ?? -Infinity) - (left ?? -Infinity); return Number.isNaN(gap) || Math.abs(gap) < 1e-9 ? 0 : gap; };
-  return goal === "points" ? by(a.points, b.points) || by(a.games, b.games) : by(a.games, b.games) || by(a.points, b.points);
+  // Starts settle a level points total only between complete ones, which go first (TJ #336).
+  return goal === "points" ? by(a.points, b.points) || Number(!!a.pointsIncomplete) - Number(!!b.pointsIncomplete) || (a.pointsIncomplete ? 0 : by(a.games, b.games)) : by(a.games, b.games) || by(a.points, b.points);
 };

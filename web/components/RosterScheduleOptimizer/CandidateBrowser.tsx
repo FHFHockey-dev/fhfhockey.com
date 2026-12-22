@@ -175,7 +175,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
         const comparison = metrics?.candidates?.find(row => row.playerId === player.id);
         const plan = comparison ? candidatePlanForSort(comparison.plans, categories ? "schedule" : sort, goal) : undefined;
         const alternative = comparison && plan ? candidateAlternativeForSort(comparison, categories ? "schedule" : sort, goal) : undefined;
-        const losing = !!plan && againstHold(goal, plan.netAGP, categories ? null : plan.netPoints) === "worse";
+        const losing = !!plan && againstHold(goal, plan.netAGP, categories ? null : plan.netPoints, !plan.pointsIncomplete) === "worse";
         const teamKnown = Number.isSafeInteger(player.nhlTeamId) && player.nhlTeamId! > 0
           && (calendar?.teams.some(team => team.id === player.nhlTeamId)
             || calendar?.games.some(game => game.homeTeam.id === player.nhlTeamId || game.awayTeam.id === player.nhlTeamId));
@@ -200,7 +200,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const hasEvaluatedFit = filtered.some(item => item.activeGames !== null || item.activePoints !== null);
   const compared = filtered.filter(item => item.plan && !providerListsOut(item.player));
   // Every comparison is known and none beats holding: say so, rather than leave the manager to infer it.
-  const holdWins = compared.length > 0 && compared.every(({ plan }) => ["same", "worse"].includes(againstHold(goal, plan!.netAGP, categories ? null : plan!.netPoints)));
+  const holdWins = compared.length > 0 && compared.every(({ plan }) => ["same", "worse"].includes(againstHold(goal, plan!.netAGP, categories ? null : plan!.netPoints, !plan!.pointsIncomplete)));
   const inputsToVerify = filtered.filter(row => !knownInputs(row)).length;
   // Plain-language reasons, shown once in the collapsed panel footer.
   const unrankedReasons: string[] = [];
@@ -229,7 +229,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
     .sort((a, b) => compareGroups([...a.rows].sort(compareGroups)[0], [...b.rows].sort(compareGroups)[0]) || a.name.localeCompare(b.name));
   const nameOf = (id: string) => players.find(player => player.id === id)?.name ?? id;
   const alternativeDrops = (plan: CandidatePlan) => plan.steps.flatMap(step => step.dropPlayerId ? [step.dropPlayerId] : []);
-  const alternativeLoses = (plan: CandidatePlan) => againstHold(goal, plan.netAGP, categories ? null : plan.netPoints) === "worse";
+  const alternativeLoses = (plan: CandidatePlan) => againstHold(goal, plan.netAGP, categories ? null : plan.netPoints, !plan.pointsIncomplete) === "worse";
   /** Goalie starts are projected, so they never join the whole AGP number (TJ #342). */
   const netStartsText = (plan: CandidatePlan) => [...(!plan.starts || plan.starts.skaterGames !== 0 ? [`Net AGP ${signed(plan.starts ? plan.starts.skaterGames : plan.netAGP)}`] : []),
     ...(plan.starts ? [`Net proj. G starts ${signedStarts(plan.starts.goalieStarts)}${plan.starts.unknownPlayerIds.length ? " (partial)" : ""}`] : [])].join(" · ");

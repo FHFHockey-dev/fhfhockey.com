@@ -9,7 +9,7 @@ import { expandActiveSlots } from "./slots";
 import { lineupLockProblem } from "./lineupLocks";
 import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, type BenchEvaluationBudget } from "./benchDecisions";
-import { againstHold, comparablePointsDelta, partialNet, ratioCategoriesWorse } from "./pointsComparison";
+import { againstHold, comparablePointsDelta, partialNet, ratioCategoriesWorse, totalsComplete } from "./pointsComparison";
 import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds, userMarkedDrop } from "./retention";
 import { compareStarts, countStarts, netGamesOf, netStarts, START_MASS_TOLERANCE, START_TOLERANCE, startChance, startChances, startValue, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
 import { buildStreamingChains, chainFromPlan, type StreamingPlanWithAlternatives } from "./streamingChain";
@@ -1578,12 +1578,13 @@ function losesToHold(baseline: PlanEvaluation, evaluation: PlanEvaluation, point
   if (pointsCoverageTarget !== null && finite(baseline.goalie.projected) && finite(evaluation.goalie.projected)
     && Math.min(pointsCoverageTarget, evaluation.goalie.projected) > Math.min(pointsCoverageTarget, baseline.goalie.projected)) return false;
   return againstHold(baseline.objective === "outcome" ? "points" : "games", netStarts(evaluation, baseline).value,
-    comparablePointsDelta(evaluation, baseline)) === "worse";
+    comparablePointsDelta(evaluation, baseline), totalsComplete(evaluation, baseline)) === "worse";
 }
 /** An edited plan (options swapped in a suggested chain) re-checked whole by the evaluator, against the no-move plan it was
  * suggested beside (TJ #308). `usable` is the evaluator's own legality and add-budget verdict: the same player twice, a
  * dropped player added back, locks, waivers and allowances are all its rules, never restated here. */
 export type PlanCheck = { usable: boolean; reason: string | null; netGames: number; starts?: NetStarts; netPoints: number | null; meetsGoalieMinimum: boolean;
+  /** A projection is missing from this plan's points total or Hold's (TJ #336). */ pointsIncomplete?: true;
   /** The edited plan's own day-by-day facts and keep-him options; absent when it can't be used. */
   facts?: PlanFacts; keep?: Record<string, KeepOption> };
 export function checkPlanSteps(snapshot: PlanningSnapshot, intent: PlanIntent, baseline: PlanEvaluation, steps: PlanStep[]): PlanCheck {
@@ -1592,7 +1593,7 @@ export function checkPlanSteps(snapshot: PlanningSnapshot, intent: PlanIntent, b
     return { evaluation, usable, ...netGamesOf(evaluation, baseline), netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline) };
   };
   const { evaluation, usable, netGames, netPoints, starts } = verdict(steps);
-  const check: PlanCheck = { usable, reason: usable ? null : evaluation.limitations[0] ?? null, netGames, ...(starts ? { starts } : {}), netPoints, meetsGoalieMinimum: !evaluation.goalie.risk };
+  const check: PlanCheck = { usable, reason: usable ? null : evaluation.limitations[0] ?? null, netGames, ...(starts ? { starts } : {}), netPoints, meetsGoalieMinimum: !evaluation.goalie.risk, ...(totalsComplete(evaluation, baseline) ? {} : { pointsIncomplete: true as const }) };
   if (!usable) return check;
   const ids = new Set([...snapshot.roster.map(row => row.playerId), ...steps.flatMap(step => [step.playerId, ...(step.dropPlayerId ? [step.dropPlayerId] : [])])]);
   const facts = planFacts(snapshot, baseline, evaluation, steps, forecastPointsReader(resolvePlanningContributions(snapshot, { playerIds: ids, consumer: "rso", usePolicy: currentRsoUsePolicy() })));
@@ -1992,8 +1993,8 @@ function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: P
     const goal = baseline.objective === "outcome" ? "points" as const : "games" as const;
     const chainState = suggested && { steps: suggested.steps, evaluation: suggested };
     // More starts settles a level points total only when neither total is missing a projection (TJ #336).
-    const gains = (evaluation: PlanEvaluation) => { const points = comparablePointsDelta(evaluation, baseline), complete = !!evaluation.comparisonEligible && !!baseline.comparisonEligible;
-      return againstHold(goal, goal === "points" && !complete ? null : netStarts(evaluation, baseline).value, points) === "better"; };
+    const gains = (evaluation: PlanEvaluation) => { const points = comparablePointsDelta(evaluation, baseline), complete = totalsComplete(evaluation, baseline);
+      return againstHold(goal, netStarts(evaluation, baseline).value, points, complete) === "better"; };
     const contenders = [...(chainState ? [chainState] : []), ...supported.filter(({ evaluation }) => evaluation.objective === objective && evaluation.steps.some(step => step.type === "add") && gains(evaluation))];
     orderStates(contenders, objective);
     // An exact tie goes to fewer adds, then fewer players dropped from the roster, then the less-rostered drop when both
