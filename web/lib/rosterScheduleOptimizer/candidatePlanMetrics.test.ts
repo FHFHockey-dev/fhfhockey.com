@@ -344,7 +344,11 @@ describe("complete timed candidate metrics", () => {
     if (problem === "unknown participation") expect(metrics.candidates.flatMap(row => row.plans)
       .map(plan => [plan.steps.map(step => step.dropPlayerId).join(), plan.netPoints, plan.partialPlayerIds])).toEqual([["b", 1, ["a"]]]);
     else expect(metrics.candidates.flatMap(row => row.plans).every(plan => plan.netPoints === null)).toBe(true);
-    if (problem !== "unknown participation")
+    // A rostered player with no confirmed team leaves the others' starts countable: the known part, marked partial with
+    // his id (TJ #331, #336 "preserve known AGP"). A plan that drops him, or any other gap, keeps the net unknown.
+    if (problem === "unknown team") expect(metrics.candidates.flatMap(row => row.plans)
+      .every(plan => plan.netAGP === null || plan.uncountedPlayerIds?.join() === "a")).toBe(true);
+    else if (problem !== "unknown participation")
       expect(metrics.candidates.flatMap(row => row.plans).every(plan => plan.netAGP === null)).toBe(true);
   });
   it("cannot remove unknown owned coverage by dropping that player", () => {
@@ -807,5 +811,24 @@ describe("Best projected points with a partial roster (TJ #336)", () => {
     const goal = (objective: "outcome" | "agp") => candidateMetrics(data, { ...defaultIntent(), objective }).baseline;
     expect(goal("outcome").objective).toBe("outcome");
     expect(goal("agp").objective).toBe("agp");
+  });
+});
+
+describe("a rostered player with no confirmed NHL team (TJ #331)", () => {
+  it.each([["America/New_York", "agp"], ["America/New_York", "outcome"], ["UTC", "agp"], ["UTC", "outcome"]] as const)(
+    "keeps the known Net AGP, marked partial with his id, and leaves the points unknown (%s, %s)", (timeZone, objective) => {
+      const data = fixture();
+      data.context.timeZone = timeZone;
+      data.players = [...data.players, { ...data.players[0], id: "t", nhlId: 9, name: "t", teamAbbreviation: null }];
+      data.roster = [...data.roster, { playerId: "t", position: "bench" }];
+      data.rules.rosterSlots = { C: 1, BN: 2 };
+      const result = candidateMetrics(data, { ...defaultIntent(), objective }), plan = candidatePlanForSort(result.candidates[0].plans, "schedule")!;
+      expect(plan).toMatchObject({ netAGP: 1, netPoints: null, uncountedPlayerIds: ["t"] });
+      expect(result.candidates[0].plans.some(row => row.steps.some(step => step.dropPlayerId === "t"))).toBe(false);
+    });
+  it("marks nothing when every rostered player's team is known", () => {
+    const plan = candidateMetrics(fixture(), defaultIntent()).candidates[0].plans[0];
+    expect(plan.netAGP).toBe(1);
+    expect(plan).not.toHaveProperty("uncountedPlayerIds");
   });
 });

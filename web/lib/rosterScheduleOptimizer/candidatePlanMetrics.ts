@@ -17,6 +17,8 @@ export type CandidatePlan = {
   categoryComparisonVerified?: boolean;
   /** False when ranked under an unknown add allowance (F-24): the card shows it, but the swap can't be used yet. */
   budgetVerified?: false;
+  /** Rostered players with no confirmed NHL team: their games are in neither side of `netAGP`, so it is the known part (TJ #331). */
+  uncountedPlayerIds?: string[];
   dropped: Array<{ playerId: string; lostAGP: number | null; lostPoints: number | null }>;
   displacedPlayerIds: string[];
   /** Highest known fresh ownership among dropped players; null when nobody is dropped or any drop's ownership is unknown. */
@@ -198,10 +200,12 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
   const finished = selected.map(() => false);
   let evaluated = 2;
   const objectives = pointsLineups ? ["agp", "outcome"] as const : ["agp"] as const;
-  const rosterCoverageKnown = snapshot.roster.every(row => snapshot.players.some(player => player.id === row.playerId && (player.teamAbbreviation || player.identityGap)));
+  // A player with no team has no games on either side of a comparison, so he leaves the others' starts countable. A plan
+  // that drops him has an unknown cost, and points stay unknown throughout (the evaluator prices no incomplete roster).
+  const uncounted = snapshot.roster.map(row => row.playerId).filter(id => { const player = playersById.get(id); return !player?.teamAbbreviation && !player?.identityGap; });
   // Same schedule admission as the planner: an expired witness gives no net games, even after a forecast refresh.
   const scheduleProblem = scheduleAdmissionProblem(snapshot);
-  const scheduleKnown = baseline.legal && rosterCoverageKnown && !snapshot.rules.unsupported.length && !scheduleProblem;
+  const scheduleKnown = baseline.legal && !snapshot.rules.unsupported.length && !scheduleProblem;
   const retain = (index: number, evaluation: PlanEvaluation) => {
     const state = states[index];
     state.evaluated++;
@@ -211,8 +215,9 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
     // An unknown allowance still ranks (F-24); the plan is marked and its selection stays gated.
     if (!evaluation.budgetVerified) addReasons(state, ["Adds left for these dates are unknown; set them in League rules before using a swap."]);
     // Difference-based (TJ, 2026-11-12): known when both are priced, or when their unknown active plays are identical.
-    const pointsDelta = scheduleKnown && snapshot.rules.scoring.mode === "points" ? comparablePointsDelta(evaluation, baseline) : null;
-    const categoryComparisonVerified = snapshot.rules.scoring.mode === "categories" && scheduleKnown
+    const agpKnown = scheduleKnown && !evaluation.steps.some(step => step.dropPlayerId && uncounted.includes(step.dropPlayerId));
+    const pointsDelta = scheduleKnown && !uncounted.length && snapshot.rules.scoring.mode === "points" ? comparablePointsDelta(evaluation, baseline) : null;
+    const categoryComparisonVerified = snapshot.rules.scoring.mode === "categories" && scheduleKnown && !uncounted.length
       && baseline.budgetVerified && baseline.comparisonEligible === true && evaluation.comparisonEligible === true
       && !!baseline.forecastManifestId && baseline.forecastManifestId === evaluation.forecastManifestId
       && snapshot.rules.scoring.categories.length > 0 && snapshot.rules.scoring.categories.every(category => {
@@ -225,7 +230,8 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
     const plan: CandidatePlan = { objective: evaluation.objective, steps: evaluation.steps,
       ...(evaluation.budgetVerified ? {} : { budgetVerified: false as const }),
       ...(snapshot.rules.scoring.mode === "categories" ? { categoryComparisonVerified } : {}),
-      netAGP: scheduleKnown ? evaluation.activeGames - baseline.activeGames : null,
+      netAGP: agpKnown ? evaluation.activeGames - baseline.activeGames : null,
+      ...(uncounted.length && agpKnown ? { uncountedPlayerIds: uncounted } : {}),
       netPoints: pointsDelta,
       ...(pointsDelta !== null && unknownStartChanges(evaluation, baseline).length ? { partialPlayerIds: unknownStartChanges(evaluation, baseline) } : {}),
       netGoalieStarts: evaluation.goalie.expectedStarts != null && baseline.goalie.expectedStarts != null
@@ -290,9 +296,9 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
         ? "Waiver clearance time is unverified."
         : "No timed acquisition proposal reaches this candidate's games; review the planning cutoff and effective timing."]);
     if (state.generated === state.skipped && state.generated > 0) addReasons(state, ["The full roster has no generated capacity-preserving drop or reserve option."]);
-    if (state.retained && !scheduleKnown) addReasons(state, [
+    if (state.retained && (!scheduleKnown || uncounted.length)) addReasons(state, [
       ...(!baseline.legal ? ["The original roster baseline fails legal lineup or roster checks."] : []),
-      ...(!rosterCoverageKnown ? ["Owned-player team membership is unknown; lost contributions and net gains are indeterminate."] : []),
+      ...(uncounted.length ? ["Owned-player team membership is unknown; lost contributions and net gains are indeterminate."] : []),
       ...snapshot.rules.unsupported,
       ...(scheduleProblem ? [scheduleProblem] : []),
     ]);

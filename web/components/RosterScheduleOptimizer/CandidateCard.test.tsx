@@ -433,6 +433,13 @@ describe("what a swap card says", () => {
     const { container } = render(<CandidateCard {...props} pointsPartial pointsWithout="without goalie losses" />);
     expect(container.querySelector("[data-metric='points'] strong")!.getAttribute("title")).toBe("Projected points without goalie losses, which we don't project");
   });
+  it("marks a Net AGP that leaves out a rostered player as partial and names the player", () => {
+    const { container } = render(<CandidateCard {...props} nameOf={id => id === "t" ? "No Team" : id} plan={{ ...plan, netAGP: 2, netPoints: null, uncountedPlayerIds: ["t"] }} />);
+    const metric = container.querySelector("[data-metric='games']")!;
+    expect(metric.textContent).toContain("+2");
+    expect(metric.textContent).toContain("partial");
+    expect(metric.querySelector("strong")!.getAttribute("title")).toBe("Leaves out No Team: NHL team not confirmed");
+  });
   it("lets a swap that adds starts be used under Most starts while its points are unknown, but not under points", () => {
     const { rerender } = render(<CandidateCard {...props} goal="games" plan={{ ...plan, netAGP: 2, netPoints: null }} />);
     expect((screen.getByRole("button", swap) as HTMLButtonElement).disabled).toBe(false);

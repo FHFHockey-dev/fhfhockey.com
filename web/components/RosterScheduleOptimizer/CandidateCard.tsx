@@ -149,7 +149,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
     : (emphasis === "games" || categories) && startsKnown ? "starts" : "projection";
   const number = (label: string, value: number | null | undefined, partial = false) => <span data-metric={label === "Net AGP" ? "games" : "points"} data-shown data-lead={shown === (label === "Net AGP" ? "games" : "points") || undefined}>
     <strong data-unknown={value == null || undefined} data-sign={value == null ? undefined : value > 0 ? "positive" : value < 0 ? "negative" : "zero"}
-      title={value == null ? label === "Net AGP" ? "Your roster, schedule or league rules are incomplete, so active games can't be compared" : "Not enough projection data yet" : partial ? plan?.partialPlayerIds?.length ? `Projected points only. This swap also changes games for ${plan.partialPlayerIds.map(nameOf).join(", ")}, who ${plan.partialPlayerIds.length === 1 ? "has" : "have"} no projection` : pointsWithout ? `Projected points ${pointsWithout}, which we don't project` : "Counted on projected players only; some of your roster's games have no projection" : undefined}>{value == null ? "unknown" : signed(value)}</strong>
+      title={value == null ? label === "Net AGP" ? "Your roster, schedule or league rules are incomplete, so active games can't be compared" : "Not enough projection data yet" : partial ? label === "Net AGP" ? `Leaves out ${plan!.uncountedPlayerIds!.map(nameOf).join(", ")}: NHL team not confirmed` : plan?.partialPlayerIds?.length ? `Projected points only. This swap also changes games for ${plan.partialPlayerIds.map(nameOf).join(", ")}, who ${plan.partialPlayerIds.length === 1 ? "has" : "have"} no projection` : pointsWithout ? `Projected points ${pointsWithout}, which we don't project` : "Counted on projected players only; some of your roster's games have no projection" : undefined}>{value == null ? "unknown" : signed(value)}</strong>
     <small>{label.startsWith("Net ") ? <><span className={styles.srOnly}>Net </span>{label.slice(4)}</> : label}{partial && value != null && <em className={styles.partial}> partial</em>}</small>
   </span>;
   const textActions = (!(plan && selectPlan) && ACQUIRABLE.includes(player.availability))
@@ -199,7 +199,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
         </div>}
         {plan && <div className={styles.metrics} aria-label="Net plan comparison">
           {!categories && number("Net Pts", plan.netPoints, pointsPartial || Boolean(plan.partialPlayerIds?.length))}
-          {number("Net AGP", plan.netAGP)}
+          {number("Net AGP", plan.netAGP, Boolean(plan.uncountedPlayerIds?.length))}
         </div>}
         </div>}
             </div>
