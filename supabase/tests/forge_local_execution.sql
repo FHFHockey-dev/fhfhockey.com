@@ -89,7 +89,7 @@ select n.nspacl::text schema_acl,
     'owner',p.proowner,'securityDefiner',p.prosecdef,'config',p.proconfig,'body',p.prosrc)
     order by p.oid::regprocedure::text) from pg_proc p where p.pronamespace=n.oid) functions
 from pg_namespace n where n.nspname='fhfh_internal';
-\ir ../migrations/20261002021651_forge_local_execution_fence.sql
+\ir ../migrations/20261004155700_forge_local_execution_fence.sql
 
 insert into public.games select id,current_date+1,(current_date+1)::timestamptz+interval '12 hours',1,2
   from generate_series(9001,9020) id;

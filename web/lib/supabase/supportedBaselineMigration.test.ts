@@ -75,17 +75,17 @@ describe("supported Supabase schema-baseline reconciliation", () => {
       migrationAuthorityRows.filter(
         (row) => row.deploymentState === "applied",
       ),
-    ).toHaveLength(158);
+    ).toHaveLength(162);
     expect(
       migrationAuthorityRows.filter(
         (row) => row.deploymentState === "unknown",
       ),
-    ).toHaveLength(31);
+    ).toHaveLength(28);
     expect(
       migrationAuthorityRows.filter(
         (row) => row.deploymentState === "pending",
       ),
-    ).toHaveLength(23);
+    ).toHaveLength(22);
 
     for (const row of migrationAuthorityRows) {
       expect(row.path).toBe(
@@ -169,7 +169,7 @@ describe("supported Supabase schema-baseline reconciliation", () => {
       "20260820013120_revoke_execute_sql_browser_roles.sql",
     );
     const truncateRevocation = readMigration(
-      "20260820013124_revoke_truncate_rolling_metrics_browser_roles.sql",
+      "20261016152305_restrict_truncate_rolling_metrics_rpc_execution.sql",
     );
 
     expect(arbitrarySqlRevocation).toContain(
