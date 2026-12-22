@@ -2261,6 +2261,16 @@
       "migrationClass": "feature",
       "rolloutGate": "Daily cron report watchdog (TJ #357, offline only): one private table and two private functions in fhfh_internal. New objects only; nothing runs or sends until the job in supabase/tests/cron_report_watchdog_schedule.sql is scheduled. Apply by exact version, never db push. Rollback: supabase/tests/cron_report_watchdog_rollback.sql. The apply, the Vault heartbeat URL, the schedule and any test send each need their own approval.",
       "stateEvidence": "Not applied anywhere hosted: written offline 2026-12-22 (lane cron-alerts)."
+    },
+    {
+      "order": 226,
+      "path": "supabase/migrations/20270103000000_internal_table_grants.sql",
+      "sha256": "8b2e4f20108271bbc3c11a4bee3fba474814131d54d11dab2e3b9dab3373a723",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "security",
+      "rolloutGate": "Server-only tables. Never db push. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations version 20270103000000; applied 2026-12-22. Server-only tables."
     }
   ],
   "sourceExtensionApproval": {
