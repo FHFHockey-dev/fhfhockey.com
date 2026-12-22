@@ -188,3 +188,22 @@ describe("dropping a player without a projection (Chef's decision under TJ #331)
     expect(steps.filter(step => step.dropPlayerId === "blank")).toEqual([]);
   });
 });
+
+describe("goalie minimum: credited and projected starts stay apart (TJ #334)", () => {
+  const minimum = { required: 3, credited: 1, counts: "appearances" as const, penalty: "none" as const, periodStart: day(0), periodEnd: day(1) };
+  const goalies = (starts: Array<number | undefined>) => starts.map((start, index): Member => ({ id: `g${index}`, value: 3, at: ["G"], ...(start === undefined ? {} : { start }) }));
+  it.each(["agp", "outcome"] as const)("adds projected starts to the credited count without changing it (%s)", objective => {
+    const { plan } = starters(roster(goalies([0.9, 0.4]), { slots: { G: 2 }, minimum }), objective);
+    expect(plan.goalie).toMatchObject({ credited: 1, required: 3, confirmed: 0, risk: true, minimumSatisfied: false });
+    expect([plan.goalie.expectedStarts, plan.goalie.projected]).toEqual([expect.closeTo(1.3, 9), expect.closeTo(2.3, 9)]);
+    expect(plan.limitations).toContain("Goalie appearances are projected from starts, a floor: relief appearances can add more.");
+  });
+  it.each(["agp", "outcome"] as const)("leaves the projected count unknown when one start chance is missing, and keeps the credited one (%s)", objective => {
+    const { plan } = starters(roster(goalies([0.9, undefined]), { slots: { G: 2 }, minimum }), objective);
+    expect(plan.goalie).toMatchObject({ credited: 1, projected: null, expectedStarts: null, risk: true });
+  });
+  it("never reads an unread credited count as zero", () => {
+    const { plan } = starters(roster(goalies([0.9, 0.9]), { slots: { G: 2 }, minimum: { ...minimum, credited: null } }), "agp");
+    expect(plan.goalie).toMatchObject({ credited: null, projected: null, risk: true });
+  });
+});
