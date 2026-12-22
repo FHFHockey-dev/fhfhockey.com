@@ -221,6 +221,10 @@
   font-weight: 700;
   margin: 0 0 vars.$space-sm;
 }
+.savedCopy {
+  color: vars.$text-secondary;
+}
+
 .summary {
   font-family: vars.$font-family-secondary;
   font-size: vars.$font-size-md;

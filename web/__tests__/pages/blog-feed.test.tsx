@@ -116,8 +116,4 @@ describe("saved copy and recovery", () => {
     const result: any = await getStaticProps({}); render(<Blog {...result.props} />);
     expect(screen.queryByText("No articles published yet.")).toBeNull(); expect(screen.getByText("Substack posts couldn't be loaded right now.")).toBeTruthy();
   });
-  it("still stops the build when Sanity fails", async () => {
-    building(); answer(feed(item("saved-one"))); sanity.mockRejectedValue(new Error("Sanity down"));
-    await expect(getStaticProps({})).rejects.toThrow("Sanity down");
-  });
 });

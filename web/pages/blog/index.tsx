@@ -6,14 +6,15 @@ import { NextSeo } from "next-seo";
 import Image from "next/image";
 import Link from "next/link";
 import { ChangeEvent, useMemo, useState } from "react";
-import { groq } from "next-sanity";
-import { getClient } from "lib/sanity/sanity.server";
 import { urlFor } from "lib/sanity/sanity";
 
 import Container from "components/Layout/Container";
 import ArticleNewsletter from "components/ArticleNewsletter/ArticleNewsletter";
 import styles from "styles/Blog.module.scss";
-import { loadSubstackPreviews, type SubstackStatus } from "lib/substackBuildCopy.server";
+import type { SourceStatus } from "lib/buildCopy.server";
+import { loadSanityArticles } from "lib/sanityArticles.server";
+import { savedCopyDate } from "lib/savedCopyDate";
+import { loadSubstackPreviews } from "lib/substackBuildCopy.server";
 
 export type PostPreviewData = {
   slug: string;
@@ -32,30 +33,19 @@ export type PostPreviewData = {
   topics?: string[];
 };
 
-const postsQuery = groq`
-  *[_type == "post" && !(_id in path("drafts.**")) && defined(slug.current) && defined(publishedAt) && dateTime(publishedAt) <= dateTime(now())] | order(publishedAt desc) {
-    title,
-    "slug": slug.current,
-    mainImage,
-    publishedAt,
-    summary,
-    "author": author->name,
-    "topics": categories[]->title,
-  }
-`;
-
-const formatDate = (publishedAt: string, timeZone = "UTC") =>
+const formatDate = (publishedAt: string) =>
   new Date(publishedAt).toLocaleDateString("en-US", {
     month: "long",
     day: "numeric",
     year: "numeric",
-    timeZone,
+    timeZone: "UTC",
   });
 
 const fallbackImage = "/android-chrome-512x512.png";
 
 export const getStaticProps: GetStaticProps = async () => {
-  const sanityPosts = await getClient().fetch(postsQuery);
+  const [{ posts: sanityPosts, status: sanity }, { posts: substackPosts, status: substack }] =
+    await Promise.all([loadSanityArticles(), loadSubstackPreviews()]);
   const posts: PostPreviewData[] = sanityPosts.flatMap(
     ({
       slug,
@@ -65,15 +55,7 @@ export const getStaticProps: GetStaticProps = async () => {
       mainImage,
       author,
       topics,
-    }: Record<string, unknown>) => {
-      if (
-        typeof slug !== "string" ||
-        typeof title !== "string" ||
-        typeof publishedAt !== "string" ||
-        !Number.isFinite(new Date(publishedAt).getTime())
-      )
-        return [];
-
+    }) => {
       const preview: PostPreviewData = {
         slug,
         title,
@@ -82,7 +64,7 @@ export const getStaticProps: GetStaticProps = async () => {
         createdAt: formatDate(publishedAt),
         imageUrl: mainImage && typeof mainImage === "object" && "asset" in mainImage ? urlFor(mainImage).url() : fallbackImage,
       };
-      if (typeof author === "string") preview.author = author;
+      if (typeof author?.name === "string") preview.author = author.name;
       if (Array.isArray(topics)) {
         const validTopics = topics.filter(
           (entry): entry is string => typeof entry === "string",
@@ -93,7 +75,6 @@ export const getStaticProps: GetStaticProps = async () => {
     },
   );
 
-  const { posts: substackPosts, status: substack } = await loadSubstackPreviews();
   posts.push(
     ...substackPosts.map((post) => {
       const preview: PostPreviewData = {
@@ -118,11 +99,23 @@ export const getStaticProps: GetStaticProps = async () => {
   return {
     props: {
       posts,
+      sanity,
       substack,
     },
-    revalidate: substack.state === "fresh" ? 300 : 60,
+    revalidate: sanity.state === "fresh" && substack.state === "fresh" ? 300 : 60,
   };
 };
+
+function SourceNotice({ label, status }: { label: string; status?: SourceStatus }) {
+  if (!status || status.state === "fresh") return null;
+  return (
+    <p className={styles.feedNotice}>
+      {status.state === "stale"
+        ? `${label} as of ${savedCopyDate(status.asOf)}.`
+        : `${label} couldn't be loaded right now.`}
+    </p>
+  );
+}
 
 function PostImage({
   post,
@@ -156,7 +149,7 @@ const initials = (name: string) =>
     .slice(0, 2)
     .toUpperCase();
 
-const Blog: NextPage<{ posts: PostPreviewData[]; substack?: SubstackStatus }> = ({ posts, substack }) => {
+const Blog: NextPage<{ posts: PostPreviewData[]; sanity?: SourceStatus; substack?: SourceStatus }> = ({ posts, sanity, substack }) => {
   const [query, setQuery] = useState("");
   const [topic, setTopic] = useState("");
   const featured = posts[0];
@@ -201,16 +194,8 @@ const Blog: NextPage<{ posts: PostPreviewData[]; substack?: SubstackStatus }> = 
             Analysis, insights, and practical fantasy hockey advice.
           </p>
         </header>
-        {substack?.state === "stale" && (
-          <p className={styles.feedNotice}>
-            Substack posts as of {formatDate(substack.asOf, "America/New_York")}.
-          </p>
-        )}
-        {substack?.state === "unavailable" && (
-          <p className={styles.feedNotice}>
-            Substack posts couldn&apos;t be loaded right now.
-          </p>
-        )}
+        <SourceNotice label="FHFH articles" status={sanity} />
+        <SourceNotice label="Substack posts" status={substack} />
         {featured ? (
           <section className={styles.featured} aria-labelledby="latest-article">
             <div className={styles.featuredLabel}>
@@ -260,7 +245,7 @@ const Blog: NextPage<{ posts: PostPreviewData[]; substack?: SubstackStatus }> = 
               </div>
             </div>
           </section>
-        ) : substack?.state === "unavailable" ? null : (
+        ) : sanity?.state === "unavailable" || substack?.state === "unavailable" ? null : (
           <section className={styles.emptyPublication}>
             <h2>No articles published yet.</h2>
             <p>Check back soon for the next FHFH article.</p>

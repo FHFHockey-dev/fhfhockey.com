@@ -3,17 +3,15 @@
 
 import React, { useRef, useState } from "react";
 import { GetStaticPaths, GetStaticProps } from "next";
-import { useRouter } from "next/router";
 
-import { groq } from "next-sanity";
-import { getClient } from "lib/sanity/sanity.server";
+import { loadArticle, loadArticleSlugs } from "lib/sanityArticles.server";
+import { savedCopyDate } from "lib/savedCopyDate";
 import { PortableText } from "@portabletext/react";
 import { urlFor } from "lib/sanity/sanity";
 import { NextSeo } from "next-seo";
 import { canonicalUrl } from "lib/seo";
 
 import styles from "styles/Post.module.scss";
-import { TextBanner } from "components/Banner/Banner";
 import CommentForm from "components/CommentForm";
 import Comments from "components/Comments";
 
@@ -53,37 +51,15 @@ type PostDetailsData = {
    */
   content: any;
   author: UserData;
+  /** Set when Sanity was down during the build and this is the last saved copy. */
+  savedAt?: string;
 };
 
-const postsQuery = groq`*[_type == "post" && defined(slug.current) && !(_id in path("drafts.**")) && defined(publishedAt) && dateTime(publishedAt) <= dateTime(now())][].slug.current`;
-
-export const getStaticPaths: GetStaticPaths = async () => {
-  const slugs = await getClient().fetch(postsQuery);
-  const paths = slugs.map((slug: string) => ({ params: { slug } }));
-  return {
-    paths,
-    fallback: true
-  };
-};
-
-const postQuery = groq`
-  *[_type == "post" && slug.current == $slug && !(_id in path("drafts.**")) && defined(publishedAt) && dateTime(publishedAt) <= dateTime(now())][0] {
-    _id,
-    title,
-    summary,
-    mainImage,
-    "topics": categories[]->title,
-    "slug": slug.current,
-    publishedAt,
-    body,
-    author -> {
-      _id,
-      name,
-      bio,
-      image
-    }
-  }
-`;
+export const getStaticPaths: GetStaticPaths = async () => ({
+  paths: (await loadArticleSlugs()).map((slug) => ({ params: { slug } })),
+  // Wait for the article, so a failure shows the 500 page instead of a loading message.
+  fallback: "blocking"
+});
 
 export const getStaticProps: GetStaticProps = async ({ params }) => {
   // params contains the post `slug`.
@@ -98,13 +74,11 @@ export const getStaticProps: GetStaticProps = async ({ params }) => {
   }
 
   const slug = params.slug as string;
-  const data = await getClient().fetch(postQuery, { slug });
+  const loaded = await loadArticle(slug);
 
-  if (!data) {
-    return {
-      notFound: true
-    };
-  }
+  // An address opened before its article is published must not stay "not found".
+  if (!loaded) return { notFound: true, revalidate: 60 };
+  const data = loaded.article;
 
   const { _id, title, summary, mainImage, publishedAt, body, author } = data;
 
@@ -112,6 +86,7 @@ export const getStaticProps: GetStaticProps = async ({ params }) => {
     _id,
     slug,
     title,
+    ...(loaded.savedAt ? { savedAt: loaded.savedAt } : {}),
     summary: summary || "",
     imageUrl: mainImage?.asset ? urlFor(mainImage).url() : "",
     imageAlt: mainImage?.alt || "",
@@ -143,10 +118,8 @@ type PostPageProps = {
 };
 
 function Post({ post, recentPosts }: PostPageProps) {
-  const router = useRouter();
   const [like, setLike] = useState(false);
   const commentsRef = useRef<any>(null);
-  if (router.isFallback) return <TextBanner text="Loading article…" />;
   const { slug, title, summary, imageUrl, content, publishedAt, author, topics } = post;
   const headings = portableHeadings(content);
   const heading = ({ value, children }: any) => {
@@ -166,6 +139,7 @@ function Post({ post, recentPosts }: PostPageProps) {
       <CommentForm className={styles.commentForm} postId={post._id} fetchComments={() => commentsRef.current?.refetch()} />
       <Comments ref={commentsRef} slug={post.slug} />
     </>}>
+      {post.savedAt && <p className={styles.savedCopy}>Saved copy from {savedCopyDate(post.savedAt)}.</p>}
       <PortableText value={content} components={{
         block: { h1: heading, h2: heading, h3: heading, h4: heading },
         types: { image: ({ value }) => <figure className={styles.figure} data-alignment={value.alignment || "inline"}>
