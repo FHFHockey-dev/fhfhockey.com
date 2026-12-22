@@ -240,8 +240,17 @@ describe("/api/v1/game-predictions/forecast", () => {
       persistedPredictions: 1,
       skippedGames: 1,
       failedGames: 1,
+      error: "1 of 2 games failed. First, game 2: Missing team game rows for game 2",
     });
     expect(audit).toMatchObject({ status: "failure" });
+    expect(audit.details.responseOutcome.error).toBe(body.error);
+  });
+
+  it("records a day with no games as a skip, not a success", async () => {
+    const { body, audit } = await runThroughCronAudit(windowResult([]));
+    expect(body).toMatchObject({ success: true, skipped: true, outcome: "skipped", reason: "no_games", status: "no_games" });
+    expect(body.error).toBeUndefined();
+    expect(audit).toMatchObject({ status: "skipped" });
   });
 
   it("reports persisted predictions when the window writes", async () => {

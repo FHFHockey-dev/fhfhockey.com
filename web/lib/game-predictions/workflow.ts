@@ -31,6 +31,7 @@ import {
   type GamePredictionHistoryRow,
 } from "./evaluation";
 import { upsertGamePredictionSourceProvenanceRows } from "lib/predictions/sourceProvenance";
+import { normalizeDependencyError } from "lib/cron/normalizeDependencyError";
 
 export const PREGAME_PREDICTION_REFRESH_POLICY = {
   windowsBeforeStartHours: [24, 6, 1],
@@ -117,6 +118,29 @@ export type PredictionWindowOutcome = {
   failedGames: number;
 };
 
+function isFailedGame(row: GeneratePregamePredictionResult): boolean {
+  return (
+    row.skippedReason != null &&
+    row.skippedReason !== PREDICTION_CUTOFF_SKIP_REASON &&
+    row.skippedReason !== NO_PRODUCTION_MODEL_VERSION_SKIP_REASON
+  );
+}
+
+export function firstFailedGame(
+  result: GeneratePredictionWindowResult,
+): { gameId: number; reason: string } | null {
+  const row = result.results.find(isFailedGame);
+  return row?.skippedReason ? { gameId: row.gameId, reason: row.skippedReason } : null;
+}
+
+/** Database errors arrive as plain objects, so read the message from either kind. */
+function gameErrorReason(error: unknown): string {
+  const message = (error as { message?: unknown } | null | undefined)?.message;
+  return typeof message === "string" && message.trim()
+    ? normalizeDependencyError(error).message
+    : "prediction_generation_failed";
+}
+
 /**
  * Separates expected skips (a game past its cutoff, or no production model to
  * serve) from per-game errors, so callers can report what was really written.
@@ -130,12 +154,7 @@ export function summarizePredictionWindowOutcome(
   const noProductionModelGames = countResults(
     (row) => row.skippedReason === NO_PRODUCTION_MODEL_VERSION_SKIP_REASON,
   );
-  const failedGames = countResults(
-    (row) =>
-      row.skippedReason != null &&
-      row.skippedReason !== PREDICTION_CUTOFF_SKIP_REASON &&
-      row.skippedReason !== NO_PRODUCTION_MODEL_VERSION_SKIP_REASON,
-  );
+  const failedGames = countResults(isFailedGame);
 
   const status: PredictionWindowOutcome["status"] =
     failedGames > 0
@@ -1455,9 +1474,7 @@ export async function generatePregamePredictionsForWindow(args: {
         skippedReason:
           error instanceof NoProductionModelVersionError
             ? NO_PRODUCTION_MODEL_VERSION_SKIP_REASON
-            : error instanceof Error
-              ? error.message
-              : "prediction_generation_failed",
+            : gameErrorReason(error),
         dryRun: Boolean(args.dryRun),
       });
     }

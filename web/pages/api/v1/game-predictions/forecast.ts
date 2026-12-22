@@ -5,6 +5,7 @@ import { withCronJobAudit } from "lib/cron/withCronJobAudit";
 import { withNhlOffSeasonSkip } from "lib/cron/nhlOffSeason";
 import {
   captureLiveH0FeaturesWithoutPublishing,
+  firstFailedGame,
   generatePregamePredictionsForWindow,
   summarizePredictionWindowOutcome,
 } from "lib/game-predictions/workflow";
@@ -120,16 +121,23 @@ async function handler(req: RequestWithSupabase, res: NextApiResponse) {
     liveIssuance: requestedCutoffAt == null && requestedSourceAsOfDate == null,
   });
 
-  // Only per-game errors fail the run. With no production model the run is an
-  // explicit skip (decision 42), recorded with the same receipt fields as the
-  // off-season skip, never as a plain success. `status` and the counts say
-  // what was actually written.
+  // Only per-game errors fail the run, and the first one is the run's `error`.
+  // With no production model (decision 42) or no games the run is an explicit
+  // skip, recorded with the same receipt fields as the off-season skip, never
+  // as a plain success. `status` and the counts say what was actually written.
   const outcome = summarizePredictionWindowOutcome(result);
-  const skippedForNoModel = outcome.status === "no_production_model";
+  const skipped =
+    outcome.status === "no_production_model" || outcome.status === "no_games";
+  const failure = firstFailedGame(result);
   return res.status(200).json({
     success: outcome.failedGames === 0,
-    ...(skippedForNoModel
-      ? { skipped: true, outcome: "skipped", reason: "no_production_model" }
+    ...(skipped
+      ? { skipped: true, outcome: "skipped", reason: outcome.status }
+      : {}),
+    ...(failure
+      ? {
+          error: `${outcome.failedGames} of ${result.requestedGames} games failed. First, game ${failure.gameId}: ${failure.reason}`,
+        }
       : {}),
     ...outcome,
     result,

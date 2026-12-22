@@ -344,6 +344,11 @@ describe("game prediction workflow", () => {
       failedGames: 1,
     });
 
+    // The database client returns plain objects, not Error instances; their message is kept.
+    expect(lookupFailure.results[1]?.skippedReason).toBe("model version lookup failed");
+    expect(workflow.firstFailedGame(lookupFailure)).toEqual({ gameId: 2, reason: "model version lookup failed" });
+    expect(workflow.firstFailedGame(noModel)).toBeNull();
+
     // BC W1-10 A misc: a different promoted version is not "no model". The
     // server serves only the compiled baseline, so it cannot load that
     // artifact: the run fails loudly instead of reporting a quiet skip.
