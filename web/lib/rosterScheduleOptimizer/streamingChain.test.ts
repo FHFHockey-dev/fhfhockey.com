@@ -7,6 +7,8 @@ import { comparablePointsDelta } from "./pointsComparison";
 import { lineupGapReport } from "./lineupGaps";
 import { knownDropOrder } from "./retention";
 import { reconcileIntent } from "./reconciliation";
+import { INFERRED_GOALIE_MINIMUM_KEY, INFERRED_GOALIE_MINIMUM_SOURCE, supplementProviderRules } from "./providerRules";
+import { yahooInferredGoalieMinimum } from "../integrations/yahoo/rosterPlanning";
 import { buildStreamingChains, STREAMING_NO_DROP, streamingChainSteps, type StreamingChainDetail, type StreamingPlanWithAlternatives } from "./streamingChain";
 import { planningDayStart } from "./planningDates";
 import { snapshotSchema } from "../in-season/workspaceSchema";
@@ -219,16 +221,18 @@ const goalieWeek: Spec[] = [
   { id: "gs", team: "GS", days: [4, 5], perGame: 0.8, positions: ["G"], startProbability: 0.6 },
   { id: "gx", team: "GX", days: [6], perGame: 0.5, positions: ["G"], startProbability: 0.4 },
 ];
-const midWeek = (credited: number | null, required: number | null = 3): WeekOptions => ({ asOf: "2026-10-28T14:00:00Z", remaining: 2,
+const midWeekOf = (credited: number | null, required: number | null = 3): WeekOptions => ({ asOf: "2026-10-28T14:00:00Z", remaining: 2,
   slots: { C: 1, UTIL: 1, G: 1, BN: 0 }, goalieMinimum: { required, credited, counts: "starts", penalty: "lose_goalie_categories",
     periodStart: "2026-10-26", periodEnd: "2026-11-02" } });
 const legRows = (chain: StreamingChain) => chain.legs.map(leg => [leg.startDate, leg.endDate, leg.playerId, leg.dropPlayerId]);
 const cover = (extra: Partial<PlanIntent> = {}): PlanIntent => ({ ...intent(), goalieCoverage: "cover", ...extra });
 
-describe("streaming chain goalie minimum", () => {
+describe.each(["starts", "appearances"] as const)("streaming chain goalie minimum counted in %s", counts => {
+  const midWeek = (credited: number | null, required: number | null = 3) => { const options = midWeekOf(credited, required); return { ...options, goalieMinimum: { ...options.goalieMinimum, counts } }; };
+  const facts = { counts, countsInferred: false, confirmed: 0 };
   it("streams a goalie to reach 3/3 when the lineup would miss, and still offers the most-games chain", () => {
     const plan = planRoster(week(goalieWeek, midWeek(1)), cover()).streaming!;
-    expect(plan.goalieMinimum).toEqual({ required: 3, baseline: 2, met: false, cover: true });
+    expect(plan.goalieMinimum).toEqual({ required: 3, baseline: 2, met: false, cover: true, ...facts, credited: 1, creditedMeets: false });
     // Best: a second spot swaps the rostered goalie, after his last start, for a goalie streamer.
     expect(plan.recommended).toBe(2);
     expect(plan.chains.map(chain => [chain.spots, chain.netGames, chain.evaluation.goalie.risk])).toEqual([[2, 4, false], [1, 3, false], [1, 4, true]]);
@@ -261,9 +265,9 @@ describe("streaming chain goalie minimum", () => {
     const none = planRoster(week(goalieWeek, midWeek(null, null)), cover()).streaming!;
     // "Accept risk" reports the shortfall but never pushes goalies up.
     const accepted = legSummary(week(goalieWeek, midWeek(1)));
-    expect(met.goalieMinimum).toMatchObject({ required: 3, met: true });
+    expect(met.goalieMinimum).toMatchObject({ required: 3, met: true, credited: 3, creditedMeets: true });
     expect(none.goalieMinimum).toBeUndefined();
-    expect(accepted.goalieMinimum).toEqual({ required: 3, baseline: 2, met: false, cover: false });
+    expect(accepted.goalieMinimum).toEqual({ required: 3, baseline: 2, met: false, cover: false, ...facts, credited: 1, creditedMeets: false });
     expect(accepted.chains[0].evaluation.goalie.risk).toBe(true);
     for (const plan of [met, none, accepted]) {
       expect(plan.chains.map(legRows)).toEqual([[[WEEK[3], WEEK[4], "wpg", "drop"], [WEEK[5], WEEK[6], "edm", "wpg"]]]);
@@ -277,6 +281,29 @@ describe("streaming chain goalie minimum", () => {
     expect(plan.goalieMinimum).toMatchObject({ baseline: 1, met: false });
     expect(plan.limitations).toContain("No streaming chain reaches the goalie minimum with the adds left.");
     expect(plan.chains[0].netGames).toBeGreaterThan(0);
+  });
+});
+
+describe("streaming chain goalie minimum, by where the rule came from", () => {
+  const yahoo = () => {
+    const inferred = yahooInferredGoalieMinimum({ minimumGoalieStarts: 3, leagueType: "categories", scoringTypeRecognized: true })!, options = midWeekOf(1);
+    const snapshot = week(goalieWeek, { ...options, goalieMinimum: { ...options.goalieMinimum, counts: inferred.counts, penalty: inferred.penalty } });
+    snapshot.evidence[INFERRED_GOALIE_MINIMUM_KEY] = { source: INFERRED_GOALIE_MINIMUM_SOURCE, asOf: null, seasonId: snapshot.context.seasonId, completeness: "partial", limitations: inferred.notes };
+    return snapshot;
+  };
+  it("targets a Yahoo league's inferred appearances rule, labelled inferred until the manager enters it", () => {
+    const snapshot = yahoo(), plan = planRoster(snapshot, cover()).streaming as StreamingPlanWithAlternatives;
+    expect(plan.goalieMinimum).toMatchObject({ counts: "appearances", countsInferred: true, credited: 1, creditedMeets: false });
+    expect(plan.chains[0]).toMatchObject({ evaluation: { goalie: { credited: 1, risk: false, minimumSatisfied: false } } });
+    expect(legRows(plan.chains[0])).toContainEqual([WEEK[4], WEEK[6], "gs", "g1"]);
+    const confirmed = supplementProviderRules(snapshot, { goalieMinimum: { counts: "starts" } }).snapshot;
+    expect((planRoster(confirmed, cover()).streaming as StreamingPlanWithAlternatives).goalieMinimum).toMatchObject({ counts: "starts", countsInferred: false });
+    // Accepting the risk pushes no goalie up, whatever the league counts.
+    expect(planRoster(snapshot, intent()).streaming!.chains.map(legRows)).toEqual([[[WEEK[3], WEEK[4], "wpg", "drop"], [WEEK[5], WEEK[6], "edm", "wpg"]]]);
+  });
+  it("targets nothing while the counted event is unknown", () => {
+    const options = midWeekOf(1), plan = planRoster(week(goalieWeek, { ...options, goalieMinimum: { ...options.goalieMinimum, counts: "unknown" } }), cover()).streaming!;
+    expect(plan.chains.map(legRows)[0]).toEqual([[WEEK[3], WEEK[4], "wpg", "drop"], [WEEK[5], WEEK[6], "edm", "wpg"]]);
   });
 });
 

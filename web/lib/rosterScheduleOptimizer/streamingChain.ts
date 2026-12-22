@@ -4,10 +4,11 @@ import { expandActiveSlots } from "./slots";
 import { acquisitionEffectiveAt } from "./planningTimeline";
 import { dropEligible, HIGH_DEMAND_OWNERSHIP_PCT, providerListsOut, reservedPlayerIds } from "./retention";
 import { comparablePointsDelta, ratioCategoriesWorse } from "./pointsComparison";
+import { INFERRED_GOALIE_MINIMUM_KEY, INFERRED_GOALIE_MINIMUM_SOURCE, INFERRED_GOALIE_NOTE_PREFIX } from "./providerRules";
 import { createJointSearch, type JointDrop, type JointPlan, type JointPlayer } from "./jointStreaming";
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
 import { recentPointsPerGame } from "./recentForm";
-import type { PlanEvaluation, PlanIntent, PlanStep, PlanningGame, PlanningPlayer, PlanningSnapshot, StreamingChain, StreamingLeg, StreamingOption, StreamingPlan } from "./planningTypes";
+import type { PlanEvaluation, PlanIntent, PlanStep, PlanningGame, PlanningPlayer, PlanningSnapshot, StreamingChain, StreamingGoalieMinimum, StreamingLeg, StreamingOption, StreamingPlan } from "./planningTypes";
 
 /** Streaming chains (TJ, 2026-10-27): turn the period's remaining adds into the most added active games, then projected
  * fantasy points. A stream spot is a sequence of contiguous day windows; each window's streamer is dropped by the next
@@ -46,11 +47,20 @@ export type StreamingChainDetail = { facts?: PlanFacts; keep?: Record<string, Ke
   /** Reserve moves a leg needs first (leg index → steps), when the plan search found the suggested plan. */
   before?: Record<number, PlanStep[]> };
 export type StreamingAlternative = StreamingChain & StreamingChainDetail & { wins: StreamingGoal[] };
+/** The league's goalie minimum with each number kept apart (TJ #334). `baseline` and `met` are projections: only `creditedMeets`
+ * says the minimum is met, from games already credited; anything else is "projected to meet". A plan's own credited, confirmed
+ * and projected numbers are on its `evaluation.goalie`. */
+export type StreamingGoalieMinimumDetail = StreamingGoalieMinimum & Partial<{
+  /** Every field below is set on a plan from this search. The event the league counts. Projections count expected starts, which are a floor for appearances. */
+  counts: "starts" | "appearances" | "unknown";
+  /** The counted event was inferred from the league type (Yahoo doesn't report it) and the manager hasn't entered it. */
+  countsInferred: boolean;
+  credited: number | null; confirmed: number; creditedMeets: boolean }>;
 /** With the best certified chain for each initial drop the offered chains don't start with (VORP S1, best first by the
  * chain objective, at most ALTERNATIVE_DROPS), plus the best such chain by the other goal when no kept alternative starts
  * with its drop (VORP S4). `wins` names the goal(s) each is best for. Alternatives are never recommended; their totals are
  * their own certified ones. `alternativesTruncated` counts the different-drop sets not shown. */
-export type StreamingPlanWithAlternatives = StreamingPlan & { alternatives?: StreamingAlternative[]; alternativesTruncated?: number;
+export type StreamingPlanWithAlternatives = StreamingPlan & { goalieMinimum?: StreamingGoalieMinimumDetail; alternatives?: StreamingAlternative[]; alternativesTruncated?: number;
   /** The search didn't cover every option, so the suggestion is the best found (blueprint, step 5). */
   bestFound?: boolean;
   /** Its time ran out before the search ended by itself. */
@@ -127,8 +137,14 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   const required = rules.goalieMinimum.required ?? 0;
   const cover = intent.goalieCoverage === "cover";
   const targeted = required > 0 && rules.goalieMinimum.penalty !== "none" && cover;
-  if (required > 0 && rules.goalieMinimum.penalty !== "none") plan.goalieMinimum = { required, baseline: baseline.goalie.projected, met: !baseline.goalie.risk, cover };
-  const need = targeted && rules.goalieMinimum.counts === "starts" && baseline.goalie.risk && baseline.goalie.projected !== null
+  if (required > 0 && rules.goalieMinimum.penalty !== "none") {
+    const { counts, credited } = rules.goalieMinimum, inference = snapshot.evidence?.[INFERRED_GOALIE_MINIMUM_KEY];
+    plan.goalieMinimum = { required, baseline: baseline.goalie.projected, met: !baseline.goalie.risk, cover, counts,
+      countsInferred: inference?.source === INFERRED_GOALIE_MINIMUM_SOURCE && inference.limitations.some(note => note.startsWith(INFERRED_GOALIE_NOTE_PREFIX.counts)),
+      credited, confirmed: baseline.goalie.confirmed, creditedMeets: credited !== null && credited >= required };
+  }
+  // Starts and appearances are both reached by lining up likely starters: every start is an appearance. An unknown unit isn't targeted.
+  const need = targeted && rules.goalieMinimum.counts !== "unknown" && baseline.goalie.risk && baseline.goalie.projected !== null
     ? required - baseline.goalie.projected : 0;
   if (rules.lineupMode !== "daily") { plan.limitations.push("Streaming chains need a daily lineup league."); return plan; }
   if (rules.acquisitionTiming === "unknown" || rules.acquisitionCost === null || rules.acquisitionCost <= 0) {
