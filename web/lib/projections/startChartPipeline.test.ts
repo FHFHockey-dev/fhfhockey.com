@@ -311,7 +311,7 @@ describe("Starter Board release and review disclosure", () => {
       release: { id: "release-1", release_key: "board-v1", code_version: "sha-1", model_identity: "FORGE", evaluation_version: "daily-v1",
         policy_hash: "a".repeat(64), policy, privatePath: "/private/dataset" },
       reviews: [{ id: "review-1", kind: "day30", report_hash: "d".repeat(64), report: review(), secret: "private-token" }],
-    }, "2026-11-06");
+    }, "2026-11-06", false, () => false);
     expect(result).toMatchObject({ status: "review_available", evaluatedGames: 200, evaluatedSlates: 30, evaluatedForecasts: 1000,
       servingDecision: "forge_retained_pending_review", distributionStatus: "means_only_unvalidated" });
     expect(result.milestones[1].status).toBe("published");

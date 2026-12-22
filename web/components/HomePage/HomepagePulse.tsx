@@ -125,6 +125,7 @@ export default function HomepagePulse({
       preserveAspectRatio="none"
       aria-hidden="true"
       focusable="false"
+      data-accuracy-population={accuracyPoints[0]?.population}
     >
       <defs>
         <linearGradient id="homepage-pulse-gradient" x1="0" x2="1">

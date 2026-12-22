@@ -34,21 +34,21 @@ function prediction(
 }
 
 describe("homepage pulse (W3-2 D1, W3-3 D6, decision 109)", () => {
-  it("requests the last 14 scored FORGE days and draws them oldest first", async () => {
+  it("requests the last 14 scored FORGE days for skaters and draws them oldest first", async () => {
     const fetch = vi.fn(async (_url: URL | RequestInfo) => Response.json([
       { date: "2026-11-10", accuracy_avg: 0, player_count: 48 },
       { date: "2026-11-08", accuracy_avg: 0.62, player_count: 210 },
     ]));
     const supabase = createClient<Database>("http://localhost:54321", "test-key", { global: { fetch } });
     await expect(fetchHomepageAccuracyPoints({ supabase, currentDate: "2026-11-11" })).resolves.toEqual([
-      { timestamp: "2026-11-08", value: 0.62, playerCount: 210 },
-      { timestamp: "2026-11-10", value: 0, playerCount: 48 },
+      { timestamp: "2026-11-08", value: 0.62, playerCount: 210, population: "skaters_only" },
+      { timestamp: "2026-11-10", value: 0, playerCount: 48, population: "skaters_only" },
     ]);
     const url = new URL(String(fetch.mock.calls[0][0]));
     expect(url.pathname).toBe("/rest/v1/forge_projection_accuracy_daily");
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
       select: "date,accuracy_avg,player_count",
-      scope: "eq.overall", player_count: "gt.0", date: "lte.2026-11-11", order: "date.desc", limit: "14",
+      scope: "eq.skater", player_count: "gt.0", date: "lte.2026-11-11", order: "date.desc", limit: "14",
     });
   });
 

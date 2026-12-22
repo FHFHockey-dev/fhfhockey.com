@@ -85,9 +85,12 @@ export type BoardValidationDisclosure = {
   reviewDays: [14, 30]; milestones: Array<{ day: 14 | 30; dueOn: string | null; status: "awaiting_launch" | "scheduled" | "due" | "published" }>;
   latestReview: { id: string; kind: string; asOf: string; reportHash: string; metrics: BoardValidationReview["metrics"];
     decisions: ReturnType<typeof boardComponentDecisions>; evidenceClass: BoardValidationReview["evidenceClass"]; gameType: BoardValidationReview["gameType"] } | null;
+  /** A published review is temporarily unavailable. */
+  reviewHeld?: true;
 };
 
-export function buildBoardValidationDisclosure(registry: any, today: string, unavailable = false): BoardValidationDisclosure {
+/** `isHeld` says whether a review of these game dates is unavailable. The server passes it; without it no review is shown. */
+export function buildBoardValidationDisclosure(registry: any, today: string, unavailable = false, isHeld: (start: string, end: string) => boolean = () => true): BoardValidationDisclosure {
   const start = date.safeParse(registry?.startedOn);
   const startedOn = start.success && start.data <= today ? start.data : null;
   const elapsedDays = startedOn ? Math.floor((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${startedOn}T00:00:00Z`)) / 86_400_000) + 1 : null;
@@ -95,12 +98,13 @@ export function buildBoardValidationDisclosure(registry: any, today: string, una
   const release = rawRelease && typeof rawRelease.id === "string" && ["release_key", "code_version", "model_identity", "evaluation_version"].every((key) => typeof rawRelease[key] === "string")
     ? { id: rawRelease.id, key: rawRelease.release_key, codeVersion: rawRelease.code_version, modelIdentity: rawRelease.model_identity, evaluationVersion: rawRelease.evaluation_version } : null;
   const policy = boardValidationPolicySchema.safeParse(rawRelease?.policy);
-  const reviews = (Array.isArray(registry?.reviews) && release && policy.success ? registry.reviews : []).flatMap((row: any) => {
+  const published = (Array.isArray(registry?.reviews) && release && policy.success ? registry.reviews : []).flatMap((row: any) => {
     const parsed = boardReviewSchema.safeParse(row.report);
     if (!parsed.success || parsed.data.evaluationVersion !== release!.evaluationVersion || parsed.data.policyHash !== rawRelease.policy_hash
       || typeof row.id !== "string" || typeof row.report_hash !== "string") return [];
     return [{ id: row.id as string, kind: row.kind as string, hash: row.report_hash as string, report: parsed.data }];
   }).sort((a: any, b: any) => Date.parse(b.report.asOf) - Date.parse(a.report.asOf));
+  const reviews = published.filter((row: any) => !isHeld(row.report.windowStart, row.report.windowEnd));
   const latest = reviews[0] as { id: string; kind: string; hash: string; report: BoardValidationReview } | undefined;
   const prospective = latest?.report.evidenceClass === "captured_live" && latest?.report.gameType === "regular_season";
   return {
@@ -111,11 +115,12 @@ export function buildBoardValidationDisclosure(registry: any, today: string, una
     evaluatedForecasts: prospective ? latest!.report.settledForecasts : null, reviewDays: [14, 30],
     milestones: ([14, 30] as const).map((day) => ({ day,
       dueOn: startedOn ? new Date(Date.parse(`${startedOn}T00:00:00Z`) + (day - 1) * 86_400_000).toISOString().slice(0, 10) : null,
-      status: reviews.some((row: any) => row.kind === `day${day}`) ? "published" : elapsedDays == null ? "awaiting_launch" : elapsedDays >= day ? "due" : "scheduled",
+      status: published.some((row: any) => row.kind === `day${day}`) ? "published" : elapsedDays == null ? "awaiting_launch" : elapsedDays >= day ? "due" : "scheduled",
     })),
     latestReview: latest && policy.success ? { id: latest.id, kind: latest.kind, asOf: latest.report.asOf, reportHash: latest.hash,
       metrics: latest.report.metrics, decisions: boardComponentDecisions(latest.report, policy.data),
       evidenceClass: latest.report.evidenceClass, gameType: latest.report.gameType } : null,
+    ...(published.length > reviews.length ? { reviewHeld: true as const } : {}),
   };
 }
 
@@ -135,7 +140,7 @@ export function normalizeBoardValidationDisclosure(value: unknown): BoardValidat
       metrics: boardReviewSchema.innerType().shape.metrics,
       decisions: z.array(z.object({ component: name, candidateId: name.nullable(), decision: z.enum(["retain_serving_component", "eligible_for_promotion_review"]), reasons: z.array(z.string()).max(20) })).max(20),
       evidenceClass: z.enum(["captured_live", "historical_reconstruction"]), gameType: z.enum(["regular_season", "preseason"]),
-    }).nullable(),
+    }).nullable(), reviewHeld: z.literal(true).optional(),
   }).safeParse(value);
   if (parsed.success) return parsed.data;
   // Earlier v2 consumers only sent the pending status. Never turn a malformed

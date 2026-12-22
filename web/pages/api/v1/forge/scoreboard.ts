@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
+import { excludeHeldGoalies, GOALIE_STUDY_HOLD_ACTIVE, GOALIE_STUDY_HOLD_NOTICE } from "lib/forge-accountability/goalieStudyHoldout";
 import supabase from "lib/supabase/server";
 import { formatDurationMsToMMSS } from "lib/formatDurationMmSs";
 import { getQueryStringParam } from "lib/projections/apiHelpers";
@@ -46,7 +47,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const query = db.from("forge_served_forecast_ledger").select(COLUMNS + (LEDGER_MARKET_ENABLED ? ",market_lines" : "") + (LEDGER_BASIS_SCHEMA_ENABLED ? ",forecast_basis" : ""), { count: "exact" })
         .gte("served_date", startDate).lte("served_date", endDate)
         .not("settled_at", "is", null);
-      return (scope === "all" ? query : query.eq("player_class", scope)).order("served_date").order("game_id").order("player_id").order("source");
+      const scoped = scope === "all" ? query : query.eq("player_class", scope);
+      return (scope === "skater" ? scoped : excludeHeldGoalies(scoped, { dateColumn: "served_date", classColumn: "player_class", startColumn: "scheduled_at" })).order("served_date").order("game_id").order("player_id").order("source");
     }, Date.now() + 45000, MAX_ROWS, row => [row.served_date, row.player_id, row.game_id, row.source]);
     // PostgREST returns numeric columns as strings; scoring needs numbers (null stays null).
     const rows = raw.map(row => {
@@ -61,7 +63,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const universe = LEDGER_BASIS_SCHEMA_ENABLED ? await pages(() => {
       const query = db.from(LEDGER_UNIVERSE_TABLE).select("served_date,season_id,player_id,game_id,player_class,team_id,dressed", { count: "exact" })
         .gte("served_date", startDate).lte("served_date", endDate);
-      return (scope === "all" ? query : query.eq("player_class", scope)).order("served_date").order("game_id").order("player_id");
+      const scoped = scope === "all" ? query : query.eq("player_class", scope);
+      return (scope === "skater" ? scoped : excludeHeldGoalies(scoped, { dateColumn: "served_date", classColumn: "player_class" })).order("served_date").order("game_id").order("player_id");
     }, Date.now() + 45000, MAX_ROWS, row => [row.served_date, row.player_id, row.game_id]) as LedgerUniverseRow[] : undefined;
     const dates = [...new Set(rows.map(row => row.served_date))].sort();
     // Served dates before the universe existed have no universe rows: their coverage stays unavailable, never a known 0.
@@ -86,7 +89,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       // Decision 126: off until decision 30's market fixes ship and are validated (the migration itself was applied 2026-10-22).
       marketStatus: LEDGER_MARKET_ENABLED ? "enabled" : "disabled_pending_market_fixes",
       ...(LEDGER_MARKET_ENABLED ? { pooledMarket: scoreMarketLedger(rows) } : {}),
-      ...(rows.length ? {} : { empty: true })
+      ...(rows.length ? {} : { empty: true }),
+      ...(scope !== "skater" && GOALIE_STUDY_HOLD_ACTIVE ? { goalieHold: GOALIE_STUDY_HOLD_NOTICE } : {})
     });
   } catch (e) {
     return res.status(500).json({ durationMs: formatDurationMsToMMSS(Date.now() - startedAt), error: (e as any)?.message ?? String(e) });

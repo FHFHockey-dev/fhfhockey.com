@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
 
+import { excludeHeldGoalies, GOALIE_STUDY_HOLD_ACTIVE, GOALIE_STUDY_HOLD_NOTICE, OVERALL_ACCURACY_POPULATION, OVERALL_ACCURACY_SCOPE } from "lib/forge-accountability/goalieStudyHoldout";
 import supabase from "lib/supabase/server";
 import { formatDurationMsToMMSS } from "lib/formatDurationMmSs";
 import { dateSchema, getQueryStringParam } from "lib/projections/apiHelpers";
@@ -40,11 +41,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // The slate is an Eastern-time date (L3): a UTC default is tomorrow between 00:00 and 05:00 UTC.
     const targetDate = q.endDate ?? goalieNewYorkDate(new Date().toISOString());
 
-    const { data, error } = await supabase
+    const scoped = supabase
       .from("forge_projection_accuracy_daily")
       .select("date,accuracy_avg")
-      .eq("scope", q.scope)
-      .lte("date", targetDate)
+      .eq("scope", q.scope === "overall" ? OVERALL_ACCURACY_SCOPE : q.scope)
+      .lte("date", targetDate);
+    const { data, error } = await (q.scope === "goalie" ? excludeHeldGoalies(scoped, { dateColumn: "date" }) : scoped)
       .order("date", { ascending: false })
       .limit(q.days);
 
@@ -69,7 +71,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       endDate: targetDate,
       days: q.days,
       data: empty ? [] : series,
-      ...(empty ? { empty: true } : {})
+      ...(empty ? { empty: true } : {}),
+      ...(q.scope !== "skater" && GOALIE_STUDY_HOLD_ACTIVE ? { goalieHold: GOALIE_STUDY_HOLD_NOTICE } : {}),
+      ...(q.scope === "overall" && GOALIE_STUDY_HOLD_ACTIVE ? { population: OVERALL_ACCURACY_POPULATION } : {})
     });
   } catch (e) {
     const statusCode = (e as any)?.statusCode ?? 500;

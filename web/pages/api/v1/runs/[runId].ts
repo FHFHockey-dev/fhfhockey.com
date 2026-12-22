@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 
 import { buildEndpointScanSummary } from "lib/api/scanSummary";
+import { PUBLIC_RUN_COLUMNS, publicRunRecord } from "lib/forge-accountability/publicRunRecord";
 import { formatDurationMsToMMSS } from "lib/formatDurationMmSs";
 import supabase from "lib/supabase/server";
 
@@ -42,12 +43,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   try {
     if (!supabase) throw new Error("Supabase server client not available");
 
-    const { data: run, error: runError } = await (supabase as any)
+    const { data: stored, error: runError } = await (supabase as any)
       .from("forge_runs")
-      .select("*")
+      .select(PUBLIC_RUN_COLUMNS)
       .eq("run_id", runId)
       .maybeSingle();
     if (runError) throw runError;
+    const run = stored ? publicRunRecord(stored) : null;
     if (!run) {
       return res.status(404).json({
         durationMs: formatDurationMsToMMSS(Date.now() - startedAt),

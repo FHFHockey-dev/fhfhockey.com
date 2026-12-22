@@ -1,3 +1,4 @@
+import { GOALIE_METRICS_UNAVAILABLE } from "lib/forge-accountability/goalieMetricsNotice";
 import type { BoardValidationDisclosure } from "lib/projections/starterBoardValidation";
 
 const metricNames = { mae: "mean absolute error", brier: "Brier score", log_loss: "log loss",
@@ -18,6 +19,7 @@ export default function StarterBoardValidation({ validation, className }: { vali
         Day {milestone.day} review · {milestone.dueOn} · {readable(milestone.status)}
       </li>)}</ul>
     </> : <p>Regular-season validation start and settled sample counts are not yet available.</p>}
+    {validation.reviewHeld ? <p>{GOALIE_METRICS_UNAVAILABLE}</p> : null}
     {validation.latestReview ? <section aria-label="Latest projection review">
       <p>Latest review: {validation.latestReview.kind === "weekly" ? "weekly" : readable(validation.latestReview.kind.replace("day", "day "))} · {validation.latestReview.asOf}</p>
       <p>{validation.latestReview.evidenceClass === "captured_live" && validation.latestReview.gameType === "regular_season"

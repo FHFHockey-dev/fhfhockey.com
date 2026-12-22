@@ -4,6 +4,9 @@ import { z } from "zod";
 import { buildEndpointScanSummary } from "lib/api/scanSummary";
 import { buildResolvedDataServingContract } from "lib/dashboard/freshness";
 import { buildGoalieReaderCompatibility } from "lib/projections/compatibilityInventory";
+import { GOALIE_METRICS_NOTICE } from "lib/forge-accountability/goalieMetricsNotice";
+import { GOALIE_STUDY_HOLD, GOALIE_STUDY_HOLD_ACTIVE } from "lib/forge-accountability/goalieStudyHoldout";
+import { PUBLIC_RUN_COLUMNS, publicRunRecord } from "lib/forge-accountability/publicRunRecord";
 import supabase from "lib/supabase/server";
 import { isOffReleaseGitSha } from "lib/projections/releasedRunFence";
 import { formatDurationMsToMMSS } from "lib/formatDurationMmSs";
@@ -155,15 +158,19 @@ function parseFiniteNumber(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+const goalieSummaryUnavailable = (date: string) => GOALIE_STUDY_HOLD_ACTIVE && date > GOALIE_STUDY_HOLD.lastOpenDate;
+
 async function fetchGoalieCalibrationHints(
   projectionDate: string,
 ): Promise<CalibrationHints | null> {
   if (!supabase) throw new Error("Supabase server client not available");
-  const { data, error } = await supabase
+  if (goalieSummaryUnavailable(projectionDate)) return null;
+  const summaries = supabase
     .from("forge_projection_calibration_daily")
     .select("date,projection_date,metrics")
     .eq("scope", "goalie_calibration_summary")
-    .lte("projection_date", projectionDate)
+    .lte("projection_date", projectionDate);
+  const { data, error } = await (GOALIE_STUDY_HOLD_ACTIVE ? summaries.lte("date", GOALIE_STUDY_HOLD.lastOpenDate) : summaries)
     .order("projection_date", { ascending: false })
     .order("date", { ascending: false })
     .limit(1)
@@ -206,11 +213,11 @@ async function fetchRunSummary(runId: string) {
   if (!supabase) throw new Error("Supabase server client not available");
   const { data, error } = await supabase
     .from("forge_runs")
-    .select("run_id,as_of_date,status,created_at,git_sha,metrics")
+    .select(PUBLIC_RUN_COLUMNS)
     .eq("run_id", runId)
     .maybeSingle();
   if (error) throw error;
-  return data as {
+  return (data && publicRunRecord(data as Record<string, any>)) as {
     run_id: string;
     as_of_date: string;
     status: string;
@@ -498,7 +505,9 @@ export default async function handler(
         "Starter scenario count metadata is missing from goalie rows.",
       );
     }
-    if (!calibrationHints) {
+    if (goalieSummaryUnavailable(resolvedDate)) {
+      notes.push(GOALIE_METRICS_NOTICE);
+    } else if (!calibrationHints) {
       notes.push(
         "No goalie calibration hints available for the resolved projection date.",
       );

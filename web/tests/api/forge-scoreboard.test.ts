@@ -15,7 +15,7 @@ vi.mock("lib/supabase/server", () => ({
       readMock(table);
       const filters: Array<(row: any) => boolean> = [];
       const builder: any = {
-        select: (columns: string) => { selectMock(columns); return builder; }, order: () => builder, range: () => builder,
+        select: (columns: string) => { selectMock(columns); return builder; }, order: () => builder, range: () => builder, or: () => builder,
         eq: (column: string, value: unknown) => { filters.push(row => row[column] === value); return builder; },
         not: (column: string) => { filters.push(row => row[column] !== null); return builder; },
         lte: (column: string, value: string) => { filters.push(row => row[column] <= value); return builder; },

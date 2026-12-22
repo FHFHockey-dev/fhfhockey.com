@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
 
 import { buildEndpointScanSummary } from "lib/api/scanSummary";
+import { PUBLIC_RUN_COLUMNS, publicRunRecord } from "lib/forge-accountability/publicRunRecord";
 import supabase from "lib/supabase/server";
 import { formatDurationMsToMMSS } from "lib/formatDurationMmSs";
 import { excludeOffReleaseRuns, excludePregamePublications } from "lib/projections/releasedRunFence";
@@ -56,10 +57,7 @@ function normalizeForgeRunRow(value: unknown): ForgeRunRow | null {
     status,
     created_at: typeof row.created_at === "string" ? row.created_at : null,
     updated_at: typeof row.updated_at === "string" ? row.updated_at : null,
-    metrics:
-      row.metrics && typeof row.metrics === "object"
-        ? (row.metrics as Record<string, unknown>)
-        : {}
+    metrics: publicRunRecord(row).metrics
   };
 }
 
@@ -139,7 +137,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // neither appear as the latest run nor push a released one out of the ten read.
     let query = excludePregamePublications(excludeOffReleaseRuns(supabase
       .from("forge_runs")
-      .select("*")))
+      .select(PUBLIC_RUN_COLUMNS)))
       .order("created_at", { ascending: false })
       .limit(10);
 

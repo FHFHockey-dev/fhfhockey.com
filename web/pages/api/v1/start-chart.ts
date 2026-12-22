@@ -45,6 +45,7 @@ import {
 } from "lib/projections/startChartFantasyScoring";
 import supabase from "lib/supabase/server";
 import { loadForgeGameRevisions, type ForgeGameRevision } from "lib/projections/gameRevisions";
+import { touchesGoalieStudyHold } from "lib/forge-accountability/goalieStudyHoldout";
 import { buildBoardValidationDisclosure } from "lib/projections/starterBoardValidation";
 import {
   fetchTeamRatingsAsOf,
@@ -2187,7 +2188,7 @@ export default async function handler(
         const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
         try {
           const { data: registry, error } = await (supabase as any).rpc("read_starter_board_validation");
-          validation = buildBoardValidationDisclosure(error ? null : registry, today, Boolean(error));
+          validation = buildBoardValidationDisclosure(error ? null : registry, today, Boolean(error), touchesGoalieStudyHold);
         } catch { validation = buildBoardValidationDisclosure(null, today, true); }
       }
       return {

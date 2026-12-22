@@ -35,6 +35,15 @@ describe("HomepagePulse", () => {
     expect(container.textContent).toBe("");
   });
 
+  it("states whose accuracy it draws without adding visible text", () => {
+    const { container } = render(<HomepagePulse accuracyPoints={[
+      { timestamp: "2026-12-14", value: 0.6, playerCount: 200, population: "skaters_only" },
+      { timestamp: "2026-12-16", value: 0.7, playerCount: 210, population: "skaters_only" },
+    ]} />);
+    expect(container.querySelector("svg")!.getAttribute("data-accuracy-population")).toBe("skaters_only");
+    expect(container.textContent).toBe("");
+  });
+
   it("draws forward through closely spaced dates following a long gap", () => {
     const { container } = render(<HomepagePulse accuracyPoints={[
       { timestamp: "2026-11-01", value: 0.60 },

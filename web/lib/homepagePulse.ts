@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { OVERALL_ACCURACY_POPULATION, OVERALL_ACCURACY_SCOPE } from "lib/forge-accountability/goalieStudyHoldout";
 import type { Database, Json } from "lib/supabase/database-generated.types";
 
 const MAX_PREDICTION_ROWS = 600;
@@ -14,7 +15,8 @@ export type HomepagePulsePoint = {
   value: number;
 };
 
-export type HomepageAccuracyPoint = HomepagePulsePoint & { playerCount?: number };
+/** `population` says whose accuracy and count this is. */
+export type HomepageAccuracyPoint = HomepagePulsePoint & { playerCount?: number; population?: typeof OVERALL_ACCURACY_POPULATION };
 
 /** A qualified (production) game model; nothing else feeds the pulse. */
 export type HomepagePulseModel = {
@@ -228,7 +230,7 @@ export async function fetchHomepageAccuracyPoints(args: {
   const { data, error } = await args.supabase
     .from("forge_projection_accuracy_daily")
     .select("date,accuracy_avg,player_count")
-    .eq("scope", "overall")
+    .eq("scope", OVERALL_ACCURACY_SCOPE)
     .gt("player_count", 0)
     .lte("date", args.currentDate)
     .order("date", { ascending: false })
@@ -239,6 +241,7 @@ export async function fetchHomepageAccuracyPoints(args: {
     timestamp: row.date,
     value: row.accuracy_avg,
     playerCount: row.player_count,
+    population: OVERALL_ACCURACY_POPULATION,
   }));
 }
 
