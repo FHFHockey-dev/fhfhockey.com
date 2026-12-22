@@ -438,6 +438,22 @@ describe("a retry after puck drop on the same day", () => {
     }
   });
 
+  it("holds a CCC retry to the start too", async () => {
+    tables.games[0]!.startTime = START;
+    vi.setSystemTime(new Date("2026-04-29T22:58:30Z"));
+    const event = addEvent("a", "2026-04-29T22:55:00Z", "ccc");
+    stopCapture();
+    expect((await poll("ccc")).statusCode).toBe(500);
+    outage = () => null;
+    rpcs = [];
+    vi.setSystemTime(new Date(START));
+    const res = await poll("ccc");
+    expect(res.body.summary.captureSkips).toEqual({ skippedAfterStart: 1, skippedUnknownStart: 0 });
+    expect(event.processing_status).toBe("processed");
+    expect(captures()).toEqual([]);
+    expect(tables.player_forecast_goalie_start_observations).toEqual([]);
+  });
+
   it("stores a post received after the start, which says so itself", async () => {
     tables.games[0]!.startTime = START;
     addEvent("a", "2026-04-29T23:05:00Z");
@@ -593,5 +609,121 @@ describe("the historical cutoff", () => {
     vi.setSystemTime(new Date("2026-04-30T03:51:00Z"));
     await poll();
     expect(captures().map((call) => call.name)).toEqual(["capture_starter_board_goalies", "enqueue_player_forecast_job"]);
+  });
+});
+
+describe("the cleanup of expired posts", () => {
+  const failed = (id: string, over: Row = {}, source: Source = "gdl") => {
+    const row = { job_key: `ingest:${TABLE[source]}:${id}`, status: "failed", owner: "first-run", lease_expires_at: null, attempts: 3, next_attempt_at: "2026-04-30T03:58:00.000Z",
+      payload: { note: "kept", retry: { class: "transient", reason: "timeout", stage: "projection_storage", attempt: 3, failedAt: "2026-04-30T03:30:00.000Z", nextAttemptAt: "2026-04-30T03:58:00.000Z", ended: null } },
+      failure_stage: "projection_storage", updated_at: "2026-04-30T03:30:00.000Z", ...over };
+    tables.tweet_pipeline_jobs.push(row);
+    return row as Row;
+  };
+  const stopped = () => tables[TABLE.gdl].filter((row) => row.processing_status === "failed").map((row) => row.id);
+  const evidence = () => structuredClone({ snapshots: tables.line_source_snapshots, ccc: tables.lines_ccc, reports: tables.tweet_projection_reports,
+    observations: tables.player_forecast_goalie_start_observations, games: tables.games,
+    events: tables[TABLE.gdl].map(({ processing_status: _status, updated_at: _at, ...kept }) => kept) });
+
+  // Each day's first and last instants, and the neighbours that must be left alone.
+  it.each([
+    ["an ordinary day", "2026-04-29T04:00:00.000Z", "2026-04-30T04:00:00.000Z"],
+    ["the 23-hour day", "2026-03-08T05:00:00.000Z", "2026-03-09T04:00:00.000Z"],
+    ["the 25-hour day", "2026-11-01T04:00:00.000Z", "2026-11-02T05:00:00.000Z"],
+  ])("covers exactly the Eastern day that ended: %s", async (_name, from, to) => {
+    const at = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
+    addEvent("day-before", at(from, -1));
+    addEvent("first", from);
+    addEvent("last", at(to, -1));
+    vi.setSystemTime(new Date(at(to, -1)));
+    outage = (table) => table === "rpc/claim_tweet_pipeline_job" ? unavailable : null;
+    await poll();
+    expect(stopped()).toEqual([]);
+    const today = addEvent("today", to);
+    vi.setSystemTime(new Date(at(to, 1000)));
+    await poll();
+    expect(stopped()).toEqual(["first", "last"]);
+    expect(today.processing_status).toBe("pending");
+  });
+
+  it("stops a retry that came due at midnight, changing nothing it had captured or tried", async () => {
+    vi.setSystemTime(new Date("2026-04-30T03:30:00Z"));
+    const event = addEvent("a", "2026-04-30T03:29:00Z", "gdl", { raw_payload: { fx: { id: 7 } } }), original = structuredClone(event);
+    outage = (table) => table === "rpc/capture_starter_board_goalies" ? unavailable : null;
+    await poll();
+    outage = () => null;
+    const before = { evidence: evidence(), job: structuredClone(job("a")) };
+    expect(before.evidence.snapshots.length).toBeGreaterThan(0);
+    expect(before.evidence.reports).toHaveLength(1);
+    Object.assign(job("a"), { next_attempt_at: "2026-04-30T04:00:00.000Z" });
+    vi.setSystemTime(new Date("2026-04-30T04:00:00Z"));
+    expect((await poll()).body.summary).toMatchObject({ eventsLoaded: 0, eventsStopped: 1 });
+    expect(event.processing_status).toBe("failed");
+    expect(evidence()).toEqual(before.evidence);
+    // Against intake itself: the only thing ever added to the post is the saved enrichment.
+    const { lineSourceRetryEnrichment: saved, ...raw } = event.raw_payload;
+    expect(saved).toBeDefined();
+    expect({ ...event, raw_payload: raw }).toEqual({ ...original, processing_status: "failed", updated_at: expect.any(String) });
+    const { retry, ...rest } = job("a").payload, { retry: was, ...restWas } = before.job.payload;
+    expect(rest).toEqual(restWas);
+    expect(retry).toEqual({ ...was, nextAttemptAt: null, ended: "day_closed" });
+    expect(job("a")).toMatchObject({ status: "failed", attempts: 1, owner: before.job.owner, failure_stage: before.job.failure_stage });
+    expect(captures().filter((call) => call.name === "enqueue_player_forecast_job")).toEqual([]);
+
+    // Nothing scheduled ever takes it up again; only an explicit replay can.
+    for (const later of ["2026-04-30T04:01:00Z", "2026-04-30T05:00:00Z", "2026-05-01T04:00:00Z"]) {
+      vi.setSystemTime(new Date(later));
+      expect((await poll()).body.summary).toMatchObject({ eventsLoaded: 0, eventsStopped: 0 });
+    }
+    expect(job("a").attempts).toBe(1);
+  });
+
+  it.each(["gdl", "ccc"] as const)("leaves a %s run that holds its lease across midnight to finish, as history", async (source) => {
+    vi.setSystemTime(new Date("2026-04-30T03:59:58Z"));
+    const event = addEvent("a", "2026-04-30T03:59:00Z", source);
+    let other: any;
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      if (!other && request.method === "POST" && request.url.includes("/tweet_projection_reports")) {
+        vi.setSystemTime(new Date("2026-04-30T04:00:05Z"));
+        other = {};
+        other = await poll(source);
+      }
+      return real(request);
+    });
+    const res = await poll(source);
+    expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
+    expect(other.body.summary.eventsStopped ?? 0).toBe(0);
+    expect(event.processing_status).toBe("processed");
+    expect(job("a", source)).toMatchObject({ status: "complete", attempts: 1 });
+    expect(captures()).toEqual([]);
+    expect(tables.player_forecast_goalie_start_observations).toEqual([]);
+  });
+
+  it("leaves a game still being played after midnight, and its pregame evidence, as they were", async () => {
+    tables.games[0]!.startTime = "2026-04-30T02:30:00Z"; // 22:30 ET
+    vi.setSystemTime(new Date("2026-04-30T02:00:00Z"));
+    addEvent("pregame", "2026-04-30T01:59:00Z");
+    await poll();
+    expect(tables.player_forecast_goalie_start_observations).toHaveLength(1);
+    addEvent("in-play", "2026-04-30T03:50:00Z");
+    failed("in-play");
+    const before = evidence();
+    rpcs = [];
+    vi.setSystemTime(new Date("2026-04-30T04:01:00Z"));
+    await poll();
+    expect(stopped()).toEqual(["in-play"]);
+    expect(evidence()).toEqual(before);
+    expect(captures()).toEqual([]);
+  });
+
+  it("never marks a CCC post stopped only because its day ended", async () => {
+    addEvent("a", "2026-04-29T20:00:00Z", "ccc");
+    vi.setSystemTime(new Date("2026-04-30T04:01:00Z"));
+    const res = await poll("ccc");
+    expect(res.body.summary).toMatchObject({ eventsLoaded: 1, eventsStopped: 0 });
+    expect(job("a", "ccc")).toMatchObject({ status: "complete", attempts: 1 });
+    expect(captures()).toEqual([]);
   });
 });
