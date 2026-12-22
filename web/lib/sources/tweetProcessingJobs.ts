@@ -11,7 +11,11 @@ export type TweetRetryRecord = TweetFailureVerdict & { stage: string; attempt: n
 const outcomes = new WeakMap<object, TweetRetryRecord>();
 
 const LAST_CHANCE_MS = 2 * 60_000;
-const PAGE = 50;
+// Bounds on one poll's queue reads. The six sources poll every minute, and the Lines writers have overloaded the
+// database before, so a large backlog must cost a fixed few reads. ID_PAGE is PostgREST's own row ceiling.
+const ID_PAGE = 1000, MAX_ID_PAGES = 3, KEYS_PER_READ = 50, CHECKED = 2 * KEYS_PER_READ;
+/** Each close is up to two writes. The rest stay pending for the next run. */
+export const CLOSED_PER_RUN = 10;
 const jobKey = (table: string, id: string) => `ingest:${table}:${id}`;
 const endedAs = (job: any): TweetRetryEnd | null => job.payload?.retry?.ended ?? (job.attempts >= TWEET_MAX_ATTEMPTS ? "exhausted" : null);
 const leaseLive = (job: any, now: number) => job.status === "running" && Date.parse(job.lease_expires_at) > now;
@@ -32,12 +36,16 @@ async function readJob(supabase: any, key: string) {
 }
 
 async function readJobs(supabase: any, table: string, events: readonly { id: string }[]): Promise<Map<string, any>> {
-  if (!events.length) return new Map();
-  const result = await supabase.from("tweet_pipeline_jobs")
-    .select("job_key,owner,status,lease_expires_at,attempts,next_attempt_at,updated_at,failure_stage,payload")
-    .in("job_key", events.map((event) => jobKey(table, event.id)));
-  if (result.error) throw result.error;
-  return new Map((result.data ?? []).map((job: any) => [job.job_key, job]));
+  const jobs = new Map<string, any>();
+  // Fifty keys a read: a longer list would strain the request line.
+  for (let from = 0; from < events.length; from += KEYS_PER_READ) {
+    const result = await supabase.from("tweet_pipeline_jobs")
+      .select("job_key,owner,status,lease_expires_at,attempts,next_attempt_at,updated_at,failure_stage,payload")
+      .in("job_key", events.slice(from, from + KEYS_PER_READ).map((event) => jobKey(table, event.id)));
+    if (result.error) throw result.error;
+    for (const job of result.data ?? []) jobs.set(job.job_key, job);
+  }
+  return jobs;
 }
 
 /** A run that died never wrote its wait, so its attempt is spaced from the claim (updated_at) by the same schedule. */
@@ -74,44 +82,89 @@ async function closeEvent(supabase: any, table: string, id: string, job: any, en
   return true;
 }
 
+/** One queue's pending events, oldest first. `ids` reads ids only; `rows` reads whole events, in any order. */
+export type TweetQueueReader<T> = {
+  page: (size: number) => Promise<T[]>;
+  ids: (offset: number, size: number, newestFirst: boolean) => Promise<string[]>;
+  rows: (ids: string[]) => Promise<T[]>;
+};
+export type TweetQueueSelection<T> = { events: T[]; waiting: number; closed: number; scanCapped: number };
+
+/** Ids and job keys of retries still waiting out next_attempt_at, read once from the jobs' next_attempt_at index. */
+async function readWaitingIds(supabase: any, table: string) {
+  const prefix = jobKey(table, ""), now = new Date().toISOString(), waiting = new Set<string>();
+  for (let page = 0; page < MAX_ID_PAGES; page += 1) {
+    const result = await supabase.from("tweet_pipeline_jobs").select("job_key").eq("status", "failed").gt("next_attempt_at", now)
+      .like("job_key", `${prefix}%`).order("job_key", { ascending: true }).range(page * ID_PAGE, (page + 1) * ID_PAGE - 1);
+    if (result.error) throw result.error;
+    for (const row of result.data ?? []) waiting.add(row.job_key.slice(prefix.length));
+    if ((result.data?.length ?? 0) < ID_PAGE) return { waiting, capped: false };
+  }
+  return { waiting, capped: true };
+}
+
 /**
  * The oldest `limit` pending events that may run now. Waiting events are stepped over, so they never hold a slot, and
  * taking the oldest due event first means later arrivals cannot starve an old one. Slots left over go to events another
  * run holds: their claim is refused, and the overlap stays visible in the fetched count.
+ *
+ * Every poll of every source runs this, so its reads are bounded whatever the backlog. A short queue costs two. A longer
+ * one compares two lists of ids, pending and waiting, then reads the state of at most CHECKED candidates. If the lists
+ * or the candidates exceed their caps, the newest ids are checked as well as the oldest, so a new post is still seen,
+ * and scanCapped says the middle was not looked at; it moves up as older events finish or stop.
  */
 export async function selectDueTweetEvents<T extends { id: string }>(supabase: any, table: string, limit: number,
-  fetchPage: (offset: number, size: number) => Promise<T[]>) {
-  if (!tweetPipelineFlags().interpretation) return { events: await fetchPage(0, limit), waiting: 0, closed: 0 };
-  const events: T[] = [], held: T[] = [], ended: Array<{ id: string; job: any; ended: TweetRetryEnd }> = [];
-  let waiting = 0;
-  for (let offset = 0; events.length < limit; offset += PAGE) {
-    const page = await fetchPage(offset, PAGE);
-    const jobs = await readJobs(supabase, table, page), now = Date.now();
-    for (const event of page) {
-      const job = jobs.get(jobKey(table, event.id));
+  read: TweetQueueReader<T>): Promise<TweetQueueSelection<T>> {
+  if (!tweetPipelineFlags().interpretation) return { events: await read.page(limit), waiting: 0, closed: 0, scanCapped: 0 };
+  const due: string[] = [], held: string[] = [], ended: Array<{ id: string; job: any; ended: TweetRetryEnd }> = [];
+  let waiting = 0, scanCapped = 0;
+  const sort = async (ids: string[]) => {
+    const jobs = await readJobs(supabase, table, ids.map((id) => ({ id }))), now = Date.now();
+    for (const id of ids) {
+      const job = jobs.get(jobKey(table, id));
       const end = job && job.status !== "complete" && !leaseLive(job, now) ? endedAs(job) : null;
-      if (end) ended.push({ id: event.id, job, ended: end });
-      else if (job && leaseLive(job, now)) held.push(event);
+      if (end) ended.push({ id, job, ended: end });
+      else if (job && leaseLive(job, now)) held.push(id);
       else if (job && (job.status === "complete" || dueAt(job) > now)) waiting += 1;
-      else if (events.length < limit) events.push(event);
+      else due.push(id);
     }
-    if (page.length < PAGE) break;
+  };
+  const first = Math.max(limit * 2, 10);
+  const loaded = new Map((await read.page(first)).map((event) => [event.id, event]));
+  await sort([...loaded.keys()]);
+  if (loaded.size === first && due.length < limit) {
+    const pending: string[] = [];
+    let more = true;
+    for (let page = 0; more && page < MAX_ID_PAGES; page += 1) {
+      const ids = await read.ids(first + page * ID_PAGE, ID_PAGE, false);
+      pending.push(...ids);
+      more = ids.length === ID_PAGE;
+    }
+    if (pending.length) {
+      if (more) pending.push(...(await read.ids(0, KEYS_PER_READ, true)).reverse());
+      const known = await readWaitingIds(supabase, table);
+      const open = [...new Set(pending)].filter((id) => !loaded.has(id) && !known.waiting.has(id));
+      waiting += new Set(pending.filter((id) => known.waiting.has(id) && !loaded.has(id))).size;
+      if (more || known.capped || open.length > CHECKED) scanCapped = 1;
+      const oldest = open.slice(0, KEYS_PER_READ), newest = open.slice(KEYS_PER_READ).slice(-KEYS_PER_READ);
+      for (const ids of [oldest, newest]) if (ids.length && due.length < limit) await sort(ids);
+    }
   }
   let closed = 0;
-  for (const item of ended) if (await closeEvent(supabase, table, item.id, item.job, item.ended)) closed += 1;
-  return { events: [...events, ...held].slice(0, limit), waiting, closed };
+  for (const item of ended.slice(0, CLOSED_PER_RUN)) if (await closeEvent(supabase, table, item.id, item.job, item.ended)) closed += 1;
+  const chosen = [...due, ...held].slice(0, limit), missing = chosen.filter((id) => !loaded.has(id));
+  if (missing.length) for (const event of await read.rows(missing)) loaded.set(event.id, event);
+  return { events: chosen.flatMap((id) => loaded.get(id) ?? []), waiting, closed, scanCapped };
 }
 
 /** Events the day-bounded poll can no longer reach end visibly instead of staying pending. Nothing here processes them. */
-export async function closeUnreachableTweetEvents(supabase: any, table: string, events: readonly { id: string }[]) {
-  if (!tweetPipelineFlags().interpretation) return 0;
-  const jobs = await readJobs(supabase, table, events), now = Date.now();
+export async function closeUnreachableTweetEvents(supabase: any, table: string, ids: readonly string[], limit = CLOSED_PER_RUN) {
+  if (!tweetPipelineFlags().interpretation || limit < 1) return 0;
+  const jobs = await readJobs(supabase, table, ids.map((id) => ({ id }))), now = Date.now();
+  const open = ids.map((id) => ({ id, job: jobs.get(jobKey(table, id)) }))
+    .filter(({ job }) => !(job && (job.status === "complete" || leaseLive(job, now)))).slice(0, limit);
   let closed = 0;
-  for (const event of events) {
-    const job = jobs.get(jobKey(table, event.id));
-    if (job && (job.status === "complete" || leaseLive(job, now))) continue;
-    if (await closeEvent(supabase, table, event.id, job, job && endedAs(job) || "day_closed")) closed += 1;
-  }
+  for (const { id, job } of open) if (await closeEvent(supabase, table, id, job, job && endedAs(job) || "day_closed")) closed += 1;
   return closed;
 }
 

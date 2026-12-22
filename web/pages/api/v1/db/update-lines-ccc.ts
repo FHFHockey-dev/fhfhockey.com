@@ -47,13 +47,16 @@ import adminOnly from "utils/adminOnlyMiddleware";
 async function fetchPendingIftttEvents(args: {
   supabase: any;
   limit: number;
-  offset?: number;
+  /** Read ids only, from an offset. */
+  idsFrom?: number;
+  newestFirst?: boolean;
+  ids?: string[];
   reprocess: boolean;
   tweetId: string | null;
 }): Promise<LinesCccIftttEventInput[]> {
   let query = args.supabase
     .from("lines_ccc_ifttt_events")
-    .select(
+    .select(args.idsFrom != null ? "id" :
       "id, source, source_account, username, text, link_to_tweet, tweet_id, tweet_created_at, created_at_label, raw_payload, received_at",
     );
 
@@ -72,9 +75,9 @@ async function fetchPendingIftttEvents(args: {
     query = query.eq("processing_status", "pending");
   }
 
-  const { offset } = args;
-  query = query.order("received_at", { ascending: true }).order("id", { ascending: true });
-  const { data, error } = await (offset ? query.range(offset, offset + args.limit - 1)
+  if (args.ids) query = query.in("id", args.ids);
+  query = query.order("received_at", { ascending: !args.newestFirst }).order("id", { ascending: !args.newestFirst });
+  const { data, error } = await (args.idsFrom != null ? query.range(args.idsFrom, args.idsFrom + args.limit - 1)
     : query.limit(cohort ? Math.min(args.limit,25) : args.limit));
 
   if (error) throw error;
@@ -213,16 +216,20 @@ export default withCronJobAudit(
     const reprocess = parseBooleanFlag(req.query.reprocess);
     const requestedTweetId = parseStringQueryValue(req.query.tweetId);
     const requestedDate = parseRequestedDate(req.query.date);
-    const readEvents = (offset: number, limit: number) => fetchPendingIftttEvents({
+    const readEvents = (read: { limit: number; idsFrom?: number; newestFirst?: boolean; ids?: string[] }) => fetchPendingIftttEvents({
       supabase: req.supabase,
-      limit,
-      offset,
       reprocess,
       tweetId: requestedTweetId,
+      ...read,
     });
+    const queueReader = {
+      page: (limit: number) => readEvents({ limit }),
+      ids: async (idsFrom: number, limit: number, newestFirst: boolean) => (await readEvents({ idsFrom, limit, newestFirst })).map((event) => event.id),
+      rows: (ids: string[]) => readEvents({ ids, limit: ids.length }),
+    };
     const queue = reprocess || requestedTweetId || tweetClaimEvaluationIntakeWindow()
-      ? { events: await readEvents(0, batchSize), waiting: 0, closed: 0 }
-      : await selectDueTweetEvents(req.supabase, "lines_ccc_ifttt_events", batchSize, readEvents);
+      ? { events: await readEvents({ limit: batchSize }), waiting: 0, closed: 0, scanCapped: 0 }
+      : await selectDueTweetEvents(req.supabase, "lines_ccc_ifttt_events", batchSize, queueReader);
     let eventRows = queue.events;
     const eventsFetched = eventRows.length + queue.closed;
     const intake = await admitTweetClaimEvaluationIntake(req.supabase,"lines_ccc_ifttt_events",eventRows);
@@ -232,7 +239,7 @@ export default withCronJobAudit(
     if (!eventRows.length) {
       return res.json({ success: true, route: "/api/v1/db/update-lines-ccc", date: requestedDate,
         batchSize, summary: { eventsFetched, eventsLoaded: 0, eventsProcessed: 0, eventsRejected: 0, rowsUpserted: 0,
-          eventsWaiting: queue.waiting, eventsStopped: queue.closed },
+          eventsWaiting: queue.waiting, eventsStopped: queue.closed, scanCapped: queue.scanCapped },
         message: "No pending source events." });
     }
     const currentSeason = await getCurrentSeason();
@@ -648,6 +655,7 @@ export default withCronJobAudit(
         eventsFailed: eventFailures.size,
         eventsWaiting: queue.waiting,
         eventsStopped: queue.closed,
+        scanCapped: queue.scanCapped,
         captureSkips,
       },
       discoveredTweets,

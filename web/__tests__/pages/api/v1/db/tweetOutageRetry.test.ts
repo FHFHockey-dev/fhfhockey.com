@@ -19,6 +19,8 @@ const GAME = 2025030111;
 const MINUTE = 60_000;
 let tables: Record<string, Row[]>;
 let rpcs: Array<{ name: string; body: any }>;
+/** Requests to the queue: its events, its jobs and the claim. */
+let queueCalls: string[];
 /** Returns an error to fail a storage request with, as PostgREST would. */
 let outage: (table: string, method: string) => { status: number; body: Row } | null;
 let oembed: () => Response;
@@ -37,6 +39,7 @@ function filterRow(row: Row, params: URLSearchParams) {
         case "neq": return field != null && String(field) !== value;
         case "is": return value === "null" && field == null;
         case "in": return value.slice(1, -1).split(",").map((item) => item.replace(/^"|"$/g, "")).includes(String(field));
+        case "like": return /[%*]$/.test(value) && String(field).startsWith(value.slice(0, -1));
         case "gt": return (time(field) as any) > (time(value) as any);
         case "gte": return (time(field) as any) >= (time(value) as any);
         case "lt": return (time(field) as any) < (time(value) as any);
@@ -82,6 +85,8 @@ async function transport(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (url.hostname === "publish.twitter.com") return oembed();
   if (url.origin !== serviceUrl) throw new Error(`Unexpected fixture request ${url}`);
   const table = url.pathname.slice("/rest/v1/".length), body = request.body ? await request.json() : null;
+  if (/_ifttt_events$|^tweet_pipeline_jobs$|claim_tweet_pipeline_job$/.test(table)) queueCalls.push(`${request.method} ${table}`);
+  expect(request.url.length).toBeLessThan(8000);
   const down = outage(table, request.method);
   if (down) return Response.json(down.body, { status: down.status });
   if (table.startsWith("rpc/")) {
@@ -108,12 +113,15 @@ async function transport(input: RequestInfo | URL, init?: RequestInit): Promise<
     });
   } else if (request.method === "PATCH") matching.forEach((row) => Object.assign(row, body));
   else if (request.method !== "GET") throw new Error(`Unexpected method ${request.method}`);
-  if (request.method === "GET" && url.searchParams.get("order")?.startsWith("received_at.asc")) {
-    matching = [...matching].sort((a, b) => a.received_at.localeCompare(b.received_at));
+  const order = url.searchParams.get("order");
+  if (request.method === "GET" && order?.startsWith("received_at.")) {
+    const sign = order.startsWith("received_at.asc") ? 1 : -1;
+    matching = [...matching].sort((a, b) => sign * (a.received_at.localeCompare(b.received_at) || a.id.localeCompare(b.id)));
   }
   if (request.headers.get("accept")?.includes("vnd.pgrst.object")) return Response.json(matching[0] ?? null);
   const offset = Number(url.searchParams.get("offset") ?? 0), limit = Number(url.searchParams.get("limit") ?? matching.length);
-  return Response.json(matching.slice(offset, offset + limit));
+  // PostgREST returns at most 1,000 rows whatever is asked.
+  return Response.json(matching.slice(offset, offset + Math.min(limit, 1000)));
 }
 
 beforeEach(() => {
@@ -124,6 +132,7 @@ beforeEach(() => {
     TWEET_PIPELINE_INTERPRETATION_ENABLED: "true", TWEET_PIPELINE_PUBLISHING_ENABLED: "true", STARTER_BOARD_CAPTURE_ENABLED: "true",
     TWEET_CLAIMS_MODE: "", LINES_OBSERVATIONS_ENABLED: "false" })) vi.stubEnv(key, value);
   rpcs = [];
+  queueCalls = [];
   outage = () => null;
   oembed = () => new Response("", { status: 404 });
   tables = { tweet_pipeline_jobs: [], line_source_ifttt_events: [], lines_ccc_ifttt_events: [], player_forecast_goalie_start_observations: [],
@@ -301,6 +310,70 @@ describe("line-source retries through an outage", () => {
     expect(tables.player_forecast_goalie_start_observations).toHaveLength(1);
     // The pin is a retry aid only: it reaches neither the finished event nor any snapshot.
     expect(JSON.stringify([event, tables.line_source_snapshots, tables.lines_ccc])).not.toContain("lineSourceRetryEnrichment");
+  });
+});
+
+describe("what one poll costs the queue", () => {
+  const start = Date.parse("2026-04-29T20:00:00Z"), at = (seconds: number) => new Date(start + seconds * 1000).toISOString();
+  const waitingEvents = (count: number, source: Source, from = -10_000) => {
+    for (let index = 0; index < count; index += 1) {
+      const id = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+      addEvent(id, at(from + index), source);
+      tables.tweet_pipeline_jobs.push({ job_key: `ingest:${TABLE[source]}:${id}`, status: "failed", owner: null, lease_expires_at: null, attempts: 5,
+        next_attempt_at: at(3600), payload: {}, failure_stage: "projection_storage", updated_at: at(-60) });
+    }
+  };
+  const cost = async (source: Source) => {
+    queueCalls = [];
+    const res = await poll(source);
+    expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
+    return { total: queueCalls.length, writes: queueCalls.filter((call) => call.startsWith("PATCH") || /^POST tweet/.test(call)).length, summary: res.body.summary };
+  };
+
+  it.each(["gdl", "ccc"] as const)("stays flat as the %s backlog grows, and a new post still gets through", async (source) => {
+    // Ten past the hour, outside the leftover sweep; that is counted below.
+    vi.setSystemTime(start + 10 * MINUTE);
+    expect(await cost(source)).toMatchObject({ total: 1, writes: 0 });
+    for (let index = 0; index < 5; index += 1) addEvent(`due-${index}`, at(-5 + index), source);
+    // Two reads, then a claim, a finished row and a settled job for each of the five.
+    expect(await cost(source)).toMatchObject({ total: 17, writes: 10 });
+
+    for (const [count, idle, withNew, waiting] of [[60, 4, 9, 60], [500, 4, 9, 500], [2000, 7, 12, 2000]]) {
+      for (const name of [TABLE[source], "tweet_pipeline_jobs", "tweet_projection_reports", "line_source_snapshots", "lines_ccc", "player_forecast_goalie_start_observations"]) tables[name] = [];
+      waitingEvents(count!, source);
+      expect(await cost(source), `${count} waiting`).toMatchObject({ total: idle, writes: 0, summary: { eventsWaiting: waiting, scanCapped: 0 } });
+      const fresh = addEvent("fresh", at(-1), source);
+      expect(await cost(source), `${count} waiting and one new`).toMatchObject({ total: withNew, summary: { eventsLoaded: 1 } });
+      expect(fresh.processing_status).not.toBe("pending");
+    }
+  });
+
+  it("holds its ceiling on a backlog past every cap, says so, and still reaches the newest post", async () => {
+    waitingEvents(4000, "ccc");
+    const fresh = addEvent("fresh", at(-1), "ccc");
+    const result = await cost("ccc");
+    expect(result.summary).toMatchObject({ eventsLoaded: 1, scanCapped: 1 });
+    expect(fresh.processing_status).not.toBe("pending");
+    // At most twelve reads before the claims: page, states, three id pages, the newest ids, three waiting pages, two states, rows.
+    expect(result.total - 3).toBeLessThanOrEqual(12);
+  });
+
+  it("closes at most ten leftovers a run, and finishes the rest later", async () => {
+    for (let index = 0; index < 35; index += 1) addEvent(`left-${String(index).padStart(2, "0")}`, new Date(start - 86_400_000 + index * 1000).toISOString());
+    vi.setSystemTime(new Date("2026-04-29T20:01:00Z"));
+    const left = () => tables[TABLE.gdl]!.filter((row) => row.processing_status === "pending").length;
+    // The day's own queue is empty: one read. Then the leftover ids, their jobs, and two writes each for ten.
+    expect(await cost("gdl")).toMatchObject({ total: 23, writes: 20, summary: { eventsStopped: 10 } });
+    expect(left()).toBe(25);
+    for (const expected of [15, 5, 0]) { await poll(); expect(left()).toBe(expected); }
+  });
+
+  it("closes at most ten exhausted events a run without holding back a new post", async () => {
+    waitingEvents(30, "ccc");
+    for (const row of tables.tweet_pipeline_jobs) Object.assign(row, { attempts: 8, next_attempt_at: at(-60) });
+    const fresh = addEvent("fresh", at(-1), "ccc");
+    expect((await cost("ccc")).summary).toMatchObject({ eventsLoaded: 1, eventsStopped: 10 });
+    expect(fresh.processing_status).not.toBe("pending");
   });
 });
 

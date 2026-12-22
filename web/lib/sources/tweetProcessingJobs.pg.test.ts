@@ -19,9 +19,10 @@ describe.skipIf(!host)("tweet retries on PostgreSQL", () => {
     const { Pool } = require("pg") as typeof import("pg");
     pool = new Pool({ host, user: "postgres", database: "postgres", max: 12 });
     const migration = readFileSync(resolve(process.cwd(), "../supabase/migrations/20260919005608_tweet_pipeline_reports_and_review.sql"), "utf8");
+    const index = migration.match(/create index tweet_pipeline_jobs_pending[^;]*;/)![0];
     const jobs = migration.match(/create table public\.tweet_pipeline_jobs \([\s\S]*?\n\);/)![0];
     const claim = migration.match(/create function public\.claim_tweet_pipeline_job[\s\S]*?end \$\$;/)![0];
-    await pool.query(`drop table if exists tweet_pipeline_jobs, ${TABLE}; drop function if exists claim_tweet_pipeline_job; ${jobs} ${claim}
+    await pool.query(`drop table if exists tweet_pipeline_jobs, ${TABLE}; drop function if exists claim_tweet_pipeline_job; ${jobs} ${index} ${claim}
       create table ${TABLE}(id text primary key, processing_status text not null, raw_payload jsonb, received_at timestamptz, updated_at timestamptz)`);
     db = client(pool);
   });
@@ -35,8 +36,13 @@ describe.skipIf(!host)("tweet retries on PostgreSQL", () => {
   const job = async (id: string) => (await pool.query("select * from tweet_pipeline_jobs where job_key=$1", [`ingest:${TABLE}:${id}`])).rows[0];
   const age = (id: string, ms: number) => pool.query(`update tweet_pipeline_jobs set next_attempt_at=next_attempt_at-($2||' ms')::interval where job_key=$1`,
     [`ingest:${TABLE}:${id}`, ms]);
-  const select = () => selectDueTweetEvents(db, TABLE, 5, async (offset, size) =>
-    (await pool.query(`select id, raw_payload from ${TABLE} where processing_status='pending' order by received_at, id offset $1 limit $2`, [offset, size])).rows);
+  const pending = async (columns: string, tail: string, values: unknown[]) =>
+    (await pool.query(`select ${columns} from ${TABLE} where processing_status='pending' ${tail}`, values)).rows;
+  const select = () => selectDueTweetEvents<any>(db, TABLE, 5, {
+    page: (size) => pending("id, raw_payload", "order by received_at, id limit $1", [size]),
+    ids: async (offset, size, newestFirst) => (await pending("id", `order by received_at ${newestFirst ? "desc" : "asc"}, id ${newestFirst ? "desc" : "asc"} offset $1 limit $2`, [offset, size])).map((row: any) => row.id),
+    rows: (ids) => pending("id, raw_payload", "and id = any($1)", [ids]),
+  });
 
   it("lets the claim function hold every wait, and spends exactly eight attempts", async () => {
     await add("a");
@@ -78,13 +84,29 @@ describe.skipIf(!host)("tweet retries on PostgreSQL", () => {
     expect((await job("a")).attempts).toBe(7);
   });
 
+  it("finds a due retry and a new post behind 2,000 waiting ones, by the next_attempt_at index", async () => {
+    await pool.query(`insert into ${TABLE} select 'w'||n,'pending','{}',now()-interval '2 hours'+n*interval '1 second',now() from generate_series(1,2000) n`);
+    await pool.query(`insert into tweet_pipeline_jobs(job_key,status,attempts,next_attempt_at) select 'ingest:${TABLE}:w'||n,'failed',5,
+      now()+case when n=1500 then -interval '1 minute' else interval '1 hour' end from generate_series(1,2000) n`);
+    // Finished and stopped history, which the lookup must not read.
+    await pool.query(`insert into tweet_pipeline_jobs(job_key,status,attempts,next_attempt_at) select 'ingest:${TABLE}:h'||n,case when n%10=0 then 'failed' else 'complete' end,8,
+      now()-interval '1 day' from generate_series(1,40000) n; analyze tweet_pipeline_jobs`);
+    await add("new");
+    const found = await select();
+    expect(found.events.map((event) => event.id)).toEqual(["w1500", "new"]);
+    expect(found).toMatchObject({ waiting: 1999, scanCapped: 0 });
+    const plan = (await pool.query(`explain select job_key from tweet_pipeline_jobs where status='failed' and next_attempt_at>now()
+      and job_key like 'ingest:${TABLE}:%' order by job_key limit 1000`)).rows.map((row: any) => row["QUERY PLAN"]).join("\n");
+    expect(plan).toContain("tweet_pipeline_jobs_pending");
+  });
+
   it("gives each leftover its own reason, and leaves a live run alone", async () => {
     for (const id of ["never", "waiting", "older", "live"]) await add(id);
     const [waiting] = await claimTweetEvents(db, TABLE, [{ id: "waiting" }], false);
     await failTweetEvents(db, [waiting!], "projection_storage", { class: "transient", reason: "timeout" });
     await pool.query("insert into tweet_pipeline_jobs(job_key,status,attempts,failure_stage) values($1,'failed',3,'snapshot_storage')", [`ingest:${TABLE}:older`]);
     await claimTweetEvents(db, TABLE, [{ id: "live" }], false);
-    const all = ["never", "waiting", "older", "live"].map((id) => ({ id }));
+    const all = ["never", "waiting", "older", "live"];
     expect(await closeUnreachableTweetEvents(db, TABLE, all)).toBe(3);
     const kept = async (id: string) => { const row = await job(id); return [row.status, row.attempts, row.payload.retry?.ended, row.payload.retry?.reason]; };
     expect(await kept("never")).toEqual(["failed", 0, "day_closed", "never_attempted"]);
@@ -123,6 +145,7 @@ function client(pool: any) {
     from: (table: string) => {
       let columns = "", set: Record<string, unknown> | null = null, insert: Record<string, unknown> | null = null;
       const values: unknown[] = [], where: string[] = [];
+      let tail = "";
       const bind = (value: unknown) => `$${values.push(input(value))}`;
       const execute = () => {
         if (insert) {
@@ -130,7 +153,7 @@ function client(pool: any) {
         }
         const sets = set && Object.entries(set).map(([key, value]) => `${key}=${bind(value)}`).join(",");
         const filter = where.length ? ` where ${where.join(" and ")}` : "";
-        return run(set ? `update ${table} set ${sets}${filter}${columns ? ` returning ${columns}` : ""}` : `select ${columns} from ${table}${filter}`, values);
+        return run(set ? `update ${table} set ${sets}${filter}${columns ? ` returning ${columns}` : ""}` : `select ${columns} from ${table}${filter}${tail}`, values);
       };
       const query: any = {
         select: (value: string) => { columns = value; return query; },
@@ -138,6 +161,9 @@ function client(pool: any) {
         update: (value: Record<string, unknown>) => { set = value; return query; },
         eq: (key: string, value: unknown) => { where.push(`${key}=${bind(value)}`); return query; },
         gt: (key: string, value: unknown) => { where.push(`${key}>${bind(value)}`); return query; },
+        like: (key: string, value: unknown) => { where.push(`${key} like ${bind(value)}`); return query; },
+        order: (key: string) => { tail += ` order by ${key}`; return query; },
+        range: (from: number, to: number) => { tail += ` offset ${from} limit ${to - from + 1}`; return query; },
         in: (key: string, items: unknown[]) => { where.push(`${key} in (${items.map(bind).join(",")})`); return query; },
         maybeSingle: async () => { const result = await execute(); return { data: result.data?.[0] ?? null, error: result.error }; },
         then: (ok: any, fail: any) => execute().then(ok, fail),

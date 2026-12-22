@@ -1,4 +1,4 @@
-import { claimTweetEvents, closeUnreachableTweetEvents, finishTweetEvents, failTweetEvents, pinTweetEnrichment, selectDueTweetEvents, sharedTweetFailure } from "lib/sources/tweetProcessingJobs";
+import { claimTweetEvents, CLOSED_PER_RUN, closeUnreachableTweetEvents, finishTweetEvents, failTweetEvents, pinTweetEnrichment, selectDueTweetEvents, sharedTweetFailure } from "lib/sources/tweetProcessingJobs";
 import { takeTweetRetryPin } from "lib/sources/tweetRetryPolicy";
 import { dropFailedTweetEvents, everyTweetEventFailed, runTweetEventStage, settleTweetEventFailures, tweetEventFailureReport,
   type TweetEventFailures } from "lib/sources/tweetEventIsolation";
@@ -78,7 +78,10 @@ function parseOptionalSourceKeys(value: string | string[] | undefined) {
 async function fetchPendingLineSourceEvents(args: {
   supabase: any;
   limit: number;
-  offset?: number;
+  /** Read ids only, from an offset. */
+  idsFrom?: number;
+  newestFirst?: boolean;
+  ids?: string[];
   reprocess: boolean;
   tweetId: string | null;
   sourceGroup: string | null;
@@ -87,7 +90,7 @@ async function fetchPendingLineSourceEvents(args: {
 }): Promise<LineSourceIftttEventInput[]> {
   let query = args.supabase
     .from("line_source_ifttt_events")
-    .select(
+    .select(args.idsFrom != null ? "id" :
       "id, source, source_group, source_key, source_account, username, text, link_to_tweet, tweet_id, tweet_created_at, created_at_label, raw_payload, received_at",
     );
 
@@ -120,9 +123,9 @@ async function fetchPendingLineSourceEvents(args: {
     query = query.eq("processing_status", "pending");
   }
 
-  const { offset } = args;
-  query = query.order("received_at", { ascending: true }).order("id", { ascending: true });
-  const { data, error } = await (offset ? query.range(offset, offset + args.limit - 1)
+  if (args.ids) query = query.in("id", args.ids);
+  query = query.order("received_at", { ascending: !args.newestFirst }).order("id", { ascending: !args.newestFirst });
+  const { data, error } = await (args.idsFrom != null ? query.range(args.idsFrom, args.idsFrom + args.limit - 1)
     : query.limit(cohort ? Math.min(args.limit,25) : args.limit));
 
   if (error) throw error;
@@ -400,24 +403,31 @@ export default withCronJobAudit(
       parseStringQueryValue(req.query.sourceGroup) ?? "gdl_suite";
     const sourceKeys = parseOptionalSourceKeys(req.query.sourceKey);
     const currentDateOnly = parseBooleanFlag(req.query.currentDayOnly) ? requestedDate : null;
-    const readEvents = (offset: number, limit: number, date = currentDateOnly) => fetchPendingLineSourceEvents({
-      supabase: req.supabase,
-      limit,
-      offset,
-      reprocess,
-      tweetId: requestedTweetId,
-      sourceGroup,
-      sourceKeys,
-      currentDateOnly: date,
-    });
+    const readEvents = (read: { limit: number; idsFrom?: number; newestFirst?: boolean; ids?: string[]; currentDateOnly?: string | null }) =>
+      fetchPendingLineSourceEvents({
+        supabase: req.supabase,
+        reprocess,
+        tweetId: requestedTweetId,
+        sourceGroup,
+        sourceKeys,
+        currentDateOnly,
+        ...read,
+      });
+    const queueReader = {
+      page: (limit: number) => readEvents({ limit }),
+      ids: async (idsFrom: number, limit: number, newestFirst: boolean) => (await readEvents({ idsFrom, limit, newestFirst })).map((event) => event.id),
+      rows: (ids: string[]) => readEvents({ ids, limit: ids.length }),
+    };
     const selecting = !reprocess && !requestedTweetId && !tweetClaimEvaluationIntakeWindow();
     const queue = selecting
-      ? await selectDueTweetEvents(req.supabase, "line_source_ifttt_events", batchSize, readEvents)
-      : { events: await readEvents(0, batchSize), waiting: 0, closed: 0 };
+      ? await selectDueTweetEvents(req.supabase, "line_source_ifttt_events", batchSize, queueReader)
+      : { events: await readEvents({ limit: batchSize }), waiting: 0, closed: 0, scanCapped: 0 };
     // The day-bounded poll never reads yesterday again. In the first minutes of each hour, stop what it left pending.
-    if (selecting && currentDateOnly && new Date().getUTCMinutes() < 5) {
+    if (selecting && currentDateOnly && new Date().getUTCMinutes() < 5 && queue.closed < CLOSED_PER_RUN) {
       const yesterday = moment.tz(currentDateOnly, "YYYY-MM-DD", "America/New_York").subtract(1, "day").format("YYYY-MM-DD");
-      queue.closed += await closeUnreachableTweetEvents(req.supabase, "line_source_ifttt_events", await readEvents(0, 50, yesterday));
+      const left = await readEvents({ idsFrom: 0, limit: 50, currentDateOnly: yesterday });
+      if (left.length) queue.closed += await closeUnreachableTweetEvents(req.supabase, "line_source_ifttt_events",
+        left.map((event) => event.id), CLOSED_PER_RUN - queue.closed);
     }
     let eventRows = queue.events;
     const eventsFetched = eventRows.length + queue.closed;
@@ -1006,6 +1016,7 @@ export default withCronJobAudit(
         eventsFailed: eventFailures.size,
         eventsWaiting: queue.waiting,
         eventsStopped: queue.closed,
+        scanCapped: queue.scanCapped,
         captureSkips,
         bySourceAccount,
         bySourceKey,
