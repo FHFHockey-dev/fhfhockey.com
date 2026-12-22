@@ -19,6 +19,9 @@ export type PlanSearch = {
   early: boolean;
   /** A better plan, waiting for the manager to show it; the plan on screen never changes by itself. */
   offer: PlanOffer | null;
+  /** Milliseconds from the request (blueprint B06), kept apart: when the first legal answer was ready, and when the whole
+   * search ended. Null until then; a search stopped before any answer has no first time. */
+  timing: { firstMs: number | null; finishedMs: number | null };
 };
 type Suggested = Pick<StreamingChain, "steps" | "netGames" | "netPoints" | "addsUsed">;
 const suggestedOf = (execution: RosterPlanningExecution): Suggested | null => execution.result?.streaming?.chains[0] ?? null;

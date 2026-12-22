@@ -52,7 +52,7 @@ it("shows an early plan while the search goes on, then offers the better one wit
   expect(result.current.page).toMatchObject({ result: EARLY, loading: false, search: { state: "searching", early: true, offer: null } });
   await planned(1);
   expect(result.current.page.result).toBe(EARLY);
-  expect(result.current.page.search).toEqual({ state: "searching", early: true, offer: { games: 2, points: 3, adds: 0 } });
+  expect(result.current.page.search).toEqual({ state: "searching", early: true, offer: { games: 2, points: 3, adds: 0 }, timing: { firstMs: 0, finishedMs: null } });
   await done(1);
   expect(result.current.page).toMatchObject({ result: EARLY, metrics: METRICS, search: { state: "found", offer: { games: 2, points: 3, adds: 0 } } });
   await act(async () => result.current.page.takeOffer!());
@@ -82,6 +82,8 @@ it("stops 15 seconds after the request with the best plan found, reads included,
   expect(result.current.page.search!.state).toBe("searching");
   await wait(1);
   expect(result.current.page).toMatchObject({ result: EARLY, metricsPending: false, search: { state: "stopped", offer: { games: 2 } } });
+  // First answer and finish are recorded apart, both from the request.
+  expect(result.current.page.search!.timing).toEqual({ firstMs: 12_000, finishedMs: 15_000 });
   expect(cancelled()).toEqual([1]);
   // A late answer from the stopped search is ignored.
   await say(1, { cancelled: true });
@@ -100,6 +102,7 @@ it("says so when the data itself takes 15 seconds, without a plan it can't suppo
   const { result } = open(); await wait(15_000);
   expect(result.current.page).toMatchObject({ result: null, loading: false, search: { state: "stopped", offer: null } });
   expect(result.current.page.error).toContain("hadn't loaded yet");
+  expect(result.current.page.search!.timing).toEqual({ firstMs: null, finishedMs: 15_000 });
   await wait(60_000);
   expect(jobs()).toHaveLength(1);
 });
@@ -142,21 +145,21 @@ it("checks an edited early plan at once instead of behind the rest of the search
 });
 
 it("reads plainly in the status strip", () => {
-  const take = vi.fn(), again = vi.fn(), base = { goal: "games" as const, loaded: true, hasPlan: true, hasSelectedPlan: false, takeOffer: take, searchAgain: again };
+  const take = vi.fn(), again = vi.fn(), base = { goal: "games" as const, loaded: true, hasPlan: true, hasSelectedPlan: false, takeOffer: take, searchAgain: again }, timing = { firstMs: null, finishedMs: null };
   const { rerender } = render(<PlanSearchStatus {...base} search={null} />), strip = () => screen.getByRole("status").textContent;
   expect(strip()).toBe("");
-  rerender(<PlanSearchStatus {...base} search={{ state: "searching", early: true, offer: null }} />);
+  rerender(<PlanSearchStatus {...base} search={{ state: "searching", early: true, offer: null, timing }} />);
   expect(strip()).toBe("Still searching. The suggested plan already works, but a better one may turn up.");
-  rerender(<PlanSearchStatus {...base} hasSelectedPlan search={{ state: "stopped", early: true, offer: { games: 2, points: 3.04, adds: 1 } }} />);
+  rerender(<PlanSearchStatus {...base} hasSelectedPlan search={{ state: "stopped", early: true, offer: { games: 2, points: 3.04, adds: 1 }, timing }} />);
   expect(strip()).toBe("Better plan found: +2 active games, +3 projected points, 1 more add. Your chosen plan won't change. Show better planSearch stopped at 15 seconds. This is the best plan found. Search again");
   screen.getByRole("button", { name: "Show better plan" }).click(); screen.getByRole("button", { name: "Search again" }).click();
   expect([take, again].map(spy => spy.mock.calls.length)).toEqual([1, 1]);
-  const stopped = { state: "stopped" as const, early: false, offer: null };
+  const stopped = { state: "stopped" as const, early: false, offer: null, timing };
   rerender(<PlanSearchStatus {...base} hasPlan={false} search={stopped} />);
   expect(strip()).toBe("Search stopped at 15 seconds. No plan beat holding your roster. Search again");
   rerender(<PlanSearchStatus {...base} loaded={false} hasPlan={false} search={stopped} />);
   expect(strip()).toBe("Search stopped at 15 seconds. Your schedule and projections hadn't loaded yet. Search again");
-  rerender(<PlanSearchStatus {...base} search={{ state: "found", early: false, offer: null }} />);
+  rerender(<PlanSearchStatus {...base} search={{ state: "found", early: false, offer: null, timing }} />);
   expect(strip()).toBe("");
   expect(offerText({ games: -1, points: 4, adds: 0 }, "points")).toBe("+4 projected points, 1 fewer active game");
   expect(offerText({ games: 0, points: 0, adds: -1 }, "games")).toBe("1 fewer add");

@@ -161,14 +161,21 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
       const startedAt = planningMonotonicNow(), job = new AbortController();
       const stopJob = () => job.abort();
       controller.signal.addEventListener("abort", stopJob, { once: true });
+      const timing: PlanSearch["timing"] = { firstMs: null, finishedMs: null };
+      const record = (part: keyof typeof timing) => {
+        if (timing[part] !== null) return;
+        timing[part] = Math.round(planningMonotonicNow() - startedAt);
+        // Also on the browser's own timeline, for performance tools; nothing is sent anywhere.
+        try { performance.measure?.(part === "firstMs" ? "rso-plan-first" : "rso-plan-finished", { start: startedAt - performance.timeOrigin, duration: timing[part]! }); } catch { /* A clock change can make the span invalid. */ }
+      };
       let latest: RosterPlanningExecution | null = null, better: RosterPlanningExecution | null = null, grace: ReturnType<typeof setTimeout> | undefined, settled = false;
       const publish = (state: PlanSearch["state"]) => {
         const execution = latest!, onScreen = shown.execution, metricsPending = state === "searching" && !execution.metrics;
         const offer = onScreen ? planOffer(onScreen, execution) : null;
-        if (!onScreen) show({ execution, search: { state, early: execution.stage === "first", offer: null }, metricsPending });
+        if (!onScreen) show({ execution, search: { state, early: execution.stage === "first", offer: null, timing: { ...timing } }, metricsPending });
         // The manager may be reading or choosing from the plan on screen: keep it, and offer the better one beside it.
-        else if (offer) { better = execution; show({ execution: { ...execution, result: onScreen.result }, search: { state, early: true, offer }, metricsPending }); }
-        else show({ execution, search: { state, early: execution.stage === "first", offer: null }, metricsPending });
+        else if (offer) { better = execution; show({ execution: { ...execution, result: onScreen.result }, search: { state, early: true, offer, timing: { ...timing } }, metricsPending }); }
+        else show({ execution, search: { state, early: execution.stage === "first", offer: null, timing: { ...timing } }, metricsPending });
       };
       takeOffer = () => {
         if (!better || !shown.search?.offer) return;
@@ -177,7 +184,7 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
       };
       const onStage = (execution: RosterPlanningExecution) => {
         if (settled) return;
-        latest = execution;
+        latest = execution; record("firstMs");
         // An early plan waits a moment for the full one, so a quick search shows a single answer.
         if (execution.stage === "first") grace = setTimeout(() => { if (!settled) publish("searching"); }, EARLY_PLAN_GRACE_MS);
         else { clearTimeout(grace); publish("searching"); }
@@ -185,7 +192,7 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
       return new Promise((resolve, reject) => {
         const settle = () => { settled = true; clearTimeout(grace); clearTimeout(limit); controller.signal.removeEventListener("abort", stopJob); };
         const answer = (execution: RosterPlanningExecution, stopped: boolean) => {
-          settle(); latest = execution; publish(stopped ? "stopped" : "found"); resolve(shown.execution!);
+          settle(); latest = execution; record("firstMs"); record("finishedMs"); publish(stopped ? "stopped" : "found"); resolve(shown.execution!);
         };
         const fail = (error: Error) => { settle(); if (!controller.signal.aborted) show({ error: error.message, search: null, metricsPending: false }); reject(error); };
         const limit = setTimeout(() => {
@@ -193,7 +200,7 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
           // The read behind an unfinished search goes on, so searching again picks it up instead of asking for it twice.
           job.abort();
           if (latest) { answer({ ...latest, stopped: true }, true); return; }
-          settle(); show({ error: SEARCH_STOPPED_BEFORE_DATA, search: { state: "stopped", early: false, offer: null }, metricsPending: false });
+          settle(); record("finishedMs"); show({ error: SEARCH_STOPPED_BEFORE_DATA, search: { state: "stopped", early: false, offer: null, timing: { ...timing } }, metricsPending: false });
           reject(new Error(SEARCH_STOPPED_BEFORE_DATA));
         }, PLAN_SEARCH_LIMIT_MS);
         controller.signal.addEventListener("abort", () => { settle(); reject(obsolete()); }, { once: true });
