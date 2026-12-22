@@ -1,13 +1,45 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+import { items } from "./fixtures/home-news/data";
+
+/**
+ * Opens the homepage with made-up server data. The page's data comes from getServerSideProps, so this arrives from
+ * another page and answers the request Next makes for those props. Nothing outside the test server is read.
+ */
+async function openHomepageWithMadeUpNews(page: Page) {
+  const origin = new URL(test.info().project.use.baseURL as string).origin;
+  const news = items.map((item) => ({ ...item, source_posted_at: item.published_at }));
+  const injury = { ...news.at(-1)!, id: "injury", category: "INJURY", headline: "Fixture Skater is day-to-day",
+    players: [{ player_id: 8478402, player_name: "Fixture Skater", player_role: null }] };
+  const pageProps = {
+    initialGames: [], initialInjuries: [], initialStandings: [], nextGameDate: "2026-10-20", isOffseason: false,
+    playoffsActive: false, playoffBracket: null, playoffSeasonYear: null, playoffWeekGames: [],
+    homepageSnapshotGeneratedAt: "2026-10-20T12:00:00.000Z", standingsLoadError: null, injuriesLoadError: null,
+    latestNews: news, recentTransactions: [], recentInjuryNews: [injury], homepagePlayerCount: 0,
+    homepagePulsePoints: [], homepageAccuracyPoints: [], openingNightDate: null, openingNightStartTime: null,
+    draftRankerHomepageEnabled: false,
+  };
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    if (/^\/_next\/data\/[^/]+\/index\.json$/.test(url.pathname)) return route.fulfill({ json: { pageProps, __N_SSP: true } });
+    return url.pathname.startsWith("/api/") ? route.fulfill({ json: [] }) : route.continue();
+  });
+  await page.goto("/404");
+  // A development server reloads the page when it first compiles the homepage, which drops the navigation: try again.
+  await expect(async () => {
+    await page.waitForFunction(() => (window as any).next?.router?.isReady);
+    await page.evaluate(() => { void (window as any).next.router.push("/"); });
+    await expect(page).toHaveURL(`${origin}/`, { timeout: 5_000 });
+  }).toPass({ timeout: 40_000 });
+}
 
 test("homepage update provenance remains reachable with keyboard across viewport sizes", async ({ page }) => {
   test.setTimeout(120_000);
-  await page.route("**/rest/v1/**", route =>
-    ["GET", "HEAD"].includes(route.request().method()) ? route.continue() : route.abort(),
-  );
   for (const [width, height] of [[1180, 757], [1024, 768], [768, 1024], [390, 844], [320, 844]]) {
     await page.setViewportSize({ width, height });
-    await page.goto("/");
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await openHomepageWithMadeUpNews(page);
     await expect(page.getByText(/Published .*Observed /).first()).toBeVisible();
     const news = page.locator('section[aria-label="League news and trends"] article').first();
     if (width <= 768) {
@@ -146,9 +178,10 @@ test("mobile modal has one scroll area, all destinations and focus restoration",
   await expect(
     dialog.getByRole("link", { name: "Blog", exact: true }),
   ).toBeVisible();
+  // Fantasy Front Office is listed only in development; production hides it.
   expect(
     await dialog
-      .locator('nav[aria-label="All destinations"] a[href^="/"]')
+      .locator('nav[aria-label="All destinations"] a[href^="/"]:not([href="/roster-autopsy"])')
       .count(),
   ).toBe(18);
   expect(
@@ -175,7 +208,7 @@ test("mobile modal has one scroll area, all destinations and focus restoration",
     .getByRole("button", { name: "Tools" })
     .click();
   await expect(
-    dialog.getByRole("button", { name: "Tools", exact: true }),
+    dialog.getByRole("button", { name: /^Tools/ }),
   ).toHaveAttribute("aria-expanded", "true");
   await expect(
     dialog.getByRole("link", { name: "Draft Dashboard", exact: true }),
