@@ -1432,6 +1432,35 @@ ${JSON.stringify([{ jobid: 106, jobname: "update-yahoo-players", schedule: "40 8
     }
   });
 
+  it.each([
+    { cause: "CANONICAL_SYNC_FORGE_HOLD_LIMIT", status: "unknown", says: "Rosters saved; player sync skipped" },
+    { cause: "CANONICAL_SYNC_FORGE_HOLD_LIMIT", http: 500, status: "failure" },
+    { cause: "CANONICAL_SYNC_FORGE_HOLD_LIMIT", truncated: true, status: "failure" },
+    { cause: "CANONICAL_SYNC_FORGE_HOLD_LIMIT", route: "/api/v1/db/update-teams", status: "failure" },
+    { cause: "partial membership failure CANONICAL_SYNC_FORGE_HOLD_LIMIT", status: "failure" },
+    { cause: "CANONICAL_SYNC_TEAMS_INCOMPLETE", status: "failure", says: "does not prove the rosters were saved" },
+    { cause: "CANONICAL_SYNC_MEMBERSHIP_MISMATCH", status: "failure", says: "does not prove the rosters were saved" },
+    { cause: "canceling statement due to lock timeout", status: "failure", says: "does not say which step stopped" },
+    { cause: "canceling statement due to statement timeout", status: "failure", says: "statement timeout" },
+    { cause: "Roster fetch failed for BOS/20262027: 503", status: "failure", says: "Roster fetch failed" },
+  ])("calls update-players $status after: $cause", async ({ cause, status, says, http = 400, truncated = false, route = "/api/v1/db/update-players" }) => {
+    const jobname = route.endsWith("update-teams") ? "update-teams-job" : "update-players-job";
+    vi.setSystemTime(new Date("2026-12-24T13:00:48Z"));
+    readFileMock.mockResolvedValue("```json\n" + JSON.stringify([
+      { jobid: 6, jobname, schedule: "0 2 * * *", active: true, method: "GET", route: `${route}?dryRun=false` },
+    ]) + "\n```");
+    cronJobReportSelectMock.mockResolvedValue({ data: [], error: null });
+    cronJobAuditSelectMock.mockResolvedValue({ error: null, data: [{ job_name: route, run_time: "2026-12-24T02:00:08Z", rows_affected: null, status: "failure",
+      details: { method: "GET", url: `${route}?dryRun=false`, statusCode: http, responseTruncated: truncated, response: { message: `Failed to update ${cause}`, success: false } } }] });
+    const res = createMockRes();
+    await handler({ method: "GET" } as any, res);
+    const row = cronAuditEmailMock.mock.calls.at(-1)![0].audits.find((job: any) => job.jobName === jobname);
+    expect(row.status).toBe(status);
+    if (says) expect(row.reason).toContain(says);
+    if (status === "failure") expect(row.reason ?? "").not.toContain("Rosters saved");
+    expect(res.body.counts).toMatchObject(status === "failure" ? { auditFailures: 1, auditUnknown: 0 } : { auditFailures: 0, auditUnknown: 1 });
+  });
+
   it("excludes paused sKO predictions while still reporting a missing active sKO stats receipt", async () => {
     vi.setSystemTime(new Date("2026-11-27T13:00:48Z"));
     const markdown = readFileSync("../tasks/TASKS/cron-operations/cron-schedule.md", "utf8");

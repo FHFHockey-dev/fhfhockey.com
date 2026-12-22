@@ -26,6 +26,7 @@ import {
 import { type CronJobTimingRecord } from "lib/cron/timingContract";
 import { buildRecoveryProofs } from "lib/cron/recoveryProofs";
 import { CUT_PREVIEW_NOTE, isCleanSuccessWithCutPreview, ownReceiptNote } from "lib/cron/receiptEvidence";
+import { rosterSyncRefusal } from "lib/cron/rosterSyncReceipt";
 import { readReportSource, reportRowIdentity, formatReportTime, describeSourceError, REPORT_PAGE_SIZE } from "lib/cron/reportSource";
 import { resolveScheduledHttpUrl } from "lib/cron/scheduledHttpUrl";
 import { extractAuditTimingRecord } from "lib/cron/cronReportTiming";
@@ -671,6 +672,8 @@ function classifyIntentionalSkip(row: Pick<AuditRow, "continued" | "status" | "p
 function classifyAuditStatus(row: AuditRow): ReportStatus {
   // Missing provider ownership is a coverage warning, not a complete snapshot.
   if (yahooOwnershipOnlyWarning(row)) return "unknown";
+  // The rosters are proven saved; only the player sync that follows them was skipped.
+  if (row.status === "failure" && rosterSyncRefusal(row.parsed)?.rostersProven) return "unknown";
   // A known failure must survive skipped/partial/malformed response evidence.
   if (row.status === "failure") return row.parsed.statusCode === 410 &&
     isQuarantinedLegacyRoute(row.parsed.routePath) ? "disabled" : "failure";
@@ -1651,6 +1654,7 @@ function buildRunDigestFromAudit(
     reason:
       row.parsed.error ??
       yahooOwnershipOnlyWarning(row) ??
+      rosterSyncRefusal(row.parsed)?.note ??
       row.parsed.responseMessage ??
       row.detailsMessage ??
       null,
@@ -2323,9 +2327,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         (lastRun ? describeCronReturnMessage(lastRun) : null) ??
         null;
 
+      const syncRefusal = lastAudit?.status === "failure" ? rosterSyncRefusal(lastAudit.parsed) : null;
       const why =
         lastStatus === "failure"
           ? (lastAudit?.parsed.error ??
+            syncRefusal?.note ??
             lastAudit?.parsed.responseMessage ??
             lastAudit?.detailsMessage ??
             (lastRun?.returnMessage
@@ -2388,6 +2394,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         notes.push(incompleteYahooWarning);
         missingObservationWarnings.push(incompleteYahooWarning);
       }
+      if (syncRefusal?.rostersProven) notes.push(syncRefusal.note);
       if (catchupDay) {
         notes.push(catchupDay.text);
       } else if (lastStatus === "continued") {
