@@ -1,5 +1,5 @@
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import StreamingItinerary from "./StreamingItinerary";
 import { STREAMING_NO_DROP } from "lib/rosterScheduleOptimizer/streamingChain";
@@ -101,8 +101,13 @@ describe("StreamingItinerary against holding", () => {
     expect(shown(chain(-1, 6, "agp")).disabled).toBe(true);
     expect(screen.getByText("This plan plays 1 fewer active game than holding your roster. To use it, switch the lineup goal to Best projected points.")).toBeTruthy();
   });
-  it("leaves unknown points usable, and keeps a chosen goalie minimum as the stated exception", () => {
-    expect(shown(chain(2, null, "outcome")).disabled).toBe(false);
+  it("won't use a plan that drops someone for unknown points under the points goal, and keeps a chosen goalie minimum as the stated exception", () => {
+    // The same rule as a Best Fit card: unknown is neither a gain nor a loss, so it can't justify a drop.
+    expect(shown(chain(2, null, "outcome")).disabled).toBe(true);
+    expect(screen.getByText("This plan's points aren't known, so it can't be compared with holding your roster.")).toBeTruthy();
+    expect(shown(chain(2, null, "agp")).disabled).toBe(false);
+    const open = chain(2, null, "outcome"), { dropPlayerId: _none, ...step } = open.steps[0];
+    expect(shown({ ...open, steps: [step], legs: [{ ...open.legs[0], step, dropPlayerId: "" }] }).disabled).toBe(false);
     const minimum = { goalieMinimum: { required: 3, baseline: 2, met: false, cover: true } };
     expect(shown(chain(0, -2, "outcome", { evaluation: { objective: "outcome", goalie: { risk: false, projected: 3 } } }), minimum).disabled).toBe(false);
     expect(screen.getByText("It covers your goalie minimum, but projects 2 fewer points than holding your roster.")).toBeTruthy();
@@ -167,6 +172,26 @@ describe("StreamingItinerary after option swaps", () => {
     expect(await screen.findByText("This mix can't be checked against your league rules right now, so it can't be used.")).toBeTruthy();
     expect(use().disabled).toBe(true);
   });
+  it("never lets an earlier swap's answer, or one for a replaced plan, stand for the plan on screen", async () => {
+    const answers: Array<{ steps: any[]; resolve: (value: unknown) => void }> = [];
+    const check = ({ steps }: any) => new Promise<any>(resolve => { answers.push({ steps, resolve }); });
+    const view = render(<StreamingItinerary {...props} dates={days} plan={swapPlan} check={check} />);
+    const pick = (day: string) => fireEvent.click(within(screen.getByRole("list", { name: `Options for ${day}` })).getByRole("button", { name: /^other/ }));
+    const use = () => screen.getByRole("button", { name: "Use this streaming plan" }) as HTMLButtonElement;
+    pick("Mon, Nov 9"); pick("Tue, Nov 10");
+    expect(answers.map(({ steps }) => steps.map(step => step.playerId))).toEqual([["other", "second"], ["other", "other"]]);
+    // The first swap was legal; its late answer must not enable the second.
+    await act(async () => answers[0].resolve(good));
+    expect(use().disabled).toBe(true);
+    expect(screen.getByText("Checking this mix against your league rules…")).toBeTruthy();
+    await act(async () => answers[1].resolve({ ...good, usable: false }));
+    expect(screen.getByText(/^other is in this plan twice/)).toBeTruthy();
+    // A re-plan with the same moves asks again instead of reusing the old answer.
+    view.rerender(<StreamingItinerary {...props} dates={days} plan={{ ...swapPlan }} check={check} />);
+    expect(use().disabled).toBe(true);
+    expect(answers).toHaveLength(3);
+    expect(screen.getByText("Checking this mix against your league rules…")).toBeTruthy();
+  });
   it("refuses a swapped plan it can't check", async () => {
     const { use, swap } = setup();
     expect(use().disabled).toBe(false);
@@ -224,6 +249,13 @@ describe("StreamingItinerary facts", () => {
     expect(onSelect).toHaveBeenCalledWith([legs[0].step]);
     show(chain({ keep: undefined }));
     expect(screen.getByText("There is no legal version of this plan that keeps him.")).toBeTruthy();
+  });
+  it("keeps the warning on the right step when the plan starts with an IR move", () => {
+    const reserve = { id: "ir", type: "reserve", playerId: "hurt", reservePosition: "IR", at: "2026-11-09T12:00:00Z", effectiveAt: "2026-11-09T12:00:00Z", conditional: false, dependsOn: [] };
+    show(chain({ steps: [reserve, ...legs.map(row => row.step)], before: { 0: [reserve] } }));
+    expect(screen.getByText("Move hurt to IR first")).toBeTruthy();
+    expect(screen.getByRole("note", { name: "Before you drop hale" }).closest("li")!.textContent).toContain("ADD gill · DROP hale");
+    expect(lines()).toContain("Drop drew: facts for drew");
   });
   it("never reads unknown ownership as 0%, and keeps the roster's own drop facts", () => {
     const base = chain();

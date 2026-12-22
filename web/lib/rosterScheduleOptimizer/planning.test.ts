@@ -2628,11 +2628,13 @@ describe("distinct drop alternatives in the planner (VORP S1)", () => {
   it("shows the best plan of other drops beside the window winner without moving it", () => {
     const result = planRoster(single(), intent, { maxSteps: 1 });
     expect(result.alternatives[0].steps).toEqual([]);
-    expect(drops(result.alternatives[1])).toBe("r3");
-    expect(net(result, 1)).toBe(oracle(["r3"], ["f1"]));
-    // Pure score order would list four r3 drops (19, 18, 17, 16); two places now go to the best r2 and r1 plans.
-    expect(result.alternatives.slice(1).map(drops)).toEqual(["r3", "r3", "r2", "r1"]);
-    expect(result.alternatives.slice(1).map((_, index) => net(result, index + 1))).toEqual([19, 18, 12, 11]);
+    // The Suggested plan leads (TJ #309): the streaming search uses every add, past this window's one step.
+    expect(result.alternatives[1].steps).toEqual(result.streaming!.chains[0].steps);
+    expect(drops(result.alternatives[1])).toBe("r2|r3");
+    // Pure score order would then list r3 drops only (19, 18, 17); two places go to the best r2 and r1 plans.
+    expect(result.alternatives.slice(2).map(drops)).toEqual(["r3", "r2", "r1"]);
+    expect(result.alternatives.slice(2).map((_, index) => net(result, index + 2))).toEqual([19, 12, 11]);
+    expect(net(result, 2)).toBe(oracle(["r3"], ["f1"]));
     expect(net(result, 3)).toBe(Math.max(...["f1", "f2", "f3", "f4"].map(id => oracle(["r2"], [id]))));
     expect(net(result, 4)).toBe(Math.max(...["f1", "f2", "f3", "f4"].map(id => oracle(["r1"], [id]))));
     const primaryOnly = planRoster(single(), { ...intent, alternativeCount: 2 } as unknown as PlanIntent, { maxSteps: 1 });

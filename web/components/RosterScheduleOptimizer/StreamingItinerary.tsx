@@ -32,7 +32,7 @@ const firstDrops = (chain: StreamingChain) => chain.legs.filter(leg => !leg.step
 const winsOf = (chain: StreamingChain) => (chain as Partial<StreamingAlternative>).wins ?? [];
 const goalsOf = (chain: StreamingChain) => winsOf(chain).map(goal => goal === "games" ? "most starts" : "best points").join(", ");
 const bestFor = (chain: StreamingChain) => winsOf(chain).map(goal => goal === "games" ? "starts" : "points").join(" and ");
-const chainName = (chain: StreamingChain) => `${chain.spots === 1 ? "one-spot" : "two-spot"} plan (${signed(chain.netGames)} AGP)`;
+const chainName = (chain: StreamingChain) => `${["one", "two", "three", "four"][chain.spots - 1] ?? chain.spots}-spot plan (${signed(chain.netGames)} AGP)`;
 const goalOf = (chain: StreamingChain): LineupGoal => chain.evaluation.objective === "outcome" ? "points" : "games";
 const losesToHold = (chain: StreamingChain, net = { games: chain.netGames, points: chain.netPoints }) => againstHold(goalOf(chain), net.games, net.points) === "worse";
 /** Why a plan that loses to holding on the lineup goal can't be used (TJ #308), and the goal it would serve. */
@@ -150,7 +150,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   const problem = !swapped ? null : checking ? "Checking this mix against your league rules…" : swapProblem(checked, swapped, nameOf);
   const total = swapped && checked ? { games: checked.netGames, points: checked.netPoints } : { games: chain.netGames, points: chain.netPoints };
   // Facts come from the same evaluation as the totals (TJ #309): the swapped plan's once it is checked, else the chain's.
-  const detail: StreamingChainDetail = swapped ? checked ?? {} : chain, { facts } = detail, steps = swapped ?? chain.steps;
+  const detail: StreamingChainDetail = swapped ? checked ?? {} : chain, { facts } = detail;
   const sum = (values: Array<number | null>) => values.every(value => value !== null) ? values.reduce<number>((total, value) => total + value!, 0) : null;
   /** The plan's net against holding up to the next move, so the last row reads the plan's own total. Shown only when the
    * days add up to that total; points also need every differing game priced. */
@@ -168,7 +168,10 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   // manager chose to cover, and only this chain meets, is the one stated exception.
   const loss = !problem && losesToHold(chain, total) ? lossText(goalOf(chain), total) : null;
   const coversMinimum = Boolean(plan.goalieMinimum?.cover && !plan.goalieMinimum.met && (swapped ? checked?.meetsGoalieMinimum : meets(chain)));
-  const blocked = selectDisabled ?? problem ?? (loss && !coversMinimum
+  // As on a Best Fit card: under the points goal, unknown points can't justify dropping someone from the roster.
+  const unpriced = goalOf(chain) === "points" && total.points === null && firstDrops(chain).length > 0
+    ? "This plan's points aren't known, so it can't be compared with holding your roster." : null;
+  const blocked = selectDisabled ?? problem ?? unpriced ?? (loss && !coversMinimum
     ? `This plan ${loss.loss} than holding your roster.${loss.other ? ` To use it, switch the lineup goal to ${loss.other}.` : ""}` : null);
   const legOn = (spot: number, date: string): { leg: StreamingLeg; index: number } | null => {
     const index = chain.legs.findIndex(leg => leg.spot === spot && leg.startDate <= date && date <= leg.endDate);
@@ -180,7 +183,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   return section(<>
     {chains.length > 1 && <div className={styles.spots} role="group" aria-label="Stream spots">{chains.map((option, index) =>
       <button key={index} aria-pressed={state.chain === index} onClick={() => update({ chain: index, overrides: {} })}>
-        {index >= plan.chains.length ? `Alternative${goalsOf(option) ? ` · ${goalsOf(option)}` : ""} · ${firstDrops(option).length ? `drop ${firstDrops(option).map(nameOf).join(" + ")}` : "no drop"}` : option.spots === 1 ? "One spot" : "Two spots"} · {signed(option.netGames)} AGP{index >= plan.chains.length && winsOf(option).includes("points") ? ` · ${signed(option.netPoints)} FPts` : ""}{plan.goalieMinimum ? ` · ${meets(option) ? "meets" : "misses"} G min` : ""}{index === 0 ? " · suggested" : ""}{losesToHold(option) ? " · loses to holding" : ""}</button>)}</div>}
+        {index >= plan.chains.length ? `Alternative${goalsOf(option) ? ` · ${goalsOf(option)}` : ""} · ${firstDrops(option).length ? `drop ${firstDrops(option).map(nameOf).join(" + ")}` : "no drop"}` : `${["One", "Two", "Three", "Four"][option.spots - 1] ?? option.spots} spot${(option.spots as number) === 1 ? "" : "s"}`} · {signed(option.netGames)} AGP{index >= plan.chains.length && winsOf(option).includes("points") ? ` · ${signed(option.netPoints)} FPts` : ""}{plan.goalieMinimum ? ` · ${meets(option) ? "meets" : "misses"} G min` : ""}{index === 0 ? " · suggested" : ""}{losesToHold(option) ? " · loses to holding" : ""}</button>)}</div>}
     {alternative && <p className={styles.note}>{sameFirstDrop(chain) ? "Alternative with the same first drop and more projected points, not the suggested plan."
       : `Alternative with a different first drop, not the suggested plan.${bestFor(chain) ? ` Of the other first drops, it is the best for ${bestFor(chain)}.` : ""}`} Its totals are its own checked plan.</p>}
     {tradeoffs.map(({ index, text }) => <p key={index} className={styles.tradeoff}>{state.chain === index ? <>This plan {text}, compared with the suggested plan.</>
@@ -200,8 +203,10 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
         const { leg, index } = found, playerId = playerFor(index);
         if (leg.startDate !== date) return <p key={spot} className={styles.hold}>{label}HOLD {describe(playerId)} · {facts?.days.find(day => day.date === date)?.benched.includes(playerId) ? "sits: no open slot" : gameDates(index).includes(date) ? "plays" : "no game"}</p>;
         const prior = chain.legs.slice(0, index).filter(item => item.spot === spot).at(-1), drop = prior ? playerFor(chain.legs.indexOf(prior)) : leg.dropPlayerId;
-        const adds = addNumber.get(index)!, soFar = running(leg.startDate), stepId = steps[index].id, lost = facts?.drops[stepId], keep = detail.keep?.[stepId];
+        const adds = addNumber.get(index)!, soFar = running(leg.startDate), stepId = swapped ? swapped[index].id : leg.step.id, lost = facts?.drops[stepId], keep = detail.keep?.[stepId];
+        const first = (chain as StreamingChainDetail).before?.[index] ?? [];
         return <div key={spot} className={styles.add}>
+          {first.map(step => <p key={step.id}>Move {nameOf(step.playerId)} to {step.reservePosition} first</p>)}
           <p><span className={styles.verb}>{label}ADD</span> {describe(playerId)} · {drop ? `DROP ${describe(drop)}` : "open roster spot, nobody dropped"}{leg.actionDate !== leg.startDate ? ` · claim ${dateLabel(leg.actionDate)}` : ""}{optionFor(index)?.waiverClearsOn ? ` · waiver claim, clears ${dateLabel(optionFor(index)!.waiverClearsOn!)}` : ""}</p>
           <small>{noAddLimit ? `${adds} adds` : `${adds}/${chain.addsAvailable} adds`} · {number(optionFor(index)?.points ?? leg.points)} proj FPts over {legGames(index)} game{legGames(index) === 1 ? "" : "s"}{soFar ? ` · ${soFar}` : ""}{optionFor(index)?.waiverClearsOn ? " · the claim may fail" : leg.step.conditional ? " · recheck availability" : ""}</small>
           {drop && (lost?.addedHere
@@ -225,7 +230,8 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
     </li>)}</ol>
     {blocked && <div className={styles.gate}><small id="rso-streaming-reason" role="status">{blocked}</small>{selectDisabled && confirm}</div>}
     <button className={styles.use} disabled={Boolean(blocked)} aria-describedby={blocked ? "rso-streaming-reason" : undefined}
-      onClick={() => onSelect(swapped ?? streamingChainSteps(chain))}>Use this streaming plan</button>
+      onClick={() => onSelect(swapped ?? chain.steps)}>Use this streaming plan</button>
+    {plan.bestFound && <p className={styles.note}>Best plan found. Not every possible sequence was checked.</p>}
     <p className={styles.note}>Ranked for each goal on projections only: projected fantasy points over the games each player would start, or active games added for most starts. Last-10 form is shown for reference and never ranks.</p>
   </>);
 }

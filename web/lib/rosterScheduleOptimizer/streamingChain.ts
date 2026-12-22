@@ -39,13 +39,17 @@ export type StreamingInputs = {
 export type StreamingGoal = "games" | "points";
 /** A certified chain with its day-by-day facts (read back from the evaluation) and, for each widely rostered player it adds
  * and later drops, the plan that keeps him (TJ #311). Kept here because `planningTypes.ts` is in the FORGE closure. */
-export type StreamingChainDetail = { facts?: PlanFacts; keep?: Record<string, KeepOption> };
+export type StreamingChainDetail = { facts?: PlanFacts; keep?: Record<string, KeepOption>;
+  /** Reserve moves a leg needs first (leg index → steps), when the plan search found the suggested plan. */
+  before?: Record<number, PlanStep[]> };
 export type StreamingAlternative = StreamingChain & StreamingChainDetail & { wins: StreamingGoal[] };
 /** With the best certified chain for each initial drop the offered chains don't start with (VORP S1, best first by the
  * chain objective, at most ALTERNATIVE_DROPS), plus the best such chain by the other goal when no kept alternative starts
  * with its drop (VORP S4). `wins` names the goal(s) each is best for. Alternatives are never recommended; their totals are
  * their own certified ones. `alternativesTruncated` counts the different-drop sets not shown. */
-export type StreamingPlanWithAlternatives = StreamingPlan & { alternatives?: StreamingAlternative[]; alternativesTruncated?: number };
+export type StreamingPlanWithAlternatives = StreamingPlan & { alternatives?: StreamingAlternative[]; alternativesTruncated?: number;
+  /** The search didn't cover every option, so the suggestion is the best found (blueprint, step 5). */
+  bestFound?: boolean };
 type Elig = ReturnType<typeof normalizeEligibility> & { key: string };
 /** `points`: projected FPts (see above); `starts`: expected goalie starts the streamers add, net of the drop's. */
 type Value = { games: number; points: number; known: boolean; adds: number; starts: number };
@@ -559,6 +563,29 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   if (!priorityWaivers && snapshot.players.some(player => !owned.has(player.id) && isWaiver(player)))
     plan.limitations.push("Waiver claims are chained only in priority-waiver leagues; this league's waiver policy is a budget or unverified.");
   return plan;
+}
+
+/** A legal plan from the planner's own search, laid out as a chain (TJ #309): each add that drops an earlier add continues
+ * that player's spot, every other add opens one. Its steps, evaluation and totals are the plan's own. */
+export function chainFromPlan(snapshot: PlanningSnapshot, baseline: PlanEvaluation, evaluation: PlanEvaluation, addsAvailable: number,
+  points: (playerId: string, gameId: string) => number | null, evaluate: (steps: PlanStep[]) => PlanEvaluation): StreamingChain & StreamingChainDetail {
+  const day = planningDay, { steps } = evaluation;
+  const adds = steps.filter(step => step.type === "add"), spotOf = new Map<string, number>(), before: Record<number, PlanStep[]> = {};
+  let spots = 0;
+  const legs = adds.map((step, index): StreamingLeg => {
+    const spot = step.dropPlayerId !== undefined && spotOf.has(step.dropPlayerId) ? spotOf.get(step.dropPlayerId)! : spots++;
+    spotOf.set(step.playerId, spot);
+    const needed = steps.filter(other => other.type !== "add" && step.dependsOn.includes(other.id));
+    if (needed.length) before[index] = needed;
+    const next = adds.slice(index + 1).find(other => other.dropPlayerId === step.playerId);
+    const startDate = day(step.effectiveAt), endDate = next ? addDays(day(next.effectiveAt), -1) : snapshot.context.endDate;
+    const rows = evaluation.assignments.filter(row => row.playerId === step.playerId), values = rows.map(row => points(step.playerId, row.gameId));
+    const own = { playerId: step.playerId, games: rows.length, gameDates: rows.map(row => row.date).sort(), points: values.every(value => value !== null) ? values.reduce<number>((sum, value) => sum + value!, 0) : null };
+    return { spot, step, actionDate: day(step.at), startDate, endDate: endDate < startDate ? startDate : endDate, dropPlayerId: step.dropPlayerId ?? OPEN_SPOT, ...own, options: [{ ...own, recentPointsPerGame: null, recentGames: null }] };
+  });
+  const net = (plan: PlanEvaluation) => ({ usable: plan.legal && plan.budgetVerified, netGames: plan.activeGames - baseline.activeGames, netPoints: comparablePointsDelta(plan, baseline) });
+  const facts = planFacts(snapshot, baseline, evaluation, steps, points), keep = keepOptions(steps, facts, tried => net(evaluate(tried))), { netGames, netPoints } = net(evaluation);
+  return { spots: spots as 1 | 2, legs, steps, evaluation, netGames, netPoints, addsUsed: adds.length, addsAvailable, facts, ...(Object.keys(keep).length ? { keep } : {}), ...(Object.keys(before).length ? { before } : {}) };
 }
 
 /** The chain's steps with some legs swapped to another ranked option (leg index → player id). Timing is unchanged:

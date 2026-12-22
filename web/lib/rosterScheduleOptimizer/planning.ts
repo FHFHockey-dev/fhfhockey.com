@@ -11,7 +11,7 @@ import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, type BenchEvaluationBudget } from "./benchDecisions";
 import { againstHold, comparablePointsDelta, ratioCategoriesWorse } from "./pointsComparison";
 import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds } from "./retention";
-import { buildStreamingChains } from "./streamingChain";
+import { buildStreamingChains, chainFromPlan, type StreamingPlanWithAlternatives } from "./streamingChain";
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
 import type { ContributionPlanningSnapshot, ForecastExclusionReason, ForecastOpportunityExclusion, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningGame, PlanningObjective, PlanningPlayer, PlanningResult, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
 
@@ -1839,6 +1839,49 @@ export function planRoster(snapshot: PlanningSnapshot, intent: PlanIntent, optio
   const supported = all.filter(state => state.steps.length && offered(state));
   const retained = categoryMode ? supported.filter(candidate => !supported.some(other => other.evaluation.objective === candidate.evaluation.objective
     && compareCategoryEvaluations(snapshot, other.evaluation, candidate.evaluation, coverageTarget) === "better")) : supported;
+  // The streaming chain is its own deterministic pass over every available player, not bounded by the search above.
+  const streamingPool = new Set([...relevantPlayerIds, ...sourceSnapshot.players
+    .filter(player => ["free_agent", "manager_available", "waivers"].includes(player.availability)).map(player => player.id)]);
+  const streamingPoints = forecastPointsReader(resolvePlanningContributions(sourceSnapshot, { playerIds: streamingPool, consumer: "rso", usePolicy: currentRsoUsePolicy() }));
+  const evaluateStreaming = (steps: PlanStep[]) => evaluatePlan(sourceSnapshot, intent, objective, steps, false);
+  const streaming: StreamingPlanWithAlternatives = timeBudgetMs !== Infinity && Date.now() - start >= timeBudgetMs
+    ? { policyVersion: "rso-stream-v1", recommended: null, chains: [], limitations: ["Search time limit reached before streaming chains were built."] }
+    : buildStreamingChains({ snapshot: sourceSnapshot, intent, baseline, dropOrder, dueNow: latestEquivalentActionAt(sourceSnapshot),
+      deadline: start + timeBudgetMs, evaluate: evaluateStreaming, points: streamingPoints });
+  // One full-week answer (TJ #309): the strongest legal plan on the goal is the Suggested plan, whichever search found it,
+  // and it leads the plan alternatives. Holding wins ties. Category plans keep their own partial order.
+  const moves = (steps: PlanStep[]) => steps.map(step => `${step.type}:${step.playerId}:${step.dropPlayerId ?? ""}:${step.reservePosition ?? ""}:${planningDay(step.effectiveAt)}`).sort().join("|");
+  let suggested: PlanEvaluation | null = streaming.chains[0]?.evaluation ?? null;
+  if (!categoryMode) {
+    const goal = baseline.objective === "outcome" ? "points" as const : "games" as const;
+    const chainState = suggested && { steps: suggested.steps, evaluation: suggested };
+    const contenders = [...(chainState ? [chainState] : []), ...supported.filter(({ evaluation }) => evaluation.objective === objective && evaluation.steps.some(step => step.type === "add")
+      && againstHold(goal, evaluation.activeGames - baseline.activeGames, comparablePointsDelta(evaluation, baseline)) === "better")];
+    orderStates(contenders, objective);
+    // An exact tie goes to fewer adds, then fewer players dropped from the roster, then the less-rostered drop when both
+    // are known; beyond that the chain stays, since it carries each day's options.
+    const onRoster = new Set(sourceSnapshot.roster.map(entry => entry.playerId));
+    const cost = (state: State) => [state.steps.filter(step => step.type === "add").length, state.steps.filter(step => onRoster.has(step.dropPlayerId ?? (step.type === "drop" ? step.playerId : ""))).length];
+    const winsTie = (state: State, chain: State) => {
+      const [left, right] = [cost(state), cost(chain)], share = droppedOwnership(state.steps, playersById), chainShare = droppedOwnership(chain.steps, playersById);
+      return left[0] !== right[0] ? left[0] < right[0] : left[1] !== right[1] ? left[1] < right[1] : share !== null && chainShare !== null && share < chainShare;
+    };
+    const top = contenders[0], margin = top && chainState ? compareEvaluations(top.evaluation, chainState.evaluation, intent, objective, coverageTarget, false, noMoveOutcome) : -1;
+    const strongest = top && top !== chainState && (margin < 0 || margin === 0 && winsTie(top, chainState!)) ? top.evaluation : null;
+    if (strongest) {
+      const perAdd = sourceSnapshot.rules.acquisitionCost ?? 1, asOf = time(sourceSnapshot.context.asOf);
+      const left = sourceSnapshot.rules.periods.find(period => time(period.start) <= asOf && asOf < time(period.end))?.remaining;
+      const chain = chainFromPlan(sourceSnapshot, baseline, strongest, streaming.chains[0]?.addsAvailable ?? Math.max(strongest.steps.filter(step => step.type === "add").length, Math.floor((left ?? 0) / perAdd)),
+        streamingPoints, evaluateStreaming);
+      streaming.chains.unshift(chain);
+      streaming.recommended = chain.spots;
+      suggested = strongest;
+    }
+  }
+  // An alternative must also pass the planner's own evidence gate; a chain that doesn't stays in the itinerary only.
+  const lead = suggested && !categoryMode && offered({ steps: suggested.steps, evaluation: suggested }) ? suggested : null;
+  // The Suggested plan takes a place of its own when the search below doesn't already list it.
+  const leads = lead && !supported.some(state => state.evaluation.objective === lead.objective && moves(state.steps) === moves(lead.steps)) ? 1 : 0;
   // The best plan leads as before. Up to DISTINCT_DROP_SLOTS of the remaining places go first to the best plan of each
   // dropped-player set not yet shown (including reserve-pass plans, never above the best plan); the rest keep score order.
   const extended = retained.length ? reserveAll.filter(offered) : [];
@@ -1846,11 +1889,11 @@ export function planRoster(snapshot: PlanningSnapshot, intent: PlanIntent, optio
     && compareCategoryEvaluations(snapshot, other.evaluation, candidate.evaluation, coverageTarget) === "better")));
   const rest = [...retained.slice(1), ...extended];
   orderStates(rest, objective);
-  const places = Math.max(0, intent.alternativeCount - 2), shown = new Set<State>(retained.slice(0, 1)), shownDrops = new Set([...shown].map(droppedKey));
+  const places = Math.max(0, intent.alternativeCount - 2 - leads), shown = new Set<State>(retained.slice(0, 1)), shownDrops = new Set([...shown].map(droppedKey));
   for (const state of rest) if (shown.size && shown.size - 1 < Math.min(places, DISTINCT_DROP_SLOTS) && !shownDrops.has(droppedKey(state))) {
     shown.add(state); shownDrops.add(droppedKey(state));
   }
-  for (const state of retained) if (shown.size < intent.alternativeCount - 1) shown.add(state);
+  for (const state of retained) if (shown.size < intent.alternativeCount - 1 - leads) shown.add(state);
   const listed = [...retained.slice(0, 1), ...rest.filter(state => shown.has(state))];
   // Decision 51: say which ratio categories a category tradeoff worsens; it is a choice for the manager, not a ranking.
   const labelled = (evaluation: PlanEvaluation) => {
@@ -1858,7 +1901,8 @@ export function planRoster(snapshot: PlanningSnapshot, intent: PlanIntent, optio
     return worse.length ? { ...evaluation, limitations: [...evaluation.limitations,
       `Tradeoff: more starts with a worse or unknown ${worse.join(", ")} than holding; shown as a choice, not ranked above plans that keep every ratio.`] } : evaluation;
   };
-  const alternatives = [baseline, ...listed.map(state => labelled(state.evaluation))].slice(0, intent.alternativeCount);
+  const rowsAfterHold = listed.map(state => labelled(state.evaluation)).filter(evaluation => !lead || evaluation.objective !== lead.objective || moves(evaluation.steps) !== moves(lead.steps));
+  const alternatives = [baseline, ...(lead ? [labelled(lead)] : []), ...rowsAfterHold].slice(0, intent.alternativeCount);
   const categoryLineupBounded = categoryMode && [noMoveAgp, noMoveOutcome, selected, ...alternatives]
     .some(plan => plan.limitations.some(text => text.startsWith("Category lineup analysis is bounded and incomplete")));
   // Only returned plans receive bench evidence. Counterfactuals never recursively
@@ -1869,7 +1913,7 @@ export function planRoster(snapshot: PlanningSnapshot, intent: PlanIntent, optio
     if (!explained.has(key)) {
       const needsEvidence = evaluation.objective === "outcome" && evaluation.recommendation?.eligible
         && evaluation.recommendation.exclusions?.some(row => !["locked_bench", "locked_capacity", "weekly_lock", "ineligible"].includes(row.reason));
-      explained.set(key, !needsEvidence ? evaluation : reserveBenchEvaluation(benchBudget)
+      explained.set(key, !needsEvidence ? evaluation : evaluation === lead && !listed.some(state => state.evaluation === lead) ? deferBenchDecisions(evaluation) : reserveBenchEvaluation(benchBudget)
         ? evaluatePlan(snapshot, intent, evaluation.objective, evaluation.steps, true, benchBudget)
         : deferBenchDecisions(evaluation));
     }
@@ -1892,18 +1936,11 @@ export function planRoster(snapshot: PlanningSnapshot, intent: PlanIntent, optio
       reasons: [...evaluation.recommendation.reasons, ...reasons] }, limitations: [...evaluation.limitations, ...reasons] };
   });
   const continuationsExplained = noClaimContinuations.map(row => ({ ...row, evaluation: explain(row.evaluation) }));
-  // The streaming chain is its own deterministic pass over every available player, not bounded by the search above.
-  const streamingPool = new Set([...relevantPlayerIds, ...sourceSnapshot.players
-    .filter(player => ["free_agent", "manager_available", "waivers"].includes(player.availability)).map(player => player.id)]);
-  const streaming = timeBudgetMs !== Infinity && Date.now() - start >= timeBudgetMs
-    ? { policyVersion: "rso-stream-v1" as const, recommended: null, chains: [], limitations: ["Search time limit reached before streaming chains were built."] }
-    : buildStreamingChains({ snapshot: sourceSnapshot, intent, baseline, dropOrder, dueNow: latestEquivalentActionAt(sourceSnapshot),
-      deadline: start + timeBudgetMs, evaluate: steps => evaluatePlan(sourceSnapshot, intent, objective, steps, false),
-      points: forecastPointsReader(resolvePlanningContributions(sourceSnapshot, { playerIds: streamingPool, consumer: "rso", usePolicy: currentRsoUsePolicy() })) });
   const benchComplete = !benchBudget.workQuotaReached && !benchBudget.timeLimitReached;
   if (!benchComplete) limitations.add(benchBudget.timeLimitReached
     ? "Bench explanations reached the response time limit; unchecked scoring decisions remain unresolved."
     : "Bench explanations reached their work quota; unchecked scoring decisions remain unresolved.");
+  if (!complete || phasePruned || !coverageComplete || beamPruned || depthPruned) streaming.bestFound = true;
   return { streaming, snapshotId: snapshot.id, intentRevision: intent.revision, baseline: baselineExplained,
     noMoveAgp: noMoveAgpExplained, noMoveOutcome: noMoveOutcomeExplained, selected: selectedExplained,
     alternatives: alternativesExplained, noClaimContinuations: continuationsExplained, scheduleFits: fitResult.fits,
