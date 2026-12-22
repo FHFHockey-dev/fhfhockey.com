@@ -2,6 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import moment from "moment";
 
 import Fetch from "lib/cors-fetch";
+import {
+  applyLiveScores,
+  isLiveRefreshDue,
+  nextLiveCheckAt
+} from "lib/homepageLiveScores";
 
 type UseHomepageGamesArgs = {
   initialGames: any[];
@@ -11,6 +16,10 @@ type UseHomepageGamesArgs = {
 };
 
 type Slate = { date: string; games: any[]; updatedAt: string };
+
+const LIVE_REQUEST_TIMEOUT_MS = 10_000;
+// setTimeout misfires past 24.8 days, so a far-off start is waited for in steps.
+const MAX_TIMER_MS = 6 * 60 * 60_000;
 
 export function useHomepageGames({
   initialGames,
@@ -32,8 +41,19 @@ export function useHomepageGames({
   );
   const slateRef = useRef(slate);
   const [loading, setLoading] = useState(false);
-  const [failure, setFailure] = useState<{ date: string; message: string } | null>(null);
+  const [failure, setFailure] = useState<{ date: string; message: string; live?: boolean } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [visible, setVisible] = useState(true);
+  // The last finished request for a date's games; the next live check is timed from it.
+  const [lastAttempt, setLastAttempt] = useState<{ date: string; at: number; failures: number } | null>(null);
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    const update = () => setVisible(document.visibilityState !== "hidden");
+    update();
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -52,6 +72,7 @@ export function useHomepageGames({
     };
 
     const fetchGamesForDate = async () => {
+      busyRef.current = true;
       try {
         setLoading(!hasGamesForDate());
         const res = await fetch(`/api/v1/games?date=${currentDate}`);
@@ -211,7 +232,11 @@ export function useHomepageGames({
           error instanceof Error ? error.message : "Unable to refresh the slate."
         );
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          busyRef.current = false;
+          setLoading(false);
+          setLastAttempt({ date: currentDate, at: Date.now(), failures: 0 });
+        }
       }
     };
 
@@ -221,6 +246,62 @@ export function useHomepageGames({
       cancelled = true;
     };
   }, [currentDate, attempt]);
+
+  // Scores only, while the tab is visible and a shown game is live or due to start.
+  useEffect(() => {
+    const held = slateRef.current;
+    if (!visible || lastAttempt?.date !== currentDate || held?.date !== currentDate) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    let asking = false;
+
+    const refresh = async () => {
+      asking = busyRef.current = true;
+      const timeout = window.setTimeout(() => controller.abort("timeout"), LIVE_REQUEST_TIMEOUT_MS);
+      let next: Slate | null = null;
+      try {
+        const res = await fetch(`/api/v1/homepage/live-scores?date=${currentDate}`, { signal: controller.signal });
+        const body = res.ok ? await res.json() : null;
+        const games =
+          Array.isArray(body?.games) && Number.isFinite(Date.parse(body.updatedAt))
+            ? applyLiveScores(held.games, body.games, body.updatedAt)
+            : null;
+        if (games) next = { date: currentDate, games, updatedAt: body.updatedAt };
+      } catch {
+        // Reported below as a refresh that failed.
+      }
+      window.clearTimeout(timeout);
+      if (controller.signal.aborted && controller.signal.reason !== "timeout") return;
+      asking = busyRef.current = false;
+      if (next) {
+        slateRef.current = next;
+        setSlate(next);
+        setFailure(null);
+      } else {
+        setFailure({ date: currentDate, message: "Unable to refresh the scores.", live: true });
+      }
+      setLastAttempt({ date: currentDate, at: Date.now(), failures: next ? 0 : lastAttempt.failures + 1 });
+    };
+
+    const wait = () => {
+      // The full list is loading; it sets the next check when it finishes.
+      if (busyRef.current) return;
+      const now = Date.now();
+      const at = isLiveRefreshDue(held.games, lastAttempt.at, now)
+        ? now
+        : nextLiveCheckAt(held.games, lastAttempt.at, lastAttempt.failures);
+      if (at === null) return;
+      if (at <= now) void refresh();
+      else timer = window.setTimeout(wait, Math.min(at - now, MAX_TIMER_MS));
+    };
+    wait();
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort("left");
+      if (asking) busyRef.current = false;
+    };
+  }, [currentDate, lastAttempt, visible]);
 
   // Read on every render: a page left open past midnight must not call yesterday "Today's".
   const today = moment();
@@ -252,7 +333,12 @@ export function useHomepageGames({
     /** Set only when there is nothing to show; otherwise the kept slate is notUpdated. */
     error: failed && games.length === 0 ? failure!.message : null,
     notUpdated: failed && games.length > 0,
-    retry: () => setAttempt((value) => value + 1),
+    retry: () => {
+      if (busyRef.current) return;
+      // An attempt "at 0" is overdue, so the scores are asked for at once.
+      if (failure?.live) setLastAttempt({ date: currentDate, at: 0, failures: 0 });
+      else setAttempt((value) => value + 1);
+    },
     lastUpdatedAt: failed && games.length === 0 ? null : shown?.updatedAt ?? null
   };
 }

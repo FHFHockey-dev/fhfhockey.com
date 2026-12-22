@@ -1,0 +1,74 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { Fetch } = vi.hoisted(() => ({ Fetch: vi.fn() }));
+vi.mock("lib/cors-fetch", () => ({ default: Fetch }));
+
+import handler from "../../../../../pages/api/v1/homepage/live-scores";
+
+const live = {
+  id: 1, gameState: "LIVE", gameScheduleState: "OK", startTimeUTC: "2026-12-22T00:00:00Z",
+  clock: { timeRemaining: "08:15", inIntermission: false }, periodDescriptor: { number: 2, periodType: "REG" },
+  homeTeam: { score: 2, sog: 14 }, awayTeam: { score: 1, sog: 9 },
+};
+const call = async (query: Record<string, unknown> = { date: "2026-12-21" }, method = "GET") => {
+  const res: any = { headers: {} as Record<string, string>, statusCode: 0, body: undefined };
+  res.setHeader = (name: string, value: string) => { res.headers[name] = value; };
+  res.status = (code: number) => { res.statusCode = code; return res; };
+  res.json = (body: unknown) => { res.body = body; return res; };
+  await handler({ method, query } as any, res);
+  return res;
+};
+
+describe("GET /api/v1/homepage/live-scores", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date("2026-12-22T01:00:00Z"), toFake: ["Date"] });
+    Fetch.mockReset();
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("answers a whole slate from one NHL call, stamped when that call began, cached for a minute", async () => {
+    Fetch.mockImplementation(async () => {
+      vi.setSystemTime(new Date("2026-12-22T01:00:07Z"));
+      return { ok: true, json: async () => ({ games: [live, { ...live, id: 2 }] }) };
+    });
+    const res = await call();
+    expect(Fetch).toHaveBeenCalledTimes(1);
+    expect(Fetch.mock.calls[0][0]).toBe("https://api-web.nhle.com/v1/score/2026-12-21");
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["Cache-Control"]).toBe("public, max-age=0, s-maxage=60");
+    expect(res.body.updatedAt).toBe("2026-12-22T01:00:00.000Z");
+    expect(res.body.games.map(({ id }: { id: number }) => id)).toEqual([1, 2]);
+  });
+
+  it.each([
+    ["an NHL error", async () => ({ ok: false, status: 503 })],
+    ["a network failure or timeout", async () => { throw new Error("timeout"); }],
+    ["a body without a games list", async () => ({ ok: true, json: async () => ({}) })],
+  ])("never caches %s", async (_, answer) => {
+    Fetch.mockImplementation(answer);
+    const res = await call();
+    expect(res.statusCode).toBe(502);
+    expect(res.headers["Cache-Control"]).toBe("no-store");
+  });
+
+  it("does not cache an empty list", async () => {
+    Fetch.mockResolvedValue({ ok: true, json: async () => ({ games: [] }) });
+    const res = await call();
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["Cache-Control"]).toBe("no-store");
+  });
+
+  it.each([{}, { date: "now" }, { date: "2026-13-40" }, { date: ["2026-12-21", "2026-12-22"] }])(
+    "refuses %j without calling the NHL", async (query) => {
+      const res = await call(query);
+      expect(res.statusCode).toBe(400);
+      expect(res.headers["Cache-Control"]).toBe("no-store");
+      expect(Fetch).not.toHaveBeenCalled();
+    });
+
+  it("refuses other methods", async () => {
+    expect((await call({ date: "2026-12-21" }, "POST")).statusCode).toBe(405);
+    expect(Fetch).not.toHaveBeenCalled();
+  });
+});
