@@ -2770,3 +2770,16 @@ for (const [width, height] of [[1440, 900], [375, 812]] as const) {
     expect((await saved()).intent).toEqual(before.intent);
   });
 }
+
+test("My Roster shows a 16-letter name whole from 1280px, and Best Fit's goal toggle stays inside its panel", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installCompactFixture(page, 20);
+  const name = page.getByRole("button", { name: /^Compact Surname1\b/ }).first().getByText("Compact Surname1", { exact: true });
+  await expect(name).toBeVisible();
+  for (const width of [1280, 1366, 1414, 1440, 1680, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => name.evaluate(el => el.scrollWidth <= el.clientWidth), `name at ${width}px`).toBe(true);
+    const toggle = page.getByRole("button", { name: "By more starts" }).locator("xpath=..");
+    expect(await toggle.evaluate(el => el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right), `toggle at ${width}px`).toBe(true);
+  }
+});

@@ -1767,3 +1767,14 @@ details.alternative .candidateRow button { width: auto; }
   .itineraryPanel .panelHead .viewSwitch { grid-area: 1 / 4 / 3 / 5; align-self: center; }
   .itineraryPanel .panelHead > .planFromNote { grid-column: 1 / -1; }
 }
+
+// Roster names keep the width they had before the page was centred: the number columns fit their headings, the gaps
+// close, the team logo is 20px, and the roster takes 28px from Best Fit, whose goal toggle still fits. Text and tap
+// targets keep their size, and the week keeps its share of the row.
+@media (min-width: 1101px) {
+  .rosterColumns, .rosterRow[data-dense-roster] { grid-template-columns: minmax(0, 1fr) 106px 36px 24px; column-gap: v.$space-xxs; }
+  .rosterColumns > div, .rosterRow[data-dense-roster] .contributionMetrics { grid-template-columns: 16px 24px 30px minmax(0, 1fr); column-gap: v.$space-xxs; }
+  .rosterRow[data-dense-roster] .playerButton { padding-inline: 0; gap: v.$space-xxs; }
+  .rosterRow[data-dense-roster] .playerButton > img { width: 20px; height: 20px; }
+}
+@media (min-width: 1280px) { .panels { grid-template-columns: minmax(328px, 1.093fr) minmax(0, 2.3fr) minmax(272px, .907fr); } }
