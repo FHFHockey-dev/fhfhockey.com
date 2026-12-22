@@ -1390,6 +1390,15 @@ details.alternative .candidateRow button { width: auto; }
   .navBar .navSummary .metrics { display: flex; gap: 0; min-width: 0; }
   .navBar .navSummary .metrics article { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; min-width: 0; max-width: 150px; padding: 0 v.$space-sm; border: 0; border-radius: 0; background: transparent; text-align: center; }
   .navBar .navSummary .metrics article + article { border-left: 1px solid v.$draft-border; }
+  // A figure never shrinks below its label, and counts and points are never cut. Only the two names (Drop candidate and
+  // Opponent) shorten.
+  .navBar .navSummary .metrics article { flex: none; max-width: none; padding-inline: v.$space-xs-plus; }
+  .navBar .navSummary .goalieChip { flex: none; padding-inline: v.$space-xs-plus; }
+  .navBar .navSummary .metrics article:nth-child(n + 4) { flex: 0 1 auto; max-width: 150px; }
+  .navBar .navSummary .metrics article:nth-child(4) { min-width: 98px; }
+  .navBar .navSummary .metrics article:nth-child(5) { min-width: 70px; }
+  // With nothing to report, the status area gives its room to the figures (its toasts are fixed, so they still show).
+  .navBar .navStatus:not(:has(.statusRail > :not([hidden], .toastSlot))) { flex: 1 1 0; min-width: 0; }
   .navBar .navSummary .metrics article::before { display: none; }
   .navBar .navSummary .metricLabel { justify-content: center; min-height: 0; }
   .navBar .navSummary .metricLabel span { color: s.$ink-muted; font-size: s.$text-xs; line-height: 16px; letter-spacing: 0; text-transform: none; white-space: nowrap; }
@@ -1404,6 +1413,20 @@ details.alternative .candidateRow button { width: auto; }
   .itineraryPanel .panelHead > .comparison { flex: 0 1 auto; flex-direction: column-reverse; /* Points above Starts, as in the toggle */ gap: 0; padding: 0; border: 0; background: transparent; font-size: s.$text-xs; }
   .itineraryPanel .panelHead > .comparison > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .itineraryPanel .panelHead > .comparison p { gap: v.$space-xs; padding: 0 v.$space-xs; line-height: 16px; white-space: nowrap; }
+}
+@media (min-width: 1101px) and (max-width: 1500px) {
+  .navBar { gap: v.$space-xs; }
+  .navBar .navTitle { font-size: s.$text-md; letter-spacing: .03em; }
+  .navBar .navStatus { flex: 1 1000 84px; min-width: 84px; }
+  .navBar .navSummary { gap: 0; }
+  .navBar .navSummary :is(.metrics article, .goalieChip) { padding-inline: v.$space-xs; }
+  .navBar .navSummary .metrics article:nth-child(4) { min-width: 94px; }
+  .navBar .navSummary .metrics article:nth-child(5) { min-width: 66px; }
+}
+// Below 1280px a goalie minimum, league checks or a notice leave no room, so the figures take a row under the title.
+@media (min-width: 1101px) and (max-width: 1279px) {
+  .navBar:has(> .checksDock, .goalieChip, .statusRail > :not([hidden], .toastSlot)) { flex-wrap: wrap; row-gap: 0;
+    > .navSummary { order: 20; flex: 1 0 100%; justify-content: center; } }
 }
 // The short goal names are drawn from data-short, so the comparison's text (read by tests and copy tools) is unchanged.
 .comparison .headShort::before { content: attr(data-short); }

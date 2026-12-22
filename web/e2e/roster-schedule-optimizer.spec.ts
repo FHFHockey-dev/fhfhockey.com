@@ -10,7 +10,6 @@ import { currentRsoUsePolicy } from "../lib/player-forecasts/rsoUsePolicy";
 import { applyProviderGoalieStarts } from "../lib/rosterScheduleOptimizer/providerGoalieStarts";
 import { compactBridgeForecasts, unpackPlanningSnapshots } from "../lib/rosterScheduleData/bridgeForecastWire";
 import { workspaceContextKey, workspaceStorageKey } from "../lib/rosterScheduleOptimizer/workspace";
-import { manualLineupConfirmation } from "../lib/rosterScheduleOptimizer/inputReadiness";
 import * as continuity from "./fixtures/rso-continuity";
 
 const player = { id: "fhfh:1", nhlId: 1, name: "Alpha Center", teamAbbreviation: "CAR", eligiblePositions: ["C"], playerClass: "skater" as const, availability: "unknown" as const, ownership: null, canDrop: null, holdValue: null, reserveEligibility: [] };
@@ -1432,7 +1431,8 @@ for (const width of [1440, 390]) test(`the roster names the chosen plan's drop, 
   const openRoster = async () => { if (width < 1101) await page.getByRole("navigation", { name: "Workspace views" }).getByRole("button", { name: "Roster", exact: true }).click(); };
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
   const plan = page.getByRole("region", { name: "Suggested plan" });
-  await plan.getByRole("button", { name: /drop Weak Holder/ }).click();
+  const picker = plan.getByRole("combobox", { name: "Plan" });
+  await picker.selectOption({ label: (await picker.locator("option").allTextContents()).find(text => text.includes("drop Weak Holder"))! });
   await plan.getByRole("button", { name: "Use this streaming plan" }).click();
   await openRoster();
   await expect(line).toHaveText("Selected drop Weak Holder");
@@ -2834,5 +2834,20 @@ test("the week grid's names keep the room they had on the full-width page, and i
       return points.left - opponent.right;
     }), `opponent clear of the points at ${width}px`).toBeGreaterThanOrEqual(0);
     expect(await week.evaluate(el => el.firstElementChild!.getBoundingClientRect().height), `week header at ${width}px`).toBeLessThanOrEqual(46);
+  }
+});
+
+test("the title bar's figures never overlap or cut a count, with unknown values and a goalie minimum", async ({ page }) => {
+  await installCompactFixture(page, 20, ({ workspace }) => { workspace.rules.goalieMinimum = { ...workspace.rules.goalieMinimum, required: 4, credited: 2 }; });
+  const summary = page.getByLabel("Week summary");
+  await expect(summary.getByText("Goalie starts")).toBeVisible();
+  for (const width of [1120, 1280, 1370, 1440, 1680]) {
+    await page.setViewportSize({ width, height: 900 });
+    const cells = await summary.locator("article, button:has(> strong)").evaluateAll(all => all.map(cell => { const label = cell.querySelector("span span") ?? cell.querySelector("span")!, value = cell.querySelector("strong")!, range = document.createRange(); range.selectNodeContents(label);
+      const box = range.getBoundingClientRect(); return { left: box.left, right: box.right, name: label.textContent!, cut: value.scrollWidth > value.clientWidth + 1 }; }));
+    expect(cells).toHaveLength(6);
+    for (const [index, cell] of cells.entries()) { if (index) expect(cell.left, `${cells[index - 1].name} and ${cell.name} at ${width}px`).toBeGreaterThan(cells[index - 1].right);
+      if (!["LVRP", "Opponent"].includes(cell.name)) expect(cell.cut, `${cell.name} at ${width}px`).toBe(false); }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   }
 });
