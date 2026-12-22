@@ -14,12 +14,12 @@
   p, li { line-height: 1.5; overflow-wrap: anywhere; }
   form, fieldset, .results { display: grid; gap: 16px; min-width: 0; }
   label { display: grid; gap: 8px; font-size: 0.9rem; font-weight: 600; }
-  input, textarea, button { font: inherit; min-height: 44px; }
-  input:not([type="checkbox"]), textarea { width: 100%; box-sizing: border-box; min-width: 0; padding: 10px 12px;
+  input, textarea, select, button { font: inherit; min-height: 44px; }
+  input:not([type="checkbox"]), textarea, select { width: 100%; box-sizing: border-box; min-width: 0; padding: 10px 12px;
     border: 1px solid #58717e; border-radius: 6px; background: #09151d; color: #f3fbff; }
   textarea { resize: vertical; }
   textarea::placeholder { color: #91a9b5; }
-  :is(input, textarea, button):focus-visible { outline: 3px solid #75dafa; outline-offset: 2px; }
+  :is(input, textarea, select, button):focus-visible { outline: 3px solid #75dafa; outline-offset: 2px; }
   ul { margin-block: 8px; padding-inline-start: 20px; }
 }
 .hero, .panel { min-width: 0; padding: 24px; border: 1px solid #304551; border-radius: 14px; background: #101d26; }
@@ -42,6 +42,18 @@
 .warning { padding: 12px; border: 1px solid #8d6d37; border-radius: 9px; background: #302718; color: #ffe0a5; }
 .capacity { margin-top: 16px !important; padding: 12px; background: #183544; border-radius: 7px; }
 .results > .panel { display: grid; gap: 12px; }
+.impact, .impact > .panel { display: grid; gap: 12px; min-width: 0; }
+.impact { gap: 24px; }
+.previewButton:disabled { opacity: 0.6; cursor: not-allowed; }
+.impactFields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px; align-items: start; }
+.impactTotal { display: grid; gap: 4px; }
+.impactTotal strong { font-size: 1.6rem; }
+.impactTable { width: 100%; border-collapse: collapse; }
+.impactTable :is(th, td) { padding: 8px 4px; border-bottom: 1px solid #304551; text-align: right; font-weight: 400; }
+.impactTable :is(th, td):first-child { text-align: left; }
+.impactTable thead th { color: #b7c8d1; font-size: 0.85rem; }
+.impact [data-change="better"] { color: #5fe0a0; }
+.impact [data-change="worse"] { color: #ff9aa8; }
 @media (max-width: 600px) {
   .hero, .panel { padding: 16px; }
 }

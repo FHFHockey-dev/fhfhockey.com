@@ -58,7 +58,8 @@ describe("manual Trade Analyzer", () => {
     expect(screen.getByRole("status").textContent).toContain("Entry and reviewed total-player counts are complete");
     expect(within(a).getByText(/after selected drops: 2/)).toBeTruthy();
     expect(within(a).getByText(/Selected drops: A2/)).toBeTruthy();
-    expect(screen.getByText(/Drop costs, displaced starts and net production are unavailable/)).toBeTruthy();
+    // Entering an offer alone never produces a number: roster impact waits for league settings and Compare.
+    expect((screen.getByRole("button", { name: "Compare lineups" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("retains picks and unknown assets on both sides without requiring or fabricating a value", () => {
@@ -122,7 +123,7 @@ describe("manual Trade Analyzer", () => {
     expect(within(coverage()).getByText(/Alpha: review the starting-slot counts/)).toBeTruthy();
     expect(within(coverage()).getAllByText(/Coverage unavailable/)).toHaveLength(1);
     const limits = screen.getByRole("region", { name: "What this preview cannot establish" }).textContent;
-    for (const label of ["Dated legality", "League valuation", "Roster impact", "Counterparty acceptance", "Market evidence"]) expect(limits).toContain(`${label}: unavailable.`);
+    for (const label of ["Dated legality", "League valuation", "Counterparty acceptance", "Market evidence"]) expect(limits).toContain(`${label}: unavailable.`);
   });
 
   it("shows no reviewed-position numbers for a team receiving players from an unreviewed roster", () => {

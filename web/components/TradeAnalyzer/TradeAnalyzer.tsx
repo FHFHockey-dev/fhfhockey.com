@@ -6,6 +6,7 @@ import { SLOT_TYPES } from "lib/rosterAutopsy/manual";
 import { assetsFromText, MAX_OTHER_ASSETS, MAX_ROSTER_PLAYERS, previewOffer, rosterFromText, type ManualPlayer, type OfferTeam, type TeamId } from "lib/tradeAnalyzer/offer";
 import { emptySlots, INCOMING_STATUS_NOTE, slotFeasibility, type SlotEntry } from "lib/tradeAnalyzer/slotFeasibility";
 
+import RosterImpact from "./RosterImpact";
 import styles from "./TradeAnalyzer.module.scss";
 
 type TeamForm = { id: TeamId; name: string; rosterText: string; rosterReviewed: boolean; capacity: string;
@@ -57,7 +58,7 @@ export default function TradeAnalyzer({ initial = null }: { initial?: TradeHando
   return <div className={styles.page}>
     <header className={styles.hero}><p className={styles.eyebrow}>Manual offer review</p><h1>Trade Analyzer</h1>
       <p>Enter an offer you received or plan to make. Compare both complete rosters and choose any drops yourself.</p>
-      <p className={styles.note}>Two teams only · {MAX_ROSTER_PLAYERS} players and {MAX_OTHER_ASSETS} other assets per side. This page keeps inputs only until you leave or reload; nothing is sent or saved.</p>
+      <p className={styles.note}>Two teams only · {MAX_ROSTER_PLAYERS} players and {MAX_OTHER_ASSETS} other assets per side. This page keeps your entries only until you leave or reload. Your rosters stay in this tab: they are never sent or saved.</p>
     </header>
     {initial && <section className={styles.panel} aria-label="Front Office scenario"><h2>Front Office scenario</h2>
       <p>{initial.rules}</p>
@@ -122,7 +123,7 @@ export default function TradeAnalyzer({ initial = null }: { initial?: TradeHando
           <ul className={styles.selectionList}>{team.roster.filter(player => !team.givePlayerIds.includes(player.id)).map(player => <li key={player.id}><label className={styles.check}>
             <input type="checkbox" checked={form.dropPlayerIds.includes(player.id)} onChange={event => update(team.id, { dropPlayerIds: toggle(form.dropPlayerIds, player.id, event.target.checked) })} />
             Drop {teamLabel(team.id)}: {player.name}</label></li>)}</ul>
-          <p className={styles.note}>Selected drops: {preview.drops.length ? preview.drops.map(player => player.name).join(", ") : "None"}. Their production cost is unavailable, not zero.</p>
+          <p className={styles.note}>Selected drops: {preview.drops.length ? preview.drops.map(player => player.name).join(", ") : "None"}. Roster impact below counts the lineup without them.</p>
           <h4>After selected drops</h4>{preview.after.status === "available" ? <RosterList players={preview.after.value} /> : <p>{preview.after.reasons.join(" ")}</p>}
         </section>;
       })}</div>
@@ -146,10 +147,11 @@ export default function TradeAnalyzer({ initial = null }: { initial?: TradeHando
         })}</div>
       </section>
       <section className={styles.panel} aria-labelledby="offer-evidence-heading"><h3 id="offer-evidence-heading">What this preview cannot establish</h3>{initial && <p>The editable offer preview checks counts and slot coverage. Original Front Office evidence is dated separately above.</p>}
-        {([ ["Dated legality", result.datedLegality], ["League valuation", result.valuation], ["Roster impact", result.impact], ["Counterparty acceptance", result.acceptance], ["Market evidence", result.market] ] as const).map(([label, value]) =>
+        {([ ["Dated legality", result.datedLegality], ["League valuation", result.valuation], ["Counterparty acceptance", result.acceptance], ["Market evidence", result.market] ] as const).map(([label, value]) =>
           <p key={label}><strong>{label}: unavailable.</strong> {value.status === "unavailable" ? value.reasons.join(" ") : ""}</p>)}
         <p>Player quality is not scored. Players, positions and ownership are manually entered and have not been verified against your league. This offer stays on this page; it is never submitted as a transaction or counted as market evidence.</p>
       </section>
     </section>}
+    {showPreview && <RosterImpact teams={teams} from={effectiveDate} slots={forms.map(form => ({ slots: form.slots, slotsReviewed: form.slotsReviewed })) as [SlotEntry, SlotEntry]} />}
   </div>;
 }

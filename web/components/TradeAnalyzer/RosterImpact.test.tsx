@@ -1,0 +1,157 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ImpactRead } from "lib/tradeImpact/read";
+import TradeAnalyzer from "./TradeAnalyzer";
+
+const harness = vi.hoisted(() => ({ read: null as unknown as (from: string, through: string) => Promise<unknown>, calls: [] as unknown[][] }));
+vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => ({ user: { id: "manager" }, isLoading: false }) }));
+vi.mock("lib/tradeImpact/read", () => ({ readImpactData: (from: string, through: string, ...rest: unknown[]) => { harness.calls.push([from, through, ...rest]); return harness.read(from, through); } }));
+
+const DAYS = ["2026-12-28", "2026-12-29"], NOW = "2026-12-28T14:00:00.000Z";
+const people: [string, string, string, string[], Record<string, number>][] = [["1", "Star Center", "BOS", ["C"], { GOALS: 1, SHOTS_ON_GOAL: 4 }], ["2", "Back One", "BOS", ["D"], { GOALS: 0.1, SHOTS_ON_GOAL: 3 }],
+  ["3", "Depth Center", "NYR", ["C"], { GOALS: 0.2, SHOTS_ON_GOAL: 2 }], ["4", "Useful Back", "NYR", ["D"], { GOALS: 0.4, SHOTS_ON_GOAL: 2 }], ["5", "Twin Name", "TOR", ["C"], { GOALS: 0.3, SHOTS_ON_GOAL: 2 }], ["6", "Twin Name", "EDM", ["C"], { GOALS: 0.3, SHOTS_ON_GOAL: 2 }]];
+const data = (over: Partial<ImpactRead> = {}): ImpactRead => ({ asOf: NOW, from: DAYS[0], through: DAYS[1], edition: { status: "one", key: "a", from: "2026-12-28T10:16:00Z", to: "2026-12-28T10:37:00Z" },
+  catalog: people.map(([id, name, team, positions]) => ({ id, name, team, positions, playerClass: "skater" })), teams: ["BOS", "EDM", "NYR", "TOR"],
+  games: DAYS.flatMap(date => ["BOS", "NYR", "TOR", "EDM"].map(team => ({ date, team, startsAt: `${date}T23:00:00Z`, status: "scheduled" }))), forecastDates: DAYS,
+  perGame: Object.fromEntries(people.map(([id, , , , stats]) => [id, Object.fromEntries(DAYS.map(date => [date, stats]))])), startChance: {}, ...over });
+beforeEach(() => { harness.calls = []; harness.read = async () => data(); vi.useFakeTimers({ now: new Date(NOW), toFake: ["Date"] }); });
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+const change = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+function enter({ a = "Star Center | C | active\nBack One | D | active", b = "Depth Center | C | active\nUseful Back | D | active", limit = "2" } = {}) {
+  render(<TradeAnalyzer />);
+  change("Proposed effective date", DAYS[0]);
+  for (const [team, roster] of [["Team A", a], ["Team B", b]]) {
+    change(`${team} full before-roster`, roster); change(`${team} maximum total players`, limit);
+    for (const type of ["C", "D"]) change(`${team} ${type} starting slots`, "1");
+    for (const type of ["LW", "RW", "G", "F", "W", "UTIL"]) change(`${team} ${type} starting slots`, "0");
+    for (const what of ["complete roster and ownership", "total-player limit", "starting slots"]) fireEvent.click(screen.getByLabelText(`I reviewed ${team}'s ${what}.`));
+  }
+  for (const name of ["Offer Star Center (C)", "Offer Depth Center (C)", "Offer Useful Back (D)"]) fireEvent.click(screen.getByLabelText(name));
+  fireEvent.click(screen.getByRole("button", { name: "Preview offer" }));
+  change("Point values, one per line", "G 3\nSOG 0.5"); change("Last date", DAYS[1]);
+  fireEvent.click(screen.getByLabelText("Our league sets lineups daily."));
+}
+const compare = async (name = "Compare lineups") => { fireEvent.click(screen.getByRole("button", { name })); await waitFor(() => expect(screen.queryByText("Getting projections…")).toBeNull()); };
+const team = (name: string) => screen.getByRole("region", { name: `${name} roster impact` });
+
+describe("Trade Analyzer roster impact", () => {
+  it("asks for projections only on Compare, with dates and nothing else", async () => {
+    enter();
+    expect(harness.calls).toEqual([]);
+    await compare();
+    expect(harness.calls).toHaveLength(1);
+    expect(harness.calls[0].slice(0, 2)).toEqual(DAYS);
+    expect(harness.calls[0]).toHaveLength(3);
+    expect(harness.calls[0][2]).toBeInstanceOf(AbortSignal);
+  });
+  it("waits for a chosen drop on one team, shows the other, then updates without another request", async () => {
+    enter();
+    await compare();
+    expect(within(team("Team A")).getByText(/Choose 1 more drop to see Team A's change\. The trade leaves 3 players and the limit is 2\. We never pick a drop for you\./)).toBeTruthy();
+    expect(within(team("Team B")).getByText("+2.4 projected points")).toBeTruthy();
+    expect(within(team("Team B")).getByText(/1 of 2 spots used after the trade, 1 open/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Drop Team A: Back One"));
+    expect(within(team("Team A")).getByText("−6.0 projected points")).toBeTruthy();
+    expect(within(team("Team A")).getByText("Back One: 2 → 0 (dropped)")).toBeTruthy();
+    expect(harness.calls).toHaveLength(1);
+  });
+  it("shows the update's time and calls nothing a price", async () => {
+    enter();
+    await compare();
+    expect(screen.getByText(/Projections: FORGE, updated Dec 28, 5:16 AM to 5:37 AM ET\./)).toBeTruthy();
+    expect(screen.getByText(/This is the offer you entered, not a market price\./)).toBeTruthy();
+  });
+  it("stops on mixed editions", async () => {
+    harness.read = async () => data({ edition: { status: "mixed", from: "2026-12-27T10:16:00Z", to: "2026-12-28T10:16:00Z" } });
+    enter();
+    await compare();
+    expect(screen.getByText(/No comparison: these dates mix projections from different FORGE updates/)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Team B roster impact" })).toBeNull();
+  });
+  it("hides the old result and says so when the projections changed between requests, until the visitor compares again", async () => {
+    enter();
+    await compare();
+    harness.read = async () => data({ edition: { status: "one", key: "b", from: "2026-12-28T15:00:00Z", to: "2026-12-28T15:00:00Z" } });
+    await compare();
+    expect(screen.getByText(/The projections changed since your last comparison\. The new update is from Dec 28, 10:00 AM ET\./)).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Team B roster impact" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Compare with the new projections" }));
+    expect(team("Team B")).toBeTruthy();
+    expect(harness.calls).toHaveLength(2);
+  });
+  it("lets the visitor choose between two players with one name, and never adds a missing position itself", async () => {
+    enter({ b: "Depth Center | C | active\nUseful Back | D | active\nTwin Name | C | active\nTwin Name |  | bench".replace("\nTwin Name |  | bench", ""), limit: "3" });
+    await compare();
+    const card = team("Team B");
+    expect(within(card).getByText(/More than one player fits\. Choose one\./)).toBeTruthy();
+    expect(within(card).queryByText(/projected points/)).toBeNull();
+    // The unclear player is a bystander on Team B, so Team A still has a result.
+    expect(within(team("Team A")).getByText(/projected points/)).toBeTruthy();
+    fireEvent.change(within(card).getByLabelText("Which Twin Name?"), { target: { value: "6" } });
+    expect(within(team("Team B")).getByText(/projected points/)).toBeTruthy();
+    cleanup();
+    enter({ b: "Depth Center | C | active\nUseful Back | D | active\nTwin Name |  | bench", limit: "3" });
+    await compare();
+    expect(within(team("Team B")).getByText(/Add this player's league positions\./)).toBeTruthy();
+  });
+  it("leaves out a date whose games have started, for both teams, and says why", async () => {
+    harness.read = async () => data({ games: data().games.map(game => game.date === DAYS[0] && game.team === "NYR" ? { ...game, startsAt: "2026-12-28T13:00:00Z" } : game) });
+    enter();
+    await compare();
+    expect(screen.getByText(/Not counted: Dec 28\. Games have started or finished, and this page can't see which lineup spots are locked\./)).toBeTruthy();
+    expect(screen.getByText(/Comparing 1 date, Dec 29 to Dec 29\./)).toBeTruthy();
+    expect(within(team("Team B")).getByText("+1.2 projected points")).toBeTruthy();
+  });
+  it("shows categories without a total, unknown ratios as unknown, and weekly leagues as unsupported", async () => {
+    enter();
+    fireEvent.click(screen.getByLabelText("Our league sets lineups daily."));
+    expect(screen.getByText(/Weekly lineups aren't supported yet\./)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Compare lineups" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText("Our league sets lineups daily."));
+    change("Scoring", "categories"); change("Categories, one per line", "G\nSOG\nGAA");
+    expect(screen.getByText('Say which way GAA counts: "GAA lower" or "GAA higher".')).toBeTruthy();
+    change("Categories, one per line", "G\nSOG\nGAA lower");
+    for (const name of ["Team A", "Team B"]) change(`Category that breaks ties for ${name}`, "G");
+    await compare();
+    const card = team("Team B");
+    expect(within(card).getByRole("row", { name: "SOG 8.0 8.0 0.0" })).toBeTruthy();
+    expect(within(card).getByText(/There is no overall score\./)).toBeTruthy();
+    expect(within(card).getByText(/FORGE doesn't project GAA, so that category has no result\./)).toBeTruthy();
+    expect(within(card).queryByText(/projected points/)).toBeNull();
+  });
+  it("shows the server's reason when projections can't be read", async () => {
+    harness.read = async () => { throw new Error("FORGE projections are temporarily unavailable; try again shortly."); };
+    enter();
+    await compare();
+    expect(screen.getByText(/temporarily unavailable; try again shortly/)).toBeTruthy();
+    harness.read = async () => { throw new Error("Current read does not match this planning generation."); };
+    await compare();
+    expect(screen.getByText("Projections for these dates couldn't be loaded. Try again in a moment.")).toBeTruthy();
+  });
+  it("names a traded player's missing dates once for each team, and gives no number", async () => {
+    harness.read = async () => data({ perGame: { ...data().perGame, "3": {} } });
+    enter();
+    await compare();
+    for (const name of ["Team A", "Team B"]) expect(within(team(name)).queryByText(/projected points$/)).toBeNull();
+    expect(within(team("Team B")).getByText("No projection for Depth Center on Dec 28 and Dec 29.")).toBeTruthy();
+    expect(within(team("Team B")).getByText("Team B's change can't be worked out without it. An earlier last date may help.")).toBeTruthy();
+  });
+  it("shows a change that matches the two rounded totals beside it", async () => {
+    // Team B: 7.6 to 9.88 is 2.28, but 7.6 and 9.9 are on screen.
+    harness.read = async () => data({ perGame: { ...data().perGame, "1": Object.fromEntries(DAYS.map(date => [date, { GOALS: 0.98, SHOTS_ON_GOAL: 4 }])) } });
+    enter();
+    await compare();
+    expect(within(team("Team B")).getByText("7.6 before, 9.9 after")).toBeTruthy();
+    expect(within(team("Team B")).getByText("+2.3 projected points")).toBeTruthy();
+  });
+  it("names the free agent the visitor listed for an open spot, outside the result", async () => {
+    enter();
+    change("Free agents to compare (optional)", "Twin Name | C\nBack One | D");
+    await compare();
+    const listed = screen.getByText("Free agents we couldn't match").parentElement!;
+    fireEvent.change(within(listed).getByLabelText("Which Twin Name?"), { target: { value: "5" } });
+    expect(within(team("Team B")).getByText(/Best free agent you listed for an open spot: Twin Name, 0\.0 projected points\. Not included above\./)).toBeTruthy();
+    expect(within(team("Team B")).getByText("+2.4 projected points")).toBeTruthy();
+  });
+});
