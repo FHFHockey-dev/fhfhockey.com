@@ -1,4 +1,5 @@
 import type { GameData } from "lib/NHL/types";
+import type { ForecastEditionState } from "lib/rosterScheduleOptimizer/planningTypes";
 import { timestampMicros } from "lib/projections/evidenceTime";
 
 export const GOALIE_GRID_VERSION = "goalie-grid-v1" as const;
@@ -40,6 +41,7 @@ export type GoalieGridSnapshot = {
   /** Independently requested schedule context; changing it invalidates the entire old response. */
   contextKey: string; boards: readonly GoalieGameBoard[];
   requestedRange?: { from: string; through: string };
+  editions?: ForecastEditionState[];
 };
 export type GoalieMetric = { value: number | null; reason: string | null };
 export type GoalieCellView = {

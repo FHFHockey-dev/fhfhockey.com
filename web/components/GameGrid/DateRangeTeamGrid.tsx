@@ -253,6 +253,7 @@ export default function DateRangeTeamGrid({
 
       <main className={styles.content}>
         {goalieView && <p className={styles.subtitle}>Goalie forecasts cover up to ten calendar dates from the first upcoming game. Later games show unavailable values. Scroll to see all dates; Team stays pinned.</p>}
+        {goaliePresentation.forecastNote && <p className={styles.subtitle} role="status">{goaliePresentation.forecastNote}</p>}
         {!parsedRange && (
           <div className={styles.error}>Invalid date range in URL.</div>
         )}

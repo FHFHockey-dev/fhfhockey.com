@@ -5,6 +5,8 @@ import { readGoalieCandidatesContract } from "./goalieCandidates";
 import { loadExternalInputProof } from "../externalInputProof";
 import { excludeOffReleaseRuns, restrictRunsToHorizon } from "../releasedRunFence";
 import { timestampMicros } from "../evidenceTime";
+import { FORGE_BRIDGE_OPTIONAL_READ_MS, forgeEditionStates, forgeNewerRuns, readForgeFailedRuns } from "lib/rosterScheduleData/forgeDailyBridge";
+import type { ForecastEditionState } from "lib/rosterScheduleOptimizer/planningTypes";
 
 const id = z.number().int().positive(), time = z.string().datetime({ offset: true });
 const contractSchema = z.object({
@@ -60,23 +62,34 @@ export function goalieBoardsFromRows(rows: readonly GridGoalieRow[], games: read
   return boards;
 }
 
+export type GoalieGridRead = { boards: GoalieGameBoard[];
+  /** Per date with a game still to start: which FORGE edition serves it, by Rosters & Schedule's own rule. */
+  editions: ForecastEditionState[] };
+
 /** At most ten dates, thirty runs, 160 games, 9,600 scalar coverage rows and 320 full team-game rows. No producer execution. */
-export async function readGoalieGridBoards(client: SupabaseClient<any>, from: string, through: string, observedAt: string) {
+export async function readGoalieGridBoards(client: SupabaseClient<any>, from: string, through: string, observedAt: string): Promise<GoalieGridRead> {
   const { data: gameRows, error: gameError } = await client.from("games")
     .select("id,seasonId,date,startTime,homeTeamId,awayTeamId").gte("date", from).lte("date", through).limit(161);
   if (gameError) throw gameError;
   const games = (gameRows ?? []) as GridScheduledGame[];
   if (games.length > 160 || new Set(games.map(g => g.id)).size !== games.length) throw new Error("Goalie schedule coverage is ambiguous or exceeds its bound.");
-  if (!games.length) return [];
-  const { data: runRows, error: runError } = await restrictRunsToHorizon(excludeOffReleaseRuns(client.from("forge_runs")
-    .select("run_id,as_of_date").eq("status", "succeeded").gte("as_of_date", from).lte("as_of_date", through)
-    .lte("created_at", observedAt)), 1).order("created_at", { ascending: false }).limit(30);
+  if (!games.length) return { boards: [], editions: [] };
+  const now = new Date(observedAt);
+  const [{ data: runRows, error: runError }, failedRuns] = await Promise.all([restrictRunsToHorizon(excludeOffReleaseRuns(client.from("forge_runs")
+    .select("run_id,as_of_date,created_at").eq("status", "succeeded").gte("as_of_date", from).lte("as_of_date", through)
+    .lte("created_at", observedAt)), 1).order("created_at", { ascending: false }).limit(30),
+  // Optional: unread held and failed runs leave the editions unknown and never cost the boards.
+  readForgeFailedRuns(client, now, through, Date.now() + FORGE_BRIDGE_OPTIONAL_READ_MS).catch(() => null)]);
   if (runError) throw runError;
-  const runs = (runRows ?? []) as { run_id: string; as_of_date: string }[];
-  if (!runs.length) return [];
-  const proof = await loadExternalInputProof(client, runs.map(r => r.run_id));
+  const runs = (runRows ?? []) as { run_id: string; as_of_date: string; created_at: string }[];
+  const proof = runs.length ? await loadExternalInputProof(client, runs.map(r => r.run_id)) : new Map();
   const admitted = runs.filter(run => proof.has(run.run_id));
-  if (!admitted.length) return [];
+  const editions = forgeEditionStates(admitted.flatMap(run => Number.isFinite(Date.parse(run.created_at))
+    ? [{ runId: run.run_id, asOfDate: run.as_of_date, issuedAt: new Date(run.created_at).toISOString() }] : []),
+    games.map(game => ({ date: game.date, status: Date.parse(game.startTime) > now.getTime() ? "scheduled" as const : "live" as const })),
+    now, forgeNewerRuns(failedRuns, now)).map(({ date, state, issuedAt, heldAt, failedAt }): ForecastEditionState => ({ date, state, issuedAt,
+    ...(heldAt ? { heldAt } : {}), ...(failedAt ? { failedAt } : {}) }));
+  if (!admitted.length) return { boards: [], editions };
   // Discover which games each run actually issued before loading candidate payloads.
   // A one-game run must not replace the other games from an earlier slate run.
   const coverageLimit = admitted.length * games.length * 2;
@@ -91,7 +104,7 @@ export async function readGoalieGridBoards(client: SupabaseClient<any>, from: st
   for (const run of admitted) for (const game of games) {
     if (!chosen.has(game.id) && run.as_of_date === game.date && issued.has(`${run.run_id}:${game.id}`)) chosen.set(game.id, run.run_id);
   }
-  if (!chosen.size) return [];
+  if (!chosen.size) return { boards: [], editions };
   const gamesByRun = new Map<string, number[]>();
   for (const [gameId, runId] of chosen) gamesByRun.set(runId, [...(gamesByRun.get(runId) ?? []), gameId]);
   // Keep both teams on one run; an invalid/missing team row does not resurrect an older selection.
@@ -104,9 +117,9 @@ export async function readGoalieGridBoards(client: SupabaseClient<any>, from: st
   if (rows.length > 320) throw new Error("Goalie candidate read exceeds its bound.");
   const ids = [...new Set(rows.flatMap(row => readGoalieCandidatesContract(row.uncertainty)?.rows.map(c => c.goalie_id) ?? []))];
   if (ids.length > 400) throw new Error("Goalie identity read exceeds its bound.");
-  if (!ids.length) return [];
+  if (!ids.length) return { boards: [], editions };
   const { data: players, error: nameError } = await client.from("players").select("id,fullName").in("id", ids).limit(401);
   if (nameError) throw nameError;
   const names = new Map<number, string>((players ?? []).flatMap(p => typeof p.fullName === "string" ? [[p.id, p.fullName] as [number, string]] : []));
-  return goalieBoardsFromRows(rows, games, names, observedAt);
+  return { boards: goalieBoardsFromRows(rows, games, names, observedAt), editions };
 }

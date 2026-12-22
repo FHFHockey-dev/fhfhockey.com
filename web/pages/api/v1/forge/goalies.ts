@@ -275,9 +275,9 @@ export default async function handler(
         if (!range.success || range.data.from > range.data.through || Date.parse(range.data.through) - Date.parse(range.data.from) > 9 * 86400000)
           return res.status(400).json({ error: "A range of one to ten dates is required." });
         const from = range.data.from < today ? today : range.data.from;
-        const boards = from > range.data.through ? [] : await readGoalieGridBoards(supabase, from, range.data.through, requestedAt);
+        const grid = from > range.data.through ? { boards: [] } : await readGoalieGridBoards(supabase, from, range.data.through, requestedAt);
         res.setHeader("Cache-Control", "public, max-age=0, s-maxage=60");
-        return res.status(200).json({ version: "goalie-grid-v1", boards });
+        return res.status(200).json({ version: "goalie-grid-v1", ...grid });
       }
       const history = z.object({ teamId: z.coerce.number().int().positive(), season: z.coerce.number().int().min(20002001).max(21002101), through: gridDateSchema })
         .safeParse({ teamId: req.query.teamId, season: req.query.season, through: req.query.through });

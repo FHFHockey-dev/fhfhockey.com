@@ -265,7 +265,7 @@ const slateDate = (now: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: FO
  * instead, and this says how old it is (TJ, 2026-12-19). `held` / `failed` (forge-held-edition-20261220) name the date's
  * newest run since its good edition at once, whatever that edition's age; a later good run of the date clears it. `newer`
  * null: the failed runs could not be read, so nothing that depends on them is claimed. */
-export function forgeEditionStates(runs: Iterable<{ runId: string; asOfDate: string; issuedAt: string }>, games: PlanningGame[],
+export function forgeEditionStates(runs: Iterable<{ runId: string; asOfDate: string; issuedAt: string }>, games: Pick<PlanningGame, "status" | "date">[],
   now: Date, newer: Iterable<ForgeNewerRun> | null = []): ForgeEditionState[] {
   const today = slateDate(now);
   const byDate = new Map<string, { runId: string; issuedAt: string }>();
@@ -302,6 +302,30 @@ export function forgeEditionStates(runs: Iterable<{ runId: string; asOfDate: str
         : slateDate(new Date(newest.issuedAt)) < today ? "pending" : "current";
     return { date, state, runId: newest.runId, issuedAt: newest.issuedAt, ageHours, ...mark };
   });
+}
+
+/** The held and failed runs among `failedRuns` rows started by `now`; null (they could not be read) stays null. */
+export function forgeNewerRuns(failedRuns: Row[] | null | undefined, now: Date): ForgeNewerRun[] | null {
+  const observation = BigInt(now.getTime()) * BigInt(1000);
+  return failedRuns === null ? null : (failedRuns ?? []).flatMap((row): ForgeNewerRun[] => {
+    const clock = timestampMicros(row.created_at);
+    if (typeof row.run_id !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.as_of_date) || clock === null || clock > observation) return [];
+    const held = Array.isArray(row.holds) && row.holds.length > 0;
+    // A failure without holds is the date's failed update only for a full-slate run, not a failed one-game rerun.
+    if (!held && forgeRunScopedGameIds(row) !== null) return [];
+    const at = formatMicros(clock).replace(/(\.\d{3})000Z$/, "$1Z");
+    return [{ asOfDate: row.as_of_date, ...(held ? { heldAt: at, ...(row.holds.includes("goalie_step_failed") ? { goalieStep: true } : {}) } : { failedAt: at }) }];
+  });
+}
+
+/** Failed runs from today's slate date through `to` (forge-held-edition-20261220, brief 2), under the runs' own fences,
+ * pregame publications excluded: only when each started, its holds and its scope, never their rows. */
+export function readForgeFailedRuns(db: SupabaseClient<any>, now: Date, to: string, deadline: number): Promise<Row[]> {
+  return pages(() => restrictRunsToHorizon(excludePregamePublications(excludeOffReleaseRuns(db.from("forge_runs")
+    .select(`run_id,as_of_date,created_at,holds:metrics->publication->holds,${RUN_SCOPE_COLUMNS}`, { count: "exact" })
+    .eq("status", "failed")))).gte("as_of_date", slateDate(now)).lte("as_of_date", to)
+    .order("as_of_date", { ascending: false }).order("created_at", { ascending: false }).order("run_id"),
+  deadline, 500, row => row.run_id);
 }
 
 function editionLimitation(editions: ForgeEditionState[]): string[] {
@@ -466,16 +490,7 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
     runs.set(row.run_id, { runId: row.run_id, asOfDate: row.as_of_date,
       orderKey: row.as_of_date + "|" + instant, issuedAt: instant.replace(/(\.\d{3})000Z$/, "$1Z"), gitSha: row.git_sha ?? null, proof: row.proof ?? null });
   }
-  const newer = inputs.failedRuns === null ? null : (inputs.failedRuns ?? []).flatMap((row): ForgeNewerRun[] => {
-    const clock = timestampMicros(row.created_at);
-    if (typeof row.run_id !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.as_of_date) || clock === null || clock > observation) return [];
-    const held = Array.isArray(row.holds) && row.holds.length > 0;
-    // A failure without holds is the date's failed update only for a full-slate run, not a failed one-game rerun.
-    if (!held && forgeRunScopedGameIds(row) !== null) return [];
-    const at = formatMicros(clock).replace(/(\.\d{3})000Z$/, "$1Z");
-    return [{ asOfDate: row.as_of_date, ...(held ? { heldAt: at, ...(row.holds.includes("goalie_step_failed") ? { goalieStep: true } : {}) } : { failedAt: at }) }];
-  });
-  const editions = forgeEditionStates(runs.values(), games, now, newer);
+  const editions = forgeEditionStates(runs.values(), games, now, forgeNewerRuns(inputs.failedRuns, now));
   if (!runs.size) return { forecasts: [], teamWins: [], runProofs: [], editions, limitations: [withheldRuns
     ? `Interim FORGE projections: no FORGE run in the last week can prove it excluded third-party fantasy projections (${withheldRuns} withheld), so planning is schedule-only.`
     : "Interim FORGE projections: no successful FORGE run in the last week, so planning is schedule-only."] };
@@ -993,14 +1008,10 @@ export async function loadForgeDailyBridgeForecasts(db: SupabaseClient<any>, pla
   const captureStartedAt = capture ? new Date().toISOString() : "";
   const from = new Date(now.getTime() - FORGE_DAILY_BRIDGE_LOOKBACK_DAYS * DAY_MS).toISOString().slice(0, 10);
   const to = new Date(now.getTime() + FORGE_DAILY_BRIDGE_AHEAD_DAYS * DAY_MS).toISOString().slice(0, 10);
-  // Failed runs from today's slate date on (forge-held-edition-20261220, brief 2), read beside the runs under the same
-  // fences, pregame publications excluded: only when each started, its holds and its scope, never their rows. Optional:
-  // a failed or late read leaves the editions it would confirm unknown, and says so in development.
-  const failedRead = timed("failed_runs", () => pages(() => restrictRunsToHorizon(excludePregamePublications(excludeOffReleaseRuns(db.from("forge_runs")
-    .select(`run_id,as_of_date,created_at,holds:metrics->publication->holds,${RUN_SCOPE_COLUMNS}`, { count: "exact" })
-    .eq("status", "failed")))).gte("as_of_date", slateDate(now)).lte("as_of_date", to)
-    .order("as_of_date", { ascending: false }).order("created_at", { ascending: false }).order("run_id"),
-  Math.min(readDeadline, Date.now() + FORGE_BRIDGE_OPTIONAL_READ_MS), 500, row => row.run_id)).catch(() => null);
+  // Read beside the runs. Optional: a failed or late read leaves the editions it would confirm unknown, and says so in
+  // development.
+  const failedRead = timed("failed_runs", () => readForgeFailedRuns(db, now, to,
+    Math.min(readDeadline, Date.now() + FORGE_BRIDGE_OPTIONAL_READ_MS))).catch(() => null);
   const withFailedRuns = async (inputs: ForgeDailyBridgeInputs) => {
     const failedRuns = await failedRead;
     const result = build({ ...inputs, failedRuns });

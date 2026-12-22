@@ -82,6 +82,7 @@ import handler from "../../../../../pages/api/v1/forge/goalies";
 import { buildGoalieCandidatesContract } from "lib/projections/goalie/goalieCandidates";
 import { goalieBoardsFromRows } from "lib/projections/goalie/gameGridReader";
 import { resolveGoalieCell } from "components/GameGrid/utils/goalieGameView";
+import { decodeGoalieGridSnapshot } from "components/GameGrid/utils/useGoalieGameView";
 
 function snapshotBuilder() {
   const builder = createQueryBuilder(() => ({ error: null,
@@ -159,7 +160,7 @@ describe("Game Grid source integration", () => {
       let rows = [...tables[table]], limit = Infinity, coverageOnly = false, countRequested = false;
       const call = { table, ops: [] as unknown[][] }; calls.push(call);
       const chain: any = {};
-      for (const method of ["select", "eq", "gte", "lte", "in", "not", "order", "or", "limit"]) chain[method] = (...args: any[]) => {
+      for (const method of ["select", "eq", "gte", "lte", "in", "is", "not", "order", "or", "limit"]) chain[method] = (...args: any[]) => {
         call.ops.push([method, ...args]); const [column, value] = args;
         if (method === "select") { coverageOnly = column === "run_id,game_id"; countRequested = value?.count === "exact"; }
         if (method === "eq") rows = rows.filter(r => r[column] === value);
@@ -175,7 +176,10 @@ describe("Game Grid source integration", () => {
         }
         return chain;
       };
-      chain.range = (start: number, end: number) => Promise.resolve({ data: rows.slice(start, end + 1), count: rows.length, error: null });
+      chain.range = (start: number, end: number) => {
+        const page = Promise.resolve({ data: rows.slice(start, end + 1), count: rows.length, error: null });
+        return Object.assign(page, { abortSignal: () => page });
+      };
       chain.then = (resolve: any) => Promise.resolve({ data: rows.slice(0, Math.min(limit, coverageOnly ? coverageRowCap : Infinity)),
         count: countRequested ? rows.length : null, error: null }).then(resolve);
       return chain;
@@ -287,6 +291,44 @@ describe("Game Grid source integration", () => {
     expect(projectionReads[0].ops).toContainEqual(["limit", ["unproven", "local"].includes(scenario) ? 5 : 9]);
     expect(projectionReads[1].ops).toContainEqual(["limit", 321]);
     if (scenario === "valid") expect(projectionReads[1].ops).toContainEqual(["or", `and(run_id.eq.${EXPLICIT},game_id.in.(103)),and(run_id.eq.${olderRun},game_id.in.(104))`]);
+  });
+  describe("which edition the goalies come from", () => {
+    const goodRun = { run_id: EXPLICIT, as_of_date: game.date, status: "succeeded", git_sha: "a".repeat(40), created_at: "2026-10-06T10:05:00Z" };
+    const failedRun = (overrides: object = {}) => ({ run_id: "33333333-3333-4333-8333-333333333333", as_of_date: game.date, status: "failed",
+      git_sha: "b".repeat(40), created_at: "2026-10-07T10:05:00Z", holds: ["goalie_step_failed"], ...overrides });
+    const read = async (runs: object[], patch?: (table: string) => void) => {
+      const calls = install({ games: [game], forge_runs: runs, player_forecast_source_observations: [provenSnapshotRow(EXPLICIT)],
+        forge_goalie_projections: [projection()], players: [{ id: 10, fullName: "One Goalie" }] });
+      if (patch) { const prior = fromMock.getMockImplementation()!; let reads = 0;
+        fromMock.mockImplementation((table: string) => { if (table === "forge_runs" && ++reads === 2) patch(table); return prior(table); }); }
+      const res = createMockRes();
+      await handler({ method: "GET", query: { view: "game-grid", from: game.date, through: game.date } } as any, res);
+      expect(res.statusCode).toBe(200);
+      return { body: res.body, calls };
+    };
+    it("says today's newer edition was held and still serves the older good one", async () => {
+      const { body, calls } = await read([goodRun, failedRun()]);
+      expect(body.boards).toHaveLength(1);
+      expect(body.editions).toEqual([{ date: game.date, state: "held", issuedAt: "2026-10-06T10:05:00.000Z", heldAt: "2026-10-07T10:05:00.000Z" }]);
+      expect(decodeGoalieGridSnapshot({ ...body, contextKey: "scope" }).editions).toEqual(body.editions);
+      // Only when the held run started, its holds and its scope: never its rows or its other metrics.
+      const held = calls.filter(call => call.table === "forge_runs").find(call => call.ops.some(op => op[0] === "eq" && op[2] === "failed"))!;
+      expect(held.ops[0][1]).toBe("run_id,as_of_date,created_at,holds:metrics->publication->holds,execution_scope:metrics->execution_scope,scope_key:metrics->resume->>scope_key");
+    });
+    it.each([
+      ["a good rerun clears the hold", [{ ...goodRun, created_at: "2026-10-07T14:00:00Z" }, failedRun()], "current", 1],
+      ["no newer run yet", [goodRun], "pending", 1],
+      ["held with no good edition", [failedRun()], undefined, 0],
+    ])("%s", async (_label, runs, state, boards) => {
+      const { body } = await read(runs);
+      expect(body.boards).toHaveLength(boards);
+      expect(body.editions[0].state).toBe(state ?? "unavailable");
+    });
+    it("keeps the goalies when held runs cannot be read, and says the edition is unknown", async () => {
+      const { body } = await read([goodRun], () => { throw new Error("read failed"); });
+      expect(body.boards).toHaveLength(1);
+      expect(body.editions[0].state).toBe("unknown");
+    });
   });
   it("rejects oversized run coverage before reading any candidate payload", async () => {
     const calls = install({ games: [game], forge_runs: [{ run_id: EXPLICIT, as_of_date: game.date, status: "succeeded", git_sha: "a".repeat(40), created_at: "2026-10-07T15:00:00Z" }],

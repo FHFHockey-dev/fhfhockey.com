@@ -1010,6 +1010,7 @@ export default function DesktopMasterTable({
 
   const metricInfo = (
     <MetricInfoDisclosure label="Game Grid metrics" overlay={goaliePresentation.requested} warningTarget={warningTarget} warnings={[
+        ...(goaliePresentation.forecastNote ? [goaliePresentation.forecastNote] : []),
         ...(opponentMetricsError ? ["Opponent stats unavailable. Reload to retry."]
           : !opponentMetricsLoading && Object.values(opponentCoverageByTeamId ?? {}).some((coverage) => Object.values(coverage).some(({ known, expected }) => known < expected))
             ? ["Some opponent averages are unavailable. Check back after the next stats update."] : []),

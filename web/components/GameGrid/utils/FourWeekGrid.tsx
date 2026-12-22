@@ -32,7 +32,7 @@ const shortDate = (date: string) => new Intl.DateTimeFormat("en-US", { timeZone:
 
 export default function FourWeekGrid({ loading = false, teamDataArray, calendar, warningTarget, opportunityByTeamId = {}, sharedScale = 1 }: Props) {
   const teams = useTeamsMap();
-  const goalieView = useGoaliePresentation().requested;
+  const { requested: goalieView, forecastNote } = useGoaliePresentation();
   const [expanded, setExpanded] = useState(false);
   const [weekly, setWeekly] = useState(false);
   const [sort, setSort] = useState<{ key: Key; ascending: boolean }>({ key: "teamName", ascending: true });
@@ -72,14 +72,14 @@ export default function FourWeekGrid({ loading = false, teamDataArray, calendar,
         <button type="button" className={toggleStyles.detailToggle} aria-expanded={expanded} aria-label={expanded ? "Collapse four-week columns" : "Expand four-week columns"} onClick={() => setExpanded((v) => !v)}>
           {expanded ? "Hide details" : "Show details"} <span aria-hidden="true">{expanded ? "▴" : "▾"}</span>
         </button>
-      } warnings={loading ? [] : calendar?.error
+      } warnings={[...(forecastNote ? [forecastNote] : []), ...(loading ? [] : calendar?.error
         ? ["Schedule unavailable. Reload to retry."]
         : Object.values(opportunityByTeamId).some((v) => v.weeks.some((w) => w.unknown > 0))
           ? ["Some fixture starts or states are unresolved. Affected opportunity totals are unavailable."]
         : (calendar && calendar.knownDays < calendar.expectedDays) || teamDataArray.some((team) => !complete(team))
           ? ["Schedule incomplete. Affected totals are unavailable; check back after schedule updates."]
           : teamDataArray.some((team) => team.opponentCoverage && team.opponentCoverage.known < team.opponentCoverage.expected)
-            ? ["Some opponent strength values are unavailable. Check back after standings update."] : []}>
+            ? ["Some opponent strength values are unavailable. Check back after standings update."] : [])]}>
         {/* Plain-language Info; the desktop master table's Info uses the same wording */}
         <p>
           <strong>Total</strong> = remaining team games + 0.25 × off-night games, this week and the next three.

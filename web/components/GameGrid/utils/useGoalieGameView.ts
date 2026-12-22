@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import type { GameData } from "lib/NHL/types";
+import { forecastFreshnessNote } from "lib/rosterScheduleOptimizer/forecastFreshness";
 import type { GoalieGridSnapshot } from "./goalieGameView";
 import type { GoalieWorkloadSnapshot } from "./goalieWorkloadView";
 import type { GoalieWorkloadReader } from "./readGoalieSources";
@@ -22,13 +23,17 @@ const snapshotSchema = z.object({ version: z.literal("goalie-grid-v1"), contextK
   candidateCoverage: z.enum(["complete", "partial", "unknown"]), candidates: z.array(z.object({ playerId: id, name: text, surname: text,
     status: z.enum(["confirmed", "projected", "unknown", "stale", "conflicting"]), source: sourceSchema,
     start: metricSchema.nullable(), winIfStarting: metricSchema.nullable() })).max(100),
-})).max(320) });
+})).max(320),
+  editions: z.array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), state: z.enum(["current", "pending", "last_good", "held", "failed", "unknown", "unavailable"]),
+    issuedAt: timestamp.nullable(), heldAt: timestamp.optional(), failedAt: timestamp.optional() })).max(10).optional() });
 export const decodeGoalieGridSnapshot = (payload: unknown): GoalieGridSnapshot => snapshotSchema.parse(payload);
 export type GoaliePresentation = {
   requested?: boolean;
   workload?: { snapshot: GoalieWorkloadSnapshot | null; reader?: GoalieWorkloadReader; seasonId: number | null; selectedFrom: string; selectedThrough: string };
   enabled: boolean; contextKey: string; snapshot: GoalieGridSnapshot | null; asOf: string;
   status: "loading" | "ready" | "unavailable";
+  /** Rosters & Schedule's one line when a shown date is not on its newest FORGE update; null when there is nothing to say. */
+  forecastNote?: string | null;
 };
 
 /** Reads admitted stored sources only; this never activates a producer or qualification gate. */
@@ -71,5 +76,7 @@ export default function useGoalieGameView(games: readonly GameData[], contextKey
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, contextKey, snapshot, clock]);
   // Render-time matching hides old values before the replacement effect/request runs.
-  return { enabled, contextKey, snapshot, asOf: new Date().toISOString(), status: current ? state.status : enabled && reader ? "loading" : "unavailable" };
+  const range = snapshot?.requestedRange;
+  const forecastNote = range ? forecastFreshnessNote(snapshot?.editions, { from: range.from, to: range.through }, "America/New_York") : null;
+  return { enabled, contextKey, snapshot, forecastNote, asOf: new Date().toISOString(), status: current ? state.status : enabled && reader ? "loading" : "unavailable" };
 }
