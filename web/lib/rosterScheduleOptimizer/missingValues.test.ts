@@ -62,6 +62,27 @@ describe.each(["America/New_York", "UTC"])("why a value is missing (%s)", zone =
     expect(cause("a", data => { reserve(data, "a", "skater:no_forge_line"); })?.cause).toBe("no_projection");
     expect(cause("g", data => { reserve(data, "g", "goalie:start_unknown"); })?.cause).toBe("start_unknown");
   });
+  it("says exactly what is missing and when, never that a player is scratched or hurt (TJ #336)", () => {
+    const absent = cause("a", data => { reserve(data, "a", "skater:no_lineup_evidence"); })!;
+    const made = zone === "UTC" ? "Oct 4, 12:00 AM" : "Oct 3, 8:00 PM";
+    expect(absent.text.replace(/\u202f/g, " ")).toBe(`Not listed in the lineup our projections used for this game (${made}), and we have no lineup news for it.`);
+    const codes = Object.keys(RESERVE_FORECAST_NOTES) as ReserveCode[];
+    for (const code of codes.filter(row => row.startsWith("skater:") && !["skater:confirmed_lineup", "skater:confirmed_out", "skater:roster_out"].includes(row))) {
+      const row = cause("a", data => { reserve(data, "a", code); })!;
+      expect(`${row.short} ${row.text}`).not.toMatch(/scratch|injur|hurt|\bhe\b|\bhis\b|FORGE/i);
+      expect(row.cause).toBe(code === "skater:no_lineup_evidence" ? "not_in_lineup" : code === "skater:no_forge_line" ? "no_projection" : "status_unsettled");
+    }
+  });
+  it("names the team's latest line chart and its date when the player has no place in it (TJ #336)", () => {
+    const chart = (own?: string) => cause("a", data => { reserve(data, "a", "skater:no_lineup_evidence"); const player = data.players.find(row => row.id === "a")!, deployment = (asOf: string) => ({ line: "L1", powerPlayUnit: null, asOf, stale: false });
+      data.players.push({ ...player, id: "mate", nhlId: 77, deployment: deployment("2026-10-03") }, { ...player, id: "gone", nhlId: 78, teamAbbreviation: "ZZZ", deployment: deployment("2026-10-04") });
+      if (own) player.deployment = deployment(own); })!;
+    for (const row of [chart(), chart("2026-10-01")]) {
+      expect(row.short).toBe("Not in latest line chart");
+      expect(row.text).toMatch(/^No line or pair in the latest line chart we have for [A-Z]+ \(Oct 3 game\), and no lineup news for this game\.$/);
+    }
+    expect(chart("2026-10-03").short).toBe("Not in the lineup we have");
+  });
   it("names the scored stat one player's projection is missing, in plain words", () => {
     expect(cause("g", data => { data.rules.scoring.weights = { GOALS: 3, SAVES_GOALIE: 0.2, SHUTOUTS_GOALIE: 3 }; of(data, "g").stats.SHUTOUTS_GOALIE = null; }))
       .toEqual({ cause: "unscored_stat", short: "No shutouts", text: "We don't project shutouts, which your league scores." });

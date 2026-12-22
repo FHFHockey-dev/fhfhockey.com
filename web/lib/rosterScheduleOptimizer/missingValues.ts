@@ -11,7 +11,22 @@ export type MissingCause = "not_in_lineup" | "status_unsettled" | "start_unknown
 /** `short` fits beside a name; `text` is one full sentence for a tooltip or note. */
 export type MissingValue = { cause: MissingCause; short: string; text: string };
 
-const NOT_IN_LINEUP: ReadonlySet<ReserveCode> = new Set<ReserveCode>(["skater:no_lineup_evidence", "skater:ruled_out_at_run", "skater:projected_scratch"]);
+/** What the evidence behind each unsettled row says, and no more (TJ #336): a player missing from a lineup is never called
+ * scratched or hurt. `made` is when the projection was made. */
+const EVIDENCE: Partial<Record<ReserveCode, [MissingCause, string, (made: string) => string]>> = {
+  "skater:no_lineup_evidence": ["not_in_lineup", "Not in the lineup we have", made => `Not listed in the lineup our projections used for this game (${made}), and we have no lineup news for it.`],
+  "skater:ruled_out_at_run": ["status_unsettled", "Marked unavailable earlier", made => `Marked unavailable when this projection was made (${made}). We have no news for this game since.`],
+  "skater:evidence_unavailable": ["status_unsettled", "Lineup news not read", () => "Lineup news for this game couldn't be read."],
+  "skater:projected_scratch": ["status_unsettled", "Unconfirmed: not playing", () => "An unconfirmed report leaves this player out of the lineup for this game."],
+  "skater:projected_lineup": ["status_unsettled", "Unconfirmed: playing", () => "An unconfirmed report puts this player in the lineup for this game."],
+  "skater:return_reported": ["status_unsettled", "Return reported", () => "A return was reported, but we have no lineup for this game yet."],
+  "skater:uncertain": ["status_unsettled", "Status uncertain", () => "Reports for this game don't settle whether this player is in."],
+  "skater:disputed": ["status_unsettled", "Reports conflict", () => "Lineup reports for this game conflict."],
+  "skater:availability_uncertain": ["status_unsettled", "Status uncertain", made => `Availability was uncertain when this projection was made (${made}).`],
+  "skater:availability_unknown": ["status_unsettled", "Status not known", made => `Availability wasn't known when this projection was made (${made}).`],
+  "goalie:start_unknown": ["start_unknown", "Start not known", made => `Our projections have no start chance for this goalie in this game (${made}), and we have no starter news for it.`],
+  "goalie:start_unknown_team_line": ["start_unknown", "Start not known", made => `Our projections have no start chance for this goalie in this game (${made}), and we have no starter news for it.`],
+};
 const STAT_NAMES: Record<string, string> = { LOSSES_GOALIE: "goalie losses", OTL_GOALIE: "overtime losses", WINS_GOALIE: "goalie wins",
   PENALTY_MINUTES: "penalty minutes", PLUS_MINUS: "plus-minus", SH_GOALS: "shorthanded goals", SH_ASSISTS: "shorthanded assists",
   SH_POINTS: "shorthanded points", GAME_WINNING_GOALS: "game-winning goals", FACEOFFS_WON: "faceoffs won", FACEOFFS_LOST: "faceoffs lost",
@@ -42,6 +57,12 @@ export function missingValueReader(snapshot: PlanningSnapshot): (playerId: strin
   const editions = new Map((snapshot.evidence.forecasts?.editions ?? []).map(edition => [edition.date, edition.state]));
   // A scored stat no projection carries at all is a gap for everyone; a row that lists it blank is a gap for that player.
   const weights = Object.entries(snapshot.rules.scoring.weights).filter(([, weight]) => weight !== 0).map(([key]) => key);
+  const clock = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: snapshot.context.timeZone });
+  const madeAt = (issuedAt: string) => Number.isFinite(Date.parse(issuedAt)) ? clock.format(new Date(issuedAt)) : "time not known";
+  // Each team's newest charted game, from the players it lists. A player on its extras list has no line or pair either.
+  const newestChart = new Map<string, string>();
+  for (const { teamAbbreviation: team, deployment } of snapshot.players) if (team && deployment && deployment.asOf > (newestChart.get(team) ?? "")) newestChart.set(team, deployment.asOf);
+  const chartDay = (date: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`));
   const carried = new Set(snapshot.forecasts.flatMap(row => weights.filter(key => finite(row.stats[key]))));
   const gapsIn = (forecast: GameForecast) => weights.filter(key => !finite(forecast.stats[key]) && (key in forecast.stats || !carried.has(key)));
   return (playerId, gameId) => {
@@ -62,9 +83,11 @@ export function missingValueReader(snapshot: PlanningSnapshot): (playerId: strin
     if (forecast.limitations.some(text => text.startsWith("Issued forecast context is absent or conflicts")))
       return value("team_changed", "Details changed", "The team or schedule changed after this projection was made.");
     const code = reserveCodeOf(forecast);
-    if (code === "goalie:start_unknown" || code === "goalie:start_unknown_team_line") return value("start_unknown", "Start not known", "We don't know who starts this game.");
-    if (code && NOT_IN_LINEUP.has(code)) return value("not_in_lineup", "Not in projected lineup", "Not in the team's projected lineup, so points aren't counted.");
-    if (code && !code.endsWith("no_forge_line") && code !== "goalie:team_line") return value("status_unsettled", "Status not settled", "Playing status isn't settled for this game, so points aren't counted.");
+    const chart = code === "skater:no_lineup_evidence" && newestChart.get(player.teamAbbreviation);
+    if (chart && player.deployment?.asOf !== chart) return value("not_in_lineup", "Not in latest line chart",
+      `No line or pair in the latest line chart we have for ${player.teamAbbreviation} (${chartDay(chart)} game), and no lineup news for this game.`);
+    const evidence = code && EVIDENCE[code];
+    if (evidence) return value(evidence[0], evidence[1], evidence[2](madeAt(forecast.issuedAt)));
     const known = weights.some(key => finite(forecast.stats[key])), gaps = gapsIn(forecast);
     if (known && gaps.length) return value("unscored_stat", gaps[0].startsWith("YAHOO_STAT_") ? "Stat not projected" : `No ${statName(gaps[0])}`,
       `We don't project ${list([...new Set(gaps.map(statName))])}${gaps[0].startsWith("YAHOO_STAT_") ? " your league scores" : ", which your league scores"}.`);
