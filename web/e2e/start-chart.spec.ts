@@ -280,12 +280,14 @@ test.describe("/start-chart", () => {
         availability: "unknown", ownership: null, canDrop: null, holdValue: null, reserveEligibility: [],
       }));
       const saved = defaultWorkspace(new Date("2026-02-07T17:00:00Z"));
-      saved.context = { ...saved.context, seasonId: 20252026, startDate: "2026-02-09", endDate: "2026-02-11" };
+      // RSO opens on the current week and leaves another week's moves behind (TJ #171), so the saved plan is for
+      // the week the clock is in: Feb 2-8. Nothing in it may change.
+      expect(saved.context).toMatchObject({ seasonId: 20252026, startDate: "2026-02-02", endDate: "2026-02-08" });
       saved.manualPlayers = members;
       saved.roster = [{ playerId: members[0].id, position: "active" }];
       saved.intent = { ...saved.intent, revision: 4, protectedPlayerIds: [members[0].id], steps: [{
         id: "saved-add", type: "add", playerId: members[1].id, dropPlayerId: members[0].id,
-        at: "2026-02-10T00:00:00Z", effectiveAt: "2026-02-10T00:00:00Z", conditional: true, dependsOn: [],
+        at: "2026-02-08T17:00:00Z", effectiveAt: "2026-02-08T17:00:00Z", conditional: true, dependsOn: [],
       }] };
       await page.addInitScript(workspace => {
         if (!localStorage.getItem("fhfh:rso:workspace:v1:anonymous")) localStorage.setItem("fhfh:rso:workspace:v1:anonymous", JSON.stringify(workspace));
@@ -325,6 +327,9 @@ test.describe("/start-chart", () => {
       await page.route("**/api/v1/roster-schedule-optimizer/workspace?**", route => route.fulfill({ status: 401, json: { error: "unauthorized" } }));
       await page.route("**/api/v1/roster-schedule-optimizer/league-settings**", route => route.fulfill({ status: 503, json: { error: { code: "league_settings_unavailable" } } }));
       await installFixture(page);
+      // A cold dev server compiles the homepage on the first click and reloads this page, losing the click. Asking for
+      // the script compiles it now without running the page's own data reads. A production build ignores this.
+      await page.request.get("/_next/static/chunks/pages/index.js");
       await page.goto("/404");
       await page.getByRole("button", { name: "Find a player", exact: true }).click();
       await expect(page.getByRole("dialog", { name: "Player search" })).toBeVisible();
@@ -332,7 +337,7 @@ test.describe("/start-chart", () => {
       await expect(page.getByRole("dialog", { name: "Player search" })).not.toBeVisible();
       await page.getByRole("link", { name: "FHFH home", exact: true }).filter({ visible: true }).first().click();
       const injuryTable = page.getByRole("table", { name: "Recent NHL transactions and injury updates", exact: true });
-      await expect(injuryTable).toContainText("Ongoing report");
+      await expect(injuryTable.getByText("Injured", { exact: true })).toBeVisible();
       const research = injuryTable.getByRole("link", { name: "Alpha Center", exact: true });
       await expect(research).toHaveAttribute("href", "/stats/player/1");
       await research.click({ timeout: 20_000 });
@@ -373,7 +378,7 @@ test.describe("/start-chart", () => {
         const workspace = JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:anonymous")!);
         return { intent: workspace.intent, roster: workspace.roster, rules: workspace.rules,
           startDate: workspace.context.startDate, endDate: workspace.context.endDate };
-      })).toEqual({ intent: saved.intent, roster: saved.roster, rules: saved.rules, startDate: "2026-02-09", endDate: "2026-02-11" });
+      })).toEqual({ intent: saved.intent, roster: saved.roster, rules: saved.rules, startDate: "2026-02-02", endDate: "2026-02-08" });
       expect(errors).toEqual([]);
     });
   }
@@ -548,11 +553,22 @@ test.describe("/start-chart", () => {
         eligible: true, grantingSources: ["purchase"], expiresAt: null, verifiedAt: null, nextVerificationAt: null,
         reason: "eligible", capabilities: ["recommendations"], providerReadiness: { stripe: false, patreon: false, yahoo: true },
       } }));
-      const storageKey = `sb-${new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || "https://fyhftlxokyjtpndbkfse.supabase.co").hostname.split(".")[0]}-auth-token`;
-      await page.addInitScript(key => {
-        const fictionalSession = localStorage.getItem("sb-127-auth-token");
-        if (fictionalSession) localStorage.setItem(key, fictionalSession);
-      }, storageKey);
+      // The app names its session key after its own Supabase URL, which can differ from this process's. Hand the
+      // fictional session to whichever key the app reads first, once, so sign-out still removes it.
+      await page.addInitScript(() => {
+        const read = Storage.prototype.getItem;
+        const sessionKey = /^sb-.+-auth-token$/;
+        let seeded = false;
+        Storage.prototype.getItem = function (key) {
+          const value = read.call(this, key);
+          if (value !== null || seeded || !sessionKey.test(key)) return value;
+          const source = Object.keys(this).find(name => sessionKey.test(name));
+          if (!source) return null;
+          seeded = true;
+          this.setItem(key, read.call(this, source)!);
+          return read.call(this, key);
+        };
+      });
       await installFixture(page);
       // The panel is gated on premium provider-sync access (fd58ba245), no longer on Draft Pro account access.
       await page.route("**/api/v1/account/provider-sync**", route => route.fulfill({ json: { data: { access: {

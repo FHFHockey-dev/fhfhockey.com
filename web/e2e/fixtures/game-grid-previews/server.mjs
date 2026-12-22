@@ -55,7 +55,7 @@ const server = await createServer({
   }, react()],
   resolve: { alias: Object.fromEntries(['components', 'hooks', 'lib', 'styles', 'utils'].map((key) => [key, path.join(web, key)])) },
   css: { preprocessorOptions: { scss: { loadPaths: [web], quietDeps: true, silenceDeprecations: ['legacy-js-api', 'import', 'global-builtin', 'color-functions'] } } },
-  server: { host: '127.0.0.1', port: 3112, strictPort: true, fs: { allow: [web, path.dirname(web), cache] } },
+  server: { host: '127.0.0.1', port: Number(process.env.GAME_GRID_FIXTURE_PORT ?? 3112), strictPort: true, fs: { allow: [web, path.dirname(web), cache] } },
 });
 await server.listen();
 server.printUrls();
