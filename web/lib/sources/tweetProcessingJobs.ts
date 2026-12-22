@@ -79,8 +79,10 @@ async function closeEvent(supabase: any, table: string, id: string, job: any, en
     if (closed.error) throw closed.error;
     if (!closed.data) return false;
   }
-  const failed = await supabase.from(table).update({ processing_status: "failed", updated_at: now }).eq("id", id).eq("processing_status", "pending");
+  const failed = await supabase.from(table).update({ processing_status: "failed", updated_at: now }).eq("id", id).eq("processing_status", "pending").select("id");
   if (failed.error) throw failed.error;
+  // Two polls may both settle the same failed job; the one that changed the row counts it.
+  if (!failed.data?.length) return false;
   console.warn("tweet event stopped", JSON.stringify({ table, eventId: id, ended, attempts: job?.attempts ?? 0,
     reason: !job ? "never_attempted" : job.status === "running" ? "lease_expired" : job.payload?.retry?.reason ?? "not_recorded" }));
   return true;

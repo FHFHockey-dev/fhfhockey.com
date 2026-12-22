@@ -735,6 +735,23 @@ describe("the cleanup of expired posts", () => {
       retry: { ended: "day_closed", class: "unknown", reason: "lease_expired", attempt: 4, previous: { reason: was.reason, attempt: 3, failedAt: was.failedAt } } } });
   });
 
+  it("does nothing the second time, and counts each post once when two polls overlap", async () => {
+    for (const id of ["never", "tried"]) addEvent(id, "2026-04-30T03:29:00Z");
+    failed("tried");
+    vi.setSystemTime(new Date("2026-04-30T04:01:00Z"));
+    const both = await Promise.all([poll(), poll()]);
+    expect(both.reduce((sum, res) => sum + res.body.summary.eventsStopped, 0)).toBe(2);
+    expect(vi.mocked(console.warn).mock.calls.filter(([text]) => text === "tweet event stopped")).toHaveLength(2);
+    expect(job("never").attempts).toBe(0);
+    expect(job("tried").attempts).toBe(3);
+    const settled = structuredClone([tables[TABLE.gdl], tables.tweet_pipeline_jobs]);
+    vi.setSystemTime(new Date("2026-04-30T05:01:00Z"));
+    queueCalls = [];
+    await poll();
+    expect(queueCalls.filter((call) => !call.startsWith("GET"))).toEqual([]);
+    expect([tables[TABLE.gdl], tables.tweet_pipeline_jobs]).toEqual(settled);
+  });
+
   it("never marks a CCC post stopped only because its day ended", async () => {
     addEvent("a", "2026-04-29T20:00:00Z", "ccc");
     vi.setSystemTime(new Date("2026-04-30T04:01:00Z"));

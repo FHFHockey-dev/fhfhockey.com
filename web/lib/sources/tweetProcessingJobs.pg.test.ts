@@ -117,6 +117,37 @@ describe.skipIf(!host)("tweet retries on PostgreSQL", () => {
     expect(await claimTweetEvents(db, TABLE, [{ id: "never" }], true)).toHaveLength(1);
   });
 
+  it("stops each leftover once when eight cleanups run together, and leaves a post claimed meanwhile to its run", async () => {
+    const ids = ["never-1", "never-2", "failed-1", "failed-2", "dead", "claimed"];
+    for (const id of ids) await add(id);
+    await pool.query(`insert into tweet_pipeline_jobs(job_key,status,owner,attempts,failure_stage,lease_expires_at,payload)
+      select 'ingest:${TABLE}:'||id,status,gen_random_uuid(),attempts,'projection_storage',lease,'{"note":"kept","retry":{"reason":"timeout","attempt":2}}'
+      from (values('failed-1','failed',3,null::timestamptz),('failed-2','failed',2,null),('dead','running',4,now()-interval '1 minute'),('claimed','failed',2,null)) v(id,status,attempts,lease)`);
+    const before = (await pool.query(`select id,raw_payload,received_at from ${TABLE} order by id`)).rows;
+    // The claim lands after a cleanup has read its state: its attempt count moved on, so that cleanup's write misses.
+    const racing = { ...db, from: (table: string) => {
+      const query = db.from(table);
+      if (table !== "tweet_pipeline_jobs") return query;
+      const update = query.update;
+      query.update = (value: any) => { const next = update(value), single = next.maybeSingle;
+        next.maybeSingle = async () => { await won; return single(); }; return next; };
+      return query;
+    } };
+    const won = claimTweetEvents(db, TABLE, [{ id: "claimed" }], false);
+    const counts = await Promise.all(Array.from({ length: 8 }, () => closeUnreachableTweetEvents(racing, TABLE, ids)));
+    expect(await won).toHaveLength(1);
+    expect(counts.reduce((sum, count) => sum + count, 0)).toBe(5);
+    expect(await job("claimed")).toMatchObject({ status: "running", attempts: 3 });
+    expect((await pool.query(`select id from ${TABLE} where processing_status='pending'`)).rows).toEqual([{ id: "claimed" }]);
+    expect((await pool.query(`select id,raw_payload,received_at from ${TABLE} order by id`)).rows).toEqual(before);
+    expect((await job("failed-1"))).toMatchObject({ attempts: 3, failure_stage: "projection_storage", payload: { note: "kept", retry: { reason: "timeout", ended: "day_closed" } } });
+    expect((await job("dead")).payload.retry).toMatchObject({ reason: "lease_expired", attempt: 4, ended: "day_closed", previous: { reason: "timeout", attempt: 2 } });
+    expect((await job("never-1")).attempts).toBe(0);
+    const settled = (await pool.query("select * from tweet_pipeline_jobs order by job_key")).rows;
+    expect(await closeUnreachableTweetEvents(db, TABLE, ids)).toBe(0);
+    expect((await pool.query("select * from tweet_pipeline_jobs order by job_key")).rows).toEqual(settled);
+  });
+
   it("closes an ended event whose row write was lost, unless a replay holds it", async () => {
     await add("a");
     await pool.query(`insert into tweet_pipeline_jobs(job_key,status,attempts,payload,failure_stage) values($1,'failed',1,'{"keep":1,"retry":{"ended":"rejected"}}','projection_storage')`,

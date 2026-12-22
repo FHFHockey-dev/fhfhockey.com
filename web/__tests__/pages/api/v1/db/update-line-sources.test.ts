@@ -582,7 +582,7 @@ describe("/api/v1/db/update-line-sources", () => {
     mocks.syncLineCombinationSourceWinners.mockResolvedValue({ sourceRows: 0, eligibleWinners: 0, written: 0, failures: [] });
     mocks.rpc.mockResolvedValue({ data: false, error: null });
     const originalFrom = mocks.from.getMockImplementation()!;
-    const failedQuery: any = { eq: vi.fn(() => failedQuery), then: (resolve: any) => Promise.resolve({ error: null }).then(resolve) };
+    const failedQuery: any = { eq: vi.fn(() => failedQuery), select: () => failedQuery, then: (resolve: any) => Promise.resolve({ data: [{ id: "unclaimed" }], error: null }).then(resolve) };
     const markFailed = vi.fn(() => failedQuery);
     mocks.from.mockImplementation((table: string) => {
       if (["rosters", "tweet_player_memberships", "fhfh_player_identities", "fhfh_player_identity_aliases"].includes(table)) {
@@ -656,7 +656,7 @@ describe("/api/v1/db/update-line-sources", () => {
     mocks.syncLineCombinationSourceWinners.mockResolvedValue({ sourceRows: 0, eligibleWinners: 0, written: 0, failures: [] });
     mocks.rpc.mockResolvedValue({ data: false, error: null });
     const originalFrom = mocks.from.getMockImplementation()!;
-    const failedQuery: any = { eq: vi.fn(() => failedQuery), then: (resolve: any) => Promise.resolve({ error: null }).then(resolve) };
+    const failedQuery: any = { eq: vi.fn(() => failedQuery), select: () => failedQuery, then: (resolve: any) => Promise.resolve({ data: [{ id: "unclaimed" }], error: null }).then(resolve) };
     const markFailed = vi.fn(() => failedQuery);
     mocks.from.mockImplementation((table: string) => {
       if (["rosters", "tweet_player_memberships", "fhfh_player_identities", "fhfh_player_identity_aliases"].includes(table)) {
