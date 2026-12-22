@@ -2081,6 +2081,26 @@
       "migrationClass": "feature",
       "rolloutGate": "Runtime feature switches (TJ Dec 13, approval items 119-120): creates public.feature_switches and its touch trigger, read by web/lib/featureSwitches.ts with the service role. Until it is applied, every switch reads OFF. Rollback: drop table public.feature_switches; drop function public.feature_switches_touch(). Source authorization is not permission to apply; any hosted change needs its own approval.",
       "stateEvidence": "Not in the Production ledger: Production ledger read 2026-12-21T20:04:12Z (one read-only catalog statement, TJ #305; ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/fx-preflight/PREFLIGHT.result.json): its eight highest versions run 20261214120000, 20261212150000, 20261212140000 and lower, with no 20261213120000 between the first two. TJ approval #126 (Dec 13) also shipped the code with this file named as an unapplied migration, and no approval or receipt to apply it was found. The read covers the ledger only: whether the table exists without a ledger row was not checked."
+    },
+    {
+      "order": 208,
+      "path": "supabase/migrations/20261222100000_rolling_catchup_change_capture.sql",
+      "sha256": "102c980ef7a6924d84006bf850c8d194fb2bca184f2fe122a9b74c8b0627c910",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Nightly rolling catch-up, change capture (PRD prd-job278-nightly-rolling-catchup; TJ #303, #326, #327): schema rolling_catchup, the change log and its failure ladder, and 84 statement-level triggers on 21 ingestion tables. Apply alone, by exact version, in its own approved window, never db push. Emergency stop: supabase/tests/rolling_catchup_emergency_off.sql. Rollback: supabase/tests/rolling_catchup_change_capture_rollback.sql, after the queue rollback. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not applied anywhere hosted: written offline Dec 21-22 (job278-build, sealed commit c04b430c1). Production ledger read 2026-12-21T20:04:12Z (one read-only catalog statement, TJ #305; ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/fx-preflight/PREFLIGHT.result.json): its eight highest versions run 20261214120000, 20261212150000, 20261212140000 and lower, with neither catch-up version."
+    },
+    {
+      "order": 209,
+      "path": "supabase/migrations/20261222110000_rolling_catchup_queue.sql",
+      "sha256": "c95e8410b5602fa0e5115c81f389824e23a5bd0d3f671755d7c40dd76db75f5e",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Nightly rolling catch-up, queue and commit functions (PRD prd-job278-nightly-rolling-catchup; TJ #303, #326, #327): new objects only, installed in mode off, 13 public functions for service_role only. Apply after 20261222100000, by exact version, with its own approval, never db push. Rollback: supabase/tests/rolling_catchup_queue_rollback.sql, which refuses while unrestored preimages exist. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not applied anywhere hosted: written offline Dec 21-22 (job278-build, sealed commit c04b430c1). Production ledger read 2026-12-21T20:04:12Z (one read-only catalog statement, TJ #305; ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/fx-preflight/PREFLIGHT.result.json): its eight highest versions run 20261214120000, 20261212150000, 20261212140000 and lower, with neither catch-up version."
     }
   ],
   "sourceExtensionApproval": {
