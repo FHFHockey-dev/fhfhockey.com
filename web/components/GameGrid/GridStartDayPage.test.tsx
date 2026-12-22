@@ -1,7 +1,7 @@
 import React from "react";
 import { addDays, format, parseISO } from "date-fns";
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The real GameGrid page and useSchedule; only its data sources and the drawn tables are replaced.
 const { table, router, opponentData } = vi.hoisted(() => ({ opponentData: { statsByAbbreviation: {}, entries: [], metricsByTeamId: {}, coverageByTeamId: {}, leagueAverages: {}, leagueCoverage: {}, metricColumns: [], statsLoading: false, statsError: null, sourceLabel: "" },
@@ -33,12 +33,13 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: /min-width/.test(query), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
   window.innerWidth = 1440; table.props = null;
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+const machineZone = process.env.TZ;
+afterEach(() => { cleanup(); if (machineZone === undefined) delete process.env.TZ; else process.env.TZ = machineZone; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const STARTS = Array.from({ length: 7 }, (_, i) => format(addDays(parseISO("2026-11-16"), i), "yyyy-MM-dd"));
-async function gamesCounted(start: string, today: Date) {
+async function gamesCounted(start: string | null, today: Date) {
   vi.setSystemTime(today);
-  router.query = { startDate: start, endDate: format(addDays(parseISO(start), 6), "yyyy-MM-dd") };
+  router.query = !start ? {} : { startDate: start, endDate: format(addDays(parseISO(start), 6), "yyyy-MM-dd") };
   const { default: GameGrid } = await import("./GameGrid");
   render(<GameGrid mode="7-Day-Forecast" setMode={vi.fn()} />);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
@@ -46,8 +47,27 @@ async function gamesCounted(start: string, today: Date) {
 }
 
 it.each(STARTS)("counts all seven dates when the grid is opened on its own first day (%s)", async (start) => {
-  expect(await gamesCounted(start, new Date(`${start}T12:00:00`))).toBe(7);
+  expect(await gamesCounted(start, new Date(`${start}T17:00:00Z`))).toBe(7);
 });
 it.each(STARTS)("leaves out only the two days already past (%s)", async (start) => {
-  expect(await gamesCounted(start, addDays(new Date(`${start}T12:00:00`), 2))).toBe(5);
+  expect(await gamesCounted(start, addDays(new Date(`${start}T17:00:00Z`), 2))).toBe(5);
+});
+
+// Noon on the machine's clock is not the same NHL date everywhere, so "today" is the Eastern date.
+describe.each([["America/New_York", 300], ["America/Los_Angeles", 480], ["Asia/Tokyo", -540]])("for a visitor in %s", (zone, offset) => {
+  beforeEach(() => { process.env.TZ = zone; expect(new Date("2026-11-18T17:00:00Z").getTimezoneOffset()).toBe(offset); });
+  it.each([
+    ["11:30 p.m. Eastern Wednesday, still Wednesday", "2026-11-19T04:30:00Z", 5],
+    ["12:30 a.m. Eastern Thursday, now Thursday", "2026-11-19T05:30:00Z", 4],
+    ["10 a.m. Eastern Wednesday, already Thursday in Tokyo", "2026-11-18T15:00:00Z", 5],
+  ])("drops only the Eastern dates already past: %s", async (_label, now, games) => {
+    expect(await gamesCounted("2026-11-16", new Date(now))).toBe(games);
+  });
+  it.each([
+    ["Sunday night Eastern keeps the ending week", "2026-11-23T04:30:00Z", "2026-11-16"],
+    ["just after midnight Eastern opens the new week", "2026-11-23T05:30:00Z", "2026-11-23"],
+  ])("opens on the Eastern week: %s", async (_label, now, monday) => {
+    expect(await gamesCounted(null, new Date(now))).toBe(monday === "2026-11-16" ? 1 : 7);
+    expect(format(parseISO(table.props.start), "yyyy-MM-dd")).toBe(monday);
+  });
 });

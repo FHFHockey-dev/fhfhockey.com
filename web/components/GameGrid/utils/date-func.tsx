@@ -2,6 +2,7 @@
 
 import { endOfDay, endOfISOWeek, format, startOfISOWeek } from "date-fns";
 import { DAY_ABBREVIATION, EXTENDED_DAY_ABBREVIATION } from "lib/NHL/types";
+import { goalieNewYorkDate } from "./goalieWorkloadView";
 
 function getDayStrInternal(date: Date) {
   return date
@@ -55,19 +56,27 @@ export function dateDiffInDays(a: Date, b: Date) {
   return Math.floor((utc2 - utc1) / _MS_PER_DAY);
 }
 
+/**
+ * Today's NHL schedule date (Eastern), as local midnight of that calendar date like every other date on the
+ * grid, so a visitor in any time zone sees the same day as today.
+ */
+export function easternToday(now = new Date()): Date {
+  return parseDateStr(goalieNewYorkDate(now.toISOString()));
+}
+
 // https://stackoverflow.com/questions/8381427/get-start-date-and-end-date-of-current-week-week-start-from-monday-and-end-with
 
 /**
  * Get an array of ISO string of monday and sunday
  * of the week given by the parameter __date__
- * @param date a date which determines the week
+ * @param date a date which determines the week; today in Eastern time by default
  * @returns [monday, sunday] - ISO string
  */
-export function startAndEndOfWeek(date?: Date): [string, string] {
-  const monday = startOfISOWeek(date || new Date());
+export function startAndEndOfWeek(date = easternToday()): [string, string] {
+  const monday = startOfISOWeek(date);
   // Use the actual end of ISO week (end of Sunday) so the interval
   // includes the entire Sunday and isWithinInterval remains true all day.
-  const sunday = endOfISOWeek(date || new Date());
+  const sunday = endOfISOWeek(date);
 
   // Return array of date objects
   return [monday.toISOString(), sunday.toISOString()];
