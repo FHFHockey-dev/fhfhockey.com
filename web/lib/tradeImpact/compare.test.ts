@@ -1,0 +1,76 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import { compareOffer, type CompareInput, type Comparison } from "./compare";
+import type { ImpactRead } from "./read";
+
+/** Seven synthetic days. Team A (BOS) gives Star for Team B's (NYR) Depth; every team plays every day. Points: G 3. */
+const DAYS = [21, 22, 23, 24, 25, 26, 27].map(day => `2026-12-${day}`), NOW = "2026-12-21T14:00:00Z";
+const people = [["1", "Star", "BOS", "C", 1], ["2", "Back", "BOS", "D", 0.1], ["3", "Depth", "NYR", "C", 0.2], ["4", "Useful", "NYR", "D", 0.4], ["5", "Free", "TOR", "C", 0.3]] as const;
+type Setup = { missing?: Record<string, string[]>; started?: [string, string][]; forecastDates?: string[]; drop?: string[]; statuses?: Record<string, string>; listed?: boolean };
+function input({ missing = {}, started = [], forecastDates = DAYS, drop = [], statuses = {}, listed = false }: Setup = {}): CompareInput {
+  const read: ImpactRead = { asOf: NOW, from: DAYS[0], through: DAYS[6], edition: { status: "one", key: "a", from: NOW, to: NOW }, teams: ["BOS", "NYR", "TOR"], forecastDates, startChance: {},
+    catalog: people.map(([id, name, team, position]) => ({ id, name, team, positions: [position], playerClass: "skater" })),
+    games: DAYS.flatMap(date => ["BOS", "NYR", "TOR"].map(team => ({ date, team, status: "scheduled", startsAt: started.some(row => row[0] === date && row[1] === team) ? "2026-12-21T13:00:00Z" : `${date}T23:00:00Z` }))),
+    perGame: Object.fromEntries(people.map(([id, name, , , goals]) => [id, Object.fromEntries(DAYS.filter(date => !missing[name]?.includes(date)).map(date => [date, { GOALS: goals }]))])) };
+  const entered = (name: string) => ({ key: name, name, positions: people.find(row => row[1] === name)![3], status: statuses[name] ?? "active" });
+  return { read, now: NOW, timeZone: "America/New_York", rules: { scoring: "points", metrics: [{ key: "G", weight: 3, direction: "higher" }] }, slots: { C: 1, D: 1 },
+    teams: [{ id: "a", players: ["Star", "Back"].map(entered), capacity: 5, give: ["Star"], drop }, { id: "b", players: ["Depth", "Useful"].map(entered), capacity: 5, give: ["Depth"], drop: [] }],
+    listed: listed ? [entered("Free")] : [], picks: {} };
+}
+const ready = (result: Comparison) => { if (result.status !== "ready") throw new Error(JSON.stringify(result)); return result; };
+const impacts = (result: Comparison) => ready(result).teams.map(team => { if (team.blockedByPlayers || team.result.status !== "available") throw new Error(JSON.stringify(team)); return team.result.value; });
+const lineupDates = (result: Comparison) => impacts(result).flatMap(impact => [impact.before, impact.after]).map(lineup => lineup.days.map(day => day.date));
+
+describe("a traded player with no projection on a date", () => {
+  it("leaves the date out for both teams, before and after, and names the date and player", () => {
+    const result = compareOffer(input({ missing: { Star: [DAYS[2]], Depth: [DAYS[2], DAYS[4]] } })), kept = DAYS.filter((_, index) => index !== 2 && index !== 4);
+    expect(ready(result)).toMatchObject({ asked: 7, dates: kept, skipped: [{ date: DAYS[2], reason: "player_unprojected", players: ["Star", "Depth"] }, { date: DAYS[4], reason: "player_unprojected", players: ["Depth"] }] });
+    expect(lineupDates(result)).toEqual([kept, kept, kept, kept]);
+    // Five dates of 3 × (0.2 − 1), and the mirror image: nothing from either left-out date.
+    expect(impacts(result).map(impact => impact.meters[0].delta)).toEqual([expect.closeTo(-12), expect.closeTo(12)]);
+    expect(impacts(result).flatMap(impact => impact.leftOut)).toEqual([]);
+  });
+  it("does the same for a player the visitor drops, so both teams keep one set of dates", () => {
+    const setup = { missing: { Back: [DAYS[1]] } };
+    expect(ready(compareOffer(input(setup))).dates).toEqual(DAYS);
+    const result = compareOffer(input({ ...setup, drop: ["Back"] }));
+    expect(ready(result).skipped).toEqual([{ date: DAYS[1], reason: "player_unprojected", players: ["Back"] }]);
+    expect(new Set(lineupDates(result).map(String)).size).toBe(1);
+  });
+  it("keeps the date when that player couldn't have played: on reserve, or without a game", () => {
+    expect(ready(compareOffer(input({ missing: { Star: [DAYS[1]] }, statuses: { Star: "IR" } }))).dates).toEqual(DAYS);
+    const idle = input({ missing: { Star: [DAYS[1]] } });
+    idle.read.games = idle.read.games.filter(game => !(game.team === "BOS" && game.date === DAYS[1]));
+    expect(ready(compareOffer(idle)).dates).toEqual(DAYS);
+  });
+  it("keeps the date for a player who isn't in the trade, who is left out of both lineups by name", () => {
+    const result = compareOffer(input({ missing: { Useful: [DAYS[1]] } }));
+    expect(ready(result).dates).toEqual(DAYS);
+    expect(impacts(result)[1].leftOut).toEqual([{ playerId: "4", date: DAYS[1] }]);
+  });
+  it("compares a listed free agent on the dates that are left", () => {
+    const result = compareOffer(input({ missing: { Depth: [DAYS[1]], Free: [DAYS[1]] }, listed: true }));
+    expect(impacts(result)[0].openSpot?.best).toMatchObject({ playerId: "5", starts: 6 });
+  });
+});
+
+describe("too few dates left", () => {
+  it("still compares when three of seven drop out, and gives no result at four, whatever the reasons", () => {
+    expect(ready(compareOffer(input({ missing: { Star: DAYS.slice(0, 3) } }))).dates).toHaveLength(4);
+    expect(compareOffer(input({ missing: { Star: DAYS.slice(0, 4) } }))).toMatchObject({ status: "blocked", reason: "too_few_dates", asked: 7, skipped: DAYS.slice(0, 4).map(date => ({ date, players: ["Star"] })) });
+    const mixed = compareOffer(input({ started: [[DAYS[0], "NYR"]], missing: { Star: [DAYS[0], DAYS[1], DAYS[2]] }, forecastDates: DAYS.slice(0, 6) }));
+    expect(mixed).toMatchObject({ status: "blocked", reason: "too_few_dates", skipped: [{ reason: "started" }, { reason: "player_unprojected" }, { reason: "player_unprojected" }, { date: DAYS[6], reason: "no_forecast" }] });
+  });
+  it("gives no result when every date drops out", () => {
+    expect(compareOffer(input({ missing: { Star: DAYS } }))).toMatchObject({ status: "blocked", reason: "no_dates", skipped: DAYS.map(date => ({ date })) });
+  });
+});
+
+it("applies one lock rule to both teams: a started game on either roster leaves the date out of all four lineups", () => {
+  const byA = compareOffer(input({ started: [[DAYS[0], "BOS"]] })), byB = compareOffer(input({ started: [[DAYS[0], "NYR"]] }));
+  for (const result of [byA, byB]) {
+    expect(ready(result).skipped).toEqual([{ date: DAYS[0], reason: "started" }]);
+    expect(lineupDates(result)).toEqual(Array(4).fill(DAYS.slice(1)));
+  }
+  expect(impacts(byA)).toEqual(impacts(byB));
+});

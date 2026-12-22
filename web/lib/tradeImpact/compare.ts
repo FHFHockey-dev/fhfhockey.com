@@ -1,10 +1,11 @@
+import { datesBetween } from "lib/rosterScheduleOptimizer/planningDates";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
 import { rosterImpact, type ImpactSide, type SideResult } from "./impact";
-import type { Lineup } from "./lineup";
+import { lineupEvaluator, type Lineup, type Rates } from "./lineup";
 import { matchPlayers, type EnteredPlayer, type Picks, type Unclear } from "./match";
-import { metricApplies, primitive } from "./metrics";
+import { comparisonMetrics, metricApplies, primitive, ratioMetric } from "./metrics";
 import type { ImpactRead } from "./read";
-import type { ImpactPlayer, ScoringRules } from "./types";
+import type { ImpactPlayer, LineupLeague, ScoringRules } from "./types";
 import { comparableDates, type SkippedDate } from "./window";
 
 export type EnteredTeam = { id: string; players: EnteredPlayer[]; capacity: number | null; give: string[]; drop: string[]; priority?: string };
@@ -12,9 +13,10 @@ export type CompareInput = { read: ImpactRead; now: string; timeZone: string; ru
   teams: [EnteredTeam, EnteredTeam]; listed: EnteredPlayer[]; picks: Picks };
 export type TeamView = { id: string; name: (playerId: string) => string; unclear: Unclear[] } & (
   | { blockedByPlayers: true } | { blockedByPlayers: false; result: SideResult; goalieStarts: { before: number | null; after: number | null } });
+/** `asked` is every date in the visitor's window; a result covers `dates` of them. */
 export type Comparison =
-  | { status: "blocked"; reason: "mixed_editions" | "no_projections" | "no_dates" | "stats_unprojected"; skipped: SkippedDate[]; stats: string[] }
-  | { status: "ready"; dates: string[]; skipped: SkippedDate[]; teams: [TeamView, TeamView]; listedUnclear: Unclear[];
+  | { status: "blocked"; reason: "mixed_editions" | "no_projections" | "no_dates" | "too_few_dates" | "stats_unprojected"; asked: number; skipped: SkippedDate[]; stats: string[] }
+  | { status: "ready"; asked: number; dates: string[]; skipped: SkippedDate[]; teams: [TeamView, TeamView]; listedUnclear: Unclear[];
     /** Scored stats FORGE never projects. Points show the supported part without them; a category among them has no result. */
     without: string[] };
 
@@ -29,37 +31,58 @@ function projected(read: ImpactRead, key: string) {
   }));
 }
 
+/** The dates a traded or dropped player plays without a projection. The change is about these players, so such a date can't be compared. */
+function unprojectedDates(league: LineupLeague, rates: Rates, moving: ImpactPlayer[]): SkippedDate[] {
+  // Any counted metric will do: a missing projection doesn't depend on which one picks the lineup.
+  const project = lineupEvaluator(league, rates), any = comparisonMetrics(league.rules).find(metric => !ratioMetric(metric.key))?.key ?? "";
+  const names = new Map<string, string[]>();
+  for (const player of moving) {
+    const alone = project([player], any);
+    for (const { date } of alone.status === "available" ? alone.value.unprojected ?? [] : []) names.set(date, [...names.get(date) ?? [], player.name]);
+  }
+  return [...names].map(([date, players]) => ({ date, reason: "player_unprojected", players }));
+}
+
 /** Everything both teams share is settled once here: the read, its edition, the dates, the scoring and the slots. */
 export function compareOffer({ read, now, timeZone, rules, slots, teams, listed, picks }: CompareInput): Comparison {
-  const blocked = (reason: Extract<Comparison, { status: "blocked" }>["reason"], skipped: SkippedDate[] = [], stats: string[] = []): Comparison => ({ status: "blocked", reason, skipped, stats });
+  const asked = datesBetween(read.from, read.through).length;
+  const blocked = (reason: Extract<Comparison, { status: "blocked" }>["reason"], skipped: SkippedDate[] = [], stats: string[] = []): Comparison => ({ status: "blocked", reason, asked, skipped, stats });
   if (read.edition.status === "mixed") return blocked("mixed_editions");
   if (read.edition.status === "none") return blocked("no_projections");
   const matches = teams.map(team => matchPlayers(team.players, read.catalog, picks)), wire = matchPlayers(listed, read.catalog, picks);
   const known = [...matches.flatMap(match => [...match.matched.values()]), ...wire.matched.values()];
-  const { dates, skipped } = comparableDates({ from: read.from, through: read.through, asOf: Date.parse(now) > Date.parse(read.asOf) ? now : read.asOf, timeZone,
+  const { dates: open, skipped: closed } = comparableDates({ from: read.from, through: read.through, asOf: Date.parse(now) > Date.parse(read.asOf) ? now : read.asOf, timeZone,
     teams: new Set(known.map(player => player.team)), games: read.games, forecastDates: new Set(read.forecastDates) });
-  if (!dates.length) return blocked("no_dates", skipped);
+  if (!open.length) return blocked("no_dates", closed);
 
   const scored = rules.metrics.filter(metric => rules.scoring === "categories" || metric.weight !== 0), without = scored.filter(metric => !projected(read, metric.key)).map(metric => metric.key);
-  if (rules.scoring === "points" && without.some(key => !NEVER_PROJECTED.has(key)) || without.length === scored.length) return blocked("stats_unprojected", skipped, without);
+  if (rules.scoring === "points" && without.some(key => !NEVER_PROJECTED.has(key)) || without.length === scored.length) return blocked("stats_unprojected", closed, without);
   const counted = { ...rules, metrics: scored.filter(metric => !without.includes(metric.key)) };
 
-  const open = new Set(dates), side = (index: number): ImpactSide => {
+  const rates: Rates = { source: "FORGE", from: read.from, through: read.through, perStart: {}, perGame: read.perGame, leaveOutMissing: true };
+  const leagueOn = (days: string[]) => ({ rules: counted, slots: expandActiveSlots(slots).activeSlots,
+    schedule: { teams: read.teams, games: read.games.filter(game => days.includes(game.date) && game.status === "scheduled").map(({ date, team }) => ({ date, team })) } });
+  // One window for all four lineups: a gap in one moving player's projections takes the date from both teams, before and after.
+  const moving = teams.flatMap((team, index) => [...team.give, ...team.drop].flatMap(key => matches[index].matched.get(key) ?? []));
+  const gaps = unprojectedDates(leagueOn(open), rates, moving), gone = new Set(gaps.map(gap => gap.date));
+  const dates = open.filter(date => !gone.has(date)), skipped = [...closed, ...gaps].sort((a, b) => a.date.localeCompare(b.date));
+  if (!dates.length) return blocked("no_dates", skipped);
+  if (skipped.length * 2 > asked) return blocked("too_few_dates", skipped);
+
+  const side = (index: number): ImpactSide => {
     const team = teams[index], { matched } = matches[index], ids = (keys: string[]) => keys.map(key => matched.get(key)?.id ?? `unclear:${key}`);
     return { id: team.id, players: [...matched.values()], capacity: team.capacity, give: ids(team.give), drop: ids(team.drop), priority: team.priority };
   };
   const names = new Map(known.map(player => [player.id, player.name])), name = (id: string) => names.get(id) ?? id;
   const sides = [side(0), side(1)] as [ImpactSide, ImpactSide];
-  const results = rosterImpact({ league: { rules: counted, slots: expandActiveSlots(slots).activeSlots,
-    schedule: { teams: read.teams, games: read.games.filter(game => open.has(game.date) && game.status === "scheduled").map(({ date, team }) => ({ date, team })) } },
-    rates: { source: "FORGE", from: read.from, through: read.through, perStart: {}, perGame: read.perGame, leaveOutMissing: true }, sides, listed: [...wire.matched.values()] });
+  const results = rosterImpact({ league: leagueOn(dates), rates, sides, listed: [...wire.matched.values()] });
   const goalies = new Set(known.filter(player => isGoalie(rules, player)).map(player => player.id));
   const chance = (lineup: Lineup) => lineup.days.reduce<number | null>((sum, day) => day.starters.reduce<number | null>((total, { playerId }) => {
     if (total === null || !goalies.has(playerId)) return total;
     const value = read.startChance[playerId]?.[day.date];
     return typeof value === "number" ? total + value : null;
   }, sum), 0);
-  return { status: "ready", dates, skipped, without, listedUnclear: wire.unclear, teams: teams.map((team, index): TeamView => {
+  return { status: "ready", asked, dates, skipped, without, listedUnclear: wire.unclear, teams: teams.map((team, index): TeamView => {
     const { unclear } = matches[index], other = matches[1 - index].unclear, traded = other.some(row => teams[1 - index].give.includes(row.key));
     // An unclear player on this roster, or coming to it, leaves this team without a result; the other team's bystanders don't.
     if (unclear.length || traded) return { id: team.id, name, unclear, blockedByPlayers: true };

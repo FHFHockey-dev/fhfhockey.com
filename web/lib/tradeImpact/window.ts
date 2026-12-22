@@ -1,7 +1,9 @@
 import { datesBetween, planningDay, undatedGameCutoff } from "lib/rosterScheduleOptimizer/planningDates";
 
 export type WindowGame = { date: string; team: string; startsAt: string | null; status: string };
-export type SkippedDate = { date: string; reason: "started" | "start_unknown" | "no_forecast" };
+export type SkippedDate = { date: string; reason: "started" | "start_unknown" | "no_forecast" }
+  /** A traded or dropped player plays that day without a projection for this scoring. */
+  | { date: string; reason: "player_unprojected"; players: string[] };
 
 /** The dates both teams are compared on. RSO's rule decides what has started (a game at or before `asOf`, or an undated game not
  * clearly in the future). This page can't see who was already in either lineup, so a date with a started game is left out for both

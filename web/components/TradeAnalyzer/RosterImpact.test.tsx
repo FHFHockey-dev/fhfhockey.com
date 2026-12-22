@@ -100,8 +100,10 @@ describe("Trade Analyzer roster impact", () => {
     enter();
     await compare();
     expect(screen.getByText(/Not counted: Dec 28\. Games have started or finished, and this page can't see which lineup spots are locked\./)).toBeTruthy();
-    expect(screen.getByText(/Comparing 1 date, Dec 29 to Dec 29\./)).toBeTruthy();
-    expect(within(team("Team B")).getByText("+1.2 projected points")).toBeTruthy();
+    expect(screen.getByText(/Comparing 1 of 2 dates, Dec 28 to Dec 29\./)).toBeTruthy();
+    expect(within(team("Team B")).getByText("+1.2 projected points (partial)")).toBeTruthy();
+    // Team A still needs a drop; its before-only total covers the same date and says so.
+    expect(within(team("Team A")).getByText(/6\.8 projected points, 2 starts\. Result covers 1 of 2 dates\./)).toBeTruthy();
   });
   it("shows categories without a total, unknown ratios as unknown, and weekly leagues as unsupported", async () => {
     enter();
@@ -129,13 +131,53 @@ describe("Trade Analyzer roster impact", () => {
     await compare();
     expect(screen.getByText("Projections for these dates couldn't be loaded. Try again in a moment.")).toBeTruthy();
   });
-  it("names a traded player's missing dates once for each team, and gives no number", async () => {
+  it("leaves a traded player's missing date out for both teams, names both, and marks every number partial", async () => {
+    harness.read = async () => data({ perGame: { ...data().perGame, "3": { [DAYS[1]]: { GOALS: 0.2, SHOTS_ON_GOAL: 2 } } } });
+    enter({ limit: "3" });
+    await compare();
+    expect(screen.getByText("Not counted: Dec 28. No projection for Depth Center. Left out for both teams, before and after.")).toBeTruthy();
+    for (const [name, points] of [["Team A", "−3.0"], ["Team B", "+1.2"]]) {
+      expect(within(team(name)).getByText("Result covers 1 of 2 dates.")).toBeTruthy();
+      expect(within(team(name)).getByText(`${points} projected points (partial)`)).toBeTruthy();
+    }
+  });
+  it("gives no number when no date is left, and still names the dates and player", async () => {
     harness.read = async () => data({ perGame: { ...data().perGame, "3": {} } });
     enter();
     await compare();
-    for (const name of ["Team A", "Team B"]) expect(within(team(name)).queryByText(/projected points$/)).toBeNull();
-    expect(within(team("Team B")).getByText("No projection for Depth Center on Dec 28 and Dec 29.")).toBeTruthy();
-    expect(within(team("Team B")).getByText("Team B's change can't be worked out without it. An earlier last date may help.")).toBeTruthy();
+    expect(screen.getByText("No result: none of these dates can be compared.")).toBeTruthy();
+    expect(screen.getByText("Not counted: Dec 28 and Dec 29. No projection for Depth Center. Left out for both teams, before and after.")).toBeTruthy();
+    expect(screen.queryByText(/projected points/)).toBeNull();
+    expect(screen.queryByRole("region", { name: "Team B roster impact" })).toBeNull();
+  });
+  it("gives no number when fewer than half the dates are left", async () => {
+    const days = [...DAYS, "2026-12-30"], star = { GOALS: 1, SHOTS_ON_GOAL: 4 };
+    harness.read = async () => data({ through: days[2], forecastDates: days, games: days.flatMap(date => data().games.slice(0, 4).map(game => ({ ...game, date, startsAt: `${date}T23:00:00Z` }))),
+      perGame: { ...Object.fromEntries(people.map(([id, , , , stats]) => [id, Object.fromEntries(days.map(date => [date, stats]))])), "1": { [days[0]]: star } } });
+    enter();
+    change("Last date", days[2]);
+    await compare();
+    expect(screen.getByText("No result: only 1 of 3 dates can be compared, which is less than half.")).toBeTruthy();
+    expect(screen.queryByText(/projected points/)).toBeNull();
+  });
+  it("lets no name, roster, limit, scoring or saved account value leave the tab through the real read", async () => {
+    const { readImpactData } = await vi.importActual<typeof import("lib/tradeImpact/read")>("lib/tradeImpact/read"), sent: string[] = [];
+    const record = (...args: unknown[]) => { sent.push(JSON.stringify(args, (_, value) => value instanceof Headers ? [...value] : value)); return Promise.reject(new Error("offline")); };
+    vi.stubGlobal("fetch", vi.fn(record));
+    vi.stubGlobal("XMLHttpRequest", vi.fn(() => { throw new Error("no other request is expected"); }));
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, value: vi.fn((...args: unknown[]) => { void record(...args).catch(() => {}); return true; }) });
+    localStorage.setItem("fhfh:rso:workspace:v1:manager", JSON.stringify({ league: "465.l.12345", team: "Secret Squad" }));
+    harness.read = (from, through) => readImpactData(from, through, new AbortController().signal);
+    try {
+      enter();
+      change("Free agents to compare (optional)", "Listed Person | LW");
+      await compare();
+      const planning = sent.filter(row => row.includes("roster-schedule-optimizer"));
+      expect(planning).toHaveLength(1);
+      const url = new URL(JSON.parse(planning[0])[0], "https://example.test");
+      expect(Object.fromEntries(url.searchParams)).toEqual({ seasonId: "20262027", startDate: DAYS[0], endDate: DAYS[1], timeZone: "America/New_York" });
+      for (const row of sent) expect(decodeURIComponent(row)).not.toMatch(/Star Center|Back One|Depth Center|Useful Back|Listed Person|SOG|465\.l|Secret|manager/i);
+    } finally { vi.unstubAllGlobals(); localStorage.clear(); Reflect.deleteProperty(navigator, "sendBeacon"); }
   });
   it("shows a change that matches the two rounded totals beside it", async () => {
     // Team B: 7.6 to 9.88 is 2.28, but 7.6 and 9.9 are on screen.
