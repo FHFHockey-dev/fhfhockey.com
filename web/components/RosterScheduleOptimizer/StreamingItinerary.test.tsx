@@ -251,13 +251,13 @@ describe("StreamingItinerary facts", () => {
     expect(note.closest("li")!.textContent).toContain("ADD gill · DROP hale");
     expect(note.textContent).toContain("hale is rostered in 62% of Yahoo leagues.");
     expect(note.textContent).toContain("Now: this plan is +3 AGP, +8 proj FPts through Wed.");
-    expect(note.textContent).toContain("Later: his games after Wed, Nov 11 are not priced here.");
-    expect(note.textContent).toContain("Keep him instead: +2 AGP, +7 proj FPts.");
+    expect(note.textContent).toContain("Later: games after Wed, Nov 11 are not priced here.");
+    expect(note.textContent).toContain("Keep this player instead: +2 AGP, +7 proj FPts.");
     expect(screen.getAllByRole("note")).toHaveLength(1);
     fireEvent.click(within(note).getByRole("button", { name: "Keep hale" }));
     expect(onSelect).toHaveBeenCalledWith([legs[0].step]);
     show(chain({ keep: undefined }));
-    expect(screen.getByText("There is no legal version of this plan that keeps him.")).toBeTruthy();
+    expect(screen.getByText("There is no legal version of this plan that keeps this player.")).toBeTruthy();
   });
   it("keeps the warning on the right step when the plan starts with an IR move", () => {
     const reserve = { id: "ir", type: "reserve", playerId: "hurt", reservePosition: "IR", at: "2026-11-09T12:00:00Z", effectiveAt: "2026-11-09T12:00:00Z", conditional: false, dependsOn: [] };
@@ -294,5 +294,31 @@ describe("StreamingItinerary higher-points plan (blueprint D7)", () => {
       show(first, second);
       expect(screen.queryByText(/more projected points/)).toBeNull();
     }
+  });
+});
+
+/** TJ #331: a net that leaves out an unprojected player's starts reads as partial and names that player, wherever it shows. */
+describe("StreamingItinerary partial nets", () => {
+  afterEach(cleanup);
+  const step = { id: "s1", type: "add", playerId: "fa", dropPlayerId: "drop", at: "2026-11-09T12:00:00Z", effectiveAt: "2026-11-09T12:00:00Z", conditional: false, dependsOn: [] };
+  const leg = { spot: 0, step, actionDate: "2026-11-09", startDate: "2026-11-09", endDate: "2026-11-09", playerId: "fa", dropPlayerId: "drop", games: 1, gameDates: ["2026-11-09"], points: 3, options: [] };
+  const facts = (partial: string[]) => ({ days: [{ date: "2026-11-09", netGames: 2, netPoints: 4, totalGames: 2, totalPoints: 4, partial, totalPartial: partial, benched: [], gained: [], displaced: [], roster: [] }], drops: {}, partial, assignments: [] });
+  const row = (partial: string[], netPoints: number | null = 4) => ({ spots: 1, legs: [leg], steps: [step], evaluation: { goalie: { risk: false } }, netGames: 2, netPoints, addsUsed: 1, addsAvailable: 2, facts: facts(partial) });
+  const show = (rows: object[], extra = {}) => { cleanup(); render(<StreamingItinerary {...props} plan={{ chains: [rows[0]], alternatives: rows.slice(1), limitations: [], recommended: 1 } as any} {...extra} />); };
+  it("marks the plan net and names who it leaves out", () => {
+    show([row(["storm"])]);
+    expect(screen.getByLabelText("Streaming totals").textContent).toContain("proj FPts partial");
+    expect(screen.getByText("Partial: leaves out starts with no projected points: storm.")).toBeTruthy();
+    expect(screen.getByText(/plan \+2 AGP, \+4 FPts partial through/)).toBeTruthy();
+  });
+  it("marks an alternative and names who it leaves out", () => {
+    show([row([]), { ...row(["storm"]), wins: ["points"] }]);
+    expect(screen.getByRole("button", { name: /^Alternative/ }).textContent).toContain("+4 FPts partial (no projection: storm)");
+    expect(screen.queryByText(/^Partial:/)).toBeNull();
+  });
+  it("names a stat nothing projects, and says nothing for a complete net, an unknown one or a category league", () => {
+    show([row([])], { partialText: () => "Partial: without goalie losses" }); expect(screen.getByText("Partial: without goalie losses.")).toBeTruthy();
+    for (const [item, extra] of [[row([]), {}], [row(["storm"], null), {}]] as const) { show([item], extra); expect(screen.queryByText(/artial/)).toBeNull(); }
+    show([row(["storm"])], { pointsLeague: false }); expect(screen.queryByText(/^Partial:/)).toBeNull();
   });
 });

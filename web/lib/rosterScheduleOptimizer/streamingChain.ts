@@ -3,7 +3,7 @@ import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
 import { expandActiveSlots } from "./slots";
 import { acquisitionEffectiveAt } from "./planningTimeline";
 import { dropEligible, HIGH_DEMAND_OWNERSHIP_PCT, providerListsOut, reservedPlayerIds } from "./retention";
-import { comparablePointsDelta, ratioCategoriesWorse } from "./pointsComparison";
+import { comparablePointsDelta, partialNet, ratioCategoriesWorse } from "./pointsComparison";
 import { INFERRED_GOALIE_MINIMUM_KEY, INFERRED_GOALIE_MINIMUM_SOURCE, INFERRED_GOALIE_NOTE_PREFIX } from "./providerRules";
 import { createJointSearch, type JointDrop, type JointPlan, type JointPlayer } from "./jointStreaming";
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
@@ -655,7 +655,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   // Only the offered chains get the keep-him comparison, so it costs an evaluation per warned drop at most.
   for (const chain of [...plan.chains, ...plan.alternatives] as Array<StreamingChain & StreamingChainDetail>) {
     const keep = keepOptions(chain.steps, chain.facts!, steps => { const evaluation = inputs.evaluate(steps);
-      return { usable: evaluation.legal && evaluation.budgetVerified, netGames: evaluation.activeGames - baseline.activeGames, netPoints: comparablePointsDelta(evaluation, baseline) }; });
+      return { usable: evaluation.legal && evaluation.budgetVerified, netGames: evaluation.activeGames - baseline.activeGames, netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline) }; });
     if (Object.keys(keep).length) chain.keep = keep;
   }
   if (inputs.firstAnswer) plan.bestFound = true;
@@ -684,7 +684,7 @@ export function chainFromPlan(snapshot: PlanningSnapshot, baseline: PlanEvaluati
     const own = { playerId: step.playerId, games: rows.length, gameDates: rows.map(row => row.date).sort(), points: values.every(value => value !== null) ? values.reduce<number>((sum, value) => sum + value!, 0) : null };
     return { spot, step, actionDate: day(step.at), startDate, endDate: endDate < startDate ? startDate : endDate, dropPlayerId: step.dropPlayerId ?? OPEN_SPOT, ...own, options: [{ ...own, recentPointsPerGame: null, recentGames: null }] };
   });
-  const net = (plan: PlanEvaluation) => ({ usable: plan.legal && plan.budgetVerified, netGames: plan.activeGames - baseline.activeGames, netPoints: comparablePointsDelta(plan, baseline) });
+  const net = (plan: PlanEvaluation) => ({ usable: plan.legal && plan.budgetVerified, netGames: plan.activeGames - baseline.activeGames, netPoints: comparablePointsDelta(plan, baseline), partial: partialNet(plan, baseline) });
   const facts = planFacts(snapshot, baseline, evaluation, steps, points), keep = keepOptions(steps, facts, tried => net(evaluate(tried))), { netGames, netPoints } = net(evaluation);
   return { spots: spots as 1 | 2, legs, steps, evaluation, netGames, netPoints, addsUsed: adds.length, addsAvailable, facts, ...(Object.keys(keep).length ? { keep } : {}), ...(Object.keys(before).length ? { before } : {}) };
 }

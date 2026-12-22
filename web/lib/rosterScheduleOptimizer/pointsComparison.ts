@@ -30,6 +30,8 @@ export function unknownStartChanges(plan: PlanEvaluation, baseline: PlanEvaluati
   const a = plan.knownComparison?.unknownActive ?? [], b = baseline.knownComparison?.unknownActive ?? [];
   return [...new Set([...a.filter(key => !b.includes(key)), ...b.filter(key => !a.includes(key))].map(key => key.slice(0, key.lastIndexOf(":"))))].sort();
 }
+/** The players a known points net leaves out; empty when it is complete, or not known at all. */
+export const partialNet = (plan: PlanEvaluation, baseline: PlanEvaluation) => comparablePointsDelta(plan, baseline) === null ? [] : unknownStartChanges(plan, baseline);
 
 /** What the manager asked the lineup to do: Best projected points, or Most starts. */
 export type LineupGoal = "points" | "games";

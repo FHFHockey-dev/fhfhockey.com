@@ -204,9 +204,9 @@ describe("RSO live grid points callback", () => {
     expect(drop.queryByText(/rostered on Yahoo/)?.textContent ?? null).toBe(expected);
   });
 
-  it("renders unavailable FP for a missing weighted key instead of the known subtotal", async () => {
+  it("renders unknown FP, and says which stat is missing, instead of the known subtotal", async () => {
     const { cell } = await mount({ stats: { GOALS: 1 } });
-    expect(cell.getByLabelText("Expected fantasy points: unavailable").textContent).toBe("—");
+    expect(cell.getByLabelText("Expected fantasy points: unknown. We don't project assists, which your league scores.").textContent).toBe("—");
     expect(cell.queryByText("3.0")).toBeNull();
   });
 
@@ -224,7 +224,7 @@ describe("RSO live grid points callback", () => {
 
   it("does not admit numeric native forecasts without target review", async () => {
     const { cell } = await mount({ goalie: true, stats: { SAVES_GOALIE: 11.55 }, conditional: { SAVES_GOALIE: 21 }, probability: 0.55, native: true });
-    expect(cell.getByLabelText("Expected fantasy points: unavailable")).toBeTruthy();
+    expect(cell.getByLabelText("Expected fantasy points: unknown. No projection for this game.").textContent).toMatch(/^—/);
     expect(cell.getByLabelText("Fantasy points if starts: unavailable")).toBeTruthy();
     expect(cell.queryByText("2.3 exp")).toBeNull();
     expect(cell.queryByText("4.2 if GS")).toBeNull();

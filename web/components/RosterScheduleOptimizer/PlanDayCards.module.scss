@@ -1,0 +1,42 @@
+@use "styles/vars" as v;
+@use "scale" as s;
+@use "stream";
+
+.days { display: flex; flex-direction: column; gap: v.$space-sm; margin: 0; padding: 0; list-style: none; }
+.day { display: flex; flex-direction: column; gap: v.$space-xs-plus; padding: v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-card; background: v.$draft-surface; font-size: s.$text-sm; }
+.day header { display: flex; align-items: baseline; justify-content: space-between; gap: v.$space-sm; }
+.day h4 { margin: 0; color: s.$ink-strong; font: s.$weight-bold s.$text-md v.$font-family-primary; }
+.day p { margin: 0; }
+.day header b[data-sign="up"] { color: s.$good; }
+.day header b[data-sign="down"] { color: s.$bad; }
+.day header span, .day small, .open { color: s.$ink-muted; font-size: s.$text-xs; }
+.day .spot { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: v.$space-xxs; width: 100%; min-height: 62px; justify-content: center; padding: v.$space-xxs v.$space-xxs v.$space-xxs 24px; border-radius: s.$radius-small; color: s.$ink; font: inherit; text-align: left; }
+.strip { @include stream.strip; width: 20px; }
+.day .strip { color: #0f1f17; }
+.strip > span { flex: none; font-size: s.$text-micro; transform: rotate(-90deg); }
+.day .spot[data-idle] > .strip { @include stream.strip-resting; }
+.day .spot, .day .spot:hover { @include stream.cell; }
+.day .spot:focus-visible { outline: 2px solid s.$accent; outline-offset: 2px; }
+.day .spot[data-idle] { @include stream.resting; }
+.added, .dropped, .who { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 0 v.$space-sm; }
+.added, .dropped { padding: v.$space-xxs v.$space-xs; }
+.added { @include stream.added; }
+.dropped { @include stream.dropped; }
+.dropped[data-none] { background: none; color: s.$ink-muted; }
+.added > span { color: s.$ink; font-size: s.$text-xs; }
+// Ratings keep their colours, on a dark ground so the tint of the dropped player's line never mixes with them.
+.day strong { padding: 0 v.$space-xs; border-radius: s.$radius-small; background: stream.$pill; color: s.$ink; }
+.day strong[data-tier="high"] { color: s.$good; }
+.day strong[data-tier="mid"] { color: s.$warn; }
+.day strong[data-tier="low"] { color: s.$bad; }
+.day .partial { color: s.$warn; font-style: normal; }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.who, .day .spot > :is(.open, .warn) { padding-inline: v.$space-xs; }
+.who strong, .dropped strong, .rest strong { margin-left: auto; font-family: v.$font-family-numbers; }
+.warn { color: s.$warn; font-size: s.$text-xs; font-weight: s.$weight-bold; }
+.rest { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: v.$space-xxs v.$space-md; margin: 0; padding: 0; list-style: none; }
+.rest li { display: flex; gap: v.$space-xs-plus; min-width: 0; }
+.rest li > b { flex: none; color: s.$ink-muted; font-size: s.$text-xs; line-height: 18px; }
+.rest li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.day footer { padding-top: v.$space-xs; border-top: 1px solid v.$draft-border; color: s.$ink-muted; font-size: s.$text-xs; }
+.day footer b { color: s.$ink; }

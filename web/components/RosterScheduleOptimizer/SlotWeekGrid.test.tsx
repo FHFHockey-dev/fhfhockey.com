@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import SlotWeekGrid from "./SlotWeekGrid";
+import { partialNetText, type PlanGrid } from "./planGrid";
 import type { ActiveSlotInstance } from "lib/rosterScheduleOptimizer/types";
 import type { GameForecast, PlanningAssignment, PlanningGame, PlanningPlayer, RosterEntry } from "lib/rosterScheduleOptimizer/planningTypes";
 import { providerStartNote } from "lib/rosterScheduleOptimizer/providerGoalieStarts";
@@ -215,5 +216,47 @@ describe("SlotWeekGrid", () => {
     const reserve = screen.getByRole("button", { name: /Hurt Guy, IR, has a game, 2026-10-19/ });
     expect(within(reserve).getByText("0.0").title).toContain("2.9 projected points");
     expect(container.querySelectorAll("[data-excluded]")).toHaveLength(2);
+  });
+
+  it("keeps a start with no projection in its slot and says why the points are unknown (TJ #331)", () => {
+    const missing = { cause: "not_in_lineup" as const, short: "Not in latest line chart", text: "No line or pair in the latest line chart we have for PIT." };
+    render(<SlotWeekGrid dates={dates} slots={slots} assignments={assignments} games={games} players={players} roster={roster}
+      pointsFor={playerId => ({ expected: playerId === "a" ? null : 0, ifStarts: null })} missingFor={playerId => playerId === "a" ? missing : null} onSelectPlayer={vi.fn()} />);
+    expect(within(screen.getByRole("button", { name: /Sidney Crosby, C, 2026-10-19/ })).getByText("—").getAttribute("title")).toBe(missing.text);
+    expect(within(screen.getByRole("button", { name: /Nick Suzuki, C, 2026-10-19/ })).getByText("0.0")).toBeTruthy();
+  });
+});
+
+describe("a streaming move in the day's cell (TJ #355)", () => {
+  const timed = games.map(game => ({ ...game, startsAt: `${game.date}T23:00:00Z` }));
+  const held = { date: dates[0], netGames: 0, netPoints: 0, totalGames: 0, totalPoints: 0, benched: [], gained: [], displaced: [], roster: ["c", "g"], partial: [] as string[], totalPartial: [] as string[] };
+  const show = (effectiveAt: string, assignments: PlanningAssignment[], move = {}, points?: Parameters<typeof SlotWeekGrid>[0]["pointsFor"], day = held) => { const plan: PlanGrid = { facts: { days: [day], drops: {}, plan: { games: 0, points: 0, unpriced: [] }, hold: { games: 0, points: 0, unpriced: [] }, partial: day.partial, assignments }, days: new Map([[dates[0], day]]),
+      moves: new Map([[dates[0], [{ stepId: "s", spot: 0, playerId: "c", dropPlayerId: "b", effectiveAt, number: 1, limit: 3, claim: false, recheck: false, addedHere: false, widelyRostered: null, ...move }]]]), streamers: new Map([[dates[0], new Map([["c", 0]])]]), spots: 1, timeZone: "America/New_York", pointsLeague: true, partialText: ids => partialNetText(ids, id => players.find(player => player.id === id)!.name) };
+    render(<SlotWeekGrid dates={[dates[0]]} slots={slots} assignments={assignments} games={timed} players={players} roster={roster} plan={plan} pointsFor={points} />); return document.querySelector("[data-move]")!; };
+  const starts: PlanningAssignment[] = [{ date: dates[0], playerId: "c", gameId: "3", slotId: "C1", locked: false }];
+  it("reads as a diff: who comes in and the opponent, who goes out, and which add it is; no ADD, DROP or time in the lines", () => {
+    const cell = show(`${dates[0]}T11:00:00Z`, starts);
+    expect(cell.textContent).toMatch(/^ADD 1\/3\+HughesvsBOS−Suzuki$/); expect(cell.getAttribute("title")).toBe("Add Jack Hughes vs BOS, drop Nick Suzuki, effective 7 AM. Streaming spot: add 1 of 3.");
+  });
+  it("says no drop, shows the ownership warning as an icon, and leaves out an unknown add limit", () => {
+    expect(show(`${dates[0]}T11:00:00Z`, starts, { dropPlayerId: null, limit: null }).textContent).toMatch(/^ADD 1\+HughesvsBOSno drop$/); cleanup();
+    const cell = show(`${dates[0]}T11:00:00Z`, starts, { widelyRostered: 82 }); expect(cell.textContent).toContain("⚠"); expect(cell.getAttribute("title")).toContain("82% rostered on Yahoo");
+  });
+  it("shows when the add takes effect too late for that day's game", () => {
+    const early: PlanningAssignment[] = [{ date: dates[0], playerId: "a", gameId: "1", slotId: "C1", locked: false }];
+    const cell = show(`${dates[0]}T23:30:00Z`, early); expect(cell.textContent).toContain("+Hughestoo late");
+  });
+  it("rates the added player's points like any other cell and says whose they are", () => {
+    const two = [...starts, { date: dates[0], playerId: "a", gameId: "1", slotId: "C2", locked: false }, { date: dates[0], playerId: "b", gameId: "2", slotId: "G1", locked: false }] as PlanningAssignment[];
+    const cell = show(`${dates[0]}T11:00:00Z`, two, {}, id => ({ expected: id === "c" ? 2.4 : id === "a" ? 4 : 5, ifStarts: null })), pill = cell.querySelector("[data-diff-points]")!;
+    expect(pill.textContent).toBe("2.4"); expect(pill.firstElementChild!.getAttribute("data-tier")).toBe("low"); expect(pill.getAttribute("title")).toBe("Jack Hughes's projected points: 2.4");
+    expect(cell.getAttribute("title")).toContain("Jack Hughes's projected points: 2.4"); cleanup();
+    expect(show(`${dates[0]}T11:00:00Z`, starts, {}, () => ({ expected: null, ifStarts: null })).querySelector("[data-diff-points]")!.getAttribute("title")).toBe("Jack Hughes's projected points: unknown. No projection for this game.");
+  });
+  it("marks a day's net that leaves out an unprojected player's start, and names that player", () => {
+    show(`${dates[0]}T11:00:00Z`, starts, {}, undefined, { ...held, partial: ["b"], totalPartial: ["b"] });
+    const row = screen.getByRole("rowheader", { name: /^Net against Hold/ }).closest("tr")!, text = "Partial: leaves out starts with no projected points: Nick Suzuki";
+    expect(within(row).getAllByText("*")).toHaveLength(3); expect(row.querySelector("td")!.title).toBe(text); expect(row.textContent).toContain(text); cleanup();
+    show(`${dates[0]}T11:00:00Z`, starts); expect(screen.queryByText("*")).toBeNull();
   });
 });

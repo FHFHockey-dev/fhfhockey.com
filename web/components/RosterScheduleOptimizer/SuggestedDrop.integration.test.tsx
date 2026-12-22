@@ -95,7 +95,7 @@ describe("the suggested drop is the suggested plan's drop", () => {
   });
   it("stays with the suggested plan while the manager looks at an alternative", async () => {
     mount(CLASH); await plans("DROP Early Star");
-    fireEvent.click(within(plan()).getByRole("button", { name: /drop Weak Holder/ }));
+    option(/drop Weak Holder/);
     expect(plan().textContent).toContain("not the suggested plan");
     expect(line()).toBe("Suggested drop Early Star");
   });
@@ -103,7 +103,8 @@ describe("the suggested drop is the suggested plan's drop", () => {
 
 const use = async () => { const button = within(plan()).getByRole("button", { name: "Use this streaming plan" }) as HTMLButtonElement;
   await waitFor(() => expect(button.disabled).toBe(false)); fireEvent.click(button); };
-const option = (name: RegExp) => fireEvent.click(within(plan()).getByRole("button", { name }));
+const option = (name: RegExp) => { const picker = within(plan()).getByRole("combobox", { name: "Plan" }) as HTMLSelectElement;
+  fireEvent.change(picker, { target: { value: [...picker.options].find(item => name.test(item.text))!.value } }); };
 const names = (value: string) => [`Selected drop ${value}`, [value], value];
 const shown = () => [line(), tagged(), metric()];
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 80)); });
@@ -162,5 +163,25 @@ describe("the chosen plan's drop is the selected drop", () => {
     auth.user = { id: "someone-else" }; view.rerender(<RosterScheduleOptimizer />); await settle();
     expect(line()).toBeNull(); expect(tagged()).toEqual([]);
     auth.user = null; view.rerender(<RosterScheduleOptimizer />); await waitFor(() => expect(line()).toBe("Selected drop Weak Holder"));
+  });
+});
+
+describe("the plan drawn on the week grid (TJ #322)", () => {
+  const cells = () => within(plan()).getByRole("table", { name: "Lineup by position" });
+  it("shows each move in the day's own cell, each day's net, and a running total that ends on the plan's", async () => {
+    mount(CLASH); await plans("DROP Early Star");
+    const add = within(cells()).getByRole("button", { name: /Useful Pickup, C, 2026-10-20\. Streaming spot: add 1 of 1, add Useful Pickup, drop Early Star, effective .* [AP]M/ });
+    expect(add.textContent).toMatch(/^ADD 1\/1\+Pickup.*−Star.*3\.0$/); expect(add.title).toMatch(/^Add Useful Pickup vs SEA, drop Early Star, effective /);
+    expect(within(cells()).getAllByRole("button", { name: /Useful Pickup, .*Streaming spot: held/ }).map(cell => cell.getAttribute("aria-label")!.match(/2026-10-\d\d/)![0])).toEqual(expect.arrayContaining(["2026-10-21", "2026-10-24"]));
+    // Thursday and Friday his only slot is taken, so the folded bench names him.
+    expect(within(cells()).getAllByText(/^Pickup (sits|off)$/)).toHaveLength(2);
+    const last = [...within(cells()).getByRole("rowheader", { name: /then the running total/ }).closest("tr")!.querySelectorAll("td")].at(-1)!;
+    expect(last.textContent).toContain(`Running total ${within(plan()).getByRole("group", { name: "Plan against Hold" }).textContent!.match(/Net gain (\+\d+) AGP/)![1]} AGP`);
+  });
+  it("moves the grid, its drop and its totals together when another plan is picked, and opens on the chosen plan after a reload", async () => {
+    mount(CLASH); await plans("DROP Early Star"); option(/drop Weak Holder/);
+    expect(cells().textContent).toContain("−Holder"); expect(cells().textContent).not.toContain("−Star");
+    await use(); await settle(); cleanup(); render(<RosterScheduleOptimizer />); fireEvent.click(screen.getAllByRole("button", { name: "Plan" })[0]);
+    await plans("−Holder"); expect((within(plan()).getByRole("combobox", { name: "Plan" }) as HTMLSelectElement).selectedOptions[0].text).toContain("selected");
   });
 });

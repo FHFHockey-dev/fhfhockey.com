@@ -4,6 +4,7 @@ import { fallbackTeamLogo, getLocalTeamLogoPath } from "lib/images";
 import { canEligibilityOccupySlot, normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
 import type { ActiveSlotInstance } from "lib/rosterScheduleOptimizer/types";
 import type { GameForecastPoints, InjuredOutValue } from "lib/rosterScheduleOptimizer/planning";
+import type { MissingValue } from "lib/rosterScheduleOptimizer/missingValues";
 import type { GameForecast, PastLineup, PlanningAssignment, PlanningGame, PlanningPlayer, RosterEntry } from "lib/rosterScheduleOptimizer/planningTypes";
 import { slateDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { providerStartNote } from "lib/rosterScheduleOptimizer/providerGoalieStarts";
@@ -11,6 +12,7 @@ import { injuryDisplay, notCountedText } from "lib/rosterScheduleOptimizer/reten
 import InfoTooltip from "./InfoTooltip";
 import ForecastPoints from "./ForecastPoints";
 import PlanFromSlider, { type PlanFrom } from "./PlanFromSlider";
+import { moveNote, moveTime, planLanes, pointTiers, signed, signedPoints, spotLabel, stripLabel, type PlanGrid, type PlanMove } from "./planGrid";
 import styles from "./SlotWeekGrid.module.scss";
 
 export type Props = {
@@ -24,6 +26,8 @@ export type Props = {
   pointsFor?: (playerId: string, gameId: string) => GameForecastPoints;
   /** Display-only value of an Out player's game (null when he isn't Out); never part of `pointsFor` or the tiers. */
   injuredFor?: (playerId: string, gameId: string) => InjuredOutValue | null;
+  /** Why a game's counted points are unknown (missingValues.ts, TJ #331); null when they are known. */
+  missingFor?: (playerId: string, gameId: string) => MissingValue | null;
   focusedDate?: string | null;
   onSelectPlayer?: (playerId: string) => void;
   /** Each new value replays the optimize animation: every day from `today` moves from the current lineup to the optimized one. */
@@ -35,6 +39,8 @@ export type Props = {
   pastLineups?: PastLineup[];
   /** The plan-from slider over the day columns; days before `planFrom.from` are greyed and left out of the plan. */
   planFrom?: PlanFrom;
+  /** A streaming plan laid over this lineup: its moves, who fills each streaming spot, and each day's net against holding. */
+  plan?: PlanGrid;
 };
 
 const SUFFIXES = new Set(["jr", "jr.", "sr", "sr.", "ii", "iii", "iv"]);
@@ -81,14 +87,16 @@ function Logo({ abbr }: { abbr: string | null }) {
   return <Image className={styles.logo} src={getLocalTeamLogoPath(abbr)} alt="" width={18} height={18} onError={event => { event.currentTarget.src = fallbackTeamLogo; }} />;
 }
 
-export default function SlotWeekGrid({ dates, slots, assignments, games, players, roster, forecasts, pointsFor, injuredFor, focusedDate, onSelectPlayer, animationToken, today, benchCapacity = 0, pastLineups, planFrom }: Props) {
+export default function SlotWeekGrid({ dates, slots, assignments, games, players, roster, forecasts, pointsFor, injuredFor, missingFor, focusedDate, onSelectPlayer, animationToken, today, benchCapacity = 0, pastLineups, planFrom, plan }: Props) {
   const playerById = new Map(players.map(player => [player.id, player]));
   // An elapsed day shows the lineup the provider recorded, not the planner's assignments (which start today).
   const pastByDate = new Map((pastLineups ?? []).filter(day => today && day.date < today).map(day => [day.date, day]));
   // Each game has one row per team (same id), so a player's game is keyed by id and his own team.
   const gameBySide = new Map(games.map(game => [`${game.id}|${game.teamAbbreviation}`, game]));
   const gameCount = new Map(dates.map(date => [date, new Set(games.filter(game => game.date === date).map(game => game.id)).size]));
-  const assignmentAt = new Map(assignments.map(a => [`${a.date}|${a.slotId}`, a]));
+  const laid = plan && planLanes(slots, dates, assignments, plan.streamers);
+  const assignmentAt = laid?.at ?? new Map(assignments.map(a => [`${a.date}|${a.slotId}`, a]));
+  const [benchOpen, setBenchOpen] = useState(false);
   const forecastAt = new Map((forecasts ?? []).map(f => [`${f.playerId}|${f.gameId}`, f]));
   const gameFor = (player: PlanningPlayer | undefined, date: string, gameId?: string) =>
     (gameId && player?.teamAbbreviation ? gameBySide.get(`${gameId}|${player.teamAbbreviation}`) : undefined)
@@ -158,7 +166,11 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
         ...sitting.filter(player => !gameFor(player, date)).map(player => ({ player, playing: false }))];
     }
     const lineup = before(date) ? beforeActive : new Set(assignments.filter(row => row.date === date).map(row => row.playerId));
-    const sitting = rostered.filter(entry => !lineup.has(entry.playerId)).map(entry => playerById.get(entry.playerId))
+    // With a plan, the bench is that day's roster, streaming spots first so they are never folded away.
+    const held = plan?.days.get(date)?.roster, spots = plan?.streamers.get(date);
+    const listed = (id: string) => { const index = rostered.findIndex(entry => entry.playerId === id); return index < 0 ? rostered.length : index; };
+    const present = held ? [...held].sort((left, right) => listed(left) - listed(right)).sort((left, right) => Number(spots?.has(right) ?? false) - Number(spots?.has(left) ?? false)) : rostered.map(entry => entry.playerId);
+    const sitting = present.filter(id => !lineup.has(id)).map(id => playerById.get(id))
       .filter((player): player is PlanningPlayer => !!player);
     return [...sitting.filter(player => gameFor(player, date)).map(player => ({ player, playing: true })),
       ...sitting.filter(player => !gameFor(player, date)).map(player => ({ player, playing: false }))];
@@ -174,13 +186,51 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
   const groups: Array<{ type: string; slots: ActiveSlotInstance[] }> = [];
   for (const slot of slots) { const last = groups.at(-1); if (last?.type === slot.type) last.slots.push(slot); else groups.push({ type: slot.type, slots: [slot] }); }
 
-  function wrap(playerId: string, label: string, content: ReactNode, idle = false, bench?: "playing" | "idle") {
-    const injury = playerById.get(playerId);
-    const chip = { "data-chip": playerId, ...(idle ? { "data-idle": "" } : {}), ...(bench ? { "data-bench": bench } : {}),
+  /** The streaming spot a player fills on a date, and the move that put him there that day. */
+  const stream = (playerId: string, date: string) => ({ spot: plan?.streamers.get(date)?.get(playerId), move: plan?.moves.get(date)?.find(move => move.playerId === playerId) });
+  /** A move day as two lines of a diff, in a normal cell's height: who comes in and the opponent, who goes out and the added
+   * player's points. The time is in the label, the tooltip and the move details; a game the add comes too late for says so. */
+  /** The added player's own projection on a move day; the pill sits on the line of the player dropped, so it says whose it is. */
+  function movePoints(playerId: string, date: string) {
+    const start = assignments.find(row => row.date === date && row.playerId === playerId), player = playerById.get(playerId);
+    if (!start || !player || !plan?.pointsLeague || !pointsFor) return null;
+    const value = pointsFor(playerId, start.gameId).expected;
+    return typeof value === "number" ? { value: value.toFixed(1), tier: tier(player.playerClass, value), text: `${player.name}'s projected points: ${value.toFixed(1)}` }
+      : { value: "—", tier: undefined, text: `${player.name}'s projected points: unknown. ${missingFor?.(playerId, start.gameId)?.text ?? "No projection for this game."}` };
+  }
+  function diffLines(playerId: string, date: string, move: PlanMove) {
+    const player = playerById.get(playerId), dropped = move.dropPlayerId ? playerById.get(move.dropPlayerId) : undefined, game = gameFor(player, date);
+    const start = assignments.find(row => row.date === date && row.playerId === playerId), points = movePoints(playerId, date);
+    const late = !start && game?.startsAt && Date.parse(game.startsAt) < Date.parse(move.effectiveAt);
+    return <>
+      <span className={styles.added} data-long={lastName(player?.name ?? playerId).length > 6 ? "" : undefined}><b aria-hidden="true">+</b><Logo abbr={player?.teamAbbreviation ?? null} /><span className={styles.diffName}>{lastName(player?.name ?? playerId)}</span>
+        {!game ? <small>no game</small> : late ? <small className={styles.late}>too late</small> : !start ? <small>sits</small>
+          : <span className={styles.against}><span>{game.home ? "vs" : "@"}{game.opponent}</span><Logo abbr={game.opponent} /></span>}</span>
+      <span className={styles.dropped} data-none={move.dropPlayerId ? undefined : ""} data-long={lastName(dropped?.name ?? "").length > 5 ? "" : undefined}>{move.dropPlayerId ? <><b aria-hidden="true">−</b><Logo abbr={dropped?.teamAbbreviation ?? null} /><span className={styles.diffName}>{lastName(dropped?.name ?? move.dropPlayerId)}</span></> : <span className={styles.diffName}>no drop</span>}
+        {move.widelyRostered !== null && <span className={styles.warnIcon}>⚠</span>}
+        {points && <span className={styles.diffPoints} data-diff-points="" title={points.text}><span className={styles.points} data-tier={points.tier}>{points.value}</span></span>}</span>
+    </>;
+  }
+  function wrap(playerId: string, label: string, content: ReactNode, idle = false, bench?: "playing" | "idle", date?: string) {
+    const injury = playerById.get(playerId), { spot, move } = date ? stream(playerId, date) : { spot: undefined, move: undefined };
+    if (spot !== undefined && plan) {
+      const dropped = move?.dropPlayerId ? playerById.get(move.dropPlayerId) : undefined, points = move ? movePoints(playerId, date!) : null;
+      const when = move ? moveTime(move.effectiveAt, plan.timeZone) : null, note = move && moveNote(move);
+      label = `${label}. ${spotLabel(spot, plan.spots, move)}${!move ? "" : `, add ${playerById.get(playerId)?.name ?? playerId}${dropped ? `, drop ${dropped.name}` : ", no drop needed"}, effective ${when}${move.widelyRostered !== null ? `, who is rostered in ${move.widelyRostered}% of Yahoo leagues` : ""}${note ? `; ${note}` : ""}${points ? `. ${points.text}` : ""}. Opens this move`}`;
+      const strip = stripLabel(spot, plan.spots, move);
+      content = <><span className={styles.strip} data-strip={strip.length > 7 ? "long" : ""}><span>{strip}</span></span>{move ? diffLines(playerId, date!, move) : content}</>;
+    }
+    const onSelect = move && plan?.onMove ? () => plan.onMove!(move.stepId) : onSelectPlayer && (() => onSelectPlayer(playerId));
+    const chip = { ...(spot !== undefined ? { "data-stream": spot + 1 } : {}), ...(move ? { "data-move": "" } : {}), "data-chip": playerId, ...(idle ? { "data-idle": "" } : {}), ...(bench ? { "data-bench": bench } : {}),
       ...(injury?.injury ? { "data-injured": "", "data-injury": injuryDisplay(injury)! } : {}) };
-    return onSelectPlayer
-      ? <button type="button" className={styles.cellButton} aria-label={label} onClick={() => onSelectPlayer(playerId)} {...chip}>{content}</button>
-      : <div className={styles.cellBody} {...chip}>{content}</div>;
+    const against = plan && date ? playerById.get(playerId) && gameFor(playerById.get(playerId), date) : undefined;
+    const facing = against ? `${against.home ? "vs" : "@"} ${against.opponent}` : undefined, name = playerById.get(playerId)?.name ?? playerId;
+    const title = move && plan ? [`Add ${name}${facing ? ` ${facing}` : ""}`, move.dropPlayerId ? `drop ${playerById.get(move.dropPlayerId)?.name ?? move.dropPlayerId}` : "no drop needed", `effective ${moveTime(move.effectiveAt, plan.timeZone)}`,
+      move.widelyRostered !== null && `${move.widelyRostered}% rostered on Yahoo`, moveNote(move)].filter(Boolean).join(", ") + `. ${spotLabel(spot!, plan.spots, move)}. ${movePoints(playerId, date!)?.text ?? ""}`.trimEnd()
+      : spot !== undefined && plan ? `${name}${facing ? ` ${facing}` : ""}. ${spotLabel(spot, plan.spots)}` : facing && `${name} ${facing}`;
+    return onSelect
+      ? <button type="button" title={title} className={styles.cellButton} aria-label={facing ? `${label}, ${facing}` : label} onClick={onSelect} {...chip}>{content}</button>
+      : <div title={title} className={styles.cellBody} {...chip}>{content}</div>;
   }
 
   function pastCell(slot: ActiveSlotInstance, date: string, past: PastLineup) {
@@ -210,6 +260,8 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
     const showBefore = before(date);
     const assignment = showBefore ? undefined : assignmentAt.get(`${date}|${slot.id}`);
     const player = playerById.get((showBefore ? beforeSlots.get(slot.id) : assignment?.playerId) ?? "");
+    const resting = player ? undefined : playerById.get(laid?.resting.get(`${date}|${slot.id}`) ?? "");
+    if (resting) return inactiveCell(resting, date, "bench");
     if (!player) return <td key={date} role="cell" {...columnAttrs(date)}><span className={styles.empty}>Empty</span></td>;
     const game = gameFor(player, date, assignment?.gameId);
     const forecast = game ? forecastAt.get(`${player.id}|${game.id}`) : undefined;
@@ -234,9 +286,9 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
           {/* The start mark sits on the opponent line so a goalie's name gets the whole top line (TJ 2026-11-23). */}
           {game ? <span className={styles.opp}>{game.home ? `vs${game.opponent}` : `@${game.opponent}`}{mark && <span className={styles.start} data-out={mark.out ? "" : undefined} title={mark.text} aria-label={mark.text}>{mark.glyph}</span>}</span> : <span className={styles.noGameTag}>No game</span>}
           {held && <NotCountedPoints player={player} value={held} />}
-          {points && <ForecastPoints points={points} goalie={player.playerClass === "goalie"}
+          {points && <ForecastPoints points={points} missing={game && missingFor?.(player.id, game.id)} goalie={player.playerClass === "goalie"}
             tier={typeof points.expected === "number" ? tier(player.playerClass, points.expected) : undefined} />}
-        </>, !game)}
+        </>, !game, undefined, date)}
       </td>
     );
   }
@@ -260,36 +312,26 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
           {mark && <span className={styles.start} data-out={mark.out ? "" : undefined} title={mark.text} aria-label={mark.text}>{mark.glyph}</span>}
         </span>
         {game ? <span className={styles.opp}>{game.home ? `vs${game.opponent}` : `@${game.opponent}`}</span>
-          : <span className={styles.noGameTag} data-quiet="">No game</span>}
+          : <span className={styles.noGameTag} data-quiet="">{plan && position === "bench" ? "BN, no game" : "No game"}</span>}
         {value && <NotCountedPoints player={player} value={value} />}
-        {points && <ForecastPoints points={points} goalie={player.playerClass === "goalie"} />}
-      </>, !game, position === "bench" ? game ? "playing" : "idle" : undefined)}
+        {points && <ForecastPoints points={points} missing={game && missingFor?.(player.id, game.id)} goalie={player.playerClass === "goalie"} />}
+      </>, !game, position === "bench" ? game ? "playing" : "idle" : undefined, date)}
     </td>;
   }
 
-  // High / mid / low thirds of this week's lineup values; goalies are ranked apart because their scoring runs on another scale.
-  const cutoffs = new Map<string, [number, number]>();
-  if (pointsFor) {
-    const values: Record<string, number[]> = { skater: [], goalie: [] };
-    for (const assignment of assignments) {
-      const player = playerById.get(assignment.playerId), game = player ? gameFor(player, assignment.date, assignment.gameId) : undefined;
-      const value = player && game ? pointsFor(player.id, game.id).expected : null;
-      if (player && typeof value === "number" && Number.isFinite(value)) values[player.playerClass].push(value);
-    }
-    for (const [playerClass, list] of Object.entries(values)) if (list.length >= 3) {
-      list.sort((a, b) => a - b);
-      cutoffs.set(playerClass, [list[Math.floor(list.length / 3)], list[Math.floor(2 * list.length / 3)]]);
-    }
-  }
-  const tier = (playerClass: string, value: number) => {
-    const cut = cutoffs.get(playerClass);
-    return !cut || cut[0] === cut[1] ? "mid" : value >= cut[1] ? "high" : value < cut[0] ? "low" : "mid";
-  };
-  const row = (key: string, children: ReactNode) => <tr key={key} role="row" className={styles.row}>{children}</tr>;
+  // High / mid / low thirds of this week's lineup values.
+  const tier = pointTiers(!pointsFor ? [] : assignments.flatMap(assignment => {
+    const player = playerById.get(assignment.playerId), game = player ? gameFor(player, assignment.date, assignment.gameId) : undefined;
+    return player && game ? [{ playerClass: player.playerClass, value: pointsFor(player.id, game.id).expected }] : [];
+  }));
+  const row = (key: string, children: ReactNode) => <tr key={key} role="row" className={styles.row} data-lane={laid?.lanes.has(key) || undefined}>{children}</tr>;
+  const folded = plan && !benchOpen;
+  const foldButton = (label: string) => plan ? <button type="button" className={styles.fold} aria-expanded={benchOpen} aria-label={`${benchOpen ? "Fold" : "Show"} bench and reserves`} onClick={() => setBenchOpen(!benchOpen)}>{label}</button> : <span>{label}</span>;
+  const nameList = (list: Array<{ player: PlanningPlayer }>) => list.map(item => item.player.name).join(", ");
   return (
     <div className={styles.frame}>
     <div className={styles.scroller} ref={gridRef}>
-      <table className={styles.grid} aria-label="Lineup by position" style={{ "--day-count": dates.length } as CSSProperties}>
+      <table className={styles.grid} data-plan={plan ? "" : undefined} data-size={plan ? slots.length + (reserve.length ? 1 : 0) <= 10 ? "small" : slots.length + (reserve.length ? 1 : 0) <= 14 ? "medium" : "large" : undefined} aria-label="Lineup by position" style={{ "--day-count": dates.length } as CSSProperties}>
         <thead role="rowgroup">
           {planFrom && <tr role="row" className={`${styles.row} ${styles.headRow} ${styles.sliderRow}`}>
             <td role="cell" className={styles.sliderCell}><PlanFromSlider days={dates} {...planFrom} /></td>
@@ -304,6 +346,15 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
               </th>;
             })}
           </tr>
+          {/* Kept with the dates while the rows scroll: what each day gains over holding, and the total so far. */}
+          {plan && <tr role="row" className={`${styles.row} ${styles.netRow}`}>
+            <th scope="row" role="rowheader" className={styles.netTitle}>Net against Hold that day, then the running total ({plan.pointsLeague ? "AGP · FPts" : "AGP"}){plan.pointsLeague && <>{plan.facts.partial.length > 0 && <> · <b className={styles.partial}>*</b> partial</>}{plan.partialText([]) && <> · <span className={styles.partial}>{plan.partialText([])}</span></>}</>}</th>
+            {dates.map(date => {
+              const day = plan.days.get(date), sign = (value: number | null) => !value ? undefined : value > 0 ? "up" : "down", nameOf = (id: string) => playerById.get(id)?.name ?? id;
+              const line = (label: string, games: number, points: number | null, partial: string[]) => <span className={styles.net}><span className={styles.srOnly}>{label} </span><b data-sign={sign(games)}>{signed(games)}<span className={styles.srOnly}> AGP</span></b>{plan.pointsLeague && <> · <span data-sign={sign(points)}>{points === null ? "—" : signedPoints(points)}<span className={styles.srOnly}>{points === null ? "points unknown" : " FPts"}</span></span>{points !== null && partial.length > 0 && <b className={styles.partial}><span aria-hidden="true">*</span><span className={styles.srOnly}> {plan.partialText(partial)}</span></b>}</>}</span>;
+              return <td key={date} role="cell" {...columnAttrs(date)} title={[day?.displaced.length && `Without ${day.displaced.map(row => nameOf(row.playerId)).join(", ")}, who would start if you hold`, plan.pointsLeague && day?.totalPartial.length && plan.partialText(day.totalPartial)].filter(Boolean).join(". ") || undefined}>{day && <>{line("That day", day.netGames, day.netPoints, day.partial)}{line("Running total", day.totalGames, day.totalPoints, day.totalPartial)}</>}</td>;
+            })}
+          </tr>}
         </thead>
         {groups.map(group => (
           <tbody key={group.slots[0].id} role="rowgroup" className={styles.group} data-position={positionKey(group.type)}>
@@ -313,10 +364,24 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
             </>))}
           </tbody>
         ))}
-        {benchRows > 0 && (
+        {folded && benchRows > 0 && <tbody role="rowgroup" className={`${styles.group} ${styles.bench}`} data-position="BENCH">
+          {row("bench-count", <>
+            <th scope="row" role="rowheader" className={styles.band}>{foldButton("BN")}</th>
+            {dates.map(date => { const list = benchLists.get(date)!, sits = list.filter(item => item.playing), off = list.length - sits.length, hidden = [...plan.streamers.get(date)?.keys() ?? []].filter(id => list.some(item => item.player.id === id) && ![...laid!.resting].some(([key, held]) => key.startsWith(date) && held === id));
+              // A pickup who sits on the day of the move, with every slot taken, still shows the move itself.
+              const moved = plan.moves.get(date)?.find(move => hidden.includes(move.playerId));
+              if (moved && !skipped(date)) return <td key={date} role="cell" {...columnAttrs(date)}>{wrap(moved.playerId, `${playerById.get(moved.playerId)?.name ?? moved.playerId}, bench, ${date}`, null, false, undefined, date)}</td>;
+              return <td key={date} role="cell" {...columnAttrs(date)}>{!skipped(date) && <span className={styles.benchCount} data-sits={sits.length ? "" : undefined} data-spot={hidden.length ? "" : undefined} title={[sits.length && `On the bench with a game: ${nameList(sits)}`, off && `No game: ${nameList(list.filter(item => !item.playing))}`].filter(Boolean).join(". ")}>
+                {hidden.length > 0 ? <b>{hidden.map(id => `${lastName(playerById.get(id)?.name ?? id)} ${sits.some(item => item.player.id === id) ? "sits" : "off"}`).join(", ")}</b> : <>{sits.length > 0 && `${sits.length} sits · `}{off} off</>}</span>}</td>; })}
+          </>)}
+        </tbody>}
+        {folded && reserve.length > 0 && <tbody role="rowgroup" className={styles.group} data-position="BENCH">{row("reserve-count", <>
+          <th scope="row" role="rowheader" className={styles.band}><span>IR</span></th>
+          <td role="cell" colSpan={dates.length} className={styles.reserveCount}>{reserve.length} in reserve: {reserve.map(entry => lastName(playerById.get(entry.playerId)?.name ?? entry.playerId)).join(", ")}</td></>)}</tbody>}
+        {!folded && benchRows > 0 && (
           <tbody role="rowgroup" className={`${styles.group} ${styles.bench}`} data-position="BENCH">
             {Array.from({ length: benchRows }, (_, index) => row(`bn${index}`, <>
-              {index === 0 && <th scope="rowgroup" role="rowheader" rowSpan={benchRows} className={styles.band}><span>BN</span></th>}
+              {index === 0 && <th scope="rowgroup" role="rowheader" rowSpan={benchRows} className={styles.band}>{foldButton("BN")}</th>}
               {dates.map(date => {
                 if (skipped(date)) return <td key={date} role="cell" {...columnAttrs(date)} />;
                 const list = benchLists.get(date)!, folded = list.length > benchRows ? list.length - benchRows + 1 : 0;
@@ -327,7 +392,7 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
             </>))}
           </tbody>
         )}
-        {reserve.length > 0 && (
+        {!folded && reserve.length > 0 && (
           <tbody role="rowgroup" className={styles.group} aria-label="Reserve slots" data-position="BENCH">
             {reserve.map(entry => row(`reserve-${entry.playerId}`, <>
               <th scope="row" role="rowheader" className={styles.band}><span>{entry.position}</span></th>

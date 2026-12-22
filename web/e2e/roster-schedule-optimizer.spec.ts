@@ -10,6 +10,7 @@ import { currentRsoUsePolicy } from "../lib/player-forecasts/rsoUsePolicy";
 import { applyProviderGoalieStarts } from "../lib/rosterScheduleOptimizer/providerGoalieStarts";
 import { compactBridgeForecasts, unpackPlanningSnapshots } from "../lib/rosterScheduleData/bridgeForecastWire";
 import { workspaceContextKey, workspaceStorageKey } from "../lib/rosterScheduleOptimizer/workspace";
+import { manualLineupConfirmation } from "../lib/rosterScheduleOptimizer/inputReadiness";
 import * as continuity from "./fixtures/rso-continuity";
 
 const player = { id: "fhfh:1", nhlId: 1, name: "Alpha Center", teamAbbreviation: "CAR", eligiblePositions: ["C"], playerClass: "skater" as const, availability: "unknown" as const, ownership: null, canDrop: null, holdValue: null, reserveEligibility: [] };
@@ -2868,4 +2869,53 @@ test("a two-week view never widens a phone page", async ({ page }) => {
   }
   await views.nth(2).click();
   await expect(page.getByRole("group", { name: "Choose a date" }).getByRole("button")).toHaveCount(14);
+});
+
+type PlanRow = [name: string, team: string, position: string, rostered: boolean, days: number[], points: number | null, droppable?: boolean];
+async function openPlanGrid(page: import("@playwright/test").Page, rows: PlanRow[], slots: Record<string, number>, adds: number) {
+  const { workspace: base } = compactWorkspace(2), day = (index: number) => `2026-10-${String(5 + index).padStart(2, "0")}`;
+  const players = rows.map(([name, team, position, rostered, , , droppable], index) => ({ ...continuity.fixturePlayer(index + 1, name, team), eligiblePositions: [position], playerClass: position === "G" ? "goalie" as const : "skater" as const,
+    availability: rostered ? "rostered" as const : "free_agent" as const, canDrop: true, ownership: rostered && !droppable ? 60 : 5 }));
+  const games = rows.flatMap(([, team, , , days]) => days.map(index => continuity.fixtureGame(`${team}-${day(index)}`, day(index), team))).filter((game, index, all) => all.findIndex(other => other.id === game.id) === index);
+  const forecasts = rows.flatMap(([, team, , , days, points], index) => points === null ? [] : days.map(at => continuity.fixtureForecast(players[index], games.find(game => game.id === `${team}-${day(at)}`)!, points)));
+  const roster = players.filter(player => player.availability === "rostered");
+  const workspace = { ...base, manualPlayers: players, lockedAssignments: [], realized: {}, roster: roster.map(player => ({ playerId: player.id, position: "active" as const })), context: { ...base.context, startDate: day(0), endDate: day(6) },
+    intent: { ...base.intent, steps: [], objective: "agp" as const, protectedPlayerIds: roster.filter((_, index) => !rows[index][6]).map(player => player.id) },
+    rules: { ...base.rules, rosterSlots: slots, scoring: { mode: "points" as const, weights: { GOALS: 1 }, categories: [] }, periods: base.rules.periods.map(period => ({ ...period, start: "2026-10-05T07:00:00Z", end: "2026-10-12T07:00:00Z", remaining: adds })) } } as typeof base;
+  workspace.context.timeZone = "America/New_York"; workspace.managerRuleOverrides = { ...workspace.managerRuleOverrides, timeZone: "America/New_York", confirmedRuleNotes: [manualLineupConfirmation(workspace)] };
+  await setPlanningTime(page, new Date("2026-10-05T12:00:00Z"));
+  await seedWorkspace(page, workspace);
+  await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players, games, forecasts, evidence: {} } } }));
+  await page.goto("/roster-schedule-optimizer");
+  await page.getByRole("button", { name: "Plan", exact: true }).first().click();
+  const plan = page.getByRole("region", { name: "Suggested plan" });
+  await expect(plan).toContainText("ADD 1");
+  return plan;
+}
+
+test("the Plan grid names whose starts a partial net leaves out, on desktop and phone", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const plan = await openPlanGrid(page, [["Riley Rock", "NJD", "C", true, [1, 3, 5], 4], ["Kai Storm", "UTA", "C", true, [2, 4], null], ["Hollis Hold", "BUF", "C", true, [], 0, true], ["Finley First", "TOR", "C", false, [0, 2, 6], 2]], { C: 1, BN: 2 }, 1);
+  await expect(plan.getByText("Partial: leaves out starts with no projected points: Kai Storm.")).toBeVisible();
+  await expect(plan.getByRole("group", { name: "Plan against Hold" }).locator("[data-net]")).toContainText("partial");
+  const nets = plan.getByRole("row", { name: /^Net against Hold/ }).getByRole("cell");
+  await expect(nets.nth(1)).not.toContainText("*"); await expect(nets.nth(2)).toContainText("*"); await expect(nets.nth(2)).toHaveAttribute("title", /Kai Storm/);
+  const move = plan.locator("[data-move]");
+  await expect(move).toHaveAttribute("aria-label", /Streaming spot: add 1 of 1, add Finley First, drop Hollis Hold.*Finley First's projected points: 2\.0/);
+  await expect(move.locator("[data-diff-points]")).toHaveAttribute("title", "Finley First's projected points: 2.0");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(plan.getByRole("list", { name: "Plan by day" })).toContainText("partial");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test("the Plan grid shows a full 14-slot lineup without scrolling", async ({ page }) => {
+  const teams = ["EDM", "WPG", "TBL", "NYR", "TOR", "BOS", "MIN", "COL", "NJD", "DAL", "NSH", "VGK", "FLA", "CAR", "OTT", "PIT", "LAK", "SEA"], positions = ["C", "C", "LW", "LW", "RW", "RW", "D", "D", "D", "D", "C", "G", "G", "RW", "C", "LW", "D", "RW"];
+  const rostered = teams.map((team, index): PlanRow => [`Alex Player${index}`, team, positions[index], true, index % 2 ? [1, 3, 5, 6] : [0, 2, 4, 5], 5 - index * .1]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const plan = await openPlanGrid(page, [...rostered, ["Hollis Hold", "ANA", "C", true, [], 0, true], ["Devin Dunn", "CGY", "LW", true, [], 0, true], ["Finley First", "PHI", "C", false, [0, 1], 2], ["Taylor Third", "STL", "C", false, [2, 4, 6], 2], ["Wes Winger", "CHI", "LW", false, [1, 3, 6], 2]], { C: 2, LW: 2, RW: 2, D: 4, UTIL: 2, G: 2, BN: 6 }, 4);
+  for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(() => plan.locator("table").evaluate(table => { let box = table.parentElement!; while (!(["auto", "scroll"].includes(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight + 1) && box.parentElement) box = box.parentElement;
+      const bottom = Math.min(innerHeight, box.getBoundingClientRect().bottom); return [...table.querySelectorAll("tr")].filter(row => row.getBoundingClientRect().bottom > bottom + 1).length; }), `rows cut off at ${width}x${height}`).toBe(0);
+  }
 });

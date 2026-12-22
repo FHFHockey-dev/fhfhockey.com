@@ -1,14 +1,31 @@
-import { planningDay, undatedGameCutoff } from "./planningDates";
+import { planningDay, planningDayEnd, undatedGameCutoff } from "./planningDates";
+import { comparablePointsDelta, partialNet } from "./pointsComparison";
 import { HIGH_DEMAND_OWNERSHIP_PCT, retentionCaution } from "./retention";
-import type { PlanEvaluation, PlanningGame, PlanningSnapshot, PlanStep } from "./planningTypes";
+import type { PlanEvaluation, PlanningAssignment, PlanningGame, PlanningSnapshot, PlanStep } from "./planningTypes";
 
 /** One league date of a plan against holding the roster: active games and projected points gained, and who the plan added
- * that plays but sits. Points are null when a game that differs has no projection. */
-export type PlanDay = { date: string; netGames: number; netPoints: number | null; benched: string[] };
+ * that plays but sits. Points are null when a game that differs has no projection and the plans can't be compared without it;
+ * otherwise they count the projected games alone, and `partial` names whose starts they leave out (TJ #331). */
+export type PlanDay = { date: string; netGames: number; netPoints: number | null; benched: string[];
+  /** The plan's net against holding from its first day through this one. Points stay null from the first unknown day on. */
+  totalGames: number; totalPoints: number | null;
+  /** Players whose changed starts have no projection, that day and through it: with any, the points are partial. */
+  partial: string[]; totalPartial: string[];
+  /** Starts only this plan has, and the starts it takes from holding: `gained` less `displaced` is the day's net. */
+  gained: PlanStart[]; displaced: PlanStart[];
+  /** Who is on the roster, outside reserve slots, once the day's moves have taken effect; in id order. */
+  roster: string[] };
+export type PlanStart = { playerId: string; gameId: string; points: number | null };
+/** `points` counts every priced start; `unpriced` names the players whose starts have no projection, so a total with any is partial. */
+type PlanTotals = { games: number; points: number | null; unpriced: string[] };
 /** What a step's dropped player still had to offer in the planning range, and how widely he is rostered. A player this
  * plan added earlier reads the same way as one from the roster; unknown ownership stays null, never 0. */
 export type DropFacts = { playerId: string; games: number; points: number | null; addedHere: boolean; ownership: number | null; widelyRostered: boolean };
-export type PlanFacts = { days: PlanDay[]; drops: Record<string, DropFacts> };
+export type PlanFacts = { days: PlanDay[]; drops: Record<string, DropFacts>;
+  /** The whole lineup's own totals with this plan and with no move, and the plan's lineup. */
+  plan: PlanTotals; hold: PlanTotals;
+  /** The players a known points net leaves out; empty when it is complete, or not known at all. */
+  partial: string[]; assignments: PlanningAssignment[] };
 
 const time = (value: string) => Date.parse(value);
 const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
@@ -29,13 +46,28 @@ export function planFacts(snapshot: PlanningSnapshot, baseline: PlanEvaluation, 
     for (const game of gamesOf(step.playerId, step.effectiveAt, dropped?.effectiveAt))
       if (!plan.assignments.some(row => row.playerId === step.playerId && row.gameId === game.id)) benched.set(game.date, [...benched.get(game.date) ?? [], step.playerId]);
   }
+  const starting = snapshot.roster.filter(entry => !["IR", "IR+", "NA"].includes(entry.position)).map(entry => entry.playerId);
+  const inOrder = [...steps].sort((left, right) => time(left.effectiveAt) - time(right.effectiveAt));
+  const rosterOn = (date: string) => { const held = new Set(starting), until = time(planningDayEnd(date));
+    for (const step of inOrder) if (time(step.effectiveAt) < until) {
+      if (step.dropPlayerId) held.delete(step.dropPlayerId);
+      if (step.type === "add") held.add(step.playerId); else held.delete(step.playerId);
+    }
+    return [...held].sort(); };
+  const comparable = comparablePointsDelta(plan, baseline) !== null;
   const days: PlanDay[] = [];
   for (let date = startDate > today ? startDate : today; date <= endDate; date = addDays(date, 1)) {
     const own = plan.assignments.filter(row => row.date === date), base = baseline.assignments.filter(row => row.date === date);
     const missing = (rows: typeof own, others: typeof own) => rows.filter(row => !others.some(other => other.playerId === row.playerId && other.gameId === row.gameId));
-    const values = [...missing(own, base).map(row => points(row.playerId, row.gameId)), ...missing(base, own).map(row => { const value = points(row.playerId, row.gameId); return value === null ? null : -value; })];
-    days.push({ date, netGames: own.length - base.length, benched: benched.get(date) ?? [],
-      netPoints: values.every(value => value !== null) ? values.reduce<number>((sum, value) => sum + value!, 0) : null });
+    const start = (row: PlanningAssignment): PlanStart => ({ playerId: row.playerId, gameId: row.gameId, points: points(row.playerId, row.gameId) });
+    const gained = missing(own, base).map(start), displaced = missing(base, own).map(start);
+    const unpriced = [...new Set([...gained, ...displaced].filter(row => row.points === null).map(row => row.playerId))].sort();
+    const value = (row: PlanStart) => row.points ?? (comparable ? 0 : null), values = [...gained.map(value), ...displaced.map(row => { const lost = value(row); return lost === null ? null : -lost; })];
+    const netGames = own.length - base.length, netPoints = values.every(value => value !== null) ? values.reduce<number>((sum, value) => sum + value!, 0) : null;
+    const before = days.at(-1), soFar = before ? before.totalPoints : 0, partial = comparable ? unpriced : [];
+    days.push({ date, netGames, netPoints, benched: benched.get(date) ?? [], gained, displaced, roster: rosterOn(date),
+      partial, totalPartial: [...new Set([...before?.totalPartial ?? [], ...partial])],
+      totalGames: (before?.totalGames ?? 0) + netGames, totalPoints: soFar === null || netPoints === null ? null : soFar + netPoints });
   }
   const drops: PlanFacts["drops"] = {};
   for (const step of steps) if (step.dropPlayerId) {
@@ -44,19 +76,21 @@ export function planFacts(snapshot: PlanningSnapshot, baseline: PlanEvaluation, 
     drops[step.id] = { playerId, games: left.length, points: values.every(value => value !== null) ? values.reduce<number>((sum, value) => sum + value!, 0) : null,
       addedHere: added.some(other => other.playerId === playerId), ownership, widelyRostered: ownership !== null && ownership >= HIGH_DEMAND_OWNERSHIP_PCT };
   }
-  return { days, drops };
+  const totals = (evaluation: PlanEvaluation): PlanTotals => ({ games: evaluation.activeGames, points: evaluation.projectedValue ?? evaluation.knownComparison?.knownValue ?? null,
+    unpriced: evaluation.projectedValue === null ? [...new Set((evaluation.knownComparison?.unknownActive ?? []).map(key => evaluation.assignments.find(row => key === `${row.playerId}:${row.gameId}`)?.playerId ?? key))] : [] });
+  return { days, drops, plan: totals(plan), hold: totals(baseline), partial: partialNet(plan, baseline), assignments: plan.assignments };
 }
 
 /** TJ #311 (2026-12-21): a plan may add a widely rostered player and drop him later. For each such drop, the same plan
  * with him kept to the end: that move, and any move that depends on it, left out. Listed only when it is legal. */
-export type KeepOption = { steps: PlanStep[]; netGames: number; netPoints: number | null };
-export function keepOptions(steps: PlanStep[], facts: PlanFacts, check: (steps: PlanStep[]) => { usable: boolean; netGames: number; netPoints: number | null }): Record<string, KeepOption> {
+export type KeepOption = { steps: PlanStep[]; netGames: number; netPoints: number | null; partial?: string[] };
+export function keepOptions(steps: PlanStep[], facts: PlanFacts, check: (steps: PlanStep[]) => { usable: boolean; netGames: number; netPoints: number | null; partial?: string[] }): Record<string, KeepOption> {
   const options: Record<string, KeepOption> = {};
   for (const step of steps) if (facts.drops[step.id]?.addedHere && facts.drops[step.id].widelyRostered) {
     const left = new Set([step.id]);
     for (const other of steps) if (other.dependsOn.some(id => left.has(id))) left.add(other.id);
     const kept = steps.filter(other => !left.has(other.id)), verdict = check(kept);
-    if (kept.length && verdict.usable) options[step.id] = { steps: kept, netGames: verdict.netGames, netPoints: verdict.netPoints };
+    if (kept.length && verdict.usable) options[step.id] = { steps: kept, netGames: verdict.netGames, netPoints: verdict.netPoints, ...(verdict.partial?.length ? { partial: verdict.partial } : {}) };
   }
   return options;
 }

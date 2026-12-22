@@ -1,5 +1,6 @@
 @use "styles/vars" as v;
 @use "scale" as s;
+@use "stream";
 
 // Position-first week grid. Each slot type is one rounded block: a full colour rail on the left
 // (the border itself, so its ends follow the radius), the same colour around it and a light tint inside.
@@ -172,3 +173,90 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
   .nameLine .logo { width: 13px; height: 13px; }
   .grid .opp { padding-inline: v.$space-xxs; } // keeps the opponent clear of the points box in an 80px cell
 }
+
+// A streaming plan over the week: the spot being rotated has its own look (_stream.scss) and says STREAM, ADD and DROP in
+// words, so it never relies on colour alone.
+.grid [data-stream] { position: relative; padding-left: calc(#{stream.$strip} + 3px) !important; @include stream.cell; }
+.grid [data-stream][data-bench]:not([data-move]) { @include stream.resting; }
+.strip { @include stream.strip; }
+// "ADD 1/3" and "STREAM 1" are condensed to the cell's height; the words are also in the cell's label and tooltip.
+.strip > span { flex: none; font-size: 10px; letter-spacing: 0; transform: rotate(-90deg) scaleX(.76); }
+.strip[data-strip="long"] > span { transform: rotate(-90deg) scaleX(.64); }
+.grid [data-stream][data-bench]:not([data-move]) .strip { @include stream.strip-resting; }
+.grid [data-move] { display: flex; flex-direction: column; justify-content: stretch; gap: 0; padding-block: 0; padding-right: 0; opacity: 1; overflow: hidden; }
+.added, .dropped { flex: 1 1 0; display: flex; align-items: center; gap: 1px; min-width: 0; margin-left: -3px; padding-inline: 1px; font-size: s.$text-xs; line-height: 1; white-space: nowrap; }
+.added { @include stream.added; }
+.dropped { @include stream.dropped; }
+.dropped[data-none] { background: none; color: s.$ink-muted; }
+.added > b, .dropped > b { flex: none; width: 7px; font-family: v.$font-family-numbers; }
+.grid :is(.added, .dropped) .logo { width: 12px; height: 12px; }
+.diffName { flex: 1 1 auto; min-width: 0; overflow: hidden; font-weight: s.$weight-medium; letter-spacing: -.02em; line-height: 15px; text-overflow: ellipsis; }
+.added small { flex: none; color: s.$ink-muted; font-size: s.$text-micro; }
+.added .late { color: s.$warn; }
+.against { flex: none; color: s.$ink; }
+.against .logo { display: none; }
+// The added player's points, on their own dark ground so the tint of the dropped player's line never mixes with the rating.
+.diffPoints { flex: none; display: flex; border-radius: s.$radius-small; background: stream.$pill; }
+.diffPoints .points { margin: 0; padding: 0 3px; font-size: s.$text-xs; line-height: 15px; }
+.grid [data-stream]:not([data-move]) .opp { padding-inline: 0; background: none; }
+.grid [data-stream]:not([data-move]) .noGameTag { grid-column: 1 / -1; padding: 0; white-space: nowrap; letter-spacing: -.02em; }
+.warnIcon { flex: none; color: s.$warn; font-size: s.$text-micro; }
+// In a narrow day the opponent becomes a crest and the dropped player's crest makes room for the surname.
+@container (max-width: 112px) {
+  .against > span { display: none; }
+  .against .logo { display: block; }
+  .added[data-long] .against { display: none; } // a long surname takes the opponent's room
+  .dropped .logo { display: none; }
+  .dropped[data-long] { gap: 0; }
+  .dropped[data-long] .diffName { letter-spacing: -.04em; }
+  .dropped[data-long] .diffPoints .points { padding-inline: 1px; }
+}
+@container (max-width: 82px) {
+  .against { display: none; }
+  .dropped { gap: 0; }
+  .dropped .diffName { letter-spacing: -.04em; }
+  .dropped .diffPoints .points { padding-inline: 1px; }
+  .grid [data-stream]:not([data-move]) :is(.opp, .noGameTag) { font-size: s.$text-micro; letter-spacing: -.03em; }
+  .grid [data-stream]:not([data-move]) .forecastPoints .points { padding-inline: 1px; font-size: s.$text-xs; }
+}
+.netRow { padding-left: calc(var(--band) + 3px); padding-block: 0; row-gap: 0; }
+.netRow .netTitle { grid-column: 1 / -1; padding-inline: v.$space-xxs; color: s.$ink-muted; font-size: s.$text-micro; font-weight: s.$weight-medium; line-height: 13px; }
+.net { display: block; padding-inline: v.$space-xxs; overflow: hidden; color: s.$ink-muted; font: s.$text-xs v.$font-family-numbers; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.net [data-sign="up"] { color: s.$good; }
+.net [data-sign="down"] { color: s.$bad; }
+.partial.partial { color: s.$warn; }
+.net small { display: block; overflow: hidden; color: s.$ink-muted; font-family: v.$font-family-primary; font-size: s.$text-micro; text-overflow: ellipsis; white-space: nowrap; }
+
+// The footer label is wider than the rail, so it starts at the rail's edge instead of being clipped on both sides.
+.footRow .corner { justify-content: flex-start; overflow: visible; white-space: nowrap; }
+.footRow .footer { padding-left: v.$space-md; }
+// The Plan view fits a full lineup without scrolling (D5). A move takes no more height than any other cell, so rows stay two
+// lines high while they fit; a long lineup, or a short window, puts rows no streaming spot uses on one line.
+.grid[data-plan] { --cell-height: 36px; }
+.grid[data-plan] tbody .row { padding-block: 0 1px; }
+.grid[data-plan] tbody .row + .row { padding-top: 1px; }
+.grid[data-plan] .headRow .count, .grid[data-plan] .footRow { display: none; } // the Position view keeps both
+.grid[data-plan] .group { margin-block: 1px; }
+.grid[data-plan] tbody :is(.cellButton, .cellBody) { min-height: 0; row-gap: 0; }
+.grid[data-plan] .net { line-height: 14px; }
+@mixin one-line-rows {
+  tbody .row:not([data-lane]) { --cell-height: 24px; }
+  tbody .row:not([data-lane]) :is(.cellButton, .cellBody):not([data-stream]) { grid-template-areas: "name points"; column-gap: 1px; padding: 0 1px 0 v.$space-xxs; }
+  tbody .row:not([data-lane]) :is(.cellButton, .cellBody):not([data-stream]) > :is(.opp, .noGameTag) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  // A goalie's start mark stays beside the name; only the opponent's text goes.
+  tbody .row:not([data-lane]) :is(.cellButton, .cellBody):not([data-stream]):has(> .opp > .start) { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name opp points"; }
+  tbody .row:not([data-lane]) :is(.cellButton, .cellBody):not([data-stream]) > .opp:has(> .start) { position: static; width: auto; height: auto; padding: 0; overflow: visible; clip-path: none; background: none; font-size: 0; }
+  .opp > .start { font-size: s.$text-micro; }
+  tbody .row:not([data-lane]) .empty { font-size: 0; }
+  tbody .row:not([data-lane]) .forecastPoints .points { padding-inline: 1px; }
+  tbody .row:not([data-lane]) .forecastPoints[data-goalie] { display: contents; }
+  tbody .row:not([data-lane]) :is(.cellButton, .cellBody):not([data-stream]) .logo { display: none; }
+}
+@media (max-height: 899px) { .grid[data-plan][data-size="medium"] { @include one-line-rows; } }
+@media (max-height: 1079px) { .grid[data-plan][data-size="large"] { @include one-line-rows; } }
+.fold.fold { width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.benchCount, .reserveCount { display: block; overflow: hidden; color: s.$ink-muted; font-size: s.$text-xs; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }
+.benchCount { padding-inline: v.$space-xxs; }
+.benchCount[data-sits] { color: s.$warn; }
+.reserveCount.reserveCount { grid-column: 1 / -1; padding-inline: v.$space-xs; }
+.benchCount[data-spot] { @include stream.resting; border-width: 1px; border-radius: s.$radius-small; color: s.$ink; line-height: 20px; }

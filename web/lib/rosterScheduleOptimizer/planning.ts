@@ -9,7 +9,7 @@ import { expandActiveSlots } from "./slots";
 import { lineupLockProblem } from "./lineupLocks";
 import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, type BenchEvaluationBudget } from "./benchDecisions";
-import { againstHold, comparablePointsDelta, ratioCategoriesWorse } from "./pointsComparison";
+import { againstHold, comparablePointsDelta, partialNet, ratioCategoriesWorse } from "./pointsComparison";
 import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds, userMarkedDrop } from "./retention";
 import { buildStreamingChains, chainFromPlan, type StreamingPlanWithAlternatives } from "./streamingChain";
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
@@ -1578,7 +1578,7 @@ export type PlanCheck = { usable: boolean; reason: string | null; netGames: numb
 export function checkPlanSteps(snapshot: PlanningSnapshot, intent: PlanIntent, baseline: PlanEvaluation, steps: PlanStep[]): PlanCheck {
   const verdict = (tried: PlanStep[]) => {
     const evaluation = evaluatePlan(snapshot, intent, baseline.objective, tried, false), usable = evaluation.legal && evaluation.budgetVerified;
-    return { evaluation, usable, netGames: evaluation.activeGames - baseline.activeGames, netPoints: comparablePointsDelta(evaluation, baseline) };
+    return { evaluation, usable, netGames: evaluation.activeGames - baseline.activeGames, netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline) };
   };
   const { evaluation, usable, netGames, netPoints } = verdict(steps);
   const check: PlanCheck = { usable, reason: usable ? null : evaluation.limitations[0] ?? null, netGames, netPoints, meetsGoalieMinimum: !evaluation.goalie.risk };

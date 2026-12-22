@@ -50,3 +50,19 @@
 // heading as the tab's other sections.
 .itinerary[data-fixed] { margin: 0 0 v.$space-sm; padding: 0; border: 0; border-radius: 0; background: none; }
 .itinerary[data-fixed] > h3 { margin: v.$space-sm 0 v.$space-xs; font-size: s.$text-md; letter-spacing: normal; }
+
+// The plan drawn on the week grid (TJ #322): one line of controls, one line of figures, then the grid.
+.planBar { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs v.$space-sm; }
+.itinerary[data-fixed] .planBar h3 { margin: 0; font-size: s.$text-sm; text-transform: none; white-space: nowrap; }
+.picker { flex: 1 1 150px; min-width: 0; }
+.picker select { width: 100%; min-height: 28px; }
+.planBar .use { flex: none; margin-left: auto; min-height: 28px; padding-block: v.$space-xxs; }
+.planBar .gate { flex-basis: 100%; }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.against { display: flex; flex-wrap: wrap; gap: 0 v.$space-md; font-size: s.$text-xs; line-height: 16px; }
+.against p > span { color: s.$ink-muted; }
+.against [data-net] b { color: s.$good; }
+.against em, .partial { color: s.$warn; font-style: normal; }
+.itinerary[data-fixed]:has(.planBar) { gap: v.$space-xxs; margin-top: calc(-1 * #{v.$space-xs-plus}); }
+.warnDay { color: s.$warn; font-weight: s.$weight-bold; }
+.moveList > summary { padding-block: v.$space-xs-plus; color: s.$accent; cursor: pointer; }

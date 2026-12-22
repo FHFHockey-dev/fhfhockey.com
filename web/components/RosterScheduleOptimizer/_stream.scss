@@ -1,0 +1,24 @@
+@use "scale" as s;
+
+// The streaming spot (TJ #345, #355): a dark hunter-green cell with a brushed-silver strip down its left edge that says
+// STREAM on held days and ADD on move days. Quieter than the goalie rail and a high rating, which are bright green, and
+// nothing else in the grid is silver.
+$forest: #1d3a2b;
+$edge: #4b775f;
+$forest-dim: #17261f;
+$edge-dim: #3a5a49;
+$metal: linear-gradient(170deg, #aeb8bd, #f1f5f7 45%, #98a3a9 70%, #d3dbdf);
+$metal-dim: #5b666b;
+$added: #5fe3a1;
+$dropped: #ff8a8a;
+$pill: #101a16;
+$strip: 12px;
+
+@mixin cell { border: 1px solid $edge; background: $forest; }
+// Held on the bench or with no game: the same green and silver, clearly fainter.
+@mixin resting { border: 1px dashed $edge-dim; background: $forest-dim; opacity: 1; filter: none; }
+@mixin strip { position: absolute; inset: 0 auto 0 0; width: $strip; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 3px 0 0 3px; background: $metal; color: #0f1f17; font-weight: s.$weight-bold; line-height: 1; white-space: nowrap; }
+@mixin strip-resting { background: $metal-dim; color: #fff; }
+// A code diff: the player added over the player dropped.
+@mixin added { background: rgba(#2ea36b, .28); color: $added; }
+@mixin dropped { background: rgba(#e0565b, .24); color: $dropped; }
