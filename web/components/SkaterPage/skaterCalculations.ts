@@ -223,7 +223,7 @@ export const getOwnershipBucket = (ownership: number | null): SkaterBucket => {
   if (ownership === null) {
     return {
       key: "ownership-unknown",
-      label: "WW",
+      label: "Ownership unavailable",
       kind: "unknown",
       sortOrder: 1000
     };

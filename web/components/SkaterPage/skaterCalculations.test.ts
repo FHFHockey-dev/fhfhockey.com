@@ -108,6 +108,24 @@ describe("ownership buckets", () => {
     expect(getOwnershipBucket(99).label).toBe("90-100%");
     expect(getOwnershipBucket(100).label).toBe("90-100%");
   });
+
+  it("labels unknown ownership Ownership unavailable, apart from a known 0%", () => {
+    expect(getOwnershipBucket(null)).toMatchObject({ key: "ownership-unknown", label: "Ownership unavailable", kind: "unknown" });
+    const rows = buildSkaterValueOverviewRows(
+      [1, 2, 3].map((player_id): SkaterGameRow => ({ player_id, player_name: `P${player_id}`, date: "2025-10-06", goals: 1 })),
+      {
+        valuationMode: "ownership",
+        scoringSettings: { GOALS: 1 },
+        selectedScoringKeys: ["GOALS"],
+        yahooRows: [{ player_id: "1", percent_ownership: 0 }, { player_id: "2", percent_ownership: null }]
+      }
+    );
+    expect(Object.fromEntries(rows.map((row) => [row.playerId, row.tier]))).toEqual({
+      1: "0-9%",
+      2: "Ownership unavailable",
+      3: "Ownership unavailable"
+    });
+  });
 });
 
 describe("ADP buckets", () => {
