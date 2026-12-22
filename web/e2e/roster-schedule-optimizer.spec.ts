@@ -424,6 +424,70 @@ for (const { candidateShots, candidateLock, label } of [
   expect(errors).toEqual([]);
 });
 
+for (const opponentKnown of [true, false]) test(`category guide ${opponentKnown ? "names what to chase, defend and concede" : "keeps manual focus when the opponent's rest of week is missing"}, then ranks a specialist who costs a start (TJ #344)`, async ({ page }, testInfo) => {
+  await setPlanningTime(page, new Date("2026-10-05T12:00:00Z"));
+  const goalie = (id: number, name: string, team: string) => ({ ...fixturePlayer(id, name, team), eligiblePositions: ["G"], playerClass: "goalie" as const, ownership: 5 });
+  const players = [{ ...fixturePlayer(1, "Depth Center", "CAR"), ownership: 5 }, goalie(2, "Own Keeper", "NYI"),
+    { ...fixturePlayer(3, "Shot Specialist", "NJD"), availability: "free_agent" as const }, { ...fixturePlayer(4, "Busy Center", "BOS"), availability: "free_agent" as const }];
+  const higher = (key: string) => ({ key, direction: "higher" as const });
+  const rules: LeagueRules = { ...fixtureRules, rosterSlots: { C: 1, G: 1 }, scoring: { mode: "categories", weights: {}, categories: [higher("GOALS"), higher("SHOTS_ON_GOAL"), higher("HITS"), higher("ASSISTS"),
+    { key: "SAVE_PERCENTAGE", direction: "higher", numerator: "SAVES_GOALIE", denominator: "SHOTS_AGAINST_GOALIE" },
+    { key: "GOALS_AGAINST_AVERAGE", direction: "lower", numerator: "GOALS_AGAINST_GOALIE", denominator: "GOALIE_MINUTES", multiplier: 60 }] } };
+  const workspace = fixtureWorkspace(players, rules);
+  workspace.context.asOf = `${date(5)}T12:00:00Z`;
+  workspace.roster.push({ playerId: players[1].id, position: "active" });
+  workspace.realized = { GOALS: 6, SHOTS_ON_GOAL: 30, HITS: 10, ASSISTS: 4, SAVES_GOALIE: 50, SHOTS_AGAINST_GOALIE: 55, GOALS_AGAINST_GOALIE: 5, GOALIE_MINUTES: 120 };
+  workspace.rules.periods = [{ id: "Week", start: "2026-10-05T07:00:00Z", end: "2026-10-12T07:00:00Z", remaining: 2, source: "manager" }];
+  workspace.managerRuleOverrides = { ...(workspace.managerRuleOverrides ?? {}), confirmedRuleNotes: [manualLineupConfirmation(workspace)] };
+  const none = Object.fromEntries(Object.keys(workspace.realized).map(key => [key, 0]));
+  workspace.opponent = { roster: [], realized: { GOALS: 3, SHOTS_ON_GOAL: 40, HITS: 90, ASSISTS: 4, SAVES_GOALIE: 0, SHOTS_AGAINST_GOALIE: 0, GOALS_AGAINST_GOALIE: 12, GOALIE_MINUTES: 120 },
+    remaining: opponentKnown ? { ...none, SHOTS_ON_GOAL: 8, GOALS: 1, ASSISTS: 1.5 } : null };
+  const games = [5, 6, 7].flatMap(day => [fixtureGame(`car${day}`, day, "CAR"), fixtureGame(`bos${day}`, day, "BOS")]).concat(fixtureGame("nyi7", 7, "NYI"), fixtureGame("njd6", 6, "NJD"));
+  const lines: Record<string, Record<string, number>> = { CAR: { GOALS: 0.5, ASSISTS: 0.5, SHOTS_ON_GOAL: 3, HITS: 1 }, BOS: { GOALS: 0.4, ASSISTS: 0.6, SHOTS_ON_GOAL: 4, HITS: 2 }, NJD: { GOALS: 1, ASSISTS: 0.2, SHOTS_ON_GOAL: 20, HITS: 0 },
+    NYI: { SAVES_GOALIE: 27, SHOTS_AGAINST_GOALIE: 30, GOALS_AGAINST_GOALIE: 3, GOALIE_MINUTES: 60 } };
+  const forecasts = games.map(game => { const member = players.find(row => row.teamAbbreviation === game.teamAbbreviation)!;
+    return { ...fixtureForecast(member, game, 0), stats: lines[game.teamAbbreviation], startProbability: member.playerClass === "goalie" ? 1 : null }; });
+  await seedWorkspace(page, workspace);
+  await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players, games, forecasts, evidence: { schedule: { source: "Fixture", asOf: workspace.context.asOf, seasonId: 20262027, completeness: "complete", limitations: [] } } } } }));
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  for (const [width, height] of [[1440, 900], [1280, 800], [390, 844]]) {
+    const shot = (name: string) => page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/category-${opponentKnown ? "known" : "missing"}-${name}-${width}.png` : testInfo.outputPath(`${name}-${width}.png`) });
+    await page.setViewportSize({ width, height });
+    await page.goto("/roster-schedule-optimizer");
+    await page.getByRole("button", { name: "Matchup", exact: true }).filter({ visible: true }).first().click();
+    const guide = page.getByRole("region", { name: "Category guide" }), row = (name: string) => guide.getByRole("article", { name: `${name} guide`, exact: true });
+    await expect(row("SOG")).toBeVisible();
+    if (opponentKnown) {
+      await expect(row("SOG")).toContainText("Chase");
+      await expect(row("SOG")).toContainText("Behind by 9.");
+      await expect(row("G")).toContainText("Defend");
+      await expect(row("HIT")).toContainText("Concede");
+      await expect(row("A")).toContainText("Close");
+      await expect(row("SV%")).toContainText("They have no shots yet");
+      await expect(row("GAA")).toContainText("Defend");
+    } else {
+      await expect(guide.getByText(/rest-of-week totals are missing, so who's ahead isn't known/)).toHaveCount(1);
+      await expect(guide.getByText("Not clear", { exact: true })).toHaveCount(0);
+      await expect(row("SOG")).toContainText("So far 30 v 40");
+    }
+    expect(await guide.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    await shot("guide");
+    await row("SOG").getByRole("button", { name: "Rank swaps for SOG" }).click();
+    await expect(page.getByRole("combobox", { name: "Rank for" })).toHaveValue("SHOTS_ON_GOAL");
+    await expect(page.getByRole("combobox", { name: "Rank for" })).toBeFocused();
+    const first = page.getByRole("region", { name: "Candidate browser" }).getByRole("article").first();
+    await expect(first).toHaveAttribute("data-rso-candidate-id", players[2].id);
+    await expect(first).toContainText(/for SOG\. Costs you 1 start/);
+    await expect(first.getByRole("button", { name: /^Use this swap.*for SOG$/ })).toBeEnabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await shot("ranked");
+    await page.getByRole("combobox", { name: "Rank for" }).selectOption("");
+    await expect(page.getByRole("region", { name: "Candidate browser" }).getByText(/^Ranked by more starts/)).toBeVisible();
+  }
+  expect(errors).toEqual([]);
+});
+
 test("provider refresh proposes repairs while keeping a selected move", async ({ page }, testInfo) => {
   let reads = 0;
   let holdRefresh = false, failRefresh = false;

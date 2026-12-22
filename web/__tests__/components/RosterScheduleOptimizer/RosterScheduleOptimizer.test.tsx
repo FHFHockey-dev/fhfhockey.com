@@ -680,8 +680,9 @@ describe("connected provider refresh lifecycle", () => {
     const beforeId = evaluated.at(-1)!.id;
     fireEvent.click(screen.getAllByRole("button", { name: "Matchup" })[0]);
     const matchup = screen.getByRole("region", { name: /^Matchup$/ });
-    expect(within(matchup).getByText("1 vs 5")).toBeTruthy();
-    expect(within(matchup).getByText("losing")).toBeTruthy();
+    const guide = () => within(matchup).getByRole("article", { name: "G guide" }).textContent;
+    // The provider sent the opponent's goals but not the manager's: missing, not zero.
+    expect(guide()).toMatch(/^GNot clear— v 5Your total so far is missing/);
     fireEvent.click(screen.getByText("Matchup totals"));
     fireEvent.click(screen.getByRole("button", { name: "Add opponent totals" }));
     fireEvent.click(screen.getAllByRole("button", { name: "Add statistic" })[0]);
@@ -690,16 +691,14 @@ describe("connected provider refresh lifecycle", () => {
     await advance();
     fireEvent.change(screen.getByLabelText("Your totals so far GOALS total"), { target: { value: "8" } });
     await advance();
-    expect(within(matchup).getByText("9 vs 5")).toBeTruthy();
-    expect(within(matchup).getByText("winning")).toBeTruthy();
+    expect(guide()).toMatch(/^GDefend9 v 5Ahead by 4\./);
     fireEvent.click(screen.getAllByRole("button", { name: "Add statistic" })[1]);
     const opponentKey = screen.getByLabelText("Opponent totals so far statistic STAT");
     fireEvent.change(opponentKey, { target: { value: "GOALS" } }); fireEvent.blur(opponentKey);
     await advance();
     fireEvent.change(screen.getByLabelText("Opponent totals so far GOALS total"), { target: { value: "9" } });
     await advance();
-    expect(within(matchup).getByText("9 vs 12")).toBeTruthy();
-    expect(within(matchup).getByText("losing")).toBeTruthy();
+    expect(guide()).toMatch(/^GConcede9 v 12Behind by 3\./);
     expect(evaluated.at(-1)?.realized).toEqual({ GOALS: 8 });
     expect(evaluated.at(-1)?.opponent).toEqual({ roster: state.snapshot.opponent!.roster,
       realized: { GOALS: 9 }, remaining: { GOALS: 3 } });

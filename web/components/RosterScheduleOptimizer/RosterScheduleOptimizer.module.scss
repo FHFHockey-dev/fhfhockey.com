@@ -808,6 +808,7 @@ details.alternative .candidateRow button { width: auto; }
   .candidateToolbar { position: relative; flex-wrap: nowrap; }
   .candidateToolbar .candidateViews .headLong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .candidateToolbar .headShort { display: inline; }
+  .candidateToolbar .filterOpen .headLong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .candidateToolbar > .candidateFilterDetails > summary .headLong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .candidateToolbar > .candidateFilterDetails[open] { flex-basis: auto; margin-left: auto; }
   .candidateToolbar > .candidateFilterDetails[open] > summary { margin-bottom: 0; }
