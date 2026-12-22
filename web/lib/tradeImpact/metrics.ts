@@ -24,7 +24,7 @@ export function validSample(sample?: ImpactSample): sample is ImpactSample {
   return !!sample && !!sample.source.trim() && validDay(sample.from) && validDay(sample.through)
     && sample.from <= sample.through && Number.isInteger(sample.games) && sample.games >= 0;
 }
-function primitive(sample: ImpactSample, key: string): number | null {
+export function primitive(sample: ImpactSample, key: string): number | null {
   const matching = Object.entries(sample.stats).filter(([name]) => canonicalMetric(name) === key);
   if (!matching.length) return null;
   const value = matching[0][1];
