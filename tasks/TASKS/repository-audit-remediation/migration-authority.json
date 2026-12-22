@@ -574,6 +574,26 @@
     },
     {
       "order": 57,
+      "path": "supabase/migrations/20260829133258_create_espn_20262027_projection_tables.sql",
+      "sha256": "f147ccbcafc1dc0cd580e4aa26b4671b020fb59f7662e2c3d0dfe6fbf1290f4f",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED; never re-run. Added to Git 2026-12-22 so the folder matches production history: ESPN 2026-27 projection tables. Never db push.",
+      "stateEvidence": "Production ledger version 20260829133258 name create_espn_20262027_projection_tables: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...); the stored text was returned by that read and is this file, byte for byte."
+    },
+    {
+      "order": 58,
+      "path": "supabase/migrations/20260829133637_secure_espn_20262027_projection_table_grants.sql",
+      "sha256": "c80c7ef11a876c4e1421eade92310ca6a746d8fe038349455f9a1b997e52c275",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED; never re-run. Added to Git 2026-12-22 so the folder matches production history: ESPN projection table grants. Never db push.",
+      "stateEvidence": "Production ledger version 20260829133637 name secure_espn_20262027_projection_table_grants: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...); the stored text was returned by that read and is this file, byte for byte."
+    },
+    {
+      "order": 59,
       "path": "supabase/migrations/20260829161013_add_roster_optimizer_team_game_schedule.sql",
       "sha256": "cd051aae9f20f7479cc2f228f5225daabe93c2237b3d6899b184cf1d8ae06e97",
       "sourceStatus": "source-authorized",
@@ -583,7 +603,17 @@
       "stateEvidence": "Read-only Production migration-ledger receipt observed 2026-08-29; version 20260829161013 was present exactly once. The hash records the current non-ignored untracked source, not a deployed SQL byte comparison."
     },
     {
-      "order": 58,
+      "order": 60,
+      "path": "supabase/migrations/20260903212640_create_20262027_provider_projection_import_tables.sql",
+      "sha256": "205a10a6e4a0442d605be477a5c14fa3e029e4d322614a99cdf85bba6c1d8318",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED; never re-run. Added to Git 2026-12-22 so the folder matches production history: provider projection import tables. Never db push.",
+      "stateEvidence": "Production ledger version 20260903212640 name create_20262027_provider_projection_import_tables: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...); the stored text was returned by that read and is this file, byte for byte."
+    },
+    {
+      "order": 61,
       "path": "supabase/migrations/20260907143356_draft_pro_foundation.sql",
       "sha256": "9145cb342b54f5cbcbf221cf5aa69905635ea6e28ff7a537c3f59442242a16e0",
       "sourceStatus": "source-authorized",
@@ -593,7 +623,7 @@
       "stateEvidence": "No exact applied-state receipt recorded; Draft Pro foundation schema remains local-only pending release validation."
     },
     {
-      "order": 59,
+      "order": 62,
       "path": "supabase/migrations/20260907145602_draft_pro_stripe_fulfillment.sql",
       "sha256": "00a26afddb431efec9b07238389b51f5fc6e18830f5686586418137c42573d2f",
       "sourceStatus": "source-authorized",
@@ -603,7 +633,7 @@
       "stateEvidence": "No exact applied-state receipt recorded; Draft Pro Stripe fulfillment remains local-only pending release validation."
     },
     {
-      "order": 60,
+      "order": 63,
       "path": "supabase/migrations/20260907182507_draft_pro_saved_drafts_transactions.sql",
       "sha256": "46a07040a4873343bc30d549fa4ae8f39ea73a8778dc4162f27e4e6b06f3f9b5",
       "sourceStatus": "source-authorized",
@@ -613,7 +643,7 @@
       "stateEvidence": "No exact applied-state receipt recorded; Draft Pro Saved Drafts transaction foundation remains local-only pending release validation."
     },
     {
-      "order": 61,
+      "order": 64,
       "path": "supabase/migrations/20260909120000_draft_pro_complimentary_access_codes.sql",
       "sha256": "500df7a4c165888f9299acb5caabc52cd6c775a677ab19b92abc0b8da26e84fa",
       "sourceStatus": "source-authorized",
@@ -623,7 +653,7 @@
       "stateEvidence": "No exact applied-state receipt recorded; complimentary access codes remain local-only pending release validation."
     },
     {
-      "order": 62,
+      "order": 65,
       "path": "supabase/migrations/20260909161959_consolidate_duplicate_nst_and_remove_legacy_rolling.sql",
       "sha256": "cf4c033158b0a329ff8f45554124f26aac0d2b5900fb290e8005c95fa1cee046",
       "sourceStatus": "source-authorized",
@@ -633,7 +663,27 @@
       "stateEvidence": "Confirmed in fyhftlxokyjtpndbkfse hosted migration history on 2026-09-17."
     },
     {
-      "order": 63,
+      "order": 66,
+      "path": "supabase/migrations/20260911155310_create_20262027_laidlaw_skaters_projection_source.sql",
+      "sha256": "5dafacb0d3acca7d74faf376002fdb381b66bd3295da930317f14dbce39fd125",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED; never re-run. Added to Git 2026-12-22 so the folder matches production history: Laidlaw skater projection table. Never db push.",
+      "stateEvidence": "Production ledger version 20260911155310 name create_20262027_laidlaw_skaters_projection_source: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...); the stored text was returned by that read. This file adds one guard so an empty database can be built: the original copies a table made by hand, which no migration creates. Stored text sha256 d7ee0f9c2c5c61ed89fdde5d50649922f0ef079aeed33370a8362f91952f2f50."
+    },
+    {
+      "order": 67,
+      "path": "supabase/migrations/20260915225247_map_gavin_mckenna_yahoo_identity_v3.sql",
+      "sha256": "c055907ec15e9937933e6a26c3ed73c39c75aa58edd797bc74bcc7730af65ee8",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED; never re-run. Added to Git 2026-12-22 so the folder matches production history: one approved Yahoo identity mapping (data). Never db push.",
+      "stateEvidence": "Production ledger version 20260915225247 name map_gavin_mckenna_yahoo_identity_v3: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...); the stored text was returned by that read. This file adds one guard so an empty database can be built: the original maps one real player, whose team row an empty database lacks. Stored text sha256 892ea9f6a309ff966d75475951e04202de0baa1f556159bc89e34cd60e4f27e6."
+    },
+    {
+      "order": 68,
       "path": "supabase/migrations/20260916012353_starter_board_game_revisions.sql",
       "sha256": "b9010cce9b65ce587903e8a7ac489ffe706492f502b0d7b34bbd61ec18b18cde",
       "sourceStatus": "source-authorized",
@@ -643,7 +693,7 @@
       "stateEvidence": "Confirmed in fyhftlxokyjtpndbkfse hosted migration history on 2026-09-17."
     },
     {
-      "order": 64,
+      "order": 69,
       "path": "supabase/migrations/20260916014510_starter_board_news_queue.sql",
       "sha256": "9f808d710c45fd7b82e7b452609f246332bcad762d6cd843236229c0b11c1203",
       "sourceStatus": "source-authorized",
@@ -653,7 +703,7 @@
       "stateEvidence": "Confirmed in fyhftlxokyjtpndbkfse hosted migration history on 2026-09-17."
     },
     {
-      "order": 65,
+      "order": 70,
       "path": "supabase/migrations/20260916023000_starter_board_release_control.sql",
       "sha256": "a5796fadca8673f9bb813adec52a51f5dda8ce36c48f3d5cb78200ef1a8be8ab",
       "sourceStatus": "source-authorized",
@@ -663,7 +713,7 @@
       "stateEvidence": "Confirmed in fyhftlxokyjtpndbkfse hosted migration history on 2026-09-17."
     },
     {
-      "order": 66,
+      "order": 71,
       "path": "supabase/migrations/20260916044919_starter_board_atomic_lineup_capture.sql",
       "sha256": "5b29e8c4337d0e6f0b2d34c421e0f26bbe00327713d9800dcf7cecfb3f34c93a",
       "sourceStatus": "source-authorized",
@@ -673,7 +723,7 @@
       "stateEvidence": "Confirmed in fyhftlxokyjtpndbkfse hosted migration history on 2026-09-17."
     },
     {
-      "order": 67,
+      "order": 72,
       "path": "supabase/migrations/20260916045842_starter_board_operational_reporting.sql",
       "sha256": "5342299a0e898b9013827169fccdcd2e9bae99af46e939827d04865f911d3058",
       "sourceStatus": "source-authorized",
@@ -683,7 +733,7 @@
       "stateEvidence": "Confirmed in fyhftlxokyjtpndbkfse hosted migration history on 2026-09-17."
     },
     {
-      "order": 68,
+      "order": 73,
       "path": "supabase/migrations/20260916052239_starter_board_validation_registry.sql",
       "sha256": "8918c3486c2d28314443cf6e4cb7d816f4a47f9fa9430a6ecb527875b33b92a7",
       "sourceStatus": "source-authorized",
@@ -693,7 +743,7 @@
       "stateEvidence": "Confirmed in fyhftlxokyjtpndbkfse hosted migration history on 2026-09-17."
     },
     {
-      "order": 69,
+      "order": 74,
       "path": "supabase/migrations/20260916060521_starter_board_atomic_goalie_capture.sql",
       "sha256": "2563061e3d283472dda3ad0106557e78c2e15202c23b5b530273e7db016ae1cb",
       "sourceStatus": "source-authorized",
@@ -703,7 +753,7 @@
       "stateEvidence": "Confirmed in fyhftlxokyjtpndbkfse hosted migration history on 2026-09-17."
     },
     {
-      "order": 70,
+      "order": 75,
       "path": "supabase/migrations/20260917133519_mock_draft_adp.sql",
       "sha256": "4220ab13befcd5231d1030a699296525e4d63126c9b06141aeb2c04546df1f04",
       "sourceStatus": "source-authorized",
@@ -713,7 +763,7 @@
       "stateEvidence": "Not present in hosted migration history on 2026-09-17; mock draft rollout flags remain disabled."
     },
     {
-      "order": 71,
+      "order": 76,
       "path": "supabase/migrations/20260919005608_tweet_pipeline_reports_and_review.sql",
       "sha256": "114e48167426f464f20116c51b017f07fb721797118a5ff28412ed7d4f6abd27",
       "sourceStatus": "source-authorized",
@@ -723,7 +773,7 @@
       "stateEvidence": "No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
     },
     {
-      "order": 72,
+      "order": 77,
       "path": "supabase/migrations/20260919005622_nhl_draft_identity_ingestion.sql",
       "sha256": "06545c5cb77cfc67c3936a60a0edf46fa1acaa621bc843c242ed4307f983003e",
       "sourceStatus": "source-authorized",
@@ -733,7 +783,7 @@
       "stateEvidence": "No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
     },
     {
-      "order": 73,
+      "order": 78,
       "path": "supabase/migrations/20260919005852_nhl_prospect_verification_actor.sql",
       "sha256": "e9fcea6cc6bb9bca54f7fe58ac330051d11aa8097ce2a0d11dba38946cfaa77f",
       "sourceStatus": "source-authorized",
@@ -743,7 +793,7 @@
       "stateEvidence": "No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
     },
     {
-      "order": 74,
+      "order": 79,
       "path": "supabase/migrations/20260923184653_fantrax_live_draft_sessions.sql",
       "sha256": "32f6db7ea409d0fd18084b54684d315d25288f27506dfb04aa92aa1d420dbad3",
       "sourceStatus": "source-authorized",
@@ -753,7 +803,7 @@
       "stateEvidence": "No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
     },
     {
-      "order": 75,
+      "order": 80,
       "path": "supabase/migrations/20260927104934_in_season_access_workspace.sql",
       "sha256": "c905c8fc37a3c5da2260acf6293efbce9dc670f1debe195d074ac49426f201fa",
       "sourceStatus": "source-authorized",
@@ -763,7 +813,7 @@
       "stateEvidence": "No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
     },
     {
-      "order": 76,
+      "order": 81,
       "path": "supabase/migrations/20261002134400_game_line_snapshots.sql",
       "sha256": "041a78fd056c53f1624706f18a9f239f05b460456ba0da2fd3f7c4323fd0866a",
       "sourceStatus": "source-authorized",
@@ -773,7 +823,7 @@
       "stateEvidence": "Production schema_migrations version 20261002134400 (game_line_snapshots), applied verbatim 2026-11-07 after a read-only pre-check showed none of its objects present. Readback: the 6 line_* tables exist with RLS on and the immutable_evidence trigger; anon has no select; service_role has insert and no update; append_line_decisions executes for service_role only."
     },
     {
-      "order": 77,
+      "order": 82,
       "path": "supabase/migrations/20261002140500_resolve_goalie_unified_game_team.sql",
       "sha256": "a7beadc4c08f93dbcc4240f67be9c8d54f1cbcc5e37242230a5be6884fdbc872",
       "sourceStatus": "source-authorized",
@@ -783,7 +833,27 @@
       "stateEvidence": "No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
     },
     {
-      "order": 78,
+      "order": 83,
+      "path": "supabase/migrations/20261004132508_forge_evidence_registry.sql",
+      "sha256": "abb3b2917dad106a9ff9a530668eca05589f3c0b93939ae0ae62e0adb27b70bd",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED; never re-run. Added to Git 2026-12-22 so the folder matches production history: FORGE evidence registry; an earlier draft is on side branch 862f30f785 as 20261003214426 with another schema name. Never db push.",
+      "stateEvidence": "Production ledger version 20261004132508 name forge_evidence_registry: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...); the stored text was returned by that read and is this file, byte for byte."
+    },
+    {
+      "order": 84,
+      "path": "supabase/migrations/20261004132526_forge_evidence_canary_admission.sql",
+      "sha256": "b48d0a5ef2965103eca2e07bffb4a358d7a74ad6cd8fbd514f24610040c099b9",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED; never re-run. Added to Git 2026-12-22 so the folder matches production history: FORGE evidence canary admission; an earlier draft is on side branch 6fe6553634 as 20261004034227. Never db push.",
+      "stateEvidence": "Production ledger version 20261004132526 name forge_evidence_canary_admission: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...); the stored text was returned by that read and is this file, byte for byte."
+    },
+    {
+      "order": 85,
       "path": "supabase/migrations/20261004155700_forge_local_execution_fence.sql",
       "sha256": "ce793d99684a59d4ee06190dc1bb8327d3e99dc4180a33ba8995bb28769c5d56",
       "sourceStatus": "source-authorized",
@@ -793,7 +863,7 @@
       "stateEvidence": "Production ledger version 20261004155700 name forge_local_execution_fence: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...). Named 20261002021651 in Git until 2026-12-22; renamed to the number production recorded. Stored text equals this file byte for byte. Earlier evidence: tasks/tasks-prd-roster-schedule-optimizer.md#shared-forecasting-implementation--full-plan-re-audit-october-1-2026; isolated PostgreSQL 17.11 tests and local CLI tests verify source semantics; no hosted ledger/apply receipt. Source checksum reconciled to the retained 3311967f1 candidate during 2026-10-12 repository consolidation; hosted application remains pending."
     },
     {
-      "order": 79,
+      "order": 86,
       "path": "supabase/migrations/20261004234756_forge_public_revision_reader.sql",
       "sha256": "dbf2f1cc43adbf79a497e81ae7bff0ef2d2b8d194dc63451b78aa28571edf46a",
       "sourceStatus": "source-authorized",
@@ -803,7 +873,7 @@
       "stateEvidence": "Production ledger version 20261004234756 name forge_public_revision_reader: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...). Named 20261004181455 in Git until 2026-12-22; renamed to the number production recorded. Stored text equals this file byte for byte. Earlier evidence: No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
     },
     {
-      "order": 80,
+      "order": 87,
       "path": "supabase/migrations/20261011170531_preserve_nst_pk_fractional_start_rates.sql",
       "sha256": "57b812b94b41b352a4c709c89622fe9b43480c6e0b9dd2699006d1f14f0140b2",
       "sourceStatus": "source-authorized",
@@ -813,7 +883,7 @@
       "stateEvidence": "Production ledger version 20261011170531 name preserve_nst_pk_fractional_start_rates: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...). Named 20261011160000 in Git until 2026-12-22; renamed to the number production recorded. Same ALTER. The stored text also reloads 1.25 MB of one-time NST rows, left out on purpose: they are data, not schema. Earlier evidence: No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
     },
     {
-      "order": 81,
+      "order": 88,
       "path": "supabase/migrations/20261016152305_restrict_truncate_rolling_metrics_rpc_execution.sql",
       "sha256": "f037ac34a8a698d828ce4bb05210f7ca8964e4891c284f8cc5502a6fc4c3ce2c",
       "sourceStatus": "source-authorized",
@@ -823,7 +893,7 @@
       "stateEvidence": "Production ledger version 20261016152305 name restrict_truncate_rolling_metrics_rpc_execution: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...). Named 20260820013124 in Git until 2026-12-22; renamed to the number production recorded. Stored text is one line: revoke from anon, authenticated. This file also revokes PUBLIC and grants service_role; the baseline had already done both, so the result is the same. Earlier evidence: No exact applied-state receipt recorded; filename and source authorization are not deployment evidence."
     },
     {
-      "order": 82,
+      "order": 89,
       "path": "supabase/migrations/20261017183611_native_forecast_catalog_heads.sql",
       "sha256": "e0776d8c20fce6bbff1f6fc225b1707d4258fb30148feaf31724129b6592772e",
       "sourceStatus": "source-authorized",
@@ -833,7 +903,7 @@
       "stateEvidence": "Production ledger supabase_migrations.schema_migrations version 20261017183611 name native_forecast_catalog_heads (read back 2026-10-17). Read-only post-apply check: table and RPC present; RLS enabled and forced, 0 policies, 0 rows; only service_role SELECT and EXECUTE; owner postgres (BYPASSRLS), SECURITY DEFINER, search_path=public, pg_temp. Local body equals applied body apart from BEGIN/COMMIT. Body is the reviewed native-catalog-head-review.sql (4149d89d...) plus SET LOCAL timeouts; disposable PostgreSQL 17 harness passed 6 cases (tasks/artifacts/forge-continuation-2026-10-17/catalog-head-migration-pg-result-v1.json)."
     },
     {
-      "order": 83,
+      "order": 90,
       "path": "supabase/migrations/20261019052934_restrict_provider_linkage_browser_writes.sql",
       "sha256": "e3a90e1a3bfd45424c9714f2232fdc1880f6ec25e11196270beb0a1bb89148f7",
       "sourceStatus": "source-authorized",
@@ -843,7 +913,7 @@
       "stateEvidence": "Production ledger supabase_migrations.schema_migrations version 20261019052934 name restrict_provider_linkage_browser_writes (read back 2026-10-19). Read-only preflight showed anon/authenticated with all table privileges and insert/update/delete own policies; read-only post-apply check: authenticated SELECT only, anon none, service_role unchanged, only the four *_select_own policies remain, session lock_timeout back to 0. Local body equals applied body apart from BEGIN/COMMIT. Disposable PostgreSQL 17.11 harness passed 23 cases before apply (tasks/artifacts/security-audit-fixes-2026-10-18/provider-linkage-pg-result-v1.json, which names the pre-rename file 20261018184229_...)."
     },
     {
-      "order": 84,
+      "order": 91,
       "path": "supabase/migrations/20261019053348_restore_private_token_vault.sql",
       "sha256": "30fce724d3eedbd887126116226a1fa6b227fce2bfd4f1c16fd141478d4ba422",
       "sourceStatus": "source-authorized",
@@ -853,7 +923,7 @@
       "stateEvidence": "Production ledger supabase_migrations.schema_migrations version 20261019053348 name restore_private_token_vault (read back 2026-10-19). Read-only preflight: the hosted private routines matched this file byte for byte (prosrc md5 cad87b6e.../984b2c3a.../4ba768f3..., identical arguments, defaults, SECURITY DEFINER, search_path, EXECUTE grants, trigger, 7 indexes, both FKs, schema usage), so the apply re-stated identical definitions; read-only post-apply check showed the same values and session lock_timeout back to 0. Local body equals applied body apart from BEGIN/COMMIT. Disposable PostgreSQL 17.11 harness with a stub Vault passed 20 cases before apply (tasks/artifacts/security-audit-fixes-2026-10-18/token-vault-pg-result-v1.json, which names the pre-rename file 20261018190022_...)."
     },
     {
-      "order": 85,
+      "order": 92,
       "path": "supabase/migrations/20261019172738_preserve_projection_raw_shift_occurrences.sql",
       "sha256": "5a04e00d6141697a9408165f8451385543fcbba16f258df225cc9c9aa946ebad",
       "sourceStatus": "source-authorized",
@@ -863,7 +933,7 @@
       "stateEvidence": "Production ledger version 20261019172738 name preserve_projection_raw_shift_occurrences: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...). Named 20261011115124 in Git until 2026-12-22; renamed to the number production recorded. Same SQL; the stored text has no BEGIN/COMMIT and uses SET LOCAL. Earlier evidence: Production ledger supabase_migrations.schema_migrations version 20261019172738 name preserve_projection_raw_shift_occurrences (applied 2026-10-19 by explicit user approval; the file keeps its authored 20261011115124 name so the chain order is unchanged). Read-only preflight: hosted capture_projection_raw_source_snapshots_v1 prosrc md5 990b756c... equalled the 20260720105524 body; post-apply md5 f3b89dd8... equals this file's body; EXECUTE service_role only, SECURITY INVOKER and search_path/lock/statement settings unchanged; session lock_timeout back to 0. Local body equals applied body apart from BEGIN/COMMIT and SET LOCAL. Effect: drops the raw duplicate-row check (a relaxation)."
     },
     {
-      "order": 86,
+      "order": 93,
       "path": "supabase/migrations/20261019172842_accept_html_report_projection_shift_snapshots.sql",
       "sha256": "60039c29fd5c98e27d60414d9bbb5eb550c787744f67448deba371c2cba8ccbb",
       "sourceStatus": "source-authorized",
@@ -873,7 +943,7 @@
       "stateEvidence": "Production ledger version 20261019172842 name accept_html_report_projection_shift_snapshots (applied 2026-10-19 by explicit user approval, immediately after 20261011115124). Read-only preflight: hosted body equalled the 20261011115124 base; post-apply prosrc md5 4750518d... equals this file's body; grants, SECURITY INVOKER and function settings unchanged; session lock_timeout back to 0. Only change: the accepted shift-payload source set widens to json-api and htmlreports. Local body equals applied body apart from BEGIN/COMMIT and SET LOCAL. Local source only; no hosted ledger or apply receipt. Disposable PostgreSQL harness evidence is recorded in tasks/artifacts/shift-charts-scope-2026-10-19/HTML-FALLBACK-BUILD.md."
     },
     {
-      "order": 87,
+      "order": 94,
       "path": "supabase/migrations/20261019211444_opponent_skater_allowed_by_position.sql",
       "sha256": "70c8fe8ca884da8a4686eac99c289bb82f253fc18d367b65349ee56697afbdfe",
       "sourceStatus": "source-authorized",
@@ -883,7 +953,7 @@
       "stateEvidence": "Production ledger version 20261019211444 name opponent_skater_allowed_by_position (applied 2026-10-19 by explicit TJ approval via session local_08a0bf1c; file renamed from its draft timestamp 20261019213000 to the ledger version). Chef read-only readback: it is the only ledger row after 20261019172842; materialized view has 128 rows; SELECT for service_role only (anon/authenticated false); fhfh_internal.register_opponent_allowed_refresh_cron() was called once by approval and cron.job 'opponent-skater-allowed-refresh' is active at '42 9 * * *'. IFTTT SQL6-SQL8 drafts take orders 88-90 when added."
     },
     {
-      "order": 88,
+      "order": 95,
       "path": "supabase/migrations/20261020211500_forge_league_skater_physical_totals.sql",
       "sha256": "b5f86c6bd990d28d5fe31c60782ca8888b0f9248735b2c370fc6e4935ff107a2",
       "sourceStatus": "source-authorized",
@@ -893,7 +963,7 @@
       "stateEvidence": "Production schema_migrations version 20261020211500 (forge_league_skater_physical_totals); applied 2026-11-12 ~02:30 UTC by the fix-sprint Chef with TJ's pop-up approval (L9a Tier B Q3, 'Apply now', as-is with the known prior-season cutoff gap), psql via the IPv4 session pooler, exact file (sha256 matches), one transaction; ledger row inserted (statements null). Pre-apply: 0 active queries; function and ledger row absent. Readback: prosrc md5 4d70925bd2a309b78daf0d3e0bf6b01c equals the file body; STABLE, SECURITY INVOKER, search_path ''; EXECUTE for service_role (and owner postgres) only. Function not called (no heavy read). Known gap: the RPC ignores p_cutoff for the prior-season scope (W2-1 C8); L9a adds the guard as a successor migration."
     },
     {
-      "order": 89,
+      "order": 96,
       "path": "supabase/migrations/20261020224600_data_api_reviewed_object_grants.sql",
       "sha256": "d6639171292547f1884c8e5f4d23be3dc2998f6e05425c5d95bdb6ce33173c0c",
       "sourceStatus": "source-authorized",
@@ -903,7 +973,7 @@
       "stateEvidence": "Local source only; no hosted ledger or apply receipt. Disposable PostgreSQL 17.11 replay receipts and the per-grant caller list are in tasks/artifacts/d4-grants-2026-10-20/."
     },
     {
-      "order": 90,
+      "order": 97,
       "path": "supabase/migrations/20261021145154_drop_rolling_support_payload_gin.sql",
       "sha256": "31d817e79c4258ce406f686e47d9199e91f60eb0f17dfce8b58b2b801b0789aa",
       "sourceStatus": "source-authorized",
@@ -913,7 +983,7 @@
       "stateEvidence": "Production ledger version 20261021145154 name drop_rolling_support_payload_gin (applied 2026-10-21 by explicit TJ approval via session local_08a0bf1c; a no-op because the index was already dropped). Readback: rolling_player_metric_support_payloads keeps only rolling_player_metric_support_payloads_pkey and idx_rolling_player_metric_support_payloads_snapshot. After the drop the 10-20 rolling tail ran about 3 players/s versus about 1/s before (pipeline repair diary 2026-10-21)."
     },
     {
-      "order": 91,
+      "order": 98,
       "path": "supabase/migrations/20261021165413_forge_projection_results_source_run_fence.sql",
       "sha256": "6d48dad663ee976ff53ea4cf7273040b594c046fdcfe9d114490326b60928299",
       "sourceStatus": "source-authorized",
@@ -923,7 +993,7 @@
       "stateEvidence": "Production ledger version 20261021165413 name forge_projection_results_source_run_fence (applied 2026-10-21 by explicit TJ approval via session local_08a0bf1c, after R15). Readback: the live function definition contains the released-h1 fence; service_role keeps EXECUTE and anon has none. Before applying, the live definition matched 20260723121407 apart from the new clause. Evidence: tasks/artifacts/forge-projection-audit-2026-10-21/REPORT.md (finding 3, Q3)."
     },
     {
-      "order": 92,
+      "order": 99,
       "path": "supabase/migrations/20261021172444_rolling_tables_autovacuum_tuning.sql",
       "sha256": "6e0184424a266bbe48318605a001413090b5b41399a9b5720018d60dc0f04a70",
       "sourceStatus": "source-authorized",
@@ -933,7 +1003,7 @@
       "stateEvidence": "Production ledger version 20261021172444 name rolling_tables_autovacuum_tuning (applied 2026-10-21 by explicit TJ approval via session local_08a0bf1c). Readback: all three tables carry both reloptions. A one-time ANALYZE ran first (17:23-17:24Z): rolling_player_game_metrics n_live_tup 891,302 (planner had estimated ~2,370), n_dead_tup 154,932; wgo_skater_stats 2,250,701 / 417,341; support payloads 69,522 / 5,624. Evidence: tasks/artifacts/forge-projection-audit-2026-10-21/REPORT.md (Q4)."
     },
     {
-      "order": 93,
+      "order": 100,
       "path": "supabase/migrations/20261021172445_drop_rpgm_player_date_duplicate_index.sql",
       "sha256": "b3582780f6265d028ad4e527bc194334e2a905c187f58206008b0903355f13ec",
       "sourceStatus": "source-authorized",
@@ -943,7 +1013,7 @@
       "stateEvidence": "Production ledger version 20261021172445 name drop_rpgm_player_date_duplicate_index (applied 2026-10-21 by explicit TJ approval via session local_08a0bf1c). Pre-check: definition (player_id, game_date DESC) vs rolling_player_game_metrics_pkey (player_id, game_date, strength_state); idx_scan 0 vs 15,973 on the primary key; pg_stat_database.stats_reset null; 21 MB. Readback: the index no longer exists. Evidence: tasks/artifacts/forge-projection-audit-2026-10-21/REPORT.md (Q5)."
     },
     {
-      "order": 94,
+      "order": 101,
       "path": "supabase/migrations/20261021182129_forge_latest_rolling_rows.sql",
       "sha256": "7f1ef23da246a8f535e4e00a5a3aef33e70f7772f7d502d1baef5e233da70fce",
       "sourceStatus": "source-authorized",
@@ -953,7 +1023,7 @@
       "stateEvidence": "Production ledger version 20261021182129 name forge_latest_rolling_rows (applied 2026-10-21 by explicit TJ approval via session local_08a0bf1c). EXPLAIN (no ANALYZE) of the body with 20 ids: nested loop with Index Only Scan Backward using rolling_player_game_metrics_pkey (Limit 1 per player) and a Memoize + rolling_player_metric_support_payloads_pkey lookup, total cost about 17. Evidence: tasks/TASKS/forge-projections/tasks-forge-projection-audit-streamlining-2026-10-21.md (3.6)."
     },
     {
-      "order": 95,
+      "order": 102,
       "path": "supabase/migrations/20261021185034_drop_unread_rolling_columns.sql",
       "sha256": "4f392329a0f9e2113e2b5d598e0eafbdc90394f7ae6293ec62fedc2eed651ea4",
       "sourceStatus": "source-authorized",
@@ -963,7 +1033,7 @@
       "stateEvidence": "Production ledger version 20261021185034 name drop_unread_rolling_columns (applied 2026-10-21 by explicit TJ approval via session local_08a0bf1c, after R17 was READY and smoke-tested). Pre-check: no views, triggers or publications depend on the table; the two functions that reference it (truncate_rolling_player_game_metrics, forge_latest_rolling_rows) name none of the 491 columns. Readback: 623 live and 491 dropped attributes (was 1,114 live)."
     },
     {
-      "order": 96,
+      "order": 103,
       "path": "supabase/migrations/20261021230025_forge_served_forecast_ledger.sql",
       "sha256": "825b9d5290c540e0505ba12bee13a39b578c21dfaf8a75e50b1fcbabbb9c6efe",
       "sourceStatus": "source-authorized",
@@ -973,7 +1043,7 @@
       "stateEvidence": "Production ledger version 20261021230025 name forge_served_forecast_ledger (applied 2026-10-21 by explicit TJ approval via session local_08a0bf1c). Readback: relrowsecurity true; table grants service_role INSERT/SELECT/UPDATE (plus owner postgres), view grant service_role SELECT; no anon or authenticated grants; 0 rows."
     },
     {
-      "order": 97,
+      "order": 104,
       "path": "supabase/migrations/20261022133743_route_runner_tables.sql",
       "sha256": "bf8425edd040182d2f2b87092c934e32572a893d429cef18d4a4315ad3c4a109",
       "sourceStatus": "source-authorized",
@@ -983,7 +1053,7 @@
       "stateEvidence": "Production ledger version 20261022133743 name route_runner_tables (applied 2026-10-22 by explicit TJ approval, before the R21 deploy). Pre-check: public.update_updated_at_column exists; neither table nor a route-runner-tick job existed. Readback: relrowsecurity true on both tables, 0 policies; grants service_role INSERT/SELECT/UPDATE on both tables and USAGE on the sequence (plus owner postgres); no anon or authenticated grants."
     },
     {
-      "order": 98,
+      "order": 105,
       "path": "supabase/migrations/20261022181002_forge_served_forecast_ledger_market_source.sql",
       "sha256": "8a4cdcb3d58afcf1ca36cb6cfecebdc9455109bbb8f05695389a8f6a734b6fa3",
       "sourceStatus": "source-authorized",
@@ -993,7 +1063,17 @@
       "stateEvidence": "Production ledger version 20261022181002 name forge_served_forecast_ledger_market_source (applied 2026-10-22 by explicit TJ approval). Pre-check: check constraint forge_served_forecast_ledger_source_check held the five sources; market_lines absent; 1,596 rows. Readback: six-source check including 'market'; market_lines jsonb nullable; 1,596 rows; grants service_role INSERT/SELECT/UPDATE only, no anon or authenticated."
     },
     {
-      "order": 99,
+      "order": 106,
+      "path": "supabase/migrations/20261024200831_add_players_hero_image.sql",
+      "sha256": "8e6b4e9095dd1bd9073bf78b8509010d58cd79b14fdc3f80bcde68d54234bdd5",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED; never re-run. Added to Git 2026-12-22 so the folder matches production history: players.hero_image column. Never db push.",
+      "stateEvidence": "Production ledger version 20261024200831 name add_players_hero_image: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...); the stored text was returned by that read and is this file, byte for byte."
+    },
+    {
+      "order": 107,
       "path": "supabase/migrations/20261026200000_rso_yahoo_past_lineups.sql",
       "sha256": "bec40282d7b923960d859160ebf079c848d19a8ab860968361ef936b650c1603",
       "sourceStatus": "source-authorized",
@@ -1003,7 +1083,7 @@
       "stateEvidence": "Local source only; no hosted ledger or apply receipt. Lane receipt: tasks/artifacts/rso-yahoo-diet-2026-10-26/."
     },
     {
-      "order": 100,
+      "order": 108,
       "path": "supabase/migrations/20261027090000_forge_reserve_projections.sql",
       "sha256": "1ca5816e835da899833499cc95d345a9253227ea176898c1ca2ba382fdd55da8",
       "sourceStatus": "source-authorized",
@@ -1013,7 +1093,7 @@
       "stateEvidence": "Production schema_migrations version 20261027090000 (forge_reserve_projections); applied 2026-11-13 05:39Z by the fix-sprint Chef with TJ's pop-up approval ('Table now, flag next release'), psql -1 via the IPv4 session pooler (the file has set local lock 5s / statement 30s and no begin/commit), exact file (sha256 matches this row); ledger row inserted (statements null). Pre-apply: 0 active queries. Readback: table forge_reserve_projections, 28 columns, RLS on, 1 policy (public_read select), indexes pkey + idx_forge_reserve_projections_run + idx_forge_reserve_projections_player, anon/authenticated SELECT only. Empty table; FORGE_RESERVE_PASS_ENABLED stays unset until it ships with a release."
     },
     {
-      "order": 101,
+      "order": 109,
       "path": "supabase/migrations/20261029184950_preserve_wgo_skater_on_ice_goals.sql",
       "sha256": "082b049ede20dd315963c279d71d03b8c1e1e7d6dcc2c539a08192c99d16e75a",
       "sourceStatus": "source-authorized",
@@ -1023,7 +1103,7 @@
       "stateEvidence": "Not in production schema_migrations on 2026-11-04 UTC (SELECT readback); public.preserve_wgo_skater_on_ice_goals() absent. Committed sha256 matches the Codex frozen hash in CODEX-LEASES.json (wgo_null_preservation)."
     },
     {
-      "order": 102,
+      "order": 110,
       "path": "supabase/migrations/20261029235656_forge_v2_immutable_history.sql",
       "sha256": "63de96ba1b44316ebd25028fc7149c0e04d9046af5ed1d90919a13a4aee9bfca",
       "sourceStatus": "source-authorized",
@@ -1033,7 +1113,7 @@
       "stateEvidence": "Not in production schema_migrations on 2026-11-01; no forge_v2 tables."
     },
     {
-      "order": 103,
+      "order": 111,
       "path": "supabase/migrations/20261101161622_nst_goalie_catchup_v1.sql",
       "sha256": "d99730b43d2658861259e81f01c687217e161a38c293843de0192dc1fd69e291",
       "sourceStatus": "source-authorized",
@@ -1043,7 +1123,7 @@
       "stateEvidence": "Production schema_migrations version 20261101161622 (nst_goalie_catchup_v1); applied 2026-11-07 about 23:30 UTC with TJ's pop-up approval (Claude NST writer lane, Supabase connector, one transaction with the ledger row). Prerequisite shared NST admission (PROPOSED-admission-install.sql, envelope c262a450, body aefd3c20) was installed just before it in its own transaction; the first attempt at 23:10 UTC timed out during the database outage and read back as not committed. Readback: all 17 nst_* function bodies match the files by md5 (the original admission body is now nst_admit_attempt_budget_v1); RLS on all new tables; both controls false; 0 jobs, claims, cohorts and units; service_role can EXECUTE nst_admit_attempt_v1 and nst_admit_job_attempt_v1; anon and authenticated cannot; service_role cannot update enabled, enforced or qualified_at, delete receipts, or update or delete evidence. Verified first on local PostgreSQL 15 (18/18 scenarios). Rollout packet: tasks/artifacts/cross-platform/2026-10-24-coordination/handoffs/nst-goalie-writer-20261101/rollout-approval-20261101/APPROVAL-PACKET.md."
     },
     {
-      "order": 104,
+      "order": 112,
       "path": "supabase/migrations/20261101171113_social_share_x_posts.sql",
       "sha256": "1502938fec170281009fc3ac5e6dc1e42fabfef5245a7e0aba5d2c3e98d822d4",
       "sourceStatus": "source-authorized",
@@ -1053,7 +1133,7 @@
       "stateEvidence": "Production schema_migrations version 20261101171113; readback 2026-11-01."
     },
     {
-      "order": 105,
+      "order": 113,
       "path": "supabase/migrations/20261101174349_social_share_x_posts_undated.sql",
       "sha256": "b66393e96ff2f3c74a34eea32c5d07880d6fab83f788d936f250584b516ee7ad",
       "sourceStatus": "source-authorized",
@@ -1063,7 +1143,7 @@
       "stateEvidence": "Production schema_migrations version 20261101174349; readback 2026-11-01."
     },
     {
-      "order": 106,
+      "order": 114,
       "path": "supabase/migrations/20261101183548_data_api_explicit_default_privileges.sql",
       "sha256": "60e0ee8f6004d07182c6999fbe34534a2cceb9530cafbd1a0bb868b0fd5ff51c",
       "sourceStatus": "source-authorized",
@@ -1073,7 +1153,7 @@
       "stateEvidence": "Production ledger version 20261101183548 name data_api_explicit_default_privileges: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...). Named 20261020224500 in Git until 2026-12-22; renamed to the number production recorded. Stored text equals this file byte for byte. Earlier evidence: Production schema_migrations version 20261101183548 name data_api_explicit_default_privileges (the apply tool generated the version; the repository file keeps 20261020224500). Applied 2026-11-01 18:35 UTC by Codex; readback 18:36 UTC found postgres public defaults no longer auto-grant and existing public ACLs unchanged. Readback 2026-11-04 UTC: the ledger statement matches this file byte for byte (md5 fe541ddbab9c39041dd8eee7ebafab29, 1,934 bytes). Receipt: tasks/artifacts/cross-platform/2026-10-24-coordination/handoffs/nst-goalie-writer-20261101/default-privilege-apply-20261101/RESULT.md. Local replay: tasks/artifacts/d4-grants-2026-10-20/."
     },
     {
-      "order": 107,
+      "order": 115,
       "path": "supabase/migrations/20261104010705_nst_gamelog_season_indexes.sql",
       "sha256": "7e2667944a8a646b02d0e89cee119ef51fa065ef1586600be12da1817cc62ef8",
       "sourceStatus": "source-authorized",
@@ -1083,7 +1163,7 @@
       "stateEvidence": "Production schema_migrations version 20261104010705; applied 2026-11-04 01:07 UTC (commit a0d2a7ef4), readback 2026-11-04. Receipt: tasks/artifacts/wigo-charts-overhaul-2026-11-01/P1-P2-MIGRATIONS.md."
     },
     {
-      "order": 108,
+      "order": 116,
       "path": "supabase/migrations/20261104011002_nst_percentile_as_from_gamelogs.sql",
       "sha256": "d265200a5dce00dc59a74e113a7b65e14d3f53aa900d53e502b4b166ec4e3151",
       "sourceStatus": "source-authorized",
@@ -1093,7 +1173,7 @@
       "stateEvidence": "Production schema_migrations version 20261104011002; applied about 01:10 UTC on 2026-11-04 (commit 79c7de7b2), readback 2026-11-04. A duplicate apply failed (42P07) and rolled back (commit 6dd622eb9), so it ran once. Receipt: tasks/artifacts/wigo-charts-overhaul-2026-11-01/P1-P2-MIGRATIONS.md."
     },
     {
-      "order": 109,
+      "order": 117,
       "path": "supabase/migrations/20261104011912_clear_stale_yahoo_player_status.sql",
       "sha256": "e64b3bfddaf0ba0879be411f8a69804529ced36458c31fa3dd3881f110a34b9b",
       "sourceStatus": "source-authorized",
@@ -1103,7 +1183,47 @@
       "stateEvidence": "Production schema_migrations version 20261104011912; readback 2026-11-04: writer md5 4fc52baa55922a78f18353c1f1fe02c0 (was 178d877fe2e1d29c37b94832c5f42c60), status_observed marker present, execute for service_role only. Lane receipt: tasks/artifacts/yahoo-status-sticky-2026-11-03/."
     },
     {
-      "order": 110,
+      "order": 118,
+      "path": "supabase/migrations/20261105154849_luna_hosted_schema.sql",
+      "sha256": "6d175491dabc50946e8ecb154d5264df0b60908e6295d846efdc7901408b4bfc",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED; never re-run. Added to Git 2026-12-22 so the folder matches production history: Luna hosted schema; same bytes as tasks/artifacts/luna-hosted-adapter-2026-11-04/schema.sql. Never db push.",
+      "stateEvidence": "Production ledger version 20261105154849 name luna_hosted_schema: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...); the stored text was returned by that read and is this file, byte for byte."
+    },
+    {
+      "order": 119,
+      "path": "supabase/migrations/20261105154928_luna_capture_archive.sql",
+      "sha256": "50bf4fc9c0aba323670bd7a7ea3235427b442c6e988d677933861948368c5c6d",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED; never re-run. Added to Git 2026-12-22 so the folder matches production history: Luna capture archive; same bytes as .../archive.sql. Never db push.",
+      "stateEvidence": "Production ledger version 20261105154928 name luna_capture_archive: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...); the stored text was returned by that read and is this file, byte for byte."
+    },
+    {
+      "order": 120,
+      "path": "supabase/migrations/20261105160135_luna_retention.sql",
+      "sha256": "3e184e51cb0ebd751f0f084b7d66a75b9a58c6c4ccb2cf853de4d82708c3ada0",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED; never re-run. Added to Git 2026-12-22 so the folder matches production history: Luna retention; same bytes as .../retention.sql. Never db push.",
+      "stateEvidence": "Production ledger version 20261105160135 name luna_retention: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...); the stored text was returned by that read and is this file, byte for byte."
+    },
+    {
+      "order": 121,
+      "path": "supabase/migrations/20261105213725_luna_reservation_234m.sql",
+      "sha256": "3fe66a6a8111eb875a719d92c555fbe3c4c7ddbdf8933a9d489ebf9f6daa916e",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED; never re-run. Added to Git 2026-12-22 so the folder matches production history: Luna reservation ceiling. Never db push.",
+      "stateEvidence": "Production ledger version 20261105213725 name luna_reservation_234m: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...); the stored text was returned by that read and is this file, byte for byte."
+    },
+    {
+      "order": 122,
       "path": "supabase/migrations/20261106012634_x_timeline_shadow_posts.sql",
       "sha256": "3fde8b95a482bc0b0ded53fbafdb941fa78ed3e6f3498e3d8c75c2e577350cee",
       "sourceStatus": "source-authorized",
@@ -1113,7 +1233,7 @@
       "stateEvidence": "Production schema_migrations version 20261106012634 (x_timeline_shadow_posts); readback 2026-11-06. Service role only, RLS on. Receipt: tasks/artifacts/cross-platform/2026-10-24-coordination/handoffs/X-TIMELINE-SHADOW/DEBRIEF.md."
     },
     {
-      "order": 111,
+      "order": 123,
       "path": "supabase/migrations/20261106012951_x_timeline_poll_secret_check.sql",
       "sha256": "b45b5efe9f00685e02485da612e2efd812b9826f79e56916a3654e4266b4a4a9",
       "sourceStatus": "source-authorized",
@@ -1123,7 +1243,17 @@
       "stateEvidence": "Production schema_migrations version 20261106012951 (x_timeline_poll_secret_check); readback 2026-11-06. Execute for service_role only. Receipt: tasks/artifacts/cross-platform/2026-10-24-coordination/handoffs/X-TIMELINE-SHADOW/DEBRIEF.md."
     },
     {
-      "order": 112,
+      "order": 124,
+      "path": "supabase/migrations/20261106015354_luna_empty_pilot_one_time_reschedule.sql",
+      "sha256": "d11dee6bb8c677146bca0426e34b979d88a9305922d219cc03b1d30d4b22e264",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED; never re-run. Added to Git 2026-12-22 so the folder matches production history: Luna one-time empty-pilot reschedule. Never db push.",
+      "stateEvidence": "Production ledger version 20261106015354 name luna_empty_pilot_one_time_reschedule: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...); the stored text was returned by that read and is this file, byte for byte."
+    },
+    {
+      "order": 125,
       "path": "supabase/migrations/20261106200000_tweet_intake_providers.sql",
       "sha256": "0b6d0eb310823242a1778d92d28dffe66fe2955914cb4115597d2cd8ab787195",
       "sourceStatus": "source-authorized",
@@ -1133,7 +1263,7 @@
       "stateEvidence": "Not in Production schema_migrations (readback 2026-11-06). TJ ran this file's SQL in the Supabase SQL editor about 18:05 UTC on 2026-11-06; readback showed 7 rows all 'ifttt', RLS on, service_role-only grants and the touch trigger. Mark applied only after an approved `supabase migration repair --status applied 20261106200000`. Receipt: tasks/artifacts/cross-platform/2026-10-24-coordination/handoffs/IFTTT-TO-FXTWITTER-CUTOVER/DEBRIEF.md."
     },
     {
-      "order": 113,
+      "order": 126,
       "path": "supabase/migrations/20261106201221_x_timeline_poll_runs.sql",
       "sha256": "c62595ffa88bfb4b2661fca3809ad6c6b7a178eb1a3677a78cafe50c3cdf63ec",
       "sourceStatus": "source-authorized",
@@ -1143,7 +1273,7 @@
       "stateEvidence": "Production schema_migrations version 20261106201221 (x_timeline_poll_runs); applied about 20:12 UTC on 2026-11-06 with TJ's approval (cron-report lane 2, Supabase MCP apply_migration). The file was renamed from 20261106230000 to match the ledger (commit bfc6036e4). Readback: three tables with RLS on and service_role grants, function security definer with an empty search_path, cron 'x-timeline-poll-capture' jobid 402 */15 active."
     },
     {
-      "order": 114,
+      "order": 127,
       "path": "supabase/migrations/20261106204707_lineup_player_name_alias_position_group.sql",
       "sha256": "44e9197c679dc7f987c7c822e9508d14e5948195d718deabf243734183758154",
       "sourceStatus": "source-authorized",
@@ -1153,7 +1283,7 @@
       "stateEvidence": "Production schema_migrations version 20261106204707 (lineup_player_name_alias_position_group); readback 2026-11-06 by the X-timeline Chef: column lineup_player_name_aliases.position_group (text) with check constraint F/D/G present."
     },
     {
-      "order": 115,
+      "order": 128,
       "path": "supabase/migrations/20261106210000_x_timeline_watchdog.sql",
       "sha256": "c0d21785ec3006ee5333069fe6cadfd5dab42ff273a245970aaff5b415da230d",
       "sourceStatus": "source-authorized",
@@ -1163,7 +1293,7 @@
       "stateEvidence": "Production schema_migrations version 20261106210000 (x_timeline_watchdog); ledger row inserted 2026-11-07 about 22:15 UTC with TJ's pop-up approval (data-checks lane), no schema change. The SQL itself was run by hand by TJ in the SQL editor about 19:25 UTC on 2026-11-06 (cron 'x-timeline-watchdog' */5, Resend test 200). Its function body was replaced the same day by 20261106220000. Receipt: tasks/artifacts/data-checks-2026-11-07/RESULTS.md."
     },
     {
-      "order": 116,
+      "order": 129,
       "path": "supabase/migrations/20261106220000_x_timeline_watchdog_loud_alerts.sql",
       "sha256": "c8556d20c6d4dc565718a4faa14e4f4cf99867f3e877d26e70b8a4d12e3e3ac1",
       "sourceStatus": "source-authorized",
@@ -1173,7 +1303,7 @@
       "stateEvidence": "Production schema_migrations version 20261106220000 (x_timeline_watchdog_loud_alerts); applied 2026-11-07 about 22:15 UTC with TJ's pop-up approval (data-checks lane, Supabase connector, one transaction with the ledger rows). Readback: md5(prosrc) of x_timeline_watchdog (4ded5d0a…) and x_timeline_watchdog_label (823e0673…) equal the file's bodies; both search_path empty, watchdog security definer, execute for service_role only (anon and authenticated false); test_alert mode present; cron 401 */5 still active. Verified first on local PostgreSQL 15 (28 scenario checks). Receipt: tasks/artifacts/data-checks-2026-11-07/RESULTS.md."
     },
     {
-      "order": 117,
+      "order": 130,
       "path": "supabase/migrations/20261106233000_cron_job_audit_report_index.sql",
       "sha256": "b6750726e446b7bcf9262b7e05d569ee6adf91676f58cb70ca1fd4df5f89effe",
       "sourceStatus": "source-authorized",
@@ -1183,7 +1313,7 @@
       "stateEvidence": "Production schema_migrations version 20261106233000 (cron_job_audit_report_index); ledger row inserted 2026-11-07 about 22:15 UTC with TJ's pop-up approval (data-checks lane), no schema change. The index was created by hand 2026-11-06 (create index concurrently if not exists + analyze); readback 2026-11-07: cron_job_audit_run_time_idx valid and ready, definition matches the file. Receipt: tasks/artifacts/data-checks-2026-11-07/RESULTS.md."
     },
     {
-      "order": 118,
+      "order": 131,
       "path": "supabase/migrations/20261107181046_x_timeline_twscrape_shadow.sql",
       "sha256": "3da95908ca2c626c311da8eec3704f52b54e185e107c333501d62bf7505581ce",
       "sourceStatus": "source-authorized",
@@ -1193,7 +1323,7 @@
       "stateEvidence": "Production schema_migrations version 20261107181046 (x_timeline_twscrape_shadow); applied 2026-11-07 about 18:10 UTC with TJ's pop-up approval (x-fallback-gha session, Supabase MCP apply_migration). The file was renamed from 20261107160000 to match the ledger. Readback: table with RLS on and no policies, service_role SELECT and INSERT only, nothing for anon or authenticated; both functions security definer with an empty search_path, execute for service_role only; 3 indexes; 0 rows. Verified first on local PostgreSQL 15 (applies twice, dedupe, 14-day prune, grants). Vitest web/__tests__/lib/xIntakeSafetyNet.test.ts covers the edge-function handler that writes it, including that shadow mode never writes the line queues, x_timeline_shadow_posts or social_share_x_posts."
     },
     {
-      "order": 119,
+      "order": 132,
       "path": "supabase/migrations/20261107192933_rosters_official_seen_at.sql",
       "sha256": "9ac1c3e74b7b5dc1490d4f0fdbb924ce4aa72931df330995606a2aa476c25b95",
       "sourceStatus": "source-authorized",
@@ -1203,7 +1333,7 @@
       "stateEvidence": "Production schema_migrations version 20261107192933 (rosters_official_seen_at); applied 2026-11-07 about 19:29 UTC with TJ's pop-up approval (roster-last-seen session, Supabase MCP apply_migration). The file was renamed from 20261107210000 to match the ledger. Readback: rosters.official_seen_at timestamptz present with 0 rows stamped; the function body stamps on insert and conflict; search_path pg_catalog, public, extensions, pg_temp kept; EXECUTE grants unchanged (PUBLIC, anon, authenticated, postgres, service_role). Verified first on local PostgreSQL 15 (applies twice, stamps only listed rows, a team change still ends the old row)."
     },
     {
-      "order": 120,
+      "order": 133,
       "path": "supabase/migrations/20261109015836_nst_admission_post_burst_gap.sql",
       "sha256": "52c611205361d41a97c9cf06bee7ff7ee15488d7a72456bc3ad1948c7cd6f4aa",
       "sourceStatus": "source-authorized",
@@ -1213,7 +1343,7 @@
       "stateEvidence": "Production schema_migrations version 20261109015836 (nst_admission_post_burst_gap); applied 2026-11-09 about 14:45 UTC via psql on the session pooler from this exact file, with TJ's pop-up approval. Pre-state body md5 b1821941 (as expected). Readback: nst_admit_attempt_budget_v1 body md5 5e8543085513e308b92ce55b0090557b equals the file; ACL postgres and service_role only (anon and authenticated false); search_path pg_catalog, public; burst_remaining integer not null default 0 and burst_last_at timestamptz added. Verified first on local PostgreSQL 15 with supabase/tests/nst_admission_post_burst_gap.py (36/36). Note (2026-11-11, math-audit BA W1-2 B): the file header still reads \"DRAFT, NOT APPLIED\" although it was applied 2026-11-09; the applied file is left unchanged (its sha256 is pinned), so this row is the record of its applied state."
     },
     {
-      "order": 121,
+      "order": 134,
       "path": "supabase/migrations/20261109034000_gamecenter_normalized_v2_shift_dedupe.sql",
       "sha256": "71eedd1e027d9373ea16d97d12176b64c3f22a2ca9e32566c6f8dff7ee47f53d",
       "sourceStatus": "source-authorized",
@@ -1223,7 +1353,7 @@
       "stateEvidence": "Production schema_migrations version 20261109034000 (gamecenter_normalized_v2_shift_dedupe); applied 2026-11-09 about 03:35 UTC via psql on the session pooler from this exact file. Readback: v2 body md5 094e05fb3400e63fee7eac475037459d equals the file; v1 body md5 8a056d7265d8b62bd907e61f1140de67 unchanged; security invoker; EXECUTE for service_role only (anon and authenticated false). Verified first on local PostgreSQL 15 with supabase/tests/gamecenter_normalized_v2_shift_dedupe.py (15/15)."
     },
     {
-      "order": 122,
+      "order": 135,
       "path": "supabase/migrations/20261109150000_x_timeline_poll_runs_run_key.sql",
       "sha256": "c32631e1a672ebb746801562ef33572e53298d2db6b7bc5fd335d1ff9670a7ad",
       "sourceStatus": "source-authorized",
@@ -1233,7 +1363,7 @@
       "stateEvidence": "Production schema_migrations version 20261109150000 (x_timeline_poll_runs_run_key); ledger row inserted 2026-11-09 about 14:35 UTC with TJ's pop-up approval (statements null, like 20261106210000), no schema change. The SQL was run by hand by TJ in the SQL editor about 14:30 UTC (the plugin's apply_migration was declined). Readback: primary key (run_at, response_id, source_key); capture body md5 3b62975669b20c3840a135fdab1d8a15 equals the file; search_path '' and security definer kept; EXECUTE for service_role only. Approved one-off catch-up from net._http_response added 136 runs (952 rows, 08:26-14:24 UTC) that the old key had dropped; afterwards 180 of 180 poller bodies in pg_net had their own run rows. Verified first on local PostgreSQL 15 with supabase/tests/x_timeline_poll_runs_run_key.py (9/9). Receipt: tasks/artifacts/x-poller-run-capture-2026-11-09/findings.md."
     },
     {
-      "order": 123,
+      "order": 136,
       "path": "supabase/migrations/20261109210000_wgo_skater_stats_team_date_index.sql",
       "sha256": "90fc0a155976709ea5ce19d60b9bb2c0890b1eaf527e440060c37c54bb58c205",
       "sourceStatus": "source-authorized",
@@ -1243,7 +1373,7 @@
       "stateEvidence": "Production schema_migrations version 20261109210000 (wgo_skater_stats_team_date_index); applied 2026-11-13 07:02Z by the fix-sprint Chef with TJ's pop-up approval ('All steps now'), as the rolloutGate specifies: `set statement_timeout='15min'` then `create index concurrently if not exists idx_wgo_skater_stats_team_date on public.wgo_skater_stats (team_abbrev, date)`, separate statements outside a transaction via the IPv4 session pooler. Built in 37 s; pre-build 0 active queries and 0 lock/IO waits. Readback: indisvalid=t, indisready=t, 17 MB. Ledger row inserted (statements null). Rollback: drop index concurrently."
     },
     {
-      "order": 124,
+      "order": 137,
       "path": "supabase/migrations/20261109213000_line_source_observed_at_indexes.sql",
       "sha256": "e33c8a67d8aa2e5dbfd70cfa6877a941e87de2cdbb63789bf34f1879ce26211f",
       "sourceStatus": "source-authorized",
@@ -1253,7 +1383,7 @@
       "stateEvidence": "Production schema_migrations version 20261109213000 (line_source_observed_at_indexes); applied 2026-11-13 06:57Z by the fix-sprint Chef with TJ's pop-up approval ('All steps now'), psql -1 via the IPv4 session pooler (file sets local lock 5s / statement 60s), exact file (sha256 matches this row), 2 s. Pre-apply 1 active query. Readback: line_source_snapshots_observed_at_idx (192 kB) and lines_ccc_observed_at_idx (88 kB) both indisvalid and indisready. Ledger row inserted (statements null)."
     },
     {
-      "order": 125,
+      "order": 138,
       "path": "supabase/migrations/20261111180000_fix_nst_seasonlong_counts_regular_season.sql",
       "sha256": "7ce241a333d148d8300fc578196982987fb9d9895f7e550c06c67fe22b3ffe0c",
       "sourceStatus": "source-authorized",
@@ -1263,7 +1393,7 @@
       "stateEvidence": "Production schema_migrations version 20261111180000 (fix_nst_seasonlong_counts_regular_season); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 1 active query, longest 0 s. Readback: nst_seasonlong_as_counts player 8478402 gp 99 -> 67 (20242025) and 94 -> 82 (20252026), toi_seconds 134771 -> 88566 and 130023 -> 112974; season 20252026: 0 of 941 rows with unknown toi. as_counts viewdef md5 5def36296f83b37f475ace4bb5878472 -> 1e268a42ef6ba01d80489be0aa2c5cb5. Rollback: supabase/tests/nst_seasonlong_l4a_rollback.sql."
     },
     {
-      "order": 126,
+      "order": 139,
       "path": "supabase/migrations/20261111180100_fix_nst_seasonlong_rates_unknown_and_ozs.sql",
       "sha256": "1941a1a3fc29fdbf0a07449a0297f5ff36181e2fa098bb4ddf57c06c29cf3b63",
       "sourceStatus": "source-authorized",
@@ -1273,7 +1403,7 @@
       "stateEvidence": "Production schema_migrations version 20261111180100 (fix_nst_seasonlong_rates_unknown_and_ozs); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 1 active query, longest 0 s. Readback: nst_seasonlong_as_rates_oi player 8478402 season 20252026 off_zone_start_pct 41.04 -> 65.97 (OZ/(OZ+DZ)); cf_pct 59.42 and on_ice_sv_pct 87.53 unchanged. as_rates_oi viewdef md5 19c983dc5deabb654de048133e296de0 -> adf650f616064529b85af02a96e1f3fb. Rollback: supabase/tests/nst_seasonlong_l4a_rollback.sql."
     },
     {
-      "order": 127,
+      "order": 140,
       "path": "supabase/migrations/20261111180200_fix_game_score_season_scope.sql",
       "sha256": "3db6cd19c293b7ef6b7b30ee3bbf8a67e65149a64f703c8a2aa95692bd305efb",
       "sourceStatus": "source-authorized",
@@ -1283,7 +1413,7 @@
       "stateEvidence": "Production schema_migrations version 20261111180200 (fix_game_score_season_scope); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 1 active query, longest 0 s. Readback: get_skater_game_scores_for_season(8478402, 20242025) 151 rows 2015-10-08..2025-04-16 -> 65 rows 2024-10-09..2025-04-16; proconfig search_path=pg_catalog, public, extensions, pg_temp and prosecdef true kept; prosrc md5 6cdf370c881a2e4d1b692491b0f19d3f -> 6874203265b99543affc05c0d66c1fd9. Rollback: supabase/tests/l4a_sql_readers_rollback.sql (180200 block)."
     },
     {
-      "order": 128,
+      "order": 141,
       "path": "supabase/migrations/20261111180300_fix_skaters_avg_stats_regular_season.sql",
       "sha256": "906afe80b1ecb3ecd84765ff26799abe570697bbd1c031b037ebb525b350d8f2",
       "sourceStatus": "source-authorized",
@@ -1293,7 +1423,7 @@
       "stateEvidence": "Production schema_migrations version 20261111180300 (fix_skaters_avg_stats_regular_season); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 1 active query, longest 0 s. Readback: get_skaters_avg_stats('2025-10-01','2025-10-15') id 8478402 numgames 4 -> 3 (preseason dropped); proconfig kept, prosecdef false kept; prosrc md5 8d4af3c6551e1ec95f37782e5a13ba90 -> e316416b01ed920fab36a23a5ec1a495. Rollback: supabase/tests/l4a_sql_readers_rollback.sql (180300 block)."
     },
     {
-      "order": 129,
+      "order": 142,
       "path": "supabase/migrations/20261111180400_fix_nhl_team_data_season_identity.sql",
       "sha256": "3634494808fee15cd3af0f1ab5fb3ba94f6e92b51c4d90577316d9f315a2a1f1",
       "sourceStatus": "source-authorized",
@@ -1303,7 +1433,7 @@
       "stateEvidence": "Production schema_migrations version 20261111180400 (fix_nhl_team_data_season_identity); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 0 active queries. Pre-apply grants recorded: anon, authenticated, postgres and service_role each DELETE,INSERT,REFERENCES,SELECT,TRIGGER,TRUNCATE,UPDATE; unchanged after apply. Readback: 96 rows for 32 teams -> 32 rows, 32 distinct teams, nst_season 20262027 on all 32. viewdef md5 4755b2be47b8ba972d9fc0c4a55ece49 -> 4232da30c400bccb50ffa5b1034284a4. Rollback: supabase/tests/l4a_sql_readers_rollback.sql (180400 block, drop/recreate + grants)."
     },
     {
-      "order": 130,
+      "order": 143,
       "path": "supabase/migrations/20261111180500_fix_game_outcomes_level_score_unknown.sql",
       "sha256": "cb599ca7629ecc4198186fb6e7074137cd656b8aec4f575781f3116491380adc",
       "sourceStatus": "source-authorized",
@@ -1313,7 +1443,7 @@
       "stateEvidence": "Production schema_migrations version 20261111180500 (fix_game_outcomes_level_score_unknown); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 0 active queries. Readback: gameId 2025020001-2025020100 WIN 100 / LOSS 100 before and after, no TIE; 0 NULL outcomes across 2025020001-2025021312. viewdef md5 77323072ca1503f441b41ac5766e944d -> f2181b190c47fbd33e3332dd8d910d3a. Rollback: supabase/tests/l4a_sql_readers_rollback.sql (180500 block)."
     },
     {
-      "order": 131,
+      "order": 144,
       "path": "supabase/migrations/20261111180600_fix_goalie_weekly_zero_denominators.sql",
       "sha256": "d28332d6df502cbbaf527caafe800e377d205fc755adcd899cbe3a8d70762bb5",
       "sourceStatus": "source-authorized",
@@ -1323,7 +1453,7 @@
       "stateEvidence": "Production schema_migrations version 20261111180600 (fix_goalie_weekly_zero_denominators); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 0 active queries. Readback: goalie_weekly_aggregates matchup_season 2025: 1457 weeks, 0 zero-SA weeks, 0 still valued (no zero-denominator week exists yet, so values unchanged). viewdef md5 goalie_weekly_aggregates 6039e035281ae387025e5d861d570644 -> ffa0323c654d284e98edec30f4996fc7, league_weekly_goalie_averages 0ef901551d5b5f006b6d3f793b2556f8 -> 5d953ecc136864db643eeb718ba1e301. Rollback: supabase/tests/l4a_sql_readers_rollback.sql (180600 block)."
     },
     {
-      "order": 132,
+      "order": 145,
       "path": "supabase/migrations/20261111180700_fix_lineup_deployment_slot_and_pp_share.sql",
       "sha256": "867db3a96f05fe1e5b41ec18cac98cb7e5a9d53a8e100d825694d87585b2d78b",
       "sourceStatus": "source-authorized",
@@ -1333,7 +1463,7 @@
       "stateEvidence": "Production schema_migrations version 20261111180700 (fix_lineup_deployment_slot_and_pp_share); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 0 active queries. Readback: four columns added (dressed_games, dressed_games_pp_recorded, share_of_dressed, pp_record_coverage), NULL on existing rows until cron 391 rewrites the tallies; player 8478402 20252026 rows unchanged (F1_C 69/82, F2_C 13/82, PP1 77/80, PP2 3/80). refresh_player_lineup_deployment_tallies prosrc md5 506aa30023bdc478d19ad30cf419662f -> bca1323024c91c9a84f50e16f599c208, search_path=public, not security definer. Rollback: supabase/tests/l4a_lineup_deployment_rollback.sql."
     },
     {
-      "order": 133,
+      "order": 146,
       "path": "supabase/migrations/20261111180800_fix_percent_games_multi_team_unknown.sql",
       "sha256": "31c224d84dc17fbd171b20e2730759c83d2cb4efeeeacfec97411b834f9c0daa",
       "sourceStatus": "source-authorized",
@@ -1343,7 +1473,7 @@
       "stateEvidence": "Production schema_migrations version 20261111180800 (fix_percent_games_multi_team_unknown); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 0 active queries. Readback: player 8478402 single-team seasons keep values (20242025 0.8171, 20252026 1.0000); EXPLAIN on season 20252026 probes wgo_skater_stats_pid_date_season (player_id, date) per row, no seq scan of wgo_skater_stats. viewdef md5 wgo_skater_stats_per_game d2b3f041faf85bc3045cae7ef5f07ec1 -> 8439080aaa8c5b470e860da11634c232, wgo_goalie_stats_per_game 9c3aee29db28658fdd16ca4d99a809db -> e01bb14b9295005cee25ea93df5a864e. Rollback: supabase/tests/l4a_percent_games_rollback.sql."
     },
     {
-      "order": 134,
+      "order": 147,
       "path": "supabase/migrations/20261111180900_fix_skater_game_stats_placeholders_nullable.sql",
       "sha256": "934be7806aecec9f956b229f15cd6364d382aa56b1e5db68c4584495a5b99d83",
       "sourceStatus": "source-authorized",
@@ -1353,7 +1483,7 @@
       "stateEvidence": "Production schema_migrations version 20261111180900 (fix_skater_game_stats_placeholders_nullable); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 0 active queries. Applied before the L1 writer release. Readback: skatersGameStats faceoffs, powerPlayToi, shorthandedToi is_nullable NO -> YES, defaults '0/0' / '00:00' kept; persist_complete_game_stats_v1 identity arguments and proconfig search_path=\"\" unchanged, not security definer; prosrc md5 17332a6046ed8b04a129e82afceb200c -> 73297eb7db3db773ac50cc58018e5033. No data change. Rollback: supabase/tests/l4a_game_stats_nullable_rollback.sql."
     },
     {
-      "order": 135,
+      "order": 148,
       "path": "supabase/migrations/20261111181000_fix_goalie_totals_nst_units_aggregate_gsaa.sql",
       "sha256": "61f922ae3e07246514f3e94053a71cdf806b8bdb33113f6ed313f83c4835b909",
       "sourceStatus": "source-authorized",
@@ -1363,7 +1493,7 @@
       "stateEvidence": "Production schema_migrations version 20261111181000 (fix_goalie_totals_nst_units_aggregate_gsaa); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 0 active queries. File has no BEGIN/COMMIT, so applied with psql -1 and lock_timeout 5s / statement_timeout 60s. Readback: viewdef contains league_window (true); md5 3f389d0383705b30c10683a063fdc2b7 -> 8044353fb1c2386b7bb907f4e7421154. Before, season 20252026 nst_5v5_gaa 141.18 / 162.03 / 131.17 (60x). After, 73 of 98 goalie-seasons carry nst_5v5_gaa and 53 nst_all_gsaa; the three busiest goalies are NULL because vw_goalie_stats_unified_source includes their playoff appearances (from 2026-04-19, 6, 12 and 7 rows) with no NST row. Follow-up (Chef to L4a): restrict to the regular season (decision 69) in a new migration; hold the goalie_totals_unified_snapshot refresh until then. No application reader. Rollback: supabase/tests/l4a_goalie_totals_rollback.sql."
     },
     {
-      "order": 136,
+      "order": 149,
       "path": "supabase/migrations/20261111181100_add_nst_seasonlong_5v5_views.sql",
       "sha256": "f741beed8fb32c065353700d3022e9c8a6dec6157db234ae6fa786200ba40e1a",
       "sourceStatus": "source-authorized",
@@ -1373,7 +1503,7 @@
       "stateEvidence": "Production schema_migrations version 20261111181100 (add_nst_seasonlong_5v5_views); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 0 active queries. Applied before the L4b radar release. Readback: nst_seasonlong_5v5_rates and _counts_oi player 8478402 season 20252026 gp 74, toi 75126 s (below es toi 89058 s, es gp 81); CF 1316 / CA 1126, xGF 74.6 / xGA 61.8. SELECT on all three views for anon, authenticated, postgres and service_role. Rollback: supabase/tests/l4a_nst_5v5_views_rollback.sql."
     },
     {
-      "order": 137,
+      "order": 150,
       "path": "supabase/migrations/20261112090000_guard_forge_league_skater_physical_totals_cutoff.sql",
       "sha256": "629904b3e5580f3732e9a45dee74b6450a1afb6ecda63ff1a46b433aa8778573",
       "sourceStatus": "source-authorized",
@@ -1383,7 +1513,7 @@
       "stateEvidence": "Production schema_migrations version 20261112090000 (guard_forge_league_skater_physical_totals_cutoff); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches the authority row), one transaction; ledger row inserted (statements null). Pre-apply: 0 active queries; live prosrc md5 4d70925bd2a309b78daf0d3e0bf6b01c (order 88); ledger row absent. Readback: prosrc md5 0eec9782543c02db802b021c950ecf6e as expected; STABLE, SECURITY INVOKER, search_path ''; ACL postgres + service_role EXECUTE only. Function not called. Local proof supabase/tests/l4a_physical_totals_cutoff.py exit 0 (re-run by Chef)."
     },
     {
-      "order": 138,
+      "order": 151,
       "path": "supabase/migrations/20261112100000_add_forge_ledger_forecast_basis_and_universe.sql",
       "sha256": "13858e5380efe8644e3448efcb796630f830471a1ec152d5e6aca5a42322859d",
       "sourceStatus": "source-authorized",
@@ -1393,7 +1523,7 @@
       "stateEvidence": "Production schema_migrations version 20261112100000 (add_forge_ledger_forecast_basis_and_universe); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 0 active queries. Readback: forge_served_forecast_ledger.forecast_basis text, nullable, CHECK in ('unconditional','conditional_dressed'); 0 rows with a basis (about 13.3k ledger rows untouched); forge_served_forecast_universe created with 0 rows; both RLS on with relacl {postgres=arwdDxt/postgres,service_role=arw/postgres}. LEDGER_BASIS_SCHEMA_ENABLED stays off until its own TJ approval. Rollback: supabase/tests/l4a_ledger_basis_universe_rollback.sql."
     },
     {
-      "order": 139,
+      "order": 152,
       "path": "supabase/migrations/20261112110000_player_forecast_season_expected_games_nullable.sql",
       "sha256": "873f94ac574c2406cb025a94d706711cd3f606a4b8ddad626bd98f452b571472",
       "sourceStatus": "source-authorized",
@@ -1403,7 +1533,7 @@
       "stateEvidence": "Production schema_migrations version 20261112110000 (player_forecast_season_expected_games_nullable); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 0 active queries. Applied before the L15 writer release. Readback: expected_games is_nullable NO -> YES on player_forecast_season_player_aggregates and player_forecast_season_release_players, numeric; the expected_games and expected_starts CHECKs unchanged. Catalog only. Rollback: supabase/tests/l4a_expected_games_nullable_rollback.sql (refuses once a NULL row exists)."
     },
     {
-      "order": 140,
+      "order": 153,
       "path": "supabase/migrations/20261112120000_add_predictions_sko_vdp_view.sql",
       "sha256": "5d2b71499a00429594804455d6a7bb72d43758675a2cb5da7c8ad723a3b13dc6",
       "sourceStatus": "source-authorized",
@@ -1413,7 +1543,7 @@
       "stateEvidence": "Production schema_migrations version 20261112120000 (add_predictions_sko_vdp_view); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 0 active queries. Readback: predictions_sko_vdp baseline-moving-average v0.2 33281 rows and v0.3 6791 rows, all with stability_sd, sd_differs 0, vdp_differs 0; reloptions {security_invoker=true}; SELECT for anon, authenticated and service_role. No reader yet. Rollback: supabase/tests/l4a_predictions_sko_vdp_rollback.sql."
     },
     {
-      "order": 141,
+      "order": 154,
       "path": "supabase/migrations/20261112130000_goalie_totals_unified_regular_season.sql",
       "sha256": "733f9077d2f67991862f6e8c5a4bb83374f877c5be5dd745d5914a4c88c458c8",
       "sourceStatus": "source-authorized",
@@ -1423,7 +1553,7 @@
       "stateEvidence": "Production schema_migrations version 20261112130000 (goalie_totals_unified_regular_season); applied 2026-11-12 by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction; ledger row inserted (statements null). Pre-apply: 0 active queries. Readback, season 20252026: goalie-seasons with nst_5v5_gaa 73 -> 97 of 98, with nst_all_gsaa 53 -> 69; playoff games no longer counted (games_played 8476883 65 -> 58, 8478872 70 -> 64, 8480843 68 -> 56); nst_5v5_gaa 2.19 / 2.35 / 2.70; 8480843 nst_all_* stays NULL under rule 13 (2025-12-13 regular-season date without an all-situations NST row). viewdef md5 8044353fb1c2386b7bb907f4e7421154 -> a791999a461c0b291adfaeecd489e3f7. goalie_totals_unified_snapshot untouched (refresh is a separate approval). Rollback: supabase/tests/l4a_goalie_totals_regular_season_rollback.sql (restores the 135 body)."
     },
     {
-      "order": 142,
+      "order": 155,
       "path": "supabase/migrations/20261113090000_player_forecast_accountability_v2_skill.sql",
       "sha256": "dd20dad47aa3e0647925fac5608f61ac5221d4eda40018105dacb7193c9864ed",
       "sourceStatus": "source-authorized",
@@ -1433,7 +1563,7 @@
       "stateEvidence": "Production schema_migrations version 20261113090000 (player_forecast_accountability_v2_skill); applied 2026-11-13 00:51Z by the fix-sprint Chef with TJ's pop-up approval ('After the rebuild'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction (file's own begin/commit, lock_timeout 5s); ledger row inserted (statements null). Pre-apply: 0 active queries. Readback: v2_skill numeric nullable added; CHECK player_forecast_accountability_revisions_v2_skill_check (v2_skill IS NULL OR (v2_skill <= 1 AND v2_skill <> 'NaN')); composite_skill_score unchanged (numeric NOT NULL). No row touched; no reader or writer yet."
     },
     {
-      "order": 143,
+      "order": 156,
       "path": "supabase/migrations/20261113090100_percent_games_team_of_record_by_date.sql",
       "sha256": "7283788621eebd0b77983d56fe41c955628f8cd6937d36bc8682f44802da5999",
       "sourceStatus": "source-authorized",
@@ -1443,7 +1573,7 @@
       "stateEvidence": "Production schema_migrations version 20261113090100 (percent_games_team_of_record_by_date); applied 2026-11-13 00:51Z by the fix-sprint Chef with TJ's pop-up approval ('After the rebuild'), psql via the IPv4 session pooler, exact file (sha256 matches this row), one transaction (file's own begin/commit, lock_timeout 5s); ledger row inserted (statements null). Pre-apply: 1 active query. Readback: viewdef md5 wgo_skater_stats_per_game 8439080aaa8c5b470e860da11634c232 -> c87747fda6e086d6fbeb6e33e5b7e1a1, wgo_goalie_stats_per_game e01bb14b9295005cee25ea93df5a864e -> 9af2ec8ba56dbd4aed3a122afad20e16. 2025-26 multi-team skaters percent_games NULL -> 8470621 0.8675 (72 GP), 8473422 0.6667 (54), 8474568 0.6250 (50); 8473507 and 8474102 stay NULL (no team match, rule 13); single-team control 8478402 1.0000 unchanged."
     },
     {
-      "order": 144,
+      "order": 157,
       "path": "supabase/migrations/20261113160000_team_ctpi_daily_v2_publication.sql",
       "sha256": "5c6e7cea335e2a0c85895dc9fb2bb4b7c85e56ea60f308120badd42e2d749eb4",
       "sourceStatus": "source-authorized",
@@ -1453,7 +1583,7 @@
       "stateEvidence": "Production schema_migrations version 20261113160000 (team_ctpi_daily_v2_publication); applied 2026-11-13 13:16:37Z by the fix-sprint Chef with TJ's pop-up approval ('Yes, after trend bands'), psql -f via the IPv4 session pooler (file has its own begin/commit, lock 5s / statement 60s), exact file (sha256 matches this row), 2 s. Pre-apply 0 active queries; team_ctpi_daily N=9489. Readback: ctpi_version smallint NOT NULL with no default; offense/defense/goaltending/special_teams/luck nullable; team_ctpi_daily_ctpi_version_check CHECK (ctpi_version = ANY (ARRAY[1, 2])); team_ctpi_daily_pkey PRIMARY KEY (season_id, team, date, ctpi_version); trigger team_ctpi_daily_v1_frozen; ctpi_version 1 = 9489 rows. Ledger row inserted."
     },
     {
-      "order": 145,
+      "order": 158,
       "path": "supabase/migrations/20261113170000_team_sos_daily_v2.sql",
       "sha256": "f2dcd5ca8bfbb6869c874f3992ec5f073c65e7ad8c69826d5900be9bef79675b",
       "sourceStatus": "source-authorized",
@@ -1463,7 +1593,7 @@
       "stateEvidence": "Production schema_migrations version 20261113170000 (team_sos_daily_v2); applied 2026-11-13 13:16:47Z by the fix-sprint Chef with TJ's pop-up approval ('Yes, after trend bands'), psql -f via the IPv4 session pooler (file has its own begin/commit, lock 5s / statement 30s), exact file (sha256 matches this row), 1 s. Pre-apply sos_standings N=15680, max game_date 2026-11-13. Readback: team_sos_daily_pkey PRIMARY KEY (season_id, snapshot_date, team_id, sos_version); RLS on; grants anon SELECT, authenticated SELECT, service_role DELETE,INSERT,SELECT,UPDATE; trigger sos_standings_v1_frozen; sos_standings 15680 / 2026-11-13 unchanged; team_sos_daily 0 rows. Ledger row inserted."
     },
     {
-      "order": 146,
+      "order": 159,
       "path": "supabase/migrations/20261113180000_games_game_state.sql",
       "sha256": "beb5e13955111836ce224fb4ecd4817577a89d407c3217c883b5a9be9a904878",
       "sourceStatus": "source-authorized",
@@ -1473,7 +1603,7 @@
       "stateEvidence": "Production schema_migrations version 20261113180000 (games_game_state); applied 2026-11-13 13:16:56Z by the fix-sprint Chef with TJ's pop-up approval ('Yes, after trend bands'), psql -f via the IPv4 session pooler (file has its own begin/commit, lock 5s / statement 30s), exact file (sha256 matches this row), 2 s. Pre-apply games N=29802. Readback: game_schedule_state text, game_state text, game_state_observed_at timestamptz, all nullable; CHECKs games_game_schedule_state_check, games_game_state_check, games_game_state_observed_at_check; 29802 rows, 0 observed until the first update-games run. Ledger row inserted."
     },
     {
-      "order": 147,
+      "order": 160,
       "path": "supabase/migrations/20261113190000_fix_team_goalie_game_stats_placeholders_nullable.sql",
       "sha256": "a623eec89b5d5dcb75bf824598e2f790aaa44c33a5996b7f53875b7ed1aa4a9d",
       "sourceStatus": "source-authorized",
@@ -1483,7 +1613,7 @@
       "stateEvidence": "Production schema_migrations version 20261113190000 (fix_team_goalie_game_stats_placeholders_nullable); applied 2026-11-13 19:45:17Z by the fix-sprint Chef with TJ's pop-up approval (apply only this migration at the next safe window after fresh checks), one atomic transaction (the file's own begin..commit with the ledger insert before commit) via the IPv4 session pooler, exact file (sha256 matches this row), 1 s, 5 min after an update-stats-job (*/20) run. Pre-apply: 0 active, 0 lock waits, 0 locks on teamGameStats/goaliesGameStats, job 2 not running, no ledger row; the read-only schema check at ~19:39Z found the ledger and live schema agreeing (not applied). Readback: ledger row present; teamGameStats.powerPlayToi and goaliesGameStats evenStrength/powerPlay/shorthanded/saveShotsAgainst is_nullable YES; one persist_complete_game_stats_v1 overload, SECURITY INVOKER, search_path \"\", owner postgres, all six item-6 null checks present once; EXECUTE still only postgres and service_role. App readers and the nullable writer c89ff5d24 are not released (separate approval; readers with or before the writer)."
     },
     {
-      "order": 148,
+      "order": 161,
       "path": "supabase/migrations/20261113200000_forge_strength_penalty_shot_split.sql",
       "sha256": "5b661a6618dec827196cd23e2f60c647ee215477c358d6580a6e6d5157b6c07c",
       "sourceStatus": "source-authorized",
@@ -1493,7 +1623,7 @@
       "stateEvidence": "Production schema_migrations version 20261113200000 (forge_strength_penalty_shot_split); applied 2026-11-13 17:28:45Z by the fix-sprint Chef with TJ's pop-up approval ('Apply now'), psql -f via the IPv4 session pooler (file has its own begin/commit, lock 5s / statement 60s), exact file (sha256 matches this row), 1 s. Pre-apply 0 active queries; forge_player_game_strength 35,415 rows, forge_team_game_strength 1,858. Readback: shots_ps/goals_ps integer and penalty_shot_split_version smallint on both tables, all nullable; CHECK constraints forge_player_game_strength_penalty_shot_split_check and forge_team_game_strength_penalty_shot_split_check; persist_projection_game_derived_v1 (now a legacy-writing wrapper) and _v2 present; row counts unchanged; 0 split-marked rows. Ledger row inserted."
     },
     {
-      "order": 149,
+      "order": 162,
       "path": "supabase/migrations/20261113220000_pp_team_game_clock.sql",
       "sha256": "ed7015782f62c16e48e6ccfaec2e81f496159db11595d6e517b63322f20976d3",
       "sourceStatus": "source-authorized",
@@ -1503,7 +1633,7 @@
       "stateEvidence": "Production schema_migrations version 20261113220000 (pp_team_game_clock); applied 2026-11-13 20:36:48Z by the fix-sprint Chef with TJ's pop-up approval (apply at the next safe window after fresh checks, after TJ accepted dry-run diff db94a9de), one atomic transaction (file lines 1-261 plus the ledger insert before commit) via the IPv4 session pooler, exact file (sha256 matches this row), 2 s, at minute 36 (between update-stats */20 and line-combinations */25). Pre-apply: 0 active, 0 lock waits, 0 locks on powerPlayCombinations/games, jobs 1/2/388 not running, no ledger row, no new columns, table or function. Baseline powerPlayCombinations 47,688 rows, max(created_at) 2026-11-13 08:05:04Z, 11 MB. Readback: ledger row; calculation_version text and computed_at timestamptz both nullable; provenance CHECK present; pp_team_game_clock with 7 constraints, RLS on, public_read SELECT for anon/authenticated, service_role DELETE/INSERT/SELECT/UPDATE; one replace_power_play_game_v1 overload, SECURITY INVOKER, search_path \"\" with lock_timeout 5s and statement_timeout 30s (as in the file), EXECUTE service_role only; powerPlayCombinations still 47,688 rows, same max(created_at), 0 stamped; pp_team_game_clock 0 rows. The writer (flag PP_STORED_CALCULATION_WRITES_ENABLED off) and the refresh are separate approvals."
     },
     {
-      "order": 150,
+      "order": 163,
       "path": "supabase/migrations/20261115000000_forge_pregame_capture_custody.sql",
       "sha256": "4213b1104ac4c0c262800c94eb12710b27dcea5460da96c314abb908d0df98b9",
       "sourceStatus": "source-authorized",
@@ -1513,7 +1643,7 @@
       "stateEvidence": "Production schema_migrations version 20261115000000 (forge_pregame_capture_custody); applied 2026-11-15 14:06:02Z by the Claude pregame-capture Chef with TJ's pop-up approval (D1), one atomic transaction (exact file, sha256 4213b110..., plus the ledger insert before commit) via psql to the IPv4 session pooler as postgres (not superuser), lock_timeout 5s / statement_timeout 30s, in the minute-06 window. Gate at 14:06:00Z: 1 other active query, longest 0 s, 0 lock waits, no ledger row; preflight 14:03Z: no cron run in progress, schema/functions absent. Readback: ledger row; schema owner postgres; tables artifacts, claims, outcomes, save_fences, witnesses; 10/10 triggers ENABLE ALWAYS; 36 constraints; 8 public functions SECURITY DEFINER owned by postgres with search_path=\"\"; EXECUTE service_role only (anon, authenticated, public none); no table access or schema usage for service_role, anon or authenticated; 0 rows in all five tables; tsa_token_sha256 generated stored."
     },
     {
-      "order": 151,
+      "order": 164,
       "path": "supabase/migrations/20261115190000_forge_latest_trend_bands.sql",
       "sha256": "a3e1835fc1dfc1c1562b5b39dd86f535d5acc37b74eee1fac6dcb49cb2049281",
       "sourceStatus": "source-authorized",
@@ -1523,7 +1653,7 @@
       "stateEvidence": "Production schema_migrations version 20261115190000 (forge_latest_trend_bands); applied 2026-11-15 19:30:17.888359Z (database clock) by the Claude capture lane with TJ's pop-up approval (\"Apply + 2-read smoke\"). Method: operator/apply-migration-151.sh --apply --confirm 20261115190000 (file sha256 a3e1835f... checked on the applied copy), psql to the IPv4 session pooler as postgres (not superuser), one transaction with lock_timeout 5s / statement_timeout 30s: function, revoke, grant, comment, ledger insert, notify pgrst reload. Gate 19:30:17Z: 0 other active queries, 0 lock waits, 0 pg_cron runs in progress, no ledger row, function absent, 8/8 columns. Readback: ledger row; STABLE, SECURITY INVOKER, search_path=pg_catalog, owner postgres; EXECUTE service_role only (anon, authenticated, PUBLIC none); comment present. Smoke (2 read-only requests): service_role SQL 144/144 keys; PostgREST GET HTTP 200, 144 rows. Receipt: tasks/artifacts/forge-pregame-capture-2026-11-14/trend-band-reader/MIGRATION-151-APPLY-RECEIPT.md."
     },
     {
-      "order": 152,
+      "order": 165,
       "path": "supabase/migrations/20261115210000_ranking_publications.sql",
       "sha256": "ee5e4ee8a93d9c3d36abc50c277bb0a6f5b2ed3d86375304e7487212c06d6090",
       "sourceStatus": "source-authorized",
@@ -1533,7 +1663,7 @@
       "stateEvidence": "Production schema_migrations version 20261115210000 (ranking_publications); applied 2026-11-15 20:16:50.128048Z (database clock) by the Claude Rankings lane with TJ's pop-up approval (\"Apply + 2-read smoke\"). Method: tasks/artifacts/rankings-acceptance-2026-11-14/migration-152/apply-migration-152.sh --apply --confirm 20261115210000 (file sha256 ee5e4ee8... checked on the applied copy), psql to the IPv4 session pooler as a non-superuser, one transaction with lock_timeout 5s / statement_timeout 30s: table, reader index, RLS, revoke, grant, comment, ledger insert, notify pgrst reload. Gate 20:16:49Z: 0 other active queries, 0 lock waits, 0 pg_cron runs in progress, no ledger row, table absent. Readback 1|t|20|t|t|t|t|f|f|f|f|f|t: ledger row; RLS on; 20 columns; reader index; service_role SELECT/INSERT/UPDATE only (no DELETE/TRUNCATE); anon, authenticated and PUBLIC none; comment present. Smoke (2 read-only requests): service_role SQL count 0; PostgREST GET HTTP 200, 0 rows. Receipt: tasks/artifacts/rankings-acceptance-2026-11-14/migration-152/RECEIPT.md."
     },
     {
-      "order": 153,
+      "order": 166,
       "path": "supabase/migrations/20261116000000_blsh_native_capture_v6.sql",
       "sha256": "4e896a891d02543a5a500597c7ce97d745e6a724d1c5100de1a7a2e8c9250c70",
       "sourceStatus": "source-authorized",
@@ -1543,7 +1673,7 @@
       "stateEvidence": "Production schema_migrations version 20261116000000 (blsh_native_capture_v6); applied 2026-11-16 00:36:57.966571Z by the Claude BLSH chef lane after TJ's pop-up approval of the inert release (PR #453, master 89284e9c4, deployment dpl_23ZsbjhAhM1Eb4utVV9gSby6Xeqi READY). Preflight 00:36:36Z 1|1|0|0|0|0|0|0|0|absent|5|3|t|t|54|3|f|name,version; one transaction (body, ledger insert, notify, commit). Readback matched exactly: 3 RLS tables, 2 guard triggers, service_role SELECT only, 11 functions (10 SECURITY DEFINER search_path=\"\"), 8 EXECUTE service_role only, private bucket blsh-native-packets, kill switch off, 0 rows. Receipt: tasks/artifacts/blsh-pilot-readiness-2026-11-14/v6-migrations/MIGRATIONS-153-154-APPLY-RECEIPT.md."
     },
     {
-      "order": 154,
+      "order": 167,
       "path": "supabase/migrations/20261116000100_blsh_request_context_v1.sql",
       "sha256": "920e3430a89d1c91ac5899f52a2a606563d6e6f700f77e1750dbf5511089642b",
       "sourceStatus": "source-authorized",
@@ -1553,7 +1683,7 @@
       "stateEvidence": "Production schema_migrations version 20261116000100 (blsh_request_context_v1); applied 2026-11-16 00:37:36.444985Z by the Claude BLSH chef lane under the same TJ approval. Preflight 00:37:28Z OK; one transaction. Readback matched exactly 1|1|s|t|{\"search_path=\\\"\\\"\"}|t|t|f|f|f: STABLE SECURITY DEFINER, EXECUTE service_role only. Receipt: tasks/artifacts/blsh-pilot-readiness-2026-11-14/v6-migrations/MIGRATIONS-153-154-APPLY-RECEIPT.md."
     },
     {
-      "order": 155,
+      "order": 168,
       "path": "supabase/migrations/20261116010000_forge_physical_totals_covering_index.sql",
       "sha256": "7835a06deb5d89ac324df5d586d592e5d7d830ffe5646bcf5f8d748e1c5c887f",
       "sourceStatus": "source-authorized",
@@ -1563,7 +1693,7 @@
       "stateEvidence": "Production schema_migrations version 20261116010000 (forge_physical_totals_covering_index); applied by hand by the FORGE capture Chef with TJ's pop-up approvals ('Now, tonight'; then 'Reapply step 2'). Step 1: idx_wgo_skater_stats_gp1_physical built CONCURRENTLY 2026-11-16 01:17:02-01:17:43Z, valid, 58 MB. Step 2: first applied 01:18:03Z and rolled back 01:18:36Z by the 2 s smoke rule (cold 2,873 ms); re-applied 01:27:52.658Z after the production plan gate (Index Only Scan); readback md5 5b67ecb4dee0e75e6285fc5468ef06e7, STABLE, invoker, search_path '', service_role only. Smoke 01:28:00Z: Index Only Scan, 9,592 heap fetches, 279 ms warm, 4 rows, PostgREST HTTP 200. Receipt: tasks/artifacts/forge-pregame-capture-2026-11-14/physical-totals/MIGRATION-155-APPLY-RECEIPT.md."
     },
     {
-      "order": 156,
+      "order": 169,
       "path": "supabase/migrations/20261116020000_wgo_skater_stats_insert_autovacuum.sql",
       "sha256": "3d48946edf0637ca4341edb4cac9b9f5447fa55eec8acec087ab67e850c03b77",
       "sourceStatus": "source-authorized",
@@ -1573,7 +1703,7 @@
       "stateEvidence": "Production schema_migrations version 20261116020000 (wgo_skater_stats_insert_autovacuum); applied 2026-11-16 01:50:53.061Z by the FORGE capture Chef with TJ's pop-up approval ('Both, vacuum first'), via apply-visibility-156.sh --reloptions; readback reloptions {autovacuum_analyze_scale_factor=0.002,autovacuum_vacuum_scale_factor=0.01,autovacuum_vacuum_insert_threshold=1000,autovacuum_vacuum_insert_scale_factor=0}. Companion one-off VACUUM (VERBOSE) 01:50:28-01:50:30Z: all-visible 97.57% -> 98.63%, capture-read heap fetches 9,592 -> 3,270 (index cleanup bypassed: 3,814 pages with dead items). Receipt: tasks/artifacts/forge-pregame-capture-2026-11-14/physical-totals/VISIBILITY-156-RECEIPT.md."
     },
     {
-      "order": 157,
+      "order": 170,
       "path": "supabase/migrations/20261117215012_forge_pregame_hosted_dispatch.sql",
       "sha256": "704cfa38661376edb7a59e13e858f844a7257cc699a89ac0ccf5b5b32268048d",
       "sourceStatus": "source-authorized",
@@ -1583,7 +1713,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Also listed in the 2026-11-21T22:58:54Z read-only ledger name read (tasks/artifacts/blsh-replay-2026-11-20/live-pilot-20261121/evidence-ledger-20261121/ledger-names.out:8)."
     },
     {
-      "order": 158,
+      "order": 171,
       "path": "supabase/migrations/20261118131414_blsh_request_context_custody.sql",
       "sha256": "db35ba0993d110a10dc2a7eb9e54b5b39cf7ed7415d14b3522283b2cb62b8e9f",
       "sourceStatus": "source-authorized",
@@ -1593,7 +1723,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-18 16:39:22Z with TJ's approval of the BLSH deploy (tasks/artifacts/blsh-shipping-2026-11-18/PRODUCTION-DEPLOY-RECEIPT.md:19, \"Both ledger versions and names matched\")."
     },
     {
-      "order": 159,
+      "order": 172,
       "path": "supabase/migrations/20261118135813_forge_pregame_publication.sql",
       "sha256": "4a70657ae3e0841f6fac1e66ee608ed866c5152b83a23dd10a83f5b435373f97",
       "sourceStatus": "source-authorized",
@@ -1603,7 +1733,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied as postgres 2026-11-19 ~23:44Z after TJ confirmed the revised batch (tasks/diaries/2026-11-19-claude-forge-blsh-chef.md:31)."
     },
     {
-      "order": 160,
+      "order": 173,
       "path": "supabase/migrations/20261118151903_rankings_publication_readiness.sql",
       "sha256": "a553fbd65ffad72e71888f41b42372f0745fd6e95d49c7d86cd6537e8a96f8b3",
       "sourceStatus": "source-authorized",
@@ -1613,7 +1743,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-22 14:19:19Z, TJ \"Apply migrations now\" (tasks/artifacts/rankings-daily-publisher-release-2026-11-21/PACKET.md:113,117). Listed again in the 2026-12-05 01:06-01:10Z K1 A1 ledger read (~/fhfh-release-evidence-20261204/k1/dec3-packet/A1-run-chef/outputs.json:49)."
     },
     {
-      "order": 161,
+      "order": 174,
       "path": "supabase/migrations/20261118155445_blsh_official_pilot.sql",
       "sha256": "dd204d114dd83befab28cc17477f77a80ab8f40c96edbcdf27eb9759a2adc220",
       "sourceStatus": "source-authorized",
@@ -1623,7 +1753,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-18 16:40:12Z with TJ's approval of the BLSH deploy (tasks/artifacts/blsh-shipping-2026-11-18/PRODUCTION-DEPLOY-RECEIPT.md:20)."
     },
     {
-      "order": 162,
+      "order": 175,
       "path": "supabase/migrations/20261118160000_rankings_daily_dispatch.sql",
       "sha256": "f64cc60f468a8c7bcb65e0e3d05afe83957f738a9a1abd24e48bffe971aa8e11",
       "sourceStatus": "source-authorized",
@@ -1633,7 +1763,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-22 14:19:50Z, TJ \"Apply migrations now\" (tasks/artifacts/rankings-daily-publisher-release-2026-11-21/PACKET.md:113,118). Listed again in the 2026-12-05 K1 A1 ledger read (~/fhfh-release-evidence-20261204/k1/dec3-packet/A1-run-chef/outputs.json:49)."
     },
     {
-      "order": 163,
+      "order": 176,
       "path": "supabase/migrations/20261118162126_homepage_yahoo_ownership_page.sql",
       "sha256": "cfab2ea584c3887028fbd7b6b0b36e48338181852b3794e50e2a7a2c168d1eaa",
       "sourceStatus": "source-authorized",
@@ -1643,7 +1773,7 @@
       "stateEvidence": "Not in production schema_migrations: listed in release_only (repository versions with no ledger row) of the Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also parent_only (absent from the hosted ledger) in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json; file on disk, uncommitted)."
     },
     {
-      "order": 164,
+      "order": 177,
       "path": "supabase/migrations/20261119230000_forge_live_pregame_run.sql",
       "sha256": "b546ea3e6fb8622fe9c60c043bb67e4b85e01f2e5b23602fd90e776b8c2f3619",
       "sourceStatus": "source-authorized",
@@ -1653,7 +1783,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied as postgres 2026-11-19 ~23:44Z after TJ confirmed the revised batch (tasks/diaries/2026-11-19-claude-forge-blsh-chef.md:31)."
     },
     {
-      "order": 165,
+      "order": 178,
       "path": "supabase/migrations/20261120000100_forge_live_signed_verdict.sql",
       "sha256": "964b8ad9a87655ca14dba6b14de98fba257f98d721dcb661eb4c17ceaa709a8e",
       "sourceStatus": "source-authorized",
@@ -1663,7 +1793,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-20 ~00:3xZ after TJ approved the signed batch (tasks/diaries/2026-11-19-claude-forge-blsh-chef.md:32)."
     },
     {
-      "order": 166,
+      "order": 179,
       "path": "supabase/migrations/20261120140104_nst_explicit_scope_audit_lookup.sql",
       "sha256": "bd7ee082d7bfb710c080042e8c5a1b88488bbbb24233d73e22863dc98685af6d",
       "sourceStatus": "source-authorized",
@@ -1673,7 +1803,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-20 14:16Z by the approved online-index procedure; independent catalog readback verified the ledger (tasks/diaries/2026-11-20-codex-independent-forge-prod-audit.md:21,23)."
     },
     {
-      "order": 167,
+      "order": 180,
       "path": "supabase/migrations/20261120143000_blsh_official_pilot_redate_20261121.sql",
       "sha256": "ce14c532f1b9169e52a310e7a3affb29c27b37a00f0bcf08e022de539e7f0f7b",
       "sourceStatus": "source-authorized",
@@ -1683,7 +1813,7 @@
       "stateEvidence": "Not in production schema_migrations: listed in release_only (repository versions with no ledger row) of the Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also parent_only (absent from the hosted ledger) in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json; file on disk, uncommitted)."
     },
     {
-      "order": 168,
+      "order": 181,
       "path": "supabase/migrations/20261121173000_sync_tweet_review_sources_v1.sql",
       "sha256": "640fc6016d87b00ef7abcdb0826dff0c391b3cfd83e7058a82b66c7801620644",
       "sourceStatus": "source-authorized",
@@ -1693,7 +1823,7 @@
       "stateEvidence": "Not in production schema_migrations: listed in release_only (repository versions with no ledger row) of the Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also parent_only (absent from the hosted ledger) in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json; file on disk, uncommitted)."
     },
     {
-      "order": 169,
+      "order": 182,
       "path": "supabase/migrations/20261121184000_yahoo_players_with_trend_history.sql",
       "sha256": "1c139f23865b1925319c52b5043c776cf7c5d25f7fd2b90dfb1497e7b13ae67e",
       "sourceStatus": "source-authorized",
@@ -1703,7 +1833,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Committed 2026-11-21 20:05:19Z with an exact ledger row after TJ authorized 2236ecb7 migration-first (tasks/diaries/2026-11-21-codex-yahoo-trends-release.md:17,21); listed in the 2026-11-21T22:58:54Z ledger read (tasks/artifacts/blsh-replay-2026-11-20/live-pilot-20261121/evidence-ledger-20261121/ledger.out:8)."
     },
     {
-      "order": 170,
+      "order": 183,
       "path": "supabase/migrations/20261121190000_sync_tweet_review_sources_keep_delivery_time.sql",
       "sha256": "963955d3331df80b44bdc018e151696732a092376d272bf93c611d9941a56893",
       "sourceStatus": "source-authorized",
@@ -1713,7 +1843,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Committed 2026-11-21 20:16Z after TJ approved the exact SHA; verified 20:16:51Z, ledger_rows 1 (tasks/artifacts/auto-news-review-guard-2026-11-21/compatibility/RELEASE.md:48; live/migration.json)."
     },
     {
-      "order": 171,
+      "order": 184,
       "path": "supabase/migrations/20261121205959_luna_fxtwitter_receipts.sql",
       "sha256": "d6cb0fd036e7385ea784daaa2b9a8e63541e3d549832f7f960bf29eb73a05935",
       "sourceStatus": "source-authorized",
@@ -1723,7 +1853,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Default-off production installation accepted 2026-11-21 21:52Z after TJ approved replacement 523ba010 (tasks/diaries/2026-11-21-codex-luna-backlog-replay.md:68-69); listed in the 2026-11-21T22:58:54Z ledger read (evidence-ledger-20261121/ledger.out:10)."
     },
     {
-      "order": 172,
+      "order": 185,
       "path": "supabase/migrations/20261122001000_luna_fxtwitter_empty_rollover.sql",
       "sha256": "8e1ad440e1e503dcdc550372bfb87eb6efe1bdd01fbdf716a99cfd8e1a088e1b",
       "sourceStatus": "source-authorized",
@@ -1733,7 +1863,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied ~2026-11-22 00:17Z in transaction 15064555 after TJ approved the migration only, with an independent 00:17:55Z readback (tasks/diaries/2026-11-21-codex-luna-backlog-replay.md:90)."
     },
     {
-      "order": 173,
+      "order": 186,
       "path": "supabase/migrations/20261122145409_rankings_readiness_standalone_wgo.sql",
       "sha256": "e7eeabe34a0d88207ca4cbe40b0188e5f27f933da0e61fff31c5994c0994220f",
       "sourceStatus": "source-authorized",
@@ -1743,7 +1873,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-22 15:40:22-15:40:33Z in one transaction (exit 0) after TJ approved the full release sequence; readback ledger version 20261122145409 rankings_readiness_standalone_wgo n=1 (tasks/artifacts/wgo-handoff-fix-2026-11-22/release/readback.json; tasks/diaries/2026-11-21-claude-chef-offday-release.md:161). Listed again in the 2026-12-05 K1 A1 ledger read (~/fhfh-release-evidence-20261204/k1/dec3-packet/A1-run-chef/outputs.json:49)."
     },
     {
-      "order": 174,
+      "order": 187,
       "path": "supabase/migrations/20261123134136_player_alias_daily_digest.sql",
       "sha256": "eb84f9ca456ce380b9a5a27a0dd71b950e684719cf7894b376bd677e53d73beb",
       "sourceStatus": "source-authorized",
@@ -1753,7 +1883,17 @@
       "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). A later production read at 2026-12-06 15:26:59Z found the digest table absent (tasks/artifacts/player-alias-grouped-review/release-12-1/preflight-reads-2026-12-06.json: supabase.A.digest_table_exists false)."
     },
     {
-      "order": 175,
+      "order": 188,
+      "path": "supabase/migrations/20261123152632_x_timeline_watchdog_durable_receipts.sql",
+      "sha256": "1a0a7100f61dc3cbfb4d7072344ee102a41c7444cd3d844edfeaf3ab55a6350a",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED; never re-run. Added to Git 2026-12-22 so the folder matches production history: X timeline watchdog receipts. Never db push.",
+      "stateEvidence": "Production ledger version 20261123152632 name x_timeline_watchdog_durable_receipts: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...); the stored text was returned by that read. This file adds one guard so an empty database can be built: the original checks three live cron jobs and the last history row. Stored text sha256 7a9047da32e39d882405f1a87dce7364adca054708b1c8430c58d482735635e4."
+    },
+    {
+      "order": 189,
       "path": "supabase/migrations/20261123200000_forge_v2_goalie_h10.sql",
       "sha256": "9fcdcdecb77ad546fe9e5c9166130c394a9b2cfec9c704dc9d414beae54746cf",
       "sourceStatus": "source-authorized",
@@ -1763,7 +1903,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied with 20261029235656 in one transaction 2026-11-23 22:41Z (exit 0), readback 4 ledger rows, TJ approved steps 1-4 by pop-up (tasks/diaries/2026-11-21-claude-chef-offday-release.md:259,262)."
     },
     {
-      "order": 176,
+      "order": 190,
       "path": "supabase/migrations/20261123210000_forge_v2_h10_partitions_archive.sql",
       "sha256": "7dbd193ff549be35f4e705bbab313a5e87a29ea7177dae70b8ed5ba14c1e01c0",
       "sourceStatus": "source-authorized",
@@ -1773,7 +1913,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied with 20261029235656 in one transaction 2026-11-23 22:41Z (exit 0), readback 4 ledger rows, TJ approved steps 1-4 by pop-up (tasks/diaries/2026-11-21-claude-chef-offday-release.md:259,262)."
     },
     {
-      "order": 177,
+      "order": 191,
       "path": "supabase/migrations/20261123220000_forge_h10_hosted_dispatch.sql",
       "sha256": "01ab0f8e21271f852405af1c90b0bcf59cbaa7abb254dae0b0b487c6f3d5dd30",
       "sourceStatus": "source-authorized",
@@ -1783,7 +1923,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied with 20261029235656 in one transaction 2026-11-23 22:41Z (exit 0), readback 4 ledger rows, TJ approved steps 1-4 by pop-up (tasks/diaries/2026-11-21-claude-chef-offday-release.md:259,262)."
     },
     {
-      "order": 178,
+      "order": 192,
       "path": "supabase/migrations/20261123235647_pbp_plays_public_read.sql",
       "sha256": "63c054cf0e0a86bf7b5fe2d72275cfafa38605e3b16d3aaa7255837e11a46061",
       "sourceStatus": "source-authorized",
@@ -1793,7 +1933,7 @@
       "stateEvidence": "Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also matched by version and name in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json, query catalog-read-proposal.sql sha256 3e78ec45...; full join on version, 47 differences under the 65 sentinel, none for this version; file on disk, uncommitted). Applied 2026-11-23 as a remote migration after TJ chose all rows (tasks/diaries/2026-11-23-claude-social-share-goalie-cards.md:27-28); highest hosted version in the 2026-11-28 preflight (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/MIGRATION-PREFLIGHT-2026-11-28.md:11)."
     },
     {
-      "order": 179,
+      "order": 193,
       "path": "supabase/migrations/20261124000000_forge_h10_interval_editions.sql",
       "sha256": "c2925770eeeefd4901558cde9c24056283518b38e64796054e209011001086a7",
       "sourceStatus": "source-authorized",
@@ -1803,7 +1943,7 @@
       "stateEvidence": "Not in production schema_migrations: listed in release_only (repository versions with no ledger row) of the Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). Also parent_only (absent from the hosted ledger) in the 2026-11-28T18:23:59Z read-only hosted catalog read (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/HOSTED-CATALOG-READBACK.json; file on disk, uncommitted)."
     },
     {
-      "order": 180,
+      "order": 194,
       "path": "supabase/migrations/20261128000000_sustainability_natural_score_cycle.sql",
       "sha256": "e8f5321d98c7aba106bdf2e05aad6b2306119b96739ea8705042bf269e2850b8",
       "sourceStatus": "source-authorized",
@@ -1813,7 +1953,7 @@
       "stateEvidence": "Production schema_migrations version 20261128000000 (sustainability_natural_score_cycle); applied 2026-11-28 19:40:06.471-19:40:07.077Z as one atomic DDL and exact-version ledger transaction, commit_acknowledged, source sha256 e8f5321d... equals this row (tasks/artifacts/sustainability-future-natural-cycle/reader-exposure/ledger-review/MIGRATION-APPLY-RECEIPT.json; ledger readback 19:40:34Z in MIGRATION-CATALOG-READBACK.json; files on disk, uncommitted; tasks/diaries/2026-11-28-codex-sustainability-natural-cycle.md:36-37). Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files)."
     },
     {
-      "order": 181,
+      "order": 195,
       "path": "supabase/migrations/20261201010000_sustainability_date_wide_score_comparison.sql",
       "sha256": "e5ec20a9f05eab50d16faa28a5b18eff1a6f66a702df74a8d81a0e1b0eaa3bca",
       "sourceStatus": "source-authorized",
@@ -1823,7 +1963,7 @@
       "stateEvidence": "Production schema_migrations version 20261201010000 (sustainability_date_wide_score_comparison); applied 2026-12-05 00:45:44Z by Chef under TJ's S2 decision (~/fhfh-release-evidence-20261204/sustainability/p5/TJ-DECISIONS-S2-20261205.md:4); after read 00:46:03Z: ledger has 20261201010000 (e5ec20a9, equals this row), body b421d6b7 (~/fhfh-release-evidence-20261204/sustainability/p5/p4/run-chef/P4-RUN-RECEIPT.md:12-15, sha256 0893457e...). Production schema_migrations has this version: it is in the read's release_ids and not in its release_only list. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files)."
     },
     {
-      "order": 182,
+      "order": 196,
       "path": "supabase/migrations/20261201150000_rankings_atomic_pair_publication.sql",
       "sha256": "d87f1e9020770c9d48a12840d84f4095cf8bd2355de57d8dbe6e0b8cc6418d4d",
       "sourceStatus": "source-authorized",
@@ -1833,7 +1973,7 @@
       "stateEvidence": "Production schema_migrations version 20261201150000 (rankings_atomic_pair_publication); applied 2026-12-10T16:22:56Z by the K1 apply form APPLY-STEP2.sql (sha256 75f4ca08..., RK-prime 384858513), one top-level DO statement sent by TJ's psql (-X -v ON_ERROR_STOP=1 -f; DO, exit 0), lock_timeout 5 s, 0 retries, with TJ's own approval for this step. The form refused unless the version was absent and recorded (version, name) in the same transaction. Verification read 2026-12-10T16:23:28Z: MIG-VERIFY-STEP2.sql (sha256 1b60c1ca...) VERIFIED by check_mig_verify.py with pins-without-default-privileges.json (exit 0): ledger and every pinned catalog key equal. With the sealed pins.json the only differences are service_role EXECUTE on the four guard_ranking_pair_* trigger functions (Production has no default grant for them; the expected privilege-only case in migverify/README.md); reviewed sha256 d87f1e90... equals this row. Receipt /Users/tim/fhfh-release-evidence-20261204/chef/k1-reread-20261210/3.2-MIG-VERIFY-STEP2.VERDICT.md."
     },
     {
-      "order": 183,
+      "order": 197,
       "path": "supabase/migrations/20261204194448_player_alias_grouped_review.sql",
       "sha256": "59c468067cbb3a2b62b181e80e762c031e8c378cb79ea46b6b3873ff105ceb6a",
       "sourceStatus": "source-authorized",
@@ -1843,7 +1983,7 @@
       "stateEvidence": "Production schema_migrations version 20261204194448 (player_alias_grouped_review); installed 2026-12-06 04:32:27-04:32:34Z by the Codex player-alias lane (12.1 release, candidate 5a5bab1b6, linked supabase db push of the six reviewed files in order, lock_timeout 5 s / statement_timeout 90 s). Verification read 2026-12-06 04:32:34.695085Z: recorded true, name_matches true, both timeouts recorded; reviewed sha256 59c46806... equals this row. Receipts ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/install/RESULT.json and verification-stdout.private (outside this repository); summary tasks/tasks-prd-player-alias-grouped-review-and-replay.md (\"Production database, Dec. 5 at 11:32 p.m. Eastern. One approved install applied all six staged files\"). Before the install the version was absent (feature_present [] in the 04:04Z ledger read)."
     },
     {
-      "order": 184,
+      "order": 198,
       "path": "supabase/migrations/20261204194623_player_alias_review_reader_editions.sql",
       "sha256": "10dd6109da1d63c176f1d34bb60baac7ad7eeee233387f93350712f83b79d7c4",
       "sourceStatus": "source-authorized",
@@ -1853,7 +1993,7 @@
       "stateEvidence": "Production schema_migrations version 20261204194623 (player_alias_review_reader_editions); installed 2026-12-06 04:32:27-04:32:34Z by the Codex player-alias lane (12.1 release, candidate 5a5bab1b6, linked supabase db push of the six reviewed files in order, lock_timeout 5 s / statement_timeout 90 s). Verification read 2026-12-06 04:32:34.695085Z: recorded true, name_matches true, both timeouts recorded; reviewed sha256 10dd6109... equals this row. Receipts ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/install/RESULT.json and verification-stdout.private (outside this repository); summary tasks/tasks-prd-player-alias-grouped-review-and-replay.md (\"Production database, Dec. 5 at 11:32 p.m. Eastern. One approved install applied all six staged files\"). Before the install the version was absent (feature_present [] in the 04:04Z ledger read)."
     },
     {
-      "order": 185,
+      "order": 199,
       "path": "supabase/migrations/20261204201000_player_alias_advanced_review.sql",
       "sha256": "91e9e227a040579566089952515de6da832177c4c35e2bf7cecd65c0c0ced463",
       "sourceStatus": "source-authorized",
@@ -1863,7 +2003,7 @@
       "stateEvidence": "Production schema_migrations version 20261204201000 (player_alias_advanced_review); installed 2026-12-06 04:32:27-04:32:34Z by the Codex player-alias lane (12.1 release, candidate 5a5bab1b6, linked supabase db push of the six reviewed files in order, lock_timeout 5 s / statement_timeout 90 s). Verification read 2026-12-06 04:32:34.695085Z: recorded true, name_matches true, both timeouts recorded; reviewed sha256 91e9e227... equals this row. Receipts ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/install/RESULT.json and verification-stdout.private (outside this repository); summary tasks/tasks-prd-player-alias-grouped-review-and-replay.md (\"Production database, Dec. 5 at 11:32 p.m. Eastern. One approved install applied all six staged files\"). Before the install the version was absent (feature_present [] in the 04:04Z ledger read)."
     },
     {
-      "order": 186,
+      "order": 200,
       "path": "supabase/migrations/20261204202000_player_alias_preview_pages.sql",
       "sha256": "3d2ccd1aa7962ecf1b0fbca7efb6824e33349eb25a31c7dd531eb194f316ec46",
       "sourceStatus": "source-authorized",
@@ -1873,7 +2013,7 @@
       "stateEvidence": "Production schema_migrations version 20261204202000 (player_alias_preview_pages); installed 2026-12-06 04:32:27-04:32:34Z by the Codex player-alias lane (12.1 release, candidate 5a5bab1b6, linked supabase db push of the six reviewed files in order, lock_timeout 5 s / statement_timeout 90 s). Verification read 2026-12-06 04:32:34.695085Z: recorded true, name_matches true, both timeouts recorded; reviewed sha256 3d2ccd1a... equals this row. Receipts ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/install/RESULT.json and verification-stdout.private (outside this repository); summary tasks/tasks-prd-player-alias-grouped-review-and-replay.md (\"Production database, Dec. 5 at 11:32 p.m. Eastern. One approved install applied all six staged files\"). Before the install the version was absent (feature_present [] in the 04:04Z ledger read)."
     },
     {
-      "order": 187,
+      "order": 201,
       "path": "supabase/migrations/20261204214627_sustainability_window_z_season_snapshot_index.sql",
       "sha256": "7c26203a815d2e73634e1034a086a4288b45dd6eee423a177dd1360250799883",
       "sourceStatus": "source-authorized",
@@ -1883,7 +2023,7 @@
       "stateEvidence": "No production ledger row: listed in release_only of the Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). The index was built out of band as the P1 index (2026-12-04 21:46Z) with no ledger row by Chef's choice (P1b) (~/fhfh-release-evidence-20261204/release-bundle/RELEASE-PACKET.md:124; sustainability/REPORT.md:550). As with order 112, the file's effect may be present without a ledger row, so the state is not 'applied'; a history-only repair needs its own approval."
     },
     {
-      "order": 188,
+      "order": 202,
       "path": "supabase/migrations/20261205000000_blsh_capture_dispatch_v1.sql",
       "sha256": "f9eeb4a077a92631f3778de3de5371577fecdfedf59a71f49f0c6f4c3f8bb2ee",
       "sourceStatus": "source-authorized",
@@ -1893,7 +2033,7 @@
       "stateEvidence": "Production schema_migrations version 20261205000000 (blsh_capture_dispatch_v1); installed 2026-12-06 ~12:37:52Z by Chef with run-kit files I1 and I2 under TJ's \"BLSH: migration and invoker approved.\" (~/fhfh-release-evidence-20261204/blsh/TJ-DECISION-BLSH-INSTALL-20261205.md:3); read C 2026-12-06 12:38:54.996706Z lists ledger rows blsh_native_capture_v6 20261116000000 and blsh_capture_dispatch_v1 20261205000000 (~/fhfh-release-evidence-20261204/blsh/hosted-20261206/C.txt, sha256 92911d0c...; CALLS.log). Absent before the install (release_only in the 2026-12-06 04:04Z ledger read)."
     },
     {
-      "order": 189,
+      "order": 203,
       "path": "supabase/migrations/20261205011124_player_alias_pending_dispatch.sql",
       "sha256": "86d65721f4f1def57c536d9a27e76235cac4fac49bf0f570427d0203e80be828",
       "sourceStatus": "source-authorized",
@@ -1903,7 +2043,7 @@
       "stateEvidence": "Production schema_migrations version 20261205011124 (player_alias_pending_dispatch); installed 2026-12-06 04:32:27-04:32:34Z by the Codex player-alias lane (12.1 release, candidate 5a5bab1b6, linked supabase db push of the six reviewed files in order, lock_timeout 5 s / statement_timeout 90 s). Verification read 2026-12-06 04:32:34.695085Z: recorded true, name_matches true, both timeouts recorded; reviewed sha256 86d65721... equals this row. Receipts ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/install/RESULT.json and verification-stdout.private (outside this repository); summary tasks/tasks-prd-player-alias-grouped-review-and-replay.md (\"Production database, Dec. 5 at 11:32 p.m. Eastern. One approved install applied all six staged files\"). Before the install the version was absent (feature_present [] in the 04:04Z ledger read)."
     },
     {
-      "order": 190,
+      "order": 204,
       "path": "supabase/migrations/20261205021000_player_alias_pilot_dispatch.sql",
       "sha256": "227842a8c185812fa5bf5cdfa6362c9393697dc8fa2ff8a14f24b060b3f24b61",
       "sourceStatus": "source-authorized",
@@ -1913,7 +2053,7 @@
       "stateEvidence": "Production schema_migrations version 20261205021000 (player_alias_pilot_dispatch); installed 2026-12-06 04:32:27-04:32:34Z by the Codex player-alias lane (12.1 release, candidate 5a5bab1b6, linked supabase db push of the six reviewed files in order, lock_timeout 5 s / statement_timeout 90 s). Verification read 2026-12-06 04:32:34.695085Z: recorded true, name_matches true, both timeouts recorded; reviewed sha256 227842a8... equals this row. Receipts ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/install/RESULT.json and verification-stdout.private (outside this repository); summary tasks/tasks-prd-player-alias-grouped-review-and-replay.md (\"Production database, Dec. 5 at 11:32 p.m. Eastern. One approved install applied all six staged files\"). Before the install the version was absent (feature_present [] in the 04:04Z ledger read)."
     },
     {
-      "order": 191,
+      "order": 205,
       "path": "supabase/migrations/20261205120000_underlying_stats_trigger_skip_if_current.sql",
       "sha256": "1743dbc65f9448d7710b13c074db97780e6c2e05c729b3001f982685db496ac7",
       "sourceStatus": "source-authorized",
@@ -1923,7 +2063,7 @@
       "stateEvidence": "No production ledger row: listed in release_only of the Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). The same SQL (sha256 1743dbc6...6ac7, equals this row) was applied 2026-12-04 ~21:29:30Z by Chef through the connector's execute_sql, outside the ledger (tasks/tasks-prd-forge-rso-natural-verification.md, Production half and Migration history items; ~/fhfh-release-evidence-20261204/forge-rso/D3-run/). As with order 112, the change is live without a ledger row, so the state is not 'applied'; a history-only repair (supabase migration repair --status applied 20261205120000) needs its own approval."
     },
     {
-      "order": 192,
+      "order": 206,
       "path": "supabase/migrations/20261206150000_player_alias_archive_discovery.sql",
       "sha256": "6dca8da6c9dde39575c6f2df77b882fbd30aa892ea297e01ce4c47d173704da4",
       "sourceStatus": "source-authorized",
@@ -1933,7 +2073,7 @@
       "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). No later install receipt is recorded."
     },
     {
-      "order": 193,
+      "order": 207,
       "path": "supabase/migrations/20261206150100_player_alias_history_dispatch.sql",
       "sha256": "6fa9daa7d21f34e8873e07be0def0ea5307b399b79eaab765f3632004aead1c2",
       "sourceStatus": "source-authorized",
@@ -1943,7 +2083,7 @@
       "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). No later install receipt is recorded."
     },
     {
-      "order": 194,
+      "order": 208,
       "path": "supabase/migrations/20261207090000_rankings_k1_one_time_rebaseline.sql",
       "sha256": "b203457dfffe5e9975c75bf4dbf0662ac2516e76f627487466f59655e247f002",
       "sourceStatus": "source-authorized",
@@ -1953,7 +2093,7 @@
       "stateEvidence": "Reverted (pending again): Production ledger row 20261207090000 deleted 2026-12-11T14:04:00Z by K1's A-R7 form A-R7-RETIRE-REBASELINE.sql (sha256 88c3ffa5..., one top-level DO sent by TJ's psql (-X -v ON_ERROR_STOP=1 -f; DO, exit 0), 0 retries, TJ's own approval), which ran followup-v6/rollback-v6.sql and rebaseline/rollback-k1-rebaseline.sql and deleted ledger rows 20261212090000 and 20261207090000. Verification read 2026-12-11T14:05:00Z: MIG-VERIFY-AR7.sql RETIRED by check_ar7_verify.py (exit 0). Earlier: Production schema_migrations version 20261207090000 (rankings_k1_one_time_rebaseline); applied 2026-12-10T16:30:36Z by the K1 apply form APPLY-STEP4.sql (sha256 a5d6bab3..., RK-prime 384858513), one top-level DO statement sent by TJ's psql (-X -v ON_ERROR_STOP=1 -f; DO, exit 0), lock_timeout 5 s, 0 retries, with TJ's own approval for this step. The form refused unless the version was absent and recorded (version, name) in the same transaction. Verification read 2026-12-10T16:31:01Z: MIG-VERIFY-STEP4.sql (sha256 c4e256c7...) VERIFIED by check_mig_verify.py with pins-without-default-privileges.j Receipt /Users/tim/fhfh-release-evidence-20261204/chef/k1-ar7-20261211/verdict.txt."
     },
     {
-      "order": 195,
+      "order": 209,
       "path": "supabase/migrations/20261207100000_rolling_stamp_integrity.sql",
       "sha256": "63d4578c5ad276b8419dc853bb383c4c585015d0052f7aec630fdc85a9d26a46",
       "sourceStatus": "source-authorized",
@@ -1963,7 +2103,7 @@
       "stateEvidence": "Production schema_migrations version 20261207100000 (rolling_stamp_integrity); applied 2026-12-10T16:29:50Z by the K1 apply form APPLY-STEP3.sql (sha256 817f2c10..., RK-prime 384858513), one top-level DO statement sent by TJ's psql (-X -v ON_ERROR_STOP=1 -f; DO, exit 0), lock_timeout 5 s, 0 retries, with TJ's own approval for this step. The form refused unless the version was absent and recorded (version, name) in the same transaction. Verification read 2026-12-10T16:30:14Z: MIG-VERIFY-STEP3.sql (sha256 f316a8a9...) VERIFIED by check_mig_verify.py with pins-without-default-privileges.json (exit 0): ledger and every pinned catalog key equal. With the sealed pins.json the only differences are service_role EXECUTE on the three rolling stamp trigger functions (Production has no default grant for them; the expected privilege-only case in migverify/README.md); reviewed sha256 63d4578c... equals this row. Receipt /Users/tim/fhfh-release-evidence-20261204/chef/k1-reread-20261210/3.6-MIG-VERIFY-STEP3.VERDICT.md."
     },
     {
-      "order": 196,
+      "order": 210,
       "path": "supabase/migrations/20261207120000_player_alias_pilot_outcomes.sql",
       "sha256": "6e73655c78283d7477cf03b96987646ee07ef103e9faf4f45c58de9261b9bece",
       "sourceStatus": "source-authorized",
@@ -1973,7 +2113,7 @@
       "stateEvidence": "Not applied anywhere hosted: the file was written Dec 6 offline (tip 6443be29aba63e86aeff41d5f6668ed563aaadfb on ee4fa7b0), after the Production ledger read of 2026-12-06T04:04Z, and no install of it has been approved or run. Only evidence is offline: the 12.2 packet ~/fhfh-release-evidence-20261204/player-alias-pilot-outcomes/ (README.md, ACTIVATION-PACKET-DRAFT.md, SHA256SUMS all OK): DDL rehearsal on the six installed alias files plus this file (catalog change is the function body only; prosrc c24657b2... from e3b4ca39...; rollback restores it exactly), PG matrix evidence/matrix-6443be29 (17 suites, exit 0), and the alias-lane vet CHEF-VET.md."
     },
     {
-      "order": 197,
+      "order": 211,
       "path": "supabase/migrations/20261208153500_lines_writer_alias_original_grant.sql",
       "sha256": "df23073df37bcd616a586a26cc56dc68d80994166251b6eeac780c085912ad04",
       "sourceStatus": "source-authorized",
@@ -1983,7 +2123,7 @@
       "stateEvidence": "Not in the Production ledger: no row 20261208153500. Its single statement is live in Production all the same: TJ approved a grant-only write, run 2026-12-08T15:45Z by Chef as the packet's v1 form (results/live/GRANT-RECEIPT.md; readback ACL {postgres=X/postgres,service_role=X/postgres}), with no ledger insert. Recording this file in the ledger is a separate later decision. Written Dec 8 after read-only Production reads Q0 (15:11Z) and Q1 (15:13Z) confirmed the missing EXECUTE. Offline evidence: ~/fhfh-release-evidence-20261204/lines-grant-20261208/ (APPROVAL.md, SHA256SUMS): PG15.19 and PG17.11 disposable builds, writer authenticator -> service_role, 37/37 proof checks on four builds (repro, grant, same-key duplicate, ACL diff, rollback) and 29/29 post-fix query checks."
     },
     {
-      "order": 198,
+      "order": 212,
       "path": "supabase/migrations/20261209000000_forge_served_capture.sql",
       "sha256": "73536bddf8ef26fdd41b4574512d43163a02de6c808a964365e67648f02ef8f5",
       "sourceStatus": "source-authorized",
@@ -1993,7 +2133,7 @@
       "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). The FORGE lane states it is not applied anywhere hosted (forge-rso message to the release-bundle lane, 2026-12-06); its only evidence is the disposable-Postgres rehearsal ~/fhfh-release-evidence-20261204/forge-rso/f12/rehearsal-capture-migration.txt (sha256 0c3dd461..., REHEARSAL OK)."
     },
     {
-      "order": 199,
+      "order": 213,
       "path": "supabase/migrations/20261209010000_rso_league_settings.sql",
       "sha256": "8216916944e272385b4aa4cb7f46e48dc2b41c72d55c9d90e670b04254897df0",
       "sourceStatus": "source-authorized",
@@ -2003,7 +2143,7 @@
       "stateEvidence": "Applied in production by a direct apply (TJ item 57): the file (sha256 82169169, sent bytes equal to the file) was sent once through Chef's connector at 2026-12-10T19:55:18Z, result []. Being a direct apply, it wrote NO supabase_migrations.schema_migrations row, so there is no exact Production-ledger receipt for this version. Read-back verify.sql (7703f179; sent bytes equal to the file) at 2026-12-10T19:55:30Z matched every expected value: table present, RLS enabled, the 3 owner policies on {authenticated}, service_role INSERT,SELECT,UPDATE only (plus the postgres owner), trigger touch_updated_at, 9 constraints. Receipts: /Users/tim/fhfh-release-evidence-20261204/chef/reads-20261210/rso-apply/ (apply.sent.sql, apply.result.txt, verify.sent.sql, verify.result.txt, stamps). Offline rehearsal: tasks/artifacts/rso-league-settings-2026-12-06/REHEARSAL.txt."
     },
     {
-      "order": 200,
+      "order": 214,
       "path": "supabase/migrations/20261211120000_player_alias_review_cron.sql",
       "sha256": "8267482c01c003794a90ddda5e76ef594ce2f08686b9c347ab1c01b0c833d988",
       "sourceStatus": "source-authorized",
@@ -2013,7 +2153,7 @@
       "stateEvidence": "Not applied anywhere hosted: written Dec 7 offline after the Production ledger read of 2026-12-06T04:04Z, and no apply has been approved or run. Only evidence is offline: ~/fhfh-release-evidence-20261204/player-alias-pending/cron-wiring/ (README.md, SHA256SUMS), whose rehearsal on a throwaway PostgreSQL 15.19 cluster with stubbed pg_cron/pg_net and verbatim production helpers (REHEARSAL-20261207.txt, REHEARSAL OK) ran the apply form, its refusals, the gates, the grants, the readback and the rollback."
     },
     {
-      "order": 201,
+      "order": 215,
       "path": "supabase/migrations/20261211120001_x_timeline_watchdog_recovery.sql",
       "sha256": "e3de8d597533f73a9a631ed39fa9eeb54bbce32e8810f55da3170efb0392a13e",
       "sourceStatus": "source-authorized",
@@ -2023,7 +2163,7 @@
       "stateEvidence": "No production ledger row, so the state stays unknown under this file's policy although the SQL is live. Applied once by hand 2026-12-11 at 12:07:15Z with TJ's approval; the sent text's sha256 was e3de8d59..., equal to this file, and the 12:07:16Z readback matched both function definitions. The ledger read of 2026-12-21 20:04Z shows no 20261211120000 row. Expected md5 of pg_get_functiondef (trailing whitespace trimmed): x_timeline_watchdog 7c0af15aa6f548e088490d4ef357b73f, x_timeline_watchdog_label 943fee4c83d07de8d7089de4f47d003b. Whether the live bodies still match has not been read since 2026-12-11."
     },
     {
-      "order": 202,
+      "order": 216,
       "path": "supabase/migrations/20261212000000_current_canonical_organization_sync.sql",
       "sha256": "f5b582d80fca9c16089f8a19b36b5e8b2ab7f0ddac2da54c551b6c2e3df978a2",
       "sourceStatus": "source-authorized",
@@ -2033,7 +2173,7 @@
       "stateEvidence": "Production schema_migrations version 20261212000000 (current_canonical_organization_sync); applied 2026-12-22 about 15:10Z by Chef with TJ's yes (#375), sent once with the guarded form APPLY.sql (sha256 e92f66b0; sent bytes equal to the file), one transaction with its exact-version ledger row. Readback 1 ok: function body and grants as reviewed, one ledger row, 0 players changed. Nothing calls it until CURRENT_CANONICAL_ROSTER_SYNC_ENABLED is true. Receipt: ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/roster-sync-applied-20261222/. Before that: written Dec 8 offline, amended Dec 22 (was sha256 22eafaac) and rehearsed on throwaway PostgreSQL 15.1 and 15.19 clusters with the baseline DDL, the real alias guard, a non-superuser owner, production's Dec 9 player counts and FORGE's real roster-context check, with an independent review: ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/roster-sync/v2/REPORT.md."
     },
     {
-      "order": 203,
+      "order": 217,
       "path": "supabase/migrations/20261212090000_rankings_k1_input_check_rules.sql",
       "sha256": "4b53259ad687f510342905942d21c90575f0802a8a8c8fa6126c18ab9bcdf5e2",
       "sourceStatus": "source-authorized",
@@ -2043,7 +2183,7 @@
       "stateEvidence": "Reverted (pending again): Production ledger row 20261212090000 deleted 2026-12-11T14:04:00Z by K1's A-R7 form A-R7-RETIRE-REBASELINE.sql (sha256 88c3ffa5..., one top-level DO sent by TJ's psql (-X -v ON_ERROR_STOP=1 -f; DO, exit 0), 0 retries, TJ's own approval), which ran followup-v6/rollback-v6.sql and rebaseline/rollback-k1-rebaseline.sql and deleted ledger rows 20261212090000 and 20261207090000. Verification read 2026-12-11T14:05:00Z: MIG-VERIFY-AR7.sql RETIRED by check_ar7_verify.py (exit 0). Earlier: Production schema_migrations version 20261212090000 (rankings_k1_input_check_rules); applied 2026-12-10T16:31:31Z by the K1 apply form APPLY-V6.sql (sha256 e2a30bb4..., K1 prestage followup-v6, built from RK-prime 384858513), one top-level DO statement sent by TJ's psql (-X -v ON_ERROR_STOP=1 -f; DO, exit 0), lock_timeout 5 s, 0 retries, with TJ's own approval for this step. The form refused unless the version was absent and recorded (version, name) in the same transaction. Verification read 2026-12-10T16:32:03Z: MIG-VERIFY-V6.sql (sha256 33bd3bd7...) VERIFIED by check_v6_verify.py (exit 0): l Receipt /Users/tim/fhfh-release-evidence-20261204/chef/k1-ar7-20261211/verdict.txt."
     },
     {
-      "order": 204,
+      "order": 218,
       "path": "supabase/migrations/20261212120000_sustainability_capture_prior_season_baselines.sql",
       "sha256": "e04ab9232e75fcc1f30f2b72665b7508599b65890fe3e5cfc2b5af3ed394c57e",
       "sourceStatus": "source-authorized",
@@ -2053,7 +2193,7 @@
       "stateEvidence": "Production schema_migrations version 20261212120000 (sustainability_capture_prior_season_baselines); applied by the guarded form apply-prod-s71.sql (7fd2487b; sent bytes = the file minus its final newline) as one transaction with its exact-version ledger row (apply result saved 2026-12-09T13:01:18Z); read back 2026-12-09T13:01:27Z with readback-after-apply-readonly.sql (body b481c7f5..., ACL/secdef/search_path unchanged, ledger 1, statement sha e04ab923...). Receipt: /Users/tim/fhfh-release-evidence-20261204/chef/p6-dayd-20261209/S71-READBACK-RESULT.json. Offline evidence: ~/fhfh-release-evidence-20261204/sustainability/p6r/s71/ and tasks/artifacts/sustainability-p6-s71-regression/."
     },
     {
-      "order": 205,
+      "order": 219,
       "path": "supabase/migrations/20261212130000_sustainability_capture_statement_timeout.sql",
       "sha256": "5dbdef11917eeac483a8a7e23cc13e5a5c125dd9441efe1b22b9d54e4ce4ba20",
       "sourceStatus": "source-authorized",
@@ -2063,7 +2203,7 @@
       "stateEvidence": "Production schema_migrations version 20261212130000 (sustainability_capture_statement_timeout); applied by the guarded form apply-prod-bprime.sql (d39f6842; sent bytes equal to the file) as one transaction with its exact-version ledger row at ~2026-12-09T18:37Z (receipt /Users/tim/fhfh-release-evidence-20261204/chef/p6-bprime-20261209/APPLY-RESULT.json, sha256 2265a5f8...); read back 2026-12-09T18:37:22Z with readback-bprime-readonly.sql (c36482ea): body b481c7f5..., config [search_path=pg_catalog, statement_timeout=30s], ACL/secdef/owner unchanged, ledger 1, statement sha 5dbdef11... (receipt /Users/tim/fhfh-release-evidence-20261204/chef/p6-bprime-20261209/READBACK-RESULT.json, sha256 d8b899e1...). Offline evidence: ~/fhfh-release-evidence-20261204/sustainability/p6r/s85-bprime/ (rehearse-bprime-out.json PG15/17 12/12; postgrest-capture-pg15.json and -pg17.json through PostgREST 12.0.2)."
     },
     {
-      "order": 206,
+      "order": 220,
       "path": "supabase/migrations/20261212140000_rankings_publish_pair_statement_timeout.sql",
       "sha256": "768bb790f5863f7a85f4a8c47b873c799ef0a4a49e85e3258d6785c8f66410b7",
       "sourceStatus": "source-authorized",
@@ -2073,7 +2213,7 @@
       "stateEvidence": "Production schema_migrations version 20261212140000 (rankings_publish_pair_statement_timeout); applied 2026-12-10T16:32:34Z by the K1 apply form APPLY-B2PP.sql (sha256 55320739..., K1 prestage k70/b2pp), one transaction in one execute_sql call, lock_timeout 5 s, 0 retries, with TJ's own approval for this step. The form refused unless the version was absent and recorded (version, name) in the same transaction. Verification read 2026-12-10T16:32:44Z: READBACK-B2PP.sql (sha256 e68f340b...) VERIFIED by check_b2pp.py (exit 0, APPLIED): body cc750a34, config {search_path=\"\",statement_timeout=60s}, SECURITY INVOKER, ledger 1 with this file's sha256; reviewed sha256 768bb790... equals this row. Receipt /Users/tim/fhfh-release-evidence-20261204/chef/k1-reread-20261210/3.14-B2PP.VERDICT.md."
     },
     {
-      "order": 207,
+      "order": 221,
       "path": "supabase/migrations/20261212150000_rankings_readiness_statement_timeout.sql",
       "sha256": "60bcfbdb42cf24ad123ff2c428c7ef3ab6983ef6766f3efa574fa35b7512f3ae",
       "sourceStatus": "source-authorized",
@@ -2083,7 +2223,7 @@
       "stateEvidence": "Production schema_migrations version 20261212150000 (rankings_readiness_statement_timeout); applied 2026-12-11T14:26:00Z by the K1 apply form APPLY-RDY60.sql (sha256 2c1586d3..., K1 prestage k113, built from k70/b2pp's builder), one transaction in one execute_sql call, lock_timeout 5 s, 0 retries, with TJ's own approval for this step. The form refused unless the version was absent and recorded (version, name) in the same transaction. Verification read 2026-12-11T14:26:00Z: READBACK-RDY60.sql (sha256 75215aa3...) VERIFIED by the readback row: body 366ead5c, config {search_path=\"\",TimeZone=UTC,statement_timeout=60s}, def_md5 c26b5553, ledger 1 with this file's sha256 60bcfbdb; reviewed sha256 60bcfbdb... equals this row. Receipt /Users/tim/fhfh-release-evidence-20261204/chef/k1-rdy60-20261211/readback.result.json."
     },
     {
-      "order": 208,
+      "order": 222,
       "path": "supabase/migrations/20261213120000_feature_switches.sql",
       "sha256": "56b016c324c4b51638ea0076d5d24209b553bf159410874464e4f35e6ec97f6b",
       "sourceStatus": "source-authorized",
@@ -2093,7 +2233,17 @@
       "stateEvidence": "Not in the Production ledger: Production ledger read 2026-12-21T20:04:12Z (one read-only catalog statement, TJ #305; ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/fx-preflight/PREFLIGHT.result.json): its eight highest versions run 20261214120000, 20261212150000, 20261212140000 and lower, with no 20261213120000 between the first two. TJ approval #126 (Dec 13) also shipped the code with this file named as an unapplied migration, and no approval or receipt to apply it was found. The read covers the ledger only: whether the table exists without a ledger row was not checked."
     },
     {
-      "order": 209,
+      "order": 223,
+      "path": "supabase/migrations/20261214120000_sustainability_finalize_statement_timeout.sql",
+      "sha256": "c471aa7d97ec69c22667990365a3166ae78c1d9db5932d5e1acfffaaf7c3a686",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED; never re-run. Added to Git 2026-12-22 so the folder matches production history: 120 s limit on finalize_sustainability_score_cycle. Never db push.",
+      "stateEvidence": "Production ledger version 20261214120000: apply and readback 2026-12-14T13:57:14Z (chef/new-run/fixA127/READBACK-RESULT.json: body, 120 s setting, owner and grants matched) and the newest-eight ledger read 2026-12-21T20:04:12Z. File from the Sustainability packet; the stored text itself was not compared."
+    },
+    {
+      "order": 224,
       "path": "supabase/migrations/20261220200000_x_timeline_coverage_state.sql",
       "sha256": "47988ca1cb0d08bba9bfb1f6e889f1f25fee15669a8b25dfda74f668e1f8bb34",
       "sourceStatus": "source-authorized",
@@ -2103,7 +2253,7 @@
       "stateEvidence": "Production schema_migrations version 20261220200000 (x_timeline_coverage_state); applied 2026-12-22 about 14:03Z with TJ's approval by APPLY-FORM.sql, one statement in one execute_sql call, 0 retries. READBACK.sql once at 14:03:23Z: state installed, 7 objects, 1 ledger row, ledger source sha256 47988ca1..., definitions and privileges ok. Receipt: ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/fx-preflight/applied-20261222/. Verified first on local PostgreSQL 15.1, 15.19 and 17.11."
     },
     {
-      "order": 210,
+      "order": 225,
       "path": "supabase/migrations/20261222100000_rolling_catchup_change_capture.sql",
       "sha256": "102c980ef7a6924d84006bf850c8d194fb2bca184f2fe122a9b74c8b0627c910",
       "sourceStatus": "source-authorized",
@@ -2113,7 +2263,7 @@
       "stateEvidence": "Not applied anywhere hosted: written offline Dec 21-22 (job278-build, sealed commit c04b430c1). Production ledger read 2026-12-21T20:04:12Z (one read-only catalog statement, TJ #305; ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/fx-preflight/PREFLIGHT.result.json): its eight highest versions run 20261214120000, 20261212150000, 20261212140000 and lower, with neither catch-up version."
     },
     {
-      "order": 211,
+      "order": 226,
       "path": "supabase/migrations/20261222110000_rolling_catchup_queue.sql",
       "sha256": "c95e8410b5602fa0e5115c81f389824e23a5bd0d3f671755d7c40dd76db75f5e",
       "sourceStatus": "source-authorized",
@@ -2123,7 +2273,7 @@
       "stateEvidence": "Not applied anywhere hosted: written offline Dec 21-22 (job278-build, sealed commit c04b430c1). Production ledger read 2026-12-21T20:04:12Z (one read-only catalog statement, TJ #305; ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/fx-preflight/PREFLIGHT.result.json): its eight highest versions run 20261214120000, 20261212150000, 20261212140000 and lower, with neither catch-up version."
     },
     {
-      "order": 212,
+      "order": 227,
       "path": "supabase/migrations/20261223100000_cron_report_watchdog.sql",
       "sha256": "37ab783a74b831e70b8e9ae7bc6a59dd651f04a135a72579e8f033b2bdfce049",
       "sourceStatus": "source-authorized",
