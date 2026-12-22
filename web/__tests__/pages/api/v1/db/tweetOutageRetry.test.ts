@@ -129,7 +129,7 @@ beforeEach(() => {
   tables = { tweet_pipeline_jobs: [], line_source_ifttt_events: [], lines_ccc_ifttt_events: [], player_forecast_goalie_start_observations: [],
     line_source_snapshots: [], lines_ccc: [], tweet_projection_reports: [], tweet_player_events: [],
     rosters: [{ playerId: goalie.id, teamId: 8, seasonId: 20252026, is_current: true, created_at: "2025-09-01T00:00:00Z", players: goalie }],
-    games: [{ id: GAME, date: "2026-04-29", homeTeamId: 8, awayTeamId: 14 }], players: [goalie] };
+    games: [{ id: GAME, date: "2026-04-29", startTime: "2026-04-30T05:00:00Z", homeTeamId: 8, awayTeamId: 14 }], players: [goalie] };
   vi.stubGlobal("fetch", transport);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -347,16 +347,57 @@ describe("a retry after puck drop on the same day", () => {
     if (path === "interpreted") expect(tables.tweet_projection_reports).toHaveLength(1);
   });
 
-  it.each([
-    ["one second before the start", "2026-04-29T22:55:00Z", "2026-04-29T22:59:59Z", START],
-    ["a post received after the start, which says so itself", "2026-04-29T23:05:00Z", "2026-04-29T23:06:00Z", START],
-    ["a game with no start time", "2026-04-29T22:55:00Z", "2026-04-29T23:30:00Z", null],
-  ])("still stores %s", async (_name, posted, at, start) => {
-    tables.games[0]!.startTime = start;
-    addEvent("a", posted);
-    vi.setSystemTime(new Date(at));
+  const observed = (at: string) => [expect.objectContaining({ available_at: new Date(at).toISOString() })];
+
+  // The last game starts on the day the clocks change, an hour after 02:00 became 03:00.
+  it.each([["2026-04-29", "2026-04-29T23:00:00Z"], ["2026-03-08", "2026-03-08T08:00:00Z"]])("draws the line at the start itself (%s)", async (date, start) => {
+    const at = (minutes: number) => new Date(Date.parse(start) + minutes * MINUTE);
+    for (const [minutes, stored] of [[-1, true], [0, false], [1, false]] as const) {
+      tables.games = [{ id: GAME, date, startTime: start, homeTeamId: 8, awayTeamId: 14 }];
+      for (const name of [TABLE.gdl, "tweet_pipeline_jobs", "player_forecast_goalie_start_observations", "line_source_snapshots", "tweet_projection_reports"]) tables[name] = [];
+      const event = addEvent(`at${minutes}`, at(-3).toISOString());
+      vi.setSystemTime(at(minutes));
+      const res = await poll();
+      expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
+      expect(event.processing_status).toBe("processed");
+      expect(tables.player_forecast_goalie_start_observations).toEqual(stored ? observed(event.received_at) : []);
+      expect(res.body.summary.captureSkips).toEqual({ skippedAfterStart: stored ? 0 : 1, skippedUnknownStart: 0 });
+    }
+  });
+
+  it("stores a post received after the start, which says so itself", async () => {
+    tables.games[0]!.startTime = START;
+    addEvent("a", "2026-04-29T23:05:00Z");
+    vi.setSystemTime(new Date("2026-04-29T23:06:00Z"));
+    await poll();
+    expect(tables.player_forecast_goalie_start_observations).toEqual(observed("2026-04-29T23:05:00Z"));
+  });
+
+  it("follows a delayed start, and stores nothing for a game moved to another day", async () => {
+    tables.games[0]!.startTime = "2026-04-30T00:30:00Z";
+    const delayed = addEvent("delayed", "2026-04-29T22:55:00Z");
+    vi.setSystemTime(new Date("2026-04-29T23:30:00Z"));
+    await poll();
+    expect(tables.player_forecast_goalie_start_observations).toEqual(observed(delayed.received_at));
+
+    Object.assign(tables.games[0]!, { date: "2026-05-02", startTime: "2026-05-02T23:00:00Z" });
+    const moved = addEvent("moved", "2026-04-29T23:31:00Z");
+    vi.setSystemTime(new Date("2026-04-29T23:32:00Z"));
+    rpcs = [];
     expect((await poll()).statusCode).toBe(200);
-    expect(tables.player_forecast_goalie_start_observations).toEqual([expect.objectContaining({ available_at: new Date(posted).toISOString() })]);
+    expect(moved.processing_status).toBe("processed");
+    expect(captures()).toEqual([]);
+  });
+
+  it.each(["interpreted", "older"])("leaves out a post whose game has no readable start, and counts it (%s path)", async (path) => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", String(path === "interpreted"));
+    tables.games[0]!.startTime = null;
+    const event = addEvent("a", "2026-04-29T20:00:00Z");
+    const { summary } = (await poll()).body;
+    expect(event.processing_status).toBe("processed");
+    expect(captures()).toEqual([]);
+    expect(path === "interpreted" ? summary.captureSkips : summary.playerForecastCapture).toMatchObject({ skippedAfterStart: 0, skippedUnknownStart: 1 });
+    expect(console.warn).toHaveBeenCalledWith("forecast capture skipped", expect.stringContaining("skippedUnknownStart"));
   });
 
   it("finishes a retry whose capture was already stored before the start, without a second one", async () => {
@@ -456,7 +497,7 @@ describe("the historical cutoff", () => {
     ["the day clocks change", "2026-03-09T03:58:00Z", "2026-03-09T03:59:59Z", "2026-03-09T04:00:00Z", "2026-03-08"],
   ])("stops the older capture path at Eastern midnight in %s, and still stores the snapshot", async (_name, posted, before, after, date) => {
     vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "false");
-    tables.games = [{ id: GAME, date, homeTeamId: 8, awayTeamId: 14 }];
+    tables.games = [{ id: GAME, date, startTime: new Date(Date.parse(after) + 60 * MINUTE).toISOString(), homeTeamId: 8, awayTeamId: 14 }];
     const event = addEvent("a", posted);
     vi.setSystemTime(new Date(after));
     expect((await poll("gdl", { reprocess: "true", tweetId: event.tweet_id, date })).statusCode).toBe(200);

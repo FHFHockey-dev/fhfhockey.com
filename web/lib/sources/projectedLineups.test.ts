@@ -41,7 +41,9 @@ function quotedProjectionFixture() {
 }
 
 function projectionDatabase(fixtures: ReturnType<typeof liveProjectionFixture>[], sourceTable = "line_source_snapshots") {
-  const tables = new Map<string, Map<string, any>>([[sourceTable, new Map(fixtures.map(({ snapshot }) => [snapshot.capture_key, structuredClone(snapshot)]))]]);
+  const tables = new Map<string, Map<string, any>>([[sourceTable, new Map(fixtures.map(({ snapshot }) => [snapshot.capture_key, structuredClone(snapshot)]))],
+    // Every fixture game is still ahead, so the capture's start check keeps its rows.
+    ["games", new Map(fixtures.map(({ snapshot }) => [String(snapshot.game_id), { id: snapshot.game_id, date: "2099-01-01", startTime: "2099-01-01T00:00:00Z" }]))]]);
   const calls: string[] = [];
   const children = new Map<string, any>();
   const failures = { parent: false, acknowledgement: false, queue: false, readback: false };

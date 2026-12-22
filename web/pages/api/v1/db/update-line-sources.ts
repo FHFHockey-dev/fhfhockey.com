@@ -820,7 +820,7 @@ export default withCronJobAudit(
         }
       } });
     dropFailedEvents(rowsToUpsert);
-    const capturedTotal = { goalieObservations: 0, lineupSnapshots: 0, lineupAssignments: 0, conflicts: 0, jobsQueued: 0 };
+    const capturedTotal = { goalieObservations: 0, lineupSnapshots: 0, lineupAssignments: 0, conflicts: 0, jobsQueued: 0, skippedAfterStart: 0, skippedUnknownStart: 0 };
     for (const part of forecastCaptures) {
       for (const key of Object.keys(capturedTotal) as Array<keyof typeof capturedTotal>) capturedTotal[key] += part?.[key] ?? 0;
     }
@@ -882,10 +882,13 @@ export default withCronJobAudit(
       };
     }
     processingStage = "projection_storage";
+    const captureSkips = { skippedAfterStart: 0, skippedUnknownStart: 0 };
     await runTweetEventStage({ stage: processingStage, eventIds: parsedEvents.map((event) => event.id), failures: eventFailures,
       run: async (indices) => {
         const sources = indices.map((index) => parsedCandidates[index]!);
-        await persistTweetProjectionReports(req.supabase, sources);
+        const skips = await persistTweetProjectionReports(req.supabase, sources);
+        captureSkips.skippedAfterStart += skips?.skippedAfterStart ?? 0;
+        captureSkips.skippedUnknownStart += skips?.skippedUnknownStart ?? 0;
         await processLineSnapshotEvidence(req.supabase, sources, scheduledTeamIds);
       } });
     dropFailedEvents(rowsToUpsert);
@@ -1003,6 +1006,7 @@ export default withCronJobAudit(
         eventsFailed: eventFailures.size,
         eventsWaiting: queue.waiting,
         eventsStopped: queue.closed,
+        captureSkips,
         bySourceAccount,
         bySourceKey,
       },

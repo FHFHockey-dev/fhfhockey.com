@@ -440,6 +440,7 @@ describe("/api/v1/db/update-lines-ccc", () => {
     const { eventUpdateMock, eventUpdateEqMock } = createSupabaseMocks();
     const projection = vi.spyOn(tweetProjectionStorage, "persistTweetProjectionReports").mockImplementation(async (_db, sources) => {
       if (sources.some((source) => source.tweetId === "2047809041154625899")) throw new Error("Invalid or mixed goalie capture");
+      return undefined;
     });
     const res = createMockRes();
     try { await handler(createMockReq(), res); } finally { projection.mockRestore(); }

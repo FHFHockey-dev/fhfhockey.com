@@ -8,7 +8,7 @@ import { easternReportDate, explicitPracticeSession, publicProjectionReport, sel
 import { applyLegacyAliasEditions, readAliasReaderEditions } from "./aliasReview/readerEditions";
 import { fetchAllSupabasePages } from "lib/supabase/pagination";
 import { classifyInjuryEvent, readGoalieWarmup } from "./tweetPlayerEvents";
-import { capturePlayerForecastSourceRows, type ForecastLineSourceRow } from "lib/player-forecasts/sourceObservations";
+import { capturePlayerForecastSourceRows, type CaptureSkips, type ForecastLineSourceRow } from "lib/player-forecasts/sourceObservations";
 import { persistTweetClaimSources } from "./tweetClaimRegistry";
 import { isRelayAccount } from "lib/lines/authority";
 import { compareInterpretationVersions, isDatedInterpretationVersion } from "./interpretationVersion";
@@ -260,7 +260,8 @@ export function validatedEventReporter(source: Pick<ParsedLinesCccSource, "quote
   return handle && !isRelayAccount(handle) ? handle.toLowerCase() : null;
 }
 
-export async function persistTweetProjectionReports(supabase: any, sources: ParsedLinesCccSource[]) {
+/** Returns what the forecast capture left out, so a route can count it. */
+export async function persistTweetProjectionReports(supabase: any, sources: ParsedLinesCccSource[]): Promise<CaptureSkips | undefined> {
   if (process.env.TWEET_CLAIMS_MODE === "shadow") {
     await persistTweetClaimSources(supabase, sources);
     return;
@@ -299,6 +300,7 @@ export async function persistTweetProjectionReports(supabase: any, sources: Pars
     const result = await supabase.from("tweet_player_events").upsert(events, { onConflict: "event_key", ignoreDuplicates: true });
     if (result.error) throw result.error;
   }
+  const skips: CaptureSkips = { skippedAfterStart: 0, skippedUnknownStart: 0 };
   for (const gameId of gameIds) {
     const rows = projectedSetsToForecastRows(selectProjectedUnitSets(current.filter(report => report.gameId === gameId)));
     const events = new Map<string, ProjectedEvent>();
@@ -322,9 +324,12 @@ export async function persistTweetProjectionReports(supabase: any, sources: Pars
     }
     if (rows.length || events.size) {
       const retainedRows = await persistProjectionSourceSnapshots(supabase, rows, [...events.values()]);
-      await capturePlayerForecastSourceRows({ supabase, rows: retainedRows });
+      const captured = await capturePlayerForecastSourceRows({ supabase, rows: retainedRows });
+      skips.skippedAfterStart += captured.skippedAfterStart;
+      skips.skippedUnknownStart += captured.skippedUnknownStart;
     }
   }
+  return skips;
 }
 
 function originalPostIdentity(url: string | null): string | null {

@@ -926,7 +926,7 @@ describe("/api/v1/db/update-line-sources", () => {
       });
       mocks.rpc.mockImplementation(jobs.claim);
       const projection = vi.spyOn(tweetProjectionStorage, "persistTweetProjectionReports")
-        .mockImplementation(async (_db, sources) => { if (sources.some((source) => source.tweetId === BAD)) throw rejection(); });
+        .mockImplementation(async (_db, sources) => { if (sources.some((source) => source.tweetId === BAD)) throw rejection(); return undefined; });
       return { events, jobs, eventUpdates, projection, lineSourceSnapshotsUpsertMock };
     }
 
@@ -1006,7 +1006,7 @@ describe("/api/v1/db/update-line-sources", () => {
     it("keeps leases through a run that outlives Starter Board's 25 s abort, so the next minute claims nothing twice", async () => {
       const { events, jobs, projection } = isolatedBatch(2);
       let release!: () => void;
-      projection.mockImplementation((_db, sources) => sources.length ? new Promise<void>((resolve) => { release = resolve; }) : Promise.resolve());
+      projection.mockImplementation((_db, sources) => sources.length ? new Promise<undefined>((resolve) => { release = () => resolve(undefined); }) : Promise.resolve(undefined));
       try {
         const slow = run();
         await vi.waitFor(() => expect(release).toBeTypeOf("function"));

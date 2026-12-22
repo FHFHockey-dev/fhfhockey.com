@@ -535,9 +535,12 @@ describe("source semantics", () => {
     capture_key: "goalie-retry", source_group: "gdl", source_key: "gamedaygoalies", source_account: "reporter", source_url: "https://x.com/reporter/status/123",
     observed_at: "2026-10-10T18:01:00.000Z", tweet_posted_at: "2026-10-10T18:00:00.000Z", raw_text: "Woll is confirmed to start tonight",
     goalie_1_player_id: 1, goalie_1_name: "Woll", goalie_2_player_id: null, goalie_2_name: null } as ForecastLineSourceRow;
-  // The capture's only extra read: the game's start, unknown here, so every row stays eligible.
+  // The capture's only extra read: the game's start, still ahead here.
   const withGames = (from?: (table: string) => unknown) => (table: string) => table === "games"
-    ? { select: () => ({ in: async () => ({ data: [], error: null }) }) } : from!(table);
+    ? { select: () => ({ in: async (_column: string, ids: number[]) => ({ data: ids.map((id) => ({ id, date: "2099-01-01", startTime: "2099-01-01T00:00:00Z" })), error: null }) }) } : from!(table);
+  // The schedule reader also reads games, by other columns; only the start read asks for ids.
+  const withStart = (db: any, rpc: unknown) => ({ rpc, from: (table: string) => table !== "games" ? db.from(table)
+    : { select: (columns: string, options?: unknown) => columns === "id,date,startTime" ? (withGames()(table) as any).select() : db.from(table).select(columns, options) } });
   it("injury capture enqueues complete team scopes and does not enqueue after an incomplete read", async () => {
     vi.stubEnv("STARTER_BOARD_CAPTURE_ENABLED", "true");
     const row = { ...goalieRow, classification: "injury", injured_player_ids: [7], injured_player_names: ["Player"],
@@ -549,7 +552,7 @@ describe("source semantics", () => {
       const rpc = vi.fn(async (_name: string, _args: unknown) => ({ data: { insertedSnapshot: true, insertedAssignments: 1 }, error: null }));
       const evidence = scheduleRows(games).map(value => value.source_game_id === 12 || failure === "in_horizon_mismatch" && value.source_game_id === 5
         ? { ...value, start_time: `${value.game_date}T21:00:00Z` } : value);
-      const pending = capturePlayerForecastSourceRows({ supabase: { ...scheduleDb(games, query, evidence), rpc } as any, rows: [row] });
+      const pending = capturePlayerForecastSourceRows({ supabase: withStart(scheduleDb(games, query, evidence), rpc) as any, rows: [row] });
       if (failure) await expect(pending).rejects.toThrow(/incomplete|schedule/);
       else expect((await pending).jobsQueued).toBe(10);
       const jobs = rpc.mock.calls.filter(([name]) => name === "enqueue_player_forecast_job").map(([, value]) => value as any);
@@ -691,7 +694,7 @@ describe("source semantics", () => {
       captures += 1;
       return { data: { insertedSnapshot: captures === 1, insertedAssignments: captures === 1 ? 1 : 0 }, error: null };
     });
-    const supabase = { ...scheduleDb([], scopeQuery([]), []), rpc };
+    const supabase = withStart(scheduleDb([], scopeQuery([]), []), rpc) as any;
     expect(await capturePlayerForecastSourceRows({ supabase, rows: [row] })).toMatchObject({ lineupSnapshots: 1, lineupAssignments: 1 });
     expect(await capturePlayerForecastSourceRows({ supabase, rows: [row] })).toMatchObject({ lineupSnapshots: 0, lineupAssignments: 0 });
     expect(rpc).toHaveBeenCalledTimes(2);

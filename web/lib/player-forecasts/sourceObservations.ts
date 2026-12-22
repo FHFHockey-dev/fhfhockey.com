@@ -53,7 +53,7 @@ export type ForecastLineSourceRow = {
   metadata?: Record<string, unknown> | null;
 };
 
-type CaptureSummary = {
+type CaptureSummary = CaptureSkips & {
   goalieObservations: number;
   lineupSnapshots: number;
   lineupAssignments: number;
@@ -407,22 +407,31 @@ async function enqueueTeamHorizon(args: {
   return scopes.length;
 }
 
+/** Rows left out of the forecast evidence, by reason. */
+export type CaptureSkips = { skippedAfterStart: number; skippedUnknownStart: number };
+
 /**
- * Drop rows that reached us before their game started but are only being stored after it. A capture is dated by receipt
- * (available_at), so such a row would read as pregame evidence nobody had. It is dropped rather than labelled: metadata
- * is part of the capture RPC's identical-retry check, so a label would make a repeat of a stored capture fail. A report
- * received after the start already says so, and a game with no readable start time keeps its rows.
+ * Keep only rows that cannot pass for pregame evidence nobody had. A capture is dated by receipt (available_at), so a
+ * row that reached us before the start but is only being stored after it is left out; so is one whose game has no
+ * readable start, because nothing shows it is pregame. They are left out rather than labelled: metadata is part of the
+ * capture RPC's identical-retry check, so a label would make a repeat of a stored capture fail. A report received at or
+ * after the start says so itself.
  */
-async function withoutLatePregameRows(supabase: SupabaseClient<any>, rows: ForecastLineSourceRow[]) {
-  const gameIds = [...new Set(rows.flatMap((row) => row.game_id == null ? [] : [row.game_id]))];
+async function pregameSafeRows(supabase: SupabaseClient<any>, rows: ForecastLineSourceRow[], skips: CaptureSkips) {
+  const gameIds = [...new Set(rows.map((row) => row.game_id!))];
   if (!gameIds.length) return rows;
   const { data, error } = await supabase.from("games").select("id,date,startTime").in("id", gameIds);
   if (error) throw error;
   const starts = new Map((data ?? []).map((game: any) => [Number(game.id), Date.parse(parsePlayerForecastGameStart(game.startTime, game.date) ?? "")]));
   const now = Date.now();
   return rows.filter((row) => {
-    const start = row.game_id == null ? NaN : starts.get(Number(row.game_id)) ?? NaN;
-    return !(now >= start && Date.parse(availableAt(row)) < start);
+    const start = starts.get(Number(row.game_id)) ?? NaN;
+    const reason = !Number.isFinite(start) ? "skippedUnknownStart" as const
+      : now >= start && Date.parse(availableAt(row)) < start ? "skippedAfterStart" as const : null;
+    if (!reason) return true;
+    skips[reason] += 1;
+    console.warn("forecast capture skipped", JSON.stringify({ reason, gameId: row.game_id, teamId: row.team_id, captureKey: row.capture_key }));
+    return false;
   });
 }
 
@@ -437,10 +446,13 @@ export async function capturePlayerForecastSourceRows(args: {
     lineupAssignments: 0,
     conflicts: 0,
     jobsQueued: 0,
+    skippedAfterStart: 0,
+    skippedUnknownStart: 0,
   };
 
-  const eligible = args.rows.filter((row) => row.status === "observed" && row.nhl_filter_status === "accepted" && row.team_id != null);
-  for (const sourceRow of await withoutLatePregameRows(args.supabase, eligible)) {
+  const eligible = args.rows.filter((row) => row.status === "observed" && row.nhl_filter_status === "accepted"
+    && row.game_id != null && row.team_id != null);
+  for (const sourceRow of await pregameSafeRows(args.supabase, eligible, summary)) {
     const usesQuote = sourceRow.primary_text_source === "quoted_oembed";
     const quoteAuthor = sourceRow.quoted_author_handle?.replace(/^@/, "");
     const row = usesQuote ? { ...sourceRow,
