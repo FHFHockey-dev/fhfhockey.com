@@ -475,6 +475,25 @@ describe("connected provider refresh lifecycle", () => {
     expect(view.reads()).toBe(2);
   });
 
+  it.each([["refused", 400, "Yahoo refused the date."], ["empty", 409, "Yahoo returned an empty roster for this team today."], ["for another day", 503, "Yahoo snapshot is temporarily unavailable."]])(
+    "plans on no Yahoo locks, availability or drops when the first read is %s", async (_label, status, error) => {
+    const seen: PlanningSnapshot[] = [];
+    planningState.evaluate = (snapshot, intent) => { seen.push(snapshot); return planRoster(snapshot, intent); };
+    const view = setup(async () => ({ ok: false, status, json: async () => ({ success: false, error }) }));
+    await advance();
+    expect(view.reads()).toBeGreaterThan(0);
+    expect(screen.getAllByText(new RegExp(error.slice(0, 20))).length).toBeGreaterThan(0);
+    const last = seen.at(-1)!;
+    expect(last.lockedAssignments).toEqual([]);
+    expect(last.players.every(row => row.availability === "unknown" && row.canDrop === null)).toBe(true);
+    expect(last.evidence.roster?.completeness).not.toBe("complete");
+    for (const button of screen.queryAllByRole("button", { name: "Select add" })) expect((button as HTMLButtonElement).disabled).toBe(true);
+    // Nothing tried a second date behind the manager's back, and the saved scenario is still there.
+    const asked = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/provider")).map(([, init]) => JSON.parse(String(init?.body)));
+    expect(new Set(asked.map(body => `${body.startDate}..${body.endDate}`)).size).toBe(1);
+    expect(view.saved().intent.steps).toHaveLength(1);
+  });
+
   it("retains the displayed plan after catalog expiry until one explicit shared read", async () => {
     const evaluated: PlanningSnapshot[] = [];
     planningState.evaluate = (snapshot, intent) => {
