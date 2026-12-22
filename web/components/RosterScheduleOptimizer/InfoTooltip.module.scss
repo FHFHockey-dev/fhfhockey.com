@@ -20,6 +20,19 @@
   &:focus-visible { @include s.focus-ring(-2px); }
 }
 
+// A term with its own definition (LVRP): reads as the label it sits in, with a dotted underline.
+.trigger.term.term {
+  width: auto;
+  height: auto;
+  min-height: 24px;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
 .tooltip {
   position: fixed;
   z-index: v.$mobile-z-index-modal;

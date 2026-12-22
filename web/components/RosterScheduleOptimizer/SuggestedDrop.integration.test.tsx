@@ -49,7 +49,7 @@ function mount(rows: Row[], { adds = 1, slots = 1, open = 0, objective = "outcom
 const plan = () => screen.getByRole("region", { name: "Suggested plan" });
 const roster = () => within(screen.getByRole("region", { name: "Roster and setup" }));
 const line = () => screen.queryByText(/^(Selected|Suggested) drop$/)?.closest("p")?.textContent ?? null;
-const metric = () => within(screen.getAllByRole("region", { name: "Plan summary" })[0]).getByText("Drop candidate").closest("article")!.querySelector("strong")!.textContent;
+const metric = () => within(screen.getAllByRole("region", { name: "Plan summary" })[0]).getByText("LVRP").closest("article")!.querySelector("strong")!.textContent;
 const tagged = () => roster().queryAllByText("DROP").map(tag => tag.closest("button")!.title);
 const plans = (text: string) => waitFor(() => expect(plan().textContent).toContain(text), { timeout: 5000 });
 const tick = (name: string) => fireEvent.click(screen.getByRole("checkbox", { name: `Drop ${name}` }));

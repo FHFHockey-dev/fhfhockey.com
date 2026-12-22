@@ -166,7 +166,7 @@ describe("RSO live grid points callback", () => {
   it("suggests no drop beside a plan that fills an open spot and drops nobody, but always shows the manager's own pick", async () => {
     const { fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 2 }, ownership: 10, pickup: "open spot" });
     const plan = () => screen.getByRole("region", { name: "Suggested plan" }), roster = screen.getByRole("region", { name: "Roster and setup" });
-    const metric = () => within(screen.getAllByRole("region", { name: "Plan summary" })[0]).getByText("Drop candidate").closest("article")!;
+    const metric = () => within(screen.getAllByRole("region", { name: "Plan summary" })[0]).getByText("LVRP").closest("article")!;
     fireEvent.click(screen.getAllByRole("button", { name: "Plan" })[0]);
     await waitFor(() => expect(plan().textContent).toContain("open roster spot, nobody dropped"));
     expect(screen.queryByText(/^(Selected|Suggested) drop$/)).toBeNull();

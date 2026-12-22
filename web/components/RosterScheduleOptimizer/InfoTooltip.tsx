@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import styles from "./InfoTooltip.module.scss";
 
 /** Routine guidance only. Errors and decisions that block planning stay in the workspace. */
-export default function InfoTooltip({ label, children }: { label: string; children: ReactNode }) {
+export default function InfoTooltip({ label, text, children }: { label: string; /** Shown in place of the ⓘ, for a term that explains itself. */ text?: string; children: ReactNode }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -47,14 +47,14 @@ export default function InfoTooltip({ label, children }: { label: string; childr
     if (!pinned.current && document.activeElement !== trigger.current) setOpen(false);
   };
   return <>
-    <button ref={trigger} type="button" className={styles.trigger} aria-label={label}
+    <button ref={trigger} type="button" className={`${styles.trigger} ${text ? styles.term : ""}`} aria-label={label}
       aria-expanded={open} aria-describedby={open ? id : undefined}
       onMouseEnter={() => { if (!dismissed.current) setOpen(true); }}
       onMouseLeave={event => leave(event.relatedTarget)}
       onFocus={() => { dismissed.current = false; setOpen(true); }}
       onBlur={() => { pinned.current = false; dismissed.current = false; setOpen(false); }}
       onClick={() => { if (pinned.current) close(); else { pinned.current = true; dismissed.current = false; setOpen(true); } }}>
-      <span aria-hidden="true">ⓘ</span>
+      {text ? text : <span aria-hidden="true">ⓘ</span>}
     </button>
     {open && createPortal(<div ref={content} id={id} role="tooltip" className={styles.tooltip}
       style={position} onMouseLeave={event => leave(event.relatedTarget)}>{children}</div>, document.body)}

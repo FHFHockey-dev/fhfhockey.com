@@ -1454,7 +1454,8 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(metric("Bench games").querySelector("small")!.textContent).toBe("13% on bench");
     expect(summary.textContent).not.toContain("+ known");
     for (const removed of ["Planned adds", "Goalie minimum", "Team DUST", "Utilization", "Projected outcome"]) expect(within(summary).queryByText(removed)).toBeNull();
-    expect(summary.querySelector("button")).toBeNull();
+    // Only LVRP, whose definition opens on focus or tap (blueprint B01).
+    expect([...summary.querySelectorAll("button")].map(button => button.textContent)).toEqual(["LVRP"]);
     expect(screen.queryByText(/Partial schedule · known subtotals/)).toBeNull();
     const estimate = screen.queryByText("Some team schedules for these dates aren't confirmed yet, so a few game counts are estimates.");
     if (completeness === "partial") expect(estimate).toBeTruthy();

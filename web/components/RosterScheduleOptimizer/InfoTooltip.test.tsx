@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import InfoTooltip from "./InfoTooltip";
+import Lvrp from "./Lvrp";
 
 afterEach(cleanup);
 describe("RSO routine guidance", () => {
@@ -40,5 +41,14 @@ describe("RSO routine guidance", () => {
     expect(screen.getByRole("tooltip")).toBeTruthy();
     fireEvent.mouseLeave(tooltip, { relatedTarget: document.body });
     expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+  it("defines LVRP in the approved words on hover, focus and tap (blueprint B01)", () => {
+    render(<Lvrp />);
+    const trigger = screen.getByRole("button", { name: "LVRP" }), shown = () => screen.queryByRole("tooltip")?.textContent;
+    expect(trigger.textContent).toBe("LVRP");
+    fireEvent.mouseEnter(trigger); expect(shown()).toBe("Least Valuable Roster Player");
+    fireEvent.mouseLeave(trigger, { relatedTarget: document.body }); expect(shown()).toBeUndefined();
+    fireEvent.focus(trigger); expect(shown()).toBe("Least Valuable Roster Player");
+    fireEvent.blur(trigger); fireEvent.click(trigger); expect(shown()).toBe("Least Valuable Roster Player");
   });
 });
