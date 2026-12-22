@@ -51,6 +51,7 @@ function AuthProbe() {
     <div>
       <div>{isLoading ? "loading" : user?.email || "signed-out"}</div>
       <div data-testid="avatar-url">{user?.avatarUrl || "none"}</div>
+      <div data-testid="display-name">{user?.displayName ?? "none"}</div>
       <div data-testid="stored-role">{user?.role ?? "none"}</div>
       <UserMenu />
       <button type="button" onClick={() => user && void refreshProfileAvatar(user.id)}>Refresh avatar</button>
@@ -147,8 +148,8 @@ describe("AuthProviderContext", () => {
   }
 
   function deferredProfile() {
-    let resolve!: (value: { data: { avatar_url: string } | null; error: null }) => void;
-    const promise = new Promise<{ data: { avatar_url: string } | null; error: null }>(res => { resolve = res; });
+    let resolve!: (value: { data: { display_name?: string | null; avatar_url: string | null } | null; error: null }) => void;
+    const promise = new Promise<{ data: { display_name?: string | null; avatar_url: string | null } | null; error: null }>(res => { resolve = res; });
     return { promise, resolve };
   }
 
@@ -236,6 +237,80 @@ describe("AuthProviderContext", () => {
     expect(screen.getByTestId("avatar-url").textContent).toBe("none");
     expect(screen.queryByRole("img")).toBeNull();
     expect(screen.getByText("signed-out")).toBeTruthy();
+  });
+
+  describe("saved display name", () => {
+    const name = () => screen.getByTestId("display-name").textContent;
+    const saved = (display_name: string | null) => ({ data: { display_name, avatar_url: null }, error: null });
+    const morgan = { user: { id: "user-2", email: "morgan@example.test", user_metadata: { full_name: "Morgan Example" }, app_metadata: {} } };
+
+    it("shows a trimmed saved name in the menu, as a reload would", async () => {
+      authState.profileMaybeSingle.mockResolvedValue(saved("  Timmy  "));
+      renderProvider();
+      await waitFor(() => expect(name()).toBe("Timmy"));
+      fireEvent.click(screen.getByRole("button", { name: "Open account menu" }));
+      expect(screen.getByRole("button", { name: "Open account menu" }).title).toBe("Timmy");
+    });
+
+    it("updates after a save, and returns to the sign-in name when the saved one is emptied", async () => {
+      authState.profileMaybeSingle.mockResolvedValueOnce(saved("Timmy"));
+      renderProvider();
+      await waitFor(() => expect(name()).toBe("Timmy"));
+      authState.profileMaybeSingle.mockResolvedValueOnce(saved("New Name"));
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh avatar" })));
+      expect(name()).toBe("New Name");
+      authState.profileMaybeSingle.mockResolvedValueOnce(saved(null));
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh avatar" })));
+      expect(name()).toBe("Tim Tester");
+    });
+
+    it.each([null, "", "   "])("uses the sign-in name when the saved name is %j", async (value) => {
+      authState.profileMaybeSingle.mockResolvedValue(saved(value));
+      renderProvider();
+      await screen.findByText("tim@example.com");
+      await waitFor(() => expect(authState.profileMaybeSingle).toHaveBeenCalledTimes(1));
+      expect(name()).toBe("Tim Tester");
+    });
+
+    it("keeps the saved name through a token refresh whose profile read fails", async () => {
+      authState.profileMaybeSingle.mockResolvedValueOnce(saved("Timmy"));
+      renderProvider();
+      await waitFor(() => expect(name()).toBe("Timmy"));
+      authState.profileMaybeSingle.mockResolvedValueOnce({ data: null, error: { message: "Unavailable" } });
+      const session = (await authState.getSession()).data.session;
+      await act(async () => authState.onAuthStateChange.mock.calls[0][0]("TOKEN_REFRESHED", session));
+      expect(name()).toBe("Timmy");
+    });
+
+    it("never shows one person's saved name for another", async () => {
+      const seen: (string | null)[] = [];
+      authState.profileMaybeSingle.mockResolvedValueOnce(saved("Timmy"));
+      renderProvider();
+      await waitFor(() => expect(name()).toBe("Timmy"));
+      const late = deferredProfile();
+      const morgans = deferredProfile();
+      authState.profileMaybeSingle.mockReturnValueOnce(late.promise).mockReturnValueOnce(morgans.promise);
+      fireEvent.click(screen.getByRole("button", { name: "Refresh avatar" }));
+      await act(async () => authState.onAuthStateChange.mock.calls[0][0]("SIGNED_IN", morgan));
+      seen.push(name()); // the switch itself, before Morgan's profile arrives
+      await act(async () => late.resolve(saved("Timmy")));
+      seen.push(name()); // the previous person's answer arrives late
+      await act(async () => morgans.resolve(saved("Mo")));
+      seen.push(name());
+      expect(seen).toEqual(["Morgan Example", "Morgan Example", "Mo"]);
+    });
+
+    it("shows no name after sign-out, even when the answer arrives late", async () => {
+      const late = deferredProfile();
+      authState.profileMaybeSingle.mockReturnValueOnce(late.promise);
+      authState.signOut.mockResolvedValue({ error: null });
+      renderProvider();
+      await screen.findByText("tim@example.com");
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Sign Out" })));
+      await act(async () => late.resolve(saved("Timmy")));
+      expect(name()).toBe("none");
+      expect(screen.queryByText("Timmy")).toBeNull();
+    });
   });
 
   it("does not let a refresh scoped to a previous user read the new user's profile", async () => {

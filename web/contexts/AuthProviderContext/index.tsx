@@ -59,10 +59,11 @@ export default function AuthProvider({ children }: Props) {
   const [isRoleLoading, setIsRoleLoading] = useState(true);
   const roleRequestRef = useRef(0);
   const ensuredUserIdsRef = useRef<Set<string>>(new Set());
-  const avatarUserRef = useRef<{ id: string; metadataUrl: string | null } | null>(null);
+  const avatarUserRef = useRef<{ id: string; metadataUrl: string | null; metadataName: string } | null>(null);
   const avatarRequestRef = useRef(0);
   const sessionRevisionRef = useRef(0);
 
+  // Reads the saved avatar and display name together; both fall back to the sign-in provider's.
   const refreshProfileAvatar = useCallback(async (userId: string) => {
     const avatarUser = avatarUserRef.current;
     if (!avatarUser || avatarUser.id !== userId) return;
@@ -71,20 +72,21 @@ export default function AuthProvider({ children }: Props) {
     try {
       const { data, error } = await supabase
         .from("user_profiles")
-        .select("avatar_url")
+        .select("display_name, avatar_url")
         .eq("user_id", userId)
         .maybeSingle();
 
       if (error || avatarUserRef.current !== avatarUser || avatarRequestRef.current !== requestId) return;
 
       const avatarUrl = data?.avatar_url?.trim() || avatarUser.metadataUrl;
+      const displayName = data?.display_name?.trim() || avatarUser.metadataName;
       setUser((currentUser) =>
-        currentUser?.id === userId && currentUser.avatarUrl !== avatarUrl
-          ? { ...currentUser, avatarUrl }
+        currentUser?.id === userId && (currentUser.avatarUrl !== avatarUrl || currentUser.displayName !== displayName)
+          ? { ...currentUser, avatarUrl, displayName }
           : currentUser
       );
     } catch {
-      // Keep the displayed avatar when the profile read is unavailable.
+      // Keep the displayed avatar and name when the profile read is unavailable.
     }
   }, []);
 
@@ -115,12 +117,12 @@ export default function AuthProvider({ children }: Props) {
       }
 
       const mappedUser = mapUser(session.user, { role: null });
-      avatarUserRef.current = { id: session.user.id, metadataUrl: mappedUser?.avatarUrl ?? null };
+      avatarUserRef.current = { id: session.user.id, metadataUrl: mappedUser?.avatarUrl ?? null, metadataName: mappedUser?.displayName ?? session.user.id };
       // A token refresh re-syncs the same user: keep the role already read so
       // role-gated pages don't drop out while it is read again.
       setUser((currentUser) =>
         currentUser && mappedUser && currentUser.id === mappedUser.id
-          ? { ...mappedUser, avatarUrl: currentUser.avatarUrl, role: currentUser.role }
+          ? { ...mappedUser, avatarUrl: currentUser.avatarUrl, displayName: currentUser.displayName, role: currentUser.role }
           : mappedUser
       );
       setIsLoading(false);
