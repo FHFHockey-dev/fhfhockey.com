@@ -1161,3 +1161,31 @@ describe("ties between equal pickups (blueprint B04)", () => {
     expect([chain.spots, chain.netPoints, chain.legs.map(leg => leg.playerId).sort()]).toEqual([2, 8, ["m", "z"]]);
   });
 });
+
+/** TJ's approved example (#334): one open roster spot and one add left. A helps tonight only; B has no game tonight and
+ * helps more over the rest of the week. */
+const todayOrWeek: Spec[] = [{ id: "core", team: "CORE", days: [0, 1, 2, 3, 4, 5, 6], perGame: 3, rostered: true },
+  { id: "a", team: "AAA", days: [0], perGame: 5 }, { id: "b", team: "BBB", days: [2, 4, 6], perGame: 4 }];
+const oneSpotLeft: WeekOptions = { remaining: 1, slots: { C: 2, BN: 0 } };
+describe("the best pickup for the whole week, not for tonight (TJ #334)", () => {
+  it.each(["agp", "outcome"] as const)("adds B without a drop under %s, against the same Hold", goal => {
+    const snapshot = week(todayOrWeek, oneSpotLeft), result = planRoster(snapshot, { ...intent(), objective: goal }), plan = result.streaming!.chains[0] as StreamingChain & StreamingChainDetail;
+    expect([plan.steps.map(step => [step.playerId, step.dropPlayerId]), plan.netGames, plan.netPoints]).toEqual([[["b", undefined]], 3, 12]);
+    const hold = evaluatePlan(snapshot, { ...intent(), objective: goal }, result.baseline.objective, []);
+    expect([result.baseline.activeGames, result.baseline.projectedValue]).toEqual([7, 21]);
+    expect([hold.activeGames, hold.projectedValue]).toEqual([7, 21]);
+    // Tonight alone: A is worth a start and 5 points; B is a known 0, never unknown.
+    const tonight = (playerId: string) => { const step = { ...plan.steps[0], id: playerId, playerId, at: snapshot.context.asOf, effectiveAt: snapshot.context.asOf }, facts = checkPlanSteps(snapshot, { ...intent(), objective: goal }, result.baseline, [step]).facts!;
+      const day = facts.days.find(row => row.date === WEEK[0]); return day ? [day.netGames, day.netPoints] : null; };
+    expect(tonight("a")).toEqual([1, 5]);
+    expect(tonight("b")).toEqual([0, 0]);
+  });
+});
+/** NOT BUILT: the acceptance test for the Today view, which ranks tonight apart from the full week (TJ #334). It stays
+ * pending until that slice exists. */
+describe("Today view (not built)", () => {
+  it.todo("ranks A first for tonight: +1 start and +5 projected points, over the same Hold");
+  it.todo("ranks B second for tonight as a supported 0 (no game tonight), not as unknown");
+  it.todo("ranks B first for the full week beside it: +3 starts and +12 projected points; A is +1 and +5");
+  it.todo("labels which list is tonight and which is the full week, and neither changes the chosen plan");
+});
