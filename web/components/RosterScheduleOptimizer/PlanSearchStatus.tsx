@@ -1,10 +1,14 @@
 import type { PlanOffer, PlanSearch } from "lib/rosterScheduleOptimizer/planSearch";
+import { startsNet } from "./planGrid";
 import styles from "./PlanSearchStatus.module.scss";
 
 const count = (value: number, one: string, less: boolean) => `${less ? Math.abs(value) : `+${value}`}${less ? " fewer" : ""} ${one}${Math.abs(value) === 1 ? "" : "s"}`;
 /** The offered plan against the one on screen, gains and costs alike, the lineup goal's number first. */
 export function offerText(offer: PlanOffer, goal: "points" | "games"): string {
-  const games = offer.games ? count(offer.games, "active game", offer.games < 0) : null;
+  const whole = offer.starts ? offer.starts.skaterGames : offer.games;
+  // Projected goalie starts keep their own label, never part of the active games (TJ #342).
+  const goalies = offer.starts ? startsNet(0, { value: offer.starts.goalieStarts, skaterGames: 0, goalieStarts: offer.starts.goalieStarts, unknownPlayerIds: [] }, "long") : null;
+  const games = [whole ? count(whole, "active game", whole < 0) : null, goalies].filter(Boolean).join(", ") || null;
   const rounded = offer.points === null ? null : Number(offer.points.toFixed(1));
   const points = rounded ? rounded < 0 ? `${Math.abs(rounded)} fewer projected points` : `+${rounded} projected points` : offer.points === null && offer.games ? "points unknown" : null;
   const adds = offer.adds ? offer.adds < 0 ? count(offer.adds, "add", true) : `${offer.adds} more add${offer.adds === 1 ? "" : "s"}` : null;

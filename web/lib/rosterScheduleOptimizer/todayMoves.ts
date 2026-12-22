@@ -11,11 +11,13 @@ import { againstHold, comparablePointsDelta, type LineupGoal } from "./pointsCom
 import { recentPointsPerGame } from "./recentForm";
 import { dropEligible, providerListsOut, reservedPlayerIds } from "./retention";
 import { expandActiveSlots } from "./slots";
+import { goalieNet, netStarts, rowStarts, startChance, startScale, startWeight, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
 
 /** Blueprint D2 and D3 (TJ #334, #343): one pickup at a time, for one day. Each move takes effect before that day's first
  * lock and is then kept, with no other move made. Both gains are against holding the same roster: on that day, and from
  * that day to the end of the planning dates (which includes it). */
-export type Gain = { games: number; /** Null when a projection is missing; no game at all is a known 0. */ points: number | null };
+export type Gain = { /** Skater games plus projected goalie starts (TJ #342): ranks only. */ games: number;
+  /** Its parts when goalies are part of it: never shown as one number. */ starts?: NetStarts; /** Null when a projection is missing; no game at all is a known 0. */ points: number | null };
 export type TodayMove = { playerId: string; steps: PlanStep[]; dropPlayerId: string | null; reserve: { playerId: string; position: string } | null;
   effectiveAt: string; /** A waiver claim that may fail. */ claim: boolean;
   /** False when the adds left for these dates aren't known: shown, but not usable yet. */
@@ -51,13 +53,13 @@ export function rankTodayMoves(source: PlanningSnapshot, intent: PlanIntent, inp
 }
 
 function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder, points, deadline = Infinity }: Parameters<typeof rankTodayMoves>[2], open: PlanningGame[], day: string): DayMoves | null {
-  const { rules, context: { asOf } } = source, pointsGoal = hold.objective === "outcome" && rules.scoring.mode === "points", goal: LineupGoal = pointsGoal ? "points" : "games";
+  const { rules, context: { asOf } } = source, now = time(asOf), pointsGoal = hold.objective === "outcome" && rules.scoring.mode === "points", goal: LineupGoal = pointsGoal ? "points" : "games";
   const slate = open.filter(game => slateDay(game) === day), starts = slate.map(game => time(game.startsAt));
   // Without every start time the first lock isn't known, so no move can be promised to beat it.
   if (!slate.length || !starts.every(Number.isFinite)) return null;
   const lock = Math.min(...starts), soonest = latestEquivalentActionAt(source) ?? asOf;
   const dayStart = planningDayStart(rules.acquisitionTiming === "next_day" ? planningDay(new Date(time(planningDayStart(day)) - 1).toISOString()) : day);
-  const at = time(dayStart) < time(asOf) ? soonest : dayStart;
+  const at = time(dayStart) < now ? soonest : dayStart;
   const players = new Map(source.players.map(player => [player.id, player])), owned = new Set(source.roster.map(row => row.playerId));
   const effective = (player: PlanningPlayer) => { const value = acquisitionEffectiveAt(source, player, at); return value && time(value) <= lock ? value : null; };
   const teamGames = new Map<string, PlanningGame[]>();
@@ -92,7 +94,10 @@ function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder
   // Score every pickup with every way to make room by the lineups it would allow, then let the evaluator certify the best.
   const types = [...new Set(activeSlots.map(slot => slot.type as string))];
   const bits = (player: PlanningPlayer) => { const eligibility = normalizeEligibility(player.eligiblePositions); return types.reduce((mask, type, index) => canEligibilityOccupySlot(eligibility, type as never) ? mask | (1 << index) : mask, 0); };
-  const weight = (id: string, game: PlanningGame) => pointsGoal ? points(id, game.id) ?? 0 : 1e4 + (points(id, game.id) ?? 0);
+  const forecasts = new Map(source.forecasts.filter(row => !row.expiresAt || time(row.expiresAt) > now).map(row => [`${row.playerId}:${row.gameId}`, row]));
+  const goalie = (id: string) => players.get(id)?.playerClass === "goalie", scale = startScale(types.includes("G") && [...pool.map(row => row.player.id), ...held.map(row => row.playerId)].some(goalie));
+  const weight = (id: string, game: PlanningGame) => pointsGoal ? points(id, game.id) ?? 0
+    : startWeight(goalie(id) ? startChance(forecasts.get(`${id}:${game.id}`)) : 1, points(id, game.id), scale);
   const weights = (id: string, games: PlanningGame[]) => dates.map(date => { const game = games.find(row => row.date === date); return game ? weight(id, game) : 0; });
   const lineups = dates.map(date => {
     const taken = hold.assignments.filter(row => row.date === date && row.locked), lockedIds = new Set([...taken.map(row => row.playerId), ...source.lockedAssignments.filter(row => row.date === date).map(row => row.playerId)]);
@@ -114,6 +119,13 @@ function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder
     || (form.get(a.id) === form.get(b.id) ? 0 : form.get(b.id)! - form.get(a.id)!) || (a.id < b.id ? -1 : 1);
 
   const snapshot = rankingSnapshot(source), slateIds = new Set(slate.map(game => game.id)), onlyHold = { ...intent, steps: [] }, certified = new Map<string, TodayMove | null>();
+  /** That day's part of a plan, counted as the evaluator counts the whole. */
+  const startsOn = (plan: PlanEvaluation): Pick<PlanEvaluation, "activeGames"> & WithStartCounts => {
+    const rows = plan.assignments.filter(row => slateIds.has(row.gameId)), goalies = rows.filter(row => row.slotId.startsWith("G#")), chances = goalies.map(row => rowStarts(plan, row));
+    return { activeGames: rows.length, starts: { ...withStarts([]).starts, skaterGames: rows.length - goalies.length, goalieStarts: chances.reduce<number>((sum, value) => sum + (value ?? 0), 0),
+      unknown: goalies.flatMap((row, index) => chances[index] === null ? [`${row.playerId}:${row.gameId}`] : []).sort() } };
+  };
+  const gain = (plan: Pick<PlanEvaluation, "activeGames">, base: Pick<PlanEvaluation, "activeGames">) => { const net = netStarts(plan, base); return { games: net.value, ...(goalieNet(net) ? { starts: net } : {}) }; };
   const certify = (move: typeof scored[number]): TodayMove | null => {
     const { player, effectiveAt } = pool[move.player], room = rooms[move.drop], key = `${player.id}|${room.dropPlayerId ?? room.reserve?.playerId ?? ""}`;
     if (certified.has(key)) return certified.get(key)!;
@@ -125,13 +137,13 @@ function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder
     const gained = changed(plan.assignments, hold.assignments), lost = changed(hold.assignments, plan.assignments), values = [...gained.map(row => points(row.playerId, row.gameId)), ...lost.map(row => { const value = points(row.playerId, row.gameId); return value === null ? null : -value; })];
     const known = rules.scoring.mode === "points" && values.every(value => value !== null);
     certified.set(key, !plan.legal ? null : { playerId: player.id, steps, dropPlayerId: room.dropPlayerId, reserve: room.reserve, effectiveAt, claim, budgetVerified: plan.budgetVerified,
-      day: { games: gained.length - lost.length, points: known ? values.reduce<number>((sum, value) => sum + value!, 0) : null },
-      matchup: { games: plan.activeGames - hold.activeGames, points: rules.scoring.mode === "points" ? comparablePointsDelta(plan, hold) : null } });
+      day: { ...gain(startsOn(plan), startsOn(hold)), points: known ? values.reduce<number>((sum, value) => sum + value!, 0) : null },
+      matchup: { ...gain(plan, hold), points: rules.scoring.mode === "points" ? comparablePointsDelta(plan, hold) : null } });
     return certified.get(key)!;
   };
-  const ranked = (value: (move: typeof scored[number]) => number, gain: (move: TodayMove) => Gain, other: (move: TodayMove) => Gain) => shortlist(value).flatMap(move => Date.now() < deadline ? certify(move) ?? [] : [])
-    .filter(move => againstHold(goal, gain(move).games, gain(move).points) === "better")
-    .sort((a, b) => compare(goal, gain(a), gain(b)) || compare(goal, other(a), other(b)) || order(players.get(a.playerId)!, players.get(b.playerId)!));
+  const ranked = (value: (move: typeof scored[number]) => number, own: (move: TodayMove) => Gain, other: (move: TodayMove) => Gain) => shortlist(value).flatMap(move => Date.now() < deadline ? certify(move) ?? [] : [])
+    .filter(move => againstHold(goal, own(move).games, own(move).points) === "better")
+    .sort((a, b) => compare(goal, own(a), own(b)) || compare(goal, other(a), other(b)) || order(players.get(a.playerId)!, players.get(b.playerId)!));
   result.matchup = ranked(move => move.total, move => move.matchup, move => move.day);
   result.tonight = ranked(move => move.first, move => move.day, move => move.matchup);
   return result;

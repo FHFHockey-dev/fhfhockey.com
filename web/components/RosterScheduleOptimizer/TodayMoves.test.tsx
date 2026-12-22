@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PlanningPlayer } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { TodayMove, TodayRankings } from "lib/rosterScheduleOptimizer/todayMoves";
 import { todayWindow } from "lib/rosterScheduleOptimizer/todayWindow";
-import TodayMoves from "./TodayMoves";
+import TodayMoves, { gainText } from "./TodayMoves";
 
 const zone = vi.hoisted(() => ({ name: "America/New_York" }));
 vi.mock("lib/rosterScheduleOptimizer/turnTimes", async original => ({ ...await original<typeof import("lib/rosterScheduleOptimizer/turnTimes")>(), viewerZone: () => zone.name }));
@@ -94,4 +94,12 @@ it("says holding is best, that nothing was compared, and what blocks a move, ins
   expect(list("Best for the rest of the matchup")[0]).toContain("+3 starts, points unknown"); expect(list("Best for the rest of the matchup")[0]).toContain("Only if your waiver claim goes through.");
   expect((uses()[0] as HTMLButtonElement).disabled).toBe(true);
   show("2026-12-22T20:00:00Z", { canUse: false }); expect(uses().every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+});
+
+it("keeps projected goalie starts apart from whole starts, and says an unknown chance (TJ #342)", () => {
+  const starts = (skaterGames: number, goalieStarts: number, unknownPlayerIds: string[] = []) => ({ games: skaterGames + goalieStarts, points: 4, starts: { value: skaterGames + goalieStarts, skaterGames, goalieStarts, confirmedStarts: 0, unknownPlayerIds } });
+  expect(gainText(starts(0, 0.95), false)).toBe("+0.95 proj. G starts, +4 pts");
+  expect(gainText(starts(-1, 0.3), true)).toBe("-1 start, +0.3 proj. G starts");
+  expect(gainText(starts(2, 0, ["g"]), false)).toBe("+2 starts, goalie start chance unknown, +4 pts");
+  expect(gainText({ games: 1, points: 4 }, false)).toBe("+1 start, +4 pts");
 });

@@ -75,6 +75,11 @@ export function compareStarts(a: Pick<PlanEvaluation, "activeGames">, b: Pick<Pl
   const difference = startValue(a) - startValue(b);
   return Math.abs(difference) <= START_TOLERANCE ? 0 : difference;
 }
+/** One game's weight in a search for the most starts: 1 for a skater, the start chance for a goalie, then projected points.
+ * A goalie with no known chance of starting adds no start. Goalie chances differ by far less than one start, so a search
+ * with goalies in it needs the larger `scale` to keep the smallest difference ahead of points; the evaluator decides. */
+export const startWeight = (start: number | null, points: number | null, scale: number) => start !== null && start > 0 ? scale * start + (points ?? 0) : 0;
+export const startScale = (goalies: boolean) => goalies ? 1e6 : 1e4;
 /** Starts gained over another plan. `value` ranks; the parts are shown. `unknownPlayerIds` are goalies whose unknown
  * chance is in one plan and not the other, which makes the net partial. */
 export type NetStarts = { value: number; skaterGames: number; goalieStarts: number; confirmedStarts: number; unknownPlayerIds: string[] };

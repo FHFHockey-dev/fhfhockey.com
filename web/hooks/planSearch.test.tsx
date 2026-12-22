@@ -186,4 +186,7 @@ it("reads plainly in the status strip", () => {
   expect(offerText({ games: -1, points: 4, adds: 0 }, "points")).toBe("+4 projected points, 1 fewer active game");
   expect(offerText({ games: 0, points: 0, adds: -1 }, "games")).toBe("1 fewer add");
   expect(offerText({ games: 1, points: null, adds: 0 }, "games")).toBe("+1 active game, points unknown");
+  // Projected goalie starts never read as active games (TJ #342).
+  expect(offerText({ games: 1.95, points: 4, adds: 0, starts: { skaterGames: 1, goalieStarts: 0.95 } }, "games")).toBe("+1 active game, +0.95 projected goalie starts, +4 projected points");
+  expect(offerText({ games: -0.3, points: 2, adds: 0, starts: { skaterGames: 0, goalieStarts: -0.3 } }, "points")).toBe("+2 projected points, −0.3 projected goalie starts");
 });

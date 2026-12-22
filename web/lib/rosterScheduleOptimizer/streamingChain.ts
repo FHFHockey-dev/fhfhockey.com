@@ -3,7 +3,7 @@ import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
 import { expandActiveSlots } from "./slots";
 import { acquisitionEffectiveAt } from "./planningTimeline";
 import { dropEligible, HIGH_DEMAND_OWNERSHIP_PCT, providerListsOut, reservedPlayerIds } from "./retention";
-import { goalieNet, netStarts, type NetStarts } from "./startCounts";
+import { goalieNet, netStarts, START_TOLERANCE, startChance, startScale, startWeight, type NetStarts } from "./startCounts";
 import { comparablePointsDelta, partialNet, ratioCategoriesWorse } from "./pointsComparison";
 import { INFERRED_GOALIE_MINIMUM_KEY, INFERRED_GOALIE_MINIMUM_SOURCE, INFERRED_GOALIE_NOTE_PREFIX } from "./providerRules";
 import { createJointSearch, type JointDrop, type JointPlan, type JointPlayer } from "./jointStreaming";
@@ -69,10 +69,11 @@ export type StreamingPlanWithAlternatives = StreamingPlan & { goalieMinimum?: St
   /** Its time ran out before the search ended by itself. */
   stopped?: boolean };
 type Elig = ReturnType<typeof normalizeEligibility> & { key: string };
-/** `points`: projected FPts (see above); `starts`: expected goalie starts the streamers add, net of the drop's. */
+/** `games`: whole skater games plus goalie start chances; `points`: projected FPts (see above); `starts`: expected goalie starts the streamers add, net of the drop's. */
 type Value = { games: number; points: number; known: boolean; adds: number; starts: number };
 /** `points` is the projection shown; `score` is the same projection total that ranks (null when any game is unknown). */
-type Candidate = StreamingOption & { player: PlanningPlayer; playDays: number[]; score: number | null; starts: number };
+type Candidate = StreamingOption & { player: PlanningPlayer; playDays: number[]; score: number | null; starts: number;
+  /** What the games add in starts: one each for a skater, the start chances for a goalie (TJ #342). */ worth: number };
 type Window = { start: number; end: number; ranked: Candidate[] };
 type SpotPlan = { start: number; /** Null: the spot takes an open roster place. */ drop: PlanningPlayer | null; windows: Window[]; chosen: Candidate[]; value: Value };
 /** A player kept out of legs that start in part of the range (date indexes). */
@@ -99,7 +100,7 @@ const better = (a: Value, b: Value, need: number, pointsFirst: boolean) => {
   if (Math.abs(starts) > 1e-9) return starts > 0;
   const points = Math.abs(a.points - b.points) > 1e-9 ? a.points > b.points : null;
   if (pointsFirst && points !== null) return points;
-  return a.games !== b.games ? a.games > b.games : points ?? a.adds < b.adds;
+  return Math.abs(a.games - b.games) > START_TOLERANCE ? a.games > b.games : points ?? a.adds < b.adds;
 };
 const plus = (a: Value, b: Value): Value => ({ games: a.games + b.games, points: a.points + b.points, known: a.known && b.known, adds: a.adds + b.adds, starts: a.starts + b.starts });
 const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
@@ -110,11 +111,12 @@ const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:
  * and never changes a projection. The player id is the last resort. */
 const byForm = (a: number | null, b: number | null) => a === b ? 0 : a === null ? 1 : b === null ? -1 : b - a;
 const rankOptions = (pointsFirst: boolean, pointsLeague = true) => (a: Candidate, b: Candidate) => {
-  if (!pointsFirst && a.games !== b.games) return b.games - a.games;
+  const worth = Math.abs(a.worth - b.worth) > START_TOLERANCE ? b.worth - a.worth : 0;
+  if (!pointsFirst && worth) return worth;
   if (a.score === null !== (b.score === null)) return a.score === null ? 1 : -1;
   if (a.score !== null && b.score !== null && a.score !== b.score) return b.score - a.score;
   // Under Best projected points more starts settles an exact tie between two known totals, never between unknown ones.
-  if (a.games !== b.games && !(pointsFirst && pointsLeague && a.score === null)) return b.games - a.games;
+  if (worth && !(pointsFirst && pointsLeague && a.score === null)) return worth;
   if (isWaiver(a.player) !== isWaiver(b.player)) return isWaiver(a.player) ? 1 : -1;
   const form = byForm(a.recentPointsPerGame, b.recentPointsPerGame);
   if (form) return form;
@@ -245,11 +247,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   if (targeted && baseline.goalie.risk && !need) plan.limitations.push("Goalie start progress is unknown, so streaming chains can't target the goalie minimum.");
   const forecasts = new Map(snapshot.forecasts.filter(row => !row.expiresAt || time(row.expiresAt) > time(asOf)).map(row => [`${row.playerId}:${row.gameId}`, row]));
   /** Expected start for a goalie's game (proposals only; the evaluator certifies). */
-  const startChance = (player: PlanningPlayer, gameId: string) => {
-    if (player.playerClass !== "goalie") return 0;
-    const forecast = forecasts.get(`${player.id}:${gameId}`);
-    return forecast?.confirmedStart ? 1 : forecast?.startProbability ?? 0;
-  };
+  const chanceOf = (player: PlanningPlayer, gameId: string) => player.playerClass === "goalie" ? startChance(forecasts.get(`${player.id}:${gameId}`)) ?? 0 : 0;
 
   // The evaluator's own drop rules, so no path is proposed that must fail: who may be dropped once added, and until when
   // a provider lock holds a rostered player.
@@ -265,7 +263,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     const starts = games.map((game, day) => !!game && gains[day] > 0);
     const points = games.map((game, day) => starts[day] ? inputs.points(player.id, game!.id) : 0);
     const scores = games.map((game, day) => starts[day] ? blended(player, game!.id) : 0);
-    const chances = games.map((game, day) => starts[day] ? startChance(player, game!.id) : 0);
+    const chances = games.map((game, day) => starts[day] ? chanceOf(player, game!.id) : 0);
     const firstDay = timing.map((item, day) => !!item && starts[day] && claimable(games[day]!, item.effectiveAt));
     // A waiver player only takes a window effective once he has cleared.
     const clears = isWaiver(player) ? time(player.waiverClearsAt!) : -Infinity;
@@ -275,9 +273,10 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   const optionOn = (row: StreamRow, playDays: number[]): Candidate => {
     const sum = (values: Array<number | null>) => values.every(value => value !== null && Number.isFinite(value))
       ? values.reduce<number>((total, value) => total + value!, 0) : null;
+    const chances = playDays.reduce((total, day) => total + row.chances[day], 0);
     return { player: row.player, playerId: row.player.id, games: playDays.length, gameDates: playDays.map(day => dates[day]), playDays,
       points: sum(playDays.map(day => row.points[day])), score: sum(playDays.map(day => row.scores[day])),
-      starts: playDays.reduce((sum, day) => sum + row.chances[day], 0),
+      starts: chances, worth: row.player.playerClass === "goalie" ? chances : playDays.length,
       recentPointsPerGame: row.form, recentGames: row.form === null ? null : row.player.recentTotals?.games ?? null,
       ...(isWaiver(row.player) ? { waiverClearsOn: localDate(row.player.waiverClearsAt!, zone) } : {}) };
   };
@@ -298,10 +297,11 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
       if (!gain.has(value.key)) gain.set(value.key, dates.map((_, day) => capacity(day, without, value) - capacity(day, without)));
       return gain.get(value.key)!;
     };
-    const lossGames = dates.map((_, day) => capacity(day, context) - capacity(day, without));
-    const lossRows = dates.map((date, day) => drop && lossGames[day] > 0 ? baseline.assignments.find(item => item.playerId === drop.id && item.date === date) : undefined);
+    const lossSlots = dates.map((_, day) => capacity(day, context) - capacity(day, without));
+    const lossRows = dates.map((date, day) => drop && lossSlots[day] > 0 ? baseline.assignments.find(item => item.playerId === drop.id && item.date === date) : undefined);
     const lossPoints = lossRows.map(row => row ? blended(drop!, row.gameId) : 0);
-    const lossStarts = lossRows.map(row => row ? startChance(drop!, row.gameId) : 0);
+    const lossStarts = lossRows.map(row => row ? chanceOf(drop!, row.gameId) : 0);
+    const lossGames = drop?.playerClass === "goalie" ? lossStarts : lossSlots;
     const rows = streamRows(used, player => gainFor(elig(player)));
     work += rows.length * n * (n + 1) / 2;
     const windows: Window[][] = dates.map(() => []), goalieWindows: Window[][] = dates.map(() => []);
@@ -313,13 +313,13 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     }
     // Tables a leg can come from: the games ranking and, with a goalie goal, the expected-starts ranking.
     const tables = goal > 0 ? [windows, goalieWindows] : [windows];
-    const valueOf = (option: Candidate): Value => ({ games: option.games, points: option.score ?? 0, known: option.score !== null, adds: 1, starts: option.starts });
+    const valueOf = (option: Candidate): Value => ({ games: option.worth, points: option.score ?? 0, known: option.score !== null, adds: 1, starts: option.starts });
     /** A window's best option: only a player who may be dropped again unless he is held to the end, and never one a
      * retry has ruled out of legs starting in that part of the range. */
     const optionFor = (window: Window | undefined, ruledOut: RuledOut[]) => window?.ranked.find(option => (window.end === n || droppable(option.player))
       && !ruledOut.some(rule => rule.playerId === option.playerId && rule.from <= window.start && window.start < rule.until));
     type Path = { start: number; value: Value; legs: Window[]; kinds: number[] };
-    const positive = (value: Value) => value.games > 0 || goal > 0 && value.starts > 1e-9 || byPoints && value.known && value.points > 1e-9;
+    const positive = (value: Value) => value.games > START_TOLERANCE || goal > 0 && value.starts > 1e-9 || byPoints && value.known && value.points > 1e-9;
     /** The best path of legs, each valued by its window's best option on its own. */
     const solve = (ruledOut: RuledOut[]): Path | null => {
       // best[start][used]: the most from a leg effective on dates[start] onward, `used` adds already spent.
@@ -468,7 +468,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     if (byPoints && points !== null) return points;
     // More starts has the last word on an exact points tie, but only between totals with nothing missing (TJ #336).
     if (byPoints && rules.scoring.mode === "points" && !(supported(a) && supported(b))) return a.addsUsed !== b.addsUsed ? a.addsUsed < b.addsUsed : openAdds(a) > openAdds(b);
-    return a.netGames !== b.netGames ? a.netGames > b.netGames : points ?? (a.addsUsed !== b.addsUsed ? a.addsUsed < b.addsUsed : openAdds(a) > openAdds(b));
+    return Math.abs(a.netGames - b.netGames) > START_TOLERANCE ? a.netGames > b.netGames : points ?? (a.addsUsed !== b.addsUsed ? a.addsUsed < b.addsUsed : openAdds(a) > openAdds(b));
   };
   const objectiveBetter = objectiveOrder(pointsFirst);
   const meets = (chain: StreamingChain) => !chain.evaluation.goalie.risk;
@@ -484,8 +484,8 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   // (within 1e-9) with more active games; an unknown net never supports a points chain (decision 49). A full tie goes to
   // holding. Meeting a goalie minimum the roster misses stays the explicit exception.
   const winsGoal = (chain: StreamingChain) => need > 0 && meets(chain) || (pointsFirst
-    ? chain.netPoints !== null && (chain.netPoints > 1e-9 || chain.netPoints >= -1e-9 && chain.netGames > 0 && supported(chain))
-    : chain.netGames > 0);
+    ? chain.netPoints !== null && (chain.netPoints > 1e-9 || chain.netPoints >= -1e-9 && chain.netGames > START_TOLERANCE && supported(chain))
+    : chain.netGames > START_TOLERANCE);
   const seen = new Set<string>();
   const certifyAll = (proposals: SpotPlan[][]) => {
     return proposals.flatMap(spots => {
@@ -499,7 +499,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
         const shorter = goals.flatMap(goal => runSpot(empty, spots[0].drop, adds, new Set(), goal) ?? [])[0];
         if (shorter) chain = certify([shorter]);
       }
-      return chain && (chain.netGames > 0 || need > 0 && meets(chain) || pointsFirst && (pointsOf(chain) ?? 0) > 1e-9) ? [chain] : [];
+      return chain && (chain.netGames > START_TOLERANCE || need > 0 && meets(chain) || pointsFirst && (pointsOf(chain) ?? 0) > 1e-9) ? [chain] : [];
     });
   };
   const top = (chains: StreamingChain[], order: typeof objectiveBetter) => chains.reduce<StreamingChain | null>((result, chain) => !result || order(chain, result) ? chain : result, null);
@@ -538,9 +538,11 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   const rankTypes = [...new Set(activeSlots.map(slot => slot.type as string))];
   const typeBits = (player: PlanningPlayer) => rankTypes.reduce((bits, type, index) => canEligibilityOccupySlot(elig(player), type as never) ? bits | (1 << index) : bits, 0);
   const jointPlans = (): { ones: JointPlan[]; twos: JointPlan[]; complete: boolean } => {
-    // Under Most starts any start outranks any points. Best projected points counts points alone (TJ #336): a start adds
+    // Under Most starts any start outranks any points, and a goalie's game is worth his start chance (TJ #342). Best projected points counts points alone (TJ #336): a start adds
     // nothing by itself, and a player projected below zero sits.
-    const weight = (points: number | null) => pointsFirst ? points ?? 0 : 1e4 + (points ?? 0);
+    const scale = startScale(rankTypes.includes("G") && [...pool, ...days.flatMap(day => day.flexible)].some(player => player.playerClass === "goalie"));
+    const weight = (player: PlanningPlayer, gameId: string, points: number | null) => pointsFirst ? points ?? 0
+      : startWeight(player.playerClass === "goalie" ? chanceOf(player, gameId) : 1, points, scale);
     // Between equal plans the search keeps the player listed first: free agents, then better form (blueprint B04), then id.
     const ordered = [...pool].sort((a, b) => Number(isWaiver(a)) - Number(isWaiver(b)) || byForm(recent(a), recent(b)) || (a.id < b.id ? -1 : 1));
     const players = ordered.flatMap((player): JointPlayer[] => {
@@ -548,14 +550,14 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
       const points = games.map(game => game ? blended(player, game.id) : null);
       // An unknown projection can't support a points plan (decision 49).
       if (pointsFirst && games.some((game, day) => game && points[day] === null)) return [];
-      const held = games.map((game, day) => game ? weight(points[day]) : 0);
+      const held = games.map((game, day) => game ? weight(player, game.id, points[day]) : 0);
       return [{ id: player.id, types: typeBits(player), held, droppable: droppable(player),
         added: held.map((value, day) => games[day] && timing[day] && claimable(games[day]!, timing[day]!.effectiveAt) ? value : 0),
         canEnter: timing.map(item => !!item && clears <= time(item.effectiveAt)) }];
     });
     const search = createJointSearch({ pool: players, budget, expired: () => Date.now() >= deadline,
       days: days.map((day, index) => ({ slots: day.slots.map(slot => rankTypes.indexOf(slot)),
-        roster: day.flexible.map(player => ({ id: player.id, types: typeBits(player), weight: weight(blended(player, gameOn.get(`${player.teamAbbreviation}:${dates[index]}`)!.id)) })) })) });
+        roster: day.flexible.map(player => { const game = gameOn.get(`${player.teamAbbreviation}:${dates[index]}`)!; return { id: player.id, types: typeBits(player), weight: weight(player, game.id, blended(player, game.id)) }; }) })) });
     const firsts: JointDrop[] = [...Array.from({ length: Math.min(2, openSpots) }, () => ({ id: null, from: 0 })), ...drops.map(player => {
       const until = lockedUntil(player), from = timing.findIndex(item => !!item && time(item.effectiveAt) >= until);
       return { id: player.id, from: from < 0 ? Infinity : from };
@@ -653,7 +655,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     const spots = dropped.length === 1 ? single && [single] : bestSplit([[dropped[0], dropped[1]], ...(dropped[0] === dropped[1] ? [] : [[dropped[1], dropped[0]] as [PlanningPlayer | null, PlanningPlayer | null]])], 0, true);
     work = spent;
     const chain = spots && certify(spots);
-    if (chain && chain.netPoints !== null && chain.netPoints > lead.netPoints + 1e-9 && chain.netGames < lead.netGames)
+    if (chain && chain.netPoints !== null && chain.netPoints > lead.netPoints + 1e-9 && lead.netGames - chain.netGames > START_TOLERANCE)
       plan.alternatives.unshift({ ...chain, wins: ["points"] });
   }
   // Only the offered chains get the keep-him comparison, so it costs an evaluation per warned drop at most.

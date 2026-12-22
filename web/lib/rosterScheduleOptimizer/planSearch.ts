@@ -1,6 +1,7 @@
 import type { RosterPlanningExecution } from "./executionAdapter";
 import { planningDay } from "./planningDates";
 import type { StreamingChain } from "./planningTypes";
+import { START_TOLERANCE, type NetStarts } from "./startCounts";
 
 /** Blueprint B06 (TJ #322): a search stops this long after it was asked for, reads and queueing included. */
 export const PLAN_SEARCH_LIMIT_MS = 15_000;
@@ -11,7 +12,9 @@ export const EARLY_PLAN_GRACE_MS = 1_000;
 export const SEARCH_STOPPED_BEFORE_DATA = "Your schedule and projections are taking longer than 15 seconds. A first plan shows as soon as they arrive.";
 
 /** The better plan minus the plan on screen. */
-export type PlanOffer = { games: number; points: number | null; adds: number };
+export type PlanOffer = { games: number; points: number | null; adds: number;
+  /** The parts of `games` when goalies are part of either plan (TJ #342). */
+  starts?: Pick<NetStarts, "skaterGames" | "goalieStarts"> };
 export type PlanSearch = {
   /** "found": the search ended by itself. "stopped": the time limit ended it. Neither claims every plan was checked. */
   state: "searching" | "found" | "stopped";
@@ -23,7 +26,7 @@ export type PlanSearch = {
    * search ended. Null until then; a search stopped before any answer has no first time. */
   timing: { firstMs: number | null; finishedMs: number | null };
 };
-type Suggested = Pick<StreamingChain, "steps" | "netGames" | "netPoints" | "addsUsed">;
+type Suggested = Pick<StreamingChain, "steps" | "netGames" | "netPoints" | "addsUsed"> & { starts?: NetStarts };
 const suggestedOf = (execution: RosterPlanningExecution): Suggested | null => execution.result?.streaming?.chains[0] ?? null;
 const movesOf = (plan: Suggested | null) => (plan?.steps ?? []).map(step =>
   `${step.type}:${step.playerId}:${step.dropPlayerId ?? ""}:${step.reservePosition ?? ""}:${planningDay(step.effectiveAt)}`).sort().join("|");
@@ -32,8 +35,10 @@ export function planOffer(shown: RosterPlanningExecution, later: RosterPlanningE
   const before = suggestedOf(shown), after = suggestedOf(later);
   if (!after || movesOf(before) === movesOf(after)) return null;
   // Holding is worth nothing against itself.
-  const from = before ?? { netGames: 0, netPoints: 0, addsUsed: 0 };
+  const from: Omit<Suggested, "steps"> = before ?? { netGames: 0, netPoints: 0, addsUsed: 0 }, even = (value: number) => Math.abs(value) <= START_TOLERANCE ? 0 : value;
+  const part = (plan: Omit<Suggested, "steps">) => plan.starts ?? { skaterGames: plan.netGames, goalieStarts: 0 }, goalieStarts = even(part(after).goalieStarts - part(from).goalieStarts);
   const points = from.netPoints == null || after.netPoints == null ? null : after.netPoints - from.netPoints;
-  const offer = { games: after.netGames - from.netGames, points: points !== null && Math.abs(points) < 1e-9 ? 0 : points, adds: after.addsUsed - from.addsUsed };
-  return offer.games === 0 && !offer.points && offer.adds >= 0 ? null : offer;
+  const offer: PlanOffer = { games: even(after.netGames - from.netGames), points: points !== null && Math.abs(points) < 1e-9 ? 0 : points, adds: after.addsUsed - from.addsUsed,
+    ...(goalieStarts ? { starts: { skaterGames: part(after).skaterGames - part(from).skaterGames, goalieStarts } } : {}) };
+  return offer.games === 0 && !offer.starts && !offer.points && offer.adds >= 0 ? null : offer;
 }

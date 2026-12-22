@@ -3,13 +3,18 @@ import type { DayMoves, Gain, TodayMove, TodayRankings } from "lib/rosterSchedul
 import type { TodayWindow } from "lib/rosterScheduleOptimizer/todayWindow";
 import { planningDay, planningDayStart } from "lib/rosterScheduleOptimizer/planningDates";
 import { clock, dayTurnText, moment, viewerZone } from "lib/rosterScheduleOptimizer/turnTimes";
+import { startsNet } from "./planGrid";
 import styles from "./TodayMoves.module.scss";
 
 const SHOWN = 5;
 export const dayText = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 const plus = (value: number) => { const shown = Number(value.toFixed(1)); return `${shown > 0 ? "+" : ""}${shown}`; };
 /** "+3 starts, +12 pts". A day without a game is a known 0; only a missing projection reads unknown. */
-export const gainText = ({ games, points }: Gain, categories: boolean) => `${plus(games)} start${Math.abs(games) === 1 ? "" : "s"}${categories ? "" : points === null ? ", points unknown" : `, ${plus(points)} pts`}`;
+const starts = (games: number) => `${plus(games)} start${Math.abs(games) === 1 ? "" : "s"}`;
+/** Skater starts are whole; projected goalie starts keep their own label, and an unknown chance is said (TJ #342). */
+const startsText = ({ games, starts: parts }: Gain) => !parts ? starts(games) : [...(parts.skaterGames || !parts.goalieStarts && !parts.unknownPlayerIds.length ? [starts(parts.skaterGames)] : []),
+  ...(parts.goalieStarts ? [startsNet(0, { ...parts, skaterGames: 0 })] : []), ...(parts.unknownPlayerIds.length ? ["goalie start chance unknown"] : [])].join(", ");
+export const gainText = (gain: Gain, categories: boolean) => { const { points } = gain; return `${startsText(gain)}${categories ? "" : points === null ? ", points unknown" : `, ${plus(points)} pts`}`; };
 /** An instant in the viewer's zone, naming New York's 3:00 a.m. where it is that and reads differently here. */
 const when = (instant: string, zone: string) => { const text = moment(instant, zone), turn = Date.parse(instant) === Date.parse(planningDayStart(planningDay(instant)));
   return turn && clock(instant, zone) !== "3:00 AM" ? `${text} your time (3:00 a.m. ET)` : turn ? `${text} ET` : text; };

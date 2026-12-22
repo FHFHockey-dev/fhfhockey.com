@@ -97,18 +97,20 @@ describe("Today's moves", () => {
 });
 
 describe("against every single move", () => {
-  /** One night, scored here: points fields only players worth something; starts fields all it can, the best first. */
+  /** One night, scored here: points fields only players worth something; starts fields all it can, the best first. A goalie
+   * is worth his start chance, never a whole start (TJ #342). */
   const night = (list: Row[], slots: Slots, goal: Goal) => [false, true].reduce((sum, goalie) => {
-    const values = list.filter(row => !!row.goalie === goalie && (goal === "agp" || row.value > 0)).map(row => row.value).sort((a, b) => b - a).slice(0, goalie ? slots.G : slots.C);
-    return [sum[0] + values.length, sum[1] + values.reduce((total, value) => total + value, 0)];
+    const start = (row: Row) => goalie ? row.chance ?? 1 : 1;
+    const picked = list.filter(row => !!row.goalie === goalie && (goal === "agp" || row.value > 0)).sort((a, b) => goal === "agp" && start(b) - start(a) || b.value - a.value).slice(0, goalie ? slots.G : slots.C);
+    return [sum[0] + picked.reduce((total, row) => total + start(row), 0), sum[1] + picked.reduce((total, row) => total + row.value, 0)];
   }, [0, 0]);
-  it("finds the best move for tonight and for the matchup, with the right numbers, on seeded weeks", () => {
-    let seed = 343; const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x80000000; }, pick = (count: number) => Math.floor(random() * count);
+  it.each([["whole", 343], ["by chance", 342]] as const)("finds the best move for tonight and for the matchup, with the right numbers, on seeded weeks (goalie starts %s)", (kind, first) => {
+    let seed: number = first; const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x80000000; }, pick = (count: number) => Math.floor(random() * count);
     const seen = { tonight: 0, matchup: 0, differ: 0 };
     for (let round = 0; round < 120; round++) {
-      const nights = (most: number) => [0, 1, 2, 3, 4, 5, 6].filter(() => pick(7) < most), slots = { C: 2, G: 1 };
+      const nights = (most: number) => [0, 1, 2, 3, 4, 5, 6].filter(() => pick(7) < most), slots = { C: 2, G: 1 }, chance = () => kind === "whole" ? {} : { chance: (1 + pick(19)) / 20 };
       const list: Row[] = [{ id: "ka", on: [0, ...nights(3).filter(day => day)], value: 3 + pick(5), own: true, keep: true }, { id: "da", on: nights(4), value: 1 + pick(4), own: true }, { id: "db", on: nights(4), value: 1 + pick(4), own: true },
-        { id: "ga", on: nights(3), value: pick(8) - 4 || 1, own: true, goalie: true }, ...["fa", "fb", "fc", "fd"].map(id => ({ id, on: nights(1 + pick(5)), value: 1 + pick(9) })), { id: "gb", on: nights(4), value: pick(9) - 4 || 1, goalie: true }];
+        { id: "ga", on: nights(3), value: pick(8) - 4 || 1, own: true, goalie: true, ...chance() }, ...["fa", "fb", "fc", "fd"].map(id => ({ id, on: nights(1 + pick(5)), value: 1 + pick(9) })), { id: "gb", on: nights(4), value: pick(9) - 4 || 1, goalie: true, ...chance() }, ...(kind === "whole" ? [] : [{ id: "gc", on: nights(5), value: pick(9) - 4 || 1, goalie: true, ...chance() }])];
       const own = list.filter(row => row.own), days = [0, 1, 2, 3, 4, 5, 6], open = round % 4 === 0;
       for (const goal of goals) {
         const totals = (roster: Row[]) => { const each = days.map(day => night(roster.filter(row => row.on.includes(day)), slots, goal)); return { day: each[0], matchup: each.reduce((sum, one) => [sum[0] + one[0], sum[1] + one[1]], [0, 0]) }; };
