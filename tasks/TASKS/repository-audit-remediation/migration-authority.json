@@ -2244,6 +2244,16 @@
     },
     {
       "order": 224,
+      "path": "supabase/migrations/20261222160000_x_timeline_watchdog_one_hour_rule.sql",
+      "sha256": "e46b0b2c3d553fe16b6b3eaaadec26189bc952ce11e279292fec7296da344b62",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "X poller intake alert (TJ #370, Dec 22): one alert per outage episode. Opens after 60 minutes without a successful read, closes once every monitored account was read in the last 30 minutes, one email each way. Replaces only public.x_timeline_watchdog(text). Apply only with TJ's yes through INSTALL-FORM.sql (sha256 45b6104bcda3f439641a451dfecc80c16af55b90157a3807fedc3bcfa8361bfa), which refuses unless the live definition md5 is 7c0af15aa6f548e088490d4ef357b73f and this version number is unused, writes the history row and test-runs the function; never db push. Rollback: ROLLBACK-FORM.sql, or supabase/tests/x_timeline_watchdog_one_hour_rule_rollback.sql, with its own yes. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations version 20261222160000 (x_timeline_watchdog_one_hour_rule); applied 2026-12-22 about 16:48Z with TJ's approval (#381) by INSTALL-FORM.sql (sha256 45b6104bcda3f439641a451dfecc80c16af55b90157a3807fedc3bcfa8361bfa; sent bytes equal to the file), one statement, 0 retries. READBACK.sql 2026-12-22T16:48:49Z: state installed (definition md5 76895123ceffccab0525992594655b67), 1 history row, 198 in total, no EXECUTE for anon or authenticated. Receipts: ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/x-alert-applied-20261222/ (sent text) and chef/thu-batch-20261209/TJ-APPROVAL.md #381 (readback). Verified first on local PostgreSQL 15.1 and 15.19."
+    },
+    {
+      "order": 225,
       "path": "supabase/migrations/20261223100000_cron_report_watchdog.sql",
       "sha256": "37ab783a74b831e70b8e9ae7bc6a59dd651f04a135a72579e8f033b2bdfce049",
       "sourceStatus": "source-authorized",
