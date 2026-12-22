@@ -1,7 +1,7 @@
 import { currentRsoUsePolicy, resolveRsoTargetUse } from "../player-forecasts/rsoUsePolicy";
 import { resolvePlanningContributions } from "../player-forecasts/planningContributions";
 import { candidatePlanMetrics, type CandidatePlanOptions } from "./candidatePlanMetrics";
-import { forecastAllows, planRoster, sanitizeForecastInputs } from "./planning";
+import { forecastAllows, planRoster, sanitizeForecastInputs, withPreparedEvaluations } from "./planning";
 import { capacityPlanningSnapshot, currentPlanningTime, currentPrivatePlanningDeadline, forecastInputExpiry, planningMonotonicNow, withCurrentPlanningRead, type CurrentPlanningOptions, type CurrentPlanningReadSession } from "./currentPlanningRead";
 import { healthyReserves } from "./healthyReserves";
 import { planningDay, planningDayEnd } from "./planningDates";
@@ -53,7 +53,7 @@ export async function executeRosterPlanning(snapshot: PlanningSnapshot, intent: 
     const privateLapsesFirst = deadline !== null && deadline === privateDeadline && !publicDeadlines.some(value => value <= deadline);
     // A what-if over an entered schedule isn't tied to the clock; every other plan ends at the next lock or day turn.
     const boundary = options.manualScheduleOnly ? null : planBoundaryAfter(input);
-    const evaluate = (current: PlanningSnapshot) => {
+    const evaluate = (current: PlanningSnapshot) => withPreparedEvaluations(() => {
       const resolved = resolvePlanningContributions(sanitizeForecastInputs(current), { consumer: "rso", usePolicy: policy });
       const displaySnapshot = { ...resolved, forecasts: resolved.forecasts.map(row => {
         const numeric = Object.keys(row.stats).some(key => ["assignment", "totals", "comparison"]
@@ -67,7 +67,7 @@ export async function executeRosterPlanning(snapshot: PlanningSnapshot, intent: 
       }) };
       return { result: planRoster(current, intent), metrics: candidatePlanMetrics(current, intent, candidateOptions), displaySnapshot,
         healthyReserves: healthyReserves(current, intent) };
-    };
+    });
     let evaluated = evaluate({ ...input, players, evidence });
     const publishedMonotonic = planningMonotonicNow(), publishedServer = currentPlanningTime();
     let remaining = deadline === null ? null : deadline - publishedServer;

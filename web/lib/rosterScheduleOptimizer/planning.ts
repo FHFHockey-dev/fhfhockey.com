@@ -728,6 +728,21 @@ function refineOutcomeLineup(
     : snapshot.rules.scoring.categories.flatMap(category => [category.numerator ?? category.key, ...(category.denominator ? [category.denominator] : [])]));
   const categoryCoverageTarget = categoryGoalieCoverageTarget(snapshot, intent);
   const invalid = { value: -Infinity, coverage: -Infinity, capacity: -Infinity, categories: null as Array<number | null> | null };
+  // What one player-game adds to each needed stat, read once; null when its projection can't support a lineup choice.
+  const playValues = new Map<Play, Array<[string, number]> | null>();
+  const valuesOf = (play: Play, forecast: GameForecast) => {
+    let values = playValues.get(play);
+    if (values !== undefined) return values;
+    values = [];
+    for (const key of needed) {
+      if (!applies(key, play.player.playerClass, applicability)) continue;
+      const value = assignmentStats(forecast)[key];
+      if (!forecastAllows(forecast, key, "assignment") || !finite(value)) { values = null; break; }
+      values.push([key, value]);
+    }
+    playValues.set(play, values);
+    return values;
+  };
   const score = (rows: PlanningAssignment[]) => {
     const stats: StatLine = { ...snapshot.realized };
     const goalieStats: StatLine = realizedGoalieStats(snapshot.realized);
@@ -740,10 +755,9 @@ function refineOutcomeLineup(
       // A skater without a full projection adds the same nothing to every goalie choice compared here.
       if (points && play?.player.playerClass === "skater" && playValue(play, snapshot, null, applicability) === null) continue;
       if (!play || play.player.eligibilityVerified !== true || !forecast || forecast.conditioning !== "unconditional") return invalid;
-      for (const key of needed) {
-        if (!applies(key, play.player.playerClass, applicability)) continue;
-        const value = assignmentStats(forecast)[key];
-        if (!forecastAllows(forecast, key, "assignment") || !finite(value)) return invalid;
+      const values = valuesOf(play, forecast);
+      if (!values) return invalid;
+      for (const [key, value] of values) {
         stats[key] = (stats[key] ?? 0)! + value;
         if (play.player.playerClass === "goalie") goalieStats[key] = (goalieStats[key] ?? 0)! + value;
       }
@@ -782,7 +796,13 @@ function refineOutcomeLineup(
     const relation = categoryRelation(a.categories, b.categories, snapshot.rules.scoring.categories);
     return relation === "better" ? 1 : relation === "worse" ? -1 : 0;
   };
-  const key = (rows: PlanningAssignment[]) => rows.map(row => `${row.date}:${row.slotId}:${row.playerId}`).sort().join("|");
+  // Neighbouring lineups share all but one or two rows, so each row's text is built once.
+  const rowKeys = new Map<PlanningAssignment, string>();
+  const rowKey = (row: PlanningAssignment) => {
+    if (!rowKeys.has(row)) rowKeys.set(row, `${row.date}:${row.slotId}:${row.playerId}`);
+    return rowKeys.get(row)!;
+  };
+  const key = (rows: PlanningAssignment[]) => rows.map(rowKey).sort().join("|");
   // A lock can reserve a slot even when its player or its date has no remaining games.
   const weeklyLocks = snapshot.rules.lineupMode === "weekly" ? snapshot.lockedAssignments.map(lock => ({
     ...lock, window: lineupPeriodAtDate(lock.date, snapshot.rules.lineupPeriods, snapshot.context.timeZone)?.id,
@@ -825,7 +845,7 @@ function refineOutcomeLineup(
   const seen = new Set([key(seed)]);
   let best = seed, bestScore = score(seed), frontier = [seed], evaluated = 1;
   for (let depth = 0; depth < 3 && evaluated < 100; depth++) {
-    const next: Array<{ rows: PlanningAssignment[]; value: ReturnType<typeof score> }> = [];
+    const next: Array<{ rows: PlanningAssignment[]; value: ReturnType<typeof score>; identity: string }> = [];
     for (const rows of frontier) {
       if (evaluated >= 100) break;
       for (const candidate of neighbors(rows)) {
@@ -835,14 +855,14 @@ function refineOutcomeLineup(
         const value = score(candidate);
         evaluated++;
         if (compare(value, bestScore) > 0) { best = candidate; bestScore = value; }
-        if (Number.isFinite(value.value)) next.push({ rows: candidate, value });
+        if (Number.isFinite(value.value)) next.push({ rows: candidate, value, identity });
         if (evaluated >= 100) break;
       }
     }
     if (!next.length) break;
     if (points) next.sort((a, b) => compare(b.value, a.value));
     const retained = points ? next : next.filter(candidate => !next.some(other => compare(other.value, candidate.value) > 0))
-      .sort((a, b) => key(a.rows).localeCompare(key(b.rows)));
+      .sort((a, b) => a.identity.localeCompare(b.identity));
     frontier = retained.slice(0, 6).map(item => item.rows);
   }
   if (seen.size > 1) limitations.add(points
@@ -866,7 +886,27 @@ export function scheduleAdmissionProblem(snapshot: PlanningSnapshot): string | n
   const iso = (value: number) => new Date(value).toISOString();
   return `Schedule evidence observed ${iso(observed)} expired ${iso(observed + SCHEDULE_WITNESS_TTL_MS)}; planning time is ${iso(planning)}. Reload the schedule; a forecast refresh does not renew it.`;
 }
-function prepareEvaluation(snapshot: PlanningSnapshot, playerIds?: ReadonlySet<string>) {
+type PreparedEvaluation = { snapshot: PlanningSnapshot; players: Map<string, PlanningPlayer>; forecasts: Map<string, GameForecast>;
+  applicability: Applicability; games: PlanningGame[] };
+let preparedEvaluations: WeakMap<PlanningSnapshot, Map<string, PreparedEvaluation>> | null = null;
+/** Every plan evaluated inside one synchronous `run` shares its snapshot's admitted forecasts, instead of admitting the whole
+ * catalog again for each trial lineup. The scope ends with `run`, so nothing outlives its read's authority; the caller
+ * still checks the read's expiry before it publishes. */
+export function withPreparedEvaluations<T>(run: () => T): T {
+  if (preparedEvaluations) return run();
+  preparedEvaluations = new WeakMap();
+  try { return run(); } finally { preparedEvaluations = null; }
+}
+function prepareEvaluation(snapshot: PlanningSnapshot, playerIds?: ReadonlySet<string>): PreparedEvaluation {
+  if (!preparedEvaluations || scenarioUse) return prepareEvaluationInputs(snapshot, playerIds);
+  // Only rebuilt baseline rates depend on which players were asked for; without them one admission serves every plan.
+  const perPlayer = !!snapshot.baselineSources?.length || snapshot.forecasts.some(row => row.contributions);
+  const key = perPlayer && playerIds ? [...playerIds].sort().join("|") : "", rows = preparedEvaluations.get(snapshot) ?? new Map<string, PreparedEvaluation>();
+  preparedEvaluations.set(snapshot, rows);
+  if (!rows.has(key)) rows.set(key, prepareEvaluationInputs(snapshot, playerIds));
+  return rows.get(key)!;
+}
+function prepareEvaluationInputs(snapshot: PlanningSnapshot, playerIds?: ReadonlySet<string>): PreparedEvaluation {
   // Scenario rows never reach the native contribution resolver or its serving policy.
   snapshot = scenarioUse ? sanitizeForecastInputs(snapshot) : resolvePlanningContributions(sanitizeForecastInputs(snapshot), { consumer: "rso", playerIds, usePolicy: currentRsoUsePolicy() });
   const players = new Map(snapshot.players.map(player => [player.id, player]));
@@ -1713,6 +1753,9 @@ export function candidateAcquisitionSteps(snapshot: PlanningSnapshot, intent: Pl
 const BEAM_RESERVE = 2, DISTINCT_DROP_SLOTS = 2;
 /** Synchronous and serializable; terminate the owning Worker to cancel a running search. */
 export function planRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: PlanningSearchOptions = {}): PlanningResult {
+  return withPreparedEvaluations(() => searchRoster(snapshot, intent, options));
+}
+function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: PlanningSearchOptions): PlanningResult {
   const start = Date.now();
   snapshot = sanitizeForecastInputs(snapshot);
   const sourceSnapshot = snapshot;
