@@ -2919,3 +2919,16 @@ test("the Plan grid shows a full 14-slot lineup without scrolling", async ({ pag
       const bottom = Math.min(innerHeight, box.getBoundingClientRect().bottom); return [...table.querySelectorAll("tr")].filter(row => row.getBoundingClientRect().bottom > bottom + 1).length; }), `rows cut off at ${width}x${height}`).toBe(0);
   }
 });
+
+test("choosing a plan says so on phones and tablets, even with no other notice showing", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const plan = await openPlanGrid(page, [["Riley Rock", "NJD", "C", true, [1, 3, 5], 4], ["Hollis Hold", "BUF", "C", true, [], 0, true], ["Finley First", "TOR", "C", false, [0, 2, 6], 2]], { C: 1, BN: 1 }, 1);
+  const message = page.getByText("Streaming plan selected. Confirm roster changes with your provider.");
+  await plan.getByRole("button", { name: "Use this streaming plan" }).click();
+  for (const width of [390, 768, 1100]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(message).toBeVisible();
+    const box = (await message.boundingBox())!;
+    expect(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 844, `on screen at ${width}px`).toBe(true);
+  }
+});

@@ -673,8 +673,10 @@ details.alternative .candidateRow button { width: auto; }
   .navContext .refreshButton[aria-busy="true"] .refreshIcon { animation: none; }
 }
 @media (max-width: 1100px) {
-  // The status row gets its own line here; with nothing to show it would be a blank band under the bar.
-  .navStatus:not(:has(.statusRail > :not([hidden], .toastSlot))) { display: none; }
+  // The status row gets its own line here; with nothing to show it would be a blank band under the bar. Its toasts still show:
+  // display: none would take "Streaming plan selected" away with it.
+  .navStatus:not(:has(.statusRail > :not([hidden], .toastSlot))) { position: absolute; width: 0; min-width: 0; height: 0; visibility: hidden; }
+  .navStatus .toastSlot { visibility: visible; }
   .toastSlot { left: v.$space-md; right: v.$space-md; bottom: calc(84px + var(--toast-row, 0) * 52px); max-width: none; }
 }
 @media (max-width: 640px) {
