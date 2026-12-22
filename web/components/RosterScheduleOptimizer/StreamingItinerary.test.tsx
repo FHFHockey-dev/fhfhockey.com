@@ -119,7 +119,7 @@ describe("StreamingItinerary against holding", () => {
     expect(shown({ ...open, steps: [step], legs: [{ ...open.legs[0], step, dropPlayerId: "" }] }).disabled).toBe(false);
     const minimum = { goalieMinimum: { required: 3, baseline: 2, met: false, cover: true } };
     expect(shown(chain(0, -2, "outcome", { evaluation: { objective: "outcome", goalie: { risk: false, projected: 3 } } }), minimum).disabled).toBe(false);
-    expect(screen.getByText("It covers your goalie minimum, but projects 2 fewer points than holding your roster.")).toBeTruthy();
+    expect(screen.getByText("It is projected to cover your goalie minimum, but projects 2 fewer points than holding your roster.")).toBeTruthy();
     expect(shown(chain(0, -2, "outcome", { evaluation: { objective: "outcome", goalie: { risk: true, projected: 2 } } }), minimum).disabled).toBe(true);
   });
 });
@@ -320,5 +320,20 @@ describe("StreamingItinerary partial nets", () => {
     show([row([])], { partialText: () => "Partial: without goalie losses" }); expect(screen.getByText("Partial: without goalie losses.")).toBeTruthy();
     for (const [item, extra] of [[row([]), {}], [row(["storm"], null), {}]] as const) { show([item], extra); expect(screen.queryByText(/artial/)).toBeNull(); }
     show([row(["storm"])], { pointsLeague: false }); expect(screen.queryByText(/^Partial:/)).toBeNull();
+  });
+});
+
+/** TJ #334: credited, confirmed and projected goalie games stay apart, and a projection never says the minimum is met. */
+describe("StreamingItinerary goalie minimum", () => {
+  afterEach(cleanup);
+  const line = (minimum: object, goalie: object, extra = {}) => { cleanup(); const row = { spots: 1, legs: [], steps: [], evaluation: { goalie: { risk: false, projected: 3.4, ...goalie } }, netGames: 1, netPoints: 1, addsUsed: 1, addsAvailable: 2 };
+    render(<StreamingItinerary {...props} plan={{ chains: [row], alternatives: [], limitations: [], recommended: 1, goalieMinimum: { required: 3, baseline: 2.1, met: true, cover: true, counts: "appearances", countsInferred: true, credited: 1, confirmed: 1, creditedMeets: false, ...minimum } } as any} {...extra} />); return screen.getByLabelText("Goalie minimum").textContent; };
+  it("names what the league counts, labels an inferred rule, and keeps the three numbers apart", () => {
+    expect(line({}, { credited: 1, confirmed: 1 })).toBe("Goalie minimum: 3 appearances (RSO's reading of your league; check League rules) · 1 credited, 1 confirmed · projected 2.1 with no moves, 3.4 with this plan · projected to meet it");
+    expect(line({}, { credited: 1 }, { goalieRuleConfirmed: true })).toContain("Goalie minimum: 3 appearances · 1 credited");
+    expect(line({ counts: "starts", countsInferred: false, credited: null, confirmed: 0 }, { credited: null, risk: true })).toBe("Goalie minimum: 3 starts · credited not known · projected 2.1 with no moves, 3.4 with this plan · projected to miss it");
+  });
+  it("says met only from credited games", () => {
+    expect(line({}, { credited: 3, minimumSatisfied: true })).toMatch(/· met$/); expect(line({ creditedMeets: true }, {})).toMatch(/· met$/); expect(line({}, { credited: 2 })).not.toMatch(/· met$/);
   });
 });

@@ -74,12 +74,12 @@ describe("Streaming itinerary", () => {
     const missesChain: StreamingChain = { ...chain, netGames: 4, netPoints: 7.04, evaluation: goalie(2, true) };
     render(<StreamingItinerary {...props} plan={{ ...plan, chains: [meetsChain, missesChain], goalieMinimum: { required: 3, baseline: 2, met: false, cover: true } }} onSelect={vi.fn()} />);
     const group = screen.getByRole("group", { name: "Stream spots" });
-    expect(within(group).getAllByRole("button").map(button => button.textContent)).toEqual(["One spot · +3 AGP · meets G min · suggested", "One spot · +4 AGP · misses G min"]);
-    expect(screen.getByLabelText("Goalie minimum").textContent).toBe("Goalie starts 2/3 → 3.2/3 with this plan · meets the minimum");
-    expect(screen.getByText("Meeting it costs 1 AGP versus the one-spot plan (+4 AGP), which misses it.")).toBeTruthy();
+    expect(within(group).getAllByRole("button").map(button => button.textContent)).toEqual(["One spot · +3 AGP · projected to meet G min · suggested", "One spot · +4 AGP · projected to miss G min"]);
+    expect(screen.getByLabelText("Goalie minimum").textContent).toBe("Goalie minimum: 3 starts · 1 credited · projected 2 with no moves, 3.2 with this plan · projected to meet it");
+    expect(screen.getByText("Meeting it costs 1 AGP versus the one-spot plan (+4 AGP), which is projected to miss it.")).toBeTruthy();
     fireEvent.click(within(group).getByRole("button", { name: /\+4 AGP/ }));
-    expect(screen.getByLabelText("Goalie minimum").textContent).toBe("Goalie starts 2/3 → 2/3 with this plan · misses the minimum");
-    expect(screen.getByText("The one-spot plan (+3 AGP) meets it instead.")).toBeTruthy();
+    expect(screen.getByLabelText("Goalie minimum").textContent).toBe("Goalie minimum: 3 starts · 1 credited · projected 2 with no moves, 2 with this plan · projected to miss it");
+    expect(screen.getByText("The one-spot plan (+3 AGP) is projected to meet it instead.")).toBeTruthy();
   });
 
   it("labels a waiver claim with its clearance day and that it may fail", () => {
@@ -99,8 +99,8 @@ describe("Streaming itinerary", () => {
   it("marks an accepted goalie risk without a tradeoff note", () => {
     const evaluation = { goalie: { projected: 2, risk: true, credited: 1, confirmed: 0, required: 3 } } as PlanEvaluation;
     render(<StreamingItinerary {...props} plan={{ ...plan, chains: [{ ...chain, evaluation }], goalieMinimum: { required: 3, baseline: 2, met: false, cover: false } }} onSelect={vi.fn()} />);
-    expect(screen.getByLabelText("Goalie minimum").textContent).toBe("Goalie starts 2/3 → 2/3 with this plan · misses the minimum (risk accepted)");
-    expect(screen.queryByText(/Meeting it costs|meets it instead/)).toBeNull();
+    expect(screen.getByLabelText("Goalie minimum").textContent).toBe("Goalie minimum: 3 starts · 1 credited · projected 2 with no moves, 2 with this plan · projected to miss it (risk accepted)");
+    expect(screen.queryByText(/Meeting it costs|meet it instead/)).toBeNull();
   });
 
   it("offers the one-spot chain beside a suggested two-spot split and explains a blocked select", () => {
