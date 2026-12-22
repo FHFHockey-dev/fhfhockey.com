@@ -2014,6 +2014,16 @@
     },
     {
       "order": 201,
+      "path": "supabase/migrations/20261211120001_x_timeline_watchdog_recovery.sql",
+      "sha256": "e3de8d597533f73a9a631ed39fa9eeb54bbce32e8810f55da3170efb0392a13e",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "unknown",
+      "migrationClass": "feature",
+      "rolloutGate": "ALREADY APPLIED BY HAND; NEVER RE-RUN. Source custody for the live x-timeline-poll watchdog. Besides replacing public.x_timeline_watchdog and x_timeline_watchdog_label, the file locks public.x_timeline_alert_state and folds open alert rows, so a second run changes alert data. The bytes are the applied ones; only the file name differs: it was applied as 20261211120000, a number that belongs to player_alias_review_cron. Before 20261221020000 (neutral skips) is applied, one read-only digest check must match. A ledger row for 20261211120001 is a separate approval and no schema change. Never db push.",
+      "stateEvidence": "No production ledger row, so the state stays unknown under this file's policy although the SQL is live. Applied once by hand 2026-12-11 at 12:07:15Z with TJ's approval; the sent text's sha256 was e3de8d59..., equal to this file, and the 12:07:16Z readback matched both function definitions. The ledger read of 2026-12-21 20:04Z shows no 20261211120000 row. Expected md5 of pg_get_functiondef (trailing whitespace trimmed): x_timeline_watchdog 7c0af15aa6f548e088490d4ef357b73f, x_timeline_watchdog_label 943fee4c83d07de8d7089de4f47d003b. Whether the live bodies still match has not been read since 2026-12-11."
+    },
+    {
+      "order": 202,
       "path": "supabase/migrations/20261212000000_current_canonical_organization_sync.sql",
       "sha256": "f5b582d80fca9c16089f8a19b36b5e8b2ab7f0ddac2da54c551b6c2e3df978a2",
       "sourceStatus": "source-authorized",
@@ -2023,7 +2033,7 @@
       "stateEvidence": "Production schema_migrations version 20261212000000 (current_canonical_organization_sync); applied 2026-12-22 about 15:10Z by Chef with TJ's yes (#375), sent once with the guarded form APPLY.sql (sha256 e92f66b0; sent bytes equal to the file), one transaction with its exact-version ledger row. Readback 1 ok: function body and grants as reviewed, one ledger row, 0 players changed. Nothing calls it until CURRENT_CANONICAL_ROSTER_SYNC_ENABLED is true. Receipt: ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/roster-sync-applied-20261222/. Before that: written Dec 8 offline, amended Dec 22 (was sha256 22eafaac) and rehearsed on throwaway PostgreSQL 15.1 and 15.19 clusters with the baseline DDL, the real alias guard, a non-superuser owner, production's Dec 9 player counts and FORGE's real roster-context check, with an independent review: ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/roster-sync/v2/REPORT.md."
     },
     {
-      "order": 202,
+      "order": 203,
       "path": "supabase/migrations/20261212090000_rankings_k1_input_check_rules.sql",
       "sha256": "4b53259ad687f510342905942d21c90575f0802a8a8c8fa6126c18ab9bcdf5e2",
       "sourceStatus": "source-authorized",
@@ -2033,7 +2043,7 @@
       "stateEvidence": "Reverted (pending again): Production ledger row 20261212090000 deleted 2026-12-11T14:04:00Z by K1's A-R7 form A-R7-RETIRE-REBASELINE.sql (sha256 88c3ffa5..., one top-level DO sent by TJ's psql (-X -v ON_ERROR_STOP=1 -f; DO, exit 0), 0 retries, TJ's own approval), which ran followup-v6/rollback-v6.sql and rebaseline/rollback-k1-rebaseline.sql and deleted ledger rows 20261212090000 and 20261207090000. Verification read 2026-12-11T14:05:00Z: MIG-VERIFY-AR7.sql RETIRED by check_ar7_verify.py (exit 0). Earlier: Production schema_migrations version 20261212090000 (rankings_k1_input_check_rules); applied 2026-12-10T16:31:31Z by the K1 apply form APPLY-V6.sql (sha256 e2a30bb4..., K1 prestage followup-v6, built from RK-prime 384858513), one top-level DO statement sent by TJ's psql (-X -v ON_ERROR_STOP=1 -f; DO, exit 0), lock_timeout 5 s, 0 retries, with TJ's own approval for this step. The form refused unless the version was absent and recorded (version, name) in the same transaction. Verification read 2026-12-10T16:32:03Z: MIG-VERIFY-V6.sql (sha256 33bd3bd7...) VERIFIED by check_v6_verify.py (exit 0): l Receipt /Users/tim/fhfh-release-evidence-20261204/chef/k1-ar7-20261211/verdict.txt."
     },
     {
-      "order": 203,
+      "order": 204,
       "path": "supabase/migrations/20261212120000_sustainability_capture_prior_season_baselines.sql",
       "sha256": "e04ab9232e75fcc1f30f2b72665b7508599b65890fe3e5cfc2b5af3ed394c57e",
       "sourceStatus": "source-authorized",
@@ -2043,7 +2053,7 @@
       "stateEvidence": "Production schema_migrations version 20261212120000 (sustainability_capture_prior_season_baselines); applied by the guarded form apply-prod-s71.sql (7fd2487b; sent bytes = the file minus its final newline) as one transaction with its exact-version ledger row (apply result saved 2026-12-09T13:01:18Z); read back 2026-12-09T13:01:27Z with readback-after-apply-readonly.sql (body b481c7f5..., ACL/secdef/search_path unchanged, ledger 1, statement sha e04ab923...). Receipt: /Users/tim/fhfh-release-evidence-20261204/chef/p6-dayd-20261209/S71-READBACK-RESULT.json. Offline evidence: ~/fhfh-release-evidence-20261204/sustainability/p6r/s71/ and tasks/artifacts/sustainability-p6-s71-regression/."
     },
     {
-      "order": 204,
+      "order": 205,
       "path": "supabase/migrations/20261212130000_sustainability_capture_statement_timeout.sql",
       "sha256": "5dbdef11917eeac483a8a7e23cc13e5a5c125dd9441efe1b22b9d54e4ce4ba20",
       "sourceStatus": "source-authorized",
@@ -2053,7 +2063,7 @@
       "stateEvidence": "Production schema_migrations version 20261212130000 (sustainability_capture_statement_timeout); applied by the guarded form apply-prod-bprime.sql (d39f6842; sent bytes equal to the file) as one transaction with its exact-version ledger row at ~2026-12-09T18:37Z (receipt /Users/tim/fhfh-release-evidence-20261204/chef/p6-bprime-20261209/APPLY-RESULT.json, sha256 2265a5f8...); read back 2026-12-09T18:37:22Z with readback-bprime-readonly.sql (c36482ea): body b481c7f5..., config [search_path=pg_catalog, statement_timeout=30s], ACL/secdef/owner unchanged, ledger 1, statement sha 5dbdef11... (receipt /Users/tim/fhfh-release-evidence-20261204/chef/p6-bprime-20261209/READBACK-RESULT.json, sha256 d8b899e1...). Offline evidence: ~/fhfh-release-evidence-20261204/sustainability/p6r/s85-bprime/ (rehearse-bprime-out.json PG15/17 12/12; postgrest-capture-pg15.json and -pg17.json through PostgREST 12.0.2)."
     },
     {
-      "order": 205,
+      "order": 206,
       "path": "supabase/migrations/20261212140000_rankings_publish_pair_statement_timeout.sql",
       "sha256": "768bb790f5863f7a85f4a8c47b873c799ef0a4a49e85e3258d6785c8f66410b7",
       "sourceStatus": "source-authorized",
@@ -2063,7 +2073,7 @@
       "stateEvidence": "Production schema_migrations version 20261212140000 (rankings_publish_pair_statement_timeout); applied 2026-12-10T16:32:34Z by the K1 apply form APPLY-B2PP.sql (sha256 55320739..., K1 prestage k70/b2pp), one transaction in one execute_sql call, lock_timeout 5 s, 0 retries, with TJ's own approval for this step. The form refused unless the version was absent and recorded (version, name) in the same transaction. Verification read 2026-12-10T16:32:44Z: READBACK-B2PP.sql (sha256 e68f340b...) VERIFIED by check_b2pp.py (exit 0, APPLIED): body cc750a34, config {search_path=\"\",statement_timeout=60s}, SECURITY INVOKER, ledger 1 with this file's sha256; reviewed sha256 768bb790... equals this row. Receipt /Users/tim/fhfh-release-evidence-20261204/chef/k1-reread-20261210/3.14-B2PP.VERDICT.md."
     },
     {
-      "order": 206,
+      "order": 207,
       "path": "supabase/migrations/20261212150000_rankings_readiness_statement_timeout.sql",
       "sha256": "60bcfbdb42cf24ad123ff2c428c7ef3ab6983ef6766f3efa574fa35b7512f3ae",
       "sourceStatus": "source-authorized",
@@ -2073,7 +2083,7 @@
       "stateEvidence": "Production schema_migrations version 20261212150000 (rankings_readiness_statement_timeout); applied 2026-12-11T14:26:00Z by the K1 apply form APPLY-RDY60.sql (sha256 2c1586d3..., K1 prestage k113, built from k70/b2pp's builder), one transaction in one execute_sql call, lock_timeout 5 s, 0 retries, with TJ's own approval for this step. The form refused unless the version was absent and recorded (version, name) in the same transaction. Verification read 2026-12-11T14:26:00Z: READBACK-RDY60.sql (sha256 75215aa3...) VERIFIED by the readback row: body 366ead5c, config {search_path=\"\",TimeZone=UTC,statement_timeout=60s}, def_md5 c26b5553, ledger 1 with this file's sha256 60bcfbdb; reviewed sha256 60bcfbdb... equals this row. Receipt /Users/tim/fhfh-release-evidence-20261204/chef/k1-rdy60-20261211/readback.result.json."
     },
     {
-      "order": 207,
+      "order": 208,
       "path": "supabase/migrations/20261213120000_feature_switches.sql",
       "sha256": "56b016c324c4b51638ea0076d5d24209b553bf159410874464e4f35e6ec97f6b",
       "sourceStatus": "source-authorized",
@@ -2083,7 +2093,7 @@
       "stateEvidence": "Not in the Production ledger: Production ledger read 2026-12-21T20:04:12Z (one read-only catalog statement, TJ #305; ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/fx-preflight/PREFLIGHT.result.json): its eight highest versions run 20261214120000, 20261212150000, 20261212140000 and lower, with no 20261213120000 between the first two. TJ approval #126 (Dec 13) also shipped the code with this file named as an unapplied migration, and no approval or receipt to apply it was found. The read covers the ledger only: whether the table exists without a ledger row was not checked."
     },
     {
-      "order": 208,
+      "order": 209,
       "path": "supabase/migrations/20261220200000_x_timeline_coverage_state.sql",
       "sha256": "47988ca1cb0d08bba9bfb1f6e889f1f25fee15669a8b25dfda74f668e1f8bb34",
       "sourceStatus": "source-authorized",
@@ -2093,7 +2103,7 @@
       "stateEvidence": "Production schema_migrations version 20261220200000 (x_timeline_coverage_state); applied 2026-12-22 about 14:03Z with TJ's approval by APPLY-FORM.sql, one statement in one execute_sql call, 0 retries. READBACK.sql once at 14:03:23Z: state installed, 7 objects, 1 ledger row, ledger source sha256 47988ca1..., definitions and privileges ok. Receipt: ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/fx-preflight/applied-20261222/. Verified first on local PostgreSQL 15.1, 15.19 and 17.11."
     },
     {
-      "order": 209,
+      "order": 210,
       "path": "supabase/migrations/20261222100000_rolling_catchup_change_capture.sql",
       "sha256": "102c980ef7a6924d84006bf850c8d194fb2bca184f2fe122a9b74c8b0627c910",
       "sourceStatus": "source-authorized",
@@ -2103,7 +2113,7 @@
       "stateEvidence": "Not applied anywhere hosted: written offline Dec 21-22 (job278-build, sealed commit c04b430c1). Production ledger read 2026-12-21T20:04:12Z (one read-only catalog statement, TJ #305; ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/fx-preflight/PREFLIGHT.result.json): its eight highest versions run 20261214120000, 20261212150000, 20261212140000 and lower, with neither catch-up version."
     },
     {
-      "order": 210,
+      "order": 211,
       "path": "supabase/migrations/20261222110000_rolling_catchup_queue.sql",
       "sha256": "c95e8410b5602fa0e5115c81f389824e23a5bd0d3f671755d7c40dd76db75f5e",
       "sourceStatus": "source-authorized",
@@ -2113,7 +2123,7 @@
       "stateEvidence": "Not applied anywhere hosted: written offline Dec 21-22 (job278-build, sealed commit c04b430c1). Production ledger read 2026-12-21T20:04:12Z (one read-only catalog statement, TJ #305; ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/fx-preflight/PREFLIGHT.result.json): its eight highest versions run 20261214120000, 20261212150000, 20261212140000 and lower, with neither catch-up version."
     },
     {
-      "order": 211,
+      "order": 212,
       "path": "supabase/migrations/20261223100000_cron_report_watchdog.sql",
       "sha256": "37ab783a74b831e70b8e9ae7bc6a59dd651f04a135a72579e8f033b2bdfce049",
       "sourceStatus": "source-authorized",
