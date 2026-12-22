@@ -1,0 +1,15 @@
+@use "styles/vars" as v;
+@use "scale" as s;
+
+.offer { display: flex; flex-direction: column; flex-shrink: 0; gap: v.$space-xs; padding: v.$space-xs-plus v.$space-sm; border: v.$border-subtle; border-left: 4px solid v.$warning-color; border-radius: v.$radius-xs s.$radius-small s.$radius-small v.$radius-xs; background: v.$draft-surface; color: s.$ink; font-size: s.$text-sm; line-height: 1.4; }
+.offer p, .offer h2, .offer ul { margin: 0; }
+.offer h2 { color: s.$ink-strong; font: s.$weight-bold s.$text-md v.$font-family-primary; }
+.offer ul { display: flex; flex-direction: column; gap: v.$space-xxs; padding-left: v.$space-md; }
+.offer fieldset { margin: 0; padding: 0; border: 0; }
+.offer legend { padding: 0; }
+.offer label { display: flex; align-items: center; gap: v.$space-xs-plus; min-height: 28px; }
+.offer > div { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs v.$space-sm; }
+.offer .quiet { border-color: transparent; background: transparent; color: s.$ink-muted; }
+.muted, .offer small { color: s.$ink-muted; font-size: s.$text-xs; }
+@media (min-width: 1101px) { .offer:not([role="group"]) { flex-direction: row; align-items: center; justify-content: space-between; } }
+@media (max-width: 640px) { .offer button { min-height: v.$touch-target-min; } }

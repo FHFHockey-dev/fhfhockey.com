@@ -1,7 +1,10 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => ({ user: null, isLoading: false }) }));
-vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession: async () => ({ data: { session: null } }) } } }));
+const auth = vi.hoisted(() => ({ user: null as { id: string } | null, isLoading: false }));
+vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => auth }));
+// Every table read answers empty: a signed-in manager here has no saved account, league or preference.
+vi.mock("lib/supabase/client", () => { const empty: unknown = new Proxy({}, { get: (_, key) => key === "then" ? (done: (value: unknown) => void) => done({ data: null, error: null }) : () => empty });
+  return { default: { from: () => empty, auth: { getSession: async () => ({ data: { session: null } }) } } }; });
 vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async original => ({ ...await original<typeof import("./canonicalSchedule")>(),
   useCanonicalSchedule: () => ({ games: [], teams: [], complete: false, error: "Offline calendar fixture" }) }));
 import RosterScheduleOptimizer from "./RosterScheduleOptimizer";
@@ -15,7 +18,7 @@ const players = [["1", "Kept Center", "NJD"], ["2", "Other Center", "LAK"]].map(
 const games = ["NJD", "LAK"].map(team => ({ id: `${team}23`, date: "2026-12-23", startsAt: "2026-12-24T00:00:00Z", teamAbbreviation: team, opponent: "NYR", home: true, status: "scheduled" as const, scheduleRevision: `s-${team}` }));
 const stored = () => JSON.parse(localStorage.getItem(ANONYMOUS_WORKSPACE_KEY)!) as PlanningWorkspace;
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 120)); });
-function save() {
+function save(change: (saved: PlanningWorkspace) => void = () => undefined, principal: string | null = null) {
   const saved = defaultWorkspace(new Date("2026-12-16T15:00:00Z"));
   saved.context = { ...saved.context, leagueId: "league", teamId: "team", startDate: "2026-12-14", endDate: "2026-12-20", timeZone: "America/New_York" };
   saved.roster = players.map(player => ({ playerId: player.id, position: "active" })); saved.manualPlayers = players;
@@ -23,7 +26,7 @@ function save() {
     periods: [{ id: "matchup", start: "2026-12-14T08:00:00Z", end: "2026-12-28T08:00:00Z", remaining: 2, source: "manager" }] };
   saved.realized = { GOALS: 9 }; saved.opponent = { roster: [], realized: { GOALS: 7 }, remaining: null };
   saved.lockedAssignments = [{ date: "2026-12-20", playerId: "former", slotId: "C#1", source: "manager" }];
-  writeWorkspace(localStorage, saved); return saved;
+  change(saved); writeWorkspace(localStorage, saved, [], principal); return saved;
 }
 function open(instant: string) {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(instant)); vi.stubGlobal("Worker", undefined);
@@ -39,7 +42,7 @@ function open(instant: string) {
   return render(<RosterScheduleOptimizer />);
 }
 const activeGames = () => screen.getAllByText("Active games")[0].closest("article")!.querySelector("strong")!.textContent;
-afterEach(() => { cleanup(); localStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); auth.user = null; vi.restoreAllMocks(); localStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("a manual two-week matchup through the second Monday (TJ #333)", () => {
   it("keeps its score, opponent, add limit and Sunday's lock on the page at 3:00 a.m., and that lock no longer limits the plan", async () => {
@@ -58,5 +61,49 @@ describe("a manual two-week matchup through the second Monday (TJ #333)", () => 
     expect(stored().realized).toEqual({ GOALS: 9 }); cleanup();
     open("2026-12-28T08:00:00Z"); await settle();
     expect(stored()).toMatchObject({ context: { startDate: "2026-12-28", endDate: "2027-01-03" }, realized: {}, opponent: null, lockedAssignments: [] });
+  });
+});
+
+describe("\"This matchup continues\", when RSO can't tell (TJ #340)", () => {
+  const weekly = (saved: PlanningWorkspace) => { saved.rules.periods = [{ id: "week", start: "2026-12-14T08:00:00Z", end: "2026-12-21T08:00:00Z", remaining: 1, source: "manager" }]; saved.rules.goalieMinimum = { ...saved.rules.goalieMinimum, credited: 2 }; };
+  const MONDAY = "2026-12-21T08:00:00Z", offer = () => screen.queryByRole("button", { name: "This matchup continues" }), press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const panel = () => screen.getByRole("group", { name: "Bring back last week's matchup?" });
+  const start = async (instant = MONDAY) => { open(instant); await settle(); };
+  const again = async (instant = MONDAY) => { cleanup(); await start(instant); };
+
+  it("asks, lists exactly what comes back, and restores it only after the second step; the question survives a reload", async () => {
+    const saved = save(weekly); await start("2026-12-21T07:59:59Z"); expect(offer()).toBeNull(); expect(stored().realized).toEqual({ GOALS: 9 });
+    await again(); expect(stored()).toMatchObject({ context: { startDate: "2026-12-21" }, realized: {}, opponent: null }); expect(offer()).not.toBeNull();
+    await again(); press("This matchup continues");
+    expect(panel().textContent).toContain("Your totals so far: Goals 9"); expect(panel().textContent).toContain("Opponent: Goals 7"); expect(panel().textContent).toContain("Goalie starts credited: 2");
+    expect(panel().textContent).toContain("1 lineup lock from last week, as history only"); expect(panel().textContent).toMatch(/Not brought back: last week's moves and waiver budget, and Adds left\. .*could be a weekly limit or one for the whole matchup/);
+    expect(stored().realized).toEqual({}); press("Cancel"); expect(stored().realized).toEqual({});
+    press("This matchup continues"); const confirm = screen.getByRole("button", { name: "Bring it back" }); fireEvent.click(confirm); fireEvent.click(confirm); await settle();
+    const whole = { context: { startDate: "2026-12-14", endDate: "2026-12-27" }, realized: { GOALS: 9 }, opponent: saved.opponent, lockedAssignments: saved.lockedAssignments, rules: { periods: [], goalieMinimum: { credited: 2 } } };
+    expect(stored()).toMatchObject(whole); expect(offer()).toBeNull();
+    await again("2026-12-23T17:00:00Z"); expect(stored()).toMatchObject(whole); expect(offer()).toBeNull();
+    await again("2026-12-28T08:00:00Z"); expect(stored()).toMatchObject({ realized: {}, opponent: null }); expect(offer()).toBeNull();
+  });
+  it("undoes it in one step, also after a reload, and asks again", async () => {
+    save(weekly); await start(); press("This matchup continues"); press("Bring it back"); await settle();
+    press("Undo"); await settle(); expect(stored()).toMatchObject({ context: { startDate: "2026-12-21", endDate: "2026-12-27" }, realized: {}, opponent: null }); expect(offer()).not.toBeNull();
+    press("This matchup continues"); press("Bring it back"); await again(); press("Undo"); await settle(); expect(stored().realized).toEqual({}); expect(offer()).not.toBeNull();
+  });
+  it("makes the manager choose where this week already holds a value", async () => {
+    save(weekly); await start(); cleanup(); writeWorkspace(localStorage, { ...stored(), realized: { GOALS: 1 } }); await again(); press("This matchup continues");
+    const confirm = screen.getByRole("button", { name: "Bring it back" }) as HTMLButtonElement; expect(confirm.disabled).toBe(true);
+    fireEvent.click(within(panel()).getByRole("radio", { name: "This week: Goals 1" })); expect(confirm.disabled).toBe(false); fireEvent.click(confirm); await settle();
+    expect(stored()).toMatchObject({ realized: { GOALS: 1 }, opponent: { realized: { GOALS: 7 } } });
+  });
+  it("stays dismissed", async () => { save(weekly); await start(); press("No, it ended"); expect(offer()).toBeNull(); await again(); expect(offer()).toBeNull(); });
+  it("clears nothing and says so when the week can't be stored", async () => {
+    const saved = save(weekly); vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); }); await start();
+    expect(screen.getByText(/RSO couldn't store last week's matchup on this device, so it stayed on Dec 14–Dec 20 and cleared nothing/)).toBeTruthy();
+    expect(stored()).toMatchObject({ context: { startDate: "2026-12-14" }, realized: saved.realized }); expect(offer()).toBeNull();
+  });
+  it("never offers one account's matchup to another, and offers none after a missed week", async () => {
+    save(weekly, "owner"); auth.user = { id: "owner" }; await start(); expect(offer()).not.toBeNull();
+    auth.user = { id: "someone-else" }; await again(); expect(offer()).toBeNull(); auth.user = null; await again(); expect(offer()).toBeNull();
+    localStorage.clear(); save(weekly); await again("2026-12-29T17:00:00Z"); expect(offer()).toBeNull();
   });
 });

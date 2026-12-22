@@ -48,6 +48,8 @@ import HealthyReserveAlert from "./HealthyReserveAlert";
 import { openStartingSlots } from "lib/rosterScheduleOptimizer/lineupUtilization";
 import Lvrp from "./Lvrp";
 import PlanSearchStatus from "./PlanSearchStatus";
+import MatchupContinues from "./MatchupContinues";
+import { continueMatchup, dismissMatchupTurn, holdsMatchup, keepMatchupBeforeTurn, markMatchupContinued, matchupBeforeContinuing, matchupToContinue, reopenMatchupTurn, type MatchupChoice, type MatchupPart } from "lib/rosterScheduleOptimizer/matchupTurn";
 import StreamingItinerary, { firstDayDrops } from "./StreamingItinerary";
 import InfoTooltip from "./InfoTooltip";
 import SetupSteps, { type SetupStep } from "./SetupSteps";
@@ -206,6 +208,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   // Set when the page opens a saved workspace; the first render after hydration moves it to the current week (TJ #171).
   const openOnCurrentWeek = useRef(false);
   const [clearedWeek, setClearedWeek] = useState<string | null>(null);
+  // Changes when the question about last week's matchup is asked or answered; the answer itself is stored (matchupTurn).
+  const [matchupTurn, setMatchupTurn] = useState(0);
   const [hydrated, setHydrated] = useState(!!manualScenario);
   const [benchDaysOpen, setBenchDaysOpen] = useState(false);
   // The principal whose local slot holds `workspace` (null: the anonymous manual slot); set with it.
@@ -524,11 +528,21 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     return next;
   }), [readOnlySaved, manualScenario]);
   const editIntent = useCallback((change: (intent: PlanIntent) => PlanIntent) => edit((current) => ({ ...current, intent: { ...change(current.intent), revision: current.intent.revision + 1 } })), [edit]);
+  const continuedMatchup = useMemo(() => hydrated && !manualScenario && workspace.context.provider === "manual" && matchupBeforeContinuing(window.localStorage, workspace.context, loadedScope ?? null) !== null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the stored answer changes only with these
+    [hydrated, manualScenario, workspaceContextKey(workspace.context), loadedScope, matchupTurn]);
   const undo = () => {
     if (readOnlySaved) return;
     history.current = history.current.filter(entry => workspaceContextKey(entry.context) === workspaceContextKey(workspace.context));
     const previous = history.current.pop();
-    if (!previous) return;
+    if (!previous) {
+      // The step before a continued matchup is this week as it was, with the question open again.
+      const before = continuedMatchup && matchupBeforeContinuing(window.localStorage, workspace.context, loadedScope ?? null);
+      if (!before) return;
+      reopenMatchupTurn(window.localStorage, before.context, loadedScope ?? null); setMatchupTurn(value => value + 1);
+      history.current = readWorkspaceHistory(window.localStorage, before, loadedScope ?? null); dateRangeOrigin.current = "current"; setWorkspace(before);
+      return;
+    }
     setWorkspace(current => {
       const keys = ["provider", "seasonId", "leagueId", "teamId", "startDate", "endDate", "timeZone"] as const;
       const sameContext = keys.every(key => previous.context[key] === current.context[key]);
@@ -573,7 +587,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const localFeedback = actionFeedback?.key === accountKey && actionFeedback.userId === user?.id
     && (actionFeedback.intentRevision === undefined || actionFeedback.intentRevision === workspace.intent.revision) ? actionFeedback.text : null;
   const actionRun = useToastRun(localFeedback ? actionFeedback : null);
-  const undoUnavailable = readOnlySaved ? "Saved inputs are read-only." : !history.current.some(entry => workspaceContextKey(entry.context) === accountKey) ? "No edits to undo." : null;
+  const undoUnavailable = readOnlySaved ? "Saved inputs are read-only." : !continuedMatchup && !history.current.some(entry => workspaceContextKey(entry.context) === accountKey) ? "No edits to undo." : null;
   useEffect(() => { accountSaveRequest.current = null; setAccountSave(null); return () => { accountSaveRequest.current = null; }; }, [accountKey, user?.id]);
   useEffect(() => { setSelectedPlayer(null); setQuery(""); setCandidateSearch(""); }, [accountKey, user?.id]);
   useEffect(() => {
@@ -1120,9 +1134,27 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     openOnCurrentWeek.current = false;
     if (readOnlySaved || planHeld) return;
     // TJ #181: say once what was left behind; the saved week itself stays stored under its own dates.
-    setClearedWeek(clearedWeekNotice(workspaceRef.current, moveToPlanningRange(workspaceRef.current, currentRange)));
+    const before = workspaceRef.current, after = moveToPlanningRange(before, currentRange);
+    // TJ #340: nothing about a matchup is cleared until its copy has been read back. Without one, RSO stays on that week.
+    if (!manualScenario && holdsMatchup(before) && !keepMatchupBeforeTurn(window.localStorage, before, after, loadedScopeRef.current ?? null, history.current)) {
+      setClearedWeek(`RSO couldn't store last week's matchup on this device, so it stayed on ${shortDate(before.context.startDate)}–${shortDate(before.context.endDate)} and cleared nothing. Free up browser storage, then reload.`);
+      return;
+    }
+    setMatchupTurn(value => value + 1);
+    setClearedWeek(clearedWeekNotice(before, after));
     edit(current => moveToPlanningRange(current, currentRange), "current");
   }, [hydrated, readOnlySaved, planHeld, currentRange, edit]);
+  const lastMatchup = useMemo(() => hydrated && !manualScenario && !readOnlySaved && !planHeld ? matchupToContinue(window.localStorage, workspace, currentRange, loadedScope ?? null) : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- it reads the stored week, bound to this account, league and week
+    [hydrated, manualScenario, readOnlySaved, planHeld, accountKey, loadedScope, matchupTurn, currentRange.startDate, currentRange.endDate]);
+  const bringBackMatchup = (choices: Partial<Record<MatchupPart, MatchupChoice>>) => {
+    const current = workspaceRef.current, scope = loadedScopeRef.current ?? null, whole = lastMatchup && continueMatchup(current, lastMatchup, choices);
+    if (!whole || preservationRef.current.phase !== "idle") return;
+    // Undo reads this week back from storage, so it must be there first.
+    const failed = writeWorkspace(window.localStorage, current, history.current, scope);
+    if (failed !== null || !markMatchupContinued(window.localStorage, lastMatchup.context, scope)) { setClearedWeek("RSO couldn't store this week on this device, so nothing was brought back. Free up browser storage, then try again."); return; }
+    history.current = []; dateRangeOrigin.current = "current"; setClearedWeek(null); setMatchupTurn(value => value + 1); setWorkspace(whole);
+  };
   const rangeCrossed = workspace.context.startDate > workspace.context.endDate;
   const rangeTooLong = Date.parse(workspace.context.endDate) - Date.parse(workspace.context.startDate) > 366 * 86_400_000;
   const matchupWeeks = data?.matchupWeeks ?? [];
@@ -1752,6 +1784,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     </header>
     {/* Upper band (TJ 2026-12-19): Planner Setup tabs beside the Top 5 team schedules, about half each. Inactive tab
         panels stay mounted and hidden, so ids, deep links, uncontrolled inputs and the Filters portal survive a tab switch. */}
+    {lastMatchup && <MatchupContinues last={lastMatchup} current={workspace} onContinue={bringBackMatchup}
+      onDismiss={() => { dismissMatchupTurn(window.localStorage, workspace.context, loadedScope ?? null); setMatchupTurn(value => value + 1); }} />}
     <div className={styles.upperBand}>
       <section className={styles.plannerSetup} aria-labelledby="rso-planner-setup-title" data-open={setupExpanded} hidden={desktop && !setupExpanded}>
         <h2 id="rso-planner-setup-title" className={styles.bandLabel}><button type="button" className={styles.bandToggle} aria-expanded={setupExpanded} aria-controls="rso-setup-body" onClick={() => setSetupExpanded(value => !value)}>
