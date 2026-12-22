@@ -1433,7 +1433,10 @@ for (const width of [1440, 390]) test(`the roster names the chosen plan's drop, 
   await page.getByRole("button", { name: "Plan", exact: true }).first().click();
   const plan = page.getByRole("region", { name: "Suggested plan" });
   const picker = plan.getByRole("combobox", { name: "Plan" });
-  await picker.selectOption({ label: (await picker.locator("option").allTextContents()).find(text => text.includes("drop Weak Holder"))! });
+  // Wait for the option itself: the list empties for a moment while the first plan is computed.
+  const alternative = picker.locator("option").filter({ hasText: "drop Weak Holder" });
+  await expect(alternative).toHaveCount(1);
+  await picker.selectOption(await alternative.getAttribute("value"));
   await plan.getByRole("button", { name: "Use this streaming plan" }).click();
   await openRoster();
   await expect(line).toHaveText("Selected drop Weak Holder");

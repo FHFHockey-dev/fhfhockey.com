@@ -87,7 +87,7 @@ function goalieStatus(minimum: StreamingGoalieMinimumDetail, chain: StreamingCha
  * `confirm` contains the relevant input questions beside the disabled reason. */
 const REVIEW_RULES = "Review Acquisitions.";
 
-export default function StreamingItinerary({ check, dropFacts, plan, dates, from, through, today, nameOf, teamOf, selectDisabled, confirm, onSelect, onReviewRules, defaultOpen = true, title = "Streaming plan", collapsible = true, noAddLimit = false, grid, timeZone = "America/New_York", chosen, pointsLeague = true, addPeriodAt, goalieRuleConfirmed = false, partialText = ids => partialNetText(ids, nameOf) }: {
+export default function StreamingItinerary({ check, dropFacts, plan, dates, from, through, today, nameOf, teamOf, selectDisabled, confirm, onSelect, onReviewRules, defaultOpen = true, title = "Streaming plan", collapsible = true, noAddLimit = false, grid, timeZone = "America/New_York", chosen, pointsLeague = true, addPeriodAt, goalieRuleConfirmed = false, suggestedAsked = 0, partialText = ids => partialNetText(ids, nameOf) }: {
   plan: StreamingPlanWithAlternatives | undefined; dates: string[]; from?: string; through?: string; today: string; nameOf: (id: string) => string;
   teamOf: (id: string) => string | null; selectDisabled: string | null; confirm?: ReactNode; onSelect: (steps: PlanStep[]) => void;
   /** The evaluator's verdict on a whole edited plan (TJ #308), from the inputs this plan was computed from. Run only after
@@ -101,6 +101,8 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   addPeriodAt?: (instant: string) => { id: string; limit: number | null } | null;
   /** False in a category league, which has no fantasy points to compare. */
   pointsLeague?: boolean;
+  /** Goes up each time the manager asks for the better plan the search found: the suggestion opens, over a chosen plan too. */
+  suggestedAsked?: number;
   /** The manager confirmed what RSO inferred the goalie minimum counts. */
   goalieRuleConfirmed?: boolean;
   /** What a points net leaves out, in words; null when it is complete (TJ #331). */
@@ -120,7 +122,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   /** False in the Plan tab (TJ 2026-12-06): the plan is the tab's content, so it is always shown and never toggles. */
   collapsible?: boolean;
 }) {
-  const [choice, setChoice] = useState<{ key: string; chain: number; overrides: Record<number, string> }>({ key: "", chain: 0, overrides: {} });
+  const [choice, setChoice] = useState<{ key: string; chain: number; overrides: Record<number, string>; asked: number; legs: StreamingLeg[] | null }>({ key: "", chain: 0, overrides: {}, asked: 0, legs: null });
   const [open, setOpen] = useState(defaultOpen);
   const [details, setDetails] = useState(false);
   const bodyId = useId();
@@ -131,7 +133,13 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   const key = chains.map(chain => chain.steps.map(step => step.id).join("|")).join("/");
   const moves = (steps: PlanStep[]) => steps.map(step => `${step.type}:${step.playerId}:${step.dropPlayerId ?? ""}:${planningDay(step.effectiveAt)}`).sort().join("|");
   const chosenIndex = chosen?.length ? chains.findIndex(option => moves(option.steps) === moves(chosen)) : -1;
-  const state = choice.key === key ? choice : { key, chain: Math.max(0, chosenIndex), overrides: {} };
+  // The search can replace the plans while one is on screen. A plan the manager picked stays on screen while it is still
+  // offered, so "Use" never selects another; asking for the better plan opens the suggestion.
+  const legKey = (leg: StreamingLeg) => `${leg.playerId}:${leg.dropPlayerId}:${leg.startDate}`, sameLegs = (option: StreamingChain) => choice.legs?.length === option.legs.length && choice.legs.every(leg => option.legs.some(other => legKey(other) === legKey(leg)));
+  const kept = choice.asked === suggestedAsked && choice.key !== key && choice.legs ? chains.findIndex(sameLegs) : -1;
+  const state = choice.asked !== suggestedAsked ? { key, chain: 0, overrides: {}, asked: suggestedAsked, legs: null } : choice.key === key ? choice
+    : kept >= 0 ? { ...choice, key, chain: kept, overrides: Object.fromEntries(Object.entries(choice.overrides).map(([index, id]) => [chains[kept].legs.findIndex(leg => legKey(leg) === legKey(choice.legs![Number(index)])), id])) }
+      : { key, chain: Math.max(0, chosenIndex), overrides: {}, asked: suggestedAsked, legs: null };
   const chain = chains[state.chain], swaps = JSON.stringify(state.overrides);
   const swapped = chain && Object.entries(state.overrides).some(([index, id]) => chain.legs[Number(index)].playerId !== id)
     ? streamingChainSteps(chain, state.overrides) : null;
@@ -197,7 +205,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   const partialNote = partial && <p className={styles.note}>{partial}.</p>;
   const spots = [...new Set(chain.legs.map(leg => leg.spot))];
   const describe = (id: string) => `${nameOf(id)}${teamOf(id) ? ` (${teamOf(id)})` : ""}`;
-  const update = (patch: Partial<typeof state>) => setChoice({ ...state, ...patch });
+  const update = (patch: Partial<Pick<typeof choice, "chain" | "overrides">>) => { const next = { ...state, ...patch }; setChoice({ ...next, legs: chains[next.chain].legs }); };
   const goalie = plan.goalieMinimum ? goalieStatus(plan.goalieMinimum, chain, plan.chains, goalieRuleConfirmed) : null;
   // A chain for the other goal may lose to holding on this one: visible, never usable (TJ #308). A goalie minimum the
   // manager chose to cover, and only this chain meets, is the one stated exception.
@@ -272,7 +280,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   const use = <>
     {blocked && <div className={styles.gate}><small id="rso-streaming-reason" role="status">{blocked}</small>{selectDisabled && confirm}</div>}
     <button className={styles.use} disabled={Boolean(blocked)} aria-describedby={blocked ? "rso-streaming-reason" : undefined}
-      onClick={() => onSelect(swapped ?? chain.steps)}>Use this streaming plan</button>
+      onClick={() => { update({}); onSelect(swapped ?? chain.steps); }}>Use this streaming plan</button>
   </>;
   if (grid) {
     const streamers: PlanGrid["streamers"] = new Map(), byDay = new Map<string, PlanMove[]>();

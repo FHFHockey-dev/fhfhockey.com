@@ -47,7 +47,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`offers a
   if (width < 1101) await page.getByRole("navigation", { name: "Workspace views" }).getByRole("button", { name: /Week|Lineup|Itinerary/ }).first().click();
   await expect(week.getByText("Still searching.")).toBeVisible({ timeout: 60_000 });
   await openPlan();
-  await expect(suggested.getByText(/Pickup (One|Two)/).first()).toBeVisible();
+  await expect(suggested.getByRole("button", { name: /Pickup (One|Two)/ }).first()).toBeVisible();
   await shot(page, `early-${width}`);
   const early = await suggested.innerText();
   await expect(week.getByText(/Better plan found:/)).toBeVisible({ timeout: 20_000 });
@@ -56,7 +56,7 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`offers a
   expect(await suggested.innerText()).toBe(early);
   await shot(page, `offer-${width}`);
   await week.getByRole("button", { name: "Show better plan" }).click();
-  await expect(suggested.getByText("Pickup One").first()).toBeVisible(); await expect(suggested.getByText("Pickup Two").first()).toBeVisible();
+  await expect(suggested.getByRole("button", { name: /Pickup One/ }).first()).toBeVisible(); await expect(suggested.getByRole("button", { name: /Pickup Two/ }).first()).toBeVisible();
   await expect(week.getByRole("button", { name: "Show better plan" })).toHaveCount(0);
   await shot(page, `taken-${width}`);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
@@ -77,7 +77,7 @@ test("a chosen early plan survives a better one arriving", async ({ page }) => {
   expect(before).toMatch(/ADD Pickup (One|Two)/);
   await shot(page, "chosen-offer-1440");
   await week.getByRole("button", { name: "Show better plan" }).click();
-  await expect(suggested.getByText("Pickup Two").first()).toBeVisible();
+  await expect(suggested.getByRole("button", { name: /Pickup Two/ }).first()).toBeVisible();
   const moves = (text: string) => text.match(/(ADD|DROP) [^·\n]+/g);
   expect(moves(await chosen())).toEqual(moves(before));
 });
@@ -98,11 +98,11 @@ test("a slow read still shows a first plan when it lands, and searching again us
   // The read lands at 18 seconds: its first plan appears by itself, marked as not fully searched.
   await expect(week.getByText(/^Search stopped at 15 seconds, before every better plan was checked/)).toBeVisible({ timeout: 10_000 });
   await openPlan();
-  await expect(suggested.getByText(/Pickup (One|Two)/).first()).toBeVisible();
+  await expect(suggested.getByRole("button", { name: /Pickup (One|Two)/ }).first()).toBeVisible();
   await shot(page, "late-first-plan-1440");
   await week.getByRole("button", { name: "Search again" }).click();
-  await expect(suggested.getByText("Pickup Two").first()).toBeVisible({ timeout: 10_000 });
-  await expect(suggested.getByText("Pickup One").first()).toBeVisible();
+  await expect(suggested.getByRole("button", { name: /Pickup Two/ }).first()).toBeVisible({ timeout: 10_000 });
+  await expect(suggested.getByRole("button", { name: /Pickup One/ }).first()).toBeVisible();
   await expect(week.getByRole("button", { name: "Search again" })).toHaveCount(0);
   expect(reads()).toBe(1);
 });

@@ -337,3 +337,25 @@ describe("StreamingItinerary goalie minimum", () => {
     expect(line({}, { credited: 3, minimumSatisfied: true })).toMatch(/· met$/); expect(line({ creditedMeets: true }, {})).toMatch(/· met$/); expect(line({}, { credited: 2 })).not.toMatch(/· met$/);
   });
 });
+
+/** The search can replace the plans while one is on screen; what the manager picked, and what "Use" selects, must not change. */
+describe("StreamingItinerary keeps the plan the manager is looking at", () => {
+  afterEach(cleanup);
+  const plan = (playerId: string, dropPlayerId: string) => { const step = { id: `add-${playerId}`, type: "add", playerId, dropPlayerId, at: "2026-11-09T12:00:00Z", effectiveAt: "2026-11-09T12:00:00Z", conditional: false, dependsOn: [] };
+    return { spots: 1, legs: [{ spot: 0, step, actionDate: "2026-11-09", startDate: "2026-11-09", endDate: "2026-11-09", playerId, dropPlayerId, games: 1, gameDates: ["2026-11-09"], points: 3, options: [] }], steps: [step], evaluation: { goalie: { risk: false } }, netGames: 2, netPoints: 4, addsUsed: 1, addsAvailable: 2 }; };
+  const [first, second, third] = [plan("one", "x"), plan("two", "y"), plan("three", "z")], onSelect = vi.fn();
+  const element = (chains: object[], extra = {}) => <StreamingItinerary {...props} onSelect={onSelect} plan={{ chains, alternatives: [], limitations: [], recommended: 1 } as any} {...extra} />;
+  const used = () => { onSelect.mockClear(); fireEvent.click(screen.getByRole("button", { name: "Use this streaming plan" })); return onSelect.mock.calls[0][0][0].playerId; };
+  const pick = (index: number) => fireEvent.click(within(screen.getByRole("group", { name: "Stream spots" })).getAllByRole("button")[index]);
+  it("keeps the picked plan when the finished search adds or reorders plans, and falls back to the suggestion only when it is gone", () => {
+    const view = render(element([first, second])); pick(1); expect(used()).toBe("two");
+    view.rerender(element([third, first, second])); expect(used()).toBe("two");
+    view.rerender(element([], { plan: undefined })); view.rerender(element([first, second])); expect(used()).toBe("two"); // recomputing
+    view.rerender(element([third, first])); expect(used()).toBe("three");
+  });
+  it("shows the better plan once the manager asks for it, also over a chosen or picked one", () => {
+    const chosen = { chosen: second.steps }, view = render(element([first, second], chosen)); expect(used()).toBe("two");
+    view.rerender(element([third, second], { ...chosen, suggestedAsked: 1 })); expect(used()).toBe("three");
+    view.rerender(element([first, second, third], { chosen: third.steps, suggestedAsked: 1 })); expect(used()).toBe("three");
+  });
+});
