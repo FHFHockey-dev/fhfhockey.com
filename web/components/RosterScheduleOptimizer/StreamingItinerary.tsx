@@ -27,7 +27,12 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 export const STREAMING_PLAN_OPEN_KEY = "fhfh:rso:streaming-plan-open:v1";
 
 const meets = (chain: StreamingChain) => !chain.evaluation.goalie.risk;
-export const firstDrops = (chain: StreamingChain) => chain.legs.filter(leg => !leg.step.dependsOn.length).flatMap(leg => leg.dropPlayerId || []);
+const firstDrops = (chain: StreamingChain) => chain.legs.filter(leg => !leg.step.dependsOn.length).flatMap(leg => leg.dropPlayerId || []);
+/** Roster players the chain drops on its first day with a drop, in the order the plan lists them. */
+export const firstDayDrops = (chain: StreamingChain | undefined) => {
+  const legs = chain?.legs.filter(leg => !leg.step.dependsOn.length && leg.dropPlayerId) ?? [], day = legs.map(leg => leg.startDate).sort()[0];
+  return legs.filter(leg => leg.startDate === day).sort((a, b) => a.spot - b.spot).map(leg => leg.dropPlayerId);
+};
 /** The goal(s) an alternative is the best different-drop chain for (VORP S4). */
 const winsOf = (chain: StreamingChain) => (chain as Partial<StreamingAlternative>).wins ?? [];
 const goalsOf = (chain: StreamingChain) => winsOf(chain).map(goal => goal === "games" ? "most starts" : "best points").join(", ");

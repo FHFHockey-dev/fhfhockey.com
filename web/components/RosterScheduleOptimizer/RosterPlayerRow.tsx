@@ -9,13 +9,15 @@ import Image from "next/image";
 import { getLocalTeamLogoPath, fallbackTeamLogo } from "lib/images";
 
 export default function RosterPlayerRow({ player, entry, contribution, nameOf, slot, dropMarked, manual,
-  select, toggleDrop, position, remove, children, dropCandidate = false, unprojected = false, unprojectedReason, injuredWeek, dropFacts }: {
+  select, toggleDrop, position, remove, children, dropCandidate = false, weakestDrop = true, unprojected = false, unprojectedReason, injuredWeek, dropFacts }: {
   player: PlanningPlayer; entry: RosterEntry; contribution?: PlayerContribution; nameOf: (id: string) => string;
   /** His Drop box (TJ 2026-12-06): ticked players are the only ones the planner may drop; with none ticked it picks. */
   slot?: string; dropMarked: boolean; manual: boolean; select: () => void; toggleDrop: () => void;
   position: (value: RosterEntry["position"]) => void; remove: () => void; children?: ReactNode;
-  /** The weakest droppable player in the no-move lineup. */
+  /** The drop this page names: the suggested plan's, the manager's own, or else the weakest droppable player. */
   dropCandidate?: boolean;
+  /** He is the weakest droppable player in the no-move lineup. */
+  weakestDrop?: boolean;
   /** Droppable, but with no projection: ranked last and never the suggested drop. */
   unprojected?: boolean;
   /** Why his projection is unknown, when known. */
@@ -36,7 +38,7 @@ export default function RosterPlayerRow({ player, entry, contribution, nameOf, s
       <Image src={getLocalTeamLogoPath(player.teamAbbreviation)} alt="" width={24} height={24} onError={event => { event.currentTarget.src = fallbackTeamLogo; }} />
       {/* Name on the first line; team, positions and the DROP / projection / reserve chips on the second, so a
           truncated name never hides a chip. The ownership caution is a marker whose text is its tooltip. */}
-      <span><span>{player.name}{injury && <Image className={styles.injuryIcon} src="/pictures/injured.png" alt={injury} title={injury} width={12} height={12} />}</span><small className={styles.playerMeta}><span>{player.teamAbbreviation ?? "—"} · {player.eligiblePositions.join("/") || "Positions unknown"}</span><span className={styles.playerChips}>{dropCandidate && <em className={styles.dropChip} title={`Weakest droppable player this week${dropFacts ? ` · ${dropFacts.detail}` : ""}`}>DROP</em>}{dropFacts?.ownership && <span className={styles.ownershipNote} title={dropFacts.detail}>{dropFacts.ownership.replace(/ owned$/, "")}<span className={styles.ownedWord}> owned</span></span>}{cautionText && <span className={styles.dropCaution} data-caution={caution!.level} title={cautionText}><span aria-hidden="true">{caution!.level === "high_demand" ? "!" : "?"}</span><span className={styles.scheduleSrOnly}>{cautionText}</span></span>}{kind === "out" && <em className={styles.injuredChip} data-injury="out" title={injuredText!}>OUT<span className={styles.scheduleSrOnly}>. {injuredText}</span></em>}{kind === "caution" && <em className={styles.injuredChip} data-injury="caution" title={`${player.injury!.label}: still counted. Check his status before games.`}>{player.injury!.status}</em>}{unprojected && (() => { // Plain in production (TJ 2026-12-06); the planner's blocker detail is for development only.
+      <span><span>{player.name}{injury && <Image className={styles.injuryIcon} src="/pictures/injured.png" alt={injury} title={injury} width={12} height={12} />}</span><small className={styles.playerMeta}><span>{player.teamAbbreviation ?? "—"} · {player.eligiblePositions.join("/") || "Positions unknown"}</span><span className={styles.playerChips}>{dropCandidate && <em className={styles.dropChip} title={[weakestDrop && "Weakest droppable player this week", dropFacts?.detail].filter(Boolean).join(" · ")}>DROP</em>}{dropFacts?.ownership && <span className={styles.ownershipNote} title={dropFacts.detail}>{dropFacts.ownership.replace(/ owned$/, "")}<span className={styles.ownedWord}> owned</span></span>}{cautionText && <span className={styles.dropCaution} data-caution={caution!.level} title={cautionText}><span aria-hidden="true">{caution!.level === "high_demand" ? "!" : "?"}</span><span className={styles.scheduleSrOnly}>{cautionText}</span></span>}{kind === "out" && <em className={styles.injuredChip} data-injury="out" title={injuredText!}>OUT<span className={styles.scheduleSrOnly}>. {injuredText}</span></em>}{kind === "caution" && <em className={styles.injuredChip} data-injury="caution" title={`${player.injury!.label}: still counted. Check his status before games.`}>{player.injury!.status}</em>}{unprojected && (() => { // Plain in production (TJ 2026-12-06); the planner's blocker detail is for development only.
           const why = process.env.NODE_ENV !== "production" && unprojectedReason ? `${unprojectedReason[0].toUpperCase()}${unprojectedReason.slice(1)}; not ranked as a drop`
             : "No projection this week, so he isn't suggested as a drop";
         // Short on screen so it fits beside team · position (TJ 2026-12-06); the tooltip and screen readers get the reason.

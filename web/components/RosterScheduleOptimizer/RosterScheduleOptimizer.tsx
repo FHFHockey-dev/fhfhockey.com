@@ -2,7 +2,7 @@ import Link from "next/link";
 import { forecastFreshnessNote } from "lib/rosterScheduleOptimizer/forecastFreshness";
 import { PROVIDER_SYNC_UPSELL } from "lib/integrations/providerSyncAccess";
 import { expandBridgeForecasts, packPlanningSnapshots, unpackPlanningSnapshots } from "lib/rosterScheduleData/bridgeForecastWire";
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fromZonedTime } from "date-fns-tz";
 import { useAuth } from "contexts/AuthProviderContext";
 import { useRosterPlanning, useRosterPlanningSession, type RosterPlanningOptions } from "hooks/useRosterPlanning";
@@ -36,7 +36,7 @@ import BenchDays from "./BenchDays";
 import SlotWeekGrid, { lastName } from "./SlotWeekGrid";
 import { lineupGapReport } from "lib/rosterScheduleOptimizer/lineupGaps";
 import { dtdReserves, withoutHealthyReserves } from "lib/rosterScheduleOptimizer/healthyReserves";
-import { dropEligible, HIGH_DEMAND_OWNERSHIP_PCT, highDemandOwnershipLabel, knownOwnership, ownershipLabel, providerListsOut, reservedPlayerIds, userMarkedDrop } from "lib/rosterScheduleOptimizer/retention";
+import { dropEligible, HIGH_DEMAND_OWNERSHIP_PCT, highDemandOwnershipLabel, knownOwnership, ownershipLabel, providerListsOut, reservedPlayerIds, retentionCaution, userMarkedDrop } from "lib/rosterScheduleOptimizer/retention";
 import AcquisitionPeriodTimes from "./AcquisitionPeriodTimes";
 import CategoryGains from "./CategoryGains";
 import CompactSchedule, { defaultScheduleDate, scheduleWeek } from "./CompactSchedule";
@@ -44,7 +44,7 @@ import RosterContribution from "./RosterContribution";
 import RosterPlayerRow from "./RosterPlayerRow";
 import { carryDropMarks, dropMarked, toggleDrop } from "./dropMarks";
 import HealthyReserveAlert from "./HealthyReserveAlert";
-import StreamingItinerary, { firstDrops } from "./StreamingItinerary";
+import StreamingItinerary, { firstDayDrops } from "./StreamingItinerary";
 import InfoTooltip from "./InfoTooltip";
 import SetupSteps, { type SetupStep } from "./SetupSteps";
 import { FANTRAX_ROSTER_LOAD_UI, FantraxRosterLoader, type FantraxRequest } from "./FantraxRosterLoader";
@@ -1339,14 +1339,14 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const activeSlots = slotExpansion.activeSlots;
   // A readback of the no-move lineup (open slots, weakest droppable player); it runs no search of its own.
   const gapReport = useMemo(() => snapshot && result ? lineupGapReport(snapshot, workspace.intent, result.baseline) : null, [snapshot, result, workspace.intent]);
+  // One answer on the page: the roster names the suggested plan's first drop, the manager's own pick, or nobody when that
+  // plan drops nobody. Without a plan it names the weakest droppable player.
+  const suggestedChain = result?.streaming?.chains[0], planDrops = firstDayDrops(suggestedChain), weakestDrop = gapReport?.bestDrop?.playerId;
+  const picked = (id: string) => userMarkedDrop({ id }, workspace.intent), weakestPicked = !!weakestDrop && picked(weakestDrop);
+  const dropIds = planDrops.length && (!weakestPicked || planDrops.every(picked)) ? planDrops : weakestDrop ? [weakestDrop] : [];
   // The manager's own tick reads "Selected drop"; only RSO's own pick is a "Suggested drop" (TJ 2026-12-20).
-  const dropSelected = !!gapReport?.bestDrop && userMarkedDrop({ id: gapReport.bestDrop.playerId }, workspace.intent);
-  // A suggested plan that drops nobody from the roster needs no drop, so RSO's own pick isn't shown beside it.
-  const suggestedChain = result?.streaming?.chains[0], noDropNeeded = !!suggestedChain && !firstDrops(suggestedChain).length && !dropSelected;
-  const shownDrop = noDropNeeded ? null : gapReport?.bestDrop;
-  const suggestedDropId = shownDrop?.playerId;
-  const suggestedDropName = suggestedDropId && players.find(player => player.id === suggestedDropId)?.name;
-  const suggestedDropOwnership = highDemandOwnershipLabel(shownDrop?.caution);
+  const dropSelected = dropIds.length > 0 && dropIds.every(picked);
+  const noDropNeeded = !!suggestedChain && !planDrops.length && !dropSelected, shownDrops = noDropNeeded ? [] : dropIds;
   // The healthy-reserve alert already names those players and the move; the drop notice keeps every other blocker.
   const dropBlockers = gapReport ? withoutHealthyReserves(gapReport.projectionBlockers, healthyReserves) : [];
   const pointsFor = useMemo(() => rules.scoring.mode === "points" && displaySnapshot
@@ -1665,7 +1665,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   };
   // Plan summary pieces (superstyle 2026-12-19): on desktop the numbers ride in the title bar and the goal comparison sits
   // beside the Points/Starts toggle it explains, so the three panels get the height; narrower screens keep the summary row.
-  const planMetrics = <section className={styles.metrics} aria-label="Plan summary"><Metric label="Active games" value={countsUnknown ? "Unknown" : result ? `${number(result.selected.activeGames)}${utilizationCapacity ? ` / ${utilizationCapacity}` : ""}` : "—"} detail={result && utilizationCapacity && !countsUnknown ? `${Math.round(100 * result.selected.activeGames / utilizationCapacity)}% of slots used` : "Starts in active slots"} /><Metric label="Bench games" value={countsUnknown ? "Unknown" : number(result?.selected.benchGames)} detail={!countsUnknown && result?.selected.scheduledGames ? `${Math.round(100 * result.selected.benchGames / result.selected.scheduledGames)}% on bench` : "Games on bench"} /><Metric label={rules.scoring.mode === "categories" ? "Category outcomes" : "Projected points"} value={tally?.value ?? projectedTotal(result?.selected)} detail={unknownDropDetail(result?.selected, result?.baseline, nameOf) ?? tally?.detail ?? incompleteTotalDetail(result?.selected) ?? (result?.selected.projectedValue == null ? "No projections" : "Active games only")} />{shownDrop ? <Metric label="Drop candidate" value={nameOf(shownDrop.playerId)} detail={dropFactsFor(shownDrop.playerId).detail} /> : noDropNeeded ? <Metric label="Drop candidate" value="None needed" detail="The suggested plan drops nobody" /> : <Metric label="Drop candidate" value="—" detail={roster.length ? "None suggested" : "Add your roster"} />}<Metric label="Opponent" value={snapshot?.opponent?.teamName ?? "—"} detail={!snapshot?.opponent ? "No matchup data yet" : snapshot.opponent.points != null ? `${number(snapshot.opponent.points)}${rules.scoring.mode === "categories" ? " categories won" : " pts"}${snapshot.opponent.projectedPoints != null ? ` · ${number(snapshot.opponent.projectedPoints)} projected` : ""}` : "Totals not available yet"} /></section>;
+  const planMetrics = <section className={styles.metrics} aria-label="Plan summary"><Metric label="Active games" value={countsUnknown ? "Unknown" : result ? `${number(result.selected.activeGames)}${utilizationCapacity ? ` / ${utilizationCapacity}` : ""}` : "—"} detail={result && utilizationCapacity && !countsUnknown ? `${Math.round(100 * result.selected.activeGames / utilizationCapacity)}% of slots used` : "Starts in active slots"} /><Metric label="Bench games" value={countsUnknown ? "Unknown" : number(result?.selected.benchGames)} detail={!countsUnknown && result?.selected.scheduledGames ? `${Math.round(100 * result.selected.benchGames / result.selected.scheduledGames)}% on bench` : "Games on bench"} /><Metric label={rules.scoring.mode === "categories" ? "Category outcomes" : "Projected points"} value={tally?.value ?? projectedTotal(result?.selected)} detail={unknownDropDetail(result?.selected, result?.baseline, nameOf) ?? tally?.detail ?? incompleteTotalDetail(result?.selected) ?? (result?.selected.projectedValue == null ? "No projections" : "Active games only")} />{shownDrops.length ? <Metric label="Drop candidate" value={shownDrops.map(nameOf).join(" + ")} detail={shownDrops.map(id => dropFactsFor(id).detail).join(" + ")} /> : noDropNeeded ? <Metric label="Drop candidate" value="None needed" detail="The suggested plan drops nobody" /> : <Metric label="Drop candidate" value="—" detail={roster.length ? "None suggested" : "Add your roster"} />}<Metric label="Opponent" value={snapshot?.opponent?.teamName ?? "—"} detail={!snapshot?.opponent ? "No matchup data yet" : snapshot.opponent.points != null ? `${number(snapshot.opponent.points)}${rules.scoring.mode === "categories" ? " categories won" : " pts"}${snapshot.opponent.projectedPoints != null ? ` · ${number(snapshot.opponent.projectedPoints)} projected` : ""}` : "Totals not available yet"} /></section>;
   const goalieChip = goalieMinimum ? <button className={styles.goalieChip} onClick={() => reachInput("roster", "#rso-rule-settings")} title="Goalie starts so far this week / league minimum"><span className={styles.metricLabel}>Goalie starts</span> <strong>{result?.selected.goalie.credited ?? "?"}/{goalieMinimum}</strong></button> : null;
   const comparisonBox = result && rules.scoring.mode !== "categories" && <div className={styles.comparison} aria-label="Lineup comparison"><span>Compare</span><p data-selected={result.selected.objective === "agp"}><span className={styles.headLong}>Most starts</span><span className={styles.headShort} data-short="Starts" aria-hidden="true" /> <b>{countsUnknown ? "GP unknown" : `${number(result.noMoveAgp.activeGames)} GP`} · {number(result.noMoveAgp.projectedValue)} pts</b></p><p data-selected={result.selected.objective === "outcome"}><span className={styles.headLong}>Best projected points</span><span className={styles.headShort} data-short="Points" aria-hidden="true" /> <b>{countsUnknown ? "GP unknown" : `${number(result.noMoveOutcome.activeGames)} GP`} · {number(result.noMoveOutcome.projectedValue)} pts</b></p></div>;
   return <div ref={workspaceElement} className={styles.workspace} data-rso-tab={tab}>
@@ -1836,7 +1836,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
         {(() => {
           // One notice, one reason per line (TJ 2026-12-07): the reasons used to stack as separate "No drop suggested" banners.
           const reasons: ReactNode[] = [];
-          if (roster.length > 0 && gapReport && !gapReport.bestDrop && dropBlockers.length > 0) {
+          if (roster.length > 0 && gapReport && !dropIds.length && dropBlockers.length > 0) {
             const list = <DropBlockerReasons blockers={dropBlockers} nameOf={nameOf} />;
             // A long per-player list would push the roster rows off screen (FR18); keep it one click away.
             // So would one long reason, so long text folds too (UI pass step 9).
@@ -1848,10 +1848,10 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
                 ? <details key="unknown"><summary>Projected points are unknown</summary>{list}</details>
                 : <DropBlockerReasons key="unknown" blockers={dropBlockers} nameOf={nameOf} />);
           }
-          if (roster.length > 0 && gapReport && !gapReport.bestDrop && ownershipHeld.length > 0) reasons.push(<p key="owned">We only suggest dropping players under {HIGH_DEMAND_OWNERSHIP_PCT}% owned{ownershipHeld.every(player => knownOwnership(player) === null)
+          if (roster.length > 0 && gapReport && !dropIds.length && ownershipHeld.length > 0) reasons.push(<p key="owned">We only suggest dropping players under {HIGH_DEMAND_OWNERSHIP_PCT}% owned{ownershipHeld.every(player => knownOwnership(player) === null)
             ? `, and ownership isn't known yet for ${ownershipHeld.length === 1 ? nameOf(ownershipHeld[0].id) : `${ownershipHeld.length} players`}.`
             : `; ${ownershipHeld.length === 1 ? `${nameOf(ownershipHeld[0].id)} isn't` : `${ownershipHeld.length} of your players aren't`}.`}</p>);
-          if (gapReport && !gapReport.bestDrop && !gapReport.projectionBlockers.length && gapReport.unprojectedDrops.length > 0) reasons.push(<p key="unprojected">{gapReport.unprojectedDrops.length} {gapReport.unprojectedDrops.length === 1 ? "player has" : "players have"} no projection ({gapReport.unprojectedDrops.map(nameOf).join(", ")}).</p>);
+          if (gapReport && !dropIds.length && !gapReport.projectionBlockers.length && gapReport.unprojectedDrops.length > 0) reasons.push(<p key="unprojected">{gapReport.unprojectedDrops.length} {gapReport.unprojectedDrops.length === 1 ? "player has" : "players have"} no projection ({gapReport.unprojectedDrops.map(nameOf).join(", ")}).</p>);
           return reasons.length > 0 && <div className={styles.dropNotice} role="status"><strong>No drop suggested</strong>{reasons}{finishSetup}</div>;
         })()}
         </div>
@@ -1871,17 +1871,16 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
 
         {result && <HealthyReserveAlert reserves={healthyReserves} dtd={snapshot ? dtdReserves(snapshot) : []} nameOf={nameOf} onSelect={selectPlayer} />}
         {benchDaysOpen ? <div id="rso-bench-days"><BenchDays roster={roster} players={players} contributions={contributions} today={today} onSelect={selectPlayer} /></div> : <>
-        {suggestedDropName && <p className={styles.suggestedDrop} role="status">
+        {shownDrops.length > 0 && <p className={styles.suggestedDrop} role="status">
           <span>{dropSelected ? "Selected drop" : "Suggested drop"}</span>{" "}
-          <span className={styles.dropPlayer}><strong>{suggestedDropName}</strong>
-            {suggestedDropOwnership && <>{" "}<span className={styles.dropOwnership}>{suggestedDropOwnership}</span></>}
-          </span>
+          <span className={styles.dropPlayer}>{shownDrops.map((id, index) => { const share = highDemandOwnershipLabel(retentionCaution(players.find(player => player.id === id)));
+            return <Fragment key={id}>{index > 0 && " + "}<strong>{nameOf(id)}</strong>{share && <>{" "}<span className={styles.dropOwnership}>{share}</span></>}</Fragment>; })}</span>
         </p>}
         <div className={styles.rosterColumns} aria-hidden="true"><span>Player · range</span><div><span>GP</span><span>AGP</span><span>DUST</span><span>Pts</span></div><span>Drop</span><span>More</span></div>
         {roster.map((entry) => { const player = players.find((item) => item.id === entry.playerId); if (!player) return <div key={entry.playerId} className={styles.rosterRow}>Unmatched ID {entry.playerId}<RosterContribution name={entry.playerId} contribution={contributions.get(entry.playerId)} nameOf={nameOf} /></div>; return <RosterPlayerRow key={player.id}
           player={player} entry={entry} contribution={contributions.get(player.id)} nameOf={nameOf}
           slot={assignments.find(row => row.date === focusedDate && row.playerId === player.id)?.slotId}
-          dropCandidate={suggestedDropId === player.id} dropFacts={snapshot ? dropFactsFor(player.id) : null} unprojected={gapReport?.unprojectedDrops.includes(player.id) ?? false} unprojectedReason={gapReport?.projectionBlockers.find(row => row.playerId === player.id)?.reason} injuredWeek={injuredWeekOf(player.id)}
+          dropCandidate={shownDrops.includes(player.id)} weakestDrop={weakestDrop === player.id} dropFacts={snapshot ? dropFactsFor(player.id) : null} unprojected={gapReport?.unprojectedDrops.includes(player.id) ?? false} unprojectedReason={gapReport?.projectionBlockers.find(row => row.playerId === player.id)?.reason} injuredWeek={injuredWeekOf(player.id)}
           dropMarked={dropMarks.has(player.id)} manual={workspace.context.provider === "manual"} select={() => selectPlayer(player.id)}
           toggleDrop={() => editIntent((intent) => ({ ...intent, protectedPlayerIds: toggleDrop(rosterIdList, intent.protectedPlayerIds, player.id, droppable) }))}
           position={position => edit((current) => ({ ...current, roster: current.roster.map((row) => row.playerId === player.id ? { ...row, position } : row) }))}
