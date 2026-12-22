@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { claimTweetEvents, failTweetEvents, finishTweetEvents, selectDueTweetEvents, tweetRetryOutcome } from "./tweetProcessingJobs";
+import { claimTweetEvents, closeUnreachableTweetEvents, failTweetEvents, finishTweetEvents, selectDueTweetEvents, tweetRetryOutcome } from "./tweetProcessingJobs";
 import { tweetRetryDelayMs } from "./tweetRetryPolicy";
 
 // The retry code against the real claim function. Needs a disposable cluster: FHFH_TWEET_RETRY_PG is its socket directory.
@@ -78,6 +78,23 @@ describe.skipIf(!host)("tweet retries on PostgreSQL", () => {
     expect((await job("a")).attempts).toBe(7);
   });
 
+  it("gives each leftover its own reason, and leaves a live run alone", async () => {
+    for (const id of ["never", "waiting", "older", "live"]) await add(id);
+    const [waiting] = await claimTweetEvents(db, TABLE, [{ id: "waiting" }], false);
+    await failTweetEvents(db, [waiting!], "projection_storage", { class: "transient", reason: "timeout" });
+    await pool.query("insert into tweet_pipeline_jobs(job_key,status,attempts,failure_stage) values($1,'failed',3,'snapshot_storage')", [`ingest:${TABLE}:older`]);
+    await claimTweetEvents(db, TABLE, [{ id: "live" }], false);
+    const all = ["never", "waiting", "older", "live"].map((id) => ({ id }));
+    expect(await closeUnreachableTweetEvents(db, TABLE, all)).toBe(3);
+    const kept = async (id: string) => { const row = await job(id); return [row.status, row.attempts, row.payload.retry?.ended, row.payload.retry?.reason]; };
+    expect(await kept("never")).toEqual(["failed", 0, "day_closed", "never_attempted"]);
+    expect(await kept("waiting")).toEqual(["failed", 1, "day_closed", "timeout"]);
+    expect(await kept("older")).toEqual(["failed", 3, "day_closed", "not_recorded"]);
+    expect((await job("live")).status).toBe("running");
+    expect((await pool.query(`select id from ${TABLE} where processing_status='pending'`)).rows).toEqual([{ id: "live" }]);
+    expect(await claimTweetEvents(db, TABLE, [{ id: "never" }], true)).toHaveLength(1);
+  });
+
   it("closes an ended event whose row write was lost, unless a replay holds it", async () => {
     await add("a");
     await pool.query(`insert into tweet_pipeline_jobs(job_key,status,attempts,payload,failure_stage) values($1,'failed',1,'{"keep":1,"retry":{"ended":"rejected"}}','projection_storage')`,
@@ -104,16 +121,20 @@ function client(pool: any) {
       return { data: result.data?.[0]?.v ?? null, error: result.error };
     },
     from: (table: string) => {
-      let columns = "", set: Record<string, unknown> | null = null;
+      let columns = "", set: Record<string, unknown> | null = null, insert: Record<string, unknown> | null = null;
       const values: unknown[] = [], where: string[] = [];
       const bind = (value: unknown) => `$${values.push(input(value))}`;
       const execute = () => {
+        if (insert) {
+          return run(`insert into ${table}(${Object.keys(insert).join(",")}) values(${Object.values(insert).map(bind).join(",")}) on conflict do nothing returning ${columns}`, values);
+        }
         const sets = set && Object.entries(set).map(([key, value]) => `${key}=${bind(value)}`).join(",");
         const filter = where.length ? ` where ${where.join(" and ")}` : "";
         return run(set ? `update ${table} set ${sets}${filter}${columns ? ` returning ${columns}` : ""}` : `select ${columns} from ${table}${filter}`, values);
       };
       const query: any = {
         select: (value: string) => { columns = value; return query; },
+        upsert: (value: Record<string, unknown>) => { insert = value; return query; },
         update: (value: Record<string, unknown>) => { set = value; return query; },
         eq: (key: string, value: unknown) => { where.push(`${key}=${bind(value)}`); return query; },
         gt: (key: string, value: unknown) => { where.push(`${key}>${bind(value)}`); return query; },

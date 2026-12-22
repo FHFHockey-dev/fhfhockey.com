@@ -50,8 +50,15 @@ function dueAt(job: any): number {
 /** Take a stopped event out of the queue. Its row and job stay readable, and an explicit replay can still claim it. */
 async function closeEvent(supabase: any, table: string, id: string, job: any, ended: TweetRetryEnd) {
   const now = new Date().toISOString();
-  if (job && (job.status === "running" || job.payload?.retry?.ended !== ended)) {
-    const retry = { class: "unknown", reason: job.status === "running" ? "lease_expired" : "unclassified", stage: job.failure_stage ?? "unknown",
+  if (!job) {
+    // Never attempted: the reason needs a job row to live in. If a run claims the event first, that run keeps it.
+    const retry = { class: "unknown", reason: "never_attempted", stage: "queue", attempt: 0, failedAt: now, nextAttemptAt: null, ended };
+    const created = await supabase.from("tweet_pipeline_jobs").upsert({ job_key: jobKey(table, id), status: "failed", attempts: 0,
+      failure_stage: "queue", payload: { retry }, updated_at: now }, { onConflict: "job_key", ignoreDuplicates: true }).select("job_key");
+    if (created.error) throw created.error;
+    if (!created.data?.length) return false;
+  } else if (job.status === "running" || job.payload?.retry?.ended !== ended) {
+    const retry = { class: "unknown", reason: job.status === "running" ? "lease_expired" : "not_recorded", stage: job.failure_stage ?? "unknown",
       failedAt: now, ...job.payload?.retry, attempt: job.attempts, nextAttemptAt: null, ended };
     // Fenced on the exact state that was read: a run that claimed it since keeps it.
     const closed = await supabase.from("tweet_pipeline_jobs").update({ status: "failed", lease_expires_at: null, next_attempt_at: now,
@@ -62,7 +69,8 @@ async function closeEvent(supabase: any, table: string, id: string, job: any, en
   }
   const failed = await supabase.from(table).update({ processing_status: "failed", updated_at: now }).eq("id", id).eq("processing_status", "pending");
   if (failed.error) throw failed.error;
-  console.warn("tweet event stopped", JSON.stringify({ table, eventId: id, ended, attempts: job?.attempts ?? 0 }));
+  console.warn("tweet event stopped", JSON.stringify({ table, eventId: id, ended, attempts: job?.attempts ?? 0,
+    reason: job ? job.payload?.retry?.reason ?? (job.status === "running" ? "lease_expired" : "not_recorded") : "never_attempted" }));
   return true;
 }
 

@@ -395,6 +395,22 @@ describe("the historical cutoff", () => {
     expect(captures()).toEqual([]);
   });
 
+  it("records why each of yesterday's leftovers stopped, counts them, and processes none", async () => {
+    addEvent("never", "2026-04-30T03:59:50Z");
+    addEvent("before-release", "2026-04-29T20:00:00Z");
+    tables.tweet_pipeline_jobs.push({ job_key: `ingest:${TABLE.gdl}:before-release`, status: "failed", owner: null, lease_expires_at: null, attempts: 3,
+      next_attempt_at: "2026-04-29T20:05:00.000Z", payload: {}, failure_stage: "projection_storage", updated_at: "2026-04-29T20:04:00.000Z" });
+    addEvent("older-still", "2026-04-28T20:00:00Z");
+    vi.setSystemTime(new Date("2026-04-30T14:02:00Z"));
+    const res = await poll();
+    expect(res.body.summary).toMatchObject({ eventsLoaded: 0, eventsStopped: 2 });
+    expect(job("never").payload.retry).toMatchObject({ ended: "day_closed", reason: "never_attempted", attempt: 0 });
+    expect(job("before-release").payload.retry).toMatchObject({ ended: "day_closed", reason: "not_recorded", stage: "projection_storage", attempt: 3 });
+    expect(tables[TABLE.gdl].map((row) => row.processing_status)).toEqual(["failed", "failed", "pending"]);
+    expect(tables.line_source_snapshots).toEqual([]);
+    expect(captures()).toEqual([]);
+  });
+
   it("completes a CCC retry after midnight as a rejected past-day report with no forecast or observation", async () => {
     vi.setSystemTime(new Date("2026-04-30T03:50:00Z")); // 23:50 ET
     const event = addEvent("a", "2026-04-30T03:50:00Z", "ccc");
