@@ -1,0 +1,12 @@
+@use "styles/vars" as v;
+@use "scale" as s;
+
+.tonight { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-sm; padding: v.$space-sm; max-height: 240px; overflow: auto; border: v.$border-subtle; border-left: 4px solid v.$warning-color; border-radius: v.$radius-xs s.$radius-small s.$radius-small v.$radius-xs; background: v.$draft-surface; font-size: s.$text-sm; line-height: 1.4; }
+.tonight p { flex: 1 1 320px; margin: 0; }
+.tonight ul { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: v.$space-xs v.$space-md; margin: 0; padding: 0; list-style: none; }
+.tonight li { display: flex; align-items: center; gap: v.$space-xs; }
+.state { color: s.$ink-muted; }
+.tonight li[data-state="unknown"] .state { color: s.$warn; }
+.confirm { @include s.house-button; font-weight: s.$weight-bold; }
+.tonight select, .confirm { min-height: 32px; }
+@media (max-width: 640px) { .tonight { max-height: none; } .tonight select, .confirm { min-height: 44px; } }

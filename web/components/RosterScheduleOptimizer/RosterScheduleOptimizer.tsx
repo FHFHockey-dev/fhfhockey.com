@@ -30,6 +30,8 @@ import ForecastEvidence, { forecastSummary } from "./ForecastEvidence";
 import BenchDecisions from "./BenchDecisions";
 import CandidateBrowser from "./CandidateBrowser";
 import OptimizeLineup from "./OptimizeLineup";
+import TonightLineup from "./TonightLineup";
+import { clearShownLineups, confirmAssumed, readShownLineups, recordShownLineup, shownLineupsKey, startedLineup } from "lib/rosterScheduleOptimizer/shownLineups";
 import BenchDays from "./BenchDays";
 import SlotWeekGrid, { lastName } from "./SlotWeekGrid";
 import { lineupGapReport } from "lib/rosterScheduleOptimizer/lineupGaps";
@@ -880,8 +882,25 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   // context, provider upkeep and account reads are untouched and a slider move reads nothing new from Yahoo. With
   // today outside the narrowed range the private Yahoo read has nothing to confirm, so planning uses the public read.
   const [planFromChoice, setPlanFromChoice] = useState<{ key: string; date: string } | null>(null);
-  const planFromDate = planFromChoice?.key === accountKey && planFromChoice.date > scheduleToday
+  const chosenPlanFrom = planFromChoice?.key === accountKey && planFromChoice.date > scheduleToday
     && planFromChoice.date > workspace.context.startDate && planFromChoice.date <= workspace.context.endDate ? planFromChoice.date : null;
+  // TJ #312: a manual league can't say who was in the lineup when a game locked. This device remembers the last lineup RSO
+  // showed before each puck drop; until the manager confirms or edits it, planning starts from the next day, so no move
+  // tonight rests on an assumption. Games count as started as of the last load or Recalculate, like the rest of the plan.
+  const keepsLineups = hydrated && loadedScope === principalId && workspace.context.provider === "manual" && !manualScenario && !viewingSaved;
+  const lineupsKey = shownLineupsKey(principalId, workspace.context);
+  // Tonight's games come from the read that covered today: `data` is only the latest read, and once planning starts from
+  // tomorrow that one no longer holds them. Recalculate reads today again first, so a moved or postponed game shows.
+  const [slateRead, setSlateRead] = useState<{ key: string; games: PlanningGame[]; at: number } | null>(null);
+  const slateKey = JSON.stringify([accountKey, principalId, scheduleToday, sharedRefreshToken]);
+  const slate = keepsLineups && slateRead?.key === slateKey ? slateRead : null;
+  const tonight = useMemo(() => !slate ? [] : startedLineup(readShownLineups(window.localStorage, lineupsKey), { day: scheduleToday, now: slate.at,
+    roster: workspace.roster, players, games: slate.games, locks: workspace.lockedAssignments ?? [] }),
+    [slate, lineupsKey, scheduleToday, workspace.roster, players, workspace.lockedAssignments]);
+  const nextDay = new Date(Date.parse(`${scheduleToday}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  const tonightUnsettled = tonight.some(row => row.state !== "confirmed");
+  const afterTonight = tonightUnsettled && nextDay <= workspace.context.endDate ? nextDay : null;
+  const planFromDate = afterTonight && (!chosenPlanFrom || chosenPlanFrom < afterTonight) ? afterTonight : chosenPlanFrom;
   const planningSnapshot = useMemo(() => inputSnapshot && planFromDate ? { ...inputSnapshot, id: `${inputSnapshot.id}:from:${planFromDate}`,
     context: { ...inputSnapshot.context, startDate: planFromDate } } : inputSnapshot, [inputSnapshot, planFromDate]);
   const yahooPrincipalId = workspace.context.provider === "yahoo" ? user?.id ?? null : null;
@@ -961,11 +980,26 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     setLoadingData(planningLoading);
     if (currentData && !networkSuspended) {
       setLoadedData({ contextKey, principalId, data: currentData });
+      if (!planFromDate) setSlateRead(current => current?.key === slateKey ? current : { key: slateKey, games: currentData.games, at: Date.now() });
       setLastUpdated(admittedSnapshot?.context.asOf ?? null);
       if (sharedReadNotice.current?.contextKey === contextKey && sharedReadNotice.current.revision === noticeRevision.current) setNotice(null);
       sharedReadNotice.current = null;
     }
-  }, [currentData, contextKey, principalId, admittedSnapshot, planningLoading, networkSuspended, setNotice]);
+  }, [currentData, contextKey, principalId, admittedSnapshot, planningLoading, networkSuspended, setNotice, planFromDate, slateKey]);
+  const lineupOnScreen = desktop || tab === "itinerary";
+  useEffect(() => {
+    if (!keepsLineups || !lineupOnScreen || !rawResult?.selected.legal || !planningSnapshot || !data || document.visibilityState === "hidden") return;
+    const from = planningSnapshot.context.startDate;
+    recordShownLineup(window.localStorage, lineupsKey, { shownAt: new Date().toISOString(), now: Date.now(), roster: workspace.roster, players, games: data.games.filter(game => game.date >= from),
+      assignments: rawResult.selected.assignments, noMoveAssignments: rawResult.baseline.assignments });
+    // Each new plan is a new lineup on screen; a redraw of the same one is not.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawResult, lineupOnScreen, keepsLineups, lineupsKey, Boolean(data)]);
+  const rosterMembers = workspace.roster.map(entry => entry.playerId).join("|");
+  useEffect(() => {
+    if (keepsLineups) clearShownLineups(window.localStorage, lineupsKey, workspace.roster);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keepsLineups, lineupsKey, rosterMembers]);
   const activeProposal = useMemo(() => {
     if (!currentSnapshot || !connected || connectedInput !== connected || viewingSaved) return null;
     const current = reconcileIntent(currentSnapshot, workspace.intent);
@@ -1111,7 +1145,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   // the page says so instead of waiting on projections, an Optimize with no day left, or Best Fit schedules.
   const weekOver = rangeEnd < today;
   const toCurrentWeek = () => edit(current => ({ ...current, context: { ...current.context, startDate: currentRange.startDate, endDate: currentRange.endDate } }), "current");
-  const planMin = rangeStart > today ? rangeStart : today;
+  // While tonight's lineup is unsettled (TJ #312) the plan can't reach back into it, so tomorrow is the slider's first stop.
+  const planFloor = afterTonight ?? today, planMin = rangeStart > planFloor ? rangeStart : planFloor;
   const planStart = planFromDate ?? planMin;
   // Days the plan skips (today up to the slider) cannot be chosen; elapsed days still show their recorded lineup.
   const skippedDay = (date: string) => date >= today && date < planStart;
@@ -1124,7 +1159,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   // A range starting after its week's first plannable day (a saved Thursday start, say) or a slider choice leaves a partial
   // week. "Full week" plans from that day: today once the week has begun, as played days keep their recorded lineups.
   const weekStart = weekDates[0] ?? rangeStart, weekEnd = weekDates[weekDates.length - 1] ?? rangeEnd;
-  const fullWeekStart = weekStart > today ? weekStart : today;
+  const fullWeekStart = weekStart > planFloor ? weekStart : planFloor;
   const partialWeek = dates.length > 0 && fullWeekStart <= rangeEnd && planStart > fullWeekStart;
   const planFullWeek = () => {
     if (readOnlySaved || planHeld) return;
@@ -1779,6 +1814,10 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       </section>
       <TeamScheduleContext calendar={calendar} expanded={desktop} dates={remainingDates} seasonId={workspace.context.seasonId} timeZone={workspace.context.timeZone} enabled={hydrated && !networkSuspended} />
     </div>
+    {tonightUnsettled && <TonightLineup evidence={tonight} players={players} slots={activeSlots} readOnly={readOnlySaved || planHeld} planFrom={planFromDate}
+      confirmAll={() => edit(current => ({ ...current, lockedAssignments: confirmAssumed(tonight, current.lockedAssignments ?? []) }))}
+      setSpot={(row, slotId) => edit(current => ({ ...current, lockedAssignments: [...(current.lockedAssignments ?? []).filter(lock => lock.playerId !== row.playerId || lock.date !== row.date),
+        { date: row.date, playerId: row.playerId, slotId, source: "manager" }] }))} />}
     {expiredPlanningNotice && <div className={styles.notice} role="status">{expiredPlanningNotice}{!viewingSaved && <button type="button" disabled={loadingData || networkSuspended || planHeld} onClick={reloadSharedInputs}>{expiredPlanning?.boundary ? "Recalculate" : "Reload projections"}</button>}</div>}
     {!desktop && <div className={styles.summaryBar} aria-label="Week summary">{planMetrics}<div className={styles.summaryFoot} hidden={roster.length === 0}>{goalieChip}{comparisonBox}</div></div>}
     <nav className={styles.mobileTabs} aria-label="Workspace views">{(["itinerary", "roster", "candidates", "matchup"] as Tab[]).map((name) => <button key={name} className={tab === name ? styles.activeTab : ""} onClick={() => setTab(name)} aria-current={tab === name ? "page" : undefined}>{name === "itinerary" ? "Week" : name[0].toUpperCase() + name.slice(1)}</button>)}</nav>

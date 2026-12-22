@@ -2322,6 +2322,8 @@ test.extend({ timezoneId: "Pacific/Kiritimati" })("compact future and partial we
   const fixture = compactWorkspace(20);
   fixture.workspace.context.endDate = "2026-10-18";
   fixture.workspace.context.timeZone = "America/Los_Angeles";
+  // Tuesday's game is still ahead at the 9:00 p.m. New York reopening below; once it starts, planning moves to Wednesday (TJ #312).
+  fixture.games[1].startsAt = "2026-10-07T02:30:00Z";
   await setPlanningTime(page, new Date("2026-10-05T12:00:00Z"));
   await seedWorkspace(page, fixture.workspace);
   // The saved Oct 5-18 draft is also stored under its own dates; opening on the current week must not overwrite it.
