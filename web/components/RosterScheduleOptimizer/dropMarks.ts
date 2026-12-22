@@ -4,7 +4,7 @@
 // matches no player, so it protects no one; it only keeps "every droppable player ticked" from reading as none ticked.
 // A list without it (saved before the Drop boxes) reads the same way: every unprotected droppable player shows ticked.
 import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
-import type { PlanIntent } from "lib/rosterScheduleOptimizer/planningTypes";
+import type { PlanIntent, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
 import { DROP_MARKS, userMarkedDrop } from "lib/rosterScheduleOptimizer/retention";
 
 export { DROP_MARKS };
@@ -29,6 +29,15 @@ export function toggleDrop(rosterIds: readonly string[], protectedIds: readonly 
   const marked = dropMarked(rosterIds, protectedIds, droppable);
   if (marked.has(id)) marked.delete(id); else marked.add(id);
   return protectForDrops(rosterIds, marked, droppable);
+}
+
+/** Using a plan is the manager's later choice, so its drops replace the earlier ticks: a ticked player this plan does not
+ * drop is unticked, and a plan that drops nobody clears them all. A protect list not written from ticks is never touched. */
+export function choosePlan(intent: PlanIntent, steps: readonly PlanStep[], rosterIds: readonly string[], droppable: Droppable): PlanIntent {
+  const chosen = steps.map(step => ({ ...step, dependsOn: [...step.dependsOn] })), ids = intent.protectedPlayerIds;
+  if (!ids.includes(DROP_MARKS)) return { ...intent, steps: chosen };
+  const drops = new Set(steps.map(step => step.type === "drop" ? step.playerId : step.dropPlayerId)), ticked = dropMarked(rosterIds, ids, droppable);
+  return { ...intent, steps: chosen, protectedPlayerIds: protectForDrops(rosterIds, new Set([...ticked].filter(id => drops.has(id))), droppable) };
 }
 
 /** Carries the ticks across a roster change: a newcomer stays protected (unticked) while any box is ticked, and a

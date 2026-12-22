@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlanIntent, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
-import { DROP_MARKS, carryDropMarks, chosenDrops, dropMarked, toggleDrop } from "./dropMarks";
+import { DROP_MARKS, carryDropMarks, choosePlan, chosenDrops, dropMarked, toggleDrop } from "./dropMarks";
 
 const roster = ["a", "b", "c", "locked"];
 const droppable = (id: string) => id !== "locked";
@@ -62,5 +62,14 @@ describe("the chosen plan's drop, read from its saved steps", () => {
     expect(read([add("x", "a")], only("a"))).toEqual(["a"]);
     expect(read([add("x", "a")], only("b"))).toBeNull();
     expect(read([add("x", undefined)], only("b"))).toBeNull();
+  });
+  it("replaces earlier ticks with the drops of the plan just chosen, and never touches a protect list the ticks did not write", () => {
+    const ticks = ["a", "b"].reduce((list, id) => toggleDrop(roster, list, id, droppable), [] as string[]);
+    const choose = (steps: PlanStep[], protectedPlayerIds: string[]) => choosePlan({ steps: [], protectedPlayerIds } as unknown as PlanIntent, steps, roster, droppable);
+    expect([...dropMarked(roster, choose([add("x", "a")], ticks).protectedPlayerIds, droppable)]).toEqual(["a"]);
+    expect(choose([add("x", undefined)], ticks).protectedPlayerIds).toEqual([]);
+    expect(choose([add("x", "c")], ticks).protectedPlayerIds).toEqual([]);
+    expect(choose([add("x", undefined)], ["b", "locked"]).protectedPlayerIds).toEqual(["b", "locked"]);
+    expect(dropMarked(roster, choose([add("x", undefined)], ticks).protectedPlayerIds, droppable).has("locked")).toBe(false);
   });
 });

@@ -130,6 +130,16 @@ describe("the chosen plan's drop is the selected drop", () => {
     expect(screen.getAllByText("The chosen plan drops nobody").length).toBeGreaterThan(0);
     tick("Weak Holder"); await settle(); expect(shown()).toEqual(names("Weak Holder"));
   });
+  it("replaces an earlier tick when a plan is used, brings it back with Undo, and lets a later tick win", async () => {
+    mount(CLASH, { open: 1 }); await plans("nobody dropped"); const box = (name: string) => (screen.getByRole("checkbox", { name: `Drop ${name}` }) as HTMLInputElement).checked;
+    tick("Weak Holder"); await settle(); expect(shown()).toEqual(names("Weak Holder"));
+    await plans("nobody dropped"); await use(); await settle();
+    expect([shown(), box("Weak Holder")]).toEqual([[null, [], "None needed"], false]);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" })); await settle();
+    expect([shown(), box("Weak Holder")]).toEqual([names("Weak Holder"), true]);
+    await plans("nobody dropped"); await use(); await settle(); tick("Early Star"); await settle();
+    expect(shown()).toEqual(names("Early Star"));
+  });
   it("does not call an unfinished add, with no drop on a full roster, a plan that needs none", async () => {
     const at = "2026-10-20T11:00:00.000Z";
     mount(CLASH, { steps: [{ id: "selected-1", type: "add", playerId: "3", at, effectiveAt: at, conditional: true, dependsOn: [] }] });
