@@ -8,7 +8,7 @@ import { lineupGapReport } from "./lineupGaps";
 import { knownDropOrder } from "./retention";
 import { reconcileIntent } from "./reconciliation";
 import { buildStreamingChains, STREAMING_NO_DROP, streamingChainSteps, type StreamingPlanWithAlternatives } from "./streamingChain";
-import { zonedMidnight } from "./planningDates";
+import { planningDayStart } from "./planningDates";
 import { snapshotSchema } from "../in-season/workspaceSchema";
 import type { GameForecast, PlanIntent, PlanStep, PlanningPlayer, PlanningSnapshot, StreamingChain } from "./planningTypes";
 
@@ -48,7 +48,7 @@ function week(specs: Spec[], options: WeekOptions = {}): PlanningSnapshot {
   const snapshot: PlanningSnapshot = { id: "streaming-week", context: { ...workspace.context, startDate: options.startDate ?? WEEK[0], endDate: WEEK[6], timeZone: ZONE, asOf },
     players, roster: specs.filter(spec => spec.rostered).map(spec => ({ playerId: spec.id, position: "active" as const })), games, forecasts: [],
     rules: { ...workspace.rules, lineupMode: "daily", rosterSlots: options.slots ?? { C: 1, UTIL: 1, BN: 0 }, acquisitionTiming: "same_day", acquisitionCost: 1,
-      periods: [{ id: "week", start: zonedMidnight(WEEK[0], ZONE), end: zonedMidnight("2026-11-02", ZONE), remaining: options.remaining ?? 4, source: "provider" }],
+      periods: [{ id: "week", start: planningDayStart(WEEK[0]), end: planningDayStart("2026-11-02"), remaining: options.remaining ?? 4, source: "provider" }],
       scoring: { mode: "points", weights: { GOALS: 1 }, categories: [] },
       goalieMinimum: { ...workspace.rules.goalieMinimum, ...options.goalieMinimum }, ...(options.waivers ? { waivers: options.waivers } : {}) },
     lockedAssignments: [], realized: {}, opponent: null,
@@ -102,9 +102,9 @@ describe("streaming chain", () => {
     expect(chain.legs[1].options.map(option => option.playerId).slice(0, 2)).toEqual(["phi", "njd"]);
     expect(chain.legs[3].options.slice(0, 2).map(option => [option.playerId, option.recentPointsPerGame])).toEqual([["edm", 2], ["ott", 0.4]]);
     expect(chain.netPoints).toBeCloseTo(1.1 + 3.2 + 4 + 3.04);
-    // Today's move is due before puck drop (latest equivalent instant) and conditional; later ones at league midnight.
+    // Today's move is due before puck drop (latest equivalent instant) and conditional; later ones at 3:00 a.m. New York time.
     expect(chain.steps.map(step => [step.at, step.conditional])).toEqual([
-      ["2026-10-26T22:59:00.000Z", true], [zonedMidnight(WEEK[1], ZONE), true], [zonedMidnight(WEEK[3], ZONE), true], [zonedMidnight(WEEK[5], ZONE), true]]);
+      ["2026-10-26T22:59:00.000Z", true], [planningDayStart(WEEK[1]), true], [planningDayStart(WEEK[3]), true], [planningDayStart(WEEK[5]), true]]);
     expect(chain.steps.map(step => step.dependsOn)).toEqual([[], [chain.steps[0].id], [chain.steps[1].id], [chain.steps[2].id]]);
   });
 
@@ -191,9 +191,9 @@ describe("streaming chain", () => {
     expect(chain).toMatchObject({ netGames: 6, addsUsed: 3 });
     expect(chain.legs.map(leg => [leg.actionDate, leg.startDate, leg.playerId])).toEqual([[WEEK[0], WEEK[1], "phi"], [WEEK[2], WEEK[3], "wpg"], [WEEK[4], WEEK[5], "edm"]]);
     expect(chain.steps.map(step => [step.at, step.effectiveAt])).toEqual([
-      ["2026-10-26T22:59:00.000Z", zonedMidnight(WEEK[1], ZONE)],
-      [zonedMidnight(WEEK[2], ZONE), zonedMidnight(WEEK[3], ZONE)],
-      [zonedMidnight(WEEK[4], ZONE), zonedMidnight(WEEK[5], ZONE)]]);
+      ["2026-10-26T22:59:00.000Z", planningDayStart(WEEK[1])],
+      [planningDayStart(WEEK[2]), planningDayStart(WEEK[3])],
+      [planningDayStart(WEEK[4]), planningDayStart(WEEK[5])]]);
     expect(evaluatePlan(read, { ...intent(), steps: chain.steps }, "outcome", chain.steps).legal).toBe(true);
   });
 
@@ -479,7 +479,7 @@ describe("streaming chain waiver claims", () => {
     const [chain] = legSummary(read).chains;
     expect(chain.legs.map(leg => [leg.startDate, leg.playerId])).toEqual([[WEEK[0], "lak"], [WEEK[1], "phi"], [WEEK[3], "wv"], [WEEK[5], "edm"]]);
     expect(chain).toMatchObject({ netGames: 7, evaluation: { legal: true, budgetVerified: true } });
-    expect(chain.steps[2]).toMatchObject({ playerId: "wv", conditional: true, effectiveAt: zonedMidnight(WEEK[3], ZONE) });
+    expect(chain.steps[2]).toMatchObject({ playerId: "wv", conditional: true, effectiveAt: planningDayStart(WEEK[3]) });
     expect(chain.legs[2].options.slice(0, 2).map(option => [option.playerId, option.waiverClearsOn ?? null])).toEqual([["wv", WEEK[2]], ["wpg", null]]);
     // Swapping the claim back to the free agent keeps the chain legal; a waiver option always makes its step conditional.
     const steps = streamingChainSteps(chain, { 2: "wpg" });
@@ -507,7 +507,7 @@ describe("streaming chain planning range", () => {
     const [chain] = plan.chains;
     expect(chain.legs.map(leg => [leg.startDate, leg.endDate, leg.playerId])).toEqual([[WEEK[3], WEEK[4], "wpg"], [WEEK[5], WEEK[6], "edm"]]);
     expect(chain).toMatchObject({ netGames: 4, addsUsed: 2, evaluation: { legal: true } });
-    expect(chain.steps.map(step => step.at)).toEqual([zonedMidnight(WEEK[3], ZONE), zonedMidnight(WEEK[5], ZONE)]);
+    expect(chain.steps.map(step => step.at)).toEqual([planningDayStart(WEEK[3]), planningDayStart(WEEK[5])]);
     expect(chain.legs.every(leg => leg.gameDates.every(date => date >= WEEK[3] && date <= WEEK[6]))).toBe(true);
   });
 });

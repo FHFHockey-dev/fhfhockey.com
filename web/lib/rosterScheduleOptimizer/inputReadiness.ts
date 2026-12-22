@@ -1,3 +1,4 @@
+import { dayTurnText } from "./turnTimes";
 import type { ManagerRuleOverrides, PlanningSnapshot } from "./planningTypes";
 import { INFERRED_ACQUISITION_TIMING_KEY, INFERRED_ACQUISITION_TIMING_SOURCE } from "./providerRules";
 
@@ -9,12 +10,6 @@ export type PlanningInputIssue = {
 };
 
 /** Stable rule values, not refresh times or the changing candidate catalogue. */
-/** A plain zone name for fan copy ("Eastern time"), from the IANA id the planner keeps (TJ 2026-12-19 plain-language pass). */
-const zoneName = (timeZone: string) => {
-  try { return new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longGeneric" }).formatToParts(new Date()).find(part => part.type === "timeZoneName")?.value ?? timeZone; }
-  catch { return timeZone; }
-};
-
 export function manualLineupConfirmation(snapshot: Pick<PlanningSnapshot, "rules" | "context">) {
   return `rso-input:lineup:${JSON.stringify([snapshot.rules.lineupMode,
     Object.entries(snapshot.rules.rosterSlots).sort(([a], [b]) => a.localeCompare(b)), snapshot.context.timeZone])}`;
@@ -43,7 +38,7 @@ export function planningInputIssues(snapshot: PlanningSnapshot | null, overrides
     const key = manualLineupConfirmation(snapshot);
     const slots = Object.entries(rules.rosterSlots).map(([slot, count]) => `${slot} × ${count}`).join(", ");
     if (rules.lineupMode === "unsupported") issues.push({ id: "lineup", target: "rules", message: "Choose a supported lineup mode before selecting a plan." });
-    else if (!confirmed(key)) issues.push({ id: "lineup", target: "rules", message: `Check your league: ${rules.lineupMode} lineups; ${slots}; days start at midnight ${zoneName(context.timeZone)}.`,
+    else if (!confirmed(key)) issues.push({ id: "lineup", target: "rules", message: `Check your league: ${rules.lineupMode} lineups; ${slots}; days turn at ${dayTurnText()}.`,
       confirmation: { key, label: "Confirm manual lineup settings" } });
   }
   // Yahoo leagues plan in the browser's time zone (the workspace default) without asking (TJ 2026-12-19); the League &
@@ -66,7 +61,7 @@ export function planningInputIssues(snapshot: PlanningSnapshot | null, overrides
     : costMissing ? "Enter Adds used per pickup." : "Enter how many adds you have left this week." });
   if (context.provider === "yahoo" && rules.periods.some(period => period.source === "provider" && period.id.startsWith("yahoo-week-"))) {
     const key = `rso-input:weekly-reset:${context.timeZone}`;
-    if (!confirmed(key)) issues.push({ id: "weekly-reset", target: "acquisitions", message: `The weekly acquisition reset is assumed to be midnight in ${context.timeZone}. Check that boundary before selecting an acquisition plan.`,
+    if (!confirmed(key)) issues.push({ id: "weekly-reset", target: "acquisitions", message: `Weekly adds are assumed to reset Monday at ${dayTurnText()}. Check that against your league before selecting an add.`,
       confirmation: { key, label: "Confirm weekly acquisition reset" } });
   }
   return issues;

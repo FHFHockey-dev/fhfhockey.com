@@ -4,7 +4,7 @@ import { candidateAcquisitionSteps, candidateHorizonPoints, evaluatePlan, player
 import { comparablePointsDelta } from "./pointsComparison";
 import { dropContribution, droppedOwnership, knownDropOrder, providerListsOut } from "./retention";
 import { expandActiveSlots } from "./slots";
-import { nextLocalMidnight, zonedMidnight } from "./planningDates";
+import { planningDayEnd, planningDayStart } from "./planningDates";
 import type { PlanEvaluation, PlanIntent, PlanningSnapshot, PlanStep } from "./planningTypes";
 
 export type CandidatePlan = {
@@ -94,8 +94,8 @@ export const RANKING_ALLOWANCE_PERIOD = "ranking-allowance-unknown";
  * counter describes only that week, fall back to one period with an unknown allowance. Plans that use it rank as
  * budget-unverified, and selecting one stays gated on the league's add rules. */
 export function rankingSnapshot(snapshot: PlanningSnapshot): PlanningSnapshot {
-  const { asOf, startDate, endDate, timeZone } = snapshot.context;
-  const start = Math.min(Date.parse(asOf), Date.parse(zonedMidnight(startDate, timeZone))), end = nextLocalMidnight(endDate, timeZone);
+  const { asOf, startDate, endDate } = snapshot.context;
+  const start = Math.min(Date.parse(asOf), Date.parse(planningDayStart(startDate))), end = planningDayEnd(endDate);
   if (!Number.isFinite(start) || !Number.isFinite(Date.parse(end))) return snapshot;
   return { ...snapshot, rules: { ...snapshot.rules, periods: [...snapshot.rules.periods,
     { id: RANKING_ALLOWANCE_PERIOD, start: new Date(start).toISOString(), end, remaining: null, source: "unknown" }] } };

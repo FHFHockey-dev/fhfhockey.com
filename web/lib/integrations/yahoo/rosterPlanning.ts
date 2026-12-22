@@ -7,7 +7,7 @@ import { INFERRED_ACQUISITION_TIMING_KEY, INFERRED_ACQUISITION_TIMING_SOURCE, IN
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
 import { GOALIE_RECENT_COLUMNS, SKATER_RECENT_COLUMNS } from "lib/rosterScheduleOptimizer/recentForm";
 import { normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
-import { nextLocalMidnight, planningDay, slateDay, zonedMidnight } from "lib/rosterScheduleOptimizer/planningDates";
+import { planningDay, planningDayEnd, planningDayStart, slateDay } from "lib/rosterScheduleOptimizer/planningDates";
 import type { AcquisitionEvidence, LeagueRules, PastLineup, PlanningData, PlanningGame, PlanningPlayer, PlanningSnapshot, ProviderCapabilities, RosterEntry, ScoringCategory, StatLine } from "lib/rosterScheduleOptimizer/planningTypes";
 import { assertYahooLeagueGameContext, resolveYahooGameContext } from "./gameContext";
 import { parseYahooBoardSettings, YAHOO_STAT_KEY_BY_ID, YahooLiveDraftError } from "./liveDraft";
@@ -612,10 +612,10 @@ export async function loadYahooPlanningSnapshot(args: {
   if (!roster.length) unsupported.push("The connected roster is empty; review the team selection or import the roster manually.");
   // The remaining weekly allowance applies only inside the verified current Yahoo week that
   // contains the whole horizon. Planned actions are at or after now and within those dates, so
-  // league-local midnight boundaries stand in for Yahoo's unreported reset instant.
+  // 3:00 a.m. New York time (TJ blueprint D1) stands in for Yahoo's unreported reset instant.
   const { remaining, period: week } = acquisitionEvidence;
   const periods: LeagueRules["periods"] = remaining !== null && week.week !== null && week.startDate && week.endDate && week.containsHorizon
-    ? [{ id: `yahoo-week-${week.week}`, start: zonedMidnight(week.startDate, timeZone), end: nextLocalMidnight(week.endDate, timeZone),
+    ? [{ id: `yahoo-week-${week.week}`, start: planningDayStart(week.startDate), end: planningDayEnd(week.endDate),
       remaining, source: "provider", ...(timeZone === "UTC" || timeZone.includes("/") ? { timeZone } : {}),
       ...(acquisitionEvidence.limit.unlimited ? { unlimited: true as const } : {}) }] : [];
   // The goalie minimum covers the current matchup week from yahoo_matchup_weeks, including
@@ -682,7 +682,7 @@ export async function loadYahooPlanningSnapshot(args: {
   const waivers = rules.waivers;
   const unreportedRules = [inferredTiming ? "whether the add timing inferred from Yahoo's weekly deadline is right" : "when an add takes effect (same-day or next-day)",
     ...(!waivers ? ["waiver mode and FAAB budget"] : waivers.mode === "budget" && waivers.remainingBudget === null ? ["the remaining FAAB budget"] : []),
-    ...(periods.length ? ["the exact weekly add reset time (league-local midnight is assumed)"] : []),
+    ...(periods.length ? ["the exact weekly add reset time (Monday 3:00 a.m. ET is assumed)"] : []),
     ...(rules.goalieMinimum.required === null ? ["whether the league has a goalie minimum"]
       : rules.goalieMinimum.required > 0 ? [inferredGoalie ? "whether the goalie minimum counting and penalty inferred from the league type are right"
         : "how the goalie minimum counts (starts or appearances) and its penalty"] : [])];

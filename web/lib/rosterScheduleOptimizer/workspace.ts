@@ -1,7 +1,7 @@
 import type { LeagueRules, PlanIntent, PlanningContext, PlanningData, PlanningPlayer, PlanningSnapshot, PlanningWorkspace, ProviderCapabilities, RevisionProposal } from "./planningTypes";
 import { saveWorkspaceSchema, snapshotSchema, workspaceSchema, WORKSPACE_SAVE_BYTE_BUDGET, WORKSPACE_SAVE_UNPACKED_BYTE_BUDGET } from "lib/in-season/workspaceSchema";
 import { jsonUtf8Bytes, packPlanningSnapshots } from "lib/rosterScheduleData/bridgeForecastWire";
-import { localDate, nextLocalMidnight, planningDay, slateDay, zonedMidnight } from "./planningDates";
+import { alignAddPeriods, alignReset, localDate, nextLocalMidnight, planningDay, planningDayEnd, planningDayStart, slateDay } from "./planningDates";
 
 export const WORKSPACE_KEY = "fhfh:rso:workspace:v1";
 export const WORKSPACE_HISTORY_LIMIT = 20;
@@ -212,12 +212,11 @@ export function planningRangeEnded(context: Pick<PlanningContext, "endDate" | "t
  * matchup totals) are cleared when the new dates start outside the old range. Returns the same object when the dates
  * already match. */
 export function moveToPlanningRange(workspace: PlanningWorkspace, range: { startDate: string; endDate: string }): PlanningWorkspace {
-  const { context } = workspace, zone = context.timeZone;
+  const { context } = workspace;
   if (context.startDate === range.startDate && context.endDate === range.endDate) return workspace;
   const inRange = (date: string) => date >= range.startDate && date <= range.endDate;
-  const onDay = (instant: string) => { try { return inRange(localDate(instant, zone)); } catch { return false; } };
-  let from = NaN, until = NaN;
-  try { from = Date.parse(zonedMidnight(range.startDate, zone)); until = Date.parse(nextLocalMidnight(range.endDate, zone)); } catch { /* no period overlaps */ }
+  const onDay = (instant: string) => { try { return inRange(planningDay(instant)); } catch { return false; } };
+  const from = Date.parse(planningDayStart(range.startDate)), until = Date.parse(planningDayEnd(range.endDate));
   const covers = (period: LeagueRules["periods"][number]) => Date.parse(period.end) > from && Date.parse(period.start) < until;
   const kept = new Set<string>();
   const steps = workspace.intent.steps.filter(step => {
@@ -337,13 +336,51 @@ export function migrateLegacyWorkspace(storage: Pick<Storage, "getItem" | "setIt
   for (const key of legacyKeys) try { storage.removeItem(key); } catch { /* Retried on the next load. */ }
 }
 
+const PLANNED_STEP = /^(?:add|reserve):.+:\d+:(\d{4}-\d{2}-\d{2})(?::drop:.+)?$/, STREAMED_STEP = /^stream:\d+:\d+:/;
+/** One saved move, with only the midnights RSO itself wrote moved to 3:00 a.m. New York time. The planner put `at` at league
+ * midnight of the date in its own step id (the day before for next-day adds), and RSO derived a next-day add's effect as
+ * the following midnight. A time the manager typed, "now", or a waiver's own clear time matches none of these and stays. */
+function alignPlannedStep(step: PlanIntent["steps"][number], zone: string, nextDay: boolean): PlanIntent["steps"][number] {
+  try {
+    const planned = PLANNED_STEP.exec(step.id)?.[1], on = localDate(step.at, zone);
+    const ours = STREAMED_STEP.test(step.id) || planned !== undefined && planned === (nextDay ? localDate(nextLocalMidnight(on, zone), zone) : on);
+    const at = ours ? alignReset(step.at, zone) : step.at;
+    const effectiveAt = step.effectiveAt === step.at ? at
+      : nextDay && Date.parse(step.effectiveAt) === Date.parse(nextLocalMidnight(on, zone)) ? alignReset(step.effectiveAt, zone) : step.effectiveAt;
+    return at === step.at && effectiveAt === step.effectiveAt ? step : { ...step, at, effectiveAt };
+  } catch { return step; }
+}
+
+/** A workspace saved when adds reset at league midnight, moved to 3:00 a.m. New York time (D1): its date-only add periods and
+ * the moves the manager selected from RSO's plans, so their scenario stays legal and in the same week. */
+export function alignWorkspaceResets(workspace: PlanningWorkspace): PlanningWorkspace {
+  const zone = workspace.context.timeZone, overrides = workspace.managerRuleOverrides;
+  const periods = alignAddPeriods(workspace.rules.periods, zone), own = overrides?.periods && alignAddPeriods(overrides.periods, zone);
+  const same = (a: readonly unknown[], b: readonly unknown[]) => a.every((item, index) => item === b[index]);
+  const nextDay = (overrides?.acquisitionTiming ?? workspace.rules.acquisitionTiming) === "next_day";
+  const steps = workspace.intent.steps.map(step => alignPlannedStep(step, zone, nextDay));
+  if (same(periods, workspace.rules.periods) && (!own || same(own, overrides!.periods!)) && same(steps, workspace.intent.steps)) return workspace;
+  return { ...workspace, intent: { ...workspace.intent, steps }, rules: { ...workspace.rules, periods }, ...(own ? { managerRuleOverrides: { ...overrides, periods: own } } : {}) };
+}
+
+/** The same move for an account save, whose plan and rules are shown as saved until the manager continues with them. An older
+ * tab may still write midnights there; they are moved each time the save is opened, never written back on their own. */
+export function alignAccountResets<T extends { workspace: PlanningWorkspace; snapshot: PlanningSnapshot | null }>(saved: T): T {
+  if (!saved.workspace) return saved; // a save receipt can come back without its plan
+  const workspace = alignWorkspaceResets(saved.workspace), { snapshot } = saved;
+  const periods = snapshot && alignAddPeriods(snapshot.rules.periods, snapshot.context.timeZone);
+  const same = !periods || periods.every((period, index) => period === snapshot.rules.periods[index]);
+  return workspace === saved.workspace && same ? saved
+    : { ...saved, workspace, snapshot: same ? snapshot : { ...snapshot, rules: { ...snapshot!.rules, periods: periods! } } };
+}
+
 export function readWorkspace(storage: Pick<Storage, "getItem">, context?: PlanningContext, principalId: string | null = null): PlanningWorkspace | null {
   try {
     const raw = (context ? storage.getItem(contextStorageKey(context, principalId)) : null) ?? storage.getItem(workspaceStorageKey(principalId));
     if (!raw) return null;
     const value: unknown = JSON.parse(raw);
     const parsed = workspaceSchema.safeParse(value);
-    return parsed.success && (!context || workspaceContextKey(parsed.data.context) === workspaceContextKey(context)) ? parsed.data : null;
+    return parsed.success && (!context || workspaceContextKey(parsed.data.context) === workspaceContextKey(context)) ? alignWorkspaceResets(parsed.data) : null;
   } catch { return null; }
 }
 
@@ -355,12 +392,12 @@ export function readWorkspaceHistory(storage: Pick<Storage, "getItem">, workspac
     if (saved.version !== 1 || !Array.isArray(saved.entries) || saved.entries.length > WORKSPACE_HISTORY_LIMIT) return [];
     const current = workspaceSchema.safeParse(saved.current);
     const requested = workspaceSchema.safeParse(workspace);
-    if (!current.success || !requested.success || JSON.stringify(current.data) !== JSON.stringify(requested.data)) return [];
+    if (!current.success || !requested.success || JSON.stringify(alignWorkspaceResets(current.data)) !== JSON.stringify(requested.data)) return [];
     const entries: PlanningWorkspace[] = [];
     for (const entry of saved.entries) {
       const parsed = workspaceSchema.safeParse(entry);
       if (!parsed.success || workspaceContextKey(parsed.data.context) !== workspaceContextKey(workspace.context)) return [];
-      entries.push(parsed.data);
+      entries.push(alignWorkspaceResets(parsed.data));
     }
     return entries;
   } catch { return []; }

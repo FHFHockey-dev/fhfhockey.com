@@ -12,7 +12,7 @@ import { fixtureRsoBound, fixtureRsoPolicy } from "../player-forecasts/rsoUsePol
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
 import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { evaluatePlan, planRoster } from "./planning";
-import { nextLocalMidnight, zonedMidnight } from "./planningDates";
+import { nextLocalMidnight, planningDayStart, zonedMidnight } from "./planningDates";
 import { reconcileIntent } from "./reconciliation";
 import { retentionCaution } from "./retention";
 import { expandActiveSlots } from "./slots";
@@ -264,14 +264,14 @@ describe("RSO daily beta: manual/free acceptance packet", () => {
       expect(assigned(late, MON)).toContain("d4");
       expect(assigned(late, TUE)).toContain("fa1");
       expect(late.projectedValue! - baseline.projectedValue!).toBeCloseTo(fp(LINES.fa1) - fp(LINES.lw3), 9);
-      // Next-day leagues: a Monday submission takes effect at Tuesday 00:00 Toronto (04:00Z), never earlier.
+      // Next-day leagues: a Monday submission takes effect at Tuesday 3:00 a.m. ET (07:00Z), never earlier.
       const nextDayRules = { ...data, rules: { ...data.rules, acquisitionTiming: "next_day" as const } };
       const fa1 = data.players.find(row => row.id === "fa1")!;
-      expect(acquisitionEffectiveAt(nextDayRules, fa1, MON_ASOF)).toBe("2026-10-20T04:00:00.000Z");
+      expect(acquisitionEffectiveAt(nextDayRules, fa1, MON_ASOF)).toBe("2026-10-20T07:00:00.000Z");
       const early = evaluatePlan(nextDayRules, intent(), "agp", [add]);
       expect(early.legal).toBe(false);
       expect(early.limitations).toContain("Next-day acquisition stream is effective too early.");
-      const onTime = evaluatePlan(nextDayRules, intent(), "outcome", [{ ...add, effectiveAt: "2026-10-20T04:00:00.000Z" }]);
+      const onTime = evaluatePlan(nextDayRules, intent(), "outcome", [{ ...add, effectiveAt: "2026-10-20T07:00:00.000Z" }]);
       expect(onTime.legal).toBe(true);
       expect(assigned(onTime, MON)).not.toContain("fa1");
       // Unknown acquisition timing cannot establish a legal move.
@@ -530,7 +530,7 @@ describe("RSO daily beta: manual/free acceptance packet", () => {
       const sameDay = evaluatePlan(data, intent(), "agp", [addStep("x", "fa1", MON_ASOF, { dropPlayerId: "g2" })]);
       expect(sameDay.legal).toBe(false);
       expect(sameDay.limitations).toContain("Drop conflicts with locked assignment for g2.");
-      const tuesday = evaluatePlan(data, intent(), "agp", [addStep("x", "fa1", zonedMidnight(TUE, TZ), { dropPlayerId: "g2" })]);
+      const tuesday = evaluatePlan(data, intent(), "agp", [addStep("x", "fa1", planningDayStart(TUE), { dropPlayerId: "g2" })]);
       expect(tuesday.legal).toBe(true);
     });
   });

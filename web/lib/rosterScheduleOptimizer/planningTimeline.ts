@@ -1,5 +1,5 @@
 import { expandActiveSlots } from "./slots";
-import { localDate, nextLocalMidnight, zonedMidnight } from "./planningDates";
+import { inDisputedAddReset, planningDay, planningDayEnd, zonedMidnight } from "./planningDates";
 import type { PlanIntent, PlanStep, PlanningPlayer, PlanningSnapshot, RosterEntry } from "./planningTypes";
 
 type Member = RosterEntry & { since: string };
@@ -13,7 +13,7 @@ const finiteTime = (value: string) => Number.isFinite(time(value));
 export function acquisitionEffectiveAt(snapshot: Pick<PlanningSnapshot, "context" | "rules">, player: PlanningPlayer, at: string): string | null {
   if (!finiteTime(at) || snapshot.rules.acquisitionTiming === "unknown") return null;
   let effectiveAt = snapshot.rules.acquisitionTiming === "next_day"
-    ? nextLocalMidnight(localDate(at, snapshot.context.timeZone), snapshot.context.timeZone) : at;
+    ? planningDayEnd(planningDay(at)) : at;
   if (player.availability === "waivers") {
     if (!player.waiverClearsAt || !finiteTime(player.waiverClearsAt)) return null;
     if (time(player.waiverClearsAt) > time(effectiveAt)) effectiveAt = player.waiverClearsAt;
@@ -69,8 +69,8 @@ export function buildTimeline(snapshot: PlanningSnapshot, intent: PlanIntent, st
     const lockMidnight = time(zonedMidnight(lock.date, snapshot.context.timeZone));
     const period = snapshot.rules.lineupMode === "weekly" ? snapshot.rules.lineupPeriods?.find(item => time(item.start) <= lockMidnight && lockMidnight < time(item.end)) : null;
     if (period?.lockAt && time(step.effectiveAt) >= time(period.lockAt) && time(step.effectiveAt) < time(period.end)) return true;
-    // A daily provider lock (slot or bench) holds through the locked day, past puck drop, until the next league-local midnight.
-    return time(step.effectiveAt) < time(nextLocalMidnight(lock.date, snapshot.context.timeZone));
+    // A daily provider lock (slot or bench) holds through the locked day, past puck drop, until RSO's day ends at 3:00 a.m. New York time.
+    return time(step.effectiveAt) < time(planningDayEnd(lock.date));
   });
   const apply = (step: PlanStep) => {
     const player = snapshot.players.find(candidate => candidate.id === step.playerId);
@@ -100,7 +100,7 @@ export function buildTimeline(snapshot: PlanningSnapshot, intent: PlanIntent, st
         if (!step.conditional) { issues.add(`Future acquisition ${step.id} must be conditional on availability recheck.`); return; }
         warnings.add(`Future availability for ${player.id} must be rechecked before ${step.id}.`);
       }
-      if (snapshot.rules.acquisitionTiming === "next_day" && localDate(step.effectiveAt, snapshot.context.timeZone) <= localDate(step.at, snapshot.context.timeZone)) { issues.add(`Next-day acquisition ${step.id} is effective too early.`); return; }
+      if (snapshot.rules.acquisitionTiming === "next_day" && planningDay(step.effectiveAt) <= planningDay(step.at)) { issues.add(`Next-day acquisition ${step.id} is effective too early.`); return; }
       if (snapshot.rules.acquisitionTiming === "unknown") { issues.add("Acquisition timing is unverified; legal use cannot be established."); return; }
       if (player.availability === "waivers") {
         if (!step.conditional || !player.waiverClearsAt || !finiteTime(player.waiverClearsAt) || time(step.effectiveAt) < time(player.waiverClearsAt)) { issues.add(`Waiver claim ${step.id} lacks conditional clearance.`); return; }
@@ -133,6 +133,9 @@ export function buildTimeline(snapshot: PlanningSnapshot, intent: PlanIntent, st
       nextRoster.set(player.id, { playerId: player.id, position: "bench", since: step.effectiveAt });
       const period = snapshot.rules.periods.find(item => time(item.start) <= time(step.at) && time(step.at) < time(item.end));
       if (!period) { issues.add(`No acquisition period covers ${step.at}.`); return; }
+      if (snapshot.rules.periods.some(item => inDisputedAddReset(item, step.at))) {
+        issues.add("Your league reports its weekly add reset at a different time than 3:00 a.m. ET, so no add is planned between the two."); return;
+      }
       if (player.availability === "waivers" && !(time(period.start) <= time(step.effectiveAt) && time(step.effectiveAt) < time(period.end))) {
         issues.add("Waiver claim crosses an acquisition reset; the charge period is unverified."); return;
       }

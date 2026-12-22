@@ -274,8 +274,8 @@ test("streams A to B to C through successive conditional acquisitions and keeps 
   const players = [fixturePlayer(1, "Alpha Center", "CAR"), fixturePlayer(2, "Bravo Center", "NJD"), fixturePlayer(3, "Charlie Center", "BOS")];
   const workspace = fixtureWorkspace(players);
   workspace.intent.steps = [
-    { id: "b", type: "add", playerId: players[1].id, dropPlayerId: players[0].id, at: `${date(6)}T00:00:00Z`, effectiveAt: `${date(6)}T00:00:00Z`, conditional: true, dependsOn: [] },
-    { id: "c", type: "add", playerId: players[2].id, dropPlayerId: players[1].id, at: `${date(7)}T00:00:00Z`, effectiveAt: `${date(7)}T00:00:00Z`, conditional: true, dependsOn: ["b"] },
+    { id: "b", type: "add", playerId: players[1].id, dropPlayerId: players[0].id, at: `${date(6)}T07:00:00Z`, effectiveAt: `${date(6)}T07:00:00Z`, conditional: true, dependsOn: [] },
+    { id: "c", type: "add", playerId: players[2].id, dropPlayerId: players[1].id, at: `${date(7)}T07:00:00Z`, effectiveAt: `${date(7)}T07:00:00Z`, conditional: true, dependsOn: ["b"] },
   ];
   await seedWorkspace(page, workspace);
   const games = [fixtureGame("g-a", 5, "CAR"), fixtureGame("g-b", 6, "NJD"), fixtureGame("g-c", 7, "BOS")];
@@ -359,8 +359,8 @@ for (const { candidateShots, candidateLock, label } of [
   await setPlanningTime(page, new Date("2026-10-05T12:00:00Z"));
   const players = [fixturePlayer(1, "Alpha Center", "CAR"), fixturePlayer(2, "Drop Center", "BOS"), fixturePlayer(3, "Candidate Center", "NJD")];
   const rules: LeagueRules = { ...fixtureRules, rosterSlots: { C: 1, BN: 1 }, acquisitionTiming: "next_day",
-    periods: [{ id: "Before reset", start: `${date(5)}T00:00:00Z`, end: `${date(6)}T00:00:00Z`, remaining: 1, source: "manager" },
-      { id: "After reset", start: `${date(6)}T00:00:00Z`, end: `${date(8)}T00:00:00Z`, remaining: 0, source: "manager" }],
+    periods: [{ id: "Before reset", start: `${date(5)}T07:00:00Z`, end: `${date(6)}T07:00:00Z`, remaining: 1, source: "manager" },
+      { id: "After reset", start: `${date(6)}T07:00:00Z`, end: `${date(8)}T07:00:00Z`, remaining: 0, source: "manager" }],
     scoring: { mode: "categories", weights: {}, categories: [{ key: "GOALS", direction: "higher" }, { key: "SHOTS", direction: "higher" }] } };
   const workspace = fixtureWorkspace(players, rules);
   workspace.context.asOf = `${date(5)}T12:00:00Z`;
@@ -371,7 +371,7 @@ for (const { candidateShots, candidateLock, label } of [
   if (candidateLock) workspace.lockedAssignments.push({ date: date(7), playerId: players[2].id, slotId: "C#1" });
   workspace.intent.protectedPlayerIds = [players[0].id];
   workspace.intent.steps = [{ id: "manager-selected", type: "add", playerId: players[2].id, dropPlayerId: players[1].id,
-    at: `${date(5)}T22:00:00Z`, effectiveAt: `${date(6)}T00:00:00Z`, conditional: true, dependsOn: [] }];
+    at: `${date(5)}T22:00:00Z`, effectiveAt: `${date(6)}T07:00:00Z`, conditional: true, dependsOn: [] }];
   const games = [fixtureGame("a6", 6, "CAR"), fixtureGame("a7", 7, "CAR"), fixtureGame("c5", 5, "NJD"), fixtureGame("c6", 6, "NJD"), fixtureGame("c7", 7, "NJD")];
   const forecasts = games.map(game => {
     const member = players.find(row => row.teamAbbreviation === game.teamAbbreviation)!;
@@ -478,7 +478,7 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
   await openSetupTab(page, "League & Scoring");
   // Yahoo leagues use the browser's time zone; there is no day-boundary question to answer (TJ 2026-12-19).
   await expect(health).not.toContainText("time zone");
-  const confirm = page.locator("#rso-rule-settings").getByRole("button", { name: /^Confirm .* day boundary$/ });
+  const confirm = page.locator("#rso-rule-settings").getByRole("button", { name: /^Confirm .* (day boundary|time zone)$/ });
   await expect(confirm).toHaveCount(0);
   await openSetupTab(page, "League & Scoring");
   await openSetupTab(page, "Filters");

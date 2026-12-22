@@ -225,7 +225,7 @@ describe("RSO daily beta: connected Yahoo acceptance packet", () => {
         "Goalie minimum counting is inferred: Yahoo counts goalie games played (appearances), not only starts; change it in League rules if your league differs.",
         "Goalie minimum penalty is inferred: missing your goalie minimum wipes out all goalie points for the week, plus and minus; change it in League rules if your league differs.",
         "Yahoo does not report these league rules; confirm them in League rules: whether the add timing inferred from Yahoo's weekly deadline is right; "
-        + "waiver mode and FAAB budget; the exact weekly add reset time (league-local midnight is assumed); whether the goalie minimum counting and penalty inferred from the league type are right."]);
+        + "waiver mode and FAAB budget; the exact weekly add reset time (Monday 3:00 a.m. ET is assumed); whether the goalie minimum counting and penalty inferred from the league type are right."]);
       expect(snapshot.evidence.roster?.limitations).toEqual(capabilities.limitations);
       expect(snapshot.rules.waivers).toBeUndefined();
       expect(snapshot.rules.goalieMinimum).toMatchObject({ counts: "appearances", penalty: "lose_goalie_points" });
@@ -374,7 +374,7 @@ describe("RSO daily beta: connected Yahoo acceptance packet", () => {
     it("derives remaining adds from max_weekly_adds minus the week counter, never season moves", async () => {
       const { snapshot, capabilities } = await load();
       expect(snapshot.acquisitionEvidence).toMatchObject({ remaining: 3, counter: { used: 1, coverageType: "week", coverageWeek: 2 }, limit: { verified: true } });
-      expect(snapshot.rules.periods).toEqual([{ id: "yahoo-week-2", start: "2026-10-19T04:00:00.000Z", end: "2026-10-26T04:00:00.000Z", remaining: 3, source: "provider", timeZone: "America/Toronto" }]);
+      expect(snapshot.rules.periods).toEqual([{ id: "yahoo-week-2", start: "2026-10-19T07:00:00.000Z", end: "2026-10-26T07:00:00.000Z", remaining: 3, source: "provider", timeZone: "America/Toronto" }]);
       expect(snapshot.rules.acquisitionCost).toBe(1);
       expect(capabilities.acquisitions).toBe(true);
       expect(currentProviderPeriod(snapshot, snapshot.context, NOW)).toEqual({ week: 2, startDate: TODAY, endDate: WEEK_END, containsHorizon: true });

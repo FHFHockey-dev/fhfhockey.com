@@ -7,7 +7,8 @@ import { candidateAlternativeForSort, candidatePlanForSort, type CandidateCompar
 import type { PlanIntent, PlanningPlayer, PlanningResult, PlanningSnapshot, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { InjuredOutWeek, PlayerRangeProjection } from "lib/rosterScheduleOptimizer/planning";
 import { providerListsOut } from "lib/rosterScheduleOptimizer/retention";
-import { nextLocalMidnight, zonedMidnight } from "lib/rosterScheduleOptimizer/planningDates";
+import { planningDayEnd, planningDayStart } from "lib/rosterScheduleOptimizer/planningDates";
+import { weeklyLockNote } from "lib/rosterScheduleOptimizer/turnTimes";
 import styles from "./RosterScheduleOptimizer.module.scss";
 import cardStyles from "./CandidateCard.module.scss";
 import CandidateCard from "./CandidateCard";
@@ -85,8 +86,8 @@ export function alternativeShown(plan: CandidatePlan, alternative: CandidatePlan
 export function noAddsRemain(snapshot: PlanningSnapshot | null) {
   const cost = snapshot?.rules.acquisitionCost;
   if (!snapshot || cost == null || cost <= 0) return false;
-  const { asOf, startDate, endDate, timeZone } = snapshot.context;
-  const from = Math.max(Date.parse(asOf), Date.parse(zonedMidnight(startDate, timeZone))), to = Date.parse(nextLocalMidnight(endDate, timeZone));
+  const { asOf, startDate, endDate } = snapshot.context;
+  const from = Math.max(Date.parse(asOf), Date.parse(planningDayStart(startDate))), to = Date.parse(planningDayEnd(endDate));
   const periods = snapshot.rules.periods.filter(period => Date.parse(period.end) > from && Date.parse(period.start) < to);
   return periods.length > 0 && periods.every(period => period.source !== "unknown" && period.remaining !== null && Math.floor(period.remaining / cost) < 1);
 }
@@ -133,6 +134,8 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const pointsPartial = !categories && metrics?.baseline != null && metrics.baseline.projectedPoints === null;
   // Discovery uses this render's clock; saved planning cutoffs remain immutable.
   const discoveryAsOf = Date.now();
+  // Weekly lineups with next-day adds: the last usable time is said where adds are chosen, before it passes and after.
+  const addCutoff = snapshot ? weeklyLockNote(snapshot.rules, new Date(discoveryAsOf)) : null;
   const candidates = useMemo(() => {
     const diagnostics = new Map(metrics?.diagnostics?.map(row => [row.playerId, row]));
     return [...new Map(players.map(player => [player.id, player])).values()]
@@ -259,6 +262,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
     {detailSlot && detailFacts.length > 0 && createPortal(<p className={styles.detailMetrics}>{detailFacts.join(" · ")}</p>, detailSlot)}
     {weekOver ? <p className={styles.candidateStatus} role="status">This week is over, so no pickup can help it. Go to the current week to rank free agents.</p> : <>
     <div className={styles.candidateStatus}>
+      {addCutoff && <p className={styles.limitation} role="note">{addCutoff.text}</p>}
       {expired && !planningExpired && <p id="rso-candidate-evidence-expired" className={`${styles.limitation} ${styles.expiredBanner}`} role="status">Out of date. Reload the page before using a swap.</p>}
       {categories && <p className={styles.limitation}>Ranked by more starts. Each card shows the category gains and losses for the whole swap.</p>}
       {goalieBoost && <p className={styles.limitation}>Your goalie minimum may be missed, so goalies who add starts are listed first.</p>}

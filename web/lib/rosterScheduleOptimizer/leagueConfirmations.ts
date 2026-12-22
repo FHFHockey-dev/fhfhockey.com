@@ -145,7 +145,7 @@ const timing = (value: string) => value === "same_day" ? "same-day" : value === 
 function noteLabel(note: string) {
   const input = /^rso-input:([a-z-]+):(.*)$/.exec(note);
   if (input?.[1] === "add-timing") return `Adds take effect ${timing(input[2])}`;
-  if (input?.[1] === "weekly-reset") return `Weekly add reset at midnight, ${input[2]}`;
+  if (input?.[1] === "weekly-reset") return "Weekly adds reset Monday at 3:00 a.m. ET";
   if (/^Add timing is inferred/.test(note)) return "Add timing inferred from Yahoo's weekly deadline";
   if (/^Yahoo does not report these league rules;/.test(note)) return "League rules Yahoo doesn't report (add timing, goalie minimum counting and penalty)";
   return note.length > 120 ? `${note.slice(0, 117)}…` : note;
@@ -155,7 +155,7 @@ function noteLabel(note: string) {
 export function leagueConfirmationItems(overrides: ManagerRuleOverrides = {}): LeagueConfirmationItem[] {
   const record = leagueConfirmationsFrom(overrides);
   return [
-    ...(record.timeZone ? [{ id: "timeZone", label: `${record.timeZone} day boundary` }] : []),
+    ...(record.timeZone ? [{ id: "timeZone", label: `League time zone: ${record.timeZone}` }] : []),
     ...(record.acquisitionTiming ? [{ id: "acquisitionTiming", label: `Adds take effect ${timing(record.acquisitionTiming)}` }] : []),
     ...(record.goalieCounts ? [{ id: "goalieCounts", label: `Goalie minimum counts ${record.goalieCounts}` }] : []),
     ...(record.goaliePenalty ? [{ id: "goaliePenalty", label: `Goalie minimum penalty: ${record.goaliePenalty === "none" ? "none" : record.goaliePenalty === "lose_goalie_points" ? "lose all goalie points" : "lose goalie categories"}` }] : []),

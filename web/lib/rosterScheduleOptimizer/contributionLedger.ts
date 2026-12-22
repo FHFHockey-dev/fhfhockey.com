@@ -1,5 +1,5 @@
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
-import { localDate, undatedGameCutoff, zonedMidnight } from "./planningDates";
+import { planningDay, undatedGameCutoff, zonedMidnight } from "./planningDates";
 import { playerAssignedPoints } from "./planning";
 import { buildTimeline } from "./planningTimeline";
 import { expandActiveSlots } from "./slots";
@@ -63,7 +63,7 @@ export function contributionLedger(snapshot: PlanningSnapshot | null, evaluation
         const today = undatedGameCutoff(snapshot.context.asOf, snapshot.context.timeZone);
         if (!game.startsAt && date >= today && (date === today || evaluation?.steps.some(step =>
           (step.playerId === playerId || step.dropPlayerId === playerId)
-            && localDate(step.effectiveAt, snapshot.context.timeZone) === date))) {
+            && planningDay(step.effectiveAt) === date))) {
           gpComplete = false; continue;
         }
         const upcoming = game.startsAt ? Date.parse(game.startsAt) >= Date.parse(snapshot.context.asOf) : date > today;

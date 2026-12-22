@@ -13,7 +13,8 @@ import { capacityPlanningSnapshot } from "lib/rosterScheduleOptimizer/currentPla
 import { contributionLedger } from "lib/rosterScheduleOptimizer/contributionLedger";
 import { gameForecastPointsReader, hasKnownPointsComparison, injuredOutPointsReader, injuredOutWeek, latestEquivalentActionAt, playerRangeProjections } from "lib/rosterScheduleOptimizer/planning";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
-import { datesBetween, planningDay, undatedGameCutoff } from "lib/rosterScheduleOptimizer/planningDates";
+import { datesBetween, planningDay, planningDayEnd, planningDayStart, undatedGameCutoff } from "lib/rosterScheduleOptimizer/planningDates";
+import { dayTurnText } from "lib/rosterScheduleOptimizer/turnTimes";
 import { acquisitionEffectiveAt } from "lib/rosterScheduleOptimizer/planningTimeline";
 import { reconcileIntent } from "lib/rosterScheduleOptimizer/reconciliation";
 import { supplementProviderRules, withoutSupersededWeekEntries, type SupersededKey } from "lib/rosterScheduleOptimizer/providerRules";
@@ -22,7 +23,7 @@ import { forgetLeagueConfirmation, leagueConfirmationItems } from "lib/rosterSch
 import { useLeagueSettings } from "lib/rosterScheduleOptimizer/leagueSettingsAccount";
 import { comparablePointsDelta } from "lib/rosterScheduleOptimizer/pointsComparison";
 import type { LeagueRules, LockedAssignment, ManagerRuleOverrides, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningData, PlanningGame, PlanningPlayer, PlanningSnapshot, PlanningWorkspace, ProviderCapabilities, RevisionProposal } from "lib/rosterScheduleOptimizer/planningTypes";
-import { acquirePreservationWriter, assertPreservedKeys, capturePreservation, preservationChecksum, preservationJson, preservationKeys, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, WORKSPACE_PRESERVATION_JOURNAL, type PreservedKey, type PreservationProvider, type WorkspacePreservation, currentPlanningRange, currentProviderPeriod, planningRangeEnded, moveToPlanningRange, stampManualEdit, clearedWeekNotice, anonymousWorkspace, defaultWorkspace, migrateLegacyWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, workspaceContextKey, writeWorkspace, WORKSPACE_HISTORY_LIMIT, prepareAccountWorkspaceSave, SHARED_FORECAST_SAVE_NOTE } from "lib/rosterScheduleOptimizer/workspace";
+import { acquirePreservationWriter, alignAccountResets, assertPreservedKeys, capturePreservation, preservationChecksum, preservationJson, preservationKeys, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, WORKSPACE_PRESERVATION_JOURNAL, type PreservedKey, type PreservationProvider, type WorkspacePreservation, currentPlanningRange, currentProviderPeriod, planningRangeEnded, moveToPlanningRange, stampManualEdit, clearedWeekNotice, anonymousWorkspace, defaultWorkspace, migrateLegacyWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, workspaceContextKey, writeWorkspace, WORKSPACE_HISTORY_LIMIT, prepareAccountWorkspaceSave, SHARED_FORECAST_SAVE_NOTE } from "lib/rosterScheduleOptimizer/workspace";
 import supabase from "lib/supabase/client";
 import styles from "./RosterScheduleOptimizer.module.scss";
 import ForecastEvidence, { forecastSummary } from "./ForecastEvidence";
@@ -210,7 +211,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const [accessCheckRevision, setAccessCheckRevision] = useState(0);
   const [connected, setConnected] = useState<PlanningSnapshot | null>(null);
   const [capabilities, setCapabilities] = useState<ProviderCapabilities | null>(null);
-  const [account, setAccount] = useState<AccountRecord | null>(null);
+  const [storedAccount, setAccount] = useState<AccountRecord | null>(null);
+  const account = useMemo(() => storedAccount && alignAccountResets(storedAccount), [storedAccount]);
   const [viewingSaved, setViewingSaved] = useState(false);
   const [proposal, setProposal] = useState<RevisionProposal | null>(null);
   const [notice, setNoticeState] = useState<string | null>(null);
@@ -1003,7 +1005,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     const message = !firstReasonShown || index > 0, edit = editsAt(issues, index);
     const bannerAction = edit && issues.findIndex((_, at) => editsAt(issues, at)) === index;
     return (message || edit || issue.confirmation) && <div key={issue.id}>
-      {message && <span>{issue.message} </span>}{edit && <button type="button" data-banner-action={bannerAction || undefined} onClick={() => reachIssue(issue)}>Edit {issue.target === "acquisitions" ? "acquisition rules" : issue.target === "timezone" ? "day boundary" : issue.target === "rules" ? "league rules" : "roster"}</button>}
+      {message && <span>{issue.message} </span>}{edit && <button type="button" data-banner-action={bannerAction || undefined} onClick={() => reachIssue(issue)}>Edit {issue.target === "acquisitions" ? "acquisition rules" : issue.target === "timezone" ? "time zone" : issue.target === "rules" ? "league rules" : "roster"}</button>}
       {issue.confirmation && <> <button type="button" onClick={() => confirmIssue(issue)}>{issue.confirmation.label}</button></>}
     </div>;
   });
@@ -1317,7 +1319,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const confirmTimeZone = (confirmed: boolean) => edit((current) => { const { timeZone: _previous, ...overrides } = current.managerRuleOverrides ?? {}; return { ...current, managerRuleOverrides: confirmed ? { ...overrides, timeZone: current.context.timeZone } : overrides }; });
   const goalieCreditedEntered = workspace.managerRuleOverrides?.goalieMinimum?.credited != null;
   const goalieRulesItem = "Set how your goalie minimum counts, and its penalty, in League & Scoring.";
-  const timeZoneItem = `Yahoo doesn't share your league's time zone, so planning uses ${zoneTime(workspace.context.timeZone)}. Confirm it if your league's days start at midnight there.`;
+  const timeZoneItem = `Yahoo doesn't share your league's time zone, so game dates use ${zoneTime(workspace.context.timeZone)}. Confirm it if that is your league's zone. Days turn at ${dayTurnText()} either way.`;
   // Yahoo rule notes the manager can confirm; a changed note asks again, and a timing override answers the timing note.
   const confirmableNote = (item: string) => /^(Add timing is inferred from Yahoo's weekly deadline|Yahoo does not report these league rules;)/.test(item);
   const noteAnswered = (item: string) => Boolean(workspace.managerRuleOverrides?.confirmedRuleNotes?.includes(item)
@@ -1610,7 +1612,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (/^Check .*adds/.test(item)) return <div className={styles.checkFix}>{workspace.context.provider !== "yahoo" && <label>Adds used per pickup<CommitNumber disabled={readOnlySaved} value={rules.acquisitionCost ?? null} onCommit={(raw) => updateRules((current) => ({ ...current, acquisitionCost: raw ? Number(raw) : null }))} /></label>}
       <label>Adds left this week<CommitNumber disabled={readOnlySaved} value={rules.periods[0]?.remaining ?? null} onCommit={(raw) => { const remaining = raw ? Number(raw) : null; updateRules((current) => ({ ...current, periods: current.periods.length
         ? current.periods.map((period, index) => index === 0 ? { ...period, remaining } : period)
-        : [{ id: "Period 1", start: leagueDayBoundary(workspace.context.startDate, workspace.context.timeZone), end: leagueDayBoundary(workspace.context.endDate, workspace.context.timeZone, true), remaining, source: "manager" }] })); }} /></label>
+        : [{ id: "Period 1", start: planningDayStart(workspace.context.startDate), end: planningDayEnd(workspace.context.endDate), remaining, source: "manager" }] })); }} /></label>
       <button type="button" onClick={() => { setChecksOpen(false); reachInput("roster", "#rso-acquisition-rules"); }}>More add rules</button></div>;
     if (confirmableNote(item)) return <div className={styles.checkFix}><button type="button" disabled={readOnlySaved} onClick={() => confirmRuleNote(item)} aria-label={`Confirm: ${item}`}>That&apos;s right</button></div>;
     if (/^Check /.test(item)) return <div className={styles.checkFix}><button type="button" onClick={() => { setChecksOpen(false); reachInput("roster", "#rso-acquisition-rules"); }}>Show me where</button></div>;
@@ -1954,7 +1956,7 @@ function StreamingGrid({ dates, assignments, games, players, steps, timeZone, pl
       let heldId: string | null = prior?.playerId ?? null;
       let conditional = false;
       for (const step of orderedSteps) {
-        const effectiveDate = leagueDate(step.effectiveAt, timeZone);
+        const effectiveDate = planningDay(step.effectiveAt);
         if (!prior || effectiveDate <= prior.date || effectiveDate > date) continue;
         if (step.type === "drop" && step.playerId === heldId) heldId = null;
         if (step.type === "add" && step.dropPlayerId === heldId) { heldId = step.playerId; conditional = step.conditional; }
@@ -1964,7 +1966,7 @@ function StreamingGrid({ dates, assignments, games, players, steps, timeZone, pl
     }
     const player = players.find((row) => row.id === assignment.playerId);
     const game = games.find((row) => row.id === assignment.gameId && row.teamAbbreviation === player?.teamAbbreviation);
-    const move = steps.find((step) => step.type === "add" && step.playerId === assignment.playerId && leagueDate(step.effectiveAt, timeZone) === date);
+    const move = steps.find((step) => step.type === "add" && step.playerId === assignment.playerId && planningDay(step.effectiveAt) === date);
     return <td key={date} className={styles.startCell}><strong title={player?.name}>{player ? initialSurname(player.name) : assignment.playerId}</strong><small>{move ? `${move.conditional ? "Conditional add" : "Add"} · ` : "Hold · "}{game ? `${game.home ? "vs" : "@"}${game.opponent}` : "game"}</small></td>;
   })}</tr>)}</tbody></table></div>;
 }
@@ -2082,7 +2084,7 @@ function AcquisitionRules({ rules, startDate, endDate, timeZone, updateRules }: 
     <label>Adds used per pickup<input type="number" min="0" value={rules.acquisitionCost ?? ""} onChange={(event) => updateRules((current) => ({ ...current, acquisitionCost: event.target.value ? Number(event.target.value) : null }))} /></label>
     {/* Waivers sit with the other add rules (TJ 2026-12-19, like with like); add limits start their own row. */}
     <ExtraRules rules={rules} startDate={startDate} endDate={endDate} timeZone={timeZone} updateRules={updateRules} part="waivers" /></div>
-    <div className={styles.ruleFields}><div className={styles.ruleHead}><h3>Add limits</h3><button disabled={Boolean(windowUnavailable)} aria-describedby={windowUnavailable ? "rso-period-reason" : undefined} onClick={() => updateRules((current) => ({ ...current, periods: [...current.periods, { id: `Period ${current.periods.length + 1}`, start: leagueDayBoundary(startDate, timeZone), end: leagueDayBoundary(endDate, timeZone, true), remaining: null, source: "manager" }] }))}>Add a period</button>{windowUnavailable && <small id="rso-period-reason">{windowUnavailable}</small>}</div>{periods.map((period, index) => <div className={styles.ruleRow} key={index}><label>Period<input value={period.id} onChange={(event) => updateRules((current) => ({ ...current, periods: current.periods.map((row, i) => i === index ? { ...row, id: event.target.value } : row) }))} /></label>{!period.timeZone && <><label>Start<input type="date" value={leagueDate(period.start, timeZone)} onChange={(event) => { if (event.target.value) updateRules((current) => ({ ...current, periods: current.periods.map((row, i) => i === index ? { ...row, start: leagueDayBoundary(event.target.value, timeZone) } : row) })); }} /></label><label>End<input type="date" value={leagueDate(new Date(Date.parse(period.end) - 1).toISOString(), timeZone)} onChange={(event) => { if (event.target.value) updateRules((current) => ({ ...current, periods: current.periods.map((row, i) => i === index ? { ...row, end: leagueDayBoundary(event.target.value, timeZone, true) } : row) })); }} /></label></>}<AcquisitionPeriodTimes key={`${period.start}:${period.end}:${period.timeZone ?? timeZone}`} period={period} leagueTimeZone={timeZone} onApply={period => updateRules(current => ({ ...current, periods: current.periods.map((row, i) => i === index ? period : row) }))} />{period.unlimited ? <span className={styles.noLimit}>No add limit</span> : <label>Adds left<input type="number" min="0" value={period.remaining ?? ""} onChange={(event) => updateRules((current) => ({ ...current, periods: current.periods.map((row, i) => i === index ? { ...row, remaining: event.target.value === "" ? null : Number(event.target.value), source: "manager" } : row) }))} /></label>}<button aria-label={`Remove period ${period.id}`} onClick={() => updateRules((current) => ({ ...current, periods: current.periods.filter((_, i) => i !== index) }))}>×</button></div>)}
+    <div className={styles.ruleFields}><div className={styles.ruleHead}><h3>Add limits</h3><button disabled={Boolean(windowUnavailable)} aria-describedby={windowUnavailable ? "rso-period-reason" : undefined} onClick={() => updateRules((current) => ({ ...current, periods: [...current.periods, { id: `Period ${current.periods.length + 1}`, start: planningDayStart(startDate), end: planningDayEnd(endDate), remaining: null, source: "manager" }] }))}>Add a period</button>{windowUnavailable && <small id="rso-period-reason">{windowUnavailable}</small>}</div>{periods.map((period, index) => <div className={styles.ruleRow} key={index}><label>Period<input value={period.id} onChange={(event) => updateRules((current) => ({ ...current, periods: current.periods.map((row, i) => i === index ? { ...row, id: event.target.value } : row) }))} /></label>{!period.timeZone && <><label>Start<input type="date" value={planningDay(period.start)} onChange={(event) => { if (event.target.value) updateRules((current) => ({ ...current, periods: current.periods.map((row, i) => i === index ? { ...row, start: planningDayStart(event.target.value) } : row) })); }} /></label><label>End<input type="date" value={planningDay(new Date(Date.parse(period.end) - 1).toISOString())} onChange={(event) => { if (event.target.value) updateRules((current) => ({ ...current, periods: current.periods.map((row, i) => i === index ? { ...row, end: planningDayEnd(event.target.value) } : row) })); }} /></label></>}<AcquisitionPeriodTimes key={`${period.start}:${period.end}:${period.timeZone ?? timeZone}`} period={period} leagueTimeZone={timeZone} onApply={period => updateRules(current => ({ ...current, periods: current.periods.map((row, i) => i === index ? period : row) }))} />{period.unlimited ? <span className={styles.noLimit}>No add limit</span> : <label>Adds left<input type="number" min="0" value={period.remaining ?? ""} onChange={(event) => updateRules((current) => ({ ...current, periods: current.periods.map((row, i) => i === index ? { ...row, remaining: event.target.value === "" ? null : Number(event.target.value), source: "manager" } : row) }))} /></label>}<button aria-label={`Remove period ${period.id}`} onClick={() => updateRules((current) => ({ ...current, periods: current.periods.filter((_, i) => i !== index) }))}>×</button></div>)}
     </div>
   </fieldset>;
 }

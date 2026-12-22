@@ -3,7 +3,7 @@ import { weightedAssignment } from "../projections/weightedAssignment";
 import { resolvePlanningContributions } from "../player-forecasts/planningContributions";
 import { currentRsoUsePolicy } from "../player-forecasts/rsoUsePolicy";
 import { summarizeContributionCoverage, type ResolvedContribution } from "../player-forecasts/contributions";
-import { lineupPeriodAtDate, localDate, nextLocalMidnight, planningDay, slateDay, undatedGameCutoff, zonedMidnight } from "./planningDates";
+import { lineupPeriodAtDate, planningDay, planningDayEnd, planningDayStart, slateDay, undatedGameCutoff, zonedMidnight } from "./planningDates";
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
 import { expandActiveSlots } from "./slots";
 import { lineupLockProblem } from "./lineupLocks";
@@ -1518,13 +1518,13 @@ function shortlist(snapshot: PlanningSnapshot, intent: PlanIntent, limit: number
 }
 /** A move due "now" cannot be timed at the read's `asOf`: the next read (or the wall clock) is already later, so
  * it would be stale at once. Time it at the latest instant with the same outcome instead: a minute before the next
- * puck drop, league-local midnight, acquisition period or lineup boundary. Until then it stays a legal future
+ * puck drop, 3:00 a.m. New York time (the next planning day), acquisition period or lineup boundary. Until then it stays a legal future
  * (conditional) move on every newer read. Null when no such instant is after `asOf`. */
 export function latestEquivalentActionAt(snapshot: Pick<PlanningSnapshot, "context" | "games" | "rules">): string | null {
   const asOf = time(snapshot.context.asOf);
   const boundaries = [
     ...snapshot.games.map(game => game.startsAt ?? ""),
-    nextLocalMidnight(localDate(snapshot.context.asOf, snapshot.context.timeZone), snapshot.context.timeZone),
+    planningDayEnd(planningDay(snapshot.context.asOf)),
     ...snapshot.rules.periods.flatMap(period => [period.start, period.end]),
     ...(snapshot.rules.lineupPeriods ?? []).flatMap(period => [period.start, period.end, period.lockAt ?? ""]),
   ].map(time).filter(value => Number.isFinite(value) && value >= asOf);
@@ -1557,10 +1557,14 @@ function* extensions(snapshot: PlanningSnapshot, intent: PlanIntent, prior: Plan
     if (!date) continue;
     const actionDate = snapshot.rules.acquisitionTiming === "next_day"
       ? new Date(Date.parse(`${date}T12:00:00Z`) - 86400000).toISOString().slice(0, 10) : date;
-    let at = zonedMidnight(actionDate, snapshot.context.timeZone);
+    let at = planningDayStart(actionDate);
+    // A weekly lineup can lock between league midnight and 3:00 a.m.: an add timed at the day's start would miss that week.
+    const lockAt = snapshot.rules.lineupMode === "weekly" ? lineupPeriodAtDate(date, snapshot.rules.lineupPeriods, snapshot.context.timeZone)?.lockAt : null;
+    if (lockAt && time(lockAt) < time(planningDayStart(date)) && time(lockAt) >= time(zonedMidnight(date, snapshot.context.timeZone)))
+      at = snapshot.rules.acquisitionTiming === "next_day" ? planningDayStart(planningDay(new Date(time(at) - 43200000).toISOString())) : new Date(time(lockAt) - 60_000).toISOString();
     if (time(at) < time(snapshot.context.asOf)) at = dueNow ?? snapshot.context.asOf;
     if (prior.length && time(at) < time(prior[prior.length - 1].effectiveAt)) continue;
-    if (snapshot.rules.acquisitionTiming === "next_day" && localDate(at, snapshot.context.timeZone) >= date) continue;
+    if (snapshot.rules.acquisitionTiming === "next_day" && planningDay(at) >= date) continue;
     const effectiveAt = acquisitionEffectiveAt(snapshot, player, at);
     if (!effectiveAt) continue;
     const step: PlanStep = { id: `add:${player.id}:${prior.length}:${date}`, type: "add", playerId: player.id, at, effectiveAt,

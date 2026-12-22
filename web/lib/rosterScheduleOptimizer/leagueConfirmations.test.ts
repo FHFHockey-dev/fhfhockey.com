@@ -94,9 +94,9 @@ describe("per-league confirmations (F-25)", () => {
 
   it("names each answer for the League rules list", () => {
     expect(leagueConfirmationItems({ ...confirmed, acquisitionTiming: "next_day" }).map(item => item.label)).toEqual([
-      "America/New_York day boundary", "Adds take effect next-day", "Goalie minimum counts starts", "Goalie minimum penalty: none",
+      "League time zone: America/New_York", "Adds take effect next-day", "Goalie minimum counts starts", "Goalie minimum penalty: none",
       "Add timing inferred from Yahoo's weekly deadline", "League rules Yahoo doesn't report (add timing, goalie minimum counting and penalty)",
-      "Adds take effect same-day", "Weekly add reset at midnight, America/New_York"]);
+      "Adds take effect same-day", "Weekly adds reset Monday at 3:00 a.m. ET"]);
   });
 });
 

@@ -67,7 +67,7 @@ describe("manual workspace", () => {
   });
   it("retains only referenced provider inputs as unverified local planning data", () => {
     const workspace = defaultWorkspace(new Date("2026-10-01T00:00:00Z"));
-    workspace.intent.steps = [{ id: "add", type: "add", playerId: "candidate", at: "2026-10-02T00:00:00Z", effectiveAt: "2026-10-02T00:00:00Z", conditional: true, dependsOn: [] }];
+    workspace.intent.steps = [{ id: "add", type: "add", playerId: "candidate", at: "2026-10-02T07:00:00Z", effectiveAt: "2026-10-02T07:00:00Z", conditional: true, dependsOn: [] }];
     workspace.manualPlayers = [{ ...player, id: "candidate", eligibilityVerified: true }, { ...player, id: "locked", name: "Locked Player" }];
     workspace.lockedAssignments = [{ date: "2026-10-02", playerId: "locked", slotId: "C#1" }];
     workspace.intent.protectedPlayerIds = [player.id];
@@ -102,7 +102,7 @@ describe("principal-scoped local workspaces", () => {
     workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "league", teamId: "team" };
     workspace.roster = [{ playerId: player.id, position: "active" }]; workspace.manualPlayers = [player];
     workspace.lockedAssignments = [{ date: workspace.context.startDate, playerId: player.id, slotId: "C#1" }];
-    workspace.intent.steps = [{ id: "add", type: "add", playerId: player.id, at: "2026-10-02T00:00:00Z", effectiveAt: "2026-10-02T00:00:00Z", conditional: true, dependsOn: [] }];
+    workspace.intent.steps = [{ id: "add", type: "add", playerId: player.id, at: "2026-10-02T07:00:00Z", effectiveAt: "2026-10-02T07:00:00Z", conditional: true, dependsOn: [] }];
     workspace.intent.protectedPlayerIds = [player.id];
     return workspace;
   };
@@ -455,11 +455,11 @@ describe("current league planning range", () => {
     expect(at("2026-12-25T08:00:00Z", next)).toEqual({ ...next, source: "provider" });
     expect(at("2026-12-25T08:00:00Z", period).source).toBe("calendar");
   });
-  it("keeps a move timed at the new week's league-local midnight, which is a provider instant, when the week resets", () => {
+  it("keeps a move timed at the new week's 3:00 a.m. start when the week resets", () => {
     const saved = defaultWorkspace(new Date("2026-12-20T17:00:00Z"));
     saved.context = { ...saved.context, startDate: "2026-12-14", endDate: "2026-12-20", timeZone: "America/New_York" };
     const step = (id: string, at: string) => ({ id, type: "add" as const, playerId: id, at, effectiveAt: at, conditional: false, dependsOn: [] });
-    saved.intent.steps = [step("sunday", "2026-12-20T17:00:00.000Z"), step("monday", "2026-12-21T05:00:00.000Z")];
+    saved.intent.steps = [step("sunday", "2026-12-20T17:00:00.000Z"), step("monday", "2026-12-21T08:00:00.000Z")];
     const range = currentPlanningRange(new Date("2026-12-21T08:00:00Z"), "America/New_York");
     const moved = moveToPlanningRange(saved, range);
     expect(moved.intent.steps.map(row => row.id)).toEqual(["monday"]);

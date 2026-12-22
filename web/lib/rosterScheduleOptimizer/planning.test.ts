@@ -420,10 +420,11 @@ describe("planning engine", () => {
 
   it.each([
     { timing: "same_day" as const, at: "2026-11-01T20:00:00Z", expected: "2026-11-01T20:00:00Z" },
-    { timing: "next_day" as const, at: "2026-11-01T20:00:00Z", expected: "2026-11-02T05:00:00.000Z" },
-    { timing: "next_day" as const, at: "2026-03-08T06:00:00Z", expected: "2026-03-09T04:00:00.000Z" },
+    { timing: "next_day" as const, at: "2026-11-01T20:00:00Z", expected: "2026-11-02T08:00:00.000Z" },
+    { timing: "next_day" as const, at: "2026-03-08T06:00:00Z", expected: "2026-03-08T07:00:00.000Z" }, // 1 a.m. Sunday is still Saturday
+    { timing: "next_day" as const, at: "2026-03-08T07:00:00Z", expected: "2026-03-09T07:00:00.000Z" },
     { timing: "unknown" as const, at: "2026-11-01T20:00:00Z", expected: null },
-  ])("uses league-local $timing effective time across DST at $at", ({ timing, at, expected }) => {
+  ])("uses the 3:00 a.m. New York $timing effective time across DST at $at", ({ timing, at, expected }) => {
     const data = snapshot();
     data.context.timeZone = "America/New_York";
     data.rules.acquisitionTiming = timing;
@@ -924,18 +925,18 @@ describe("planning engine", () => {
     expect(result.assignments.map(row => row.playerId)).toEqual(["a", "a"]);
     expect(result.limitations.some(value => value.includes("conflicts with weekly lineup"))).toBe(false);
   });
-  it("unlocks a bench player at the next New York midnight after DST ends", () => {
+  it("unlocks a bench player at 3:00 a.m. New York time after DST ends", () => {
     const data = snapshot();
     data.context.timeZone = "America/New_York";
     data.context.asOf = "2026-10-31T00:00:00Z";
     data.context.startDate = "2026-11-01"; data.context.endDate = "2026-11-02";
     data.games = []; data.forecasts = [];
     data.lockedAssignments = [{ date: "2026-11-01", playerId: "b", slotId: null }];
-    const drop = { id: "drop", type: "drop" as const, playerId: "b", at: "2026-11-02T04:59:00Z", effectiveAt: "2026-11-02T04:59:00Z", conditional: false, dependsOn: [] };
+    const drop = { id: "drop", type: "drop" as const, playerId: "b", at: "2026-11-02T07:59:00Z", effectiveAt: "2026-11-02T07:59:00Z", conditional: false, dependsOn: [] };
     expect(evaluatePlan(data, intent, "agp", [drop]).legal).toBe(false);
-    expect(evaluatePlan(data, intent, "agp", [{ ...drop, at: "2026-11-02T05:00:00Z", effectiveAt: "2026-11-02T05:00:00Z" }]).legal).toBe(true);
+    expect(evaluatePlan(data, intent, "agp", [{ ...drop, at: "2026-11-02T08:00:00Z", effectiveAt: "2026-11-02T08:00:00Z" }]).legal).toBe(true);
   });
-  it("holds a daily slot lock past puck drop until the next league-local midnight", () => {
+  it("holds a daily slot lock past puck drop until 3:00 a.m. New York time", () => {
     const data = snapshot();
     data.players[0].reserveEligibility = ["IR"];
     data.rules.rosterSlots.IR = 1;
@@ -947,10 +948,10 @@ describe("planning engine", () => {
       { id: "reserve", type: "reserve" as const, playerId: "a", reservePosition: "IR" as const, at, effectiveAt: at, conditional: false, dependsOn: [] },
     ];
     const legal = (step: ReturnType<typeof moves>[number]) => { const timeline = buildTimeline(data, intent, [step]); timeline.at(step.effectiveAt); return timeline.legal; };
-    for (const at of ["2026-10-05T20:00:00Z", "2026-10-05T21:00:00Z", "2026-10-05T23:59:59Z"]) for (const step of moves(at)) expect(legal(step), `${step.id} at ${at}`).toBe(false);
-    for (const step of moves("2026-10-06T00:00:00Z")) expect(legal(step), `${step.id} at midnight`).toBe(true);
+    for (const at of ["2026-10-05T20:00:00Z", "2026-10-05T21:00:00Z", "2026-10-06T06:59:59Z"]) for (const step of moves(at)) expect(legal(step), `${step.id} at ${at}`).toBe(false);
+    for (const step of moves("2026-10-06T07:00:00Z")) expect(legal(step), `${step.id} at 3:00 a.m. ET`).toBe(true);
   });
-  it("holds a daily slot lock until the New York midnight after DST ends", () => {
+  it("holds a daily slot lock until 3:00 a.m. New York time after DST ends", () => {
     const data = snapshot();
     data.context.timeZone = "America/New_York";
     data.context.asOf = "2026-10-31T00:00:00Z";
@@ -958,9 +959,9 @@ describe("planning engine", () => {
     data.forecasts = [];
     data.lockedAssignments = [{ date: "2026-11-01", playerId: "a", slotId: "C#1" }];
     const drop = (at: string) => { const timeline = buildTimeline(data, intent, [{ id: "drop", type: "drop", playerId: "a", at, effectiveAt: at, conditional: false, dependsOn: [] }]); timeline.at(at); return timeline.legal; };
-    // 23:59 EST on Nov 1 is still the locked day; a fixed EDT offset would have released him at 04:00Z.
-    expect(drop("2026-11-02T04:59:00Z")).toBe(false);
-    expect(drop("2026-11-02T05:00:00Z")).toBe(true);
+    // 2:59 a.m. EST on Nov 2 is still the locked day; a fixed EDT offset would have released him at 07:00Z.
+    expect(drop("2026-11-02T07:59:00Z")).toBe(false);
+    expect(drop("2026-11-02T08:00:00Z")).toBe(true);
   });
   it("combines ratio components and reports missing forecasts without zeros", () => {
     const data = snapshot();
@@ -2507,7 +2508,7 @@ describe("one retention ordering across drop surfaces (R7)", () => {
 
 describe("whole-swap category gains and sacrifices (R8)", () => {
   // a plays only 10-05, b only 10-06, c (free agent) only 10-05. Adding c for a swaps the 10-05 start; b is untouched.
-  const swap = { id: "swap", type: "add" as const, playerId: "c", dropPlayerId: "a", at: "2026-10-05T00:00:00Z", effectiveAt: "2026-10-05T00:00:00Z", conditional: true, dependsOn: [] };
+  const swap = { id: "swap", type: "add" as const, playerId: "c", dropPlayerId: "a", at: "2026-10-05T07:00:00Z", effectiveAt: "2026-10-05T07:00:00Z", conditional: true, dependsOn: [] };
   function categories(stats: Record<string, Record<string, number>> = { a: { GOALS: 1, SHOTS: 5 }, b: { GOALS: 0, SHOTS: 8 }, c: { GOALS: 2, SHOTS: 2 } }) {
     const data = snapshot();
     data.games = data.games.filter(game => ["A0", "B1", "C0"].includes(game.id));

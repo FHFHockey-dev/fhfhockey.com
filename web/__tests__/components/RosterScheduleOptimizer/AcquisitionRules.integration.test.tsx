@@ -149,8 +149,8 @@ it.each(["manual", "yahoo"] as const)("collects only missing %s acquisition rule
   await waitFor(() => expect(within(candidate()).getByLabelText("Net plan comparison").textContent).toBe("unknownNet Pts+1Net AGP"));
   const persisted = saved(state.workspace.context);
   expect(persisted.managerRuleOverrides).toMatchObject({ acquisitionTiming: "next_day", ...(provider === "manual" ? { acquisitionCost: 2 } : {}), periods: [
-    { start: "2026-10-04T04:00:00.000Z", end: "2026-10-06T04:00:00.000Z", remaining: 2, source: "manager" },
-    { start: "2026-10-06T04:00:00.000Z", end: "2026-10-08T04:00:00.000Z", remaining: 4, source: "manager" },
+    { start: "2026-10-04T07:00:00.000Z", end: "2026-10-06T07:00:00.000Z", remaining: 2, source: "manager" },
+    { start: "2026-10-06T07:00:00.000Z", end: "2026-10-08T07:00:00.000Z", remaining: 4, source: "manager" },
   ] });
   expect(persisted.rules.rosterSlots).toEqual(originalRules.rosterSlots); expect(persisted.rules.scoring).toEqual(originalRules.scoring);
   if (provider === "yahoo") expect(persisted.managerRuleOverrides).not.toHaveProperty("acquisitionCost");

@@ -3,7 +3,7 @@ import Image from "next/image";
 import { getLocalTeamLogoPath, fallbackTeamLogo } from "lib/images";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
 import { canEligibilityOccupySlot, normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
-import { lineupPeriodAtDate, nextLocalMidnight, planningDay } from "lib/rosterScheduleOptimizer/planningDates";
+import { lineupPeriodAtDate, planningDay, planningDayEnd } from "lib/rosterScheduleOptimizer/planningDates";
 import { buildTimeline } from "lib/rosterScheduleOptimizer/planningTimeline";
 import type { LeagueRules, PastLineup, PlanIntent, PlanningAssignment, PlanningPlayer, PlanningSnapshot, RosterEntry } from "lib/rosterScheduleOptimizer/planningTypes";
 import styles from "./RosterScheduleOptimizer.module.scss";
@@ -70,7 +70,7 @@ export function compactGroups({ snapshot, roster, rules, players, assignments, i
   const past = recordedPastLineup(snapshot, date);
   if (past && snapshot) return pastLineupGroups(snapshot, past, rules, players, date);
   const members = snapshot && ready
-    ? buildTimeline(snapshot, intent, intent.steps).at(new Date(Date.parse(nextLocalMidnight(date, snapshot.context.timeZone)) - 1).toISOString())
+    ? buildTimeline(snapshot, intent, intent.steps).at(new Date(Date.parse(planningDayEnd(date)) - 1).toISOString())
     : new Map(roster.map(entry => [entry.playerId, entry]));
   const window = rules.lineupMode === "weekly" && snapshot ? lineupPeriodAtDate(date, rules.lineupPeriods, snapshot.context.timeZone) : null;
   const windowVerified = rules.lineupMode === "daily" || rules.lineupMode === "weekly" && Boolean(window);

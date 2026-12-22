@@ -116,14 +116,14 @@ describe("provider refresh reconciliation", () => {
     const candidate = (id: string, name: string, extra: Partial<PlanningSnapshot["players"][number]> = {}) => ({ id, nhlId: id.length, name, teamAbbreviation: "CAR",
       eligiblePositions: ["C"], playerClass: "skater" as const, availability: "free_agent" as const, ownership: null, canDrop: true, holdValue: null, reserveEligibility: [], ...extra });
     const snapshot: PlanningSnapshot = { id: "refresh", context: { ...workspace.context, timeZone: "UTC" },
-      players: [candidate("fa", "Free"), candidate("wv", "Waived", { availability: "waivers", waiverClearsAt: "2026-10-03T00:00:00Z" })],
+      players: [candidate("fa", "Free"), candidate("wv", "Waived", { availability: "waivers", waiverClearsAt: "2026-10-03T07:00:00Z" })],
       roster: [], games: [], forecasts: [], rules: { ...workspace.rules, rosterSlots: { C: 1, BN: 1 }, acquisitionTiming: "same_day", acquisitionCost: 1,
         waivers: { mode: "priority", remainingBudget: null },
         periods: [{ id: "week", start: "2026-10-01T00:00:00Z", end: "2026-10-08T00:00:00Z", remaining: 2, source: "provider" }] },
       lockedAssignments: [], realized: {}, opponent: null, evidence: {} };
     const at = "2026-10-02T12:00:00Z";
     const sameDay = { id: "same", type: "add" as const, playerId: "fa", at, effectiveAt: at, conditional: true, dependsOn: [] };
-    const claim = { id: "claim", type: "add" as const, playerId: "wv", at, effectiveAt: "2026-10-03T00:00:00Z", conditional: true, dependsOn: [] };
+    const claim = { id: "claim", type: "add" as const, playerId: "wv", at, effectiveAt: "2026-10-03T07:00:00Z", conditional: true, dependsOn: [] };
     const intent = { ...workspace.intent, steps: [sameDay, claim] };
     expect(timelineLegal(snapshot, intent.steps)).toBe(true);
     expect(reconcileIntent(snapshot, intent, snapshot)).toMatchObject({ issues: [], suggestedSteps: null });

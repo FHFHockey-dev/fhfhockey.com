@@ -282,8 +282,8 @@ describe("RSO daily decision replay (offline fixture)", () => {
     // Goalie 7 has no game after Saturday, so dropping it at Sunday's reset ties dropping b
     // for y and g2. The step-ID tie-break ("drop:7" < "drop:b") picks the goalie drop.
     const shown = (id: string) => best(id).steps.map(step => `${step.dropPlayerId}@${step.effectiveAt}`);
-    expect(shown("y")).toEqual(["7@2026-10-11T00:00:00.000Z"]);
-    expect(shown("g2")).toEqual(["7@2026-10-11T00:00:00.000Z"]);
+    expect(shown("y")).toEqual(["7@2026-10-11T07:00:00.000Z"]);
+    expect(shown("g2")).toEqual(["7@2026-10-11T07:00:00.000Z"]);
     expect(best("z").netPoints).toBeNull();
 
     const ranked = (rows: typeof metrics) => [...rows.activePoints].sort(([leftId, left], [rightId, right]) =>

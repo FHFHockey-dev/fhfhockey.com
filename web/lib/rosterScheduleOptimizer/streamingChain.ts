@@ -1,4 +1,4 @@
-import { localDate, planningDay, undatedGameCutoff, zonedMidnight } from "./planningDates";
+import { localDate, planningDay, planningDayStart, undatedGameCutoff, zonedMidnight } from "./planningDates";
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
 import { expandActiveSlots } from "./slots";
 import { acquisitionEffectiveAt } from "./planningTimeline";
@@ -121,9 +121,9 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   // still fall on its action date (same-day) or before the day it takes effect (next-day).
   const nextDay = rules.acquisitionTiming === "next_day";
   const timing = dates.map(date => {
-    let at = zonedMidnight(nextDay ? addDays(date, -1) : date, zone);
+    let at = planningDayStart(nextDay ? addDays(date, -1) : date);
     if (time(at) < time(asOf)) at = inputs.dueNow ?? asOf;
-    const claimedOn = localDate(at, zone);
+    const claimedOn = planningDay(at);
     if (nextDay ? claimedOn >= date : claimedOn !== date) return null;
     const effectiveAt = acquisitionEffectiveAt(snapshot, { availability: "free_agent" } as PlanningPlayer, at);
     return effectiveAt ? { at, effectiveAt, actionDate: claimedOn } : null;

@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BenchDecision, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningData, PlanningPlayer, PlanningResult, PlanningSnapshot, PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
 import { WORKSPACE_PRESERVATION_JOURNAL, workspaceStorageKey, defaultWorkspace, preservationChecksum, readWorkspaceHistory, writeWorkspace, type WorkspacePreservation } from "lib/rosterScheduleOptimizer/workspace";
+import { dayTurnText } from "lib/rosterScheduleOptimizer/turnTimes";
 import { planRoster, sanitizeForecastInputs } from "lib/rosterScheduleOptimizer/planning";
 import { buildTimeline } from "lib/rosterScheduleOptimizer/planningTimeline";
 import { reconcileIntent } from "lib/rosterScheduleOptimizer/reconciliation";
@@ -172,7 +173,7 @@ describe("connected provider refresh lifecycle", () => {
     workspace.roster = [{ playerId: player.id, position: "active" }];
     workspace.manualPlayers = [player]; workspace.intent.protectedPlayerIds = [player.id];
     workspace.opponent = manualOpponent;
-    workspace.intent.steps = emptyIntent ? [] : [{ id: "fixture-selected-add", type: "add", playerId: "fixture-candidate", at: `${workspace.context.startDate}T00:00:00Z`, effectiveAt: `${workspace.context.startDate}T00:00:00Z`, conditional: false, dependsOn: [] }];
+    workspace.intent.steps = emptyIntent ? [] : [{ id: "fixture-selected-add", type: "add", playerId: "fixture-candidate", at: `${workspace.context.startDate}T07:00:00Z`, effectiveAt: `${workspace.context.startDate}T07:00:00Z`, conditional: false, dependsOn: [] }];
     const snapshot: PlanningSnapshot = { id: "fixture-provider", context: workspace.context, players: [player], roster: workspace.roster,
       rules: workspace.rules, lockedAssignments: [], games: [], forecasts: [], realized: {}, opponent: null, evidence: {} };
     window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
@@ -2500,17 +2501,17 @@ describe("RosterScheduleOptimizer workspace", () => {
     await waitFor(() => expect(saved().managerRuleOverrides).toEqual({ goalieMinimum: { counts: "appearances" },
       timeZone: workspace.context.timeZone, confirmedRuleNotes: ["rso-input:add-timing:same_day"] }));
     const notice = await screen.findByText(/^Already confirmed for this league in an earlier week:/);
-    expect(notice.textContent).toContain(`${workspace.context.timeZone} day boundary; Adds take effect same-day.`);
+    expect(notice.textContent).toContain(`League time zone: ${workspace.context.timeZone}; Adds take effect same-day.`);
     expect(within(notice).getByRole("button", { name: "Change in League rules" })).toBeTruthy();
     // This week's own answer joins the league record.
     await waitFor(() => expect(readLeagueConfirmations(window.localStorage, key)).toMatchObject({ goalieCounts: "appearances", timeZone: workspace.context.timeZone }));
     openSetupTab("League & Scoring"); const list = within(document.getElementById("rso-league-confirmations")!);
     expect(list.getByText(/Goalie minimum counts appearances/).textContent).not.toContain("earlier week");
-    expect(list.getByText(/day boundary/).textContent).toContain("confirmed in an earlier week");
-    fireEvent.click(list.getByRole("button", { name: `Ask again: ${workspace.context.timeZone} day boundary` }));
+    expect(list.getByText(/League time zone:/).textContent).toContain("confirmed in an earlier week");
+    fireEvent.click(list.getByRole("button", { name: `Ask again: League time zone: ${workspace.context.timeZone}` }));
     await waitFor(() => expect(saved().managerRuleOverrides.timeZone).toBeUndefined());
     expect(readLeagueConfirmations(window.localStorage, key)?.timeZone).toBeUndefined();
-    expect(screen.getByText(/^Already confirmed for this league in an earlier week:/).textContent).not.toContain("day boundary");
+    expect(screen.getByText(/^Already confirmed for this league in an earlier week:/).textContent).not.toContain("League time zone");
     expect(requests.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
   });
 
@@ -2968,7 +2969,7 @@ describe("RosterScheduleOptimizer workspace", () => {
   });
 
   it.each([
-    { availability: "manager_available" as const, waiverClearsAt: null, effectiveAt: "2026-10-05T04:00:00.000Z" },
+    { availability: "manager_available" as const, waiverClearsAt: null, effectiveAt: "2026-10-05T07:00:00.000Z" },
     { availability: "waivers" as const, waiverClearsAt: "2026-10-05T16:00:00Z", effectiveAt: "2026-10-05T16:00:00Z" },
   ])("selects an add using next-day rules and $availability clearance", async ({ availability, waiverClearsAt, effectiveAt }) => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -4663,6 +4664,31 @@ describe("owner plan preservation", () => {
   });
 });
 
+
+describe("when the day turns, as the page says it (blueprint D1)", () => {
+  const open = (at: string, change: (workspace: ReturnType<typeof defaultWorkspace>) => void = () => undefined) => {
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(at)); vi.stubGlobal("fetch", fetchMock);
+    const workspace = defaultWorkspace();
+    workspace.context = { ...workspace.context, startDate: "2026-12-14", endDate: "2026-12-20", timeZone: "America/New_York" };
+    change(workspace); writeWorkspace(window.localStorage, workspace, [], null);
+    render(<RosterScheduleOptimizer />);
+  };
+  it("names the 3:00 a.m. ET cutoff in the manual league check, never midnight or the league's zone", async () => {
+    open("2026-12-16T17:00:00Z", workspace => { workspace.roster = [{ playerId: player.id, position: "active" }]; workspace.manualPlayers = [player]; });
+    expect((await screen.findAllByText(new RegExp(`days turn at ${dayTurnText().replace(/[().]/g, "\\$&")}\\.`))).length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toMatch(/midnight|GMT[+-]/);
+  });
+  it.each([
+    ["Saturday 11:59 p.m. ET", "2026-12-20T04:59:00Z", /^The next weekly lineup locks .*so add by .* to use a player in it\.$/],
+    ["Sunday noon ET", "2026-12-20T17:00:00Z", /^Too late for the weekly lineup that locks .*The last time to add for it was /],
+    ["Sunday 11:59 p.m. ET", "2026-12-21T04:59:00Z", /^Too late for the weekly lineup that locks .*The last time to add for it was /],
+  ])("says beside Best Fit whether a next-day add can still make a Monday-midnight lock: %s", async (_label, at, text) => {
+    open(at, workspace => { workspace.rules = { ...workspace.rules, lineupMode: "weekly", acquisitionTiming: "next_day",
+      lineupPeriods: [{ id: "next", start: "2026-12-21T05:00:00Z", end: "2026-12-28T05:00:00Z", lockAt: "2026-12-21T05:00:00Z" }] }; });
+    const panel = await screen.findByRole("region", { name: "Candidates and detail" });
+    expect(within(panel).getByText(text)).toBeTruthy();
+  });
+});
 
 describe("current-week date controls", () => {
   function setup(saved = false, zone?: string) {

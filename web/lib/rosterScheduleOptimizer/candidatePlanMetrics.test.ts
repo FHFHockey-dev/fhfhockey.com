@@ -746,9 +746,9 @@ describe("Preview swap legality across newer reads", () => {
   };
 
   it.each([
-    // Same-day: due before the 4:00 p.m. ET puck drop. Next-day: due before league midnight, effective at midnight.
+    // Same-day: due before the 4:00 p.m. ET puck drop. Next-day: due before 3:00 a.m. ET, effective then (D1).
     ["same_day", "2026-10-05", "2026-10-05T19:59:00.000Z", "2026-10-05T19:59:00.000Z"],
-    ["next_day", "2026-10-06", "2026-10-06T03:59:00.000Z", "2026-10-06T04:00:00.000Z"],
+    ["next_day", "2026-10-06", "2026-10-06T06:59:00.000Z", "2026-10-06T07:00:00.000Z"],
   ] as const)("%s: card plan → selectPlan → legal timeline, kept by reconcileIntent on later reads", (timing, gameDate, at, effectiveAt) => {
     const read = cardRead(timing, gameDate);
     const plan = candidatePlanForSort(candidateMetrics(read, defaultIntent()).candidates[0].plans, "points")!;

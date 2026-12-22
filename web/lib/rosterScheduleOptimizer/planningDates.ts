@@ -28,8 +28,8 @@ const newYorkClock = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_Y
 const planningDays = new Map<string, string>();
 /** RSO's day (TJ A04): it turns at 3:00 a.m. New York time for every league, whatever the league's zone, and carries New
  * York's date; until then last night is still today. It reads New York's wall clock, so both clock changes hold (a fixed
- * three-hour subtraction would not). It decides only which day and week RSO is on. Puck drops, provider matchup dates,
- * add periods and add-effective times keep their own instants (`localDate`, `zonedMidnight`). */
+ * three-hour subtraction would not). Weekly adds and next-day adds turn at the same instant (`planningDayStart`; blueprint
+ * D1). Puck drops, matchup dates, lineup windows and a waiver's own clear time keep their own instants. */
 export function planningDay(instant: string): string {
   const known = planningDays.get(instant);
   if (known) return known;
@@ -39,6 +39,51 @@ export function planningDay(instant: string): string {
   if (planningDays.size >= 4000) planningDays.clear();
   planningDays.set(instant, day);
   return day;
+}
+
+const shiftDate = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+/** The instant RSO's day `date` starts: 3:00 a.m. in New York (07:00Z in daylight time, 08:00Z in standard time). */
+export function planningDayStart(date: string): string {
+  const daylight = `${date}T07:00:00.000Z`;
+  return planningDay(daylight) === date ? daylight : `${date}T08:00:00.000Z`;
+}
+/** The end of RSO's day `date`: 3:00 a.m. in New York on the next one. */
+export const planningDayEnd = (date: string) => planningDayStart(shiftDate(date, 1));
+
+/** An instant saved at league midnight, moved to 3:00 a.m. New York time on that same date; any other is unchanged. */
+export function alignReset(instant: string, zone: string): string {
+  try {
+    const date = localDate(instant, zone), start = planningDayStart(date);
+    return Date.parse(instant) === Date.parse(zonedMidnight(date, zone)) && Date.parse(instant) !== Date.parse(start) ? start : instant;
+  } catch { return instant; }
+}
+
+/** Date-only add periods were stored at league midnight; D1 resets adds at 3:00 a.m. New York time on that same date.
+ * Only periods RSO itself bounded are moved: a manager's date-only entry and the Yahoo week it derived from Yahoo's dates
+ * ("yahoo-week-N"). One with a manager's exact time, or any other provider's, holds a time someone gave.
+ * Applying this twice changes nothing. */
+export function alignAddPeriods<T extends LeagueRules["periods"][number]>(periods: T[], zone: string): T[] {
+  const align = (instant: string) => alignReset(instant, zone);
+  return periods.map(period => {
+    const ours = period.source === "manager" ? !period.timeZone : period.source === "provider" && period.id.startsWith("yahoo-week-");
+    if (!ours) return period;
+    const start = align(period.start), end = align(period.end);
+    return start === period.start && end === period.end ? period : { ...period, start, end };
+  });
+}
+
+/** True between a provider's own add-reset time and 3:00 a.m. New York time on that day, when the two disagree. Which
+ * week an add there counts in is unknown, so none may be planned. A manager's exact time is the league's rule, not a dispute. */
+export function inDisputedAddReset(period: LeagueRules["periods"][number], at: string): boolean {
+  if (period.source !== "provider") return false;
+  const when = Date.parse(at);
+  return [period.start, period.end].some(instant => {
+    const own = Date.parse(instant);
+    if (!Number.isFinite(own)) return false;
+    const day = planningDay(instant), starts = [planningDayStart(day), planningDayEnd(day)].map(value => Date.parse(value));
+    const cutoff = Math.abs(own - starts[0]) <= Math.abs(own - starts[1]) ? starts[0] : starts[1];
+    return Math.min(own, cutoff) <= when && when < Math.max(own, cutoff);
+  });
 }
 
 /** The planning day a game is played on: its start's, else its own date. In a zone ahead of New York an evening game carries

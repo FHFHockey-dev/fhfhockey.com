@@ -512,8 +512,8 @@ describe("Yahoo snapshot evidence", () => {
     mocks.draftResource.mockResolvedValue({ payload: { league_key: "453.l.1", draft_status: "postdraft", max_weekly_adds: "4" }, transport });
     const limited = await actual.loadYahooPlanningSnapshot({ db: db as any, userId: "owner-a", teamId: "team-a", startDate: "2026-10-01", endDate: "2026-10-03", timeZone: "America/New_York", now });
     expect(limited.snapshot.acquisitionEvidence).toMatchObject({ remaining: 4, limit: { verified: true } });
-    expect(limited.snapshot.rules).toMatchObject({ acquisitionCost: 1, periods: [{ id: "yahoo-week-1", start: "2026-09-29T04:00:00.000Z",
-      end: "2026-10-05T04:00:00.000Z", remaining: 4, source: "provider", timeZone: "America/New_York" }] });
+    expect(limited.snapshot.rules).toMatchObject({ acquisitionCost: 1, periods: [{ id: "yahoo-week-1", start: "2026-09-29T07:00:00.000Z",
+      end: "2026-10-05T07:00:00.000Z", remaining: 4, source: "provider", timeZone: "America/New_York" }] });
     // The goalie minimum covers the same matchup week; its end date is exclusive.
     expect(limited.snapshot.rules.goalieMinimum).toMatchObject({ periodStart: "2026-09-29", periodEnd: "2026-10-05" });
     expect(limited.capabilities.acquisitions).toBe(true);

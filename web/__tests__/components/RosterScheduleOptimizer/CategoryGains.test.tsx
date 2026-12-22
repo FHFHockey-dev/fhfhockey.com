@@ -10,7 +10,7 @@ afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 const reviewedTargets = ["GOALS", "SHOTS", "SAVES_GOALIE", "SHOTS_AGAINST_GOALIE", "GOALS_AGAINST_GOALIE", "GOALIE_MINUTES"];
 beforeEach(() => vi.spyOn(rsoPolicy, "currentRsoUsePolicy").mockReturnValue(fixtureRsoPolicy(["fixture-v1"], reviewedTargets)));
 const intent: PlanIntent = { revision: 1, steps: [{ id: "chosen", type: "add", playerId: "3", dropPlayerId: "2",
-  at: "2026-10-05T22:00:00Z", effectiveAt: "2026-10-06T00:00:00Z", conditional: true, dependsOn: [] }],
+  at: "2026-10-05T22:00:00Z", effectiveAt: "2026-10-06T07:00:00Z", conditional: true, dependsOn: [] }],
   protectedPlayerIds: ["1"], excludedPlayerIds: [], goalieCoverage: "accept_risk", goalieWindow: "any", goalieSplit: "mon_thu", alternativeCount: 5 };
 
 function fixture(): PlanningSnapshot {
@@ -44,8 +44,8 @@ function fixture(): PlanningSnapshot {
       schedule: { source: "synthetic complete schedule", asOf: "2026-10-05T00:00:00Z", seasonId: 20262027, completeness: "complete", limitations: [] },
     },
     rules: { lineupMode: "daily", rosterSlots: { C: 1, BN: 1 }, acquisitionTiming: "next_day", acquisitionCost: 1,
-      periods: [{ id: "Before reset", start: "2026-10-05T00:00:00Z", end: "2026-10-06T00:00:00Z", remaining: 1, source: "manager" },
-        { id: "After reset", start: "2026-10-06T00:00:00Z", end: "2026-10-08T00:00:00Z", remaining: 0, source: "manager" }],
+      periods: [{ id: "Before reset", start: "2026-10-05T00:00:00Z", end: "2026-10-06T07:00:00Z", remaining: 1, source: "manager" },
+        { id: "After reset", start: "2026-10-06T07:00:00Z", end: "2026-10-08T07:00:00Z", remaining: 0, source: "manager" }],
       scoring: { mode: "categories", weights: {}, categories: [{ key: "GOALS", direction: "higher" }, { key: "SHOTS", direction: "higher" }] },
       goalieMinimum: { required: null, credited: null, counts: "starts", penalty: "none" }, unsupported: [] } };
 }
