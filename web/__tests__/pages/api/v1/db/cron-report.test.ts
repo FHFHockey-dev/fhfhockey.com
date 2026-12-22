@@ -639,6 +639,61 @@ SELECT cron.schedule('daily','0 8 * * *',$$SELECT 1;$$);`);
     });
   });
 
+  describe("last normal skip on a failure card", () => {
+    const route = "/api/v1/game-predictions/forecast?fromOffsetDays=0&toOffsetDays=0&limit=16&maxRuntimeMs=240000";
+    const receipt = (status: string, run_time: string, response: object, url = route) => ({
+      job_name: "game-predictions-forecast", status, run_time, details: { method: "GET", url, statusCode: 200, response } });
+    const skip = (run_time: string, url = route) => receipt("skipped", run_time, { success: true, skipped: true, reason: "no_production_model" }, url);
+    const failed = receipt("failure", "2026-03-20T11:38:20.000Z", { success: false, error: "1 of 9 games failed. First, game 2: canceling statement due to statement timeout" });
+    async function failureCard(history: object[]) {
+      const job = { jobid: 386, jobname: "game-predictions-forecast-h0", active: true, method: "GET", schedule: "38 11 * * *", route };
+      readFileMock.mockResolvedValue('```json\n' + JSON.stringify([job]) + '\n```');
+      cronJobReportSelectMock.mockResolvedValue({ data: [], error: null });
+      cronJobAuditSelectMock.mockResolvedValue({ data: [failed], error: null });
+      cronJobAuditHistorySelectMock.mockResolvedValue({ data: history, error: null });
+      const { CronAuditEmail } = await vi.importActual<typeof import("components/CronReportEmail/CronAuditEmail")>("components/CronReportEmail/CronAuditEmail");
+      cronAuditEmailMock.mockImplementationOnce((props: any) => createElement(CronAuditEmail, props));
+      const res = createMockRes();
+      await handler({ method: "GET" } as any, res);
+      const row = cronAuditEmailMock.mock.calls.at(-1)![0].audits.find((entry: any) => entry.jobName === job.jobname);
+      return { row, body: res.body, html: renderToStaticMarkup(resendSendMock.mock.calls.at(-1)![0].react) };
+    }
+
+    it("shows the newest skip of the same method and route, with its reason and the failure's error", async () => {
+      const { row, body, html } = await failureCard([
+        skip("2026-03-17T11:38:20.000Z"), skip("2026-03-18T11:38:20.000Z"),
+        skip("2026-03-19T11:45:20.000Z", route.replace("limit=16", "limit=17")),
+      ]);
+      expect(row).toMatchObject({ status: "failure", lastKnownSuccessDisplay: null,
+        lastNormalSkip: { display: expect.stringContaining("2026-03-18T11:38:20.000Z"), reason: "no_production_model" } });
+      expect(html).toContain("Last normal skip: 3/18/2026, 7:38:20 AM EDT (no_production_model)");
+      expect(html).toContain("1 of 9 games failed. First, game 2: canceling statement due to statement timeout");
+      expect(html).toContain("Last recorded success: Unknown");
+      expect(body.counts).toMatchObject({ jobsFailingLast: 1, jobsSkippedLast: 0 });
+    });
+
+    it("stays silent when a success is known or no skip is found", async () => {
+      const known = await failureCard([receipt("success", "2026-03-17T11:38:20.000Z", { success: true }), skip("2026-03-18T11:38:20.000Z")]);
+      expect(known.row.lastNormalSkip).toBeUndefined();
+      expect(known.html).not.toContain("Last normal skip");
+      expect((await failureCard([])).html).not.toContain("Last normal skip");
+    });
+
+    it("keeps the report complete when the skip lookup fails", async () => {
+      cronJobAuditHistorySelectMock.mockReset();
+      const { row, body } = await failureCard([]);
+      const complete = body.sources.successHistory.complete;
+      cronJobAuditHistorySelectMock.mockImplementation(async (...args: any[]) =>
+        args.at(-1).statuses.includes("skipped") ? { data: null, error: { message: "timeout" } } : { data: [], error: null });
+      const res = createMockRes();
+      await handler({ method: "GET" } as any, res);
+      expect(res.statusCode).toBe(200);
+      expect(res.body.sources.successHistory.complete).toBe(complete);
+      expect(res.body.counts).toEqual(body.counts);
+      expect(row.lastNormalSkip).toBeUndefined();
+    });
+  });
+
   it.each([
     { name: "game-predictions-forecast-h7", routePath: "/api/v1/game-predictions/forecast",
       route: "/api/v1/game-predictions/forecast?fromOffsetDays=7&toOffsetDays=7&limit=16&maxRuntimeMs=240000",

@@ -1735,6 +1735,22 @@ function buildLastKnownSuccessMap(auditRows: AuditRow[], complete: boolean): Map
   return result;
 }
 
+/** The newest intentional skip per method and exact route. Display only: a skip is never a success. */
+function buildLastNormalSkipMap(auditRows: AuditRow[]) {
+  const result = new Map<string, { display: string; reason: string | null }>();
+  for (const row of auditRows
+    .filter((row) => classifyAuditStatus(row) === "skipped")
+    .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))) {
+    const key = auditSuccessKey({ jobName: row.jobName, method: row.parsed.method, route: row.parsed.route, routePath: row.parsed.routePath });
+    if (result.has(key)) continue;
+    const response = row.parsed.response as Record<string, unknown> | null;
+    const reason = response && typeof response === "object" ? response.reason : row.parsed.responseOutcome?.reason;
+    result.set(key, { display: formatReportTime(row.time),
+      reason: typeof reason === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(reason) ? reason : null });
+  }
+  return result;
+}
+
 function findLastKnownSuccessDisplay(
   successMap: Map<string, string>,
   candidate: {
@@ -2064,6 +2080,28 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
   const lastKnownSuccessMap = buildLastKnownSuccessMap([
     ...auditRows, ...(successHistorySource?.rows ?? []).map(toAuditRow),
   ], successHistory.complete);
+  // A failing job with no known success may normally skip. One page, newest first; if it fails, the cards just omit it.
+  const skipHistoryJobNames = Array.from(new Set(auditRows
+    .filter((row) => classifyAuditStatus(row) === "failure" && !lastKnownSuccessMap.has(auditSuccessKey({
+      jobName: row.jobName, method: row.parsed.method, route: row.parsed.route, routePath: row.parsed.routePath })))
+    .map((row) => row.jobName))).slice(0, SUCCESS_HISTORY_MAX_JOBS);
+  const skipHistorySource = skipHistoryJobNames.length > 0 ? await readReportSource<any>((from, to, signal) => supabase
+    .from("cron_job_audit")
+    .select("job_name, run_time, rows_affected, status, details")
+    .gte("run_time", successHistorySince).lte("run_time", since)
+    .in("job_name", skipHistoryJobNames)
+    .in("status", ["skipped"])
+    .order("run_time", { ascending: false }).range(from, to)
+    .abortSignal(signal), undefined, REPORT_PAGE_SIZE, 1, REPORT_REQUEST_TIMEOUT_MS, sourceOptions) : null;
+  const lastNormalSkipMap = buildLastNormalSkipMap([
+    ...auditRows, ...(skipHistorySource?.rows ?? []).map(toAuditRow),
+  ]);
+  const withLastNormalSkip = <T extends { status: string; lastKnownSuccessDisplay: string | null; jobName: string;
+    method: string | null; route: string | null; routePath: string | null }>(run: T) => {
+    const lastNormalSkip = run.status === "failure" && !run.lastKnownSuccessDisplay
+      ? lastNormalSkipMap.get(auditSuccessKey(run)) : undefined;
+    return lastNormalSkip ? { ...run, lastNormalSkip } : run;
+  };
   const goalieFreshness = await goalieFreshnessPromise;
   const [pollerHealth, tweetBacklog] = await Promise.all([pollerHealthPromise, tweetBacklogPromise]);
   const forgeServing = await forgeServingPromise;
@@ -2795,7 +2833,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           rollingCatchup: catchupDays,
           configuredVercelSchedules,
           edgeFunctionDispatches,
-          audits: [...auditBriefings, ...notableUnscheduledRuns],
+          audits: [...auditBriefings, ...notableUnscheduledRuns].map(withLastNormalSkip),
           sinceDate: since,
           untilDate: until,
           totalsComplete: runSource.complete && auditSource.complete,

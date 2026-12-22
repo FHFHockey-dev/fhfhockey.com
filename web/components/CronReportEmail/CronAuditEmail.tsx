@@ -36,6 +36,7 @@ interface AuditEntry {
   observationKind?: "scheduled" | "extra";
   reason: string | null;
   lastKnownSuccessDisplay: string | null;
+  lastNormalSkip?: { display: string; reason: string | null };
   failedRowSamples: string[];
   optimizationDenotation?: string | null;
   benchmarkAnnotations?: BenchmarkAnnotation[];
@@ -203,6 +204,7 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
       {row.failedOperations != null && row.failedOperations > 0 ? <div style={{ color: red, fontSize: 13 }}>{row.failedOperations} failed operations; error-row count unknown.</div> : null}
       {metrics ? <div style={{ ...muted, marginTop: 4 }}>{metrics}{row.runtimeBudgetMs != null ? ` · Reported operation budget: ${formatExecutionDuration(row.runtimeBudgetMs)}` : ""}</div> : null}
       <div style={muted}>Last recorded success: {group.lastSuccess ? localOf(group.lastSuccess) : "Unknown; no matching success observed in the reported lookback."}</div>
+      {row.lastNormalSkip ? <div style={muted}>Last normal skip: {localOf(row.lastNormalSkip.display)}{row.lastNormalSkip.reason ? ` (${row.lastNormalSkip.reason})` : ""}</div> : null}
       {/* Display only: a verified recovery never moves the card or changes the headline. */}
       {recoveryByJob && recoveryText(group, false) ? <div style={muted}>{recoveryText(group, false).slice(3)}</div> : null}
     </div>;
