@@ -102,6 +102,10 @@ export function alternativeShown(plan: CandidatePlan, alternative: CandidatePlan
   if (more(alternative.netAGP, plan.netAGP)) return true;
   return !categories && plan.netPoints !== null && atLeast(alternative.netPoints, plan.netPoints - Math.max(1, Math.abs(plan.netPoints) * 0.1));
 }
+/** Who to compare first. At most 40 players are compared, so the manager's own requests always keep their places. */
+const COMPARED_PLAYERS = 40;
+export const comparisonRequests = (manager: string[], category: string[] = []) =>
+  [...manager, ...category.filter(id => !manager.includes(id)).slice(0, Math.max(0, COMPARED_PLAYERS - manager.length))];
 /** True when every acquisition period from the plan start to the range end has a known allowance below one add's cost:
  * no add plan can exist, whatever loads (the streaming plan's "No adds remain this period" case). */
 export function noAddsRemain(snapshot: PlanningSnapshot | null) {
@@ -153,7 +157,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const [requested, setRequested] = useState<{ snapshotId: string | null; ids: string[] }>({ snapshotId: null, ids: [] });
   const requestedIds = requested.snapshotId === (snapshot?.id ?? null) ? requested.ids : [];
   const compare = (id: string) => setRequested({ snapshotId: snapshot?.id ?? null, ids: [...new Set([...requestedIds, id])] });
-  const { metrics, notCompared, weekPlan, weekGain, today, todayLoading, loading, error, retained, expired, isExpired } = useCandidateMetrics(snapshot, intent, [...requestedIds, ...categoryRequests ?? []], executionOptions);
+  const { metrics, notCompared, weekPlan, weekGain, today, todayLoading, loading, error, retained, expired, isExpired } = useCandidateMetrics(snapshot, intent, comparisonRequests(requestedIds, categoryRequests), executionOptions);
   const comparisons = metrics?.candidates;
   useEffect(() => { onCompared?.(comparisons ?? []); }, [comparisons, onCompared]);
   const focus = categories && categoryFocus ? categoryFocus : null;

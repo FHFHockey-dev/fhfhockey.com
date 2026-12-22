@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import CandidateBrowser, { alternativeShown, noAddsRemain, noRankingReason } from "./CandidateBrowser";
+import CandidateBrowser, { alternativeShown, comparisonRequests, noAddsRemain, noRankingReason } from "./CandidateBrowser";
 import { defaultWorkspace } from "lib/rosterScheduleOptimizer/workspace";
 import type { PlanStep, PlanningPlayer, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { CandidateComparison, CandidateDiagnostic } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
@@ -565,4 +565,12 @@ it("ranks for the manager's category: the specialist first though he costs a sta
   expect(cards().some(([, ranked]) => ranked === "true")).toBe(false);
   fireEvent.change(screen.getByRole("combobox", { name: "Rank for" }), { target: { value: "" } });
   expect(onCategoryFocus).toHaveBeenLastCalledWith(null);
+});
+
+it("keeps the manager's own Compare request when a category fills all forty places (TJ #344)", () => {
+  const shortlist = Array.from({ length: 40 }, (_, index) => `s${index}`);
+  const ids = comparisonRequests(["asked"], shortlist);
+  expect([ids.length, ids[0], ids.at(-1)]).toEqual([40, "asked", "s38"]);
+  // One he asked for who is also on the shortlist takes one place, not two.
+  expect(new Set(comparisonRequests(["s0"], shortlist)).size).toBe(40);
 });
