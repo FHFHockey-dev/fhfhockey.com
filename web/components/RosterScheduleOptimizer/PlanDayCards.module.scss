@@ -5,8 +5,9 @@
 .days { display: flex; flex-direction: column; gap: v.$space-sm; margin: 0; padding: 0; list-style: none; }
 .day { display: flex; flex-direction: column; gap: v.$space-xs-plus; padding: v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-card; background: v.$draft-surface; font-size: s.$text-sm; }
 .day header { display: flex; align-items: baseline; justify-content: space-between; gap: v.$space-sm; }
-.day h4 { margin: 0; color: s.$ink-strong; font: s.$weight-bold s.$text-md v.$font-family-primary; }
+.day h4 { flex: none; margin: 0; color: s.$ink-strong; font: s.$weight-bold s.$text-md v.$font-family-primary; }
 .day p { margin: 0; }
+.day header p { text-align: right; }
 .day header b[data-sign="up"] { color: s.$good; }
 .day header b[data-sign="down"] { color: s.$bad; }
 .day header span, .day small, .open { color: s.$ink-muted; font-size: s.$text-xs; }

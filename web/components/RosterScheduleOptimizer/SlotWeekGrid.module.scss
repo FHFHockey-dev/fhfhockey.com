@@ -205,6 +205,8 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 .diffPoints .points { margin: 0; padding: 0 3px; font-size: s.$text-xs; line-height: 15px; }
 .grid [data-stream]:not([data-move]) .opp { padding-inline: 0; background: none; }
 .grid [data-stream]:not([data-move]) .noGameTag { grid-column: 1 / -1; padding: 0; white-space: nowrap; letter-spacing: -.02em; }
+// One figure fits beside the strip; "if he starts" is in its tooltip.
+.grid [data-stream] .forecastPoints[data-goalie] .conditionalPoints { display: none; }
 .warnIcon { flex: none; color: s.$warn; font-size: s.$text-micro; }
 // In a narrow day the opponent becomes a crest and the dropped player's crest makes room for the surname.
 @container (max-width: 112px) {
@@ -227,10 +229,16 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 .netRow { padding-left: calc(var(--band) + 3px); padding-block: 0; row-gap: 0; }
 .netRow .netTitle { grid-column: 1 / -1; padding-inline: v.$space-xxs; color: s.$ink-muted; font-size: s.$text-micro; font-weight: s.$weight-medium; line-height: 13px; }
 .net { display: block; padding-inline: v.$space-xxs; overflow: hidden; color: s.$ink-muted; font: s.$text-xs v.$font-family-numbers; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
-.net[data-goalies] { font-family: v.$font-family-primary; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+// Three figures in one narrow day: smaller and closer, never cut.
+.net[data-goalies] { padding-inline: 1px; font-family: v.$font-family-primary; font-size: s.$text-micro; letter-spacing: -.035em; word-spacing: -.02em; }
 .net [data-sign="up"] { color: s.$good; }
 .net [data-sign="down"] { color: s.$bad; }
 .partial.partial { color: s.$warn; }
+// In the narrowest days (1280 px) the lines tighten so the partial mark is never cut.
+@container (max-width: 86px) {
+  .net { padding-inline: 1px; letter-spacing: -.04em; }
+  .net[data-goalies] { font-size: 10px; }
+}
 .net small { display: block; overflow: hidden; color: s.$ink-muted; font-family: v.$font-family-primary; font-size: s.$text-micro; text-overflow: ellipsis; white-space: nowrap; }
 
 // The footer label is wider than the rail, so it starts at the rail's edge instead of being clipped on both sides.
@@ -258,6 +266,8 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
   tbody .row:not([data-lane]) .forecastPoints[data-goalie] { display: contents; }
   tbody .row:not([data-lane]) :is(.cellButton, .cellBody):not([data-stream]) .logo { display: none; }
 }
+// With goalies the figures above the grid take a second line; the rows give that height back, a pixel each.
+@media (max-height: 940px) { .grid[data-plan][data-size="medium"] { --cell-height: 35px; } }
 @media (max-height: 899px) { .grid[data-plan][data-size="medium"] { @include one-line-rows; } }
 @media (max-height: 1079px) { .grid[data-plan][data-size="large"] { @include one-line-rows; } }
 .fold.fold { width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }

@@ -52,7 +52,7 @@ describe("what the grid says", () => {
     expect([startsNet(3, undefined), startsNet(2.95, net(2, .95)), startsNet(.95, net(0, .95)), startsNet(-1.05, net(-2, .95)), startsNet(1, net(0, 1)), startsNet(0, net(0, 0))])
       .toEqual(["+3 AGP", "+2 AGP, +0.95 proj. G starts", "+0.95 proj. G starts", "−2 AGP, +0.95 proj. G starts", "+1 proj. G start", "0 AGP"]);
     expect(startsNet(2.95, net(2, .95), "long")).toBe("+2 active games, +0.95 projected goalie starts");
-    expect([startsTotal(9, 0), startsTotal(9, 3.4)]).toEqual(["9 AGP", "9 AGP, 3.4 proj. G starts"]);
+    expect([startsTotal(9, 0).shown, startsTotal(9, 3.4)]).toEqual(["9 AGP", { shown: "9 AGP + 3.4 G", full: "9 active games, 3.4 projected goalie starts" }]);
     expect(partialNetText(null, nameOf, undefined, "without goalie losses", ["b"])).toBe("Partial: start chance not known for Pax Glover");
   });
 });

@@ -2876,12 +2876,12 @@ test("a two-week view never widens a phone page", async ({ page }) => {
 });
 
 type PlanRow = [name: string, team: string, position: string, rostered: boolean, days: number[], points: number | null, droppable?: boolean];
-async function openPlanGrid(page: import("@playwright/test").Page, rows: PlanRow[], slots: Record<string, number>, adds: number) {
+async function openPlanGrid(page: import("@playwright/test").Page, rows: PlanRow[], slots: Record<string, number>, adds: number, chances: Record<string, (day: number) => number | null> = {}) {
   const { workspace: base } = compactWorkspace(2), day = (index: number) => `2026-10-${String(5 + index).padStart(2, "0")}`;
   const players = rows.map(([name, team, position, rostered, , , droppable], index) => ({ ...continuity.fixturePlayer(index + 1, name, team), eligiblePositions: [position], playerClass: position === "G" ? "goalie" as const : "skater" as const,
     availability: rostered ? "rostered" as const : "free_agent" as const, canDrop: true, ownership: rostered && !droppable ? 60 : 5 }));
   const games = rows.flatMap(([, team, , , days]) => days.map(index => continuity.fixtureGame(`${team}-${day(index)}`, day(index), team))).filter((game, index, all) => all.findIndex(other => other.id === game.id) === index);
-  const forecasts = rows.flatMap(([, team, , , days, points], index) => points === null ? [] : days.map(at => continuity.fixtureForecast(players[index], games.find(game => game.id === `${team}-${day(at)}`)!, points)));
+  const forecasts = rows.flatMap(([name, team, , , days, points], index) => points === null ? [] : days.map(at => ({ ...continuity.fixtureForecast(players[index], games.find(game => game.id === `${team}-${day(at)}`)!, points), ...(chances[name] ? { startProbability: chances[name](at) } : {}) })));
   const roster = players.filter(player => player.availability === "rostered");
   const workspace = { ...base, manualPlayers: players, lockedAssignments: [], realized: {}, roster: roster.map(player => ({ playerId: player.id, position: "active" as const })), context: { ...base.context, startDate: day(0), endDate: day(6) },
     intent: { ...base.intent, steps: [], objective: "agp" as const, protectedPlayerIds: roster.filter((_, index) => !rows[index][6]).map(player => player.id) },
@@ -2935,4 +2935,16 @@ test("choosing a plan says so on phones and tablets, even with no other notice s
     const box = (await message.boundingBox())!;
     expect(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= 844, `on screen at ${width}px`).toBe(true);
   }
+});
+
+test("the Plan grid keeps projected goalie starts apart from active games and names a goalie with no known chance", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const plan = await openPlanGrid(page, [["Riley Rock", "NJD", "C", true, [1, 3, 5], 4], ["Pax Glover", "NYI", "G", true, [1], 5], ["Hollis Hold", "BUF", "C", true, [], 0, true], ["Devin Dunn", "ANA", "C", true, [], 0, true], ["Finley First", "TOR", "C", false, [0, 2, 6], 2], ["Gale Guard", "MTL", "G", false, [0, 2, 3, 6], 4]], { C: 1, G: 1, BN: 2 }, 2,
+    { "Pax Glover": () => .8, "Gale Guard": day => day === 3 ? null : .35 });
+  await expect(plan.getByRole("group", { name: "Plan against Hold" }).locator("[data-net]")).toContainText("+3 AGP, +1.05 proj. G starts");
+  await expect(plan.getByText("Partial: start chance not known for Gale Guard.")).toBeVisible();
+  const nets = plan.getByRole("row", { name: /^Net against Hold/ }).getByRole("cell");
+  await expect(nets.nth(0)).toContainText("+.35G"); await expect(nets.nth(3)).toContainText("G?");
+  // The partial mark at the end of the longest line is on screen, not cut.
+  expect(await nets.nth(6).evaluate(cell => [...cell.querySelectorAll("b > span[aria-hidden]")].filter(mark => mark.textContent === "*").every(mark => mark.getBoundingClientRect().right <= cell.getBoundingClientRect().right))).toBe(true);
 });

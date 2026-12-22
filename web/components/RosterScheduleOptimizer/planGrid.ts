@@ -40,8 +40,8 @@ export function startsNet(games: number, starts: StartsNet | undefined, unit: "s
     ...starts.goalieStarts ? [`${signedStarts(starts.goalieStarts)} ${unit === "short" ? `proj. G start${oneStart(starts.goalieStarts) ? "" : "s"}` : `projected goalie start${oneStart(starts.goalieStarts) ? "" : "s"}`}`] : []];
   return parts.join(", ");
 }
-/** A lineup's own starts, kept apart the same way. */
-export const startsTotal = (games: number, goalieStarts: number) => `${games} AGP${goalieStarts ? `, ${goalieStartsText(goalieStarts).replace("projected goalie", "proj. G")}` : ""}`;
+/** A lineup's own starts, kept apart the same way; `G` is spelled out beside the Net gain and in the text for screen readers. */
+export const startsTotal = (games: number, goalieStarts: number) => ({ shown: `${games} AGP${goalieStarts ? ` + ${goalieStartsText(goalieStarts).replace(/ projected goalie starts?$/, "")} G` : ""}`, full: `${games} active game${games === 1 ? "" : "s"}${goalieStarts ? `, ${goalieStartsText(goalieStarts)}` : ""}` })
 /** High, mid and low thirds of a lineup's values; goalies are ranked apart because their scoring runs on another scale. */
 export function pointTiers(values: ReadonlyArray<{ playerClass: string; value: number | null | undefined }>) {
   const cutoffs = new Map<string, [number, number]>();
