@@ -36,6 +36,8 @@ type Props = {
   categoryFocus?: Pick<ScoringCategory, "key" | "direction"> | null;
   onCategoryFocus?: (key: string | null) => void;
   categoryRequests?: string[];
+  /** Counts "Rank swaps" presses in the matchup guide: each one brings Full Week back, where the category ranking is. */
+  categoryAsks?: number;
   onCompared?: (comparisons: CandidateComparison[]) => void;
   executionOptions?: RosterPlanningOptions;
   /** Follows the lineup goal (most starts → schedule, best projected points → points); the manager can still switch. */
@@ -136,7 +138,7 @@ export function noRankingReason(diagnostics: CandidateDiagnostic[] | undefined):
 const priorityClears = (snapshot: PlanningSnapshot | null) => snapshot?.rules.waivers?.mode === "priority"
   ? snapshot.players.flatMap(player => player.availability === "waivers" && player.waiverClearsAt ? [player.waiverClearsAt] : []) : [];
 
-export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null, openFilters, detailSlot = null, selectedId = null, readOnly = false, emptyRoster = false, projectionsLoaded, projections, scheduleGames, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf, weekOver = false, categoryFocus, onCategoryFocus, categoryRequests, onCompared }: Props) {
+export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null, openFilters, detailSlot = null, selectedId = null, readOnly = false, emptyRoster = false, projectionsLoaded, projections, scheduleGames, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf, weekOver = false, categoryFocus, onCategoryFocus, categoryRequests, categoryAsks = 0, onCompared }: Props) {
   const [view, setView] = useState<"team" | "all">("all");
   const [localQuery, setLocalQuery] = useState("");
   const query = searchQuery ?? localQuery;
@@ -177,6 +179,14 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const addCutoff = snapshot ? weeklyLockNote(snapshot.rules, new Date(discoveryAsOf)) : null;
   // Today | Full Week (blueprint D2, D3). Full Week is the list below, unchanged.
   const [horizon, setHorizon] = useState<"today" | "week">("week");
+  const handledAsks = useRef(categoryAsks);
+  useEffect(() => {
+    if (handledAsks.current === categoryAsks) return;
+    // The menu exists only in Full Week, so focus waits for that render.
+    if (horizon !== "week") { setHorizon("week"); return; }
+    handledAsks.current = categoryAsks;
+    document.getElementById("rso-category-focus")?.focus();
+  }, [categoryAsks, horizon]);
   const [, setTick] = useState(0);
   const clears = priorityClears(snapshot), todayNow = new Date(discoveryAsOf);
   const todayState = snapshot && scheduleGames && !weekOver ? todayWindow(scheduleGames, snapshot.rules, todayNow, clears) : null;

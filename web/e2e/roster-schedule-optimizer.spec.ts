@@ -482,6 +482,15 @@ for (const opponentKnown of [true, false]) test(`category guide ${opponentKnown 
     await expect(first.getByRole("button", { name: /^Use this swap.*for SOG$/ })).toBeEnabled();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await shot("ranked");
+    // Asking for a category from the guide leaves Today for Full Week, where the ranking is.
+    const candidates = page.getByRole("region", { name: "Candidate browser" });
+    await candidates.getByRole("button", { name: "Today", exact: true }).click();
+    await expect(page.getByRole("combobox", { name: "Rank for" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Matchup", exact: true }).filter({ visible: true }).first().click();
+    await row("HIT").getByRole("button", { name: "Rank swaps for HIT" }).click();
+    await expect(candidates.getByRole("button", { name: "Full Week", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("combobox", { name: "Rank for" })).toHaveValue("HITS");
+    await expect(page.getByRole("combobox", { name: "Rank for" })).toBeFocused();
     await page.getByRole("combobox", { name: "Rank for" }).selectOption("");
     await expect(page.getByRole("region", { name: "Candidate browser" }).getByText(/^Ranked by more starts/)).toBeVisible();
   }
