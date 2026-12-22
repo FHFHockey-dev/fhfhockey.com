@@ -2084,6 +2084,16 @@
     },
     {
       "order": 208,
+      "path": "supabase/migrations/20261220200000_x_timeline_coverage_state.sql",
+      "sha256": "47988ca1cb0d08bba9bfb1f6e889f1f25fee15669a8b25dfda74f668e1f8bb34",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "FxTwitter catch-up state (TJ #256/#261): two owner-only tables and four functions for x-timeline-poll's X_TIMELINE_CATCHUP_SOURCE_KEYS switch (empty = off; v15 never calls them). Applied only through the guarded single-statement form APPLY-FORM.sql (sha256 b529cff8...), never db push. The bootstrap of an account and the switch are separate approvals. Rollback: empty the switch, then supabase/tests/x_timeline_coverage_state_rollback.sql with its own yes; it archives both tables to public.x_timeline_rollback_archive before it drops anything. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations version 20261220200000 (x_timeline_coverage_state); applied 2026-12-22 about 14:03Z with TJ's approval by APPLY-FORM.sql, one statement in one execute_sql call, 0 retries. READBACK.sql once at 14:03:23Z: state installed, 7 objects, 1 ledger row, ledger source sha256 47988ca1..., definitions and privileges ok. Receipt: ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/fx-preflight/applied-20261222/. Verified first on local PostgreSQL 15.1, 15.19 and 17.11."
+    },
+    {
+      "order": 209,
       "path": "supabase/migrations/20261222100000_rolling_catchup_change_capture.sql",
       "sha256": "102c980ef7a6924d84006bf850c8d194fb2bca184f2fe122a9b74c8b0627c910",
       "sourceStatus": "source-authorized",
@@ -2093,7 +2103,7 @@
       "stateEvidence": "Not applied anywhere hosted: written offline Dec 21-22 (job278-build, sealed commit c04b430c1). Production ledger read 2026-12-21T20:04:12Z (one read-only catalog statement, TJ #305; ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/fx-preflight/PREFLIGHT.result.json): its eight highest versions run 20261214120000, 20261212150000, 20261212140000 and lower, with neither catch-up version."
     },
     {
-      "order": 209,
+      "order": 210,
       "path": "supabase/migrations/20261222110000_rolling_catchup_queue.sql",
       "sha256": "c95e8410b5602fa0e5115c81f389824e23a5bd0d3f671755d7c40dd76db75f5e",
       "sourceStatus": "source-authorized",
@@ -2103,7 +2113,7 @@
       "stateEvidence": "Not applied anywhere hosted: written offline Dec 21-22 (job278-build, sealed commit c04b430c1). Production ledger read 2026-12-21T20:04:12Z (one read-only catalog statement, TJ #305; ~/fhfh-release-evidence-20261204/chef/lanes-20261221-successor/fx-preflight/PREFLIGHT.result.json): its eight highest versions run 20261214120000, 20261212150000, 20261212140000 and lower, with neither catch-up version."
     },
     {
-      "order": 210,
+      "order": 211,
       "path": "supabase/migrations/20261223100000_cron_report_watchdog.sql",
       "sha256": "37ab783a74b831e70b8e9ae7bc6a59dd651f04a135a72579e8f033b2bdfce049",
       "sourceStatus": "source-authorized",
