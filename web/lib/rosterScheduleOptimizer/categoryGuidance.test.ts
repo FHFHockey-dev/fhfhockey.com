@@ -65,7 +65,7 @@ describe("category states", () => {
     ["a gap of one whole shot", 10, "close", "one_event"],
   ])("%s", (_, shots, state, reason) => {
     // The opponent still has projected shots, so nothing is settled by the score alone.
-    expect(only(league([SOG], { opponent: against({ SHOTS_ON_GOAL: shots - 1 }, { ...zeros, SHOTS_ON_GOAL: 1 }) }))).toMatchObject({ state, reason, decided: null, own: 9, opponent: shots });
+    expect(only(league([SOG], { opponent: against({ SHOTS_ON_GOAL: shots - 1 }, { ...zeros, SHOTS_ON_GOAL: 1 }) }))).toMatchObject({ state, reason, decided: null, own: 9, opponent: shots, swingPlayerId: reason === "one_start" ? "center" : null });
   });
   it("reads a lower total as ahead when lower is better", () => {
     expect(only(league([GA], { opponent: against({ GOALS_AGAINST_GOALIE: 14 }) }))).toMatchObject({ own: 9, lead: 5, state: "defend" });
@@ -186,4 +186,13 @@ describe("specialist ranking", () => {
 it("says nothing about a points league", () => {
   const data = league([SOG]); data.rules.scoring.mode = "points";
   expect(categoryGuidance(data, evaluatePlan(data, defaultIntent(), "agp", [], false))).toEqual([]);
+});
+
+it("counts a goalie's starts by chance, as the planner does, and never weights them twice (TJ #342)", () => {
+  // Projections are already unconditional: a 50% goalie projects half of 27 saves on 30 shots a night.
+  const data = league([{ key: "SAVES_GOALIE", direction: "higher" }, SV], { members: [own[0], { id: "keeper", line: { GOALS_AGAINST_GOALIE: 1.5, GOALIE_MINUTES: 30, SAVES_GOALIE: 13.5, SHOTS_AGAINST_GOALIE: 15 }, owned: true }], opponent: against({ SAVES_GOALIE: 80, SHOTS_AGAINST_GOALIE: 100 }) });
+  data.forecasts = data.forecasts.map(row => row.playerId === "keeper" ? { ...row, startProbability: 0.5 } : row);
+  const { hold, guides } = read(data);
+  expect(guides.map(row => row.own)).toEqual([40.5, 0.9]);
+  expect(guides.map(row => row.own)).toEqual(hold.categoryResults.map(row => row.own));
 });

@@ -28,6 +28,8 @@ export type CategoryGuide = {
   checked: number; changing: number;
   /** A rostered player whose missing projection leaves the total unknown. */
   missingPlayerId: string | null;
+  /** For "one_start": whose start, added or removed, would change who leads. */
+  swingPlayerId: string | null;
 };
 export type CategoryRank = { playerId: string; plan: CandidatePlan; delta: number | null };
 
@@ -121,7 +123,7 @@ export function categoryGuidance(snapshot: PlanningSnapshot, hold: PlanEvaluatio
   const remaining = () => pool ??= remainingPool(snapshot);
   const starts = hold.assignments.flatMap(row => {
     const forecast = hold.forecastInputs?.find(item => item.playerId === row.playerId && item.gameId === row.gameId);
-    return forecast ? [{ forecast, goalie: players.get(row.playerId)?.playerClass === "goalie" }] : [];
+    return forecast ? [{ playerId: row.playerId, forecast, goalie: players.get(row.playerId)?.playerClass === "goalie" }] : [];
   });
   const forfeits = hold.goalie.risk && snapshot.rules.goalieMinimum.penalty === "lose_goalie_categories";
   return snapshot.rules.scoring.categories.map(category => {
@@ -135,14 +137,14 @@ export function categoryGuidance(snapshot: PlanningSnapshot, hold: PlanEvaluatio
     const guide = (state: CategoryState, reason: CategoryReason, extra: Partial<CategoryGuide> = {}): CategoryGuide => ({
       key: category.key, direction: category.direction, ratio: !!category.denominator, multiplier: category.multiplier ?? 1,
       state, reason, decided: null, own, opponent: target, ownBanked: banked(category, snapshot.realized), opponentBanked: banked(category, opponent?.realized),
-      lead: finite(own) && finite(target) ? (own - target) * direction : null, checked: 0, changing: 0, missingPlayerId: null, ...extra });
+      lead: finite(own) && finite(target) ? (own - target) * direction : null, checked: 0, changing: 0, missingPlayerId: null, swingPlayerId: null, ...extra });
     if (!hold.legal) return guide("unknown", "hold_unusable");
     // A stat the opponent has banked but the manager's side doesn't list, or lists as null, is missing, not zero.
     const bankMissing = keys.some(key => snapshot.realized[key] === null)
       || keys.some(key => !finite(snapshot.realized[key])) && keys.some(key => finite(snapshot.realized[key]) || finite(opponent?.realized[key]) && opponent!.realized[key] !== 0);
     if (bankMissing) return guide("unknown", "own_banked_missing", { own: null, lead: null });
     const base: Parts = { n: snapshot.realized[keys[0]] ?? 0, d: category.denominator ? snapshot.realized[category.denominator] ?? 0 : 0 };
-    const lines = starts.filter(row => row.goalie === goalieCategory(category)).map(row => forecastParts(category, row.forecast));
+    const counted = starts.filter(row => row.goalie === goalieCategory(category)), lines = counted.map(row => forecastParts(category, row.forecast));
     const total = lines.reduce<Parts>((sum, row) => ({ n: sum.n + (row?.n ?? 0), d: sum.d + (row?.d ?? 0) }), base);
     if (!finite(own)) {
       const missing = hold.recommendation?.unresolved?.find(row => row.missingTargets.some(key => keys.includes(key)));
@@ -175,8 +177,8 @@ export function categoryGuidance(snapshot: PlanningSnapshot, hold: PlanEvaluatio
     const changes = (parts: Parts) => { const value = valueOf(category, parts); return value !== null && (outcome === "won" ? gap(value) <= EPSILON : gap(value) >= -EPSILON); };
     const changing = after.filter(value => outcome === "won" ? value <= EPSILON : value >= -EPSILON).length;
     if ([1, -1].some(step => changes({ n: total.n + step, d: total.d }))) return guide("close", "one_event", { checked, changing });
-    if (lines.some(row => row && [1, -1].some(step => changes({ n: total.n + step * row.n, d: total.d + step * row.d }))))
-      return guide("close", "one_start", { checked, changing });
+    const swing = lines.findIndex(row => row && [1, -1].some(step => changes({ n: total.n + step * row.n, d: total.d + step * row.d })));
+    if (swing >= 0) return guide("close", "one_start", { checked, changing, swingPlayerId: counted[swing].playerId });
     if (outcome === "won") return guide("defend", "ahead", { checked, changing });
     if (changing) return guide("chase", "plan_catches_up", { checked, changing });
     return bestCaseReaches(category, base, target, remaining()) === false
