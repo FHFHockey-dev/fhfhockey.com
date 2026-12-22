@@ -105,7 +105,7 @@ describe("tweet news inference", () => {
     expect(build("at least a month")).toMatchObject({ cardStatus: "draft", metadata: { automation: {
       validationErrors: expect.arrayContaining(["unsupported_timeframe"]), playerEvents: [{ timeline: null }] } } });
     expect(build("two weeks").cardStatus).toBe("draft");
-    expect(build("approximately two weeks")).toMatchObject({ cardStatus: "published", metadata: { automation: {
+    expect(build("approximately two weeks")).toMatchObject({ cardStatus: "draft", metadata: { automation: { passedChecks: true,
       validationErrors: [], playerEvents: [{ playerId: 8480069, timeline: { purpose: "absence", approximate: true,
         estimate: 2, minimum: null, maximum: null, unit: "weeks", targetDate: null } }] } } });
   });
@@ -129,7 +129,7 @@ describe("tweet news inference", () => {
     const args = { row, sources, teams, model: "fixture", playerCandidates: current,
       result: buildNewsUpdateResult({ evidence: [{ sourceId: "quoted", excerpt: text }] }) };
     const candidate = buildTweetNewsInferenceCandidate(args);
-    expect(candidate).toMatchObject({ cardStatus: "published", blurb: text, playerAssignments: [
+    expect(candidate).toMatchObject({ cardStatus: "draft", blurb: text, playerAssignments: [
       { playerId: admitted.id, playerName: admitted.fullName, teamId: 1 }] });
     expect(candidate.metadata).not.toHaveProperty("intakeRosterEvidence");
     expect(buildTweetNewsInferenceDedupeKey({ ...args, players: current }))
@@ -159,7 +159,7 @@ describe("tweet news inference", () => {
     expect(validateTweetNewsInference({ ...args, result: { ...result, subjects: [{ playerId: null, playerName: "NH" }] } }).publish).toBe(false);
   });
 
-  it("publishes schema-valid contract progress with grounded evidence", () => {
+  it("drafts schema-valid contract progress with grounded evidence, and never publishes it", () => {
     const row = buildRow();
     const sources = buildTweetNewsInferenceSources(row);
     const playerCandidates = buildTweetNewsInferencePlayerCandidates({
@@ -190,7 +190,8 @@ describe("tweet news inference", () => {
         nowIso: "2026-07-14T18:00:00.000Z",
       }),
     ).toMatchObject({
-      cardStatus: "published",
+      cardStatus: "draft",
+      publishedAt: null,
       category: "NEWS UPDATE",
       subcategory: "CONTRACT NEGOTIATION",
       headline: "Nico Hischier news update",
@@ -200,7 +201,8 @@ describe("tweet news inference", () => {
       metadata: {
         automation: {
           source: "tweet_news_model_inference",
-          autoPublish: true,
+          autoPublish: false,
+          passedChecks: true,
           summary:
             "Nico Hischier and the Devils are closing in on a five-year contract extension.",
         },

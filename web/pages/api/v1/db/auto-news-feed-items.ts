@@ -125,16 +125,27 @@ function getAutomationMetadata(
     : null;
 }
 
+const RULE_SOURCE = "tweet_news_phrase_dictionary";
+const MODEL_SOURCE = "tweet_news_model_inference";
+
+type AutomatedCandidate = NonNullable<ReturnType<typeof buildTweetNewsAutomationCandidate>>;
+
+/** Only the plain rules may publish. A card from the model, or from any source not named here, is a draft. */
+function publishesByRule(candidate: AutomatedCandidate): boolean {
+  return candidate.cardStatus === "published" && getAutomationSource(candidate.metadata) === RULE_SOURCE;
+}
+
 function canUpdateExistingNewsItem(args: {
   existing: ExistingNewsItemRow | null;
+  candidate: AutomatedCandidate;
   reprocess: boolean;
 }): boolean {
   if (!args.existing) return true;
   if (args.reprocess) return true;
-  return (
-    getAutomationSource(args.existing.metadata) ===
-    "tweet_news_phrase_dictionary"
-  );
+  const source = getAutomationSource(args.existing.metadata);
+  return source === RULE_SOURCE ||
+    // An unreviewed model draft gives way once the rules can publish the post.
+    (source === MODEL_SOURCE && args.existing.card_status === "draft" && publishesByRule(args.candidate));
 }
 
 async function fetchReviewRows(args: {
@@ -433,7 +444,8 @@ export type PersistNewsItemAction = "inserted" | "updated" | "unchanged" | "dupl
  * card already holds this candidate's original, that card wins and nothing is written ("duplicate_original"), for a
  * new item and for an item with its own older card alike (a relay whose source URL later resolved to the original
  * collided on update, 2026-11-09). A relay takes over the holder only to publish a draft automated card. An unchanged
- * card and unchanged players are not rewritten.
+ * card and unchanged players are not rewritten. Only a plain-rule candidate can publish: anything else is saved as a
+ * draft, whatever it says, and never changes a card that is already published or archived.
  */
 export async function persistAutomatedNewsItem(args: {
   supabase: any;
@@ -442,6 +454,9 @@ export async function persistAutomatedNewsItem(args: {
   validTeamIds: ReadonlySet<number>;
   nowIso: string;
 }): Promise<{ itemId: string; action: PersistNewsItemAction }> {
+  const publishes = publishesByRule(args.candidate);
+  const fromRules = getAutomationSource(args.candidate.metadata) === RULE_SOURCE;
+  if (!fromRules && args.existing && args.existing.card_status !== "draft") return { itemId: args.existing.id, action: "unchanged" };
   const originalId = tweetPipelineFlags().publishing ? verifiedOriginalTweetUrl(args.candidate.sourceUrl)?.match(/\/status\/(\d+)/)?.[1] ?? null : null;
   const findOriginalHolder = async (): Promise<ExistingNewsItemRow | null> => {
     const holder = await args.supabase.from("news_feed_items" as any).select(EXISTING_NEWS_ITEM_COLUMNS).eq("original_tweet_id", originalId).maybeSingle();
@@ -451,15 +466,15 @@ export async function persistAutomatedNewsItem(args: {
   if (originalId && args.existing?.original_tweet_id !== originalId) {
     const holder = await findOriginalHolder();
     if (holder && holder.id !== args.existing?.id) {
-      const takeOver = !args.existing && holder.card_status === "draft" && args.candidate.cardStatus === "published"
-        && getAutomationSource(holder.metadata) === "tweet_news_phrase_dictionary";
+      const takeOver = !args.existing && holder.card_status === "draft" && publishes
+        && [RULE_SOURCE, MODEL_SOURCE].includes(getAutomationSource(holder.metadata) ?? "");
       if (!takeOver) return { itemId: holder.id, action: "duplicate_original" };
       args.existing = holder;
     }
   }
   const cardStatus = resolveAutomatedNewsCardStatus({
     existingStatus: args.existing?.card_status,
-    candidateStatus: args.candidate.cardStatus,
+    candidateStatus: publishes ? "published" : "draft",
   });
   const payload = {
     ...(tweetPipelineFlags().publishing ? { original_tweet_id: originalId } : {}),
@@ -478,10 +493,7 @@ export async function persistAutomatedNewsItem(args: {
     card_status: cardStatus,
     observed_at: args.candidate.observedAt,
     published_at:
-      args.existing?.published_at ??
-      (args.candidate.cardStatus === "published"
-        ? args.candidate.publishedAt
-        : null),
+      fromRules ? args.existing?.published_at ?? (publishes ? args.candidate.publishedAt : null) : null,
     metadata: args.candidate.metadata,
     updated_at: args.nowIso,
   };
@@ -653,6 +665,7 @@ export default withCronJobAudit(
         if (
           !canUpdateExistingNewsItem({
             existing: existingByReviewItemId.get(entry.row.id) ?? null,
+            candidate: entry.candidate,
             reprocess,
           })
         ) {
@@ -713,9 +726,10 @@ export default withCronJobAudit(
       }
       candidates = nextCandidates;
     }
-    const writableCandidates = candidates.filter(({ row }) =>
+    const writableCandidates = candidates.filter(({ row, candidate }) =>
       canUpdateExistingNewsItem({
         existing: existingByReviewItemId.get(row.id) ?? null,
+        candidate,
         reprocess,
       }),
     );
@@ -763,6 +777,8 @@ export default withCronJobAudit(
 
         if (
           attachAssignments &&
+          // On the review row a model's labels would read as a reviewer's.
+          getAutomationSource(candidate.metadata) === RULE_SOURCE &&
           candidate.reviewAssignments.length > 0 &&
           (row.review_assignments ?? []).length === 0
         ) {

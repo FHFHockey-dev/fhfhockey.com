@@ -213,6 +213,53 @@ describe("persistAutomatedNewsItem", () => {
   });
 });
 
+describe("a card made by the model", () => {
+  const model = (overrides: Row = {}) => candidate({
+    category: "INJURY", subcategory: "OUT", headline: "Ilya Sorokin injury update", blurb: "Model text.",
+    // What a later mistake in the builder could hand to the writer.
+    cardStatus: "published", publishedAt: "2026-11-09T20:00:11.000Z",
+    metadata: { automation: { source: "tweet_news_model_inference", model: "openai/gpt-5.4-mini", confidence: 0.99 } }, ...overrides });
+  beforeEach(() => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "true");
+    vi.stubEnv("TWEET_PIPELINE_PUBLISHING_ENABLED", "true");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ["the model", undefined], ["an unknown source", { automation: { source: "something_new" } }], ["no source", {}],
+  ])("is written as a draft when it comes from %s, even if the candidate says published", async (_label, metadata) => {
+    const { db, tables } = fakeDb([]);
+    await expect(persist(db, null, model(metadata ? { metadata } : {}))).resolves.toMatchObject({ action: "inserted" });
+    expect(tables.news_feed_items![0]).toMatchObject({ card_status: "draft", published_at: null, category: "INJURY" });
+  });
+
+  it("keeps the model and its confidence on the draft", async () => {
+    const { db, tables } = fakeDb([storedCard({ original_tweet_id: ORIGINAL })]);
+    await persist(db, tables.news_feed_items![0]!, model());
+    expect(tables.news_feed_items![0]).toMatchObject({ card_status: "draft", published_at: null,
+      metadata: { automation: { source: "tweet_news_model_inference", model: "openai/gpt-5.4-mini", confidence: 0.99 } } });
+  });
+
+  it.each(["published", "archived"])("never changes a card that is already %s", async (card_status) => {
+    const own = storedCard({ original_tweet_id: ORIGINAL, card_status, published_at: "2026-11-09T19:00:00+00:00" });
+    const { db, writes } = fakeDb([own], [{ news_item_id: own.id, ...sorokin }]);
+    await expect(persist(db, { ...own, players: [sorokin] }, model({ playerAssignments: [] }))).resolves.toEqual({ itemId: own.id, action: "unchanged" });
+    expect(writes).toEqual([]);
+  });
+
+  it("never takes over another post's draft", async () => {
+    const { db, writes } = fakeDb([holderCard({ card_status: "draft" })]);
+    await expect(persist(db, null, model())).resolves.toEqual({ itemId: "card-original", action: "duplicate_original" });
+    expect(writes).toEqual([]);
+  });
+
+  it("does not stand in the way of the plain rules publishing the same original", async () => {
+    const { db, tables } = fakeDb([holderCard({ card_status: "draft", metadata: model().metadata })]);
+    await expect(persist(db, null, candidate({ cardStatus: "published", publishedAt: "2026-11-09T20:00:11.000Z" }))).resolves.toMatchObject({ action: "updated" });
+    expect(tables.news_feed_items![0]).toMatchObject({ card_status: "published", metadata: { automation: { source: "tweet_news_phrase_dictionary" } } });
+  });
+});
+
 describe("editor News writes", () => {
   it.each([null, "existing-card"])("keeps an editor save outside automatic ownership for target %s", async (itemId) => {
     const store = fakeDb(itemId ? [{ id: itemId }] : []);

@@ -534,9 +534,10 @@ export function buildTweetNewsInferenceCandidate(args: {
     blurb,
     category: selectedCategory,
     subcategory: selectedSubcategory,
-    cardStatus: validation.publish ? "published" : "draft",
+    // Always a draft: only a person publishes what a model wrote. persistAutomatedNewsItem enforces the same.
+    cardStatus: "draft",
     observedAt: args.row.source_created_at,
-    publishedAt: validation.publish ? nowIso : null,
+    publishedAt: null,
     playerAssignments,
     reviewAssignments: [
       {
@@ -544,8 +545,8 @@ export function buildTweetNewsInferenceCandidate(args: {
         ruleId: assignmentId,
         category: selectedCategory,
         subcategory: selectedSubcategory,
-        confidence: validation.publish ? "auto" : "review",
-        autoPublish: validation.publish,
+        confidence: "review",
+        autoPublish: false,
         playerIds: playerAssignments
           .map((player) => player.playerId)
           .filter((playerId): playerId is number => playerId != null),
@@ -562,7 +563,8 @@ export function buildTweetNewsInferenceCandidate(args: {
       automation: {
         source: "tweet_news_model_inference",
         generatedAt: nowIso,
-        autoPublish: validation.publish,
+        autoPublish: false,
+        passedChecks: validation.publish,
         model: args.model,
         promptVersion: TWEET_NEWS_INFERENCE_PROMPT_VERSION,
         confidence: args.result.confidence,
