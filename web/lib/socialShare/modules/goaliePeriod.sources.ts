@@ -19,8 +19,8 @@ const LONG_SCHEDULE_LIMIT = 1400;
 /** Season through the period: 27 weeks × at most about 80 goalies a week (61 so far). Above this fails closed. */
 const TGV_ROW_LIMIT = 2200;
 const WEEK_LIMIT = 40;
-/** 181 Yahoo goalies this season and 716 numeric picks across every season on 2026-11-01. Above a ceiling a read fails closed. */
-const YAHOO_GOALIE_LIMIT = 400, MAP_CHUNK = 150, AVERAGE_PICK_LIMIT = 1500;
+/** 181 Yahoo goalies this season on 2026-11-01. Above the ceiling a read fails closed. */
+const YAHOO_GOALIE_LIMIT = 400, MAP_CHUNK = 150;
 
 /** The existing method's views, read as its page reads them. A failure leaves TGV unavailable beside Category Counts. */
 async function readTgv(client: SharePostReadClient, matchupSeason: string, weeks: readonly MatchupWeek[]): Promise<TgvRows | null> {
@@ -34,21 +34,17 @@ async function readTgv(client: SharePostReadClient, matchupSeason: string, weeks
 }
 
 /**
- * Only this Yahoo season's goalie rows give a value: other seasons hold other picks for the same player. The highest pick is across every season,
- * as the fallback rule says, skipping Yahoo's "-" to stay small. Any failure leaves ADP unavailable rather than counting goalies as undrafted.
+ * Only this Yahoo season's goalie rows give a value: other seasons hold other picks for the same player. Any failure leaves ADP unavailable.
  */
 export async function readPeriodAdp(client: SharePostReadClient, yahooSeason: number): Promise<GoalieAdpRows | null> {
   try {
-    const [goalies, averagePicks] = await Promise.all([
-      bounded<YahooAdpGoalieRow>("Yahoo goalie picks", YAHOO_GOALIE_LIMIT, (start, end) => client.from("yahoo_players").select("player_key,player_id,average_pick:draft_analysis->>average_pick", { count: "exact" }).eq("season", yahooSeason).eq("display_position", "G").order("player_key").range(start, end)),
-      bounded<{ average_pick: string | null }>("Yahoo average picks", AVERAGE_PICK_LIMIT, (start, end) => client.from("yahoo_players").select("average_pick:draft_analysis->>average_pick", { count: "exact" }).neq("draft_analysis->>average_pick", "-").order("player_key").range(start, end)),
-    ]);
+    const goalies = await bounded<YahooAdpGoalieRow>("Yahoo goalie picks", YAHOO_GOALIE_LIMIT, (start, end) => client.from("yahoo_players").select("player_key,player_id,average_pick:draft_analysis->>average_pick", { count: "exact" }).eq("season", yahooSeason).eq("display_position", "G").order("player_key").range(start, end));
     const keys = [...new Set(goalies.flatMap(row => row.player_id ? [row.player_key, row.player_id] : [row.player_key]))], map: YahooMapRow[] = [];
     for (let index = 0; index < keys.length; index += MAP_CHUNK) {
       const chunk = keys.slice(index, index + MAP_CHUNK);
       map.push(...await bounded<YahooMapRow>("Yahoo to NHL id map", chunk.length * 2, (start, end) => client.from("yahoo_nhl_player_map_read").select("yahoo_player_id,nhl_player_id", { count: "exact" }).in("yahoo_player_id", chunk).order("yahoo_player_id").order("nhl_player_id").range(start, end)));
     }
-    return { goalies, map, averagePicks: averagePicks.map(row => row.average_pick) };
+    return { goalies, map };
   } catch { return null; }
 }
 

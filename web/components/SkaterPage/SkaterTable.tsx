@@ -192,7 +192,7 @@ const compareBuckets = (
 
   if (
     leftBucket.kind === "low-percent-drafted" ||
-    leftBucket.kind === "waiver-wire" ||
+    leftBucket.kind === "unknown-cost" ||
     leftBucket.kind === "unknown"
   ) {
     return result;
@@ -260,7 +260,7 @@ const getBucketHue = (bucket: SkaterBucket) => {
     return 45;
   }
 
-  if (bucket.kind === "waiver-wire") {
+  if (bucket.kind === "unknown-cost") {
     return 205;
   }
 
@@ -276,8 +276,8 @@ const getRowClassName = (row: SkaterTableRow) => {
 
   if (row.bucket.kind === "low-percent-drafted") {
     classNames.push(styles.lowPercentDraftedRow);
-  } else if (row.bucket.kind === "waiver-wire") {
-    classNames.push(styles.waiverWireRow);
+  } else if (row.bucket.kind === "unknown-cost") {
+    classNames.push(styles.unknownCostRow);
   }
 
   return classNames.join(" ");

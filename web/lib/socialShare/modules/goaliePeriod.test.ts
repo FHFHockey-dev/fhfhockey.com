@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { GoalieWeeklyAggregate, LeagueWeeklyAverage } from "components/GoaliePage/goalieTypes";
 import { teamsInfo } from "lib/teamsInfo";
 import { parseShareSettings } from "./contract";
-import { adpLine, buildGoaliePeriod, goaliePeriodHeadline, goaliePeriodModule, goaliePicks, numericPick, periodReadRange, resolvePeriod, TGV_LABEL, tgvSeasonWeeks, undraftedAdp, type GoalieAdpRows, type GoaliePeriodData, type GoaliePeriodSettings } from "./goaliePeriod";
+import { adpLine, buildGoaliePeriod, goaliePeriodHeadline, goaliePeriodModule, goaliePicks, numericPick, periodReadRange, resolvePeriod, TGV_LABEL, tgvSeasonWeeks, type GoalieAdpRows, type GoaliePeriodData, type GoaliePeriodSettings } from "./goaliePeriod";
 import { LONG_PERIOD_ROW_LIMIT, loadGoaliePeriod, readPeriodAdp } from "./goaliePeriod.sources";
 import { cellTone, monthPeriod, rangePeriod, seasonPeriod, spanDays, weekPeriod, type MatchupWeek } from "./shared/categoryCounts";
 import { heatLevel } from "./shared/goalieBoards";
@@ -34,9 +34,9 @@ const seasonLeague = [1, 3, 4].map(week => ({ ...tgv.league[0], week }));
 /** Goalie 1: Elite in week 1, no row in week 2, Good in week 3 (2 of 3 stats), Elite in week 4. */
 const season = { weeks: seasonWeeks, league: seasonLeague, goalies: [{ ...tgv.goalies[0], week: 1 }, { ...tgv.goalies[0], week: 3, weekly_wins: 0 }, ...tgv.goalies] };
 /** Goalie `id` has Yahoo row 465.p.`id` with this pick; `undefined` leaves the goalie without a Yahoo row. */
-const adpRows = (picks: Record<number, string | number | null | undefined>, averagePicks: (string | number | null)[] = ["192.0", "84.3", "-"]): GoalieAdpRows => {
+const adpRows = (picks: Record<number, string | number | null | undefined>): GoalieAdpRows => {
   const owned = Object.entries(picks).filter(([, pick]) => pick !== undefined);
-  return { goalies: owned.map(([id, pick]) => ({ player_key: `465.p.${id}`, player_id: id, average_pick: pick ?? null })), map: owned.map(([id]) => ({ yahoo_player_id: `465.p.${id}`, nhl_player_id: id })), averagePicks };
+  return { goalies: owned.map(([id, pick]) => ({ player_key: `465.p.${id}`, player_id: id, average_pick: pick ?? null })), map: owned.map(([id]) => ({ yahoo_player_id: `465.p.${id}`, nhl_player_id: id })) };
 };
 const base = { settings, period: weekPeriod(weeks[0], "2026-10-30"), appearances, reported, scheduled, tgv, adp: adpRows({ 1: "84.3", 2: "156.0" }) };
 
@@ -366,34 +366,26 @@ describe("TGV beside Category Counts", () => {
   describe("average ADP", () => {
     const line = async (data: GoaliePeriodData) => (await render(data)).querySelector('[data-testid="goalie-period-adp"]')!.textContent;
     const picks = (pick: (goalie: number) => string | number | null | undefined) => adpRows(Object.fromEntries(Array.from({ length: 20 }, (_, index) => [index + 1, pick(index + 1)])));
-    it("averages every shown goalie on each board when all are drafted", async () => {
+    it("averages the goalies with a listed pick and says how many that is", async () => {
       const { data } = pool(20, undefined, picks(goalie => goalie * 10));
       const worst = data!.adp!.sides.find(side => side.kind === "worst")!;
-      expect(data!.adp!.sides[0]).toEqual({ kind: "best", goalies: 8, undrafted: 0, average: 45 });
-      expect(worst).toMatchObject({ goalies: 8, undrafted: 0 });
-      expect(await line(data!)).toBe(`Avg ADP: Best 45.0 · Worst ${worst.average.toFixed(1)}. Counted as undrafted (200): Best 0 of 8 · Worst 0 of 8.`);
+      expect(data!.adp!.sides[0]).toEqual({ kind: "best", goalies: 8, listed: 8, average: 45 });
+      expect(await line(data!)).toBe(`Avg ADP of goalies with a listed pick: Best 45.0 (8 of 8) · Worst ${worst.average!.toFixed(1)} (8 of 8).`);
     });
-    it("counts undrafted goalies at the fallback in a mean, not a median, and says how many", async () => {
+    it("leaves a goalie with no listed pick out: no invented pick and no claim that he went undrafted", async () => {
       const { data } = pool(20, undefined, picks(goalie => goalie <= 4 ? "10" : "-"));
-      expect(data!.adp!.sides).toEqual([{ kind: "best", goalies: 8, undrafted: 4, average: 105 }, { kind: "worst", goalies: 8, undrafted: 8, average: 200 }]);
-      expect(await line(data!)).toBe("Avg ADP: Best 105.0 · Worst 200.0. Counted as undrafted (200): Best 4 of 8 · Worst 8 of 8.");
+      expect(data!.adp!.sides).toEqual([{ kind: "best", goalies: 8, listed: 4, average: 10 }, { kind: "worst", goalies: 8, listed: 0, average: null }]);
+      expect(await line(data!)).toBe("Avg ADP of goalies with a listed pick: Best 10.0 (4 of 8) · Worst none listed (0 of 8).");
     });
-    it("treats 0, a dash, null, blank and no Yahoo match as undrafted", () => {
+    it("treats 0, a dash, null, blank and no Yahoo match as no listed pick", () => {
       for (const pick of [0, "0", "0.0", "-", null, "", "n/a"]) expect(numericPick(pick)).toBeNull();
       expect(numericPick("84.3")).toBe(84.3);
       expect(numericPick(150)).toBe(150);
       const { data } = pool(20, undefined, picks(goalie => goalie === 1 ? "0" : goalie === 2 ? "-" : goalie === 3 ? null : goalie === 4 ? undefined : "20"));
-      expect(data!.adp!.sides[0]).toEqual({ kind: "best", goalies: 8, undrafted: 4, average: 110 });
+      expect(data!.adp!.sides[0]).toEqual({ kind: "best", goalies: 8, listed: 4, average: 20 });
     });
-    it("rounds the highest pick up to the next 10, and leaves an exact multiple", () => {
-      expect(undraftedAdp(["192.0", "84.3", "-"])).toEqual({ highestPick: 192, undraftedValue: 200 });
-      expect(undraftedAdp(["190.0", "-", null])).toEqual({ highestPick: 190, undraftedValue: 190 });
-      expect(undraftedAdp(["190.1"])).toEqual({ highestPick: 190.1, undraftedValue: 200 });
-      expect(pool(20, undefined, adpRows({}, ["190"])).data!.adp).toMatchObject({ undraftedValue: 190, sides: [{ average: 190 }, { average: 190 }] });
-    });
-    it("prints unavailable, never a guess, when the highest pick can't be read, and that is partial", async () => {
-      expect(undraftedAdp(["-", null, 0])).toBeNull();
-      for (const adp of [null, adpRows({ 1: "84.3" }, ["-"]), adpRows({ 1: "84.3" }, [])]) {
+    it("prints unavailable when Yahoo's picks could not be read or hold no goalie, and that is partial", async () => {
+      for (const adp of [null, adpRows({})]) {
         const result = buildGoaliePeriod({ ...base, adp });
         expect(result.data!.adp).toBeNull();
         expect(result.state).toBe("partial");
@@ -405,27 +397,27 @@ describe("TGV beside Category Counts", () => {
     });
     it("gives no value when an id is ambiguous, as Goalie Rescue's join does", () => {
       const row = (key: string, id: string, pick: string) => ({ player_key: key, player_id: id, average_pick: pick });
-      const twoRows = { goalies: [row("465.p.1", "1", "50"), row("465.p.9", "9", "60")], map: [{ yahoo_player_id: "465.p.1", nhl_player_id: "1" }, { yahoo_player_id: "465.p.9", nhl_player_id: "1" }], averagePicks: [] };
+      const twoRows = { goalies: [row("465.p.1", "1", "50"), row("465.p.9", "9", "60")], map: [{ yahoo_player_id: "465.p.1", nhl_player_id: "1" }, { yahoo_player_id: "465.p.9", nhl_player_id: "1" }] };
       expect(goaliePicks(twoRows).has(1)).toBe(false);
-      const twoIds = { goalies: [row("465.p.1", "1", "50")], map: [{ yahoo_player_id: "465.p.1", nhl_player_id: "1" }, { yahoo_player_id: "1", nhl_player_id: "2" }], averagePicks: [] };
+      const twoIds = { goalies: [row("465.p.1", "1", "50")], map: [{ yahoo_player_id: "465.p.1", nhl_player_id: "1" }, { yahoo_player_id: "1", nhl_player_id: "2" }] };
       expect(goaliePicks(twoIds).size).toBe(0);
-      expect(goaliePicks({ goalies: [row("465.p.1", "1", "50")], map: [{ yahoo_player_id: "1", nhl_player_id: "1" }], averagePicks: [] }).get(1)).toBe(50);
+      expect(goaliePicks({ goalies: [row("465.p.1", "1", "50")], map: [{ yahoo_player_id: "1", nhl_player_id: "1" }] }).get(1)).toBe(50);
     });
     it("averages only the board shown", async () => {
       const data = buildGoaliePeriod({ ...base, settings: { ...settings, board: "worst" } }).data!;
       expect(data.adp!.sides.map(side => side.kind)).toEqual(["worst"]);
-      expect(await line(data)).toMatch(/^Avg ADP: Worst [\d.]+\. Counted as undrafted \(200\): Worst 0 of 2\.$/);
+      expect(await line(data)).toMatch(/^Avg ADP of goalies with a listed pick: Worst [\d.]+ \(2 of 2\)\.$/);
     });
     it("works for a month", () => {
       const period = monthPeriod([...seasonWeeks], "2026-10", "2026-11-08");
       expect(buildGoaliePeriod({ ...base, period, settings: { ...settings, period: "month", minStartsMonth: 2 }, tgv: season }).data!.adp!.sides).toHaveLength(2);
     });
-    it("states the fallback rule in the evidence and the line in the alt text, and keeps it off the card", async () => {
+    it("states the missing-pick rule in the evidence and the line in the alt text", async () => {
       const result = buildGoaliePeriod(base);
-      expect(result.evidence.sample).toContain('no numeric pick, 0, "-", null or no Yahoo match, counts as the highest average pick of any player in yahoo_players, in any season, rounded up to the next 10: 192 gives 200');
+      expect(result.evidence.sample).toContain('no listed pick (no number, 0, "-", null or no Yahoo match) is left out of the mean: his draft cost is unknown, which is not proof he went undrafted');
       expect(result.evidence.sample).toContain("this season's Yahoo row only");
-      expect(goaliePeriodModule.altText({ evidence: result.evidence } as never, result.data, settings)).toContain("Avg ADP: Best");
-      expect((await render(result.data!)).body.textContent).not.toContain("rounded up");
+      expect(goaliePeriodModule.altText({ evidence: result.evidence } as never, result.data, settings)).toContain("Avg ADP of goalies with a listed pick: Best");
+      for (const text of [JSON.stringify(result), (await render(result.data!)).body.textContent!]) expect(text).not.toMatch(/counts? as undrafted|counted as undrafted|rounded up/i);
     });
     /** Serves the rows it is given, recording each read's filters, in the shape `bounded` needs. */
     const fakeClient = (rows: Record<string, unknown[]>, fail?: string) => {
@@ -443,14 +435,14 @@ describe("TGV beside Category Counts", () => {
         return chain;
       } } };
     };
-    it("reads a goalie's value from this Yahoo season only, and the highest pick across all", async () => {
+    it("reads a goalie's value from this Yahoo season only", async () => {
       const yahoo = [{ player_key: "465.p.1", player_id: "1", average_pick: "84.3" }];
       const { client, calls } = fakeClient({ yahoo_players: yahoo, yahoo_nhl_player_map_read: [{ yahoo_player_id: "465.p.1", nhl_player_id: "1" }] });
-      expect(await readPeriodAdp(client, 2026)).toMatchObject({ goalies: yahoo, averagePicks: ["84.3"] });
-      const [goalieRead, pickRead] = calls.filter(call => call.table === "yahoo_players");
+      expect(await readPeriodAdp(client, 2026)).toMatchObject({ goalies: yahoo });
+      const [goalieRead, ...others] = calls.filter(call => call.table === "yahoo_players");
       expect(goalieRead.filters).toEqual(["eq:season:2026", "eq:display_position:G"]);
       expect(goalieRead.columns).toContain("average_pick:draft_analysis->>average_pick");
-      expect(pickRead.filters).toEqual(["neq:draft_analysis->>average_pick:-"]);
+      expect(others).toEqual([]);
       expect(calls.some(call => call.columns.includes("average_draft_pick"))).toBe(false);
     });
     it("reads as unavailable when any Yahoo read fails", async () => {

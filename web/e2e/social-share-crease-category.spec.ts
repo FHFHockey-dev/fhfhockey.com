@@ -26,7 +26,7 @@ const appearances = scheduled.flatMap((game, index) => [
 ]);
 const week = { week: 4, start: "2026-10-19", end: "2026-10-25" };
 const gsaxSettings = { period: "window", week: null, start: null, end: null, window: "week", strength: "all", board: "both", minAppearances: 1, minCoverage: 90 };
-const adp = { goalies: [{ player_key: "465.p.1", player_id: "1", average_pick: "84.3" }, { player_key: "465.p.2", player_id: "2", average_pick: "-" }], map: [{ yahoo_player_id: "465.p.1", nhl_player_id: "1" }, { yahoo_player_id: "465.p.2", nhl_player_id: "2" }], averagePicks: ["192.0", "84.3"] };
+const adp = { goalies: [{ player_key: "465.p.1", player_id: "1", average_pick: "84.3" }, { player_key: "465.p.2", player_id: "2", average_pick: "-" }], map: [{ yahoo_player_id: "465.p.1", nhl_player_id: "1" }, { yahoo_player_id: "465.p.2", nhl_player_id: "2" }] };
 const periodSettings = { period: "week", week: 4, month: "", start: null, end: null, minStartsWeek: 2, minStartsMonth: 5, minStartsRange: 2, minStartsSeason: 1, board: "both", categories: "wins,saves,svPct,gaa,shutouts" };
 const tgv = { goalies: [{ goalie_id: 1, week: 4, weekly_gs: 2, weekly_toi_seconds: 7200, weekly_wins: 2, weekly_saves: 68, weekly_sv_pct: 0.97 }], league: [{ week: 4, avg_league_weekly_wins: 1, avg_league_weekly_saves: 40, avg_league_weekly_sv_pct: 0.9 }], weeks: [week] } as never;
 
@@ -101,7 +101,7 @@ test("goalie of the period: Category Counts and the TGV grade stay under their o
   await expect(page.getByTestId("category-counts")).not.toContainText("TGV");
   await expect(page.getByTestId("tgv-existing")).toHaveCount(0);
   await expect(page.getByTestId("board-best")).toContainText("TGV grade (existing method)");
-  await expect(page.getByTestId("goalie-period-adp")).toContainText("Counted as undrafted (200)");
+  await expect(page.getByTestId("goalie-period-adp")).toContainText("Avg ADP of goalies with a listed pick");
   await expect(page.getByTestId("post-evidence")).toContainText("Categories: W, SV, SV%, GAA, SO");
   await download(page);
 });

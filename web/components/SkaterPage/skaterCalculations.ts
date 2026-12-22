@@ -283,9 +283,10 @@ export const getAdpBucket = (
 ): SkaterBucket => {
   if (adp === null || adp <= 0) {
     return {
-      key: "adp-ww",
-      label: "WW",
-      kind: "waiver-wire",
+      // Yahoo listing no pick is not evidence that he went undrafted.
+      key: "adp-unknown",
+      label: "Unknown cost",
+      kind: "unknown-cost",
       sortOrder: 1000
     };
   }

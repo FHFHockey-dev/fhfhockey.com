@@ -12,7 +12,7 @@ export type SkaterWeekCounts = Record<SkaterWeekRating, number>;
 export type SkaterBucketKind =
   | "ownership"
   | "adp-round"
-  | "waiver-wire"
+  | "unknown-cost"
   | "low-percent-drafted"
   | "unknown";
 

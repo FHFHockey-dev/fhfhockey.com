@@ -117,8 +117,13 @@ describe("ADP buckets", () => {
     expect(getAdpBucket(25, 1).label).toBe("3rd Rd");
   });
 
-  it("labels missing ADP as WW and low percent drafted as LOW %D", () => {
-    expect(getAdpBucket(null, null).label).toBe("WW");
+  it("keeps a missing pick as unknown draft cost, never waiver-wire, late or undrafted", () => {
+    for (const [adp, drafted] of [[null, null], [null, 0], [0, 0.9], [-1, null]] as const) {
+      expect(getAdpBucket(adp, drafted)).toMatchObject({ key: "adp-unknown", label: "Unknown cost", kind: "unknown-cost" });
+    }
+  });
+
+  it("labels low percent drafted as LOW %D", () => {
     expect(getAdpBucket(8, 0.4, 0.5).label).toBe("LOW %D");
   });
 });
