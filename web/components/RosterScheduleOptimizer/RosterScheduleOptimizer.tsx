@@ -944,7 +944,9 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const result = displayedResult && displayedResult.snapshotId === planningSnapshot?.id
     && (displayedResult.intentRevision === workspace.intent.revision || planRetained) ? displayedResult : null;
   const healthyReserves = expiredPlanning?.healthyReserves ?? liveReserves;
-  const expiredPlanningNotice = expiredPlanning ? "Out of date. Reload projections before using this plan." : null;
+  const expiredPlanningNotice = !expiredPlanning ? null : expiredPlanning.boundary === "lock" ? "Out of date: games or lineups have locked since this plan was made. Recalculate before using it."
+    : expiredPlanning.boundary === "day" ? `Out of date: a new day started at ${dayTurnText()}. Recalculate before using this plan.`
+      : "Out of date. Reload projections before using this plan.";
   const reloadSharedInputs = () => setScheduleReadRevision({ contextKey, token: crypto.randomUUID() });
   const pointsGoalAvailable = result?.noMoveOutcome.recommendation?.eligible === true || hasKnownPointsComparison(result?.noMoveOutcome);
   // A viewed saved plan or a preservation hold locks the goal too; that lock is not a projection gap, so it says so.
@@ -1777,7 +1779,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       </section>
       <TeamScheduleContext calendar={calendar} expanded={desktop} dates={remainingDates} seasonId={workspace.context.seasonId} timeZone={workspace.context.timeZone} enabled={hydrated && !networkSuspended} />
     </div>
-    {expiredPlanningNotice && <div className={styles.notice} role="status">{expiredPlanningNotice}{!viewingSaved && <button type="button" disabled={loadingData || networkSuspended || planHeld} onClick={reloadSharedInputs}>Reload projections</button>}</div>}
+    {expiredPlanningNotice && <div className={styles.notice} role="status">{expiredPlanningNotice}{!viewingSaved && <button type="button" disabled={loadingData || networkSuspended || planHeld} onClick={reloadSharedInputs}>{expiredPlanning?.boundary ? "Recalculate" : "Reload projections"}</button>}</div>}
     {!desktop && <div className={styles.summaryBar} aria-label="Week summary">{planMetrics}<div className={styles.summaryFoot} hidden={roster.length === 0}>{goalieChip}{comparisonBox}</div></div>}
     <nav className={styles.mobileTabs} aria-label="Workspace views">{(["itinerary", "roster", "candidates", "matchup"] as Tab[]).map((name) => <button key={name} className={tab === name ? styles.activeTab : ""} onClick={() => setTab(name)} aria-current={tab === name ? "page" : undefined}>{name === "itinerary" ? "Week" : name[0].toUpperCase() + name.slice(1)}</button>)}</nav>
     <div className={styles.panels}>

@@ -255,8 +255,10 @@ describe("fresh RSO execution authority", () => {
     expect(result.displaySnapshot.players[0]).toMatchObject({ availability: "unknown", canDrop: null, reserveEligibility: [],
       eligiblePositions: verified ? ["C"] : [], eligibilityVerified: verified });
     expect(result.displaySnapshot.evidence.roster?.limitations).toEqual(verified ? ["Verify provider", "Stored default positions only"] : ["Verify provider"]);
-    if (mode === "crosses deadline") expect(result.expiresAt).toBeNull();
-    else expect(new Date(result.expiresAt!).toISOString()).toBe(mode === "current" ? deadline : "2026-10-24T00:00:00.000Z");
+    // The day turns at 3:00 a.m. New York time (07:00Z), before the receipt or any forecast lapses; the plan ends a minute earlier.
+    expect(result.boundary).toBe("day");
+    if (mode === "crosses deadline") expect(result.expiresAtMonotonic!).toBeLessThan(planningMonotonicNow());
+    else expect(new Date(result.expiresAt!).toISOString()).toBe("2026-10-23T06:59:00.000Z");
   });
 
   it.each([false, true])("bootstraps public identity only for a matching manual player/team (mismatch %s)", async mismatch => {
@@ -281,7 +283,7 @@ describe("fresh RSO execution authority", () => {
     expect(result.readError).toBeNull(); expect(result.result.selected.projectedValue).toBe(7);
     expect(result.displaySnapshot.context.asOf).toBe(now);
     expect(snapshot.context.asOf).toBe(new Date(Date.parse(now) + skew).toISOString());
-    const remaining = Date.parse("2026-10-24T00:00:00Z") - Date.parse(now);
+    const remaining = Date.parse("2026-10-23T06:59:00Z") - Date.parse(now);
     expect(result.expiresAt! - Date.now()).toBe(remaining);
     expect(result.expiresAtMonotonic! - planningMonotonicNow()).toBe(remaining);
   });
@@ -331,7 +333,8 @@ describe("fresh RSO execution authority", () => {
     const expired = await executeRosterPlanning(snapshot, intent);
     expect(expired.result.selected.projectedValue).toBeNull();
     expect(expired.result.selected.forecastInputs).toEqual([]); expect(expired.displaySnapshot.forecasts).toEqual([]);
-    expect(expired.expiresAt).toBeNull(); expect(expired.expiresAtMonotonic).toBeNull();
+    // What is left is a schedule-only plan, which still ends at the next day turn.
+    expect(expired.boundary).toBe("day"); expect(expired.expiresAtMonotonic! - planningMonotonicNow()).toBe(Date.parse("2026-10-23T06:59:00Z") - Date.parse(now) - 2000);
   });
 
   it("uses the server evaluation cutoff even when delivery takes longer than a future source timestamp", async () => {
@@ -537,6 +540,86 @@ describe("authenticated Yahoo generation through the real adapter", () => {
     });
     const request = requestRosterPlanning(f.snapshot, f.intent, f.options), result = await request.promise; request.release();
     expect(result.result.selected.projectedValue).toBeNull(); expect(result.displaySnapshot.forecasts).toEqual([]);
-    expect(result.expiresAtMonotonic).toBeNull();
+    expect(result.boundary).not.toBeNull(); expect(result.privateLapsesFirst).toBe(false);
+  });
+});
+
+describe("a plan ends at every lock and at 3:00 a.m. New York time, with or without forecasts (TJ #309)", () => {
+  /** One current read evaluated at `at`; `games` replaces the fixture game's day and start. */
+  function planAt(at: string, options: { forecasts?: boolean; start?: string; lineupLockAt?: string; computeMs?: number; computedAt?: string } = {}) {
+    const { snapshot, body, intent } = fixture(), start = options.start ?? "2026-10-23T20:00:00Z";
+    vi.setSystemTime(new Date(at));
+    const game = { ...snapshot.games[0], date: start.slice(0, 10), startsAt: start };
+    const through = game.date > at.slice(0, 10) ? game.date : at.slice(0, 10);
+    snapshot.context = { ...snapshot.context, startDate: "2026-10-19", endDate: through < "2026-10-25" ? "2026-10-25" : through, asOf: at };
+    snapshot.games = [game]; body.data.games = [game]; snapshot.lockedAssignments = [];
+    snapshot.rules.periods = [{ id: "season", start: "2026-10-01T07:00:00Z", end: "2027-04-20T07:00:00Z", remaining: 2, source: "manager" }];
+    if (options.lineupLockAt) snapshot.rules.lineupPeriods = [{ id: "window", start: "2026-10-01T07:00:00Z", end: "2027-04-20T07:00:00Z", lockAt: options.lineupLockAt }];
+    if (options.forecasts === false) { body.bridgeForecasts.rows = []; snapshot.forecasts = []; }
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async (_url: string, init: { headers: Record<string, string> }) =>
+      respond(body, { nonce: init.headers["X-RSO-Read-Nonce"], evaluatedAt: at })));
+    if (options.computeMs) {
+      const original = candidates.candidatePlanMetrics;
+      vi.spyOn(candidates, "candidatePlanMetrics").mockImplementation((...args) => {
+        const result = original(...args), before = Date.now();
+        vi.setSystemTime(new Date(before + options.computeMs!)); vi.spyOn(performance, "now").mockReturnValue(performance.now() + options.computeMs!); return result;
+      });
+    }
+    return executeRosterPlanning(snapshot, intent);
+  }
+  const ends = (run: Awaited<ReturnType<typeof planAt>>) => run.expiresAt === null ? null : new Date(run.expiresAt).toISOString();
+
+  it.each([true, false])("ends a minute before the next puck drop (forecasts: %s)", async forecasts => {
+    // The minute matches the planner's own timing: a move due "now" is timed a minute before the boundary.
+    const run = await planAt("2026-10-23T12:00:00.000Z", { forecasts });
+    expect(ends(run)).toBe("2026-10-23T19:59:00.000Z");
+    expect(run).toMatchObject({ readExpired: false, boundary: "lock" });
+  });
+  it.each([
+    ["an ordinary night", "2026-10-22T22:00:00.000Z", "2026-10-23T06:59:00.000Z"],
+    ["the night clocks go back", "2026-11-01T02:00:00.000Z", "2026-11-01T07:59:00.000Z"],
+    ["the day after clocks go back", "2026-11-01T12:00:00.000Z", "2026-11-02T07:59:00.000Z"],
+    ["the night clocks go forward", "2027-03-14T02:00:00.000Z", "2027-03-14T06:59:00.000Z"],
+  ])("ends at 3:00 a.m. New York time on %s when no game locks first", async (_label, at, end) => {
+    const run = await planAt(at, { forecasts: false, start: "2027-04-01T20:00:00Z" });
+    expect(ends(run)).toBe(end);
+    expect(run.boundary).toBe("day");
+  });
+  it("ends at a weekly lineup lock before any game", async () => {
+    const run = await planAt("2026-10-23T12:00:00.000Z", { forecasts: false, lineupLockAt: "2026-10-23T18:00:00Z" });
+    expect(ends(run)).toBe("2026-10-23T17:59:00.000Z");
+    expect(run.boundary).toBe("lock");
+  });
+  it.each([["a puck drop", "2026-10-23T19:58:59.000Z", "2026-10-23T20:00:00Z", "lock"], ["3:00 a.m. New York time", "2026-10-23T06:58:59.000Z", "2026-10-25T20:00:00Z", "day"]])(
+    "arrives already out of date, with the plan still readable, when %s passes while it computes", async (_label, at, start, boundary) => {
+    const run = await planAt(at, { forecasts: false, start, computeMs: 5000 });
+    expect(run.expiresAt).toBeLessThanOrEqual(Date.now());
+    expect(run).toMatchObject({ boundary, readExpired: false });
+    expect(run.result.selected).toBeTruthy();
+  });
+  it("still allows a plan made inside the last minute, until the lock itself", async () => {
+    expect(ends(await planAt("2026-10-23T19:59:30.000Z", { forecasts: false }))).toBe("2026-10-23T20:00:00.000Z");
+  });
+  it("is out of date at once when the read fails and the saved inputs are from before a boundary", async () => {
+    const { snapshot, intent } = fixture();
+    vi.setSystemTime(new Date("2026-10-25T15:00:00Z"));
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("down")));
+    const run = await executeRosterPlanning(snapshot, intent);
+    expect(run.readError).toBe("down");
+    expect(run.expiresAt).toBeLessThanOrEqual(Date.now());
+  });
+  it("never ends a what-if made from an entered schedule by the clock", async () => {
+    const { snapshot, intent } = fixture();
+    vi.setSystemTime(new Date("2026-10-25T15:00:00Z"));
+    const run = await executeRosterPlanning(snapshot, intent, { manualScheduleOnly: true });
+    expect(run).toMatchObject({ expiresAt: null, boundary: null });
+  });
+  it("keeps earlier evidence deadlines ahead of the boundary", async () => {
+    const { snapshot, body, intent } = fixture();
+    body.bridgeForecasts.rows[0][3] = "2026-10-22T13:00:00Z";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(respond(body)));
+    const run = await executeRosterPlanning(snapshot, intent);
+    expect(ends(run)).toBe("2026-10-22T13:00:00.000Z");
+    expect(run.boundary).toBeNull();
   });
 });

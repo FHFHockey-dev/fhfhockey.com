@@ -49,13 +49,16 @@ function useDeadline(expiresAt: number | null | undefined, monotonic: number | n
     const check = () => {
       const remaining = remainingPublicationTime(expiresAt, monotonic);
       if (remaining <= 0) onLapse();
-      else timer = setTimeout(check, Math.min(Math.ceil(remaining), 2_147_483_647));
+      // Browser timers can stop while the computer sleeps with the tab in view, so look at the clock at least this often.
+      else timer = setTimeout(check, Math.min(Math.ceil(remaining), 30_000));
     };
     check();
     // A background tab may resume after both the publication window and its timer.
     const visible = () => { if (document.visibilityState === "visible") { clearTimeout(timer); check(); } };
     document.addEventListener("visibilitychange", visible);
-    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", visible); };
+    window.addEventListener("focus", visible); window.addEventListener("pageshow", visible);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("focus", visible); window.removeEventListener("pageshow", visible); };
   }, [expiresAt, monotonic, onLapse]);
 }
 
@@ -123,7 +126,7 @@ export function useRosterPlanning(snapshot: PlanningSnapshot | null, intent: Pla
     retainedDisplaySnapshot,
     error: current?.error ?? displayed?.readError ?? null, loading: Boolean(snapshot && !current && !kept),
     // Keep the same range and intent visible after expiry. Consumers must use the live fields for decisions.
-    expired: expired ? { result: staleResult?.result ?? null,
+    expired: expired ? { boundary: (expiredRead(publication) ? publication : priorRead)?.boundary ?? null, result: staleResult?.result ?? null,
       displaySnapshot: retainedDisplaySnapshot ?? displayed?.displaySnapshot ?? null,
       metrics: staleResult?.metrics, healthyReserves: staleResult?.healthyReserves ?? [] } : null,
     isExpired,

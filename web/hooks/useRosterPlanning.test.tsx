@@ -105,6 +105,52 @@ it("uses the monotonic publication deadline when the device wall clock moves bac
   expect(MockWorker.instances).toHaveLength(1);
 });
 
+it("marks the plan out of date within 30 seconds of waking when the computer slept with the tab in view (TJ #309)", async () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-22T21:00:00Z")); vi.stubGlobal("Worker", MockWorker);
+  const { result } = renderHook(() => useRosterPlanning(snapshot, intent));
+  await act(async () => MockWorker.instances[0].onmessage?.({ data: { result: plan, boundary: "lock",
+    expiresAt: Date.now() + 2 * 3_600_000, expiresAtMonotonic: planningMonotonicNow() + 2 * 3_600_000 } }));
+  // Asleep past the puck drop: the wall clock moved on, timers and the monotonic clock did not.
+  vi.setSystemTime(new Date("2026-10-23T02:00:00Z"));
+  expect(result.current.isExpired(), "refused at once, before any timer runs").toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(result.current).toMatchObject({ result: null, expired: { result: plan, boundary: "lock" } });
+});
+it("looks at the clock without re-rendering or re-planning, and stops when the page goes away (TJ #309)", async () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-22T12:00:00Z")); vi.stubGlobal("Worker", MockWorker);
+  let renders = 0;
+  const { result, unmount } = renderHook(() => { renders++; return useRosterPlanning(snapshot, intent); });
+  await act(async () => MockWorker.instances[0].onmessage?.({ data: { result: plan, boundary: "lock", expiresAt: Date.now() + 3 * 3_600_000 } }));
+  const settled = renders, shown = result.current.result;
+  await act(async () => { await vi.advanceTimersByTimeAsync(2 * 3_600_000); });
+  act(() => { window.dispatchEvent(new Event("focus")); document.dispatchEvent(new Event("visibilitychange")); });
+  expect(renders, "240 clock checks and a focus, no render").toBe(settled);
+  expect(result.current.result).toBe(shown);
+  expect(MockWorker.instances).toHaveLength(1);
+  unmount();
+  expect(vi.getTimerCount()).toBe(0);
+});
+it("turns out of date at the exact millisecond, and keeps the first reason overnight", async () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-22T20:00:00Z")); vi.stubGlobal("Worker", MockWorker);
+  const { result } = renderHook(() => useRosterPlanning(snapshot, intent)), end = Date.parse("2026-10-22T22:59:00Z");
+  await act(async () => MockWorker.instances[0].onmessage?.({ data: { result: plan, boundary: "lock", expiresAt: end } }));
+  vi.setSystemTime(end - 1); expect(result.current.isExpired()).toBe(false);
+  vi.setSystemTime(end); expect(result.current.isExpired()).toBe(true);
+  // Left open past the 7 p.m. puck drop and then 3:00 a.m.: what ended the plan was the lock.
+  vi.setSystemTime(new Date("2026-10-23T12:00:00Z"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(result.current.expired).toMatchObject({ boundary: "lock", result: plan });
+  expect(MockWorker.instances).toHaveLength(1);
+});
+it.each(["focus", "pageshow"])("rechecks a boundary on %s", async event => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-23T06:58:00Z")); vi.stubGlobal("Worker", MockWorker);
+  const { result } = renderHook(() => useRosterPlanning(snapshot, intent));
+  await act(async () => MockWorker.instances[0].onmessage?.({ data: { result: plan, boundary: "day", expiresAt: Date.now() + 60_000 } }));
+  vi.setSystemTime(new Date("2026-10-23T07:00:00Z"));
+  act(() => { window.dispatchEvent(new Event(event)); });
+  expect(result.current).toMatchObject({ result: null, expired: { result: plan, boundary: "day" } });
+});
+
 it("checks the deadline on tab return and never revives an expired publication after a clock correction", async () => {
   vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-22T12:00:00Z")); vi.stubGlobal("Worker", MockWorker);
   const { result, rerender } = renderHook(() => useRosterPlanning(snapshot, intent));

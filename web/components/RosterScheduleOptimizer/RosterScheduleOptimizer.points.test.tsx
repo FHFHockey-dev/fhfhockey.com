@@ -214,19 +214,55 @@ describe("RSO Best Fit player details", () => {
     expect((reopened.getByRole("checkbox", { name: "Exclude from suggestions" }) as HTMLInputElement).checked).toBe(true);
   });
 
-  it("leaves the real out-of-date projections warning and its Reload projections button in place", async () => {
-    await mount({ stats: { GOALS: 1, ASSISTS: 0 }, freeAgents: true });
-    vi.setSystemTime(new Date("2026-10-24T00:05:00.000Z")); // past the fixture forecasts' 2026-10-24 expiry
+  it("marks a plan left open past a lock out of date, keeps it readable, and recalculates only when asked (TJ #309)", async () => {
+    // The plan was made the day before, so 3:00 a.m. ends it before that evening's puck drop does.
+    const { fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 0 }, freeAgents: true });
+    const reads = () => fetcher.mock.calls.filter(([url]) => url.includes("/data?")).length;
+    const before = reads();
+    vi.stubGlobal("CSS", { escape: (value: string) => value }); // jsdom has none; closing the details panel uses it to return focus
+    const scenario = JSON.stringify(savedIntent());
+    vi.setSystemTime(new Date("2026-10-24T00:05:00.000Z")); // past the fixture game's puck drop and its forecasts' expiry
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     document.dispatchEvent(new Event("visibilitychange"));
-    const reload = await screen.findByRole("button", { name: "Reload projections" });
-    expect(reload.closest("[role=status]")?.textContent).toMatch(/^Out of date\. Reload projections before using this plan\./);
+    const reload = await screen.findByRole("button", { name: "Recalculate" });
+    expect(reload.closest("[role=status]")?.textContent).toMatch(/^Out of date: a new day started at 3:00 a\.m\. ET.* Recalculate before using this plan\./);
     const browser = screen.getByRole("region", { name: "Candidate browser" });
     const link = within(await within(browser).findByRole("article", { name: "Free agent 24 compared acquisition" })).getByRole("button", { name: /^Free agent 24, MIN/ });
     link.focus(); fireEvent.click(link);
     const panel = within(await screen.findByRole("region", { name: "Player details for Free agent 24" }));
     fireEvent.click(panel.getByRole("button", { name: "Close player details" }));
-    expect(screen.getByRole("button", { name: "Reload projections" })).toBe(reload);
+    expect(screen.getByRole("button", { name: "Recalculate" })).toBe(reload);
+    // Every way to use the old plan is refused, and nothing was re-read or replaced behind the manager's back.
+    const apply = within(browser).getAllByRole("button").filter(button => /swap|use this|select/i.test(button.textContent ?? ""));
+    expect(apply.length).toBeGreaterThan(0);
+    for (const use of apply) expect((use as HTMLButtonElement).disabled, use.textContent ?? "").toBe(true);
+    expect(reads()).toBe(before);
+    expect(JSON.stringify(savedIntent()), "the manager's own scenario is untouched").toBe(scenario);
+    fireEvent.click(reload);
+    await waitFor(() => expect(reads()).toBe(before + 1));
+  });
+
+  it("keeps the manager's chosen move on screen past a lock, offers one way to recalculate, and never replaces the choice (TJ #309)", async () => {
+    const { fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 0 }, freeAgents: true });
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    const browser = screen.getByRole("region", { name: "Candidate browser" });
+    fireEvent.click((await within(browser).findAllByRole("button", { name: "Select add" }))[0]);
+    await waitFor(() => expect(savedIntent().steps).toHaveLength(1));
+    const chosen = savedIntent().steps, name = `Free agent ${Number(chosen[0].playerId) - 100}`;
+    const listed = () => screen.queryAllByText(new RegExp(`^ADD ${name}$`)).length;
+    await waitFor(() => expect(listed()).toBeGreaterThan(0));
+    const reads = () => fetcher.mock.calls.filter(([url]) => url.includes("/data?")).length;
+    vi.setSystemTime(new Date("2026-10-23T20:05:00.000Z")); // five minutes after puck drop
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findAllByRole("button", { name: "Recalculate" })).toHaveLength(1);
+    expect(listed()).toBeGreaterThan(0);
+    expect(savedIntent().steps).toEqual(chosen);
+    const before = reads();
+    fireEvent.click(screen.getByRole("button", { name: "Recalculate" }));
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    await waitFor(() => expect(savedIntent().steps, "recalculating keeps the choice").toEqual(chosen));
+    expect(listed()).toBeGreaterThan(0);
   });
 
   it("words an inferred opponent need as a neutral note", () => {
