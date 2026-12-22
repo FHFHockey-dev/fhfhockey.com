@@ -208,7 +208,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
           {(!plan.starts || plan.starts.skaterGames !== 0) && number("Net AGP", plan.starts ? plan.starts.skaterGames : plan.netAGP, Boolean(plan.uncountedPlayerIds?.length))}
           {plan.starts && <span data-metric="goalie-starts" data-shown data-lead={shown === "games" || undefined}>
             <strong data-sign={plan.starts.goalieStarts > 0 ? "positive" : plan.starts.goalieStarts < 0 ? "negative" : "zero"}
-              title={plan.starts.unknownPlayerIds.length ? `Start chance not known for ${plan.starts.unknownPlayerIds.map(nameOf).join(", ")}` : "Our start chances added up; not confirmed or credited starts"}>{signedStarts(plan.starts.goalieStarts)}</strong>
+              title={plan.starts.unknownPlayerIds.length ? `Start chance not known for ${plan.starts.unknownPlayerIds.map(nameOf).join(", ")}` : `Our start chances added up, an estimate: ${plan.starts.confirmedStarts > 0 ? `${plan.starts.confirmedStarts} confirmed, the rest predicted` : "none confirmed"}`}>{signedStarts(plan.starts.goalieStarts)}</strong>
             <small><span className={styles.srOnly}>Net </span>proj. G starts{plan.starts.unknownPlayerIds.length > 0 && <em className={styles.partial}> partial</em>}</small>
           </span>}
         </div>}

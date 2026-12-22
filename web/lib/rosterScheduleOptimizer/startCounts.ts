@@ -5,6 +5,8 @@ import type { GameForecast, PlanEvaluation, PlanningGame, PlanningPlayer } from 
  * projected opportunities; appearances already credited are `goalie.credited`, and a projection never adds to them.
  * The chances are FORGE's as issued: they have no independent calibration yet, and nothing here corrects them. */
 export type StartCounts = { skaterGames: number; goalieStarts: number;
+  /** The part of `goalieStarts` that is confirmed; the rest is predicted. */
+  confirmedStarts: number;
   /** Lined-up goalie games whose chance is unknown (`playerId:gameId`, sorted): in neither figure, never 0 or 1. */
   unknown: string[] };
 /** The evaluator attaches its counts; the planning types file belongs to the forecast producer's closure and stays as it is. */
@@ -19,6 +21,17 @@ export const START_MASS_TOLERANCE = 1e-9;
 type StartPlay = { player: Pick<PlanningPlayer, "id" | "playerClass" | "teamAbbreviation">; game: Pick<PlanningGame, "id">; forecast: Pick<GameForecast, "confirmedStart" | "startProbability"> | null };
 const finite = (value: number | null | undefined): value is number => typeof value === "number" && Number.isFinite(value);
 const teamGame = (play: StartPlay) => `${play.game.id}:${play.player.teamAbbreviation}`;
+type Chance = Pick<GameForecast, "confirmedStart" | "startProbability"> | null | undefined;
+/** A goalie's predicted start chance for one game, or null when unknown. Planning reads it only here, so another source can
+ * replace it in one place. It is FORGE's number as issued, with no correction (TJ: no goalie-source change before the Feb 2 test):
+ * on 297 team-games from Nov 23 to Dec 14, 2026, goalies given 80-100% averaged 92% and started 70%; those given 0-20%
+ * averaged 5% and started 19%. A prediction is never worded as certain. */
+export const predictedStartChance = (forecast: Chance): number | null => {
+  const chance = forecast?.startProbability;
+  return finite(chance) && chance >= 0 && chance <= 1 ? chance : null;
+};
+/** 1 for a confirmed start, else the predicted chance. */
+export const startChance = (forecast: Chance): number | null => forecast?.confirmedStart ? 1 : predictedStartChance(forecast);
 /** One goalie game's start chance, or null when unknown. A goalie whose teammate is confirmed for the game doesn't start it. */
 export function startChances<P extends StartPlay>(plays: Iterable<P>): (play: P) => number | null {
   const confirmed = new Map<string, string>();
@@ -26,8 +39,7 @@ export function startChances<P extends StartPlay>(plays: Iterable<P>): (play: P)
   return play => {
     const starter = confirmed.get(teamGame(play));
     if (starter !== undefined) return starter === play.player.id ? 1 : 0;
-    const chance = play.forecast?.startProbability;
-    return finite(chance) && chance >= 0 && chance <= 1 ? chance : null;
+    return predictedStartChance(play.forecast);
   };
 }
 /** Counts a lineup's plays. Two goalies of one team in one game share its single start; chances above 1 conflict and are unknown. */
@@ -35,15 +47,15 @@ export function countStarts(plays: Iterable<StartPlay>): StartCounts & { goalieG
   const rows = [...plays], goalies = rows.filter(play => play.player.playerClass === "goalie"), chance = startChances(goalies);
   const mass = new Map<string, number>();
   for (const play of goalies) mass.set(teamGame(play), (mass.get(teamGame(play)) ?? 0) + (chance(play) ?? 0));
-  let goalieStarts = 0;
+  let goalieStarts = 0, confirmedStarts = 0;
   const goalieGames: Record<string, number> = {};
   const unknown: string[] = [];
   for (const play of goalies) {
     const value = chance(play);
     if (value === null || mass.get(teamGame(play))! > 1 + START_MASS_TOLERANCE) unknown.push(`${play.player.id}:${play.game.id}`);
-    else { goalieStarts += value; goalieGames[`${play.player.id}:${play.game.id}`] = value; }
+    else { goalieStarts += value; if (play.forecast?.confirmedStart) confirmedStarts += value; goalieGames[`${play.player.id}:${play.game.id}`] = value; }
   }
-  return { skaterGames: rows.length - goalies.length, goalieStarts, unknown: unknown.sort(), goalieGames };
+  return { skaterGames: rows.length - goalies.length, goalieStarts, confirmedStarts, unknown: unknown.sort(), goalieGames };
 }
 /** What the evaluator attaches. */
 export function withStarts(plays: Iterable<StartPlay>): Required<WithStartCounts> {
@@ -52,7 +64,7 @@ export function withStarts(plays: Iterable<StartPlay>): Required<WithStartCounts
 }
 /** An evaluation's counts. One made without them has only its active games. */
 export const startCounts = (evaluation: Pick<PlanEvaluation, "activeGames">): StartCounts =>
-  (evaluation as WithStartCounts).starts ?? { skaterGames: evaluation.activeGames, goalieStarts: 0, unknown: [] };
+  (evaluation as WithStartCounts).starts ?? { skaterGames: evaluation.activeGames, goalieStarts: 0, confirmedStarts: 0, unknown: [] };
 /** The Most starts measure: whole skater games plus projected goalie starts. For ranking only; surfaces show the two apart. */
 export const startValue = (evaluation: Pick<PlanEvaluation, "activeGames">): number => {
   const { skaterGames, goalieStarts } = startCounts(evaluation);
@@ -65,12 +77,12 @@ export function compareStarts(a: Pick<PlanEvaluation, "activeGames">, b: Pick<Pl
 }
 /** Starts gained over another plan. `value` ranks; the parts are shown. `unknownPlayerIds` are goalies whose unknown
  * chance is in one plan and not the other, which makes the net partial. */
-export type NetStarts = { value: number; skaterGames: number; goalieStarts: number; unknownPlayerIds: string[] };
+export type NetStarts = { value: number; skaterGames: number; goalieStarts: number; confirmedStarts: number; unknownPlayerIds: string[] };
 export function netStarts(plan: Pick<PlanEvaluation, "activeGames">, baseline: Pick<PlanEvaluation, "activeGames">): NetStarts {
   const a = startCounts(plan), b = startCounts(baseline);
   const changed = [...a.unknown.filter(key => !b.unknown.includes(key)), ...b.unknown.filter(key => !a.unknown.includes(key))];
   const skaterGames = a.skaterGames - b.skaterGames, starts = a.goalieStarts - b.goalieStarts, goalieStarts = Math.abs(starts) <= START_TOLERANCE ? 0 : starts;
-  return { value: skaterGames + goalieStarts, skaterGames, goalieStarts, unknownPlayerIds: [...new Set(changed.map(key => key.slice(0, key.lastIndexOf(":"))))].sort() };
+  return { value: skaterGames + goalieStarts, skaterGames, goalieStarts, confirmedStarts: a.confirmedStarts - b.confirmedStarts, unknownPlayerIds: [...new Set(changed.map(key => key.slice(0, key.lastIndexOf(":"))))].sort() };
 }
 /** One assigned game's worth in starts: 1 for a skater, the chance for a goalie, null when that is unknown. */
 export function rowStarts(evaluation: Pick<PlanEvaluation, "assignments">, row: { playerId: string; gameId: string; slotId: string }): number | null {
@@ -83,3 +95,8 @@ const decimals = (value: number) => value.toLocaleString("en-US", { maximumFract
 /** "3.4 projected goalie starts": always labelled apart from active games. A known value too small to show reads "under 0.01". */
 export const goalieStartsText = (value: number) => `${value !== 0 && Math.abs(value) < 0.005 ? "under 0.01" : decimals(value)} projected goalie start${Math.abs(value) === 1 ? "" : "s"}`;
 export const signedStarts = (value: number) => value !== 0 && Math.abs(value) < 0.005 ? value > 0 ? "+<0.01" : "−<0.01" : `${value > 0 ? "+" : value < 0 ? "−" : ""}${decimals(Math.abs(value))}`;
+/** A plan's `netGames` for ranking, with the parts to show when goalies are in it. */
+export const netGamesOf = (plan: Pick<PlanEvaluation, "activeGames">, baseline: Pick<PlanEvaluation, "activeGames">): { netGames: number; starts?: NetStarts } => {
+  const net = netStarts(plan, baseline);
+  return { netGames: net.value, ...(goalieNet(net) ? { starts: net } : {}) };
+};

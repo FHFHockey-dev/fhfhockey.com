@@ -11,7 +11,7 @@ import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, type BenchEvaluationBudget } from "./benchDecisions";
 import { againstHold, comparablePointsDelta, partialNet, ratioCategoriesWorse } from "./pointsComparison";
 import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds, userMarkedDrop } from "./retention";
-import { compareStarts, countStarts, netStarts, START_MASS_TOLERANCE, START_TOLERANCE, startChances, startValue, withStarts, type WithStartCounts } from "./startCounts";
+import { compareStarts, countStarts, netGamesOf, netStarts, START_MASS_TOLERANCE, START_TOLERANCE, startChance, startChances, startValue, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
 import { buildStreamingChains, chainFromPlan, type StreamingPlanWithAlternatives } from "./streamingChain";
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
 import type { ContributionPlanningSnapshot, ForecastExclusionReason, ForecastOpportunityExclusion, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningGame, PlanningObjective, PlanningPlayer, PlanningResult, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
@@ -648,8 +648,8 @@ function assign(snapshot: PlanningSnapshot, intent: PlanIntent, objective: Plann
   }
   const supported = (play: Play) => values.get(play) ?? play.supported ?? null;
   // A goalie's game is worth his start chance, not a whole start (TJ #342). `null` is unknown.
-  const chance = startChances(plays), startsOf = (play: Play) => play.player.playerClass !== "goalie" ? play.gamesCount ?? 1
-    : play.startChance !== undefined ? play.startChance : chance(play);
+  const chanceOf = startChances(plays), startsOf = (play: Play) => play.player.playerClass !== "goalie" ? play.gamesCount ?? 1
+    : play.startChance !== undefined ? play.startChance : chanceOf(play);
   const byStarts = objective === "agp" || snapshot.rules.scoring.mode === "categories";
   const agpBonus = 1 + candidate.reduce((sum, play) => sum + (finite(supported(play)) ? Math.abs(supported(play)!) : 0), 0);
   const eligible = (weight: (play: Play) => number | null) => weightedAssignment(slots, candidate, (slot, play) =>
@@ -782,7 +782,7 @@ function refineOutcomeLineup(
         if (play.player.playerClass === "goalie") goalieStats[key] = (goalieStats[key] ?? 0)! + value;
       }
       if (play.player.playerClass === "goalie" && (points ? pointsCoverageTarget : categoryCoverageTarget) !== null) {
-        const probability = forecast.confirmedStart ? 1 : forecast.startProbability;
+        const probability = startChance(forecast);
         if (!finite(probability)) return invalid;
         const key = `${play.game.id}:${play.player.teamAbbreviation}`;
         // A team-game's start chances above 1 are inconsistent evidence: rejected, never capped (W2-8 D2).
@@ -1172,7 +1172,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
       && goalieSlots.some(slot => canEligibilityOccupySlot(normalizeEligibility(play.player.eligiblePositions), slot.type)
         && !locks.some(lock => lock.slotId === slot.id && lock.playerId !== play.player.id)));
   })
-    .every(play => play.forecast?.confirmedStart || finite(play.forecast?.startProbability));
+    .every(play => startChance(play.forecast) !== null);
   const coverageKnown = categoryCoverageSupported && (coverageTarget === null || goalieStartsKnown);
   // Without "cover", a points league that forfeits goalie points still compares goalie lineups on points after the forfeit.
   const forfeitTarget = pointsCoverageTarget === null && goalieStartsKnown ? pointsForfeitTarget(snapshot) : null;
@@ -1281,7 +1281,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   const goalieByTeamGame = new Map<string, number>();
   for (const play of chosen.values()) if (play.player.playerClass === "goalie") {
     if (play.forecast?.confirmedStart) confirmed++;
-    const probability = play.forecast?.confirmedStart ? 1 : play.forecast?.startProbability;
+    const probability = startChance(play.forecast);
     const key = `${play.game.id}:${play.player.teamAbbreviation}`;
     const mass = finite(probability) ? (goalieByTeamGame.get(key) ?? 0) + probability : null;
     // Above 1 is inconsistent evidence: the team-game's starts are unknown, never capped at 1 (W2-8 D2).
@@ -1302,7 +1302,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   // TJ 2026-12-09: the minimum is not at risk when the plan's lined-up starts meet it (one per team-game, confirmed or the
   // likelier starter) or when projected starts put the team on pace to meet it.
   const plannedStartGames = new Set([...chosen.values()].filter(play => play.player.playerClass === "goalie"
-    && (play.forecast?.confirmedStart || (play.forecast?.startProbability ?? 0) > PLANNED_START_PROBABILITY))
+    && (startChance(play.forecast) ?? 0) > PLANNED_START_PROBABILITY)
     .map(play => `${play.game.id}:${play.player.teamAbbreviation}`));
   const plannedMeets = hasMinimum && minimumWindowVerified && countsStartsFloor(minimum.counts) && finite(minimum.credited)
     && minimum.credited + plannedStartGames.size >= (minimum.required ?? 0);
@@ -1314,7 +1314,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   if (hasMinimum && intent.goalieCoverage === "cover" && intent.goalieWindow !== "any") {
     const available = games.some(game => preferredGoalieDate(game.date, intent) && snapshot.players.some(player => player.playerClass === "goalie" && player.teamAbbreviation === game.teamAbbreviation &&
       (snapshot.roster.some(entry => entry.playerId === player.id) || ["free_agent", "manager_available", "waivers"].includes(player.availability)) &&
-      (forecasts.get(`${player.id}:${game.id}`)?.confirmedStart || (forecasts.get(`${player.id}:${game.id}`)?.startProbability ?? 0) > 0)));
+      (startChance(forecasts.get(`${player.id}:${game.id}`)) ?? 0) > 0));
     if (!available) limitations.add("Preferred goalie coverage window has no verified usable start; coverage is infeasible with current evidence.");
     else if (![...chosen.values()].some(play => play.player.playerClass === "goalie" && preferredGoalieDate(play.game.date, intent))) limitations.add("This plan does not cover the preferred goalie window.");
   }
@@ -1583,16 +1583,16 @@ function losesToHold(baseline: PlanEvaluation, evaluation: PlanEvaluation, point
 /** An edited plan (options swapped in a suggested chain) re-checked whole by the evaluator, against the no-move plan it was
  * suggested beside (TJ #308). `usable` is the evaluator's own legality and add-budget verdict: the same player twice, a
  * dropped player added back, locks, waivers and allowances are all its rules, never restated here. */
-export type PlanCheck = { usable: boolean; reason: string | null; netGames: number; netPoints: number | null; meetsGoalieMinimum: boolean;
+export type PlanCheck = { usable: boolean; reason: string | null; netGames: number; starts?: NetStarts; netPoints: number | null; meetsGoalieMinimum: boolean;
   /** The edited plan's own day-by-day facts and keep-him options; absent when it can't be used. */
   facts?: PlanFacts; keep?: Record<string, KeepOption> };
 export function checkPlanSteps(snapshot: PlanningSnapshot, intent: PlanIntent, baseline: PlanEvaluation, steps: PlanStep[]): PlanCheck {
   const verdict = (tried: PlanStep[]) => {
     const evaluation = evaluatePlan(snapshot, intent, baseline.objective, tried, false), usable = evaluation.legal && evaluation.budgetVerified;
-    return { evaluation, usable, netGames: netStarts(evaluation, baseline).value, netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline) };
+    return { evaluation, usable, ...netGamesOf(evaluation, baseline), netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline) };
   };
-  const { evaluation, usable, netGames, netPoints } = verdict(steps);
-  const check: PlanCheck = { usable, reason: usable ? null : evaluation.limitations[0] ?? null, netGames, netPoints, meetsGoalieMinimum: !evaluation.goalie.risk };
+  const { evaluation, usable, netGames, netPoints, starts } = verdict(steps);
+  const check: PlanCheck = { usable, reason: usable ? null : evaluation.limitations[0] ?? null, netGames, ...(starts ? { starts } : {}), netPoints, meetsGoalieMinimum: !evaluation.goalie.risk };
   if (!usable) return check;
   const ids = new Set([...snapshot.roster.map(row => row.playerId), ...steps.flatMap(step => [step.playerId, ...(step.dropPlayerId ? [step.dropPlayerId] : [])])]);
   const facts = planFacts(snapshot, baseline, evaluation, steps, forecastPointsReader(resolvePlanningContributions(snapshot, { playerIds: ids, consumer: "rso", usePolicy: currentRsoUsePolicy() })));

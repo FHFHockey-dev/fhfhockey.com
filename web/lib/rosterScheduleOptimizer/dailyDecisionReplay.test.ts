@@ -277,7 +277,7 @@ describe("RSO daily decision replay (offline fixture)", () => {
       .toEqual([["b", 1, 0], ["a", 1, 0]]);
     expect(best("x").steps.map(step => step.dropPlayerId)).toEqual(["a"]);
     expect(best("y")).toMatchObject({ netPoints: 0.75, netAGP: 0 });
-    expect(best("g2")).toMatchObject({ netPoints: 1, netAGP: expect.closeTo(0.9, 12), starts: { skaterGames: 0, goalieStarts: expect.closeTo(0.9, 12), unknownPlayerIds: [] } });
+    expect(best("g2")).toMatchObject({ netPoints: 1, netAGP: expect.closeTo(0.9, 12), starts: { skaterGames: 0, goalieStarts: expect.closeTo(0.9, 12), confirmedStarts: 0, unknownPlayerIds: [] } });
     expect(best("g2").netGoalieStarts).toBeCloseTo(0.9, 12);
     // Goalie 7 has no game after Saturday, so dropping it at Sunday's reset ties dropping b
     // for y and g2. The step-ID tie-break ("drop:7" < "drop:b") picks the goalie drop.

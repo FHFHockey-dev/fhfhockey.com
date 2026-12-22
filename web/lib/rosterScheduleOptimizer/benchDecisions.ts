@@ -1,5 +1,6 @@
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
 import { expandActiveSlots } from "./slots";
+import { predictedStartChance } from "./startCounts";
 import type { BenchDecision, LockedAssignment, PlanEvaluation, PlanIntent, PlanningSnapshot } from "./planningTypes";
 
 type BenchPlacement = Pick<PlanEvaluation, "legal" | "budgetVerified" | "assignments" | "assignmentValue"
@@ -126,7 +127,7 @@ export function explainBenchDecisions(args: {
       source.revisionIds.add(forecast.revisionId);
       const goalie = players.get(forecast.playerId)?.playerClass === "goalie";
       source.participation.set(forecast.gameId, { gameId: forecast.gameId, basis: goalie ? "start" : "appearance",
-        probability: goalie ? forecast.startProbability : forecast.appearanceProbability ?? null,
+        probability: goalie ? predictedStartChance(forecast) : forecast.appearanceProbability ?? null,
         confirmed: goalie && forecast.confirmedStart });
       sources.set(forecast.playerId, source);
     }

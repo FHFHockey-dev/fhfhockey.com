@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as rsoPolicy from "../player-forecasts/rsoUsePolicy";
 import { fixtureRsoBound, fixtureRsoPolicy } from "../player-forecasts/rsoUsePolicy.fixtures";
@@ -5,7 +7,8 @@ import { candidatePlanMetrics } from "./candidatePlanMetrics";
 import { contributionLedger, startsLeft } from "./contributionLedger";
 import { evaluatePlan, planRoster } from "./planning";
 import { againstHold } from "./pointsComparison";
-import { goalieStartsText, netStarts, signedStarts, startCounts, startValue } from "./startCounts";
+import { goalieStartsText, netStarts, predictedStartChance, signedStarts, startChance, startCounts, startValue } from "./startCounts";
+import { planFacts, type PlanFacts } from "./planFacts";
 import type { PlanIntent, PlanningPlayer, PlanningSnapshot } from "./planningTypes";
 
 /** TJ #342: future goalie starts count by their start chance; skater games stay whole. */
@@ -40,27 +43,27 @@ describe.each(["agp", "outcome"] as const)("projected goalie starts (%s)", objec
   it("counts three games at 10% as 0.3 and one at 95% as 0.95, apart from whole skater games", () => {
     const skater: Row = { id: "sk", at: "C", starts: [[0, null, 2], [2, null, 2]] };
     const a = run(week([low, skater]), objective), b = run(week([sure, skater]), objective);
-    expect(startCounts(a)).toEqual({ skaterGames: 2, goalieStarts: expect.closeTo(0.3, 12), unknown: [] });
-    expect(startCounts(b)).toEqual({ skaterGames: 2, goalieStarts: 0.95, unknown: [] });
+    expect(startCounts(a)).toEqual({ skaterGames: 2, goalieStarts: expect.closeTo(0.3, 12), confirmedStarts: 0, unknown: [] });
+    expect(startCounts(b)).toEqual({ skaterGames: 2, goalieStarts: 0.95, confirmedStarts: 0, unknown: [] });
     // The lineup's own count of filled games is unchanged.
     expect([a.activeGames, b.activeGames]).toEqual([5, 3]);
   });
   it("counts a confirmed start as one projected opportunity, never as credited", () => {
     const plan = run(week([{ id: "g", starts: [[0, "confirmed", 4]] }], { minimum: { required: 1, credited: 0, counts: "appearances", penalty: "none", periodStart: day(0), periodEnd: day(3) } }), objective);
-    expect(startCounts(plan).goalieStarts).toBe(1);
+    expect(startCounts(plan)).toMatchObject({ goalieStarts: 1, confirmedStarts: 1 });
     expect(plan.goalie).toMatchObject({ credited: 0, confirmed: 1, minimumSatisfied: false });
   });
   it("leaves an unknown chance unknown: not 0, not 1, and named", () => {
     const plan = run(week([{ id: "g", starts: [[0, null, 3], [1, 0.4, 2]] }]), objective);
-    expect(startCounts(plan)).toEqual({ skaterGames: 0, goalieStarts: 0.4, unknown: ["g:G-0"] });
+    expect(startCounts(plan)).toEqual({ skaterGames: 0, goalieStarts: 0.4, confirmedStarts: 0, unknown: ["g:G-0"] });
     expect(plan.activeGames).toBe(2);
   });
   it("gives a tandem at most one start per team-game", () => {
     const pair = (first: number | "confirmed", second: number) => startCounts(run(week([{ id: "a", team: "TOR", starts: [[0, first, 3]] }, { id: "b", team: "TOR", starts: [[0, second, 2]] }], { slots: { G: 2, BN: 2 } }), objective));
-    expect(pair(0.6, 0.4)).toEqual({ skaterGames: 0, goalieStarts: 1, unknown: [] });
-    expect(pair("confirmed", 0.3)).toEqual({ skaterGames: 0, goalieStarts: 1, unknown: [] });
+    expect(pair(0.6, 0.4)).toEqual({ skaterGames: 0, goalieStarts: 1, confirmedStarts: 0, unknown: [] });
+    expect(pair("confirmed", 0.3)).toEqual({ skaterGames: 0, goalieStarts: 1, confirmedStarts: 1, unknown: [] });
     // Chances that add up past one start conflict: unknown, never capped.
-    expect(pair(0.8, 0.7)).toEqual({ skaterGames: 0, goalieStarts: 0, unknown: ["a:TOR-0", "b:TOR-0"] });
+    expect(pair(0.8, 0.7)).toEqual({ skaterGames: 0, goalieStarts: 0, confirmedStarts: 0, unknown: ["a:TOR-0", "b:TOR-0"] });
   });
   it("keeps a locked goalie in his slot and counts his own chance", () => {
     const plan = run(week([{ id: "lo", starts: [[0, 0.1, 0.5]] }, { id: "hi", starts: [[0, 0.9, 4.5]] }], { locks: [[0, "lo", "G#1"]] }), objective);
@@ -94,7 +97,7 @@ describe("Most starts with goalies", () => {
 describe("net starts against Hold", () => {
   it("adds the two parts for ranking only and keeps them apart", () => {
     const hold = run(week([{ id: "sk", at: "C", starts: [[0, null, 1]] }])), plan = run(week([{ id: "sk", at: "C", starts: [[0, null, 1], [1, null, 1]] }, sure]));
-    expect(netStarts(plan, hold)).toEqual({ value: 1.95, skaterGames: 1, goalieStarts: 0.95, unknownPlayerIds: [] });
+    expect(netStarts(plan, hold)).toEqual({ value: 1.95, skaterGames: 1, goalieStarts: 0.95, confirmedStarts: 0, unknownPlayerIds: [] });
     expect(startValue(plan)).toBeCloseTo(2.95, 12);
   });
   it("treats a gain under one start as a gain, and float noise as a tie", () => {
@@ -119,9 +122,10 @@ describe("every reader of the counts", () => {
     const card = (id: string) => candidatePlanMetrics(data, goal).candidates.find(row => row.playerId === id)!.plans[0];
     expect(card("sure")).toMatchObject({ netAGP: 0.95, starts: { skaterGames: 0, goalieStarts: 0.95, unknownPlayerIds: [] } });
     expect(card("low").netAGP).toBeCloseTo(0.3, 12);
-    const chain = planRoster(data, goal).streaming!.chains[0] as ReturnType<typeof planRoster>["streaming"] extends infer P ? P extends { chains: Array<infer C> } ? C & { starts?: unknown; facts?: { days: Array<{ netGames: number }> } } : never : never;
+    const chain = planRoster(data, goal).streaming!.chains[0] as ReturnType<typeof planRoster>["streaming"] extends infer P ? P extends { chains: Array<infer C> } ? C & { starts?: unknown; facts?: PlanFacts } : never : never;
     expect(chain.starts).toMatchObject({ skaterGames: 0, goalieStarts: 0.95 });
-    expect(chain.facts!.days.reduce((sum, row) => sum + row.netGames, 0)).toBeCloseTo(chain.netGames, 12);
+    // Days keep the parts apart: whole skater games, and that day's and the running goalie starts.
+    expect(chain.facts!.days.map(row => [row.date, row.netGames, row.netGoalieStarts, row.totalGoalieStarts])).toEqual([[day(0), 0, 0, 0], [day(1), 0, 0.95, 0.95], [day(2), 0, 0, 0.95]]);
   });
   it("reads a rostered goalie's week as projected starts, unknown when a chance is, and a skater's as whole games", () => {
     const data = week([low, { id: "blank", team: "BL", starts: [[1, null, 3]] }, { id: "sk", at: "C", starts: [[0, null, 1], [1, null, 1]] }], { slots: { G: 2, C: 1, BN: 1 } }), ledger = contributionLedger(data, run(data), intent);
@@ -133,5 +137,41 @@ describe("every reader of the counts", () => {
   it("never shows a small known value as zero", () => {
     expect([goalieStartsText(0.95), goalieStartsText(1), goalieStartsText(0.002), signedStarts(0.002), signedStarts(-1.25)])
       .toEqual(["0.95 projected goalie starts", "1 projected goalie start", "under 0.01 projected goalie starts", "+<0.01", "−1.25"]);
+  });
+});
+describe("the streaming search", () => {
+  it("picks a surer goalie, or a skater, over more unlikely goalie games", () => {
+    const pool = (...rows: Row[]) => planRoster(week(rows.map(row => ({ ...row, owned: false })), { slots: { G: 1, C: 1 } }), { ...intent, objective: "agp" }, { maxEvaluations: 1 }).streaming!.chains[0]; // The chain search alone.
+    const often = (index: number): Row => ({ id: `often${index}`, starts: [[0, 0.1, 0.5], [1, 0.1, 0.5], [2, 0.1, 0.5]] });
+    // More unlikely goalies than a leg ranks, so the surer choice survives only when games are weighed by chance.
+    const crowd = Array.from({ length: 13 }, (_, index) => often(index));
+    expect(pool(...crowd, sure)).toMatchObject({ netGames: 0.95, steps: [{ playerId: "sure" }] });
+    expect(pool(...crowd, { id: "sk", at: "C", starts: [[1, null, 1]] })).toMatchObject({ netGames: 1, steps: [{ playerId: "sk" }] });
+  });
+  it("ignores a goalie whose chances are unknown under Most starts", () => {
+    expect(planRoster(week([{ id: "g", owned: false, starts: [[0, null, 3], [1, null, 3]] }], { slots: { G: 1 } }), { ...intent, objective: "agp" }).streaming!.chains).toEqual([]);
+  });
+});
+describe("one reader for the start chance", () => {
+  it("keeps a predicted chance as issued, a confirmed start apart, and anything else unknown", () => {
+    const row = (startProbability: number | null, confirmedStart = false) => ({ startProbability, confirmedStart });
+    // FORGE's chance is not corrected here: 0.92 stays 0.92, however often such goalies really start.
+    expect([row(0.92), row(0), row(null), row(1.2), row(NaN), row(0.4, true)].map(predictedStartChance)).toEqual([0.92, 0, null, null, null, 0.4]);
+    expect([row(0.92), row(null), row(0.4, true), null].map(startChance)).toEqual([0.92, null, 1, null]);
+  });
+  it("is the only place planning code reads it", () => {
+    const folder = join(process.cwd(), "lib/rosterScheduleOptimizer"), readers = readdirSync(folder).filter(name => /\.tsx?$/.test(name) && !/\.(test|fixture|fixtures)\.tsx?$/.test(name)
+      && /[.?]\.?startProbability\b/.test(readFileSync(join(folder, name), "utf8")));
+    // providerGoalieStarts writes the chance into the forecast before anything here reads it;
+    // reconciliation only checks whether the inputs changed.
+    expect(readers.sort()).toEqual(["providerGoalieStarts.ts", "reconciliation.ts", "startCounts.ts"]);
+  });
+});
+describe("a plan's days with an unknown start chance", () => {
+  it("leaves that day's goalie net and every later total unknown, and an unchanged unknown cancels", () => {
+    const sk: Row = { id: "sk", at: "C", starts: [[0, null, 1]] }, hold = week([sk]), data = week([sk, { id: "g", starts: [[0, 0.5, 2], [1, null, 3], [2, 0.5, 2]] }]);
+    const facts = (snapshot: PlanningSnapshot, base: PlanningSnapshot) => planFacts(snapshot, run(base), run(snapshot), [], () => 0).days.map(row => [row.netGoalieStarts, row.totalGoalieStarts]);
+    expect(facts(data, hold)).toEqual([[0.5, 0.5], [null, null], [0.5, null]]);
+    expect(facts(data, data)).toEqual([[0, 0], [0, 0], [0, 0]]);
   });
 });

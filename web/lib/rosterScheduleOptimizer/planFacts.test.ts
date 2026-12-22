@@ -14,10 +14,11 @@ const add = (id: string, playerId: string, day: number, dropPlayerId?: string, d
 const points = (id: string) => ({ core: 4, mate: 1, a: 2, b: 3 } as Record<string, number>)[id] ?? null;
 const baseline = lineup(["core", 0], ["mate", 0], ["core", 1], ["core", 2]);
 
+const noGoalies = { netGoalieStarts: 0, totalGoalieStarts: 0 };
 it("reads each day's net against holding, and who sits, from the evaluated lineup", () => {
   // Monday the slots go to core and mate, so a sits; Tuesday he starts; Wednesday b replaces him.
   const facts = planFacts(snapshot, baseline, lineup(["core", 0], ["mate", 0], ["core", 1], ["a", 1], ["core", 2], ["b", 2]), [add("1", "a", 0), add("2", "b", 2, "a", ["1"])], points);
-  expect(facts.days).toMatchObject([{ date: days[0], netGames: 0, netPoints: 0, benched: ["a"] }, { date: days[1], netGames: 1, netPoints: 2, benched: [] }, { date: days[2], netGames: 1, netPoints: 3, benched: [] }]);
+  expect(facts.days).toMatchObject([{ date: days[0], netGames: 0, netPoints: 0, benched: ["a"], ...noGoalies }, { date: days[1], netGames: 1, netPoints: 2, benched: [], ...noGoalies }, { date: days[2], netGames: 1, netPoints: 3, benched: [], ...noGoalies }]);
   expect(facts.drops).toEqual({ 2: { playerId: "a", games: 1, points: 2, addedHere: true, ownership: 62, widelyRostered: true } });
 });
 it("keeps a differing game with no projection, and unknown ownership, unknown", () => {

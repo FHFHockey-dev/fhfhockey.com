@@ -11,7 +11,7 @@ import { cachedYahooPlayer } from "lib/rosterScheduleOptimizer/yahooEligibility"
 import { comparePlanSensitivity } from "lib/player-forecasts/planComparison";
 import { capacityPlanningSnapshot } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import { contributionLedger, startsLeft } from "lib/rosterScheduleOptimizer/contributionLedger";
-import { goalieStartsText, startCounts } from "lib/rosterScheduleOptimizer/startCounts";
+import { goalieStartsText, startChance, startCounts } from "lib/rosterScheduleOptimizer/startCounts";
 import { gameForecastPointsReader, hasKnownPointsComparison, injuredOutPointsReader, injuredOutWeek, latestEquivalentActionAt, playerRangeProjections } from "lib/rosterScheduleOptimizer/planning";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
 import { currentLineupLocks } from "lib/rosterScheduleOptimizer/lineupLocks";
@@ -1130,8 +1130,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   // that read, or today's FORGE update failing or going unchecked, is not a ready plan.
   const countsUnknown = Boolean(planningError) && !currentData;
   // Skater games are whole; goalie starts are projected and always carry their own label (TJ #342).
-  const goaliePart = (plan: PlanEvaluation | undefined) => { const { goalieStarts, unknown } = plan ? startCounts(plan) : { goalieStarts: 0, unknown: [] };
-    return goalieStarts || unknown.length ? `${goalieStartsText(goalieStarts)}${unknown.length ? ` (${unknown.length} goalie game${unknown.length === 1 ? "" : "s"} with no known chance)` : ""}` : null; };
+  const goaliePart = (plan: PlanEvaluation | undefined) => { const { goalieStarts, confirmedStarts, unknown } = plan ? startCounts(plan) : { goalieStarts: 0, confirmedStarts: 0, unknown: [] };
+    return goalieStarts || unknown.length ? `${goalieStartsText(goalieStarts)}${confirmedStarts ? `, ${confirmedStarts} confirmed` : ""}${unknown.length ? ` (${unknown.length} goalie game${unknown.length === 1 ? "" : "s"} with no known chance)` : ""}` : null; };
   const activeGamesText = (plan: PlanEvaluation | undefined) => countsUnknown ? "active games unknown" : `${number(plan && startCounts(plan).skaterGames)} active games${goaliePart(plan) ? `, ${goaliePart(plan)}` : ""}`;
   const forecastUpdateProblem = sharedForecasts?.editions?.find(edition => (edition.state === "failed" || edition.state === "unknown")
     && edition.date >= workspace.context.startDate && edition.date <= workspace.context.endDate)?.state ?? null;
@@ -2195,18 +2195,18 @@ export function GoalieEvidence({ snapshot, admittedSnapshot, goalieSplit = "mon_
       && games.some(game => game.id === forecast.gameId));
     const forGame = (game: PlanningGame) => forecasts.filter(forecast => forecast.gameId === game.id
       && goalies.some(goalie => goalie.id === forecast.playerId && goalie.teamAbbreviation === game.teamAbbreviation));
-    const startEvidence = (game: PlanningGame) => forGame(game).filter(forecast => forecast.confirmedStart || forecast.startProbability !== null && Number.isFinite(forecast.startProbability));
+    const startEvidence = (game: PlanningGame) => forGame(game).filter(forecast => startChance(forecast) !== null);
     const known = games.filter(game => startEvidence(game).length > 0);
     const partial = known.filter(game => goalies.some(goalie => goalie.teamAbbreviation === game.teamAbbreviation
       && !startEvidence(game).some(forecast => forecast.playerId === goalie.id))).length;
-    const projected = known.reduce((total, game) => total + startEvidence(game).reduce((sum, forecast) => sum + (forecast.confirmedStart ? 1 : forecast.startProbability!), 0), 0);
+    const projected = known.reduce((total, game) => total + startEvidence(game).reduce((sum, forecast) => sum + startChance(forecast)!, 0), 0);
     const conflict = resolved.forecastInputExclusions?.some(row => games.some(game => game.id === row.gameId)
       && row.reasons.includes("unsupported_conditioning") && goalies.some(goalie => goalie.id === row.playerId));
     const unknownTimes = games.filter(game => !Number.isFinite(Date.parse(game.startsAt ?? ""))).length;
     const options = new Set(goalies.map(goalie => goalie.id)).size;
     // Plain summary for fans (TJ 2026-12-19); the full breakdown stays in development builds (superstyle rule 9).
     const confirmed = forecasts.filter(forecast => forecast.confirmedStart).length;
-    const plain = `${options} goalie${options === 1 ? "" : "s"} · ${known.length ? `${number(projected)} likely start${projected === 1 ? "" : "s"} left` : "likely starts not known yet"} · ${confirmed ? `${confirmed} confirmed` : "none confirmed yet"}${known.length < games.length || partial > 0 || unknown > 0 ? " · some start chances not known yet" : ""}${conflict ? " · starter reports disagree, so those starts are left out" : ""}`;
+    const plain = `${options} goalie${options === 1 ? "" : "s"} · ${known.length ? `${goalieStartsText(projected)} left` : "start chances not known yet"} · ${confirmed ? `${confirmed} confirmed` : "none confirmed yet"}${known.length < games.length || partial > 0 || unknown > 0 ? " · some start chances not known yet" : ""}${conflict ? " · starter reports disagree, so those starts are left out" : ""}`;
     return <span>{plain}{process.env.NODE_ENV !== "production" && <span data-diagnostics=""> ({options} goalie option{options === 1 ? "" : "s"} · {forecasts.filter(forecast => forecast.confirmedStart).length} confirmed starts · {known.length ? `${number(projected)} projected${partial ? " (partial count)" : ""} in ${known.length} of ${games.length} game${games.length === 1 ? "" : "s"}` : "projected starts not known"}{partial > 0 ? ` · ${partial} game${partial === 1 ? "" : "s"} missing some goalies' start chances` : ""}{known.length < games.length ? " · other start chances not known" : ""}{unknown > 0 ? ` · ${unknown} goalie${unknown === 1 ? "" : "s"} with availability not known` : ""}{unknownTimes > 0 ? ` · ${unknownTimes} game${unknownTimes === 1 ? "" : "s"} with start time not confirmed` : ""}{conflict ? " · Starter reports conflict, so those starts are left out." : ""})</span>}</span>;
   };
   const pairs: Array<{ team: string; first: PlanningSnapshot["games"][number]; second: PlanningSnapshot["games"][number] }> = [];
