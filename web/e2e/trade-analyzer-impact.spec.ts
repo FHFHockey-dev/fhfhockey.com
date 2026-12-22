@@ -15,7 +15,9 @@ test("compares an uneven offer from pasted rosters, asking the server for dates 
     allowedUses: { assignment: true, totals: true, comparison: true, conditionalTieBreak: false }, conditioning: "unconditional", startProbability: null, confirmedStart: false, revisionId: RSO_FIXTURE_BRIDGE, modelVersion: "fixture", limitations: [],
     cutoffAt: ISSUED, issuedAt: ISSUED, expiresAt: game.startsAt, issuedContext: { version: "forge-issued-context-v1", playerId: player.id, gameId: game.id, nhlPlayerId: player.nhlId, seasonId: 20262027, teamId: player.nhlTeamId, scheduledAt: game.startsAt,
       scheduleRevision: game.scheduleRevision, rosterRevision: player.rosterRevision, observedAt: ISSUED, scheduleSourceUpdatedAt: null, scheduleFetchedAt: null, identityUpdatedAt: null, membershipCreatedAt: [] } })));
-  await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players, games, forecasts, evidence: {} } } }));
+  let gap = false;
+  const served = () => gap ? forecasts.filter(row => !(row.playerId === "3" && row.gameId.endsWith(DAYS[1]))) : forecasts;
+  await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players, games, forecasts: served(), evidence: {} } } }));
   const sent: { url: string; headers: string; body: string | null }[] = [];
   page.on("request", request => { if (!/_next|\.(png|svg|woff2?|ico|css|js)(\?|$)/.test(request.url())) sent.push({ url: request.url(), headers: JSON.stringify(request.headers()), body: request.postData() }); });
   const errors: string[] = [];
@@ -51,6 +53,17 @@ test("compares an uneven offer from pasted rosters, asking the server for dates 
     const asked = sent.filter(row => row.url.includes("/api/v1/roster-schedule-optimizer/"));
     expect(asked).toHaveLength(1);
     expect(Object.fromEntries(new URL(asked[0].url).searchParams)).toEqual({ seasonId: "20262027", startDate: DAYS[0], endDate: DAYS[2], timeZone: "America/New_York" });
+    // A traded player's missing date leaves both teams, and every total says how many dates it covers.
+    gap = true;
+    await page.getByRole("button", { name: "Compare lineups" }).click();
+    await expect(page.getByText("Not counted: Oct 6. No projection for Depth Center. Left out for both teams, before and after.")).toBeVisible();
+    for (const [card, points] of [[a, "−4.2"], [b, "+0.6"]] as const) {
+      await expect(card.getByText("Result covers 2 of 3 dates.")).toBeVisible();
+      await expect(card.getByText(`${points} projected points (partial)`)).toBeVisible();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await page.locator("section[aria-labelledby='roster-impact-heading']").screenshot({ path: path("impact-missing-date") });
+    gap = false;
     // No request of any kind carries a roster name.
     for (const row of sent) expect(decodeURIComponent(`${row.url} ${row.headers} ${row.body ?? ""}`)).not.toMatch(/Star Center|Steady Back|Depth Center|Useful Back|Listed Center/);
     sent.length = 0;
