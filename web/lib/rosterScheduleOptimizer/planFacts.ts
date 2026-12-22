@@ -104,14 +104,15 @@ export function planFacts(snapshot: PlanningSnapshot, baseline: PlanEvaluation, 
 /** TJ #311 (2026-12-21): a plan may add a widely rostered player and drop him later. For each such drop, the same plan
  * with him kept to the end: that move, and any move that depends on it, left out. Listed only when it is legal. */
 export type KeepOption = { steps: PlanStep[]; netGames: number; netPoints: number | null; partial?: string[];
-  /** The parts of `netGames` when goalies are part of it. */ starts?: NetStarts };
-export function keepOptions(steps: PlanStep[], facts: PlanFacts, check: (steps: PlanStep[]) => { usable: boolean; netGames: number; netPoints: number | null; partial?: string[]; starts?: NetStarts }): Record<string, KeepOption> {
+  /** The parts of `netGames` when goalies are part of it. */ starts?: NetStarts;
+  /** A projection is missing from this plan's points total or Hold's (TJ #336). */ pointsIncomplete?: true };
+export function keepOptions(steps: PlanStep[], facts: PlanFacts, check: (steps: PlanStep[]) => { usable: boolean; netGames: number; netPoints: number | null; partial?: string[]; starts?: NetStarts; pointsIncomplete?: true }): Record<string, KeepOption> {
   const options: Record<string, KeepOption> = {};
   for (const step of steps) if (facts.drops[step.id]?.addedHere && facts.drops[step.id].widelyRostered) {
     const left = new Set([step.id]);
     for (const other of steps) if (other.dependsOn.some(id => left.has(id))) left.add(other.id);
     const kept = steps.filter(other => !left.has(other.id)), verdict = check(kept);
-    if (kept.length && verdict.usable) options[step.id] = { steps: kept, netGames: verdict.netGames, netPoints: verdict.netPoints, ...(verdict.partial?.length ? { partial: verdict.partial } : {}), ...(verdict.starts ? { starts: verdict.starts } : {}) };
+    if (kept.length && verdict.usable) options[step.id] = { steps: kept, netGames: verdict.netGames, netPoints: verdict.netPoints, ...(verdict.partial?.length ? { partial: verdict.partial } : {}), ...(verdict.starts ? { starts: verdict.starts } : {}), ...(verdict.pointsIncomplete ? { pointsIncomplete: true as const } : {}) };
   }
   return options;
 }

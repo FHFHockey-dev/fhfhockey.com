@@ -1,3 +1,4 @@
+import { goalieStartBounds, type GoalieChoice } from "./startBounds";
 import type { GameForecast, PlanEvaluation, PlanningGame, PlanningPlayer } from "./planningTypes";
 
 /** A lineup's future starts (TJ #342). A skater's lined-up game is one whole active game. A goalie's counts by his FORGE
@@ -11,6 +12,7 @@ export type StartCounts = { skaterGames: number; goalieStarts: number;
   unknown: string[] };
 /** The evaluator attaches its counts; the planning types file belongs to the forecast producer's closure and stays as it is. */
 export type WithStartCounts = { starts?: StartCounts;
+  /** Each window's goalies, for the bounds while a chance is unknown (startBounds.ts). */ goalieChoices?: GoalieChoice[];
   /** Each lined-up goalie game's counted chance (`playerId:gameId`); an unknown one is absent. */
   goalieGames?: Record<string, number> };
 /** Differences in starts at or below this are a tie; anything larger, however far under one start, is a real difference. */
@@ -58,7 +60,7 @@ export function countStarts(plays: Iterable<StartPlay>): StartCounts & { goalieG
   return { skaterGames: rows.length - goalies.length, goalieStarts, confirmedStarts, unknown: unknown.sort(), goalieGames };
 }
 /** What the evaluator attaches. */
-export function withStarts(plays: Iterable<StartPlay>): Required<WithStartCounts> {
+export function withStarts(plays: Iterable<StartPlay>): Required<Pick<WithStartCounts, "starts" | "goalieGames">> {
   const { goalieGames, ...starts } = countStarts(plays);
   return { starts, goalieGames };
 }
@@ -82,12 +84,17 @@ export const startWeight = (start: number | null, points: number | null, scale: 
 export const startScale = (goalies: boolean) => goalies ? 1e6 : 1e4;
 /** Starts gained over another plan. `value` ranks; the parts are shown. `unknownPlayerIds` are goalies whose unknown
  * chance is in one plan and not the other, which makes the net partial. */
-export type NetStarts = { value: number; skaterGames: number; goalieStarts: number; confirmedStarts: number; unknownPlayerIds: string[] };
-export function netStarts(plan: Pick<PlanEvaluation, "activeGames">, baseline: Pick<PlanEvaluation, "activeGames">): NetStarts {
+export type NetStarts = { value: number; skaterGames: number; goalieStarts: number; confirmedStarts: number; unknownPlayerIds: string[];
+  /** The least and most starts gained while a chance that matters is unknown; absent when `value` is certain (TJ #434). */
+  range?: [number, number] };
+type Counted = Pick<PlanEvaluation, "activeGames"> & Partial<Pick<PlanEvaluation, "objective">>;
+export function netStarts(plan: Counted, baseline: Counted): NetStarts {
   const a = startCounts(plan), b = startCounts(baseline);
   const changed = [...a.unknown.filter(key => !b.unknown.includes(key)), ...b.unknown.filter(key => !a.unknown.includes(key))];
   const skaterGames = a.skaterGames - b.skaterGames, starts = a.goalieStarts - b.goalieStarts, goalieStarts = Math.abs(starts) <= START_TOLERANCE ? 0 : starts;
-  return { value: skaterGames + goalieStarts, skaterGames, goalieStarts, confirmedStarts: a.confirmedStarts - b.confirmedStarts, unknownPlayerIds: [...new Set(changed.map(key => key.slice(0, key.lastIndexOf(":"))))].sort() };
+  const choices = (evaluation: Counted) => (evaluation as WithStartCounts).goalieChoices, bounds = goalieStartBounds(choices(plan), choices(baseline), plan.objective !== "agp" || baseline.objective !== "agp");
+  const value = skaterGames + goalieStarts, range = bounds?.map(bound => skaterGames + (Math.abs(bound) <= START_TOLERANCE ? 0 : bound)) as [number, number] | undefined;
+  return { value, skaterGames, goalieStarts, confirmedStarts: a.confirmedStarts - b.confirmedStarts, ...(range?.some(bound => Math.abs(bound - value) > START_TOLERANCE) ? { range } : {}), unknownPlayerIds: [...new Set(changed.map(key => key.slice(0, key.lastIndexOf(":"))))].sort() };
 }
 /** One assigned game's worth in starts: 1 for a skater, the chance for a goalie, null when that is unknown. */
 export function rowStarts(evaluation: Pick<PlanEvaluation, "assignments">, row: { playerId: string; gameId: string; slotId: string }): number | null {
@@ -95,7 +102,11 @@ export function rowStarts(evaluation: Pick<PlanEvaluation, "assignments">, row: 
   return games && row.slotId.startsWith("G#") ? games[`${row.playerId}:${row.gameId}`] ?? null : 1;
 }
 /** The net to attach to a plan when goalies are part of it; undefined when the net is whole skater games only. */
-export const goalieNet = (net: NetStarts): NetStarts | undefined => net.goalieStarts !== 0 || net.unknownPlayerIds.length ? net : undefined;
+export const goalieNet = (net: NetStarts): NetStarts | undefined => net.goalieStarts !== 0 || net.unknownPlayerIds.length || net.range ? net : undefined;
+/** Goalies with an unknown chance in one plan's net and not the other's: what makes the comparison of the two partial. */
+export const unknownBetween = (a: readonly string[], b: readonly string[]) => [...a.filter(id => !b.includes(id)), ...b.filter(id => !a.includes(id))].sort();
+/** The starts a plan surely gains: the low bound while a chance is unknown. Ranks plans, so an unknown never manufactures a gain. */
+export const provenStarts = (starts: Pick<NetStarts, "value" | "range">) => starts.range ? starts.range[0] : starts.value;
 const decimals = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
 /** "3.4 projected goalie starts": always labelled apart from active games. A known value too small to show reads "under 0.01". */
 export const goalieStartsText = (value: number) => `${value !== 0 && Math.abs(value) < 0.005 ? "under 0.01" : decimals(value)} projected goalie start${Math.abs(value) === 1 ? "" : "s"}`;
@@ -107,3 +118,18 @@ export const netGamesOf = (plan: Pick<PlanEvaluation, "activeGames">, baseline: 
   const net = netStarts(plan, baseline);
   return { netGames: net.value, ...(goalieNet(net) ? { starts: net } : {}) };
 };
+const goaliesByTeam = new WeakMap<readonly PlanningPlayer[], Map<string, PlanningPlayer[]>>();
+/** What the evaluator attaches for the bounds: each window's goalies with their games, and the most an unknown chance can be
+ * once every goalie of that team is counted, rostered here or not. */
+export function goalieChoicesFor(windows: Array<{ scope: string; slots: number; plays: StartPlay[]; forced: (id: string) => boolean }>, players: readonly PlanningPlayer[],
+  forecasts: ReadonlyMap<string, StartPlay["forecast"]>, chosen: ReadonlyMap<string, unknown>): GoalieChoice[] {
+  let teams = goaliesByTeam.get(players);
+  if (!teams) { teams = new Map(); for (const player of players) if (player.playerClass === "goalie" && player.teamAbbreviation) teams.set(player.teamAbbreviation, [...teams.get(player.teamAbbreviation) ?? [], player]); goaliesByTeam.set(players, teams); }
+  return windows.flatMap(({ scope, slots, plays, forced }) => { if (!plays.length) return [];
+    const teamGames = new Map([...new Map(plays.map(play => [teamGame(play), play])).values()].map(play => { const mates: StartPlay[] = (teams!.get(play.player.teamAbbreviation ?? "") ?? []).map(player => ({ player, game: play.game, forecast: forecasts.get(`${player.id}:${play.game.id}`) ?? null })), chance = startChances<StartPlay>(mates);
+      return [teamGame(play), { chance, known: mates.reduce((sum, mate) => sum + (chance(mate) ?? 0), 0), pooled: plays.filter(other => teamGame(other) === teamGame(play)).reduce((sum, other) => sum + (chance(other) ?? 0), 0) }] as const; }));
+    return [{ scope, slots, goalies: [...new Set(plays.map(play => play.player.id))].sort().map(id => ({ id, forced: forced(id), games: plays.filter(play => play.player.id === id).map(play => { const mass = teamGames.get(teamGame(play))!, key = `${id}:${play.game.id}`;
+      // Chances of two goalies here that add up to more than one start conflict, so neither is known.
+      const conflict = mass.pooled > 1 + START_MASS_TOLERANCE && mass.chance(play) !== mass.pooled;
+      return { key, teamGame: teamGame(play), chance: conflict ? null : mass.chance(play), most: conflict ? 1 : Math.max(0, 1 - mass.known), active: chosen.has(key) }; }).sort((left, right) => left.key < right.key ? -1 : 1) })) }]; });
+}

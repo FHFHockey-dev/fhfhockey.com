@@ -109,7 +109,7 @@ export function lineupGapReport(snapshot: PlanningSnapshot, intent: PlanIntent, 
     const anyPoints = comparison.plans.some(plan => plan.netPoints !== null);
     const byPoints = points && anyPoints, plan = candidatePlanForSort(comparison.plans, byPoints ? "points" : "schedule");
     const player = players.get(comparison.playerId);
-    if (!plan || !player || againstHold(byPoints ? "points" : "games", plan.netAGP, plan.netPoints, !plan.pointsIncomplete) !== "better") continue;
+    if (!plan || !player || againstHold(byPoints ? "points" : "games", plan.starts ?? plan.netAGP, plan.netPoints, !plan.pointsIncomplete) !== "better") continue;
     const dropsBest = !!bestDrop && plan.steps.some(step => step.dropPlayerId === bestDrop.playerId);
     const effective = plan.steps.find(step => step.type === "add" && step.playerId === player.id)?.effectiveAt;
     const eligibility = normalizeEligibility(player.eligiblePositions);

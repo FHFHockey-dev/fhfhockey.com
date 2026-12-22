@@ -62,6 +62,7 @@ function effectiveText(plan: CandidatePlan, player: PlanningPlayer, snapshot: Pl
   const when = new Date(add.effectiveAt).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit", timeZone: snapshot.context.timeZone });
   return player.availability === "waivers" ? `Effective ${when} if the claim goes through` : `Effective ${when}`;
 }
+const UNKNOWN_START = "a goalie's start chance isn't known, so holding could be better";
 /** One plain-language reason built only from the compared numbers. */
 function reasonFor(plan: CandidatePlan, categories: boolean, drops: number, goal: LineupGoal, verdict: HoldVerdict): string {
   const agp = plan.netAGP, pts = categories ? null : plan.netPoints;
@@ -70,6 +71,7 @@ function reasonFor(plan: CandidatePlan, categories: boolean, drops: number, goal
   if (agp === null) return pts === null ? categories ? "Active games can't be compared yet" : "Active games and points can't be compared yet"
     : `${signed(pts)} projected points; active games unknown`;
   if (!categories && pts === null) return `${agp === 0 ? "Same active games as holding" : agp > 0 ? games(agp, plan.starts) : `${fewerGames(-agp, plan.starts)} than holding`}; points unknown`;
+  if (verdict === "unknown" && plan.starts?.range) return `Uncertain: ${games(agp, { ...plan.starts, unknownPlayerIds: [] }) || "no change"} from known start chances, but ${UNKNOWN_START}`;
   if (verdict === "unknown" && pts !== null) return `${agp > 0 ? games(agp, plan.starts) : `${fewerGames(-agp, plan.starts)} than holding`}; level on known points, but some projections are missing`;
   if (agp <= 0 && (pts === null || pts <= 0)) return plan.starts?.unknownPlayerIds.length ? "No known gain: a goalie's start chance isn't known" : "No gain this week";
   if (agp === 0 && pts !== null && pts > 0) return goal === "games" ? `Same starts, ${signed(pts)} pts` : "Same games, more points";
@@ -116,7 +118,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
     : `Injured · not counted while he's listed ${player.injury!.label || player.injury!.status}.` : null;
   const drops = plan?.steps.flatMap(step => step.dropPlayerId ? [step.dropPlayerId] : []) ?? [];
   const reserves = plan?.steps.filter(step => step.type === "reserve") ?? [];
-  const judged = categories ? "games" : goal, verdict = plan ? againstHold(judged, plan.netAGP, categories ? null : plan.netPoints, !plan.pointsIncomplete) : "unknown";
+  const judged = categories ? "games" : goal, verdict = plan ? againstHold(judged, plan.starts ?? plan.netAGP, categories ? null : plan.netPoints, !plan.pointsIncomplete) : "unknown";
   const gain = verdict === "better";
   // An add that drops nobody and is known to add games may still be chosen while its points are unknown; it is not a gain.
   const unknownAdd = plan && verdict === "unknown" && plan.dropped.length === 0 && plan.netAGP !== null && plan.netAGP > 0;

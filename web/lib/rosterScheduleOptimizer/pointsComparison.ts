@@ -1,3 +1,4 @@
+import type { NetStarts } from "./startCounts";
 import type { PlanEvaluation, PlanningSnapshot } from "./planningTypes";
 
 const finite = (value: number | null | undefined): value is number => value !== null && value !== undefined && Number.isFinite(value);
@@ -45,7 +46,11 @@ export type HoldVerdict = "better" | "same" | "worse" | "unknown";
  * "unknown": never zero, a gain or a loss. So is a level points total with a projection missing from either side
  * (`complete` false): the cards call those points partial, and more or fewer starts can't settle them (TJ #336). Every surface reads this one verdict, so a net-losing plan can't be a
  * recommendation on one of them and a loss on another. */
-export function againstHold(goal: LineupGoal, netGames: number | null, netPoints: number | null, complete: boolean): HoldVerdict {
+export function againstHold(goal: LineupGoal, starts: number | null | Pick<NetStarts, "value" | "range">, netPoints: number | null, complete: boolean): HoldVerdict {
+  // While a goalie's chance is unknown, starts are a gain or a loss only when every possible chance says so (TJ #434).
+  const range = typeof starts === "object" ? starts?.range : undefined, uncertain = !!range && range[0] <= 1e-9 && range[1] >= -1e-9 && range[1] - range[0] > 1e-9;
+  const netGames = typeof starts === "object" ? starts && (range && !uncertain ? range[0] > 1e-9 ? range[0] : range[1] : starts.value) : starts;
+  if (uncertain && (goal === "games" || finite(netPoints) && Math.abs(netPoints) <= 1e-9)) return "unknown";
   const [primary, tieBreak] = goal === "points" ? [netPoints, netGames] : [netGames, netPoints];
   if (!finite(primary)) return "unknown";
   const decisive = Math.abs(primary) > 1e-9 ? primary : finite(tieBreak) && Math.abs(tieBreak) > 1e-9 ? tieBreak : 0;

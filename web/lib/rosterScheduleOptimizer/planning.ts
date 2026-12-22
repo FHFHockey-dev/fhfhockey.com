@@ -11,7 +11,7 @@ import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, type BenchEvaluationBudget } from "./benchDecisions";
 import { againstHold, comparablePointsDelta, partialNet, ratioCategoriesWorse, totalsComplete } from "./pointsComparison";
 import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds, userMarkedDrop } from "./retention";
-import { compareStarts, countStarts, netGamesOf, netStarts, START_MASS_TOLERANCE, START_TOLERANCE, startChance, startChances, startValue, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
+import { compareStarts, countStarts, goalieChoicesFor, netGamesOf, netStarts, START_MASS_TOLERANCE, START_TOLERANCE, startChance, startChances, startValue, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
 import { buildStreamingChains, chainFromPlan, type StreamingPlanWithAlternatives } from "./streamingChain";
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
 import type { ContributionPlanningSnapshot, ForecastExclusionReason, ForecastOpportunityExclusion, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningGame, PlanningObjective, PlanningPlayer, PlanningResult, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
@@ -1409,7 +1409,15 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   }
   const plannedRows = assignments.filter(row => !heldKeys.has(`${row.playerId}:${row.gameId}`)
     && !startedRows.some(started => started.playerId === row.playerId && started.gameId === row.gameId)).length;
-  const evaluation: PlanEvaluation & WithStartCounts = { ...withStarts(chosen.values()), assignmentValue, comparisonEligible, knownComparison, valueUnknownPlayerIds,
+  const goalieChoices = goalieChoicesFor([...new Set(dates.map(date => snapshot.rules.lineupMode === "weekly" ? windowByDate.get(date)! : date))].map(scope => {
+    const days = dates.filter(date => (snapshot.rules.lineupMode === "weekly" ? windowByDate.get(date) : date) === scope), { locks } = scopeForDate(days[0]);
+    const seated = snapshot.rules.lineupMode === "weekly" ? new Set((weeklyCandidates.get(scope) ?? []).map(play => play.player.id)) : null;
+    const plays = days.flatMap(date => playsByDate.get(date) ?? []).filter(play => play.player.playerClass === "goalie" && (!seated || seated.has(play.player.id))
+      && canEligibilityOccupySlot(normalizeEligibility(play.player.eligiblePositions), "G") && !locks.some(lock => lock.playerId === play.player.id && lock.slotId === null));
+    const taken = new Set([...locks.filter(lock => !plays.some(play => play.player.id === lock.playerId)).map(lock => lock.slotId), ...startedRows.filter(row => days.includes(row.date)).map(row => row.slotId)]);
+    return { scope, slots: goalieSlots.filter(slot => !taken.has(slot.id)).length, plays, forced: (id: string) => locks.some(lock => lock.playerId === id && lock.slotId !== null) };
+  }), snapshot.players, forecasts, chosen);
+  const evaluation: PlanEvaluation & WithStartCounts = { ...withStarts(chosen.values()), ...(goalieChoices.length ? { goalieChoices } : {}), assignmentValue, comparisonEligible, knownComparison, valueUnknownPlayerIds,
     forecastManifestId: conflictingTargets.size
       ? `${snapshot.forecastManifest?.id ?? snapshot.id}:conflict:${conflictFingerprint(coverage.exclusions
         .filter(row => row.reasons.includes("conflicting_forecast")))}` : snapshot.forecastManifest?.id ?? snapshot.id,
@@ -1577,7 +1585,7 @@ function safeAlternative(snapshot: PlanningSnapshot, baseline: PlanEvaluation, e
 function losesToHold(baseline: PlanEvaluation, evaluation: PlanEvaluation, pointsCoverageTarget: number | null): boolean {
   if (pointsCoverageTarget !== null && finite(baseline.goalie.projected) && finite(evaluation.goalie.projected)
     && Math.min(pointsCoverageTarget, evaluation.goalie.projected) > Math.min(pointsCoverageTarget, baseline.goalie.projected)) return false;
-  return againstHold(baseline.objective === "outcome" ? "points" : "games", netStarts(evaluation, baseline).value,
+  return againstHold(baseline.objective === "outcome" ? "points" : "games", netStarts(evaluation, baseline),
     comparablePointsDelta(evaluation, baseline), totalsComplete(evaluation, baseline)) === "worse";
 }
 /** An edited plan (options swapped in a suggested chain) re-checked whole by the evaluator, against the no-move plan it was
@@ -1590,7 +1598,7 @@ export type PlanCheck = { usable: boolean; reason: string | null; netGames: numb
 export function checkPlanSteps(snapshot: PlanningSnapshot, intent: PlanIntent, baseline: PlanEvaluation, steps: PlanStep[]): PlanCheck {
   const verdict = (tried: PlanStep[]) => {
     const evaluation = evaluatePlan(snapshot, intent, baseline.objective, tried, false), usable = evaluation.legal && evaluation.budgetVerified;
-    return { evaluation, usable, ...netGamesOf(evaluation, baseline), netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline) };
+    return { evaluation, usable, ...netGamesOf(evaluation, baseline), netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline), ...(totalsComplete(evaluation, baseline) ? {} : { pointsIncomplete: true as const }) };
   };
   const { evaluation, usable, netGames, netPoints, starts } = verdict(steps);
   const check: PlanCheck = { usable, reason: usable ? null : evaluation.limitations[0] ?? null, netGames, ...(starts ? { starts } : {}), netPoints, meetsGoalieMinimum: !evaluation.goalie.risk, ...(totalsComplete(evaluation, baseline) ? {} : { pointsIncomplete: true as const }) };
@@ -1994,7 +2002,7 @@ function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: P
     const chainState = suggested && { steps: suggested.steps, evaluation: suggested };
     // More starts settles a level points total only when neither total is missing a projection (TJ #336).
     const gains = (evaluation: PlanEvaluation) => { const points = comparablePointsDelta(evaluation, baseline), complete = totalsComplete(evaluation, baseline);
-      return againstHold(goal, netStarts(evaluation, baseline).value, points, complete) === "better"; };
+      return againstHold(goal, netStarts(evaluation, baseline), points, complete) === "better"; };
     const contenders = [...(chainState ? [chainState] : []), ...supported.filter(({ evaluation }) => evaluation.objective === objective && evaluation.steps.some(step => step.type === "add") && gains(evaluation))];
     orderStates(contenders, objective);
     // An exact tie goes to fewer adds, then fewer players dropped from the roster, then the less-rostered drop when both

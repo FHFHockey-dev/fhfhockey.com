@@ -4,7 +4,7 @@ import { expandActiveSlots } from "./slots";
 import { acquisitionEffectiveAt } from "./planningTimeline";
 import { dropEligible, HIGH_DEMAND_OWNERSHIP_PCT, providerListsOut, reservedPlayerIds } from "./retention";
 import { goalieNet, netStarts, START_TOLERANCE, startChance, startScale, startWeight, type NetStarts } from "./startCounts";
-import { comparablePointsDelta, partialNet, ratioCategoriesWorse, totalsComplete } from "./pointsComparison";
+import { againstHold, comparablePointsDelta, partialNet, ratioCategoriesWorse, totalsComplete } from "./pointsComparison";
 import { INFERRED_GOALIE_MINIMUM_KEY, INFERRED_GOALIE_MINIMUM_SOURCE, INFERRED_GOALIE_NOTE_PREFIX } from "./providerRules";
 import { createJointSearch, type JointDrop, type JointPlan, type JointPlayer } from "./jointStreaming";
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
@@ -484,9 +484,11 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   // rules and objective). Most starts: more active games. Best projected points: a known net points gain, or equal points
   // (within 1e-9) with more active games; an unknown net never supports a points chain (decision 49). A full tie goes to
   // holding. Meeting a goalie minimum the roster misses stays the explicit exception.
-  const winsGoal = (chain: StreamingChain) => need > 0 && meets(chain) || (pointsFirst
-    ? chain.netPoints !== null && (chain.netPoints > 1e-9 || chain.netPoints >= -1e-9 && chain.netGames > START_TOLERANCE && supported(chain))
-    : chain.netGames > START_TOLERANCE);
+  // While a goalie's start chance is unknown, starts are a gain only when every possible chance says so (TJ #434).
+  const startsOf = (chain: StreamingChain) => (chain as StreamingChainDetail).starts ?? chain.netGames;
+  const winsGoal = (chain: StreamingChain) => need > 0 && meets(chain) || againstHold(pointsFirst ? "points" : "games", startsOf(chain), chain.netPoints, supported(chain)) === "better";
+  /** Not a proven gain in starts, but it could be one: kept for the manager, never pruned or suggested for it. */
+  const couldGain = (chain: StreamingChain) => ((chain as StreamingChainDetail).starts?.range?.[1] ?? chain.netGames) > START_TOLERANCE;
   const seen = new Set<string>();
   const certifyAll = (proposals: SpotPlan[][]) => {
     return proposals.flatMap(spots => {
@@ -500,7 +502,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
         const shorter = goals.flatMap(goal => runSpot(empty, spots[0].drop, adds, new Set(), goal) ?? [])[0];
         if (shorter) chain = certify([shorter]);
       }
-      return chain && (chain.netGames > START_TOLERANCE || need > 0 && meets(chain) || pointsFirst && (pointsOf(chain) ?? 0) > 1e-9) ? [chain] : [];
+      return chain && (couldGain(chain) || need > 0 && meets(chain) || pointsFirst && (pointsOf(chain) ?? 0) > 1e-9) ? [chain] : [];
     });
   };
   const top = (chains: StreamingChain[], order: typeof objectiveBetter) => chains.reduce<StreamingChain | null>((result, chain) => !result || order(chain, result) ? chain : result, null);
@@ -662,7 +664,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   // Only the offered chains get the keep-him comparison, so it costs an evaluation per warned drop at most.
   for (const chain of [...plan.chains, ...plan.alternatives] as Array<StreamingChain & StreamingChainDetail>) {
     const keep = keepOptions(chain.steps, chain.facts!, steps => { const evaluation = inputs.evaluate(steps);
-      return { usable: evaluation.legal && evaluation.budgetVerified, netGames: netStarts(evaluation, baseline).value, starts: goalieNet(netStarts(evaluation, baseline)), netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline) }; });
+      return { usable: evaluation.legal && evaluation.budgetVerified, netGames: netStarts(evaluation, baseline).value, starts: goalieNet(netStarts(evaluation, baseline)), netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline), ...(totalsComplete(evaluation, baseline) ? {} : { pointsIncomplete: true as const }) }; });
     if (Object.keys(keep).length) chain.keep = keep;
   }
   if (inputs.firstAnswer) plan.bestFound = true;
@@ -691,7 +693,7 @@ export function chainFromPlan(snapshot: PlanningSnapshot, baseline: PlanEvaluati
     const own = { playerId: step.playerId, games: rows.length, gameDates: rows.map(row => row.date).sort(), points: values.every(value => value !== null) ? values.reduce<number>((sum, value) => sum + value!, 0) : null };
     return { spot, step, actionDate: day(step.at), startDate, endDate: endDate < startDate ? startDate : endDate, dropPlayerId: step.dropPlayerId ?? OPEN_SPOT, ...own, options: [{ ...own, recentPointsPerGame: null, recentGames: null }] };
   });
-  const net = (plan: PlanEvaluation) => ({ usable: plan.legal && plan.budgetVerified, netGames: netStarts(plan, baseline).value, starts: goalieNet(netStarts(plan, baseline)), netPoints: comparablePointsDelta(plan, baseline), partial: partialNet(plan, baseline) });
+  const net = (plan: PlanEvaluation) => ({ usable: plan.legal && plan.budgetVerified, netGames: netStarts(plan, baseline).value, starts: goalieNet(netStarts(plan, baseline)), netPoints: comparablePointsDelta(plan, baseline), partial: partialNet(plan, baseline), ...(totalsComplete(plan, baseline) ? {} : { pointsIncomplete: true as const }) });
   const facts = planFacts(snapshot, baseline, evaluation, steps, points), keep = keepOptions(steps, facts, tried => net(evaluate(tried))), { netGames, netPoints } = net(evaluation);
   return { spots: spots as 1 | 2, legs, steps, evaluation, netGames, ...(goalieNet(netStarts(evaluation, baseline)) ? { starts: netStarts(evaluation, baseline) } : {}), netPoints, addsUsed: adds.length, addsAvailable, facts, ...(totalsComplete(evaluation, baseline) ? {} : { pointsIncomplete: true as const }), ...(Object.keys(keep).length ? { keep } : {}), ...(Object.keys(before).length ? { before } : {}) };
 }

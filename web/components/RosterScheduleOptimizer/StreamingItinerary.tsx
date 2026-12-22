@@ -7,7 +7,7 @@ import type { PlanCheckRequest } from "lib/rosterScheduleOptimizer/planCheck";
 import type { PlanCheck } from "lib/rosterScheduleOptimizer/planning";
 import type { PlanStep, StreamingChain, StreamingLeg } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { StartsNet } from "lib/rosterScheduleOptimizer/planFacts";
-import { START_TOLERANCE } from "lib/rosterScheduleOptimizer/startCounts";
+import { START_TOLERANCE, unknownBetween } from "lib/rosterScheduleOptimizer/startCounts";
 import { partialNetText, startsNet, startsTotal, type PlanGrid, type PlanMove } from "./planGrid";
 import styles from "./StreamingItinerary.module.scss";
 import { plainPlanNote } from "./PlanNotes";
@@ -47,13 +47,13 @@ const startsOf = (chain: StreamingChain) => (chain as StreamingChainDetail).star
 /** The starts one plan has over another, in its parts when goalies are part of either. */
 function startsOver(a: StreamingChain, b: StreamingChain): StartsNet | undefined {
   if (!startsOf(a) && !startsOf(b)) return undefined;
-  const part = (chain: StreamingChain) => startsOf(chain) ?? { skaterGames: chain.netGames, goalieStarts: 0 }, starts = part(a).goalieStarts - part(b).goalieStarts, skaterGames = part(a).skaterGames - part(b).skaterGames;
+  const part = (chain: StreamingChain) => startsOf(chain) ?? { skaterGames: chain.netGames, goalieStarts: 0, unknownPlayerIds: [] as string[] }, starts = part(a).goalieStarts - part(b).goalieStarts, skaterGames = part(a).skaterGames - part(b).skaterGames;
   const goalieStarts = Math.abs(starts) <= START_TOLERANCE ? 0 : starts;
-  return { value: skaterGames + goalieStarts, skaterGames, goalieStarts, unknownPlayerIds: [] };
+  return { value: skaterGames + goalieStarts, skaterGames, goalieStarts, unknownPlayerIds: unknownBetween(part(a).unknownPlayerIds, part(b).unknownPlayerIds) };
 }
 const chainName = (chain: StreamingChain) => `${["one", "two", "three", "four"][chain.spots - 1] ?? chain.spots}-spot plan (${startsNet(chain.netGames, startsOf(chain))})`;
 const goalOf = (chain: StreamingChain): LineupGoal => chain.evaluation.objective === "outcome" ? "points" : "games";
-const losesToHold = (chain: StreamingChain, net: { games: number; points: number | null; incomplete?: boolean } = { games: chain.netGames, points: chain.netPoints, incomplete: (chain as StreamingChainDetail).pointsIncomplete }) => againstHold(goalOf(chain), net.games, net.points, !net.incomplete) === "worse";
+const losesToHold = (chain: StreamingChain, net: { games: number; points: number | null; starts?: StartsNet; incomplete?: boolean } = { games: chain.netGames, points: chain.netPoints, starts: startsOf(chain), incomplete: (chain as StreamingChainDetail).pointsIncomplete }) => againstHold(goalOf(chain), net.starts ?? net.games, net.points, !net.incomplete) === "worse";
 /** Why a plan that loses to holding on the lineup goal can't be used (TJ #308), and the goal it would serve. */
 function lossText(goal: LineupGoal, { games, points, starts }: { games: number; points: number | null; starts?: StartsNet }) {
   const fewerGames = starts ? `has fewer starts (${startsNet(games, starts, "long")})` : `plays ${-games} fewer active game${games === -1 ? "" : "s"}`, fewerPoints = `projects ${number(-(points ?? 0))} fewer points`;
@@ -67,8 +67,8 @@ function pointsTradeoff(option: StreamingChain, suggested: StreamingChain): stri
   const games = suggested.netGames - option.netGames, points = option.netPoints - suggested.netPoints;
   // What the other plan has fewer of is given up; what it has more of is added, never a negative loss.
   const parts = startsOver(suggested, option), side = (sign: 1 | -1) => parts ? { value: 0, skaterGames: Math.max(0, sign * parts.skaterGames), goalieStarts: Math.max(0, sign * parts.goalieStarts), unknownPlayerIds: [] } : undefined;
-  const words = (part: StartsNet) => startsNet(0, part, "long").replaceAll("+", ""), lost = parts ? words(side(1)!) : plural(games, "start"), added = parts && (parts.skaterGames < 0 || parts.goalieStarts < 0) ? ` and adds ${words(side(-1)!)}` : "";
-  return games > START_TOLERANCE && points > 1e-9 ? `gives up ${lost}${added} for ${points < 0.05 ? "slightly more" : `${number(points)} more`} projected points` : null;
+  const words = (part: StartsNet) => startsNet(0, part, "long").replaceAll("+", ""), lost = parts ? words(side(1)!) : plural(games, "start"), added = parts && (parts.skaterGames < 0 || parts.goalieStarts < 0) ? ` and adds ${words(side(-1)!)}` : "", unsure = parts?.unknownPlayerIds.length ? " (a goalie start chance isn't known)" : "";
+  return games > START_TOLERANCE && points > 1e-9 ? `gives up ${lost}${added}${unsure} for ${points < 0.05 ? "slightly more" : `${number(points)} more`} projected points` : null;
 }
 /** Goalie-minimum readout for the shown chain, and what meeting it costs against a chain that misses it (never silent).
  * Credited, confirmed and projected games stay apart, and only credited ones can say the minimum is met (TJ #334). */
@@ -215,7 +215,8 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   };
   const partial = !problem ? partialText(pointsLeague && total.points !== null ? facts?.partial ?? [] : null, total.starts?.unknownPlayerIds) : null;
   const partialMark = partial && <> <em className={styles.partial} title={partial}>partial</em></>;
-  const partialNote = partial && <p className={styles.note}>{partial}.</p>;
+  const uncertain = !problem && Boolean(total.starts?.range) && againstHold(goalOf(chain), total.starts!, total.points, !total.incomplete) === "unknown";
+  const partialNote = <>{uncertain && <p className={styles.note}><b>Uncertain:</b> a goalie&apos;s start chance isn&apos;t known, so holding your roster could be better.</p>}{partial && <p className={styles.note}>{partial}.</p>}</>;
   const spots = [...new Set(chain.legs.map(leg => leg.spot))];
   const describe = (id: string) => `${nameOf(id)}${teamOf(id) ? ` (${teamOf(id)})` : ""}`;
   const update = (patch: Partial<Pick<typeof choice, "chain" | "overrides">>) => { const next = { ...state, ...patch }; setChoice({ ...next, legs: chains[next.chain].legs }); };
@@ -239,7 +240,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
             <strong>{nameOf(drop)} is rostered in {number(lost.ownership)}% of Yahoo leagues. Another team may claim this player after the drop.</strong>
             <span>Now: this plan is {startsNet(total.games, total.starts)}{pointsLeague && `, ${signed(total.points)} proj FPts`}{partialMark} through {weekday(facts!.days.at(-1)!.date)}.</span>
             <span>Later: games after {dateLabel(facts!.days.at(-1)!.date)} are not priced here.</span>
-            {keep ? <span>Keep this player instead: {startsNet(keep.netGames, keep.starts)}{pointsLeague && `, ${signed(keep.netPoints)} proj FPts`}{keepPartial(keep) && <em className={styles.partial} title={keepPartial(keep)!}> partial</em>}. <button type="button" disabled={Boolean(selectDisabled) || losesToHold(chain, { games: keep.netGames, points: keep.netPoints })} onClick={() => onSelect(keep.steps)}>Keep {nameOf(drop)}</button></span>
+            {keep ? <span>Keep this player instead: {startsNet(keep.netGames, keep.starts)}{pointsLeague && `, ${signed(keep.netPoints)} proj FPts`}{keepPartial(keep) && <em className={styles.partial} title={keepPartial(keep)!}> partial</em>}. <button type="button" disabled={Boolean(selectDisabled) || losesToHold(chain, { games: keep.netGames, points: keep.netPoints, starts: keep.starts, incomplete: keep.pointsIncomplete })} onClick={() => onSelect(keep.steps)}>Keep {nameOf(drop)}</button></span>
               : <span>There is no legal version of this plan that keeps this player.</span>}
           </div>;
   const tradeoffs = chains.flatMap((option, index) => { const text = pointsTradeoff(option, chains[0]); return text ? [{ index, text }] : []; });

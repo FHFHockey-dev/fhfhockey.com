@@ -383,6 +383,14 @@ describe("what a swap card says", () => {
     expect(screen.getByRole("article").getAttribute("data-gain")).toBe("false");
     expect((screen.getByRole("button", swap) as HTMLButtonElement).disabled).toBe(false);
   });
+  it("says Uncertain, not a gain, while an unknown goalie chance could make holding better (TJ #434)", () => {
+    const starts = { value: 0.15, skaterGames: 0, goalieStarts: 0.15, confirmedStarts: 0, unknownPlayerIds: ["own"], range: [-2.85, 0.15] as [number, number] };
+    const view = render(<CandidateCard {...props} goal="games" plan={{ ...plan, netAGP: 0.15, netPoints: -14.4, starts }} />);
+    expect(screen.getByText("Uncertain: +0.15 projected goalie starts from known start chances, but a goalie's start chance isn't known, so holding could be better")).toBeTruthy();
+    expect(screen.getByRole("article").getAttribute("data-gain")).toBe("false");
+    view.rerender(<CandidateCard {...props} goal="games" plan={{ ...plan, netAGP: 1.2, netPoints: 2, starts: { ...starts, value: 1.2, goalieStarts: 1.2, range: [1.2, 2.2] } }} />);
+    expect(screen.getByRole("article").getAttribute("data-gain")).toBe("true"); expect(screen.queryByText(/^Uncertain/)).toBeNull();
+  });
   it("calls level points with a missing projection neither a gain nor a loss, whatever the starts (TJ #336)", () => {
     const view = render(<CandidateCard {...props} goal="points" plan={{ ...plan, netAGP: 2, netPoints: 0, pointsIncomplete: true }} />);
     expect(screen.getByText("+2 active games; level on known points, but some projections are missing")).toBeTruthy();

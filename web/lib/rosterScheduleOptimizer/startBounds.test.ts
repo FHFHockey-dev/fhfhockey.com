@@ -1,0 +1,37 @@
+import { expect, it } from "vitest";
+import { goalieStartBounds, type GoalieChoice } from "./startBounds";
+
+/** Checked against a brute force that shares no code with it: every legal lineup of both sides, at every chance on a fine grid. */
+let seed = 434; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }, pick = (n: number) => Math.floor(rnd() * n);
+type Goalie = { id: string; team: string; chance: number | null };
+const STEPS = 10, sets = <T,>(rows: T[], size: number): T[][] => rows.reduce<T[][]>((all, row) => [...all, ...all.filter(set => set.length < size).map(set => [...set, row])], [[]]);
+function brute(plan: Goalie[], hold: Goalie[], slots: number, left: (team: string) => number) {
+  const unknown = [...new Map([...plan, ...hold].filter(row => row.chance === null).map(row => [row.id, row])).values()]; let low = Infinity, high = -Infinity;
+  const best = (rows: Goalie[], at: Map<string, number>) => Math.max(...sets(rows, slots).map(set => set.reduce((sum, row) => sum + (row.chance ?? at.get(row.id)!), 0)));
+  const walk = (index: number, at: Map<string, number>) => {
+    if (index === unknown.length) { const gain = best(plan, at) - best(hold, at); low = Math.min(low, gain); high = Math.max(high, gain); return; }
+    const row = unknown[index], used = unknown.slice(0, index).filter(other => other.team === row.team).reduce((sum, other) => sum + at.get(other.id)!, 0);
+    for (let step = 0; step <= STEPS; step++) { const value = left(row.team) * step / STEPS; if (value + used <= left(row.team) + 1e-9) walk(index + 1, new Map([...at, [row.id, value]])); }
+  };
+  walk(0, new Map()); return [low, high];
+}
+it("matches a brute force over small rosters, slots, teammates and chances", () => {
+  let unknowns = 0, shared = 0;
+  for (let round = 0; round < 1500; round++) {
+    const known = new Map<string, number>(), all: Goalie[] = Array.from({ length: 5 }, (_, index) => { const team = `T${pick(4)}`, chance = rnd() < .45 ? null : Math.min(pick(7) / 10, 1 - (known.get(team) ?? 0)); if (chance !== null) known.set(team, (known.get(team) ?? 0) + chance); return { id: `g${index}`, team, chance }; });
+    const left = (team: string) => Math.max(0, 1 - (known.get(team) ?? 0)), slots = 1 + pick(2), hold = all.slice(0, 1 + pick(3)), plan = [...hold.filter(() => rnd() < .6), ...all.slice(3)];
+    const choice = (rows: Goalie[]): GoalieChoice[] => [{ scope: "day", slots, goalies: rows.map(row => ({ id: row.id, forced: false, games: [{ key: row.id, teamGame: row.team, chance: row.chance, most: left(row.team), active: false }] })) }];
+    const bounds = goalieStartBounds(choice(plan), choice(hold), false); if (![...plan, ...hold].some(row => row.chance === null)) { expect(bounds).toBeNull(); continue; }
+    unknowns++; if (plan.some((row, index) => row.chance === null && plan.slice(0, index).some(other => other.chance === null && other.team === row.team))) shared++;
+    const [low, high] = brute(plan, hold, slots, left);
+    // The grid can only miss the true worst case by one step, never go past it.
+    const text = JSON.stringify({ plan, hold, slots }); expect(bounds![0], text).toBeLessThanOrEqual(low + 1e-6); expect(bounds![1], text).toBeGreaterThanOrEqual(high - 1e-6); expect(low - bounds![0], text).toBeLessThanOrEqual(.1); expect(bounds![1] - high, text).toBeLessThanOrEqual(.1);
+  }
+  expect(unknowns).toBeGreaterThan(800); expect(shared).toBeGreaterThan(50);
+});
+it("keeps a locked goalie in and counts a whole weekly window together", () => {
+  const goalie = (id: string, chances: Array<number | null>, forced = false) => ({ id, forced, games: chances.map((chance, index) => ({ key: `${id}${index}`, teamGame: `${id}${index}`, chance, most: 1, active: forced })) });
+  const hold: GoalieChoice[] = [{ scope: "w", slots: 1, goalies: [goalie("a", [.5, null]), goalie("b", [.6, .6])] }], plan: GoalieChoice[] = [{ scope: "w", slots: 1, goalies: [goalie("b", [.6, .6])] }];
+  expect(goalieStartBounds(plan, hold, false)!.map(value => +value.toFixed(6))).toEqual([-.3, 0]);
+  expect(goalieStartBounds(plan, [{ ...hold[0], goalies: [goalie("a", [.5, null], true), goalie("b", [.6, .6])] }], false)!.map(value => +value.toFixed(6))).toEqual([-.3, .7]);
+});

@@ -120,12 +120,14 @@ function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder
 
   const snapshot = rankingSnapshot(source), slateIds = new Set(slate.map(game => game.id)), onlyHold = { ...intent, steps: [] }, certified = new Map<string, TodayMove | null>();
   /** That day's part of a plan, counted as the evaluator counts the whole. */
-  const startsOn = (plan: PlanEvaluation): Pick<PlanEvaluation, "activeGames"> & WithStartCounts => {
+  const startsOn = (plan: PlanEvaluation): Pick<PlanEvaluation, "activeGames" | "objective"> & WithStartCounts => {
     const rows = plan.assignments.filter(row => slateIds.has(row.gameId)), goalies = rows.filter(row => row.slotId.startsWith("G#")), chances = goalies.map(row => rowStarts(plan, row));
-    return { activeGames: rows.length, starts: { ...withStarts([]).starts, skaterGames: rows.length - goalies.length, goalieStarts: chances.reduce<number>((sum, value) => sum + (value ?? 0), 0),
+    // A weekly lineup is set for the whole window, so one day of it is compared as evaluated.
+    const goalieChoices = (plan as WithStartCounts).goalieChoices?.map(choice => ({ ...choice, goalies: choice.goalies.map(row => ({ ...row, games: row.games.filter(game => slateIds.has(game.key.slice(game.key.indexOf(":", row.id.length) + 1))) })).filter(row => row.games.length || row.forced) }));
+    return { activeGames: rows.length, objective: rules.lineupMode === "weekly" ? "outcome" : plan.objective, ...(goalieChoices ? { goalieChoices } : {}), starts: { ...withStarts([]).starts, skaterGames: rows.length - goalies.length, goalieStarts: chances.reduce<number>((sum, value) => sum + (value ?? 0), 0),
       unknown: goalies.flatMap((row, index) => chances[index] === null ? [`${row.playerId}:${row.gameId}`] : []).sort() } };
   };
-  const gain = (plan: Pick<PlanEvaluation, "activeGames">, base: Pick<PlanEvaluation, "activeGames">) => { const net = netStarts(plan, base); return { games: net.value, ...(goalieNet(net) ? { starts: net } : {}) }; };
+  const gain = (plan: Pick<PlanEvaluation, "activeGames" | "objective">, base: Pick<PlanEvaluation, "activeGames" | "objective">) => { const net = netStarts(plan, base); return { games: net.value, ...(goalieNet(net) ? { starts: net } : {}) }; };
   const missing = (plan: PlanEvaluation) => rules.scoring.mode === "points" && !totalsComplete(plan, hold) ? { pointsIncomplete: true as const } : {};
   const certify = (move: typeof scored[number]): TodayMove | null => {
     const { player, effectiveAt } = pool[move.player], room = rooms[move.drop], key = `${player.id}|${room.dropPlayerId ?? room.reserve?.playerId ?? ""}`;
@@ -143,7 +145,7 @@ function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder
     return certified.get(key)!;
   };
   const ranked = (value: (move: typeof scored[number]) => number, own: (move: TodayMove) => Gain, other: (move: TodayMove) => Gain) => shortlist(value).flatMap(move => Date.now() < deadline ? certify(move) ?? [] : [])
-    .filter(move => againstHold(goal, own(move).games, own(move).points, !own(move).pointsIncomplete) === "better")
+    .filter(move => againstHold(goal, own(move).starts ?? own(move).games, own(move).points, !own(move).pointsIncomplete) === "better")
     .sort((a, b) => compare(goal, own(a), own(b)) || compare(goal, other(a), other(b)) || order(players.get(a.playerId)!, players.get(b.playerId)!));
   result.matchup = ranked(move => move.total, move => move.matchup, move => move.day);
   result.tonight = ranked(move => move.first, move => move.day, move => move.matchup);

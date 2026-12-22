@@ -1,7 +1,7 @@
 import type { RosterPlanningExecution } from "./executionAdapter";
 import { planningDay } from "./planningDates";
 import type { StreamingChain } from "./planningTypes";
-import { START_TOLERANCE, type NetStarts } from "./startCounts";
+import { START_TOLERANCE, unknownBetween, type NetStarts } from "./startCounts";
 
 /** Blueprint B06 (TJ #322): a search stops this long after it was asked for, reads and queueing included. */
 export const PLAN_SEARCH_LIMIT_MS = 15_000;
@@ -14,7 +14,7 @@ export const SEARCH_STOPPED_BEFORE_DATA = "Your schedule and projections are tak
 /** The better plan minus the plan on screen. */
 export type PlanOffer = { games: number; points: number | null; adds: number;
   /** The parts of `games` when goalies are part of either plan (TJ #342). */
-  starts?: Pick<NetStarts, "skaterGames" | "goalieStarts"> };
+  starts?: Pick<NetStarts, "skaterGames" | "goalieStarts" | "unknownPlayerIds"> };
 export type PlanSearch = {
   /** "found": the search ended by itself. "stopped": the time limit ended it. Neither claims every plan was checked. */
   state: "searching" | "found" | "stopped";
@@ -36,9 +36,10 @@ export function planOffer(shown: RosterPlanningExecution, later: RosterPlanningE
   if (!after || movesOf(before) === movesOf(after)) return null;
   // Holding is worth nothing against itself.
   const from: Omit<Suggested, "steps"> = before ?? { netGames: 0, netPoints: 0, addsUsed: 0 }, even = (value: number) => Math.abs(value) <= START_TOLERANCE ? 0 : value;
-  const part = (plan: Omit<Suggested, "steps">) => plan.starts ?? { skaterGames: plan.netGames, goalieStarts: 0 }, goalieStarts = even(part(after).goalieStarts - part(from).goalieStarts), skaterGames = part(after).skaterGames - part(from).skaterGames;
+  const part = (plan: Omit<Suggested, "steps">) => plan.starts ?? { skaterGames: plan.netGames, goalieStarts: 0, unknownPlayerIds: [] as string[] }, goalieStarts = even(part(after).goalieStarts - part(from).goalieStarts), skaterGames = part(after).skaterGames - part(from).skaterGames;
+  const unknownPlayerIds = unknownBetween(part(after).unknownPlayerIds, part(from).unknownPlayerIds);
   const points = from.netPoints == null || after.netPoints == null ? null : after.netPoints - from.netPoints;
   const offer: PlanOffer = { games: skaterGames + goalieStarts, points: points !== null && Math.abs(points) < 1e-9 ? 0 : points, adds: after.addsUsed - from.addsUsed,
-    ...(goalieStarts ? { starts: { skaterGames, goalieStarts } } : {}) };
+    ...(goalieStarts || unknownPlayerIds.length ? { starts: { skaterGames, goalieStarts, unknownPlayerIds } } : {}) };
   return offer.games === 0 && !offer.starts && !offer.points && offer.adds >= 0 ? null : offer;
 }

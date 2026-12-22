@@ -373,3 +373,18 @@ describe("StreamingItinerary keeps the plan the manager is looking at", () => {
     view.rerender(element([first, second, third], { chosen: third.steps, suggestedAsked: 1 })); expect(used()).toBe("three");
   });
 });
+
+describe("StreamingItinerary with an unknown goalie chance (TJ #434)", () => {
+  afterEach(cleanup);
+  const starts = { value: 0.15, skaterGames: 0, goalieStarts: 0.15, confirmedStarts: 0, unknownPlayerIds: ["own"], range: [-2.85, 0.15] };
+  const row = (extra = {}) => ({ spots: 1, legs: [], steps: [], evaluation: { objective: "agp", goalie: { risk: false } }, netGames: 0.15, netPoints: -1, starts, addsUsed: 1, addsAvailable: 2, ...extra });
+  const show = (item: object) => { cleanup(); render(<StreamingItinerary {...props} plan={{ chains: [item], alternatives: [], limitations: [], recommended: 1 } as any} />); };
+  it("calls an unproven plan Uncertain and still lets the manager use it", () => {
+    show(row()); expect(screen.getByText("Uncertain:").closest("p")!.textContent).toBe("Uncertain: a goalie's start chance isn't known, so holding your roster could be better.");
+    expect((screen.getByRole("button", { name: "Use this streaming plan" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("stays quiet for a proven gain, and still blocks a proven loss", () => {
+    show(row({ netGames: 1.2, starts: { ...starts, value: 1.2, goalieStarts: 1.2, range: [1.2, 2.2] } })); expect(screen.queryByText("Uncertain:")).toBeNull();
+    show(row({ netGames: -2, starts: { ...starts, value: -2, goalieStarts: -2, range: [-3, -1] } })); expect((screen.getByRole("button", { name: "Use this streaming plan" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});

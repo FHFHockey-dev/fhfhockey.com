@@ -4,7 +4,7 @@ import { candidateAcquisitionSteps, candidateHorizonPoints, dropAllowed, evaluat
 import { againstHold, comparablePointsDelta, totalsComplete, unknownStartChanges, type LineupGoal } from "./pointsComparison";
 import { dropContribution, droppedOwnership, knownDropOrder, providerListsOut } from "./retention";
 import { expandActiveSlots } from "./slots";
-import { goalieNet, netStarts, startCounts, START_TOLERANCE, type NetStarts } from "./startCounts";
+import { goalieNet, netStarts, provenStarts, startCounts, START_TOLERANCE, type NetStarts } from "./startCounts";
 import { planningDayEnd, planningDayStart } from "./planningDates";
 import type { PlanEvaluation, PlanIntent, PlanningSnapshot, PlanStep } from "./planningTypes";
 
@@ -54,7 +54,9 @@ export type CandidatePlanOptions = { maxCandidates?: number; maxEvaluations?: nu
 
 const number = (value: number | null) => value ?? -Infinity;
 /** Descending by starts, where a difference within the tolerance is a tie. */
-const byStarts = (a: CandidatePlan, b: CandidatePlan) => { const difference = number(b.netAGP) - number(a.netAGP); return Math.abs(difference) <= START_TOLERANCE ? 0 : difference; };
+/** Starts a swap surely gains, so an unknown goalie chance never lifts one (TJ #434). */
+export const provenGames = (plan: Pick<CandidatePlan, "netAGP" | "starts">) => plan.starts ? provenStarts(plan.starts) : plan.netAGP;
+const byStarts = (a: CandidatePlan, b: CandidatePlan) => { const difference = number(provenGames(b)) - number(provenGames(a)); return Math.abs(difference) <= START_TOLERANCE ? 0 : difference; };
 const dropped = (plan: CandidatePlan) => plan.steps.some(step => step.dropPlayerId);
 /** The plan's dropped-player set; "" when it drops nobody. */
 const dropKey = (plan: CandidatePlan) => plan.steps.flatMap(step => step.dropPlayerId ? [step.dropPlayerId] : []).sort().join("|");
@@ -76,8 +78,8 @@ export function compareCandidatePlans(a: CandidatePlan, b: CandidatePlan, sort: 
 }
 /** Whether `a` makes `b` pointless for the same pickup: at least as many starts and points, and more of one. An exact tie
  * prunes only a swap dropping the same players, so the retention order can still choose between drops. A complete swap is
- * never dropped for one with a projection missing (TJ #336). */
-export const supersedesSwap = (a: CandidatePlan, b: CandidatePlan) => !(a.pointsIncomplete && !b.pointsIncomplete) && a.netAGP != null && b.netAGP != null
+ * never dropped for one with a projection missing (TJ #336), and nothing is dropped on an unknown start chance (TJ #434). */
+export const supersedesSwap = (a: CandidatePlan, b: CandidatePlan) => !(a.pointsIncomplete && !b.pointsIncomplete) && !a.starts?.range && !b.starts?.range && a.netAGP != null && b.netAGP != null
   && a.netPoints != null && b.netPoints != null && a.netAGP >= b.netAGP - START_TOLERANCE && a.netPoints >= b.netPoints
   && (a.netAGP > b.netAGP + START_TOLERANCE || a.netPoints > b.netPoints || dropKey(a) === dropKey(b) && compareCandidatePlans(a, b, "points") <= 0);
 /** Exact equivalents: same known net points and games, drop shape and move count (what the comparator ranks before ids).
@@ -102,7 +104,7 @@ const goalOf = (sort: "points" | "schedule"): LineupGoal => sort === "points" ? 
  * plan that loses to holding on the goal represents him only when every plan does (TJ #308). */
 export function candidatePlanForSort(plans: CandidatePlan[], sort: "points" | "schedule", goal: LineupGoal = goalOf(sort)) {
   const ordered = orderCandidatePlans(plans, sort);
-  return ordered.find(plan => againstHold(goal, plan.netAGP, plan.netPoints, !plan.pointsIncomplete) !== "worse") ?? ordered[0];
+  return ordered.find(plan => againstHold(goal, plan.starts ?? plan.netAGP, plan.netPoints, !plan.pointsIncomplete) !== "worse") ?? ordered[0];
 }
 /** The best plan, in this sort order, that drops a different player set than the representative. It is an alternative
  * beside the representative, never a re-ranking; undefined when every evaluated plan drops the same players. */
@@ -339,7 +341,7 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
   const representative = comparisons.map(row => ({ playerId: row.playerId, plan: candidatePlanForSort(row.plans, "points") }));
   const activePoints = representative.map(({ playerId, plan }): [string, number | null] => [playerId, plan?.netPoints ?? null]);
   return { candidates: comparisons, diagnostics, points: activePoints, activePoints, goalieBoost,
-    activeGames: representative.map(({ playerId, plan }): [string, number | null] => [playerId, plan?.netAGP ?? null]),
+    activeGames: representative.map(({ playerId, plan }): [string, number | null] => [playerId, plan ? provenGames(plan) : null]),
     baseline: { objective: baseline.objective, activeGames: baseline.activeGames, starts: startCounts(baseline),
       projectedPoints: snapshot.rules.scoring.mode === "points" && baseline.comparisonEligible ? baseline.projectedValue : null,
       /** Scored stats every points figure here leaves out, because nothing projects them. */
