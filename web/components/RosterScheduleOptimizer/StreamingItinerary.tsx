@@ -41,6 +41,13 @@ function lossText(goal: LineupGoal, { games, points }: { games: number; points: 
   const loss = goal === "points" ? points ? fewerPoints : fewerGames : games ? fewerGames : fewerPoints;
   return { loss, other: goal === "points" ? games > 0 ? "Most starts" : null : (points ?? 0) > 0 ? "Best projected points" : null };
 }
+/** Blueprint D7: under Most starts, what switching from the suggested plan to one with fewer starts and more points gains
+ * and gives up. No threshold: the manager decides. */
+function pointsTradeoff(option: StreamingChain, suggested: StreamingChain): string | null {
+  if (goalOf(suggested) !== "games" || option === suggested || option.netPoints === null || suggested.netPoints === null) return null;
+  const games = suggested.netGames - option.netGames, points = option.netPoints - suggested.netPoints;
+  return games > 0 && points > 1e-9 ? `gives up ${plural(games, "start")} for ${points < 0.05 ? "slightly more" : `${number(points)} more`} projected points` : null;
+}
 /** Goalie-minimum readout for the shown chain, and what meeting it costs against a chain that misses it (never silent). */
 function goalieStatus(minimum: StreamingGoalieMinimum, chain: StreamingChain, chains: StreamingChain[]) {
   const status = `Goalie starts ${number(minimum.baseline)}/${minimum.required} → ${number(chain.evaluation.goalie.projected)}/${minimum.required} with this plan · ${meets(chain) ? "meets the minimum" : minimum.cover ? "misses the minimum" : "misses the minimum (risk accepted)"}`;
@@ -167,12 +174,17 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
     const index = chain.legs.findIndex(leg => leg.spot === spot && leg.startDate <= date && date <= leg.endDate);
     return index < 0 ? null : { leg: chain.legs[index], index };
   };
+  const tradeoffs = chains.flatMap((option, index) => { const text = pointsTradeoff(option, chains[0]); return text ? [{ index, text }] : []; });
+  const sameFirstDrop = (option: StreamingChain) => firstDrops(option).sort().join() === firstDrops(chains[0]).sort().join();
   const unplanned = (date: string) => Boolean((from && date < from) || (through && date > through));
   return section(<>
     {chains.length > 1 && <div className={styles.spots} role="group" aria-label="Stream spots">{chains.map((option, index) =>
       <button key={index} aria-pressed={state.chain === index} onClick={() => update({ chain: index, overrides: {} })}>
         {index >= plan.chains.length ? `Alternative${goalsOf(option) ? ` · ${goalsOf(option)}` : ""} · ${firstDrops(option).length ? `drop ${firstDrops(option).map(nameOf).join(" + ")}` : "no drop"}` : option.spots === 1 ? "One spot" : "Two spots"} · {signed(option.netGames)} AGP{index >= plan.chains.length && winsOf(option).includes("points") ? ` · ${signed(option.netPoints)} FPts` : ""}{plan.goalieMinimum ? ` · ${meets(option) ? "meets" : "misses"} G min` : ""}{index === 0 ? " · suggested" : ""}{losesToHold(option) ? " · loses to holding" : ""}</button>)}</div>}
-    {alternative && <p className={styles.note}>Alternative with a different first drop, not the suggested plan.{bestFor(chain) ? ` Of the other first drops, it is the best for ${bestFor(chain)}.` : ""} Its totals are its own checked plan.</p>}
+    {alternative && <p className={styles.note}>{sameFirstDrop(chain) ? "Alternative with the same first drop and more projected points, not the suggested plan."
+      : `Alternative with a different first drop, not the suggested plan.${bestFor(chain) ? ` Of the other first drops, it is the best for ${bestFor(chain)}.` : ""}`} Its totals are its own checked plan.</p>}
+    {tradeoffs.map(({ index, text }) => <p key={index} className={styles.tradeoff}>{state.chain === index ? <>This plan {text}, compared with the suggested plan.</>
+      : <>More points: another plan {text}. <button type="button" onClick={() => update({ chain: index, overrides: {} })}>See that plan</button></>}</p>)}
     <p className={styles.totals} aria-label="Streaming totals">Adds {noAddLimit ? `${chain.addsUsed} · no add limit` : `${chain.addsUsed}/${chain.addsAvailable}`} · {checking ? "checking totals…" : problem ? "no totals for this mix" : `${signed(total.games)} AGP · ${signed(total.points)} proj FPts${swapped ? " (checked after swaps)" : ""}`}</p>
     {goalie && <p className={styles.totals} aria-label="Goalie minimum">{goalie.status}{swapped ? " (before swaps)" : ""}</p>}
     {loss && coversMinimum && <p className={styles.note}>It covers your goalie minimum, but {loss.loss} than holding your roster.</p>}

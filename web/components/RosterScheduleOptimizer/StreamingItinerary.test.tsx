@@ -233,3 +233,25 @@ describe("StreamingItinerary facts", () => {
     expect(lines()).toContain("Drop drew: facts for drew");
   });
 });
+
+describe("StreamingItinerary higher-points plan (blueprint D7)", () => {
+  afterEach(cleanup);
+  const chain = (id: string, netGames: number, netPoints: number | null, objective = "agp") => { const step = { id, type: "add", playerId: id, dropPlayerId: "drop", at: "2026-11-09T12:00:00Z", effectiveAt: "2026-11-09T12:00:00Z", conditional: false, dependsOn: [] };
+    return { spots: 1, steps: [step], legs: [{ spot: 0, step, actionDate: "2026-11-09", startDate: "2026-11-09", endDate: "2026-11-09", playerId: id, dropPlayerId: "drop", games: 1, gameDates: ["2026-11-09"], points: 3, options: [] }],
+      evaluation: { objective, goalie: { risk: false } }, netGames, netPoints, addsUsed: 1, addsAvailable: 2, wins: ["points"] }; };
+  const show = (first: object, second: object) => { cleanup(); render(<StreamingItinerary {...props} plan={{ chains: [first], alternatives: [second], limitations: [], recommended: 1 } as any} />); };
+  it("says exactly what switching gives up and gains, and opens that plan", () => {
+    show(chain("a", 7, 18), chain("b", 6, 29));
+    expect(screen.getByText(/^More points: another plan gives up 1 start for 11 more projected points\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "See that plan" }));
+    expect(screen.getByText("This plan gives up 1 start for 11 more projected points, compared with the suggested plan.")).toBeTruthy();
+    expect(screen.getByText(/^Alternative with the same first drop and more projected points, not the suggested plan\./)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Use this streaming plan" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("stays quiet for equal starts, fewer points, unknown points and the points goal", () => {
+    for (const [first, second] of [[chain("a", 7, 18), chain("b", 7, 29)], [chain("a", 7, 18), chain("b", 6, 18)], [chain("a", 7, null), chain("b", 6, 29)], [chain("a", 7, 29, "outcome"), chain("b", 6, 30, "outcome")]]) {
+      show(first, second);
+      expect(screen.queryByText(/more projected points/)).toBeNull();
+    }
+  });
+});

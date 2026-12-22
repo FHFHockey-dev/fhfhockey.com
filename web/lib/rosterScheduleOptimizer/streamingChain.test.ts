@@ -986,3 +986,27 @@ describe("adding a widely rostered player and dropping him later", () => {
     expect(chain.steps.some(step => step.dropPlayerId === "phi")).toBe(false);
   });
 });
+
+/** Blueprint D7: under Most starts, a plan with fewer starts and more points is offered beside the suggestion. */
+describe("higher-points plan under Most starts", () => {
+  const specs = (star: number): Spec[] => [{ id: "core", team: "COR", days: [0, 1, 2, 3, 4, 5, 6], perGame: 3, rostered: true }, { id: "drop", team: "DRP", days: [], perGame: 0, rostered: true },
+    { id: "many", team: "MNY", days: [0, 1, 2], perGame: 1 }, { id: "star", team: "STR", days: [1, 2], perGame: star }];
+  const run = (star: number, objective: "agp" | "outcome" = "agp") => planRoster(week(specs(star), { remaining: 1, slots: { C: 2, BN: 0 } }), { ...intent(), protectedPlayerIds: ["core"], objective }).streaming as StreamingPlanWithAlternatives;
+  const nets = (chain: StreamingChain) => [chain.steps[0].playerId, chain.netGames, chain.netPoints];
+  it("keeps the most starts as the suggestion and lists the same drop's higher-points plan", () => {
+    const plan = run(5);
+    expect(plan.chains.map(nets)).toEqual([["many", 3, 3]]);
+    expect(plan.alternatives!.map(nets)).toEqual([["star", 2, 10]]);
+    expect(plan.alternatives![0].evaluation).toMatchObject({ legal: true, budgetVerified: true });
+  });
+  it("has no threshold, and lists nothing without more points", () => {
+    expect(run(1.625).alternatives!.map(nets)).toEqual([["star", 2, 3.25]]);
+    expect(run(1.5).alternatives).toEqual([]);
+    expect(run(1).alternatives).toEqual([]);
+  });
+  it("changes nothing under Best projected points", () => {
+    const plan = run(5, "outcome");
+    expect(plan.chains.map(nets)).toEqual([["star", 2, 10]]);
+    expect(plan.alternatives).toEqual([]);
+  });
+});

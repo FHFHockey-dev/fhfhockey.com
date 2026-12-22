@@ -29,12 +29,14 @@ export function comparablePointsDelta(plan: PlanEvaluation, baseline: PlanEvalua
 export type LineupGoal = "points" | "games";
 export type HoldVerdict = "better" | "same" | "worse" | "unknown";
 /** A plan against holding the roster on the selected goal (TJ #308, 2026-12-21), from its net active games and projected
- * points. The goal's own measure decides; the other only breaks an exact tie. A goal measure that isn't known is
+ * points. The goal's own measure decides; the other only breaks an exact tie, and never makes a tie on starts a gain:
+ * under Most starts, the same starts with more points is still Hold (blueprint D7 follow-up, 2026-12-21). A goal measure that isn't known is
  * "unknown": never zero, a gain or a loss. Every surface reads this one verdict, so a net-losing plan can't be a
  * recommendation on one of them and a loss on another. */
 export function againstHold(goal: LineupGoal, netGames: number | null, netPoints: number | null): HoldVerdict {
   const [primary, tieBreak] = goal === "points" ? [netPoints, netGames] : [netGames, netPoints];
   if (!finite(primary)) return "unknown";
   const decisive = Math.abs(primary) > 1e-9 ? primary : finite(tieBreak) && Math.abs(tieBreak) > 1e-9 ? tieBreak : 0;
+  if (goal === "games" && Math.abs(primary) <= 1e-9 && decisive > 0) return "same";
   return decisive > 0 ? "better" : decisive < 0 ? "worse" : "same";
 }

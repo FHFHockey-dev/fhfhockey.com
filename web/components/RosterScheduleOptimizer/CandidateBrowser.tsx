@@ -131,7 +131,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const [requested, setRequested] = useState<{ snapshotId: string | null; ids: string[] }>({ snapshotId: null, ids: [] });
   const requestedIds = requested.snapshotId === (snapshot?.id ?? null) ? requested.ids : [];
   const compare = (id: string) => setRequested({ snapshotId: snapshot?.id ?? null, ids: [...new Set([...requestedIds, id])] });
-  const { metrics, loading, error, retained, expired, isExpired } = useCandidateMetrics(snapshot, intent, requestedIds, executionOptions);
+  const { metrics, weekPlan, loading, error, retained, expired, isExpired } = useCandidateMetrics(snapshot, intent, requestedIds, executionOptions);
   const actionsExpired = planningExpired || expired;
   const expiredReasonId = expired && !planningExpired ? "rso-candidate-evidence-expired" : selectPlanReasonId;
   const goalieBoost = metrics?.goalieBoost === true;
@@ -217,7 +217,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
     select={select} add={player => { if (!isExpired()) add(player); }}
     selectPlan={selectPlan && (steps => { if (!isExpired()) selectPlan(steps); })}
     canSelectPlan={canSelectPlan && !actionsExpired} selectPlanReasonId={expiredReasonId} actionsExpired={actionsExpired || readOnly} manual={manual && !readOnly} markAvailable={markAvailable} compare={compare}
-    projection={projection} injuredWeek={injuredWeekOf?.(player.id)} pointsPartial={pointsPartial} emphasis={sort === "schedule" ? "games" : "points"} goal={goal} />
+    projection={projection} injuredWeek={injuredWeekOf?.(player.id)} pointsPartial={pointsPartial} emphasis={sort === "schedule" ? "games" : "points"} goal={goal} weekPlan={weekPlan} />
     {alternative && plan && (alternativeShown(plan, alternative, categories) && !alternativeLoses(alternative) ? alternativeLine(player.name, alternative)
       : <details className={cardStyles.otherDrop}><summary>Other drop</summary>{alternativeLine(player.name, alternative)}</details>)}</Fragment>;
   // A goalie minimum at risk lists goalie options that add expected starts first.

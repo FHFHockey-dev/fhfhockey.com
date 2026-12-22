@@ -48,20 +48,28 @@ function lossFor(goal: LineupGoal, agp: number, pts: number | null): string {
   return agp === 0 ? `No gain: same active games as holding, ${fewerPoints(-points)}`
     : `No gain: ${fewerGames(-agp)} than holding${points > 0 ? ` (${signed(points)} projected points)` : ""}`;
 }
+/** When the swap's own add takes effect, in league time; only for a league whose add timing is known (TJ #309). */
+function effectiveText(plan: CandidatePlan, player: PlanningPlayer, snapshot: PlanningSnapshot | null): string | null {
+  const add = plan.steps.find(step => step.type === "add" && step.playerId === player.id), timing = snapshot?.rules?.acquisitionTiming;
+  if (!add || !snapshot || !timing || !Number.isFinite(Date.parse(add.effectiveAt))) return null;
+  if (timing === "unknown") return "When this add takes effect isn't confirmed";
+  const when = new Date(add.effectiveAt).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit", timeZone: snapshot.context.timeZone });
+  return player.availability === "waivers" ? `Effective ${when} if the claim goes through` : `Effective ${when}`;
+}
 /** One plain-language reason built only from the compared numbers. */
 function reasonFor(plan: CandidatePlan, categories: boolean, drops: number, goal: LineupGoal, verdict: HoldVerdict): string {
   const agp = plan.netAGP, pts = categories ? null : plan.netPoints;
   if (verdict === "worse") return lossFor(goal, agp ?? 0, pts);
   if (agp === null) return pts !== null && pts > 0 ? `${signed(pts)} projected points` : "Not enough projection data yet";
   if (agp <= 0 && (pts === null || pts <= 0)) return "No gain this week";
-  if (agp === 0 && pts !== null && pts > 0) return "Same games, more points";
+  if (agp === 0 && pts !== null && pts > 0) return goal === "games" ? `Same starts, ${signed(pts)} pts` : "Same games, more points";
   const parts = [games(agp)];
   if (pts !== null) parts.push(`${signed(pts)} projected points`);
   return drops === 0 && agp > 0 && pts === null ? `Fills empty days · ${parts[0]}` : parts.join(", ");
 }
 
 export default function CandidateCard({ player, rank, plan, comparison, diagnostic, evaluationState = "completed", snapshot, categories, excluded,
-  select, add, selectPlan, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false, emphasis = "points", goal = emphasis,
+  select, add, selectPlan, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false, emphasis = "points", goal = emphasis, weekPlan,
   nameOf = id => (players ?? snapshot?.players)?.find(row => row.id === id)?.name ?? id }: {
   player: PlanningPlayer; rank: number | null; calendar?: CanonicalSchedule; upcomingGames?: number | null; plan?: CandidatePlan; comparison?: CandidateComparison;
   snapshot: PlanningSnapshot | null; categories: boolean; excluded: boolean;
@@ -75,6 +83,8 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   emphasis?: "points" | "games";
   /** The lineup goal a swap is judged on against holding (TJ #308); the list's sort never changes it. */
   goal?: LineupGoal;
+  /** The suggested week plan's moves: a card says when that plan does or doesn't use the player. */
+  weekPlan?: PlanStep[];
   /** Player pool used to describe dropped players; falls back to the snapshot. */
   players?: PlanningPlayer[];
   /** His week when the provider lists him Out: shown greyed, never counted. */
@@ -101,9 +111,13 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   // Same starts as holding: a verified category swap is the manager's tradeoff only if some category improves.
   const categoryChoice = plan?.categoryComparisonVerified === true && verdict !== "worse" && (gain || !plan.categoryBreakdown
     || plan.categoryBreakdown.some(row => row.delta === null || row.delta * (row.direction === "higher" ? 1 : -1) > 0));
+  // Under Most starts, the same starts with more points is listed, not recommended; the manager may still pick it.
+  const sameStarts = plan && verdict === "same" && judged === "games" && plan.netPoints !== null && plan.netPoints > 1e-9;
+  const inWeekPlan = plan && weekPlan?.length ? weekPlan.some(step => step.type === "add" && step.playerId === player.id) : null;
+  const effective = plan && injuryDisplay(player) !== "out" ? effectiveText(plan, player, snapshot) : null;
   // An Out player's swap is never the recommendation, in points or categories (TJ, 2026-11-16).
   const selectionAvailable = plan && injuryDisplay(player) !== "out" && plan.netAGP !== null && (categories ? categoryChoice
-    : gain && (plan.dropped.length === 0 || plan.netPoints !== null) || unknownAdd) && plan.budgetVerified !== false;
+    : (gain || sameStarts) && (plan.dropped.length === 0 || plan.netPoints !== null) || unknownAdd) && plan.budgetVerified !== false;
   // F-24: ranked under an unknown add allowance; the swap is shown but can't be used until the league's adds are set.
   const allowanceReasonId = canSelectPlan && plan?.budgetVerified === false ? `rso-allowance-${player.id}` : undefined;
   const lossReasonId = verdict === "worse" && injury !== "out" ? `rso-no-gain-${player.id}` : undefined;
@@ -125,9 +139,10 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   // for any other plan, the projection when there is no plan. The others stay for screen readers and show in the detail.
   // With no plan, "By more starts" (always, in a category league) shows the upcoming-games count that orders those cards (TJ 2026-12-19).
   const startsKnown = !plan && upcomingGames != null;
-  const shown = plan ? (emphasis === "points" && !categories && plan.netPoints !== null ? "points" : "games")
+  // Blueprint D4 replaces that for a plan: both nets show, the lineup goal's larger.
+  const shown = plan ? judged
     : (emphasis === "games" || categories) && startsKnown ? "starts" : "projection";
-  const number = (label: string, value: number | null | undefined, partial = false) => <span data-metric={label === "Net AGP" ? "games" : "points"} data-shown={shown === (label === "Net AGP" ? "games" : "points") || undefined}>
+  const number = (label: string, value: number | null | undefined, partial = false) => <span data-metric={label === "Net AGP" ? "games" : "points"} data-shown data-lead={shown === (label === "Net AGP" ? "games" : "points") || undefined}>
     <strong data-unknown={value == null || undefined} data-sign={value == null ? undefined : value > 0 ? "positive" : value < 0 ? "negative" : "zero"}
       title={value == null ? "Not enough projection data yet" : partial ? "Counted on projected players only; some of your roster's games have no projection" : undefined}>{value == null ? "unknown" : signed(value)}</strong>
     <small>{label.startsWith("Net ") ? <><span className={styles.srOnly}>Net </span>{label.slice(4)}</> : label}{partial && value != null && <em className={styles.partial}> partial</em>}</small>
@@ -166,14 +181,14 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
         {(projection?.total != null || conditionalPoints.length > 0 || plan || startsKnown) && <div className={styles.metricLine} data-emphasis={emphasis}>
         {/* Visual only: screen readers get the "N upcoming games" line below. */}
         {startsKnown && <div className={styles.metrics} aria-hidden="true">
-          <span data-metric="starts" data-shown={shown === "starts" || undefined}><strong>{upcomingGames}</strong><small>{player.playerClass === "goalie" ? "Games" : "Starts"}</small></span>
+          <span data-metric="starts" data-shown={shown === "starts" || undefined} data-lead={shown === "starts" || undefined}><strong>{upcomingGames}</strong><small>{player.playerClass === "goalie" ? "Games" : "Starts"}</small></span>
         </div>}
         {/* An unknown projection shows nothing rather than "FP —" (TJ 2026-12-19). */}
         {projection && (projection.total !== null || conditionalPoints.length > 0) && <div className={styles.metrics} aria-label="Projected fantasy points for the range">
-          {projection.total !== null && <span data-metric="projection" data-shown={shown === "projection" || undefined}><strong>{projection.total.toFixed(1)}</strong><small><span className={styles.srOnly}>Projected </span>FP</small>
+          {projection.total !== null && <span data-metric="projection" data-shown={shown === "projection" || undefined} data-lead={shown === "projection" || undefined}><strong>{projection.total.toFixed(1)}</strong><small><span className={styles.srOnly}>Projected </span>FP</small>
             {projection.knownGames > 0 && projection.knownGames < projection.games.length && <small>{projection.knownGames}/{projection.games.length} games</small>}
           </span>}
-          {conditionalPoints.length > 0 && <span data-metric="projection" data-shown={(shown === "projection" && projection.total === null) || undefined}><strong>{conditionalPoints.reduce((sum, value) => sum + value, 0).toFixed(1)}</strong>
+          {conditionalPoints.length > 0 && <span data-metric="projection" data-shown={(shown === "projection" && projection.total === null) || undefined} data-lead={(shown === "projection" && projection.total === null) || undefined}><strong>{conditionalPoints.reduce((sum, value) => sum + value, 0).toFixed(1)}</strong>
             <small>FP if {player.playerClass === "goalie" ? "starting" : "dressed"}</small><small>{conditionalPoints.length}/{projection.games.length} games</small>
           </span>}
         </div>}
@@ -241,6 +256,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
           {injury === "out" ? <p className={styles.reason} data-injury="out">{injuredWeek?.points != null && <s className={styles.excludedPoints}>{injuredWeek.points.toFixed(1)}</s>}
             {injuredText}</p>
             : plan && <p id={lossReasonId} className={styles.reason}>{reasonFor(plan, categories, drops.length, judged, verdict)}</p>}
+          {effective && <p className={styles.reason}>{effective}{inWeekPlan === null ? "" : inWeekPlan ? " · in the suggested week plan" : " · not in the suggested week plan"}</p>}
           {tieNote && <p className={styles.reason}>{OWNERSHIP_TIE_NOTE}</p>}
           {categories && plan?.categoryBreakdown && <p className={styles.reason} aria-label="Category changes for the whole swap">
             {plan.categoryBreakdown.map((row, index) => <span key={row.key}>{index ? " · " : ""}<span>{categoryChange(row)}</span></span>)}

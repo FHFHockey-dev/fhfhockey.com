@@ -111,17 +111,23 @@ describe("complete acquisition card presentation", () => {
     expect(screen.getByText("BOS · C")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Use this swap: add Available Wing, drop Rostered Center" })).toBeTruthy();
   });
-  it("shows only the metric that ranks the card: Net AGP for starts, Net Pts for points, the projection with no plan (TJ 2026-12-06)", () => {
+  it("shows both nets on a swap, the goal's larger (blueprint D4), and with no plan only the metric that ranks it (TJ 2026-12-06)", () => {
     const shown = (view: ReturnType<typeof render>) => Array.from(view.container.querySelectorAll("[data-shown]")).map(node => node.getAttribute("data-metric"));
+    const lead = (view: ReturnType<typeof render>) => Array.from(view.container.querySelectorAll("[data-lead]")).map(node => node.getAttribute("data-metric"));
     const projection = { total: 6.5, knownGames: 0, games: [] };
     const view = render(<CandidateCard {...props} projection={projection} emphasis="games" />);
     expect(screen.getByLabelText("Net plan comparison").parentElement!.getAttribute("data-emphasis")).toBe("games");
-    expect(shown(view)).toEqual(["games"]);
+    expect(shown(view)).toEqual(["points", "games"]);
+    expect(lead(view)).toEqual(["games"]);
     view.rerender(<CandidateCard {...props} projection={projection} emphasis="points" />);
-    expect(shown(view)).toEqual(["points"]);
-    // Unknown Net Pts never stands alone: the card falls back to Net AGP, which ranks it.
+    expect(lead(view)).toEqual(["points"]);
+    // The list's sort is not the goal.
+    view.rerender(<CandidateCard {...props} projection={projection} emphasis="points" goal="games" />);
+    expect(lead(view)).toEqual(["games"]);
+    // Unknown Net Pts is labelled, beside a known Net AGP.
     view.rerender(<CandidateCard {...props} projection={projection} emphasis="points" plan={{ ...plan, netPoints: null }} />);
-    expect(shown(view)).toEqual(["games"]);
+    expect(shown(view)).toEqual(["points", "games"]);
+    expect(screen.getByLabelText("Net plan comparison").textContent).toBe("unknownNet Pts+1Net AGP");
     view.rerender(<CandidateCard {...props} projection={projection} emphasis="games" plan={undefined} />);
     expect(shown(view)).toEqual(["projection"]);
     // With no plan, "By more starts" shows the upcoming-games count when it is known (TJ 2026-12-19); points keeps FP.
@@ -135,7 +141,6 @@ describe("complete acquisition card presentation", () => {
     // A category league is always ordered by starts, whatever the (hidden) sort says.
     view.rerender(<CandidateCard {...props} projection={projection} emphasis="points" categories plan={undefined} upcomingGames={1} />);
     expect(shown(view)).toEqual(["starts"]);
-    // The hidden metrics stay in the card for screen readers.
     view.rerender(<CandidateCard {...props} projection={projection} emphasis="games" />);
     expect(screen.getByLabelText("Net plan comparison").textContent).toBe("+4Net Pts+1Net AGP");
   });
@@ -365,5 +370,36 @@ describe("swaps against holding the roster", () => {
     expect(category({ netAGP: 0, categoryBreakdown: [row(0), row(0.2, "lower")] })).toBe(false);
     expect(category({ netAGP: 0, categoryBreakdown: [row(0), row(-0.2, "lower")] })).toBe(true);
     expect(category({ netAGP: 1, categoryBreakdown: [row(0.2, "lower")] })).toBe(true);
+  });
+});
+
+/** RSO slice 7 and the Most starts tie rule (TJ, 2026-12-21). */
+describe("what a swap card says", () => {
+  const snapshot = (acquisitionTiming: string) => ({ context: { timeZone: "America/New_York" }, rules: { acquisitionTiming, scoring: { mode: "points" } }, players: [], games: [], evidence: {} }) as any;
+  const at = (effectiveAt: string) => ({ ...plan, steps: [{ ...plan.steps[0], effectiveAt }] });
+  it("lists the same starts with more points without calling it a gain", () => {
+    render(<CandidateCard {...props} goal="games" plan={{ ...plan, netAGP: 0, netPoints: 5 }} />);
+    expect(screen.getByText("Same starts, +5 pts")).toBeTruthy();
+    expect(screen.getByRole("article").getAttribute("data-gain")).toBe("false");
+    expect((screen.getByRole("button", swap) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("says when the add takes effect in league time, only when the league's timing is known", () => {
+    const free = { ...player, availability: "free_agent" as const };
+    const view = render(<CandidateCard {...props} player={free} plan={at("2026-10-26T22:59:00Z")} snapshot={snapshot("same_day")} />);
+    expect(screen.getByText("Effective Mon 6:59 PM")).toBeTruthy();
+    view.rerender(<CandidateCard {...props} plan={at("2026-10-27T07:00:00Z")} snapshot={snapshot("same_day")} />);
+    expect(screen.getByText("Effective Tue 3:00 AM if the claim goes through")).toBeTruthy();
+    view.rerender(<CandidateCard {...props} player={free} plan={at("2026-10-26T22:59:00Z")} snapshot={snapshot("unknown")} />);
+    expect(screen.queryByText(/^Effective/)).toBeNull();
+    expect(screen.getByText("When this add takes effect isn't confirmed")).toBeTruthy();
+  });
+  it("says whether the suggested week plan uses the player", () => {
+    const step = (playerId: string) => ({ ...plan.steps[0], playerId });
+    const view = render(<CandidateCard {...props} snapshot={snapshot("same_day")} weekPlan={[step("other")]} />);
+    expect(screen.getByText(/ · not in the suggested week plan$/)).toBeTruthy();
+    view.rerender(<CandidateCard {...props} snapshot={snapshot("same_day")} weekPlan={[step("other"), step("add")]} />);
+    expect(screen.getByText(/ · in the suggested week plan$/)).toBeTruthy();
+    view.rerender(<CandidateCard {...props} snapshot={snapshot("same_day")} weekPlan={[]} />);
+    expect(screen.queryByText(/week plan/)).toBeNull();
   });
 });

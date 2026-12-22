@@ -208,7 +208,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   /** Ranking value of one player-game: the admitted projection alone (decisions 2, 48); null when unknown. */
   const blended = (player: PlanningPlayer, gameId: string) => inputs.points(player.id, gameId);
   const pointsFirst = baseline.objective === "outcome";
-  const rank = rankOptions(pointsFirst);
+  const ranks = { games: rankOptions(false), points: rankOptions(true) };
   if (targeted && baseline.goalie.risk && !need) plan.limitations.push("Goalie start progress is unknown, so streaming chains can't target the goalie minimum.");
   const forecasts = new Map(snapshot.forecasts.filter(row => !row.expiresAt || time(row.expiresAt) > time(asOf)).map(row => [`${row.playerId}:${row.gameId}`, row]));
   /** Expected start for a goalie's game (proposals only; the evaluator certifies). */
@@ -227,7 +227,8 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   let work = 0;
   /** Best chain for one spot that starts by dropping `drop` (nobody when null: an open roster place), on top of
    * `context` (another spot's streamers). With a goalie `goal`, each window also offers its best goalie by expected starts, and starts up to `goal` outrank games. */
-  const runSpot = (context: Context, drop: PlanningPlayer | null, adds: number, used: ReadonlySet<string>, goal = 0): SpotPlan | null => {
+  const runSpot = (context: Context, drop: PlanningPlayer | null, adds: number, used: ReadonlySet<string>, goal = 0, byPoints = pointsFirst): SpotPlan | null => {
+    const rank = byPoints ? ranks.points : ranks.games;
     const without: Context = drop ? { removedFrom: new Map([...context.removedFrom, [drop.id, 0]]), extras: context.extras } : context;
     const gain = new Map<string, number[]>();
     const gainFor = (value: Elig) => {
@@ -281,7 +282,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     const optionFor = (window: Window | undefined, ruledOut: RuledOut[]) => window?.ranked.find(option => (window.end === n || droppable(option.player))
       && !ruledOut.some(rule => rule.playerId === option.playerId && rule.from <= window.start && window.start < rule.until));
     type Path = { start: number; value: Value; legs: Window[]; kinds: number[] };
-    const positive = (value: Value) => value.games > 0 || goal > 0 && value.starts > 1e-9 || pointsFirst && value.known && value.points > 1e-9;
+    const positive = (value: Value) => value.games > 0 || goal > 0 && value.starts > 1e-9 || byPoints && value.known && value.points > 1e-9;
     /** The best path of legs, each valued by its window's best option on its own. */
     const solve = (ruledOut: RuledOut[]): Path | null => {
       // best[start][used]: the most from a leg effective on dates[start] onward, `used` adds already spent.
@@ -294,7 +295,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
           const rest = end === n ? ZERO : spent + 1 < adds && timing[end] ? best[end][spent + 1]?.value ?? null : null;
           if (!rest) continue;
           const total = plus(valueOf(option), rest);
-          if (!best[start][spent] || better(total, best[start][spent]!.value, goal, pointsFirst)) best[start][spent] = { value: total, end, table };
+          if (!best[start][spent] || better(total, best[start][spent]!.value, goal, byPoints)) best[start][spent] = { value: total, end, table };
         }
       }
       let chosen: { start: number; value: Value } | null = null;
@@ -306,7 +307,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
         const value: Value = { games: entry.value.games - lost, adds: entry.value.adds, known: entry.value.known && lostPoints.every(item => item !== null),
           points: entry.value.points - lostPoints.reduce<number>((sum, item) => sum + (item ?? 0), 0),
           starts: entry.value.starts - lossStarts.slice(start).reduce((sum, item) => sum + item, 0) };
-        if (!chosen || better(value, chosen.value, goal, pointsFirst)) chosen = { start, value };
+        if (!chosen || better(value, chosen.value, goal, byPoints)) chosen = { start, value };
       }
       if (!chosen || !positive(chosen.value)) return null;
       const legs: Window[] = [], kinds: number[] = [];
@@ -325,7 +326,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     const open: RuledOut[][] = [[]];
     for (let solved = 0; open.length && solved < REPEAT_SEARCHES && (!solved || Date.now() < deadline); solved++) {
       const ruledOut = open.shift()!, path = solve(ruledOut);
-      if (!path || found && !better(path.value, found.value, goal, pointsFirst)) continue;
+      if (!path || found && !better(path.value, found.value, goal, byPoints)) continue;
       const wanted = path.legs.map(window => optionFor(window, ruledOut)!), taken = new Set<string>();
       const again = wanted.findIndex((option, index) => wanted.findIndex(other => other.playerId === option.playerId) < index);
       // Next-ranked stand-ins keep the path usable; it is then valued by who actually plays.
@@ -338,7 +339,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
         const change = (key: "games" | "points" | "starts") => picks.reduce((sum, pick, index) => sum + valueOf(pick)[key] - valueOf(wanted[index])[key], 0);
         const value = again < 0 ? path.value : { ...path.value, games: path.value.games + change("games"), points: path.value.points + change("points"),
           starts: path.value.starts + change("starts"), known: path.value.known && picks.every(pick => pick.score !== null) };
-        if (positive(value) && (!found || better(value, found.value, goal, pointsFirst))) found = { ...path, value, picks };
+        if (positive(value) && (!found || better(value, found.value, goal, byPoints))) found = { ...path, value, picks };
       }
       if (again >= 0) {
         const playerId = wanted[again].playerId, split = path.legs[again].start;
@@ -480,15 +481,15 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     .sort((a, b) => a.value && b.value ? (better(a.value, b.value, need, pointsFirst) ? -1 : better(b.value, a.value, need, pointsFirst) ? 1 : a.order - b.order)
       : a.value ? -1 : b.value ? 1 : a.order - b.order)
     .slice(0, PAIR_DROPS).map(item => item.drop);
-  const bestSplit = (orders: Array<[PlanningPlayer | null, PlanningPlayer | null]>, goal: number): SpotPlan[] | null => {
+  const bestSplit = (orders: Array<[PlanningPlayer | null, PlanningPlayer | null]>, goal: number, byPoints = pointsFirst): SpotPlan[] | null => {
     let bestPair: { spots: SpotPlan[]; value: Value } | null = null;
     for (const [a, b] of orders) for (let split = 1; split < budget; split++) {
-      const spotA = runSpot(empty, a, split, new Set(), goal);
+      const spotA = runSpot(empty, a, split, new Set(), goal, byPoints);
       if (!spotA) continue;
-      const spotB = runSpot(contextWith(empty, spotA), b, budget - split, new Set(spotA.chosen.map(option => option.playerId)), Math.max(0, goal - spotA.value.starts));
+      const spotB = runSpot(contextWith(empty, spotA), b, budget - split, new Set(spotA.chosen.map(option => option.playerId)), Math.max(0, goal - spotA.value.starts), byPoints);
       if (!spotB) continue;
       const value = plus(spotA.value, spotB.value);
-      if (!bestPair || better(value, bestPair.value, goal, pointsFirst)) bestPair = { spots: [spotA, spotB], value };
+      if (!bestPair || better(value, bestPair.value, goal, byPoints)) bestPair = { spots: [spotA, spotB], value };
     }
     return bestPair?.spots ?? null;
   };
@@ -535,6 +536,19 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   plan.alternatives = kept.map(chain => ({ ...chain, wins: chain === otherBest ? [goal, otherGoal] : [goal] }));
   if (otherBest && !kept.some(chain => initialDrops(chain) === initialDrops(otherBest))) plan.alternatives.push({ ...otherBest, wins: [otherGoal] });
   plan.alternativesTruncated = ranked.length - plan.alternatives.length;
+  // Blueprint D7: under Most starts, a plan with fewer starts and more points stands beside the recommendation. The search
+  // above ranks by starts, so the recommended plan's own drops are searched once more by points; nothing else is.
+  const lead = plan.chains[0];
+  if (!pointsFirst && !categoryLeague && lead?.netPoints != null && Date.now() < deadline) {
+    const firstLegs = lead.legs.filter(leg => !leg.step.dependsOn.length), ids = firstLegs.map(leg => leg.dropPlayerId);
+    const dropped = ids.map(id => id === OPEN_SPOT ? null : players.get(id)!), spent = work;
+    const single = dropped.length === 1 ? runSpot(empty, dropped[0], budget, new Set(), 0, true) : null;
+    const spots = dropped.length === 1 ? single && [single] : bestSplit([[dropped[0], dropped[1]], ...(dropped[0] === dropped[1] ? [] : [[dropped[1], dropped[0]] as [PlanningPlayer | null, PlanningPlayer | null]])], 0, true);
+    work = spent;
+    const chain = spots && certify(spots);
+    if (chain && chain.netPoints !== null && chain.netPoints > lead.netPoints + 1e-9 && chain.netGames < lead.netGames)
+      plan.alternatives.unshift({ ...chain, wins: ["points"] });
+  }
   // Only the offered chains get the keep-him comparison, so it costs an evaluation per warned drop at most.
   for (const chain of [...plan.chains, ...plan.alternatives] as Array<StreamingChain & StreamingChainDetail>) {
     const keep = keepOptions(chain.steps, chain.facts!, steps => { const evaluation = inputs.evaluate(steps);

@@ -151,11 +151,11 @@
 .metricLine .metrics small:first-of-type { order: -1; color: s.$ink-muted; font-size: s.$text-xs; }
 .metricLine .metrics strong { font-size: s.$text-md; line-height: 1.3; }
 .metricLine .metrics strong[data-unknown] { font-size: s.$text-sm; }
-// One metric shows (TJ 2026-12-06): the one that ranks the card, larger, its label in ink. The others leave the layout
-// but stay for screen readers (the player detail shows all three); a group with nothing shown takes no gap either.
+// A swap shows both nets, the lineup goal's larger (blueprint D4, 2026-12-21); a card without one shows only the metric
+// that ranks it (TJ 2026-12-06), its label in ink. The others leave the layout but stay for screen readers (the player detail shows all three); a group with nothing shown takes no gap either.
 .metricLine .metrics > span:not([data-shown]), .metricLine .metrics:not(:has([data-shown])) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.metricLine [data-shown] strong:not([data-unknown]) { font-size: s.$text-xl; line-height: 1.1; }
-.metricLine [data-shown] small:first-of-type { color: s.$ink; }
+.metricLine [data-lead] strong:not([data-unknown]) { font-size: s.$text-xl; line-height: 1.1; }
+.metricLine [data-lead] small:first-of-type { color: s.$ink; }
 // Schedule cells (TJ 2026-12-06): only game days get the box, their weekday in ink, as on the team schedules below the
 // panels; an off day is its muted weekday on the card itself, so the games read at a glance.
 .schedule > span { padding-block: v.$space-xxs; }

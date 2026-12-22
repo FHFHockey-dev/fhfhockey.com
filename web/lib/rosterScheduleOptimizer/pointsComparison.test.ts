@@ -27,7 +27,7 @@ describe("againstHold", () => {
   it.each([
     ["points", 2, -7, "worse"], ["games", 2, -7, "better"], ["points", -1, 5, "better"], ["games", -1, 5, "worse"],
     // The other measure only breaks an exact tie on the goal.
-    ["points", 1, 0, "better"], ["points", -1, 0, "worse"], ["games", 0, 3, "better"], ["games", 0, -3, "worse"], ["points", 0, 0, "same"], ["games", 0, 0, "same"],
+    ["points", 1, 0, "better"], ["points", -1, 0, "worse"], ["games", 0, 3, "same"], ["games", 0, -3, "worse"], ["points", 0, 0, "same"], ["games", 0, 0, "same"],
     ["points", 0, 1e-12, "same"],
     // Unknown is never zero, a gain or a loss.
     ["points", 2, null, "unknown"], ["points", -2, null, "unknown"], ["games", null, 5, "unknown"], ["games", 0, null, "same"], ["points", null, 0, "same"], ["games", 1, null, "better"],
