@@ -48,7 +48,8 @@ def exercise(socket):
             create policy other_storage on storage.objects for all using(true) with check(true);""")
         for name in ["20261116000000_blsh_native_capture_v6.sql","20261118131414_blsh_request_context_custody.sql","20261118155445_blsh_official_pilot.sql",
                      "20261120143000_blsh_official_pilot_redate_20261121.sql"]:
-            sql(own,(context.MIGRATIONS/name).read_text())
+            path=context.MIGRATIONS/name
+            sql(own,(path if path.exists() else context.MIGRATIONS.parent/"migration-archive/retired-20261222"/name).read_text())
         def storage(path,size,bucket):
             sql(own,"insert into storage.objects values(%s,%s,jsonb_build_object('size',%s))",(bucket,path,size))
         def native(day,count=20,commit=GIT):
