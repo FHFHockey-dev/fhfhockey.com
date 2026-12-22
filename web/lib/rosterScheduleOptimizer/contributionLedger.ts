@@ -3,6 +3,7 @@ import { planningDay, undatedGameCutoff, zonedMidnight } from "./planningDates";
 import { playerAssignedPoints } from "./planning";
 import { buildTimeline } from "./planningTimeline";
 import { expandActiveSlots } from "./slots";
+import { rowStarts } from "./startCounts";
 import type { BenchDecision, PlanEvaluation, PlanIntent, PlanningSnapshot } from "./planningTypes";
 
 export type ContributionDay = {
@@ -16,10 +17,17 @@ export type PlayerContribution = {
   playerId: string;
   scheduledGames: number | null; knownScheduledGames: number;
   activeGames: number | null; knownActiveGames: number;
+  /** Goalies: his start chances summed over the games he is lined up for (TJ #342). `known` leaves out a game with no
+   * known chance, and `value` is then null. Absent for skaters, whose starts are `activeGames`. */
+  projectedStarts?: { value: number | null; known: number };
   benchGames: number | null; knownBenchGames: number;
   projectedPoints: number | null;
   days: ContributionDay[];
 };
+
+/** What a player adds in starts: active games for a skater, projected starts for a goalie; null when not known. */
+export const startsLeft = (row: Pick<PlayerContribution, "activeGames" | "projectedStarts">): number | null =>
+  row.activeGames !== null && row.projectedStarts ? row.projectedStarts.value : row.activeGames;
 
 /** Readback of an existing plan, never a second optimizer or a drop recommendation. */
 export function contributionLedger(snapshot: PlanningSnapshot | null, evaluation: PlanEvaluation | null,
@@ -48,7 +56,7 @@ export function contributionLedger(snapshot: PlanningSnapshot | null, evaluation
     const coverageKnown = Boolean(player?.teamAbbreviation && snapshot.evidence.schedule?.completeness === "complete");
     let gpComplete = coverageKnown && (Boolean(evaluation) || !intent.steps.length);
     const days: ContributionDay[] = [];
-    let gp = 0, agp = 0, bench = 0;
+    let gp = 0, agp = 0, bench = 0, starts = 0, startsKnown = true;
     for (const date of dates) {
       const matches = player?.teamAbbreviation ? games.filter(game => game.date === date && game.teamAbbreviation === player.teamAbbreviation) : [];
       if (!matches.length) {
@@ -79,7 +87,10 @@ export function contributionLedger(snapshot: PlanningSnapshot | null, evaluation
         const slot = slots.find(row => row.id === assignment?.slotId);
         if (assignment && rows.length === 1 && slot && canEligibilityOccupySlot(normalizeEligibility(player.eligiblePositions), slot.type)
           && !assignments.some(row => row.date === date && row.slotId === assignment.slotId && row.playerId !== playerId)) {
-          day.state = "active"; day.slotId = assignment.slotId; agp++; continue;
+          day.state = "active"; day.slotId = assignment.slotId; agp++;
+          const chance = rowStarts(evaluation!, assignment);
+          if (chance === null) startsKnown = false; else starts += chance;
+          continue;
         }
         if (rows.length) continue;
         const receipt = evaluation?.recommendation?.exclusions?.find(row => row.date === date && row.gameId === game.id && row.playerId === playerId);
@@ -95,7 +106,8 @@ export function contributionLedger(snapshot: PlanningSnapshot | null, evaluation
     }
     const complete = gpComplete && legal && player?.eligibilityVerified === true && !days.some(day => day.state === "unknown");
     result.set(playerId, { playerId, knownScheduledGames: gp, scheduledGames: gpComplete ? gp : null,
-      knownActiveGames: agp, activeGames: complete ? agp : null, knownBenchGames: bench, benchGames: complete ? bench : null,
+      knownActiveGames: agp, activeGames: complete ? agp : null,
+      ...(player?.playerClass === "goalie" ? { projectedStarts: { value: complete && startsKnown ? starts : null, known: starts } } : {}), knownBenchGames: bench, benchGames: complete ? bench : null,
       projectedPoints: complete && evaluation ? playerAssignedPoints(snapshot, evaluation, playerId) : null, days });
   }
   return result;

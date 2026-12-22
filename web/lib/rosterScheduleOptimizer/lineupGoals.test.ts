@@ -7,6 +7,7 @@ import { evaluatePlan, planRoster } from "./planning";
 import { comparablePointsDelta, unknownStartChanges } from "./pointsComparison";
 import { DROP_MARKS } from "./retention";
 import { expandActiveSlots } from "./slots";
+import { startValue } from "./startCounts";
 import type { GameForecast, PlanIntent, PlanningPlayer, PlanningSnapshot } from "./planningTypes";
 
 /** TJ #334 and #336: the two lineup goals stay separate, and a player without a projection neither sets aside the known
@@ -41,33 +42,35 @@ const starters = (data: PlanningSnapshot, objective: "agp" | "outcome") => {
   const plan = evaluatePlan(data, intent, objective, [], false);
   return { plan, ids: [...new Set(plan.assignments.map(row => row.playerId))].sort() };
 };
-/** Every legal one-day lineup, scored on what each goal ranks: known points and starts, unknown players counted apart. */
+/** Every legal one-day lineup, scored on what each goal ranks: known points and starts, unknown players counted apart. A goalie start is
+ * worth its chance (TJ #342), and one with no projection has no known chance: he only fills a slot left open. */
 function best(members: Member[], options: Options, objective: "agp" | "outcome") {
   const slots = expandActiveSlots(options.slots).activeSlots, locks = new Map((options.locks ?? []).map(([id, slot]) => [id, slot]));
-  let winner = { starts: -1, points: -Infinity, unknown: -1 };
+  let winner = { starts: -1, points: -Infinity, unknown: -1, filled: -1 };
+  const order = (...parts: number[]) => parts.find(part => Math.abs(part) > 1e-9) ?? 0;
   const visit = (index: number, used: Set<string>, starts: number, points: number, unknown: number) => {
     if (index === members.length) {
-      const better = objective === "agp" ? starts - winner.starts || (Math.abs(points - winner.points) > 1e-9 ? points - winner.points : 0)
-        : (Math.abs(points - winner.points) > 1e-9 ? points - winner.points : 0) || unknown - winner.unknown;
-      if (better > 0) winner = { starts, points, unknown };
+      const filled = used.size, better = objective === "agp" ? order(starts - winner.starts, points - winner.points, filled - winner.filled)
+        : order(points - winner.points, unknown - winner.unknown);
+      if (better > 0) winner = { starts, points, unknown, filled };
       return;
     }
     const member = members[index], lock = locks.get(member.id);
     if (!lock) visit(index + 1, used, starts, points, unknown);
     if (lock === null) return;
     for (const slot of slots) if (!used.has(slot.id) && (lock ? lock === slot.id : ![...locks.values()].includes(slot.id)) && canEligibilityOccupySlot(normalizeEligibility(member.at ?? ["C"]), slot.type))
-      visit(index + 1, new Set([...used, slot.id]), starts + 1, points + (member.value ?? 0), unknown + Number(member.value === null));
+      visit(index + 1, new Set([...used, slot.id]), starts + (member.at?.includes("G") ? member.value === null ? 0 : member.start ?? 0 : 1), points + (member.value ?? 0), unknown + Number(member.value === null));
   };
   visit(0, new Set(), 0, 0, 0);
   return winner;
 }
 const matches = (members: Member[], options: Options, objective: "agp" | "outcome") => {
   const { plan } = starters(roster(members, options), objective), values = new Map(members.map(member => [member.id, member.value]));
-  const mine = { starts: plan.activeGames, points: plan.assignments.reduce((sum, row) => sum + (values.get(row.playerId) ?? 0), 0), unknown: plan.assignments.filter(row => values.get(row.playerId) === null).length };
+  const mine = { starts: startValue(plan), filled: plan.activeGames, points: plan.assignments.reduce((sum, row) => sum + (values.get(row.playerId) ?? 0), 0), unknown: plan.assignments.filter(row => values.get(row.playerId) === null).length };
   const other = best(members, options, objective);
   expect(plan.legal).toBe(true);
   expect(mine.points).toBeCloseTo(other.points, 8);
-  if (objective === "agp") expect(mine.starts).toBe(other.starts); else expect(mine.unknown).toBe(other.unknown);
+  if (objective === "agp") { expect(mine.starts).toBeCloseTo(other.starts, 9); expect(mine.filled).toBe(other.filled); } else expect(mine.unknown).toBe(other.unknown);
 };
 
 describe.each(["America/New_York", "UTC"])("a player without a projection (%s)", timeZone => {
@@ -147,9 +150,9 @@ describe("whole-lineup choice against every legal lineup", () => {
     const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
     const spots = [["C"], ["LW"], ["RW"], ["D"], ["C", "LW"], ["LW", "RW"], ["C", "RW"], ["G"]];
     for (let run = 0; run < 400; run++) {
-      const members = Array.from({ length: 3 + Math.floor(random() * 4) }, (_, index): Member => ({ id: `p${index}`, at: spots[Math.floor(random() * spots.length)], start: 1,
+      const members = Array.from({ length: 3 + Math.floor(random() * 4) }, (_, index): Member => ({ id: `p${index}`, at: spots[Math.floor(random() * spots.length)], start: Math.ceil(random() * 100) / 100,
         value: random() < 0.35 ? null : Math.round((random() * 12 - 2) * 1e4) / 1e4 + 1e-4 }));
-      const slots = { C: Math.floor(random() * 2) + 1, LW: Math.floor(random() * 2), D: Math.floor(random() * 2), G: Math.floor(random() * 2), UTIL: Math.floor(random() * 2), BN: 6 };
+      const slots = { C: Math.floor(random() * 2) + 1, LW: Math.floor(random() * 2), D: Math.floor(random() * 2), G: Math.floor(random() * 3), UTIL: Math.floor(random() * 2), BN: 6 };
       const locked = random() < 0.3 ? members.find(member => member.at!.includes("C")) : undefined;
       matches(members, { slots, ...(locked ? { locks: [[locked.id, random() < 0.5 ? "C#1" : null]] } : {}) }, objective);
     }

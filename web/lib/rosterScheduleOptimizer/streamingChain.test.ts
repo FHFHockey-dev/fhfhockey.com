@@ -235,7 +235,7 @@ describe.each(["starts", "appearances"] as const)("streaming chain goalie minimu
     expect(plan.goalieMinimum).toEqual({ required: 3, baseline: 2, met: false, cover: true, ...facts, credited: 1, creditedMeets: false });
     // Best: a second spot swaps the rostered goalie, after his last start, for a goalie streamer.
     expect(plan.recommended).toBe(2);
-    expect(plan.chains.map(chain => [chain.spots, chain.netGames, chain.evaluation.goalie.risk])).toEqual([[2, 4, false], [1, 3, false], [1, 4, true]]);
+    expect(plan.chains.map(chain => [chain.spots, chain.netGames, chain.evaluation.goalie.risk])).toEqual([[2, 3.2, false], [1, 2.2, false], [1, 4, true]]); // Two goalie games at 60% are 1.2 starts (TJ #342).
     const [two, one, mostGames] = plan.chains;
     expect(legRows(two)).toEqual([[WEEK[4], WEEK[6], "gs", "g1"], [WEEK[3], WEEK[6], "wpg", "drop"]]);
     expect(two.evaluation).toMatchObject({ legal: true, budgetVerified: true });
@@ -253,9 +253,9 @@ describe.each(["starts", "appearances"] as const)("streaming chain goalie minimu
     expect(plan.recommended).toBe(1);
     const [chain, mostGames] = plan.chains;
     expect(legRows(chain)).toEqual([[WEEK[3], WEEK[3], "wpg", "drop"], [WEEK[4], WEEK[6], "gs", "wpg"]]);
-    expect(chain).toMatchObject({ netGames: 3, evaluation: { legal: true, goalie: { risk: false } } });
+    expect(chain).toMatchObject({ netGames: 2.2, evaluation: { legal: true, goalie: { risk: false } } });
     expect(chain.evaluation.goalie.projected).toBeCloseTo(3.2);
-    // Meeting the minimum costs one AGP here; the +4 chain that misses it is shown beside it.
+    // Meeting the minimum costs 1.8 starts here (two skater games for two goalie games at 60%); the +4 chain that misses it is shown beside it.
     expect(mostGames).toMatchObject({ spots: 1, netGames: 4, evaluation: { goalie: { risk: true, projected: 2 } } });
     expect(plan.chains).toHaveLength(2);
   });

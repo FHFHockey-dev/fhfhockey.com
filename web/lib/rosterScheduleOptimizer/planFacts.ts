@@ -1,5 +1,6 @@
 import { planningDay, planningDayEnd, undatedGameCutoff } from "./planningDates";
 import { comparablePointsDelta, partialNet } from "./pointsComparison";
+import { rowStarts } from "./startCounts";
 import { HIGH_DEMAND_OWNERSHIP_PCT, retentionCaution } from "./retention";
 import type { PlanEvaluation, PlanningAssignment, PlanningGame, PlanningSnapshot, PlanStep } from "./planningTypes";
 
@@ -63,7 +64,9 @@ export function planFacts(snapshot: PlanningSnapshot, baseline: PlanEvaluation, 
     const gained = missing(own, base).map(start), displaced = missing(base, own).map(start);
     const unpriced = [...new Set([...gained, ...displaced].filter(row => row.points === null).map(row => row.playerId))].sort();
     const value = (row: PlanStart) => row.points ?? (comparable ? 0 : null), values = [...gained.map(value), ...displaced.map(row => { const lost = value(row); return lost === null ? null : -lost; })];
-    const netGames = own.length - base.length, netPoints = values.every(value => value !== null) ? values.reduce<number>((sum, value) => sum + value!, 0) : null;
+    // A goalie's game counts by start chance (TJ #342); an unknown one adds nothing known.
+    const starts = (evaluation: PlanEvaluation, rows: typeof own) => rows.reduce((sum, row) => sum + (rowStarts(evaluation, row) ?? 0), 0);
+    const netGames = starts(plan, own) - starts(baseline, base), netPoints = values.every(value => value !== null) ? values.reduce<number>((sum, value) => sum + value!, 0) : null;
     const before = days.at(-1), soFar = before ? before.totalPoints : 0, partial = comparable ? unpriced : [];
     days.push({ date, netGames, netPoints, benched: benched.get(date) ?? [], gained, displaced, roster: rosterOn(date),
       partial, totalPartial: [...new Set([...before?.totalPartial ?? [], ...partial])],

@@ -72,8 +72,8 @@ export function dropEligible(player: PlanningPlayer, intent: Pick<PlanIntent, "p
 }
 
 /** The contribution the drop order ranks on: projected points in points leagues, active games otherwise. */
-export const dropContribution = (mode: string, row: { projectedPoints: number | null; activeGames: number | null } | undefined) =>
-  mode === "points" ? row?.projectedPoints ?? null : row?.activeGames ?? null;
+export const dropContribution = (mode: string, row: { projectedPoints: number | null; activeGames: number | null; projectedStarts?: { value: number | null } } | undefined) =>
+  mode === "points" ? row?.projectedPoints ?? null : row?.projectedStarts ? row.projectedStarts.value : row?.activeGames ?? null;
 
 const nullsLast = (left: number | null, right: number | null) => left === right ? 0 : left === null ? 1 : right === null ? -1 : left - right;
 

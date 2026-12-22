@@ -11,6 +11,7 @@ import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, type BenchEvaluationBudget } from "./benchDecisions";
 import { againstHold, comparablePointsDelta, partialNet, ratioCategoriesWorse } from "./pointsComparison";
 import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds, userMarkedDrop } from "./retention";
+import { compareStarts, countStarts, netStarts, START_MASS_TOLERANCE, START_TOLERANCE, startChances, startValue, withStarts, type WithStartCounts } from "./startCounts";
 import { buildStreamingChains, chainFromPlan, type StreamingPlanWithAlternatives } from "./streamingChain";
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
 import type { ContributionPlanningSnapshot, ForecastExclusionReason, ForecastOpportunityExclusion, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningGame, PlanningObjective, PlanningPlayer, PlanningResult, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
@@ -18,7 +19,7 @@ import type { ContributionPlanningSnapshot, ForecastExclusionReason, ForecastOpp
 export type PlanningSearchOptions = { maxEvaluations?: number; beamWidth?: number; maxCandidates?: number; maxSteps?: number; timeBudgetMs?: number; maxBenchEvaluations?: number;
   /** Hold and the best one-spot plan only: an early legal answer while the full search runs (blueprint B06). */
   firstAnswer?: boolean };
-type Play = { player: PlanningPlayer; game: PlanningGame; forecast: GameForecast | null; gamesCount?: number;
+type Play = { player: PlanningPlayer; game: PlanningGame; forecast: GameForecast | null; gamesCount?: number; /** Weekly goalie: his known start chances summed; null when none is known. */ startChance?: number | null;
   /** Weekly points leagues: the points of his games that have a projection, when at least one of the week's does not. */
   supported?: number };
 const finite = (value: number | null | undefined): value is number => value !== null && value !== undefined && Number.isFinite(value);
@@ -126,7 +127,6 @@ type Applicability = Record<"skater" | "goalie", Set<string>> & { /** Per class,
 const NEVER_PROJECTED = new Set(["LOSSES_GOALIE", "OTL_GOALIE", "TAKEAWAYS", "GIVEAWAYS"]);
 const neverProjected = (key: string) => NEVER_PROJECTED.has(key) || key.startsWith("YAHOO_STAT_");
 /** Floating-point slack for a team-game's summed start probabilities (unrounded since W2-8 D2). */
-const START_MASS_TOLERANCE = 1e-9;
 const GOALIE_STATS = new Set(["SAVES_GOALIE", "GOALS_AGAINST_GOALIE", "WINS_GOALIE", "LOSSES_GOALIE", "OTL_GOALIE", "SHUTOUTS_GOALIE", "SHOTS_AGAINST_GOALIE", "GAMES_STARTED", "GOALIE_MINUTES", "SAVES", "GOALSAGAINST", "SHOTSAGAINST", "WINS", "SHUTOUTS", "GAA", "SV%", "SAVE_PERCENTAGE"]);
 function statApplicability(snapshot: PlanningSnapshot): Applicability {
   const playerClass = new Map(snapshot.players.map(player => [player.id, player.playerClass]));
@@ -647,22 +647,31 @@ function assign(snapshot: PlanningSnapshot, intent: PlanIntent, objective: Plann
     limitations.add("Comparable conditional ability breaks schedule-capacity ties assuming participation; it does not establish projected totals or a start/sit recommendation.");
   }
   const supported = (play: Play) => values.get(play) ?? play.supported ?? null;
+  // A goalie's game is worth his start chance, not a whole start (TJ #342). `null` is unknown.
+  const chance = startChances(plays), startsOf = (play: Play) => play.player.playerClass !== "goalie" ? play.gamesCount ?? 1
+    : play.startChance !== undefined ? play.startChance : chance(play);
+  const byStarts = objective === "agp" || snapshot.rules.scoring.mode === "categories";
   const agpBonus = 1 + candidate.reduce((sum, play) => sum + (finite(supported(play)) ? Math.abs(supported(play)!) : 0), 0);
   const eligible = (weight: (play: Play) => number | null) => weightedAssignment(slots, candidate, (slot, play) =>
     canEligibilityOccupySlot(normalizeEligibility(play.player.eligiblePositions), slot.type) ? weight(play) : null);
-  const forced = (play: Play) => play.player.id === forcePlayerId ? agpBonus : 0;
+  // Chances differ by far less than one start; the scale keeps the smallest difference ahead of any points.
+  const goalieBonus = agpBonus * 1e6;
+  const forced = (play: Play) => play.player.id === forcePlayerId ? byStarts && play.player.playerClass === "goalie" ? goalieBonus * 10 : agpBonus : 0;
+  // These add no known start or points. They fill what the known players leave open, and never take a slot from one.
+  const filler = (play: Play) => pointsLineup && supported(play) === null || byStarts && play.player.playerClass === "goalie" && !((startsOf(play) ?? 0) > 0);
   let matched = eligible(play => {
     const value = pointsLineup ? supported(play) : unknown.has(play) ? conditionalTies.get(play) ?? 0 : values.get(play) ?? null;
-    if (objective === "agp" || snapshot.rules.scoring.mode === "categories") return (play.gamesCount ?? 1) * agpBonus + (value ?? 0) + forced(play);
+    if (byStarts && play.player.playerClass === "goalie") return filler(play) ? forced(play) || null : startsOf(play)! * goalieBonus + (value ?? 0) + forced(play);
+    if (byStarts) return (play.gamesCount ?? 1) * agpBonus + (value ?? 0) + forced(play);
     return value === null ? forced(play) || null : value + forced(play);
   });
   // A player without a projection has no supported points: he can't take a slot from the points-best known lineup, and he
   // keeps his legal start wherever that lineup (or, under Most starts, the most legal starts) leaves him one. Which of
   // several such players starts follows the roster, the same in Hold and in every plan, never an assumed value.
-  if (pointsLineup && candidate.some(play => supported(play) === null)) {
+  if (candidate.some(filler)) {
     const starting = new Set(matched.flatMap(row => row.playerIndex === null ? [] : [candidate[row.playerIndex]]));
     const rosterOrder = new Map(snapshot.roster.map((entry, index) => [entry.playerId, index + (entry.position === "active" ? 0 : snapshot.roster.length)]));
-    const missing = candidate.filter(play => supported(play) === null).sort((a, b) => (conditionalTies.get(b) ?? 0) - (conditionalTies.get(a) ?? 0)
+    const missing = candidate.filter(filler).sort((a, b) => (supported(b) ?? -Infinity) - (supported(a) ?? -Infinity) || (conditionalTies.get(b) ?? 0) - (conditionalTies.get(a) ?? 0)
       || (rosterOrder.get(a.player.id) ?? Infinity) - (rosterOrder.get(b.player.id) ?? Infinity) || a.player.id.localeCompare(b.player.id));
     const share = new Map(missing.map((play, index) => [play, (play.gamesCount ?? 1) + (missing.length - index) / (missing.length * (missing.length + 1))]));
     const held = 1 + [...share.values()].reduce((sum, value) => sum + value, 0);
@@ -729,7 +738,7 @@ function refineOutcomeLineup(
   const needed = new Set(points ? Object.entries(snapshot.rules.scoring.weights).filter(([, weight]) => weight !== 0).map(([key]) => key)
     : snapshot.rules.scoring.categories.flatMap(category => [category.numerator ?? category.key, ...(category.denominator ? [category.denominator] : [])]));
   const categoryCoverageTarget = categoryGoalieCoverageTarget(snapshot, intent);
-  const invalid = { value: -Infinity, coverage: -Infinity, capacity: -Infinity, categories: null as Array<number | null> | null };
+  const invalid = { value: -Infinity, coverage: -Infinity, capacity: -Infinity, filled: -Infinity, categories: null as Array<number | null> | null };
   // What one player-game adds to each needed stat, read once; null when its projection can't support a lineup choice.
   const playValues = new Map<Play, Array<[string, number]> | null>();
   const valuesOf = (play: Play, forecast: GameForecast) => {
@@ -791,18 +800,19 @@ function refineOutcomeLineup(
       const forfeited = snapshot.rules.goalieMinimum.penalty === "lose_goalie_points" && coverage < pointsCoverageTarget!
         && credited! + plannedStarts.size < pointsCoverageTarget! ? goaliePoints(goalieStats, snapshot.rules.scoring.weights) : 0;
       return { value: [...needed].reduce((sum, key) => sum + (stats[key] ?? 0)! * snapshot.rules.scoring.weights[key], 0) - forfeited,
-        coverage, capacity: rows.length, categories: null };
+        coverage, capacity: rows.length, filled: rows.length, categories: null };
     }
     const categories = snapshot.rules.scoring.categories.map((category, index) => banked[index] ? categoryValue(stats, category) : null);
     if (!categories.length || !categories.every(finite) || !opponentKnown) return invalid;
     return { value: 0, coverage: categoryCoverageTarget === null ? 0 : Math.min(categoryCoverageTarget, projected!),
-      capacity: rows.length, categories };
+      capacity: ((starts) => starts.skaterGames + starts.goalieStarts)(countStarts(rows.flatMap(row => playByKey.get(`${row.playerId}:${row.gameId}`) ?? []))), filled: rows.length, categories };
   };
   const compare = (a: ReturnType<typeof score>, b: ReturnType<typeof score>) => {
     if (points) return rankCoverage && a.coverage !== b.coverage ? a.coverage > b.coverage ? 1 : -1 : a.value === b.value ? 0 : a.value > b.value ? 1 : -1;
     if (!a.categories || !b.categories) return 0;
     if (a.coverage !== b.coverage) return a.coverage > b.coverage ? 1 : -1;
-    if (objective === "agp" && a.capacity !== b.capacity) return a.capacity > b.capacity ? 1 : -1;
+    if (objective === "agp" && Math.abs(a.capacity - b.capacity) > START_TOLERANCE) return a.capacity > b.capacity ? 1 : -1;
+    if (objective === "agp" && a.filled !== b.filled) return a.filled > b.filled ? 1 : -1;
     const relation = categoryRelation(a.categories, b.categories, snapshot.rules.scoring.categories);
     return relation === "better" ? 1 : relation === "worse" ? -1 : 0;
   };
@@ -1092,7 +1102,8 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
             for (const [key, value] of Object.entries(assignmentStats(forecast))) if (forecastAllows(forecast, key, "assignment") && finite(value)) stats[key] = (stats[key] ?? 0)! + value;
           }
           const priced = missing && snapshot.rules.scoring.mode === "points" ? playerGames.map(game => playValue({ player, game, forecast: forecasts.get(`${id}:${game.id}`) ?? null }, snapshot, null, applicability)).filter(finite) : [];
-          aggregate.push({ player, game: playerGames[0], gamesCount: playerGames.length, ...(priced.length ? { supported: priced.reduce((sum, value) => sum + value, 0) } : {}), forecast: missing ? null : { ...forecasts.get(`${id}:${playerGames[0].id}`)!, stats, assignmentStats: stats, contributions: undefined, allowedUses: { assignment: true, totals: false, comparison: false, conditionalTieBreak: false } } });
+          const chances = player.playerClass === "goalie" ? playerGames.map(game => startChances(playsByDate.get(game.date) ?? [])({ player, game, forecast: forecasts.get(`${id}:${game.id}`) ?? null })).filter(finite) : null;
+          aggregate.push({ player, game: playerGames[0], gamesCount: playerGames.length, ...(chances ? { startChance: chances.length ? chances.reduce((sum, value) => sum + value, 0) : null } : {}), ...(priced.length ? { supported: priced.reduce((sum, value) => sum + value, 0) } : {}), forecast: missing ? null : { ...forecasts.get(`${id}:${playerGames[0].id}`)!, stats, assignmentStats: stats, contributions: undefined, allowedUses: { assignment: true, totals: false, comparison: false, conditionalTieBreak: false } } });
         }
         const locks = snapshot.lockedAssignments.filter(item => lineupPeriodForDate(item.date)?.id === window);
         const uniqueLocks = [...new Map(locks.map(lock => [lock.playerId, lock])).values()].filter(lock => {
@@ -1398,7 +1409,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   }
   const plannedRows = assignments.filter(row => !heldKeys.has(`${row.playerId}:${row.gameId}`)
     && !startedRows.some(started => started.playerId === row.playerId && started.gameId === row.gameId)).length;
-  const evaluation: PlanEvaluation = { assignmentValue, comparisonEligible, knownComparison, valueUnknownPlayerIds,
+  const evaluation: PlanEvaluation & WithStartCounts = { ...withStarts(chosen.values()), assignmentValue, comparisonEligible, knownComparison, valueUnknownPlayerIds,
     forecastManifestId: conflictingTargets.size
       ? `${snapshot.forecastManifest?.id ?? snapshot.id}:conflict:${conflictFingerprint(coverage.exclusions
         .filter(row => row.reasons.includes("conflicting_forecast")))}` : snapshot.forecastManifest?.id ?? snapshot.id,
@@ -1470,9 +1481,9 @@ function compareCategoryEvaluations(snapshot: PlanningSnapshot, a: PlanEvaluatio
   }
   // Decision 51: more starts never outranks a worse ratio (no materiality threshold): the plan with more games is only
   // "better" when none of its ratio categories (GAA, SV%, SH%…) is worse; otherwise it is a tradeoff for the manager.
-  if (a.objective === b.objective && a.objective === "agp" && a.activeGames !== b.activeGames && !coveragePreferred) {
-    const [more, fewer] = a.activeGames > b.activeGames ? [a, b] : [b, a];
-    relation = ratioCategoriesWorse(snapshot, more, fewer).length ? "tradeoff" : a.activeGames > b.activeGames ? "better" : "worse";
+  if (a.objective === b.objective && a.objective === "agp" && compareStarts(a, b) && !coveragePreferred) {
+    const [more, fewer] = compareStarts(a, b) > 0 ? [a, b] : [b, a];
+    relation = ratioCategoriesWorse(snapshot, more, fewer).length ? "tradeoff" : compareStarts(a, b) > 0 ? "better" : "worse";
   }
   let lowerCost = false, higherCost = false;
   for (const period of new Set([...Object.keys(a.acquisitions), ...Object.keys(b.acquisitions)])) {
@@ -1507,14 +1518,14 @@ function compareEvaluations(a: PlanEvaluation, b: PlanEvaluation, intent: PlanIn
       const difference = Math.min(pointsCoverageTarget, b.goalie.projected) - Math.min(pointsCoverageTarget, a.goalie.projected);
       if (difference) return difference;
     }
-    return a.objective === "agp" ? b.activeGames - a.activeGames : 0;
+    return a.objective === "agp" ? compareStarts(b, a) : 0;
   }
   if (intent.goalieCoverage === "cover" && a.goalie.risk !== b.goalie.risk) return a.goalie.risk ? 1 : -1;
   if (a.objective === "outcome" && pointsCoverageTarget !== null && finite(a.goalie.projected) && finite(b.goalie.projected)) {
     const difference = Math.min(pointsCoverageTarget, b.goalie.projected) - Math.min(pointsCoverageTarget, a.goalie.projected);
     if (difference) return difference;
   }
-  if (a.objective === "agp" && a.activeGames !== b.activeGames) return b.activeGames - a.activeGames;
+  if (a.objective === "agp" && compareStarts(a, b)) return compareStarts(b, a);
   // Points outcome against the no-move plan (TJ, 2026-11-12, decision 132.1): the difference-based net, so an unknown
   // player's unchanged games cancel; a plan whose net is unknown ranks after every known one. With a fully priced
   // reference this orders exactly as the totals do.
@@ -1522,7 +1533,7 @@ function compareEvaluations(a: PlanEvaluation, b: PlanEvaluation, intent: PlanIn
     const left = comparablePointsDelta(a, outcomeReference) ?? -Infinity, right = comparablePointsDelta(b, outcomeReference) ?? -Infinity;
     if (left !== right) return right - left;
   } else if ((a.projectedValue ?? a.assignmentValue ?? -Infinity) !== (b.projectedValue ?? b.assignmentValue ?? -Infinity)) return (b.projectedValue ?? b.assignmentValue ?? -Infinity) - (a.projectedValue ?? a.assignmentValue ?? -Infinity);
-  if (a.activeGames !== b.activeGames) return b.activeGames - a.activeGames;
+  if (compareStarts(a, b)) return compareStarts(b, a);
   if (intent.goalieCoverage === "cover" && intent.goalieWindow !== "any") {
     const preferredCount = (evaluation: PlanEvaluation) => evaluation.assignments.filter(row => row.slotId.startsWith("G#") && preferredGoalieDate(row.date, intent)).length;
     return preferredCount(b) - preferredCount(a);
@@ -1536,7 +1547,7 @@ function safeAlternative(snapshot: PlanningSnapshot, baseline: PlanEvaluation, e
     return relation === "better" || relation === "tradeoff";
   }
   const hasDrop = evaluation.steps.some(step => !!step.dropPlayerId || step.type === "drop");
-  if (evaluation.objective === "agp" && evaluation.activeGames > baseline.activeGames &&
+  if (evaluation.objective === "agp" && compareStarts(evaluation, baseline) > 0 &&
     (baseline.projectedValue === null || evaluation.projectedValue === null || evaluation.projectedValue >= baseline.projectedValue)) {
     if (!hasDrop) return true;
     // A schedule comparison needs a complete opportunity basis, but missing
@@ -1552,7 +1563,7 @@ function safeAlternative(snapshot: PlanningSnapshot, baseline: PlanEvaluation, e
   // Difference-based (decision 132.1): an unknown net is never a supported alternative (decision 49).
   const delta = comparablePointsDelta(evaluation, baseline);
   if (delta === null || delta < 0 && !coverageImproves) return false;
-  if (delta === 0 && evaluation.activeGames <= baseline.activeGames && !coverageImproves && !(baseline.goalie.risk && !evaluation.goalie.risk)) return false;
+  if (delta === 0 && compareStarts(evaluation, baseline) <= 0 && !coverageImproves && !(baseline.goalie.risk && !evaluation.goalie.risk)) return false;
   for (const step of evaluation.steps) if (step.dropPlayerId) {
     const added = snapshot.players.find(player => player.id === step.playerId);
     const dropped = snapshot.players.find(player => player.id === step.dropPlayerId);
@@ -1566,7 +1577,7 @@ function safeAlternative(snapshot: PlanningSnapshot, baseline: PlanEvaluation, e
 function losesToHold(baseline: PlanEvaluation, evaluation: PlanEvaluation, pointsCoverageTarget: number | null): boolean {
   if (pointsCoverageTarget !== null && finite(baseline.goalie.projected) && finite(evaluation.goalie.projected)
     && Math.min(pointsCoverageTarget, evaluation.goalie.projected) > Math.min(pointsCoverageTarget, baseline.goalie.projected)) return false;
-  return againstHold(baseline.objective === "outcome" ? "points" : "games", evaluation.activeGames - baseline.activeGames,
+  return againstHold(baseline.objective === "outcome" ? "points" : "games", netStarts(evaluation, baseline).value,
     comparablePointsDelta(evaluation, baseline)) === "worse";
 }
 /** An edited plan (options swapped in a suggested chain) re-checked whole by the evaluator, against the no-move plan it was
@@ -1578,7 +1589,7 @@ export type PlanCheck = { usable: boolean; reason: string | null; netGames: numb
 export function checkPlanSteps(snapshot: PlanningSnapshot, intent: PlanIntent, baseline: PlanEvaluation, steps: PlanStep[]): PlanCheck {
   const verdict = (tried: PlanStep[]) => {
     const evaluation = evaluatePlan(snapshot, intent, baseline.objective, tried, false), usable = evaluation.legal && evaluation.budgetVerified;
-    return { evaluation, usable, netGames: evaluation.activeGames - baseline.activeGames, netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline) };
+    return { evaluation, usable, netGames: netStarts(evaluation, baseline).value, netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline) };
   };
   const { evaluation, usable, netGames, netPoints } = verdict(steps);
   const check: PlanCheck = { usable, reason: usable ? null : evaluation.limitations[0] ?? null, netGames, netPoints, meetsGoalieMinimum: !evaluation.goalie.risk };
@@ -1614,7 +1625,8 @@ export function scheduleFits(snapshot: PlanningSnapshot, intent: PlanIntent, bas
     if (providerListsOut(player)) continue;
     if (includeZero && (!player.eligibilityVerified || !normalizeEligibility(player.eligiblePositions).valid
       || normalizeEligibility(player.eligiblePositions).playerClass !== player.playerClass)) continue;
-    const key = `${player.teamAbbreviation}:${[...player.eligiblePositions].sort().join(",")}`;
+    // Teammates in goal share a schedule but not a start chance, so each goalie is his own group.
+    const key = `${player.teamAbbreviation}:${[...player.eligiblePositions].sort().join(",")}${player.playerClass === "goalie" ? `:${player.id}` : ""}`;
     groups.set(key, [...(groups.get(key) ?? []), player]);
   }
   const ordered = [...groups].sort(([a], [b]) => a.localeCompare(b));
@@ -1634,8 +1646,8 @@ export function scheduleFits(snapshot: PlanningSnapshot, intent: PlanIntent, bas
       rules: { ...snapshot.rules, rosterSlots: { ...snapshot.rules.rosterSlots, BN: (snapshot.rules.rosterSlots.BN ?? 0) + 1 } } };
     const evaluation = evaluatePreparedPlan({ ...prepared, snapshot: { ...prepared.snapshot, roster: hypothetical.roster, rules: hypothetical.rules } },
       { ...intent, goalieCoverage: "accept_risk" }, "agp", [], false);
-    const addedGames = evaluation.activeGames - baseline.activeGames;
-    if (addedGames < 0 || addedGames === 0 && !includeZero) continue;
+    const addedGames = netStarts(evaluation, baseline).value;
+    if (addedGames < -START_TOLERANCE || addedGames <= START_TOLERANCE && !includeZero) continue;
     const dates = [...new Set(evaluation.assignments.map(row => row.date))].filter(date => evaluation.assignments.filter(row => row.date === date).length > baseline.assignments.filter(row => row.date === date).length);
     fits.push({ teamAbbreviation: player.teamAbbreviation!, positions: [...player.eligiblePositions], playerIds: candidates.map(row => row.id), addedGames, dates });
   }
@@ -1851,7 +1863,7 @@ function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: P
       if (!plan.comparisonEligible || !plan.forecastManifestId
         || (categoryMode ? !plan.categoryResults.length || plan.categoryResults.some(row => !finite(row.own)) : !finite(plan.projectedValue))) return;
       const key = JSON.stringify(stableValue({ objective: plan.objective, manifest: plan.forecastManifestId,
-        activeGames: plan.activeGames, outcome: categoryMode ? plan.categoryResults : plan.projectedValue, goalie: plan.goalie,
+        activeGames: startValue(plan), outcome: categoryMode ? plan.categoryResults : plan.projectedValue, goalie: plan.goalie,
         preferredGoalieStarts: intent.goalieCoverage === "cover" && intent.goalieWindow !== "any"
           ? plan.assignments.filter(row => row.slotId.startsWith("G#") && preferredGoalieDate(row.date, intent)).length : null,
         // Category acquisition-period tradeoffs retain the existing partial order.

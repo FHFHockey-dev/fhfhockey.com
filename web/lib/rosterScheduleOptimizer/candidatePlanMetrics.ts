@@ -1,15 +1,19 @@
-import { contributionLedger } from "./contributionLedger";
+import { contributionLedger, startsLeft } from "./contributionLedger";
 import { normalizeEligibility } from "./eligibility";
 import { candidateAcquisitionSteps, candidateHorizonPoints, dropAllowed, evaluatePlan, hasKnownPointsComparison, unprojectedStats, scheduleAdmissionProblem, swapCategoryBreakdown, type CategorySwapRow } from "./planning";
 import { againstHold, comparablePointsDelta, unknownStartChanges, type LineupGoal } from "./pointsComparison";
 import { dropContribution, droppedOwnership, knownDropOrder, providerListsOut } from "./retention";
 import { expandActiveSlots } from "./slots";
+import { goalieNet, netStarts, startCounts, START_TOLERANCE, type NetStarts } from "./startCounts";
 import { planningDayEnd, planningDayStart } from "./planningDates";
 import type { PlanEvaluation, PlanIntent, PlanningSnapshot, PlanStep } from "./planningTypes";
 
 export type CandidatePlan = {
   objective: "agp" | "outcome"; steps: PlanStep[];
+  /** Starts gained: whole skater games plus projected goalie starts (TJ #342). It ranks; show `starts` when present. */
   netAGP: number | null; netPoints: number | null;
+  /** The two parts of `netAGP`, when goalies are part of it: never shown as one number. */
+  starts?: NetStarts;
   /** Players without a projection whose starts this plan changes: `netPoints` is of supported points only (TJ #334, #336). */
   partialPlayerIds?: string[];
   /** Expected goalie starts added against the original roster; null when a start probability is missing. */
@@ -47,22 +51,24 @@ export type CandidatePlanOptions = { maxCandidates?: number; maxEvaluations?: nu
   deadline?: number };
 
 const number = (value: number | null) => value ?? -Infinity;
+/** Descending by starts, where a difference within the tolerance is a tie. */
+const byStarts = (a: CandidatePlan, b: CandidatePlan) => { const difference = number(b.netAGP) - number(a.netAGP); return Math.abs(difference) <= START_TOLERANCE ? 0 : difference; };
 const dropped = (plan: CandidatePlan) => plan.steps.some(step => step.dropPlayerId);
 /** The plan's dropped-player set; "" when it drops nobody. */
 const dropKey = (plan: CandidatePlan) => plan.steps.flatMap(step => step.dropPlayerId ? [step.dropPlayerId] : []).sort().join("|");
 /** Distinct dropped-player sets kept per sort order beside the window winner (S1 of the VORP assessment). */
 const MAX_DROP_VARIANTS = 3;
 export function compareCandidatePlans(a: CandidatePlan, b: CandidatePlan, sort: "points" | "schedule") {
-  const primary = sort === "points" ? number(b.netPoints) - number(a.netPoints) : number(b.netAGP) - number(a.netAGP);
+  const primary = sort === "points" ? number(b.netPoints) - number(a.netPoints) : byStarts(a, b);
   if (primary && !Number.isNaN(primary)) return primary;
-  const secondary = sort === "points" ? number(b.netAGP) - number(a.netAGP) : number(b.netPoints) - number(a.netPoints);
+  const secondary = sort === "points" ? byStarts(a, b) : number(b.netPoints) - number(a.netPoints);
   if (secondary && !Number.isNaN(secondary)) return secondary;
   return Number(dropped(a)) - Number(dropped(b)) || a.steps.length - b.steps.length
     || a.steps.map(step => step.id).join("|").localeCompare(b.steps.map(step => step.id).join("|"));
 }
 /** Exact equivalents: same known net points and games, drop shape and move count (what the comparator ranks before ids). */
 const equivalenceKey = (plan: CandidatePlan) => plan.netAGP !== null && plan.netPoints !== null
-  ? `${plan.netPoints}|${plan.netAGP}|${dropped(plan)}|${plan.steps.length}` : null;
+  ? `${plan.netPoints}|${Math.round(plan.netAGP / START_TOLERANCE)}|${dropped(plan)}|${plan.steps.length}` : null;
 /** Within each exact-equivalent group whose drops all have known ownership, the less-rostered drop leads (R7).
  * Decided per group, never per pair, so the order stays transitive; unknown ownership leaves the id order. */
 function orderCandidatePlans(plans: CandidatePlan[], sort: "points" | "schedule") {
@@ -229,10 +235,12 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
           && Number.isFinite(before.opponent) && before.opponent === after.opponent
           && before.result !== "unknown" && after.result !== "unknown";
       });
+    const net = netStarts(evaluation, baseline);
     const plan: CandidatePlan = { objective: evaluation.objective, steps: evaluation.steps,
       ...(evaluation.budgetVerified ? {} : { budgetVerified: false as const }),
       ...(snapshot.rules.scoring.mode === "categories" ? { categoryComparisonVerified } : {}),
-      netAGP: agpKnown ? evaluation.activeGames - baseline.activeGames : null,
+      netAGP: agpKnown ? net.value : null,
+      ...(agpKnown && goalieNet(net) ? { starts: net } : {}),
       ...(uncounted.length && agpKnown ? { uncountedPlayerIds: uncounted } : {}),
       netPoints: pointsDelta,
       ...(pointsDelta !== null && unknownStartChanges(evaluation, baseline).length ? { partialPlayerIds: unknownStartChanges(evaluation, baseline) } : {}),
@@ -246,8 +254,8 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
     const rows = comparisons[index].plans;
     // An exact tie prunes only a plan dropping the same players, so the retention order can still choose between drops.
     const dominates = (a: CandidatePlan, b: CandidatePlan) => a.netAGP != null && b.netAGP != null
-      && a.netPoints != null && b.netPoints != null && a.netAGP >= b.netAGP && a.netPoints >= b.netPoints
-      && (a.netAGP > b.netAGP || a.netPoints > b.netPoints || dropKey(a) === dropKey(b) && compareCandidatePlans(a, b, "points") <= 0);
+      && a.netPoints != null && b.netPoints != null && a.netAGP >= b.netAGP - START_TOLERANCE && a.netPoints >= b.netPoints
+      && (a.netAGP > b.netAGP + START_TOLERANCE || a.netPoints > b.netPoints || dropKey(a) === dropKey(b) && compareCandidatePlans(a, b, "points") <= 0);
     if (rows.some(row => dominates(row, plan))) return;
     explain(plan, evaluation);
     comparisons[index].plans = [...rows.filter(row => !dominates(plan, row)), plan];
@@ -257,7 +265,7 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
     const after = contributionLedger(snapshot, evaluation, originalIntent);
     plan.dropped = evaluation.steps.flatMap(step => step.dropPlayerId ? [step.dropPlayerId] : []).map(playerId => {
       const before = baselineLedger.get(playerId), retained = after.get(playerId);
-      return { playerId, lostAGP: before?.activeGames != null && retained?.activeGames != null ? before.activeGames - retained.activeGames : null,
+      return { playerId, lostAGP: before && retained && startsLeft(before) !== null && startsLeft(retained) !== null ? startsLeft(before)! - startsLeft(retained)! : null,
         lostPoints: before?.projectedPoints != null && retained?.projectedPoints != null ? before.projectedPoints - retained.projectedPoints : null };
     });
     if (snapshot.rules.scoring.mode === "categories")
@@ -320,7 +328,7 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
   const activePoints = representative.map(({ playerId, plan }): [string, number | null] => [playerId, plan?.netPoints ?? null]);
   return { candidates: comparisons, diagnostics, points: activePoints, activePoints, goalieBoost,
     activeGames: representative.map(({ playerId, plan }): [string, number | null] => [playerId, plan?.netAGP ?? null]),
-    baseline: { objective: baseline.objective, activeGames: baseline.activeGames,
+    baseline: { objective: baseline.objective, activeGames: baseline.activeGames, starts: startCounts(baseline),
       projectedPoints: snapshot.rules.scoring.mode === "points" && baseline.comparisonEligible ? baseline.projectedValue : null,
       /** Scored stats every points figure here leaves out, because nothing projects them. */
       unprojectedStats: unprojectedStats(snapshot) },

@@ -265,7 +265,7 @@ describe("RSO daily decision replay (offline fixture)", () => {
     expect(metrics.baseline).toMatchObject({ activeGames: 3, projectedPoints: 5.75 });
     // Best single swap for x: x starts at C on both days (3) + goalie 3.75 = 6.75, net +1.
     // For y: a (1) on 10-10, y (1.75) on 10-11, goalie 3.75 = 6.5, net +0.75.
-    // For g2: a 10-11 goalie start worth 1 (4 x 0.25), net +1 point, +1 game and +0.9 expected starts.
+    // For g2: a 10-11 goalie start worth 1 (4 x 0.25), net +1 point and +0.9 projected starts (TJ #342).
     const best = (id: string) => candidatePlanForSort(metrics.candidates.find(row => row.playerId === id)!.plans, "points");
     expect(best("x")).toMatchObject({ netPoints: 1, netAGP: 0 });
     // Dropping a or b ties exactly (x outscores both at C). R7 keeps both tied drops so the retention policy can
@@ -277,7 +277,7 @@ describe("RSO daily decision replay (offline fixture)", () => {
       .toEqual([["b", 1, 0], ["a", 1, 0]]);
     expect(best("x").steps.map(step => step.dropPlayerId)).toEqual(["a"]);
     expect(best("y")).toMatchObject({ netPoints: 0.75, netAGP: 0 });
-    expect(best("g2")).toMatchObject({ netPoints: 1, netAGP: 1 });
+    expect(best("g2")).toMatchObject({ netPoints: 1, netAGP: expect.closeTo(0.9, 12), starts: { skaterGames: 0, goalieStarts: expect.closeTo(0.9, 12), unknownPlayerIds: [] } });
     expect(best("g2").netGoalieStarts).toBeCloseTo(0.9, 12);
     // Goalie 7 has no game after Saturday, so dropping it at Sunday's reset ties dropping b
     // for y and g2. The step-ID tie-break ("drop:7" < "drop:b") picks the goalie drop.
