@@ -133,6 +133,14 @@ export async function processLineSnapshotEvidence(supabase: any, sources: Parsed
       const context: LineEvidenceContext = structuredClone(upstream ?? produced.context);
       const extraReasons = new Map<string, string[]>();
       const swaps = new Map<string, PPSwap>();
+      const rush = !upstream && produced.lineRushes;
+      if (rush && !decision) decision = matchingDecision(keys, [report.text.replace(/^RT @\w+:\s*/i, "")]);
+      // Retire the entire earlier reading together. A pinned review outranks an automatic redelivery.
+      if (rush) {
+        const suffix = decision ? "2026-12-12.2" : "2026-12-12.1";
+        const revision = report.interpretation.version.replace(/-line-date\.[\d.-]+$/, "") + "-line-date." + suffix;
+        if (compareInterpretationVersions(revision, report.interpretation.version) > 0) report.interpretation.version = revision;
+      }
       if (decision) {
         const reference = `trainer:${decision.reviewItemId}:${decision.textSha256}`;
         const whole = [{ start: 0, end: report.text.length, text: report.text }];
@@ -145,6 +153,10 @@ export async function processLineSnapshotEvidence(supabase: any, sources: Parsed
             if (value.decisionEvidence && !value.decisionEvidence.phase.length) value.decisionEvidence.phase = whole;
           }
           if (decision.context && decision.context !== "warmup" && !decision.binding && value.decisionEvidence?.sourceReferences.includes(WARMUP_MATCHUP)) {
+            Object.assign(value, { opponentId: undefined, date: undefined, timezone: undefined });
+            value.decisionEvidence.binding = [];
+          }
+          if (rush && !decision.binding && value.decisionEvidence) {
             Object.assign(value, { opponentId: undefined, date: undefined, timezone: undefined });
             value.decisionEvidence.binding = [];
           }

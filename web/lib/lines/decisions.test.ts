@@ -9,7 +9,8 @@ import { authorityTier, authorityWeight, RELAY_ACCOUNTS, RELAY_ONLY_WEIGHT, sour
 import clubLedger from "./fixtures/clubHandles.ledger.json";
 import { teamsInfo } from "lib/teamsInfo";
 import { readReviewedDecision } from "./trainerDecisions";
-import { detectTweetLineContext, extractTweetUnitChanges, lineupChangeEvents } from "lib/sources/tweetInterpretation";
+import { detectTweetLineContext, extractTweetUnitChanges, interpretTweetUnits, lineupChangeEvents } from "lib/sources/tweetInterpretation";
+import { activeLineClaims, eligibleClaim } from "./reconcile";
 import { processLineSnapshotEvidence } from "./processor";
 import type { LineGame } from "./types";
 import { bindLineGame } from "./binding";
@@ -47,6 +48,92 @@ function source(text: string, overrides: Record<string, any> = {}) {
 }
 beforeEach(() => vi.stubEnv("LINES_OBSERVATIONS_ENABLED", "true"));
 afterEach(() => vi.unstubAllEnvs());
+
+describe("pregame line rushes", () => {
+  // Henkel 2131533391258370173, Dec 11. The name spans below come from the ordinary unit parser.
+  const rosterText = "\nSvechnikov-Aho-Carrier\nHall-Stankoven-Blake\nMartinook-Staal-Jarvis\nRobinson-Jankowski-Kotkaniemi"
+    + "\nSlavin-Chatfield\nMiller-Walker\nGostisbehere-Nikishin\nBussi";
+  const ids = [8480830, 8478427, 8477478, 8475791, 8482702, 8482809, 8476921, 8473533, 8482093,
+    8480762, 8476873, 8480829, 8476958, 8478970, 8480817, 8480336, 8476906, 8482100, 8483548];
+  const roster = rosterText.trim().split(/[-\n]/).map((name, i) => ({ playerId: ids[i]!, teamId: 12,
+    fullName: name, lastName: name, position: i < 12 ? "C" : i < 18 ? "D" : "G" }));
+  const match: LineGame = { ...game, id: 2026020512, homeTeamId: 12, homeAbbreviation: "CAR", awayTeamId: 2, awayAbbreviation: "NYI",
+    date: "2026-12-11", scheduledStart: "2026-12-12T00:00:00Z", phase: "pregame", scheduleIdentity: "2026020512:2026-12-12T00:00:00Z:OK" };
+  const posted = "2026-12-11T23:35:37.000Z", seen = "2026-12-11T23:38:16.290568Z", read = "2026-12-11T23:39:31.584Z";
+  const id = "2131533391258370173", url = "https://x.com/RyanHenkel_/status/" + id;
+  function rush(title = "Canes vs. Isles line rushes:", body = rosterText) {
+    const text = title + body;
+    return source(text, { team: { id: 12, abbreviation: "CAR" }, snapshotDate: match.date, gameId: match.id,
+      sourceHandle: "GameDayLines", sourceUrl: url, tweetId: id, tweetPostedAt: posted, observedAt: read,
+      metadata: { sourceProvenance: { provider: "fxtwitter", postKind: "repost", originalAuthor: "RyanHenkel_", originalTweetId: id,
+        relayAccount: "GameDayLines", publishedAt: posted, publicationTimeBasis: "provider_timestamp", timestampIsOriginal: true,
+        ingestedAt: seen, ingestedAtBasis: "first_seen_at" } },
+      report: { teamId: 12, teamAbbreviation: "CAR", date: match.date, gameId: match.id, originalUrl: url, originalPublishedAt: posted,
+        publishedAt: posted, receivedAt: seen, interpretedAt: read, provenance: { originalTweetId: id },
+        interpretation: interpretTweetUnits(text, roster) } });
+  }
+  function units(input = rush(), games = [match]) {
+    return produceLineEvidence(input, input.metadata.testReport, games).context.claimEvidence!;
+  }
+  it("links only the seven reported Henkel skater units, preserving the source span and unconfirmed listing", () => {
+    const claims = units();
+    expect(Object.values(claims)).toHaveLength(8);
+    const skaters = Object.entries(claims).filter(([key]) => key.startsWith("es_"));
+    expect(skaters).toHaveLength(7);
+    for (const [, value] of skaters) expect(value).toMatchObject({ date: match.date, opponentId: 2, specificity: "game",
+      certainty: "reported", phase: "pregame", decisionEvidence: { binding: [{ start: 0, end: 27, text: "Canes vs. Isles line rushes" }] } });
+    expect(claims["goalie:1:main"]).toMatchObject({ certainty: "reported", decisionEvidence: { binding: [] } });
+    expect(claims["goalie:1:main"]!.confirmationEvidence).toBeUndefined();
+  });
+  it("holds different, ambiguous or practice opponents, extra prose, and a mismatched repost", () => {
+    for (const title of ["Canes vs. Bruins line rushes:", "Canes vs. New York line rushes:", "Isles vs. Canes line rushes:",
+      "Canes vs. Isles practice line rushes:", "Canes line rushes:", "RT @Other: Canes vs. Isles line rushes:"]) {
+      expect(units(rush(title))["es_forward:1:main"]!.decisionEvidence!.binding).toEqual([]);
+    }
+    expect(units(rush(undefined, rosterText + "\nLast week's combinations."))["es_forward:1:main"]!.decisionEvidence!.binding).toEqual([]);
+    expect(units(rush(), [match, { ...match, id: 9 }])["es_forward:1:main"]!.decisionEvidence!.binding).toEqual([]);
+  });
+  it("requires an original clock, ordered pregame arrival and interpretation, and an open game", () => {
+    const hold = (input: ReturnType<typeof rush>, games = [match]) =>
+      expect(units(input, games)["es_forward:1:main"]!.decisionEvidence!.binding).toEqual([]);
+    const input = rush();
+    for (const change of [{ postKind: "repost_wrapper" }, { postKind: "quote" }, { originalTweetId: null },
+      { timestampIsOriginal: false }, { ingestedAt: match.scheduledStart }]) {
+      hold({ ...input, metadata: { ...input.metadata, sourceProvenance: { ...input.metadata.sourceProvenance, ...change } } });
+    }
+    hold({ ...input, observedAt: match.scheduledStart });
+    hold(input, [{ ...match, phase: "live" }]);
+    hold(input, [{ ...match, actualStart: seen }]);
+    const late = rush();
+    late.metadata.testReport.interpretedAt = match.scheduledStart;
+    hold(late);
+    const retimed = rush();
+    retimed.metadata.sourceProvenance.publishedAt = retimed.tweetPostedAt = retimed.metadata.testReport.publishedAt = retimed.metadata.testReport.originalPublishedAt = "2026-12-11T23:38:00Z";
+    hold(retimed);
+  });
+  it("keeps all eight slots on one revision and honors an exact practice ruling through redelivery", async () => {
+    const input = rush("RT @RyanHenkel_: Canes vs. Isles line rushes:");
+    const db = database({
+      games: [{ ...match, startTime: match.scheduledStart }],
+      line_game_state_observations: [{ game_id: match.id, observed_at: read, payload: { ...match, observedAt: read, stateSource: "fixture" } }],
+      rosters: roster.map(p => ({ playerId: p.playerId, teamId: 12, created_at: "2026-09-01T00:00:00Z", ended_at: null })),
+      players: roster.map(p => ({ ...p, id: p.playerId })),
+    });
+    const claims = () => activeLineClaims(db.tables.line_claim_revisions!.map(row => row.payload));
+    await processLineSnapshotEvidence(db, [input], [12], read);
+    expect(claims()).toHaveLength(8);
+    expect(claims().filter(eligibleClaim)).toHaveLength(7);
+    expect(claims().every(c => c.version.includes("-line-date.2026-12-12.1:"))).toBe(true);
+    const answerKey = { ...key(2, "Canes vs. Isles line rushes:" + rosterText, { context: "practice", game: null }), tweetId: id };
+    db.tables.tweet_pattern_review_items = [{ id: "practice", tweet_id: id, metadata: { answerKey } }];
+    await processLineSnapshotEvidence(db, [input], [12], "2026-12-11T23:40:00Z");
+    db.tables.tweet_pattern_review_items = [];
+    await processLineSnapshotEvidence(db, [input], [12], "2026-12-11T23:41:00Z");
+    expect(db.tables.line_claim_revisions).toHaveLength(16);
+    expect(claims()).toHaveLength(8);
+    expect(claims().every(c => c.context === "practice" && c.gameId === null)).toBe(true);
+  });
+});
 
 describe("context and binding spans", () => {
   it("reads practice, in-game and warmup only from words, practice first", () => {

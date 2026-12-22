@@ -147,6 +147,22 @@ describe("shared game/team response", () => {
     expect((await read()).unresolved.map(c => c.claimId)).toContain(pending.id);
   });
 
+  it("keeps replaced line-rush bindings in history, with only the current doubts in review", async () => {
+    const db = serviceDatabase();
+    const linked = fixtureClaim("rush", { version: "2026-11-25.16-line-date.2026-12-12.1:selector" });
+    const pending = { ...linked, id: "prior", version: "2026-11-25.16:selector", gameId: null,
+      binding: { ...linked.binding, status: "unresolved" as const }, reviewReasons: ["no_game_binding_evidence"] };
+    const list = { ...pending, id: "goalie", version: linked.version, unit: fixtureUnit(["Bussi"], "goalie") };
+    const identity = { ...pending, id: "namesake", reviewReasons: [...pending.reviewReasons, "event_membership_unverified"] };
+    for (const claim of [pending, linked, list, identity, { ...pending, id: "different", text: "Different text" },
+      { ...pending, id: "other", captureId: "another-capture" }]) {
+      db.tables.line_claim_revisions!.push({ team_id: claim.teamId, claim_id: claim.id, interpreted_at: claim.time.interpretedAt, payload: claim });
+    }
+    const team = (await readGameLines(db, { teamId: 14, gameId: fixtureGame.id, now: fixtureNow })).teams[0]!;
+    expect(team.history.map(c => c.id)).toContain(pending.id);
+    expect(team.unresolved.map(c => c.claimId)).toEqual(expect.arrayContaining(["goalie", "different", "namesake", "other"]));
+    expect(team.unresolved.map(c => c.claimId)).not.toContain(pending.id);
+  });
   it("resolves current readings before game filtering and keeps a withdrawn game binding in history", async () => {
     const db = serviceDatabase();
     const old = fixtureClaim("old-game", { kind: "iga", phase: "in_game", version: "2026-11-06.1:selector" });

@@ -222,16 +222,24 @@ export async function readGameLines(supabase: any, args: { teamId?: number; game
     const history = entries.filter((entry) => entry.teamId === teamId && entry.gameId !== game.id && entry.status !== "expected" && games.find((candidate) => candidate.id === entry.gameId)?.date! < game.date)
       .sort((a, b) => games.find((candidate) => candidate.id === b.gameId)!.date.localeCompare(games.find((candidate) => candidate.id === a.gameId)!.date) || b.revision - a.revision);
     const fallback = history[0];
-    const activeTeamClaims = activeLineClaims(claims.filter(claim => claim.teamId === teamId));
+    const teamClaims = claims.filter(claim => claim.teamId === teamId);
+    const activeTeamClaims = activeLineClaims(teamClaims);
     const active = activeTeamClaims.filter(claim => claim.gameId === game.id);
     const pp = reconcilePP({ game, teamId, games, claims, previous: previous.pp, now: args.now, carryForward: controls.carryForward, memberships });
     const shownBindings = pp.flatMap(decision => decision.selection?.claims ?? []).filter(selected =>
       eligibleClaim(selected) && !activeTeamClaims.some(other => other.gameId != null && other.gameId !== selected.gameId && sameReportedPP(selected, other)));
-    const unresolved = claims.filter(claim => claim.teamId === teamId && (claim.gameId === game.id || claim.gameId == null) && !eligibleClaim(claim))
-      .filter(claim => !(claim.gameId == null && claim.binding.status === "unresolved" && claim.reviewReasons.length > 0
-        && claim.reviewReasons.every(reason => reason === "no_game_binding_evidence" || reason === "binding_decision_unverified")
-        && shownBindings.some(selected => sameReportedPP(claim, selected)
-          && (instant(selected.time.interpretedAt) ?? -Infinity) > (instant(claim.time.interpretedAt) ?? Infinity))));
+    // Only retire binding-only notices for the same capture after a dated entry revision.
+    const dated = new Set(activeTeamClaims.filter(c => c.kind === "entry" && c.version.includes("-line-date.")).map(c => c.captureId));
+    const revisions = teamClaims.filter(c => dated.has(c.captureId));
+    const current = new Set(currentSourceReadings(revisions, captureIdentity(revisions)));
+    const unresolved = teamClaims.filter(claim => {
+      if (claim.gameId != null && claim.gameId !== game.id || eligibleClaim(claim)) return false;
+      if (claim.gameId != null || claim.binding.status !== "unresolved" || !claim.reviewReasons.length
+        || claim.reviewReasons.some(reason => reason !== "no_game_binding_evidence" && reason !== "binding_decision_unverified")) return true;
+      if (claim.kind === "entry") return !dated.has(claim.captureId) || current.has(claim);
+      return !shownBindings.some(selected => sameReportedPP(claim, selected)
+        && (instant(selected.time.interpretedAt) ?? -Infinity) > (instant(claim.time.interpretedAt) ?? Infinity));
+    });
     return { teamId, abbreviation: teamId === game.homeTeamId ? game.homeAbbreviation : game.awayAbbreviation,
       entry: entry ? publicEntry(entry) : null,
       entryRevisions: entries.filter((entry) => entry.gameId === game.id && entry.teamId === teamId).map(publicEntry),
@@ -246,7 +254,7 @@ export async function readGameLines(supabase: any, args: { teamId?: number; game
       unresolved: [...unresolved.map((claim) => ({ claimId: claim.id, reasons: claim.reviewReasons.length ? claim.reviewReasons.map(scrubRelayHandles) : ["Evidence is not eligible for selection"] })),
         ...scoped.filter((claim) => claim.kind === "entry" && entry?.cutoff && (instant(claim.time.interpretedAt) ?? Infinity) > instant(entry.cutoff)!).map((claim) => ({ claimId: claim.id, reasons: ["Late entry evidence requires an explicit correction"] }))],
       conflicts: [...entry?.conflicts ?? [], ...pp.flatMap((decision) => decision.conflict ? [decision.conflict] : [])],
-      feed: controls.observations ? buildSourceFeed(claims.filter((claim) => claim.teamId === teamId), game, args.now) : [],
+      feed: controls.observations ? buildSourceFeed(teamClaims, game, args.now) : [],
     };
   }));
   const frozen = teams.filter((team) => team.entry && team.entry.status !== "expected");
