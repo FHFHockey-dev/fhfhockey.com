@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { calendarLeadDay, validForecastCalendarPolicy, type AnyForecastCalendarPolicy } from "lib/player-forecasts/contributions";
-import { loadDailyBoardEvidence, type DailyBoardEvidence } from "lib/projections/dailyBoardEvidence";
+import { loadDailyBoardEvidence, type BoardAssertion, type DailyBoardEvidence } from "lib/projections/dailyBoardEvidence";
 import { buildSkaterModeledHeadTotals, resolveSkaterPkBasis } from "lib/projections/modeledHeadTotals";
 import { excludeOffReleaseRuns, excludePregamePublications, restrictRunsToHorizon } from "lib/projections/releasedRunFence";
 import { forgeRunScopedGameIds, keepRowsOfServingRun, loadExternalInputProof, RUN_SCOPE_COLUMNS, runProofDiagnostics, selectRunsByGame,
@@ -459,6 +459,34 @@ function newsAdjustedWins(probability: Map<number, number>, candidates: Map<numb
     teamWinIfStarts: teamWinIfStarts(goalieId) ?? 0 }))).goalies.map(goalie => [goalie.goalieId, goalie.unconditionalWin]));
 }
 
+/** FORGE's candidate start chances for one team-game with accepted IFTTT goalie news on top: confirmed and ruled out
+ * outright, likely/projected as floors. A chance taken from one goalie is never handed to another (it stays unassigned); a
+ * floor scales the others down only to fit. `goalieIds`: the team's rostered goalies; news about anyone else is ignored. The
+ * one goalie rule for Rosters & Schedule and the Game Grid. */
+export function goalieStartChances(rows: readonly Pick<GoalieCandidateRow, "goalie_id" | "start_probability">[], goalieIds: readonly number[],
+  evidence: DailyBoardEvidence | null | undefined, gameId: number, teamId: number): { probability: Map<number, number>;
+  signal: BoardAssertion | null; outcome: "confirmed" | "ruledOut" | "speculative" | "disputed" | null } {
+  const probability = new Map(rows.map(row => [row.goalie_id, row.start_probability]));
+  if (evidence?.conflicts.some(row => row.dimension === "goalie" && row.gameId === gameId && row.teamId === teamId))
+    return { probability, signal: null, outcome: "disputed" };
+  const signal = evidence?.assertions.find(row => row.dimension === "goalie" && row.gameId === gameId
+    && row.teamId === teamId && goalieIds.includes(row.playerId)) ?? null;
+  if (!signal) return { probability, signal, outcome: null };
+  const named = signal.playerId, floor = FORGE_DAILY_BRIDGE_GOALIE_NEWS_FLOORS[signal.value];
+  if (signal.value === "confirmed") {
+    for (const id of [...rows.map(row => row.goalie_id), ...goalieIds]) probability.set(id, 0);
+    probability.set(named, 1);
+    return { probability, signal, outcome: "confirmed" };
+  }
+  if (signal.value === "ruled_out") { probability.set(named, 0); return { probability, signal, outcome: "ruledOut" }; }
+  if (floor === undefined) return { probability, signal, outcome: null };
+  const p = Math.max(probability.get(named) ?? 0, floor), others = [...probability].filter(([id]) => id !== named);
+  const total = others.reduce((sum, [, value]) => sum + value, 0);
+  probability.set(named, p);
+  if (total > 1 - p) for (const [id, value] of others) probability.set(id, value * (1 - p) / total);
+  return { probability, signal, outcome: "speculative" };
+}
+
 /** VORP S3: one goalie candidate's own line if he starts (AF-01), in native units, with no assumed start or minutes: the
  * same keys `forgeNativeLine` gives a goalie's own reserve row. */
 export function forgeCandidateNativeLine(candidate: GoalieCandidateRow): StatLine {
@@ -819,28 +847,9 @@ export function buildForgeDailyBridgeForecasts(inputs: ForgeDailyBridgeInputs, p
     const exact = exactGoalie.get(`${game.id}:${teamId}`), contract = candidateContract(exact);
     if (!contract) noContractTeamGames++;
     const candidates = new Map((contract?.rows ?? []).map(row => [row.goalie_id, row]));
-    const probability = new Map([...candidates].map(([id, row]) => [id, row.start_probability]));
-    // Accepted IFTTT goalie news on top: confirmed and ruled out outright, likely/projected as floors. A chance taken from
-    // one goalie is never handed to another (it stays unassigned); a floor scales the others down only to fit.
-    const disputed = inputs.goalieNews?.conflicts.some(row => row.dimension === "goalie" && row.gameId === Number(game.id) && row.teamId === teamId);
-    const signal = disputed ? undefined : inputs.goalieNews?.assertions.find(row => row.dimension === "goalie" && row.gameId === Number(game.id)
-      && row.teamId === teamId && goalies.some(goalie => goalie.nhlId === row.playerId));
-    if (disputed) news.disputed++;
-    let confirmedId: number | null = null;
-    if (signal) {
-      const named = signal.playerId!, floor = FORGE_DAILY_BRIDGE_GOALIE_NEWS_FLOORS[signal.value];
-      if (signal.value === "confirmed") {
-        for (const id of [...candidates.keys(), ...goalies.map(goalie => goalie.nhlId!)]) probability.set(id, 0);
-        probability.set(named, 1); confirmedId = named; news.confirmed++;
-      } else if (signal.value === "ruled_out") { probability.set(named, 0); news.ruledOut++; }
-      else if (floor !== undefined) {
-        const p = Math.max(probability.get(named) ?? 0, floor), others = [...probability].filter(([id]) => id !== named);
-        const total = others.reduce((sum, [, value]) => sum + value, 0);
-        probability.set(named, p);
-        if (total > 1 - p) for (const [id, value] of others) probability.set(id, value * (1 - p) / total);
-        news.speculative++;
-      }
-    }
+    const { probability, outcome, signal } = goalieStartChances(contract?.rows ?? [], goalies.map(goalie => goalie.nhlId!), inputs.goalieNews, Number(game.id), teamId);
+    if (outcome) news[outcome]++;
+    const confirmedId = outcome === "confirmed" ? signal!.playerId : null;
     const mass = [...probability.values()].reduce((sum, value) => sum + value, 0);
     if (probability.size && mass < 1 - probability.size * 5e-7) partialMassTeamGames++;
     const changed = probability.size !== candidates.size || [...candidates].some(([id, row]) => probability.get(id) !== row.start_probability);

@@ -160,7 +160,7 @@ describe("Game Grid source integration", () => {
       let rows = [...tables[table]], limit = Infinity, coverageOnly = false, countRequested = false;
       const call = { table, ops: [] as unknown[][] }; calls.push(call);
       const chain: any = {};
-      for (const method of ["select", "eq", "gte", "lte", "in", "is", "not", "order", "or", "limit"]) chain[method] = (...args: any[]) => {
+      for (const method of ["select", "eq", "gte", "lte", "in", "is", "not", "order", "or", "limit", "abortSignal"]) chain[method] = (...args: any[]) => {
         call.ops.push([method, ...args]); const [column, value] = args;
         if (method === "select") { coverageOnly = column === "run_id,game_id"; countRequested = value?.count === "exact"; }
         if (method === "eq") rows = rows.filter(r => r[column] === value);
@@ -328,6 +328,57 @@ describe("Game Grid source integration", () => {
       const { body } = await read([goodRun], () => { throw new Error("read failed"); });
       expect(body.boards).toHaveLength(1);
       expect(body.editions[0].state).toBe("unknown");
+    });
+  });
+  describe("accepted late goalie news, by Rosters & Schedule's rule", () => {
+    const observation = (player_id: number, observation_status: string, overrides: object = {}) => ({ id: `news-${player_id}-${observation_status}`, game_id: game.id, team_id: 6,
+      player_id, observation_status, observed_at: "2026-10-07T15:30:00Z", available_at: "2026-10-07T15:31:00Z", created_at: "2026-10-07T15:31:00Z", expires_at: null,
+      accepted: true, source_key: "made-up", source_account: "made-up", source_url: null, ...overrides });
+    // 10, 20 and 30 are FORGE's candidates (55%, 25%, 10%); 40 is on the team but not in FORGE's list; 50 plays elsewhere; 60 is a skater.
+    const rosters = [10, 20, 30, 40, 60].map(playerId => ({ playerId, teamId: 6, seasonId: 20262027, is_current: true }))
+      .concat([{ playerId: 50, teamId: 8, seasonId: 20262027, is_current: true }]);
+    const read = async (news: object[], { tables = {}, row = projection() }: { tables?: Record<string, any[]>; row?: ReturnType<typeof projection> } = {}) => {
+      install({ games: [game], forge_runs: [{ run_id: EXPLICIT, as_of_date: game.date, status: "succeeded", git_sha: "a".repeat(40), created_at: "2026-10-07T14:00:00Z" }],
+        player_forecast_source_observations: [provenSnapshotRow(EXPLICIT)], forge_goalie_projections: [row], rosters,
+        players: [10, 20, 30, 40, 50, 60].map(id => ({ id, fullName: `Goalie ${id}`, position: id === 60 ? "C" : "G" })),
+        player_forecast_lineup_snapshots: [], player_forecast_goalie_start_observations: news, player_forecast_observation_conflicts: [], ...tables });
+      const res = createMockRes();
+      await handler({ method: "GET", query: { view: "game-grid", from: game.date, through: game.date } } as any, res);
+      expect(res.statusCode).toBe(200);
+      const snapshot = decodeGoalieGridSnapshot({ ...res.body, contextKey: "scope" });
+      const view = resolveGoalieCell({ id: game.id, season: game.seasonId, gameDate: game.date, gameType: 2, startTimeUTC: game.startTime, homeTeam: { id: 6 },
+        awayTeam: { id: 8 }, gameState: "FUT", gameScheduleState: "OK" }, 6, snapshot, "scope", now);
+      return { shown: view.candidate && [view.candidate.playerId, view.candidate.status], listed: view.candidates.map(c => c.playerId), view };
+    };
+    it.each([
+      ["no news keeps FORGE's goalie", [], [10, "projected"], [10, 20, 30]],
+      ["a confirmed goalie is shown as confirmed", [observation(20, "confirmed")], [20, "confirmed"], [20]],
+      ["a likely goalie outranks FORGE's", [observation(20, "likely")], [20, "projected"], [20, 10, 30]],
+      ["a projected goalie outranks FORGE's", [observation(30, "projected")], [30, "projected"], [30, 10, 20]],
+      ["a ruled-out goalie gives way to FORGE's next likeliest", [observation(10, "ruled_out")], [20, "projected"], [20, 30]],
+      ["ruling out a backup keeps FORGE's goalie", [observation(20, "ruled_out")], [10, "projected"], [10, 30]],
+      ["a confirmed goalie FORGE did not list is shown", [observation(40, "confirmed")], [40, "confirmed"], [40]],
+      ["news about a goalie on another team is ignored", [observation(50, "confirmed")], [10, "projected"], [10, 20, 30]],
+      ["news naming a skater is ignored", [observation(60, "confirmed")], [10, "projected"], [10, 20, 30]],
+      ["news that was not accepted is ignored", [observation(20, "confirmed", { accepted: false })], [10, "projected"], [10, 20, 30]],
+      ["news received after this view is ignored", [observation(20, "confirmed", { available_at: "2026-10-07T16:30:00Z", created_at: "2026-10-07T16:30:00Z" })], [10, "projected"], [10, 20, 30]],
+      ["two reporters who disagree leave FORGE's goalie", [observation(20, "confirmed"), observation(30, "confirmed", { source_account: "other" })], [10, "projected"], [10, 20, 30]],
+    ])("%s", async (_label, news, shown, listed) => {
+      expect(await read(news)).toMatchObject({ shown, listed });
+    });
+    it("names the news as the source, with its own times, and still shows no percentage", async () => {
+      const { view } = await read([observation(20, "confirmed")]);
+      expect(view.candidate!.source).toMatchObject({ source: "Accepted goalie news", artifactId: "news-20-confirmed",
+        observedAt: "2026-10-07T15:30:00Z", availableAt: "2026-10-07T15:31:00Z" });
+      expect([view.start.value, view.win.value]).toEqual([null, null]);
+    });
+    it("keeps FORGE's own selection when ruling out someone else, even if he is not its likeliest", async () => {
+      expect((await read([observation(30, "ruled_out")], { row: { ...projection(), goalie_id: 20 } })).shown).toEqual([20, "projected"]);
+    });
+    it("ignores a goalie with two current teams, and keeps FORGE's goalie when news cannot be read", async () => {
+      const traded = [...rosters, { playerId: 20, teamId: 8, seasonId: 20262027, is_current: true }];
+      expect((await read([observation(20, "confirmed")], { tables: { rosters: traded } })).shown).toEqual([10, "projected"]);
+      expect((await read([observation(20, "confirmed")], { tables: { player_forecast_goalie_start_observations: undefined as any } })).shown).toEqual([10, "projected"]);
     });
   });
   it("rejects oversized run coverage before reading any candidate payload", async () => {
