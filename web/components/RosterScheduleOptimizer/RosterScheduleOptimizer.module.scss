@@ -89,6 +89,24 @@
 .categoryGain { display: flex; flex-wrap: wrap; gap: v.$space-xs v.$space-sm; padding: v.$space-xs 0; border-bottom: v.$border-subtle; overflow-wrap: anywhere; }
 .categoryGain strong { flex-basis: 100%; }
 .candidateViews button, .candidateFilters :is(input, select) { min-height: 40px; }
+// Category guide (TJ #344): one row per scored category; the state is always a word, colour only repeats it.
+.categoryGuide { margin-bottom: v.$space-md; }
+.categoryGuide > p { margin: 0 0 v.$space-xs; }
+.guideRow { padding: v.$space-sm 0; border-bottom: v.$border-subtle; font-variant-numeric: tabular-nums; }
+.guideHead, .guideBody { display: flex; align-items: center; gap: v.$space-xs-plus; }
+.guideHead strong, .guideScore b { color: s.$ink-strong; }
+.guideScore { margin-left: auto; white-space: nowrap; color: s.$ink-muted; }
+.guideState { padding: 1px v.$space-xs-plus; border: 1px solid v.$border-control-color; border-radius: v.$radius-xs; color: s.$ink; font-size: s.$text-micro; font-weight: s.$weight-bold; }
+.guideState[data-state="chase"] { border-color: s.$warn; color: s.$warn; }
+.guideState[data-state="defend"] { border-color: s.$good; color: s.$good; }
+.guideState[data-state="close"] { border-color: s.$ink-strong; color: s.$ink-strong; }
+.guideBody { margin-top: v.$space-xs; }
+.guideBody p { flex: 1; min-width: 0; margin: 0; color: s.$ink-muted; font-size: s.$text-sm; }
+.workspace .guideBody button { @include s.house-button; flex: none; min-height: v.$control-height-sm; white-space: nowrap; }
+.workspace .guideBody button[aria-pressed="true"] { @include s.toggle-on; }
+.categoryFocus { display: flex; align-items: center; gap: v.$space-xs-plus; min-width: 0; color: s.$ink-muted; font-size: s.$text-sm; white-space: nowrap; }
+.categoryFocus select { min-height: v.$control-height-sm; min-width: 0; }
+@media (max-width: 640px) { .workspace .guideBody button, .categoryFocus select { min-height: v.$touch-target-min; } }
 .matchupPanel { display: none; }
 .desktopMatchup { display: flex; grid-column: 3; grid-row: 1; }
 .desktopHidden { display: none; }

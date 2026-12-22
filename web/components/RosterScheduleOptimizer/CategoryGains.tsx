@@ -1,4 +1,5 @@
-import { categoryFormatter } from "lib/rosterScheduleOptimizer/categoryFormat";
+import { categoryEvent, categoryFormatter, categoryLabel } from "lib/rosterScheduleOptimizer/categoryFormat";
+import type { CategoryGuide as Guide } from "lib/rosterScheduleOptimizer/categoryGuidance";
 import { swapCategoryBreakdown } from "lib/rosterScheduleOptimizer/planning";
 import type { LeagueRules, PlanEvaluation, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import styles from "./RosterScheduleOptimizer.module.scss";
@@ -71,8 +72,8 @@ export default function CategoryGains({ baseline, plan, scoring, label, reviewed
       const unit = row && categoryFormatter(row, format);
       const change = known ? `No moves ${unit!.value(row.before!)} → with plan ${unit!.value(row.after!)} (${row.delta === 0 ? "no change" : unit!.delta(row.delta!)})` : "";
       const split = known && !row.ratio && finite(row.gain) && finite(row.sacrifice) ? `gained ${format(row.gain)}, lost ${format(row.sacrifice)}` : null;
-      return <article className={styles.categoryGain} key={category.key} aria-label={`${label} ${category.key} gain`}>
-        <strong>{category.key} · {category.direction} is better</strong>
+      return <article className={styles.categoryGain} key={category.key} aria-label={`${label} ${categoryLabel(category.key)} gain`}>
+        <strong>{categoryLabel(category.key)} · {category.direction} is better</strong>
         {!row ? <span>Not known yet</span> : !known ? <span>Not known yet{diagnostics && row.reason ? `: ${row.reason}` : ""}</span> : <>
           {opponent ? <span>{change}</span> : <span>{[change, split, "opponent not known"].filter(Boolean).join(" · ")}</span>}
           {opponent && split && <span>{split}</span>}
@@ -83,4 +84,65 @@ export default function CategoryGains({ baseline, plan, scoring, label, reviewed
     })}
     <p>Categories you&apos;re losing come first. These are projected totals, not chances to win; weigh the trade-offs and pick your plan.{!reviewed && " Fill in the missing league rules before acting on this."}</p>
   </details>;
+}
+
+const STATES = { chase: "Chase", close: "Close", defend: "Defend", unknown: "Not clear", concede: "Concede" } as const;
+const DECIDED = { won: "Won", lost: "Lost", tied: "Tied" } as const;
+const ORDER = ["chase", "close", "defend", "unknown", "concede"] as const;
+const total = (value: number) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 }).format(value);
+/** Why this state, in one line: the evidence, never a chance to win. */
+function reasonFor(guide: Guide, nameOf: (id: string) => string): string {
+  const unit = categoryFormatter(guide, total), gap = guide.lead === null ? "" : unit.delta(Math.abs(guide.lead)).replace("+", "");
+  const swaps = `${guide.checked} swap${guide.checked === 1 ? "" : "s"} checked`;
+  const verb = (one: string, many: string) => guide.changing === 1 ? one : many;
+  switch (guide.reason) {
+    case "final": return "No games or adds are left on either side.";
+    case "already_settled": return guide.decided === "won" ? "They have nothing left, and you're already past their total." : "They have nothing left, and your total can't come back down.";
+    case "tied": return `Level now. One ${categoryEvent(guide.key)} would change it.`;
+    case "one_event": return `${guide.lead! > 0 ? "Ahead" : "Behind"} by ${gap}. One ${categoryEvent(guide.key)} could change it.`;
+    case "one_start": return `${guide.lead! > 0 ? "Ahead" : "Behind"} by ${gap}. One ${nameOf(guide.swingPlayerId!)} start could change it.`;
+    case "ahead": return `Ahead by ${gap}.${guide.checked ? guide.changing ? ` ${guide.changing} of ${swaps} would lose the lead.` : ` None of the ${swaps} would lose it.` : ""}`;
+    case "plan_catches_up": return `Behind by ${gap}. ${guide.changing} of ${swaps} ${verb("catches", "catch")} up.`;
+    case "best_case_short": return `Behind by ${gap}. Even a generous best case, every useful start plus your best adds, falls short.`;
+    case "behind_unproven": return `Behind by ${gap}. ${guide.checked ? `None of the ${swaps} catches up, but others might.` : "No swaps checked yet."}`;
+    case "goalie_minimum": return "You may miss your goalie minimum, which loses the goalie categories.";
+    case "own_projection_missing": return guide.missingPlayerId ? `${nameOf(guide.missingPlayerId)} has no projection for this.` : "Some of your projections are missing.";
+    case "own_banked_missing": return "Your total so far is missing. Add it under Matchup totals.";
+    case "own_undefined": return `You have no ${guide.key.startsWith("GOALS_AGAINST") ? "goalie minutes" : "shots"} yet, so there's no ratio.`;
+    case "opponent_undefined": return `They have no ${guide.key.startsWith("GOALS_AGAINST") ? "goalie minutes" : "shots"} yet, so there's no ratio.`;
+    case "opponent_missing": return "No opponent totals yet.";
+    case "opponent_remaining_missing": return "Their rest-of-week total is missing.";
+    case "opponent_part_missing": return "Part of their total is missing.";
+    default: return "Your lineup can't be compared yet.";
+  }
+}
+/** Matchup guide for category leagues (TJ #344): both totals, what the evidence supports, and a way to rank swaps for one. */
+export function CategoryGuide({ guides, plan, provider, focus, onFocus, nameOf }: {
+  guides: Guide[];
+  /** The selected plan's own totals, when it makes a move. */
+  plan?: PlanEvaluation; provider: string; focus: string | null; onFocus: (key: string) => void; nameOf: (id: string) => string;
+}) {
+  if (!guides.length) return null;
+  const without = guides.every(row => row.reason === "opponent_missing" || row.reason === "opponent_remaining_missing" || row.opponent === null && row.state === "unknown")
+    ? guides.some(row => row.opponentBanked !== null) ? "remaining" : "all" : null;
+  const rows = [...guides].sort((a, b) => Number(!!a.decided) - Number(!!b.decided) || ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
+  return <section className={styles.categoryGuide} aria-label="Category guide">
+    <p className={styles.limitation}>{without === null ? "Projected totals if you make no moves. These are not chances to win."
+      : `${without === "remaining" ? provider === "yahoo" ? "Yahoo doesn't give your opponent's rest-of-week projection" : "Your opponent's rest-of-week totals are missing" : "There are no opponent totals yet"}, so who's ahead isn't known. Pick a category to work on, or add their totals below.`}</p>
+    {rows.map(row => {
+      const unit = categoryFormatter(row, total), show = (value: number | null) => value === null ? "—" : unit.value(value);
+      const label = categoryLabel(row.key), after = plan?.categoryResults.find(item => item.key === row.key)?.own;
+      const own = row.own === null ? null : `Your projected total: ${show(row.own)}.`;
+      // Without their projection the one line above explains it, so a row says only what it adds.
+      const evidence = without !== null && ["opponent_missing", "opponent_remaining_missing"].includes(row.reason) ? own : reasonFor(row, nameOf);
+      return <article key={row.key} className={styles.guideRow} aria-label={`${label} guide`} data-state={row.state}>
+        <div className={styles.guideHead}><strong>{label}</strong>
+          {without === null && <span className={styles.guideState} data-state={row.decided ? "decided" : row.state}>{row.decided ? DECIDED[row.decided] : STATES[row.state]}</span>}
+          <span className={styles.guideScore}>{without === null ? <><b>{show(row.own)}</b> v {show(row.opponent)}</>
+            : without === "remaining" ? <><small>So far</small> <b>{show(row.ownBanked)}</b> v {show(row.opponentBanked)}</> : null}</span></div>
+        <div className={styles.guideBody}><p>{evidence}{finite(after) && finite(row.own) && <> With your plan: {show(after)}{after === row.own ? "" : ` (${unit.delta(after - row.own)})`}.</>}</p>
+          <button type="button" aria-pressed={focus === row.key} aria-label={`Rank swaps for ${label}`} onClick={() => onFocus(row.key)}>Rank swaps</button></div>
+      </article>;
+    })}
+  </section>;
 }

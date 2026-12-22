@@ -70,8 +70,8 @@ it("shows per-category gains and losses from a manager-selected startable lineup
   expect(evaluations.plan.forecastInputs?.find(row => row.playerId === "3")?.revisionId).toBe("fixture-forge-5");
   expect(JSON.stringify(intent)).toBe(original);
   show(data, evaluations);
-  expect(within(screen.getByRole("article", { name: "Selected plan GOALS gain" })).getByText("No moves 2 → with plan 4 (+2)")).toBeTruthy();
-  expect(within(screen.getByRole("article", { name: "Selected plan SHOTS gain" })).getByText("No moves 12 → with plan 8 (-4)")).toBeTruthy();
+  expect(within(screen.getByRole("article", { name: "Selected plan G gain" })).getByText("No moves 2 → with plan 4 (+2)")).toBeTruthy();
+  expect(within(screen.getByRole("article", { name: "Selected plan SOG gain" })).getByText("No moves 12 → with plan 8 (-4)")).toBeTruthy();
   expect(screen.getByText("Opponent 2.5 · losing → winning")).toBeTruthy();
   expect(screen.getByText("Opponent 10 · winning → losing")).toBeTruthy();
   expect(screen.getByText(/not chances to win/)).toBeTruthy();
@@ -216,7 +216,7 @@ it("prioritizes losing categories while leaving the tradeoff decision to the man
   const evaluations = evaluated(data);
   show(data, evaluations);
   expect(screen.getAllByRole("article").map(row => row.getAttribute("aria-label"))).toEqual([
-    "Selected plan GOALS gain", "Selected plan SHOTS gain",
+    "Selected plan G gain", "Selected plan SOG gain",
   ]);
   expect(data.rules.scoring.categories.map(category => category.key)).toEqual(originalOrder);
   expect(screen.getByText(/Categories you're losing come first/)).toBeTruthy();
