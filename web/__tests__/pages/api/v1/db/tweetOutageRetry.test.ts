@@ -438,6 +438,21 @@ describe("a retry after puck drop on the same day", () => {
     }
   });
 
+  it("checks the start again for each row, so a slow first capture cannot carry a second one past it", async () => {
+    tables.games[0]!.startTime = START;
+    const other = { id: 8476883, fullName: "Andrei Vasilevskiy", lastName: "Vasilevskiy", position: "G", team_id: 14 };
+    tables.players.push(other);
+    tables.rosters.push({ ...tables.rosters[0]!, playerId: other.id, teamId: 14, players: other });
+    addEvent("a", "2026-04-29T22:55:00Z");
+    addEvent("b", "2026-04-29T22:56:00Z", "gdl", { text: "Lightning Starting Goalie: Andrei Vasilevskiy" });
+    vi.setSystemTime(new Date("2026-04-29T22:59:59Z"));
+    outage = (table) => { if (table === "rpc/capture_starter_board_goalies") vi.setSystemTime(new Date("2026-04-29T23:00:02Z")); return null; };
+    const res = await poll();
+    expect(res.statusCode, JSON.stringify(res.body)).toBe(200);
+    expect(tables.player_forecast_goalie_start_observations).toHaveLength(1);
+    expect(res.body.summary.captureSkips).toEqual({ skippedAfterStart: 1, skippedUnknownStart: 0 });
+  });
+
   it("holds a CCC retry to the start too", async () => {
     tables.games[0]!.startTime = START;
     vi.setSystemTime(new Date("2026-04-29T22:58:30Z"));

@@ -411,28 +411,27 @@ async function enqueueTeamHorizon(args: {
 export type CaptureSkips = { skippedAfterStart: number; skippedUnknownStart: number };
 
 /**
- * Keep only rows that cannot pass for pregame evidence nobody had. A capture is dated by receipt (available_at), so a
+ * Admits only rows that cannot pass for pregame evidence nobody had. A capture is dated by receipt (available_at), so a
  * row that reached us before the start but is only being stored after it is left out; so is one whose game has no
  * readable start, because nothing shows it is pregame. They are left out rather than labelled: metadata is part of the
  * capture RPC's identical-retry check, so a label would make a repeat of a stored capture fail. A report received at or
- * after the start says so itself.
+ * after the start says so itself. Ask right before each row's write: an earlier row's writes can run past the start.
  */
-async function pregameSafeRows(supabase: SupabaseClient<any>, rows: ForecastLineSourceRow[], skips: CaptureSkips) {
+async function pregameGuard(supabase: SupabaseClient<any>, rows: ForecastLineSourceRow[], skips: CaptureSkips): Promise<(row: ForecastLineSourceRow) => boolean> {
   const gameIds = [...new Set(rows.map((row) => row.game_id!))];
-  if (!gameIds.length) return rows;
+  if (!gameIds.length) return () => true;
   const { data, error } = await supabase.from("games").select("id,date,startTime").in("id", gameIds);
   if (error) throw error;
   const starts = new Map((data ?? []).map((game: any) => [Number(game.id), Date.parse(parsePlayerForecastGameStart(game.startTime, game.date) ?? "")]));
-  const now = Date.now();
-  return rows.filter((row) => {
+  return (row) => {
     const start = starts.get(Number(row.game_id)) ?? NaN;
     const reason = !Number.isFinite(start) ? "skippedUnknownStart" as const
-      : now >= start && Date.parse(availableAt(row)) < start ? "skippedAfterStart" as const : null;
+      : Date.now() >= start && Date.parse(availableAt(row)) < start ? "skippedAfterStart" as const : null;
     if (!reason) return true;
     skips[reason] += 1;
     console.warn("forecast capture skipped", JSON.stringify({ reason, gameId: row.game_id, teamId: row.team_id, captureKey: row.capture_key }));
     return false;
-  });
+  };
 }
 
 export async function capturePlayerForecastSourceRows(args: {
@@ -452,7 +451,9 @@ export async function capturePlayerForecastSourceRows(args: {
 
   const eligible = args.rows.filter((row) => row.status === "observed" && row.nhl_filter_status === "accepted"
     && row.game_id != null && row.team_id != null);
-  for (const sourceRow of await pregameSafeRows(args.supabase, eligible, summary)) {
+  const admit = await pregameGuard(args.supabase, eligible, summary);
+  for (const sourceRow of eligible) {
+    if (!admit(sourceRow)) continue;
     const usesQuote = sourceRow.primary_text_source === "quoted_oembed";
     const quoteAuthor = sourceRow.quoted_author_handle?.replace(/^@/, "");
     const row = usesQuote ? { ...sourceRow,
