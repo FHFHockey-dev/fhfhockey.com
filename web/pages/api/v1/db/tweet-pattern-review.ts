@@ -726,6 +726,29 @@ function shouldReplaceCandidate(existing: SyncCandidate, candidate: SyncCandidat
   return toMillis(candidate.source_created_at) > toMillis(existing.source_created_at);
 }
 
+const RAW_SOURCE_TABLES = ["lines_ccc_ifttt_events", "line_source_ifttt_events"];
+const PARSED_LOOKUP_CHUNK = 100;
+
+/**
+ * Each source is read newest-first up to a limit, and the limits reach back different distances. A post can therefore
+ * load as its raw event alone after its parsed row has aged out. Such a raw version must not replace the parsed one
+ * already stored: it would erase the club, the reading and the roster evidence.
+ */
+async function withoutRawVersionsOfParsedPosts(supabase: any, rows: SyncCandidate[]): Promise<SyncCandidate[]> {
+  const rawKeys = rows.filter((row) => RAW_SOURCE_TABLES.includes(row.source_table)).map((row) => row.dedupe_key);
+  const parsedKeys = new Set<string>();
+  for (let index = 0; index < rawKeys.length; index += PARSED_LOOKUP_CHUNK) {
+    const { data, error } = await supabase
+      .from("tweet_pattern_review_items" as any)
+      .select("dedupe_key")
+      .in("dedupe_key", rawKeys.slice(index, index + PARSED_LOOKUP_CHUNK))
+      .not("source_table", "in", `(${RAW_SOURCE_TABLES.join(",")})`);
+    if (error) throw error;
+    for (const row of data ?? []) parsedKeys.add(row.dedupe_key);
+  }
+  return rows.filter((row) => !(RAW_SOURCE_TABLES.includes(row.source_table) && parsedKeys.has(row.dedupe_key)));
+}
+
 export async function syncTweetPatternReviewItems(args: {
   supabase: any;
   perSourceLimit: number;
@@ -790,7 +813,7 @@ export async function syncTweetPatternReviewItems(args: {
     }
   }
 
-  const rows = Array.from(candidates.values());
+  const rows = await withoutRawVersionsOfParsedPosts(args.supabase, Array.from(candidates.values()));
   for (let index = 0; index < rows.length; index += SYNC_DB_BATCH_SIZE) {
     const { error } = await args.supabase.rpc("sync_tweet_review_sources_v1", {
       p_rows: rows.slice(index, index + SYNC_DB_BATCH_SIZE)
