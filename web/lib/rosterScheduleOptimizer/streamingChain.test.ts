@@ -1138,3 +1138,26 @@ describe("Best Fit measures each goal against its own Hold", () => {
     expect([chain.netGames, chain.netPoints]).toEqual([games, points]);
   });
 });
+
+describe("ties between equal pickups (blueprint B04)", () => {
+  // Same nights and projection; only their last 10 differ. "a" would win on id.
+  const form = (goals: number | null) => goals === null ? {} : { recentTotals: { games: 10, stats: { GOALS: goals } } };
+  const tied = (cold: number | null, hot: number | null, coldValue = 2): Spec[] => [
+    { id: "core", team: "CORE", days: [0, 1, 2, 3, 4, 5, 6], perGame: 3, rostered: true }, { id: "drop", team: "IDLE", days: [], perGame: 0, rostered: true },
+    { id: "a", team: "AAA", days: [2, 4], perGame: coldValue, ...form(cold) }, { id: "z", team: "ZZZ", days: [2, 4], perGame: 2, ...form(hot) }];
+  const first = (specs: Spec[], goal: "agp" | "outcome") => { const chain = planRoster(week(specs, { remaining: 1 }), { ...intent(), objective: goal }).streaming!.chains[0]; return [chain.legs[0].playerId, chain.legs[0].options.map(option => option.playerId), chain.netPoints]; };
+  it.each(["agp", "outcome"] as const)("go to the better last 10 under %s, with nothing else changed", goal => {
+    expect(first(tied(5, 20), goal)).toEqual(["z", ["z", "a"], 4]);
+    expect(first(tied(20, 5), goal)).toEqual(["a", ["a", "z"], 4]);
+    // A known last 10 beats an unknown one; two unknowns fall back to the id.
+    expect(first(tied(null, 5), goal)[0]).toBe("z");
+    expect(first(tied(null, null), goal)[0]).toBe("a");
+    // Any projected edge, however small, still decides.
+    expect(first(tied(0, 90, 2.001), goal)[0]).toBe("a");
+  });
+  it("hold in a two-spot plan too", () => {
+    const specs: Spec[] = [...tied(5, 20).filter(spec => spec.id !== "drop"), { id: "d1", team: "IDA", days: [], perGame: 0, rostered: true }, { id: "d2", team: "IDB", days: [], perGame: 0, rostered: true }, { id: "m", team: "MMM", days: [2, 4], perGame: 2, ...form(30) }];
+    const chain = planRoster(week(specs, { remaining: 2, slots: { C: 3, BN: 0 } }), { ...intent(), objective: "outcome" }).streaming!.chains[0];
+    expect([chain.spots, chain.netPoints, chain.legs.map(leg => leg.playerId).sort()]).toEqual([2, 8, ["m", "z"]]);
+  });
+});

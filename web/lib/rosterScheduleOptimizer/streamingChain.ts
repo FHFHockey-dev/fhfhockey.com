@@ -14,7 +14,7 @@ import type { PlanEvaluation, PlanIntent, PlanStep, PlanningGame, PlanningPlayer
  * fantasy points. A stream spot is a sequence of contiguous day windows; each window's streamer is dropped by the next
  * add. Windows come from team schedules and open lineup slots (small per-day matchings); players are ranked within a
  * window by admitted projected FPts over the games they would start (decisions 2 and 48: no raw recent-form blend until a
- * shrunk, same-basis form component is validated; last-10 FPts/G is shown as context only, and a missing projection ranks
+ * shrunk, same-basis form component is validated; last-10 FPts/G is shown, breaks exact ties (B04) and nothing else, and a missing projection ranks
  * after every known one, never as 0). Under "Best projected points" chains are FPts-first: the week's projected total
  * beats added games, so a one-game star wins only when he adds more for the matchup. Proposals are heuristic; every returned chain is
  * certified by the plan evaluator, which alone supplies its legality and net totals.
@@ -103,13 +103,17 @@ const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:
 
 /** A total order (Astra PR3: the old near-tie band switched rules pairwise and cycled): games first unless points-first,
  * then known projections before unknown ones, the higher exact projection, more games, free agents before waiver claims,
- * and the player id. Recent form never orders candidates. */
+ * then form: fantasy points a game over his last 10 (blueprint B04), unknown last. Form only breaks a tie on all of those
+ * and never changes a projection. The player id is the last resort. */
+const byForm = (a: number | null, b: number | null) => a === b ? 0 : a === null ? 1 : b === null ? -1 : b - a;
 const rankOptions = (pointsFirst: boolean) => (a: Candidate, b: Candidate) => {
   if (!pointsFirst && a.games !== b.games) return b.games - a.games;
   if (a.score === null !== (b.score === null)) return a.score === null ? 1 : -1;
   if (a.score !== null && b.score !== null && a.score !== b.score) return b.score - a.score;
   if (a.games !== b.games) return b.games - a.games;
   if (isWaiver(a.player) !== isWaiver(b.player)) return isWaiver(a.player) ? 1 : -1;
+  const form = byForm(a.recentPointsPerGame, b.recentPointsPerGame);
+  if (form) return form;
   return a.player.id < b.player.id ? -1 : a.player.id > b.player.id ? 1 : 0;
 };
 function maxMatch(slots: string[], players: Elig[]) {
@@ -528,7 +532,9 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     // Under Most starts any start outranks any points. Best projected points counts points alone (TJ #336): a start adds
     // nothing by itself, and a player projected below zero sits.
     const weight = (points: number | null) => pointsFirst ? points ?? 0 : 1e4 + (points ?? 0);
-    const players = pool.flatMap((player): JointPlayer[] => {
+    // Between equal plans the search keeps the player listed first: free agents, then better form (blueprint B04), then id.
+    const ordered = [...pool].sort((a, b) => Number(isWaiver(a)) - Number(isWaiver(b)) || byForm(recent(a), recent(b)) || (a.id < b.id ? -1 : 1));
+    const players = ordered.flatMap((player): JointPlayer[] => {
       const games = dates.map(date => gameOn.get(`${player.teamAbbreviation}:${date}`)), clears = isWaiver(player) ? time(player.waiverClearsAt!) : -Infinity;
       const points = games.map(game => game ? blended(player, game.id) : null);
       // An unknown projection can't support a points plan (decision 49).
