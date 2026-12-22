@@ -62,7 +62,7 @@ describe("useHomepageGames live refresh", () => {
     vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
       calls.push(url);
       if (url.startsWith("/api/v1/games")) {
-        return Promise.resolve(holdFull).then(() => ({ ok: true, json: async () => slates[url.split("date=")[1]] }));
+        return Promise.resolve(holdFull).then(() => ({ ok: true, json: async () => slates[url.split("date=")[1]] ?? [] }));
       }
       return new Promise((resolve, reject) => {
         init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
@@ -281,11 +281,13 @@ describe("useHomepageGames live refresh", () => {
   });
 
   it("still finds puck drop on tomorrow's list left open overnight", async () => {
-    slates[tomorrow] = [game({ gameState: "FUT", startTimeUTC: startsIn(17 * 60) })];
+    // 6:59 p.m. Eastern on that date, whatever zone the viewer is in.
+    const start = `${tomorrow}T23:59:00.000Z`;
+    slates[tomorrow] = [game({ gameState: "FUT", startTimeUTC: start })];
     const { result } = await mount();
     act(() => result.current.changeDate(1));
     await pass(0);
-    await pass(17 * 60 * MIN);
+    await pass(Date.parse(start) - Date.now());
     expect(live()).toHaveLength(0);
     await pass(5 * MIN);
     expect(live()).toEqual([`/api/v1/homepage/live-scores?date=${tomorrow}`]);
@@ -314,6 +316,132 @@ describe("useHomepageGames live refresh", () => {
     expect(result.current.notUpdated).toBe(false);
     await pass(MIN);
     expect(live()).toHaveLength(6);
+  });
+
+  describe("where each card sits", () => {
+    const two = () => [game(), game({ id: 2, gameState: "FUT", startTimeUTC: startsIn(-6) })];
+    const started = answer(row(1), row(0, { id: 2 }));
+    const ended = answer(row(1, { gameState: "FINAL" }), row(0, { id: 2 }));
+
+    it("does not change on a background refresh, as games start and end", async () => {
+      slates[today] = two();
+      const { result } = await mount();
+      const loaded = { 1: "live", 2: "scheduled" };
+      expect(result.current.places).toEqual(loaded);
+      for (const next of [started, ended, down, answer(), ended]) {
+        scores = next;
+        await pass(5 * MIN);
+        expect(result.current.places).toEqual(loaded);
+      }
+      expect(result.current.games.map((g) => g.gameState)).toEqual(["FINAL", "LIVE"]);
+    });
+
+    it("keeps the page's first places when the list reloads behind them", async () => {
+      slates[today] = [game({ gameState: "OFF" })];
+      const { result } = renderHook(() => useHomepageGames({ initialGames: [game()], nextGameDate: today }));
+      expect(result.current.places).toEqual({ 1: "live" });
+      await pass(0);
+      expect(result.current.games[0].gameState).toBe("OFF");
+      expect(result.current.places).toEqual({ 1: "live" });
+    });
+
+    it("regroups once, with fresh scores, on return to the tab", async () => {
+      slates[today] = two();
+      const { result } = await mount();
+      await show("hidden");
+      await pass(30 * MIN);
+      scores = ended;
+      await show("visible");
+      expect(live()).toHaveLength(1);
+      expect(result.current.places).toEqual({ 1: "final", 2: "live" });
+      scores = answer(row(1, { gameState: "FINAL" }), row(1, { id: 2, gameState: "FINAL" }));
+      await pass(MIN);
+      expect(result.current.places).toEqual({ 1: "final", 2: "live" });
+    });
+
+    it("regroups at once on a quick return that needs no refresh", async () => {
+      slates[today] = two();
+      const { result } = await mount();
+      scores = ended;
+      await pass(MIN + 10_000);
+      await show("hidden");
+      await show("visible");
+      expect(live()).toHaveLength(1);
+      expect(result.current.places).toEqual({ 1: "final", 2: "live" });
+    });
+
+    it("does not save a regroup for later when the reload after a date change fails", async () => {
+      slates[today] = two();
+      const { result } = await mount();
+      holdFull = new Promise(() => {});
+      act(() => result.current.changeDate(1));
+      holdFull = Promise.reject(new Error("offline"));
+      act(() => result.current.changeDate(-1));
+      await pass(0);
+      expect(result.current.notUpdated).toBe(true);
+      scores = ended;
+      await pass(MIN);
+      expect(result.current.games.map((g) => g.gameState)).toEqual(["FINAL", "LIVE"]);
+      expect(result.current.places).toEqual({ 1: "live", 2: "scheduled" });
+    });
+
+    it("regroups on a date change and back", async () => {
+      slates[today] = two();
+      const { result } = await mount();
+      scores = ended;
+      await pass(MIN);
+      act(() => result.current.changeDate(1));
+      await pass(0);
+      expect(result.current.places).toEqual({});
+      slates[today] = [game({ gameState: "OFF" }), game({ id: 2 })];
+      act(() => result.current.changeDate(-1));
+      await pass(0);
+      expect(result.current.places).toEqual({ 1: "final", 2: "live" });
+    });
+  });
+
+  it("keeps the last scores and clock through hours of failures and clears on the next answer", async () => {
+    const { result } = await mount();
+    await pass(MIN);
+    const held = result.current.games[0];
+    const readAt = result.current.lastUpdatedAt;
+    scores = down;
+    await pass(180 * MIN);
+    expect(result.current).toMatchObject({ notUpdated: true, lastUpdatedAt: readAt });
+    expect(result.current.games[0]).toEqual(held);
+    scores = answer(row(4));
+    await pass(5 * MIN);
+    expect(result.current.notUpdated).toBe(false);
+    expect(result.current.games[0].homeTeam.score).toBe(4);
+  });
+
+  it("follows a late West Coast game past midnight Eastern under the date it began", async () => {
+    vi.setSystemTime(new Date("2026-12-22T04:50:00Z"));
+    const began = "2026-12-21";
+    const puckDrop = "2026-12-22T03:30:00Z";
+    slates[began] = [game({ startTimeUTC: puckDrop })];
+    scores = answer(row(2, { startTimeUTC: puckDrop }));
+    const { result } = renderHook(() => useHomepageGames({ initialGames: [], nextGameDate: began }));
+    await pass(0);
+    // A viewer east of New York is already on the next date, and steps back to the game's own.
+    const back = moment(began).diff(moment(result.current.currentDate), "days");
+    if (back) act(() => result.current.changeDate(back));
+    await pass(0);
+    calls = [];
+    await pass(30 * MIN);
+    expect(live()).toHaveLength(30);
+    expect(new Set(live())).toEqual(new Set([`/api/v1/homepage/live-scores?date=${began}`]));
+    expect(result.current.games[0]).toMatchObject({ gameState: "LIVE", homeTeam: { score: 2 } });
+  });
+
+  it("never asks for a date outside today and yesterday Eastern, even if the list says live", async () => {
+    const far = moment(NOW).add(3, "day").format("YYYY-MM-DD");
+    slates[far] = [game()];
+    const { result } = await mount();
+    act(() => result.current.changeDate(3));
+    await pass(10 * MIN);
+    expect(result.current.games).toHaveLength(1);
+    expect(live()).toHaveLength(0);
   });
 
   it("makes no request after the page is left", async () => {

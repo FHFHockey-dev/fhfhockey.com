@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import moment from "moment";
 
 import Fetch from "lib/cors-fetch";
+import { placeHomepageGames, type HomepageGamePlaces } from "./homepageGamePresentation";
 import {
   applyLiveScores,
   isLiveRefreshDue,
+  isLiveSlateDate,
   isPastSlateDate,
   nextLiveCheckAt
 } from "lib/homepageLiveScores";
@@ -16,7 +18,8 @@ type UseHomepageGamesArgs = {
   initialUpdatedAt?: string;
 };
 
-type Slate = { date: string; games: any[]; updatedAt: string };
+type Slate = { date: string; games: any[]; updatedAt: string; places: HomepageGamePlaces };
+const NO_PLACES: HomepageGamePlaces = {};
 
 const LIVE_REQUEST_TIMEOUT_MS = 10_000;
 // setTimeout misfires past 24.8 days, so a far-off start is waited for in steps.
@@ -36,7 +39,8 @@ export function useHomepageGames({
       ? {
           date: currentDate,
           games: initialGames,
-          updatedAt: initialUpdatedAt ?? new Date().toISOString()
+          updatedAt: initialUpdatedAt ?? new Date().toISOString(),
+          places: placeHomepageGames(initialGames)
         }
       : null
   );
@@ -48,9 +52,24 @@ export function useHomepageGames({
   // The last finished request for a date's games; the next live check is timed from it.
   const [lastAttempt, setLastAttempt] = useState<{ date: string; at: number; failures: number } | null>(null);
   const busyRef = useRef(false);
+  // Cards change group only after something the viewer did: a date change or a return to the tab.
+  const regroupRef = useRef(false);
+  const show = (next: Omit<Slate, "places">) => {
+    const held = slateRef.current;
+    const keep = !regroupRef.current && held?.date === next.date;
+    regroupRef.current = false;
+    slateRef.current = { ...next, places: placeHomepageGames(next.games, keep ? held.places : undefined) };
+    setSlate(slateRef.current);
+  };
 
   useEffect(() => {
-    const update = () => setVisible(document.visibilityState !== "hidden");
+    let hidden = false;
+    const update = () => {
+      const visibleNow = document.visibilityState !== "hidden";
+      if (visibleNow && hidden) regroupRef.current = true;
+      hidden = !visibleNow;
+      setVisible(visibleNow);
+    };
     update();
     document.addEventListener("visibilitychange", update);
     return () => document.removeEventListener("visibilitychange", update);
@@ -63,9 +82,7 @@ export function useHomepageGames({
       slateRef.current?.date === currentDate && slateRef.current.games.length > 0;
     const accept = (games: any[]) => {
       if (cancelled) return;
-      const next = { date: currentDate, games, updatedAt: new Date().toISOString() };
-      slateRef.current = next;
-      setSlate(next);
+      show({ date: currentDate, games, updatedAt: new Date().toISOString() });
       setFailure(null);
     };
     const reject = (message: string) => {
@@ -259,7 +276,7 @@ export function useHomepageGames({
     const refresh = async () => {
       asking = busyRef.current = true;
       const timeout = window.setTimeout(() => controller.abort("timeout"), LIVE_REQUEST_TIMEOUT_MS);
-      let next: Slate | null = null;
+      let next = { date: currentDate, games: held.games, updatedAt: held.updatedAt };
       let updated = false;
       try {
         const res = await fetch(`/api/v1/homepage/live-scores?date=${currentDate}`, { signal: controller.signal });
@@ -275,10 +292,7 @@ export function useHomepageGames({
       window.clearTimeout(timeout);
       if (controller.signal.aborted && controller.signal.reason !== "timeout") return;
       asking = busyRef.current = false;
-      if (next) {
-        slateRef.current = next;
-        setSlate(next);
-      }
+      show(next);
       setFailure(updated ? null : { date: currentDate, message: "Unable to refresh the scores.", live: true });
       setLastAttempt({ date: currentDate, at: Date.now(), failures: updated ? 0 : lastAttempt.failures + 1 });
     };
@@ -291,13 +305,18 @@ export function useHomepageGames({
       if (isPastSlateDate(currentDate, now)) {
         // A tab reopened days later: these games are over, so reload the list once instead.
         if (due) setAttempt((value) => value + 1);
+        else if (regroupRef.current) show(held);
         return;
       }
       const at = due
         ? now
         : nextLiveCheckAt(held.games, lastAttempt.at, lastAttempt.failures);
+      // Back in the tab with nothing to ask for yet: regroup what is already known.
+      if (regroupRef.current && (at === null || at > now)) show(held);
       if (at === null) return;
-      if (at <= now) void refresh();
+      if (at <= now) {
+        if (isLiveSlateDate(currentDate, now)) void refresh();
+      }
       else timer = window.setTimeout(wait, Math.min(at - now, MAX_TIMER_MS));
     };
     wait();
@@ -321,6 +340,7 @@ export function useHomepageGames({
           : "Upcoming";
 
   const changeDate = (days: number) => {
+    regroupRef.current = true;
     setCurrentDate((prevDate) =>
       moment(prevDate).add(days, "days").format("YYYY-MM-DD")
     );
@@ -333,6 +353,7 @@ export function useHomepageGames({
   return {
     currentDate,
     games,
+    places: shown?.places ?? NO_PLACES,
     gamesHeaderText,
     changeDate,
     loading,

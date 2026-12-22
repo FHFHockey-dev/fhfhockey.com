@@ -4,6 +4,7 @@ import {
   type HomepageDisplayedWinPair,
 } from "./homepageWinPair";
 import {
+  formatLocalClock,
   formatLocalStartTime,
   formatPeriodText,
   getDisplayGameState,
@@ -26,6 +27,10 @@ export type HomepageGamePresentation = {
   homeTeam: HomepageTeam;
   awayTeam: HomepageTeam;
   group: HomepageGameGroup;
+  /** The group the card sits in, and is laid out for; it can lag `group` until the viewer comes back. */
+  place: HomepageGameGroup;
+  /** What a card placed as scheduled showed before its game started, so its layout can stay the same. */
+  pregame: { winPair: boolean; edge: boolean; projectedGoals: boolean };
   broadcast: string | null;
   stateLabel: string;
   periodLabel: string | null;
@@ -35,8 +40,8 @@ export type HomepageGamePresentation = {
   winPair: HomepageDisplayedWinPair | null;
   edgeAvailable: boolean;
   probabilitiesAvailable: boolean;
-  /** A live game whose score, period and clock are its last known ones, not current. */
-  scoreNotUpdated: boolean;
+  /** "As of 7:44 PM" for a live game's last known values; "Not updated" when none are known. */
+  staleLabel: string | null;
   /** Scheduled game with no qualified FHFH prediction (decision 42). */
   predictionUnavailable: boolean;
   projectedGoalsAvailable: boolean;
@@ -63,9 +68,9 @@ export const getHomepageGameGroup = (
 };
 
 /**
- * After a failed refresh: a game that was in progress, or whose start time has
- * passed, keeps its matchup, start time and starters but loses its score, clock,
- * live totals and pregame odds. Finals and games still to come are unchanged.
+ * A game that has started, or should have, but has no known score yet: it keeps its
+ * matchup, start time and starters, without pregame odds. Finals and games still to
+ * come are unchanged.
  */
 export const withholdUnconfirmedGames = (games: any[], now = Date.now()) =>
   games.map((game) => {
@@ -83,15 +88,39 @@ export const withholdUnconfirmedGames = (games: any[], now = Date.now()) =>
     };
   });
 
+/** Where each game's card sits. Set when the viewer opens a slate; a background refresh never changes it. */
+export type HomepageGamePlaces = Record<number, HomepageGameGroup>;
+
+export const placeHomepageGames = (
+  games: any[],
+  held: HomepageGamePlaces = {},
+): HomepageGamePlaces =>
+  Object.fromEntries(
+    games.map((game) => [game.id, held[game.id] ?? getHomepageGameGroup(game.gameState)]),
+  );
+
 /**
- * The games to show. A live game the last refresh left out keeps its last values and
- * its own mark; one that should have started loses its pregame odds instead.
+ * The games to show, each with its place. After a refresh that failed or left a game
+ * out (TJ #335), a live game keeps its last score, period and frozen clock under the
+ * time they are from; one never seen live gets no score.
  */
-export const getShownHomepageGames = (games: any[], notUpdated: boolean) =>
-  games.flatMap((game) => {
-    const marked = Boolean(game?.scoreNotUpdatedSince);
-    const withhold = marked ? !isLiveGameState(game.gameState) : notUpdated;
-    return withhold ? withholdUnconfirmedGames([game]) : [game];
+export const getShownHomepageGames = (
+  games: any[],
+  { notUpdated = false, lastUpdatedAt = null, places = {} }: {
+    notUpdated?: boolean;
+    lastUpdatedAt?: string | null;
+    places?: HomepageGamePlaces;
+  } = {},
+) =>
+  games.map((game) => {
+    const since = game?.scoreNotUpdatedSince ?? (notUpdated ? lastUpdatedAt ?? "" : undefined);
+    const shown = since === undefined
+      ? game
+      : isLiveGameState(game.gameState)
+        ? { ...game, scoreNotUpdatedSince: since }
+        : withholdUnconfirmedGames([game])[0];
+    const slatePlace = places[game.id];
+    return slatePlace ? { ...shown, slatePlace, pregameAnalytics: game.analytics } : shown;
   });
 
 export const isUnconfirmedGame = (game: any) =>
@@ -136,6 +165,56 @@ const isFreshLiveMetric = (updatedAt?: string) => {
   return Number.isFinite(age) && age >= -60_000 && age <= 15 * 60_000;
 };
 
+/** A heading that stays true while its cards hold their places through starts and ends. */
+export const getHomepageGroupLabel = (place: HomepageGameGroup, games: any[]) => {
+  const states = games.map((game) => getHomepageGameGroup(game.gameState));
+  if (place === "final") return "Final";
+  if (place === "scheduled") {
+    return states.every((state) => state === "scheduled") ? "Scheduled" : "Scheduled and started";
+  }
+  return states.every((state) => state === "final")
+    ? "Just finished"
+    : states.includes("final")
+      ? "Live and just finished"
+      : "Live now";
+};
+
+const pregameWinPair = (analytics: HomepageGameAnalytics | null) =>
+  analytics && analytics.predictionFreshness !== "stale"
+    ? displayedWinPair(analytics.awayWinProbability, analytics.homeWinProbability)
+    : null;
+
+const hasEdge = (analytics: HomepageGameAnalytics | null) =>
+  Boolean(analytics?.edgeTeamAbbreviation && typeof analytics.edgePercentagePoints === "number");
+
+const hasProjectedGoals = (analytics: HomepageGameAnalytics | null) =>
+  Boolean(
+    analytics &&
+      analytics.projectedGoalsFreshness !== "stale" &&
+      typeof analytics.awayProjectedGoals === "number" &&
+      typeof analytics.homeProjectedGoals === "number",
+  );
+
+/** The pregame notice's view of a slate: games that started in place still count as they did before. */
+export const asPlacedForNotice = (game: any) =>
+  game.slatePlace === "scheduled" && game.gameState !== "FUT"
+    ? { ...game, gameState: "FUT", analytics: game.pregameAnalytics }
+    : game;
+
+/**
+ * Keeps a small-slate card's shots or projection line as it was placed, so a start or
+ * an end never changes the card's height. "footer" means the card had no such line.
+ */
+export const placedMetricLine = (
+  presentation: HomepageGamePresentation,
+  hadPregameMetric: boolean,
+): "own" | "always" | "footer" =>
+  presentation.place === "live"
+    ? "always"
+    : presentation.place === "scheduled" && (presentation.group !== "scheduled" || presentation.staleLabel)
+      ? hadPregameMetric ? "always" : "footer"
+      : "own";
+
 export const getHomepageGamePresentation = (
   game: any,
 ): HomepageGamePresentation | null => {
@@ -162,34 +241,32 @@ export const getHomepageGamePresentation = (
     group === "live" && !inIntermission
       ? game?.clock?.timeRemaining || game?.timeRemaining || "--:--"
       : null;
-  const scoreNotUpdated = group === "live" && Boolean(game.scoreNotUpdatedSince);
+  const place: HomepageGameGroup = game.slatePlace ?? group;
+  const staleAt = group === "live" ? game.scoreNotUpdatedSince : undefined;
+  const staleLabel = isUnconfirmedGame(game) || staleAt === ""
+    ? "Not updated"
+    : staleAt
+      ? `As of ${formatLocalClock(staleAt)}`
+      : null;
   const stateLabel =
     group === "live"
-      ? scoreNotUpdated ? "Not updated" : "Live"
+      ? staleLabel ?? "Live"
       : group === "final"
         ? "Final"
         : getDisplayGameState(game.gameState);
   const analytics = (game.analytics ?? null) as HomepageGameAnalytics | null;
-  const winPair =
-    group === "scheduled" && analytics?.predictionFreshness !== "stale"
-      ? displayedWinPair(
-          analytics?.awayWinProbability,
-          analytics?.homeWinProbability,
-        )
-      : null;
+  const winPair = group === "scheduled" ? pregameWinPair(analytics) : null;
   const probabilitiesAvailable = winPair != null;
-  const edgeAvailable = Boolean(
-    probabilitiesAvailable &&
-      analytics?.edgeTeamAbbreviation &&
-      typeof analytics.edgePercentagePoints === "number",
-  );
+  const edgeAvailable = probabilitiesAvailable && hasEdge(analytics);
   const predictionUnavailable = group === "scheduled" && !probabilitiesAvailable && !isUnconfirmedGame(game);
-  const projectedGoalsAvailable = Boolean(
-    group === "scheduled" &&
-      analytics?.projectedGoalsFreshness !== "stale" &&
-      typeof analytics?.awayProjectedGoals === "number" &&
-      typeof analytics.homeProjectedGoals === "number",
-  );
+  const projectedGoalsAvailable = group === "scheduled" && hasProjectedGoals(analytics);
+  const placedAnalytics = place === "scheduled" ? (game.pregameAnalytics ?? analytics) : null;
+  const placedWinPair = pregameWinPair(placedAnalytics) != null;
+  const pregame = {
+    winPair: placedWinPair,
+    edge: placedWinPair && hasEdge(placedAnalytics),
+    projectedGoals: hasProjectedGoals(placedAnalytics),
+  };
   const xgAvailable = Boolean(
     group !== "scheduled" &&
       (group === "final" || isFreshLiveMetric(analytics?.xgUpdatedAt)) &&
@@ -219,8 +296,8 @@ export const getHomepageGamePresentation = (
     : predictionUnavailable
       ? ", FHFH prediction unavailable"
       : "";
-  const spokenState = scoreNotUpdated
-    ? `score not updated since ${formatLocalStartTime(game.scoreNotUpdatedSince)}`
+  const spokenState = staleAt
+    ? `score not updated since ${formatLocalStartTime(staleAt)}`
     : stateLabel;
   const matchupLabel = `${awayTeam.abbrev} at ${homeTeam.abbrev}, ${spokenState}${predictionLabel}`;
 
@@ -231,7 +308,9 @@ export const getHomepageGamePresentation = (
     group,
     broadcast,
     stateLabel,
-    scoreNotUpdated,
+    staleLabel,
+    place,
+    pregame,
     periodLabel,
     clock,
     analytics,

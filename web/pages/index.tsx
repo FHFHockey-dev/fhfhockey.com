@@ -92,6 +92,7 @@ const Home: NextPage<HomeProps> = ({
   const {
     currentDate,
     games,
+    places,
     gamesHeaderText,
     changeDate,
     loading,
@@ -150,6 +151,7 @@ const Home: NextPage<HomeProps> = ({
         <HomepageGamesSection
           currentDate={currentDate}
           games={games}
+          places={places}
           gamesHeaderText={gamesHeaderText}
           onChangeDate={changeDate}
           loading={loading}

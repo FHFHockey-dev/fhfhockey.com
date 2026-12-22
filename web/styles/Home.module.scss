@@ -723,6 +723,12 @@
   .combinedGameCard {
     grid-template-columns: minmax(max-content, 1fr) max-content minmax(max-content, 1fr);
   }
+
+  // These cards size to their text. Room for the widest status keeps a card, and the
+  // ones after it, still when its start time becomes a period or a final.
+  .combinedGameCard .gameTimeInfo {
+    min-width: 5.5rem;
+  }
 }
 
 .broadcastLabel {
@@ -741,6 +747,7 @@
 }
 
 .combinedGameCard[data-score-not-updated] .broadcastLabel,
+.desktopTableRow[data-score-not-updated] .desktopTableNetwork,
 .mobileGamesSlate .mobileGameLink[data-score-not-updated] .mobileAnalytics[data-score-note] span {
   color: v.$warning-color;
   text-transform: uppercase;
@@ -1714,6 +1721,26 @@
 
   .desktopHeavyLiveCard[data-score-not-updated] .desktopHeavyMeta i {
     background: v.$warning-color;
+  }
+
+  .desktopHeavyLiveCard[data-game-state="final"] .desktopHeavyMeta i {
+    background: v.$text-secondary;
+  }
+
+  // The as-of time is never cut short; it may run into the free space beside it.
+  [data-score-not-updated] .desktopStateLabel {
+    white-space: nowrap;
+  }
+
+  .desktopLightCard[data-score-not-updated] .desktopCardMeta {
+    grid-template-columns: max-content minmax(0, 1fr) auto;
+  }
+
+  .desktopTableRow[data-score-not-updated] .desktopTableNetwork {
+    justify-self: end;
+    width: max-content;
+    max-width: none;
+    overflow: visible;
   }
 
   .desktopCardTime {
@@ -6254,7 +6281,7 @@
 }
 
 @media (max-width: #{v.$breakpoint-desktop - 1px}) {
-  .mobileGameLink[data-game-state="scheduled"] .mobileGameTime {
+  .mobileGameLink[data-slate-place="scheduled"] .mobileGameTime {
     line-height: 1.4;
     white-space: normal;
 
@@ -6265,7 +6292,7 @@
     }
   }
 
-  .mobileGamesSlate[data-slate-mode="light"] .mobileGameLink[data-game-state="scheduled"] {
+  .mobileGamesSlate[data-slate-mode="light"] .mobileGameLink[data-slate-place="scheduled"] {
     grid-template-rows: minmax(20px, auto) minmax(var(--game-matchup-height, 140px), 1fr) auto auto auto;
   }
 }
@@ -6354,7 +6381,7 @@
 @media (max-width: #{v.$breakpoint-desktop - 1px}) {
   .mobileGamesSlate[data-slate-mode="medium"],
   .mobileGamesSlate[data-slate-mode="heavy"] {
-    .mobileGameLink[data-game-state="scheduled"] {
+    .mobileGameLink[data-slate-place="scheduled"] {
       // The upper line meets the diagonal earlier than the matchup line.
       --time-gutter: calc(var(--jersey-stripe-width) * 0.55);
       --matchup-gutter: calc(var(--jersey-stripe-width) * 0.65);
@@ -6483,7 +6510,7 @@
     }
   }
 
-  .mobileGamesSlate[data-slate-mode="medium"] .mobileGameLink[data-game-state="scheduled"] {
+  .mobileGamesSlate[data-slate-mode="medium"] .mobileGameLink[data-slate-place="scheduled"] {
     .mobileTeam {
       gap: v.$space-xxs;
     }

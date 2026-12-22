@@ -51,6 +51,10 @@ export const formatLocalStartTime = (
   return `${formatClock(parts)} ${parts.zoneName}`;
 };
 
+/** `h:mm A` in the viewer's time zone, for places too small to name the zone. */
+export const formatLocalClock = (iso: string, timeZone = localTimeZone()) =>
+  formatClock(zonedParts(new Date(iso), timeZone));
+
 /** moment `M-D-YYYY | hA z`, or `h:mmA z` off the hour, in the viewer's time zone. */
 export const formatLocalPlayoffStart = (
   startTimeUTC: string,
@@ -79,7 +83,7 @@ export const formatPlayoffCenterLine = (game: any) => {
   }
 
   if (isLiveGameState(game.gameState)) {
-    if (game.scoreNotUpdatedSince) return "NOT UPDATED";
+    if (game.scoreNotUpdatedSince) return `AS OF ${formatLocalClock(game.scoreNotUpdatedSince)}`;
 
     const inIntermission =
       game?.clock && game.clock.inIntermission !== undefined

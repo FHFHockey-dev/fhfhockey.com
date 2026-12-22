@@ -40,6 +40,10 @@ const side = (team: any) => ({
   ...(typeof team?.sog === "number" ? { sog: team.sog } : {}),
 });
 
+/** The server's time, but never ahead of this device's clock, which freshness checks would call stale. */
+export const notAhead = (iso: string) =>
+  Date.parse(iso) > Date.now() ? new Date().toISOString() : iso;
+
 /** Reads the NHL's `/v1/score/{date}` body. A live game without a score or period is left out, never guessed. */
 export function parseLiveScores(body: any): LiveScore[] | null {
   if (!Array.isArray(body?.games)) return null;
@@ -99,7 +103,7 @@ function applyScore(game: any, score: LiveScore, updatedAt: string) {
       ...analytics,
       homeShotsOnGoal: score.homeTeam.sog,
       awayShotsOnGoal: score.awayTeam.sog,
-      shotsUpdatedAt: updatedAt,
+      shotsUpdatedAt: notAhead(updatedAt),
     };
   }
   const team = (held: any, next: LiveScore["homeTeam"]) =>

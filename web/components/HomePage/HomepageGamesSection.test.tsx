@@ -969,7 +969,7 @@ describe("HomepageGamesSection", () => {
   });
 
   it.each([["light", 0], ["medium", 5], ["heavy", 11]])(
-    "never shows an old score or clock as current after a failed refresh (%s)", (_mode, extra) => {
+    "keeps the last scores after a failed refresh, under the time they are from (%s)", (_mode, extra) => {
     vi.useFakeTimers({ now: new Date("2026-10-10T21:30:00Z"), toFake: ["Date"] });
     const [live, started, ahead, final] = makeMixedGames(["LIVE", "FUT", "FUT", "FINAL"]);
     const games = [
@@ -988,22 +988,76 @@ describe("HomepageGamesSection", () => {
     const { container, rerender } = render(<HomepageGamesSection {...props} notUpdated onRetry={onRetry} />);
     const text = container.textContent!;
     expect(screen.getByRole("status").textContent).toMatch(/Not updated since \d+:40 [AP]M/);
-    for (const old of ["83", "81", "07:42", "2nd", "Live now", "1.82–2.35", "20–24"]) expect.soft(text, old).not.toContain(old);
-    expect(text).toContain("74");
+    // The last known values stay, whatever their age, under their own time.
+    for (const kept of ["83", "81", "07:42", "74", ...(extra ? ["Live now"] : [])]) expect.soft(text, kept).toContain(kept);
     const rows = (abbrevs: string) => screen.getAllByRole("link", { name: new RegExp(abbrevs) });
-    for (const row of [...rows("NYR at BOS"), ...rows("TOR at MTL")]) {
+    for (const row of rows("NYR at BOS")) {
+      expect(row.textContent).toMatch(/As of \d+:40 [AP]M/);
+      expect(row.getAttribute("aria-label")).toMatch(/score not updated since \d+:40 [AP]M/);
+    }
+    // A game that should have started but was never seen live gets no score and no pregame odds.
+    for (const row of rows("TOR at MTL")) {
       expect(row.getAttribute("aria-label")).toMatch(/Not updated$/);
+      expect(row.textContent).toContain("Not updated");
+      expect(row.textContent).not.toMatch(/%|As of/);
+      expect(row.querySelector("[data-team-score]")).toBeNull();
     }
     for (const row of rows("VAN at SEA")) expect(row.getAttribute("aria-label")).toContain("Scheduled, pregame win probability");
-    // Hidden-score games are not counted among scheduled games lacking a prediction.
-    expect(text).not.toMatch(new RegExp(`of ${extra + 2} scheduled games`));
     fireEvent.click(screen.getByRole("button", { name: "Try updating games again" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
 
     rerender(<HomepageGamesSection {...props} />);
     expect(screen.queryByText(/Not updated/)).toBeNull();
+    expect(screen.queryByText(/As of/)).toBeNull();
     expect(container.textContent).toContain("83");
     expect(container.textContent).toContain("07:42");
+  });
+
+  it.each([3, 8, 13])("updates a card in place as its game starts and ends, in a %i-game slate", (count) => {
+    const base = makeGames(count);
+    const places = Object.fromEntries(base.map((game, index) => [game.id, index === 0 ? "live" : index === count - 1 ? "final" : "scheduled"]));
+    const states = (first: string, second: string) => base.map((game, index) => ({
+      ...game,
+      gameState: index === 0 ? first : index === 1 ? second : index === count - 1 ? "OFF" : "FUT",
+      ...(index < 2 ? { clock: { timeRemaining: "07:42", inIntermission: false }, periodDescriptor: { number: 2, periodType: "REG" } } : {}),
+      ...(index === 1 ? { homeTeam: { abbrev: "MTL", score: 83 }, awayTeam: { abbrev: "TOR", score: 81 } } : {}),
+    }));
+    const props = { currentDate: "2026-10-10", gamesHeaderText: "Today's", onChangeDate: () => {}, loading: false, error: null, lastUpdatedAt: null, places } as any;
+    const { container, rerender } = render(<HomepageGamesSection {...props} games={states("LIVE", "FUT")} />);
+    const order = () => [...container.querySelectorAll('[data-desktop-slate] a[aria-label], [data-mobile-slate] a[aria-label]')]
+      .map((card) => `${card.closest("[data-game-group]")?.getAttribute("data-game-group")} ${card.getAttribute("href")}`);
+    const layout = () => [...container.querySelectorAll("[data-slate-place]")].map((card) => ["data-slate-place", "data-has-probabilities"].map((name) => card.getAttribute(name)).join());
+    const before = [order(), layout()];
+    const second = () => screen.getAllByRole("link", { name: /TOR at MTL/ });
+
+    rerender(<HomepageGamesSection {...props} games={states("LIVE", "LIVE")} />);
+    expect([order(), layout()]).toEqual(before);
+    for (const card of second()) for (const shown of ["81", "83", "2nd", "07:42"]) expect.soft(card.textContent).toContain(shown);
+
+    rerender(<HomepageGamesSection {...props} games={states("FINAL", "FINAL")} />);
+    expect([order(), layout()]).toEqual(before);
+    for (const card of [...second(), ...screen.getAllByRole("link", { name: /^NYR at BOS, Final$/ }).slice(0, 2)]) {
+      expect(card.textContent).toContain("Final");
+      expect(card.textContent).not.toContain("07:42");
+    }
+    if (count > 5) expect(container.textContent).toMatch(/Just finished/);
+  });
+
+  it("does not call fresh data stale when the viewer's clock is slow", () => {
+    const { container } = render(<HomepageGamesSection currentDate="2026-10-10" games={makeGames(3, ["LIVE"])} gamesHeaderText="Today's"
+      onChangeDate={() => {}} loading={false} error={null} lastUpdatedAt={new Date(Date.now() + 5 * 60_000).toISOString()} />);
+    expect(container.textContent).not.toContain("may be stale");
+  });
+
+  it("keeps the pregame notice when the last scheduled game starts", () => {
+    const game = { ...makeGames(1)[0], analytics: undefined };
+    const props = { currentDate: "2026-10-10", gamesHeaderText: "Today's", onChangeDate: () => {}, loading: false, error: null, lastUpdatedAt: null, places: { 1: "scheduled" } } as any;
+    const { container, rerender } = render(<HomepageGamesSection {...props} games={[game]} />);
+    const notices = () => container.querySelectorAll("[data-prediction-notice]").length;
+    const before = notices();
+    expect(before).toBeGreaterThan(0);
+    rerender(<HomepageGamesSection {...props} games={[{ ...game, gameState: "LIVE", periodDescriptor: { number: 1 } }]} />);
+    expect(notices()).toBe(before);
   });
 
   it.each([3, 8, 13])("keeps a live card the refresh left out, with its last values marked, in a %i-game slate", (count) => {
@@ -1021,7 +1075,8 @@ describe("HomepageGamesSection", () => {
         expect(card.getAttribute("aria-label")).toMatch(/^TOR at MTL, score not updated since \d+:40 [AP]M/);
         expect(card.getAttribute("data-score-not-updated")).toBe("true");
         expect(card.getAttribute("data-game-state")).toBe("live");
-        for (const kept of ["Not updated", "81", "83", "2nd", "07:42"]) expect.soft(card.textContent).toContain(kept);
+        expect(card.textContent).toMatch(/As of \d+:40 [AP]M/);
+        for (const kept of ["81", "83", "2nd", "07:42"]) expect.soft(card.textContent).toContain(kept);
         expect(card.textContent).not.toMatch(/Final|Live/);
       }
     };
@@ -1030,7 +1085,8 @@ describe("HomepageGamesSection", () => {
     // Desktop card, phone card and the tablet card.
     expect(container.querySelectorAll('[data-score-not-updated="true"]')).toHaveLength(3);
     const tablet = container.querySelector('div[data-score-not-updated="true"]')!;
-    for (const kept of ["Not updated", "2nd Period", "07:42", "81–83"]) expect(tablet.textContent).toContain(kept);
+    expect(tablet.textContent).toMatch(/As of \d+:40 [AP]M/);
+    for (const kept of ["2nd Period", "07:42", "81–83"]) expect(tablet.textContent).toContain(kept);
 
     // Every live game missing: the slate notice shows and the marked card still keeps its values.
     rerender(<HomepageGamesSection {...props} games={[games[0], ...games.slice(2)]} notUpdated onRetry={() => {}} />);

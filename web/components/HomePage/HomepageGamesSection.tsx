@@ -23,6 +23,7 @@ import {
 import PanelStatus from "components/common/PanelStatus";
 import OptimizedImage from "components/common/OptimizedImage";
 import { buildHomepageModulePresentation } from "lib/dashboard/freshness";
+import { notAhead } from "lib/homepageLiveScores";
 import { type PlayoffBracketResponse } from "lib/NHL/server/playoffBracket";
 import { fallbackNHLLogo, getTeamLogoSvg } from "lib/images";
 import { HOME_SURFACE_LINKS } from "lib/navigation/siteSurfaceLinks";
@@ -46,9 +47,11 @@ import {
   getHomepagePredictionNotice,
   getHomepageSlateMode,
   HOMEPAGE_EDGE_LABEL,
-  isUnconfirmedGame,
+  asPlacedForNotice,
+  getHomepageGroupLabel,
   getShownHomepageGames,
-  withholdUnconfirmedGames,
+  placedMetricLine,
+  type HomepageGamePlaces,
   type HomepageGameGroup,
   type HomepageSlateMode,
 } from "./homepageGamePresentation";
@@ -65,6 +68,8 @@ type HomepageGamesSectionProps = {
   lastUpdatedAt: string | null;
   /** The games shown are the last good list; the latest refresh failed. */
   notUpdated?: boolean;
+  /** Where each card sits; without it, cards sit by their current state. */
+  places?: HomepageGamePlaces;
   onRetry?: () => void;
   playoffsActive?: boolean;
   playoffBracket?: PlayoffBracketResponse | null;
@@ -302,7 +307,9 @@ function MobileGameItem({
     periodLabel,
     clock,
     stateLabel,
-    scoreNotUpdated,
+    staleLabel,
+    place,
+    pregame,
     analytics,
     winPair,
     edgeAvailable,
@@ -312,6 +319,10 @@ function MobileGameItem({
     starterAvailable,
     matchupLabel,
   } = presentation;
+  const metricLine = mode === "light" ? placedMetricLine(presentation, pregame.edge || pregame.projectedGoals) : "own";
+  const pregameStarters = place !== "final" &&
+    Boolean(game.pregameAnalytics?.awayStarter?.name || game.pregameAnalytics?.homeStarter?.name);
+  const hasMetrics = edgeAvailable || projectedGoalsAvailable || xgAvailable || shotsAvailable;
   const awayTone = winPair ? probabilityTone(winPair.pick, "away") : null;
   const homeTone = winPair ? probabilityTone(winPair.pick, "home") : null;
 
@@ -320,8 +331,9 @@ function MobileGameItem({
       href={`/game/${game.id}`}
       className={styles.mobileGameLink}
       data-game-state={group}
-      data-score-not-updated={scoreNotUpdated || undefined}
-      data-has-probabilities={winPair ? "true" : "false"}
+      data-slate-place={place}
+      data-score-not-updated={Boolean(staleLabel) || undefined}
+      data-has-probabilities={winPair || pregame.winPair ? "true" : "false"}
       data-has-starters={starterAvailable ? "true" : "false"}
       aria-label={matchupLabel}
       style={getGameColorStyle(homeTeam.abbrev, awayTeam.abbrev)}
@@ -372,8 +384,10 @@ function MobileGameItem({
                     /\s[A-Z]{2,5}$/,
                     "",
                   )
-              : periodLabel}
-            {clock ? <small>{clock}</small> : null}
+              : group === "final" && place !== "final" && mode !== "light"
+                ? "Final"
+                : periodLabel}
+            {clock ? <> <small>{clock}</small></> : null}
           </span>
         </ClientOnly>
       </span>
@@ -437,14 +451,17 @@ function MobileGameItem({
         </span>
       ) : null}
       <span className={styles.mobileBroadcast}>{broadcast ?? ""}</span>
-      {scoreNotUpdated && mode !== "light" ? (
+      {staleLabel && mode !== "light" ? (
         <span className={styles.mobileAnalytics} data-score-note="not-updated">
-          <span>Not updated</span>
+          <span>{staleLabel}</span>
         </span>
-      ) : edgeAvailable ||
-      projectedGoalsAvailable ||
-      xgAvailable ||
-      shotsAvailable ? (
+      ) : metricLine === "always" && !hasMetrics ? (
+        <span className={styles.mobileAnalytics}>
+          <span data-analytics-metric="shots">
+            <small>SOG</small>–
+          </span>
+        </span>
+      ) : hasMetrics && metricLine !== "footer" ? (
         <span className={styles.mobileAnalytics}>
           {projectedGoalsAvailable ? (
             <span data-analytics-metric="projected-goals">
@@ -489,7 +506,15 @@ function MobileGameItem({
             : ""}
         </span>
       ) : null}
-      {awayTeam.record || homeTeam.record ? (
+      {mode === "light" && group === "final" && pregameStarters && !starterAvailable ? (
+        // Holds the starters' line until the viewer comes back, so the card keeps its height.
+        <span className={styles.mobileStarters} aria-hidden="true">&nbsp;</span>
+      ) : null}
+      {metricLine === "footer" && shotsAvailable ? (
+        <span className={styles.mobileGameRecords}>
+          SOG {analytics!.awayShotsOnGoal}–{analytics!.homeShotsOnGoal}
+        </span>
+      ) : awayTeam.record || homeTeam.record ? (
         <span className={styles.mobileGameRecords}>
           {awayTeam.record ? `${awayTeam.abbrev} ${awayTeam.record}` : ""}
           {awayTeam.record && homeTeam.record ? " · " : ""}
@@ -512,6 +537,7 @@ export default function HomepageGamesSection({
   error,
   lastUpdatedAt,
   notUpdated = false,
+  places,
   onRetry,
   playoffsActive = false,
   playoffBracket = null,
@@ -523,7 +549,7 @@ export default function HomepageGamesSection({
   openingNightDate = null,
   openingNightStartTime = null,
 }: HomepageGamesSectionProps) {
-  const games = getShownHomepageGames(loadedGames, notUpdated);
+  const games = getShownHomepageGames(loadedGames, { notUpdated, lastUpdatedAt, places });
   const liveGames = games.filter(
     (game) => game.gameState === "LIVE" || game.gameState === "CRIT",
   ).length;
@@ -728,41 +754,31 @@ export default function HomepageGamesSection({
     ? `/game-grid/7-Day-Forecast?startDate=${monday.format("YYYY-MM-DD")}&endDate=${monday.clone().add(6, "days").format("YYYY-MM-DD")}`
     : "/game-grid/7-Day-Forecast";
   const slateMode = getHomepageSlateMode(games.length);
+  const placeOf = (game: any): HomepageGameGroup =>
+    game.slatePlace ?? getHomepageGameGroup(game.gameState);
   const gameGroups: Array<{
-    key: HomepageGameGroup | "unconfirmed";
+    key: HomepageGameGroup;
     label: string;
     games: any[];
   }> = [
     {
       key: "live" as const,
-      label: "Live now",
-      games: games.filter(
-        (game) => getHomepageGameGroup(game.gameState) === "live",
-      ),
-    },
-    {
-      key: "unconfirmed" as const,
-      label: "Started, score not updated",
-      games: games.filter(isUnconfirmedGame),
+      games: games.filter((game) => placeOf(game) === "live"),
     },
     {
       key: "scheduled" as const,
-      label: "Scheduled",
-      games: games.filter(
-        (game) => getHomepageGameGroup(game.gameState) === "scheduled" && !isUnconfirmedGame(game),
-      ),
+      games: games.filter((game) => placeOf(game) === "scheduled"),
     },
     {
       key: "final" as const,
-      label: "Final",
-      games: games.filter(
-        (game) => getHomepageGameGroup(game.gameState) === "final",
-      ),
+      games: games.filter((game) => placeOf(game) === "final"),
     },
-  ].filter((group) => group.games.length > 0);
+  ]
+    .filter((group) => group.games.length > 0)
+    .map((group) => ({ ...group, label: getHomepageGroupLabel(group.key, group.games) }));
   const orderedGames = gameGroups.flatMap((group) => group.games);
   const predictionNotice = getHomepagePredictionNotice(
-    orderedGames.map(getHomepageGamePresentation),
+    orderedGames.map(asPlacedForNotice).map(getHomepageGamePresentation),
   );
 
   const closeCalendar = (restoreFocus = true) => {
@@ -846,7 +862,7 @@ export default function HomepageGamesSection({
     loading,
     error,
     isEmpty: games.length === 0 && !error,
-    timestamp: lastUpdatedAt,
+    timestamp: lastUpdatedAt && notAhead(lastUpdatedAt),
     maxAgeHours: 8,
     loadingMessage: "Refreshing the slate...",
     emptyMessage: `No games scheduled for ${moment(currentDate).format("MM/DD/YYYY")}.`,
@@ -1086,7 +1102,9 @@ export default function HomepageGamesSection({
                   <span>Data updated</span>
                   <small>
                     <i aria-hidden="true"></i>
-                    {moment(lastUpdatedAt).fromNow()}
+                    {moment(lastUpdatedAt).isSame(moment(), "day")
+                      ? formatLocalStartTime(lastUpdatedAt)
+                      : moment(lastUpdatedAt).fromNow()}
                   </small>
                 </div>
               </ClientOnly>
@@ -1248,7 +1266,7 @@ export default function HomepageGamesSection({
                 games={games}
                 playoffBracket={playoffBracket}
                 postseasonYear={playoffSeasonYear}
-                playoffWeekGames={notUpdated ? withholdUnconfirmedGames(playoffWeekGames) : playoffWeekGames}
+                playoffWeekGames={getShownHomepageGames(playoffWeekGames, { notUpdated, lastUpdatedAt })}
               />
             </div>
           ) : null}
@@ -1260,6 +1278,7 @@ export default function HomepageGamesSection({
 
                 if (!homeTeam?.abbrev || !awayTeam?.abbrev) return null;
                 const broadcast = game?.tvBroadcasts?.[0]?.network ?? null;
+                const presentation = getHomepageGamePresentation(game)!;
 
                 return (
                   <Link
@@ -1269,16 +1288,15 @@ export default function HomepageGamesSection({
                   >
                     <div
                       className={styles.combinedGameCard}
-                      data-score-not-updated={game.scoreNotUpdatedSince ? true : undefined}
+                      data-score-not-updated={presentation.staleLabel ? true : undefined}
                       style={getGameColorStyle(
                         homeTeam.abbrev,
                         awayTeam.abbrev,
                       )}
                     >
                       <span className={styles.broadcastLabel}>
-                        {game.scoreNotUpdatedSince
-                          ? "Not updated"
-                          : broadcast ?? getDisplayGameState(game.gameState)}
+                        {presentation.staleLabel ??
+                          broadcast ?? getDisplayGameState(game.gameState)}
                       </span>
                       <div
                         className={styles.awayTeamLogo}
@@ -1304,7 +1322,7 @@ export default function HomepageGamesSection({
                       </div>
                       <div className={styles.gameTimeInfo}>
                         <span className={styles.gameState}>
-                          {game.gameState === "LIVE"
+                          {isLiveGameState(game.gameState)
                             ? formatPeriodText(
                                 game?.periodDescriptor?.number ?? game?.period,
                                 game?.periodDescriptor?.periodType ??
@@ -1318,7 +1336,7 @@ export default function HomepageGamesSection({
                         </span>
                         <ClientOnly>
                           <span className={styles.gameTimeText}>
-                            {game.gameState === "LIVE"
+                            {isLiveGameState(game.gameState)
                               ? !(game?.clock &&
                                 game.clock.inIntermission !== undefined
                                   ? game.clock.inIntermission
@@ -1371,6 +1389,7 @@ export default function HomepageGamesSection({
               gameCount={games.length}
               viewAllHref={viewAllHref}
               groups={gameGroups}
+              predictionNotice={predictionNotice}
               getGameColorStyle={getGameColorStyle}
             />
           ) : null}

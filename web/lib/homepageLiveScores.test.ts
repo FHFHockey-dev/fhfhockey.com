@@ -65,6 +65,12 @@ describe("applyLiveScores", () => {
     expect(next.period).toBeUndefined();
   });
 
+  it("dates shots no later than the viewer's own clock, so a slow clock can't hide them", () => {
+    const ahead = new Date(Date.now() + 5 * MIN).toISOString();
+    const [next] = applyLiveScores([game({ gameState: "LIVE" })], [liveRow()], ahead, ahead).games;
+    expect(Date.parse(next.analytics.shotsUpdatedAt)).toBeLessThanOrEqual(Date.now());
+  });
+
   it("never pairs one new shot total with one old one", () => {
     const held = game({ gameState: "LIVE", analytics: { gameId: 1, homeShotsOnGoal: 3, awayShotsOnGoal: 2, shotsUpdatedAt: at(1) } });
     const [next] = applyLiveScores([held], [liveRow({ awayTeam: { score: 1 } })], stamp, at(0)).games;

@@ -12,7 +12,7 @@ import {
   compactHomepageMetric,
   formatHomepageEdge,
   getHomepageGamePresentation,
-  getHomepagePredictionNotice,
+  placedMetricLine,
   HOMEPAGE_EDGE_LABEL,
   type HomepageGameGroup,
   type HomepageGamePresentation,
@@ -20,7 +20,7 @@ import {
 } from "./homepageGamePresentation";
 
 type GameGroup = {
-  key: HomepageGameGroup | "unconfirmed";
+  key: HomepageGameGroup;
   label: string;
   games: any[];
 };
@@ -30,6 +30,7 @@ type HomepageDesktopGameSlatesProps = {
   gameCount: number;
   viewAllHref: string;
   groups: GameGroup[];
+  predictionNotice: string | null;
   getGameColorStyle: (
     homeTeamAbbreviation: string,
     awayTeamAbbreviation: string,
@@ -114,6 +115,8 @@ const getShotsMetric = (
       }
     : null;
 
+const NO_SHOTS: Metric = { label: "SOG", value: "–" };
+
 const getLightMetrics = (presentation: HomepageGamePresentation) =>
   (presentation.group === "scheduled"
     ? [getEdgeMetric(presentation), getProjectionMetric(presentation)]
@@ -173,8 +176,10 @@ function LightGameCard({
   presentation: HomepageGamePresentation;
   style: CSSProperties;
 }) {
-  const metrics = getLightMetrics(presentation);
-  const footer = getFooterSummary(presentation);
+  const own = getLightMetrics(presentation);
+  const line = placedMetricLine(presentation, presentation.pregame.winPair || presentation.pregame.projectedGoals);
+  const metrics = line === "footer" ? [] : line === "always" && own.length === 0 ? [NO_SHOTS] : own;
+  const footer = (line === "footer" ? getShotsMetric(presentation) : null) ?? getFooterSummary(presentation);
   const showScore = presentation.group !== "scheduled";
 
   return (
@@ -183,7 +188,8 @@ function LightGameCard({
       className={styles.desktopLightCard}
       data-card-variant="light"
       data-game-state={presentation.group}
-      data-score-not-updated={presentation.scoreNotUpdated || undefined}
+      data-slate-place={presentation.place}
+      data-score-not-updated={Boolean(presentation.staleLabel) || undefined}
       aria-label={presentation.matchupLabel}
       style={style}
     >
@@ -281,8 +287,9 @@ function MediumLiveCard({
       href={`/game/${presentation.game.id}`}
       className={styles.desktopMediumLiveCard}
       data-card-variant="medium-live"
-      data-game-state="live"
-      data-score-not-updated={presentation.scoreNotUpdated || undefined}
+      data-game-state={presentation.group}
+      data-slate-place={presentation.place}
+      data-score-not-updated={Boolean(presentation.staleLabel) || undefined}
       aria-label={presentation.matchupLabel}
       style={style}
     >
@@ -361,8 +368,9 @@ function HeavyLiveScoreboard({
       href={`/game/${presentation.game.id}`}
       className={styles.desktopHeavyLiveCard}
       data-card-variant="heavy-live"
-      data-game-state="live"
-      data-score-not-updated={presentation.scoreNotUpdated || undefined}
+      data-game-state={presentation.group}
+      data-slate-place={presentation.place}
+      data-score-not-updated={Boolean(presentation.staleLabel) || undefined}
       aria-label={presentation.matchupLabel}
       style={style}
     >
@@ -384,7 +392,8 @@ function HeavyLiveScoreboard({
       </span>
       <span className={styles.desktopHeavyMeta}>
         <span>
-          <i aria-hidden="true" /> {presentation.scoreNotUpdated ? `${presentation.stateLabel} · ` : ""}{gameTime(presentation)}
+          <i aria-hidden="true" /> {[presentation.group === "live" ? presentation.staleLabel : presentation.stateLabel, gameTime(presentation)]
+            .filter(Boolean).join(" · ")}
         </span>
         <span title={presentation.broadcast ?? undefined}>
           {presentation.broadcast ?? ""}
@@ -447,6 +456,10 @@ function CompactGameRow({
   mode: "medium" | "heavy";
 }) {
   const isFinal = presentation.group === "final";
+  const isLive = presentation.group === "live";
+  // A game that started in the Scheduled table keeps that table's columns, so its totals name themselves.
+  const startedInPlace = presentation.place === "scheduled" && (isFinal || isLive);
+  const named = (metric: Metric | null) => metric && (startedInPlace ? `${metric.label} ${metric.value}` : metric.value);
   const edge = getEdgeMetric(presentation);
   const projection = getProjectionMetric(presentation);
   const xg = getXgMetric(presentation);
@@ -457,29 +470,31 @@ function CompactGameRow({
       href={`/game/${presentation.game.id}`}
       className={styles.desktopTableRow}
       data-table-columns={
-        mode === "heavy" ? "heavy" : `medium-${presentation.group}`
+        mode === "heavy" ? "heavy" : `medium-${presentation.place}`
       }
       data-game-state={presentation.group}
+      data-slate-place={presentation.place}
+      data-score-not-updated={Boolean(presentation.staleLabel) || undefined}
       aria-label={presentation.matchupLabel}
     >
       <ClientOnly>
         <span className={styles.desktopTableTime}>
-          {isFinal ? "Final" : formatLocalStartTime(presentation.game.startTimeUTC)}
+          {isFinal ? "Final" : isLive ? gameTime(presentation) : formatLocalStartTime(presentation.game.startTimeUTC)}
         </span>
       </ClientOnly>
       <span className={styles.desktopTableMatchup}>
         <span>
           <TeamLogo abbreviation={presentation.awayTeam.abbrev} size={22} />
           <strong>{presentation.awayTeam.abbrev}</strong>
-          {isFinal && presentation.awayTeam.score != null ? (
+          {(isFinal || isLive) && presentation.awayTeam.score != null ? (
             <b data-team-score="away">{presentation.awayTeam.score}</b>
           ) : null}
         </span>
-        <small>{isFinal ? "–" : "AT"}</small>
+        <small>{isFinal || isLive ? "–" : "AT"}</small>
         <span>
           <TeamLogo abbreviation={presentation.homeTeam.abbrev} size={22} />
           <strong>{presentation.homeTeam.abbrev}</strong>
-          {isFinal && presentation.homeTeam.score != null ? (
+          {(isFinal || isLive) && presentation.homeTeam.score != null ? (
             <b data-team-score="home">{presentation.homeTeam.score}</b>
           ) : null}
         </span>
@@ -489,12 +504,12 @@ function CompactGameRow({
           <span
             className={styles.desktopTableMetric}
             data-table-metric="primary"
-            title={isFinal ? undefined : edge?.label}
+            title={isFinal || isLive ? undefined : edge?.label}
           >
-            {isFinal ? xg?.value : edge?.value}
+            {isFinal || isLive ? named(xg) : edge?.value}
           </span>
           <span className={styles.desktopTableMetric} data-table-metric="secondary">
-            {isFinal ? shots?.value : projection?.value}
+            {isFinal || isLive ? named(shots) : projection?.value}
           </span>
         </>
       ) : null}
@@ -502,7 +517,7 @@ function CompactGameRow({
         className={styles.desktopTableNetwork}
         title={presentation.broadcast ?? undefined}
       >
-        {presentation.broadcast ?? ""}
+        {presentation.staleLabel ?? presentation.broadcast ?? ""}
       </span>
       <span className={styles.desktopTableChevron} aria-hidden="true">
         ›
@@ -514,11 +529,10 @@ function CompactGameRow({
 function CompactGameTable({
   mode,
   group,
+  label,
   games,
-  unconfirmedLabel,
 }: {
-  /** Set for started games kept after a failed refresh; they use the score-free scheduled rows. */
-  unconfirmedLabel?: string;
+  label: string;
   mode: "medium" | "heavy";
   group: Exclude<HomepageGameGroup, "live">;
   games: any[];
@@ -530,7 +544,6 @@ function CompactGameTable({
         Boolean(presentation),
     );
   if (presentations.length === 0) return null;
-  const groupKey = unconfirmedLabel ? "unconfirmed" : group;
 
   const useTwoTables =
     mode === "heavy" &&
@@ -546,13 +559,12 @@ function CompactGameTable({
   return (
     <section
       className={styles.desktopRoutineGroup}
-      data-game-group={groupKey}
+      data-game-group={group}
       data-table-group={group}
-      aria-labelledby={`desktop-${groupKey}-games`}
+      aria-labelledby={`desktop-${group}-games`}
     >
-      <h3 id={`desktop-${groupKey}-games`}>
-        {unconfirmedLabel ?? (group === "scheduled" ? "Scheduled" : "Final")}{" "}
-        <span>({presentations.length})</span>
+      <h3 id={`desktop-${group}-games`}>
+        {label} <span>({presentations.length})</span>
       </h3>
       <div
         className={styles.desktopTableColumns}
@@ -584,17 +596,15 @@ export default function HomepageDesktopGameSlates({
   gameCount,
   viewAllHref,
   groups,
+  predictionNotice,
   getGameColorStyle,
 }: HomepageDesktopGameSlatesProps) {
   const orderedGames = groups.flatMap((group) => group.games);
+  const labelOf = (key: HomepageGameGroup) => groups.find((group) => group.key === key)?.label ?? "";
   const liveGames = groups.find((group) => group.key === "live")?.games ?? [];
   const scheduledGames =
     groups.find((group) => group.key === "scheduled")?.games ?? [];
   const finalGames = groups.find((group) => group.key === "final")?.games ?? [];
-  const unconfirmed = groups.find((group) => group.key === "unconfirmed");
-  const predictionNotice = getHomepagePredictionNotice(
-    orderedGames.map(getHomepageGamePresentation),
-  );
 
   return (
     <div
@@ -629,7 +639,7 @@ export default function HomepageDesktopGameSlates({
           aria-labelledby={`desktop-${mode}-live-games`}
         >
           <h3 id={`desktop-${mode}-live-games`}>
-            Live now <span>({liveGames.length})</span>
+            {labelOf("live")} <span>({liveGames.length})</span>
           </h3>
           <div className={styles.desktopLiveGrid}>
             {liveGames.map((game) => {
@@ -657,25 +667,17 @@ export default function HomepageDesktopGameSlates({
         </section>
       ) : null}
 
-      {mode !== "light" && unconfirmed ? (
-        <CompactGameTable
-          mode={mode}
-          group="scheduled"
-          games={unconfirmed.games}
-          unconfirmedLabel={unconfirmed.label}
-        />
-      ) : null}
-
       {mode !== "light" && scheduledGames.length > 0 ? (
         <CompactGameTable
           mode={mode}
           group="scheduled"
+          label={labelOf("scheduled")}
           games={scheduledGames}
         />
       ) : null}
 
       {mode !== "light" && finalGames.length > 0 ? (
-        <CompactGameTable mode={mode} group="final" games={finalGames} />
+        <CompactGameTable mode={mode} group="final" label={labelOf("final")} games={finalGames} />
       ) : null}
 
       <HomepagePredictionNotice notice={predictionNotice} />

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { Fetch } = vi.hoisted(() => ({ Fetch: vi.fn() }));
 vi.mock("lib/cors-fetch", () => ({ default: Fetch }));
 
-import handler from "../../../../../pages/api/v1/homepage/live-scores";
+let handler: (req: any, res: any) => Promise<unknown>;
 
 const live = {
   id: 1, gameState: "LIVE", gameScheduleState: "OK", startTimeUTC: "2026-12-22T00:00:00Z",
@@ -21,13 +21,16 @@ const call = async (query: Record<string, unknown> = { date: "2026-12-21" }, met
 };
 
 describe("GET /api/v1/homepage/live-scores", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    // The route keeps its last read, so each test starts with a new copy.
+    vi.resetModules();
+    handler = (await import("../../../../../pages/api/v1/homepage/live-scores")).default;
     vi.useFakeTimers({ now: new Date("2026-12-22T01:00:00Z"), toFake: ["Date"] });
     Fetch.mockReset();
   });
   afterEach(() => { vi.useRealTimers(); });
 
-  it("answers a whole slate from one NHL call, stamped when that call began, cached for a minute", async () => {
+  it("answers a whole slate from one NHL call, stamped when that call began, cached for the rest of that minute", async () => {
     Fetch.mockImplementation(async () => {
       vi.setSystemTime(new Date("2026-12-22T01:00:07Z"));
       return { ok: true, json: async () => ({ games: [live, { ...live, id: 2 }] }) };
@@ -36,7 +39,7 @@ describe("GET /api/v1/homepage/live-scores", () => {
     expect(Fetch).toHaveBeenCalledTimes(1);
     expect(Fetch.mock.calls[0][0]).toBe("https://api-web.nhle.com/v1/score/2026-12-21");
     expect(res.statusCode).toBe(200);
-    expect(res.headers["Cache-Control"]).toBe("public, max-age=0, s-maxage=60");
+    expect(res.headers["Cache-Control"]).toBe("public, max-age=0, s-maxage=53");
     expect(res.body.updatedAt).toBe("2026-12-22T01:00:00.000Z");
     expect(res.body.games.map(({ id }: { id: number }) => id)).toEqual([1, 2]);
   });
@@ -73,6 +76,15 @@ describe("GET /api/v1/homepage/live-scores", () => {
   it("also serves the previous Eastern date, for games that run past midnight", async () => {
     Fetch.mockResolvedValue({ ok: true, json: async () => ({ games: [live] }) });
     expect((await call({ date: "2026-12-20" })).statusCode).toBe(200);
+  });
+
+  it("serves a West Coast game still live after midnight Eastern, under the date it began", async () => {
+    vi.setSystemTime(new Date("2026-12-22T05:30:00Z"));
+    Fetch.mockResolvedValue({ ok: true, json: async () => ({ games: [live] }) });
+    expect((await call({ date: "2026-12-21" })).body.games[0].gameState).toBe("LIVE");
+    expect((await call({ date: "2026-12-22" })).statusCode).toBe(200);
+    expect((await call({ date: "2026-12-20" })).statusCode).toBe(400);
+    expect(Fetch).toHaveBeenCalledTimes(2);
   });
 
   it("makes one NHL call, and no retry, when the reply is bad", async () => {
