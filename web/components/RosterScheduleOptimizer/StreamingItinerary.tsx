@@ -150,7 +150,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   const problem = !swapped ? null : checking ? "Checking this mix against your league rules…" : swapProblem(checked, swapped, nameOf);
   const total = swapped && checked ? { games: checked.netGames, points: checked.netPoints } : { games: chain.netGames, points: chain.netPoints };
   // Facts come from the same evaluation as the totals (TJ #309): the swapped plan's once it is checked, else the chain's.
-  const detail: StreamingChainDetail = swapped ? checked ?? {} : chain, { facts } = detail;
+  const detail = (swapped ? checked ?? {} : chain) as StreamingChainDetail, { facts } = detail;
   const sum = (values: Array<number | null>) => values.every(value => value !== null) ? values.reduce<number>((total, value) => total + value!, 0) : null;
   /** The plan's net against holding up to the next move, so the last row reads the plan's own total. Shown only when the
    * days add up to that total; points also need every differing game priced. */
