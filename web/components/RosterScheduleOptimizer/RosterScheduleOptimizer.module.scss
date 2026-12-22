@@ -125,7 +125,8 @@
 .settings summary { cursor: pointer; color: s.$accent; }
 .settingsGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: v.$space-sm; padding-top: v.$space-sm; }
 .settingsGrid :is(input, select, textarea) { width: 100%; }
-.dateStrip { display: flex; gap: v.$space-xs; overflow-x: auto; padding-bottom: v.$space-sm; }
+// Positioned, so the buttons' screen-reader text scrolls inside it instead of widening a phone page (two weeks: 245 px).
+.dateStrip { position: relative; display: flex; gap: v.$space-xs; overflow-x: auto; padding-bottom: v.$space-sm; }
 .dateStrip button { white-space: nowrap; }
 .dateStrip .selectedDate, .mobileTabs .activeTab { @include s.toggle-on; border-color: v.$primary-color; }
 .dateSummary { display: flex; justify-content: space-between; gap: v.$space-sm; padding: v.$space-sm 0; color: s.$ink-muted; }

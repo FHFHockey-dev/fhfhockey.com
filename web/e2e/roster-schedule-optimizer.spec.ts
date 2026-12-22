@@ -2851,3 +2851,21 @@ test("the title bar's figures never overlap or cut a count, with unknown values 
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   }
 });
+
+test("a two-week view never widens a phone page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { workspace, players, games } = compactWorkspace(6);
+  workspace.context = { ...workspace.context, startDate: "2026-10-05", endDate: "2026-10-18" }; workspace.realized = { GOALS: 9 };
+  await setPlanningTime(page, "2026-10-05T14:00:00Z");
+  await seedWorkspace(page, workspace);
+  await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players, games, forecasts: [], evidence: {} } } }));
+  await page.goto("/roster-schedule-optimizer");
+  const views = page.getByRole("group", { name: "Schedule view" }).getByRole("button");
+  await expect(views).toHaveCount(4);
+  for (let index = 0; index < 4; index++) {
+    await views.nth(index).click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `view ${index + 1}`).toBeLessThanOrEqual(0);
+  }
+  await views.nth(2).click();
+  await expect(page.getByRole("group", { name: "Choose a date" }).getByRole("button")).toHaveCount(14);
+});
