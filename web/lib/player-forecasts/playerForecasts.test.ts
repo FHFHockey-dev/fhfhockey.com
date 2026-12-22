@@ -535,6 +535,9 @@ describe("source semantics", () => {
     capture_key: "goalie-retry", source_group: "gdl", source_key: "gamedaygoalies", source_account: "reporter", source_url: "https://x.com/reporter/status/123",
     observed_at: "2026-10-10T18:01:00.000Z", tweet_posted_at: "2026-10-10T18:00:00.000Z", raw_text: "Woll is confirmed to start tonight",
     goalie_1_player_id: 1, goalie_1_name: "Woll", goalie_2_player_id: null, goalie_2_name: null } as ForecastLineSourceRow;
+  // The capture's only extra read: the game's start, unknown here, so every row stays eligible.
+  const withGames = (from?: (table: string) => unknown) => (table: string) => table === "games"
+    ? { select: () => ({ in: async () => ({ data: [], error: null }) }) } : from!(table);
   it("injury capture enqueues complete team scopes and does not enqueue after an incomplete read", async () => {
     vi.stubEnv("STARTER_BOARD_CAPTURE_ENABLED", "true");
     const row = { ...goalieRow, classification: "injury", injured_player_ids: [7], injured_player_names: ["Player"],
@@ -559,7 +562,7 @@ describe("source semantics", () => {
     const rpc = vi.fn(async (name: string) => ({ data: name === "capture_starter_board_goalies"
       ? { insertedObservations: 1, insertedConflicts: 1, observationIds: ["observation-1"] } : null, error: null }));
     const from = vi.fn(() => { throw new Error("No split table writes allowed"); });
-    const result = await capturePlayerForecastSourceRows({ supabase: { rpc, from } as any, rows: [goalieRow] });
+    const result = await capturePlayerForecastSourceRows({ supabase: { rpc, from: withGames(from) } as any, rows: [goalieRow] });
     expect(result).toMatchObject({ goalieObservations: 1, conflicts: 1, jobsQueued: 1 });
     expect(rpc.mock.calls.map((call) => call[0])).toEqual(["capture_starter_board_goalies", "enqueue_player_forecast_job"]);
     expect(rpc).toHaveBeenNthCalledWith(1, "capture_starter_board_goalies", { p_observations: [expect.objectContaining({
@@ -575,7 +578,7 @@ describe("source semantics", () => {
   ])("preserves other atomic failures so processing can retry the original receipt", async error => {
     vi.stubEnv("STARTER_BOARD_CAPTURE_ENABLED", "true");
     const rpc = vi.fn().mockResolvedValue({ data: null, error });
-    await expect(capturePlayerForecastSourceRows({ supabase: { rpc } as any, rows: [goalieRow] })).rejects.toEqual(error);
+    await expect(capturePlayerForecastSourceRows({ supabase: { rpc, from: withGames() } as any, rows: [goalieRow] })).rejects.toEqual(error);
     expect(rpc).toHaveBeenCalledTimes(1);
   });
   it.each([
@@ -594,7 +597,7 @@ describe("source semantics", () => {
     if (!atomic && !lineup) single.mockResolvedValueOnce({ data: null, error: { code: "23505", message: "duplicate" } });
     const from = vi.fn(() => ({ insert: () => ({ select: () => ({ single }) }) }));
     const rpc = vi.fn().mockResolvedValue({ error });
-    const failure = await capturePlayerForecastSourceRows({ supabase: { from, rpc } as any, rows: [row] }).catch((value: Error) => value);
+    const failure = await capturePlayerForecastSourceRows({ supabase: { from: withGames(from), rpc } as any, rows: [row] }).catch((value: Error) => value);
     expect(failure).toBeInstanceOf(Error);
     expect(failure).toMatchObject({ code: "23503", constraint });
     const message = (failure as Error).message;
@@ -613,7 +616,7 @@ describe("source semantics", () => {
   it.each([true, false])("uses the primary report for goalie status and deduplication (quote=%s)", async (usesQuote) => {
     vi.stubEnv("STARTER_BOARD_CAPTURE_ENABLED", "true");
     const rpc = vi.fn().mockResolvedValue({ data: { insertedObservations: 1, insertedConflicts: 0, observationIds: ["obs"] }, error: null });
-    await capturePlayerForecastSourceRows({ supabase: { rpc } as any, rows: [{ ...goalieRow,
+    await capturePlayerForecastSourceRows({ supabase: { rpc, from: withGames() } as any, rows: [{ ...goalieRow,
       raw_text: "Woll is likely to start", primary_text_source: usesQuote ? "quoted_oembed" : "ifttt_text",
       quoted_tweet_id: "456", quoted_tweet_url: "https://x.com/original/status/456",
       quoted_author_handle: "Original",
@@ -629,7 +632,7 @@ describe("source semantics", () => {
   it("keeps multiple named goalies unconfirmed in a single capture transaction", async () => {
     vi.stubEnv("STARTER_BOARD_CAPTURE_ENABLED", "true");
     const rpc = vi.fn().mockResolvedValue({ data: { insertedObservations: 2, insertedConflicts: 0 }, error: null });
-    await capturePlayerForecastSourceRows({ supabase: { rpc } as any, rows: [{ ...goalieRow, goalie_2_player_id: 2, goalie_2_name: "Other goalie" }] });
+    await capturePlayerForecastSourceRows({ supabase: { rpc, from: withGames() } as any, rows: [{ ...goalieRow, goalie_2_player_id: 2, goalie_2_name: "Other goalie" }] });
     expect(rpc.mock.calls[0][1].p_observations.map((row: any) => row.observation_status)).toEqual(["unconfirmed", "unconfirmed"]);
   });
   it("captures an explicit starter without confirming the explicitly named backup as a starter", async () => {
@@ -642,7 +645,7 @@ describe("source semantics", () => {
     const interpretation = { version: "test", context: "game", certainty: "reported", units: [], unresolved: [], events };
     const row = { ...goalieRow, goalie_1_player_id: 1, goalie_1_name: "Dan Vladar", goalie_2_player_id: 2, goalie_2_name: "Joseph Woll", metadata: { interpretation } } as ForecastLineSourceRow;
     const rpc = vi.fn().mockResolvedValue({ data: { insertedObservations: 1, insertedConflicts: 0 }, error: null });
-    await capturePlayerForecastSourceRows({ supabase: { rpc } as any, rows: [row] });
+    await capturePlayerForecastSourceRows({ supabase: { rpc, from: withGames() } as any, rows: [row] });
     expect(rpc.mock.calls[0][1].p_observations).toMatchObject([{ player_id: 1, observation_status: "confirmed" }]);
     expect(rpc.mock.calls[0][1].p_observations).toHaveLength(1);
     expect(assignmentsFor(row).map((entry) => [entry.player_id, entry.slot_number])).toEqual([[1, 1], [2, 2]]);

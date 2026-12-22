@@ -324,6 +324,55 @@ describe("enrichment that was never obtained", () => {
   });
 });
 
+describe("a retry after puck drop on the same day", () => {
+  const START = "2026-04-29T23:00:00Z";
+  const stopCapture = () => { outage = (table) => table === "rpc/capture_starter_board_goalies" ? unavailable : null; };
+
+  it.each(["interpreted", "older"])("never stores a pregame post through the %s path once the game has started", async (path) => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", String(path === "interpreted"));
+    tables.games[0]!.startTime = START;
+    vi.setSystemTime(new Date("2026-04-29T22:55:00Z"));
+    const event = addEvent("a", "2026-04-29T22:55:00Z");
+    stopCapture();
+    expect((await poll()).statusCode).toBe(500);
+    outage = () => null;
+    rpcs = [];
+    vi.setSystemTime(new Date(START));
+    expect((await poll("gdl", { reprocess: "true", tweetId: event.tweet_id })).statusCode).toBe(200);
+    expect(captures()).toEqual([]);
+    expect(tables.player_forecast_goalie_start_observations).toEqual([]);
+    // The post itself is kept.
+    expect(event.processing_status).toBe("processed");
+    expect(tables.line_source_snapshots.some((row) => row.tweet_id === event.tweet_id && row.status === "observed")).toBe(true);
+    if (path === "interpreted") expect(tables.tweet_projection_reports).toHaveLength(1);
+  });
+
+  it.each([
+    ["one second before the start", "2026-04-29T22:55:00Z", "2026-04-29T22:59:59Z", START],
+    ["a post received after the start, which says so itself", "2026-04-29T23:05:00Z", "2026-04-29T23:06:00Z", START],
+    ["a game with no start time", "2026-04-29T22:55:00Z", "2026-04-29T23:30:00Z", null],
+  ])("still stores %s", async (_name, posted, at, start) => {
+    tables.games[0]!.startTime = start;
+    addEvent("a", posted);
+    vi.setSystemTime(new Date(at));
+    expect((await poll()).statusCode).toBe(200);
+    expect(tables.player_forecast_goalie_start_observations).toEqual([expect.objectContaining({ available_at: new Date(posted).toISOString() })]);
+  });
+
+  it("finishes a retry whose capture was already stored before the start, without a second one", async () => {
+    tables.games[0]!.startTime = START;
+    vi.setSystemTime(new Date("2026-04-29T22:59:00Z"));
+    const event = addEvent("a", "2026-04-29T22:55:00Z");
+    outage = (table) => table === "rpc/enqueue_player_forecast_job" ? unavailable : null;
+    expect((await poll()).statusCode).toBe(500);
+    outage = () => null;
+    vi.setSystemTime(new Date("2026-04-29T23:10:00Z"));
+    expect((await poll()).statusCode).toBe(200);
+    expect(event.processing_status).toBe("processed");
+    expect(tables.player_forecast_goalie_start_observations).toHaveLength(1);
+  });
+});
+
 describe("the historical cutoff", () => {
   const failStorage = () => { outage = (table, method) => table === "tweet_projection_reports" && method === "POST" ? unavailable : null; };
 
