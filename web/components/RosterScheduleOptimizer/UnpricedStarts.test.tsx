@@ -13,10 +13,10 @@ it("names each player and date the projected points leave out, with the cause (T
   expect(screen.getByText("These starts still count as active games.")).toBeTruthy();
 });
 it("names a scored stat nothing projects, with or without missing starts", () => {
-  const { rerender } = render(<UnpricedStarts starts={[]} nameOf={id => id} without="without goalie losses" />);
-  expect(screen.getByText("Projected points are without goalie losses, which we don't project.")).toBeTruthy();
-  rerender(<UnpricedStarts starts={[{ playerId: "a", dates: ["2026-11-23"], missing }]} nameOf={id => id} without="without goalie losses" />);
-  expect(screen.getByText(/These starts still count as active games\. All points are without goalie losses/)).toBeTruthy();
+  const { rerender } = render(<UnpricedStarts starts={[]} nameOf={id => id} without="We don't project goalie losses, so projected points may be too high." />);
+  expect(screen.getByText("We don't project goalie losses, so projected points may be too high.")).toBeTruthy();
+  rerender(<UnpricedStarts starts={[{ playerId: "a", dates: ["2026-11-23"], missing }]} nameOf={id => id} without="We don't project goalie losses, so projected points may be too high." />);
+  expect(screen.getByText(/These starts still count as active games\. We don't project goalie losses, so projected points may be too high\./)).toBeTruthy();
 });
 it("shows nothing when every start has a projection", () => {
   expect(render(<UnpricedStarts starts={[]} nameOf={id => id} />).container.innerHTML).toBe("");

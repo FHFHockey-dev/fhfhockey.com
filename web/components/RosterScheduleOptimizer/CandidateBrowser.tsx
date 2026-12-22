@@ -146,7 +146,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const goalieBoost = metrics?.goalieBoost === true;
   // Net Pts is a known-part total when the no-move lineup itself can't be priced in full (decision 132.1; TJ 2026-11-23).
   const pointsPartial = !categories && metrics?.baseline != null && (metrics.baseline.projectedPoints === null || metrics.baseline.unprojectedStats?.length > 0);
-  const pointsWithout = metrics?.baseline?.unprojectedStats?.length ? unprojectedNames(metrics.baseline.unprojectedStats) : null;
+  const pointsWithout = metrics?.baseline?.unprojectedStats?.length ? unprojectedNames(metrics.baseline.unprojectedStats, snapshot?.rules.scoring.weights ?? {}) : null;
   // Discovery uses this render's clock; saved planning cutoffs remain immutable.
   const discoveryAsOf = Date.now();
   // Weekly lineups with next-day adds: the last usable time is said where adds are chosen, before it passes and after.

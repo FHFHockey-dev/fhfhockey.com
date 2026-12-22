@@ -430,8 +430,8 @@ describe("what a swap card says", () => {
     expect(metric.querySelector("strong")!.getAttribute("title")).toBe("Projected points only. This swap also changes games for No Projection, who has no projection");
   });
   it("names a scored stat the points leave out", () => {
-    const { container } = render(<CandidateCard {...props} pointsPartial pointsWithout="without goalie losses" />);
-    expect(container.querySelector("[data-metric='points'] strong")!.getAttribute("title")).toBe("Projected points without goalie losses, which we don't project");
+    const { container } = render(<CandidateCard {...props} pointsPartial pointsWithout="without goalie losses; may be too high" />);
+    expect(container.querySelector("[data-metric='points'] strong")!.getAttribute("title")).toBe("Projected points without goalie losses; may be too high");
   });
   it("marks a Net AGP that leaves out a rostered player as partial and names the player", () => {
     const { container } = render(<CandidateCard {...props} nameOf={id => id === "t" ? "No Team" : id} plan={{ ...plan, netAGP: 2, netPoints: null, uncountedPlayerIds: ["t"] }} />);

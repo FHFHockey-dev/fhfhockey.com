@@ -35,13 +35,22 @@ const statName = (key: string) => STAT_NAMES[key] ?? (key.startsWith("YAHOO_STAT
 const list = (items: string[]) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value);
 
-/** "without goalie losses": what a points total leaves out when nothing projects a stat the league scores; null when nothing. */
-export function unprojectedStatText(snapshot: Pick<PlanningSnapshot, "rules" | "forecasts">): string | null {
-  return unprojectedNames(unprojectedStats(snapshot));
+/** A left-out stat that costs points makes the total look too high (and its goalies too good); one that earns them, too low. */
+const offBy = (keys: string[], weights: Record<string, number>) => { const costs = keys.some(key => weights[key] < 0), earns = keys.some(key => weights[key] > 0);
+  return `may be too ${costs === earns ? "high or too low" : costs ? "high" : "low"}`; };
+const leftOutNames = (keys: string[]) => list([...new Set(keys.map(key => key.startsWith("YAHOO_STAT_") ? "a stat your league scores" : statName(key)))]);
+/** "without goalie losses; may be too high": what a points total leaves out when nothing projects a stat the league scores,
+ * and which way that leans; null when nothing is left out. */
+export function unprojectedNames(keys: string[], weights: Record<string, number>): string | null {
+  return keys.length ? `without ${leftOutNames(keys)}; ${offBy(keys, weights)}` : null;
 }
-export function unprojectedNames(keys: string[]): string | null {
-  const names = [...new Set(keys.map(key => key.startsWith("YAHOO_STAT_") ? "a stat your league scores" : statName(key)))];
-  return names.length ? `without ${list(names)}` : null;
+export function unprojectedStatText(snapshot: Pick<PlanningSnapshot, "rules" | "forecasts">): string | null {
+  return unprojectedNames(unprojectedStats(snapshot), snapshot.rules.scoring.weights);
+}
+/** The same as one sentence. */
+export function unprojectedSentence(snapshot: Pick<PlanningSnapshot, "rules" | "forecasts">): string | null {
+  const keys = unprojectedStats(snapshot);
+  return keys.length ? `We don't project ${leftOutNames(keys)}, so projected points ${offBy(keys, snapshot.rules.scoring.weights)}.` : null;
 }
 
 const value = (cause: MissingCause, short: string, text: string): MissingValue => ({ cause, short, text });

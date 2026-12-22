@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as rsoPolicy from "../player-forecasts/rsoUsePolicy";
 import { fixtureRsoBound, fixtureRsoPolicy } from "../player-forecasts/rsoUsePolicy.fixtures";
-import { missingValueReader, unprojectedStatText } from "./missingValues";
+import { missingValueReader, unprojectedSentence, unprojectedStatText } from "./missingValues";
 import { evaluatePlan, gameForecastPointsReader, unprojectedStats } from "./planning";
 import type { GameForecast, PlanIntent, PlanningPlayer, PlanningSnapshot } from "./planningTypes";
 
@@ -29,16 +29,24 @@ describe.each(["agp", "outcome"] as const)("a scored stat nobody projects (%s)",
     expect([plan.legal, plan.activeGames, plan.valueUnknownPlayerIds]).toEqual([true, 2, []]);
     expect(plan.projectedValue).toBeCloseTo(8, 9);
     expect(gameForecastPointsReader(data)("g", "g").expected).toBeCloseTo(6, 9);
-    expect([unprojectedStats(data), unprojectedStatText(data)]).toEqual([["LOSSES_GOALIE"], "without goalie losses"]);
+    expect([unprojectedStats(data), unprojectedStatText(data)]).toEqual([["LOSSES_GOALIE"], "without goalie losses; may be too high"]);
     expect(missingValueReader(data)("g", "g")).toBeNull();
     expect(plan.limitations).toContain("Projected points leave out LOSSES_GOALIE: no projection carries it.");
+  });
+  it("says which way the total is off: too high when the missing stat costs points (Chef, 2026-12-22)", () => {
+    const text = (extra: Record<string, number>) => { const data = league({ GOALS: 4, SAVES_GOALIE: 0.2, ...extra }); return [unprojectedStatText(data), unprojectedSentence(data)]; };
+    expect(text({ LOSSES_GOALIE: -2 })).toEqual(["without goalie losses; may be too high", "We don't project goalie losses, so projected points may be too high."]);
+    expect(text({ YAHOO_STAT_998: -1 })[1]).toBe("We don't project a stat your league scores, so projected points may be too high.");
+    expect(text({ TAKEAWAYS: 1 })[1]).toBe("We don't project takeaways, so projected points may be too low.");
+    expect(text({ LOSSES_GOALIE: -2, TAKEAWAYS: 1 })).toEqual(["without goalie losses and takeaways; may be too high or too low", "We don't project goalie losses and takeaways, so projected points may be too high or too low."]);
+    expect(text({})).toEqual([null, null]);
   });
   it("still counts losses already banked", () => {
     expect(evaluatePlan(league({ GOALS: 4, SAVES_GOALIE: 0.2, LOSSES_GOALIE: -2 }, { GOALS: 1, LOSSES_GOALIE: 1 }), intent, objective, [], false).projectedValue).toBeCloseTo(4 + 8 - 2, 9);
   });
   it("does the same for a Yahoo stat with no name of ours, for both player classes", () => {
     const data = league({ GOALS: 4, SAVES_GOALIE: 0.2, YAHOO_STAT_998: 0.5 }), plan = evaluatePlan(data, intent, objective, [], false);
-    expect([plan.legal, plan.activeGames, unprojectedStatText(data)]).toEqual([true, 2, "without a stat your league scores"]);
+    expect([plan.legal, plan.activeGames, unprojectedStatText(data)]).toEqual([true, 2, "without a stat your league scores; may be too low"]);
     expect(plan.projectedValue).toBeCloseTo(8, 9);
   });
   it("never invents a zero: a class with no supported stat left, or one player's missing stat, stays unknown", () => {
@@ -51,7 +59,7 @@ describe.each(["agp", "outcome"] as const)("a scored stat nobody projects (%s)",
   });
   it.each(["TAKEAWAYS", "GIVEAWAYS"])("does the same for %s, which other providers can score", key => {
     const data = league({ GOALS: 4, SAVES_GOALIE: 0.2, [key]: 1 });
-    expect([evaluatePlan(data, intent, objective, [], false).projectedValue, unprojectedStatText(data)]).toEqual([expect.closeTo(8, 9), `without ${key.toLowerCase()}`]);
+    expect([evaluatePlan(data, intent, objective, [], false).projectedValue, unprojectedStatText(data)]).toEqual([expect.closeTo(8, 9), `without ${key.toLowerCase()}; may be too low`]);
   });
   it("uses the stat once any projection carries it", () => {
     const data = league({ GOALS: 4, SAVES_GOALIE: 0.2, LOSSES_GOALIE: -2 });
