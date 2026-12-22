@@ -87,7 +87,7 @@ describe("pregame line rushes", () => {
   });
   it("holds different, ambiguous or practice opponents, extra prose, and a mismatched repost", () => {
     for (const title of ["Canes vs. Bruins line rushes:", "Canes vs. New York line rushes:", "Isles vs. Canes line rushes:",
-      "Canes vs. Isles practice line rushes:", "Canes line rushes:", "RT @Other: Canes vs. Isles line rushes:"]) {
+      "Canes vs. Isles practice line rushes:", "RT @Other: Canes vs. Isles line rushes:"]) {
       expect(units(rush(title))["es_forward:1:main"]!.decisionEvidence!.binding).toEqual([]);
     }
     expect(units(rush(undefined, rosterText + "\nLast week's combinations."))["es_forward:1:main"]!.decisionEvidence!.binding).toEqual([]);

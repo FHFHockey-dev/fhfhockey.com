@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { compareInterpretationVersions } from "lib/sources/interpretationVersion";
 import { trustworthyState } from "./gameState";
 import type { EventMembership } from "./identity";
-import { instant, LINE_SELECTOR_VERSION, sameScheduleIdentity, unitKey, type EntryRevision, type LineClaim, type LineConflict, type LineGame, type PPDecision, type PPDerivation, type PPEndReason, type PPPracticeNote, type SelectedLineUnit } from "./types";
+import { instant, LINE_SELECTOR_VERSION, sameScheduleIdentity, SINGLE_GAME_DAY, unitKey, type EntryRevision, type LineClaim, type LineConflict, type LineGame, type PPDecision, type PPDerivation, type PPEndReason, type PPPracticeNote, type SelectedLineUnit } from "./types";
 
 export function evidenceKey(value: unknown): string { return createHash("sha256").update(JSON.stringify(value)).digest("hex"); }
 const claimTime = (claim: LineClaim) => instant(claim.time.effectiveAt) ?? instant(claim.time.originalPublishedAt);
@@ -157,10 +157,13 @@ function validUnitClaim(claim: LineClaim): boolean {
     && new Set(claim.unit.players.map((player) => player.playerId)).size === claim.unit.players.length;
 }
 
+const workedOutGame = (claim: LineClaim) => claim.decisionEvidence?.sourceReferences.includes(SINGLE_GAME_DAY) === true;
 /** Context ranking: warmup > game > practice > projected. Claims stored before `context` rank by specificity. */
 export function contextRank(claim: LineClaim): number {
   const context = claim.context ?? (claim.specificity === "warmup" ? "warmup" : claim.specificity === "game" ? "game" : "practice");
-  return { warmup: 3, game: 2, practice: 1, projected: 0 }[context];
+  const rank = { warmup: 3, game: 2, practice: 1, projected: 0 }[context];
+  // A game worked out from the schedule only fills a line that no post with its own game evidence covers.
+  return workedOutGame(claim) ? rank - 10 : rank;
 }
 const specificity = contextRank;
 function selectUnits(claims: LineClaim[], priority: (claim: LineClaim) => LineClaim = (claim) => claim): { units: SelectedLineUnit[]; conflicts: LineConflict[] } {
@@ -177,7 +180,11 @@ function selectUnits(claims: LineClaim[], priority: (claim: LineClaim) => LineCl
     const designation = best.certainty === "confirmed" && best.confirmationEvidence.length ? "confirmed" : best.certainty === "projected" ? "projected" : "reported";
     units.push({ unit: best.unit!, claims: peers.filter((claim) => signature(claim) === signature(best)), designation, originGameId: best.gameId });
   }
-  return { units, conflicts };
+  // A worked-out line must not put a player on two lines beside another post's line.
+  const evenStrength = units.filter(({ unit }) => unit.situation.startsWith("es_"));
+  const doubled = evenStrength.filter((entry) => entry.claims.every(workedOutGame) && evenStrength.some((other) => other !== entry && other.unit.players.some((player) => entry.unit.players.some((own) => own.playerId === player.playerId))));
+  for (const { unit, claims: own } of doubled) conflicts.push({ unitKey: unitKey(unit), claimIds: own.map((claim) => claim.id).sort(), reason: "Contradictory applicable reports require review" });
+  return { units: units.filter((entry) => !doubled.includes(entry)), conflicts };
 }
 
 export function reconcileEntry(args: { game: LineGame; teamId: number; claims: LineClaim[]; previous: EntryRevision | null; now: string }): EntryRevision {

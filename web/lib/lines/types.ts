@@ -1,6 +1,8 @@
 import type { EvidenceSpan, TweetUnit } from "lib/sources/tweetInterpretation";
 
 export const LINE_SELECTOR_VERSION = "2026-11-18.1";
+/** Marks a claim whose game follows from the club's only game that day, not from the post's own words. */
+export const SINGLE_GAME_DAY = "single_game_day_at_publication";
 export type GamePhase = "scheduled" | "pregame" | "live" | "final" | "postponed" | "unknown";
 export type LineGame = {
   id: number; date: string; homeTeamId: number; awayTeamId: number;

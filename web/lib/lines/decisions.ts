@@ -10,6 +10,7 @@ import { NHL_TEAM_TIMEZONES_BY_ID } from "lib/xg/travelFatigue";
 import { authorityTier, authorityWeight, isRelayAccount, NO_CONFIRMATION_AUTHORS, RELAY_ONLY_WEIGHT, sourceAttribution, type SourceAttribution } from "./authority";
 import { relationshipClaimKey, type LineEvidenceContext } from "./sourceClaims";
 import { sourceLocalDate } from "./binding";
+import { bindSingleGameDay } from "./gameDayBinding";
 import { instant, unitKey, type ClaimContext, type LineClaim, type LineGame } from "./types";
 
 export const LINE_DECISION_PRODUCER_VERSION = "lines-decisions:2026-11-06.1";
@@ -204,7 +205,7 @@ function completeSkaterRow(unit: TweetUnit) {
 export type PPSwap = { unitNumber: 1 | 2; playersIn: Array<{ playerId: number | null; name: string; span: EvidenceSpan | null }>; playersOut: Array<{ playerId: number | null; name: string; span: EvidenceSpan | null }>; source: string };
 
 export type ClaimDecision = Omit<LineEvidenceContext, "claimEvidence">;
-export type ProducedLineEvidence = { currentBulletin: boolean; lineRushes: boolean; context: LineEvidenceContext; attribution: SourceAttribution; contextDecision: ContextDecision; binding: BindingDecision;
+export type ProducedLineEvidence = { currentBulletin: boolean; lineRushes: boolean; singleGameDay: boolean; context: LineEvidenceContext; attribution: SourceAttribution; contextDecision: ContextDecision; binding: BindingDecision;
   tier: ReturnType<typeof authorityTier>; decide: (claimKey: string, situation: TweetUnit["situation"] | null) => ClaimDecision };
 
 /**
@@ -248,12 +249,18 @@ export function produceLineEvidence(source: ParsedLinesCccSource, report: Projec
   const warmupBinding = !binding.spans.length
     ? bindWarmupMatchup({ source, report, games, context: contextDecision, publication, tier })
     : null;
+  const rush = !binding.spans.length && contextDecision.context === "game" && contextDecision.phase === "pregame"
+    && (tier === "beat" || tier === "team") ? lineRushMatchup(source, report, games, publication) : null;
+  // Last resort, for a post by a reviewed author that names no day: the club's only game that day.
+  const gameDay = !binding.spans.length && !warmupBinding && !rush && !currentBulletin && !attribution.relayOnly && (tier === "beat" || tier === "team")
+    ? bindSingleGameDay({ report, games, publication, observedAt: source.observedAt, sourceTeamId: source.team?.id, provenance: source.metadata?.sourceProvenance as TweetSourceProvenance | undefined })
+    : null;
+  // The clock proves the lineup came before the start even when the post has no context word.
+  if (gameDay && !contextDecision.context) contextDecision = { context: "game", phase: "pregame", spans: gameDay.spans, basis: "game_day_clock" };
   // Unattributed relay posts and FHFHockey's own (non-quoting) posts never confirm anything.
   const mayConfirm = !attribution.relayOnly && !(NO_CONFIRMATION_AUTHORS.includes(attribution.originalAuthor ?? "") && !attribution.quotesOriginal);
   const weight = attribution.relayOnly ? RELAY_ONLY_WEIGHT : authorityWeight(tier);
 
-  const rush = !binding.spans.length && contextDecision.context === "game" && contextDecision.phase === "pregame"
-    && (tier === "beat" || tier === "team") ? lineRushMatchup(source, report, games, publication) : null;
   // specificity is ranking only (claims stored before `context`); an unknown context ranks at the practice level.
   const decisionFor = (claimKey: string, kind: LineClaim["kind"], marker?: TweetUnit["sourceMarker"], selectedBinding = binding): ClaimDecision => {
     return {
@@ -262,7 +269,7 @@ export function produceLineEvidence(source: ParsedLinesCccSource, report: Projec
       confirmationEvidence: marker?.certainty === "confirmed" && mayConfirm && text.slice(marker.evidence.start, marker.evidence.end) === marker.evidence.text ? [`source_marker:${marker.evidence.text}`] : undefined,
       authority: weight,
       relationAuthority: "none",
-      decisionEvidence: { producerVersion: contextDecision.basis === "current_bulletin_swap" ? "lines-decisions:2026-11-27.1" : selectedBinding === warmupBinding ? "lines-decisions:2026-11-26.1" : rush ? "lines-decisions:2026-12-12.1" : LINE_DECISION_PRODUCER_VERSION, decisionId: `${claimKey}:${contextDecision.basis}`,
+      decisionEvidence: { producerVersion: contextDecision.basis === "current_bulletin_swap" ? "lines-decisions:2026-11-27.1" : selectedBinding === warmupBinding ? "lines-decisions:2026-11-26.1" : selectedBinding === gameDay ? "lines-decisions:2026-12-22.1" : rush ? "lines-decisions:2026-12-12.1" : LINE_DECISION_PRODUCER_VERSION, decisionId: `${claimKey}:${contextDecision.basis}`,
         sourceReferences: [`source:${source.tweetId ?? source.tweetUrl ?? report.key}`, ...selectedBinding.basis, contextDecision.basis],
         binding: selectedBinding.spans, phase: contextDecision.spans },
     };
@@ -271,11 +278,11 @@ export function produceLineEvidence(source: ParsedLinesCccSource, report: Projec
     situation === "pp" ? "pp" : contextDecision.phase === "in_game" && contextDecision.context === "game" ? "iga" : "entry";
   const claimEvidence: NonNullable<LineEvidenceContext["claimEvidence"]> = {};
   for (const unit of report.interpretation.units) claimEvidence[unitKey(unit)] = decisionFor(unitKey(unit), kindFor(unit.situation), unit.sourceMarker,
-    completeSkaterRow(unit) ? warmupBinding ?? rush ?? binding : binding);
+    completeSkaterRow(unit) ? warmupBinding ?? rush ?? gameDay ?? binding : binding);
   for (const relationship of report.interpretation.relationships ?? []) {
     const key = relationshipClaimKey(relationship);
     claimEvidence[key] = decisionFor(key, kindFor(relationship.situation));
   }
-  return { currentBulletin, lineRushes: !!rush, attribution, contextDecision, binding, tier, decide: (claimKey, situation) => decisionFor(claimKey, kindFor(situation)),
+  return { currentBulletin, lineRushes: !!rush, singleGameDay: !!gameDay, attribution, contextDecision, binding, tier, decide: (claimKey, situation) => decisionFor(claimKey, kindFor(situation)),
     context: { author: attribution.originalAuthor ?? undefined, publication, claimEvidence } };
 }

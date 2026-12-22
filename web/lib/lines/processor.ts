@@ -13,7 +13,7 @@ import { fetchReviewedDecisions, matchingDecision, reviewedSwaps, reviewUnit } f
 import { appendLineEvidence, fetchLineClaims, persistLineReconciliation } from "./storage";
 import { fetchLineGames, latestLineGameStates } from "./service";
 import { trustworthyState } from "./gameState";
-import { instant, lineSnapshotFlags, unitKey, type LineClaim, type LineGame } from "./types";
+import { instant, lineSnapshotFlags, unitKey, type LineClaim, type LineGame, SINGLE_GAME_DAY } from "./types";
 
 const fxIds = (source: ParsedLinesCccSource) => {
   const fx = (source.rawPayload as { provider?: unknown; fx?: Record<string, unknown> } | undefined);
@@ -130,6 +130,12 @@ export async function processLineSnapshotEvidence(supabase: any, sources: Parsed
         const revision = report.interpretation.version.replace(/-line-date\.[\d.-]+$/, "") + "-line-date.2026-11-27.1";
         if (compareInterpretationVersions(revision, report.interpretation.version) > 0) report.interpretation.version = revision;
       }
+      if (produced.singleGameDay && !upstream) {
+        // Retire the whole earlier reading together; a person's answer outranks an automatic re-read (Codex e4eb4910).
+        decision ??= matchingDecision(keys, [report.text.replace(/^RT @\w+:\s*/i, "")]);
+        const revision = report.interpretation.version.replace(/-line-date\.[\d.-]+$/, "") + `-line-date.2026-12-22.${decision ? 2 : 1}`;
+        if (compareInterpretationVersions(revision, report.interpretation.version) > 0) report.interpretation.version = revision;
+      }
       const context: LineEvidenceContext = structuredClone(upstream ?? produced.context);
       const extraReasons = new Map<string, string[]>();
       const swaps = new Map<string, PPSwap>();
@@ -156,11 +162,13 @@ export async function processLineSnapshotEvidence(supabase: any, sources: Parsed
             Object.assign(value, { opponentId: undefined, date: undefined, timezone: undefined });
             value.decisionEvidence.binding = [];
           }
-          if (rush && !decision.binding && value.decisionEvidence) {
+          // A person's answer without a game outranks a game worked out from the schedule.
+          if (!decision.binding && value.decisionEvidence && (rush || value.decisionEvidence.sourceReferences.includes(SINGLE_GAME_DAY))) {
             Object.assign(value, { opponentId: undefined, date: undefined, timezone: undefined });
             value.decisionEvidence.binding = [];
           }
           if (decision.binding && value.decisionEvidence) {
+            value.decisionEvidence.sourceReferences = value.decisionEvidence.sourceReferences.filter((item) => item !== SINGLE_GAME_DAY);
             Object.assign(value, { gameId: decision.binding.gameId ?? undefined, opponentId: decision.binding.opponentId ?? undefined, date: decision.binding.date ?? undefined, relative: undefined, timezone: undefined });
             value.decisionEvidence.binding = whole;
           }
