@@ -141,6 +141,8 @@ vi.mock("utils/adminOnlyMiddleware", () => ({
     ? handler(req, res) : res.status(401).json({ success: false, message: "Unauthorized." }),
 }));
 
+import { CRON_AUDIT_EXEMPTIONS } from "lib/cron/cronAuditCoverage";
+import { OWN_RECEIPT_ROUTES } from "lib/cron/receiptEvidence";
 import handler from "../../../../../pages/api/v1/db/cron-report";
 import { withCronJobAudit } from "lib/cron/withCronJobAudit";
 
@@ -2701,6 +2703,104 @@ ${JSON.stringify(jobs)}
       await handler({ method: "GET" } as any, res);
       expect(res.body.counts).toMatchObject({ jobsOkLast: 0, warnMissingAudit: 1 });
       expect(res.body.warnings.missingObservationJobs[0].warnings.join(" ")).toContain("killed at the 240 s limit");
+    });
+  });
+
+  describe("receipts whose only fault is a cut preview, and routes that keep their own receipt (TJ #353)", () => {
+    const route = "/api/v1/db/run-projection-accuracy";
+    const bulk = { diagnostics: "x".repeat(5000) };
+    const clean = { success: true, asOfDate: "2026-03-18", actualDate: "2026-03-19", ...bulk, rowsUpserted: 412, failedRows: 0 };
+    async function stored(url: string, status: number, body: unknown) {
+      cronJobAuditInsertMock.mockResolvedValueOnce({ error: null });
+      await withCronJobAudit(async (_req, res) => { res.status(status).json(body); }, { jobName: "run-projection-accuracy" })(
+        { method: "GET", url, headers: {} } as any, createMockRes());
+      return { ...structuredClone(cronJobAuditInsertMock.mock.calls.at(-1)![0]), run_time: "2026-03-20T12:00:30.000Z" };
+    }
+    async function show(audits: unknown[], jobRoute = route, runs: unknown[] = []) {
+      readFileMock.mockResolvedValue(`SELECT cron.schedule('job-under-test','0 12 * * *',$$select net.http_get(url:='https://fhfhockey.com${jobRoute}');$$);`);
+      cronJobReportSelectMock.mockResolvedValue({ data: runs, error: null });
+      cronJobAuditSelectMock.mockResolvedValue({ data: audits, error: null });
+      const res = createMockRes();
+      await handler({ method: "GET" } as any, res);
+      return { body: res.body, row: cronAuditEmailMock.mock.calls.at(-1)![0].audits[0], vercel: cronAuditEmailMock.mock.calls.at(-1)![0].configuredVercelSchedules };
+    }
+
+    it("credits a success the writer judged from the whole response, and says the preview was cut", async () => {
+      const audit = await stored(route, 200, clean);
+      expect(audit).toMatchObject({ status: "success", details: { responseTruncated: true, responseOutcome: { success: true, rowsUpserted: 412 } } });
+      const { body, row } = await show([audit]);
+      expect(row.status).toBe("success");
+      expect(row.reason).toContain("Only the stored preview was cut");
+      expect(row.reason).not.toContain("malformed");
+      expect(body.counts).toMatchObject({ jobsOkLast: 1, jobsUnknownLast: 0, auditUnknown: 0 });
+    });
+
+    it("still flags an in-season run that wrote nothing", async () => {
+      loadNhlSeasonWindowMock.mockResolvedValueOnce({ state: "in_season", today: "2026-03-20" });
+      const audit = await stored(route, 200, { ...clean, rowsUpserted: 0 });
+      audit.details.cronClassification = "nhl_seasonal_game_data";
+      const { row } = await show([audit]);
+      expect(row.status).toBe("unknown");
+      expect(row.reason).toContain("reported 0 rows affected");
+    });
+
+    it.each([
+      ["another route", (a: any) => { a.details.url = "/api/v1/db/update-nst-goalies"; }, "/api/v1/db/update-nst-goalies"],
+      ["no structured outcome", (a: any) => { a.details.responseOutcome = null; }, route],
+      ["an outcome without success", (a: any) => { delete a.details.responseOutcome.success; }, route],
+      ["a preview broken some other way", (a: any) => { a.details.response = a.details.response.slice(1); }, route],
+      ["a preview the writer did not mark as cut", (a: any) => { a.details.responseTruncated = false; }, route],
+      ["a status other than 200", (a: any) => { a.details.statusCode = 202; }, route],
+      ["failed rows", (a: any) => { a.details.failedRows = 3; }, route],
+      ["a recorded error", (a: any) => { a.details.error = "late failure"; }, route],
+    ])("keeps %s unknown", async (_name, change, jobRoute) => {
+      const audit = await stored(route, 200, clean);
+      change(audit);
+      const { row } = await show([audit], jobRoute);
+      expect(row.status).toBe("unknown");
+      expect(row.reason).toContain("truncated or malformed");
+    });
+
+    it.each([[500, { ...clean, success: false }], [207, clean]])("keeps an HTTP %s failure red", async (status, body) => {
+      const { row } = await show([await stored(route, status, body)]);
+      expect(row.status).toBe("failure");
+    });
+
+    it.each([[false, "success"], [true, "unknown"]])("auto news with dryRun=%s reads %s", async (dryRun, expected) => {
+      const url = "/api/v1/db/auto-news-feed-items?limit=300&daysBack=14&perSourceLimit=500";
+      const audit = await stored(url, 200, { success: true, dryRun, summary: { rowsLoaded: 200, insertedCount: 2 }, sample: [bulk] });
+      const { vercel } = await show([audit]);
+      expect(vercel.find((entry: any) => entry.route.startsWith("/api/v1/db/auto-news-feed-items"))).toMatchObject({ receiptCount: 1, latestReceiptStatus: expected });
+    });
+
+    it.each([
+      ["FORGE rows", { bridge_exact: 380, naive_last5: 400 }, "success"],
+      ["only naive controls", { bridge_exact: 0, bridge_reaimed: 0, native: 0, naive_last5: 400 }, "unknown"],
+      ["no counts", undefined, "unknown"],
+    ])("the served-forecast snapshot with %s", async (_name, countsBySource, expected) => {
+      const url = "/api/v1/db/forge-served-forecast-snapshot";
+      const audit = await stored(url, 200, { success: true, date: "2026-03-20", rowsUpserted: 780, countsBySource, bridgeRunProofs: [bulk] });
+      const { vercel } = await show([audit]);
+      expect(vercel.find((entry: any) => entry.route === url)).toMatchObject({ receiptCount: 1, latestReceiptStatus: expected });
+    });
+
+    it("names the Rankings receipt table instead of guessing that the run was killed", async () => {
+      const url = "/api/internal/rankings-daily-publication";
+      const { body, row } = await show([], url, [{ jobname: "job-under-test", scheduled_time: "2026-03-20T12:00:00.000Z", end_time: "2026-03-20T12:00:01.000Z",
+        status: "success", return_message: "OK", sql_text: `select net.http_get(url:='https://fhfhockey.com${url}');` }]);
+      expect(row.status).toBe("unknown");
+      expect(row.reason).toContain("ranking_publication_dispatches");
+      expect(JSON.stringify(body)).not.toContain("killed at the 240 s limit");
+      expect(body.counts).toMatchObject({ jobsOkLast: 0, jobsUnknownLast: 1, warnMissingAudit: 0 });
+    });
+
+    it("still reports a Rankings slot the scheduler never ran as missing", async () => {
+      const { body } = await show([], "/api/internal/rankings-daily-publication");
+      expect(body.counts).toMatchObject({ jobsMissingLast: 1, jobsUnknownLast: 0 });
+    });
+
+    it("covers exactly the routes exempted from the audit table", () => {
+      expect([...OWN_RECEIPT_ROUTES.keys()].sort()).toEqual(Object.keys(CRON_AUDIT_EXEMPTIONS).sort());
     });
   });
 

@@ -24,6 +24,7 @@ import {
 } from "lib/cron/cronReportFlags";
 import { type CronJobTimingRecord } from "lib/cron/timingContract";
 import { buildRecoveryProofs } from "lib/cron/recoveryProofs";
+import { CUT_PREVIEW_NOTE, isCleanSuccessWithCutPreview, ownReceiptNote } from "lib/cron/receiptEvidence";
 import { readReportSource, reportRowIdentity, formatReportTime, describeSourceError, REPORT_PAGE_SIZE } from "lib/cron/reportSource";
 import { resolveScheduledHttpUrl } from "lib/cron/scheduledHttpUrl";
 import { extractAuditTimingRecord } from "lib/cron/cronReportTiming";
@@ -639,8 +640,10 @@ function incompleteAuditResponseWarning(row: AuditRow): string | null {
       return "HTTP 207 alone cannot confirm completion or durable output.";
     }
   }
-  return row.parsed.responseIncomplete ? "Audit response is truncated or malformed; operation outcome and durable output are unverified." : null;
+  return row.parsed.responseIncomplete && !hasOnlyCutPreview(row) ? "Audit response is truncated or malformed; operation outcome and durable output are unverified." : null;
 }
+
+const hasOnlyCutPreview = (row: AuditRow) => row.status === "success" && isCleanSuccessWithCutPreview(row.parsed.routePath, row.details);
 
 /** Only explicit receipts establish a skip; zero output and missing data do not. */
 function classifyIntentionalSkip(row: Pick<AuditRow, "continued" | "status" | "parsed">): "skipped" | "failure" | null {
@@ -1784,6 +1787,7 @@ function compactUnscheduledRuns(runs: RunDigest[]): RunDigest[] {
 
 function collectMissingObservationWarnings(job: {
   jobName: string;
+  routePath: string | null;
   schedulerOnly: boolean;
   lastStatus: ReportJobStatus;
   runsCount: number;
@@ -1823,7 +1827,7 @@ function collectMissingObservationWarnings(job: {
 
   if (job.lastStatus === "missing") {
     warnings.push("No cron or audit observation matched this scheduled slot.");
-    if (job.method !== "SQL") warnings.push(KILLED_AT_LIMIT_WARNING);
+    if (job.method !== "SQL" && !ownReceiptNote(job.routePath)) warnings.push(KILLED_AT_LIMIT_WARNING);
   }
 
   if (
@@ -1834,7 +1838,8 @@ function collectMissingObservationWarnings(job: {
     !awaitingPostGraceRun &&
     !awaitingCurrentReportSelfAudit
   ) {
-    warnings.push(ROUTE_AUDIT_MISSING_WARNING, KILLED_AT_LIMIT_WARNING);
+    const ownReceipt = ownReceiptNote(job.routePath);
+    warnings.push(...(ownReceipt ? [ownReceipt] : [ROUTE_AUDIT_MISSING_WARNING, KILLED_AT_LIMIT_WARNING]));
   }
 
   if (job.lastStatus !== "missing" && job.lastDurationMs == null && !awaitingCurrentReportSelfAudit && !awaitingPostGraceRun) {
@@ -2323,6 +2328,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       const benchmarkAnnotations = getBenchmarkAnnotations(job.name);
       const missingObservationWarnings = collectMissingObservationWarnings({
         jobName: job.name,
+        routePath: job.routePath,
         schedulerOnly,
         lastStatus,
         runsCount: currentRuns.length,
@@ -2353,6 +2359,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }
       const incompleteResponse = lastAudit ? incompleteAuditResponseWarning(lastAudit) : null;
       if (incompleteResponse) { notes.push(incompleteResponse); missingObservationWarnings.push(incompleteResponse); }
+      if (lastAudit && hasOnlyCutPreview(lastAudit)) notes.push(CUT_PREVIEW_NOTE);
       const noOutputWarning = lastAudit ? skippedOperationWarning(lastAudit) : null;
       if (noOutputWarning) {
         notes.push(noOutputWarning);
@@ -2383,7 +2390,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       }
       if (lastStatus === "missing") {
         notes.push(schedulerOnly ? "No scheduler record matched this slot." : "No cron or audit entry matched this scheduled slot.");
-        if (!schedulerOnly && job.method !== "SQL") notes.push(KILLED_AT_LIMIT_WARNING);
+        if (!schedulerOnly && job.method !== "SQL" && !ownReceiptNote(job.routePath)) notes.push(KILLED_AT_LIMIT_WARNING);
       }
       if (lastStatus === "disabled") {
         notes.push(
@@ -2399,6 +2406,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       ) {
         notes.push(ROUTE_AUDIT_MISSING_WARNING, KILLED_AT_LIMIT_WARNING);
       }
+      const ownReceipt = ownReceiptNote(job.routePath);
+      if (ownReceipt && missingObservationWarnings.includes(ownReceipt)) notes.push(ownReceipt);
       if (!lastAudit && !lastRun && !hasFullCoverageForMissing) {
         notes.push(
           "No receipt was read for this slot, but telemetry is incomplete, so it may still have run."
