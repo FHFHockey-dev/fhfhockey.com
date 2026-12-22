@@ -402,4 +402,31 @@ describe("what a swap card says", () => {
     view.rerender(<CandidateCard {...props} snapshot={snapshot("same_day")} weekPlan={[]} />);
     expect(screen.queryByText(/week plan/)).toBeNull();
   });
+
+  // TJ #331: unknown points are not "no gain", and unknown active games are not a projection problem.
+  it.each([
+    ["points", 0, null, "Same active games as holding; points unknown"],
+    ["points", -1, null, "1 fewer active game than holding; points unknown"],
+    ["points", 2, null, "+2 active games; points unknown"],
+    ["games", 0, null, "Same active games as holding; points unknown"],
+    ["games", 2, null, "+2 active games; points unknown"],
+    ["points", null, null, "Active games and points can't be compared yet"],
+    ["points", null, 3, "+3 projected points; active games unknown"],
+    ["points", 0, 0, "No gain this week"],
+  ] as const)("says what is unknown instead of 'no gain' (%s goal, AGP %s, points %s)", (goal, netAGP, netPoints, text) => {
+    render(<CandidateCard {...props} goal={goal} emphasis={goal} plan={{ ...plan, netAGP, netPoints }} />);
+    expect(screen.getByText(text)).toBeTruthy();
+  });
+  it("names the missing input behind an unknown Net AGP, not projections", () => {
+    const { container } = render(<CandidateCard {...props} plan={{ ...plan, netAGP: null, netPoints: null }} />);
+    const title = (metric: string) => container.querySelector(`[data-metric='${metric}'] strong`)?.getAttribute("title");
+    expect(title("games")).toBe("Your roster, schedule or league rules are incomplete, so active games can't be compared");
+    expect(title("points")).toBe("Not enough projection data yet");
+  });
+  it("lets a swap that adds starts be used under Most starts while its points are unknown, but not under points", () => {
+    const { rerender } = render(<CandidateCard {...props} goal="games" plan={{ ...plan, netAGP: 2, netPoints: null }} />);
+    expect((screen.getByRole("button", swap) as HTMLButtonElement).disabled).toBe(false);
+    rerender(<CandidateCard {...props} goal="points" plan={{ ...plan, netAGP: 2, netPoints: null }} />);
+    expect((screen.getByRole("button", swap) as HTMLButtonElement).disabled).toBe(true);
+  });
 });

@@ -60,7 +60,10 @@ function effectiveText(plan: CandidatePlan, player: PlanningPlayer, snapshot: Pl
 function reasonFor(plan: CandidatePlan, categories: boolean, drops: number, goal: LineupGoal, verdict: HoldVerdict): string {
   const agp = plan.netAGP, pts = categories ? null : plan.netPoints;
   if (verdict === "worse") return lossFor(goal, agp ?? 0, pts);
-  if (agp === null) return pts !== null && pts > 0 ? `${signed(pts)} projected points` : "Not enough projection data yet";
+  // Unknown is said, never read as "no gain" (TJ #331). Category leagues have no points net to be unknown.
+  if (agp === null) return pts === null ? categories ? "Active games can't be compared yet" : "Active games and points can't be compared yet"
+    : `${signed(pts)} projected points; active games unknown`;
+  if (!categories && pts === null) return `${agp === 0 ? "Same active games as holding" : agp > 0 ? games(agp) : `${fewerGames(-agp)} than holding`}; points unknown`;
   if (agp <= 0 && (pts === null || pts <= 0)) return "No gain this week";
   if (agp === 0 && pts !== null && pts > 0) return goal === "games" ? `Same starts, ${signed(pts)} pts` : "Same games, more points";
   const parts = [games(agp)];
@@ -117,7 +120,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   const effective = plan && injuryDisplay(player) !== "out" ? effectiveText(plan, player, snapshot) : null;
   // An Out player's swap is never the recommendation, in points or categories (TJ, 2026-11-16).
   const selectionAvailable = plan && injuryDisplay(player) !== "out" && plan.netAGP !== null && (categories ? categoryChoice
-    : (gain || sameStarts) && (plan.dropped.length === 0 || plan.netPoints !== null) || unknownAdd) && plan.budgetVerified !== false;
+    : (gain || sameStarts) && (plan.dropped.length === 0 || plan.netPoints !== null || judged === "games") || unknownAdd) && plan.budgetVerified !== false;
   // F-24: ranked under an unknown add allowance; the swap is shown but can't be used until the league's adds are set.
   const allowanceReasonId = canSelectPlan && plan?.budgetVerified === false ? `rso-allowance-${player.id}` : undefined;
   const lossReasonId = verdict === "worse" && injury !== "out" ? `rso-no-gain-${player.id}` : undefined;
@@ -144,7 +147,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
     : (emphasis === "games" || categories) && startsKnown ? "starts" : "projection";
   const number = (label: string, value: number | null | undefined, partial = false) => <span data-metric={label === "Net AGP" ? "games" : "points"} data-shown data-lead={shown === (label === "Net AGP" ? "games" : "points") || undefined}>
     <strong data-unknown={value == null || undefined} data-sign={value == null ? undefined : value > 0 ? "positive" : value < 0 ? "negative" : "zero"}
-      title={value == null ? "Not enough projection data yet" : partial ? "Counted on projected players only; some of your roster's games have no projection" : undefined}>{value == null ? "unknown" : signed(value)}</strong>
+      title={value == null ? label === "Net AGP" ? "Your roster, schedule or league rules are incomplete, so active games can't be compared" : "Not enough projection data yet" : partial ? "Counted on projected players only; some of your roster's games have no projection" : undefined}>{value == null ? "unknown" : signed(value)}</strong>
     <small>{label.startsWith("Net ") ? <><span className={styles.srOnly}>Net </span>{label.slice(4)}</> : label}{partial && value != null && <em className={styles.partial}> partial</em>}</small>
   </span>;
   const textActions = (!(plan && selectPlan) && ACQUIRABLE.includes(player.availability))
