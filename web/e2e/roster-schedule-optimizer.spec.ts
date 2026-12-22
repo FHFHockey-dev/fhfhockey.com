@@ -10,6 +10,8 @@ import { currentRsoUsePolicy } from "../lib/player-forecasts/rsoUsePolicy";
 import { applyProviderGoalieStarts } from "../lib/rosterScheduleOptimizer/providerGoalieStarts";
 import { compactBridgeForecasts, unpackPlanningSnapshots } from "../lib/rosterScheduleData/bridgeForecastWire";
 import { workspaceContextKey, workspaceStorageKey } from "../lib/rosterScheduleOptimizer/workspace";
+import { manualLineupConfirmation } from "../lib/rosterScheduleOptimizer/inputReadiness";
+import * as continuity from "./fixtures/rso-continuity";
 
 const player = { id: "fhfh:1", nhlId: 1, name: "Alpha Center", teamAbbreviation: "CAR", eligiblePositions: ["C"], playerClass: "skater" as const, availability: "unknown" as const, ownership: null, canDrop: null, holdValue: null, reserveEligibility: [] };
 const date = (day: number) => `2026-10-0${day}`;
@@ -1411,6 +1413,34 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
   expect(errors).toEqual([]);
 });
 }
+for (const width of [1440, 390]) test(`the roster names the chosen plan's drop, also after a reload, at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  const day = (offset: number) => `2026-10-${String(5 + offset).padStart(2, "0")}`, base = continuity.compactWorkspace(2).workspace;
+  const rows = [["Weak Holder", "BUF", [3, 4], 2], ["Early Star", "NJD", [0], 6], ["Useful Pickup", "TOR", [1, 2, 5], 3]] as const;
+  const players = rows.map(([name, team], index) => ({ ...continuity.fixturePlayer(index + 1, name, team), eligiblePositions: ["C"], availability: index < 2 ? "rostered" as const : "free_agent" as const, canDrop: true, ownership: 5 }));
+  const games = rows.flatMap(([, team, on]) => on.map(offset => continuity.fixtureGame(`${team}-${offset}`, day(offset), team)));
+  const forecasts = rows.flatMap(([, team, on, value], index) => on.map(offset => continuity.fixtureForecast(players[index], games.find(game => game.id === `${team}-${offset}`)!, value)));
+  const workspace: PlanningWorkspace = { ...base, manualPlayers: players, roster: players.slice(0, 2).map(player => ({ playerId: player.id, position: "active" as const })), context: { ...base.context, startDate: day(0), endDate: day(6) },
+    intent: { ...base.intent, steps: [], objective: "outcome", protectedPlayerIds: [] },
+    rules: { ...base.rules, rosterSlots: { C: 1, BN: 1 }, scoring: { mode: "points", weights: { GOALS: 1 }, categories: [] },
+      periods: base.rules.periods.map(period => ({ ...period, start: "2026-10-05T07:00:00Z", end: "2026-10-12T07:00:00Z", remaining: 1, source: "manager" as const })) } };
+  workspace.managerRuleOverrides = { ...(workspace.managerRuleOverrides ?? {}), confirmedRuleNotes: [manualLineupConfirmation(workspace)] };
+  await setPlanningTime(page, "2026-10-05T12:00:00Z");
+  await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players, games, forecasts, evidence: {} } } }));
+  await continuity.seedWorkspace(page, workspace); await page.goto("/roster-schedule-optimizer");
+  const roster = page.getByRole("region", { name: "Roster and setup" }), line = roster.getByText(/^(Selected|Suggested) drop/).locator("xpath=ancestor-or-self::p");
+  const openRoster = async () => { if (width < 1101) await page.getByRole("navigation", { name: "Workspace views" }).getByRole("button", { name: "Roster", exact: true }).click(); };
+  await page.getByRole("button", { name: "Plan", exact: true }).first().click();
+  const plan = page.getByRole("region", { name: "Suggested plan" });
+  await plan.getByRole("button", { name: /drop Weak Holder/ }).click();
+  await plan.getByRole("button", { name: "Use this streaming plan" }).click();
+  await openRoster();
+  await expect(line).toHaveText("Selected drop Weak Holder");
+  await page.reload();
+  if (await line.isHidden()) await openRoster();
+  await expect(line).toHaveText("Selected drop Weak Holder");
+  await expect(roster.getByText("DROP", { exact: true })).toHaveCount(1);
+});
 test("390 px: Matchup stays open across a reload, its tab stays current and on screen, and Roster → Matchup works", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/roster-schedule-optimizer");

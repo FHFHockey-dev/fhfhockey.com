@@ -42,7 +42,7 @@ import CategoryGains from "./CategoryGains";
 import CompactSchedule, { defaultScheduleDate, scheduleWeek } from "./CompactSchedule";
 import RosterContribution from "./RosterContribution";
 import RosterPlayerRow from "./RosterPlayerRow";
-import { carryDropMarks, dropMarked, toggleDrop } from "./dropMarks";
+import { carryDropMarks, chosenDrops, dropMarked, toggleDrop } from "./dropMarks";
 import HealthyReserveAlert from "./HealthyReserveAlert";
 import StreamingItinerary, { firstDayDrops } from "./StreamingItinerary";
 import InfoTooltip from "./InfoTooltip";
@@ -1339,14 +1339,17 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const activeSlots = slotExpansion.activeSlots;
   // A readback of the no-move lineup (open slots, weakest droppable player); it runs no search of its own.
   const gapReport = useMemo(() => snapshot && result ? lineupGapReport(snapshot, workspace.intent, result.baseline) : null, [snapshot, result, workspace.intent]);
-  // One answer on the page: the roster names the suggested plan's first drop, the manager's own pick, or nobody when that
-  // plan drops nobody. Without a plan it names the weakest droppable player.
+  // One answer on the page: the roster names the chosen plan's first drop, else the suggested plan's, the manager's own
+  // pick, or nobody when that plan drops nobody. Without a plan it names the weakest droppable player.
+  const chosenDropIds = chosenDrops(workspace.intent, rosterIdList.filter(id => players.some(player => player.id === id)), dates);
+  // An add chosen with no drop on a full roster is unfinished, not a plan that needs no drop.
+  const chosenNoDrop = chosenDropIds?.length === 0 && result?.selected.legal !== false, chosen = chosenDropIds?.length ? chosenDropIds : null;
   const suggestedChain = result?.streaming?.chains[0], planDrops = firstDayDrops(suggestedChain), weakestDrop = gapReport?.bestDrop?.playerId;
   const picked = (id: string) => userMarkedDrop({ id }, workspace.intent), weakestPicked = !!weakestDrop && picked(weakestDrop);
-  const dropIds = planDrops.length && (!weakestPicked || planDrops.every(picked)) ? planDrops : weakestDrop ? [weakestDrop] : [];
-  // The manager's own tick reads "Selected drop"; only RSO's own pick is a "Suggested drop" (TJ 2026-12-20).
-  const dropSelected = dropIds.length > 0 && dropIds.every(picked);
-  const noDropNeeded = !!suggestedChain && !planDrops.length && !dropSelected, shownDrops = noDropNeeded ? [] : dropIds;
+  const dropIds = chosen ?? (planDrops.length && (!weakestPicked || planDrops.every(picked)) ? planDrops : weakestDrop ? [weakestDrop] : []);
+  // The manager's own tick or chosen plan reads "Selected drop"; only RSO's own pick is a "Suggested drop" (TJ 2026-12-20).
+  const dropSelected = !!chosen || dropIds.length > 0 && dropIds.every(picked);
+  const noDropNeeded = chosenNoDrop || !!suggestedChain && !planDrops.length && !dropSelected, shownDrops = noDropNeeded ? [] : dropIds;
   // The healthy-reserve alert already names those players and the move; the drop notice keeps every other blocker.
   const dropBlockers = gapReport ? withoutHealthyReserves(gapReport.projectionBlockers, healthyReserves) : [];
   const pointsFor = useMemo(() => rules.scoring.mode === "points" && displaySnapshot
@@ -1665,7 +1668,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   };
   // Plan summary pieces (superstyle 2026-12-19): on desktop the numbers ride in the title bar and the goal comparison sits
   // beside the Points/Starts toggle it explains, so the three panels get the height; narrower screens keep the summary row.
-  const planMetrics = <section className={styles.metrics} aria-label="Plan summary"><Metric label="Active games" value={countsUnknown ? "Unknown" : result ? `${number(result.selected.activeGames)}${utilizationCapacity ? ` / ${utilizationCapacity}` : ""}` : "—"} detail={result && utilizationCapacity && !countsUnknown ? `${Math.round(100 * result.selected.activeGames / utilizationCapacity)}% of slots used` : "Starts in active slots"} /><Metric label="Bench games" value={countsUnknown ? "Unknown" : number(result?.selected.benchGames)} detail={!countsUnknown && result?.selected.scheduledGames ? `${Math.round(100 * result.selected.benchGames / result.selected.scheduledGames)}% on bench` : "Games on bench"} /><Metric label={rules.scoring.mode === "categories" ? "Category outcomes" : "Projected points"} value={tally?.value ?? projectedTotal(result?.selected)} detail={unknownDropDetail(result?.selected, result?.baseline, nameOf) ?? tally?.detail ?? incompleteTotalDetail(result?.selected) ?? (result?.selected.projectedValue == null ? "No projections" : "Active games only")} />{shownDrops.length ? <Metric label="Drop candidate" value={shownDrops.map(nameOf).join(" + ")} detail={shownDrops.map(id => dropFactsFor(id).detail).join(" + ")} /> : noDropNeeded ? <Metric label="Drop candidate" value="None needed" detail="The suggested plan drops nobody" /> : <Metric label="Drop candidate" value="—" detail={roster.length ? "None suggested" : "Add your roster"} />}<Metric label="Opponent" value={snapshot?.opponent?.teamName ?? "—"} detail={!snapshot?.opponent ? "No matchup data yet" : snapshot.opponent.points != null ? `${number(snapshot.opponent.points)}${rules.scoring.mode === "categories" ? " categories won" : " pts"}${snapshot.opponent.projectedPoints != null ? ` · ${number(snapshot.opponent.projectedPoints)} projected` : ""}` : "Totals not available yet"} /></section>;
+  const planMetrics = <section className={styles.metrics} aria-label="Plan summary"><Metric label="Active games" value={countsUnknown ? "Unknown" : result ? `${number(result.selected.activeGames)}${utilizationCapacity ? ` / ${utilizationCapacity}` : ""}` : "—"} detail={result && utilizationCapacity && !countsUnknown ? `${Math.round(100 * result.selected.activeGames / utilizationCapacity)}% of slots used` : "Starts in active slots"} /><Metric label="Bench games" value={countsUnknown ? "Unknown" : number(result?.selected.benchGames)} detail={!countsUnknown && result?.selected.scheduledGames ? `${Math.round(100 * result.selected.benchGames / result.selected.scheduledGames)}% on bench` : "Games on bench"} /><Metric label={rules.scoring.mode === "categories" ? "Category outcomes" : "Projected points"} value={tally?.value ?? projectedTotal(result?.selected)} detail={unknownDropDetail(result?.selected, result?.baseline, nameOf) ?? tally?.detail ?? incompleteTotalDetail(result?.selected) ?? (result?.selected.projectedValue == null ? "No projections" : "Active games only")} />{shownDrops.length ? <Metric label="Drop candidate" value={shownDrops.map(nameOf).join(" + ")} detail={shownDrops.map(id => dropFactsFor(id).detail).join(" + ")} /> : noDropNeeded ? <Metric label="Drop candidate" value="None needed" detail={`The ${chosenNoDrop ? "chosen" : "suggested"} plan drops nobody`} /> : <Metric label="Drop candidate" value="—" detail={roster.length ? "None suggested" : "Add your roster"} />}<Metric label="Opponent" value={snapshot?.opponent?.teamName ?? "—"} detail={!snapshot?.opponent ? "No matchup data yet" : snapshot.opponent.points != null ? `${number(snapshot.opponent.points)}${rules.scoring.mode === "categories" ? " categories won" : " pts"}${snapshot.opponent.projectedPoints != null ? ` · ${number(snapshot.opponent.projectedPoints)} projected` : ""}` : "Totals not available yet"} /></section>;
   const goalieChip = goalieMinimum ? <button className={styles.goalieChip} onClick={() => reachInput("roster", "#rso-rule-settings")} title="Goalie starts so far this week / league minimum"><span className={styles.metricLabel}>Goalie starts</span> <strong>{result?.selected.goalie.credited ?? "?"}/{goalieMinimum}</strong></button> : null;
   const comparisonBox = result && rules.scoring.mode !== "categories" && <div className={styles.comparison} aria-label="Lineup comparison"><span>Compare</span><p data-selected={result.selected.objective === "agp"}><span className={styles.headLong}>Most starts</span><span className={styles.headShort} data-short="Starts" aria-hidden="true" /> <b>{countsUnknown ? "GP unknown" : `${number(result.noMoveAgp.activeGames)} GP`} · {number(result.noMoveAgp.projectedValue)} pts</b></p><p data-selected={result.selected.objective === "outcome"}><span className={styles.headLong}>Best projected points</span><span className={styles.headShort} data-short="Points" aria-hidden="true" /> <b>{countsUnknown ? "GP unknown" : `${number(result.noMoveOutcome.activeGames)} GP`} · {number(result.noMoveOutcome.projectedValue)} pts</b></p></div>;
   return <div ref={workspaceElement} className={styles.workspace} data-rso-tab={tab}>
@@ -1836,7 +1839,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
         {(() => {
           // One notice, one reason per line (TJ 2026-12-07): the reasons used to stack as separate "No drop suggested" banners.
           const reasons: ReactNode[] = [];
-          if (roster.length > 0 && gapReport && !dropIds.length && dropBlockers.length > 0) {
+          if (roster.length > 0 && gapReport && !dropIds.length && !chosenNoDrop && dropBlockers.length > 0) {
             const list = <DropBlockerReasons blockers={dropBlockers} nameOf={nameOf} />;
             // A long per-player list would push the roster rows off screen (FR18); keep it one click away.
             // So would one long reason, so long text folds too (UI pass step 9).
@@ -1848,10 +1851,10 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
                 ? <details key="unknown"><summary>Projected points are unknown</summary>{list}</details>
                 : <DropBlockerReasons key="unknown" blockers={dropBlockers} nameOf={nameOf} />);
           }
-          if (roster.length > 0 && gapReport && !dropIds.length && ownershipHeld.length > 0) reasons.push(<p key="owned">We only suggest dropping players under {HIGH_DEMAND_OWNERSHIP_PCT}% owned{ownershipHeld.every(player => knownOwnership(player) === null)
+          if (roster.length > 0 && gapReport && !dropIds.length && !chosenNoDrop && ownershipHeld.length > 0) reasons.push(<p key="owned">We only suggest dropping players under {HIGH_DEMAND_OWNERSHIP_PCT}% owned{ownershipHeld.every(player => knownOwnership(player) === null)
             ? `, and ownership isn't known yet for ${ownershipHeld.length === 1 ? nameOf(ownershipHeld[0].id) : `${ownershipHeld.length} players`}.`
             : `; ${ownershipHeld.length === 1 ? `${nameOf(ownershipHeld[0].id)} isn't` : `${ownershipHeld.length} of your players aren't`}.`}</p>);
-          if (gapReport && !dropIds.length && !gapReport.projectionBlockers.length && gapReport.unprojectedDrops.length > 0) reasons.push(<p key="unprojected">{gapReport.unprojectedDrops.length} {gapReport.unprojectedDrops.length === 1 ? "player has" : "players have"} no projection ({gapReport.unprojectedDrops.map(nameOf).join(", ")}).</p>);
+          if (gapReport && !dropIds.length && !chosenNoDrop && !gapReport.projectionBlockers.length && gapReport.unprojectedDrops.length > 0) reasons.push(<p key="unprojected">{gapReport.unprojectedDrops.length} {gapReport.unprojectedDrops.length === 1 ? "player has" : "players have"} no projection ({gapReport.unprojectedDrops.map(nameOf).join(", ")}).</p>);
           return reasons.length > 0 && <div className={styles.dropNotice} role="status"><strong>No drop suggested</strong>{reasons}{finishSetup}</div>;
         })()}
         </div>

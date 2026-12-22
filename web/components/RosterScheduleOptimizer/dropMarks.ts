@@ -3,7 +3,9 @@
 // any droppable player), and ticking some limits its drops to them. DROP_MARKS heads a list written from ticks. It
 // matches no player, so it protects no one; it only keeps "every droppable player ticked" from reading as none ticked.
 // A list without it (saved before the Drop boxes) reads the same way: every unprotected droppable player shows ticked.
-import { DROP_MARKS } from "lib/rosterScheduleOptimizer/retention";
+import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
+import type { PlanIntent } from "lib/rosterScheduleOptimizer/planningTypes";
+import { DROP_MARKS, userMarkedDrop } from "lib/rosterScheduleOptimizer/retention";
 
 export { DROP_MARKS };
 
@@ -35,4 +37,21 @@ export function carryDropMarks(before: readonly string[], after: readonly string
   if (!protectedIds.length || !before.length || !after.length) return protectedIds;
   const same = before.length === after.length && before.every(id => after.includes(id));
   return same ? protectedIds : protectForDrops(after, dropMarked(before, protectedIds, droppable), droppable);
+}
+
+/** The roster players the chosen plan drops on its first day with a drop, read from its saved steps, so a reload, Undo,
+ * another plan or another account needs nothing more. Empty: the chosen plan drops nobody. Null: no chosen plan to name a
+ * drop from, because none is chosen in this range, its drops have left the roster, or the manager has since ticked
+ * someone else, which rules that plan out. */
+export function chosenDrops(intent: PlanIntent, rosterIds: readonly string[], dates: readonly string[]): string[] | null {
+  const steps = intent.steps.filter(step => dates.includes(planningDay(step.effectiveAt))), ticked = intent.protectedPlayerIds.includes(DROP_MARKS);
+  if (!steps.some(step => step.type !== "reserve")) return null;
+  // A later step may drop a player this plan itself adds: that is not a roster drop.
+  const added = new Set(steps.flatMap(step => step.type === "add" ? [step.playerId] : []));
+  const all = steps.flatMap(step => { const id = step.type === "drop" ? step.playerId : step.dropPlayerId; return id ? [{ id, day: planningDay(step.effectiveAt) }] : []; });
+  const drops = all.filter(drop => rosterIds.includes(drop.id));
+  if (!drops.length) return ticked || all.some(drop => !added.has(drop.id)) ? null : [];
+  const day = drops.map(drop => drop.day).sort()[0];
+  const first = [...new Set(drops.filter(drop => drop.day === day).map(drop => drop.id))];
+  return (!ticked || first.every(id => userMarkedDrop({ id }, intent))) ? first : null;
 }

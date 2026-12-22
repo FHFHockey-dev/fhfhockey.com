@@ -1,15 +1,19 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { manualLineupConfirmation } from "lib/rosterScheduleOptimizer/inputReadiness";
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
-import type { PlanningPlayer } from "lib/rosterScheduleOptimizer/planningTypes";
+import type { PlanningPlayer, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
 import { defaultWorkspace, writeWorkspace } from "lib/rosterScheduleOptimizer/workspace";
 import RosterScheduleOptimizer from "./RosterScheduleOptimizer";
 
-vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => ({ user: null, teams: [] }) }));
-vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession: async () => ({ data: { session: null } }) } } }));
+const auth = vi.hoisted(() => ({ user: null as { id: string } | null, teams: [] }));
+vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => auth }));
+// Every table read answers empty: a signed-in manager here has no saved account, league or preference.
+vi.mock("lib/supabase/client", () => { const empty: unknown = new Proxy({}, { get: (_, key) => key === "then" ? (done: (value: unknown) => void) => done({ data: null, error: null }) : () => empty });
+  return { default: { from: () => empty, auth: { getSession: async () => ({ data: { session: null } }) } } }; });
 vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async original => ({ ...await original<typeof import("./canonicalSchedule")>(),
   useCanonicalSchedule: () => ({ games: [], teams: [], complete: false, error: "Offline calendar fixture" }) }));
-afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); auth.user = null; localStorage.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 const now = "2026-10-19T12:00:00.000Z", days = [19, 20, 21, 22, 23, 24, 25].map(day => `2026-10-${day}`), revision = "forge-daily-bridge-v1:drop-fixture";
 /** name, on the roster, game days, points a game (null: no projection), ownership. Every game starts at 7 p.m. ET. */
@@ -17,7 +21,7 @@ type Row = [name: string, own: boolean, on: number[], goals: number | null, shar
 // Weakest over the week: Weak Holder, 4 points. The best plan lets Early Star play Monday, then drops that player: no game is lost.
 const CLASH: Row[] = [["Weak Holder", true, [3, 4], 2], ["Early Star", true, [0], 6], ["Useful Pickup", false, [1, 2, 5], 3]];
 
-function mount(rows: Row[], { adds = 1, slots = 1, objective = "outcome" as "outcome" | "agp" } = {}) {
+function mount(rows: Row[], { adds = 1, slots = 1, open = 0, objective = "outcome" as "outcome" | "agp", steps = [] as PlanStep[] } = {}) {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(now)); vi.stubGlobal("Worker", undefined);
   const players = rows.map(([name, own, , , share = 5], i): PlanningPlayer => ({ id: String(i + 1), nhlId: 70 + i, nhlTeamId: i + 1, rosterRevision: "r", name, teamAbbreviation: ["MIN", "BOS", "TOR", "MTL", "NYR"][i],
     eligiblePositions: ["C"], playerClass: "skater", eligibilityVerified: true, availability: own ? "rostered" : "free_agent", ownership: share, canDrop: true, holdValue: null, reserveEligibility: [] }));
@@ -31,15 +35,16 @@ function mount(rows: Row[], { adds = 1, slots = 1, objective = "outcome" as "out
   const workspace = defaultWorkspace(new Date(now)), roster = players.filter(player => player.availability === "rostered");
   workspace.context = { provider: "manual", seasonId: 20262027, leagueId: "l", teamId: "t", startDate: days[0], endDate: days[6], timeZone: "America/New_York", asOf: now };
   workspace.roster = roster.map(player => ({ playerId: player.id, position: "active" })); workspace.manualPlayers = roster;
-  workspace.intent = { ...workspace.intent, objective };
-  workspace.rules = { ...workspace.rules, lineupMode: "daily", rosterSlots: { C: slots, BN: roster.length - slots }, acquisitionTiming: "same_day", acquisitionCost: 1,
+  workspace.intent = { ...workspace.intent, objective, steps };
+  workspace.rules = { ...workspace.rules, lineupMode: "daily", rosterSlots: { C: slots, BN: roster.length - slots + open }, acquisitionTiming: "same_day", acquisitionCost: 1,
     periods: [{ id: "p", start: "2026-10-19T07:00:00Z", end: "2026-10-26T07:00:00Z", remaining: adds, source: "manager" }], scoring: { mode: "points", weights: { GOALS: 1 }, categories: [] } };
+  workspace.managerRuleOverrides = { ...(workspace.managerRuleOverrides ?? {}), confirmedRuleNotes: [manualLineupConfirmation(workspace)] };
   writeWorkspace(localStorage, workspace);
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => ({ ok: true, json: async () => url.endsWith("/access") ? { data: { eligible: false, capabilities: [] } } : !url.includes("/data?") ? { data: null }
-    : { success: true, data: structuredClone(data), bridgeForecasts: structuredClone(wire), read: { nonce: (init?.headers as Record<string, string>)["X-RSO-Read-Nonce"], evaluatedAt: now } } }) as Response);
-  vi.stubGlobal("fetch", fetcher); render(<RosterScheduleOptimizer />);
+    : { success: true, data: structuredClone(data), bridgeForecasts: structuredClone(wire), read: { nonce: (init?.headers as Record<string, string>)["X-RSO-Read-Nonce"], evaluatedAt: new Date().toISOString() } } }) as Response);
+  vi.stubGlobal("fetch", fetcher); const view = render(<RosterScheduleOptimizer />);
   fireEvent.click(screen.getAllByRole("button", { name: "Plan" })[0]);
-  return fetcher;
+  return Object.assign(fetcher, { view });
 }
 const plan = () => screen.getByRole("region", { name: "Suggested plan" });
 const roster = () => within(screen.getByRole("region", { name: "Roster and setup" }));
@@ -93,5 +98,59 @@ describe("the suggested drop is the suggested plan's drop", () => {
     fireEvent.click(within(plan()).getByRole("button", { name: /drop Weak Holder/ }));
     expect(plan().textContent).toContain("not the suggested plan");
     expect(line()).toBe("Suggested drop Early Star");
+  });
+});
+
+const use = async () => { const button = within(plan()).getByRole("button", { name: "Use this streaming plan" }) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false)); fireEvent.click(button); };
+const option = (name: RegExp) => fireEvent.click(within(plan()).getByRole("button", { name }));
+const names = (value: string) => [`Selected drop ${value}`, [value], value];
+const shown = () => [line(), tagged(), metric()];
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 80)); });
+
+describe("the chosen plan's drop is the selected drop", () => {
+  it("follows the plan the manager uses, from one plan to another, back through Undo, and hands back when it is cleared", async () => {
+    mount(CLASH); await plans("DROP Early Star"); expect(line()).toBe("Suggested drop Early Star");
+    await use(); expect(shown()).toEqual(names("Early Star"));
+    await plans("DROP Early Star"); option(/drop Weak Holder/); expect(line()).toBe("Selected drop Early Star");
+    await use(); expect(shown()).toEqual(names("Weak Holder"));
+    await settle(); expect(shown()).toEqual(names("Weak Holder"));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" })); expect(shown()).toEqual(names("Early Star"));
+    fireEvent.click(within(screen.getByRole("region", { name: "Plan details" })).getByRole("button", { name: "Remove" }));
+    await settle(); expect(shown()).toEqual(["Suggested drop Early Star", ["Early Star"], "Early Star"]);
+  });
+  it("lets a Drop box ticked afterward win, and returns to the chosen plan when it is unticked", async () => {
+    mount(CLASH); await plans("DROP Early Star"); await use();
+    tick("Weak Holder"); await plans("DROP Weak Holder"); expect(shown()).toEqual(names("Weak Holder"));
+    tick("Weak Holder"); await plans("DROP Early Star"); expect(shown()).toEqual(names("Early Star"));
+  });
+  it("names nobody and says None needed for a chosen plan that drops nobody, until a box is ticked", async () => {
+    mount(CLASH, { open: 1 }); await plans("nobody dropped"); await use(); await settle();
+    expect(shown()).toEqual([null, [], "None needed"]);
+    expect(screen.getAllByText("The chosen plan drops nobody").length).toBeGreaterThan(0);
+    tick("Weak Holder"); await settle(); expect(shown()).toEqual(names("Weak Holder"));
+  });
+  it("does not call an unfinished add, with no drop on a full roster, a plan that needs none", async () => {
+    const at = "2026-10-20T11:00:00.000Z";
+    mount(CLASH, { steps: [{ id: "selected-1", type: "add", playerId: "3", at, effectiveAt: at, conditional: true, dependsOn: [] }] });
+    await plans("DROP Early Star"); expect(shown()).toEqual(["Suggested drop Early Star", ["Early Star"], "Early Star"]);
+  });
+  it("keeps the name while the plan is out of date, through Recalculate, and after a reload", async () => {
+    mount(CLASH); await plans("DROP Early Star"); option(/drop Weak Holder/); await use(); await settle();
+    vi.setSystemTime(new Date("2026-10-20T07:00:01Z")); act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    const again = await screen.findByRole("button", { name: "Recalculate" }); expect(shown()).toEqual(names("Weak Holder"));
+    fireEvent.click(again); await waitFor(() => expect(screen.queryByRole("button", { name: "Recalculate" })).toBeNull()); await settle();
+    expect(shown()).toEqual(names("Weak Holder"));
+    cleanup(); render(<RosterScheduleOptimizer />); await waitFor(() => expect(shown()).toEqual(names("Weak Holder")), { timeout: 5000 });
+  });
+  it("belongs to its own week and its own account", async () => {
+    const view = mount(CLASH).view; await plans("DROP Early Star"); option(/drop Weak Holder/); await use(); await settle();
+    fireEvent.change(screen.getAllByLabelText("Through")[0], { target: { value: "2026-11-01" } });
+    fireEvent.change(screen.getAllByLabelText("From")[0], { target: { value: "2026-10-26" } }); await settle();
+    expect(line() ?? "").not.toContain("Selected");
+    fireEvent.click(screen.getByText("Current week", { selector: "button" })); await waitFor(() => expect(line()).toBe("Selected drop Weak Holder"));
+    auth.user = { id: "someone-else" }; view.rerender(<RosterScheduleOptimizer />); await settle();
+    expect(line()).toBeNull(); expect(tagged()).toEqual([]);
+    auth.user = null; view.rerender(<RosterScheduleOptimizer />); await waitFor(() => expect(line()).toBe("Selected drop Weak Holder"));
   });
 });

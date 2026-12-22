@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DROP_MARKS, carryDropMarks, dropMarked, toggleDrop } from "./dropMarks";
+import type { PlanIntent, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
+import { DROP_MARKS, carryDropMarks, chosenDrops, dropMarked, toggleDrop } from "./dropMarks";
 
 const roster = ["a", "b", "c", "locked"];
 const droppable = (id: string) => id !== "locked";
@@ -35,5 +36,31 @@ describe("Drop boxes stored as the planner's protect list (TJ 2026-12-06)", () =
 
   it("reads a list saved before the Drop boxes as ticks on every unprotected droppable player", () => {
     expect([...dropMarked(roster, ["a"], droppable)]).toEqual(["b", "c"]);
+  });
+});
+
+describe("the chosen plan's drop, read from its saved steps", () => {
+  const week = ["2026-10-19", "2026-10-20", "2026-10-21"];
+  const add = (playerId: string, dropPlayerId: string | undefined, day = 20): PlanStep => ({ id: playerId, type: "add", playerId, ...(dropPlayerId ? { dropPlayerId } : {}), at: `2026-10-${day}T11:00:00Z`, effectiveAt: `2026-10-${day}T11:00:00Z`, conditional: true, dependsOn: [] });
+  const read = (steps: PlanStep[], protectedPlayerIds: string[] = [], ids = roster) => chosenDrops({ steps, protectedPlayerIds } as unknown as PlanIntent, ids, week);
+
+  it("names every roster player dropped on the first day with a drop, and never a pickup the plan drops later", () => {
+    expect(read([add("x", "b"), add("y", "x", 21), add("z", "a")])).toEqual(["b", "a"]);
+    expect(read([add("x", "b", 21), add("z", "a")])).toEqual(["a"]);
+    expect(read([{ ...add("a", undefined), type: "drop" }, add("x", undefined)])).toEqual(["a"]);
+  });
+  it("tells a plan that drops nobody from no plan, another week's plan and a plan already carried out", () => {
+    expect(read([add("x", undefined)])).toEqual([]);
+    expect(read([add("x", undefined), add("y", "x", 21)])).toEqual([]);
+    expect(read([])).toBeNull();
+    expect(read([{ ...add("a", undefined), type: "reserve" }])).toBeNull();
+    expect(read([add("x", "a", 28)])).toBeNull();
+    expect(read([add("x", "gone")])).toBeNull();
+  });
+  it("gives way to Drop boxes that rule the plan out", () => {
+    const only = (id: string) => toggleDrop(roster, [], id, droppable);
+    expect(read([add("x", "a")], only("a"))).toEqual(["a"]);
+    expect(read([add("x", "a")], only("b"))).toBeNull();
+    expect(read([add("x", undefined)], only("b"))).toBeNull();
   });
 });
