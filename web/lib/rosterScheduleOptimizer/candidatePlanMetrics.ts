@@ -42,7 +42,9 @@ export type CandidateDiagnostic = {
 };
 export type CandidatePlanOptions = { maxCandidates?: number; maxEvaluations?: number; maxProposalsPerCandidate?: number;
   /** Manager-requested comparisons lead the bounded set; checks and caps are unchanged. */
-  requestedPlayerIds?: string[] };
+  requestedPlayerIds?: string[];
+  /** Epoch ms after which no further swap is tried; the candidates left read as not fully compared. */
+  deadline?: number };
 
 const number = (value: number | null) => value ?? -Infinity;
 const dropped = (plan: CandidatePlan) => plan.steps.some(step => step.dropPlayerId);
@@ -262,9 +264,10 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
       plan.categoryBreakdown = swapCategoryBreakdown(snapshot, evaluation.objective === "outcome" ? outcomeBaseline : agpBaseline, evaluation);
   };
   // Round-robin work lets every selected candidate reach its first legal swap before expanding.
-  while (evaluated + objectives.length <= maxEvaluations && finished.some(value => !value)) {
+  const inTime = () => options.deadline === undefined || Date.now() < options.deadline;
+  while (evaluated + objectives.length <= maxEvaluations && finished.some(value => !value) && inTime()) {
     for (let index = 0; index < selected.length; index++) {
-      if (finished[index] || evaluated + objectives.length > maxEvaluations) continue;
+      if (finished[index] || evaluated + objectives.length > maxEvaluations || !inTime()) continue;
       let next = iterators[index].next();
       if (!next.done) states[index].generated++;
       // A full roster cannot use an add-only proposal. Reserve prerequisites still compete before drops.
