@@ -12,6 +12,7 @@ export type SkaterWeekCounts = Record<SkaterWeekRating, number>;
 export type SkaterBucketKind =
   | "ownership"
   | "adp-round"
+  | "undrafted"
   | "unknown-cost"
   | "low-percent-drafted"
   | "unknown";
@@ -109,6 +110,8 @@ export interface YahooSkaterRow {
   average_draft_round?: number | null;
   average_draft_cost?: number | null;
   percent_drafted?: number | null;
+  /** True only when a source states it. Yahoo never does (it sends "-"), so no reader sets this today. */
+  undrafted?: boolean | null;
 }
 
 export interface SkaterWeek {

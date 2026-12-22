@@ -101,7 +101,7 @@ test("goalie of the period: Category Counts and the TGV grade stay under their o
   await expect(page.getByTestId("category-counts")).not.toContainText("TGV");
   await expect(page.getByTestId("tgv-existing")).toHaveCount(0);
   await expect(page.getByTestId("board-best")).toContainText("TGV grade (existing method)");
-  await expect(page.getByTestId("goalie-period-adp")).toContainText("Avg ADP of goalies with a listed pick");
+  await expect(page.getByTestId("goalie-period-adp")).toHaveText("Avg ADP: Best not shown · Worst not shown. Pick unavailable, not counted: Best 2 of 3 · Worst 2 of 3.");
   await expect(page.getByTestId("post-evidence")).toContainText("Categories: W, SV, SV%, GAA, SO");
   await download(page);
 });

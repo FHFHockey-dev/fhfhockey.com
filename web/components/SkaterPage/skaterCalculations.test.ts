@@ -117,10 +117,32 @@ describe("ADP buckets", () => {
     expect(getAdpBucket(25, 1).label).toBe("3rd Rd");
   });
 
-  it("keeps a missing pick as unknown draft cost, never waiver-wire, late or undrafted", () => {
+  it("keeps a missing pick as Pick unavailable, never waiver-wire, late or undrafted", () => {
     for (const [adp, drafted] of [[null, null], [null, 0], [0, 0.9], [-1, null]] as const) {
-      expect(getAdpBucket(adp, drafted)).toMatchObject({ key: "adp-unknown", label: "Unknown cost", kind: "unknown-cost" });
+      expect(getAdpBucket(adp, drafted)).toMatchObject({ key: "adp-unknown", label: "Pick unavailable", kind: "unknown-cost" });
     }
+  });
+
+  it("calls a player undrafted only when a source says so, and a real pick outranks that", () => {
+    expect(getAdpBucket(null, null, 0.5, true)).toMatchObject({ key: "adp-undrafted", label: "Undrafted", kind: "undrafted" });
+    expect(getAdpBucket(25, 0.9, 0.5, true).label).toBe("3rd Rd");
+  });
+
+  it("keeps drafted, undrafted and unknown players in separate groups, from Yahoo row to table row", () => {
+    const tiers = (yahooRows: YahooSkaterRow[]) =>
+      Object.fromEntries(buildSkaterValueOverviewRows(
+        [1, 2, 3, 4].map((player_id): SkaterGameRow => ({ player_id, player_name: `P${player_id}`, date: "2025-10-06", goals: 1 })),
+        { valuationMode: "adp", scoringSettings: { GOALS: 1 }, selectedScoringKeys: ["GOALS"], yahooRows }
+      ).map((row) => [row.playerId, row.tier]));
+    const noPick = { average_pick: "-", percent_drafted: "-" };
+    const drafted: YahooSkaterRow = { player_id: "1", draft_analysis: { average_pick: "25", percent_drafted: "0.9" } };
+
+    expect(tiers([drafted, { player_id: "2", undrafted: true, draft_analysis: noPick }, { player_id: "3", draft_analysis: noPick }]))
+      .toEqual({ 1: "3rd Rd", 2: "Undrafted", 3: "Pick unavailable", 4: "Pick unavailable" });
+    // What Yahoo really sends has no such statement, so nobody lands in the undrafted group: not at 0% drafted, not after a failed read.
+    expect(tiers([drafted, { player_id: "2", percent_drafted: 0, draft_analysis: { average_pick: "-", percent_drafted: "0" } }, { player_id: "3", draft_analysis: null }]))
+      .toEqual({ 1: "3rd Rd", 2: "Pick unavailable", 3: "Pick unavailable", 4: "Pick unavailable" });
+    expect(new Set(Object.values(tiers([])))).toEqual(new Set(["Pick unavailable"]));
   });
 
   it("labels low percent drafted as LOW %D", () => {

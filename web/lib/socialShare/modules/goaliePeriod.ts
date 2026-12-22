@@ -114,11 +114,14 @@ export function tgvSeason(goalieId: number, tgv: TgvRows | null, selected: Reado
   return { label: TGV_LABEL, state: "ready", counts, points, unclassified, series };
 }
 
-export type YahooAdpGoalieRow = { player_key: string; player_id: string | null; average_pick: string | number | null };
+/** `undrafted` is true only when a source states it. Yahoo never does (it sends "-"), so no reader sets it today. */
+export type YahooAdpGoalieRow = { player_key: string; player_id: string | null; average_pick: string | number | null; undrafted?: boolean };
 export type GoalieAdpRows = { goalies: readonly YahooAdpGoalieRow[]; map: readonly YahooMapRow[] };
-export type PeriodAdpSide = { kind: "best" | "worst"; goalies: number; listed: number; average: number | null };
-/** `listed` goalies have a Yahoo average pick; the rest have an unknown draft cost and are left out, never given a pick (TJ 2026-12-22). */
+export type PeriodAdpSide = { kind: "best" | "worst"; goalies: number; listed: number; undrafted: number; unknown: number; average: number | null };
+/** `listed` goalies have a Yahoo average pick and are the only ones averaged. The rest are stated undrafted or unknown, and neither is given a pick (TJ 2026-12-22). */
 export type PeriodAdp = { sides: PeriodAdpSide[] };
+/** The least share of the goalies not stated undrafted whose pick must be known before an average is shown. */
+const ADP_MIN_KNOWN_SHARE = 0.5;
 /** Yahoo stores "-" for no pick. Zero, blank and anything else that isn't a positive number is no pick either. */
 export function numericPick(value: string | number | null | undefined) {
   const text = String(value ?? "").trim(), pick = /^\d+(\.\d+)?$/.test(text) ? Number(text) : 0;
@@ -136,22 +139,23 @@ export function goaliePicks(rows: GoalieAdpRows) {
     const ids = new Set([...nhlIds.get(row.player_key) ?? [], ...row.player_id ? nhlIds.get(row.player_id) ?? [] : []]);
     if (ids.size === 1) { const [id] = ids; claimed.set(id, [...claimed.get(id) ?? [], row]); }
   }
-  return new Map([...claimed].flatMap(([id, owners]) => owners.length === 1 ? [[id, numericPick(owners[0].average_pick)] as const] : []));
+  return new Map([...claimed].flatMap(([id, owners]) => owners.length === 1 ? [[id, numericPick(owners[0].average_pick) ?? (owners[0].undrafted === true ? "undrafted" as const : null)] as const] : []));
 }
 export function periodAdp(rows: GoalieAdpRows | null, sides: readonly BoardSide<GoaliePeriodRow>[]): PeriodAdp | null {
   if (!rows?.goalies.length) return null;
   const picks = goaliePicks(rows);
   return { sides: sides.filter(side => side.entries.length).map(side => {
-    const listed = side.entries.flatMap(({ row }) => picks.get(row.goalieId) ?? []);
-    return { kind: side.kind, goalies: side.entries.length, listed: listed.length,
-      average: listed.length ? listed.reduce((total, pick) => total + pick, 0) / listed.length : null };
+    const known = side.entries.flatMap(({ row }) => picks.get(row.goalieId) ?? []), listed = known.filter((pick): pick is number => pick !== "undrafted");
+    const goalies = side.entries.length, undrafted = known.length - listed.length;
+    return { kind: side.kind, goalies, listed: listed.length, undrafted, unknown: goalies - known.length,
+      average: listed.length && listed.length >= (goalies - undrafted) * ADP_MIN_KNOWN_SHARE ? listed.reduce((total, pick) => total + pick, 0) / listed.length : null };
   }) };
 }
 const ADP_SIDE = { best: "Best", worst: "Worst" };
 export function adpLine(adp: PeriodAdp | null) {
   if (!adp) return "Avg ADP: unavailable";
-  return `Avg ADP of goalies with a listed pick: ${adp.sides.map(side =>
-    `${ADP_SIDE[side.kind]} ${side.average === null ? "none listed" : side.average.toFixed(1)} (${side.listed} of ${side.goalies})`).join(" · ")}.`;
+  const leftOut = (label: string, key: "undrafted" | "unknown") => adp.sides.some(side => side[key]) ? ` ${label}, not counted: ${adp.sides.map(side => `${ADP_SIDE[side.kind]} ${side[key]} of ${side.goalies}`).join(" · ")}.` : "";
+  return `Avg ADP: ${adp.sides.map(side => `${ADP_SIDE[side.kind]} ${side.average === null ? "not shown" : side.average.toFixed(1)}`).join(" · ")}.${leftOut("Undrafted", "undrafted")}${leftOut("Pick unavailable", "unknown")}`;
 }
 
 export type GoaliePeriodInput = {
@@ -225,7 +229,7 @@ function buildPeriodResult(input: GoaliePeriodInput): SharePostLoadResult<Goalie
         { name: `${TGV_LABEL} views`, tables: ["goalie_weekly_aggregates", "league_weekly_goalie_averages"], state: input.tgv ? "ready" : "missing", asOf: null, updatedAt: null },
         { name: "Yahoo average pick", tables: ["yahoo_players", "yahoo_nhl_player_map_read"], state: adp ? "ready" : "missing", asOf: null, updatedAt: null },
       ],
-      sample: `${period.label}: ${countOf(ledgers.reduce((total, ledger) => total + ledger.officialStarts, 0), "official start")} in the ${countOf(ledgers.length, "matchup week")} used. ${weeks.map(week => `Week ${week.week}: ${countOf(week.poolGoalies, "goalie")}, ${countOf(week.officialStarts, "start")}`).join("; ")}. Comparisons not available: ${goalies.reduce((total, row) => total + row.game.unavailable + row.week.unavailable, 0)}. Relief-only goalies, not compared: ${relieved.length}. Avg ADP is the mean of Yahoo's average pick for the goalies shown, from this season's Yahoo row only. A goalie with no listed pick (no number, 0, "-", null or no Yahoo match) is left out of the mean: his draft cost is unknown, which is not proof he went undrafted`,
+      sample: `${period.label}: ${countOf(ledgers.reduce((total, ledger) => total + ledger.officialStarts, 0), "official start")} in the ${countOf(ledgers.length, "matchup week")} used. ${weeks.map(week => `Week ${week.week}: ${countOf(week.poolGoalies, "goalie")}, ${countOf(week.officialStarts, "start")}`).join("; ")}. Comparisons not available: ${goalies.reduce((total, row) => total + row.game.unavailable + row.week.unavailable, 0)}. Relief-only goalies, not compared: ${relieved.length}. Avg ADP is the mean of Yahoo's average pick for the goalies shown, from this season's Yahoo row only. A goalie with no listed pick (no number, 0, "-", null or no Yahoo match) is left out of the mean: his draft cost is unknown, which is not proof he went undrafted. With under half the picks known, no mean is shown`,
       strength: "All situations",
       cohort: `${countOf(ranked.length, "goalie")} with at least ${countOf(minStarts, "official start")}; baselines use every goalie with a start, week by week. Ranked by ${CATEGORY_COUNTS_LABEL}: games net (better minus worse results), then week net, then share better; equal goalies share a rank; lower GAA counts as better. ${TGV_LABEL} is a separate method, not applied to ${CATEGORY_COUNTS_LABEL}; a tie with the week bar earns half credit, so an all-tied week is Average${PERIOD_METHOD[period.kind] ? `. ${PERIOD_METHOD[period.kind]}` : ""}`,
       coverage: { observed: schedule.observed, expected: schedule.expected, missing: schedule.missing, unit: "team games" },

@@ -279,13 +279,23 @@ const ordinalSuffix = (value: number) => {
 export const getAdpBucket = (
   adp: number | null,
   percentDrafted: number | null,
-  minimumPercentDrafted = DEFAULT_MINIMUM_PERCENT_DRAFTED
+  minimumPercentDrafted = DEFAULT_MINIMUM_PERCENT_DRAFTED,
+  statedUndrafted = false
 ): SkaterBucket => {
   if (adp === null || adp <= 0) {
+    if (statedUndrafted) {
+      return {
+        key: "adp-undrafted",
+        label: "Undrafted",
+        kind: "undrafted",
+        sortOrder: 999
+      };
+    }
+
     return {
       // Yahoo listing no pick is not evidence that he went undrafted.
       key: "adp-unknown",
-      label: "Unknown cost",
+      label: "Pick unavailable",
       kind: "unknown-cost",
       sortOrder: 1000
     };
@@ -367,7 +377,8 @@ export const buildSkaterWeeklyAggregates = (
         : getAdpBucket(
             adp,
             percentDrafted,
-            options.minimumPercentDrafted
+            options.minimumPercentDrafted,
+            yahooRow?.undrafted === true
           );
 
     return {
