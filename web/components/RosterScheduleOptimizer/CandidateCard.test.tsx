@@ -429,6 +429,22 @@ describe("what a swap card says", () => {
     expect(metric.textContent).toContain("partial");
     expect(metric.querySelector("strong")!.getAttribute("title")).toBe("Projected points only. This swap also changes games for No Projection, who has no projection");
   });
+  it("shows projected goalie starts apart from whole active games, never as one number (TJ #342)", () => {
+    const starts = { value: 0.95, skaterGames: 0, goalieStarts: 0.95, unknownPlayerIds: [] };
+    const { container, rerender } = render(<CandidateCard {...props} goal="games" plan={{ ...plan, netAGP: 0.95, netPoints: 4, starts }} />);
+    const metric = (name: string) => container.querySelector(`[data-metric='${name}']`);
+    expect(metric("goalie-starts")!.textContent).toBe("+0.95Net proj. G starts");
+    expect(metric("games")).toBeNull();
+    expect(container.textContent).toContain("+0.95 projected goalie starts, +4 projected points");
+    expect(container.textContent).not.toMatch(/0\.9\d* (active game|AGP)/);
+    rerender(<CandidateCard {...props} goal="games" plan={{ ...plan, netAGP: 1.7, netPoints: 4, starts: { value: 1.7, skaterGames: 2, goalieStarts: -0.3, unknownPlayerIds: ["g"] } }} nameOf={id => id === "g" ? "Goalie G" : id} />);
+    expect([metric("games")!.textContent, metric("goalie-starts")!.textContent]).toEqual(["+2Net AGP", "−0.3Net proj. G starts partial"]);
+    expect(metric("goalie-starts")!.querySelector("strong")!.getAttribute("title")).toBe("Start chance not known for Goalie G");
+  });
+  it("does not call a swap with an unknown start chance no gain", () => {
+    render(<CandidateCard {...props} goal="games" plan={{ ...plan, netAGP: 0, netPoints: 0, starts: { value: 0, skaterGames: 0, goalieStarts: 0, unknownPlayerIds: ["g"] } }} />);
+    expect(screen.getByText("No known gain: a goalie's start chance isn't known")).toBeTruthy();
+  });
   it("names a scored stat the points leave out", () => {
     const { container } = render(<CandidateCard {...props} pointsPartial pointsWithout="without goalie losses; may be too high" />);
     expect(container.querySelector("[data-metric='points'] strong")!.getAttribute("title")).toBe("Projected points without goalie losses; may be too high");

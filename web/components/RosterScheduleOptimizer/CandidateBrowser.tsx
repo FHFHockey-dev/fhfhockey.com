@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { useCandidateMetrics } from "hooks/useCandidateMetrics";
 import { normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
 import { candidateAlternativeForSort, candidatePlanForSort, type CandidateComparison, type CandidateDiagnostic, type CandidatePlan } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
+import { signedStarts } from "lib/rosterScheduleOptimizer/startCounts";
 import { unprojectedNames } from "lib/rosterScheduleOptimizer/missingValues";
 import { againstHold, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
 import type { PlanIntent, PlanningPlayer, PlanningResult, PlanningSnapshot, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
@@ -229,9 +230,12 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const nameOf = (id: string) => players.find(player => player.id === id)?.name ?? id;
   const alternativeDrops = (plan: CandidatePlan) => plan.steps.flatMap(step => step.dropPlayerId ? [step.dropPlayerId] : []);
   const alternativeLoses = (plan: CandidatePlan) => againstHold(goal, plan.netAGP, categories ? null : plan.netPoints) === "worse";
+  /** Goalie starts are projected, so they never join the whole AGP number (TJ #342). */
+  const netStartsText = (plan: CandidatePlan) => [...(!plan.starts || plan.starts.skaterGames !== 0 ? [`Net AGP ${signed(plan.starts ? plan.starts.skaterGames : plan.netAGP)}`] : []),
+    ...(plan.starts ? [`Net proj. G starts ${signedStarts(plan.starts.goalieStarts)}${plan.starts.unknownPlayerIds.length ? " (partial)" : ""}`] : [])].join(" · ");
   const alternativeLine = (name: string, alternative: CandidatePlan) => <p className={styles.limitation} aria-label={`Alternative for ${name}`}>
     Alternative: {alternativeDrops(alternative).length ? `drop ${alternativeDrops(alternative).map(nameOf).join(", ")}` : "no drop"}
-    {!categories && ` · Net Pts ${signed(alternative.netPoints)}${pointsPartial && alternative.netPoints !== null ? " (partial)" : ""}`} · Net AGP {signed(alternative.netAGP)}{alternativeLoses(alternative) && " · loses to holding"}</p>;
+    {!categories && ` · Net Pts ${signed(alternative.netPoints)}${pointsPartial && alternative.netPoints !== null ? " (partial)" : ""}`} · {netStartsText(alternative)}{alternativeLoses(alternative) && " · loses to holding"}</p>;
   const row = ({ player, projection, plan, alternative, comparison, diagnostic, upcomingGames }: Candidate, index: number, ranked = true) => <Fragment key={player.id}><CandidateCard
     player={player} rank={ranked ? index + 1 : null} calendar={calendar} upcomingGames={upcomingGames} plan={plan} comparison={comparison} snapshot={snapshot} categories={categories}
     diagnostic={diagnostic} evaluationState={loading ? "loading" : error ? "error" : !snapshot ? "no_snapshot" : "completed"}
@@ -289,7 +293,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const detailFacts = selected ? [
     selected.projection?.total != null && `Projected ${selected.projection.total.toFixed(1)} FP`,
     selected.plan && !categories && `Net Pts ${signed(selected.plan.netPoints)}${pointsPartial && selected.plan.netPoints !== null ? " (partial)" : ""}`,
-    selected.plan && `Net AGP ${signed(selected.plan.netAGP)}`,
+    selected.plan && netStartsText(selected.plan),
   ].filter((fact): fact is string => Boolean(fact)) : [];
   const showToday = horizon === "today" && !!todayState;
   return <section aria-label="Candidate browser" aria-busy={showToday ? todayLoading : loading}>

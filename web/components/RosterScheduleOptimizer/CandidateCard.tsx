@@ -5,6 +5,7 @@ import { OWNERSHIP_TIE_NOTE, injuryDisplay, notCountedText, ownershipLabel, rete
 import type { GameForecastPoints, InjuredOutWeek, PlayerRangeProjection } from "lib/rosterScheduleOptimizer/planning";
 import { againstHold, type HoldVerdict, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
 import { datesBetween } from "lib/rosterScheduleOptimizer/planningDates";
+import { goalieStartsText, signedStarts, type NetStarts } from "lib/rosterScheduleOptimizer/startCounts";
 import ForecastPoints from "./ForecastPoints";
 import type { PlanningPlayer, PlanningSnapshot, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { CanonicalSchedule } from "./canonicalSchedule";
@@ -13,7 +14,12 @@ import styles from "./CandidateCard.module.scss";
 
 const number1 = (value: number) => Number.isInteger(value) ? String(value) : value.toFixed(1);
 const signed = (value: number) => `${value > 0 ? "+" : ""}${Number.isInteger(value) ? value : value.toFixed(1)}`;
-const games = (value: number) => `${signed(value)} active game${Math.abs(value) === 1 ? "" : "s"}`;
+const games = (value: number, starts?: NetStarts): string => starts ? startsParts(starts) : `${signed(value)} active game${Math.abs(value) === 1 ? "" : "s"}`;
+/** Whole skater games and projected goalie starts, each with its own label (TJ #342). */
+const startsParts = ({ skaterGames, goalieStarts, unknownPlayerIds }: NetStarts): string => [
+  ...(skaterGames !== 0 ? [games(skaterGames)] : []),
+  ...(goalieStarts !== 0 ? [`${signedStarts(goalieStarts)} ${goalieStartsText(goalieStarts).replace(/^(under )?-?[\d.,]+ /, "")}`] : []),
+  ...(unknownPlayerIds.length ? ["a goalie start chance not known"] : [])].join(", ");
 const ACQUIRABLE = ["free_agent", "manager_available", "waivers"];
 const short = (value: number) => new Intl.NumberFormat("en-US", { maximumSignificantDigits: 3 }).format(value);
 /** W12: the whole swap's per-category change; ratios are pooled (no "(pooled)" tag for fans), so they carry no per-player gain or sacrifice. */
@@ -39,14 +45,14 @@ function boxScore(player: PlanningPlayer): Array<[string, string]> | null {
 }
 
 const fewerPoints = (value: number) => value < 0.05 ? "slightly fewer projected points" : `${number1(value)} fewer projected points`;
-const fewerGames = (value: number) => `${number1(value)} fewer active game${value === 1 ? "" : "s"}`;
+const fewerGames = (value: number, starts?: NetStarts) => starts ? `fewer starts (${startsParts(starts)})` : `${number1(value)} fewer active game${value === 1 ? "" : "s"}`;
 /** Why a swap that loses to holding on the goal is shown for reference only (TJ #308). */
-function lossFor(goal: LineupGoal, agp: number, pts: number | null): string {
+function lossFor(goal: LineupGoal, agp: number, pts: number | null, starts?: NetStarts): string {
   const points = pts ?? 0;
-  if (goal === "points") return Math.abs(points) <= 1e-9 ? `No gain: same projected points as holding, ${fewerGames(-agp)}`
-    : `No gain: ${fewerPoints(-points)} than holding${agp > 0 ? ` (${games(agp)})` : ""}`;
+  if (goal === "points") return Math.abs(points) <= 1e-9 ? `No gain: same projected points as holding, ${fewerGames(-agp, starts)}`
+    : `No gain: ${fewerPoints(-points)} than holding${agp > 0 ? ` (${games(agp, starts)})` : ""}`;
   return agp === 0 ? `No gain: same active games as holding, ${fewerPoints(-points)}`
-    : `No gain: ${fewerGames(-agp)} than holding${points > 0 ? ` (${signed(points)} projected points)` : ""}`;
+    : `No gain: ${fewerGames(-agp, starts)} than holding${points > 0 ? ` (${signed(points)} projected points)` : ""}`;
 }
 /** When the swap's own add takes effect, in league time; only for a league whose add timing is known (TJ #309). */
 function effectiveText(plan: CandidatePlan, player: PlanningPlayer, snapshot: PlanningSnapshot | null): string | null {
@@ -59,14 +65,14 @@ function effectiveText(plan: CandidatePlan, player: PlanningPlayer, snapshot: Pl
 /** One plain-language reason built only from the compared numbers. */
 function reasonFor(plan: CandidatePlan, categories: boolean, drops: number, goal: LineupGoal, verdict: HoldVerdict): string {
   const agp = plan.netAGP, pts = categories ? null : plan.netPoints;
-  if (verdict === "worse") return lossFor(goal, agp ?? 0, pts);
+  if (verdict === "worse") return lossFor(goal, agp ?? 0, pts, plan.starts);
   // Unknown is said, never read as "no gain" (TJ #331). Category leagues have no points net to be unknown.
   if (agp === null) return pts === null ? categories ? "Active games can't be compared yet" : "Active games and points can't be compared yet"
     : `${signed(pts)} projected points; active games unknown`;
-  if (!categories && pts === null) return `${agp === 0 ? "Same active games as holding" : agp > 0 ? games(agp) : `${fewerGames(-agp)} than holding`}; points unknown`;
-  if (agp <= 0 && (pts === null || pts <= 0)) return "No gain this week";
+  if (!categories && pts === null) return `${agp === 0 ? "Same active games as holding" : agp > 0 ? games(agp, plan.starts) : `${fewerGames(-agp, plan.starts)} than holding`}; points unknown`;
+  if (agp <= 0 && (pts === null || pts <= 0)) return plan.starts?.unknownPlayerIds.length ? "No known gain: a goalie's start chance isn't known" : "No gain this week";
   if (agp === 0 && pts !== null && pts > 0) return goal === "games" ? `Same starts, ${signed(pts)} pts` : "Same games, more points";
-  const parts = [games(agp)];
+  const parts = [games(agp, plan.starts)];
   if (pts !== null) parts.push(`${signed(pts)} projected points`);
   return drops === 0 && agp > 0 && pts === null ? `Fills empty days · ${parts[0]}` : parts.join(", ");
 }
@@ -199,7 +205,12 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
         </div>}
         {plan && <div className={styles.metrics} aria-label="Net plan comparison">
           {!categories && number("Net Pts", plan.netPoints, pointsPartial || Boolean(plan.partialPlayerIds?.length))}
-          {number("Net AGP", plan.netAGP, Boolean(plan.uncountedPlayerIds?.length))}
+          {(!plan.starts || plan.starts.skaterGames !== 0) && number("Net AGP", plan.starts ? plan.starts.skaterGames : plan.netAGP, Boolean(plan.uncountedPlayerIds?.length))}
+          {plan.starts && <span data-metric="goalie-starts" data-shown data-lead={shown === "games" || undefined}>
+            <strong data-sign={plan.starts.goalieStarts > 0 ? "positive" : plan.starts.goalieStarts < 0 ? "negative" : "zero"}
+              title={plan.starts.unknownPlayerIds.length ? `Start chance not known for ${plan.starts.unknownPlayerIds.map(nameOf).join(", ")}` : "Our start chances added up; not confirmed or credited starts"}>{signedStarts(plan.starts.goalieStarts)}</strong>
+            <small><span className={styles.srOnly}>Net </span>proj. G starts{plan.starts.unknownPlayerIds.length > 0 && <em className={styles.partial}> partial</em>}</small>
+          </span>}
         </div>}
         </div>}
             </div>
@@ -213,7 +224,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
               {caution && <small className={styles.caution} data-caution={level}>{caution}</small>}
               {(() => { const lost = plan?.dropped.find(row => row.playerId === id);
                 const points = lost?.lostPoints == null ? "points impact unknown" : `loses ${number1(lost.lostPoints)} pts${pointsPartial ? " (partial)" : ""}`;
-                const games = lost?.lostAGP == null ? "AGP impact unknown" : `${number1(lost.lostAGP)} AGP`;
+                const games = lost?.lostAGP == null ? dropped?.playerClass === "goalie" ? "start chances not known" : "AGP impact unknown" : dropped?.playerClass === "goalie" ? goalieStartsText(lost.lostAGP) : `${number1(lost.lostAGP)} AGP`;
                 return <small className={styles.dropFacts}>{ownershipLabel(dropped)} · {points} · {games}</small>; })()}
             </div>;
           })}

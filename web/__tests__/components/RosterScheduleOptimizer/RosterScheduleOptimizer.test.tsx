@@ -245,10 +245,10 @@ describe("connected provider refresh lifecycle", () => {
       const expectPlan = (objective: "agp" | "outcome") => {
         expect(seen.at(-1)).toBe(objective);
         // Both rows are priced from the fixture's projections; the selected row follows the goal.
-        expect(compare().textContent).toContain("Most starts 4 GP · -3 pts");
+        expect(compare().textContent).toContain("Most starts 2 GP + 1.8 proj. G starts · -3 pts");
         expect(compare().textContent).toContain("Best projected points 2 GP · 3 pts");
-        expect(selected()).toBe(objective === "agp" ? "Most starts 4 GP · -3 pts" : "Best projected points 2 GP · 3 pts");
-        expect(matchup()).toContain(objective === "agp" ? "Selected plan4 active games · -3 projected" : "Selected plan2 active games · 3 projected");
+        expect(selected()).toBe(objective === "agp" ? "Most starts 2 GP + 1.8 proj. G starts · -3 pts" : "Best projected points 2 GP · 3 pts");
+        expect(matchup()).toContain(objective === "agp" ? "Selected plan2 active games, 1.8 projected goalie starts · -3 projected" : "Selected plan2 active games · 3 projected");
         expect(document.body.textContent).not.toContain("Lineup by schedule capacity");
       };
       for (const objective of ["agp", "outcome", "agp"] as const) {
@@ -1221,10 +1221,10 @@ describe("RosterScheduleOptimizer workspace", () => {
     fireEvent.click(starts);
     await waitFor(() => expect(starts.getAttribute("aria-pressed")).toBe("true"));
     expect(seen.at(-1)).toBe("agp");
-    expect(compare().textContent).toContain("Most starts 4 GP · -3 pts");
+    expect(compare().textContent).toContain("Most starts 2 GP + 1.8 proj. G starts · -3 pts");
     expect(compare().textContent).toContain("Best projected points 2 GP · 3 pts");
     expect(within(compare()).getByText(/Most starts/).closest("p")!.getAttribute("data-selected")).toBe("true");
-    expect(matchup()).toContain("Selected plan4 active games · -3 projected");
+    expect(matchup()).toContain("Selected plan2 active games, 1.8 projected goalie starts · -3 projected");
     fireEvent.click(points);
     await waitFor(() => expect(points.getAttribute("aria-pressed")).toBe("true"));
     expect(seen.at(-1)).toBe("outcome");
@@ -1442,7 +1442,7 @@ describe("RosterScheduleOptimizer workspace", () => {
     const schedule: PlanningData = { ...data, games: [{ id: "game", date: workspace.context.startDate, startsAt: null, teamAbbreviation: "CAR", opponent: "NYR", home: true, status: "scheduled" }], evidence: { schedule: { source: "fixture", asOf: workspace.context.asOf, seasonId: workspace.context.seasonId, completeness, limitations: [] } } };
     planningState.evaluate = (snapshot, intent) => {
       const result = planRoster(snapshot, intent);
-      result.selected.activeGames = 42; result.selected.benchGames = 6; result.selected.scheduledGames = 48;
+      result.selected.activeGames = 42; delete (result.selected as { starts?: unknown }).starts; result.selected.benchGames = 6; result.selected.scheduledGames = 48;
       return result;
     };
     vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: schedule }) })));
