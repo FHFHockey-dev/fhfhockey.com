@@ -115,6 +115,8 @@ export type ContextualRankingsResponse = {
     snapshotDate: string | null;
     snapshotUpdatedAt: string | null;
     latestAvailableSnapshotDate: string | null;
+    /** Set only when snapshotDate is one complete five-marker 5v5 publication. */
+    editionDate?: string;
     snapshotSelectionReason:
       | "latest_available"
       | "latest_calculable_metric"

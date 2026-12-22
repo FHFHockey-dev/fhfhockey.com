@@ -15,7 +15,7 @@ import {
   type MatrixMetricColumnDefinition,
   type MatrixMetricGroup,
 } from "./matrixMetricRegistry";
-import { buildEntityMetricRankingSurfaces } from "./entityMetricRankingReader";
+import { buildEntityMetricRankingSurfaces, fetchNewestRankingEditionDate } from "./entityMetricRankingReader";
 import { latestRankingPublicationCutoff } from "./publicationDispatchLedger";
 import { RANKING_PUBLICATIONS_TABLE } from "./rankingPublications";
 import { buildContextualRankingsSurfaces } from "./rankingQueries";
@@ -189,6 +189,10 @@ export type PlayerMatrixResponse = {
     activePeerGroupDescription: string;
     snapshotDate: string | null;
     latestAvailableSnapshotDate: string | null;
+    /** The complete publication every durable value in this response comes from. */
+    editionDate?: string;
+    /** Set only when the request named a date and a newer complete edition exists. */
+    newerEditionDate?: string;
     snapshotUpdatedAt: string | null;
     snapshotSelectionReason: string | null;
     sourceTable: "rolling_player_game_metrics" | "entity_metric_rankings";
@@ -1039,9 +1043,10 @@ function sampleConfidenceMatches(
 }
 
 export async function buildPlayerMatrixSurface(
-  request: PlayerMatrixRequest,
+  originalRequest: PlayerMatrixRequest,
   comparisonPlayerIds?: ReadonlySet<number>,
 ): Promise<PlayerMatrixResponse> {
+  let request = originalRequest;
   // Keep one comparison selection per filter alongside the ordinary Matrix page.
   const comparisonIds = comparisonPlayerIds
     ? [...comparisonPlayerIds].sort((left, right) => left - right).join(",")
@@ -1132,6 +1137,15 @@ export async function buildPlayerMatrixSurface(
   if (!sortSurface) {
     throw new Error(`Ranking surface unavailable for ${baseSortMetric}`);
   }
+  // The order fixes the edition. Every later read names it, so an edition that
+  // publishes during this build cannot supply the cells.
+  const editionDate = rankingSource === "entity_metric_rankings"
+    ? sortSurface.meta.editionDate
+    : undefined;
+  if (editionDate) request = { ...request, asOfDate: editionDate };
+  const newestEditionDate = editionDate && originalRequest.asOfDate
+    ? await fetchNewestRankingEditionDate(baseContextualRequest)
+    : null;
   // The whole ranked pool. Sample confidence, like search, only narrows the
   // displayed rows; ranks are computed over this pool.
   const cohortRows = sortSurface.rankings.map((row) =>
@@ -1504,7 +1518,7 @@ export async function buildPlayerMatrixSurface(
   const response: PlayerMatrixResponse = {
     success: true,
     request: {
-      ...request,
+      ...originalRequest,
       sortMetric,
     },
     rows,
@@ -1528,6 +1542,10 @@ export async function buildPlayerMatrixSurface(
       activePeerGroupDescription: activePeerGroupDescription(request),
       snapshotDate: sortUsesComposite ? cohortComposites?.snapshotDate ?? null : sortSurface.meta.snapshotDate,
       latestAvailableSnapshotDate: sortSurface.meta.latestAvailableSnapshotDate,
+      ...(editionDate ? { editionDate } : {}),
+      ...(editionDate && newestEditionDate && newestEditionDate > editionDate
+        ? { newerEditionDate: newestEditionDate }
+        : {}),
       snapshotUpdatedAt: sortUsesComposite
         ? [...compositeSortRowsByPlayerId.values()].map(row => row.updated_at).filter(Boolean).sort().at(-1) ?? null
         : sortSurface.meta.snapshotUpdatedAt,

@@ -1395,6 +1395,22 @@ $border-strong: rgba(v.$primary-color, 0.36);
   }
 }
 
+.editionNotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: v.$space-sm 12px;
+  border-top: 1px solid $border-muted;
+  padding: v.$space-sm v.$space-md;
+
+  p {
+    margin: 0;
+    color: $text-strong;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+}
+
 .matrixActionBar {
   display: flex;
   align-items: stretch;

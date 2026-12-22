@@ -30,6 +30,8 @@ type SnapshotSource = {
   sourceTables: string[];
   snapshotDate: string | null;
   latestAvailableSnapshotDate: string | null;
+  /** Skaters only: the complete publication the values come from. */
+  editionDate?: string;
   generatedAt: string;
 };
 
@@ -198,6 +200,7 @@ function playerSource(payload: PlayerMatrixResponse): SnapshotSource {
     ],
     snapshotDate: payload.meta.snapshotDate,
     latestAvailableSnapshotDate: payload.meta.latestAvailableSnapshotDate,
+    ...(payload.meta.editionDate ? { editionDate: payload.meta.editionDate } : {}),
     generatedAt: payload.meta.generatedAt,
   };
 }

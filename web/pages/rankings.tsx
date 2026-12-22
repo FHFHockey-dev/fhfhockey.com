@@ -1,6 +1,6 @@
 import Head from "next/head";
 import { useRouter } from "next/router";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import useSWR, { useSWRConfig } from "swr";
 
 import ComparisonSummaryPanel from "components/Rankings/ComparisonSummaryPanel";
@@ -20,6 +20,13 @@ import TrendingPanel from "components/Rankings/TrendingPanel";
 import WarPanel from "components/Rankings/WarPanel";
 import type { ContextualRankingComparisonResponse } from "lib/rankings/comparison";
 import { getContextualRankingMetricDefinition } from "lib/rankings/metricDefinitions";
+import {
+  INITIAL_RANKING_EDITION_STATE,
+  rankingEditionKey,
+  rankingEditionPath,
+  rankingEditionPinFor,
+  rankingEditionSeason,
+} from "lib/rankings/editionPin";
 import { useCurrentSeasonQuery } from "hooks/useCurrentSeason";
 import type { DeploymentTiersResponse } from "lib/rankings/deploymentTiers";
 import type {
@@ -1261,7 +1268,18 @@ function buildComparisonRequestPath(args: {
 
 export default function RankingsPage() {
   const router = useRouter();
-  const { mutate } = useSWRConfig();
+  const { mutate, cache } = useSWRConfig();
+  // Matrix, snapshot and Comparison stay on one publication; see editionPin.ts.
+  const editionPin = rankingEditionPinFor(cache);
+  const editionState = useSyncExternalStore(
+    editionPin.subscribe,
+    editionPin.getState,
+    () => INITIAL_RANKING_EDITION_STATE,
+  );
+  const loadEdition = useCallback(
+    <T,>(key: string) => editionPin.load<T>(rankingEditionPath(key), fetcher),
+    [editionPin],
+  );
   const [retryingPath, setRetryingPath] = useState<string | null>(null);
   const pageHeadingRef = useRef<HTMLHeadingElement>(null);
   const retryButtonRef = useRef<HTMLButtonElement>(null);
@@ -1312,7 +1330,7 @@ export default function RankingsPage() {
       : undefined;
   const matrixRequestPath =
     seasonReady && filters.entity === "skaters" && filters.tab === "rankings"
-      ? buildMatrixRequestPath(filters)
+      ? rankingEditionKey(buildMatrixRequestPath(filters), editionState.epoch)
       : null;
   const goalieMatrixRequestPath =
     seasonReady && filters.entity === "goalies" && filters.tab === "rankings"
@@ -1339,7 +1357,9 @@ export default function RankingsPage() {
   const activeRequestPath = matrixRequestPath ?? goalieMatrixRequestPath ??
     teamMatrixRequestPath ?? explorerRequestPath ?? deploymentTiersRequestPath ??
     trendingRequestPath ?? splitsRequestPath ?? warRequestPath;
-  const snapshotRequestPath = seasonReady ? buildSnapshotRequestPath(filters) : null;
+  const snapshotRequestPath = seasonReady
+    ? rankingEditionKey(buildSnapshotRequestPath(filters), editionState.epoch)
+    : null;
   const metadataRequestPath = "/api/v1/contextual-rankings/metadata";
   const {
     data: matrixData,
@@ -1347,7 +1367,7 @@ export default function RankingsPage() {
     isLoading: matrixLoading,
   } = useSWR<PlayerMatrixResponse>(
     matrixRequestPath,
-    (url: string) => fetcher<PlayerMatrixResponse>(url),
+    (url: string) => loadEdition<PlayerMatrixResponse>(url),
     RANKINGS_VIEW_SWR_OPTIONS,
   );
   const {
@@ -1415,7 +1435,7 @@ export default function RankingsPage() {
   );
   const { data: snapshotData } = useSWR<ContextualRankingSnapshotResponse>(
     snapshotRequestPath,
-    (url: string) => fetcher<ContextualRankingSnapshotResponse>(url),
+    (url: string) => loadEdition<ContextualRankingSnapshotResponse>(url),
     RANKINGS_SWR_OPTIONS,
   );
   const { data: metadataData } = useSWR<ContextualRankingsMetadataResponse>(
@@ -1498,7 +1518,7 @@ export default function RankingsPage() {
     () => applyMatrixDisplayFilters(matrixData, filters),
     [matrixData, filters],
   );
-  const comparisonRequestPath = seasonReady ? buildComparisonRequestPath({
+  const comparisonRequestPath = seasonReady ? rankingEditionKey(buildComparisonRequestPath({
     filters,
     selectedPlayerId,
     selectedGoalieId,
@@ -1506,7 +1526,7 @@ export default function RankingsPage() {
     matrixData: displayedMatrixData,
     goalieMatrixData,
     teamMatrixData,
-  }) : null;
+  }), editionState.epoch) : null;
   const comparisonOpportunityRequestPath =
     seasonReady && filters.entity === "skaters" && filters.tab === "rankings"
       ? buildTrendingRequestPath(filters)
@@ -1517,7 +1537,7 @@ export default function RankingsPage() {
     isLoading: comparisonLoading,
   } = useSWR<ContextualRankingComparisonResponse>(
     comparisonRequestPath,
-    (url: string) => fetcher<ContextualRankingComparisonResponse>(url),
+    (url: string) => loadEdition<ContextualRankingComparisonResponse>(url),
     RANKINGS_SWR_OPTIONS,
   );
   const { data: comparisonTrendingData } = useSWR<TrendingResponse>(
@@ -1617,6 +1637,20 @@ export default function RankingsPage() {
       latestSnapshotDate = splitsData?.meta.latestAvailableSnapshotDate ?? null;
       break;
   }
+
+  const editionSeason = matrixRequestPath
+    ? rankingEditionSeason(rankingEditionPath(matrixRequestPath))
+    : null;
+  const newerEdition = editionSeason ? editionState.newer[editionSeason] : undefined;
+  const withdrawnEdition =
+    editionSeason && editionState.withdrawn?.season === editionSeason
+      ? editionState.withdrawn.date
+      : null;
+  const editionNotice = newerEdition && editionSeason
+    ? `New rankings are available for ${formatSnapshotDate(newerEdition)}. This page still shows ${formatSnapshotDate(editionState.pinned[editionSeason])}.`
+    : withdrawnEdition
+      ? `The ${formatSnapshotDate(withdrawnEdition)} rankings are no longer available, so the whole page was reloaded.`
+      : null;
 
   return (
     <>
@@ -1771,6 +1805,25 @@ export default function RankingsPage() {
                 </div>
               ) : null}
             </div>
+          </div>
+          <div aria-live="polite">
+            {editionNotice ? (
+              <div className={styles.editionNotice}>
+                <p>{editionNotice}</p>
+                {newerEdition ? (
+                  <button
+                    className={styles.collapseControlButton}
+                    type="button"
+                    onClick={() => {
+                      editionPin.showNewest();
+                      pageHeadingRef.current?.focus();
+                    }}
+                  >
+                    Show new rankings
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
           {seasonErrorMessage || (activeError && activeRequestPath) ? (
             <div className={styles.errorPanel}>

@@ -304,7 +304,9 @@ async function fetchPublicationMarkers(
   request: ContextualRankingsRequest,
   cutoff: string,
 ) {
-  const cacheKey = [request.season, cutoff, request.strength].join(":");
+  // A request that names today's date must not reuse the "newest" answer: that
+  // one may predate an edition another server has already shown the visitor.
+  const cacheKey = [request.season, cutoff, request.strength, request.asOfDate ? "dated" : "newest"].join(":");
   const cached = publicationMarkerCache.get(cacheKey);
   const now = Date.now();
   if (cached && cached.expiresAt > now) return cached.value;
@@ -347,13 +349,16 @@ function dayBefore(date: string) {
   return previous.toISOString().slice(0, 10);
 }
 
+/** `edition` is true when the date is one complete five-marker 5v5 publication. */
+type ResolvedSnapshot = { date: string | null; edition: boolean };
+
 async function fetchLatestSnapshotDate(
   request: ContextualRankingsRequest,
   scope: PublishedScope = exactScope(request),
-) {
+): Promise<ResolvedSnapshot> {
   const definition = getContextualRankingMetricDefinition(request.metric);
   if (definition?.availabilityStatus !== "available" ||
-      (definition.defaultStrengthState === "5v5" && request.strength !== "5v5")) return null;
+      (definition.defaultStrengthState === "5v5" && request.strength !== "5v5")) return { date: null, edition: false };
   const requestedCutoff = request.asOfDate ?? new Date().toISOString().slice(0, 10);
 
   // The default 5v5 page and its derived pools share one four-window release.
@@ -362,8 +367,10 @@ async function fetchLatestSnapshotDate(
   const paired = request.strength === "5v5";
   const markers = allSkaters || (paired && canDeriveFromAllSkaters(request))
     ? await fetchPublicationMarkers(request, requestedCutoff) : null;
-  if (!markers) return fetchPairedSnapshotDate(request, scope, requestedCutoff);
-  if (!allSkaters) return null; // Re-rank this pool from its marked league publication.
+  if (!markers) {
+    return { date: await fetchPairedSnapshotDate(request, scope, requestedCutoff), edition: false };
+  }
+  if (!allSkaters) return { date: null, edition: false }; // Re-rank this pool from its marked league publication.
 
   const isComplete = (marker: PublicationMarker) => paired
     ? completePublicationCount(marker) != null : marker.status === "complete";
@@ -387,7 +394,7 @@ async function fetchLatestSnapshotDate(
           Date.parse(marker.completed_at) <= Date.parse(composite.started_at)))));
   }).sort().reverse().slice(0, MAX_PAIRING_STEPS);
   for (const date of pairDates) {
-    if ((await fetchLatestRankingDate(request, scope, date)) === date) return date;
+    if ((await fetchLatestRankingDate(request, scope, date)) === date) return { date, edition: paired };
   }
   if (paired && markers.recent.length === PUBLICATION_MARKER_LIMIT) {
     // A long run of partial publications can push the last complete pair off
@@ -398,9 +405,20 @@ async function fetchLatestSnapshotDate(
       throw error;
     });
     const older = await markers.olderPair;
-    if (older && await fetchLatestRankingDate(request, scope, older) === older) return older;
+    if (older && await fetchLatestRankingDate(request, scope, older) === older) {
+      return { date: older, edition: true };
+    }
   }
-  return fetchPairedSnapshotDate(request, scope, dayBefore(markers.eraStart));
+  return {
+    date: await fetchPairedSnapshotDate(request, scope, dayBefore(markers.eraStart)),
+    edition: false,
+  };
+}
+
+/** The newest complete 5v5 edition for a request that may itself name an older one. */
+export async function fetchNewestRankingEditionDate(request: ContextualRankingsRequest) {
+  const newest = await fetchLatestSnapshotDate({ ...request, asOfDate: null }, ALL_SKATER_SCOPE);
+  return newest.edition ? newest.date : null;
 }
 
 // #449: serve the newest date that has both rankings and composites. Step
@@ -639,6 +657,7 @@ function buildEntityMetricRankingSurfaceFromRows(args: {
   generatedAt: string;
   snapshotDate: string | null;
   derivedFromAllSkaters?: boolean;
+  isEdition?: boolean;
 }): ContextualRankingsResponse {
   const definition = getContextualRankingMetricDefinition(args.request.metric);
   const metricSupported = definition?.availabilityStatus === "available" &&
@@ -722,6 +741,7 @@ function buildEntityMetricRankingSurfaceFromRows(args: {
     meta: {
       generatedAt: args.generatedAt,
       snapshotDate: args.snapshotDate,
+      ...(args.isEdition ? { editionDate: args.snapshotDate } : {}),
       snapshotUpdatedAt: latestTimestamp(args.rows),
       latestAvailableSnapshotDate: args.snapshotDate,
       snapshotSelectionReason: "latest_available",
@@ -758,16 +778,19 @@ export async function buildEntityMetricRankingSurfaces(
     uniqueMetricKeys.map(async (metricKey) => {
       const metricRequest = { ...request, metric: metricKey };
       let scope = exactScope(metricRequest);
-      let snapshotDate = await fetchLatestSnapshotDate(metricRequest, scope);
-      if (snapshotDate == null && canDeriveFromAllSkaters(metricRequest)) {
+      let resolved = await fetchLatestSnapshotDate(metricRequest, scope);
+      if (resolved.date == null && canDeriveFromAllSkaters(metricRequest)) {
         scope = ALL_SKATER_SCOPE;
-        snapshotDate = await fetchLatestSnapshotDate(metricRequest, scope);
+        resolved = await fetchLatestSnapshotDate(metricRequest, scope);
       }
-      return { metricKey, snapshotDate, scope };
+      return { metricKey, snapshotDate: resolved.date, edition: resolved.edition, scope };
     }),
   );
   const snapshotDateByMetric = new Map(
     snapshotEntries.map(({ metricKey, snapshotDate }) => [metricKey, snapshotDate] as const),
+  );
+  const editionMetricKeys = new Set(
+    snapshotEntries.filter(({ edition }) => edition).map(({ metricKey }) => metricKey),
   );
   const derivedMetricKeys = new Set(
     snapshotEntries
@@ -819,6 +842,7 @@ export async function buildEntityMetricRankingSurfaces(
           generatedAt,
           snapshotDate: snapshotDateByMetric.get(metricKey) ?? null,
           derivedFromAllSkaters: derivedMetricKeys.has(metricKey),
+          isEdition: editionMetricKeys.has(metricKey),
         }),
       ] as const;
     });
