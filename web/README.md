@@ -107,15 +107,11 @@ npm run supabase:safe -- --version
 npm run supabase:safe -- gen types typescript --project-id fyhftlxokyjtpndbkfse --schema public > ./lib/supabase/database-generated.types.ts
 ```
 
-For remote migration work, link the local CLI state to the project and use the linked project path:
+Never run `supabase db push`, `--include-all` or `migration repair` against production. The folder holds parked migrations that a bulk push would run. Install one migration at a time, with its own approval, through a guarded form that also writes its history row. `lib/supabase/noBulkMigrationPush.test.ts` fails if a script or workflow calls a bulk push.
 
-```bash
-npx supabase link --project-ref fyhftlxokyjtpndbkfse
-npx supabase db push --linked --dry-run
-npx supabase db push --linked
-```
+If the CLI refuses because production has versions Git lacks, do not follow its `migration repair --status reverted` advice: it erases correct history. Add the missing file instead.
 
-Do not pass `--skip-pooler` unless you have verified direct Postgres connectivity from the current network. If direct database access is refused, use the linked CLI path instead of a direct host connection.
+Do not pass `--skip-pooler` unless you have verified direct Postgres connectivity from the current network. If direct database access is refused, use the linked CLI (`npx supabase link --project-ref fyhftlxokyjtpndbkfse`) instead of a direct host connection.
 
 ### Direct DB DNS fallback
 
@@ -125,8 +121,8 @@ from some networks:
 - `db.fyhftlxokyjtpndbkfse.supabase.co` may return only an `AAAA` record.
 - `aws-0-us-east-1.pooler.supabase.com` returns IPv4 `A` records.
 
-If the current network does not support IPv6 to Supabase, use the linked CLI
-pooler workflow above. For a one-off `psql` migration check, prefer environment
+If the current network does not support IPv6 to Supabase, use the linked
+CLI. For a one-off `psql` migration check, prefer environment
 variables or an interactive password prompt so credentials are not printed in
 the terminal history:
 
