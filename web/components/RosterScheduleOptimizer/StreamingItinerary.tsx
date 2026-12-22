@@ -27,10 +27,12 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 export const STREAMING_PLAN_OPEN_KEY = "fhfh:rso:streaming-plan-open:v1";
 
 const meets = (chain: StreamingChain) => !chain.evaluation.goalie.risk;
-const firstDrops = (chain: StreamingChain) => chain.legs.filter(leg => !leg.step.dependsOn.length).flatMap(leg => leg.dropPlayerId || []);
+/** Legs that drop someone from the roster, not one of the plan's own adds. A leg can wait on another move and still do so. */
+const rosterDrops = (chain: StreamingChain) => chain.legs.filter(leg => leg.dropPlayerId && !chain.legs.some(other => other.playerId === leg.dropPlayerId));
+const firstDrops = (chain: StreamingChain) => rosterDrops(chain).map(leg => leg.dropPlayerId);
 /** Roster players the chain drops on its first day with a drop, in the order the plan lists them. */
 export const firstDayDrops = (chain: StreamingChain | undefined) => {
-  const legs = chain?.legs.filter(leg => !leg.step.dependsOn.length && leg.dropPlayerId) ?? [], day = legs.map(leg => leg.startDate).sort()[0];
+  const legs = chain ? rosterDrops(chain) : [], day = legs.map(leg => leg.startDate).sort()[0];
   return legs.filter(leg => leg.startDate === day).sort((a, b) => a.spot - b.spot).map(leg => leg.dropPlayerId);
 };
 /** The goal(s) an alternative is the best different-drop chain for (VORP S4). */

@@ -1,7 +1,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import StreamingItinerary from "./StreamingItinerary";
+import StreamingItinerary, { firstDayDrops } from "./StreamingItinerary";
 import { STREAMING_NO_DROP } from "lib/rosterScheduleOptimizer/streamingChain";
 
 const plan = {
@@ -59,6 +59,15 @@ describe("StreamingItinerary drop safety (TJ 2026-11-23)", () => {
     expect(screen.getByText("Drop drop: Ownership 23% · 6.2 pts left · 2 AGP left")).toBeTruthy();
     expect(screen.getByText(/Ranked for each goal on projections only/)).toBeTruthy();
     expect(screen.queryByText(/average of projected fantasy points/)).toBeNull();
+  });
+
+  it("finds the roster drop of a move that waits on another move, and never counts a pickup the plan drops later", () => {
+    const { dropPlayerId: _none, ...openStep } = step;
+    const chained = { ...chainPlan.chains[0], legs: [{ ...leg, playerId: "first", dropPlayerId: "", step: { ...openStep, id: "s0", playerId: "first" } },
+      { ...leg, spot: 1, step: { ...step, dependsOn: ["s0"] } }, { ...leg, spot: 1, startDate: "2026-11-10", playerId: "last", dropPlayerId: "fa", step: { ...step, id: "s2", playerId: "last", dropPlayerId: "fa", dependsOn: ["s1"] } }] };
+    expect(firstDayDrops(chained)).toEqual(["drop"]);
+    render(<StreamingItinerary {...props} plan={{ ...chainPlan, alternatives: [chained] }} />);
+    expect(screen.getByRole("button", { name: /^Alternative/ }).textContent).toContain("· drop drop ·");
   });
 
   it("says nobody is dropped when an add takes an open roster spot, and names it as an alternative (#308)", () => {
