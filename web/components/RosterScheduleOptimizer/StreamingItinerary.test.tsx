@@ -281,6 +281,12 @@ describe("StreamingItinerary higher-points plan (blueprint D7)", () => {
     return { spots: 1, steps: [step], legs: [{ spot: 0, step, actionDate: "2026-11-09", startDate: "2026-11-09", endDate: "2026-11-09", playerId: id, dropPlayerId: "drop", games: 1, gameDates: ["2026-11-09"], points: 3, options: [] }],
       evaluation: { objective, goalie: { risk: false } }, netGames, netPoints, addsUsed: 1, addsAvailable: 2, wins: ["points"] }; };
   const show = (first: object, second: object) => { cleanup(); render(<StreamingItinerary {...props} plan={{ chains: [first], alternatives: [second], limitations: [], recommended: 1 } as any} />); };
+  it("never words a gain in goalie starts as a loss (TJ #342)", () => {
+    const starts = (skaterGames: number, goalieStarts: number) => ({ value: skaterGames + goalieStarts, skaterGames, goalieStarts, confirmedStarts: 0, unknownPlayerIds: [] });
+    const row = (net: ReturnType<typeof starts>, netPoints: number) => ({ spots: 1, legs: [], steps: [], evaluation: { objective: "agp", goalie: { risk: false } }, netGames: net.value, starts: net, netPoints, addsUsed: 1, addsAvailable: 2 });
+    show(row(starts(6, 1.55), 23.6), row(starts(5, 2.35), 25.3));
+    expect(screen.getByText(/^More points: another plan gives up 1 active game and adds 0\.8 projected goalie starts for 1\.7 more projected points\./)).toBeTruthy();
+  });
   it("says exactly what switching gives up and gains, and opens that plan", () => {
     show(chain("a", 7, 18), chain("b", 6, 29));
     expect(screen.getByText(/^More points: another plan gives up 1 start for 11 more projected points\./)).toBeTruthy();

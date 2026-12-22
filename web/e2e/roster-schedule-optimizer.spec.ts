@@ -2845,7 +2845,7 @@ test("the week grid's names keep the room they had on the full-width page, and i
 test("the title bar's figures never overlap or cut a count, with unknown values and a goalie minimum", async ({ page }) => {
   await installCompactFixture(page, 20, ({ workspace }) => { workspace.rules.goalieMinimum = { ...workspace.rules.goalieMinimum, required: 4, credited: 2 }; });
   const summary = page.getByLabel("Week summary");
-  await expect(summary.getByText("Goalie starts")).toBeVisible();
+  await expect(summary.getByText("Goalie starts", { exact: true })).toBeVisible();
   for (const width of [1120, 1280, 1370, 1440, 1680]) {
     await page.setViewportSize({ width, height: 900 });
     const cells = await summary.locator("article, button:has(> strong)").evaluateAll(all => all.map(cell => { const label = cell.querySelector("span span") ?? cell.querySelector("span")!, value = cell.querySelector("strong")!, range = document.createRange(); range.selectNodeContents(label);
@@ -2917,6 +2917,19 @@ test("the Plan grid shows a full 14-slot lineup without scrolling", async ({ pag
   const rostered = teams.map((team, index): PlanRow => [`Alex Player${index}`, team, positions[index], true, index % 2 ? [1, 3, 5, 6] : [0, 2, 4, 5], 5 - index * .1]);
   await page.setViewportSize({ width: 1440, height: 900 });
   const plan = await openPlanGrid(page, [...rostered, ["Hollis Hold", "ANA", "C", true, [], 0, true], ["Devin Dunn", "CGY", "LW", true, [], 0, true], ["Finley First", "PHI", "C", false, [0, 1], 2], ["Taylor Third", "STL", "C", false, [2, 4, 6], 2], ["Wes Winger", "CHI", "LW", false, [1, 3, 6], 2]], { C: 2, LW: 2, RW: 2, D: 4, UTIL: 2, G: 2, BN: 6 }, 4);
+  for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(() => plan.locator("table").evaluate(table => { let box = table.parentElement!; while (!(["auto", "scroll"].includes(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight + 1) && box.parentElement) box = box.parentElement;
+      const bottom = Math.min(innerHeight, box.getBoundingClientRect().bottom); return [...table.querySelectorAll("tr")].filter(row => row.getBoundingClientRect().bottom > bottom + 1).length; }), `rows cut off at ${width}x${height}`).toBe(0);
+  }
+});
+test("the Plan grid shows a full 14-slot lineup without scrolling, with goalie starts and a higher-points plan to point out", async ({ page }) => {
+  const teams = ["EDM", "WPG", "TBL", "NYR", "TOR", "BOS", "MIN", "COL", "NJD", "DAL", "NSH", "VGK", "FLA", "CAR", "OTT", "PIT", "LAK", "SEA"], positions = ["C", "C", "LW", "LW", "RW", "RW", "D", "D", "D", "D", "C", "G", "G", "RW", "C", "LW", "D", "RW"];
+  const rostered = teams.map((team, index): PlanRow => [`Alex Player${index}`, team, positions[index], true, index % 2 ? [1, 3, 5, 6] : [0, 2, 4, 5], 5 - index * .1]);
+  const chance = (day: number) => [.95, .8, .6, .35][(5 + day) % 4];
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const plan = await openPlanGrid(page, [...rostered, ["Hollis Hold", "ANA", "C", true, [], 0, true], ["Devin Dunn", "CGY", "LW", true, [], 0, true], ["Finley First", "PHI", "C", false, [0, 1], 2.2], ["Taylor Third", "STL", "C", false, [2, 4, 6], 2.4], ["Gale Guard", "CHI", "G", false, [1, 3, 4], 4.4], ["Luca Late", "SJS", "LW", false, [4, 6], 2.7]], { C: 2, LW: 2, RW: 2, D: 4, UTIL: 2, G: 2, BN: 6 }, 4, { "Gale Guard": chance, "Alex Player11": chance, "Alex Player12": chance });
+  await expect(plan.getByRole("button", { name: /^See the plan with more points/ })).toBeVisible();
   for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 800]]) {
     await page.setViewportSize({ width, height });
     await expect.poll(() => plan.locator("table").evaluate(table => { let box = table.parentElement!; while (!(["auto", "scroll"].includes(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight + 1) && box.parentElement) box = box.parentElement;

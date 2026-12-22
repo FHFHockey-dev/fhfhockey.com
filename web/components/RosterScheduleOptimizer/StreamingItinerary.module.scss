@@ -62,6 +62,14 @@
 .against { display: flex; flex-wrap: wrap; gap: 0 v.$space-md; font-size: s.$text-xs; line-height: 16px; }
 .against p > span { color: s.$ink-muted; }
 .against [data-net] b { color: s.$good; }
+// Beside the week a full lineup needs every line, so the higher-points plan (D7) is one chip there, with its sentence under
+// the grid. Phones, which scroll by day, keep the sentence above.
+.belowGrid, .morePoints { display: none; }
+@media (min-width: 1101px) {
+  .aboveGrid { display: none; }
+  .belowGrid { display: block; }
+  .against .morePoints { display: inline-block; min-height: 16px; padding: 0 v.$space-xs-plus; border: 1px solid s.$accent; border-radius: s.$radius-small; background: color-mix(in srgb, #{s.$accent} 12%, transparent); color: s.$accent; font-size: s.$text-micro; font-weight: s.$weight-bold; line-height: 14px; }
+}
 .against em, .partial { color: s.$warn; font-style: normal; }
 .itinerary[data-fixed]:has(.planBar) { gap: v.$space-xxs; margin-top: calc(-1 * #{v.$space-xs-plus}); }
 .warnDay { color: s.$warn; font-weight: s.$weight-bold; }
