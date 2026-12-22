@@ -12,7 +12,7 @@
 -- 15:26Z): job 278 resumed, read back active=true with schedule '15 8 * * 0' and command md5
 -- 2de371e1 unchanged. Derived from the 12-17 read plus this one change (no new full read): 68
 -- active and 16 inactive. Also scheduled
--- outside pg_cron: 32 Vercel crons (web/vercel.json) and 1 GitHub Actions schedule
+-- outside pg_cron: 31 Vercel crons (web/vercel.json; 32 at this read) and 1 GitHub Actions schedule
 -- (.github/workflows/x-twscrape-fallback.yml, 7,22,37,52 * * * *).
 
 -- 2026-11-24 job 466 forge-h10-shadow-nightly (*/15 8-12 UTC, select forge_v2_private.forge_h10_tick_v1('nightly'))
@@ -1070,6 +1070,10 @@ protected routes.
 -- The odds captures are intentionally repeated because ESPN market availability
 -- can change between morning and pregame. Post-start captures still write only
 -- rejected source provenance, not model-eligible market snapshots.
+--
+-- pg_cron owns all four passes. web/vercel.json has no forecast entry: its 11:45 UTC
+-- one repeated h0 and was removed. The route caps every pass at 220 s, under the
+-- 240 s function limit, whatever maxRuntimeMs asks for.
 --
 -- These four prediction snapshots are intentionally separate. The repeated prediction
 -- rows for a given game become the candlestick source: open, low, high, and

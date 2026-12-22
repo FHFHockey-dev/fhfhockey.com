@@ -29,6 +29,9 @@ type RequestWithSupabase = {
   supabase: SupabaseClient<Database>;
 };
 
+// 20 s under the 240 s function limit in vercel.json, so a slow run stops itself and still records its result.
+const MAX_RUNTIME_MS = 220_000;
+
 function readSingleQueryValue(
   value: string | string[] | undefined,
 ): string | null {
@@ -104,7 +107,10 @@ async function handler(req: RequestWithSupabase, res: NextApiResponse) {
     sourceAsOfDate,
     predictionCutoffAt,
     limit: readInteger(req.query.limit),
-    maxRuntimeMs: readInteger(req.query.maxRuntimeMs),
+    maxRuntimeMs: Math.min(
+      readInteger(req.query.maxRuntimeMs) ?? MAX_RUNTIME_MS,
+      MAX_RUNTIME_MS,
+    ),
     allowBaselineBootstrap:
       readSingleQueryValue(req.query.allowBaselineBootstrap) === "true",
     dryRun: readSingleQueryValue(req.query.dryRun) === "true",

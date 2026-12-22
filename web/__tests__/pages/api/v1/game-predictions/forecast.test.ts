@@ -263,6 +263,17 @@ describe("/api/v1/game-predictions/forecast", () => {
   });
 });
 
+describe("forecast time budget", () => {
+  // Vercel stops the function at 240 s, so the pg_cron passes' own 240 s request would leave no time to finish and record the run.
+  it.each([["240000", 220_000], ["220000", 220_000], ["60000", 60_000], [undefined, 220_000]])(
+    "runs a request for %s ms with %s ms", async (maxRuntimeMs, expected) => {
+      generatePregamePredictionsForWindowMock.mockClear();
+      const { req, res } = createMockApiContext({ method: "GET", query: maxRuntimeMs ? { maxRuntimeMs } : {} });
+      await handler(req as never, res as never);
+      expect(generatePregamePredictionsForWindowMock).toHaveBeenCalledWith(expect.objectContaining({ maxRuntimeMs: expected }));
+    });
+});
+
 describe("explicit single-game H0 feature-only canary", () => {
   const gameId = 2026020334;
   const query = { captureGameId: String(gameId), fromOffsetDays: "0", toOffsetDays: "0" };

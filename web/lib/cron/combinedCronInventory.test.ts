@@ -268,8 +268,8 @@ SELECT cron.schedule(
     ).toHaveLength(68);
     expect(
       inventory.jobs.filter((job) => job.provider === "vercel"),
-    ).toHaveLength(32);
-    expect(inventory.jobs).toHaveLength(100);
+    ).toHaveLength(31);
+    expect(inventory.jobs).toHaveLength(99);
     // The reviewed 2026-12-19 cron packet (a3948690965c) added seven live pg_cron jobs:
     // forge-h10-shadow-nightly, forge-served-capture, opponent-skater-allowed-refresh,
     // rankings-daily-publication (559), x-timeline-poll (400), x-timeline-poll-capture
@@ -282,6 +282,16 @@ SELECT cron.schedule(
       inventory.jobs.filter((job) => job.routePath === "/api/v1/db/cron-report"),
     ).toEqual([
       expect.objectContaining({ provider: "vercel", normalizedCronExpression: "0 13 * * *" }),
+    ]);
+    // pg_cron owns every forecast pass. The Vercel 11:45 entry repeated h0 (11:38) and was removed.
+    expect(
+      inventory.jobs.filter((job) => job.routePath === "/api/v1/game-predictions/forecast")
+        .map((job) => [job.provider, job.name, job.normalizedCronExpression]),
+    ).toEqual([
+      ["pg_cron", "game-predictions-forecast-h7", "35 11 * * *"],
+      ["pg_cron", "game-predictions-forecast-h3", "36 11 * * *"],
+      ["pg_cron", "game-predictions-forecast-h1", "37 11 * * *"],
+      ["pg_cron", "game-predictions-forecast-h0", "38 11 * * *"],
     ]);
     expect(inventory.jobs).toContainEqual(
       expect.objectContaining({
