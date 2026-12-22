@@ -79,7 +79,7 @@ describe("parked line-combination webhook", () => {
     expectNoEffects();
   });
 
-  it.each(["pages/api/v1/webhooks/on-new-line-combo.ts", ".env.development"])("leaves no remote browser setting in %s", (file) => {
+  it.each(["pages/api/v1/webhooks/on-new-line-combo.ts", ".env.development", "package.json", "package-lock.json"])("leaves no remote browser setting or library in %s", (file) => {
     expect(readFileSync(file, "utf8")).not.toMatch(/puppeteer|browserless/i);
   });
 
