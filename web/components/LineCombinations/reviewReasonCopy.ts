@@ -27,6 +27,7 @@ const EXACT: Record<string, string> = {
   // Sentences the engine writes into unresolved/conflict lists.
   "Evidence is not eligible for selection": "This report can't be used for the lineup yet.",
   "Late entry evidence requires an explicit correction": "This report came after the lineup was set; only a correction from the source can change it.",
+  "Retrieved after the start; not pregame evidence": "This report reached us after the start time, so it isn't part of the pregame lineup.",
   "Entry revision changed without a verified correction chain; the frozen entry is retained": "The lineup changed without a confirmed correction, so we kept the lineup set at puck drop.",
   "Contradictory applicable reports require review": "Sources disagree on this unit.",
 };

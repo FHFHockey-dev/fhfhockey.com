@@ -56,6 +56,48 @@ describe("entry snapshot reconciliation", () => {
     expect(result.cutoff).toBe(fixtureGame.observedAt);
     expect(result.reason).toContain("first observed live transition");
   });
+  describe("a post that reached us after the start is late (TJ #384)", () => {
+    // Listed for 23:00Z, first seen live at fixtureNow. Every post here was published before the start.
+    const received = (ingestedAt: string, interpretedAt = ingestedAt, id = "late") => { const claim = fixtureClaim(id); return { ...claim, time: { ...claim.time, originalPublishedAt: "2026-10-01T22:58:00Z", effectiveAt: "2026-10-01T22:58:00Z", ingestedAt, interpretedAt } }; };
+    const unknownDrop = { ...fixtureGame, actualStart: null };
+    const waiting = { ...unknownDrop, phase: "pregame" as const };
+
+    it("does not count when the real start is unknown, and keeps both its times", () => {
+      const late = received("2026-10-01T23:03:00Z"), result = entry([late], null, unknownDrop);
+      expect(result.units).toEqual([]);
+      expect(late.time).toMatchObject({ originalPublishedAt: "2026-10-01T22:58:00Z", ingestedAt: "2026-10-01T23:03:00Z" });
+    });
+    it("is late from the listed start itself, not a moment before", () => {
+      expect(entry([received("2026-10-01T23:00:00Z")], null, unknownDrop).units).toEqual([]);
+      expect(entry([received("2026-10-01T22:59:59Z")], null, unknownDrop).units).toHaveLength(1);
+    });
+    it("counts a post retrieved in time but read just after the listed start", () => {
+      expect(entry([received("2026-10-01T22:59:00Z", "2026-10-01T23:02:00Z")], null, unknownDrop).units).toHaveLength(1);
+    });
+    it("does not count before we see the game live either", () => {
+      expect(entry([received("2026-10-01T23:03:00Z")], null, waiting).units).toEqual([]);
+    });
+    it("counts in a delayed game once the real start is known", () => {
+      const late = received("2026-10-01T23:03:00Z");
+      const expected = entry([late], null, waiting);
+      expect(expected.units).toEqual([]);
+      const known = entry([late], expected);
+      expect(known).toMatchObject({ status: "frozen", cutoff: fixtureGame.actualStart });
+      expect(known.units).toHaveLength(1);
+    });
+    it("stays late if the real start arrives after the lineup closed", () => {
+      const late = received("2026-10-01T23:03:00Z"), closed = entry([late], null, unknownDrop);
+      expect(entry([late], closed)).toBe(closed);
+    });
+    it("never changes a lineup already stored with such a post", () => {
+      const late = received("2026-10-01T23:03:00Z");
+      const stored = { ...entry([received("2026-10-01T22:59:00Z", undefined, "late")], null, waiting), evidenceClaims: [late] };
+      stored.units = stored.units.map((unit) => ({ ...unit, claims: [late] }));
+      expect(entry([late], stored, waiting).units[0]!.claims.map((claim) => claim.id)).toEqual(["late"]);
+      const frozen = { ...stored, status: "frozen" as const, cutoff: fixtureNow };
+      expect(entry([late], frozen, unknownDrop)).toBe(frozen);
+    });
+  });
   it("does not infer live state from scheduled time or stale state", () => {
     expect(entry(undefined, null, { ...fixtureGame, phase: "scheduled" }).status).toBe("expected");
     expect(entry(undefined, null, { ...fixtureGame, observedAt: "2026-10-01T23:00:00Z" }).status).toBe("expected");

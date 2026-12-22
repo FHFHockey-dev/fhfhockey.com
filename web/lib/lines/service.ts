@@ -4,7 +4,7 @@ import { easternReportDate, verifiedOriginalTweetUrl } from "lib/sources/project
 import { aliasReaderEditionsEnabled, applySnapshotAliasEditions, readAliasReaderEditions } from "lib/sources/aliasReview/readerEditions";
 import { refreshAliasSwitches } from "lib/sources/aliasReview/flags";
 import { isRelayAccount, RELAY_ONLY_WEIGHT, scrubRelayHandles } from "./authority";
-import { activeLineClaims, captureIdentity, currentSourceReadings, eligibleClaim, evidenceKey, reconcilePP } from "./reconcile";
+import { activeLineClaims, captureIdentity, currentSourceReadings, eligibleClaim, evidenceKey, reconcilePP, retrievedLate } from "./reconcile";
 import { readOfficialPowerPlay } from "./officialPowerPlay";
 import { chooseDefaultGame, observeLineGame, stateAtRead, trustworthyState } from "./gameState";
 import { fetchCarryMemberships, fetchEntryHistory, fetchLineClaims, latestLineDecisions } from "./storage";
@@ -252,7 +252,10 @@ export async function readGameLines(supabase: any, args: { teamId?: number; game
       ppDefaults: pp.map((decision) => ({ ...decision, selection: decision.selection ? { ...decision.selection, claims: decision.selection.claims.map(publicClaim) } : null,
         ...decision.practiceDiffers ? { practiceDiffers: publicPracticeNote(decision.practiceDiffers, claims) } : {} })),
       unresolved: [...unresolved.map((claim) => ({ claimId: claim.id, reasons: claim.reviewReasons.length ? claim.reviewReasons.map(scrubRelayHandles) : ["Evidence is not eligible for selection"] })),
-        ...scoped.filter((claim) => claim.kind === "entry" && entry?.cutoff && (instant(claim.time.interpretedAt) ?? Infinity) > instant(entry.cutoff)!).map((claim) => ({ claimId: claim.id, reasons: ["Late entry evidence requires an explicit correction"] }))],
+        ...scoped.filter((claim) => claim.kind === "entry" && entry?.cutoff && (instant(claim.time.interpretedAt) ?? Infinity) > instant(entry.cutoff)!).map((claim) => ({ claimId: claim.id, reasons: ["Late entry evidence requires an explicit correction"] })),
+        // Published in time or not, it reached us after the start: shown with its times, never in the pregame lineup.
+        ...scoped.filter((claim) => claim.kind === "entry" && eligibleClaim(claim) && retrievedLate(claim, game) && !entry?.units.some((unit) => unit.claims.some((own) => own.id === claim.id))
+          && !(entry?.cutoff && (instant(claim.time.interpretedAt) ?? Infinity) > instant(entry.cutoff)!)).map((claim) => ({ claimId: claim.id, reasons: ["Retrieved after the start; not pregame evidence"] }))],
       conflicts: [...entry?.conflicts ?? [], ...pp.flatMap((decision) => decision.conflict ? [decision.conflict] : [])],
       feed: controls.observations ? buildSourceFeed(teamClaims, game, args.now) : [],
     };

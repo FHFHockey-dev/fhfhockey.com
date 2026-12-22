@@ -187,6 +187,15 @@ function selectUnits(claims: LineClaim[], priority: (claim: LineClaim) => LineCl
   return { units: units.filter((entry) => !doubled.includes(entry)), conflicts };
 }
 
+/**
+ * Retrieved at or after the start, whenever it was published: we cannot show it is pregame (TJ #384).
+ * The listed start stands in only while the real one is unknown, so a delayed game keeps its late posts once the NHL gives the time.
+ */
+export function retrievedLate(claim: LineClaim, game: LineGame): boolean {
+  const start = instant(game.actualStart) ?? instant(game.scheduledStart);
+  return start != null && (instant(claim.time.ingestedAt) ?? Infinity) >= start;
+}
+
 export function reconcileEntry(args: { game: LineGame; teamId: number; claims: LineClaim[]; previous: EntryRevision | null; now: string }): EntryRevision {
   const { game, teamId, previous, now } = args;
   const frozen = previous?.status === "frozen" || previous?.status === "corrected";
@@ -195,7 +204,9 @@ export function reconcileEntry(args: { game: LineGame; teamId: number; claims: L
   const scoped = args.claims.filter((claim) => claim.gameId === game.id && claim.teamId === teamId && sameScheduleIdentity(claim.binding.scheduleIdentity, game.scheduleIdentity));
   const active = activeLineClaims(args.claims.filter((claim) => claim.teamId === teamId && availableAt(claim, cutoff ?? now)))
     .filter((claim) => claim.gameId === game.id && sameScheduleIdentity(claim.binding.scheduleIdentity, game.scheduleIdentity));
-  const candidates = active.filter((claim) => (claim.kind === "entry" || claim.kind === "pp" || claim.kind === "entry_correction" && claim.supersedes.some((id) => scoped.some((target) => target.id === id && mayReplace(claim, target)))) && claim.phase === "pregame"
+  // A post already in the stored lineup stays; the rule decides only what may newly enter.
+  const stored = new Set(previous?.units.flatMap((unit) => unit.claims.map((claim) => claim.id)));
+  const candidates = active.filter((claim) => (stored.has(claim.id) || !retrievedLate(claim, game)) && (claim.kind === "entry" || claim.kind === "pp" || claim.kind === "entry_correction" && claim.supersedes.some((id) => scoped.some((target) => target.id === id && mayReplace(claim, target)))) && claim.phase === "pregame"
     && (claim.time.effectiveUntil == null || (instant(claim.time.effectiveUntil) ?? -Infinity) > (instant(cutoff ?? now) ?? Infinity))
     && (cutoff == null || (claimTime(claim) ?? Infinity) <= instant(cutoff)! && (instant(claim.time.ingestedAt) ?? Infinity) <= instant(cutoff)! && (instant(claim.time.interpretedAt) ?? Infinity) <= instant(cutoff)!));
   let selected = selectUnits(candidates);

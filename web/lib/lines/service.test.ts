@@ -222,6 +222,15 @@ describe("shared game/team response", () => {
     expect(db.writes).toHaveLength(0);
     expect(db.tables.line_entry_revisions).toHaveLength(1);
   });
+  it("lists a post that reached us after the start, with its times, outside the lineup", async () => {
+    const db = serviceDatabase(), late = fixtureClaim("late");
+    late.time = { ...late.time, ingestedAt: "2026-10-01T23:07:00Z", interpretedAt: "2026-10-01T23:07:00Z" };
+    db.tables.line_claim_revisions!.push({ claim_id: late.id, team_id: 14, game_id: fixtureGame.id, interpreted_at: late.time.interpretedAt, payload: late });
+    const team = (await readGameLines(db, { teamId: 14, now: fixtureNow })).teams[0]!;
+    expect(team.unresolved).toContainEqual({ claimId: "late", reasons: ["Retrieved after the start; not pregame evidence"] });
+    expect(team.entry!.units.flatMap((unit) => unit.claims.map((claim) => claim.id))).not.toContain("late");
+    expect(team.history.find((claim) => claim.id === "late")!.time).toMatchObject({ originalPublishedAt: "2026-10-01T22:34:00Z", ingestedAt: "2026-10-01T23:07:00Z" });
+  });
   it("stays expected before LIVE", async () => {
     const db = serviceDatabase(); db.tables.line_entry_revisions = [];
     db.tables.line_game_state_observations![0]!.payload = { ...fixtureGame, phase: "pregame", actualStart: null };
