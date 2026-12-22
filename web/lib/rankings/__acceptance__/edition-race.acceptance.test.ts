@@ -42,6 +42,12 @@ const flipMarkers = (only?: number[]) => {
   const five = completeRankingMarkers(SEASON, NEW, IDS.length);
   db.tables.ranking_publications.push(...(only ? five.filter((_, i) => only.includes(i)) : five));
 };
+// What rollback_ranking_pair does: all five markers go back to "writing". New objects, because
+// the reader may still remember the old ones.
+const withdraw = (date: string) => {
+  db.tables.ranking_publications = db.tables.ranking_publications.map((marker) =>
+    marker.snapshot_date === date ? { ...marker, status: "writing", completed_at: null } : marker);
+};
 const at = (ms: number) => vi.setSystemTime(T0 + ms);
 const otherInstance = () => { clearPlayerMatrixSurfaceCachesForTests(); clearContextualRankingsQueryCachesForTests(); clearEntityMetricRankingReaderCachesForTests(); };
 const BASE = { entity: "skaters", season: String(SEASON), window: "season", strength: "5v5", min_gp: "1", min_toi: "300",
@@ -107,6 +113,58 @@ describe("one Matrix build", () => {
     const m = await matrix(); oneEdition(m, OLD);
     expect([m.rows[0].sort.rank, m.rows[0].metrics.points_per_60.rank]).toEqual([1, 1]);
     hook.before = null; at(59_600); oneEdition(await matrix(), NEW);
+  });
+});
+
+describe("an edition withdrawn during a build", () => {
+  const whole = (body: unknown, edition: string | undefined) => {
+    const dates = new Set([...JSON.stringify(body).matchAll(/"snapshotDate":"([^"]+)"/g)].map((match) => match[1]));
+    expect([...dates]).toEqual([edition]);
+  };
+  const builds: Record<string, () => Promise<{ body: unknown; edition?: string }>> = {
+    "Matrix": async () => { const m = await matrix(); return { body: m, edition: m.meta.editionDate }; },
+    "Matrix that names the edition": async () => { const m = await matrix({ as_of_date: NEW }); return { body: m, edition: m.meta.editionDate }; },
+    "Matrix by a composite, forwards": async () => { const m = await matrix({ sort_metric: "offense_rating", position: "F" }); return { body: m, edition: m.meta.editionDate }; },
+    "last-5 Matrix": async () => { const m = await matrix({ window: "last5" }); return { body: m, edition: m.meta.editionDate }; },
+    "Comparison": async () => { const c = await compare("1,2,12"); return { body: c, edition: c.source?.editionDate }; },
+    "snapshot": async () => { const side = await snapshot(12); return { body: side, edition: side.source?.editionDate }; },
+  };
+  it.each(Object.keys(builds).flatMap((name) => [[name, "holds", 0], [name, "runs out", 31_000]] as const))(
+    "never gives a mixed answer, whichever read it lands before: %s, memory %s", async (name, _memory, jump) => {
+      publish(); const clean = structuredClone(db.tables);
+      const landing = async (at_read: number) => {
+        db.tables = structuredClone(clean); otherInstance(); at(0); let reads = 0;
+        hook.before = () => { if (reads++ === at_read) { withdraw(NEW); at(1000 + jump); } };
+        const built = await builds[name](); hook.before = null; return { ...built, reads };
+      };
+      const { reads } = await landing(Number.MAX_SAFE_INTEGER); expect(reads).toBeGreaterThan(8);
+      const served = new Set<string | undefined>();
+      for (let read = 0; read < reads; read += 1) { const { body, edition } = await landing(read); whole(body, edition); served.add(edition); }
+      expect([...served].sort()).toEqual([OLD, NEW]);
+    });
+  it("rebuilds from fresh markers when this server still remembers the withdrawn edition", async () => {
+    publish(); oneEdition(await matrix(), NEW); withdraw(NEW); at(5_000);
+    oneEdition(await matrix({ page_size: "25" }), OLD);
+  });
+  it("fails when the edition changes again during the rebuild, and remembers neither attempt", async () => {
+    const oldest = "2026-12-19";
+    db.tables.entity_metric_rankings.push(...rowsFor(oldest)); db.tables.skater_composite_ratings.push(...compositesFor(oldest));
+    db.tables.ranking_publications.push(...completeRankingMarkers(SEASON, oldest, IDS.length)); publish();
+    const left = [NEW, OLD]; let builds_started = 0;
+    hook.before = (name) => { if (name.startsWith("rpc:")) { builds_started += 1; const date = left.shift(); if (date) withdraw(date); } };
+    await expect(matrix()).rejects.toThrow("The rankings edition changed while the Matrix was being built.");
+    expect(builds_started).toBe(2); hook.before = null; clearEntityMetricRankingReaderCachesForTests(); oneEdition(await matrix(), oldest);
+  });
+  it("does not retry other failures", async () => {
+    let calls = 0; hook.before = (name) => { if (name.startsWith("rpc:")) { calls += 1; throw new Error("database down"); } };
+    await expect(matrix()).rejects.toThrow("database down"); expect(calls).toBe(1);
+  });
+  it("leaves out last-5 composites from another date, and keeps a never-published metric blank", async () => {
+    db.tables.skater_composite_ratings.push(...compositesFor("2026-12-10").map((row) => ({ ...row, window_type: "last_5", window_size: 5 })));
+    db.tables.ranking_publications.push({ ...completeRankingMarkers(SEASON, "2026-12-10", IDS.length).at(-1)!, window_type: "last_5", window_size: 5 });
+    const five = await matrix({ window: "last5" }); whole(five, OLD); expect(five.rows[0].composite).toBeNull();
+    db.tables.entity_metric_rankings = db.tables.entity_metric_rankings.filter((row) => row.metric_key !== "goals_per_60"); otherInstance();
+    const m = await matrix(); oneEdition(m, OLD); expect(m.rows[0].metrics.goals_per_60.rawValue).toBeNull();
   });
 });
 

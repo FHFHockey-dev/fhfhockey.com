@@ -8,9 +8,14 @@ import { completeRankingMarkers, type FakeDb } from "lib/rankings/__acceptance__
 
 const db = vi.hoisted(() => ({ tables: {}, calls: [] }) as FakeDb);
 const router = vi.hoisted(() => ({ query: {} as Record<string, string>, listeners: new Set<() => void>() }));
-vi.mock("lib/supabase/server", async () => ({
-  default: (await import("lib/rankings/__acceptance__/fakeSupabase")).createFakeSupabase(db),
-}));
+const beforeRead = vi.hoisted(() => ({ run: null as null | ((name: string) => void) }));
+vi.mock("lib/supabase/server", async () => {
+  const real = (await import("lib/rankings/__acceptance__/fakeSupabase")).createFakeSupabase(db);
+  return { default: {
+    from: (table: string) => { beforeRead.run?.(table); return real.from(table); },
+    rpc: (name: string, args: never) => { beforeRead.run?.("rpc:" + name); return real.rpc(name, args); },
+  } };
+});
 vi.mock("hooks/useCurrentSeason", () => ({
   useCurrentSeasonQuery: () => ({ data: { seasonId: 20262027 }, isError: false, isSuccess: true, isFetching: false, refetch: vi.fn() }),
 }));
@@ -53,17 +58,26 @@ const add = (date: string, marked = true) => {
 const freshServer = () => {
   clearPlayerMatrixSurfaceCachesForTests(); clearEntityMetricRankingReaderCachesForTests();
 };
-type Answer = { part: string; url: string; edition?: string };
+// What rollback_ranking_pair does: all five markers of the date go back to "writing".
+const withdraw = (date: string) => {
+  db.tables.ranking_publications = db.tables.ranking_publications.map((marker) =>
+    marker.snapshot_date === date ? { ...marker, status: "writing", completed_at: null } : marker);
+};
+type Answer = { part: string; url: string; edition?: string; dates: string[] };
 let answers: Answer[] = [], beforeAnswer: ((part: string, url: string) => void) | null = null, hold: Record<string, Promise<void>> = {};
 const fetchPage = async (url: string) => {
   const { pathname, searchParams } = new URL(url, "https://fhfh.test");
   const part = pathname.split("/").at(-1)!; const query = Object.fromEntries(searchParams);
   if (!["matrix", "comparison", "snapshot"].includes(part)) return { ok: false, json: async () => ({ error: "not in this test" }) };
   beforeAnswer?.(part, url);
-  const body = part === "matrix" ? await buildPlayerMatrixSurface(parsePlayerMatrixRequest(query))
-    : part === "comparison" ? await buildContextualRankingComparisonSurface(query) : await buildContextualRankingSnapshotSurface(query);
+  let body;
+  try {
+    body = part === "matrix" ? await buildPlayerMatrixSurface(parsePlayerMatrixRequest(query))
+      : part === "comparison" ? await buildContextualRankingComparisonSurface(query) : await buildContextualRankingSnapshotSurface(query);
+  } catch { return { ok: false, json: async () => ({ success: false, message: `Failed to build the ${part}.`, error: "CONTEXTUAL_RANKINGS_UNAVAILABLE" }) }; }
   await hold[part];
-  answers.push({ part, url, edition: "meta" in body ? body.meta.editionDate : body.source?.editionDate });
+  answers.push({ part, url, edition: "meta" in body ? body.meta.editionDate : body.source?.editionDate,
+    dates: [...new Set([...JSON.stringify(body).matchAll(/"snapshotDate":"([^"]+)"/g)].map((match) => match[1]))] });
   return { ok: true, json: async () => structuredClone(body) };
 };
 const settle = () => act(async () => { for (let i = 0; i < 12; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); });
@@ -86,7 +100,7 @@ const notice = () => screen.queryByText(/New rankings are available/);
 beforeEach(() => {
   vi.useFakeTimers({ now: T0, toFake: ["Date"] });
   vi.stubGlobal("fetch", vi.fn(fetchPage));
-  db.calls = []; answers = []; beforeAnswer = null; hold = {};
+  db.calls = []; answers = []; beforeAnswer = null; hold = {}; beforeRead.run = null;
   db.tables = { entity_metric_rankings: [], skater_composite_ratings: [], ranking_publications: [], rolling_player_game_metrics: [],
     rolling_player_metric_support_payloads: [], games: [], teams: [{ id: 22, abbreviation: "EDM", name: "Edmonton Oilers" }],
     players: IDS.map((id) => ({ id, fullName: `Skater ${id}`, position: "C", team_id: 22, image_url: null })) };
@@ -156,6 +170,51 @@ describe("a tab left open past a publication", () => {
     await go({ page: "2" }); await settle();
     shows(OLD); expect(names()[0]).toBe(11);
     expect(screen.getByText("The Dec 21, 2026 rankings are no longer available, so the whole page was reloaded.")).toBeTruthy();
+  });
+});
+
+describe("an edition withdrawn while the server builds an answer", () => {
+  const setUp = () => { cleanup(); answers = []; db.tables.entity_metric_rankings = []; db.tables.skater_composite_ratings = [];
+    db.tables.ranking_publications = []; add(OLD); add(NEW); freshServer(); vi.setSystemTime(T0); };
+  // Every answer holds one edition, and the visible parts are all the same one.
+  const isWhole = () => {
+    expect(answers.every((answer) => answer.dates.length === 1 && answer.dates[0] === answer.edition)).toBe(true);
+    const date = newestAnswer("matrix")!.edition!; shows(date); return date;
+  };
+  it("shows one whole edition wherever it lands in the first load", async () => {
+    const landing = async (at_read: number) => {
+      setUp(); router.query = { season: String(SEASON), selected_player: "1", density: "detailed" }; let reads = 0;
+      beforeRead.run = () => { if (reads++ === at_read) { withdraw(NEW); vi.setSystemTime(T0 + 31_000); } };
+      await open(); await settle(); beforeRead.run = null; return reads;
+    };
+    const reads = await landing(Number.MAX_SAFE_INTEGER); expect(isWhole()).toBe(NEW); expect(reads).toBeGreaterThan(20);
+    const shown = new Set<string>();
+    // Every read passes too; the single-build test covers each one, so this takes every fifth.
+    for (let read = 0; read < reads; read += 5) {
+      await landing(read); const date = isWhole(); shown.add(date);
+      expect(names()[0]).toBe(date === NEW ? 24 : 1);
+    }
+    expect([...shown].sort()).toEqual([OLD, NEW]);
+  }, 60_000);
+  it("moves an open page whole, with the notice, when it lands during page 2", async () => {
+    setUp(); await open(); shows(NEW); vi.setSystemTime(T0 + 60_000); freshServer();
+    beforeRead.run = (name) => { if (name.startsWith("rpc:")) withdraw(NEW); };
+    await go({ page: "2" }); await settle(); expect(isWhole()).toBe(OLD); expect(names()[0]).toBe(11);
+    expect(screen.getByText("The Dec 21, 2026 rankings are no longer available, so the whole page was reloaded.")).toBeTruthy();
+  });
+  it("shows an error and no rankings when the edition changes twice, then recovers whole on Retry", async () => {
+    setUp(); add("2026-12-19"); await open(); shows(NEW); vi.setSystemTime(T0 + 60_000); freshServer(); answers = [];
+    const left = [NEW, OLD]; // each attempt finds its edition gone
+    beforeRead.run = (name) => { const date = name.startsWith("rpc:") ? left.shift() : undefined; if (date) withdraw(date); };
+    await go({ page: "2" });
+    expect(left).toEqual([]); expect(screen.getAllByText("Failed to build the matrix.").length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole("button", { name: /^Select Skater / })).toHaveLength(0); expect(answers).toEqual([]);
+    expect(document.body.textContent).not.toMatch(/Dec (19|20), 2026/); // nothing from a later edition beside what is left
+    freshServer(); fireEvent.click(screen.getByRole("button", { name: "Retry Rankings" })); await settle(); await settle();
+    expect(names()).toHaveLength(10);
+    for (const part of ["matrix", "snapshot", "comparison"]) expect(newestAnswer(part)!.dates).toEqual(["2026-12-19"]);
+    expect(screen.getByText("Dataset snapshot").parentElement!.textContent).toContain("Dec 19, 2026");
+    expect(screen.getByText(/rankings are no longer available, so the whole page was reloaded/)).toBeTruthy();
   });
 });
 

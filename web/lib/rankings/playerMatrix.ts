@@ -15,7 +15,11 @@ import {
   type MatrixMetricColumnDefinition,
   type MatrixMetricGroup,
 } from "./matrixMetricRegistry";
-import { buildEntityMetricRankingSurfaces, fetchNewestRankingEditionDate } from "./entityMetricRankingReader";
+import {
+  buildEntityMetricRankingSurfaces,
+  fetchNewestRankingEditionDate,
+  forgetRankingPublications,
+} from "./entityMetricRankingReader";
 import { latestRankingPublicationCutoff } from "./publicationDispatchLedger";
 import { RANKING_PUBLICATIONS_TABLE } from "./rankingPublications";
 import { buildContextualRankingsSurfaces } from "./rankingQueries";
@@ -1042,7 +1046,29 @@ function sampleConfidenceMatches(
   return confidence === "high" || confidence === "medium";
 }
 
+class MixedRankingEditionError extends Error {
+  constructor() {
+    super("The rankings edition changed while the Matrix was being built.");
+    this.name = "MixedRankingEditionError";
+  }
+}
+
+// An edition can be withdrawn during a build. Start again from the original
+// request with fresh markers, once; a second change is an error, never a mix.
 export async function buildPlayerMatrixSurface(
+  request: PlayerMatrixRequest,
+  comparisonPlayerIds?: ReadonlySet<number>,
+): Promise<PlayerMatrixResponse> {
+  try {
+    return await buildPlayerMatrixOnce(request, comparisonPlayerIds);
+  } catch (error) {
+    if (!(error instanceof MixedRankingEditionError)) throw error;
+    forgetRankingPublications();
+    return buildPlayerMatrixOnce(request, comparisonPlayerIds);
+  }
+}
+
+async function buildPlayerMatrixOnce(
   originalRequest: PlayerMatrixRequest,
   comparisonPlayerIds?: ReadonlySet<number>,
 ): Promise<PlayerMatrixResponse> {
@@ -1161,12 +1187,22 @@ export async function buildPlayerMatrixSurface(
       isCompositeMetricKey(column.metricKey) &&
       !metricUnavailableReason({ column, request }),
   );
+  const readComposites = async (playerIds: number[]) => {
+    const composites = await fetchCompositeRatingsByPlayerId({
+      request,
+      snapshotDate: sortSurface.meta.snapshotDate,
+      playerIds,
+    });
+    if (!editionDate || playerIds.length === 0 || composites.snapshotDate === editionDate) {
+      return composites;
+    }
+    // An edition always has season composites. Last-N ones are not part of it,
+    // so an older set is left out instead of shown under this edition's date.
+    if (request.window === "season") throw new MixedRankingEditionError();
+    return { snapshotDate: null, rowsByPlayerId: new Map<number, CompositeRatingRow>() };
+  };
   const cohortComposites = sortUsesComposite || anyCompositeColumn
-    ? await fetchCompositeRatingsByPlayerId({
-        request,
-        snapshotDate: sortSurface.meta.snapshotDate,
-        playerIds: cohortRows.map((row) => row.entity.id),
-      })
+    ? await readComposites(cohortRows.map((row) => row.entity.id))
     : null;
   const compositeSortRowsByPlayerId = cohortComposites?.rowsByPlayerId ?? new Map<number, CompositeRatingRow>();
   if (sortUsesComposite) {
@@ -1302,6 +1338,16 @@ export async function buildPlayerMatrixSurface(
     overallSurfacesPromise,
     deploymentSurfacesPromise,
   ]);
+  // The order, the cells and both rank scopes must come from one edition. A
+  // metric that has never been published has no date and no values to mix.
+  for (const surfaces of [currentSurfacesByMetric, overallSurfacesByMetric, deploymentSurfacesByMetric]) {
+    for (const [metricKey, { meta }] of surfaces) {
+      const blank = meta.snapshotDate == null && metricKey !== baseSortMetric;
+      if (rankingSource === "entity_metric_rankings" && !blank && meta.editionDate !== editionDate) {
+        throw new MixedRankingEditionError();
+      }
+    }
+  }
   const compositeRowsByPlayerId = cohortComposites
     ? new Map(
         pageRows.flatMap((row) => {
@@ -1309,11 +1355,7 @@ export async function buildPlayerMatrixSurface(
           return composite ? [[row.entity.id, composite] as const] : [];
         }),
       )
-    : (await fetchCompositeRatingsByPlayerId({
-        request,
-        snapshotDate: sortSurface.meta.snapshotDate,
-        playerIds: pagePlayerIds,
-      })).rowsByPlayerId;
+    : (await readComposites(pagePlayerIds)).rowsByPlayerId;
   const allStrengthsToiByPlayerId = await fetchAllStrengthsToiByPlayerId({
     request,
     snapshotDate: sortSurface.meta.snapshotDate,

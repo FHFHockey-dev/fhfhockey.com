@@ -80,6 +80,12 @@ export function clearEntityMetricRankingReaderCachesForTests() {
   publicationMarkerCache.clear();
 }
 
+/** Makes the next read ask the database which publications are complete. */
+export function forgetRankingPublications() {
+  pairedCutoffCache.clear();
+  publicationMarkerCache.clear();
+}
+
 function finiteNumber(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   return value;
