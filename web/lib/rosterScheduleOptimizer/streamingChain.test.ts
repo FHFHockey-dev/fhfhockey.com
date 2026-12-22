@@ -894,3 +894,62 @@ describe("repeated players in a plan", () => {
     expect(checkPlanSteps(unknown, go, evaluatePlan(unknown, go, "agp", []), swapped)).toMatchObject({ usable: true, netPoints: null });
   });
 });
+
+/** RSO slice 3 (TJ #309, 2026-12-21): a plan that needs the same player twice, a player who can't be dropped again, or a
+ * drop who is locked today no longer ends the search; the best legal plan inside the same limits is still found. */
+describe("a failed path never ends the search", () => {
+  const core: Spec = { id: "core", team: "COR", days: [0, 2, 4], perGame: 2, rostered: true };
+  const onDays = (mask: number) => [0, 2, 4].filter((_, index) => mask & 1 << index);
+  const run = (snapshot: PlanningSnapshot, objective: "agp" | "outcome") => planRoster(snapshot, { ...intent(), protectedPlayerIds: ["core"], objective }).streaming!;
+  // The Dec 19 audit's 38 misses, all with three adds left: Mon/Wed/Fri masks for drop, a and b, then the best plan's
+  // net games and points from the audit's exhaustive reference.
+  it.each([["agp",0,2,5,2,6],["outcome",0,2,5,2,6],["agp",0,3,5,3,5],["outcome",0,3,5,2,6],["agp",0,5,2,2,4],["outcome",0,5,2,2,4],["agp",0,6,5,3,5],["outcome",0,6,5,2,6],
+    ["agp",0,7,2,3,3],["outcome",0,7,2,2,4],["agp",0,7,5,3,5],["outcome",0,7,5,2,6],["agp",2,2,5,1,3],["outcome",2,2,5,1,3],["agp",2,3,5,2,1],["outcome",2,3,5,1,3],
+    ["agp",2,5,2,1,1],["outcome",2,5,2,1,1],["agp",2,6,5,2,1],["outcome",2,6,5,1,3],["agp",2,7,2,2,-1],["outcome",2,7,2,1,1],["agp",2,7,5,2,1],["outcome",2,7,5,1,3],
+    ["agp",4,2,5,1,2],["outcome",4,2,5,1,2],["agp",4,3,5,2,1],["outcome",4,3,5,1,2],["agp",4,5,2,1,0],["agp",4,6,5,2,1],["outcome",4,6,5,1,2],["agp",4,7,2,2,-1],
+    ["agp",4,7,5,2,1],["outcome",4,7,5,1,2],["agp",6,3,5,1,-3],["agp",6,6,5,1,-3],["agp",6,7,2,1,-5],["agp",6,7,5,1,-3]] as const)(
+    "finds the best plan the audit's reference found (%s, drop %i, a %i, b %i)", (objective, drop, a, b, games, points) => {
+    const [chain] = run(week([core, { id: "drop", team: "DRP", days: onDays(drop), perGame: 4, rostered: true }, { id: "a", team: "AAA", days: onDays(a), perGame: 1 }, { id: "b", team: "BBB", days: onDays(b), perGame: 3 }],
+      { remaining: 3, slots: { C: 2, BN: 0 } }), objective).chains;
+    expect([chain.netGames, chain.netPoints]).toEqual([games, points]);
+    expect(chain.evaluation).toMatchObject({ legal: true, budgetVerified: true });
+    const added = chain.steps.map(step => step.playerId);
+    expect(new Set(added).size).toBe(added.length);
+  });
+
+  const all: Spec = { ...core, days: [0, 1, 2], perGame: 1 }, idle: Spec = { id: "drop", team: "DRP", days: [], perGame: 0, rostered: true };
+  it("holds a streamer who can't be dropped instead of planning to drop him", () => {
+    const snapshot = week([all, idle, { id: "a", team: "AAA", days: [0], perGame: 3 }, { id: "b", team: "BBB", days: [1], perGame: 2 }], { remaining: 2, slots: { C: 2, BN: 0 } });
+    snapshot.players.find(player => player.id === "a")!.canDrop = false;
+    for (const [objective, first] of [["outcome", "a"], ["agp", "a"]] as const) {
+      const plan = run(snapshot, objective);
+      expect(plan.chains[0].steps.map(step => step.playerId)).toEqual([first]);
+      expect(plan.limitations.filter(text => text.includes("failed rule checks"))).toEqual([]);
+    }
+  });
+  it("starts the day after a lock on the drop ends", () => {
+    const snapshot = week([all, idle, { id: "a", team: "AAA", days: [0, 1, 2], perGame: 2 }], { remaining: 1, slots: { C: 2, BN: 0 } });
+    snapshot.lockedAssignments = [{ date: WEEK[0], playerId: "drop", slotId: null, source: "provider" }];
+    const [chain] = run(snapshot, "outcome").chains;
+    expect(chain).toMatchObject({ netGames: 2, netPoints: 4 });
+    expect(chain.legs[0].startDate).toBe(WEEK[1]);
+  });
+  it("at 12:30 a.m. New York time, plans a legal move for 3:00 a.m. around a player still locked from last night", () => {
+    // Monday's games are over by the clock but Monday's lineup lock holds until RSO's day turns.
+    const snapshot = week([all, { ...idle, days: [0] }, { id: "a", team: "AAA", days: [1, 2], perGame: 2 }], { asOf: "2026-10-27T04:30:00Z", remaining: 1, slots: { C: 2, BN: 0 } });
+    snapshot.lockedAssignments = [{ date: WEEK[0], playerId: "core", slotId: "C#1", source: "provider" }, { date: WEEK[0], playerId: "drop", slotId: "C#2", source: "provider" }];
+    const go = { ...intent(), protectedPlayerIds: ["core"], objective: "outcome" as const }, result = planRoster(snapshot, go), [chain] = result.streaming!.chains;
+    expect(result.baseline.legal).toBe(true);
+    expect(chain).toMatchObject({ netGames: 2, netPoints: 4, evaluation: { legal: true, budgetVerified: true } });
+    expect(chain.legs[0]).toMatchObject({ playerId: "a", dropPlayerId: "drop", startDate: WEEK[1] });
+    expect(chain.steps[0].effectiveAt).toBe("2026-10-27T07:00:00.000Z");
+    expect(checkPlanSteps(snapshot, go, result.baseline, chain.steps)).toMatchObject({ usable: true, netGames: 2, netPoints: 4 });
+    // The same move a minute earlier would drop a locked player.
+    const early = { ...chain.steps[0], at: "2026-10-27T06:59:00.000Z", effectiveAt: "2026-10-27T06:59:00.000Z" };
+    expect(checkPlanSteps(snapshot, go, result.baseline, [early])).toMatchObject({ usable: false, reason: "Drop conflicts with locked assignment for drop." });
+  });
+  it("still holds when no legal path beats the roster", () => {
+    const plan = run(week([all, { ...idle, days: [0, 1, 2], perGame: 5 }, { id: "a", team: "AAA", days: [0, 2], perGame: 2 }, { id: "b", team: "BBB", days: [1], perGame: 3 }], { remaining: 3, slots: { C: 2, BN: 0 } }), "outcome");
+    expect(plan.chains).toEqual([]);
+  });
+});

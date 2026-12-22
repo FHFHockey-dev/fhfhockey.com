@@ -1,4 +1,4 @@
-import { localDate, planningDay, planningDayStart, undatedGameCutoff, zonedMidnight } from "./planningDates";
+import { localDate, planningDay, planningDayEnd, planningDayStart, undatedGameCutoff, zonedMidnight } from "./planningDates";
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
 import { expandActiveSlots } from "./slots";
 import { acquisitionEffectiveAt } from "./planningTimeline";
@@ -49,6 +49,8 @@ type Value = { games: number; points: number; known: boolean; adds: number; star
 type Candidate = StreamingOption & { player: PlanningPlayer; playDays: number[]; score: number | null; starts: number };
 type Window = { start: number; end: number; ranked: Candidate[] };
 type SpotPlan = { start: number; /** Null: the spot takes an open roster place. */ drop: PlanningPlayer | null; windows: Window[]; chosen: Candidate[]; value: Value };
+/** A player kept out of legs that start in part of the range (date indexes). */
+type RuledOut = { playerId: string; from: number; until: number };
 type Context = { removedFrom: Map<string, number>; extras: Elig[][] };
 
 const time = (value: string) => Date.parse(value);
@@ -61,6 +63,8 @@ const RESERVES = new Set(["IR", "IR+", "NA"]);
  * search's window × candidate work stays under EXTRA_WORK (a week fits every drop; a season-long range stops at the
  * guaranteed ones) and before the deadline. Two-spot pairs come from the PAIR_DROPS best single-spot drops. */
 const OPTION_COUNT = 5, RANKED_COUNT = 12, GUARANTEED_DROPS = 3, PAIR_DROPS = 4, EXTRA_WORK = 2_000_000, ALTERNATIVE_DROPS = 3;
+/** Paths tried per spot when the best one needs the same player twice; each reuses the spot's windows. */
+const REPEAT_SEARCHES = 12;
 const ZERO: Value = { games: 0, points: 0, known: true, adds: 0, starts: 0 };
 /** More games, then points (points first when `pointsFirst`), then fewer adds; with a goalie-start `need`, expected starts
  * up to it come first. */
@@ -210,6 +214,12 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     return forecast?.confirmedStart ? 1 : forecast?.startProbability ?? 0;
   };
 
+  // The evaluator's own drop rules, so no path is proposed that must fail: who may be dropped once added, and until when
+  // a provider lock holds a rostered player.
+  const droppable = (player: PlanningPlayer) => player.canDrop === true && !intent.protectedPlayerIds.includes(player.id);
+  const lockedUntil = (player: PlanningPlayer) => Math.max(-Infinity, ...snapshot.lockedAssignments.filter(lock => lock.playerId === player.id)
+    .map(lock => time(planningDayEnd(lock.date))));
+  const deadline = inputs.deadline ?? Infinity;
   let work = 0;
   /** Best chain for one spot that starts by dropping `drop` (nobody when null: an open roster place), on top of
    * `context` (another spot's streamers). With a goalie `goal`, each window also offers its best goalie by expected starts, and starts up to `goal` outrank games. */
@@ -261,56 +271,86 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     }
     // Tables a leg can come from: the games ranking and, with a goalie goal, the expected-starts ranking.
     const tables = goal > 0 ? [windows, goalieWindows] : [windows];
-    const legValue = (window: Window | undefined): Value | null => {
-      const best = window?.ranked[0];
-      return best ? { games: best.games, points: best.score ?? 0, known: best.score !== null, adds: 1, starts: best.starts } : null;
+    const valueOf = (option: Candidate): Value => ({ games: option.games, points: option.score ?? 0, known: option.score !== null, adds: 1, starts: option.starts });
+    /** A window's best option: only a player who may be dropped again unless he is held to the end, and never one a
+     * retry has ruled out of legs starting in that part of the range. */
+    const optionFor = (window: Window | undefined, ruledOut: RuledOut[]) => window?.ranked.find(option => (window.end === n || droppable(option.player))
+      && !ruledOut.some(rule => rule.playerId === option.playerId && rule.from <= window.start && window.start < rule.until));
+    type Path = { start: number; value: Value; legs: Window[]; kinds: number[] };
+    const positive = (value: Value) => value.games > 0 || goal > 0 && value.starts > 1e-9 || pointsFirst && value.known && value.points > 1e-9;
+    /** The best path of legs, each valued by its window's best option on its own. */
+    const solve = (ruledOut: RuledOut[]): Path | null => {
+      // best[start][used]: the most from a leg effective on dates[start] onward, `used` adds already spent.
+      const best: Array<Array<{ value: Value; end: number; table: number } | null>> = Array.from({ length: n + 1 }, () => new Array(adds).fill(null));
+      for (let start = n - 1; start >= 0; start--) if (timing[start]) for (let end = start + 1; end <= n; end++) for (const [table, windowsFor] of tables.entries()) {
+        const option = optionFor(windowsFor[start][end], ruledOut);
+        if (!option) continue;
+        for (let spent = 0; spent < adds; spent++) {
+          // The last streamer is held to the end; any other is dropped by the next leg, effective the day his window ends.
+          const rest = end === n ? ZERO : spent + 1 < adds && timing[end] ? best[end][spent + 1]?.value ?? null : null;
+          if (!rest) continue;
+          const total = plus(valueOf(option), rest);
+          if (!best[start][spent] || better(total, best[start][spent]!.value, goal, pointsFirst)) best[start][spent] = { value: total, end, table };
+        }
+      }
+      let chosen: { start: number; value: Value } | null = null;
+      for (let start = 0; start < n; start++) {
+        const entry = best[start][0];
+        if (!entry || drop && time(timing[start]!.effectiveAt) < lockedUntil(drop)) continue;
+        const lost = lossGames.slice(start).reduce((sum, value) => sum + value, 0);
+        const lostPoints = lossPoints.slice(start);
+        const value: Value = { games: entry.value.games - lost, adds: entry.value.adds, known: entry.value.known && lostPoints.every(item => item !== null),
+          points: entry.value.points - lostPoints.reduce<number>((sum, item) => sum + (item ?? 0), 0),
+          starts: entry.value.starts - lossStarts.slice(start).reduce((sum, item) => sum + item, 0) };
+        if (!chosen || better(value, chosen.value, goal, pointsFirst)) chosen = { start, value };
+      }
+      if (!chosen || !positive(chosen.value)) return null;
+      const legs: Window[] = [], kinds: number[] = [];
+      for (let start = chosen.start, spent = 0; start < n; spent++) {
+        const entry = best[start][spent]!;
+        legs.push(tables[entry.table][start][entry.end]);
+        kinds.push(entry.table);
+        start = entry.end;
+      }
+      return { ...chosen, legs, kinds };
     };
-    // best[start][used]: the most from a leg effective on dates[start] onward, `used` adds already spent.
-    const best: Array<Array<{ value: Value; end: number; table: number } | null>> = Array.from({ length: n + 1 }, () => new Array(adds).fill(null));
-    for (let start = n - 1; start >= 0; start--) if (timing[start]) for (let spent = 0; spent < adds; spent++) {
-      for (let end = start + 1; end <= n; end++) for (const [table, windowsFor] of tables.entries()) {
-        const leg = legValue(windowsFor[start][end]);
-        // The last streamer is held to the end; any other is dropped by the next leg, effective the day his window ends.
-        const rest = end === n ? ZERO : spent + 1 < adds && timing[end] ? best[end][spent + 1]?.value ?? null : null;
-        if (!leg || !rest) continue;
-        const total = plus(leg, rest);
-        if (!best[start][spent] || better(total, best[start][spent]!.value, goal, pointsFirst)) best[start][spent] = { value: total, end, table };
+    // A path may want one player for two legs, which is never legal. Any legal plan leaves him out before the second of
+    // those legs or from it on, so both halves are searched (fewer adds included) and the best plan with no repeat wins.
+    // A path's own value caps every plan under it, so a half that can't beat the best plan found is skipped.
+    let found: (Path & { picks: Candidate[] }) | null = null;
+    const open: RuledOut[][] = [[]];
+    for (let solved = 0; open.length && solved < REPEAT_SEARCHES && (!solved || Date.now() < deadline); solved++) {
+      const ruledOut = open.shift()!, path = solve(ruledOut);
+      if (!path || found && !better(path.value, found.value, goal, pointsFirst)) continue;
+      const wanted = path.legs.map(window => optionFor(window, ruledOut)!), taken = new Set<string>();
+      const again = wanted.findIndex((option, index) => wanted.findIndex(other => other.playerId === option.playerId) < index);
+      // Next-ranked stand-ins keep the path usable; it is then valued by who actually plays.
+      const picks = again < 0 ? wanted : path.legs.map(window => {
+        const pick = window.ranked.find(option => !taken.has(option.playerId) && (window.end === n || droppable(option.player)));
+        if (pick) taken.add(pick.playerId);
+        return pick;
+      });
+      if (picks.every((pick): pick is Candidate => !!pick)) {
+        const change = (key: "games" | "points" | "starts") => picks.reduce((sum, pick, index) => sum + valueOf(pick)[key] - valueOf(wanted[index])[key], 0);
+        const value = again < 0 ? path.value : { ...path.value, games: path.value.games + change("games"), points: path.value.points + change("points"),
+          starts: path.value.starts + change("starts"), known: path.value.known && picks.every(pick => pick.score !== null) };
+        if (positive(value) && (!found || better(value, found.value, goal, pointsFirst))) found = { ...path, value, picks };
+      }
+      if (again >= 0) {
+        const playerId = wanted[again].playerId, split = path.legs[again].start;
+        open.push([...ruledOut, { playerId, from: 0, until: split }], [...ruledOut, { playerId, from: split, until: n }]);
       }
     }
-    let chosen: { start: number; value: Value } | null = null;
-    for (let start = 0; start < n; start++) {
-      const entry = best[start][0];
-      if (!entry) continue;
-      const lost = lossGames.slice(start).reduce((sum, value) => sum + value, 0);
-      const lostPoints = lossPoints.slice(start);
-      const value: Value = { games: entry.value.games - lost, adds: entry.value.adds, known: entry.value.known && lostPoints.every(item => item !== null),
-        points: entry.value.points - lostPoints.reduce<number>((sum, item) => sum + (item ?? 0), 0),
-        starts: entry.value.starts - lossStarts.slice(start).reduce((sum, item) => sum + item, 0) };
-      if (!chosen || better(value, chosen.value, goal, pointsFirst)) chosen = { start, value };
-    }
-    if (!chosen || chosen.value.games <= 0 && !(goal > 0 && chosen.value.starts > 1e-9) && !(pointsFirst && chosen.value.known && chosen.value.points > 1e-9)) return null;
-    const legs: Window[] = [], kinds: number[] = [];
-    for (let start = chosen.start, spent = 0; start < n; spent++) {
-      const entry = best[start][spent]!;
-      legs.push(tables[entry.table][start][entry.end]);
-      kinds.push(entry.table);
-      start = entry.end;
-    }
-    const taken = new Set<string>();
-    const picks = legs.map(window => {
-      const pick = window.ranked.find(option => !taken.has(option.playerId)) ?? null;
-      if (pick) taken.add(pick.playerId);
-      return pick;
-    });
-    if (picks.some(pick => !pick)) return null;
+    if (!found) return null;
+    const { legs, kinds, picks } = found;
     // Claim each streamer for his first game, not earlier: the player he replaces stays on the roster until then.
-    for (const [index, pick] of (picks as Candidate[]).entries()) {
+    for (const [index, pick] of picks.entries()) {
       const first = Math.min(...pick.playDays), window = legs[index];
       if (first <= window.start || !timing[first] || !tables[kinds[index]][first][window.end]) continue;
       legs[index] = tables[kinds[index]][first][window.end];
       if (index) legs[index - 1] = tables[kinds[index - 1]][legs[index - 1].start][first];
     }
-    return { start: legs[0].start, drop, windows: legs, chosen: picks as Candidate[], value: chosen.value };
+    return { start: legs[0].start, drop, windows: legs, chosen: picks, value: found.value };
   };
   const contextWith = (base: Context, spot: SpotPlan): Context => ({
     removedFrom: spot.drop ? new Map([...base.removedFrom, [spot.drop.id, spot.start]]) : base.removedFrom,
@@ -404,13 +444,18 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
       const key = spots.map(spot => `${spot.drop?.id ?? OPEN_SPOT}:${spot.windows.map(window => window.start)}:${spot.chosen.map(option => option.playerId)}`).join("/");
       if (seen.has(key)) return [];
       seen.add(key);
-      const chain = certify(spots);
+      let chain = certify(spots);
+      // One path failing a rule check is not "no plan": the same spot is tried again with fewer adds, unless the roster
+      // itself fails, which no plan can fix.
+      for (let adds = spots[0].windows.length - 1; !chain && baseline.legal && spots.length === 1 && adds > 0 && Date.now() < deadline; adds--) {
+        const shorter = goals.flatMap(goal => runSpot(empty, spots[0].drop, adds, new Set(), goal) ?? [])[0];
+        if (shorter) chain = certify([shorter]);
+      }
       return chain && (chain.netGames > 0 || need > 0 && meets(chain) || pointsFirst && (pointsOf(chain) ?? 0) > 1e-9) ? [chain] : [];
     });
   };
   const top = (chains: StreamingChain[], order: typeof objectiveBetter) => chains.reduce<StreamingChain | null>((result, chain) => !result || order(chain, result) ? chain : result, null);
   const goals = need > 0 ? [0, need] : [0];
-  const deadline = inputs.deadline ?? Infinity;
   const extraAllowed = () => work <= EXTRA_WORK && Date.now() < deadline;
   let skipped = 0;
   const singles: Array<{ drop: PlanningPlayer | null; spots: SpotPlan[] }> = [];
