@@ -63,10 +63,14 @@ test('goalie cells preserve structure with approved minimum geometry and restore
     for (const mode of ['7-Day', '10-Day']) {
       await page.goto('/?teams=32');
       await (width < 480 ? page.getByRole('radio', { name: mode === '7-Day' ? '7 days' : '10 days', exact: true }) : page.getByRole('button', { name: mode, exact: true })).click();
+      // The switch renders in a transition; measure only once the grid has the chosen number of days.
+      await expect.poll(async () => /12/.test((await shape()).headers.join(' '))).toBe(mode === '10-Day'); // Oct 12 is day 8
       await expect(page.locator('tbody tr').first()).toBeVisible();
       const baseline = await shape();
       await page.goto('/?teams=32&view=goalies&goalie-extremes');
       await (width < 480 ? page.getByRole('radio', { name: mode === '7-Day' ? '7 days' : '10 days', exact: true }) : page.getByRole('button', { name: mode, exact: true })).click();
+      // The switch renders in a transition; measure only once the grid has the chosen number of days.
+      await expect.poll(async () => /12/.test((await shape()).headers.join(' '))).toBe(mode === '10-Day'); // Oct 12 is day 8
       await expect(page.locator('tbody tr').first()).toBeVisible();
       await expect(page.locator('td [data-goalie-id="847001"]').first()).toContainText('Start 100%');
       const metrics = await page.locator('td [data-goalie-cell]').evaluateAll(nodes => nodes.map(n => {
