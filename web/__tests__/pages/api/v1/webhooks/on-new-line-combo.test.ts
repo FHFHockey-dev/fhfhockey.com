@@ -1,8 +1,8 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  connect: vi.fn(),
   upload: vi.fn(),
   storageFrom: vi.fn(),
   from: vi.fn(),
@@ -10,7 +10,6 @@ const mocks = vi.hoisted(() => ({
   createClientWithToken: vi.fn()
 }));
 
-vi.mock("puppeteer-core", () => ({ default: { connect: mocks.connect } }));
 vi.mock("lib/supabase/server", () => ({
   default: { storage: { from: mocks.storageFrom }, from: mocks.from }
 }));
@@ -48,12 +47,7 @@ describe("parked line-combination webhook", () => {
     vi.restoreAllMocks();
   });
 
-  it.each([
-    undefined,
-    "ws://browserless.invalid:3000/?token=fixture_token",
-    "wss://fixture_user:fixture_password@browserless.invalid/?token=fixture_token"
-  ])("acknowledges a parked event without effects for endpoint %s", async (endpoint) => {
-    vi.stubEnv("PUPPETEER_ENDPOINT", endpoint);
+  it("acknowledges an event without effects", async () => {
     const res = response();
     await handler({
       headers: { authorization: "Bearer fixture_cron" },
@@ -83,6 +77,10 @@ describe("parked line-combination webhook", () => {
       reason: "line_combo_webhook_parked"
     });
     expectNoEffects();
+  });
+
+  it.each(["pages/api/v1/webhooks/on-new-line-combo.ts", ".env.development"])("leaves no remote browser setting in %s", (file) => {
+    expect(readFileSync(file, "utf8")).not.toMatch(/puppeteer|browserless/i);
   });
 
   it("preserves authentication before acknowledging a parked event", async () => {

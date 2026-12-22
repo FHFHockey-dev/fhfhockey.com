@@ -52,7 +52,6 @@ errors report variable names without values.
 ## Browser E2E tests
 
 Playwright is the repo-standard browser E2E runner for full-browser coverage.
-It is separate from the existing `puppeteer-core` browserless/webhook runtime.
 
 Install the Playwright-managed Chromium browser once, then run the rankings
 smoke:
