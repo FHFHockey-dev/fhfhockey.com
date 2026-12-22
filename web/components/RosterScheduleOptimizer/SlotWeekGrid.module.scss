@@ -161,3 +161,14 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 :is(.cellButton, .cellBody) > .nameLine { gap: v.$space-xxs; }
 .nameLine .logo { width: 16px; height: 16px; } // a 16 px crest leaves a goalie's full surname room at 1440
 :is(.cellButton, .cellBody) :is(.opp, .noGameTag) { font-size: s.$text-xs; } // 12 px opponents fit beside the points box in an 88 px cell
+
+// The centred page is narrower than the full-width one, so a day's cell gives that room back to the name: thinner gaps,
+// rail and padding, and a 13px crest. Text and row heights keep their size (names stay at least as wide as before #313).
+@media (min-width: 1101px) {
+  .grid { --band: 24px; }
+  .row { gap: v.$space-xxs; padding-inline: v.$space-xxs; }
+  .headRow, .footRow { padding-left: calc(var(--band) + 3px); }
+  .grid :is(.cellButton, .cellBody) { padding-inline: v.$space-xxs; }
+  .nameLine .logo { width: 13px; height: 13px; }
+  .grid .opp { padding-inline: v.$space-xxs; } // keeps the opponent clear of the points box in an 80px cell
+}

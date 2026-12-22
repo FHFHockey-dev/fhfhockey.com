@@ -2813,3 +2813,24 @@ test("My Roster shows a 16-letter name whole from 1280px, and Best Fit's goal to
     expect(await toggle.evaluate(el => el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right), `toggle at ${width}px`).toBe(true);
   }
 });
+
+test("the week grid's names keep the room they had on the full-width page, and its header stays one row", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installCompactFixture(page, 20);
+  await showScheduleView(page, "position");
+  const week = page.getByRole("region", { name: "Week", exact: true }), cell = week.getByRole("table", { name: "Lineup by position" }).locator("tbody button").first();
+  await expect(cell).toBeVisible();
+  // Room for a skater's name before the page was centred (TJ #313), in px.
+  for (const [width, before] of [[1280, 51.8], [1370, 58.3], [1440, 63.3], [1920, 97.6]]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => cell.evaluate(button => {
+      const line = button.firstElementChild!, name = line.children[1];
+      return line.getBoundingClientRect().right - name.getBoundingClientRect().left;
+    }), `name room at ${width}px`).toBeGreaterThanOrEqual(before - 0.1);
+    expect(await cell.evaluate(button => {
+      const [opponent, points] = [...button.children].slice(1).map(el => el.getBoundingClientRect());
+      return points.left - opponent.right;
+    }), `opponent clear of the points at ${width}px`).toBeGreaterThanOrEqual(0);
+    expect(await week.evaluate(el => el.firstElementChild!.getBoundingClientRect().height), `week header at ${width}px`).toBeLessThanOrEqual(46);
+  }
+});
