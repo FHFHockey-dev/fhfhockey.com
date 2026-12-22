@@ -53,13 +53,15 @@ describe("Streaming itinerary", () => {
       "Weekend Stream (EDM)2 GP · 3.0 proj FPts · 2 FPts/G last 5 (not ranked)", "Weekend Backup (OTT)2 GP · 3 proj FPts · 0.4 FPts/G last 5 (not ranked)"]);
   });
 
-  it("swaps a step's player, re-links the next drop and selects the edited chain", () => {
+  it("swaps a step's player, re-links the next drop and selects the edited chain", async () => {
     const onSelect = vi.fn();
-    render(<StreamingItinerary {...props} plan={plan} onSelect={onSelect} />);
+    // A swapped plan shows and uses the evaluator's verdict, not a sum of its options (TJ #308).
+    const check = vi.fn(async () => ({ usable: true, reason: null, netGames: 7, netPoints: 10.54, meetsGoalieMinimum: true }));
+    render(<StreamingItinerary {...props} plan={plan} check={check} onSelect={onSelect} />);
     fireEvent.click(screen.getByRole("button", { name: /Tue-Wed Backup \(NJD\)/ }));
     expect(screen.getByRole("button", { name: /Tue-Wed Backup \(NJD\)/ }).getAttribute("aria-pressed")).toBe("true");
     expect([...document.querySelectorAll("p")].map(row => row.textContent)).toContain("ADD Thu-Fri Stream (WPG) · DROP Tue-Wed Backup (NJD)");
-    expect(screen.getByLabelText("Streaming totals").textContent).toBe("Adds 4/4 · +7 AGP · +10.5 proj FPts (estimate after swaps)");
+    expect(await screen.findByText("Adds 4/4 · +7 AGP · +10.5 proj FPts (checked after swaps)")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Use this streaming plan" }));
     const steps: PlanStep[] = onSelect.mock.calls[0][0];
     expect(steps.map(step => [step.playerId, step.dropPlayerId])).toEqual([["lak", "drop"], ["njd", "lak"], ["wpg", "njd"], ["edm", "wpg"]]);

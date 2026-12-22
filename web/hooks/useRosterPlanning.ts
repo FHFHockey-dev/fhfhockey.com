@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PlanIntent, PlanStep, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import { planningMonotonicNow, type CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import type { RosterPlanningExecution } from "lib/rosterScheduleOptimizer/executionAdapter";
-import { createRosterPlanningSession, requestRosterPlanning, type RosterPlanningSession } from "./rosterPlanningExecution";
+import { createRosterPlanningSession, requestRosterPlanning, type RosterPlanCheck, type RosterPlanningSession } from "./rosterPlanningExecution";
 
 export type RosterPlanningOptions = CurrentPlanningOptions & { readYahoo?: boolean; session?: RosterPlanningSession };
 
@@ -71,7 +71,7 @@ export function useRosterPlanning(snapshot: PlanningSnapshot | null, intent: Pla
     ids, options.yahooEligibility, options.yahooPrincipalId, options.yahooReusePrincipalId, options.manualScheduleOnly]);
   const readYahoo = Boolean(options.yahooPrincipalId) && (Boolean(session) || !ids.length) && options.readYahoo !== false;
   const [state, setState] = useState<{ snapshot: PlanningSnapshot; intent: PlanIntent; key: string;
-    session?: RosterPlanningSession; readYahoo: boolean; execution?: RosterPlanningExecution; error?: string } | null>(null);
+    session?: RosterPlanningSession; readYahoo: boolean; execution?: RosterPlanningExecution; check?: RosterPlanCheck; error?: string } | null>(null);
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!snapshot || previousView.current?.session !== session) previousView.current = undefined;
@@ -84,7 +84,7 @@ export function useRosterPlanning(snapshot: PlanningSnapshot | null, intent: Pla
     request.promise.then(execution => { if (!cancelled) {
       if (execution.data && !(readYahoo && yahooPrincipalId) && !yahooReusePrincipalId && !yahooEligibility)
         previousView.current = { snapshot: execution.displaySnapshot, session };
-      setState({ snapshot, intent, key, session, readYahoo, execution });
+      setState({ snapshot, intent, key, session, readYahoo, execution, check: request.check });
     } },
       error => { if (!cancelled) setState({ snapshot, intent, key, session, readYahoo, error: error instanceof Error ? error.message : "Planning failed." }); });
     return () => { cancelled = true; request.release(); };
@@ -130,6 +130,8 @@ export function useRosterPlanning(snapshot: PlanningSnapshot | null, intent: Pla
       displaySnapshot: retainedDisplaySnapshot ?? displayed?.displaySnapshot ?? null,
       metrics: staleResult?.metrics, healthyReserves: staleResult?.healthyReserves ?? [] } : null,
     isExpired,
+    /** Checks an edited plan against the inputs of the plan on screen (TJ #308); absent once those are superseded or expired. */
+    checkPlan: expired ? undefined : current?.check,
     /** True while a protection-only edit shows the previous plan and its quiet re-plan runs. */
     retained: Boolean(kept) };
 }

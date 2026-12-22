@@ -2,6 +2,8 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 import { STREAMING_NO_DROP, streamingChainSteps, type StreamingAlternative, type StreamingPlanWithAlternatives } from "lib/rosterScheduleOptimizer/streamingChain";
 import { HIGH_DEMAND_OWNERSHIP_PCT } from "lib/rosterScheduleOptimizer/retention";
 import { againstHold, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
+import type { PlanCheckRequest } from "lib/rosterScheduleOptimizer/planCheck";
+import type { PlanCheck } from "lib/rosterScheduleOptimizer/planning";
 import type { PlanStep, StreamingChain, StreamingGoalieMinimum, StreamingLeg } from "lib/rosterScheduleOptimizer/planningTypes";
 import styles from "./StreamingItinerary.module.scss";
 import { plainPlanNote } from "./PlanNotes";
@@ -10,16 +12,13 @@ const dateLabel = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateSt
 const number = (value: number | null) => value === null ? "—" : Number.isInteger(value) ? String(value) : value.toFixed(1);
 const signed = (value: number | null) => value === null ? "unknown" : `${value > 0 ? "+" : ""}${number(value)}`;
 
-/** Totals after swaps: the certified chain's net plus each swapped option's change (an estimate until re-planned). */
-function totals(chain: StreamingChain, overrides: Record<number, string>) {
-  let games = chain.netGames, points = chain.netPoints;
-  for (const [index, playerId] of Object.entries(overrides)) {
-    const leg = chain.legs[Number(index)], option = leg?.options.find(item => item.playerId === playerId);
-    if (!leg || !option || option.playerId === leg.playerId) continue;
-    games += option.games - leg.games;
-    points = points === null || option.points === null || leg.points === null ? null : points + option.points - leg.points;
-  }
-  return { games, points };
+/** Why a swapped plan can't be used, in plain words (the evaluator's own text is for development). */
+function swapProblem(check: PlanCheck | null, steps: PlanStep[], nameOf: (id: string) => string): string | null {
+  if (check?.usable) return null;
+  if (!check) return "This mix can't be checked against your league rules right now, so it can't be used.";
+  const repeated = steps.find((step, index) => steps.findIndex(other => other.playerId === step.playerId) < index);
+  return repeated ? `${nameOf(repeated.playerId)} is in this plan twice. A player this plan drops can't be added back, so pick someone else for one of the days.`
+    : "This mix breaks a league rule, so it can't be used. Pick a different option.";
 }
 
 /** The section's open state is remembered per browser. */
@@ -64,9 +63,12 @@ function goalieStatus(minimum: StreamingGoalieMinimum, chain: StreamingChain, ch
  * `confirm` contains the relevant input questions beside the disabled reason. */
 const REVIEW_RULES = "Review Acquisitions.";
 
-export default function StreamingItinerary({ dropFacts, plan, dates, from, through, today, nameOf, teamOf, selectDisabled, confirm, onSelect, onReviewRules, defaultOpen = true, title = "Streaming plan", collapsible = true, noAddLimit = false }: {
+export default function StreamingItinerary({ check, dropFacts, plan, dates, from, through, today, nameOf, teamOf, selectDisabled, confirm, onSelect, onReviewRules, defaultOpen = true, title = "Streaming plan", collapsible = true, noAddLimit = false }: {
   plan: StreamingPlanWithAlternatives | undefined; dates: string[]; from?: string; through?: string; today: string; nameOf: (id: string) => string;
   teamOf: (id: string) => string | null; selectDisabled: string | null; confirm?: ReactNode; onSelect: (steps: PlanStep[]) => void;
+  /** The evaluator's verdict on a whole edited plan (TJ #308), from the inputs this plan was computed from. Run only after
+   * an option swap; while it runs, or without a verdict, a swapped plan shows no totals and can't be used. */
+  check?: (request: PlanCheckRequest) => Promise<PlanCheck | null>;
   /** Opens the Acquisitions tab when the empty state asks for an acquisition rules review (TJ 2026-12-19, #229). */
   onReviewRules?: () => void;
   /** The league has no weekly add limit (Yahoo reports none): adds read "No add limit", not the planning bound. */
@@ -86,6 +88,25 @@ export default function StreamingItinerary({ dropFacts, plan, dates, from, throu
   useEffect(() => {
     try { const stored = window.localStorage.getItem(STREAMING_PLAN_OPEN_KEY); if (stored === "0" || stored === "1") setOpen(stored === "1"); } catch { /* storage unavailable */ }
   }, []);
+  const chains = plan ? [...plan.chains, ...plan.alternatives ?? []] : [];
+  const key = chains.map(chain => chain.steps.map(step => step.id).join("|")).join("/");
+  const state = choice.key === key ? choice : { key, chain: 0, overrides: {} };
+  const chain = chains[state.chain], swaps = JSON.stringify(state.overrides);
+  const swapped = chain && Object.entries(state.overrides).some(([index, id]) => chain.legs[Number(index)].playerId !== id)
+    ? streamingChainSteps(chain, state.overrides) : null;
+  // One check per edit. A verdict counts only for the plan and swaps it was asked about, so it never outlives its inputs.
+  const swapKey = swapped ? `${state.chain}:${swaps}` : null;
+  const [verdict, setVerdict] = useState<{ plan: typeof plan; key: string; check: PlanCheck | null } | null>(null);
+  useEffect(() => {
+    if (!swapKey || !swapped || !chain) return;
+    let live = true;
+    const settle = (value: PlanCheck | null) => { if (live) setVerdict({ plan, key: swapKey, check: value }); };
+    (check ? check({ steps: swapped, objective: chain.evaluation.objective }) : Promise.resolve(null)).then(settle, () => settle(null));
+    return () => { live = false; };
+    // `swapped` and `chain` are derived from the plan and the key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plan, swapKey, check]);
+  const settled = verdict !== null && verdict.plan === plan && verdict.key === swapKey, checked = settled ? verdict.check : null;
   if (!plan) return null;
   const toggle = () => {
     setOpen(!open);
@@ -96,10 +117,7 @@ export default function StreamingItinerary({ dropFacts, plan, dates, from, throu
     <h3>{collapsible ? <button type="button" className={styles.toggle} aria-expanded={open} aria-controls={bodyId} onClick={toggle}>{title}</button> : title}</h3>
     <div id={bodyId} className={styles.body} hidden={!shown}>{shown && body}</div>
   </section>;
-  const chains = [...plan.chains, ...plan.alternatives ?? []];
-  const key = chains.map(chain => chain.steps.map(step => step.id).join("|")).join("/");
-  const state = choice.key === key ? choice : { key, chain: 0, overrides: {} };
-  const chain = chains[state.chain], alternative = state.chain >= plan.chains.length;
+  const alternative = state.chain >= plan.chains.length;
   if (!chain) {
     // The planner's no-drop reason predates the Drop boxes; say it plainly here (TJ 2026-12-06).
     const reason = plan.limitations[0] === STREAMING_NO_DROP
@@ -119,16 +137,19 @@ export default function StreamingItinerary({ dropFacts, plan, dates, from, throu
   const gameDates = (index: number) => optionFor(index)?.gameDates ?? chain.legs[index].gameDates;
   const cumulative = new Map<number, { adds: number; games: number }>();
   ordered.reduce((sum, { index }) => { const next = { adds: sum.adds + 1, games: sum.games + legGames(index) }; cumulative.set(index, next); return next; }, { adds: 0, games: 0 });
-  const total = totals(chain, state.overrides), estimated = Object.entries(state.overrides).some(([index, id]) => chain.legs[Number(index)].playerId !== id);
+  // A swapped plan shows the evaluator's totals, or none: never a sum of options that may not fit together.
+  const checking = Boolean(swapped) && !settled;
+  const problem = !swapped ? null : checking ? "Checking this mix against your league rules…" : swapProblem(checked, swapped, nameOf);
+  const total = swapped && checked ? { games: checked.netGames, points: checked.netPoints } : { games: chain.netGames, points: chain.netPoints };
   const spots = [...new Set(chain.legs.map(leg => leg.spot))];
   const describe = (id: string) => `${nameOf(id)}${teamOf(id) ? ` (${teamOf(id)})` : ""}`;
   const update = (patch: Partial<typeof state>) => setChoice({ ...state, ...patch });
   const goalie = plan.goalieMinimum ? goalieStatus(plan.goalieMinimum, chain, plan.chains) : null;
   // A chain for the other goal may lose to holding on this one: visible, never usable (TJ #308). A goalie minimum the
   // manager chose to cover, and only this chain meets, is the one stated exception.
-  const loss = losesToHold(chain, total) ? lossText(goalOf(chain), total) : null;
-  const coversMinimum = Boolean(plan.goalieMinimum?.cover && !plan.goalieMinimum.met && meets(chain));
-  const blocked = selectDisabled ?? (loss && !coversMinimum
+  const loss = !problem && losesToHold(chain, total) ? lossText(goalOf(chain), total) : null;
+  const coversMinimum = Boolean(plan.goalieMinimum?.cover && !plan.goalieMinimum.met && (swapped ? checked?.meetsGoalieMinimum : meets(chain)));
+  const blocked = selectDisabled ?? problem ?? (loss && !coversMinimum
     ? `This plan ${loss.loss} than holding your roster.${loss.other ? ` To use it, switch the lineup goal to ${loss.other}.` : ""}` : null);
   const legOn = (spot: number, date: string): { leg: StreamingLeg; index: number } | null => {
     const index = chain.legs.findIndex(leg => leg.spot === spot && leg.startDate <= date && date <= leg.endDate);
@@ -140,8 +161,8 @@ export default function StreamingItinerary({ dropFacts, plan, dates, from, throu
       <button key={index} aria-pressed={state.chain === index} onClick={() => update({ chain: index, overrides: {} })}>
         {index >= plan.chains.length ? `Alternative${goalsOf(option) ? ` · ${goalsOf(option)}` : ""} · ${firstDrops(option).length ? `drop ${firstDrops(option).map(nameOf).join(" + ")}` : "no drop"}` : option.spots === 1 ? "One spot" : "Two spots"} · {signed(option.netGames)} AGP{index >= plan.chains.length && winsOf(option).includes("points") ? ` · ${signed(option.netPoints)} FPts` : ""}{plan.goalieMinimum ? ` · ${meets(option) ? "meets" : "misses"} G min` : ""}{index === 0 ? " · suggested" : ""}{losesToHold(option) ? " · loses to holding" : ""}</button>)}</div>}
     {alternative && <p className={styles.note}>Alternative with a different first drop, not the suggested plan.{bestFor(chain) ? ` Of the other first drops, it is the best for ${bestFor(chain)}.` : ""} Its totals are its own checked plan.</p>}
-    <p className={styles.totals} aria-label="Streaming totals">Adds {noAddLimit ? `${chain.addsUsed} · no add limit` : `${chain.addsUsed}/${chain.addsAvailable}`} · {signed(total.games)} AGP · {signed(total.points)} proj FPts{estimated ? " (estimate after swaps)" : ""}</p>
-    {goalie && <p className={styles.totals} aria-label="Goalie minimum">{goalie.status}{estimated ? " (before swaps)" : ""}</p>}
+    <p className={styles.totals} aria-label="Streaming totals">Adds {noAddLimit ? `${chain.addsUsed} · no add limit` : `${chain.addsUsed}/${chain.addsAvailable}`} · {checking ? "checking totals…" : problem ? "no totals for this mix" : `${signed(total.games)} AGP · ${signed(total.points)} proj FPts${swapped ? " (checked after swaps)" : ""}`}</p>
+    {goalie && <p className={styles.totals} aria-label="Goalie minimum">{goalie.status}{swapped ? " (before swaps)" : ""}</p>}
     {loss && coversMinimum && <p className={styles.note}>It covers your goalie minimum, but {loss.loss} than holding your roster.</p>}
     {goalie?.tradeoff && <p className={styles.note}>{goalie.tradeoff}</p>}
     <ol className={styles.days}>{dates.filter(date => date >= today).map(date => unplanned(date) ? <li key={date} className={`${styles.day} ${styles.greyedDay}`}>
@@ -168,9 +189,9 @@ export default function StreamingItinerary({ dropFacts, plan, dates, from, throu
         </div>;
       })}</div>
     </li>)}</ol>
-    {blocked && <div className={styles.gate}><small id="rso-streaming-reason">{blocked}</small>{selectDisabled && confirm}</div>}
+    {blocked && <div className={styles.gate}><small id="rso-streaming-reason" role="status">{blocked}</small>{selectDisabled && confirm}</div>}
     <button className={styles.use} disabled={Boolean(blocked)} aria-describedby={blocked ? "rso-streaming-reason" : undefined}
-      onClick={() => onSelect(streamingChainSteps(chain, state.overrides))}>Use this streaming plan</button>
+      onClick={() => onSelect(swapped ?? streamingChainSteps(chain))}>Use this streaming plan</button>
     <p className={styles.note}>Ranked for each goal on projections only: projected fantasy points over the games each player would start, or active games added for most starts. Last-10 form is shown for reference and never ranks.</p>
   </>);
 }

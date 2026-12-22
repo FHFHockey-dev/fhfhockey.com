@@ -1,5 +1,7 @@
 import { capacityPlanningSnapshot, createCurrentPlanningReadSession, type CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import type { RosterPlanningExecution } from "lib/rosterScheduleOptimizer/executionAdapter";
+import type { PlanCheckRequest } from "lib/rosterScheduleOptimizer/planCheck";
+import type { PlanCheck } from "lib/rosterScheduleOptimizer/planning";
 import type { PlanIntent, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import { yahooPlanningReadBroker } from "./yahooPlanningReadBroker";
 
@@ -14,7 +16,10 @@ function createPlanningWorker() {
   return new Worker(new URL("./rosterPlanning.worker.ts", import.meta.url));
 }
 
-type Execution = { promise: Promise<RosterPlanningExecution>; users: number; cancel: () => void };
+/** The verdict on an edited plan, from the same snapshot, intent and read as the plan it edits; null when it can't be given. */
+export type RosterPlanCheck = (request: PlanCheckRequest) => Promise<PlanCheck | null>;
+type Execution = { promise: Promise<RosterPlanningExecution>; users: number; cancel: () => void; check?: RosterPlanCheck };
+type JobResult = RosterPlanningExecution & { check?: PlanCheck | null };
 const obsolete = () => new DOMException("Obsolete planning generation", "AbortError");
 const generations = new WeakMap<PlanningSnapshot, Map<string, Execution>>();
 
@@ -27,7 +32,7 @@ export function createRosterPlanningSession() {
   let owners = 0, nextJob = 0, readStarted = false;
   let activeJob: number | null = null, previousData: RosterPlanningExecution["data"] = null;
   const waiting = new Map<number, (worker: Worker) => void>();
-  const jobs = new Map<number, (execution?: RosterPlanningExecution, error?: Error) => void>();
+  const jobs = new Map<number, (execution?: JobResult, error?: Error) => void>();
   const postNext = () => queueMicrotask(() => {
     if (!worker || activeJob !== null || !waiting.size) return;
     const [id, post] = waiting.entries().next().value!;
@@ -42,7 +47,7 @@ export function createRosterPlanningSession() {
     for (const finish of jobs.values()) finish(undefined, workerFailure());
   }, { once: true });
 
-  const run = async (snapshot: PlanningSnapshot, intent: PlanIntent, options: CurrentPlanningOptions, ids: string[], signal: AbortSignal) => {
+  const run = async (snapshot: PlanningSnapshot, intent: PlanIntent, options: CurrentPlanningOptions, ids: string[], signal: AbortSignal, planCheck?: PlanCheckRequest): Promise<JobResult> => {
     if (scope.signal.aborted || signal.aborted) throw new DOMException("Obsolete planning generation", "AbortError");
     const requestId = ++nextJob;
     const openRead = () => {
@@ -53,6 +58,10 @@ export function createRosterPlanningSession() {
       return broker?.port;
     };
     const candidateOptions = { requestedPlayerIds: ids };
+    if (typeof Worker === "undefined" && planCheck) {
+      const { executePlanCheck } = await import("lib/rosterScheduleOptimizer/planCheck");
+      return { check: await executePlanCheck(snapshot, intent, options, planCheck, signal, localRead) } as JobResult;
+    }
     if (typeof Worker === "undefined") {
       const { executeRosterPlanning } = await import("lib/rosterScheduleOptimizer/executionAdapter");
       if (scope.signal.aborted || signal.aborted) throw new DOMException("Obsolete planning generation", "AbortError");
@@ -60,7 +69,7 @@ export function createRosterPlanningSession() {
     }
     if (!worker) {
       worker = createPlanningWorker();
-      worker.onmessage = (event: MessageEvent<RosterPlanningExecution & { requestId: number; reuseData?: boolean; cancelled?: boolean; error?: string }>) => {
+      worker.onmessage = (event: MessageEvent<JobResult & { requestId: number; reuseData?: boolean; cancelled?: boolean; error?: string }>) => {
         const { requestId, error, cancelled, reuseData, ...execution } = event.data;
         if (activeJob !== requestId) return;
         activeJob = null;
@@ -70,8 +79,8 @@ export function createRosterPlanningSession() {
       };
       worker.onerror = () => scope.abort();
     }
-    return new Promise<RosterPlanningExecution>((resolve, reject) => {
-      const finish = (execution?: RosterPlanningExecution, error?: Error) => {
+    return new Promise<JobResult>((resolve, reject) => {
+      const finish = (execution?: JobResult, error?: Error) => {
         signal.removeEventListener("abort", cancel);
         jobs.delete(requestId);
         if (execution) resolve(execution); else reject(error ?? workerFailure());
@@ -83,7 +92,7 @@ export function createRosterPlanningSession() {
       };
       jobs.set(requestId, finish);
       signal.addEventListener("abort", cancel, { once: true });
-      const request = { snapshot, intent, options, candidateOptions, requestId };
+      const request = { snapshot, intent, options, candidateOptions, requestId, ...(planCheck ? { planCheck } : {}) };
       waiting.set(requestId, worker => {
         try { const port = openRead(); if (port) worker.postMessage(request, [port]); else worker.postMessage(request); }
         catch (error) {
@@ -151,13 +160,15 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
       computed.then(value => controller.signal.aborted ? reject(obsolete()) : resolve(value), reject);
     });
     promise.catch(() => {}); // each consumer handles its own rejection; an unobserved released run is not an error
-    execution = { promise, users: 0, cancel: () => { controller.abort(); broker?.close(); worker?.terminate(); worker = null; } };
+    execution = { promise, users: 0, cancel: () => { controller.abort(); broker?.close(); worker?.terminate(); worker = null; },
+      ...(session ? { check: (request: PlanCheckRequest) => session.run(capacityPlanningSnapshot(input), intent, options, ids, controller.signal, request)
+        .then(result => result.check ?? null) } : {}) };
     entries.set(key, execution);
   }
   execution.users++;
   const current = execution;
   let released = false;
-  return { promise: current.promise,
+  return { promise: current.promise, check: current.check,
     /** False once released: publish a delivery only while its request is still the current one. */
     isCurrent: () => !released,
     release: () => {

@@ -273,3 +273,28 @@ it("re-plans as before when a selected move drops the newly protected player or 
     expect(result.current).toMatchObject({ result: null, loading: true, retained: false });
   }
 });
+
+it("checks an edited plan in the plan's worker, queued behind planning, and offers no check once inputs change (TJ #308)", async () => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date("2026-10-22T12:00:00Z")); vi.stubGlobal("Worker", MockWorker);
+  const { result, rerender } = renderHook(({ selected }) => useRosterPlanning(snapshot, selected, { session: useRosterPlanningSession("scope") }), { initialProps: { selected: intent } });
+  await act(async () => {});
+  const worker = MockWorker.instances.at(-1)!, posted = () => worker.postMessage.mock.calls.map(([request]) => request).filter(request => request.intent);
+  const finish = (requestId: number) => worker.onmessage?.({ data: { requestId, result: plan, displaySnapshot: { ...snapshot, forecasts: [] }, data: {}, expiresAt: Date.now() + 1000 } });
+  expect(result.current.checkPlan).toBeUndefined();
+  await act(async () => finish(posted()[0].requestId));
+  const check = result.current.checkPlan!, request = { steps: [], objective: "agp" as const }, verdict = { usable: true };
+  let answer: unknown = "pending";
+  await act(async () => { void check(request).then(value => { answer = value; }); });
+  expect(posted()[1]).toMatchObject({ planCheck: request, intent, snapshot: { id: snapshot.id } });
+  await act(async () => worker.onmessage?.({ data: { requestId: posted()[1].requestId, check: verdict } }));
+  expect(answer).toBe(verdict);
+  // The plan on screen is untouched by a check.
+  expect(result.current.result).toBe(plan);
+  rerender({ selected: { ...intent, revision: 9 } });
+  expect(result.current.checkPlan).toBeUndefined();
+  await expect(check(request)).rejects.toThrow("Obsolete planning generation");
+  await act(async () => finish(posted().at(-1)!.requestId));
+  expect(result.current.checkPlan).toBeTypeOf("function");
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(result.current.checkPlan).toBeUndefined();
+});

@@ -1,5 +1,5 @@
 import React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import StreamingItinerary from "./StreamingItinerary";
 import { STREAMING_NO_DROP } from "lib/rosterScheduleOptimizer/streamingChain";
@@ -107,5 +107,77 @@ describe("StreamingItinerary against holding", () => {
     expect(shown(chain(0, -2, "outcome", { evaluation: { objective: "outcome", goalie: { risk: false, projected: 3 } } }), minimum).disabled).toBe(false);
     expect(screen.getByText("It covers your goalie minimum, but projects 2 fewer points than holding your roster.")).toBeTruthy();
     expect(shown(chain(0, -2, "outcome", { evaluation: { objective: "outcome", goalie: { risk: true, projected: 2 } } }), minimum).disabled).toBe(true);
+  });
+});
+
+/** RSO correctness 3 (TJ #308): swapped options are checked as a whole plan before totals or Use this plan. */
+describe("StreamingItinerary after option swaps", () => {
+  afterEach(cleanup);
+  const days = ["2026-11-09", "2026-11-10"];
+  const option = (playerId: string, games: number, points: number, day: number) => ({ playerId, games, gameDates: [days[day]], points, recentPointsPerGame: null, recentGames: null });
+  const leg = (index: number, playerId: string, dropPlayerId: string) => ({ spot: 0, actionDate: days[index], startDate: days[index], endDate: days[index], playerId, dropPlayerId, games: 2, gameDates: [days[index]], points: 6,
+    step: { id: `s${index}`, type: "add", playerId, dropPlayerId, at: `${days[index]}T12:00:00Z`, effectiveAt: `${days[index]}T12:00:00Z`, conditional: true, dependsOn: index ? ["s0"] : [] },
+    options: [option(playerId, 2, 6, index), option("other", 1, 2, index)] });
+  const legs = [leg(0, "first", "hold"), leg(1, "second", "first")];
+  const swapPlan = { chains: [{ spots: 1, legs, steps: legs.map(row => row.step), evaluation: { objective: "agp", goalie: { risk: false } }, netGames: 4, netPoints: 12, addsUsed: 2, addsAvailable: 2 }], alternatives: [], limitations: [], recommended: 1 } as any;
+  const good = { usable: true, reason: null, netGames: 3, netPoints: 7, meetsGoalieMinimum: true };
+  const setup = (check?: any) => {
+    const onSelect = vi.fn();
+    render(<StreamingItinerary {...props} dates={days} plan={swapPlan} check={check && (async (request: any) => check(request.steps))} onSelect={onSelect} />);
+    return { onSelect, use: () => screen.getByRole("button", { name: "Use this streaming plan" }) as HTMLButtonElement,
+      swap: async (day: string, id = "other") => { fireEvent.click(within(screen.getByRole("list", { name: `Options for ${day}` })).getByRole("button", { name: new RegExp(`^${id}`) }));
+        await waitFor(() => expect(screen.queryByText(/^Checking this mix/)).toBeNull()); },
+      totals: () => screen.getByLabelText("Streaming totals").textContent };
+  };
+
+  it("blocks a plan holding the same player twice, says who, and recovers when a day is changed back", async () => {
+    const check = vi.fn((steps: Array<{ playerId: string }>) => new Set(steps.map(step => step.playerId)).size < steps.length
+      ? { usable: false, reason: "Player other is not verified available.", netGames: 1, netPoints: 2, meetsGoalieMinimum: true } : good);
+    const { use, swap, totals, onSelect } = setup(check);
+    expect(check).not.toHaveBeenCalled();
+    await swap("Mon, Nov 9");
+    expect(totals()).toBe("Adds 2/2 · +3 AGP · +7 proj FPts (checked after swaps)");
+    expect(use().disabled).toBe(false);
+    await swap("Tue, Nov 10");
+    expect(use().disabled).toBe(true);
+    expect(totals()).toBe("Adds 2/2 · no totals for this mix");
+    expect(document.getElementById(use().getAttribute("aria-describedby")!)!.textContent)
+      .toBe("other is in this plan twice. A player this plan drops can't be added back, so pick someone else for one of the days.");
+    fireEvent.click(use());
+    expect(onSelect).not.toHaveBeenCalled();
+    await swap("Tue, Nov 10", "second");
+    expect(use().disabled).toBe(false);
+    fireEvent.click(use());
+    expect(onSelect.mock.calls[0][0].map((step: any) => [step.playerId, step.dropPlayerId])).toEqual([["other", "hold"], ["second", "other"]]);
+  });
+  it("names other rule breaks and unknown adds plainly, never in engine text", async () => {
+    const first = setup(() => ({ ...good, usable: false, reason: "Drop conflicts with locked assignment for hold." }));
+    await first.swap("Mon, Nov 9");
+    expect(screen.getByText("This mix breaks a league rule, so it can't be used. Pick a different option.")).toBeTruthy();
+    expect(first.use().disabled).toBe(true);
+  });
+  it("can't be used while the check runs, or when it fails", async () => {
+    let fail!: (error: Error) => void;
+    render(<StreamingItinerary {...props} dates={days} plan={swapPlan} check={() => new Promise((_, reject) => { fail = reject; })} />);
+    fireEvent.click(within(screen.getByRole("list", { name: "Options for Mon, Nov 9" })).getByRole("button", { name: /^other/ }));
+    const use = () => screen.getByRole("button", { name: "Use this streaming plan" }) as HTMLButtonElement;
+    expect(use().disabled).toBe(true);
+    expect(screen.getByLabelText("Streaming totals").textContent).toBe("Adds 2/2 · checking totals…");
+    fail(new Error("Obsolete planning generation"));
+    expect(await screen.findByText("This mix can't be checked against your league rules right now, so it can't be used.")).toBeTruthy();
+    expect(use().disabled).toBe(true);
+  });
+  it("refuses a swapped plan it can't check", async () => {
+    const { use, swap } = setup();
+    expect(use().disabled).toBe(false);
+    await swap("Mon, Nov 9");
+    expect(use().disabled).toBe(true);
+    expect(screen.getByText("This mix can't be checked against your league rules right now, so it can't be used.")).toBeTruthy();
+  });
+  it("applies the holding rule to the checked totals, not the estimate", async () => {
+    const { use, swap } = setup(() => ({ ...good, netGames: -1, netPoints: -4 }));
+    await swap("Mon, Nov 9");
+    expect(use().disabled).toBe(true);
+    expect(screen.getByText("This plan plays 1 fewer active game than holding your roster.")).toBeTruthy();
   });
 });

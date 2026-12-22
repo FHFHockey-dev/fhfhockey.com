@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as rsoPolicy from "../player-forecasts/rsoUsePolicy";
 import { defaultIntent, defaultWorkspace } from "./workspace";
-import { evaluatePlan, forecastPointsReader, hasKnownPointsComparison, noMoveDropOrder, planRoster, playerAssignedPoints } from "./planning";
+import { checkPlanSteps, evaluatePlan, forecastPointsReader, hasKnownPointsComparison, noMoveDropOrder, planRoster, playerAssignedPoints } from "./planning";
 import { candidatePlanMetrics } from "./candidatePlanMetrics";
 import { comparablePointsDelta } from "./pointsComparison";
 import { lineupGapReport } from "./lineupGaps";
@@ -841,5 +841,56 @@ describe("plan alternatives must not lose to holding on the selected goal", () =
     const result = planRoster(week([{ id: "idle", team: "IDL", days: [5, 6], perGame: 1, rostered: true }, { id: "star", team: "STR", days: [4], perGame: 9 }],
       { remaining: 1, slots: { C: 1, BN: 0 } }), { ...intent(), alternativeCount: 10, objective: "agp" });
     expect(result.alternatives.map(plan => plan.activeGames - result.baseline.activeGames).filter(games => games < 0)).toEqual([]);
+  });
+});
+
+/** RSO correctness 3 (TJ #308): a plan edited by swapping options is re-checked whole by the evaluator. */
+describe("repeated players in a plan", () => {
+  const core: Spec = { id: "core", team: "CORE", days: [0, 1, 2, 3, 4, 5, 6], perGame: 3, rostered: true };
+  const hold: Spec = { id: "hold", team: "HLD", days: [], perGame: 0, rostered: true };
+  const specs: Spec[] = [core, hold, { id: "first", team: "FFF", days: [0, 1], perGame: 3 }, { id: "second", team: "SSS", days: [3, 4], perGame: 3 },
+    { id: "other", team: "OOO", days: [0, 3], perGame: 2 }, { id: "third", team: "TTT", days: [3], perGame: 1 }];
+  const setup = (objective: "agp" | "outcome", options: WeekOptions = {}) => {
+    const snapshot = week(specs, { remaining: 2, slots: { C: 2, BN: 0 }, ...options }), go = { ...intent(), protectedPlayerIds: ["core"], objective };
+    const result = planRoster(snapshot, go);
+    return { snapshot, go, chain: result.streaming!.chains[0], check: (steps: PlanStep[]) => checkPlanSteps(snapshot, go, result.baseline, steps) };
+  };
+
+  it.each(["agp", "outcome"] as const)("rejects the same player in two steps after option swaps, and accepts a legal mix (%s)", objective => {
+    const { chain, check } = setup(objective);
+    expect(chain.legs.map(leg => leg.playerId)).toEqual(["first", "second"]);
+    // Both legs list "other", so two swaps put him in the plan twice.
+    for (const leg of chain.legs) expect(leg.options.map(option => option.playerId)).toContain("other");
+    expect(check(streamingChainSteps(chain, { 0: "other", 1: "other" }))).toMatchObject({ usable: false });
+    // The planner's own chain re-checks to its certified totals; a legal mix gets its own.
+    expect(check(streamingChainSteps(chain))).toMatchObject({ usable: true, netGames: chain.netGames, netPoints: chain.netPoints });
+    expect(check(streamingChainSteps(chain, { 1: "third" }))).toMatchObject({ usable: true, netGames: 3, netPoints: 7 });
+  });
+
+  // Whether add, drop, re-add is ever legal is the evaluator's call. Today it rejects every one, whatever the timing:
+  // a dropped player's availability and waiver state are unknown.
+  it.each([["same_day", 1, 3], ["next_day", 2, 5]] as const)("finds no legal re-add of a player this plan dropped (%s)", (acquisitionTiming, second, third) => {
+    const snapshot = week(specs.map(spec => ({ ...spec, days: [0, 1, 2, 3, 4, 5, 6] })), { remaining: 3, slots: { C: 2, BN: 0 } });
+    snapshot.rules.acquisitionTiming = acquisitionTiming;
+    const go = { ...intent(), protectedPlayerIds: ["core"] }, baseline = evaluatePlan(snapshot, go, "agp", []);
+    const add = (id: string, playerId: string, dropPlayerId: string, day: number, dependsOn: string[]): PlanStep => ({ id, type: "add", playerId, dropPlayerId,
+      at: planningDayStart(WEEK[day]), effectiveAt: planningDayStart(WEEK[acquisitionTiming === "next_day" ? day + 1 : day]), conditional: true, dependsOn });
+    const prefix = [add("1", "first", "hold", second - 1 || 1, []), add("2", "second", "first", second + 1, ["1"])];
+    expect(checkPlanSteps(snapshot, go, baseline, prefix)).toMatchObject({ usable: true });
+    const again = checkPlanSteps(snapshot, go, baseline, [...prefix, add("3", "first", "second", third, ["2"])]);
+    expect(again.usable).toBe(false);
+    expect(again.reason).toMatch(/was dropped in this plan; reacquisition needs new availability/);
+    // Someone new in that third step is fine.
+    expect(checkPlanSteps(snapshot, go, baseline, [...prefix, add("3", "third", "second", third, ["2"])])).toMatchObject({ usable: true });
+  });
+
+  it("re-checks waiver clearance, protection and unknown points on the edited plan", () => {
+    const { snapshot, go, chain } = setup("agp"), baseline = evaluatePlan(snapshot, go, "agp", []);
+    const swapped = streamingChainSteps(chain, { 0: "other" });
+    expect(checkPlanSteps(snapshot, { ...go, protectedPlayerIds: ["core", "hold"] }, baseline, swapped).usable).toBe(false);
+    const waiver = { ...snapshot, players: snapshot.players.map(player => player.id === "other" ? { ...player, availability: "waivers" as const, waiverClearsAt: "2026-10-31T07:00:00Z" } : player) };
+    expect(checkPlanSteps(waiver, go, baseline, swapped).usable).toBe(false);
+    const unknown = { ...snapshot, forecasts: snapshot.forecasts.filter(row => row.playerId !== "other") };
+    expect(checkPlanSteps(unknown, go, evaluatePlan(unknown, go, "agp", []), swapped)).toMatchObject({ usable: true, netPoints: null });
   });
 });

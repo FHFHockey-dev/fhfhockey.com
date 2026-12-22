@@ -1451,6 +1451,15 @@ function losesToHold(baseline: PlanEvaluation, evaluation: PlanEvaluation, point
   return againstHold(baseline.objective === "outcome" ? "points" : "games", evaluation.activeGames - baseline.activeGames,
     comparablePointsDelta(evaluation, baseline)) === "worse";
 }
+/** An edited plan (options swapped in a suggested chain) re-checked whole by the evaluator, against the no-move plan it was
+ * suggested beside (TJ #308). `usable` is the evaluator's own legality and add-budget verdict: the same player twice, a
+ * dropped player added back, locks, waivers and allowances are all its rules, never restated here. */
+export type PlanCheck = { usable: boolean; reason: string | null; netGames: number; netPoints: number | null; meetsGoalieMinimum: boolean };
+export function checkPlanSteps(snapshot: PlanningSnapshot, intent: PlanIntent, baseline: PlanEvaluation, steps: PlanStep[]): PlanCheck {
+  const evaluation = evaluatePlan(snapshot, intent, baseline.objective, steps, false), usable = evaluation.legal && evaluation.budgetVerified;
+  return { usable, reason: usable ? null : evaluation.limitations[0] ?? null, netGames: evaluation.activeGames - baseline.activeGames,
+    netPoints: comparablePointsDelta(evaluation, baseline), meetsGoalieMinimum: !evaluation.goalie.risk };
+}
 /** Marginal lineup capacity only: one hypothetical extra roster place, no acquisition/drop claim. */
 function defaultWorkQuotas(snapshot: PlanningSnapshot) {
   const startDay = Date.parse(`${snapshot.context.startDate}T00:00:00Z`);
