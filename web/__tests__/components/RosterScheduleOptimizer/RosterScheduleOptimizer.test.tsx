@@ -1234,6 +1234,27 @@ describe("RosterScheduleOptimizer workspace", () => {
     console.log("PLAN-DETAILS", screen.getByRole("region", { name: "Plan details" }).textContent);
     console.log("UI-OBJECTIVES", JSON.stringify(seen), "COMPARE", compare().textContent);
   });
+  it("shows the known points marked partial in the goal comparison and names who is left out (TJ #331)", async () => {
+    const workspace = defaultWorkspace();
+    workspace.roster = [{ playerId: player.id, position: "active" }];
+    workspace.manualPlayers = [{ ...player, eligibilityVerified: true }];
+    window.localStorage.setItem(activeKey(), JSON.stringify(workspace));
+    const game = { id: "late", date: workspace.context.endDate, startsAt: `${workspace.context.endDate}T23:00:00Z`, teamAbbreviation: player.teamAbbreviation!, opponent: "NYR", home: true, status: "scheduled" as const };
+    planningState.evaluate = (snapshot, intent) => {
+      const result = planRoster(snapshot, intent);
+      const partial = { projectedValue: null, knownComparison: { knownValue: 4, unknownActive: [`${player.id}:late`], unknownPlayerIds: [player.id] } };
+      result.noMoveOutcome = { ...result.noMoveOutcome, ...partial };
+      result.noMoveAgp = { ...result.noMoveAgp, projectedValue: 6, knownComparison: null };
+      result.selected = { ...result.selected, ...partial, assignments: [{ date: game.date, playerId: player.id, slotId: "C#1", gameId: "late", locked: false }] };
+      return result;
+    };
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: url.includes("/data?"), json: async () => ({ success: true, data: { ...data, games: [game] } }) })));
+    render(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(screen.getByLabelText("Lineup comparison").textContent).toMatch(/Best projected points \d+ GP · 4 pts partial/));
+    expect(screen.getByLabelText("Lineup comparison").textContent).toMatch(/Most starts \d+ GP · 6 pts(?! partial)/);
+    const left = await screen.findByText("Projected points leave out 1 player");
+    expect(left.closest("details")!.textContent).toContain(player.name);
+  });
   it("can repeatedly return to best projected points with partial lineup forecasts", async () => {
     const workspace = defaultWorkspace();
     workspace.roster = [{ playerId: player.id, position: "active" }];
