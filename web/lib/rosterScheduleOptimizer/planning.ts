@@ -118,7 +118,11 @@ function opponentStats(snapshot: PlanningSnapshot): StatLine | null {
   }
   return stats;
 }
-type Applicability = Record<"skater" | "goalie", Set<string>>;
+type Applicability = Record<"skater" | "goalie", Set<string>> & { /** Per class, scored stats left out of its points (points leagues). */ unprojected?: Record<"skater" | "goalie", Set<string>> };
+/** Scored stats no projection source models: FORGE has no regulation or overtime loss split, takeaways or giveaways, and a `YAHOO_STAT_` key is a
+ * Yahoo stat we can't map. Any other gap is one player's or one read's and leaves his points unknown. */
+const NEVER_PROJECTED = new Set(["LOSSES_GOALIE", "OTL_GOALIE", "TAKEAWAYS", "GIVEAWAYS"]);
+const neverProjected = (key: string) => NEVER_PROJECTED.has(key) || key.startsWith("YAHOO_STAT_");
 /** Floating-point slack for a team-game's summed start probabilities (unrounded since W2-8 D2). */
 const START_MASS_TOLERANCE = 1e-9;
 const GOALIE_STATS = new Set(["SAVES_GOALIE", "GOALS_AGAINST_GOALIE", "WINS_GOALIE", "LOSSES_GOALIE", "OTL_GOALIE", "SHUTOUTS_GOALIE", "SHOTS_AGAINST_GOALIE", "GAMES_STARTED", "GOALIE_MINUTES", "SAVES", "GOALSAGAINST", "SHOTSAGAINST", "WINS", "SHUTOUTS", "GAA", "SV%", "SAVE_PERCENTAGE"]);
@@ -129,9 +133,22 @@ function statApplicability(snapshot: PlanningSnapshot): Applicability {
     const kind = playerClass.get(forecast.playerId);
     if (kind) for (const [key, value] of Object.entries(forecast.stats)) if (finite(value)) result[kind].add(key);
   }
-  return result;
+  const gaps = unprojectedStats(snapshot);
+  if (!gaps.length) return result;
+  // A class keeps a gap as a requirement when nothing else it scores is left: its points then stay unknown, never 0.
+  const scored = Object.entries(snapshot.rules.scoring.weights).filter(([key, weight]) => weight !== 0 && !gaps.includes(key)).map(([key]) => key);
+  const left = (kind: "skater" | "goalie") => new Set(scored.some(key => applies(key, kind, result)) ? gaps : []);
+  return { ...result, unprojected: { skater: left("skater"), goalie: left("goalie") } };
+}
+/** Points leagues: the scored stats left out of every projected total because nothing projects them (TJ #331). The points shown
+ * are the supported part, and each surface names these stats beside it. */
+export function unprojectedStats(snapshot: Pick<PlanningSnapshot, "rules" | "forecasts">): string[] {
+  const { mode, weights } = snapshot.rules.scoring;
+  const gaps = mode === "points" ? Object.entries(weights).filter(([key, weight]) => weight !== 0 && neverProjected(key)).map(([key]) => key) : [];
+  return gaps.filter(key => !snapshot.forecasts.some(forecast => finite(forecast.stats[key]))).sort();
 }
 function applies(key: string, kind: "skater" | "goalie", applicability: Applicability): boolean {
+  if (applicability.unprojected?.[kind].has(key)) return false;
   if (GOALIE_STATS.has(key.toUpperCase())) return kind === "goalie";
   return applicability[kind].has(key) || !applicability.skater.has(key) && !applicability.goalie.has(key);
 }
@@ -1166,7 +1183,10 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   const capacitySelected = unresolved.length > 0 && !totalsUnresolved.length;
   if (capacitySelected) limitations.add("Lineup chosen by schedule capacity: approved totals and comparisons are computed on it, but no projection chose slots or broke ties.");
   if (scheduledGames > 0 && forecastedOpportunities === 0) limitations.add("No remaining opportunities have usable forecasts; projected outcome is unavailable.");
-  const needed = snapshot.rules.scoring.mode === "points" ? Object.entries(snapshot.rules.scoring.weights).filter(([, weight]) => weight !== 0).map(([key]) => key) : snapshot.rules.scoring.categories.flatMap(category => [category.numerator ?? category.key, ...(category.denominator ? [category.denominator] : [])]);
+  // A stat nothing projects adds only what is already banked.
+  const leftOut = (key: string) => !!applicability.unprojected && (applicability.unprojected.skater.has(key) || applicability.unprojected.goalie.has(key)) && !finite(stats[key]);
+  if (applicability.unprojected) for (const key of new Set([...applicability.unprojected.skater, ...applicability.unprojected.goalie])) limitations.add(`Projected points leave out ${key}: no projection carries it.`);
+  const needed = snapshot.rules.scoring.mode === "points" ? Object.entries(snapshot.rules.scoring.weights).filter(([key, weight]) => weight !== 0 && !leftOut(key)).map(([key]) => key) : snapshot.rules.scoring.categories.flatMap(category => [category.numerator ?? category.key, ...(category.denominator ? [category.denominator] : [])]);
   for (const key of needed) if (!finite(stats[key])) limitations.add(`Projected ${key} is incomplete.`);
   const opponent = opponentStats(snapshot);
   const categoryResults = snapshot.rules.scoring.categories.map(category => {
@@ -1179,7 +1199,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   let projectedValue: number | null = null;
   // Category mode reports no scalar score (no fixed category blend, FR9-D2); only whether every matchup result is known.
   let matchupKnown = false;
-  if (snapshot.rules.scoring.mode === "points") projectedValue = !missingSelectedForecast && (scheduledGames === 0 || forecastedOpportunities > 0) && needed.length && needed.every(key => finite(stats[key])) ? Object.entries(snapshot.rules.scoring.weights).filter(([, weight]) => weight !== 0).reduce((sum, [key, weight]) => sum + stats[key]! * weight, 0) : null;
+  if (snapshot.rules.scoring.mode === "points") projectedValue = !missingSelectedForecast && (scheduledGames === 0 || forecastedOpportunities > 0) && needed.length && needed.every(key => finite(stats[key])) ? Object.entries(snapshot.rules.scoring.weights).filter(([key, weight]) => weight !== 0 && !leftOut(key)).reduce((sum, [key, weight]) => sum + stats[key]! * weight, 0) : null;
   else {
     limitations.add("Category outcomes use provisional means; calibrated joint probabilities are unavailable.");
     if (!opponent) limitations.add("Opponent projection is unavailable; matchup strategy is unverified.");

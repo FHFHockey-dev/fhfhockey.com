@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { forecastCalendarPolicy, type AnyForecastCalendarPolicy } from "lib/player-forecasts/contributions";
-import { candidateActivePoints, candidateHorizonPoints, forecastPointsReader, gameForecastPoints } from "lib/rosterScheduleOptimizer/planning";
+import { candidateActivePoints, candidateHorizonPoints, forecastPointsReader, gameForecastPoints, unprojectedStats } from "lib/rosterScheduleOptimizer/planning";
 import { withCurrentPlanningRead } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
 import type { ForecastEditionState, PlanningData, PlanningGame, PlanningPlayer, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
@@ -329,12 +329,14 @@ describe("FORGE daily bridge", () => {
     // Conservation: the known decision mass never exceeds the start probability (no mass invented for L).
     expect(g1.stats.WINS_GOALIE! + (g1.stats.LOSSES_GOALIE ?? 0) + (g1.stats.OTL_GOALIE ?? 0)).toBeLessThanOrEqual(g1.startProbability! + 1e-9);
     expect(limitations.some(text => text.startsWith("Goalie losses: regulation L and OT/SO L are unknown"))).toBe(true);
-    // At the planner reader: a league scoring W reads the goalie's points; one scoring L reads them as unknown, not 1 − W.
+    // At the planner reader: a league scoring W reads the goalie's points; one scoring L reads the supported part, named as
+    // without losses (TJ #331), never 1 − W.
     const snapshot = { players, forecasts, context: { asOf: now.toISOString() },
       rules: { scoring: { mode: "points", weights: { WINS_GOALIE: 5 }, categories: [] } } } as unknown as PlanningSnapshot;
     expect(forecastPointsReader(snapshot)("g1", "1")).toBeCloseTo(5 * unconditionalWin, 6);
     snapshot.rules.scoring.weights = { WINS_GOALIE: 5, LOSSES_GOALIE: -2 };
-    expect(forecastPointsReader(snapshot)("g1", "1")).toBeNull();
+    expect(forecastPointsReader(snapshot)("g1", "1")).toBeCloseTo(5 * unconditionalWin, 6);
+    expect(unprojectedStats(snapshot)).toEqual(["LOSSES_GOALIE"]);
   });
 
   describe("external-input exclusion proof", () => {

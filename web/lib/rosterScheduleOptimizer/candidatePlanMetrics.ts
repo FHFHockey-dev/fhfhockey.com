@@ -1,6 +1,6 @@
 import { contributionLedger } from "./contributionLedger";
 import { normalizeEligibility } from "./eligibility";
-import { candidateAcquisitionSteps, candidateHorizonPoints, evaluatePlan, hasKnownPointsComparison, playerValueKnown, scheduleAdmissionProblem, swapCategoryBreakdown, type CategorySwapRow } from "./planning";
+import { candidateAcquisitionSteps, candidateHorizonPoints, evaluatePlan, hasKnownPointsComparison, playerValueKnown, unprojectedStats, scheduleAdmissionProblem, swapCategoryBreakdown, type CategorySwapRow } from "./planning";
 import { againstHold, comparablePointsDelta, unknownStartChanges, type LineupGoal } from "./pointsComparison";
 import { dropContribution, droppedOwnership, knownDropOrder, providerListsOut } from "./retention";
 import { expandActiveSlots } from "./slots";
@@ -312,7 +312,9 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
   return { candidates: comparisons, diagnostics, points: activePoints, activePoints, goalieBoost,
     activeGames: representative.map(({ playerId, plan }): [string, number | null] => [playerId, plan?.netAGP ?? null]),
     baseline: { objective: baseline.objective, activeGames: baseline.activeGames,
-      projectedPoints: snapshot.rules.scoring.mode === "points" && baseline.comparisonEligible ? baseline.projectedValue : null },
+      projectedPoints: snapshot.rules.scoring.mode === "points" && baseline.comparisonEligible ? baseline.projectedValue : null,
+      /** Scored stats every points figure here leaves out, because nothing projects them. */
+      unprojectedStats: unprojectedStats(snapshot) },
     search: { evaluated, maxEvaluations, candidates: selected.length, eligibleCandidates: eligible.length, maxCandidates,
       maxProposalsPerCandidate: maxProposals, complete: selected.length === eligible.length && comparisons.every(row => row.complete) } };
 }

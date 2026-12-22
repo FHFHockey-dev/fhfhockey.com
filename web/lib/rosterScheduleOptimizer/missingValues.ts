@@ -1,6 +1,6 @@
 import { reserveCodeOf, type ReserveCode } from "../rosterScheduleData/bridgeForecastWire";
 import { calendarLeadDay, forecastCalendarPolicy } from "../player-forecasts/contributions";
-import { gameForecastPointsReader } from "./planning";
+import { gameForecastPointsReader, unprojectedStats } from "./planning";
 import { providerListsOut } from "./retention";
 import type { GameForecast, PlanEvaluation, PlanningSnapshot } from "./planningTypes";
 
@@ -19,6 +19,15 @@ const STAT_NAMES: Record<string, string> = { LOSSES_GOALIE: "goalie losses", OTL
 const statName = (key: string) => STAT_NAMES[key] ?? (key.startsWith("YAHOO_STAT_") ? "a stat" : null) ?? key.toLowerCase().replace(/_goalie$/, "").replaceAll("_", " ");
 const list = (items: string[]) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value);
+
+/** "without goalie losses": what a points total leaves out when nothing projects a stat the league scores; null when nothing. */
+export function unprojectedStatText(snapshot: Pick<PlanningSnapshot, "rules" | "forecasts">): string | null {
+  return unprojectedNames(unprojectedStats(snapshot));
+}
+export function unprojectedNames(keys: string[]): string | null {
+  const names = [...new Set(keys.map(key => key.startsWith("YAHOO_STAT_") ? "a stat your league scores" : statName(key)))];
+  return names.length ? `without ${list(names)}` : null;
+}
 
 const value = (cause: MissingCause, short: string, text: string): MissingValue => ({ cause, short, text });
 const NO_PROJECTION = value("no_projection", "No projection", "No projection for this game.");

@@ -12,6 +12,12 @@ it("names each player and date the projected points leave out, with the cause (T
     "Sidney Crosby · Nov 23, Nov 25 · Not in projected lineup", "Carey Price · Nov 24 · No goalie losses"]);
   expect(screen.getByText("These starts still count as active games.")).toBeTruthy();
 });
+it("names a scored stat nothing projects, with or without missing starts", () => {
+  const { rerender } = render(<UnpricedStarts starts={[]} nameOf={id => id} without="without goalie losses" />);
+  expect(screen.getByText("Projected points are without goalie losses, which we don't project.")).toBeTruthy();
+  rerender(<UnpricedStarts starts={[{ playerId: "a", dates: ["2026-11-23"], missing }]} nameOf={id => id} without="without goalie losses" />);
+  expect(screen.getByText(/These starts still count as active games\. All points are without goalie losses/)).toBeTruthy();
+});
 it("shows nothing when every start has a projection", () => {
   expect(render(<UnpricedStarts starts={[]} nameOf={id => id} />).container.innerHTML).toBe("");
 });

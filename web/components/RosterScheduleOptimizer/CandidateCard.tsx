@@ -72,7 +72,7 @@ function reasonFor(plan: CandidatePlan, categories: boolean, drops: number, goal
 }
 
 export default function CandidateCard({ player, rank, plan, comparison, diagnostic, evaluationState = "completed", snapshot, categories, excluded,
-  select, add, selectPlan, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false, emphasis = "points", goal = emphasis, weekPlan,
+  select, add, selectPlan, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false, pointsWithout = null, emphasis = "points", goal = emphasis, weekPlan,
   nameOf = id => (players ?? snapshot?.players)?.find(row => row.id === id)?.name ?? id }: {
   player: PlanningPlayer; rank: number | null; calendar?: CanonicalSchedule; upcomingGames?: number | null; plan?: CandidatePlan; comparison?: CandidateComparison;
   snapshot: PlanningSnapshot | null; categories: boolean; excluded: boolean;
@@ -95,6 +95,8 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   projection?: PlayerRangeProjection;
   /** Net Pts is counted on the projected part of the lineup only: some roster games have no projection (decision 132.1). */
   pointsPartial?: boolean;
+  /** "without goalie losses": a scored stat every points figure leaves out, because nothing projects it. */
+  pointsWithout?: string | null;
 }) {
   const tieNote = plan && comparison ? ownershipBrokeTie(comparison.plans, plan) : false;
   // TJ 2026-11-16: an Out free agent's week shows greyed and "not counted" (read from the display snapshot).
@@ -147,7 +149,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
     : (emphasis === "games" || categories) && startsKnown ? "starts" : "projection";
   const number = (label: string, value: number | null | undefined, partial = false) => <span data-metric={label === "Net AGP" ? "games" : "points"} data-shown data-lead={shown === (label === "Net AGP" ? "games" : "points") || undefined}>
     <strong data-unknown={value == null || undefined} data-sign={value == null ? undefined : value > 0 ? "positive" : value < 0 ? "negative" : "zero"}
-      title={value == null ? label === "Net AGP" ? "Your roster, schedule or league rules are incomplete, so active games can't be compared" : "Not enough projection data yet" : partial ? plan?.partialPlayerIds?.length ? `Projected points only. This swap also changes games for ${plan.partialPlayerIds.map(nameOf).join(", ")}, who ${plan.partialPlayerIds.length === 1 ? "has" : "have"} no projection` : "Counted on projected players only; some of your roster's games have no projection" : undefined}>{value == null ? "unknown" : signed(value)}</strong>
+      title={value == null ? label === "Net AGP" ? "Your roster, schedule or league rules are incomplete, so active games can't be compared" : "Not enough projection data yet" : partial ? plan?.partialPlayerIds?.length ? `Projected points only. This swap also changes games for ${plan.partialPlayerIds.map(nameOf).join(", ")}, who ${plan.partialPlayerIds.length === 1 ? "has" : "have"} no projection` : pointsWithout ? `Projected points ${pointsWithout}, which we don't project` : "Counted on projected players only; some of your roster's games have no projection" : undefined}>{value == null ? "unknown" : signed(value)}</strong>
     <small>{label.startsWith("Net ") ? <><span className={styles.srOnly}>Net </span>{label.slice(4)}</> : label}{partial && value != null && <em className={styles.partial}> partial</em>}</small>
   </span>;
   const textActions = (!(plan && selectPlan) && ACQUIRABLE.includes(player.availability))

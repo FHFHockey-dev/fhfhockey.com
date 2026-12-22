@@ -429,6 +429,10 @@ describe("what a swap card says", () => {
     expect(metric.textContent).toContain("partial");
     expect(metric.querySelector("strong")!.getAttribute("title")).toBe("Projected points only. This swap also changes games for No Projection, who has no projection");
   });
+  it("names a scored stat the points leave out", () => {
+    const { container } = render(<CandidateCard {...props} pointsPartial pointsWithout="without goalie losses" />);
+    expect(container.querySelector("[data-metric='points'] strong")!.getAttribute("title")).toBe("Projected points without goalie losses, which we don't project");
+  });
   it("lets a swap that adds starts be used under Most starts while its points are unknown, but not under points", () => {
     const { rerender } = render(<CandidateCard {...props} goal="games" plan={{ ...plan, netAGP: 2, netPoints: null }} />);
     expect((screen.getByRole("button", swap) as HTMLButtonElement).disabled).toBe(false);

@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { useCandidateMetrics } from "hooks/useCandidateMetrics";
 import { normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
 import { candidateAlternativeForSort, candidatePlanForSort, type CandidateComparison, type CandidateDiagnostic, type CandidatePlan } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
+import { unprojectedNames } from "lib/rosterScheduleOptimizer/missingValues";
 import { againstHold, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
 import type { PlanIntent, PlanningPlayer, PlanningResult, PlanningSnapshot, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { InjuredOutWeek, PlayerRangeProjection } from "lib/rosterScheduleOptimizer/planning";
@@ -136,7 +137,8 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const expiredReasonId = expired && !planningExpired ? "rso-candidate-evidence-expired" : selectPlanReasonId;
   const goalieBoost = metrics?.goalieBoost === true;
   // Net Pts is a known-part total when the no-move lineup itself can't be priced in full (decision 132.1; TJ 2026-11-23).
-  const pointsPartial = !categories && metrics?.baseline != null && metrics.baseline.projectedPoints === null;
+  const pointsPartial = !categories && metrics?.baseline != null && (metrics.baseline.projectedPoints === null || metrics.baseline.unprojectedStats?.length > 0);
+  const pointsWithout = metrics?.baseline?.unprojectedStats?.length ? unprojectedNames(metrics.baseline.unprojectedStats) : null;
   // Discovery uses this render's clock; saved planning cutoffs remain immutable.
   const discoveryAsOf = Date.now();
   // Weekly lineups with next-day adds: the last usable time is said where adds are chosen, before it passes and after.
@@ -217,7 +219,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
     select={select} add={player => { if (!isExpired()) add(player); }}
     selectPlan={selectPlan && (steps => { if (!isExpired()) selectPlan(steps); })}
     canSelectPlan={canSelectPlan && !actionsExpired} selectPlanReasonId={expiredReasonId} actionsExpired={actionsExpired || readOnly} manual={manual && !readOnly} markAvailable={markAvailable} compare={compare}
-    projection={projection} injuredWeek={injuredWeekOf?.(player.id)} pointsPartial={pointsPartial} emphasis={sort === "schedule" ? "games" : "points"} goal={goal} weekPlan={weekPlan} />
+    projection={projection} injuredWeek={injuredWeekOf?.(player.id)} pointsPartial={pointsPartial} pointsWithout={pointsWithout} emphasis={sort === "schedule" ? "games" : "points"} goal={goal} weekPlan={weekPlan} />
     {alternative && plan && (alternativeShown(plan, alternative, categories) && !alternativeLoses(alternative) ? alternativeLine(player.name, alternative)
       : <details className={cardStyles.otherDrop}><summary>Other drop</summary>{alternativeLine(player.name, alternative)}</details>)}</Fragment>;
   // A goalie minimum at risk lists goalie options that add expected starts first.
