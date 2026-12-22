@@ -11,7 +11,7 @@ type Props = {
   confirmAll: () => void; setSpot: (row: LineupEvidence, slotId: string | null) => void;
 };
 const LABEL = { confirmed: "Confirmed", assumed: "Assumed", unknown: "Not known" } as const;
-const spot = (slotId: string | null) => slotId === null ? "Sat" : slotId.replace(/#1$/, "").replace("#", " ");
+const spot = (slotId: string | null) => slotId === null ? "Sat out" : slotId.replace(/#1$/, "").replace("#", " ");
 const time = (instant: string) => new Date(instant).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 const day = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 
@@ -34,7 +34,7 @@ export default function TonightLineup({ evidence, players, slots, readOnly, plan
         <select aria-label={`Where ${name} played`} disabled={readOnly} value={row.state === "unknown" ? "" : row.slotId ?? "sat"} onChange={event => setSpot(row, event.target.value === "sat" ? null : event.target.value)}>
           {row.state === "unknown" && <option value="" disabled>Choose</option>}
           {slots.filter(slot => slot.id === row.slotId || eligibility && canEligibilityOccupySlot(eligibility, slot.type)).map(slot => <option key={slot.id} value={slot.id}>{spot(slot.id)}</option>)}
-          <option value="sat">Sat</option></select></li>;
+          <option value="sat">Sat out</option></select></li>;
     })}</ul>
   </section>;
 }

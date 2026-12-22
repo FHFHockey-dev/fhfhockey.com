@@ -80,7 +80,11 @@ describe("a manual league after puck drop (TJ #312)", () => {
     await waitFor(() => expect(card()).toBeTruthy());
     expect(card()!.textContent).toContain("RSO didn't show a lineup before they locked. Who did you play?");
     expect(within(card()!).queryByRole("button", { name: "Yes, that's my lineup" })).toBeNull();
-    fireEvent.change(within(card()!).getByLabelText("Where Early Center played"), { target: { value: "sat" } });
+    // "Sat" alone reads as Saturday beside the week's day names.
+    const menu = within(card()!).getByLabelText("Where Early Center played");
+    expect(within(menu).getAllByRole("option").map(option => option.textContent)).toEqual(expect.arrayContaining(["C", "Sat out"]));
+    expect(within(menu).queryByRole("option", { name: "Sat" })).toBeNull();
+    fireEvent.change(menu, { target: { value: "sat" } });
     await waitFor(() => expect(stored().lockedAssignments).toEqual([{ date: "2026-12-22", playerId: "1", slotId: null, source: "manager" }]));
     expect(within(card()!).getAllByRole("listitem").map(item => item.getAttribute("data-state"))).toEqual(["confirmed", "unknown"]);
     fireEvent.change(within(card()!).getByLabelText("Where Second Center played"), { target: { value: "C#1" } });
