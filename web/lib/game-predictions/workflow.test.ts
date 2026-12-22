@@ -252,11 +252,12 @@ describe("game prediction workflow", () => {
 
   it("separates no-production-model skips from per-game failures in forecast windows", async () => {
     vi.resetModules();
+    const readGameInputs = vi.fn(async (_client: unknown, gameId: number) => ({
+      game: { id: gameId, date: "2026-01-10", startTime: "2026-01-11T00:00:00.000Z" },
+    }));
     vi.doMock("./featureBuilder", async (importOriginal) => ({
       ...(await importOriginal<typeof import("./featureBuilder")>()),
-      fetchGamePredictionFeatureInputs: vi.fn(async (_client: unknown, gameId: number) => ({
-        game: { id: gameId, date: "2026-01-10", startTime: "2026-01-11T00:00:00.000Z" },
-      })),
+      fetchGamePredictionFeatureInputs: readGameInputs,
       buildGamePredictionFeatureSnapshotPayload: vi.fn(() => ({
         featureSetVersion: GAME_PREDICTION_FEATURE_SET_VERSION,
       })),
@@ -305,15 +306,15 @@ describe("game prediction workflow", () => {
       });
 
     // Production today: the compiled baseline has no production model row.
-    // Per game: the compiled identity's status, then any other production row.
-    const noModel = await runWindow(
-      createClient([
-        { data: null, error: null },
-        { data: null, error: null },
-        { data: { status: "candidate" }, error: null },
-        { data: null, error: null },
-      ]),
-    );
+    // One check for the window, before any game data is read: the compiled
+    // identity's status, then any other production row.
+    const noModelLookups = [
+      { data: { status: "candidate" }, error: null },
+      { data: null, error: null },
+    ];
+    const noModel = await runWindow(createClient(noModelLookups));
+    expect(noModelLookups).toEqual([]);
+    expect(readGameInputs).not.toHaveBeenCalled();
     expect(noModel.results.map((row) => row.skippedReason)).toEqual([
       workflow.NO_PRODUCTION_MODEL_VERSION_SKIP_REASON,
       workflow.NO_PRODUCTION_MODEL_VERSION_SKIP_REASON,
@@ -326,8 +327,10 @@ describe("game prediction workflow", () => {
       failedGames: 0,
     });
 
+    // A failed window check proves nothing, so each game still checks for itself.
     const lookupFailure = await runWindow(
       createClient([
+        { data: null, error: { message: "model version lookup failed" } },
         { data: null, error: null },
         { data: null, error: null },
         { data: null, error: { message: "model version lookup failed" } },
@@ -347,6 +350,8 @@ describe("game prediction workflow", () => {
     const otherProduction = { model_name: "nhl_game_baseline_logistic", model_version: "fitted-v9", feature_set_version: GAME_PREDICTION_FEATURE_SET_VERSION };
     const unloadable = await runWindow(
       createClient([
+        { data: { status: "candidate" }, error: null },
+        { data: otherProduction, error: null },
         { data: { status: "candidate" }, error: null },
         { data: otherProduction, error: null },
         { data: { status: "candidate" }, error: null },

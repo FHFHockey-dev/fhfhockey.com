@@ -870,6 +870,23 @@ async function ensureServingModelVersion(args: {
   });
 }
 
+/**
+ * One check before a window reads any game data. Only a confirmed absence stops
+ * the window: after any other answer, including a failed lookup, each game still
+ * checks for itself before it writes. A bootstrap run creates its model there too.
+ */
+async function confirmsNoProductionModel(
+  args: Parameters<typeof ensureServingModelVersion>[0],
+): Promise<boolean> {
+  if (args.allowBaselineBootstrap) return false;
+  try {
+    await ensureServingModelVersion(args);
+    return false;
+  } catch (error) {
+    return error instanceof NoProductionModelVersionError;
+  }
+}
+
 export function historicalPregamePredictionCutoffAt(
   game: { date: string; startTime?: string | null },
   hoursBeforeStart = 1,
@@ -1379,6 +1396,18 @@ export async function generatePregamePredictionsForWindow(args: {
   );
   const results: GeneratePregamePredictionResult[] = [];
   let stoppedForDeadline = false;
+  const isPregame = (game: GameRow) =>
+    isPregamePredictionCutoff({ game, predictionCutoffAt });
+  const noProductionModel =
+    !args.dryRun &&
+    games.some(isPregame) &&
+    (await confirmsNoProductionModel({
+      client: args.client,
+      modelName: args.modelName ?? BASELINE_MODEL_NAME,
+      modelVersion: args.modelVersion ?? BASELINE_MODEL_VERSION,
+      featureSetVersion: GAME_PREDICTION_FEATURE_SET_VERSION,
+      allowBaselineBootstrap: args.allowBaselineBootstrap,
+    }));
 
   for (const game of games) {
     if (Date.now() >= deadline) {
@@ -1386,14 +1415,16 @@ export async function generatePregamePredictionsForWindow(args: {
       break;
     }
 
-    if (!isPregamePredictionCutoff({ game, predictionCutoffAt })) {
+    if (noProductionModel || !isPregame(game)) {
       results.push({
         gameId: game.id,
         featureSnapshotId: null,
         predictionId: null,
         homeWinProbability: null,
         awayWinProbability: null,
-        skippedReason: PREDICTION_CUTOFF_SKIP_REASON,
+        skippedReason: isPregame(game)
+          ? NO_PRODUCTION_MODEL_VERSION_SKIP_REASON
+          : PREDICTION_CUTOFF_SKIP_REASON,
         dryRun: Boolean(args.dryRun),
       });
       continue;
