@@ -4,6 +4,7 @@ import { expandActiveSlots } from "./slots";
 import { acquisitionEffectiveAt } from "./planningTimeline";
 import { dropEligible, HIGH_DEMAND_OWNERSHIP_PCT, providerListsOut, reservedPlayerIds } from "./retention";
 import { comparablePointsDelta, ratioCategoriesWorse } from "./pointsComparison";
+import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
 import { recentPointsPerGame } from "./recentForm";
 import type { PlanEvaluation, PlanIntent, PlanStep, PlanningGame, PlanningPlayer, PlanningSnapshot, StreamingChain, StreamingLeg, StreamingOption, StreamingPlan } from "./planningTypes";
 
@@ -36,7 +37,10 @@ export type StreamingInputs = {
 };
 /** The goal a streaming alternative is the best different-drop chain for: "games" (most starts) or "points" (best points). */
 export type StreamingGoal = "games" | "points";
-export type StreamingAlternative = StreamingChain & { wins: StreamingGoal[] };
+/** A certified chain with its day-by-day facts (read back from the evaluation) and, for each widely rostered player it adds
+ * and later drops, the plan that keeps him (TJ #311). Kept here because `planningTypes.ts` is in the FORGE closure. */
+export type StreamingChainDetail = { facts?: PlanFacts; keep?: Record<string, KeepOption> };
+export type StreamingAlternative = StreamingChain & StreamingChainDetail & { wins: StreamingGoal[] };
 /** With the best certified chain for each initial drop the offered chains don't start with (VORP S1, best first by the
  * chain objective, at most ALTERNATIVE_DROPS), plus the best such chain by the other goal when no kept alternative starts
  * with its drop (VORP S4). `wins` names the goal(s) each is best for. Alternatives are never recommended; their totals are
@@ -408,7 +412,8 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
     const worse = rules.scoring.mode === "categories" ? ratioCategoriesWorse(snapshot, evaluation, baseline) : [];
     const labelled = worse.length ? { ...evaluation, limitations: [...evaluation.limitations,
       `Tradeoff: more starts with a worse or unknown ${worse.join(", ")} than holding; shown as a choice, not ranked above chains that keep every ratio.`] } : evaluation;
-    return { spots: spots.length as 1 | 2, legs, steps, evaluation: labelled, netGames: evaluation.activeGames - baseline.activeGames, netPoints,
+    const detail: StreamingChainDetail = { facts: planFacts(snapshot, baseline, evaluation, steps, inputs.points) };
+    return { ...detail, spots: spots.length as 1 | 2, legs, steps, evaluation: labelled, netGames: evaluation.activeGames - baseline.activeGames, netPoints,
       netScore: score !== null && baselineScore !== null ? score - baselineScore : null, addsUsed: steps.length, addsAvailable: budget };
   };
   /** The evaluator's certified net when known, else the projection over remaining assignments. */
@@ -530,6 +535,12 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   plan.alternatives = kept.map(chain => ({ ...chain, wins: chain === otherBest ? [goal, otherGoal] : [goal] }));
   if (otherBest && !kept.some(chain => initialDrops(chain) === initialDrops(otherBest))) plan.alternatives.push({ ...otherBest, wins: [otherGoal] });
   plan.alternativesTruncated = ranked.length - plan.alternatives.length;
+  // Only the offered chains get the keep-him comparison, so it costs an evaluation per warned drop at most.
+  for (const chain of [...plan.chains, ...plan.alternatives] as Array<StreamingChain & StreamingChainDetail>) {
+    const keep = keepOptions(chain.steps, chain.facts!, steps => { const evaluation = inputs.evaluate(steps);
+      return { usable: evaluation.legal && evaluation.budgetVerified, netGames: evaluation.activeGames - baseline.activeGames, netPoints: comparablePointsDelta(evaluation, baseline) }; });
+    if (Object.keys(keep).length) chain.keep = keep;
+  }
   if (need > 0 && plan.chains.length && !plan.chains.some(meets)) plan.limitations.push("No streaming chain reaches the goalie minimum with the adds left.");
   if (!priorityWaivers && snapshot.players.some(player => !owned.has(player.id) && isWaiver(player)))
     plan.limitations.push("Waiver claims are chained only in priority-waiver leagues; this league's waiver policy is a budget or unverified.");

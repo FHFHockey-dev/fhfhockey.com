@@ -45,8 +45,8 @@ describe("Streaming itinerary", () => {
       "ADD Weekend Stream (EDM) · DROP Thu-Fri Stream (WPG)",
       "HOLD Weekend Stream (EDM) · plays",
     ]);
-    expect(within(rows[1]).getByText(/^2\/4 adds · \+3 AGP/)).toBeTruthy();
-    expect(within(rows[5]).getByText(/^4\/4 adds · \+7 AGP/)).toBeTruthy();
+    expect(within(rows[1]).getByText(/^2\/4 adds · 3.2 proj FPts over 2 games/)).toBeTruthy();
+    expect(within(rows[5]).getByText(/^4\/4 adds · 3.0 proj FPts over 2 games/)).toBeTruthy();
     // Options are ranked by projection; last-10 FPts/G is shown beside them as context, marked not ranked.
     const weekend = within(rows[5]).getByRole("list", { name: /Options for/ });
     expect(within(weekend).getAllByRole("button").map(button => button.textContent)).toEqual([

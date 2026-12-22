@@ -35,6 +35,10 @@
   .day { grid-template-columns: minmax(0, 1fr); gap: v.$space-xxs; }
 }
 .dropFacts { display: block; color: s.$ink-muted; font-size: s.$text-xs; }
+// Dropping a widely rostered pickup (TJ #311): the one boxed warning in the plan.
+.shortStay { display: flex; flex-direction: column; gap: v.$space-xxs; margin-top: v.$space-xs; padding: v.$space-xs-plus v.$space-sm; border: 1px solid s.$warn; border-radius: v.$radius-xs; color: s.$ink; font-size: s.$text-xs; }
+.shortStay strong { color: s.$warn; font-weight: s.$weight-bold; }
+.shortStay button { margin-left: v.$space-xs; }
 // Collapsed, the plan is one 34px bar (TJ 2026-11-23): no padding around the 32px toggle, which spans the bar so the
 // whole row opens it.
 .itinerary:has(> h3 > .toggle[aria-expanded="false"]) { padding-block: 0; }

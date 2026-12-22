@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { STREAMING_NO_DROP, streamingChainSteps, type StreamingAlternative, type StreamingPlanWithAlternatives } from "lib/rosterScheduleOptimizer/streamingChain";
+import { STREAMING_NO_DROP, streamingChainSteps, type StreamingAlternative, type StreamingChainDetail, type StreamingPlanWithAlternatives } from "lib/rosterScheduleOptimizer/streamingChain";
 import { HIGH_DEMAND_OWNERSHIP_PCT } from "lib/rosterScheduleOptimizer/retention";
 import { againstHold, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
 import type { PlanCheckRequest } from "lib/rosterScheduleOptimizer/planCheck";
@@ -21,6 +21,8 @@ function swapProblem(check: PlanCheck | null, steps: PlanStep[], nameOf: (id: st
     : "This mix breaks a league rule, so it can't be used. Pick a different option.";
 }
 
+const weekday = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 /** The section's open state is remembered per browser. */
 export const STREAMING_PLAN_OPEN_KEY = "fhfh:rso:streaming-plan-open:v1";
 
@@ -121,7 +123,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   if (!chain) {
     // The planner's no-drop reason predates the Drop boxes; say it plainly here (TJ 2026-12-06).
     const reason = plan.limitations[0] === STREAMING_NO_DROP
-      ? `No streaming plan: nobody on your roster can be dropped (out, in a reserve slot, ${HIGH_DEMAND_OWNERSHIP_PCT}%+ owned, no projection, or kept by your Drop ticks).`
+      ? `No streaming plan: nobody on your roster can be dropped (out, in a reserve slot, ${HIGH_DEMAND_OWNERSHIP_PCT}%+ owned or unknown ownership, no projection, or kept by your Drop ticks).`
       : plan.limitations[0] ?? "No streaming plan adds games this week.";
     const plain = plainPlanNote(reason);
     // The planner ends some reasons with a rules-review prompt; make it the action.
@@ -135,12 +137,22 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   const optionFor = (index: number) => chain.legs[index].options.find(option => option.playerId === playerFor(index));
   const legGames = (index: number) => optionFor(index)?.games ?? chain.legs[index].games;
   const gameDates = (index: number) => optionFor(index)?.gameDates ?? chain.legs[index].gameDates;
-  const cumulative = new Map<number, { adds: number; games: number }>();
-  ordered.reduce((sum, { index }) => { const next = { adds: sum.adds + 1, games: sum.games + legGames(index) }; cumulative.set(index, next); return next; }, { adds: 0, games: 0 });
+  const addNumber = new Map(ordered.map(({ index }, order) => [index, order + 1]));
   // A swapped plan shows the evaluator's totals, or none: never a sum of options that may not fit together.
   const checking = Boolean(swapped) && !settled;
   const problem = !swapped ? null : checking ? "Checking this mix against your league rules…" : swapProblem(checked, swapped, nameOf);
   const total = swapped && checked ? { games: checked.netGames, points: checked.netPoints } : { games: chain.netGames, points: chain.netPoints };
+  // Facts come from the same evaluation as the totals (TJ #309): the swapped plan's once it is checked, else the chain's.
+  const detail: StreamingChainDetail = swapped ? checked ?? {} : chain, { facts } = detail, steps = swapped ?? chain.steps;
+  const sum = (values: Array<number | null>) => values.every(value => value !== null) ? values.reduce<number>((total, value) => total + value!, 0) : null;
+  /** The plan's net against holding up to the next move, so the last row reads the plan's own total. Shown only when the
+   * days add up to that total; points also need every differing game priced. */
+  const running = (startDate: string) => {
+    if (!facts || problem || sum(facts.days.map(day => day.netGames)) !== total.games) return null;
+    const next = ordered.find(({ leg }) => leg.startDate > startDate)?.leg.startDate, days = facts.days.filter(day => !next || day.date < next);
+    const all = sum(facts.days.map(day => day.netPoints)), priced = all !== null && total.points !== null && Math.abs(all - total.points) < 0.05;
+    return days.length ? `plan ${signed(sum(days.map(day => day.netGames)))} AGP${priced ? `, ${signed(sum(days.map(day => day.netPoints)))} FPts` : ""} through ${weekday(days.at(-1)!.date)}` : null;
+  };
   const spots = [...new Set(chain.legs.map(leg => leg.spot))];
   const describe = (id: string) => `${nameOf(id)}${teamOf(id) ? ` (${teamOf(id)})` : ""}`;
   const update = (patch: Partial<typeof state>) => setChoice({ ...state, ...patch });
@@ -174,13 +186,23 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
         const found = legOn(spot, date), label = spots.length > 1 ? `Spot ${spot + 1}: ` : "";
         if (!found) return <p key={spot} className={styles.hold}>{label}No move</p>;
         const { leg, index } = found, playerId = playerFor(index);
-        if (leg.startDate !== date) return <p key={spot} className={styles.hold}>{label}HOLD {describe(playerId)} · {gameDates(index).includes(date) ? "plays" : "no game"}</p>;
+        if (leg.startDate !== date) return <p key={spot} className={styles.hold}>{label}HOLD {describe(playerId)} · {facts?.days.find(day => day.date === date)?.benched.includes(playerId) ? "sits: no open slot" : gameDates(index).includes(date) ? "plays" : "no game"}</p>;
         const prior = chain.legs.slice(0, index).filter(item => item.spot === spot).at(-1), drop = prior ? playerFor(chain.legs.indexOf(prior)) : leg.dropPlayerId;
-        const step = cumulative.get(index)!;
+        const adds = addNumber.get(index)!, soFar = running(leg.startDate), stepId = steps[index].id, lost = facts?.drops[stepId], keep = detail.keep?.[stepId];
         return <div key={spot} className={styles.add}>
           <p><span className={styles.verb}>{label}ADD</span> {describe(playerId)} · {drop ? `DROP ${describe(drop)}` : "open roster spot, nobody dropped"}{leg.actionDate !== leg.startDate ? ` · claim ${dateLabel(leg.actionDate)}` : ""}{optionFor(index)?.waiverClearsOn ? ` · waiver claim, clears ${dateLabel(optionFor(index)!.waiverClearsOn!)}` : ""}</p>
-          <small>{noAddLimit ? `${step.adds} adds` : `${step.adds}/${chain.addsAvailable} adds`} · {signed(step.games)} AGP · {number(optionFor(index)?.points ?? leg.points)} proj FPts over {legGames(index)} game{legGames(index) === 1 ? "" : "s"}{optionFor(index)?.waiverClearsOn ? " · the claim may fail" : leg.step.conditional ? " · recheck availability" : ""}</small>
-          {dropFacts && drop && <small className={styles.dropFacts}>Drop {nameOf(drop)}: {dropFacts(drop)}</small>}
+          <small>{noAddLimit ? `${adds} adds` : `${adds}/${chain.addsAvailable} adds`} · {number(optionFor(index)?.points ?? leg.points)} proj FPts over {legGames(index)} game{legGames(index) === 1 ? "" : "s"}{soFar ? ` · ${soFar}` : ""}{optionFor(index)?.waiverClearsOn ? " · the claim may fail" : leg.step.conditional ? " · recheck availability" : ""}</small>
+          {drop && (lost?.addedHere
+            ? <small className={styles.dropFacts}>Drop {nameOf(drop)}: {lost.ownership === null ? "rostered share unknown" : `${number(lost.ownership)}% rostered on Yahoo`} · {plural(lost.games, "game")} left · {lost.points === null ? "FPts left unknown" : `${number(lost.points)} proj FPts left`}</small>
+            : dropFacts && <small className={styles.dropFacts}>Drop {nameOf(drop)}: {dropFacts(drop)}</small>)}
+          {/* TJ #311: a short stay is allowed, never silent. The gain here and what lies past the range are kept apart. */}
+          {drop && lost?.addedHere && lost.widelyRostered && <div className={styles.shortStay} role="note" aria-label={`Before you drop ${nameOf(drop)}`}>
+            <strong>{nameOf(drop)} is rostered in {number(lost.ownership)}% of Yahoo leagues. Another team may claim him once you drop him.</strong>
+            <span>Now: this plan is {signed(total.games)} AGP, {signed(total.points)} proj FPts through {weekday(facts!.days.at(-1)!.date)}.</span>
+            <span>Later: his games after {dateLabel(facts!.days.at(-1)!.date)} are not priced here.</span>
+            {keep ? <span>Keep him instead: {signed(keep.netGames)} AGP, {signed(keep.netPoints)} proj FPts. <button type="button" disabled={Boolean(selectDisabled) || losesToHold(chain, { games: keep.netGames, points: keep.netPoints })} onClick={() => onSelect(keep.steps)}>Keep {nameOf(drop)}</button></span>
+              : <span>There is no legal version of this plan that keeps him.</span>}
+          </div>}
           {leg.options.length > 1 && <ol className={styles.options} aria-label={`Options for ${dateLabel(leg.startDate)}`}>{leg.options.map(option =>
             <li key={option.playerId}><button aria-pressed={option.playerId === playerId} onClick={() => update({ overrides: { ...state.overrides, [index]: option.playerId } })}>
               <span>{describe(option.playerId)}</span>

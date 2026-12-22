@@ -7,7 +7,7 @@ import { comparablePointsDelta } from "./pointsComparison";
 import { lineupGapReport } from "./lineupGaps";
 import { knownDropOrder } from "./retention";
 import { reconcileIntent } from "./reconciliation";
-import { buildStreamingChains, STREAMING_NO_DROP, streamingChainSteps, type StreamingPlanWithAlternatives } from "./streamingChain";
+import { buildStreamingChains, STREAMING_NO_DROP, streamingChainSteps, type StreamingChainDetail, type StreamingPlanWithAlternatives } from "./streamingChain";
 import { planningDayStart } from "./planningDates";
 import { snapshotSchema } from "../in-season/workspaceSchema";
 import type { GameForecast, PlanIntent, PlanStep, PlanningPlayer, PlanningSnapshot, StreamingChain } from "./planningTypes";
@@ -951,5 +951,38 @@ describe("a failed path never ends the search", () => {
   it("still holds when no legal path beats the roster", () => {
     const plan = run(week([all, { ...idle, days: [0, 1, 2], perGame: 5 }, { id: "a", team: "AAA", days: [0, 2], perGame: 2 }, { id: "b", team: "BBB", days: [1], perGame: 3 }], { remaining: 3, slots: { C: 2, BN: 0 } }), "outcome");
     expect(plan.chains).toEqual([]);
+  });
+});
+
+/** TJ #311 (2026-12-21): short stays. The chain itself is unchanged; the drop step carries what is lost. */
+describe("adding a widely rostered player and dropping him later", () => {
+  const plan = (ownership: number | null, over: Partial<PlanIntent> = {}) => {
+    const snapshot = week(tjWeek);
+    snapshot.players.find(player => player.id === "phi")!.ownership = ownership;
+    const result = planRoster(snapshot, { ...intent(), ...over });
+    return { result, chain: result.streaming!.chains[0] as StreamingChain & StreamingChainDetail };
+  };
+  it("is allowed, with the known share on that drop and a legal plan that keeps him", () => {
+    const { result, chain } = plan(82);
+    expect(chain.legs.map(leg => leg.playerId)).toEqual(["lak", "phi", "wpg", "edm"]);
+    expect(chain.netGames).toBe(7);
+    const [, , wpg, edm] = chain.steps;
+    expect(chain.facts!.drops[wpg.id]).toEqual({ playerId: "phi", games: 0, points: 0, addedHere: true, ownership: 82, widelyRostered: true });
+    expect(chain.facts!.drops[edm.id]).toMatchObject({ playerId: "wpg", ownership: null, widelyRostered: false });
+    expect(Object.keys(chain.keep!)).toEqual([wpg.id]);
+    expect(chain.keep![wpg.id].steps.map(step => step.playerId)).toEqual(["lak", "phi"]);
+    expect(chain.keep![wpg.id].netGames).toBe(3);
+    // The days add up to the plan's own totals.
+    expect(chain.facts!.days.reduce((sum, day) => sum + day.netGames, 0)).toBe(chain.netGames);
+    expect(chain.facts!.days.reduce((sum, day) => sum + day.netPoints!, 0)).toBeCloseTo(chain.netPoints!);
+    expect(result.baseline.steps).toEqual([]);
+  });
+  it("adds no warning below 50% or when the share is unknown", () => {
+    for (const ownership of [49, null]) expect(plan(ownership).chain.keep).toBeUndefined();
+    expect(Object.values(plan(null).chain.facts!.drops).map(drop => drop.ownership)).toEqual([5, null, null, null]);
+  });
+  it("never adds then drops a protected player", () => {
+    const { chain } = plan(82, { protectedPlayerIds: ["phi"] });
+    expect(chain.steps.some(step => step.dropPlayerId === "phi")).toBe(false);
   });
 });

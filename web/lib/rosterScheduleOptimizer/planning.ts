@@ -12,6 +12,7 @@ import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, typ
 import { againstHold, comparablePointsDelta, ratioCategoriesWorse } from "./pointsComparison";
 import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds } from "./retention";
 import { buildStreamingChains } from "./streamingChain";
+import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
 import type { ContributionPlanningSnapshot, ForecastExclusionReason, ForecastOpportunityExclusion, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningGame, PlanningObjective, PlanningPlayer, PlanningResult, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
 
 export type PlanningSearchOptions = { maxEvaluations?: number; beamWidth?: number; maxCandidates?: number; maxSteps?: number; timeBudgetMs?: number; maxBenchEvaluations?: number };
@@ -1454,11 +1455,20 @@ function losesToHold(baseline: PlanEvaluation, evaluation: PlanEvaluation, point
 /** An edited plan (options swapped in a suggested chain) re-checked whole by the evaluator, against the no-move plan it was
  * suggested beside (TJ #308). `usable` is the evaluator's own legality and add-budget verdict: the same player twice, a
  * dropped player added back, locks, waivers and allowances are all its rules, never restated here. */
-export type PlanCheck = { usable: boolean; reason: string | null; netGames: number; netPoints: number | null; meetsGoalieMinimum: boolean };
+export type PlanCheck = { usable: boolean; reason: string | null; netGames: number; netPoints: number | null; meetsGoalieMinimum: boolean;
+  /** The edited plan's own day-by-day facts and keep-him options; absent when it can't be used. */
+  facts?: PlanFacts; keep?: Record<string, KeepOption> };
 export function checkPlanSteps(snapshot: PlanningSnapshot, intent: PlanIntent, baseline: PlanEvaluation, steps: PlanStep[]): PlanCheck {
-  const evaluation = evaluatePlan(snapshot, intent, baseline.objective, steps, false), usable = evaluation.legal && evaluation.budgetVerified;
-  return { usable, reason: usable ? null : evaluation.limitations[0] ?? null, netGames: evaluation.activeGames - baseline.activeGames,
-    netPoints: comparablePointsDelta(evaluation, baseline), meetsGoalieMinimum: !evaluation.goalie.risk };
+  const verdict = (tried: PlanStep[]) => {
+    const evaluation = evaluatePlan(snapshot, intent, baseline.objective, tried, false), usable = evaluation.legal && evaluation.budgetVerified;
+    return { evaluation, usable, netGames: evaluation.activeGames - baseline.activeGames, netPoints: comparablePointsDelta(evaluation, baseline) };
+  };
+  const { evaluation, usable, netGames, netPoints } = verdict(steps);
+  const check: PlanCheck = { usable, reason: usable ? null : evaluation.limitations[0] ?? null, netGames, netPoints, meetsGoalieMinimum: !evaluation.goalie.risk };
+  if (!usable) return check;
+  const ids = new Set([...snapshot.roster.map(row => row.playerId), ...steps.flatMap(step => [step.playerId, ...(step.dropPlayerId ? [step.dropPlayerId] : [])])]);
+  const facts = planFacts(snapshot, baseline, evaluation, steps, forecastPointsReader(resolvePlanningContributions(snapshot, { playerIds: ids, consumer: "rso", usePolicy: currentRsoUsePolicy() })));
+  return { ...check, facts, keep: keepOptions(steps, facts, verdict) };
 }
 /** Marginal lineup capacity only: one hypothetical extra roster place, no acquisition/drop claim. */
 function defaultWorkQuotas(snapshot: PlanningSnapshot) {

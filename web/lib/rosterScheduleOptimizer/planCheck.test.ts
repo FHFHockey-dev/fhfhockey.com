@@ -40,7 +40,8 @@ it("prices an edited plan in the plan's own read, without another request", asyn
   const request = requestRosterPlanning(snapshot, intent, {}, [], undefined, session), execution = await request.promise;
   expect(execution.readError).toBeNull();
   expect(execution.result.baseline).toMatchObject({ objective: "outcome", projectedValue: 1 });
-  await expect(request.check!({ steps: [swap("s", "2", "1")], objective: "outcome" })).resolves.toEqual({ usable: true, reason: null, netGames: 1, netPoints: 3, meetsGoalieMinimum: true });
+  await expect(request.check!({ steps: [swap("s", "2", "1")], objective: "outcome" })).resolves.toMatchObject({ usable: true, reason: null, netGames: 1, netPoints: 3, meetsGoalieMinimum: true, keep: {},
+    facts: { days: [{ date: "2026-10-23", netGames: 0, netPoints: 1 }, { date: "2026-10-24", netGames: 1, netPoints: 2 }], drops: { s: { playerId: "1", ownership: 5, widelyRostered: false } } } });
   await expect(request.check!({ steps: [swap("s", "2", "1"), { ...swap("t", "2", "2"), dependsOn: ["s"] }], objective: "outcome" })).resolves.toMatchObject({ usable: false });
   expect(respond).toHaveBeenCalledOnce();
   // Outside that read the same plan has no price, which is why the page can't check it itself.

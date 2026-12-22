@@ -25,7 +25,7 @@ describe("StreamingItinerary empty state", () => {
 
   it("says plainly why there is no streaming plan when nobody can be dropped (TJ 2026-12-06)", () => {
     render(<StreamingItinerary {...props} plan={{ ...plan, limitations: [STREAMING_NO_DROP] }} />);
-    expect(screen.getByText(/^No streaming plan: nobody on your roster can be dropped \(out, in a reserve slot, 50%\+ owned/)).toBeTruthy();
+    expect(screen.getByText(/^No streaming plan: nobody on your roster can be dropped \(out, in a reserve slot, 50%\+ owned or unknown ownership/)).toBeTruthy();
     expect(screen.queryByText(/Protected/)).toBeNull();
   });
 
@@ -179,5 +179,57 @@ describe("StreamingItinerary after option swaps", () => {
     await swap("Mon, Nov 9");
     expect(use().disabled).toBe(true);
     expect(screen.getByText("This plan plays 1 fewer active game than holding your roster.")).toBeTruthy();
+  });
+});
+
+/** RSO slice 5 and TJ #311: line-by-line facts come from the evaluated plan, and a short stay is never silent. */
+describe("StreamingItinerary facts", () => {
+  afterEach(cleanup);
+  const days = ["2026-11-09", "2026-11-10", "2026-11-11"];
+  const leg = (index: number, playerId: string, dropPlayerId: string, end: number) => ({ spot: 0, actionDate: days[index], startDate: days[index], endDate: days[end], playerId, dropPlayerId, games: 1, gameDates: [days[index]], points: 3, options: [],
+    step: { id: `s${index}`, type: "add", playerId, dropPlayerId, at: `${days[index]}T12:00:00Z`, effectiveAt: `${days[index]}T12:00:00Z`, conditional: true, dependsOn: index ? ["s0"] : [] } });
+  const legs = [leg(0, "hale", "drew", 1), leg(2, "gill", "hale", 2)];
+  const day = (index: number, netGames: number, netPoints: number | null, benched: string[] = []) => ({ date: days[index], netGames, netPoints, benched });
+  const drop = (over = {}) => ({ playerId: "hale", games: 2, points: 6, addedHere: true, ownership: 62, widelyRostered: true, ...over });
+  const chain = (over = {}) => ({ spots: 1, legs, steps: legs.map(row => row.step), evaluation: { objective: "agp", goalie: { risk: false } }, netGames: 3, netPoints: 8, addsUsed: 2, addsAvailable: 3,
+    facts: { days: [day(0, 1, 3), day(1, 0, 0, ["hale"]), day(2, 2, 5)], drops: { s0: drop({ playerId: "drew", addedHere: false, ownership: 5, widelyRostered: false }), s2: drop() } },
+    keep: { s2: { steps: [legs[0].step], netGames: 2, netPoints: 7 } }, ...over });
+  const show = (row: object, extra = {}) => { cleanup(); return render(<StreamingItinerary {...props} dates={days} plan={{ chains: [row], alternatives: [], limitations: [], recommended: 1 } as any} dropFacts={id => `facts for ${id}`} {...extra} />); };
+  const lines = () => [...document.querySelectorAll("li small")].map(node => node.textContent);
+
+  it("runs each move's net to the plan total, and says when an added player sits", () => {
+    show(chain());
+    expect(screen.getByLabelText("Streaming totals").textContent).toBe("Adds 2/3 · +3 AGP · +8 proj FPts");
+    expect(lines()[0]).toBe("1/3 adds · 3 proj FPts over 1 game · plan +1 AGP, +3 FPts through Tue · recheck availability");
+    expect(lines()[2]).toBe("2/3 adds · 3 proj FPts over 1 game · plan +3 AGP, +8 FPts through Wed · recheck availability");
+    expect(screen.getByText("HOLD hale · sits: no open slot")).toBeTruthy();
+  });
+  it("leaves out a running total that can't be reconciled", () => {
+    show(chain({ netPoints: null }));
+    expect(lines()[0]).toBe("1/3 adds · 3 proj FPts over 1 game · plan +1 AGP through Tue · recheck availability");
+    show(chain({ netGames: 5 }));
+    expect(lines()[0]).toBe("1/3 adds · 3 proj FPts over 1 game · recheck availability");
+  });
+  it("warns on the exact step that drops a widely rostered pickup and offers the plan that keeps him", () => {
+    const onSelect = vi.fn();
+    show(chain(), { onSelect });
+    const note = screen.getByRole("note", { name: "Before you drop hale" });
+    expect(note.closest("li")!.textContent).toContain("ADD gill · DROP hale");
+    expect(note.textContent).toContain("hale is rostered in 62% of Yahoo leagues.");
+    expect(note.textContent).toContain("Now: this plan is +3 AGP, +8 proj FPts through Wed.");
+    expect(note.textContent).toContain("Later: his games after Wed, Nov 11 are not priced here.");
+    expect(note.textContent).toContain("Keep him instead: +2 AGP, +7 proj FPts.");
+    expect(screen.getAllByRole("note")).toHaveLength(1);
+    fireEvent.click(within(note).getByRole("button", { name: "Keep hale" }));
+    expect(onSelect).toHaveBeenCalledWith([legs[0].step]);
+    show(chain({ keep: undefined }));
+    expect(screen.getByText("There is no legal version of this plan that keeps him.")).toBeTruthy();
+  });
+  it("never reads unknown ownership as 0%, and keeps the roster's own drop facts", () => {
+    const base = chain();
+    show(chain({ facts: { ...base.facts, drops: { ...base.facts.drops, s2: drop({ ownership: null, widelyRostered: false, points: null }) } } }));
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(lines()).toContain("Drop hale: rostered share unknown · 2 games left · FPts left unknown");
+    expect(lines()).toContain("Drop drew: facts for drew");
   });
 });
