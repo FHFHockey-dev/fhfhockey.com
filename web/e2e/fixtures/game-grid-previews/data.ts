@@ -35,7 +35,9 @@ export function useCurrentSeasonQuery() {
 const summaries = Object.keys(teams).map((id) => ({ teamId: Number(id), gamesPlayed: 2, pointPct: .5 }));
 export const useTeamSummary = () => ({ teamSummaries: summaries, loading: false, error: null });
 export const useMatchupWeek = () => ({ weekNumber: 1 });
-const query = { startDate: '2026-10-05', endDate: '2026-10-11', view: new URLSearchParams(location.search).get('view') ?? undefined };
+// `?start=2026-10-07` opens the grid on another first date, as Start Chart's schedule link does.
+const startDate = new URLSearchParams(location.search).get('start') ?? '2026-10-05';
+const query = { startDate, endDate: format(addDays(parseISO(startDate), 6), 'yyyy-MM-dd'), view: new URLSearchParams(location.search).get('view') ?? undefined };
 const routerListeners = new Set<() => void>();
 const router = { isReady: true, pathname: '/game-grid/[mode]', query,
   replace: (url: { query?: typeof query }) => {

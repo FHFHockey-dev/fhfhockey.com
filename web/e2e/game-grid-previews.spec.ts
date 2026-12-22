@@ -1414,3 +1414,33 @@ for (const width of [2048, 1440, 1024, 768, 520, 390]) test(`Game Grid visual fo
   }
 
 });
+
+for (const width of [1440, 390]) {
+  test(`a grid opened midweek keeps games and day switches under their own dates at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await fixture(page); // The clock reads Wednesday, Oct 7.
+    // Reads each game's column from where it is drawn, so a game under the wrong heading fails.
+    const drawn = () => page.locator(width === 390 ? 'table[class*="mobileCompactTable"]' : '[class*="masterTableScroll"] table').first().evaluate(table => {
+      const columns = [...table.querySelectorAll('thead th')].flatMap(th => {
+        const label = th.querySelector('[role="switch"]')?.getAttribute('aria-label')?.match(/^Include (.+) games$/)?.[1];
+        const box = th.getBoundingClientRect();
+        return label ? [{ label, day: th.textContent?.match(/(\d+)\D*$/)?.[1] ?? null, // Phones show only the day of the month.
+          on: th.querySelector('[role="switch"]')!.getAttribute('aria-checked') === 'true', left: box.left, right: box.right }] : [];
+      });
+      const rows = [...table.querySelectorAll('tbody tr')].map(tr => [...tr.querySelectorAll('td')].flatMap(td => {
+        const box = td.getBoundingClientRect(), middle = (box.left + box.right) / 2;
+        const column = columns.find(c => middle > c.left && middle < c.right);
+        return column && td.querySelector('img') ? [column.label] : [];
+      }).join(' ')).filter(Boolean);
+      return { labels: columns.map(c => c.label), days: columns.map(c => c.day), off: columns.filter(c => !c.on).map(c => c.label), teams: rows.length, games: [...new Set(rows)].sort() };
+    });
+    // Every fixture team plays on the 4th and 7th dates; half also play on the 6th.
+    await page.goto('/?start=2026-10-07');
+    await expect.poll(drawn).toEqual({ labels: ['WED', 'THU', 'FRI', 'SAT', 'SUN', 'MON', 'TUE'], days: ['7', '8', '9', '10', '11', '12', '13'],
+      off: [], teams: 24, games: ['SAT MON TUE', 'SAT TUE'] });
+    // Opened on yesterday's date: only yesterday is switched off.
+    await page.goto('/?start=2026-10-06');
+    await expect.poll(drawn).toEqual({ labels: ['TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN', 'MON'], days: ['6', '7', '8', '9', '10', '11', '12'],
+      off: ['TUE'], teams: 24, games: ['FRI MON', 'FRI SUN MON'] });
+  });
+}
