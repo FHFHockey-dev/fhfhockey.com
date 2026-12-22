@@ -196,3 +196,10 @@ it("counts a goalie's starts by chance, as the planner does, and never weights t
   expect(guides.map(row => row.own)).toEqual([40.5, 0.9]);
   expect(guides.map(row => row.own)).toEqual(hold.categoryResults.map(row => row.own));
 });
+
+it("reads the page's admitted projections as they are, outside the read that approved them", () => {
+  const data = league([SOG], { members: [...own, { id: "shooter", line: skater(8) }], opponent: against({ SHOTS_ON_GOAL: 90 }) }), { hold, candidates } = read(data);
+  vi.spyOn(rsoPolicy, "currentRsoUsePolicy").mockReturnValue(fixtureRsoPolicy([], []));
+  expect(categoryGuidance(data, hold, candidates)[0].state).toBe("concede");
+  expect(categoryShortlist(data, hold, "SHOTS_ON_GOAL")).toEqual(["shooter"]);
+});

@@ -1,7 +1,5 @@
-import { currentRsoUsePolicy } from "../player-forecasts/rsoUsePolicy";
-import { resolvePlanningContributions } from "../player-forecasts/planningContributions";
 import { compareCandidatePlans, type CandidateComparison, type CandidatePlan } from "./candidatePlanMetrics";
-import { forecastAllows, sanitizeForecastInputs } from "./planning";
+import { forecastAllows } from "./planning";
 import type { GameForecast, PlanEvaluation, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
 import { providerListsOut } from "./retention";
 
@@ -63,9 +61,9 @@ function banked(category: ScoringCategory, stats: StatLine | undefined): number 
 type Pool = { rosterGames: Array<{ playerId: string; forecast: GameForecast | null; goalie: boolean }>;
   available: Map<string, GameForecast[]>; adds: number };
 /** Every remaining game on the roster and every unowned player's, with slots, locks and timing ignored on purpose:
- * a best case that is too generous can prove a category lost, never the reverse. */
-function remainingPool(input: PlanningSnapshot): Pool {
-  const snapshot = sanitizeForecastInputs(resolvePlanningContributions(sanitizeForecastInputs(input), { consumer: "rso", usePolicy: currentRsoUsePolicy() }));
+ * a best case that is too generous can prove a category lost, never the reverse. The page's display snapshot is already
+ * admitted by the current read; approving it again outside that read would deny every projection. */
+function remainingPool(snapshot: PlanningSnapshot): Pool {
   const { asOf, startDate, endDate } = snapshot.context;
   const forecasts = new Map(snapshot.forecasts.map(row => [`${row.playerId}:${row.gameId}`, row]));
   const owned = new Set(snapshot.roster.map(row => row.playerId));
@@ -114,7 +112,7 @@ const plansOf = (comparison: CandidateComparison) => [...comparison.plans, ...co
 const breakdownRow = (plan: CandidatePlan, key: string) => plan.budgetVerified === false ? undefined
   : plan.categoryBreakdown?.find(row => row.key === key && row.coverage === "known");
 
-/** One guide per scored category, in the league's order. `hold` is the no-move lineup the page shows. */
+/** One guide per scored category, in the league's order. `snapshot` is the admitted display snapshot; `hold` is the no-move lineup the page shows. */
 export function categoryGuidance(snapshot: PlanningSnapshot, hold: PlanEvaluation, comparisons: CandidateComparison[] = []): CategoryGuide[] {
   if (snapshot.rules.scoring.mode !== "categories") return [];
   const opponent = snapshot.opponent, players = new Map(snapshot.players.map(row => [row.id, row]));
