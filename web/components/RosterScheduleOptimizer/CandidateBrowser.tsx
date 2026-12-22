@@ -104,6 +104,7 @@ export function alternativeShown(plan: CandidatePlan, alternative: CandidatePlan
 }
 /** Who to compare first. At most 40 players are compared, so the manager's own requests always keep their places. */
 const COMPARED_PLAYERS = 40;
+const NONE_COMPARED: CandidateComparison[] = [];
 export const comparisonRequests = (manager: string[], category: string[] = []) =>
   [...manager, ...category.filter(id => !manager.includes(id)).slice(0, Math.max(0, COMPARED_PLAYERS - manager.length))];
 /** True when every acquisition period from the plan start to the range end has a known allowance below one add's cost:
@@ -159,7 +160,9 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const compare = (id: string) => setRequested({ snapshotId: snapshot?.id ?? null, ids: [...new Set([...requestedIds, id])] });
   const { metrics, notCompared, weekPlan, weekGain, today, todayLoading, loading, error, retained, expired, isExpired } = useCandidateMetrics(snapshot, intent, comparisonRequests(requestedIds, categoryRequests), executionOptions);
   const comparisons = metrics?.candidates;
-  useEffect(() => { onCompared?.(comparisons ?? []); }, [comparisons, onCompared]);
+  // Settled comparisons only: a retained or expired one is rebuilt on every render, so reporting it would re-render the page forever.
+  const reportable = categories && !retained && !expired;
+  useEffect(() => { if (reportable) onCompared?.(comparisons ?? NONE_COMPARED); }, [reportable, comparisons, onCompared]);
   const focus = categories && categoryFocus ? categoryFocus : null;
   const focusLabel = focus && categoryLabel(focus.key);
   const actionsExpired = planningExpired || expired;

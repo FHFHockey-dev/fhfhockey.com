@@ -1,3 +1,4 @@
+import { useCallback, useState } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import CandidateBrowser, { alternativeShown, comparisonRequests, noAddsRemain, noRankingReason } from "./CandidateBrowser";
@@ -6,7 +7,7 @@ import type { PlanStep, PlanningPlayer, PlanningSnapshot } from "lib/rosterSched
 import type { CandidateComparison, CandidateDiagnostic } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
 
 const fixture = vi.hoisted(() => ({ candidates: undefined as CandidateComparison[] | undefined, diagnostics: undefined as CandidateDiagnostic[] | undefined, goalieBoost: undefined as boolean | undefined, retained: false, weekPlan: undefined as PlanStep[] | undefined }));
-vi.mock("hooks/useCandidateMetrics", () => ({ useCandidateMetrics: () => ({ metrics: fixture.candidates ? { candidates: fixture.candidates, diagnostics: fixture.diagnostics, goalieBoost: fixture.goalieBoost } : undefined, loading: false, error: null, retained: fixture.retained, weekPlan: fixture.weekPlan, expired: false, isExpired: () => false }) }));
+vi.mock("hooks/useCandidateMetrics", () => ({ useCandidateMetrics: () => ({ metrics: fixture.candidates ? { candidates: fixture.retained ? [...fixture.candidates] : fixture.candidates, diagnostics: fixture.diagnostics, goalieBoost: fixture.goalieBoost } : undefined, loading: false, error: null, retained: fixture.retained, weekPlan: fixture.weekPlan, expired: false, isExpired: () => false }) }));
 afterEach(() => { cleanup(); fixture.candidates = undefined; fixture.diagnostics = undefined; fixture.goalieBoost = undefined; fixture.retained = false; fixture.weekPlan = undefined; vi.useRealTimers(); });
 it("starts with individual cards and respects the selected result count when filtering and expanding", () => {
   const workspace = defaultWorkspace();
@@ -573,4 +574,19 @@ it("keeps the manager's own Compare request when a category fills all forty plac
   expect([ids.length, ids[0], ids.at(-1)]).toEqual([40, "asked", "s38"]);
   // One he asked for who is also on the shortlist takes one place, not two.
   expect(new Set(comparisonRequests(["s0"], shortlist)).size).toBe(40);
+});
+
+it("reports settled comparisons once, and none while a protect edit keeps rebuilding them (TJ #344)", () => {
+  const workspace = defaultWorkspace(), seen = vi.fn();
+  const snapshot = { id: "s", context: workspace.context, rules: { ...workspace.rules, scoring: { mode: "categories", weights: {}, categories: [{ key: "HITS", direction: "higher" }] } }, games: [], players: [], roster: [], lockedAssignments: [], forecasts: [], realized: {}, opponent: null, evidence: {} } as PlanningSnapshot;
+  fixture.candidates = [];
+  // Like the page: each report is held in the parent's state, which renders the browser again.
+  const Page = () => { const [, setCompared] = useState<CandidateComparison[]>([]), report = useCallback((rows: CandidateComparison[]) => { if (seen.mock.calls.length < 20) { seen(rows); setCompared(rows); } }, []);
+    return <CandidateBrowser players={[]} rosterIds={new Set()} snapshot={snapshot} intent={workspace.intent} fits={[]} manual select={vi.fn()} add={vi.fn()} markAvailable={vi.fn()} onCompared={report} />; };
+  const view = render(<Page />);
+  expect(seen).toHaveBeenCalledTimes(1);
+  fixture.retained = true;
+  view.rerender(<Page />);
+  view.rerender(<Page />);
+  expect(seen).toHaveBeenCalledTimes(1);
 });
