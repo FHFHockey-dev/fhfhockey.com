@@ -1635,7 +1635,9 @@ export function scheduleFits(snapshot: PlanningSnapshot, intent: PlanIntent, bas
   return { fits, complete, groupsEvaluated, workQuotaReached, timeLimitReached };
 }
 
-function shortlist(snapshot: PlanningSnapshot, intent: PlanIntent, limit: number, fits: NonNullable<PlanningResult["scheduleFits"]>): PlanningPlayer[] {
+/** The free agents the sequence search may add. Most starts: added games first. Best projected points: `points` first, never
+ * added games (TJ #336); an unknown projection comes last. */
+function shortlist(snapshot: PlanningSnapshot, intent: PlanIntent, limit: number, fits: NonNullable<PlanningResult["scheduleFits"]>, points?: ReadonlyMap<string, number | null>): PlanningPlayer[] {
   const owned = new Set(snapshot.roster.map(entry => entry.playerId));
   const games = snapshot.games.filter(game => game.status === "scheduled" && game.date >= snapshot.context.startDate && game.date <= snapshot.context.endDate && eligibleGame(game, snapshot));
   const forecasted = new Set(snapshot.forecasts.map(item => `${item.playerId}:${item.gameId}`));
@@ -1644,7 +1646,7 @@ function shortlist(snapshot: PlanningSnapshot, intent: PlanIntent, limit: number
     && !providerListsOut(player));
   const fitScores = new Map(fits.flatMap(fit => fit.playerIds.map(id => [id, fit.addedGames] as const)));
   const sorted = candidates.map(player => ({ player, coverage: games.filter(game => game.teamAbbreviation === player.teamAbbreviation && forecasted.has(`${player.id}:${game.id}`)).length }))
-    .sort((a, b) => (fitScores.get(b.player.id) ?? 0) - (fitScores.get(a.player.id) ?? 0) || b.coverage - a.coverage || a.player.id.localeCompare(b.player.id));
+    .sort((a, b) => (points ? (points.get(b.player.id) ?? -1e9) - (points.get(a.player.id) ?? -1e9) : (fitScores.get(b.player.id) ?? 0) - (fitScores.get(a.player.id) ?? 0)) || b.coverage - a.coverage || a.player.id.localeCompare(b.player.id));
   const selected: PlanningPlayer[] = [], used = new Set<string>();
   for (const label of ["G", "C", "LW", "RW", "D", ...new Set(games.map(game => game.date).sort())]) {
     const item = sorted.find(({ player }) => !used.has(player.id) && (label.match(/^\d{4}-/) ? games.some(game => game.date === label && game.teamAbbreviation === player.teamAbbreviation) : player.eligiblePositions.includes(label)));
@@ -1798,7 +1800,7 @@ function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: P
     return evaluation.legal && evaluation.budgetVerified ? [{ claimStepId: step.id, evaluation }] : [];
   });
   const fitResult = scheduleFits(snapshot, intent, noMoveAgp, timeBudgetMs === Infinity ? Infinity : Math.min(2_000, timeBudgetMs / 3), options.firstAnswer ? 0 : undefined);
-  const candidates = shortlist(snapshot, intent, maxCandidates, fitResult.fits);
+  const candidates = shortlist(snapshot, intent, maxCandidates, fitResult.fits, objective === "outcome" && !categoryMode ? candidateHorizonPoints(sourceSnapshot) : undefined);
   // The same drop order as Best Fit: lowest known no-move points first (points leagues), then lowest active games
   // for players whose points are unknown (the schedule-only plans), ownership only on exact ties. A player with
   // neither is never proposed; the DROP chip itself stays points-only.

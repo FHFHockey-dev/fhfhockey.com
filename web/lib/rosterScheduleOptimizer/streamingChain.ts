@@ -525,8 +525,9 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   const rankTypes = [...new Set(activeSlots.map(slot => slot.type as string))];
   const typeBits = (player: PlanningPlayer) => rankTypes.reduce((bits, type, index) => canEligibilityOccupySlot(elig(player), type as never) ? bits | (1 << index) : bits, 0);
   const jointPlans = (): { ones: JointPlan[]; twos: JointPlan[]; complete: boolean } => {
-    // Under Most starts any start outranks any points; under Best projected points a game only breaks an exact tie.
-    const weight = (points: number | null) => pointsFirst ? (points ?? 0) + 1e-5 : 1e4 + (points ?? 0);
+    // Under Most starts any start outranks any points. Best projected points counts points alone (TJ #336): a start adds
+    // nothing by itself, and a player projected below zero sits.
+    const weight = (points: number | null) => pointsFirst ? points ?? 0 : 1e4 + (points ?? 0);
     const players = pool.flatMap((player): JointPlayer[] => {
       const games = dates.map(date => gameOn.get(`${player.teamAbbreviation}:${date}`)), clears = isWaiver(player) ? time(player.waiverClearsAt!) : -Infinity;
       const points = games.map(game => game ? blended(player, game.id) : null);
