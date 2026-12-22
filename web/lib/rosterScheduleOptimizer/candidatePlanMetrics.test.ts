@@ -339,10 +339,10 @@ describe("complete timed candidate metrics", () => {
     const metrics = candidateMetrics(snapshot, defaultIntent());
     expect(metrics.baseline.projectedPoints).toBeNull();
     if (problem !== "missing member") expect(metrics.candidates.flatMap(row => row.plans).length).toBeGreaterThan(0);
-    // Unknown participation (TJ, 2026-11-12): a stays active and unknown in both plans, so his contribution cancels and
-    // adding c for b nets c's 2; a is never a proposed drop (decisions 3, 47).
+    // Unknown participation (TJ #334, #336): b's known 1 keeps the slot in Hold and a takes it once b is dropped, so
+    // adding c nets 2 - 1 in supported points, marked partial with a's name; a is never a proposed drop (decisions 3, 47).
     if (problem === "unknown participation") expect(metrics.candidates.flatMap(row => row.plans)
-      .map(plan => [plan.steps.map(step => step.dropPlayerId).join(), plan.netPoints])).toEqual([["b", 2]]);
+      .map(plan => [plan.steps.map(step => step.dropPlayerId).join(), plan.netPoints, plan.partialPlayerIds])).toEqual([["b", 1, ["a"]]]);
     else expect(metrics.candidates.flatMap(row => row.plans).every(plan => plan.netPoints === null)).toBe(true);
     if (problem !== "unknown participation")
       expect(metrics.candidates.flatMap(row => row.plans).every(plan => plan.netAGP === null)).toBe(true);
@@ -794,5 +794,18 @@ describe("representative plan against holding", () => {
   it("offers a losing different-drop plan only as an alternative", () => {
     const comparison = { playerId: "a", complete: true, plans: [plan("wins", 1, 3), plan("loses", 2, -7)] };
     expect(ids(candidateAlternativeForSort(comparison, "schedule", "points"))).toBe("loses");
+  });
+});
+
+describe("Best projected points with a partial roster (TJ #336)", () => {
+  it("compares swaps with the points Hold, which benches a player projected below zero", () => {
+    const data = fixture();
+    data.players = [...data.players, { ...data.players[0], id: "u", nhlId: 9, name: "u" }];
+    data.roster = [...data.roster, { playerId: "u", position: "bench" }];
+    data.rules.rosterSlots = { C: 2, BN: 1 };
+    for (const row of data.forecasts) if (row.playerId === "b") row.stats = { GOALS: -1 };
+    const goal = (objective: "outcome" | "agp") => candidateMetrics(data, { ...defaultIntent(), objective }).baseline;
+    expect(goal("outcome").objective).toBe("outcome");
+    expect(goal("agp").objective).toBe("agp");
   });
 });

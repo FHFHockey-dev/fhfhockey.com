@@ -423,6 +423,12 @@ describe("what a swap card says", () => {
     expect(title("games")).toBe("Your roster, schedule or league rules are incomplete, so active games can't be compared");
     expect(title("points")).toBe("Not enough projection data yet");
   });
+  it("marks points partial and names the player whose unprojected games the swap changes (TJ #334)", () => {
+    const { container } = render(<CandidateCard {...props} nameOf={id => id === "u" ? "No Projection" : id} plan={{ ...plan, partialPlayerIds: ["u"] }} />);
+    const metric = container.querySelector("[data-metric='points']")!;
+    expect(metric.textContent).toContain("partial");
+    expect(metric.querySelector("strong")!.getAttribute("title")).toBe("Projected points only. This swap also changes games for No Projection, who has no projection");
+  });
   it("lets a swap that adds starts be used under Most starts while its points are unknown, but not under points", () => {
     const { rerender } = render(<CandidateCard {...props} goal="games" plan={{ ...plan, netAGP: 2, netPoints: null }} />);
     expect((screen.getByRole("button", swap) as HTMLButtonElement).disabled).toBe(false);

@@ -488,11 +488,9 @@ describe("planning engine", () => {
     expect(gains.get("d")).toBe(26);
     expect(candidateHorizonPoints(data).get("d")).toBe(30);
     data.forecasts = data.forecasts.filter(row => row.playerId !== "a");
-    // a unknown (TJ, 2026-11-12, difference-based): the schedule-capacity lineup starts a on Oct 5–6 in both plans, so
-    // his unknown games cancel and d is credited only with Oct 7 (10), not the 26 a known lineup gives.
-    expect(candidateActivePoints(data, intent).get("d")).toBe(10);
-    // The cancelled term: a's two unknown starts, the same in both plans.
-    expect(evaluatePlan(data, intent, "outcome", [], false).knownComparison?.unknownActive).toEqual(["a:A0", "a:A1"]);
+    // a unknown (TJ #334, #336): b's known points keep the only slot, so a sits and d is credited with all he adds.
+    expect(candidateActivePoints(data, intent).get("d")).toBe(26);
+    expect(evaluatePlan(data, intent, "outcome", [], false).knownComparison?.unknownActive).toEqual([]);
   });
   it.each(["fewer-starts", "lower-hold-value"])("retains an improving full-roster drop/add alternative despite %s", kind => {
     const data = snapshot();
@@ -751,7 +749,7 @@ describe("planning engine", () => {
     expect(result.forecastManifestId).toBe(data.id);
     expect(comparePlanSensitivity(data, result, result).direction).toBe("equal");
   });
-  it("propagates missing quality through LW/RW and UTIL but preserves other components", () => {
+  it("sits negative known players for the points and fills their slots with a player who has no projection, whatever the flex slots", () => {
     const data = snapshot();
     data.context.endDate = data.context.startDate;
     data.players = [{ ...player("a", "A"), eligiblePositions: ["LW", "RW"] },
@@ -761,10 +759,11 @@ describe("planning engine", () => {
     data.forecasts = data.players.filter(p => p.id !== "b").map(p => issuedForecast(data, p.id, p.id, { stats: { pts: -2 } }));
     data.rules.rosterSlots = { LW: 1, RW: 1, D: 1, BN: 3 };
     const disconnected = evaluatePlan(data, intent, "outcome");
-    expect(disconnected.assignments.map(a => a.playerId).sort()).toEqual(["a", "b"]);
+    expect(disconnected.assignments.map(a => a.playerId).sort()).toEqual(["b"]);
     data.rules.rosterSlots.UTIL = 1;
     const bridged = evaluatePlan(data, intent, "outcome");
-    expect(bridged.assignments.map(a => a.playerId).sort()).toEqual(["a", "b", "d"]);
+    expect(bridged.assignments.map(a => a.playerId).sort()).toEqual(["b"]);
+    expect(evaluatePlan(data, intent, "agp").assignments.map(a => a.playerId).sort()).toEqual(["a", "b", "d"]);
     expect(bridged.recommendation?.coverage?.requiredCount).toBe(3);
     expect(bridged.recommendation?.coverage?.exclusions).toContainEqual({
       playerId: "b", gameId: "b", targetKey: "pts", reasons: ["no_issued_revision"],

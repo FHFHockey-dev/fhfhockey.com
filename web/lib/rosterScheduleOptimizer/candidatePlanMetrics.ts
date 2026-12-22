@@ -1,7 +1,7 @@
 import { contributionLedger } from "./contributionLedger";
 import { normalizeEligibility } from "./eligibility";
-import { candidateAcquisitionSteps, candidateHorizonPoints, evaluatePlan, playerValueKnown, scheduleAdmissionProblem, swapCategoryBreakdown, type CategorySwapRow } from "./planning";
-import { againstHold, comparablePointsDelta, type LineupGoal } from "./pointsComparison";
+import { candidateAcquisitionSteps, candidateHorizonPoints, evaluatePlan, hasKnownPointsComparison, playerValueKnown, scheduleAdmissionProblem, swapCategoryBreakdown, type CategorySwapRow } from "./planning";
+import { againstHold, comparablePointsDelta, unknownStartChanges, type LineupGoal } from "./pointsComparison";
 import { dropContribution, droppedOwnership, knownDropOrder, providerListsOut } from "./retention";
 import { expandActiveSlots } from "./slots";
 import { planningDayEnd, planningDayStart } from "./planningDates";
@@ -10,6 +10,8 @@ import type { PlanEvaluation, PlanIntent, PlanningSnapshot, PlanStep } from "./p
 export type CandidatePlan = {
   objective: "agp" | "outcome"; steps: PlanStep[];
   netAGP: number | null; netPoints: number | null;
+  /** Players without a projection whose starts this plan changes: `netPoints` is of supported points only (TJ #334, #336). */
+  partialPlayerIds?: string[];
   /** Expected goalie starts added against the original roster; null when a start probability is missing. */
   netGoalieStarts?: number | null;
   categoryComparisonVerified?: boolean;
@@ -116,8 +118,9 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
   const originalIntent = { ...intent, steps: [] };
   const agpBaseline = evaluatePlan(snapshot, originalIntent, "agp", [], false);
   const outcomeBaseline = evaluatePlan(snapshot, originalIntent, "outcome", [], false);
-  // A capacity-chosen outcome lineup is the AGP lineup; only a quality-chosen one is a distinct outcome baseline.
-  const outcomeComparable = outcomeBaseline.comparisonEligible && outcomeBaseline.selectionMethod !== "schedule_capacity";
+  // A capacity-chosen outcome lineup is the AGP lineup; one chosen on at least some projections is a distinct baseline.
+  const outcomeComparable = outcomeBaseline.comparisonEligible && outcomeBaseline.selectionMethod !== "schedule_capacity"
+    || snapshot.rules.scoring.mode === "points" && hasKnownPointsComparison(outcomeBaseline);
   // Under Most starts, Hold and every swap are the most-starts lineups (TJ #308: the same objective). The points Hold may
   // bench a player projected below zero, so against it a swap would show a start it doesn't add.
   const pointsLineups = outcomeComparable && !(snapshot.rules.scoring.mode === "points" && intent.objective === "agp");
@@ -224,6 +227,7 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
       ...(snapshot.rules.scoring.mode === "categories" ? { categoryComparisonVerified } : {}),
       netAGP: scheduleKnown ? evaluation.activeGames - baseline.activeGames : null,
       netPoints: pointsDelta,
+      ...(pointsDelta !== null && unknownStartChanges(evaluation, baseline).length ? { partialPlayerIds: unknownStartChanges(evaluation, baseline) } : {}),
       netGoalieStarts: evaluation.goalie.expectedStarts != null && baseline.goalie.expectedStarts != null
         ? evaluation.goalie.expectedStarts - baseline.goalie.expectedStarts : null,
       dropped: [], droppedOwnership: droppedOwnership(evaluation.steps, playersById), displacedPlayerIds: [...new Set(baseline.assignments.filter(row => !evaluation.assignments.some(next =>

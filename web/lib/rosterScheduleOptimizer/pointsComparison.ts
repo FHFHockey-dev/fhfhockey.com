@@ -13,16 +13,22 @@ export function ratioCategoriesWorse(snapshot: Pick<PlanningSnapshot, "rules">, 
 }
 const same = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((key, index) => key === right[index]);
 /** The points difference between two evaluations of one snapshot, or null when it isn't known. Both fully priced: the
- * difference of totals. Otherwise (TJ, 2026-11-12) only when both known parts price, the unknown-valued roster players
- * are the same and their active plays are identical, so the same unknown contribution cancels; when unknown
- * contributions differ (one is added, dropped, started or benched) the comparison is unavailable. */
+ * difference of totals. Otherwise the difference of supported points, only while the same roster players lack a projection
+ * (TJ, 2026-11-12; #334, #336): adding or dropping one leaves the comparison unavailable. When a plan changes which of
+ * those players' games start, the difference is still of supported points alone; `unknownStartChanges` names them, and
+ * every surface that shows the number says it is partial. */
 export function comparablePointsDelta(plan: PlanEvaluation, baseline: PlanEvaluation): number | null {
   if (plan.comparisonEligible && baseline.comparisonEligible && finite(plan.projectedValue) && finite(baseline.projectedValue))
     return plan.projectedValue - baseline.projectedValue;
   const a = plan.knownComparison, b = baseline.knownComparison;
-  if (!a || !b || !same(a.unknownActive, b.unknownActive) || !same(a.unknownPlayerIds, b.unknownPlayerIds)) return null;
+  if (!a || !b || !same(a.unknownPlayerIds, b.unknownPlayerIds)) return null;
   const delta = a.knownValue - b.knownValue;
   return finite(delta) ? delta : null;
+}
+/** The players without a projection whose starts differ between two evaluations: what a partial comparison depends on. */
+export function unknownStartChanges(plan: PlanEvaluation, baseline: PlanEvaluation): string[] {
+  const a = plan.knownComparison?.unknownActive ?? [], b = baseline.knownComparison?.unknownActive ?? [];
+  return [...new Set([...a.filter(key => !b.includes(key)), ...b.filter(key => !a.includes(key))].map(key => key.slice(0, key.lastIndexOf(":"))))].sort();
 }
 
 /** What the manager asked the lineup to do: Best projected points, or Most starts. */

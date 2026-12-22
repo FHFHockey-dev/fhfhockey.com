@@ -16,7 +16,9 @@ import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planF
 import type { ContributionPlanningSnapshot, ForecastExclusionReason, ForecastOpportunityExclusion, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningGame, PlanningObjective, PlanningPlayer, PlanningResult, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
 
 export type PlanningSearchOptions = { maxEvaluations?: number; beamWidth?: number; maxCandidates?: number; maxSteps?: number; timeBudgetMs?: number; maxBenchEvaluations?: number };
-type Play = { player: PlanningPlayer; game: PlanningGame; forecast: GameForecast | null; gamesCount?: number };
+type Play = { player: PlanningPlayer; game: PlanningGame; forecast: GameForecast | null; gamesCount?: number;
+  /** Weekly points leagues: the points of his games that have a projection, when at least one of the week's does not. */
+  supported?: number };
 const finite = (value: number | null | undefined): value is number => value !== null && value !== undefined && Number.isFinite(value);
 type CoverageIssue = NonNullable<PlanEvaluation["recommendation"]>["unresolved"][number];
 function stableValue(value: unknown): unknown {
@@ -564,15 +566,15 @@ function assign(snapshot: PlanningSnapshot, intent: PlanIntent, objective: Plann
     if (value === null) limitations.add("Some scheduled games lack unconditional scoring forecasts; projected outcome is incomplete.");
     return [play, value] as const;
   }));
-  // Unknown quality contaminates the whole competing slot component, including UTIL.
-  // Keep legal schedule capacity in that component; never prefer a covered player
-  // merely because an equally eligible competitor has no forecast.
+  // Points leagues choose the whole legal lineup by the values that exist (TJ #334, #336). Category leagues have no scalar
+  // value: there, unknown quality still contaminates the competing slot component, which keeps legal schedule capacity.
+  const pointsLineup = snapshot.rules.scoring.mode === "points";
   const compatible = new Map(candidate.map(play => [play, slots.filter(slot => canEligibilityOccupySlot(normalizeEligibility(play.player.eligiblePositions), slot.type)).map(slot => slot.id)]));
   const unknown = new Set(candidate.filter(play => compatible.get(play)!.length && values.get(play) === null));
   for (const play of unknown) unresolved.push({ date, playerId: play.player.id, gameId: play.game.id,
     missingTargets: scoringTargets(snapshot, play, applicability).filter(key => play.player.eligibilityVerified !== true || play.forecast?.conditioning !== "unconditional" || !forecastAllows(play.forecast, key, "assignment") || !finite(play.forecast && assignmentStats(play.forecast)[key])) });
   const affectedSlots = new Set([...unknown].flatMap(play => compatible.get(play)!));
-  let changed = true;
+  let changed = !pointsLineup;
   while (changed) {
     changed = false;
     for (const play of candidate) if (!unknown.has(play) && compatible.get(play)!.some(id => affectedSlots.has(id))) {
@@ -606,14 +608,29 @@ function assign(snapshot: PlanningSnapshot, intent: PlanIntent, objective: Plann
     [...component].forEach((play, index) => conditionalTies.set(play, conditional[index]! / scale * 0.5));
     limitations.add("Comparable conditional ability breaks schedule-capacity ties assuming participation; it does not establish projected totals or a start/sit recommendation.");
   }
-  const agpBonus = 1 + [...values.values()].reduce<number>((sum, value) => sum + (finite(value) ? Math.abs(value) : 0), 0);
-  for (const row of weightedAssignment(slots, candidate, (slot, play) => {
-    if (!canEligibilityOccupySlot(normalizeEligibility(play.player.eligiblePositions), slot.type)) return null;
-    const value = unknown.has(play) ? (play.gamesCount ?? 1) * agpBonus + (conditionalTies.get(play) ?? 0)
-      : objective === "agp" || snapshot.rules.scoring.mode === "categories" ? (play.gamesCount ?? 1) * agpBonus + (values.get(play) ?? 0)
-        : values.get(play) === null ? null : values.get(play)!;
-    return value === null ? null : value + (play.player.id === forcePlayerId ? agpBonus : 0);
-  })) {
+  const supported = (play: Play) => values.get(play) ?? play.supported ?? null;
+  const agpBonus = 1 + candidate.reduce((sum, play) => sum + (finite(supported(play)) ? Math.abs(supported(play)!) : 0), 0);
+  const eligible = (weight: (play: Play) => number | null) => weightedAssignment(slots, candidate, (slot, play) =>
+    canEligibilityOccupySlot(normalizeEligibility(play.player.eligiblePositions), slot.type) ? weight(play) : null);
+  const forced = (play: Play) => play.player.id === forcePlayerId ? agpBonus : 0;
+  let matched = eligible(play => {
+    const value = pointsLineup ? supported(play) : unknown.has(play) ? conditionalTies.get(play) ?? 0 : values.get(play) ?? null;
+    if (objective === "agp" || snapshot.rules.scoring.mode === "categories") return (play.gamesCount ?? 1) * agpBonus + (value ?? 0) + forced(play);
+    return value === null ? forced(play) || null : value + forced(play);
+  });
+  // A player without a projection has no supported points: he can't take a slot from the points-best known lineup, and he
+  // keeps his legal start wherever that lineup (or, under Most starts, the most legal starts) leaves him one. Which of
+  // several such players starts follows the roster, the same in Hold and in every plan, never an assumed value.
+  if (pointsLineup && candidate.some(play => supported(play) === null)) {
+    const starting = new Set(matched.flatMap(row => row.playerIndex === null ? [] : [candidate[row.playerIndex]]));
+    const rosterOrder = new Map(snapshot.roster.map((entry, index) => [entry.playerId, index + (entry.position === "active" ? 0 : snapshot.roster.length)]));
+    const missing = candidate.filter(play => supported(play) === null).sort((a, b) => (conditionalTies.get(b) ?? 0) - (conditionalTies.get(a) ?? 0)
+      || (rosterOrder.get(a.player.id) ?? Infinity) - (rosterOrder.get(b.player.id) ?? Infinity) || a.player.id.localeCompare(b.player.id));
+    const share = new Map(missing.map((play, index) => [play, (play.gamesCount ?? 1) + (missing.length - index) / (missing.length * (missing.length + 1))]));
+    const held = 1 + [...share.values()].reduce((sum, value) => sum + value, 0);
+    matched = eligible(play => share.has(play) ? share.get(play)! + (forced(play) ? held : 0) : starting.has(play) ? held : null);
+  }
+  for (const row of matched) {
     if (row.playerIndex === null) continue;
     const play = candidate[row.playerIndex];
     output.push({ date, playerId: play.player.id, gameId: play.game.id, slotId: slots[row.slotIndex].id, locked: false });
@@ -684,6 +701,8 @@ function refineOutcomeLineup(
       // A locked row with no plannable play (a game already under way, or a locked player listed out) holds its slot but adds nothing.
       if (!play && row.locked) continue;
       const forecast = forecasts.get(`${row.playerId}:${row.gameId}`);
+      // A skater without a full projection adds the same nothing to every goalie choice compared here.
+      if (points && play?.player.playerClass === "skater" && playValue(play, snapshot, null, applicability) === null) continue;
       if (!play || play.player.eligibilityVerified !== true || !forecast || forecast.conditioning !== "unconditional") return invalid;
       for (const key of needed) {
         if (!applies(key, play.player.playerClass, applicability)) continue;
@@ -986,7 +1005,8 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
             if (required.some(key => !forecastAllows(forecast, key, "assignment") || !finite(assignmentStats(forecast)[key]))) missing = true;
             for (const [key, value] of Object.entries(assignmentStats(forecast))) if (forecastAllows(forecast, key, "assignment") && finite(value)) stats[key] = (stats[key] ?? 0)! + value;
           }
-          aggregate.push({ player, game: playerGames[0], gamesCount: playerGames.length, forecast: missing ? null : { ...forecasts.get(`${id}:${playerGames[0].id}`)!, stats, assignmentStats: stats, contributions: undefined, allowedUses: { assignment: true, totals: false, comparison: false, conditionalTieBreak: false } } });
+          const priced = missing && snapshot.rules.scoring.mode === "points" ? playerGames.map(game => playValue({ player, game, forecast: forecasts.get(`${id}:${game.id}`) ?? null }, snapshot, null, applicability)).filter(finite) : [];
+          aggregate.push({ player, game: playerGames[0], gamesCount: playerGames.length, ...(priced.length ? { supported: priced.reduce((sum, value) => sum + value, 0) } : {}), forecast: missing ? null : { ...forecasts.get(`${id}:${playerGames[0].id}`)!, stats, assignmentStats: stats, contributions: undefined, allowedUses: { assignment: true, totals: false, comparison: false, conditionalTieBreak: false } } });
         }
         const locks = snapshot.lockedAssignments.filter(item => lineupPeriodForDate(item.date)?.id === window);
         const uniqueLocks = [...new Map(locks.map(lock => [lock.playerId, lock])).values()].filter(lock => {
@@ -1060,7 +1080,9 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   // Without "cover", a points league that forfeits goalie points still compares goalie lineups on points after the forfeit.
   const forfeitTarget = pointsCoverageTarget === null && goalieStartsKnown ? pointsForfeitTarget(snapshot) : null;
   if (!coverageKnown) limitations.add("Missing starter probabilities leave requested projected goalie coverage unresolved.");
-  if (!unresolved.length && coverageKnown && (snapshot.rules.scoring.mode === "categories" || objective === "outcome" && (pointsCoverageTarget ?? forfeitTarget) !== null)) {
+  // Points refinement moves goalies only, so a skater without a projection doesn't stop it: his part is the same in every choice.
+  const goaliesPriced = snapshot.rules.scoring.mode === "points" && unresolved.every(issue => players.get(issue.playerId)?.playerClass === "skater");
+  if ((!unresolved.length || goaliesPriced) && coverageKnown && (snapshot.rules.scoring.mode === "categories" || objective === "outcome" && (pointsCoverageTarget ?? forfeitTarget) !== null)) {
     const opponent = opponentStats(snapshot);
     if (opponent || snapshot.rules.scoring.mode === "points") {
       const refined = refineOutcomeLineup(snapshot, intent, assignments, playsByDate, windowByDate, weeklyCandidates, forecasts,
@@ -1114,7 +1136,9 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
     }
   }
   for (const key of [...missing, ...conflictingTargets]) stats[key] = null;
-  if (unresolved.length) limitations.add("Start/sit quality is unresolved because competing eligible players lack comparable scoring forecasts. This is a schedule-capacity assignment.");
+  if (unresolved.length) limitations.add(snapshot.rules.scoring.mode === "points" && [...chosen.values()].some(play => finite(playValue(play, snapshot, null, applicability)))
+    ? "Players without a projection add no supported points: this lineup is chosen on the projections that exist, and its total is partial."
+    : "Start/sit quality is unresolved because competing eligible players lack comparable scoring forecasts. This is a schedule-capacity assignment.");
   // Assignment permission chooses slots; totals and comparison permissions only price a lineup. An opportunity whose
   // only gap is assignment permission leaves the capacity-chosen lineup's approved totals known and comparable.
   const playFor = new Map([...playsByDate.values()].flat().map(play => [`${play.player.id}:${play.game.id}`, play]));
@@ -1270,8 +1294,10 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
       if (!usable) { unknownActive.push(`${play.player.id}:${play.game.id}`); unknownPlayers.add(play.player.id); continue; }
       for (const key of required) known[key] = (known[key] ?? 0)! + play.forecast!.stats[key]!;
     }
-    // A benched play with a value must still be approved for comparison, as the full comparison requires.
+    // A benched play with a value must still be approved for comparison, as the full comparison requires. One with no value
+    // has nothing to approve: a benched player without a projection leaves the known part known.
     priced &&= [...playsByDate.values()].flat().every(play => unknownPlayers.has(play.player.id) || !play.forecast
+      || scoringTargets(snapshot, play, applicability).some(key => !finite(play.forecast!.stats[key]))
       || scoringTargets(snapshot, play, applicability).every(key => forecastAllows(play.forecast, key, "comparison")));
     const knownValue = weights.reduce((sum, [key, weight]) => sum + (known[key] ?? 0)! * weight, 0);
     // Every unknown-valued roster player is listed, active or not: an added or dropped unknown player changes the set,
