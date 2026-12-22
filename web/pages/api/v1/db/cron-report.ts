@@ -5,6 +5,7 @@ import vercelConfiguration from "../../../../vercel.json";
 
 import { CronAuditEmail } from "components/CronReportEmail/CronAuditEmail";
 import { readGoalieFreshness } from "lib/nst/goalieFreshness.server";
+import { assessCatchupDays, isRollingCatchup } from "lib/cron/rollingCatchupReport";
 import { readPollerHealth } from "lib/cron/xPollerHealth.server";
 import { readTweetBacklog } from "lib/cron/tweetReviewBacklog.server";
 import { readForgeServingHealth } from "lib/cron/forgeServingHealth.server";
@@ -614,6 +615,15 @@ function rollingPlayerScope({ parsed }: Pick<AuditRow, "parsed">): string {
 /** A writer-classified budget stop: continued, HTTP 207 and a partial cursor in the structured outcome. */
 function isRollingPlayerBudgetStop(row: Pick<AuditRow, "continued" | "parsed">): boolean {
   return row.continued && row.parsed.statusCode === 207 && rollingPlayerCursor(row)?.status === "partial";
+}
+
+const isCatchupRow = (row: Pick<AuditRow, "jobName" | "parsed">) =>
+  isRollingCatchup({ jobName: row.jobName, routePath: row.parsed.routePath });
+
+function catchupTelemetry(row: AuditRow): Record<string, unknown> | null {
+  const response = row.parsed.response;
+  return !row.parsed.responseIncomplete && response && typeof response === "object" && !Array.isArray(response)
+    ? response as Record<string, unknown> : null;
 }
 
 function incompleteAuditResponseWarning(row: AuditRow): string | null {
@@ -1970,6 +1980,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       auditRow.rowsAffected = null;
       auditRow.parsed.rowsUpserted = null;
     }
+    // A shadow tick counts the rows it would have written. It writes none.
+    if (isCatchupRow(auditRow) && catchupTelemetry(auditRow as AuditRow)?.mode === "shadow") auditRow.rowsAffected = null;
     // These handlers emit no trusted scheduler-to-application binding. Even
     // matching-looking IDs in audit details cannot certify a terminal result.
     if (FORECAST_ROUTES.has(auditRow.jobName) || FORECAST_PATHS.has(auditRow.parsed.routePath ?? "")) {
@@ -1981,6 +1993,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     return { ...auditRow, expectedWorkWarning: expectedWorkWarning(auditRow, seasonWindow, gameDataRoutes) };
   };
   const auditRows = audits.map(toAuditRow);
+  const catchupDays = assessCatchupDays(auditRows.filter(isCatchupRow).map((row) => {
+    const status = classifyAuditStatus(row);
+    return { time: row.time, outcome: row.continued ? "continued" as const : status === "disabled" ? "unknown" as const : status, telemetry: catchupTelemetry(row) };
+  }), now);
   // Coverage is independent of writer audit success (or a missing audit).
   const goalieFreshnessPromise = readGoalieFreshness({ client: supabase, now,
     season: seasonWindow, sourceDeadlineAt,
@@ -2173,10 +2189,13 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
             ? "unknown" : observedStatus;
       const continuations = assessContinuations(matchingAudits, today);
       const lastAuditDay = lastAudit ? utcDay(lastAudit.time) : null;
+      // The catch-up's ticks span several schedule entries, and a day that ends with work left is a planned carry.
+      // So its stops are judged by the whole day, not by this entry's last call or by whether the UTC day has ended.
+      const catchupDay = lastAudit && isCatchupRow(lastAudit) ? catchupDays.find((entry) => entry.day === lastAuditDay) : undefined;
       const lastStatus: ReportJobStatus =
         coveredStatus === "unknown" && hasFullCoverageForMissing && preferAudit &&
-          lastAudit?.continued && lastAuditDay === today
-          ? "continued"
+          lastAudit?.continued && (lastAuditDay === today || catchupDay)
+          ? catchupDay?.result === "caught_up" ? "success" : "continued"
           : coveredStatus;
 
       const lastStatusSource: JobSummary["lastStatusSource"] =
@@ -2310,14 +2329,16 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
         notes.push(incompleteYahooWarning);
         missingObservationWarnings.push(incompleteYahooWarning);
       }
-      if (lastStatus === "continued") {
+      if (catchupDay) {
+        notes.push(catchupDay.text);
+      } else if (lastStatus === "continued") {
         notes.push(`In progress / continued: the latest call stopped at its runtime budget and will resume (${continuations.callsByDay.get(today) ?? 1} continued call(s) today). Flagged only if the UTC day ends without a completing run.`);
         const cursor = lastAudit && isRollingPlayerBudgetStop(lastAudit) ? rollingPlayerCursor(lastAudit) : null;
         if (cursor) notes.push(`Partial run: stopped at its runtime budget with a resume cursor for ${cursor.windowStartDate} to ${cursor.windowEndDate}. Completion and durable output are unverified; route-reported upserts are not credited.`);
       } else if (lastStatus === "success" && lastAuditDay && continuations.callsByDay.has(lastAuditDay)) {
         notes.push(`Completed after ${continuations.callsByDay.get(lastAuditDay)} continued call(s).`);
       }
-      for (const { day, calls } of continuations.incompleteDays) {
+      for (const { day, calls } of catchupDay ? [] : continuations.incompleteDays) {
         const warning = `Continuation incomplete: ${day} UTC ended after ${calls} continued call(s) without a completing run.`;
         notes.push(warning);
         missingObservationWarnings.push(warning);
@@ -2771,6 +2792,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
           goalieFreshness,
           pollerHealth,
           tweetBacklog,
+          rollingCatchup: catchupDays,
           configuredVercelSchedules,
           edgeFunctionDispatches,
           audits: [...auditBriefings, ...notableUnscheduledRuns],
@@ -2893,6 +2915,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     goalieFreshness,
     pollerHealth,
     tweetBacklog,
+    rollingCatchup: catchupDays,
     forgeServing,
     countScope: "observed",
     scheduleInventory: { denominatorScope: "pg_cron entries enabled in repository inventory and due in this window; hosted activation separately reconciled",

@@ -2210,6 +2210,111 @@ ${JSON.stringify(jobs)}
     });
   });
 
+  describe("rolling catch-up ticks", () => {
+    // The planned schedule: three pg_cron entries for the day's 12 ticks. The report runs at 13:00Z the next day.
+    const url = "/api/v1/db/rolling-catchup?mode=write";
+    const entries = [["rolling-catchup-1", "15,30,45 14 * * *"], ["rolling-catchup-2", "*/15 15,16 * * *"], ["rolling-catchup-3", "0 17 * * *"]];
+    const starts = ["14:15", "14:30", "14:45", "15:00", "15:15", "15:30", "15:45", "16:00", "16:15", "16:30", "16:45", "17:00"];
+    type Tick = Partial<{ outcome: "success" | "continued" | "skipped" | "failure" } & Record<string, unknown>>;
+
+    // Each row is produced by the route's own response shape and the real audit writer.
+    async function write(start: string, { outcome = "continued", ...telemetry }: Tick) {
+      const { tickResponse } = await vi.importActual<typeof import("pages/api/v1/db/rolling-catchup")>("pages/api/v1/db/rolling-catchup");
+      const at = Date.parse(`2026-12-28T${start}:01.000Z`);
+      const done = outcome === "success";
+      const { status, body } = tickResponse({ outcome, error: null, telemetry: { runId: "r", mode: "write", gitSha: "g", closureSha256: "c", inputHighWater: "1",
+        changesConsumed: 0, unitsEnqueued: 0, unitsClaimed: 0, playersProcessed: 0, playersRemaining: done ? 0 : 3, playersAbandoned: 0, rowsWritten: 40, rowsNoop: 0, rowsDeleted: 0, unitErrors: 0,
+        staleCommits: 0, driftRejections: 0, sweepCompared: 0, sweepMismatched: 0, otherWriterPlayers: 0, killedTicks: 0, deferredK1: 0, needsApproval: 0, absorbedWithoutApproval: 0,
+        unitsFailedState: 0, resumePosition: "none", coverage: "complete", coverageReasons: "none", caughtUp: done, runnableExhausted: done, stopReason: done ? "caught_up" : "budget", ...telemetry } });
+      vi.setSystemTime(at);
+      cronJobAuditInsertMock.mockResolvedValueOnce({ error: null });
+      await withCronJobAudit(async (_req, res) => { vi.setSystemTime(at + 5000); res.status(status).json(body); }, { jobName: "rolling-catchup" })(
+        { method: "POST", url, headers: {} } as any, createMockRes());
+      return { ...structuredClone(cronJobAuditInsertMock.mock.calls.at(-1)![0]), run_time: new Date(at + 5000).toISOString() };
+    }
+    const wholeDay = async (tick: (start: string, index: number) => Tick) => {
+      const rows = [];
+      for (const [index, start] of starts.entries()) rows.push(await write(start, tick(start, index)));
+      return rows;
+    };
+    async function report(audits: unknown[], scheduled = true) {
+      vi.setSystemTime(new Date("2026-12-29T13:00:40.000Z"));
+      readFileMock.mockResolvedValue("```json\n" + JSON.stringify(scheduled
+        ? entries.map(([jobname, schedule], index) => ({ jobid: 501 + index, jobname, schedule, active: true, method: "POST", route: url }))
+        : [{ jobid: 9, jobname: "other", schedule: "0 12 * * *", active: true, method: "SQL", route: null }]) + "\n```");
+      cronJobReportSelectMock.mockResolvedValue({ data: [], error: null });
+      cronJobAuditSelectMock.mockResolvedValue({ data: audits, error: null });
+      const res = createMockRes();
+      await handler({ method: "GET" } as any, res);
+      expect(res.statusCode).toBe(200);
+      const props = cronAuditEmailMock.mock.calls.at(-1)![0];
+      const { CronAuditEmail } = await vi.importActual<typeof import("components/CronReportEmail/CronAuditEmail")>("components/CronReportEmail/CronAuditEmail");
+      return { rows: props.audits.filter((row: any) => row.observationKind === "scheduled" && row.routePath === "/api/v1/db/rolling-catchup")
+          .sort((a: any, b: any) => a.jobName.localeCompare(b.jobName)), body: res.body, counts: res.body.counts,
+        html: renderToStaticMarkup(createElement(CronAuditEmail, props)), subject: resendSendMock.mock.calls.at(-1)![0].subject as string };
+    }
+
+    it("lists a day of planned stops as continued, not unknown, and says it is not caught up", async () => {
+      const { rows, counts, body, html, subject } = await report(await wholeDay(() => ({ stopReason: "deferred_k1", deferredK1: 3 })));
+      expect(rows.map((row: any) => row.status)).toEqual(["continued", "continued", "continued"]);
+      expect(counts).toMatchObject({ auditContinued: 12, auditUnknown: 0, jobsContinuedLast: 3, jobsUnknownLast: 0, jobsFailingLast: 0, jobsOkLast: 0, auditFailures: 0, unscheduledRuns: 0 });
+      expect(body.rollingCatchup).toEqual([expect.objectContaining({ day: "2026-12-28", result: "carried" })]);
+      expect(rows[0].reason).toContain("NOT caught up at 17:00Z, 3 left in the queue (3 waiting for the Rankings cutoff)");
+      expect(JSON.stringify(rows)).not.toMatch(/Continuation incomplete|In progress/);
+      expect(html).toContain("NOT caught up at 17:00Z");
+      expect(subject).toMatch(/^⏳ Daily Cron Report — 3 continued/u);
+    });
+
+    it("counts earlier planned stops as done when a later entry caught the day up", async () => {
+      const { rows, counts, body, subject } = await report(await wholeDay((_start, index) => ({ outcome: index < 8 ? "continued" : "success" })));
+      expect(rows.map((row: any) => row.status)).toEqual(["success", "success", "success"]);
+      expect(counts).toMatchObject({ jobsOkLast: 3, jobsContinuedLast: 0, jobsUnknownLast: 0, auditContinued: 8, auditSuccesses: 4 });
+      expect(body.rollingCatchup[0]).toMatchObject({ result: "caught_up", text: expect.stringContaining("12 tick(s) seen: 4 caught up, 8 continued") });
+      expect(rows[0].reason).toContain("caught up at 17:00Z");
+      expect(subject).toMatch(/^✅/u);
+    });
+
+    it("keeps an alarm red, and never lets it or a held day pass as complete", async () => {
+      const red = await report(await wholeDay((_start, index) => index === 11 ? { outcome: "failure", stopReason: "failed_units:1", unitsFailedState: 1 } : {}));
+      expect(red.rows.map((row: any) => row.status)).toEqual(["continued", "continued", "failure"]);
+      expect(red.body.rollingCatchup[0]).toMatchObject({ result: "alarm" });
+      expect(red.subject).toMatch(/^❌/u);
+      const held = await report(await wholeDay(() => ({ outcome: "skipped", stopReason: "gate:forge" })));
+      expect(held.rows.map((row: any) => row.status)).toEqual(["skipped", "skipped", "skipped"]);
+      expect(held.body.rollingCatchup[0]).toMatchObject({ result: "carried" });
+      expect(held.counts).toMatchObject({ jobsOkLast: 0, auditSuccesses: 0 });
+    });
+
+    it("still reports the day when the inventory has no entry for the job yet", async () => {
+      const { html, counts, body } = await report(await wholeDay(() => ({ mode: "shadow" })), false);
+      expect(body.rollingCatchup[0]).toMatchObject({ result: "carried" });
+      expect(html).toContain("Rolling catch-up 2026-12-28 (shadow, no rolling row written): NOT caught up");
+      expect(counts).toMatchObject({ auditContinued: 12, auditUnknown: 0 });
+    });
+
+    it("does not show rows a shadow tick only compared as affected rows", async () => {
+      const shadow = await report(await wholeDay(() => ({ mode: "shadow" })));
+      expect(shadow.rows.map((row: any) => row.rowsAffected)).toEqual([null, null, null]);
+      const real = await report(await wholeDay(() => ({})));
+      expect(real.rows.map((row: any) => row.rowsAffected)).toEqual([40, 40, 40]);
+    });
+
+    it("stays unknown when the audit source could not be read whole", async () => {
+      const rows = await wholeDay(() => ({}));
+      expect((await report(rows)).counts.jobsUnknownLast).toBe(0);
+      cronJobAuditSelectMock.mockResolvedValue({ data: rows, count: 999, error: null });
+      const res = createMockRes();
+      await handler({ method: "GET" } as any, res);
+      expect(res.body.counts.jobsUnknownLast).toBe(3);
+    });
+
+    it("says nothing when the job has never run", async () => {
+      const { body, html } = await report([], false);
+      expect(body.rollingCatchup).toEqual([]);
+      expect(html).not.toContain("Rolling catch-up");
+    });
+  });
+
   describe("job 278 weekly budget stop (R1, 2026-12-20)", () => {
     // R1 retains only the scheduler run, each audit row's status, route, run_time and rows_affected.
     // Every response body here is SYNTHETIC: it follows the shape update-rolling-player-averages.ts

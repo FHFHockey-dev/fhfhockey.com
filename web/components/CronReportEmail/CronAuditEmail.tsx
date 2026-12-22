@@ -3,6 +3,7 @@ import * as React from "react";
 import { formatExecutionDuration, isNearRepositoryLimit } from "lib/cron/reportMetrics";
 import { formatReportTime } from "lib/cron/reportSource";
 import type { GoalieFreshness } from "lib/nst/goalieFreshness";
+import type { CatchupDay } from "lib/cron/rollingCatchupReport";
 import type { PollerHealth } from "lib/cron/xPollerHealth";
 import type { TweetBacklog } from "lib/cron/tweetReviewBacklog";
 import type { ForgeServingHealth } from "lib/cron/forgeServingHealth";
@@ -46,6 +47,7 @@ interface CronAuditEmailProps {
   pollerHealth?: PollerHealth;
   tweetBacklog?: TweetBacklog;
   forgeServing?: ForgeServingHealth;
+  rollingCatchup?: CatchupDay[];
   audits: AuditEntry[];
   configuredVercelSchedules?: Array<{ route: string; schedule: string; activation: "unverified"; receiptCount?: number; latestReceiptStatus?: string; latestReceiptAt?: string | null }>;
   edgeFunctionDispatches?: Array<{ jobName: string; route: string | null; queued: number; failed: number; latestAt: string | null }>;
@@ -106,7 +108,7 @@ const LABEL_ORDER = ["MISSING", "PARTIAL", "NEAR LIMIT", "NEAR BUDGET", "CONTINU
 
 type FailureGroup = { jobName: string; rows: AuditEntry[]; latest: AuditEntry; lastSuccess: string | null; recovered: boolean };
 
-export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDate, untilDate, totalsComplete = true, fetchErrors = [], successHistory, summary, configuredVercelSchedules = [], edgeFunctionDispatches = [], goalieFreshness, pollerHealth, tweetBacklog, forgeServing }) => {
+export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDate, untilDate, totalsComplete = true, fetchErrors = [], successHistory, summary, configuredVercelSchedules = [], edgeFunctionDispatches = [], goalieFreshness, pollerHealth, tweetBacklog, forgeServing, rollingCatchup = [] }) => {
   const globalWarnings = Array.from(new Set([
     ...fetchErrors,
     ...audits.flatMap((row) => row.missingObservationWarnings ?? []).filter((warning) => warning.includes("Telemetry source unavailable")),
@@ -244,6 +246,8 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
       </div> : null}
       {goalieFreshness.warnings.map((warning, index) => <div key={index} style={muted}>{warning}</div>)}
     </div> : null}
+
+    {rollingCatchup.map((entry) => <div key={entry.day} style={{ margin: "16px 0", fontSize: 13, color: entry.result === "alarm" ? red : undefined }}>{entry.text}</div>)}
 
     {pollerHealth ? <PollerHealthSection health={pollerHealth} /> : null}
     {tweetBacklog ? <TweetBacklogSection backlog={tweetBacklog} /> : null}
