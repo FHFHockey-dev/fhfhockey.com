@@ -83,6 +83,22 @@ describe("Load from Fantrax panel", () => {
     expect(request).toHaveBeenCalledWith({ provider: "fantrax", read: "roster", teamId: "t-1", date: "2026-12-15" }, expect.any(AbortSignal));
   });
 
+  // The asked date turns at 3:00 a.m. New York time (A04), so between midnight and then it is the day before Fantrax's own.
+  it.each([
+    ["for another day", (read: FantraxRosterRead) => ({ ...read, period: { ...read.period, selectedForDate: "2026-12-16" } }), "Fantrax answered for a different day; nothing was loaded."],
+    ["without a day", (read: FantraxRosterRead) => ({ ...read, period: { ...read.period, selectedForDate: undefined } }), "Fantrax answered for a different day; nothing was loaded."],
+    ["with an empty roster", (read: FantraxRosterRead) => ({ ...read, players: [] }), "Fantrax returned an empty roster for this team; nothing was loaded."],
+  ] as Array<[string, (read: FantraxRosterRead) => unknown, string]>)("loads nothing when Fantrax answers %s", async (_label, change, text) => {
+    const request = vi.fn<FantraxRequest>(async (body) => ok(body.read === "league-teams" ? { success: true, league: teamsA }
+      : { success: true, roster: change(roster("chosen_by_user", "leagueA01", "ta", [row("fx-1", 9001, "verified", "active")])) }));
+    render(<Harness initial={named()} request={request} />);
+    await pickLeague();
+    fireEvent.click(screen.getByRole("button", { name: "Load roster" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(text);
+    expect(screen.getByTestId("roster").textContent).toBe("[]");
+    expect(request.mock.calls.filter(([body]) => body.read === "chosen-roster").map(([body]) => body.date)).toEqual(["2026-12-15"]);
+  });
+
   it("keeps and labels the last good snapshot when a sync fails, and says when to retry a limit", async () => {
     let fail: false | "limit" | "upstream" = false;
     const request = vi.fn<FantraxRequest>(async (body) => body.read === "league-teams" ? ok({ success: true, league: teamsA })

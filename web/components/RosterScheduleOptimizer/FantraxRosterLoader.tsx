@@ -124,6 +124,8 @@ export function FantraxRosterLoader({ workspace, edit, catalog, linkedTeams, pri
       }
       const read = body.roster;
       if (!fantraxReadAnswers(read, requested)) { setError("Fantrax answered for a different team; nothing was loaded."); setFailedAt(new Date().toISOString()); return; }
+      if (read.period?.selectedForDate !== date) { setError("Fantrax answered for a different day; nothing was loaded."); setFailedAt(new Date().toISOString()); return; }
+      if (!read.players?.length) { setError("Fantrax returned an empty roster for this team; nothing was loaded."); setFailedAt(new Date().toISOString()); return; }
       const options = { requested, synced: fantraxRecordFor(latest.current, storedRecord), syncedAt: new Date().toISOString() };
       const base = latest.current;
       let result: ReturnType<typeof applyFantraxRosterRead>;
