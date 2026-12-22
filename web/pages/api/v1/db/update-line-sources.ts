@@ -423,7 +423,8 @@ export default withCronJobAudit(
       ? await selectDueTweetEvents(req.supabase, "line_source_ifttt_events", batchSize, queueReader)
       : { events: await readEvents({ limit: batchSize }), waiting: 0, closed: 0, scanCapped: 0 };
     // The day-bounded poll never reads yesterday again. In the first minutes of each hour, stop what it left pending.
-    if (selecting && currentDateOnly && new Date().getUTCMinutes() < 5 && queue.closed < CLOSED_PER_RUN) {
+    // Only when the poll is for today by the clock: another date's "yesterday" could still be open, or be older history.
+    if (selecting && currentDateOnly === easternReportDate(new Date().toISOString()) && new Date().getUTCMinutes() < 5 && queue.closed < CLOSED_PER_RUN) {
       const yesterday = moment.tz(currentDateOnly, "YYYY-MM-DD", "America/New_York").subtract(1, "day").format("YYYY-MM-DD");
       const left = await readEvents({ idsFrom: 0, limit: 50, currentDateOnly: yesterday });
       if (left.length) queue.closed += await closeUnreachableTweetEvents(req.supabase, "line_source_ifttt_events",

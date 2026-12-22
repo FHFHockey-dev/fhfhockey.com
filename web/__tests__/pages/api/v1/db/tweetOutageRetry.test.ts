@@ -646,6 +646,14 @@ describe("the cleanup of expired posts", () => {
     expect(today.processing_status).toBe("pending");
   });
 
+  it.each(["2026-04-30", "2026-04-28"])("goes by the clock, not by a caller's date of %s", async (date) => {
+    vi.setSystemTime(new Date("2026-04-30T01:00:00Z")); // 21:00 ET on 29 April; UTC already says the 30th
+    addEvent("live", "2026-04-30T00:59:00Z");
+    addEvent("older", "2026-04-27T20:00:00Z");
+    await poll("gdl", { date });
+    expect(stopped()).toEqual([]);
+  });
+
   it("stops a retry that came due at midnight, changing nothing it had captured or tried", async () => {
     vi.setSystemTime(new Date("2026-04-30T03:30:00Z"));
     const event = addEvent("a", "2026-04-30T03:29:00Z", "gdl", { raw_payload: { fx: { id: 7 } } }), original = structuredClone(event);
