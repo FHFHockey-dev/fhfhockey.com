@@ -123,6 +123,14 @@ describe("in-season workspace routes", () => {
     expect(state.loadAccess).toHaveBeenCalledTimes(1);
     expect(state.writes).toEqual([]);
   });
+  it.each([["2026-10-02", 400], ["2026-10-05", 200]])("saves a matchup whose first-week lock names a player since dropped only once that week is over (TJ #333): as of %s", async (day, status) => {
+    state.capabilities = ["rso_account_save"];
+    const lockedAssignments = [{ date: "2026-10-04", playerId: "gone", slotId: "C#1", source: "manager" }];
+    const response = res();
+    await workspaceHandler(req("PUT", { workspace: { ...workspace, context: { ...context, asOf: `${day}T12:00:00Z` }, lockedAssignments }, snapshot: null, expectedVersion: null }), response);
+    expect(response.statusCode).toBe(status);
+    if (status === 200) expect(state.rows[0].workspace.lockedAssignments).toEqual(lockedAssignments);
+  });
   it("R2 keeps an older saved workspace readable without writes", async () => {
     const prior = savedRow("owner-a");
     const lockedAssignments = ["C#1", "UTIL#1"].map(slotId => ({ date: context.startDate, playerId: "p", slotId }));

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { alignAddPeriods, inDisputedAddReset, planningDayStart } from "./planningDates";
+import { alignAddPeriods, inDisputedAddReset, planningDay, planningDayEnd, planningDayStart } from "./planningDates";
 import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { rankingSnapshot } from "./candidatePlanMetrics";
 import { latestEquivalentActionAt, planRoster } from "./planning";
-import { alignAccountResets, alignWorkspaceResets, currentPlanningRange, defaultIntent, defaultWorkspace, moveToPlanningRange, readWorkspace, readWorkspaceHistory, writeWorkspace } from "./workspace";
-import type { PlanStep, PlanningPlayer, PlanningSnapshot } from "./planningTypes";
+import { currentLineupLocks } from "./lineupLocks";
+import { alignAccountResets, alignWorkspaceResets, clearedWeekNotice, currentPlanningRange, defaultIntent, defaultWorkspace, moveToPlanningRange, readWorkspace, readWorkspaceHistory, writeWorkspace } from "./workspace";
+import type { PlanStep, PlanningPlayer, PlanningSnapshot, PlanningWorkspace } from "./planningTypes";
 
 // TJ blueprint v9 D1: the weekly add reset and next-day adds turn at 3:00 a.m. New York time, in every league zone.
 const player = (id: string, team: string, availability: PlanningPlayer["availability"]): PlanningPlayer => ({ id, nhlId: id.charCodeAt(0), name: id.toUpperCase(),
@@ -179,10 +180,85 @@ describe("weekly adds reset at Monday 3:00 a.m. New York time (D1)", () => {
       const range = currentPlanningRange(new Date(instant), "America/New_York", matchup);
       expect(range).toEqual({ ...matchup, source: "provider" });
       expect(moveToPlanningRange(saved, range)).toBe(saved);
-      // Without the provider's dates the page shows one calendar week, but the matchup's totals still carry.
+      // Without the provider's dates the manager's own entries still keep the matchup whole (TJ #333).
       const calendar = moveToPlanningRange(saved, currentPlanningRange(new Date(instant), "America/New_York"));
-      expect(calendar.context.startDate).toBe(instant === RESET ? "2026-12-21" : "2026-12-14");
+      expect(calendar.context).toMatchObject(matchup);
       expect(calendar).toMatchObject({ realized: { GOALS: 9 }, opponent: saved.opponent, rules: { goalieMinimum: { credited: 2 }, periods: [{ id: "matchup", remaining: 5 }] } });
     }
+  });
+});
+
+describe("a manual two-week matchup at the second Monday (TJ #333)", () => {
+  /** Saved during week one, as a manual league is: the page shows that week, and the add period says how long the matchup runs. */
+  const twoWeeks = (monday: string, change: (workspace: PlanningWorkspace) => void = () => undefined) => {
+    const day = (offset: number) => new Date(Date.parse(`${monday}T12:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+    const saved = defaultWorkspace(new Date(`${day(2)}T15:00:00Z`));
+    saved.context = { ...saved.context, leagueId: "league", teamId: "team", startDate: day(0), endDate: day(6), timeZone: "America/New_York" };
+    saved.realized = { GOALS: 9, SAVES: 40 }; saved.opponent = { roster: [], realized: { GOALS: 7 }, remaining: {} } as typeof saved.opponent;
+    saved.lockedAssignments = [{ date: day(6), playerId: "7", slotId: "C#1", source: "manager" }, { date: day(8), playerId: "8", slotId: "C#1", source: "manager" }];
+    saved.rules = { ...saved.rules, goalieMinimum: { ...saved.rules.goalieMinimum, required: 6, credited: 2, periodStart: day(0), periodEnd: day(14) },
+      waivers: { ...saved.rules.waivers, mode: "budget", remainingBudget: 40 } as typeof saved.rules.waivers,
+      periods: [{ id: "matchup", start: planningDayStart(day(0)), end: planningDayEnd(day(13)), remaining: 3, source: "manager" }] };
+    change(saved);
+    return { saved, day, at: (instant: string) => moveToPlanningRange(saved, currentPlanningRange(new Date(instant), "America/New_York")) };
+  };
+  const turn = (day: string, seconds: number) => new Date(Date.parse(planningDayStart(day)) + seconds * 1000).toISOString();
+
+  it.each([["2026-12-14", "2026-12-21T08:00:00.000Z"], ["2026-10-26", "2026-11-02T08:00:00.000Z"], ["2027-03-08", "2027-03-15T07:00:00.000Z"]])(
+    "keeps everything from 2:59 to 3:00 a.m. for the matchup that starts %s", (monday, reset) => {
+    const { saved, day, at } = twoWeeks(monday);
+    expect(turn(day(7), 0)).toBe(reset);
+    const before = at(turn(day(7), -1)), after = at(reset);
+    expect(after).toEqual(before);
+    expect(after.context).toMatchObject({ startDate: day(0), endDate: day(13), leagueId: "league", teamId: "team" });
+    expect(after).toMatchObject({ realized: saved.realized, opponent: saved.opponent, lockedAssignments: saved.lockedAssignments, rules: saved.rules });
+    expect(clearedWeekNotice(saved, after)).toBeNull();
+    expect(planningDay(turn(day(7), -1)) + planningDay(reset)).toBe(day(6) + day(7));
+    // Opened again later that week, nothing moves; at 3:00 a.m. after the last day the matchup is over.
+    const range = (instant: string) => currentPlanningRange(new Date(instant), "America/New_York");
+    expect(moveToPlanningRange(after, range(turn(day(10), 3600)))).toBe(after);
+    expect(moveToPlanningRange(after, range(turn(day(14), -1)))).toBe(after);
+    const ended = moveToPlanningRange(after, range(turn(day(14), 0)));
+    expect(ended.context).toMatchObject({ startDate: day(14), endDate: day(20) });
+    expect(ended).toMatchObject({ realized: {}, opponent: null, lockedAssignments: [], rules: { periods: [], goalieMinimum: { required: 6, credited: null }, waivers: { remainingBudget: null } } });
+  });
+  it("resets only the weekly allowance when the league's adds are weekly", () => {
+    const { saved, day, at } = twoWeeks("2026-12-14", workspace => {
+      workspace.context.endDate = "2026-12-27"; workspace.rules.goalieMinimum = { ...workspace.rules.goalieMinimum, periodStart: null, periodEnd: null };
+      workspace.rules.periods = [{ id: "one", start: planningDayStart("2026-12-14"), end: RESET, remaining: 1, source: "manager" }];
+    });
+    const after = at(RESET);
+    expect(after).toMatchObject({ context: { startDate: day(0), endDate: day(13) }, realized: saved.realized, opponent: saved.opponent });
+    const open = (instant: string) => after.rules.periods.find(period => period.start <= instant && instant < period.end)?.remaining;
+    expect([open("2026-12-21T07:59:59.000Z"), open(RESET)]).toEqual([1, undefined]);
+  });
+  it("leaves last week's moves behind and says what was kept", () => {
+    const move = (id: string, at: string) => ({ id, type: "add" as const, playerId: id, at, effectiveAt: at, conditional: false, dependsOn: [] });
+    const { saved, at } = twoWeeks("2026-12-14", workspace => { workspace.intent.steps = [move("tuesday", "2026-12-15T17:00:00.000Z"), move("second-week", "2026-12-22T17:00:00.000Z")]; });
+    const after = at(RESET);
+    expect(after.intent.steps.map(step => step.id)).toEqual(["second-week"]);
+    expect(clearedWeekNotice(saved, after)).toBe("Planned moves from last week were cleared. This matchup's score, opponent and locks were kept.");
+  });
+  it("still clears a one-week matchup, and does not read a month's add limit as a matchup", () => {
+    for (const end of ["2026-12-20", "2027-01-10"]) {
+      const { at } = twoWeeks("2026-12-14", workspace => { workspace.rules.goalieMinimum = { ...workspace.rules.goalieMinimum, periodStart: "2026-12-14", periodEnd: "2026-12-21" };
+        workspace.rules.periods = [{ ...workspace.rules.periods[0], end: planningDayEnd(end) }]; });
+      expect(at(RESET), end).toMatchObject({ context: { startDate: "2026-12-21", endDate: "2026-12-27" }, realized: {}, opponent: null });
+    }
+  });
+  it("leaves a connected league on its provider's dates and keeps its earlier locks", () => {
+    const provider = { startDate: "2026-12-14", endDate: "2026-12-27" };
+    const { saved } = twoWeeks("2026-12-14", workspace => { workspace.context = { ...workspace.context, provider: "yahoo", ...provider }; });
+    expect(moveToPlanningRange(saved, currentPlanningRange(new Date(RESET), "America/New_York", provider))).toBe(saved);
+    const week = { ...saved, context: { ...saved.context, endDate: "2026-12-20" } };
+    const moved = moveToPlanningRange(week, currentPlanningRange(new Date(RESET), "America/New_York", provider));
+    expect(moved).toMatchObject({ context: provider, realized: saved.realized, lockedAssignments: saved.lockedAssignments });
+  });
+  it("keeps an earlier week's lock as history: it binds until 3:00 a.m. Monday and not after, unless its lineup window still runs", () => {
+    const { saved } = twoWeeks("2026-12-14"), dates = (today: string, workspace = saved) => currentLineupLocks(workspace.lockedAssignments, workspace, today).map(lock => lock.date);
+    expect(dates(planningDay("2026-12-21T07:59:59Z"))).toEqual(["2026-12-20", "2026-12-22"]);
+    expect(dates(planningDay(RESET))).toEqual(["2026-12-22"]);
+    const window = { ...saved, rules: { ...saved.rules, lineupMode: "weekly" as const, lineupPeriods: [{ id: "both", start: "2026-12-14T05:00:00Z", end: "2026-12-28T05:00:00Z", lockAt: null }] } };
+    expect(dates("2026-12-22", window)).toEqual(["2026-12-20", "2026-12-22"]);
   });
 });

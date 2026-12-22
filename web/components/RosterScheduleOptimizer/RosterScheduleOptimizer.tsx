@@ -13,6 +13,7 @@ import { capacityPlanningSnapshot } from "lib/rosterScheduleOptimizer/currentPla
 import { contributionLedger } from "lib/rosterScheduleOptimizer/contributionLedger";
 import { gameForecastPointsReader, hasKnownPointsComparison, injuredOutPointsReader, injuredOutWeek, latestEquivalentActionAt, playerRangeProjections } from "lib/rosterScheduleOptimizer/planning";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
+import { currentLineupLocks } from "lib/rosterScheduleOptimizer/lineupLocks";
 import { datesBetween, planningDay, planningDayEnd, planningDayStart, undatedGameCutoff } from "lib/rosterScheduleOptimizer/planningDates";
 import { dayTurnText } from "lib/rosterScheduleOptimizer/turnTimes";
 import { acquisitionEffectiveAt } from "lib/rosterScheduleOptimizer/planningTimeline";
@@ -835,7 +836,14 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       rosterRevision: canonical ? sameTeam ? canonical.rosterRevision : undefined : player.rosterRevision };
     return [player.id, usingRetainedRoster ? cachedYahooPlayer(current, yahooEligibility.receipt, workspace.context.seasonId) : current];
   })).values()], [data?.players, workspace.manualPlayers, connectedInput?.players, viewingSaved, account?.snapshot?.players, usingRetainedRoster, yahooEligibility.receipt, workspace.context.seasonId]);
-  const supplemented = useMemo(() => connectedInput ? supplementProviderRules(connectedInput, workspace.managerRuleOverrides ?? {}, workspace.lockedAssignments) : null, [connectedInput, workspace.managerRuleOverrides, workspace.lockedAssignments]);
+  // Keep the planning range anchored until context changes or the manager reloads shared inputs.
+  const scheduleToday = useMemo(() => planningDay(manualScenario?.workspace.context.asOf ?? new Date().toISOString()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [accountKey, contextKey, workspace.context.timeZone, sharedRefreshToken, manualScenario]);
+  // A matchup's locks from an earlier week are its history: kept and shown, never a limit on this week (TJ #333).
+  const currentLocks = useMemo(() => manualScenario ? workspace.lockedAssignments ?? [] : currentLineupLocks(workspace.lockedAssignments, { rules: workspace.rules, context: workspace.context }, scheduleToday),
+    [workspace.lockedAssignments, workspace.rules, workspace.context, scheduleToday, manualScenario]);
+  const supplemented = useMemo(() => connectedInput ? supplementProviderRules(connectedInput, workspace.managerRuleOverrides ?? {}, currentLocks) : null, [connectedInput, workspace.managerRuleOverrides, currentLocks]);
   // RSO ticket 2c: week entries the provider now reports (adds left, goalie starts so far) are stale and no longer used.
   // Drop them quietly, without an undo step, and say so once. League settings that differ stay a reviewed conflict.
   const [prunedWeekKeys, setPrunedWeekKeys] = useState<SupersededKey[]>([]);
@@ -869,20 +877,16 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
         const combined = changed ? { ...provider, ...manualTotals, id: `${provider.id}:matchup:${fingerprint(manualTotals)}` } : provider;
         return combined;
       }
-      const retained = retainedScheduleSnapshot(workspace, { players: workspace.manualPlayers, games: [], forecasts: [], evidence: {} }, workspace.context.asOf);
+      const retained = retainedScheduleSnapshot({ ...workspace, lockedAssignments: currentLocks }, { players: workspace.manualPlayers, games: [], forecasts: [], evidence: {} }, workspace.context.asOf);
       if (retained) return { ...retained, id: `${retained.id}:${fingerprint(planningIdentity(workspace))}` };
     }
     // Load the public player pool even while a newly selected team's first roster is unavailable.
     return { id: `${workspace.context.provider === "manual" ? "manual" : "pool"}:${fingerprint(planningIdentity(workspace))}`, context: workspace.context, players: workspace.manualPlayers,
       roster: workspace.roster, games: manualScenario?.data.games ?? [], forecasts: [], rules: workspace.rules,
-      lockedAssignments: workspace.lockedAssignments ?? [], realized: workspace.realized, opponent: workspace.opponent,
+      lockedAssignments: currentLocks, realized: workspace.realized, opponent: workspace.opponent,
       evidence: workspace.context.provider === "manual" ? manualScenario?.data.evidence ?? {} : { roster: { source: "Provider roster unavailable", completeness: "unknown",
         seasonId: workspace.context.seasonId, asOf: null, limitations: ["The provider roster has not loaded."] } } };
-  }, [workspaceReady, workspace, supplemented, viewingSaved, account, manualScenario]);
-  // Keep the planning range anchored until context changes or the manager reloads shared inputs.
-  const scheduleToday = useMemo(() => planningDay(manualScenario?.workspace.context.asOf ?? new Date().toISOString()),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [accountKey, contextKey, workspace.context.timeZone, sharedRefreshToken, manualScenario]);
+  }, [workspaceReady, workspace, supplemented, viewingSaved, account, manualScenario, currentLocks]);
   // Plan from a later day: the slider narrows only the snapshot planning runs on (its start date), so the workspace
   // context, provider upkeep and account reads are untouched and a slider move reads nothing new from Yahoo. With
   // today outside the narrowed range the private Yahoo read has nothing to confirm, so planning uses the public read.

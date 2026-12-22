@@ -6,7 +6,8 @@ import { parseBounded, withinRequestBounds } from "lib/api/requestBounds";
 import { loadInSeasonAccess, requireInSeasonCapability } from "lib/in-season/server";
 import { contextSchema, saveWorkspaceSchema, WORKSPACE_SAVE_BYTE_BUDGET, WORKSPACE_TRANSPORT_BYTE_BUDGET, workspaceQuerySchema } from "lib/in-season/workspaceSchema";
 import { isDraftProOwner } from "lib/draft-pro/ownerAccess";
-import { lineupLockProblem } from "lib/rosterScheduleOptimizer/lineupLocks";
+import { currentLineupLocks, lineupLockProblem } from "lib/rosterScheduleOptimizer/lineupLocks";
+import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { preservationJson, validatePreservation, workspaceContextKey, type WorkspacePreservation } from "lib/rosterScheduleOptimizer/workspace";
 import { jsonUtf8Bytes, packPlanningSnapshots, unpackPlanningSnapshots } from "lib/rosterScheduleData/bridgeForecastWire";
 import serviceRoleClient from "lib/supabase/server";
@@ -42,9 +43,11 @@ const workspaceWriteSchema = saveWorkspaceSchema.transform((value, ctx) => {
   // Resolve dates only after the underlying schema has accepted the dates and time zone.
   const { workspace, snapshot } = value;
   // Saved manager choices and the effective provider lineup are separate lock sets.
-  if (workspace.lockedAssignments?.length) {
+  // Locks from a matchup's earlier week are history: a player since dropped must not block the save.
+  const locks = currentLineupLocks(workspace.lockedAssignments, workspace, planningDay(workspace.context.asOf));
+  if (locks.length) {
     const players = [...(snapshot?.players ?? []), ...workspace.manualPlayers];
-    const problem = lineupLockProblem(workspace, new Map(players.map(player => [player.id, player])));
+    const problem = lineupLockProblem({ ...workspace, lockedAssignments: locks }, new Map(players.map(player => [player.id, player])));
     if (problem) ctx.addIssue({ code: "custom", path: ["workspace", "lockedAssignments"], message: problem });
   }
   if (snapshot?.lockedAssignments.length) {

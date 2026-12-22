@@ -1,8 +1,18 @@
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
-import { lineupPeriodAtDate } from "./planningDates";
+import { calendarWeek, lineupPeriodAtDate } from "./planningDates";
 import { expandActiveSlots } from "./slots";
 import type { PlanningPlayer, PlanningWorkspace } from "./planningTypes";
 import type { ActiveSlotType } from "./types";
+
+/** The locks that still bind on RSO's day `today`: this Mon–Sun week's and later ones, and an earlier lock whose own lineup
+ * window is still running. A matchup's older locks stay saved as its history and restrict nothing (TJ #333). */
+export function currentLineupLocks<T extends { date: string }>(locks: readonly T[] | undefined,
+  { rules, context }: Pick<PlanningWorkspace, "rules" | "context">, today: string): T[] {
+  const from = calendarWeek(today).startDate;
+  const window = (date: string) => rules.lineupMode === "weekly" ? lineupPeriodAtDate(date, rules.lineupPeriods, context.timeZone)?.id : undefined;
+  const running = window(today);
+  return (locks ?? []).filter(lock => lock.date >= from || running !== undefined && window(lock.date) === running);
+}
 
 /** Validate each effective lineup independently. Repeated evidence for the same seat is harmless. */
 export function lineupLockProblem(

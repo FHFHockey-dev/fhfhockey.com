@@ -1,7 +1,7 @@
 import type { LeagueRules, PlanIntent, PlanningContext, PlanningData, PlanningPlayer, PlanningSnapshot, PlanningWorkspace, ProviderCapabilities, RevisionProposal } from "./planningTypes";
 import { saveWorkspaceSchema, snapshotSchema, workspaceSchema, WORKSPACE_SAVE_BYTE_BUDGET, WORKSPACE_SAVE_UNPACKED_BYTE_BUDGET } from "lib/in-season/workspaceSchema";
 import { jsonUtf8Bytes, packPlanningSnapshots } from "lib/rosterScheduleData/bridgeForecastWire";
-import { alignAddPeriods, alignReset, localDate, nextLocalMidnight, planningDay, planningDayEnd, planningDayStart, slateDay } from "./planningDates";
+import { alignAddPeriods, alignReset, calendarWeek, datesBetween, localDate, nextLocalMidnight, planningDay, planningDayEnd, planningDayStart, slateDay } from "./planningDates";
 
 export const WORKSPACE_KEY = "fhfh:rso:workspace:v1";
 export const WORKSPACE_HISTORY_LIMIT = 20;
@@ -194,9 +194,7 @@ export function currentPlanningRange(now: Date, _timeZone: string, period?: { st
     && Number.isFinite(Date.parse(`${date}T12:00:00Z`)) && new Date(`${date}T12:00:00Z`).toISOString().slice(0, 10) === date);
   if (period && valid(period.startDate) && valid(period.endDate) && period.startDate <= today && today <= period.endDate)
     return { startDate: period.startDate, endDate: period.endDate, source: "provider" as const };
-  const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
-  const monday = Date.parse(`${today}T12:00:00Z`) - ((weekday + 6) % 7) * 86400000;
-  return { startDate: new Date(monday).toISOString().slice(0, 10), endDate: new Date(monday + 6 * 86400000).toISOString().slice(0, 10), source: "calendar" as const };
+  return { ...calendarWeek(today), source: "calendar" as const };
 }
 
 /** A range whose last day is before RSO's day (it turns at 3:00 a.m. New York time): every game in it has been played, so nothing is left to
@@ -206,15 +204,41 @@ export function planningRangeEnded(context: Pick<PlanningContext, "endDate" | "t
   return context.endDate < planningDay(now.toISOString());
 }
 
+/** The matchup a saved workspace belongs to, when its own entries say it runs past one week (TJ #333): an add or goalie
+ * period that covers the saved dates, else saved dates of 8 to 21 days that hold a score or an opponent. Longer periods are
+ * season or monthly limits, not matchups. Weekly periods say nothing about the matchup, so null means unknown. */
+export function savedMatchup({ context, rules, managerRuleOverrides, realized, opponent }: PlanningWorkspace): { startDate: string; endDate: string } | null {
+  const length = (span: { startDate: string; endDate: string }) => datesBetween(span.startDate, span.endDate).length;
+  const long = (span: { startDate: string; endDate: string }) => length(span) > 7 && length(span) <= 21;
+  // Noon puts a period written from a league's midnight on its first day; an end instant or date is the day after the last.
+  const spans = [...rules.periods, ...managerRuleOverrides?.periods ?? []].filter(period => period.source === "manager").flatMap(period => {
+    const start = Date.parse(period.start), end = Date.parse(period.end);
+    return Number.isFinite(start) && Number.isFinite(end) ? [{ startDate: planningDay(new Date(start + 12 * 3_600_000).toISOString()), endDate: planningDay(new Date(end - 1).toISOString()) }] : [];
+  });
+  for (const goalie of [rules.goalieMinimum, managerRuleOverrides?.goalieMinimum]) if (goalie?.periodStart && goalie.periodEnd) {
+    const last = datesBetween(goalie.periodStart, goalie.periodEnd).at(-2);
+    if (last) spans.push({ startDate: goalie.periodStart, endDate: last });
+  }
+  const covering = spans.filter(span => long(span) && span.startDate <= context.startDate && context.endDate <= span.endDate)
+    .sort((left, right) => length(left) - length(right))[0];
+  if (covering) return covering;
+  const saved = { startDate: context.startDate, endDate: context.endDate };
+  return long(saved) && (opponent || Object.keys(realized ?? {}).length) ? saved : null;
+}
+
 /** TJ #171 (2026-12-17): RSO opens on the current week. The roster and league settings come along; what belongs to
  * another week does not, because adds reset every Monday: selected moves and manager locks outside the new dates, and
  * add periods that do not cover them. Week values (remaining waiver budget, goalie starts credited and their period,
- * matchup totals) are cleared when the new dates start outside the old range. Returns the same object when the dates
- * already match. */
-export function moveToPlanningRange(workspace: PlanningWorkspace, range: { startDate: string; endDate: string }): PlanningWorkspace {
-  const { context } = workspace;
-  if (context.startDate === range.startDate && context.endDate === range.endDate) return workspace;
-  const inRange = (date: string) => date >= range.startDate && date <= range.endDate;
+ * matchup totals) are cleared when the new dates start outside the old range. A saved matchup that runs on into the new
+ * week is not another week (TJ #333): it stays whole, with its score, opponent, goalie starts, locks and add periods; only
+ * the past week's moves stay behind. Returns the same object when nothing changes. */
+export function moveToPlanningRange(workspace: PlanningWorkspace, current: { startDate: string; endDate: string }): PlanningWorkspace {
+  const { context } = workspace, matchup = savedMatchup(workspace);
+  const running = matchup && matchup.startDate <= current.endDate && current.startDate <= matchup.endDate ? matchup : null;
+  // A provider's own longer dates are the matchup already.
+  const range = running && !(current.startDate <= running.startDate && running.endDate <= current.endDate) ? running : current;
+  const movesFrom = current.startDate > range.startDate ? current.startDate : range.startDate;
+  const inRange = (date: string) => date >= movesFrom && date <= range.endDate;
   const onDay = (instant: string) => { try { return inRange(planningDay(instant)); } catch { return false; } };
   const from = Date.parse(planningDayStart(range.startDate)), until = Date.parse(planningDayEnd(range.endDate));
   const covers = (period: LeagueRules["periods"][number]) => Date.parse(period.end) > from && Date.parse(period.start) < until;
@@ -224,7 +248,8 @@ export function moveToPlanningRange(workspace: PlanningWorkspace, range: { start
     if (keep) kept.add(step.id);
     return keep;
   });
-  const sameWeek = context.startDate <= range.startDate && range.startDate <= context.endDate;
+  if (context.startDate === range.startDate && context.endDate === range.endDate && (range === current || steps.length === workspace.intent.steps.length)) return workspace;
+  const sameWeek = running !== null || context.startDate <= range.startDate && range.startDate <= context.endDate;
   const rules: LeagueRules = { ...workspace.rules, periods: workspace.rules.periods.filter(covers),
     ...(sameWeek ? {} : { goalieMinimum: { ...workspace.rules.goalieMinimum, credited: null, periodStart: null, periodEnd: null },
       ...(workspace.rules.waivers ? { waivers: { ...workspace.rules.waivers, remainingBudget: null } } : {}) }) };
@@ -242,7 +267,7 @@ export function moveToPlanningRange(workspace: PlanningWorkspace, range: { start
   }
   return { ...workspace, context: { ...context, startDate: range.startDate, endDate: range.endDate }, rules,
     ...(overrides ? { managerRuleOverrides: overrides } : {}),
-    ...(workspace.lockedAssignments ? { lockedAssignments: workspace.lockedAssignments.filter(lock => inRange(lock.date)) } : {}),
+    ...(workspace.lockedAssignments ? { lockedAssignments: workspace.lockedAssignments.filter(lock => sameWeek && lock.date <= range.endDate || inRange(lock.date)) } : {}),
     intent: steps.length === workspace.intent.steps.length ? workspace.intent : { ...workspace.intent, steps, revision: workspace.intent.revision + 1 },
     ...(sameWeek ? {} : { realized: {}, opponent: null }) };
 }
@@ -266,6 +291,9 @@ export function clearedWeekNotice(before: PlanningWorkspace, after: PlanningWork
     managerPeriods(after) < managerPeriods(before) && "Adds left",
   ].filter((item): item is string => Boolean(item));
   if (!cleared.length) return null;
+  // The same matchup in its next week: only the played week's moves went.
+  if (after.context.startDate <= before.context.startDate && before.context.endDate <= after.context.endDate)
+    return "Planned moves from last week were cleared. This matchup's score, opponent and locks were kept.";
   const list = cleared.length === 1 ? cleared[0] : `${cleared.slice(0, -1).join(", ")} and ${cleared.at(-1)}`;
   const day = (date: string) => new Date(`${date}T12:00:00Z`);
   const month = (date: string) => day(date).toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });

@@ -8,6 +8,12 @@ export function datesBetween(start: string, end: string) {
   return dates;
 }
 
+/** The Mon–Sun week that holds a date. */
+export function calendarWeek(date: string) {
+  const noon = Date.parse(`${date}T12:00:00Z`), monday = noon - ((new Date(noon).getUTCDay() + 6) % 7) * 86_400_000;
+  return { startDate: new Date(monday).toISOString().slice(0, 10), endDate: new Date(monday + 6 * 86_400_000).toISOString().slice(0, 10) };
+}
+
 /** Resolve the existing independent lineup window in league-local time. */
 export function lineupPeriodAtDate(date: string, periods: LeagueRules["lineupPeriods"], zone: string) {
   const midnight = Date.parse(zonedMidnight(date, zone));
