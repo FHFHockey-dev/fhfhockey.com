@@ -1007,9 +1007,12 @@ export default function StartChartPage() {
                   easier; missing as-of ratings display as unavailable.
                 </div>
                 <div className={styles.legendItem}>
-                  <strong>NHL PTS uncertainty</strong>
-                  Low/high values bound projected goals plus assists, not fantasy
-                  points or guarantees.
+                  <strong>NHL PTS range</strong>
+                  Goals plus assists in our simulations of the game, not fantasy
+                  points. Low is a quiet game, typical is the middle result (the
+                  median), and high is a big game. A real game can land outside
+                  the range. The range isn’t calibrated yet: we haven’t shown
+                  that real games land inside it as often as it suggests.
                 </div>
               </div>
             </details>

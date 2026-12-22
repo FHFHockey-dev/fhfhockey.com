@@ -341,7 +341,8 @@
 .legendTooltip {
   display: none;
   position: absolute;
-  right: 0;
+  // The icon sits at the panel's left edge here, so the box opens to its right.
+  left: 0;
   top: calc(100% + 10px);
   width: 320px;
   background: v.$background-dark;
@@ -358,7 +359,7 @@
     content: "";
     position: absolute;
     top: -6px;
-    right: 8px;
+    left: 7px;
     width: 10px;
     height: 10px;
     background: v.$background-dark;
@@ -1137,7 +1138,13 @@ $neon-strip-width: 8px;
     .legendTooltip {
       width: 260px;
       right: 0;
+      left: auto;
       padding: v.$space-sm;
+
+      &::before {
+        right: 8px;
+        left: auto;
+      }
     }
   }
 

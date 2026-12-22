@@ -1171,6 +1171,11 @@ describe("StartChartPage", () => {
     expect(screen.getByRole("link", { name: "Nick Suzuki" }).getAttribute("href")).toBe(`/forge/player/${player().player_id}?date=2026-02-07&resolvedDate=2026-02-07&mode=week`);
     expect(screen.getByText("Opp G Home Goalie · projected 72%")).toBeTruthy();
     expect(screen.getAllByText("NHL PTS range 2.10–6.40 · typical (median) 3.00")).toHaveLength(1);
+    const legend = screen.getByLabelText("Explain metrics").closest("details")!.textContent!;
+    for (const said of [/Low is a quiet game/, /typical is the middle result/, /high is a big game/, /not fantasy points/, /isn’t calibrated yet/]) {
+      expect(legend).toMatch(said);
+    }
+    expect(legend).not.toMatch(/Low\/high values bound/);
     expect(screen.getAllByText(/7:00 PM EST/)).toHaveLength(2);
 
     fireEvent.keyDown(screen.getByRole("tab", { name: /^C 1$/ }), {
