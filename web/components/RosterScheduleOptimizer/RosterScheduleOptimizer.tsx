@@ -49,6 +49,7 @@ import InfoTooltip from "./InfoTooltip";
 import SetupSteps, { type SetupStep } from "./SetupSteps";
 import { FANTRAX_ROSTER_LOAD_UI, FantraxRosterLoader, type FantraxRequest } from "./FantraxRosterLoader";
 import { applyFantraxRosterCsv, fantraxCsvDestinationBlock, FANTRAX_ROSTER_CSV_MAX_BYTES, parseFantraxRosterCsv, type FantraxCsvResult } from "lib/rosterScheduleOptimizer/fantraxRosterCsv";
+import { missingValueReader, playerMissingValue } from "lib/rosterScheduleOptimizer/missingValues";
 import DropBlockerReasons, { blockerLines } from "./DropBlockerReasons";
 import PlanNotes from "./PlanNotes";
 import TeamScheduleContext from "./TeamScheduleContext";
@@ -1359,6 +1360,9 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   // TJ 2026-11-16: Out players' projections, display only (greyed, never counted), from the same display snapshot.
   const injuredFor = useMemo(() => rules.scoring.mode === "points" && displaySnapshot ? injuredOutPointsReader(displaySnapshot) : undefined, [rules.scoring.mode, displaySnapshot]);
   const injuredWeekOf = useCallback((playerId: string) => displaySnapshot && injuredFor ? injuredOutWeek(displaySnapshot, playerId, injuredFor) : null, [displaySnapshot, injuredFor]);
+  // Why a value is unknown (TJ #331), read from the same display snapshot as the numbers.
+  const missingFor = useMemo(() => rules.scoring.mode === "points" && displaySnapshot ? missingValueReader(displaySnapshot) : undefined, [rules.scoring.mode, displaySnapshot]);
+  const missingOf = useCallback((playerId: string) => displaySnapshot && missingFor ? playerMissingValue(displaySnapshot, missingFor, playerId) : null, [displaySnapshot, missingFor]);
   const goalieMinimum = result?.selected.goalie.required ?? rules.goalieMinimum.required;
   const addsLeft = rules.periods.some(period => period.unlimited) ? null : rules.periods.find(period => typeof period.remaining === "number")?.remaining ?? null;
   const noAddLimit = rules.periods.some(period => period.unlimited);
@@ -1840,16 +1844,16 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
           // One notice, one reason per line (TJ 2026-12-07): the reasons used to stack as separate "No drop suggested" banners.
           const reasons: ReactNode[] = [];
           if (roster.length > 0 && gapReport && !dropIds.length && !chosenNoDrop && dropBlockers.length > 0) {
-            const list = <DropBlockerReasons blockers={dropBlockers} nameOf={nameOf} />;
+            const list = <DropBlockerReasons blockers={dropBlockers} nameOf={nameOf} causeOf={missingOf} />;
             // A long per-player list would push the roster rows off screen (FR18); keep it one click away.
             // So would one long reason, so long text folds too (UI pass step 9).
             // A failed rule check (no player named) lists its causes in full: the fold's "unknown points" summary would mislabel them.
-            reasons.push(dropBlockers.every(blocker => blocker.playerId === null) ? <DropBlockerReasons key="unknown" blockers={dropBlockers} nameOf={nameOf} />
+            reasons.push(dropBlockers.every(blocker => blocker.playerId === null) ? <DropBlockerReasons key="unknown" blockers={dropBlockers} nameOf={nameOf} causeOf={missingOf} />
               : dropBlockers.length > 2
               ? <details key="unknown"><summary>Projected points are unknown for {dropBlockers.length} players</summary>{list}</details>
-              : blockerLines(dropBlockers, nameOf).join(" ").length > 90
+              : blockerLines(dropBlockers, nameOf, missingOf).join(" ").length > 90
                 ? <details key="unknown"><summary>Projected points are unknown</summary>{list}</details>
-                : <DropBlockerReasons key="unknown" blockers={dropBlockers} nameOf={nameOf} />);
+                : <DropBlockerReasons key="unknown" blockers={dropBlockers} nameOf={nameOf} causeOf={missingOf} />);
           }
           if (roster.length > 0 && gapReport && !dropIds.length && !chosenNoDrop && ownershipHeld.length > 0) reasons.push(<p key="owned">We only suggest dropping players under {HIGH_DEMAND_OWNERSHIP_PCT}% owned{ownershipHeld.every(player => knownOwnership(player) === null)
             ? `, and ownership isn't known yet for ${ownershipHeld.length === 1 ? nameOf(ownershipHeld[0].id) : `${ownershipHeld.length} players`}.`
@@ -1883,7 +1887,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
         {roster.map((entry) => { const player = players.find((item) => item.id === entry.playerId); if (!player) return <div key={entry.playerId} className={styles.rosterRow}>Unmatched ID {entry.playerId}<RosterContribution name={entry.playerId} contribution={contributions.get(entry.playerId)} nameOf={nameOf} /></div>; return <RosterPlayerRow key={player.id}
           player={player} entry={entry} contribution={contributions.get(player.id)} nameOf={nameOf}
           slot={assignments.find(row => row.date === focusedDate && row.playerId === player.id)?.slotId}
-          dropCandidate={shownDrops.includes(player.id)} weakestDrop={weakestDrop === player.id} dropFacts={snapshot ? dropFactsFor(player.id) : null} unprojected={gapReport?.unprojectedDrops.includes(player.id) ?? false} unprojectedReason={gapReport?.projectionBlockers.find(row => row.playerId === player.id)?.reason} injuredWeek={injuredWeekOf(player.id)}
+          dropCandidate={shownDrops.includes(player.id)} weakestDrop={weakestDrop === player.id} dropFacts={snapshot ? dropFactsFor(player.id) : null} unprojected={gapReport?.unprojectedDrops.includes(player.id) ?? false} unprojectedReason={gapReport?.projectionBlockers.find(row => row.playerId === player.id)?.reason} missing={missingOf(player.id)} injuredWeek={injuredWeekOf(player.id)}
           dropMarked={dropMarks.has(player.id)} manual={workspace.context.provider === "manual"} select={() => selectPlayer(player.id)}
           toggleDrop={() => editIntent((intent) => ({ ...intent, protectedPlayerIds: toggleDrop(rosterIdList, intent.protectedPlayerIds, player.id, droppable) }))}
           position={position => edit((current) => ({ ...current, roster: current.roster.map((row) => row.playerId === player.id ? { ...row, position } : row) }))}

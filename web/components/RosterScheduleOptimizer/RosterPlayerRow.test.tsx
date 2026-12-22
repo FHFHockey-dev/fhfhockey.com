@@ -47,6 +47,13 @@ describe("roster DROP chip retention caution (R7)", () => {
       : "Has unknown projected points: no usable WINS (missing target, use not approved) for 2026-12-07; not ranked as a drop");
     vi.unstubAllEnvs();
   });
+  it("says why the points are unknown when the cause is known (TJ #331)", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    render(<RosterPlayerRow player={player(5)} entry={{ playerId: "p", position: "bench" }} nameOf={id => id} dropMarked={false} manual={false}
+      select={vi.fn()} toggleDrop={vi.fn()} position={vi.fn()} remove={vi.fn()} unprojected missing={{ cause: "not_in_lineup", short: "Not in projected lineup", text: "" }} />);
+    expect(screen.getByText("no proj.").parentElement!.getAttribute("title")).toBe("Not in projected lineup: points unknown this week, so not suggested as a drop");
+    vi.unstubAllEnvs();
+  });
   it("shows no caution on rows that are not the suggested drop", () => {
     row(95, false);
     expect(screen.queryByText(/Widely rostered/)).toBeNull();

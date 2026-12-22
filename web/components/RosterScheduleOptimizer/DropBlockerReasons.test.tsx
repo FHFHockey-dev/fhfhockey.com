@@ -23,6 +23,12 @@ describe("drop blocker reasons", () => {
     ]);
   });
 
+  it("groups players by why their projection is missing when the cause is known (TJ #331)", () => {
+    const cause = (id: string) => id === "a" ? { cause: "not_in_lineup" as const, short: "Not in projected lineup", text: "" } : { cause: "no_projection" as const, short: "No projection", text: "" };
+    expect(blockerLines(blockers.slice(0, 3), nameOf, cause)).toEqual([
+      "Not in projected lineup: Nikita Kucherov.", "No projection yet: Nathan MacKinnon.", "League positions not confirmed: Cale Makar."]);
+  });
+
   it("names a failed rule check's causes when they are missing inputs (TJ 2026-12-08)", () => {
     expect(blockerLines([{ playerId: null, reason: "the no-move lineup fails a rule check (Resolve missing roster identities before accepting a complete plan. Goalie minimum semantics are incomplete.)" }], nameOf)).toEqual([
       "A player on your roster isn't in our player list yet, so plans leave him out.",

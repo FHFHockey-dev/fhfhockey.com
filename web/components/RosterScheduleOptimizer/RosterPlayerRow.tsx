@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { PlayerContribution } from "lib/rosterScheduleOptimizer/contributionLedger";
 import type { PlanningPlayer, RosterEntry } from "lib/rosterScheduleOptimizer/planningTypes";
 import { injuryDisplay, notCountedText, retentionCaution, retentionCautionText } from "lib/rosterScheduleOptimizer/retention";
+import type { MissingValue } from "lib/rosterScheduleOptimizer/missingValues";
 import type { InjuredOutWeek } from "lib/rosterScheduleOptimizer/planning";
 import RosterContribution from "./RosterContribution";
 import styles from "./RosterScheduleOptimizer.module.scss";
@@ -9,7 +10,7 @@ import Image from "next/image";
 import { getLocalTeamLogoPath, fallbackTeamLogo } from "lib/images";
 
 export default function RosterPlayerRow({ player, entry, contribution, nameOf, slot, dropMarked, manual,
-  select, toggleDrop, position, remove, children, dropCandidate = false, weakestDrop = true, unprojected = false, unprojectedReason, injuredWeek, dropFacts }: {
+  select, toggleDrop, position, remove, children, dropCandidate = false, weakestDrop = true, unprojected = false, unprojectedReason, missing, injuredWeek, dropFacts }: {
   player: PlanningPlayer; entry: RosterEntry; contribution?: PlayerContribution; nameOf: (id: string) => string;
   /** His Drop box (TJ 2026-12-06): ticked players are the only ones the planner may drop; with none ticked it picks. */
   slot?: string; dropMarked: boolean; manual: boolean; select: () => void; toggleDrop: () => void;
@@ -22,6 +23,8 @@ export default function RosterPlayerRow({ player, entry, contribution, nameOf, s
   unprojected?: boolean;
   /** Why his projection is unknown, when known. */
   unprojectedReason?: string;
+  /** The plain cause (TJ #331): why his points are unknown. */
+  missing?: MissingValue | null;
   /** An Out player's week, shown greyed and never counted (`injuredOutWeek` on the display snapshot). */
   injuredWeek?: InjuredOutWeek | null;
   /** Drop safety (TJ 2026-11-23): fresh ownership (null when unknown), and remaining points and AGP in the legal lineup. */
@@ -40,7 +43,7 @@ export default function RosterPlayerRow({ player, entry, contribution, nameOf, s
           truncated name never hides a chip. The ownership caution is a marker whose text is its tooltip. */}
       <span><span>{player.name}{injury && <Image className={styles.injuryIcon} src="/pictures/injured.png" alt={injury} title={injury} width={12} height={12} />}</span><small className={styles.playerMeta}><span>{player.teamAbbreviation ?? "—"} · {player.eligiblePositions.join("/") || "Positions unknown"}</span><span className={styles.playerChips}>{dropCandidate && <em className={styles.dropChip} title={[weakestDrop && "Weakest droppable player this week", dropFacts?.detail].filter(Boolean).join(" · ")}>DROP</em>}{dropFacts?.ownership && <span className={styles.ownershipNote} title={dropFacts.detail}>{dropFacts.ownership.replace(/ owned$/, "")}<span className={styles.ownedWord}> owned</span></span>}{cautionText && <span className={styles.dropCaution} data-caution={caution!.level} title={cautionText}><span aria-hidden="true">{caution!.level === "high_demand" ? "!" : "?"}</span><span className={styles.scheduleSrOnly}>{cautionText}</span></span>}{kind === "out" && <em className={styles.injuredChip} data-injury="out" title={injuredText!}>OUT<span className={styles.scheduleSrOnly}>. {injuredText}</span></em>}{kind === "caution" && <em className={styles.injuredChip} data-injury="caution" title={`${player.injury!.label}: still counted. Check his status before games.`}>{player.injury!.status}</em>}{unprojected && (() => { // Plain in production (TJ 2026-12-06); the planner's blocker detail is for development only.
           const why = process.env.NODE_ENV !== "production" && unprojectedReason ? `${unprojectedReason[0].toUpperCase()}${unprojectedReason.slice(1)}; not ranked as a drop`
-            : "No projection this week, so he isn't suggested as a drop";
+            : missing && missing.cause !== "no_projection" ? `${missing.short}: points unknown this week, so not suggested as a drop` : "No projection this week, so he isn't suggested as a drop";
         // Short on screen so it fits beside team · position (TJ 2026-12-06); the tooltip and screen readers get the reason.
         return <em className={styles.unprojectedChip} title={why}><span aria-hidden="true">no proj.</span><span className={styles.scheduleSrOnly}>{why}</span></em>; })()}{entry.position !== "active" && entry.position !== "bench" && <em className={styles.reserveChip}>{entry.position}</em>}</span></small></span>
     </button>
