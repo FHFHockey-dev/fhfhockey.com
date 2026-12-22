@@ -12,6 +12,10 @@ const PODCAST_FEED_URL = "https://feed.podbean.com/fhfhradio/feed.xml";
 const YOUTUBE_FEED_URL =
   "https://www.youtube.com/feeds/videos.xml?channel_id=UCkOupTrhM1Ob_xzdSPuwJdQ";
 const MAX_EPISODES = 30;
+const FEED_TIMEOUT_MS = 10_000;
+const REVALIDATE_SECONDS = 60 * 60;
+// A page built while a feed was down is replaced within minutes, not an hour.
+const RETRY_SECONDS = 5 * 60;
 
 type YoutubeVideo = {
   episodeNumber: string | null;
@@ -35,7 +39,10 @@ type PodcastEpisode = {
 
 type PodfeedProps = {
   episodes: PodcastEpisode[];
-  feedError: string | null;
+  /** Shown in place of episodes, and only sent, when the podcast feed is down. */
+  videos: YoutubeVideo[];
+  podcastAvailable: boolean;
+  youtubeAvailable: boolean;
 };
 
 function decodeXml(value: string): string {
@@ -143,7 +150,7 @@ function splitXmlItems(xml: string, itemTag: "item" | "entry"): string[] {
 }
 
 function parseYoutubeFeed(xml: string): YoutubeVideo[] {
-  return splitXmlItems(xml, "entry").map((entry) => {
+  const videos = splitXmlItems(xml, "entry").map((entry) => {
     const title = extractTag(entry, "title") ?? "Untitled video";
     const videoId = extractTag(entry, "yt:videoId");
     const url =
@@ -158,15 +165,29 @@ function parseYoutubeFeed(xml: string): YoutubeVideo[] {
       publishedLabel: formatDate(extractTag(entry, "published"))
     };
   });
+
+  return videos.filter((video) => video.url);
 }
 
-function parsePodcastFeed(xml: string, youtubeVideos: YoutubeVideo[]) {
+function matchVideos(
+  episodes: PodcastEpisode[],
+  youtubeVideos: YoutubeVideo[]
+): PodcastEpisode[] {
   const youtubeByEpisode = new Map(
     youtubeVideos
       .filter((video) => video.episodeNumber)
       .map((video) => [video.episodeNumber, video])
   );
 
+  return episodes.map((episode) => ({
+    ...episode,
+    youtubeVideo: episode.episodeNumber
+      ? (youtubeByEpisode.get(episode.episodeNumber) ?? null)
+      : null
+  }));
+}
+
+function parsePodcastFeed(xml: string): PodcastEpisode[] {
   return splitXmlItems(xml, "item")
     .slice(0, MAX_EPISODES)
     .map((item) => {
@@ -188,50 +209,77 @@ function parsePodcastFeed(xml: string, youtubeVideos: YoutubeVideo[]) {
         durationLabel: formatDuration(extractTag(item, "itunes:duration")),
         audioUrl: extractAttribute(item, "enclosure", "url") ?? "",
         episodeUrl: extractTag(item, "link") ?? "https://fhfhradio.podbean.com",
-        youtubeVideo: episodeNumber
-          ? (youtubeByEpisode.get(episodeNumber) ?? null)
-          : null
+        youtubeVideo: null
       };
     })
     .filter((episode) => episode.audioUrl);
 }
 
-export const getStaticProps: GetStaticProps<PodfeedProps> = async () => {
+/** One feed's items, or null when it can't be read. A feed with no items counts as unreadable. */
+async function loadFeed<T>(
+  name: string,
+  url: string,
+  parse: (xml: string) => T[]
+): Promise<T[] | null> {
   try {
-    const [podcastResponse, youtubeResponse] = await Promise.all([
-      fetch(PODCAST_FEED_URL),
-      fetch(YOUTUBE_FEED_URL)
-    ]);
-
-    if (!podcastResponse.ok) {
-      throw new Error(`Podcast feed returned ${podcastResponse.status}`);
-    }
-
-    const podcastXml = await podcastResponse.text();
-    const youtubeXml = youtubeResponse.ok ? await youtubeResponse.text() : "";
-    const youtubeVideos = youtubeXml ? parseYoutubeFeed(youtubeXml) : [];
-
-    return {
-      props: {
-        episodes: parsePodcastFeed(podcastXml, youtubeVideos),
-        feedError: youtubeResponse.ok ? null : "YouTube feed unavailable."
-      },
-      revalidate: 60 * 60
-    };
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(FEED_TIMEOUT_MS)
+    });
+    if (!response.ok) throw new Error(`answered ${response.status}`);
+    const items = parse(await response.text());
+    if (items.length === 0) throw new Error("had no readable items");
+    return items;
   } catch (error) {
-    console.error("Failed to load podcast feed:", error);
-
-    return {
-      props: {
-        episodes: [],
-        feedError: "Podcast feed unavailable."
-      },
-      revalidate: 15 * 60
-    };
+    console.error(`${name} feed unavailable:`, error);
+    return null;
   }
+}
+
+export const getStaticProps: GetStaticProps<PodfeedProps> = async () => {
+  const [episodes, videos] = await Promise.all([
+    loadFeed("Podcast", PODCAST_FEED_URL, parsePodcastFeed),
+    loadFeed("YouTube", YOUTUBE_FEED_URL, parseYoutubeFeed)
+  ]);
+
+  return {
+    props: {
+      episodes: matchVideos(episodes ?? [], videos ?? []),
+      videos: episodes ? [] : (videos ?? []),
+      podcastAvailable: episodes !== null,
+      youtubeAvailable: videos !== null
+    },
+    revalidate: episodes && videos ? REVALIDATE_SECONDS : RETRY_SECONDS
+  };
 };
 
-function Podfeed({ episodes, feedError }: PodfeedProps) {
+function getFeedNote({ podcastAvailable, youtubeAvailable }: PodfeedProps) {
+  if (podcastAvailable && youtubeAvailable) return null;
+  if (podcastAvailable) {
+    return "YouTube links can't be loaded right now. Audio episodes still play here.";
+  }
+  if (youtubeAvailable) {
+    return "Audio episodes can't be loaded right now. You can still watch recent videos on YouTube.";
+  }
+  return "Neither audio episodes nor YouTube videos can be loaded right now. Try again in a few minutes, or use the links above.";
+}
+
+function VideoPreview({ video }: { video: YoutubeVideo }) {
+  return (
+    <a
+      className={styles.youtubePreview}
+      href={video.url}
+      aria-label={`Watch ${video.title} on YouTube`}
+    >
+      <img src={video.thumbnailUrl ?? undefined} alt="" loading="lazy" />
+      <span>{video.title}</span>
+    </a>
+  );
+}
+
+function Podfeed(props: PodfeedProps) {
+  const { episodes, videos, youtubeAvailable } = props;
+  const feedNote = getFeedNote(props);
+
   return (
     <Container>
       <NextSeo
@@ -250,9 +298,9 @@ function Podfeed({ episodes, feedError }: PodfeedProps) {
         </div>
       </section>
 
-      {feedError && <p className={styles.feedError}>{feedError}</p>}
+      {feedNote && <p className={styles.feedError}>{feedNote}</p>}
 
-      <section className={styles.episodeList} aria-label="Podcast episodes">
+      <section className={styles.episodeList} aria-label={videos.length > 0 ? "Recent videos" : "Podcast episodes"}>
         {episodes.map((episode) => (
           <article key={episode.id} className={styles.episodeCard}>
             <div className={styles.episodeContent}>
@@ -281,26 +329,36 @@ function Podfeed({ episodes, feedError }: PodfeedProps) {
                 <a href={episode.episodeUrl}>Open episode</a>
                 {episode.youtubeVideo ? (
                   <a href={episode.youtubeVideo.url}>Watch on YouTube</a>
-                ) : (
+                ) : youtubeAvailable ? (
                   <span>No matched YouTube upload</span>
-                )}
+                ) : null}
               </div>
             </div>
 
             {episode.youtubeVideo?.thumbnailUrl && (
-              <a
-                className={styles.youtubePreview}
-                href={episode.youtubeVideo.url}
-                aria-label={`Watch ${episode.youtubeVideo.title} on YouTube`}
-              >
-                <img
-                  src={episode.youtubeVideo.thumbnailUrl}
-                  alt=""
-                  loading="lazy"
-                />
-                <span>{episode.youtubeVideo.title}</span>
-              </a>
+              <VideoPreview video={episode.youtubeVideo} />
             )}
+          </article>
+        ))}
+
+        {videos.map((video) => (
+          <article key={video.url} className={styles.episodeCard}>
+            <div className={styles.episodeContent}>
+              <div className={styles.episodeMeta}>
+                <span>{video.publishedLabel}</span>
+                {video.episodeNumber && (
+                  <span>Episode {video.episodeNumber}</span>
+                )}
+              </div>
+
+              <h2>{video.title}</h2>
+
+              <div className={styles.episodeActions}>
+                <a href={video.url}>Watch on YouTube</a>
+              </div>
+            </div>
+
+            {video.thumbnailUrl && <VideoPreview video={video} />}
           </article>
         ))}
       </section>
