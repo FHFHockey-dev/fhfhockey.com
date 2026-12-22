@@ -81,6 +81,20 @@ function categoryValue(stats: StatLine, category: ScoringCategory): number | nul
   const denominator = stats[category.denominator];
   return finite(denominator) && denominator > 0 ? numerator / denominator * (category.multiplier ?? 1) : null;
 }
+/** False when a ratio's banked parts are missing or incomplete, so its season-to-date share is unknown rather than zero
+ * (TJ #334). Nothing (or only zeros) banked is a real zero only until the matchup period's first rostered game. */
+function ratioBankKnown(snapshot: PlanningSnapshot, category: ScoringCategory): boolean {
+  if (!category.denominator) return true;
+  const parts = [snapshot.realized[category.numerator ?? category.key], snapshot.realized[category.denominator]];
+  if (parts.every(finite)) return true;
+  if ([...parts, snapshot.realized[category.key]].some(value => finite(value) && value !== 0)) return false;
+  const { startDate, asOf } = snapshot.context;
+  const start = (snapshot.matchupWeeks ?? []).filter(week => week.startDate <= startDate && startDate <= week.endDate).map(week => week.startDate).sort()[0] ?? startDate;
+  if (start < planningDay(asOf)) return false;
+  const teams = new Set(snapshot.roster.flatMap(entry => snapshot.players.find(player => player.id === entry.playerId)?.teamAbbreviation ?? []));
+  return !snapshot.games.some(game => game.date >= start && teams.has(game.teamAbbreviation)
+    && (game.status === "live" || game.status === "final" || !!game.startsAt && time(game.startsAt) <= time(asOf)));
+}
 /** A native-unit partial order, never a cross-category utility or global rank. */
 function categoryRelation(a: Array<number | null>, b: Array<number | null>, categories: ScoringCategory[]) {
   if (!categories.length || a.length !== categories.length || b.length !== categories.length
@@ -732,7 +746,7 @@ function refineOutcomeLineup(
       return { value: [...needed].reduce((sum, key) => sum + (stats[key] ?? 0)! * snapshot.rules.scoring.weights[key], 0) - forfeited,
         coverage, capacity: rows.length, categories: null };
     }
-    const categories = snapshot.rules.scoring.categories.map(category => categoryValue(stats, category));
+    const categories = snapshot.rules.scoring.categories.map(category => ratioBankKnown(snapshot, category) ? categoryValue(stats, category) : null);
     if (!categories.length || !categories.every(finite)
       || snapshot.rules.scoring.categories.some(category => !finite(categoryValue(opponent!, category)))) return invalid;
     return { value: 0, coverage: categoryCoverageTarget === null ? 0 : Math.min(categoryCoverageTarget, projected!),
@@ -1156,7 +1170,9 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   for (const key of needed) if (!finite(stats[key])) limitations.add(`Projected ${key} is incomplete.`);
   const opponent = opponentStats(snapshot);
   const categoryResults = snapshot.rules.scoring.categories.map(category => {
-    const own = totalsUnresolved.some(issue => issue.missingTargets.includes(category.numerator ?? category.key) || !!category.denominator && issue.missingTargets.includes(category.denominator)) ? null : categoryValue(stats, category), other = opponent ? categoryValue(opponent, category) : null;
+    const bankKnown = ratioBankKnown(snapshot, category);
+    if (!bankKnown) limitations.add(`Banked ${category.numerator ?? category.key} and ${category.denominator} are incomplete, so ${category.key} is unknown, never counted from zero.`);
+    const own = !bankKnown || totalsUnresolved.some(issue => issue.missingTargets.includes(category.numerator ?? category.key) || !!category.denominator && issue.missingTargets.includes(category.denominator)) ? null : categoryValue(stats, category), other = opponent ? categoryValue(opponent, category) : null;
     const result = own === null || other === null ? "unknown" : own === other ? "tie" : ((own - other) * (category.direction === "higher" ? 1 : -1) > 0 ? "win" : "loss");
     return { key: category.key, own, opponent: other, result } as const;
   });
