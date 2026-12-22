@@ -94,6 +94,8 @@ export const goalieNet = (net: NetStarts): NetStarts | undefined => net.goalieSt
 const decimals = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
 /** "3.4 projected goalie starts": always labelled apart from active games. A known value too small to show reads "under 0.01". */
 export const goalieStartsText = (value: number) => `${value !== 0 && Math.abs(value) < 0.005 ? "under 0.01" : decimals(value)} projected goalie start${Math.abs(value) === 1 ? "" : "s"}`;
+/** The short label for tight places, the same one the cards use. */
+export const goalieStartsShort = (value: number) => goalieStartsText(value).replace(/projected goalie starts?/, "proj. G starts");
 export const signedStarts = (value: number) => value !== 0 && Math.abs(value) < 0.005 ? value > 0 ? "+<0.01" : "−<0.01" : `${value > 0 ? "+" : value < 0 ? "−" : ""}${decimals(Math.abs(value))}`;
 /** A plan's `netGames` for ranking, with the parts to show when goalies are in it. */
 export const netGamesOf = (plan: Pick<PlanEvaluation, "activeGames">, baseline: Pick<PlanEvaluation, "activeGames">): { netGames: number; starts?: NetStarts } => {

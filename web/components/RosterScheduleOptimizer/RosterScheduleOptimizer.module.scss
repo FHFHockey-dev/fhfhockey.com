@@ -1004,6 +1004,7 @@ details.alternative .candidateRow button { width: auto; }
   .summaryBar .metrics article + article { border-left: 1px solid v.$draft-border; }
   .summaryBar .metrics article::before { inset: v.$space-sm auto v.$space-sm v.$space-xs; width: 3px; border-radius: 0; }
   .summaryBar .metrics article strong { line-height: 22px; }
+  .summaryBar .metrics article strong .metricExtra { display: block; color: s.$ink-muted; font: v.$font-weight-regular #{s.$text-xs}/16px v.$font-family-primary; letter-spacing: 0; text-transform: none; }
   // Label and value only (TJ edit); the notes stay in the accessible tree for screen readers.
   .summaryBar .metrics article small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   // Compare folds into Projected points; the foot stays only for a goalie chip.
@@ -1390,6 +1391,12 @@ details.alternative .candidateRow button { width: auto; }
 // label-over-value cells between the title and the status rail, so the summary row is gone and the three panels
 // grow. Details stay in each value's tooltip and the accessible text; the cells are flat, divided by hairlines.
 .navSummary { display: none; }
+// Projected goalie starts beside the whole active games (TJ #342), where the metric's own detail line is hidden.
+.metrics strong .metricExtra { display: none; }
+@media (min-width: 1101px) { .navBar .navSummary .metrics strong .metricExtra { display: inline; color: s.$ink-muted; font: v.$font-weight-regular #{s.$text-xs}/18px v.$font-family-primary; letter-spacing: 0; text-transform: none; }
+  .navBar .navSummary .metrics:has(.metricExtra) article:nth-child(-n + 3) { flex-shrink: 0; max-width: none; }
+  .navBar .navSummary .metrics:has(.metricExtra) article:nth-child(n + 4) { min-width: 78px; }
+  .navBar .navSummary .metrics:has(.metricExtra) article:nth-child(4) { min-width: 104px; } }
 @media (min-width: 1101px) {
   .navBar .navSummary { flex: 0 1 auto; display: flex; align-items: stretch; gap: v.$space-xs; min-width: 0; }
   .navBar .navSummary .metrics { display: flex; gap: 0; min-width: 0; }
@@ -1783,6 +1790,8 @@ details.alternative .candidateRow button { width: auto; }
   .itineraryPanel .panelHead > .comparison { flex-shrink: 0; }
   // Narrower figures and a small "partial" keep a week's totals clear of Optimize at 1280 px, with the header still one row.
   .itineraryPanel .panelHead > .comparison b { font-family: v.$font-family-primary; font-variant-numeric: tabular-nums; }
+  // The header is one row: goalie starts are in the title bar, and here in the tooltip and the accessible text.
+  .itineraryPanel .panelHead > .comparison .comparisonGoalies { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .itineraryPanel .panelHead > .comparison .comparisonPartial { color: s.$ink-muted; font-size: s.$text-micro; font-weight: v.$font-weight-regular; line-height: 1; }
 }
 // Too narrow for one line: the title sits over the Points / Starts toggle, which keeps the header its usual height.
