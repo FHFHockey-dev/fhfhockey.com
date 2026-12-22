@@ -36,9 +36,9 @@ export function planOffer(shown: RosterPlanningExecution, later: RosterPlanningE
   if (!after || movesOf(before) === movesOf(after)) return null;
   // Holding is worth nothing against itself.
   const from: Omit<Suggested, "steps"> = before ?? { netGames: 0, netPoints: 0, addsUsed: 0 }, even = (value: number) => Math.abs(value) <= START_TOLERANCE ? 0 : value;
-  const part = (plan: Omit<Suggested, "steps">) => plan.starts ?? { skaterGames: plan.netGames, goalieStarts: 0 }, goalieStarts = even(part(after).goalieStarts - part(from).goalieStarts);
+  const part = (plan: Omit<Suggested, "steps">) => plan.starts ?? { skaterGames: plan.netGames, goalieStarts: 0 }, goalieStarts = even(part(after).goalieStarts - part(from).goalieStarts), skaterGames = part(after).skaterGames - part(from).skaterGames;
   const points = from.netPoints == null || after.netPoints == null ? null : after.netPoints - from.netPoints;
-  const offer: PlanOffer = { games: even(after.netGames - from.netGames), points: points !== null && Math.abs(points) < 1e-9 ? 0 : points, adds: after.addsUsed - from.addsUsed,
-    ...(goalieStarts ? { starts: { skaterGames: part(after).skaterGames - part(from).skaterGames, goalieStarts } } : {}) };
+  const offer: PlanOffer = { games: skaterGames + goalieStarts, points: points !== null && Math.abs(points) < 1e-9 ? 0 : points, adds: after.addsUsed - from.addsUsed,
+    ...(goalieStarts ? { starts: { skaterGames, goalieStarts } } : {}) };
   return offer.games === 0 && !offer.starts && !offer.points && offer.adds >= 0 ? null : offer;
 }
