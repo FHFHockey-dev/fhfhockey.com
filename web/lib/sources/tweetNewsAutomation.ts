@@ -6,6 +6,7 @@ import { reportedSkaterWarmupTeam, reportedWarmupMatchup } from "./reportedWarmu
 import { timestampMicros } from "lib/projections/evidenceTime";
 import { reportedPracticeDepth } from "./reportedPracticeDepth";
 import type { TweetInterpretation } from "./tweetInterpretation";
+import { suggestTweetNewsDraft } from "./tweetNewsDraftRules";
 import { readBilingualGameReport } from "./bilingualGameReport";
 import { normalizeIdentityName, resolvePlayerIdentity } from "./playerIdentity";
 import { detectTweetLineContext, identityMentionPresent, surnameMentionPresent, tweetPipelineFlags } from "./tweetInterpretation";
@@ -1049,15 +1050,24 @@ export function buildTweetNewsAmbiguousCandidate(args: {
     playerName: player.fullName,
     teamId: player.team_id,
   }));
-  const category = "OTHER";
-  const subcategory = "AMBIGUOUS";
+  const suggestion = context.mixed ? null : suggestTweetNewsDraft({
+    text: context.text, teamId: args.row.team_id, filterStatus: args.row.parser_filter_status,
+    classification: args.row.parser_classification, sourceHandle: args.row.source_handle,
+    interpretation: args.row.metadata?.retainedInterpretation as Partial<TweetInterpretation> | undefined,
+    players: context.matchedPlayers.map((player) => ({ id: player.id, fullName: player.fullName, team_id: player.team_id, position: player.position ?? null })),
+  });
+  const playerAssignments = suggestion
+    ? suggestion.players.map((player) => ({ ...player, teamId: args.row.team_id })) : matchedPlayerAssignments;
+  const category = suggestion?.category ?? "OTHER";
+  const subcategory = suggestion?.subcategory ?? "AMBIGUOUS";
   const metadata: Record<string, unknown> = {
     ...tweetNewsItemMetadata(args.row),
     automation: {
       source: "tweet_news_phrase_dictionary",
       generatedAt: nowIso,
       ambiguityReason,
-      dictionaryGap: !context.mixed,
+      dictionaryGap: !context.mixed && !suggestion,
+      ...(suggestion ? { draftRuleId: suggestion.ruleId } : {}),
       phraseMatches: context.phraseMatches,
       candidatePhrases: extractCandidatePhrases(context.text),
       missingRequiredEvidence: getMissingRequiredEvidence(
@@ -1088,7 +1098,10 @@ export function buildTweetNewsAmbiguousCandidate(args: {
     sourceAccount: source.sourceAccount,
     teamId: args.row.team_id,
     teamAbbreviation: args.row.team_abbreviation,
-    headline: buildAmbiguousHeadline({
+    headline: suggestion ? buildNewsFeedHeadline({
+      playerNames: suggestion.players.map((player) => player.playerName), category, subcategory,
+      teamAbbreviation: args.row.team_abbreviation,
+    }) : buildAmbiguousHeadline({
       row: args.row,
       playerNames: matchedPlayerAssignments.map((player) => player.playerName),
     }),
@@ -1098,7 +1111,7 @@ export function buildTweetNewsAmbiguousCandidate(args: {
     cardStatus: "draft",
     observedAt: args.row.source_created_at,
     publishedAt: null,
-    playerAssignments: matchedPlayerAssignments,
+    playerAssignments,
     reviewAssignments: [],
     metadata,
   };
