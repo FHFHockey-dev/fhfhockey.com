@@ -388,6 +388,25 @@ describe("account navigation", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
+  it("shows initials in the phone menu when the avatar image fails, and tries a new image or person again", async () => {
+    const { default: MobileMenu } = await vi.importActual<typeof import("components/Layout/MobileMenu/MobileMenu")>("components/Layout/MobileMenu/MobileMenu");
+    HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
+    const menu = (accountUser: { id: string; displayName: string; avatarUrl: string }) => <MobileMenu visible onItemClick={vi.fn()} accountUser={accountUser} showAccountControls onSignOut={vi.fn()} />;
+    const tim = { id: "user-1", displayName: "Tim Tester", avatarUrl: "https://fixture.test/broken.png" };
+    const { container, rerender } = render(menu(tim));
+    const summary = () => container.querySelector("details summary")!;
+    expect(summary().querySelector("img")?.getAttribute("src")).toBe(tim.avatarUrl);
+    fireEvent.error(summary().querySelector("img")!);
+    expect(summary().querySelector("img")).toBeNull();
+    expect(summary().textContent).toContain("TT");
+    rerender(menu({ ...tim, avatarUrl: "https://fixture.test/new.png" }));
+    expect(summary().querySelector("img")?.getAttribute("src")).toBe("https://fixture.test/new.png");
+    fireEvent.error(summary().querySelector("img")!);
+    rerender(menu({ id: "user-2", displayName: "Morgan Example", avatarUrl: "https://fixture.test/new.png" }));
+    expect(summary().querySelector("img")?.getAttribute("src")).toBe("https://fixture.test/new.png");
+  });
+
   it("restores desktop account trigger focus on Escape", async () => {
     authState.mockUser = { displayName: "Tim Tester", email: "tim@example.com" };
     const { default: UserMenu } = await vi.importActual<typeof import("components/auth/UserMenu")>("components/auth/UserMenu");

@@ -16,6 +16,7 @@ import styles from "./MobileMenu.module.scss";
 
 type MobileMenuProps = {
   accountUser?: {
+    id?: string;
     avatarUrl?: string | null;
     displayName?: string | null;
     email?: string | null;
@@ -59,6 +60,14 @@ function MobileMenu({
   const [retry, setRetry] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
   const [accountError, setAccountError] = useState("");
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const accountUserId = accountUser?.id;
+  const avatarUrl = accountUser?.avatarUrl;
+
+  // A new image, or another person with the same one, gets a fresh try.
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [accountUserId, avatarUrl]);
 
   useEffect(() => {
     if (!visible) return;
@@ -204,8 +213,13 @@ function MobileMenu({
             <details className={styles.account}>
               <summary>
                 <span className={styles.avatar}>
-                  {accountUser.avatarUrl ? (
-                    <img src={accountUser.avatarUrl} alt="" />
+                  {avatarUrl && !avatarFailed ? (
+                    <img
+                      key={JSON.stringify([accountUserId, avatarUrl])}
+                      src={avatarUrl}
+                      alt=""
+                      onError={() => setAvatarFailed(true)}
+                    />
                   ) : (
                     initials
                   )}
