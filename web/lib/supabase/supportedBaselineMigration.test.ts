@@ -75,17 +75,17 @@ describe("supported Supabase schema-baseline reconciliation", () => {
       migrationAuthorityRows.filter(
         (row) => row.deploymentState === "applied",
       ),
-    ).toHaveLength(177);
+    ).toHaveLength(191);
     expect(
       migrationAuthorityRows.filter(
         (row) => row.deploymentState === "unknown",
       ),
-    ).toHaveLength(28);
+    ).toHaveLength(16);
     expect(
       migrationAuthorityRows.filter(
         (row) => row.deploymentState === "pending",
       ),
-    ).toHaveLength(18);
+    ).toHaveLength(16);
 
     for (const row of migrationAuthorityRows) {
       expect(row.path).toBe(

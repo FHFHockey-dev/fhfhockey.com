@@ -437,10 +437,10 @@
       "path": "supabase/migrations/20260820013120_revoke_execute_sql_browser_roles.sql",
       "sha256": "fb2d6df0e1ea360bb49cc27db443f5924d18654698a25c0f712016703ac4415b",
       "sourceStatus": "source-authorized",
-      "deploymentState": "unknown",
+      "deploymentState": "applied",
       "migrationClass": "security",
       "rolloutGate": "Separate deployment authorization and an exact environment receipt are required.",
-      "stateEvidence": "No exact applied-state receipt recorded; filename and source authorization are not deployment evidence."
+      "stateEvidence": "Production ledger version 20260820013120 name revoke_execute_sql_browser_roles: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...), which lists every repository file production lacks; this version is not among them. Corrected from unknown on 2026-12-22. Earlier note: No exact applied-state receipt recorded; filename and source authorization are not deployment evidence."
     },
     {
       "order": 44,
@@ -567,10 +567,10 @@
       "path": "supabase/migrations/20260828162000_add_sustainability_repair_versions.sql",
       "sha256": "1a6f9cec3ff1f3b25d01465bbc72df85efa03eba3e1be9ae79957a2d639fc877",
       "sourceStatus": "source-authorized",
-      "deploymentState": "unknown",
+      "deploymentState": "applied",
       "migrationClass": "feature",
       "rolloutGate": "Separate deployment authorization and an exact environment receipt are required.",
-      "stateEvidence": "No exact applied-state receipt recorded; the version was absent from the read-only Production migration ledger observed 2026-08-29."
+      "stateEvidence": "Production ledger version 20260828162000 name add_sustainability_repair_versions: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...), which lists every repository file production lacks; this version is not among them. Corrected from unknown on 2026-12-22. Earlier note: No exact applied-state receipt recorded; the version was absent from the read-only Production migration ledger observed 2026-08-29."
     },
     {
       "order": 57,
@@ -617,40 +617,40 @@
       "path": "supabase/migrations/20260907143356_draft_pro_foundation.sql",
       "sha256": "9145cb342b54f5cbcbf221cf5aa69905635ea6e28ff7a537c3f59442242a16e0",
       "sourceStatus": "source-authorized",
-      "deploymentState": "unknown",
+      "deploymentState": "applied",
       "migrationClass": "feature",
       "rolloutGate": "Separate deployment authorization and an exact environment receipt are required.",
-      "stateEvidence": "No exact applied-state receipt recorded; Draft Pro foundation schema remains local-only pending release validation."
+      "stateEvidence": "Production ledger version 20260907143356 name draft_pro_foundation: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...), which lists every repository file production lacks; this version is not among them. Corrected from unknown on 2026-12-22. Earlier note: No exact applied-state receipt recorded; Draft Pro foundation schema remains local-only pending release validation."
     },
     {
       "order": 62,
       "path": "supabase/migrations/20260907145602_draft_pro_stripe_fulfillment.sql",
       "sha256": "00a26afddb431efec9b07238389b51f5fc6e18830f5686586418137c42573d2f",
       "sourceStatus": "source-authorized",
-      "deploymentState": "unknown",
+      "deploymentState": "applied",
       "migrationClass": "feature",
       "rolloutGate": "Separate deployment authorization and an exact environment receipt are required.",
-      "stateEvidence": "No exact applied-state receipt recorded; Draft Pro Stripe fulfillment remains local-only pending release validation."
+      "stateEvidence": "Production ledger version 20260907145602 name draft_pro_stripe_fulfillment: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...), which lists every repository file production lacks; this version is not among them. Corrected from unknown on 2026-12-22. Earlier note: No exact applied-state receipt recorded; Draft Pro Stripe fulfillment remains local-only pending release validation."
     },
     {
       "order": 63,
       "path": "supabase/migrations/20260907182507_draft_pro_saved_drafts_transactions.sql",
       "sha256": "46a07040a4873343bc30d549fa4ae8f39ea73a8778dc4162f27e4e6b06f3f9b5",
       "sourceStatus": "source-authorized",
-      "deploymentState": "unknown",
+      "deploymentState": "applied",
       "migrationClass": "feature",
       "rolloutGate": "Separate deployment authorization and an exact environment receipt are required.",
-      "stateEvidence": "No exact applied-state receipt recorded; Draft Pro Saved Drafts transaction foundation remains local-only pending release validation."
+      "stateEvidence": "Production ledger version 20260907182507 name draft_pro_saved_drafts_transactions: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...), which lists every repository file production lacks; this version is not among them. Corrected from unknown on 2026-12-22. Earlier note: No exact applied-state receipt recorded; Draft Pro Saved Drafts transaction foundation remains local-only pending release validation."
     },
     {
       "order": 64,
       "path": "supabase/migrations/20260909120000_draft_pro_complimentary_access_codes.sql",
       "sha256": "500df7a4c165888f9299acb5caabc52cd6c775a677ab19b92abc0b8da26e84fa",
       "sourceStatus": "source-authorized",
-      "deploymentState": "unknown",
+      "deploymentState": "applied",
       "migrationClass": "feature",
       "rolloutGate": "Separate deployment authorization and an exact environment receipt are required.",
-      "stateEvidence": "No exact applied-state receipt recorded; complimentary access codes remain local-only pending release validation."
+      "stateEvidence": "Production ledger version 20260909120000 name draft_pro_complimentary_access_codes: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...), which lists every repository file production lacks; this version is not among them. Corrected from unknown on 2026-12-22. Earlier note: No exact applied-state receipt recorded; complimentary access codes remain local-only pending release validation."
     },
     {
       "order": 65,
@@ -767,50 +767,50 @@
       "path": "supabase/migrations/20260919005608_tweet_pipeline_reports_and_review.sql",
       "sha256": "114e48167426f464f20116c51b017f07fb721797118a5ff28412ed7d4f6abd27",
       "sourceStatus": "source-authorized",
-      "deploymentState": "unknown",
+      "deploymentState": "applied",
       "migrationClass": "feature",
       "rolloutGate": "Retained source under the 2026-10-12 repository reconciliation authorization. Separate explicit migration approval is required; no hosted migration is authorized or run.",
-      "stateEvidence": "No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
+      "stateEvidence": "Production ledger version 20260919005608 name tweet_pipeline_reports_and_review: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...), which lists every repository file production lacks; this version is not among them. Corrected from unknown on 2026-12-22. Earlier note: No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
     },
     {
       "order": 77,
       "path": "supabase/migrations/20260919005622_nhl_draft_identity_ingestion.sql",
       "sha256": "06545c5cb77cfc67c3936a60a0edf46fa1acaa621bc843c242ed4307f983003e",
       "sourceStatus": "source-authorized",
-      "deploymentState": "unknown",
+      "deploymentState": "applied",
       "migrationClass": "feature",
       "rolloutGate": "Retained source under the 2026-10-12 repository reconciliation authorization. Separate explicit migration approval is required; no hosted migration is authorized or run.",
-      "stateEvidence": "No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
+      "stateEvidence": "Production ledger version 20260919005622 name nhl_draft_identity_ingestion: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...), which lists every repository file production lacks; this version is not among them. Corrected from unknown on 2026-12-22. Earlier note: No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
     },
     {
       "order": 78,
       "path": "supabase/migrations/20260919005852_nhl_prospect_verification_actor.sql",
       "sha256": "e9fcea6cc6bb9bca54f7fe58ac330051d11aa8097ce2a0d11dba38946cfaa77f",
       "sourceStatus": "source-authorized",
-      "deploymentState": "unknown",
+      "deploymentState": "applied",
       "migrationClass": "feature",
       "rolloutGate": "Retained source under the 2026-10-12 repository reconciliation authorization. Separate explicit migration approval is required; no hosted migration is authorized or run.",
-      "stateEvidence": "No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
+      "stateEvidence": "Production ledger version 20260919005852 name nhl_prospect_verification_actor: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...), which lists every repository file production lacks; this version is not among them. Corrected from unknown on 2026-12-22. Earlier note: No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
     },
     {
       "order": 79,
       "path": "supabase/migrations/20260923184653_fantrax_live_draft_sessions.sql",
       "sha256": "32f6db7ea409d0fd18084b54684d315d25288f27506dfb04aa92aa1d420dbad3",
       "sourceStatus": "source-authorized",
-      "deploymentState": "unknown",
+      "deploymentState": "applied",
       "migrationClass": "feature",
       "rolloutGate": "Retained source under the 2026-10-12 repository reconciliation authorization. Separate explicit migration approval is required; no hosted migration is authorized or run.",
-      "stateEvidence": "No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
+      "stateEvidence": "Production ledger version 20260923184653 name fantrax_live_draft_sessions: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...), which lists every repository file production lacks; this version is not among them. Corrected from unknown on 2026-12-22. Earlier note: No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
     },
     {
       "order": 80,
       "path": "supabase/migrations/20260927104934_in_season_access_workspace.sql",
       "sha256": "c905c8fc37a3c5da2260acf6293efbce9dc670f1debe195d074ac49426f201fa",
       "sourceStatus": "source-authorized",
-      "deploymentState": "unknown",
+      "deploymentState": "applied",
       "migrationClass": "feature",
       "rolloutGate": "Retained source under the 2026-10-12 repository reconciliation authorization. Separate explicit migration approval is required; no hosted migration is authorized or run.",
-      "stateEvidence": "No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
+      "stateEvidence": "Production ledger version 20260927104934 name in_season_access_workspace: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...), which lists every repository file production lacks; this version is not among them. Corrected from unknown on 2026-12-22. Earlier note: No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
     },
     {
       "order": 81,
@@ -827,10 +827,10 @@
       "path": "supabase/migrations/20261002140500_resolve_goalie_unified_game_team.sql",
       "sha256": "a7beadc4c08f93dbcc4240f67be9c8d54f1cbcc5e37242230a5be6884fdbc872",
       "sourceStatus": "source-authorized",
-      "deploymentState": "unknown",
+      "deploymentState": "applied",
       "migrationClass": "feature",
       "rolloutGate": "Retained source under the 2026-10-12 repository reconciliation authorization. Separate explicit migration approval is required; no hosted migration is authorized or run.",
-      "stateEvidence": "No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
+      "stateEvidence": "Production ledger version 20261002140500 name resolve_goalie_unified_game_team: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...), which lists every repository file production lacks; this version is not among them. Corrected from unknown on 2026-12-22. Earlier note: No exact hosted applied-state receipt was inspected during repository reconciliation. Source presence does not establish deployment state."
     },
     {
       "order": 83,
@@ -1107,10 +1107,10 @@
       "path": "supabase/migrations/20261029235656_forge_v2_immutable_history.sql",
       "sha256": "63de96ba1b44316ebd25028fc7149c0e04d9046af5ed1d90919a13a4aee9bfca",
       "sourceStatus": "source-authorized",
-      "deploymentState": "pending",
+      "deploymentState": "applied",
       "migrationClass": "feature",
       "rolloutGate": "Apply only with explicit approval before enabling FORGE v2; /forge/v2 returns not-found until then.",
-      "stateEvidence": "Not in production schema_migrations on 2026-11-01; no forge_v2 tables."
+      "stateEvidence": "Production ledger version 20261029235656 name forge_v2_immutable_history: full read-only ledger read 2026-12-06T04:04:05Z (reconcile-ledger.sql, sha256 5011c2a8...), which lists every repository file production lacks; this version is not among them. Corrected from pending on 2026-12-22. Earlier note: Not in production schema_migrations on 2026-11-01; no forge_v2 tables."
     },
     {
       "order": 111,
@@ -2097,10 +2097,10 @@
       "path": "supabase/migrations/20261209000000_forge_served_capture.sql",
       "sha256": "73536bddf8ef26fdd41b4574512d43163a02de6c808a964365e67648f02ef8f5",
       "sourceStatus": "source-authorized",
-      "deploymentState": "pending",
+      "deploymentState": "applied",
       "migrationClass": "feature",
       "rolloutGate": "FORGE served capture (forge-rso F-12): Supabase Cron to one pg_net POST to the capture route; applying it on the hosted project needs TJ's own yes/no after the P6 freeze, as does the release carrying the route. Source authorization is not permission to apply; any hosted change needs its own approval.",
-      "stateEvidence": "Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). The FORGE lane states it is not applied anywhere hosted (forge-rso message to the release-bundle lane, 2026-12-06); its only evidence is the disposable-Postgres rehearsal ~/fhfh-release-evidence-20261204/forge-rso/f12/rehearsal-capture-migration.txt (sha256 0c3dd461..., REHEARSAL OK)."
+      "stateEvidence": "Production ledger version 20261209000000 name forge_served_capture: installed under TJ #116 and verified 2026-12-13T19:34:05Z (chef/sun-20261213/F38-116/verify/VERDICT.json: one history row, stored text sha256 73536bdd..., job inactive); also in the newest-eight ledger read 2026-12-21T20:04:12Z. Corrected from pending on 2026-12-22. Earlier note: Not in production schema_migrations at the read below: the query's unexpected_count (ledger versions outside its release, recovered and feature lists) was 0, and this version is in none of those lists, so no ledger row had it. Absence by count; the read does not name the version. Production ledger read 2026-12-06T04:04:05.278884Z-04:04:06.317139Z: one read-only query of supabase_migrations.schema_migrations (~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/reconcile-ledger.sql, sha256 5011c2a8...; reply ~/.codex/visualizations/2026/12/04/01a24244-3cfb-7002-9d5b-7d8578a1c625/player-alias-s2g-qualification/12.1-release-migration-pg15/evidence/live-page-preflight/authorized-ledger-dry-run/ledger-stdout.private), run by the Codex player-alias lane before its 12.1 install. These raw files are outside this repository; the read is summarised in tasks/tasks-prd-player-alias-grouped-review-and-replay.md (12.1 install section: 173 recorded versions, 30 release-only files). The FORGE lane states it is not applied anywhere hosted (forge-rso message to the release-bundle lane, 2026-12-06); its only evidence is the disposable-Postgres rehearsal ~/fhfh-release-evidence-20261204/forge-rso/f12/rehearsal-capture-migration.txt (sha256 0c3dd461..., REHEARSAL OK)."
     },
     {
       "order": 210,
