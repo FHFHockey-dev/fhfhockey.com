@@ -276,3 +276,12 @@ describe("healthy reserve players", () => {
       { playerId: "f", position: "IR+", slotEligible: false, activation: null }]);
   });
 });
+
+it("prices a healthy goalie left in IR by start chance, never as whole active games, and names an unknown chance (TJ #342)", () => {
+  const goalie = (chances: Array<number | null>) => { const data = snapshot();
+    data.players = data.players.map(row => row.id === "d" ? { ...row, playerClass: "goalie" as const, eligiblePositions: ["G"] } : row); data.rules.rosterSlots = { C: 1, G: 1, BN: 1, IR: 1, "IR+": 1 };
+    let game = 0; data.forecasts = data.forecasts.map(row => row.playerId === "d" ? { ...row, startProbability: chances[game++] } : row); return healthyReserves(data, intent)[0].activation!; };
+  const low = goalie([0.1, 0.1]);
+  expect(low.activeGames).toBeCloseTo(0.2, 12); expect(low.starts).toMatchObject({ skaterGames: 0, unknownPlayerIds: [] });
+  expect(goalie([0.1, null])).toMatchObject({ activeGames: 0.1, starts: { skaterGames: 0, goalieStarts: 0.1, unknownPlayerIds: ["d"] } });
+});

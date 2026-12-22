@@ -82,3 +82,11 @@ describe("Healthy reserve alert", () => {
     expect(screen.getByText("Weekly lineup is locked; from next week: +3 projected pts · +1 active game").dataset.known).toBe("true");
   });
 });
+
+it("shows a goalie's gain as projected starts, never active games (TJ #342)", () => {
+  const starts = (goalieStarts: number, unknownPlayerIds: string[] = []) => ({ value: goalieStarts, skaterGames: 0, goalieStarts, confirmedStarts: 0, unknownPlayerIds });
+  const text = (activation: object) => { cleanup(); render(<HealthyReserveAlert nameOf={nameOf} onSelect={vi.fn()} reserves={[{ playerId: "d", position: "IR", slotEligible: false, activation: { swapPlayerId: null, projectedPoints: null, activeGames: 0, ...activation } }]} />); return screen.getByRole("alert").textContent!; };
+  expect(text({ projectedPoints: 1.5, activeGames: 0.3, starts: starts(0.3) })).toContain("+1.5 projected pts · +0.3 projected goalie starts this week");
+  expect(text({ activeGames: 0.95, starts: starts(0.95) })).not.toMatch(/active game/);
+  expect(text({ starts: starts(0, ["d"]) })).toContain("Gain unknown: a goalie's start chance isn't known");
+});

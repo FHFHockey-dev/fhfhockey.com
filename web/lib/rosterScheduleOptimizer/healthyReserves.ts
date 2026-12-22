@@ -1,3 +1,4 @@
+import { netGamesOf, type NetStarts } from "./startCounts";
 import { evaluatePlan } from "./planning";
 import { comparablePointsDelta } from "./pointsComparison";
 import { lineupPeriodAtDate, planningDay, slateDay } from "./planningDates";
@@ -16,10 +17,11 @@ export type HealthyReserve = {
   activation: Activation | null;
   /** With two or more chosen activations, the set priced together (Astra PR4): the same on every activated row. Its
    * players can share a slot, so this is not the sum of the per-player gains, which are each "if activated alone". */
-  together?: { projectedPoints: number | null; activeGames: number | null };
+  together?: { projectedPoints: number | null; activeGames: number | null; starts?: NetStarts };
 };
 /** `nextWindow`: the current weekly lineup has locked, so the gain counts only from the next weekly window. */
-type Activation = { swapPlayerId: string | null; projectedPoints: number | null; activeGames: number | null; nextWindow?: true };
+/** `activeGames` ranks: skater games plus projected goalie starts. `starts` holds the two parts when goalies are in it (TJ #342). */
+type Activation = { swapPlayerId: string | null; projectedPoints: number | null; activeGames: number | null; starts?: NetStarts; nextWindow?: true };
 type Reserved = RosterEntry & { position: "IR" | "IR+" };
 
 const RESERVE_POSITIONS = new Set(["IR", "IR+", "NA"]);
@@ -78,8 +80,8 @@ export function healthyReserves(snapshot: PlanningSnapshot, intent: PlanIntent):
   let without: PlanEvaluation | undefined;
   const gain = (activated: PlanEvaluation) => {
     without ??= run(base);
-    const priced = activated.legal && without.legal;
-    return { projectedPoints: priced && points ? comparablePointsDelta(activated, without) : null, activeGames: priced ? activated.activeGames - without.activeGames : null };
+    const priced = activated.legal && without.legal, starts = netGamesOf(activated, without);
+    return { projectedPoints: priced && points ? comparablePointsDelta(activated, without) : null, activeGames: priced ? starts.netGames : null, ...(priced && starts.starts ? { starts: starts.starts } : {}) };
   };
   const byGain = (a: Activation, b: Activation) => descending(a.projectedPoints, b.projectedPoints) || descending(a.activeGames, b.activeGames);
   const activate = (entry: Reserved, swapPlayerId: string | null): Activation => {
@@ -94,7 +96,7 @@ export function healthyReserves(snapshot: PlanningSnapshot, intent: PlanIntent):
       .map(row => row.playerId).sort().map(id => activate(entry, id)).sort(byGain)]);
   // The whole set of activations priced in one lineup (Astra PR4): isolated gains can compete for one slot, so they
   // never add up. One evaluation per distinct set.
-  const joint = new Map<string, { projectedPoints: number | null; activeGames: number | null }>();
+  const joint = new Map<string, { projectedPoints: number | null; activeGames: number | null; starts?: NetStarts }>();
   const together = (pick: Array<Activation | null>) => {
     const chosen = pick.flatMap((option, index) => option ? [{ entry: healthy[index], option }] : []);
     const key = chosen.map(({ entry, option }) => `${entry.playerId}:${option.swapPlayerId ?? ""}`).join("|");
