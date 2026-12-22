@@ -5,6 +5,7 @@ import Fetch from "lib/cors-fetch";
 import {
   applyLiveScores,
   isLiveRefreshDue,
+  isPastSlateDate,
   nextLiveCheckAt
 } from "lib/homepageLiveScores";
 
@@ -259,14 +260,15 @@ export function useHomepageGames({
       asking = busyRef.current = true;
       const timeout = window.setTimeout(() => controller.abort("timeout"), LIVE_REQUEST_TIMEOUT_MS);
       let next: Slate | null = null;
+      let updated = false;
       try {
         const res = await fetch(`/api/v1/homepage/live-scores?date=${currentDate}`, { signal: controller.signal });
         const body = res.ok ? await res.json() : null;
-        const games =
-          Array.isArray(body?.games) && Number.isFinite(Date.parse(body.updatedAt))
-            ? applyLiveScores(held.games, body.games, body.updatedAt)
-            : null;
-        if (games) next = { date: currentDate, games, updatedAt: body.updatedAt };
+        if (Array.isArray(body?.games) && Number.isFinite(Date.parse(body.updatedAt))) {
+          const { games, allMissing } = applyLiveScores(held.games, body.games, body.updatedAt, held.updatedAt);
+          updated = !allMissing;
+          next = { date: currentDate, games, updatedAt: updated ? body.updatedAt : held.updatedAt };
+        }
       } catch {
         // Reported below as a refresh that failed.
       }
@@ -276,18 +278,22 @@ export function useHomepageGames({
       if (next) {
         slateRef.current = next;
         setSlate(next);
-        setFailure(null);
-      } else {
-        setFailure({ date: currentDate, message: "Unable to refresh the scores.", live: true });
       }
-      setLastAttempt({ date: currentDate, at: Date.now(), failures: next ? 0 : lastAttempt.failures + 1 });
+      setFailure(updated ? null : { date: currentDate, message: "Unable to refresh the scores.", live: true });
+      setLastAttempt({ date: currentDate, at: Date.now(), failures: updated ? 0 : lastAttempt.failures + 1 });
     };
 
     const wait = () => {
       // The full list is loading; it sets the next check when it finishes.
       if (busyRef.current) return;
       const now = Date.now();
-      const at = isLiveRefreshDue(held.games, lastAttempt.at, now)
+      const due = isLiveRefreshDue(held.games, lastAttempt.at, now);
+      if (isPastSlateDate(currentDate, now)) {
+        // A tab reopened days later: these games are over, so reload the list once instead.
+        if (due) setAttempt((value) => value + 1);
+        return;
+      }
+      const at = due
         ? now
         : nextLiveCheckAt(held.games, lastAttempt.at, lastAttempt.failures);
       if (at === null) return;

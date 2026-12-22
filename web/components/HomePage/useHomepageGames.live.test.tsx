@@ -225,15 +225,80 @@ describe("useHomepageGames live refresh", () => {
     expect(live()).toHaveLength(7);
   });
 
-  it.each([
-    ["leaves out the live game", answer(row(1, { id: 99 }))],
-    ["has no read time", () => ({ ok: true, json: async () => ({ games: [row(1)] }) })],
-  ])("treats an answer that %s as a failed refresh", async (_, bad) => {
+  it("treats an answer with no read time as a failed refresh", async () => {
     const { result } = await mount();
-    scores = bad;
+    scores = () => ({ ok: true, json: async () => ({ games: [row(1)] }) });
     await pass(MIN);
     expect(result.current.notUpdated).toBe(true);
     expect(result.current.games[0].homeTeam.score).toBe(0);
+  });
+
+  it("keeps a live game the answer left out, marked, while the other game updates every minute", async () => {
+    slates[today] = [game({ homeTeam: { abbrev: "BOS", score: 3 } }), game({ id: 2 })];
+    const { result } = await mount();
+    const loadedAt = result.current.lastUpdatedAt;
+    scores = answer(row(1, { id: 2 }));
+    await pass(3 * MIN);
+    expect(live()).toHaveLength(3);
+    expect(result.current.notUpdated).toBe(false);
+    expect(result.current.games).toHaveLength(2);
+    expect(result.current.games[0]).toMatchObject({ gameState: "LIVE", homeTeam: { score: 3 }, scoreNotUpdatedSince: loadedAt });
+    expect(result.current.games[1]).toMatchObject({ homeTeam: { score: 1 } });
+    scores = answer(row(4), row(1, { id: 2 }));
+    await pass(MIN);
+    expect(result.current.games[0]).toMatchObject({ homeTeam: { score: 4 } });
+    expect(result.current.games[0].scoreNotUpdatedSince).toBeUndefined();
+  });
+
+  it.each([
+    ["has other games", answer({ ...row(5, { id: 9 }), gameState: "FINAL" })],
+    ["is empty", answer()],
+  ])("keeps every live game when all are left out of an answer that %s, and backs off", async (_, partial) => {
+    slates[today] = [game({ homeTeam: { abbrev: "BOS", score: 3 } }), game({ id: 2 })];
+    const { result } = await mount();
+    const loadedAt = result.current.lastUpdatedAt;
+    scores = partial;
+    await pass(13 * MIN);
+    // Attempts at 1, 2, 4, 8 and 13 minutes.
+    expect(live()).toHaveLength(5);
+    expect(result.current).toMatchObject({ notUpdated: true, lastUpdatedAt: loadedAt, error: null });
+    expect(result.current.games.map((g) => [g.id, g.gameState, g.scoreNotUpdatedSince])).toEqual([
+      [1, "LIVE", loadedAt], [2, "LIVE", loadedAt],
+    ]);
+    expect(result.current.games[0].homeTeam.score).toBe(3);
+  });
+
+  it("asks once per wait after one bad reply, then returns to every minute", async () => {
+    const { result } = await mount();
+    scores = down;
+    await pass(MIN);
+    scores = answer(row(1));
+    await pass(MIN - 1);
+    expect(live()).toHaveLength(1);
+    await pass(1);
+    expect(live()).toHaveLength(2);
+    expect(result.current.notUpdated).toBe(false);
+  });
+
+  it("still finds puck drop on tomorrow's list left open overnight", async () => {
+    slates[tomorrow] = [game({ gameState: "FUT", startTimeUTC: startsIn(17 * 60) })];
+    const { result } = await mount();
+    act(() => result.current.changeDate(1));
+    await pass(0);
+    await pass(17 * 60 * MIN);
+    expect(live()).toHaveLength(0);
+    await pass(5 * MIN);
+    expect(live()).toEqual([`/api/v1/homepage/live-scores?date=${tomorrow}`]);
+  });
+
+  it("reloads the list once, not the scores, on a tab reopened days later", async () => {
+    await mount();
+    await show("hidden");
+    await act(async () => { vi.setSystemTime(NOW.getTime() + 3 * 24 * 60 * MIN); });
+    await show("visible");
+    await pass(30 * MIN);
+    expect(live()).toHaveLength(0);
+    expect(full()).toHaveLength(2);
   });
 
   it("retries the scores straight away after Try again and resets the wait", async () => {

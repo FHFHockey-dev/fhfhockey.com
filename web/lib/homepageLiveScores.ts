@@ -2,6 +2,7 @@ import {
   isFinalGameState,
   isLiveGameState,
 } from "components/HomePage/homepageGameFormatting";
+import { zonedParts } from "components/HomePage/homepageTime";
 
 /** The score fields the homepage refreshes while games are live; nothing else about a game changes. */
 export type LiveScore = {
@@ -18,6 +19,21 @@ export type LiveScore = {
 const MINUTE = 60_000;
 const CHECK_STEP = 5 * MINUTE;
 const MAX_CHECKS = 6;
+
+const easternDate = (now: number, daysAgo: number) => {
+  const { year, month, day } = zonedParts(new Date(now), "America/New_York");
+  return new Date(Date.UTC(year, month - 1, day - daysAgo)).toISOString().slice(0, 10);
+};
+
+/**
+ * Only today's and yesterday's Eastern dates can hold a game in progress (late
+ * games run past midnight), so no other date is worth an NHL call.
+ */
+export const isLiveSlateDate = (date: string, now: number) =>
+  date === easternDate(now, 0) || date === easternDate(now, 1);
+
+/** Every game on this date is over. */
+export const isPastSlateDate = (date: string, now: number) => date < easternDate(now, 1);
 
 const side = (team: any) => ({
   ...(typeof team?.score === "number" ? { score: team.score } : {}),
@@ -66,7 +82,7 @@ const isLiveOrDue = (game: any, now: number) => {
 
 function applyScore(game: any, score: LiveScore, updatedAt: string) {
   const {
-    timeRemaining: _time, inIntermission: _intermission, period: _period, periodType: _type, ...kept
+    scoreNotUpdatedSince: _since, timeRemaining: _time, inIntermission: _intermission, period: _period, periodType: _type, ...kept
   } = game;
   const live = isLiveGameState(score.gameState);
   const finished = isFinalGameState(score.gameState) && !isFinalGameState(game.gameState);
@@ -102,17 +118,28 @@ function applyScore(game: any, score: LiveScore, updatedAt: string) {
 }
 
 /**
- * Puts fresh scores on the games already shown. Null when the answer leaves out a
- * game that is live or should have started: the slate can't then be called updated.
+ * Puts fresh scores on the games already shown. A game that is live or should have
+ * started but is not in the answer keeps its last values, marked with their time.
+ * `allMissing` means no such game was refreshed, so the slate is not updated either.
  */
-export function applyLiveScores(games: any[], scores: LiveScore[], updatedAt: string): any[] | null {
+export function applyLiveScores(
+  games: any[],
+  scores: LiveScore[],
+  updatedAt: string,
+  heldSince: string,
+): { games: any[]; allMissing: boolean } {
   const byId = new Map(scores.map((score) => [score.id, score]));
-  const readAt = Date.parse(updatedAt);
-  if (games.some((game) => isLiveOrDue(game, readAt) && !byId.has(game.id))) return null;
-  return games.map((game) => {
-    const score = byId.get(game.id);
-    return score ? applyScore(game, score, updatedAt) : game;
-  });
+  const wanted = games.filter((game) => isLiveOrDue(game, Date.parse(updatedAt)));
+  return {
+    allMissing: wanted.length > 0 && !wanted.some((game) => byId.has(game.id)),
+    games: games.map((game) => {
+      const score = byId.get(game.id);
+      if (score) return applyScore(game, score, updatedAt);
+      return wanted.includes(game)
+        ? { ...game, scoreNotUpdatedSince: game.scoreNotUpdatedSince ?? heldSince }
+        : game;
+    }),
+  };
 }
 
 /**

@@ -47,6 +47,7 @@ import {
   getHomepageSlateMode,
   HOMEPAGE_EDGE_LABEL,
   isUnconfirmedGame,
+  getShownHomepageGames,
   withholdUnconfirmedGames,
   type HomepageGameGroup,
   type HomepageSlateMode,
@@ -301,6 +302,7 @@ function MobileGameItem({
     periodLabel,
     clock,
     stateLabel,
+    scoreNotUpdated,
     analytics,
     winPair,
     edgeAvailable,
@@ -318,6 +320,7 @@ function MobileGameItem({
       href={`/game/${game.id}`}
       className={styles.mobileGameLink}
       data-game-state={group}
+      data-score-not-updated={scoreNotUpdated || undefined}
       data-has-probabilities={winPair ? "true" : "false"}
       data-has-starters={starterAvailable ? "true" : "false"}
       aria-label={matchupLabel}
@@ -434,7 +437,11 @@ function MobileGameItem({
         </span>
       ) : null}
       <span className={styles.mobileBroadcast}>{broadcast ?? ""}</span>
-      {edgeAvailable ||
+      {scoreNotUpdated && mode !== "light" ? (
+        <span className={styles.mobileAnalytics} data-score-note="not-updated">
+          <span>Not updated</span>
+        </span>
+      ) : edgeAvailable ||
       projectedGoalsAvailable ||
       xgAvailable ||
       shotsAvailable ? (
@@ -516,7 +523,7 @@ export default function HomepageGamesSection({
   openingNightDate = null,
   openingNightStartTime = null,
 }: HomepageGamesSectionProps) {
-  const games = notUpdated ? withholdUnconfirmedGames(loadedGames) : loadedGames;
+  const games = getShownHomepageGames(loadedGames, notUpdated);
   const liveGames = games.filter(
     (game) => game.gameState === "LIVE" || game.gameState === "CRIT",
   ).length;
@@ -1262,13 +1269,16 @@ export default function HomepageGamesSection({
                   >
                     <div
                       className={styles.combinedGameCard}
+                      data-score-not-updated={game.scoreNotUpdatedSince ? true : undefined}
                       style={getGameColorStyle(
                         homeTeam.abbrev,
                         awayTeam.abbrev,
                       )}
                     >
                       <span className={styles.broadcastLabel}>
-                        {broadcast ?? getDisplayGameState(game.gameState)}
+                        {game.scoreNotUpdatedSince
+                          ? "Not updated"
+                          : broadcast ?? getDisplayGameState(game.gameState)}
                       </span>
                       <div
                         className={styles.awayTeamLogo}

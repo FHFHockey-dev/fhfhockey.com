@@ -4,6 +4,7 @@ import {
   type HomepageDisplayedWinPair,
 } from "./homepageWinPair";
 import {
+  formatLocalStartTime,
   formatPeriodText,
   getDisplayGameState,
   isFinalGameState,
@@ -34,6 +35,8 @@ export type HomepageGamePresentation = {
   winPair: HomepageDisplayedWinPair | null;
   edgeAvailable: boolean;
   probabilitiesAvailable: boolean;
+  /** A live game whose score, period and clock are its last known ones, not current. */
+  scoreNotUpdated: boolean;
   /** Scheduled game with no qualified FHFH prediction (decision 42). */
   predictionUnavailable: boolean;
   projectedGoalsAvailable: boolean;
@@ -78,6 +81,17 @@ export const withholdUnconfirmedGames = (games: any[], now = Date.now()) =>
       awayTeam: { ...game.awayTeam, score: undefined, sog: undefined },
       analytics: awayStarter || homeStarter ? { gameId: game.id, awayStarter, homeStarter } : null,
     };
+  });
+
+/**
+ * The games to show. A live game the last refresh left out keeps its last values and
+ * its own mark; one that should have started loses its pregame odds instead.
+ */
+export const getShownHomepageGames = (games: any[], notUpdated: boolean) =>
+  games.flatMap((game) => {
+    const marked = Boolean(game?.scoreNotUpdatedSince);
+    const withhold = marked ? !isLiveGameState(game.gameState) : notUpdated;
+    return withhold ? withholdUnconfirmedGames([game]) : [game];
   });
 
 export const isUnconfirmedGame = (game: any) =>
@@ -148,9 +162,10 @@ export const getHomepageGamePresentation = (
     group === "live" && !inIntermission
       ? game?.clock?.timeRemaining || game?.timeRemaining || "--:--"
       : null;
+  const scoreNotUpdated = group === "live" && Boolean(game.scoreNotUpdatedSince);
   const stateLabel =
     group === "live"
-      ? "Live"
+      ? scoreNotUpdated ? "Not updated" : "Live"
       : group === "final"
         ? "Final"
         : getDisplayGameState(game.gameState);
@@ -204,7 +219,10 @@ export const getHomepageGamePresentation = (
     : predictionUnavailable
       ? ", FHFH prediction unavailable"
       : "";
-  const matchupLabel = `${awayTeam.abbrev} at ${homeTeam.abbrev}, ${stateLabel}${predictionLabel}`;
+  const spokenState = scoreNotUpdated
+    ? `score not updated since ${formatLocalStartTime(game.scoreNotUpdatedSince)}`
+    : stateLabel;
+  const matchupLabel = `${awayTeam.abbrev} at ${homeTeam.abbrev}, ${spokenState}${predictionLabel}`;
 
   return {
     game,
@@ -213,6 +231,7 @@ export const getHomepageGamePresentation = (
     group,
     broadcast,
     stateLabel,
+    scoreNotUpdated,
     periodLabel,
     clock,
     analytics,

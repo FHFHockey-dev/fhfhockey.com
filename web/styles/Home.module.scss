@@ -740,6 +740,12 @@
   white-space: nowrap;
 }
 
+.combinedGameCard[data-score-not-updated] .broadcastLabel,
+.mobileGamesSlate .mobileGameLink[data-score-not-updated] .mobileAnalytics[data-score-note] span {
+  color: v.$warning-color;
+  text-transform: uppercase;
+}
+
 .homeTeamLogo,
 .awayTeamLogo {
   display: grid;
@@ -1020,6 +1026,10 @@
 
   .mobileGameLink[data-game-state="live"] .mobileGameState {
     color: v.$success-color;
+  }
+
+  .mobileGameLink[data-score-not-updated] .mobileGameState {
+    color: v.$warning-color;
   }
 
   .mobileGameLink[data-game-state="final"] .mobileGameState {
@@ -1695,6 +1705,15 @@
 
   [data-game-state="final"] .desktopStateLabel {
     color: v.$text-secondary;
+  }
+
+  [data-score-not-updated] .desktopStateLabel,
+  [data-score-not-updated] .desktopHeavyMeta span:first-child {
+    color: v.$warning-color;
+  }
+
+  .desktopHeavyLiveCard[data-score-not-updated] .desktopHeavyMeta i {
+    background: v.$warning-color;
   }
 
   .desktopCardTime {
@@ -5560,6 +5579,10 @@
 
   .mobileGameLink[data-game-state="live"] .mobileGameState {
     color: v.$success-color;
+  }
+
+  .mobileGameLink[data-score-not-updated] .mobileGameState {
+    color: v.$warning-color;
   }
 
   .mobileGameLink[data-game-state="final"] .mobileGameState {

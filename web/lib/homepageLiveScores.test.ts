@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyLiveScores,
   isLiveRefreshDue,
+  isLiveSlateDate,
   nextLiveCheckAt,
   parseLiveScores,
 } from "./homepageLiveScores";
@@ -52,7 +53,7 @@ describe("applyLiveScores", () => {
       gameState: "LIVE", timeRemaining: "20:00", inIntermission: true, period: 1,
       analytics: { gameId: 1, homeStarter: { name: "A" }, homeShotsOnGoal: 3, awayShotsOnGoal: 2, shotsUpdatedAt: at(1) },
     });
-    const [next] = applyLiveScores([held], [liveRow()], stamp)!;
+    const [next] = applyLiveScores([held], [liveRow()], stamp, at(0)).games;
     expect(next).toMatchObject({
       gameState: "LIVE", clock: { timeRemaining: "08:15", inIntermission: false },
       periodDescriptor: { number: 2 },
@@ -66,32 +67,65 @@ describe("applyLiveScores", () => {
 
   it("never pairs one new shot total with one old one", () => {
     const held = game({ gameState: "LIVE", analytics: { gameId: 1, homeShotsOnGoal: 3, awayShotsOnGoal: 2, shotsUpdatedAt: at(1) } });
-    const [next] = applyLiveScores([held], [liveRow({ awayTeam: { score: 1 } })], stamp)!;
+    const [next] = applyLiveScores([held], [liveRow({ awayTeam: { score: 1 } })], stamp, at(0)).games;
     expect(next.analytics).toEqual(held.analytics);
   });
 
   it("does not leave part-game xG or shots on a game that has just finished", () => {
     const held = game({ gameState: "LIVE", analytics: { gameId: 1, homeXg: 1, awayXg: 1, xgUpdatedAt: at(20), homeShotsOnGoal: 3, awayShotsOnGoal: 2, shotsUpdatedAt: at(1) } });
-    const [next] = applyLiveScores([held], [liveRow({ gameState: "FINAL", homeTeam: { score: 4 }, awayTeam: { score: 1 } })], stamp)!;
+    const [next] = applyLiveScores([held], [liveRow({ gameState: "FINAL", homeTeam: { score: 4 }, awayTeam: { score: 1 } })], stamp, at(0)).games;
     expect(next).toMatchObject({ gameState: "FINAL", homeTeam: { score: 4 } });
     expect(next.analytics).toEqual({ gameId: 1 });
   });
 
   it("leaves the stored totals of a game that was already final", () => {
     const held = game({ gameState: "OFF", analytics: { gameId: 1, homeXg: 1, awayXg: 1, homeShotsOnGoal: 30, awayShotsOnGoal: 20 } });
-    expect(applyLiveScores([held], [liveRow({ gameState: "OFF" })], stamp)![0].analytics).toEqual(held.analytics);
+    expect(applyLiveScores([held], [liveRow({ gameState: "OFF" })], stamp, at(0)).games[0].analytics).toEqual(held.analytics);
   });
 
   it.each([
-    ["live", game({ gameState: "LIVE" })],
+    ["live", game({ gameState: "LIVE", homeTeam: { abbrev: "BOS", score: 3 }, clock: { timeRemaining: "10:01" } })],
     ["past its start time", game({ startTimeUTC: at(20) })],
-  ])("refuses an answer that is missing a game that is %s", (_, held) => {
-    expect(applyLiveScores([held, game({ id: 2 })], [liveRow({ id: 2 })], stamp)).toBeNull();
+  ])("keeps a game the answer left out that is %s, marked with the time of its last values", (_, held) => {
+    const result = applyLiveScores([held, game({ id: 2, gameState: "LIVE" })], [liveRow({ id: 2 })], stamp, at(29));
+    expect(result.games[0]).toEqual({ ...held, scoreNotUpdatedSince: at(29) });
+    expect(result.games[1].scoreNotUpdatedSince).toBeUndefined();
+    expect(result.allMissing).toBe(false);
   });
 
-  it("accepts an answer that is missing a final, postponed or later game", () => {
+  it("keeps every live game when all are left out, and still updates the others", () => {
+    const held = [game({ gameState: "LIVE" }), game({ id: 2, gameState: "CRIT" }), game({ id: 3, startTimeUTC: at(90) })];
+    const result = applyLiveScores(held, [liveRow({ id: 3, gameState: "FUT", startTimeUTC: at(120) })], stamp, at(29));
+    expect(result.allMissing).toBe(true);
+    expect(result.games.map((g: any) => [g.id, g.gameState, g.scoreNotUpdatedSince])).toEqual([
+      [1, "LIVE", at(29)], [2, "CRIT", at(29)], [3, "FUT", undefined],
+    ]);
+    expect(result.games[2].startTimeUTC).toBe(at(120));
+  });
+
+  it("keeps the first mark's time while a game stays missing, and drops the mark when it returns", () => {
+    const missing = applyLiveScores([game({ gameState: "LIVE" })], [], stamp, at(29)).games;
+    expect(applyLiveScores(missing, [], at(31), at(30)).games[0].scoreNotUpdatedSince).toBe(at(29));
+    expect(applyLiveScores(missing, [liveRow()], at(31), at(30)).games[0]).not.toHaveProperty("scoreNotUpdatedSince");
+  });
+
+  it("does not mark a final, postponed or later game that is left out", () => {
     const held = [game({ gameState: "LIVE" }), game({ id: 2, gameState: "OFF" }), game({ id: 3, gameScheduleState: "PPD" }), game({ id: 4, startTimeUTC: at(90) })];
-    expect(applyLiveScores(held, [liveRow()], stamp)!.slice(1)).toEqual(held.slice(1));
+    const result = applyLiveScores(held, [liveRow()], stamp, at(29));
+    expect(result.games.slice(1)).toEqual(held.slice(1));
+    expect(result.allMissing).toBe(false);
+  });
+});
+
+describe("isLiveSlateDate", () => {
+  it.each([
+    ["2026-12-22T01:00:00Z", ["2026-12-20", "2026-12-21"]],
+    ["2026-12-22T04:59:00Z", ["2026-12-20", "2026-12-21"]],
+    ["2026-12-22T05:01:00Z", ["2026-12-21", "2026-12-22"]],
+    ["2027-01-01T06:00:00Z", ["2026-12-31", "2027-01-01"]],
+  ])("at %s accepts only the current and previous Eastern dates", (now, expected) => {
+    const dates = ["2026-12-19", "2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-31", "2027-01-01", "2027-01-02"];
+    expect(dates.filter((date) => isLiveSlateDate(date, Date.parse(now)))).toEqual(expected);
   });
 });
 

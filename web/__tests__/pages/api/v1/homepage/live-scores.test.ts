@@ -59,13 +59,34 @@ describe("GET /api/v1/homepage/live-scores", () => {
     expect(res.headers["Cache-Control"]).toBe("no-store");
   });
 
-  it.each([{}, { date: "now" }, { date: "2026-13-40" }, { date: ["2026-12-21", "2026-12-22"] }])(
+  it.each([
+    {}, { date: "now" }, { date: "2026-13-40" }, { date: ["2026-12-21", "2026-12-20"] },
+    { date: "2026-12-19" }, { date: "2026-12-22" }, { date: "2025-12-21" }, { date: "2026-12-21", v: "2" },
+  ])(
     "refuses %j without calling the NHL", async (query) => {
       const res = await call(query);
       expect(res.statusCode).toBe(400);
       expect(res.headers["Cache-Control"]).toBe("no-store");
       expect(Fetch).not.toHaveBeenCalled();
     });
+
+  it("also serves the previous Eastern date, for games that run past midnight", async () => {
+    Fetch.mockResolvedValue({ ok: true, json: async () => ({ games: [live] }) });
+    expect((await call({ date: "2026-12-20" })).statusCode).toBe(200);
+  });
+
+  it("makes one NHL call, and no retry, when the reply is bad", async () => {
+    Fetch.mockResolvedValue({ ok: false, status: 500 });
+    await call();
+    expect(Fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves out a live game it cannot read and still answers for the rest", async () => {
+    Fetch.mockResolvedValue({ ok: true, json: async () => ({ games: [{ ...live, homeTeam: {} }, { ...live, id: 2 }] }) });
+    const res = await call();
+    expect(res.statusCode).toBe(200);
+    expect(res.body.games.map(({ id }: { id: number }) => id)).toEqual([2]);
+  });
 
   it("refuses other methods", async () => {
     expect((await call({ date: "2026-12-21" }, "POST")).statusCode).toBe(405);

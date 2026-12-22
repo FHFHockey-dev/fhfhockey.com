@@ -79,6 +79,8 @@ export const formatPlayoffCenterLine = (game: any) => {
   }
 
   if (isLiveGameState(game.gameState)) {
+    if (game.scoreNotUpdatedSince) return "NOT UPDATED";
+
     const inIntermission =
       game?.clock && game.clock.inIntermission !== undefined
         ? game.clock.inIntermission

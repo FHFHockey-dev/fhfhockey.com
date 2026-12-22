@@ -1006,6 +1006,45 @@ describe("HomepageGamesSection", () => {
     expect(container.textContent).toContain("07:42");
   });
 
+  it.each([3, 8, 13])("keeps a live card the refresh left out, with its last values marked, in a %i-game slate", (count) => {
+    const since = "2026-10-10T20:40:00.000Z";
+    const live = (game: any, over: object) => ({ ...game, gameState: "LIVE", clock: { timeRemaining: "07:42", inIntermission: false }, periodDescriptor: { number: 2, periodType: "REG" }, ...over });
+    const games = makeGames(count).map((game, index) => index === 0
+      ? live(game, { scoreNotUpdatedSince: since, awayTeam: { abbrev: "TOR", score: 81 }, homeTeam: { abbrev: "MTL", score: 83 } })
+      : index === 1 ? live(game, {}) : game);
+    const props = { currentDate: "2026-10-10", games, gamesHeaderText: "Today's", onChangeDate: () => {}, loading: false, error: null, lastUpdatedAt: since };
+    const { container, rerender } = render(<HomepageGamesSection {...props} />);
+    const check = () => {
+      const cards = screen.getAllByRole("link", { name: /TOR at MTL/ });
+      expect(cards).toHaveLength(2);
+      for (const card of cards) {
+        expect(card.getAttribute("aria-label")).toMatch(/^TOR at MTL, score not updated since \d+:40 [AP]M/);
+        expect(card.getAttribute("data-score-not-updated")).toBe("true");
+        expect(card.getAttribute("data-game-state")).toBe("live");
+        for (const kept of ["Not updated", "81", "83", "2nd", "07:42"]) expect.soft(card.textContent).toContain(kept);
+        expect(card.textContent).not.toMatch(/Final|Live/);
+      }
+    };
+    check();
+    expect(screen.queryByRole("status")).toBeNull();
+    // Desktop card, phone card and the tablet card.
+    expect(container.querySelectorAll('[data-score-not-updated="true"]')).toHaveLength(3);
+    const tablet = container.querySelector('div[data-score-not-updated="true"]')!;
+    for (const kept of ["Not updated", "2nd Period", "07:42", "81–83"]) expect(tablet.textContent).toContain(kept);
+
+    // Every live game missing: the slate notice shows and the marked card still keeps its values.
+    rerender(<HomepageGamesSection {...props} games={[games[0], ...games.slice(2)]} notUpdated onRetry={() => {}} />);
+    check();
+    expect(screen.getByRole("status").textContent).toContain("Not updated since");
+  });
+
+  it("does not show a started game as scheduled when the refresh left it out", () => {
+    const games = [{ ...makeGames(1)[0], startTimeUTC: "2020-01-01T00:00:00Z", scoreNotUpdatedSince: "2026-10-10T20:40:00.000Z", analytics: { gameId: 1, awayWinProbability: 0.4, homeWinProbability: 0.6 } }];
+    const { container } = renderGames(games);
+    for (const card of screen.getAllByRole("link", { name: /NYR at BOS/ })) expect(card.getAttribute("aria-label")).toMatch(/Not updated$/);
+    expect(container.textContent).not.toContain("60%");
+  });
+
   it("omits stale live aggregates", () => {
     const { container } = renderGames([
       {

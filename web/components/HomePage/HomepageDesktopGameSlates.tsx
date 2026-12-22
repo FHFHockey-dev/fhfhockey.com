@@ -183,6 +183,7 @@ function LightGameCard({
       className={styles.desktopLightCard}
       data-card-variant="light"
       data-game-state={presentation.group}
+      data-score-not-updated={presentation.scoreNotUpdated || undefined}
       aria-label={presentation.matchupLabel}
       style={style}
     >
@@ -281,6 +282,7 @@ function MediumLiveCard({
       className={styles.desktopMediumLiveCard}
       data-card-variant="medium-live"
       data-game-state="live"
+      data-score-not-updated={presentation.scoreNotUpdated || undefined}
       aria-label={presentation.matchupLabel}
       style={style}
     >
@@ -302,7 +304,7 @@ function MediumLiveCard({
       </span>
       <span className={styles.desktopCardMeta}>
         <span className={styles.desktopStateLabel}>
-          <i aria-hidden="true" /> Live
+          <i aria-hidden="true" /> {presentation.stateLabel}
         </span>
         <span className={styles.desktopCardTime}>
           {gameTime(presentation)}
@@ -360,6 +362,7 @@ function HeavyLiveScoreboard({
       className={styles.desktopHeavyLiveCard}
       data-card-variant="heavy-live"
       data-game-state="live"
+      data-score-not-updated={presentation.scoreNotUpdated || undefined}
       aria-label={presentation.matchupLabel}
       style={style}
     >
@@ -381,7 +384,7 @@ function HeavyLiveScoreboard({
       </span>
       <span className={styles.desktopHeavyMeta}>
         <span>
-          <i aria-hidden="true" /> {gameTime(presentation)}
+          <i aria-hidden="true" /> {presentation.scoreNotUpdated ? `${presentation.stateLabel} · ` : ""}{gameTime(presentation)}
         </span>
         <span title={presentation.broadcast ?? undefined}>
           {presentation.broadcast ?? ""}
