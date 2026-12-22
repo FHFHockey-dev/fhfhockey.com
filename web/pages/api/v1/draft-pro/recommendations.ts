@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
 
 import { requireApiUser } from "lib/api/requireApiUser";
+import { parseBounded, withinRequestBounds } from "lib/api/requestBounds";
 import { DraftProRequestError } from "lib/draft-pro/requestError";
 import { buildPersonalizedRecommendations } from "lib/draft-pro/recommendations";
 import { consumeRecommendationRequest } from "lib/draft-pro/recommendationsRateLimit";
@@ -10,6 +11,8 @@ import { loadDraftProAccess, requireDraftProServerCapability } from "lib/draft-p
 import { draftProRecommendationsInputSchema, localRecommendationsAccessSchema } from "lib/draft-pro/recommendationsContract";
 
 export const config = { api: { bodyParser: { sizeLimit: "4mb" } } };
+/** The schema allows 2,000 candidates of about 102 values each: 204,000, plus the settings. */
+const BOUNDS = { items: 2_000, values: 250_000 };
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   res.setHeader("Cache-Control", "private, no-store");
@@ -31,10 +34,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       patreonVerificationAvailable: true,
     });
     requireDraftProServerCapability(access, "recommendations");
+    if (!withinRequestBounds(req.body, BOUNDS)) {
+      return res.status(400).json({ error: { code: "validation_error", message: "This request has too many entries." } });
+    }
     if (localRecommendationsAccessSchema.safeParse(req.body).success) {
       return res.status(200).json({ data: { authorized: true } });
     }
-    const input = draftProRecommendationsInputSchema.parse(req.body ?? {});
+    const input = parseBounded(draftProRecommendationsInputSchema, req.body ?? {});
     if (input.dataOrigin !== "server") {
       return res.status(422).json({ error: { code: "private_source_requires_saved_draft", message: "Imported projections must be calculated locally after checking Draft Pro access." } });
     }

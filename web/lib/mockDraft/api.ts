@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
 import { requireApiUser } from "lib/api/requireApiUser";
+import { withinRequestBounds } from "lib/api/requestBounds";
 import serviceRoleClient from "lib/supabase/server";
 import {
   loadDraftProAccess,
@@ -30,6 +31,8 @@ async function rpc(name: string, args: Record<string, unknown>) {
   if (error) throw new Error(error.message);
   return data;
 }
+/** A contribution holds at most 100 small events, and a registration one league's settings. */
+const BOUNDS = { items: 100, values: 5_000 };
 const querySchema = z.object({
   season: z.string().min(1).max(30),
   cohort: z.string().max(12000),
@@ -103,6 +106,10 @@ export function mockHandler(
             },
           });
       }
+      if (!withinRequestBounds(req.body, BOUNDS))
+        return res
+          .status(400)
+          .json({ error: { message: "Invalid mock request." } });
       if (action === "register") {
         const input = registrationSchema.parse(req.body);
         let advanced = false;

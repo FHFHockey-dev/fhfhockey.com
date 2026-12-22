@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { z } from "zod";
 import { createHash, randomUUID } from "crypto";
 import { requireApiUser } from "lib/api/requireApiUser";
+import { parseBounded, withinRequestBounds } from "lib/api/requestBounds";
 import { loadInSeasonAccess, requireInSeasonCapability } from "lib/in-season/server";
 import { contextSchema, saveWorkspaceSchema, WORKSPACE_SAVE_BYTE_BUDGET, WORKSPACE_TRANSPORT_BYTE_BUDGET, workspaceQuerySchema } from "lib/in-season/workspaceSchema";
 import { isDraftProOwner } from "lib/draft-pro/ownerAccess";
@@ -10,7 +11,14 @@ import { preservationJson, validatePreservation, workspaceContextKey, type Works
 import { jsonUtf8Bytes, packPlanningSnapshots, unpackPlanningSnapshots } from "lib/rosterScheduleData/bridgeForecastWire";
 import serviceRoleClient from "lib/supabase/server";
 
-export const config = { api: { bodyParser: { sizeLimit: "10mb" } } };
+// Room above the 4 MB save budget, so a slightly larger body still gets the plain refusal below.
+export const config = { api: { bodyParser: { sizeLimit: "5mb" } } };
+/**
+ * The largest plans that fit the save budget hold about 236,000 values as sent and 350,000 unpacked, and no list
+ * past 6,400 entries. The longest list the schema allows is 15,000.
+ */
+const SENT_BOUNDS = { items: 15_000, values: 600_000 };
+const UNPACKED_BOUNDS = { items: 15_000, values: 1_000_000 };
 const fail = (res: NextApiResponse, status: number, code: string, message: string) => res.status(status).json({ error: { code, message } });
 const megabytes = (bytes: number) => (bytes / 1_000_000).toFixed(1);
 // Interim bridge projections travel packed in both directions; stored and validated snapshots are always complete.
@@ -46,6 +54,20 @@ const workspaceWriteSchema = saveWorkspaceSchema.transform((value, ctx) => {
   return value;
 });
 
+/** Measures and unpacks a save body. False when it was refused and answered. Call only after the access check. */
+function readSaveBody(req: NextApiRequest, res: NextApiResponse, bounded = true) {
+  const tooMany = () => { fail(res, 413, "workspace_too_large", "This workspace has too many entries to save. Shorten the planning range. Your local plan is unchanged."); return false; };
+  if (bounded && !withinRequestBounds(req.body, SENT_BOUNDS)) return tooMany();
+  // Measured as sent (packed), before anything is unpacked or written.
+  const bytes = jsonUtf8Bytes(req.body);
+  if (bytes > WORKSPACE_SAVE_BYTE_BUDGET) {
+    fail(res, 413, "workspace_too_large", `This workspace is too large to save (${megabytes(bytes)} MB; the limit is ${megabytes(WORKSPACE_SAVE_BYTE_BUDGET)} MB). Shorten the planning range. Your local plan is unchanged.`);
+    return false;
+  }
+  req.body = unpackPlanningSnapshots(req.body);
+  return bounded && !withinRequestBounds(req.body, UNPACKED_BOUNDS) ? tooMany() : true;
+}
+
 async function preserve(req: NextApiRequest, res: NextApiResponse, userId: string) {
   const db = serviceRoleClient as any;
   // Do not use entitlement loaders or grant helpers here, including on a failed owner check.
@@ -53,8 +75,10 @@ async function preserve(req: NextApiRequest, res: NextApiResponse, userId: strin
   if (owner.error || owner.data?.user?.id !== userId || !isDraftProOwner(owner.data.user)) return fail(res, 403, "owner_required", "Verified owner access is required for preservation.");
   const mode = req.query.preservation;
   if (req.method === "PUT" && mode !== "restore" && mode !== "write" || req.method === "GET" && !["read", "seal", "verify", "ack", "local_ack", "release"].includes(String(mode))) return fail(res, 400, "invalid_preservation", "Unsupported preservation operation.");
+  // A verified owner's sealed backup holds several copies of a plan, so only the byte limit applies to a restore.
+  if (req.method === "PUT" && !readSaveBody(req, res, mode === "write")) return;
   const restored = mode === "restore" ? z.object({ backup: z.any(), expectedVersion: z.number().int().positive() }).strict().parse(req.body) : null;
-  const saved = mode === "write" ? workspaceWriteSchema.parse(req.body) : null;
+  const saved = mode === "write" ? parseBounded(workspaceWriteSchema, req.body) : null;
   const rawContext = restored?.backup?.workspace?.context ?? saved?.workspace.context ?? { ...req.query, seasonId: Number(req.query.seasonId) };
   const context = contextSchema.parse(Object.fromEntries(["provider", "seasonId", "leagueId", "teamId", "startDate", "endDate", "timeZone", "asOf"].map(key => [key, rawContext[key]])));
   if (context.provider !== "yahoo") return fail(res, 409, "owned_team_required", "Preservation requires the selected owned Yahoo team.");
@@ -144,12 +168,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const user = await requireApiUser(req, res, { onUnauthorized: (message) => fail(res, 401, "authentication_required", message) });
   if (!user) return;
   try {
-    if (req.method === "PUT") {
-      // Measured as sent (packed), before anything is unpacked or written.
-      const bytes = jsonUtf8Bytes(req.body);
-      if (bytes > WORKSPACE_SAVE_BYTE_BUDGET) return fail(res, 413, "workspace_too_large", `This workspace is too large to save (${megabytes(bytes)} MB; the limit is ${megabytes(WORKSPACE_SAVE_BYTE_BUDGET)} MB). Shorten the planning range. Your local plan is unchanged.`);
-      req.body = unpackPlanningSnapshots(req.body);
-    }
     if (req.query.preservation !== undefined) return await preserve(req, res, user.id);
     // This table is created by the accompanying local migration, before generated types are refreshed.
     const db = serviceRoleClient as any;
@@ -159,10 +177,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       if (error) throw error;
       return ok(res, { data: output(data) });
     }
-    const parsed = workspaceWriteSchema.parse(req.body);
+    requireInSeasonCapability(await loadInSeasonAccess(user.id), "rso_account_save");
+    if (!readSaveBody(req, res)) return;
+    const parsed = parseBounded(workspaceWriteSchema, req.body);
     const { provider, seasonId, leagueId, teamId, startDate, endDate } = parsed.workspace.context;
     const context = workspaceQuerySchema.parse({ provider, seasonId, leagueId, teamId, startDate, endDate });
-    requireInSeasonCapability(await loadInSeasonAccess(user.id), "rso_account_save");
     const values = { workspace: parsed.workspace, snapshot: parsed.snapshot };
     if (parsed.expectedVersion === null) {
       const { data, error } = await db.from("in_season_workspaces").insert({ user_id: user.id, provider: context.provider, season_id: context.seasonId, league_id: context.leagueId, team_id: context.teamId, start_date: context.startDate, end_date: context.endDate, lock_version: 1, ...values }).select(select).single();

@@ -80,6 +80,14 @@ describe("mock API", () => {
     expect(r.status).toHaveBeenCalledWith(400);
     expect(dependencies.rpc).not.toHaveBeenCalled();
   });
+  it.each(["events", "register"] as const)("bounds request sizes before validation: %s", async (action) => {
+    const started = performance.now();
+    const long = Array.from({ length: 400_000 }, () => 0);
+    const r = await request(action, action === "events" ? { events: long, complete: false } : { league: { ...league, scoring: long } }, { id: "00000000-0000-4000-8000-000000000000" });
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(r.status).toHaveBeenCalledWith(400);
+    expect(dependencies.rpc).not.toHaveBeenCalled();
+  });
   it("canonicalizes cohorts and passes authenticated ownership", async () => {
     await request("register", {
       id: "b7c03ee0-0000-4000-8000-000000000001",

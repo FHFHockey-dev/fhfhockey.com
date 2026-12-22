@@ -83,6 +83,18 @@ describe("POST /api/v1/draft-pro/recommendations", () => {
     expect(res.body).toEqual({ error: expect.objectContaining({ code: "validation_error" }) });
   });
 
+  it.each([
+    ["a long list", Array.from({ length: 1_000_000 }, () => 0)],
+    ["wrong entries inside the bounds", Array.from({ length: 2_000 }, () => ({ categoryValues: Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`c${i}`, "x"])) }))],
+  ])("bounds request sizes before validation: %s", async (_, candidates) => {
+    requireApiUserMock.mockResolvedValue({ id: `user-${_}` });
+    const res = response(), started = performance.now();
+    await handler({ method: "POST", body: { ...body, candidates }, headers: {} } as any, res as any);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: expect.objectContaining({ code: "validation_error" }) });
+  });
+
   it("accepts the full 2,000-player contract with a 4 MiB body limit", () => {
     const candidates = Array.from({ length: 2_000 }, (_, index) => ({ ...body.candidates[0], id: String(index) }));
     expect(draftProRecommendationsInputSchema.parse({ ...body, candidates })).toHaveProperty("candidates");

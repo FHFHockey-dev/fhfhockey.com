@@ -64,6 +64,24 @@ describe("Draft Pro export API", () => {
     expect(res.state.headers.has("Content-Disposition")).toBe(false);
   });
 
+  it.each([
+    ["a long list", { rows: Array.from({ length: 1_000_000 }, () => 0) }],
+    ["many short lists", { rows: Array.from({ length: 5_000 }, () => ({ a: Array.from({ length: 200 }, () => 0) })) }],
+    ["wrong cells inside the bounds", { rows: Array.from({ length: 5_000 }, () => Object.fromEntries(Array.from({ length: 70 }, (_, i) => [`c${i}`, []]))) }],
+  ])("bounds request sizes before validation: %s", async (_, change) => {
+    const res = response(), started = performance.now();
+    await handler({ method: "POST", body: { ...body, ...change } } as any, res.api as any);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(res.state).toMatchObject({ status: 400, body: { error: { code: "validation_error" } } });
+  });
+
+  it("still exports the largest allowed table", async () => {
+    const row = Object.fromEntries(Array.from({ length: 73 }, (_, i) => [`c${i}`, i]));
+    const res = response();
+    await handler({ method: "POST", body: { ...body, rows: Array.from({ length: 5_000 }, () => row) } } as any, res.api as any);
+    expect(res.state.status).toBe(200);
+  });
+
   it("returns a fixed-download CSV with provenance", async () => {
     const res = response();
     await handler({ method: "POST", body } as any, res.api as any);

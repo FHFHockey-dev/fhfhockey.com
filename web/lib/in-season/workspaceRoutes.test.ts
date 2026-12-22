@@ -55,7 +55,10 @@ vi.mock("lib/supabase/server", () => ({ default: {
 } }));
 
 import accessHandler from "../../pages/api/v1/roster-schedule-optimizer/access";
-import workspaceHandler from "../../pages/api/v1/roster-schedule-optimizer/workspace";
+import workspaceHandler, { config } from "../../pages/api/v1/roster-schedule-optimizer/workspace";
+import { forecastCalendarPolicy } from "lib/player-forecasts/contributions";
+import { buildForgeDailyBridgeForecasts } from "lib/rosterScheduleData/forgeDailyBridge";
+import { league, now as fixtureNow, seasonId as fixtureSeason } from "lib/rosterScheduleData/forgeReservePayload.fixture";
 
 const context = { provider: "manual", seasonId: 20262027, leagueId: "league", teamId: "team", startDate: "2026-10-01", endDate: "2026-10-07", timeZone: "America/New_York", asOf: "2026-10-01T12:00:00Z" };
 const query = { provider: "manual", seasonId: "20262027", leagueId: "league", teamId: "team", startDate: "2026-10-01", endDate: "2026-10-07" };
@@ -111,12 +114,13 @@ describe("in-season workspace routes", () => {
     }
   });
   it("R2 leaves malformed weekly dates to the structural parser before resolving a lineup window", async () => {
+    state.capabilities = ["rso_account_save"];
     const invalid = { ...workspace, rules: { ...rules, lineupMode: "weekly" },
       lockedAssignments: [{ date: "bad-date", playerId: "p", slotId: "C#1" }] };
     const response = res();
     await workspaceHandler(req("PUT", { workspace: invalid, snapshot: null, expectedVersion: null }), response);
     expect(response.statusCode).toBe(400);
-    expect(state.loadAccess).not.toHaveBeenCalled();
+    expect(state.loadAccess).toHaveBeenCalledTimes(1);
     expect(state.writes).toEqual([]);
   });
   it("R2 keeps an older saved workspace readable without writes", async () => {
@@ -223,6 +227,62 @@ describe("in-season workspace routes", () => {
     }
     expect(state.rows).toHaveLength(0);
   });
+  describe("request sizes are bounded before validation", () => {
+    const list = (length: number, make: (index: number) => unknown = () => 0) => Array.from({ length }, (_, index) => make(index));
+    const withPeriods = (periods: unknown) => ({ workspace: { ...workspace, rules: { ...rules, lineupPeriods: periods } }, snapshot: null, expectedVersion: null });
+    const timed = async (body: unknown) => {
+      const response = res(), started = performance.now();
+      await workspaceHandler(req("PUT", body), response);
+      return { response, ms: performance.now() - started };
+    };
+
+    it("checks access before looking at the body", async () => {
+      const body = new Proxy({}, { get: () => { throw new Error("read"); }, ownKeys: () => { throw new Error("read"); } });
+      const response = res();
+      await workspaceHandler(req("PUT", body), response);
+      expect([response.statusCode, response.body.error.code]).toEqual([403, "expired"]);
+      expect(state.dbCalls).toBe(0);
+    });
+
+    it.each([
+      ["one long list", () => withPeriods(list(1_900_000))],
+      ["a nested long list", () => ({ ...withPeriods([]), snapshot: { ...snapshot, evidence: { a: { limitations: list(1_900_000) } } } })],
+      ["many short lists", () => withPeriods(list(14_000, () => list(100)))],
+      ["a long packed list", () => ({ ...withPeriods([]), snapshot: { ...snapshot, bridgeForecastWire: { rows: list(1_900_000) } } })],
+    ])("refuses %s quickly", async (_, make) => {
+      state.capabilities = ["rso_account_save"];
+      const { response, ms } = await timed(make());
+      expect([response.statusCode, response.body.error.code]).toEqual([413, "workspace_too_large"]);
+      expect(ms).toBeLessThan(1000);
+      expect(state.rows).toEqual([]);
+    });
+
+    it("stops at the first bad entry of a body inside the bounds", async () => {
+      state.capabilities = ["rso_account_save"];
+      const { response, ms } = await timed({ ...withPeriods([]), snapshot: { ...snapshot, forecasts: list(15_000, () => list(35)) } });
+      expect([response.statusCode, response.body.error.code]).toEqual([400, "invalid_request"]);
+      expect(ms).toBeLessThan(1000);
+    });
+
+    it("still saves the largest production-shaped plan that fits", async () => {
+      state.capabilities = ["rso_account_save"];
+      const { players, games, inputs } = league(9, "typical");
+      const forecasts = buildForgeDailyBridgeForecasts(inputs, players, games, fixtureNow, fixtureSeason, forecastCalendarPolicy(10)).forecasts;
+      const large = { workspace: { ...workspace, context: { ...context, seasonId: fixtureSeason } }, expectedVersion: null,
+        snapshot: { ...snapshot, context: { ...context, seasonId: fixtureSeason }, players, games, forecasts } };
+      const sent = packPlanningSnapshots(large);
+      expect(new TextEncoder().encode(JSON.stringify(sent)).length).toBeGreaterThan(2_500_000);
+      const { response } = await timed(sent);
+      expect(response.statusCode).toBe(200);
+      expect(state.rows[0].snapshot.forecasts).toHaveLength(forecasts.length);
+    });
+
+    it("reads no more of a body than a save can use", () => {
+      expect(config.api.bodyParser.sizeLimit).toBe("5mb");
+      expect(5 * 1024 * 1024).toBeGreaterThan(WORKSPACE_SAVE_BYTE_BUDGET);
+    });
+  });
+
   it("rejects unsupported methods before authentication", async () => {
     const response = res(); await workspaceHandler(req("DELETE"), response);
     expect(response.statusCode).toBe(405);
