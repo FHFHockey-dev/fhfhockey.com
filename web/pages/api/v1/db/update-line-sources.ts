@@ -51,7 +51,7 @@ import {
   toLinesCccRow,
   type LinesCccIftttEventInput,
 } from "lib/sources/linesCccIngestion";
-import { verifiedOriginalTweetUrl } from "lib/sources/projectedLineups";
+import { easternReportDate, verifiedOriginalTweetUrl } from "lib/sources/projectedLineups";
 import { tweetPipelineFlags, type TweetInterpretation } from "lib/sources/tweetInterpretation";
 import { timestampMicros } from "lib/projections/evidenceTime";
 import { unboundPowerPlayPersonnel } from "lib/sources/reportedPowerPlay";
@@ -802,10 +802,14 @@ export default withCronJobAudit(
             row: rowsToUpsert[index]!,
           });
         }
+        // The same rule as persistTweetProjectionReports: a report from another Eastern day is history, never a live capture.
+        const today = easternReportDate(new Date().toISOString());
+        const reportDate = (row: (typeof rowsToUpsert)[number]) => row.tweet_posted_at && Number.isFinite(Date.parse(row.tweet_posted_at))
+          ? easternReportDate(row.tweet_posted_at) : row.snapshot_date;
         try {
           forecastCaptures.push(await capturePlayerForecastSourceRows({
             supabase: req.supabase,
-            rows: indices.filter((index) => !parsedCandidates[index]?.metadata?.interpretation)
+            rows: indices.filter((index) => !parsedCandidates[index]?.metadata?.interpretation && reportDate(rowsToUpsert[index]!) === today)
               .map((index) => rowsToUpsert[index]!) as unknown as ForecastLineSourceRow[],
           }));
         } catch (error) {

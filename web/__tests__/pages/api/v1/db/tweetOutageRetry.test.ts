@@ -385,6 +385,26 @@ describe("the historical cutoff", () => {
     expect(job("a").payload.retry).toMatchObject({ ended: "day_closed", attempt: 1, nextAttemptAt: null });
   });
 
+  // Interpretation off: no retry jobs, and the older capture path writes the goalie row.
+  it.each([
+    ["winter", "2026-01-15T04:58:00Z", "2026-01-15T04:59:59Z", "2026-01-15T05:00:00Z", "2026-01-14"],
+    ["the day clocks change", "2026-03-09T03:58:00Z", "2026-03-09T03:59:59Z", "2026-03-09T04:00:00Z", "2026-03-08"],
+  ])("stops the older capture path at Eastern midnight in %s, and still stores the snapshot", async (_name, posted, before, after, date) => {
+    vi.stubEnv("TWEET_PIPELINE_INTERPRETATION_ENABLED", "false");
+    tables.games = [{ id: GAME, date, homeTeamId: 8, awayTeamId: 14 }];
+    const event = addEvent("a", posted);
+    vi.setSystemTime(new Date(after));
+    expect((await poll("gdl", { reprocess: "true", tweetId: event.tweet_id, date })).statusCode).toBe(200);
+    expect(captures()).toEqual([]);
+    expect(tables.player_forecast_goalie_start_observations).toEqual([]);
+    expect(tables.line_source_snapshots).toEqual([expect.objectContaining({ tweet_id: event.tweet_id, snapshot_date: date, status: "observed", game_id: GAME })]);
+
+    vi.setSystemTime(new Date(before));
+    expect((await poll("gdl", { reprocess: "true", tweetId: event.tweet_id, date })).statusCode).toBe(200);
+    expect(captures().map((call) => call.name)).toEqual(["capture_starter_board_goalies", "enqueue_player_forecast_job"]);
+    expect(tables.player_forecast_goalie_start_observations).toHaveLength(1);
+  });
+
   it("captures the same report when the retry succeeds before midnight, so the checks above can fail", async () => {
     vi.setSystemTime(new Date("2026-04-30T03:50:00Z"));
     addEvent("a", "2026-04-30T03:50:00Z");
