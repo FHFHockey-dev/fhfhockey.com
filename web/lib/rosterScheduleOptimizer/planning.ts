@@ -745,15 +745,24 @@ function refineOutcomeLineup(
     playValues.set(play, values);
     return values;
   };
+  // Neighbouring lineups share all but one or two rows, so each row's game and projection are looked up once.
+  const looked = new Map<PlanningAssignment, { play: Play | undefined; forecast: GameForecast | undefined }>();
+  const lookup = (row: PlanningAssignment) => {
+    let found = looked.get(row);
+    if (!found) looked.set(row, found = { play: playByKey.get(`${row.playerId}:${row.gameId}`), forecast: forecasts.get(`${row.playerId}:${row.gameId}`) });
+    return found;
+  };
+  // The same for every lineup compared here.
+  const bankedGoalieStats = realizedGoalieStats(snapshot.realized), banked = snapshot.rules.scoring.categories.map(category => ratioBankKnown(snapshot, category));
+  const opponentKnown = points || snapshot.rules.scoring.categories.every(category => finite(categoryValue(opponent!, category)));
   const score = (rows: PlanningAssignment[]) => {
     const stats: StatLine = { ...snapshot.realized };
-    const goalieStats: StatLine = realizedGoalieStats(snapshot.realized);
+    const goalieStats: StatLine = { ...bankedGoalieStats };
     const goalieGroups = new Map<string, number>(), plannedStarts = new Set<string>();
     for (const row of rows) {
-      const play = playByKey.get(`${row.playerId}:${row.gameId}`);
+      const { play, forecast } = lookup(row);
       // A locked row with no plannable play (a game already under way, or a locked player listed out) holds its slot but adds nothing.
       if (!play && row.locked) continue;
-      const forecast = forecasts.get(`${row.playerId}:${row.gameId}`);
       // A skater without a full projection adds the same nothing to every goalie choice compared here.
       if (points && play?.player.playerClass === "skater" && playValue(play, snapshot, null, applicability) === null) continue;
       if (!play || play.player.eligibilityVerified !== true || !forecast || forecast.conditioning !== "unconditional") return invalid;
@@ -784,9 +793,8 @@ function refineOutcomeLineup(
       return { value: [...needed].reduce((sum, key) => sum + (stats[key] ?? 0)! * snapshot.rules.scoring.weights[key], 0) - forfeited,
         coverage, capacity: rows.length, categories: null };
     }
-    const categories = snapshot.rules.scoring.categories.map(category => ratioBankKnown(snapshot, category) ? categoryValue(stats, category) : null);
-    if (!categories.length || !categories.every(finite)
-      || snapshot.rules.scoring.categories.some(category => !finite(categoryValue(opponent!, category)))) return invalid;
+    const categories = snapshot.rules.scoring.categories.map((category, index) => banked[index] ? categoryValue(stats, category) : null);
+    if (!categories.length || !categories.every(finite) || !opponentKnown) return invalid;
     return { value: 0, coverage: categoryCoverageTarget === null ? 0 : Math.min(categoryCoverageTarget, projected!),
       capacity: rows.length, categories };
   };
