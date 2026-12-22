@@ -294,10 +294,10 @@ describe("complete acquisition card presentation", () => {
       { key: "SHOTS", direction: "higher" as const, ratio: false, before: null, after: null, delta: null, gain: null, sacrifice: null, components: null, opponent: null, coverage: "incomplete" as const, reason: "missing projection" },
     ];
     render(<CandidateCard {...props} categories plan={{ ...plan, categoryBreakdown: breakdown.map(row => ({ ...row, multiplier: row.key === "GAA" ? 60 : 1 })) }} />);
-    expect(screen.getByText("GOALS +2 (+3 / −1)")).toBeTruthy();
+    expect(screen.getByText("G +2 (+3 / −1)")).toBeTruthy();
     expect(screen.getByText("SH% +33.3 pts")).toBeTruthy();
     expect(screen.getByText("GAA -1.50")).toBeTruthy();
-    expect(screen.getByText("SHOTS not known yet")).toBeTruthy();
+    expect(screen.getByText("SOG not known yet")).toBeTruthy();
   });
 });
 
@@ -370,6 +370,37 @@ describe("swaps against holding the roster", () => {
     expect(category({ netAGP: 0, categoryBreakdown: [row(0), row(0.2, "lower")] })).toBe(false);
     expect(category({ netAGP: 0, categoryBreakdown: [row(0), row(-0.2, "lower")] })).toBe(true);
     expect(category({ netAGP: 1, categoryBreakdown: [row(0.2, "lower")] })).toBe(true);
+  });
+});
+
+describe("a swap ranked for the manager's category (TJ #344)", () => {
+  const change = (key: string, delta: number | null, direction: "higher" | "lower" = "higher") => ({ key, direction, ratio: key.includes("AVERAGE"), multiplier: 1, before: delta === null ? null : 9, after: delta === null ? null : 9 + delta, delta,
+    gain: null, sacrifice: null, components: null, opponent: null, coverage: delta === null ? "incomplete" as const : "known" as const, reason: null });
+  const render_ = (over: Partial<CandidatePlan>, focus: { key: string; direction: "higher" | "lower" } | null = { key: "SHOTS_ON_GOAL", direction: "higher" }, extra = {}) => {
+    cleanup();
+    render(<CandidateCard {...props} categories focus={focus} canSelectPlan selectPlan={vi.fn()} plan={{ ...plan, netPoints: null, categoryComparisonVerified: false, ...over }} {...extra} />);
+    return screen.getByRole("button", { name: /^Use this swap/ }) as HTMLButtonElement;
+  };
+  const shots = [change("SHOTS_ON_GOAL", 14), change("HITS", -2)];
+  it("allows a known improvement with a lost start and no opponent, and says what it is for and what it costs", () => {
+    const button = render_({ netAGP: -1, categoryBreakdown: shots });
+    expect([button.disabled, button.textContent]).toEqual([false, "Use this swap for SOG"]);
+    expect(screen.getByText("+14 for SOG. Costs you 1 start")).toBeTruthy();
+    expect(screen.getByText(/^HIT -2/)).toBeTruthy();
+  });
+  it("keeps today's rule when no category is chosen", () => {
+    const button = render_({ netAGP: -1, categoryBreakdown: shots }, null);
+    expect([button.disabled, button.textContent]).toEqual([true, "Use this swap"]);
+  });
+  it("blocks a worse, equal or unknown change, an unknown allowance, and an Out player", () => {
+    for (const delta of [-3, 0, null]) expect(render_({ netAGP: 2, categoryBreakdown: [change("SHOTS_ON_GOAL", delta)] }).disabled).toBe(true);
+    expect(render_({ netAGP: 1, categoryBreakdown: shots, budgetVerified: false }).disabled).toBe(true);
+    expect(render_({ netAGP: 1, categoryBreakdown: shots }, undefined, { player: { ...player, injury: { status: "O", label: "Out", note: null } } }).disabled).toBe(true);
+  });
+  it("counts a drop as better where lower is better", () => {
+    const focus = { key: "GOALS_AGAINST_AVERAGE", direction: "lower" as const };
+    expect(render_({ netAGP: 0, categoryBreakdown: [change("GOALS_AGAINST_AVERAGE", -0.4, "lower")] }, focus).disabled).toBe(false);
+    expect(render_({ netAGP: 0, categoryBreakdown: [change("GOALS_AGAINST_AVERAGE", 0.4, "lower")] }, focus).disabled).toBe(true);
   });
 });
 

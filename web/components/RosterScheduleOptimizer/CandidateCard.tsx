@@ -1,13 +1,13 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { ownershipBrokeTie, type CandidateComparison, type CandidateDiagnostic, type CandidatePlan } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
-import { categoryFormatter } from "lib/rosterScheduleOptimizer/categoryFormat";
+import { categoryFormatter, categoryLabel } from "lib/rosterScheduleOptimizer/categoryFormat";
 import { OWNERSHIP_TIE_NOTE, injuryDisplay, notCountedText, ownershipLabel, retentionCaution, retentionCautionText } from "lib/rosterScheduleOptimizer/retention";
 import type { GameForecastPoints, InjuredOutWeek, PlayerRangeProjection } from "lib/rosterScheduleOptimizer/planning";
 import { againstHold, type HoldVerdict, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
 import { datesBetween } from "lib/rosterScheduleOptimizer/planningDates";
 import { goalieStartsText, signedStarts, type NetStarts } from "lib/rosterScheduleOptimizer/startCounts";
 import ForecastPoints from "./ForecastPoints";
-import type { PlanningPlayer, PlanningSnapshot, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
+import type { PlanningPlayer, PlanningSnapshot, PlanStep, ScoringCategory } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { CanonicalSchedule } from "./canonicalSchedule";
 import Image from "next/image";
 import styles from "./CandidateCard.module.scss";
@@ -23,9 +23,9 @@ const startsParts = ({ skaterGames, goalieStarts, unknownPlayerIds }: NetStarts)
 const ACQUIRABLE = ["free_agent", "manager_available", "waivers"];
 const short = (value: number) => new Intl.NumberFormat("en-US", { maximumSignificantDigits: 3 }).format(value);
 /** W12: the whole swap's per-category change; ratios are pooled (no "(pooled)" tag for fans), so they carry no per-player gain or sacrifice. */
-const categoryChange = (row: NonNullable<CandidatePlan["categoryBreakdown"]>[number]) => row.coverage !== "known" || row.delta === null ? `${row.key} not known yet`
-  : row.ratio ? `${row.key} ${categoryFormatter(row, short).delta(row.delta)}`
-    : `${row.key} ${row.delta > 0 ? "+" : ""}${short(row.delta)} (+${short(row.gain ?? 0)} / −${short(row.sacrifice ?? 0)})`;
+const categoryChange = (row: NonNullable<CandidatePlan["categoryBreakdown"]>[number]) => row.coverage !== "known" || row.delta === null ? `${categoryLabel(row.key)} not known yet`
+  : row.ratio ? `${categoryLabel(row.key)} ${categoryFormatter(row, short).delta(row.delta)}`
+    : `${categoryLabel(row.key)} ${row.delta > 0 ? "+" : ""}${short(row.delta)} (+${short(row.gain ?? 0)} / −${short(row.sacrifice ?? 0)})`;
 
 const dayLabel = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" });
@@ -81,7 +81,7 @@ function reasonFor(plan: CandidatePlan, categories: boolean, drops: number, goal
 }
 
 export default function CandidateCard({ player, rank, plan, comparison, diagnostic, evaluationState = "completed", snapshot, categories, excluded,
-  select, add, selectPlan, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false, pointsWithout = null, emphasis = "points", goal = emphasis, weekPlan,
+  select, add, selectPlan, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false, pointsWithout = null, emphasis = "points", goal = emphasis, weekPlan, focus = null,
   nameOf = id => (players ?? snapshot?.players)?.find(row => row.id === id)?.name ?? id }: {
   player: PlanningPlayer; rank: number | null; calendar?: CanonicalSchedule; upcomingGames?: number | null; plan?: CandidatePlan; comparison?: CandidateComparison;
   snapshot: PlanningSnapshot | null; categories: boolean; excluded: boolean;
@@ -97,6 +97,8 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   goal?: LineupGoal;
   /** The suggested week plan's moves: a card says when that plan does or doesn't use the player. */
   weekPlan?: PlanStep[];
+  /** The category this list is ranked for (TJ #344): the card leads with its change and says what it costs. */
+  focus?: Pick<ScoringCategory, "key" | "direction"> | null;
   /** Player pool used to describe dropped players; falls back to the snapshot. */
   players?: PlanningPlayer[];
   /** His week when the provider lists him Out: shown greyed, never counted. */
@@ -129,14 +131,21 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
     || plan.categoryBreakdown.some(row => row.delta === null || row.delta * (row.direction === "higher" ? 1 : -1) > 0));
   // Under Most starts, the same starts with more points is listed, not recommended; the manager may still pick it.
   const sameStarts = plan && verdict === "same" && judged === "games" && plan.netPoints !== null && plan.netPoints > 1e-9;
+  const focusRow = focus ? plan?.categoryBreakdown?.find(row => row.key === focus.key && row.coverage === "known") : undefined;
+  const focusLabel = focus && categoryLabel(focus.key);
+  // The manager chose this category: a known improvement in it may be used, even with fewer starts or no opponent total.
+  const focusGain = !!focus && focusRow?.delta != null && focusRow.delta * (focus.direction === "higher" ? 1 : -1) > 1e-9;
+  const focusReason = !plan || !focus ? null : focusRow?.delta == null ? `Change for ${focusLabel} isn't known yet`
+    : `${focusGain ? "" : "No gain: "}${categoryFormatter(focusRow, short).delta(focusRow.delta)} for ${focusLabel}${plan.netAGP === null ? "; change in starts unknown"
+      : plan.netAGP < 0 ? `. Costs you ${number1(-plan.netAGP)} start${plan.netAGP === -1 ? "" : "s"}` : plan.netAGP > 0 ? `, and adds ${number1(plan.netAGP)} start${plan.netAGP === 1 ? "" : "s"}` : ", same number of starts"}`;
   const inWeekPlan = plan && weekPlan?.length ? weekPlan.some(step => step.type === "add" && step.playerId === player.id) : null;
   const effective = plan && injuryDisplay(player) !== "out" ? effectiveText(plan, player, snapshot) : null;
   // An Out player's swap is never the recommendation, in points or categories (TJ, 2026-11-16).
-  const selectionAvailable = plan && injuryDisplay(player) !== "out" && plan.netAGP !== null && (categories ? categoryChoice
+  const selectionAvailable = plan && injuryDisplay(player) !== "out" && plan.netAGP !== null && (categories ? focus ? focusGain : categoryChoice
     : (gain || sameStarts) && (plan.dropped.length === 0 || plan.netPoints !== null || judged === "games") || unknownAdd || uncertainStart) && plan.budgetVerified !== false;
   // F-24: ranked under an unknown add allowance; the swap is shown but can't be used until the league's adds are set.
   const allowanceReasonId = canSelectPlan && plan?.budgetVerified === false ? `rso-allowance-${player.id}` : undefined;
-  const lossReasonId = verdict === "worse" && injury !== "out" ? `rso-no-gain-${player.id}` : undefined;
+  const lossReasonId = (focus ? !!plan && !focusGain : verdict === "worse") && injury !== "out" ? `rso-no-gain-${player.id}` : undefined;
   const [showAllDays, setShowAllDays] = useState(false);
   const start = snapshot?.context?.startDate, end = snapshot?.context?.endDate;
   const dates = useMemo(() => start && end ? datesBetween(start, end) : [], [start, end]);
@@ -158,7 +167,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   // Blueprint D4 replaces that for a plan: both nets show, the lineup goal's larger.
   const shown = plan ? judged
     : (emphasis === "games" || categories) && startsKnown ? "starts" : "projection";
-  const number = (label: string, value: number | null | undefined, partial = false) => <span data-metric={label === "Net AGP" ? "games" : "points"} data-shown data-lead={shown === (label === "Net AGP" ? "games" : "points") || undefined}>
+  const number = (label: string, value: number | null | undefined, partial = false) => <span data-metric={label === "Net AGP" ? "games" : "points"} data-shown data-lead={!focus && shown === (label === "Net AGP" ? "games" : "points") || undefined}>
     <strong data-unknown={value == null || undefined} data-sign={value == null ? undefined : value > 0 ? "positive" : value < 0 ? "negative" : "zero"}
       title={value == null ? label === "Net AGP" ? "Your roster, schedule or league rules are incomplete, so active games can't be compared" : "Not enough projection data yet" : partial ? label === "Net AGP" ? `Leaves out ${plan!.uncountedPlayerIds!.map(nameOf).join(", ")}: NHL team not confirmed` : plan?.partialPlayerIds?.length ? `Projected points only. This swap also changes games for ${plan.partialPlayerIds.map(nameOf).join(", ")}, who ${plan.partialPlayerIds.length === 1 ? "has" : "have"} no projection` : pointsWithout ? `Projected points ${pointsWithout}` : "Counted on projected players only; some of your roster's games have no projection" : undefined}>{value == null ? "unknown" : signed(value)}</strong>
     <small>{label.startsWith("Net ") ? <><span className={styles.srOnly}>Net </span>{label.slice(4)}</> : label}{partial && value != null && <em className={styles.partial}> partial</em>}</small>
@@ -166,7 +175,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   const textActions = (!(plan && selectPlan) && ACQUIRABLE.includes(player.availability))
     || (!plan && evaluationState === "completed" && diagnostic?.status === "not_selected" && Boolean(compare))
     || (manual && player.availability === "unknown");
-  return <article className={styles.card} data-ranked={rank !== null} data-gain={Boolean(gain)} data-injured={Boolean(player.injury)} data-injury={injury ?? undefined} data-form={formChip?.toLowerCase()} data-rso-candidate-id={player.id} aria-label={`${player.name} compared acquisition`}>
+  return <article className={styles.card} data-ranked={rank !== null} data-gain={Boolean(focus ? focusGain : gain)} data-injured={Boolean(player.injury)} data-injury={injury ?? undefined} data-form={formChip?.toLowerCase()} data-rso-candidate-id={player.id} aria-label={`${player.name} compared acquisition`}>
     {rank !== null && <span className={styles.rank} aria-label={`Result ${rank}`}>{rank}</span>}
     <div className={styles.body}>
       <div className={styles.top}>
@@ -210,6 +219,8 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
         </div>}
         {plan && <div className={styles.metrics} aria-label="Net plan comparison">
           {!categories && number("Net Pts", plan.netPoints, pointsPartial || Boolean(plan.partialPlayerIds?.length))}
+          {focus && <span data-metric="category" data-shown data-lead><strong data-unknown={focusRow?.delta == null || undefined} data-sign={focusRow?.delta == null ? undefined : focusGain ? "positive" : focusRow.delta === 0 ? "zero" : "negative"}>
+            {focusRow?.delta == null ? "unknown" : categoryFormatter(focusRow, short).delta(focusRow.delta)}</strong><small>{focusLabel}</small></span>}
           {(!plan.starts || plan.starts.skaterGames !== 0) && number("Net AGP", plan.starts ? plan.starts.skaterGames : plan.netAGP, Boolean(plan.uncountedPlayerIds?.length))}
           {plan.starts && <span data-metric="goalie-starts" data-shown data-lead={shown === "games" || undefined}>
             <strong data-sign={plan.starts.goalieStarts > 0 ? "positive" : plan.starts.goalieStarts < 0 ? "negative" : "zero"}
@@ -276,7 +287,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
           </p>}
           {injury === "out" ? <p className={styles.reason} data-injury="out">{injuredWeek?.points != null && <s className={styles.excludedPoints}>{injuredWeek.points.toFixed(1)}</s>}
             {injuredText}</p>
-            : plan && <p id={lossReasonId} className={styles.reason}>{reasonFor(plan, categories, drops.length, judged, verdict)}</p>}
+            : plan && <p id={lossReasonId} className={styles.reason}>{focusReason ?? reasonFor(plan, categories, drops.length, judged, verdict)}</p>}
           {effective && <p className={styles.reason}>{effective}{inWeekPlan === null ? "" : inWeekPlan ? " · in the suggested week plan" : " · not in the suggested week plan"}</p>}
           {tieNote && <p className={styles.reason}>{OWNERSHIP_TIE_NOTE}</p>}
           {categories && plan?.categoryBreakdown && <p className={styles.reason} aria-label="Category changes for the whole swap">
@@ -292,8 +303,8 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
         </div>
         {plan && selectPlan ? <button className={styles.action} disabled={!canSelectPlan || !selectionAvailable}
           aria-describedby={!canSelectPlan ? selectPlanReasonId : lossReasonId ?? allowanceReasonId}
-          aria-label={`Use this swap: add ${player.name}${drops.length ? `, drop ${drops.map(nameOf).join(", ")}` : ""}`}
-          onClick={() => selectPlan(plan.steps)}>Use this swap</button> : null}
+          aria-label={`Use this swap: add ${player.name}${drops.length ? `, drop ${drops.map(nameOf).join(", ")}` : ""}${focus ? `, for ${focusLabel}` : ""}`}
+          onClick={() => selectPlan(plan.steps)}>{focus ? `Use this swap for ${focusLabel}` : "Use this swap"}</button> : null}
       </div>
     </div>
   </article>;

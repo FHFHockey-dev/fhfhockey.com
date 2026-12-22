@@ -539,3 +539,30 @@ it.each(["points", "schedule"] as const)("says Hold is still best only when a sw
   // Nor when the week's plan is itself a sure gain.
   fixture.weekPlan = [step("maybe")]; expect(show({ maybe })).toBeNull();
 });
+
+it("ranks for the manager's category: the specialist first though he costs a start, unknown and worse swaps after, unranked (TJ #344)", () => {
+  const workspace = defaultWorkspace();
+  const names = ["busy", "specialist", "worse", "unknown"];
+  const players: PlanningPlayer[] = names.map(id => ({ id, nhlId: null, name: id, teamAbbreviation: "CAR", eligiblePositions: ["C"], playerClass: "skater", availability: "free_agent",
+    ownership: null, canDrop: true, holdValue: null, reserveEligibility: [] }));
+  const plan = (id: string, netAGP: number, delta: number | null) => ({ objective: "agp" as const, steps: [{ id, type: "add" as const, playerId: id, at: "", effectiveAt: "", conditional: false, dependsOn: [] }], netAGP, netPoints: null, dropped: [], displacedPlayerIds: [],
+    categoryBreakdown: [{ key: "SHOTS_ON_GOAL", direction: "higher" as const, ratio: false, multiplier: 1, before: 9, after: delta === null ? null : 9 + delta, delta, gain: null, sacrifice: null, components: null, opponent: null, coverage: delta === null ? "incomplete" as const : "known" as const, reason: null }] });
+  fixture.candidates = [["busy", 3, 5], ["specialist", -1, 14], ["worse", 2, -1], ["unknown", 4, null]].map(([id, starts, delta]) => ({ playerId: id as string, complete: true, plans: [plan(id as string, starts as number, delta as number | null)] }));
+  const categories = [{ key: "SHOTS_ON_GOAL", direction: "higher" as const }, { key: "HITS", direction: "higher" as const }];
+  const snapshot = { id: "s", context: workspace.context, rules: { ...workspace.rules, scoring: { mode: "categories", weights: {}, categories } }, games: [], players, roster: [], lockedAssignments: [], forecasts: [], realized: {}, opponent: null, evidence: {} } as PlanningSnapshot;
+  const onCategoryFocus = vi.fn(), onCompared = vi.fn();
+  const props = { players, rosterIds: new Set<string>(), snapshot, intent: workspace.intent, fits: [], manual: true, select: vi.fn(), add: vi.fn(), markAvailable: vi.fn(), onCategoryFocus, onCompared };
+  const cards = () => screen.getAllByRole("article").map(card => [card.getAttribute("data-rso-candidate-id"), card.getAttribute("data-ranked")]);
+  const view = render(<CandidateBrowser {...props} />);
+  expect(cards().filter(([, ranked]) => ranked === "true").map(([id]) => id)).toEqual(["unknown", "busy", "worse"]);
+  expect(onCompared).toHaveBeenLastCalledWith(fixture.candidates);
+  fireEvent.change(screen.getByRole("combobox", { name: "Rank for" }), { target: { value: "SHOTS_ON_GOAL" } });
+  expect(onCategoryFocus).toHaveBeenLastCalledWith("SHOTS_ON_GOAL");
+  view.rerender(<CandidateBrowser {...props} categoryFocus={categories[0]} />);
+  expect(cards()).toEqual([["specialist", "true"], ["busy", "true"], ["worse", "false"], ["unknown", "false"]]);
+  expect(screen.getByText(/^Ranked for SOG only/)).toBeTruthy();
+  view.rerender(<CandidateBrowser {...props} categoryFocus={categories[1]} />);
+  expect(cards().some(([, ranked]) => ranked === "true")).toBe(false);
+  fireEvent.change(screen.getByRole("combobox", { name: "Rank for" }), { target: { value: "" } });
+  expect(onCategoryFocus).toHaveBeenLastCalledWith(null);
+});
