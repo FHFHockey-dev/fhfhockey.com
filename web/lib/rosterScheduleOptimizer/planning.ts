@@ -1971,8 +1971,10 @@ function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: P
   if (!categoryMode) {
     const goal = baseline.objective === "outcome" ? "points" as const : "games" as const;
     const chainState = suggested && { steps: suggested.steps, evaluation: suggested };
-    const contenders = [...(chainState ? [chainState] : []), ...supported.filter(({ evaluation }) => evaluation.objective === objective && evaluation.steps.some(step => step.type === "add")
-      && againstHold(goal, evaluation.activeGames - baseline.activeGames, comparablePointsDelta(evaluation, baseline)) === "better")];
+    // More starts settles a level points total only when neither total is missing a projection (TJ #336).
+    const gains = (evaluation: PlanEvaluation) => { const points = comparablePointsDelta(evaluation, baseline), complete = !!evaluation.comparisonEligible && !!baseline.comparisonEligible;
+      return againstHold(goal, goal === "points" && !complete ? null : evaluation.activeGames - baseline.activeGames, points) === "better"; };
+    const contenders = [...(chainState ? [chainState] : []), ...supported.filter(({ evaluation }) => evaluation.objective === objective && evaluation.steps.some(step => step.type === "add") && gains(evaluation))];
     orderStates(contenders, objective);
     // An exact tie goes to fewer adds, then fewer players dropped from the roster, then the less-rostered drop when both
     // are known; beyond that the chain stays, since it carries each day's options.

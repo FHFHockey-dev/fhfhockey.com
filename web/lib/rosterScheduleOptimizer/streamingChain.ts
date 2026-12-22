@@ -106,11 +106,12 @@ const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T12:
  * then form: fantasy points a game over his last 10 (blueprint B04), unknown last. Form only breaks a tie on all of those
  * and never changes a projection. The player id is the last resort. */
 const byForm = (a: number | null, b: number | null) => a === b ? 0 : a === null ? 1 : b === null ? -1 : b - a;
-const rankOptions = (pointsFirst: boolean) => (a: Candidate, b: Candidate) => {
+const rankOptions = (pointsFirst: boolean, pointsLeague = true) => (a: Candidate, b: Candidate) => {
   if (!pointsFirst && a.games !== b.games) return b.games - a.games;
   if (a.score === null !== (b.score === null)) return a.score === null ? 1 : -1;
   if (a.score !== null && b.score !== null && a.score !== b.score) return b.score - a.score;
-  if (a.games !== b.games) return b.games - a.games;
+  // Under Best projected points more starts settles an exact tie between two known totals, never between unknown ones.
+  if (a.games !== b.games && !(pointsFirst && pointsLeague && a.score === null)) return b.games - a.games;
   if (isWaiver(a.player) !== isWaiver(b.player)) return isWaiver(a.player) ? 1 : -1;
   const form = byForm(a.recentPointsPerGame, b.recentPointsPerGame);
   if (form) return form;
@@ -237,7 +238,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   /** Ranking value of one player-game: the admitted projection alone (decisions 2, 48); null when unknown. */
   const blended = (player: PlanningPlayer, gameId: string) => inputs.points(player.id, gameId);
   const pointsFirst = baseline.objective === "outcome";
-  const ranks = { games: rankOptions(false), points: rankOptions(true) };
+  const ranks = { games: rankOptions(false), points: rankOptions(true, rules.scoring.mode === "points") };
   if (targeted && baseline.goalie.risk && !need) plan.limitations.push("Goalie start progress is unknown, so streaming chains can't target the goalie minimum.");
   const forecasts = new Map(snapshot.forecasts.filter(row => !row.expiresAt || time(row.expiresAt) > time(asOf)).map(row => [`${row.playerId}:${row.gameId}`, row]));
   /** Expected start for a goalie's game (proposals only; the evaluator certifies). */
@@ -455,10 +456,14 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   /** Spots that drop nobody (always 0 on a full roster): an exact tie goes to the chain that keeps more of the roster. */
   const openAdds = (chain: StreamingChain) => chain.legs.filter(leg => leg.dropPlayerId === OPEN_SPOT).length;
   // "Most starts": games, then points. "Best projected points": the week's points, then games.
+  /** Every game in the plan's points total, and in Hold's, has a projection. */
+  const supported = (chain: StreamingChain) => chain.netPoints !== null && !!chain.evaluation.comparisonEligible && !!baseline.comparisonEligible;
   const objectiveOrder = (byPoints: boolean) => (a: StreamingChain, b: StreamingChain) => {
     const left = pointsOf(a), right = pointsOf(b);
     const points = left !== null && right !== null && Math.abs(left - right) > 1e-9 ? left > right : null;
     if (byPoints && points !== null) return points;
+    // More starts has the last word on an exact points tie, but only between totals with nothing missing (TJ #336).
+    if (byPoints && rules.scoring.mode === "points" && !(supported(a) && supported(b))) return a.addsUsed !== b.addsUsed ? a.addsUsed < b.addsUsed : openAdds(a) > openAdds(b);
     return a.netGames !== b.netGames ? a.netGames > b.netGames : points ?? (a.addsUsed !== b.addsUsed ? a.addsUsed < b.addsUsed : openAdds(a) > openAdds(b));
   };
   const objectiveBetter = objectiveOrder(pointsFirst);
@@ -475,7 +480,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   // (within 1e-9) with more active games; an unknown net never supports a points chain (decision 49). A full tie goes to
   // holding. Meeting a goalie minimum the roster misses stays the explicit exception.
   const winsGoal = (chain: StreamingChain) => need > 0 && meets(chain) || (pointsFirst
-    ? chain.netPoints !== null && (chain.netPoints > 1e-9 || chain.netPoints >= -1e-9 && chain.netGames > 0)
+    ? chain.netPoints !== null && (chain.netPoints > 1e-9 || chain.netPoints >= -1e-9 && chain.netGames > 0 && supported(chain))
     : chain.netGames > 0);
   const seen = new Set<string>();
   const certifyAll = (proposals: SpotPlan[][]) => {

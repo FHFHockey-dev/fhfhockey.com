@@ -1162,6 +1162,27 @@ describe("ties between equal pickups (blueprint B04)", () => {
   });
 });
 
+describe("the order on an exact points tie (TJ #336)", () => {
+  // 4 points either way: "two" plays two nights for 2, "one" plays once for 4 and has the better last 10.
+  const tie = (extra: Spec[] = []): Spec[] => [{ id: "core", team: "CORE", days: [0, 1, 2, 3, 4, 5, 6], perGame: 3, rostered: true }, { id: "drop", team: "IDLE", days: [], perGame: 0, rostered: true },
+    { id: "one", team: "ONE", days: [3], perGame: 4, recentTotals: { games: 10, stats: { GOALS: 90 } } }, { id: "two", team: "TWO", days: [2, 4], perGame: 2 }, ...extra];
+  const best = (snapshot: PlanningSnapshot) => { const chain = planRoster(snapshot, { ...intent(), objective: "outcome", protectedPlayerIds: ["core"] }).streaming!.chains[0]; return [chain?.legs[0].playerId, chain?.netGames, chain && Number(chain.netPoints!.toFixed(6))]; };
+  it("is points, then starts, then the better last 10", () => {
+    expect(best(week(tie(), { remaining: 1 }))).toEqual(["two", 2, 4]);
+    // A tenth of a point more beats any number of starts.
+    expect(best(week(tie().map(spec => spec.id === "one" ? { ...spec, perGame: 4.1 } : spec), { remaining: 1 }))).toEqual(["one", 1, 4.1]);
+  });
+  it("never counts starts as a gain when points are level and a total is incomplete", () => {
+    // "swap" trades the holder's one 2-point night for two 1-point nights: level points, one more start.
+    const specs: Spec[] = [{ id: "core", team: "CORE", days: [0], perGame: 3, rostered: true }, { id: "hold", team: "HLD", days: [5], perGame: 2, rostered: true }, { id: "swap", team: "SWP", days: [2, 4], perGame: 1 }];
+    const known = week(specs, { remaining: 1 });
+    expect(best(known)).toEqual(["swap", 1, 0]);
+    const partial = week([...specs, { id: "blank", team: "BLK", days: [5], perGame: 1, rostered: true }], { remaining: 1, slots: { C: 1, UTIL: 1, BN: 1 } });
+    partial.forecasts = partial.forecasts.filter(row => row.playerId !== "blank");
+    expect(best(partial)).toEqual([undefined, undefined, undefined]);
+  });
+});
+
 /** TJ's approved example (#334): one open roster spot and one add left. A helps tonight only; B has no game tonight and
  * helps more over the rest of the week. */
 const todayOrWeek: Spec[] = [{ id: "core", team: "CORE", days: [0, 1, 2, 3, 4, 5, 6], perGame: 3, rostered: true },
