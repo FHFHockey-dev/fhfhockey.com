@@ -711,6 +711,8 @@ details.alternative .candidateRow button { width: auto; }
 .confirmGate .gateInputs button[type="button"] { min-height: 0; min-width: 0; padding: 0; border: 0; background: none; color: v.$primary-color; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .confirmGate .gateInputs button[type="button"]:focus-visible { @include s.focus-ring(2px, v.$primary-color); border-radius: 2px; }
 .candidatePanel .confirmGate button { flex: none; min-height: 26px; padding: v.$space-xxs 10px; font-size: s.$text-sm; }
+.horizonSwitch.horizonSwitch { display: inline-flex; gap: v.$space-xxs; margin: 0 0 v.$space-xs; padding: v.$space-xxs; border: 1px solid v.$draft-border; border-radius: s.$radius-small; }
+.horizonSwitch button { min-height: 28px; padding: v.$space-xxs v.$space-md; border: 0; border-radius: calc(#{s.$radius-small} - 3px); background: transparent; color: s.$ink-muted; font-size: s.$text-sm; }
 .candidateToolbar { align-items: flex-start; margin-bottom: v.$space-xs; }
 .candidateToolbar .candidateViews { display: inline-flex; flex-wrap: nowrap; gap: v.$space-xxs; margin: 0; padding: v.$space-xxs; border: 1px solid v.$draft-border; border-radius: s.$radius-small; }
 .candidateToolbar .candidateViews button { min-height: 28px; padding: v.$space-xxs 10px; border: 0; border-radius: calc(#{s.$radius-small} - 3px); background: transparent; color: s.$ink-muted; font-size: s.$text-sm; white-space: nowrap; }

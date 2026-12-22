@@ -7,7 +7,7 @@ import type { PlanIntent, PlanningSnapshot } from "lib/rosterScheduleOptimizer/p
 type WorkerRequest = { snapshot: PlanningSnapshot; intent: PlanIntent; options?: CurrentPlanningOptions;
   candidateOptions?: CandidatePlanOptions; requestId?: number; planCheck?: PlanCheckRequest;
   /** Search time already used when this was sent. */
-  spentMs?: number };
+  spentMs?: number; fitOnly?: boolean };
 const session = createCurrentPlanningReadSession();
 const running = new Map<number, AbortController>();
 let previousData: RosterPlanningExecution["data"] = null;
@@ -16,7 +16,7 @@ const REPEATED = ["result", "today", "displaySnapshot", "healthyReserves"] as co
 export type RepeatedPart = typeof REPEATED[number];
 
 export async function runWorkerRequest(event: MessageEvent<WorkerRequest>) {
-  const { snapshot, intent, options, candidateOptions, requestId, planCheck, spentMs } = event.data;
+  const { snapshot, intent, options, candidateOptions, requestId, planCheck, spentMs, fitOnly } = event.data;
   const startedAt = spentMs === undefined ? undefined : planningMonotonicNow() - spentMs;
   const controller = new AbortController(), reuse = requestId !== undefined;
   if (reuse) running.set(requestId, controller);
@@ -38,7 +38,7 @@ export async function runWorkerRequest(event: MessageEvent<WorkerRequest>) {
       sent = execution;
     };
     post(await executeRosterPlanning(snapshot, intent, options, candidateOptions, controller.signal, event.ports?.[0], reuse ? session : undefined,
-      startedAt === undefined ? undefined : { startedAt, ...(reuse ? { onStage: execution => post(execution, true) } : {}) }), false);
+      startedAt === undefined ? undefined : { startedAt, fitOnly, ...(reuse ? { onStage: execution => post(execution, true) } : {}) }), false);
   } catch (error) {
     if (!controller.signal.aborted) self.postMessage({ requestId, error: error instanceof Error ? error.message : "Planning failed." });
   } finally {

@@ -1,0 +1,30 @@
+@use "styles/vars" as v;
+@use "scale" as s;
+
+.today { display: grid; gap: v.$space-sm; min-width: 0; font-size: s.$text-sm; line-height: 1.4; }
+.today p { margin: 0; color: s.$ink-muted; }
+.today strong { color: s.$ink; font-weight: s.$weight-bold; }
+.today :is(h3, h4) { margin: 0 0 v.$space-xs; color: s.$accent; font: s.$weight-bold s.$text-sm v.$font-family-primary; letter-spacing: normal; text-transform: none; }
+.state { display: grid; gap: v.$space-xs; }
+.deadlines { margin: 0; padding: v.$space-xs-plus v.$space-sm; border: 1px solid s.$warn; border-radius: v.$radius-xs; color: s.$ink; font-size: s.$text-xs; list-style: none; }
+.today ol { display: grid; gap: v.$space-xs-plus; margin: 0; padding: 0; list-style: none; }
+.move { display: grid; gap: v.$space-xxs; padding: v.$space-xs-plus v.$space-sm; border: v.$border-subtle; border-radius: s.$radius-small; background: v.$draft-surface; font-variant-numeric: tabular-nums; }
+.move p { font-size: s.$text-xs; }
+.who { display: flex; flex-wrap: wrap; align-items: center; gap: 0 v.$space-xs; min-width: 0; }
+.who small { color: s.$ink-muted; font-size: s.$text-micro; }
+.rank { color: s.$ink; font-weight: s.$weight-bold; }
+.add, .drop { padding: 1px v.$space-xs; border-radius: s.$radius-small; color: s.$on-accent; font-size: s.$text-micro; font-weight: s.$weight-bold; letter-spacing: .04em; }
+.add { background: v.$success-color; }
+.drop { background: v.$danger-color; }
+.name.name { min-height: 24px !important; padding: 0 !important; border: 0 !important; background: transparent !important; color: s.$ink; font-weight: s.$weight-medium !important; text-align: left; }
+.name.name:focus-visible { @include s.focus-ring(1px); }
+.move dl { display: grid; gap: v.$space-xxs; margin: 0; }
+.move dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: v.$space-sm; }
+.move dt { color: s.$ink-muted; font-size: s.$text-xs; }
+.move dd { flex: 0 0 auto; margin: 0; white-space: nowrap; color: s.$ink; font-size: s.$text-xs; text-align: right; }
+.move [data-lead] dd { color: s.$good; font-size: s.$text-md; font-weight: s.$weight-bold; }
+.use { justify-self: start; @include s.house-button; font-weight: s.$weight-bold; }
+// A preview is outlined, never filled like something to act on.
+.preview { display: grid; gap: v.$space-xs-plus; padding: v.$space-xs-plus; border: 1px dashed v.$text-secondary; border-radius: s.$radius-small; }
+.preview h3 span { padding: 0 v.$space-xs; border: v.$border-subtle; border-radius: s.$radius-small; color: s.$ink-muted; font-size: s.$text-micro; font-weight: s.$weight-regular; }
+.note.note { font-size: s.$text-xs; }

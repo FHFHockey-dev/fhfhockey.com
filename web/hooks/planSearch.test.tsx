@@ -95,6 +95,7 @@ it("stops 15 seconds after the request with the best plan found, reads included,
   await say(1, { cancelled: true });
   await done(1);
   expect(result.current.page.metrics).toBeUndefined();
+  expect(result.current.fits).toMatchObject({ loading: false, notCompared: true });
   await act(async () => result.current.page.searchAgain!());
   expect(result.current.page).toMatchObject({ result: null, loading: true });
   // The new search has its own 15 seconds.

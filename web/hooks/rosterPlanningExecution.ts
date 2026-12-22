@@ -26,7 +26,7 @@ export type PlanDelivery = { execution?: RosterPlanningExecution; error?: string
   metricsPending: boolean };
 type Execution = { promise: Promise<RosterPlanningExecution>; users: number; cancel: () => void; check?: RosterPlanCheck;
   delivery: () => PlanDelivery; listeners: Set<() => void>; takeOffer: () => void; searchAgain: () => void };
-type Search = { startedAt?: number; onStage?: (execution: RosterPlanningExecution) => void };
+type Search = { startedAt?: number; fitOnly?: boolean; onStage?: (execution: RosterPlanningExecution) => void };
 type JobResult = RosterPlanningExecution & { check?: PlanCheck | null };
 const obsolete = () => new DOMException("Obsolete planning generation", "AbortError");
 const generations = new WeakMap<PlanningSnapshot, Map<string, Execution>>();
@@ -95,7 +95,7 @@ export function createRosterPlanningSession() {
       const { executeRosterPlanning } = await import("lib/rosterScheduleOptimizer/executionAdapter");
       if (scope.signal.aborted || signal.aborted) throw new DOMException("Obsolete planning generation", "AbortError");
       return executeRosterPlanning(snapshot, intent, options, candidateOptions, signal, openRead(), localRead,
-        search.startedAt === undefined ? undefined : { startedAt: search.startedAt });
+        search.startedAt === undefined ? undefined : { startedAt: search.startedAt, fitOnly: search.fitOnly });
     }
     startWorker();
     return new Promise<JobResult>((resolve, reject) => {
@@ -117,7 +117,7 @@ export function createRosterPlanningSession() {
       waiting.set(requestId, worker => {
         try {
           // Time spent so far, not a clock reading: the page's and the worker's clocks need not agree.
-          const timed = search.startedAt === undefined ? request : { ...request, spentMs: planningMonotonicNow() - search.startedAt };
+          const timed = search.startedAt === undefined ? request : { ...request, spentMs: planningMonotonicNow() - search.startedAt, ...(search.fitOnly ? { fitOnly: true } : {}) };
           const port = openRead(); if (port) worker.postMessage(timed, [port]); else worker.postMessage(timed);
         }
         catch (error) {
@@ -209,7 +209,8 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
           late = true; record("finishedMs"); show({ error: SEARCH_STOPPED_BEFORE_DATA, search: { state: "stopped", early: false, offer: null, timing: { ...timing } }, metricsPending: false });
         }, PLAN_SEARCH_LIMIT_MS);
         controller.signal.addEventListener("abort", () => { settle(); reject(obsolete()); }, { once: true });
-        compute(job.signal, { startedAt, onStage }).then(execution => { if (!settled && !controller.signal.aborted) answer(execution, execution.stopped || late); },
+        // With a session the page's own run holds the plan; asked-for players only need comparing.
+        compute(job.signal, { startedAt, onStage, fitOnly: !!session && ids.length > 0 }).then(execution => { if (!settled && !controller.signal.aborted) answer(execution, execution.stopped || late); },
           error => { if (!settled) fail(error instanceof Error ? error : new Error("Planning failed.")); });
       });
     };

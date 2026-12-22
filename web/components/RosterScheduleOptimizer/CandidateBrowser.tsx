@@ -14,6 +14,8 @@ import { weeklyLockNote } from "lib/rosterScheduleOptimizer/turnTimes";
 import styles from "./RosterScheduleOptimizer.module.scss";
 import cardStyles from "./CandidateCard.module.scss";
 import CandidateCard from "./CandidateCard";
+import TodayMoves from "./TodayMoves";
+import { todayWindow, windowChangesAt } from "lib/rosterScheduleOptimizer/todayWindow";
 import type { CanonicalSchedule } from "./canonicalSchedule";
 
 type Candidate = { player: PlanningPlayer; activeGames: number | null; points: number | null; activePoints: number | null;
@@ -50,6 +52,8 @@ type Props = {
   alternativeCount?: 5 | 10 | 20;
   onAlternativeCount?: (count: 5 | 10 | 20) => void;
   snapshot: PlanningSnapshot | null;
+  /** Every game of the planning dates, today's included even when the plan starts tomorrow; without it there is no Today. */
+  scheduleGames?: PlanningSnapshot["games"];
   /** The planning dates have all been played: no pickup can help them, so no card is ranked or shown. */
   weekOver?: boolean;
   intent: PlanIntent;
@@ -110,7 +114,11 @@ export function noRankingReason(diagnostics: CandidateDiagnostic[] | undefined):
   return count(rows.filter(row => !["filtered", "not_selected"].includes(row.status))) ?? count(rows.filter(row => row.status === "filtered"));
 }
 
-export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null, openFilters, detailSlot = null, selectedId = null, readOnly = false, emptyRoster = false, projectionsLoaded, projections, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf, weekOver = false }: Props) {
+/** When waiver players clear, in leagues whose claims RSO plans. */
+const priorityClears = (snapshot: PlanningSnapshot | null) => snapshot?.rules.waivers?.mode === "priority"
+  ? snapshot.players.flatMap(player => player.availability === "waivers" && player.waiverClearsAt ? [player.waiverClearsAt] : []) : [];
+
+export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null, openFilters, detailSlot = null, selectedId = null, readOnly = false, emptyRoster = false, projectionsLoaded, projections, scheduleGames, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf, weekOver = false }: Props) {
   const [view, setView] = useState<"team" | "all">("all");
   const [localQuery, setLocalQuery] = useState("");
   const query = searchQuery ?? localQuery;
@@ -132,7 +140,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const [requested, setRequested] = useState<{ snapshotId: string | null; ids: string[] }>({ snapshotId: null, ids: [] });
   const requestedIds = requested.snapshotId === (snapshot?.id ?? null) ? requested.ids : [];
   const compare = (id: string) => setRequested({ snapshotId: snapshot?.id ?? null, ids: [...new Set([...requestedIds, id])] });
-  const { metrics, weekPlan, loading, error, retained, expired, isExpired } = useCandidateMetrics(snapshot, intent, requestedIds, executionOptions);
+  const { metrics, notCompared, weekPlan, weekGain, today, todayLoading, loading, error, retained, expired, isExpired } = useCandidateMetrics(snapshot, intent, requestedIds, executionOptions);
   const actionsExpired = planningExpired || expired;
   const expiredReasonId = expired && !planningExpired ? "rso-candidate-evidence-expired" : selectPlanReasonId;
   const goalieBoost = metrics?.goalieBoost === true;
@@ -143,6 +151,18 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const discoveryAsOf = Date.now();
   // Weekly lineups with next-day adds: the last usable time is said where adds are chosen, before it passes and after.
   const addCutoff = snapshot ? weeklyLockNote(snapshot.rules, new Date(discoveryAsOf)) : null;
+  // Today | Full Week (blueprint D2, D3). Full Week is the list below, unchanged.
+  const [horizon, setHorizon] = useState<"today" | "week">("week");
+  const [, setTick] = useState(0);
+  const clears = priorityClears(snapshot), todayNow = new Date(discoveryAsOf);
+  const todayState = snapshot && scheduleGames && !weekOver ? todayWindow(scheduleGames, snapshot.rules, todayNow, clears) : null;
+  const changesAt = todayState && horizon === "today" ? windowChangesAt(todayState) : NaN;
+  // Today closes, and the day turns, on the minute with nothing recalculated. A sleeping tab checks again when it wakes.
+  useEffect(() => {
+    if (!Number.isFinite(changesAt)) return;
+    const timer = setInterval(() => { if (Date.now() >= changesAt) setTick(value => value + 1); }, 1_000);
+    return () => clearInterval(timer);
+  }, [changesAt]);
   const candidates = useMemo(() => {
     const diagnostics = new Map(metrics?.diagnostics?.map(row => [row.playerId, row]));
     return [...new Map(players.map(player => [player.id, player])).values()]
@@ -271,12 +291,18 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
     selected.plan && !categories && `Net Pts ${signed(selected.plan.netPoints)}${pointsPartial && selected.plan.netPoints !== null ? " (partial)" : ""}`,
     selected.plan && `Net AGP ${signed(selected.plan.netAGP)}`,
   ].filter((fact): fact is string => Boolean(fact)) : [];
-  return <section aria-label="Candidate browser" aria-busy={loading}>
-    {/* One toolbar (sort, then find & filter), then one slot for status lines, then the cards. */}
-    {toolbarSlot ? createPortal(toolbar, toolbarSlot) : toolbar}
+  const showToday = horizon === "today" && !!todayState;
+  return <section aria-label="Candidate browser" aria-busy={showToday ? todayLoading : loading}>
+    {todayState && <div className={`${styles.candidateViews} ${styles.tabRow} ${styles.horizonSwitch}`} role="group" aria-label="Moves for">
+      <button aria-pressed={showToday} onClick={() => setHorizon("today")}>Today</button><button aria-pressed={!showToday} onClick={() => setHorizon("week")}>Full Week</button></div>}
+    {/* One toolbar (sort, then find & filter), then one slot for status lines, then the cards. Both belong to Full Week. */}
+    {!showToday && (toolbarSlot ? createPortal(toolbar, toolbarSlot) : toolbar)}
     {filterSlot && createPortal(filterFields(false), filterSlot)}
     {detailSlot && detailFacts.length > 0 && createPortal(<p className={styles.detailMetrics}>{detailFacts.join(" · ")}</p>, detailSlot)}
-    {weekOver ? <p className={styles.candidateStatus} role="status">This week is over, so no pickup can help it. Go to the current week to rank free agents.</p> : <>
+    {showToday ? <TodayMoves window={todayState!} rankings={today} loading={todayLoading} now={todayNow} endDate={snapshot!.context.endDate} categories={categories} players={new Map(players.map(player => [player.id, player]))}
+      weekPlan={weekPlan && weekGain ? { steps: weekPlan, gain: weekGain } : undefined} outOfDate={Boolean(actionsExpired)} canUse={Boolean(canSelectPlan) && !actionsExpired && !readOnly} reasonId={expiredReasonId}
+      onUse={selectPlan && (steps => { if (!isExpired()) selectPlan(steps); })} select={select} />
+      : weekOver ? <p className={styles.candidateStatus} role="status">This week is over, so no pickup can help it. Go to the current week to rank free agents.</p> : <>
     <div className={styles.candidateStatus}>
       {addCutoff && <p className={styles.limitation} role="note">{addCutoff.text}</p>}
       {expired && !planningExpired && <p id="rso-candidate-evidence-expired" className={`${styles.limitation} ${styles.expiredBanner}`} role="status">Out of date. Reload the page before using a swap.</p>}
@@ -285,7 +311,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
       {holdWins && !loading && <p className={styles.limitation}>No swap we compared beats holding your roster.</p>}
       {retained && <p className={styles.limitation} role="status" aria-live="polite">Updating swaps for your Drop choices…</p>}
       {loading ? <p role="status" aria-live="polite">Comparing free agents…</p>
-        : !hasEvaluatedFit && <p role="status" data-empty-roster={emptyRoster || undefined}>{emptyRoster ? "Add your roster to rank free agents for it." : noAddsRemain(snapshot) ? "No adds remain this period; adds return when the period resets."
+        : !hasEvaluatedFit && <p role="status" data-empty-roster={emptyRoster || undefined}>{emptyRoster ? "Add your roster to rank free agents for it." : notCompared ? "The search stopped before swaps were compared. Search again to rank them." : noAddsRemain(snapshot) ? "No adds remain this period; adds return when the period resets."
           // After load, an empty ranking usually means nobody is available yet (a manual roster marks free agents itself).
           : snapshot && (projectionsLoaded ?? snapshot.forecasts.length > 0) && !players.some(row => ["free_agent", "manager_available", "waivers"].includes(row.availability))
             ? manual ? "Showing all players: none are marked available in your league yet. Import Yahoo or use a card's ⋯ menu to mark them." : "No available players came back from your league yet."

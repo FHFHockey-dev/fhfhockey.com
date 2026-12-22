@@ -37,6 +37,8 @@ export type PlanningStage = "first" | "plan" | "done";
 export type PlanningProgress = {
   /** When the plan was asked for, on `planningMonotonicNow`: the time limit counts from here, reads included. */
   startedAt: number;
+  /** Best Fit alone, beside a plan another run is searching for: no plan search, no Today. */
+  fitOnly?: boolean;
   /** Receives each earlier stage. Without it the run is one stage, still within the limit. */
   onStage?: (execution: RosterPlanningExecution) => void };
 export type RosterPlanningExecution = {
@@ -61,9 +63,9 @@ export async function executeRosterPlanning(snapshot: PlanningSnapshot, intent: 
   options: CurrentPlanningOptions = {}, candidateOptions: CandidatePlanOptions = {}, signal = new AbortController().signal,
   privatePort?: MessagePort, session?: CurrentPlanningReadSession, progress?: PlanningProgress): Promise<RosterPlanningExecution> {
   const run = (stage: PlanningStage, before?: RosterPlanningExecution) => withCurrentPlanningRead(snapshot, options, currentRsoUsePolicy().revision, signal,
-    planningRun(intent, options, candidateOptions, session, { stage, before, startedAt: progress?.startedAt }), privatePort, session);
+    planningRun(intent, options, candidateOptions, session, { stage, before, startedAt: progress?.startedAt, fitOnly: progress?.fitOnly }), privatePort, session);
   // Only a session keeps its read for a second pass.
-  if (!progress?.onStage || !session) return run("done");
+  if (!progress?.onStage || !session || progress.fitOnly) return run("done");
   const first = await run("first");
   // Evidence that lapsed was answered whole, without projections.
   if (first.readExpired) return first;
@@ -85,7 +87,7 @@ const leadsBy = (a: PlanningResult, b: PlanningResult) => {
 const nextTask = () => new Promise<void>(resolve => { setTimeout(resolve); });
 
 function planningRun(intent: PlanIntent, options: CurrentPlanningOptions, candidateOptions: CandidatePlanOptions, session: CurrentPlanningReadSession | undefined,
-  search: { stage: PlanningStage; before?: RosterPlanningExecution; startedAt?: number }) {
+  search: { stage: PlanningStage; before?: RosterPlanningExecution; startedAt?: number; fitOnly?: boolean }) {
   /** Search time left; Infinity when nobody is waiting on a limit. */
   const timeLeft = () => search.startedAt === undefined ? Infinity
     : Math.max(0, PLAN_SEARCH_LIMIT_MS - PLAN_SEARCH_DELIVERY_MS - (planningMonotonicNow() - search.startedAt));
@@ -122,7 +124,7 @@ function planningRun(intent: PlanIntent, options: CurrentPlanningOptions, candid
       // Data that arrives late still gets its first legal plan: that stage always has a moment, whatever the clock says.
       const left = stage === "first" ? Math.max(FIRST_ANSWER_MS, timeLeft()) : timeLeft();
       if (before && left < 1) { stopped = true; return before.result; }
-      const result = planRoster(current, intent, { firstAnswer: stage === "first", ...(left === Infinity ? {} : { timeBudgetMs: left * PLAN_SHARE }) });
+      const result = planRoster(current, intent, { firstAnswer: stage === "first" || search.fitOnly, ...(left === Infinity ? {} : { timeBudgetMs: left * PLAN_SHARE }) });
       if (!(result.streaming as StreamingPlanWithAlternatives | undefined)?.stopped) return result;
       stopped = true;
       // Cut short, the full comparison may not have got back to what the first stage already found.
@@ -130,7 +132,7 @@ function planningRun(intent: PlanIntent, options: CurrentPlanningOptions, candid
     };
     // Ranked with the full comparison, so it is ready before Best Fit and shares the no-move plan.
     const todayOf = (current: PlanningSnapshot, result: PlanningResult) => {
-      if (stage === "first") return undefined;
+      if (stage === "first" || search.fitOnly) return undefined;
       if (before?.today) return before.today;
       const left = timeLeft();
       if (left < 1) { stopped = true; return undefined; }

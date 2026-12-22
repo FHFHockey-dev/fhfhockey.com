@@ -2745,9 +2745,10 @@ test("plans tonight's goalie from Yahoo's Starting and Not Starting marks and sh
   expect(privateReads).toBe(1);
   await page.screenshot({ path: testInfo.outputPath("yahoo-goalie-marks-1440x900.png") });
   // The real planning Worker publishes its deadline against the host clock.
+  // That jump also crosses a day turn, which a page in view recomputes for by itself (TJ #343); this is about the lapse.
+  await page.evaluate(() => Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" }));
   await page.clock.setSystemTime(new Date());
   await page.clock.fastForward(125_000);
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(page.getByText(/Out of date\. Reload projections/).first()).toBeVisible();
   await expect(starter.getByLabel(/Expected fantasy points:/)).toContainText("5.0");
   expect(privateReads).toBe(1);

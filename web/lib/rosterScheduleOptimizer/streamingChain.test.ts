@@ -1202,11 +1202,3 @@ describe("the best pickup for the whole week, not for tonight (TJ #334)", () => 
     expect(tonight("b")).toEqual([0, 0]);
   });
 });
-/** NOT BUILT: the acceptance test for the Today view, which ranks tonight apart from the full week (TJ #334). It stays
- * pending until that slice exists. */
-describe("Today view (not built)", () => {
-  it.todo("ranks A first for tonight: +1 start and +5 projected points, over the same Hold");
-  it.todo("ranks B second for tonight as a supported 0 (no game tonight), not as unknown");
-  it.todo("ranks B first for the full week beside it: +3 starts and +12 projected points; A is +1 and +5");
-  it.todo("labels which list is tonight and which is the full week, and neither changes the chosen plan");
-});

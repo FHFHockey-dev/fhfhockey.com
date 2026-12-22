@@ -127,7 +127,7 @@ export function useRosterPlanning(snapshot: PlanningSnapshot | null, intent: Pla
   }
   const retainedDisplaySnapshot = retainedPool.current?.publication.displaySnapshot ?? null;
   const staleResult = expired && expiredRead(publication) && !displayed?.readExpired ? displayed : undefined;
-  return { result: execution?.result ?? null, metrics: execution?.metrics, healthyReserves: execution?.healthyReserves ?? [],
+  return { result: execution?.result ?? null, metrics: execution?.metrics, today: execution?.today, healthyReserves: execution?.healthyReserves ?? [],
     displaySnapshot: execution?.displaySnapshot ?? null, data: execution?.data ?? null,
     retainedDisplaySnapshot,
     /** How far the search behind the plan on screen has got, and any better plan it found (TJ #322); null while loading. */
@@ -139,7 +139,7 @@ export function useRosterPlanning(snapshot: PlanningSnapshot | null, intent: Pla
     // Keep the same range and intent visible after expiry. Consumers must use the live fields for decisions.
     expired: expired ? { boundary: (expiredRead(publication) ? publication : priorRead)?.boundary ?? null, result: staleResult?.result ?? null,
       displaySnapshot: retainedDisplaySnapshot ?? displayed?.displaySnapshot ?? null,
-      metrics: staleResult?.metrics, healthyReserves: staleResult?.healthyReserves ?? [] } : null,
+      metrics: staleResult?.metrics, today: staleResult?.today, healthyReserves: staleResult?.healthyReserves ?? [] } : null,
     isExpired,
     /** Checks an edited plan against the inputs of the plan on screen (TJ #308); absent once those are superseded or expired. */
     checkPlan: expired ? undefined : current?.check,

@@ -1,12 +1,18 @@
 import type { PlanIntent, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import { useRosterPlanning, type RosterPlanningOptions } from "./useRosterPlanning";
 
-/** Same current-read generation as the plan; new requested candidates are a new
- * bounded calculation and never reuse a saved forecast graph. */
+/** Best Fit and Today beside the page's own plan: the same current-read generation and the same calculation. Players the
+ * manager asked to compare are a second, bounded one that repeats neither the plan search nor Today. */
 export function useCandidateMetrics(snapshot: PlanningSnapshot | null, intent: PlanIntent, requestedPlayerIds: string[] = [],
   options: RosterPlanningOptions = {}) {
-  const { result, metrics, error, loading, retained, expired, isExpired, metricsPending } = useRosterPlanning(snapshot, intent, options, requestedPlayerIds);
-  return { metrics: metrics ?? expired?.metrics, weekPlan: result?.streaming?.chains[0]?.steps, error: error ?? undefined,
+  const page = useRosterPlanning(snapshot, intent, options);
+  const asked = requestedPlayerIds.length > 0, extra = useRosterPlanning(asked ? snapshot : null, intent, options, requestedPlayerIds);
+  const { metrics, error, loading, retained, expired, isExpired, metricsPending } = asked ? extra : page, plan = page.result?.streaming?.chains[0];
+  return { metrics: metrics ?? expired?.metrics, weekPlan: plan?.steps, weekGain: plan && { games: plan.netGames, points: plan.netPoints }, error: error ?? undefined,
+    /** Undefined until ranked, or when the search ran out of time first. */
+    today: page.today ?? page.expired?.today, todayLoading: page.loading || !page.today && page.metricsPending && !page.expired,
     // The plan can arrive before the free agents have been compared.
-    loading: loading || metricsPending && !expired, retained, expired: Boolean(expired), isExpired };
+    loading: loading || metricsPending && !expired,
+    /** The 15-second stop came before any swap was compared. */
+    notCompared: !metrics && !expired && page.search?.state === "stopped" && Boolean(page.result), retained, expired: Boolean(expired), isExpired };
 }

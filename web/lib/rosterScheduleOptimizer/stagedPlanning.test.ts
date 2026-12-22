@@ -66,6 +66,14 @@ it("never says no plan helps before the full comparison", async () => {
   expect(said(done)).toContain("No streaming chain adds");
 });
 
+it("compares asked-for players without repeating the plan search or Today", async () => {
+  const input = setup(), stages: string[] = [], pending = executeRosterPlanning(input.snapshot, input.intent, {}, { requestedPlayerIds: ["4"] }, new AbortController().signal, undefined, createCurrentPlanningReadSession(), { startedAt: planningMonotonicNow(), fitOnly: true, onStage: stage => { stages.push(stage.stage); } });
+  await vi.advanceTimersByTimeAsync(50);
+  const only = await pending, whole = await executeRosterPlanning(input.snapshot, input.intent, {}, { requestedPlayerIds: ["4"] });
+  expect([stages, only.stage, only.today, only.result.search.maxDepthReached]).toEqual([[], "done", undefined, 0]);
+  expect(only.metrics).toEqual(whole.metrics);
+});
+
 it("stops between stages when the request is superseded", async () => {
   const controller = new AbortController(), stages: string[] = [];
   await expect(run(setup(), planningMonotonicNow(), stage => { stages.push(stage.stage); controller.abort(); }, controller)).rejects.toMatchObject({ name: "AbortError" });

@@ -146,11 +146,12 @@ describe("the chosen plan's drop is the selected drop", () => {
     mount(CLASH, { steps: [{ id: "selected-1", type: "add", playerId: "3", at, effectiveAt: at, conditional: true, dependsOn: [] }] });
     await plans("DROP Early Star"); expect(shown()).toEqual(["Suggested drop Early Star", ["Early Star"], "Early Star"]);
   });
-  it("keeps the name while the plan is out of date, through Recalculate, and after a reload", async () => {
+  it("keeps the name through the day turn's own recompute, and after a reload", async () => {
     mount(CLASH); await plans("DROP Early Star"); option(/drop Weak Holder/); await use(); await settle();
-    vi.setSystemTime(new Date("2026-10-20T07:00:01Z")); act(() => { document.dispatchEvent(new Event("visibilitychange")); });
-    const again = await screen.findByRole("button", { name: "Recalculate" }); expect(shown()).toEqual(names("Weak Holder"));
-    fireEvent.click(again); await waitFor(() => expect(screen.queryByRole("button", { name: "Recalculate" })).toBeNull()); await settle();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    vi.setSystemTime(new Date("2026-10-20T07:01:06Z")); act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(shown()).toEqual(names("Weak Holder"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Recalculate" })).toBeNull()); await settle();
     expect(shown()).toEqual(names("Weak Holder"));
     cleanup(); render(<RosterScheduleOptimizer />); await waitFor(() => expect(shown()).toEqual(names("Weak Holder")), { timeout: 5000 });
   });

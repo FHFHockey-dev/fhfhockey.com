@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultWorkspace, writeWorkspace } from "lib/rosterScheduleOptimizer/workspace";
 import type { PlanningData, PlanningPlayer, StatLine } from "lib/rosterScheduleOptimizer/planningTypes";
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
@@ -14,7 +14,9 @@ vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async original =
 
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
-const now = "2026-10-22T12:00:00.000Z";
+const DAY_BEFORE = "2026-10-22T12:00:00.000Z", GAME_DAY = "2026-10-23T12:00:00.000Z";
+let now = DAY_BEFORE;
+beforeEach(() => { now = DAY_BEFORE; });
 type Scenario = { weights?: Record<string, number>; goalie?: boolean; stats: StatLine; conditional?: StatLine; probability?: number | null; native?: boolean; reserve?: boolean; benchStats?: StatLine; freeAgents?: boolean; pickup?: "open spot" | "full roster"; ownership?: number; ownershipEvidence?: PlanningPlayer["ownershipEvidence"] };
 async function mount(scenario: Scenario) {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(now)); vi.stubGlobal("Worker", undefined);
@@ -291,17 +293,17 @@ describe("RSO Best Fit player details", () => {
   });
 
   it("marks a plan left open past a lock out of date, keeps it readable, and recalculates only when asked (TJ #309)", async () => {
-    // The plan was made the day before, so 3:00 a.m. ends it before that evening's puck drop does.
+    now = GAME_DAY; // Made that morning, so the evening's puck drop ends it before 3:00 a.m. does.
     const { fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 0 }, freeAgents: true });
     const reads = () => fetcher.mock.calls.filter(([url]) => url.includes("/data?")).length;
     const before = reads();
     vi.stubGlobal("CSS", { escape: (value: string) => value }); // jsdom has none; closing the details panel uses it to return focus
     const scenario = JSON.stringify(savedIntent());
-    vi.setSystemTime(new Date("2026-10-24T00:05:00.000Z")); // past the fixture game's puck drop and its forecasts' expiry
+    vi.setSystemTime(new Date("2026-10-23T20:05:00.000Z")); // five minutes after puck drop
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     document.dispatchEvent(new Event("visibilitychange"));
     const reload = await screen.findByRole("button", { name: "Recalculate" });
-    expect(reload.closest("[role=status]")?.textContent).toMatch(/^Out of date: a new day started at 3:00 a\.m\. ET.* Recalculate before using this plan\./);
+    expect(reload.closest("[role=status]")?.textContent).toMatch(/^Out of date: games or lineups have locked since this plan was made\. Recalculate before using it\./);
     const browser = screen.getByRole("region", { name: "Candidate browser" });
     const link = within(await within(browser).findByRole("article", { name: "Free agent 24 compared acquisition" })).getByRole("button", { name: /^Free agent 24, MIN/ });
     link.focus(); fireEvent.click(link);
@@ -319,6 +321,7 @@ describe("RSO Best Fit player details", () => {
   });
 
   it("keeps the manager's chosen move on screen past a lock, offers one way to recalculate, and never replaces the choice (TJ #309)", async () => {
+    now = GAME_DAY;
     const { fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 0 }, freeAgents: true });
     vi.stubGlobal("CSS", { escape: (value: string) => value });
     const browser = screen.getByRole("region", { name: "Candidate browser" });
@@ -339,6 +342,66 @@ describe("RSO Best Fit player details", () => {
     await waitFor(() => expect(reads()).toBe(before + 1));
     await waitFor(() => expect(savedIntent().steps, "recalculating keeps the choice").toEqual(chosen));
     expect(listed()).toBeGreaterThan(0);
+  });
+
+  it("recomputes once by itself at the day turn when the page is in view, and keeps the manager's chosen move (TJ #343)", async () => {
+    // Made the day before, so 3:00 a.m. New York ends it. This page's own wait is 5 + 30 seconds.
+    vi.spyOn(Math, "random").mockReturnValue(.5);
+    const { fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 0 }, freeAgents: true }), browser = screen.getByRole("region", { name: "Candidate browser" });
+    fireEvent.click((await within(browser).findAllByRole("button", { name: "Select add" }))[0]);
+    await waitFor(() => expect(savedIntent().steps).toHaveLength(1));
+    const chosen = savedIntent().steps, name = `Free agent ${Number(chosen[0].playerId) - 100}`, listed = () => screen.queryAllByText(new RegExp(`^ADD ${name}$`)).length;
+    await waitFor(() => expect(listed()).toBeGreaterThan(0));
+    const reads = () => fetcher.mock.calls.filter(([url]) => url.includes("/data?")).length, before = reads(), view = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    vi.setSystemTime(new Date("2026-10-23T07:00:06.000Z"));
+    // Out of view it reads nothing until someone looks.
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(reads()).toBe(before);
+    view.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await screen.findByRole("button", { name: "Recalculate" });
+    expect(reads(), "waits its own delay after 3:00").toBe(before);
+    vi.setSystemTime(new Date("2026-10-23T07:00:36.000Z"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Recalculate" })).toBeNull());
+    for (let look = 0; look < 3; look++) document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(listed()).toBeGreaterThan(0));
+    expect([reads(), savedIntent().steps]).toEqual([before + 1, chosen]);
+  });
+
+  it("keeps saying Out of date when the day turn's reload fails, refuses the old plan, and doesn't retry by itself (TJ #343)", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const { fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 0 }, freeAgents: true }), reads = () => fetcher.mock.calls.filter(([url]) => url.includes("/data?")).length, before = reads();
+    const answer = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (url, init) => url.includes("/data?") ? { ok: false, json: async () => ({ success: false, error: "offline" }) } as Response : answer(url, init));
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    vi.setSystemTime(new Date("2026-10-23T07:00:06.000Z")); document.dispatchEvent(new Event("visibilitychange"));
+    expect((await screen.findAllByText(/^Out of date: a new day started at 3:00 a\.m\. ET.* and the update didn't load\./))[0].textContent).toContain("Recalculate before using this plan.");
+    expect(reads()).toBe(before + 1);
+    for (let look = 0; look < 3; look++) document.dispatchEvent(new Event("visibilitychange"));
+    for (const use of within(screen.getByRole("region", { name: "Candidate browser" })).queryAllByRole("button", { name: /^Use this swap/ })) expect((use as HTMLButtonElement).disabled).toBe(true);
+    expect(reads()).toBe(before + 1);
+    fetcher.mockImplementation(answer);
+    fireEvent.click(screen.getByRole("button", { name: "Recalculate" }));
+    await waitFor(() => expect(screen.queryAllByText(/^Out of date/)).toEqual([]));
+  });
+
+  it("reads again at Monday's turn but never moves the week or the chosen move by itself (TJ #340, #343)", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const { fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 0 }, freeAgents: true }), browser = screen.getByRole("region", { name: "Candidate browser" });
+    fireEvent.click((await within(browser).findAllByRole("button", { name: "Select add" }))[0]);
+    await waitFor(() => expect(savedIntent().steps).toHaveLength(1));
+    const reads = () => fetcher.mock.calls.filter(([url]) => url.includes("/data?")), before = reads().length, chosen = savedIntent().steps, dates = (url: string) => { const query = new URL(url, "http://local").searchParams; return [query.get("startDate"), query.get("endDate")]; }, week = dates(reads()[0][0]);
+    expect(week.every(Boolean)).toBe(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    vi.setSystemTime(new Date("2026-10-26T07:00:06.000Z")); document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(reads()).toHaveLength(before + 1));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(reads()).toHaveLength(before + 1);
+    expect(dates(reads().at(-1)![0])).toEqual(week);
+    expect(savedIntent().steps).toEqual(chosen);
   });
 
   it("words an inferred opponent need as a neutral note", () => {
