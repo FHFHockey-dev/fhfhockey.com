@@ -297,6 +297,37 @@ describe("RSO daily beta: connected Yahoo acceptance packet", () => {
       expect(snapshot.lockedAssignments).toEqual([{ date: TODAY, playerId: "c1", slotId: "C#1" }]);
     });
 
+    it("at 12:30 a.m. ET, last night's players stay locked from the Yahoo read through to a legal plan, and a move waits for 3:00 a.m. (A04)", async () => {
+      const now = new Date("2026-10-20T04:30:00Z"), tuesday = "2026-10-20", turn = "2026-10-20T07:00:00.000Z";
+      world.responseDate = now.toISOString();
+      // Yahoo still calls every player editable: only his own puck drop, 7 p.m. ET Monday, locks him.
+      const data = await mocks.planningData();
+      mocks.planningData.mockResolvedValue({ ...data, games: [...games().map(game => ({ ...game, status: "final" as const })),
+        ...games().map(game => ({ ...game, id: `${game.teamAbbreviation}-${tuesday}`, date: tuesday, startsAt: `${tuesday}T23:00:00Z` }))] });
+      const { snapshot } = await loadYahooPlanningSnapshot({ db: database(), userId: world.userId, teamId: "team-a", startDate: TODAY, endDate: world.endDate, now });
+      const locks = [["c1", "C#1"], ["lw1", null], ["d1", "D#1"], ["g1", "G#1"], ["g2", "G#2"]].map(([playerId, slotId]) => ({ date: TODAY, playerId, slotId }));
+      expect([...snapshot.lockedAssignments].sort((a, b) => a.playerId.localeCompare(b.playerId))).toEqual([...locks].sort((a, b) => a.playerId!.localeCompare(b.playerId!)));
+      const planned = withTiming(snapshot), hold = evaluatePlan(planned, intent(), "agp", []);
+      expect(hold.legal).toBe(true);
+      expect(hold.assignments.filter(row => row.date === TODAY).map(row => `${row.playerId}@${row.slotId}${row.locked ? ":locked" : ""}`).sort())
+        .toEqual(["c1@C#1:locked", "d1@D#1:locked", "g1@G#1:locked", "g2@G#2:locked"]);
+      const swap = (at: string) => evaluatePlan(planned, intent(), "agp", [add("x", "fa1", at, { dropPlayerId: "c1", conditional: true })]);
+      for (const early of [now.toISOString(), "2026-10-20T06:59:59.000Z"]) expect(swap(early).legal, early).toBe(false);
+      const legal = swap(turn);
+      expect(legal).toMatchObject({ legal: true, budgetVerified: true });
+      expect(legal.assignments.filter(row => row.date === tuesday).map(row => row.playerId)).toEqual(expect.arrayContaining(["fa1"]));
+      expect(legal.assignments.some(row => row.date === tuesday && row.playerId === "c1")).toBe(false);
+      // What RSO suggests by itself obeys the same line.
+      const result = planRoster(planned, intent()), suggested = [...result.alternatives, ...(result.streaming?.chains ?? []).map(chain => chain.evaluation)].filter(plan => plan.steps.length);
+      expect(result.baseline.legal).toBe(true);
+      expect(suggested.length).toBeGreaterThan(0);
+      for (const plan of suggested) {
+        expect(plan.legal).toBe(true);
+        for (const step of plan.steps.filter(step => step.dropPlayerId && locks.some(lock => lock.playerId === step.dropPlayerId)))
+          expect(Date.parse(step.effectiveAt), step.id).toBeGreaterThanOrEqual(Date.parse(turn));
+      }
+    });
+
     it("stale roster reads keep eligibility, drop permission and goalie marks unverified", async () => {
       world.ageSeconds = 61;
       const { snapshot, capabilities } = await load();
