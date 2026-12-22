@@ -4,6 +4,7 @@ import { formatExecutionDuration, isNearRepositoryLimit } from "lib/cron/reportM
 import { formatReportTime } from "lib/cron/reportSource";
 import type { GoalieFreshness } from "lib/nst/goalieFreshness";
 import type { CatchupDay } from "lib/cron/rollingCatchupReport";
+import { allVercelRunsSilent, type VercelRunEvidence, type VercelRunState } from "lib/cron/vercelRunEvidence";
 import type { PollerHealth } from "lib/cron/xPollerHealth";
 import type { TweetBacklog } from "lib/cron/tweetReviewBacklog";
 import type { ForgeServingHealth } from "lib/cron/forgeServingHealth";
@@ -50,7 +51,7 @@ interface CronAuditEmailProps {
   forgeServing?: ForgeServingHealth;
   rollingCatchup?: CatchupDay[];
   audits: AuditEntry[];
-  configuredVercelSchedules?: Array<{ route: string; schedule: string; activation: "unverified"; receiptCount?: number; latestReceiptStatus?: string; latestReceiptAt?: string | null }>;
+  configuredVercelSchedules?: Array<{ route: string; schedule: string; activation: "unverified"; evidence?: VercelRunEvidence; receiptCount?: number; latestReceiptStatus?: string; latestReceiptAt?: string | null }>;
   edgeFunctionDispatches?: Array<{ jobName: string; route: string | null; queued: number; failed: number; latestAt: string | null }>;
   sinceDate: string;
   untilDate?: string;
@@ -105,6 +106,8 @@ const details = (row: AuditEntry) => Array.from(new Set([
   row.reason && !row.reason.includes("Telemetry source unavailable") ? row.reason : null,
   ...(row.missingObservationWarnings ?? []).filter((warning) => !warning.includes("Telemetry source unavailable") && !warning.includes("timing metadata") && !warning.includes("Operation was skipped")),
 ].filter((value): value is string => Boolean(value))));
+const VERCEL_STATE: Record<VercelRunState, string> = { ran: "ran", skipped: "skipped on purpose", disabled: "switched off",
+  not_due: "not due yet", no_evidence: "NO EVIDENCE", not_checked: "could not check" };
 const LABEL_ORDER = ["MISSING", "PARTIAL", "NEAR LIMIT", "NEAR BUDGET", "CONTINUED / IN PROGRESS", "SKIPPED", "UNKNOWN", "DISABLED"];
 
 type FailureGroup = { jobName: string; rows: AuditEntry[]; latest: AuditEntry; lastSuccess: string | null; recovered: boolean };
@@ -179,6 +182,7 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
     return byCause;
   }, new Map<string, { label: string; cause: string; jobs: string[] }>()).values())
     .sort((a, b) => LABEL_ORDER.indexOf(a.label) - LABEL_ORDER.indexOf(b.label));
+  const silentVercelRuns = configuredVercelSchedules.filter((entry) => entry.evidence?.state === "no_evidence");
   const healthyCount = audits.filter((row) => row.status !== "failure" && label(row) === "OK").length;
 
   const renderFailure = (group: FailureGroup) => {
@@ -290,10 +294,16 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
       </div>)}
     </> : null}
 
+    {silentVercelRuns.length > 0 ? <div style={{ fontSize: 13, margin: "16px 0", padding: "10px 14px", borderLeft: `4px solid ${amber}`, borderRadius: "4px 6px 6px 4px", backgroundColor: "#FFF5DE", overflowWrap: "anywhere" }}>
+      <strong style={{ color: amber }}>NO EVIDENCE</strong> that {silentVercelRuns.length === 1 ? "a due Vercel job" : `${silentVercelRuns.length} due Vercel jobs`} ran. This is a warning, not a failure: the job may have run without leaving a receipt.
+      {allVercelRunsSilent(configuredVercelSchedules.flatMap((entry) => entry.evidence ?? []))
+        ? <div style={{ marginTop: 4 }}>No due Vercel job left a receipt. Check whether cron jobs are switched off for the whole project in Vercel.</div>
+        : silentVercelRuns.map((entry) => <div key={`${entry.route}|${entry.schedule}`} style={{ marginTop: 4 }}>{entry.route} · due {reportLocal(entry.evidence!.lastDueAt!)}{entry.evidence!.dueRuns > 1 ? ` · ${entry.evidence!.recordedRuns.toLocaleString("en-US")} of ${entry.evidence!.dueRuns.toLocaleString("en-US")} runs recorded in 24 h` : ""}</div>)}
+    </div> : null}
     {configuredVercelSchedules.length > 0 ? <div style={{ ...muted, marginTop: 18 }}>
       <strong>{configuredVercelSchedules.length} configured Vercel schedules; activation unverified.</strong>
-      <div>These callers are outside the pg_cron job denominator. Audit observations may appear above; configuration alone does not prove a scheduled run.</div>
-      {configuredVercelSchedules.map((entry) => <div key={`${entry.route}|${entry.schedule}`} style={{ overflowWrap: "anywhere" }}>{entry.route} · {entry.schedule} UTC · {entry.receiptCount ?? 0} matching receipts; {entry.latestReceiptStatus ?? "unknown"} observed, scheduled execution unverified</div>)}
+      <div>These callers are outside the pg_cron job denominator. A receipt near the due time shows a run was recorded, not that Vercel started it.</div>
+      {configuredVercelSchedules.map((entry) => <div key={`${entry.route}|${entry.schedule}`} style={{ overflowWrap: "anywhere" }}>{entry.route} · {entry.schedule} UTC · {entry.evidence ? `${VERCEL_STATE[entry.evidence.state]}${entry.evidence.reason ? ` (${entry.evidence.reason})` : ""} · ` : ""}{entry.receiptCount ?? 0} matching receipts; {entry.latestReceiptStatus ?? "unknown"} observed, scheduled execution unverified</div>)}
     </div> : null}
     {edgeFunctionDispatches.length > 0 ? <div style={{ ...muted, marginTop: 18 }}>
       <strong>Supabase Edge Functions queued by pg_cron</strong>

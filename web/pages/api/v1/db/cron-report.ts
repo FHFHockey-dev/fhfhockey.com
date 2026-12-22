@@ -6,6 +6,7 @@ import vercelConfiguration from "../../../../vercel.json";
 import { CronAuditEmail } from "components/CronReportEmail/CronAuditEmail";
 import { readGoalieFreshness } from "lib/nst/goalieFreshness.server";
 import { assessCatchupDays, isRollingCatchup } from "lib/cron/rollingCatchupReport";
+import { vercelRunEvidence } from "lib/cron/vercelRunEvidence";
 import { readPollerHealth } from "lib/cron/xPollerHealth.server";
 import { readTweetBacklog } from "lib/cron/tweetReviewBacklog.server";
 import { readForgeServingHealth } from "lib/cron/forgeServingHealth.server";
@@ -1488,6 +1489,12 @@ function recurringSlotMatches(job: ScheduledCronJob, slot: number): boolean {
     cronTimeFieldMatches(month, date.getUTCMonth() + 1) && calendarMatches;
 }
 
+/** The function limit vercel.json sets for a Pages API route. */
+function vercelMaxDurationMs(routePath: string): number {
+  const limits: Record<string, { maxDuration: number }> = vercelConfiguration.functions;
+  return (limits[`pages${routePath}.ts`] ?? limits["pages/api/**/*.ts"]!).maxDuration * 1000;
+}
+
 function latestRequiredRecurringSlot(job: ScheduledCronJob, since: Date, until: Date): string | null {
   // Slots have five minutes for route completion/audit insertion before they
   // become required observations. Historical successes cannot fill later slots.
@@ -2029,7 +2036,14 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
       canonicalRoute(row.parsed.route) === route && row.parsed.method === "GET")
       .sort((left, right) => Date.parse(right.time) - Date.parse(left.time));
     const latest = observations[0];
-    return [`${route}::${schedule}`, { route, schedule, activation: "unverified" as const,
+    const routePath = route.split("?")[0]!;
+    const evidence = vercelRunEvidence({ routePath, schedule, maxDurationMs: vercelMaxDurationMs(routePath),
+      since: sinceDate, now, receiptsComplete: auditSource.complete,
+      isSlot: (cronExpression, slot) => recurringSlotMatches({ cronExpression } as ScheduledCronJob, slot),
+      receipts: observations.map((row) => ({ startedAt: row.parsed.timing?.startedAt ?? row.time,
+        response: row.parsed.response && typeof row.parsed.response === "object" && !Array.isArray(row.parsed.response)
+          ? row.parsed.response as Record<string, unknown> : row.parsed.responseOutcome })) });
+    return [`${route}::${schedule}`, { route, schedule, activation: "unverified" as const, evidence,
       receiptCount: observations.length, latestReceiptStatus: latest ? classifyAuditStatus(latest) : "unknown",
       latestReceiptAt: latest?.time ?? null, invocationSource: "manual-or-scheduled-unverified" }];
   })).values());

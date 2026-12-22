@@ -387,6 +387,50 @@ SELECT cron.schedule('daily','0 8 * * *',$$SELECT 1;$$);`);
     expect(new Set(entries.map((entry: any) => `${entry.route}::${entry.schedule}`)).size).toBe(entries.length);
   });
 
+  describe("evidence that each due Vercel job ran", () => {
+    const row = (url: string, run_time: string, response: object = { success: true }, status = "success") => ({
+      job_name: url.split("?")[0], run_time, status, details: { method: "GET", url, statusCode: 200, response } });
+    async function report(data: object[], complete = true) {
+      vi.setSystemTime(new Date("2026-12-22T13:00:48.000Z"));
+      cronJobReportSelectMock.mockResolvedValue({ data: [], error: null });
+      cronJobAuditSelectMock.mockResolvedValue(complete ? { data, error: null } : { data: null, error: { message: "timeout" } });
+      const { CronAuditEmail } = await vi.importActual<typeof import("components/CronReportEmail/CronAuditEmail")>("components/CronReportEmail/CronAuditEmail");
+      cronAuditEmailMock.mockImplementationOnce((props: any) => createElement(CronAuditEmail, props));
+      const res = createMockRes();
+      await handler({ method: "GET" } as any, res);
+      const text = new DOMParser().parseFromString(renderToStaticMarkup(resendSendMock.mock.calls.at(-1)![0].react), "text/html").body.textContent!;
+      const find = (route: string) => res.body.scheduleInventory.configuredVercelSchedules.find((entry: any) => entry.route.startsWith(route));
+      return { text, find, body: res.body, subject: resendSendMock.mock.calls.at(-1)![0].subject };
+    }
+
+    it("warns about a silent job, names its due time, and counts no failure", async () => {
+      const { text, find, body } = await report([row("/api/v1/db/forge-served-forecast-settle", "2026-12-22T11:00:09.000Z"),
+        row("/api/v1/db/update-drafted-prospects?scheduled=true", "2026-12-22T12:17:03.000Z", { success: true, skipped: true, reason: "Prospect writes are disabled." }),
+        row("/api/v1/db/replay-player-aliases", "2026-12-22T12:50:02.000Z", { skipped: true, reason: "nothing_waiting" })]);
+      expect(find("/api/v1/db/forge-served-forecast-settle").evidence).toMatchObject({ state: "ran", dueRuns: 1, recordedRuns: 1 });
+      expect(find("/api/v1/db/update-drafted-prospects").evidence.state).toBe("disabled");
+      expect(find("/api/v1/db/replay-player-aliases").evidence.state).toBe("skipped");
+      expect(find("/api/v1/db/cron-report").evidence.state).toBe("not_due");
+      expect(find("/api/v1/db/forge-served-forecast-snapshot").evidence).toMatchObject({ state: "no_evidence", lastDueAt: "2026-12-22T12:40:00.000Z" });
+      expect(text).toContain("NO EVIDENCE");
+      expect(text).toContain("/api/v1/db/forge-served-forecast-snapshot · due 12/22/2026, 7:40:00 AM EST");
+      expect(text).toContain("This is a warning, not a failure");
+      // The one missing job is the fixture's own pg_cron entry; silent Vercel jobs add nothing to any count.
+      expect(body.counts).toMatchObject({ scheduledJobs: 1, auditFailures: 0, jobsFailingLast: 0, jobsMissingLast: 1 });
+    });
+
+    it("points at Vercel's own switch when every due job is silent", async () => {
+      const { text } = await report([]);
+      expect(text).toContain("No due Vercel job left a receipt. Check whether cron jobs are switched off for the whole project in Vercel.");
+    });
+
+    it("says it could not check when the receipts could not be read", async () => {
+      const { text, find } = await report([], false);
+      expect(find("/api/v1/db/forge-served-forecast-snapshot").evidence.state).toBe("not_checked");
+      expect(text).not.toContain("NO EVIDENCE");
+    });
+  });
+
   it("keeps disabled and suspended configured callers unknown rather than asserting output", async () => {
     cronJobAuditSelectMock.mockResolvedValue({ data: [{ job_name: "/api/internal/yahoo-live-draft",
       run_time: "2026-03-20T12:00:00.000Z", status: "success", details: { method: "GET", url: "/api/internal/yahoo-live-draft",
