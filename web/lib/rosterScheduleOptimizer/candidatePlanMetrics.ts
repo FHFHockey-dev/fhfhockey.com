@@ -1,6 +1,6 @@
 import { contributionLedger } from "./contributionLedger";
 import { normalizeEligibility } from "./eligibility";
-import { candidateAcquisitionSteps, candidateHorizonPoints, evaluatePlan, hasKnownPointsComparison, playerValueKnown, unprojectedStats, scheduleAdmissionProblem, swapCategoryBreakdown, type CategorySwapRow } from "./planning";
+import { candidateAcquisitionSteps, candidateHorizonPoints, dropAllowed, evaluatePlan, hasKnownPointsComparison, unprojectedStats, scheduleAdmissionProblem, swapCategoryBreakdown, type CategorySwapRow } from "./planning";
 import { againstHold, comparablePointsDelta, unknownStartChanges, type LineupGoal } from "./pointsComparison";
 import { dropContribution, droppedOwnership, knownDropOrder, providerListsOut } from "./retention";
 import { expandActiveSlots } from "./slots";
@@ -189,7 +189,7 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
   // The shared retention order (lineupGaps and the planner use the same one).
   const playersById = new Map(snapshot.players.map(player => [player.id, player]));
   // The shared evidence gate: a player whose value is unknown is never an automatic drop (decisions 3, 47).
-  const dropOrder = knownDropOrder([...baselineLedger.keys()].flatMap(id => playersById.get(id) ?? []).filter(player => playerValueKnown(baseline, player.id)),
+  const dropOrder = knownDropOrder([...baselineLedger.keys()].flatMap(id => playersById.get(id) ?? []).filter(player => dropAllowed(baseline, player, intent, baseline.objective)),
     player => dropContribution(snapshot.rules.scoring.mode, baselineLedger.get(player.id)),
     // Legal no-move starts counted so far: known even when the schedule window is still partial.
     player => baselineLedger.get(player.id)?.knownActiveGames ?? null);

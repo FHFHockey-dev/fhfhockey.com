@@ -10,7 +10,7 @@ import { lineupLockProblem } from "./lineupLocks";
 import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, type BenchEvaluationBudget } from "./benchDecisions";
 import { againstHold, comparablePointsDelta, ratioCategoriesWorse } from "./pointsComparison";
-import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds } from "./retention";
+import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds, userMarkedDrop } from "./retention";
 import { buildStreamingChains, chainFromPlan, type StreamingPlanWithAlternatives } from "./streamingChain";
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
 import type { ContributionPlanningSnapshot, ForecastExclusionReason, ForecastOpportunityExclusion, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningGame, PlanningObjective, PlanningPlayer, PlanningResult, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
@@ -324,6 +324,11 @@ export function incompleteLegalityInputs(snapshot: PlanningSnapshot, evaluation:
  * drop, never ranked by games instead. A player with no game left in the range is known (0 in range). */
 export function playerValueKnown(evaluation: Pick<PlanEvaluation, "valueUnknownPlayerIds">, playerId: string): boolean {
   return !!evaluation.valueUnknownPlayerIds && !evaluation.valueUnknownPlayerIds.includes(playerId);
+}
+/** Who a search may drop. RSO never picks a player whose value is unknown; under Most starts, one whose Drop box the manager
+ * ticked is the manager's own pick, and his points stay unknown (TJ #331). */
+export function dropAllowed(evaluation: Pick<PlanEvaluation, "valueUnknownPlayerIds">, player: PlanningPlayer, intent: Pick<PlanIntent, "protectedPlayerIds">, objective: PlanningObjective): boolean {
+  return playerValueKnown(evaluation, player.id) || objective === "agp" && !!evaluation.valueUnknownPlayerIds && userMarkedDrop(player, intent);
 }
 /** Supported remaining points on a player's selected assignments, excluding banked results. Per player (the evidence
  * gate above), not a global null: another player's unknown game leaves this player's own known points known. */
@@ -1686,7 +1691,7 @@ export function noMoveDropOrder(snapshot: PlanningSnapshot, intent: PlanIntent):
   const outcome = evaluatePlan(snapshot, intent, "outcome", [], false), agp = evaluatePlan(snapshot, intent, "agp", [], false);
   // The evidence gate: an unknown player is in no tier (never ranked by games instead), so never an automatic drop.
   return knownDropOrder(snapshot.roster.flatMap(entry => snapshot.players.find(player => player.id === entry.playerId) ?? [])
-    .filter(player => playerValueKnown(outcome, player.id)),
+    .filter(player => dropAllowed(outcome, player, intent, intent.objective === "agp" ? "agp" : "outcome")),
     player => snapshot.rules.scoring.mode === "points" ? playerAssignedPoints(snapshot, outcome, player.id) : null,
     player => agp.assignments.filter(row => row.playerId === player.id).length);
 }
@@ -1754,7 +1759,7 @@ export function planRoster(snapshot: PlanningSnapshot, intent: PlanIntent, optio
   // neither is never proposed; the DROP chip itself stays points-only.
   // The evidence gate (decisions 3, 47): a player whose value is unknown is in no tier, so never an automatic drop.
   const dropOrder = knownDropOrder(snapshot.roster.flatMap(entry => snapshot.players.find(player => player.id === entry.playerId) ?? [])
-    .filter(player => playerValueKnown(noMoveOutcome, player.id)),
+    .filter(player => dropAllowed(noMoveOutcome, player, intent, objective)),
     player => snapshot.rules.scoring.mode === "points" ? playerAssignedPoints(snapshot, noMoveOutcome, player.id) : null,
     // No-move starts counted so far, a known lower bound even while the lineup is not yet legal.
     player => noMoveAgp.assignments.filter(row => row.playerId === player.id).length);

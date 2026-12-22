@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as rsoPolicy from "../player-forecasts/rsoUsePolicy";
 import { fixtureRsoBound, fixtureRsoPolicy } from "../player-forecasts/rsoUsePolicy.fixtures";
 import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
-import { evaluatePlan } from "./planning";
+import { candidatePlanMetrics } from "./candidatePlanMetrics";
+import { evaluatePlan, planRoster } from "./planning";
 import { comparablePointsDelta, unknownStartChanges } from "./pointsComparison";
+import { DROP_MARKS } from "./retention";
 import { expandActiveSlots } from "./slots";
 import type { GameForecast, PlanIntent, PlanningPlayer, PlanningSnapshot } from "./planningTypes";
 
@@ -162,5 +164,27 @@ describe("weekly lineups", () => {
     expect(ids).toEqual(["b", "z"]);
     expect(plan.activeGames).toBe(4);
     expect(plan.projectedValue).toBeNull();
+  });
+});
+
+describe("dropping a player without a projection (Chef's decision under TJ #331)", () => {
+  const league = () => {
+    const data = roster([{ id: "keep", value: 5 }, { id: "blank", value: null, at: ["D"] }, { id: "free", value: null, at: ["D"] }], { slots: { C: 1, D: 1 }, days: 3 });
+    data.players[2].availability = "free_agent"; data.roster = data.roster.slice(0, 2);
+    data.games = data.games.filter(game => game.teamAbbreviation !== "T1" || game.id.endsWith("-0"));
+    data.rules.periods = [{ id: "w", start: "2026-10-05T07:00:00Z", end: "2026-10-12T07:00:00Z", remaining: 2, source: "manager" }];
+    return data;
+  };
+  const ticked = { ...intent, objective: "agp" as const, protectedPlayerIds: [DROP_MARKS, "keep"] };
+  it("offers him under Most starts once the manager ticks his Drop box, in Best Fit and the plan", () => {
+    const data = league(), plan = candidatePlanMetrics(data, ticked).candidates[0].plans[0], result = planRoster(data, ticked);
+    expect([plan?.steps[0].dropPlayerId, plan?.netAGP, plan?.netPoints]).toEqual(["blank", 2, null]);
+    expect(result.streaming?.chains[0]).toMatchObject({ netGames: 2, netPoints: null });
+    expect(result.streaming?.chains[0].steps[0].dropPlayerId).toBe("blank");
+  });
+  it.each([["no tick", { ...intent, objective: "agp" as const }], ["the points goal", { ...ticked, objective: "outcome" as const }]] as const)("never picks him with %s", (_, goal) => {
+    const data = league(), result = planRoster(data, goal);
+    const steps = [...candidatePlanMetrics(data, goal).candidates.flatMap(row => row.plans), ...result.streaming?.chains ?? [], ...result.alternatives].flatMap(plan => plan.steps);
+    expect(steps.filter(step => step.dropPlayerId === "blank")).toEqual([]);
   });
 });
