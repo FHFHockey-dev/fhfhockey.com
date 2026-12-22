@@ -27,7 +27,7 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 export const STREAMING_PLAN_OPEN_KEY = "fhfh:rso:streaming-plan-open:v1";
 
 const meets = (chain: StreamingChain) => !chain.evaluation.goalie.risk;
-const firstDrops = (chain: StreamingChain) => chain.legs.filter(leg => !leg.step.dependsOn.length).flatMap(leg => leg.dropPlayerId || []);
+export const firstDrops = (chain: StreamingChain) => chain.legs.filter(leg => !leg.step.dependsOn.length).flatMap(leg => leg.dropPlayerId || []);
 /** The goal(s) an alternative is the best different-drop chain for (VORP S4). */
 const winsOf = (chain: StreamingChain) => (chain as Partial<StreamingAlternative>).wins ?? [];
 const goalsOf = (chain: StreamingChain) => winsOf(chain).map(goal => goal === "games" ? "most starts" : "best points").join(", ");

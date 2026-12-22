@@ -15,7 +15,7 @@ vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async original =
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 const now = "2026-10-22T12:00:00.000Z";
-type Scenario = { weights?: Record<string, number>; goalie?: boolean; stats: StatLine; conditional?: StatLine; probability?: number | null; native?: boolean; reserve?: boolean; benchStats?: StatLine; freeAgents?: boolean ; ownership?: number; ownershipEvidence?: PlanningPlayer["ownershipEvidence"] };
+type Scenario = { weights?: Record<string, number>; goalie?: boolean; stats: StatLine; conditional?: StatLine; probability?: number | null; native?: boolean; reserve?: boolean; benchStats?: StatLine; freeAgents?: boolean; pickup?: "open spot" | "full roster"; ownership?: number; ownershipEvidence?: PlanningPlayer["ownershipEvidence"] };
 async function mount(scenario: Scenario) {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(now)); vi.stubGlobal("Worker", undefined);
   const workspace = defaultWorkspace(new Date(now));
@@ -61,6 +61,14 @@ async function mount(scenario: Scenario) {
       wire.rows.push([candidate.id, game.id, 0, "2026-10-24T00:00:00Z", { GOALS: i, ASSISTS: 0 }, null, false, null]);
     }
     data.forecastManifest!.requiredOpportunities = data.forecastManifest!.forecastedOpportunities = wire.rows.length;
+  }
+  if (scenario.pickup) {
+    const pickup = { ...player, id: "9", nhlId: 99, name: "Useful pickup", availability: "free_agent" as const, ownership: 5 };
+    data.players.push(pickup);
+    wire.rows.push([pickup.id, game.id, 0, "2026-10-24T00:00:00Z", { GOALS: 4, ASSISTS: 0 }, null, false, null]);
+    data.forecastManifest!.requiredOpportunities = data.forecastManifest!.forecastedOpportunities = wire.rows.length;
+    if (scenario.pickup === "open spot") workspace.rules.rosterSlots.C = 2;
+    workspace.lockedAssignments = [];
   }
   writeWorkspace(localStorage, workspace);
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
@@ -153,6 +161,32 @@ describe("RSO live grid points callback", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Drop Synthetic player" }));
     expect(dropLine().textContent).toMatch(/^Selected drop\s*Synthetic player/);
     expect(screen.queryByText("Suggested drop")).toBeNull();
+  });
+
+  it("suggests no drop beside a plan that fills an open spot and drops nobody, but always shows the manager's own pick", async () => {
+    const { fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 2 }, ownership: 10, pickup: "open spot" });
+    const plan = () => screen.getByRole("region", { name: "Suggested plan" }), roster = screen.getByRole("region", { name: "Roster and setup" });
+    const metric = () => within(screen.getAllByRole("region", { name: "Plan summary" })[0]).getByText("Drop candidate").closest("article")!;
+    fireEvent.click(screen.getAllByRole("button", { name: "Plan" })[0]);
+    await waitFor(() => expect(plan().textContent).toContain("open roster spot, nobody dropped"));
+    expect(screen.queryByText(/^(Selected|Suggested) drop$/)).toBeNull();
+    expect(within(roster).queryByText("DROP")).toBeNull();
+    expect(metric().textContent).toContain("None needed");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Drop Synthetic player" }));
+    await waitFor(() => expect(dropLine().textContent).toMatch(/^Selected drop\s*Synthetic player/));
+    expect(within(roster).getByText("DROP")).toBeTruthy();
+    expect(metric().textContent).toContain("Synthetic player");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Drop Synthetic player" }));
+    await waitFor(() => expect(metric().textContent).toContain("None needed"));
+    expect(fetcher.mock.calls.filter(([url]) => url.includes("/data?"))).toHaveLength(1);
+  });
+
+  it("still names its drop when the suggested plan needs one", async () => {
+    await mount({ stats: { GOALS: 1, ASSISTS: 2 }, ownership: 10, pickup: "full roster" });
+    fireEvent.click(screen.getAllByRole("button", { name: "Plan" })[0]);
+    await waitFor(() => expect(screen.getByRole("region", { name: "Suggested plan" }).textContent).toContain("DROP Synthetic player"));
+    expect(dropLine().textContent).toMatch(/^Suggested drop\s*Synthetic player/);
+    expect(screen.queryByText("None needed")).toBeNull();
   });
 
   it.each([
