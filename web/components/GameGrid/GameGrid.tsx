@@ -645,10 +645,10 @@ function GameGridInternal({
       score: value.opportunity, scheduleCoverage: team.totals.scheduleCoverage, opponentCoverage: team.opponentCoverage }];
   })), [opportunityByTeamId]);
 
-  // Ready schedule with a secondary source still loading: mobile announces it without moving the grid.
+  // Selected schedule, or a secondary source after it, still loading: mobile announces it without moving the grid.
   const statusInBackground = !currentLoading && !selectedCalendar.error && selectedScheduleReady && (fourWeekLoading || opponentLoading
     || (summaryLoading && !fourWeekCalendar.error && !opponentMetricsData.statsError && !seasonError && (seasonLoading || !!season)));
-  const loadingStatus = <div className={styles.loadingStatus} role="status" aria-live="polite" data-grid-loading-status data-background={statusInBackground || undefined}>
+  const loadingStatus = <div className={styles.loadingStatus} role="status" aria-live="polite" data-grid-loading-status data-background={currentLoading || statusInBackground || undefined}>
     {currentLoading ? "Loading selected schedule…" : selectedCalendar.error ? "Selected schedule unavailable."
       : !selectedScheduleReady ? `Selected schedule incomplete: ${selectedCalendar.coverage.known}/${selectedCalendar.coverage.expected} days covered. Totals and rankings are unavailable.`
       : fourWeekLoading ? "Schedule ready. Loading four-week value…"

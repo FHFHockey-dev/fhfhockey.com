@@ -1238,8 +1238,7 @@ for (const width of [1440, 768, 390]) test(`loading shell keeps its footprint on
   await writeFile(testInfo.outputPath(`geometry-${width}.json`), JSON.stringify({ before, ready, overflow: await page.evaluate(() => [...document.querySelectorAll('body *')].filter(el => el.getBoundingClientRect().right > innerWidth + 1).map(el => ({ tag: el.tagName, className: el.className, width: el.getBoundingClientRect().width, right: el.getBoundingClientRect().right })).slice(0, 25)) }, null, 2));
   (await secondaryHeights()).forEach((height, index) => expect(height).toBeCloseTo(secondaryBefore[index], 0));
   expect(ready.width).toBeCloseTo(before.width, 0);
-  // 390px has a known product bug here. The next test holds the same exact check for it.
-  if (width !== 390) expect(ready.top).toBeCloseTo(before.top, 0);
+  expect(ready.top).toBeCloseTo(before.top, 0);
   ready.columns.forEach((value, index) => expect(value).toBeCloseTo(before.columns[index], 0));
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath(`ready-${width}.png`) });
@@ -1262,12 +1261,11 @@ test('loading shell does not move the 390px grid when the schedule arrives', asy
   const top = () => table.evaluate(node => node.getBoundingClientRect().top);
   await expect(table).toHaveAttribute('aria-busy', 'true');
   const before = await top();
+  // Still announced to screen readers while the nav bar shows progress.
+  await expect(page.locator('[data-grid-loading-status]')).toHaveText('Loading selected schedule…');
   await expect(table).toHaveAttribute('aria-busy', 'false');
   await expect(table.locator('tbody tr')).toHaveCount(33);
   const after = await top();
-  // PRODUCT BUG, open since d3e76b3a0 (2026-11-04): the 44px "Loading selected schedule…" row above the grid
-  // collapses when the schedule arrives, so the whole grid jumps up. Delete this line when it is fixed.
-  test.fail(true, 'Phone grid jumps up 44px when the selected schedule arrives');
   expect(after).toBeCloseTo(before, 0);
 });
 

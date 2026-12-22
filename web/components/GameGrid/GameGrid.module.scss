@@ -3295,7 +3295,8 @@
     min-height: 0;
     margin: 0;
   }
-  // Secondary sources still loading: the nav spinner shows it; keep the text for screen readers only.
+  // Still loading: the nav progress bar shows it; keep the text for screen readers only, so nothing above the grid
+  // collapses when the schedule arrives.
   .loadingStatus[data-background] {
     position: absolute;
     width: 1px;
