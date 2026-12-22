@@ -107,3 +107,33 @@ describe("\"This matchup continues\", when RSO can't tell (TJ #340)", () => {
     localStorage.clear(); save(weekly); await again("2026-12-29T17:00:00Z"); expect(offer()).toBeNull();
   });
 });
+
+describe("\"Current week\" on a page left open past the turn follows the same rules", () => {
+  const weekly = (saved: PlanningWorkspace) => { saved.rules.periods = [{ id: "week", start: "2026-12-14T08:00:00Z", end: "2026-12-21T08:00:00Z", remaining: 1, source: "manager" }]; };
+  const offer = () => screen.queryByRole("button", { name: "This matchup continues" });
+  /** Open on Sunday evening, left open, and pressed after Monday 3:00 a.m. */
+  const press = async (instant = "2026-12-21T17:00:00Z") => { vi.setSystemTime(new Date(instant)); act(() => { document.dispatchEvent(new Event("visibilitychange")); }); await settle();
+    fireEvent.click(screen.getAllByText("Current week", { selector: "button" })[0]); await settle(); };
+  const sunday = async (change = weekly) => { const saved = save(change); open("2026-12-21T01:00:00Z"); await settle(); return saved; };
+
+  it("does not carry last week's score over; it asks, and brings it back only on the second step", async () => {
+    await sunday(); expect(stored().realized).toEqual({ GOALS: 9 }); await press();
+    expect(stored()).toMatchObject({ context: { startDate: "2026-12-21", endDate: "2026-12-27" }, realized: {}, opponent: null, lockedAssignments: [] });
+    fireEvent.click(offer()!); fireEvent.click(screen.getByRole("button", { name: "Bring it back" })); await settle();
+    expect(stored()).toMatchObject({ context: { startDate: "2026-12-14", endDate: "2026-12-27" }, realized: { GOALS: 9 } });
+  });
+  it("keeps a matchup it knows runs on whole, without asking", async () => {
+    await sunday(() => undefined); await press();
+    expect(stored()).toMatchObject({ context: { startDate: "2026-12-14", endDate: "2026-12-27" }, realized: { GOALS: 9 } }); expect(offer()).toBeNull();
+  });
+  it("stays on the week and says so when it can't be stored", async () => {
+    await sunday(); vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); }); await press();
+    expect(screen.getByText(/RSO couldn't store last week's matchup on this device/)).toBeTruthy(); expect(stored()).toMatchObject({ context: { startDate: "2026-12-14" }, realized: { GOALS: 9 } });
+  });
+  it("still returns from a week the manager browsed to with this week's own values", async () => {
+    await sunday(); await press(); cleanup(); writeWorkspace(localStorage, { ...stored(), realized: { GOALS: 2 } }); open("2026-12-22T17:00:00Z"); await settle();
+    fireEvent.change(screen.getAllByLabelText("Through")[0], { target: { value: "2027-01-03" } }); fireEvent.change(screen.getAllByLabelText("From")[0], { target: { value: "2026-12-28" } }); await settle();
+    fireEvent.click(screen.getAllByText("Current week", { selector: "button" })[0]); await settle();
+    expect(stored()).toMatchObject({ context: { startDate: "2026-12-21", endDate: "2026-12-27" }, realized: { GOALS: 2 } });
+  });
+});

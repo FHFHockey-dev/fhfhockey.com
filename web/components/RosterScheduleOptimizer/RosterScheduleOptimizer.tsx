@@ -49,6 +49,7 @@ import { openStartingSlots } from "lib/rosterScheduleOptimizer/lineupUtilization
 import Lvrp from "./Lvrp";
 import PlanSearchStatus from "./PlanSearchStatus";
 import MatchupContinues from "./MatchupContinues";
+import { savedMatchup } from "lib/rosterScheduleOptimizer/workspace";
 import { continueMatchup, dismissMatchupTurn, holdsMatchup, keepMatchupBeforeTurn, markMatchupContinued, matchupBeforeContinuing, matchupToContinue, reopenMatchupTurn, type MatchupChoice, type MatchupPart } from "lib/rosterScheduleOptimizer/matchupTurn";
 import StreamingItinerary, { firstDayDrops } from "./StreamingItinerary";
 import InfoTooltip from "./InfoTooltip";
@@ -1125,15 +1126,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     edit(current => ({ ...current, context: { ...current.context, startDate: currentRange.startDate, endDate: currentRange.endDate } }), "current");
   }, [hydrated, networkSuspended, readOnlySaved, workspace.intent.steps.length, workspace.context.startDate, workspace.context.endDate,
     currentRange.source, currentRange.startDate, currentRange.endDate, edit]);
-  // TJ #171 (2026-12-17): RSO opens on today's week. A saved workspace reopened on its own dates, so a week saved last
-  // week came back with every game played (recorded lineups only, no projections, no adds, an empty Optimize). On open
-  // only, a saved past, future or wider range moves to the current week as "Current week" does, keeping the roster and
-  // settings; moves and adds from other weeks stay behind (moveToPlanningRange). A week picked during the visit stays.
-  useEffect(() => {
-    if (!hydrated || !openOnCurrentWeek.current) return;
-    openOnCurrentWeek.current = false;
-    if (readOnlySaved || planHeld) return;
-    // TJ #181: say once what was left behind; the saved week itself stays stored under its own dates.
+  /** Leaves an earlier week for the current one: what belongs to that week stays with it, under the rules of TJ #333 and #340. */
+  const turnToCurrentWeek = () => {
     const before = workspaceRef.current, after = moveToPlanningRange(before, currentRange);
     // TJ #340: nothing about a matchup is cleared until its copy has been read back. Without one, RSO stays on that week.
     if (!manualScenario && holdsMatchup(before) && !keepMatchupBeforeTurn(window.localStorage, before, after, loadedScopeRef.current ?? null, history.current)) {
@@ -1143,6 +1137,18 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     setMatchupTurn(value => value + 1);
     setClearedWeek(clearedWeekNotice(before, after));
     edit(current => moveToPlanningRange(current, currentRange), "current");
+  };
+  // TJ #171 (2026-12-17): RSO opens on today's week. A saved workspace reopened on its own dates, so a week saved last
+  // week came back with every game played (recorded lineups only, no projections, no adds, an empty Optimize). On open
+  // only, a saved past, future or wider range moves to the current week as "Current week" does, keeping the roster and
+  // settings; moves and adds from other weeks stay behind (moveToPlanningRange). A week picked during the visit stays.
+  useEffect(() => {
+    if (!hydrated || !openOnCurrentWeek.current) return;
+    openOnCurrentWeek.current = false;
+    if (readOnlySaved || planHeld) return;
+    // TJ #181: say once what was left behind; the saved week itself stays stored under its own dates.
+    turnToCurrentWeek();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on open only; the turn reads the current workspace itself
   }, [hydrated, readOnlySaved, planHeld, currentRange, edit]);
   const lastMatchup = useMemo(() => hydrated && !manualScenario && !readOnlySaved && !planHeld ? matchupToContinue(window.localStorage, workspace, currentRange, loadedScope ?? null) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- it reads the stored week, bound to this account, league and week
@@ -1184,7 +1190,14 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   // A week picked after it ended (TJ #171 opens on today's week; ‹ can still go back): every game has been played, so
   // the page says so instead of waiting on projections, an Optimize with no day left, or Best Fit schedules.
   const weekOver = rangeEnd < today;
-  const toCurrentWeek = () => edit(current => ({ ...current, context: { ...current.context, startDate: currentRange.startDate, endDate: currentRange.endDate } }), "current");
+  const toCurrentWeek = () => {
+    // A page left open past the turn still holds the week that just ended; a week already saved here opens as it was left.
+    const ended = workspace.context.endDate < currentRange.startDate && !readWorkspace(window.localStorage, { ...workspace.context, startDate: currentRange.startDate, endDate: currentRange.endDate }, loadedScope ?? null);
+    // A matchup known to run through this week stays whole.
+    const matchup = savedMatchup(workspace), running = matchup !== null && matchup.startDate <= currentRange.startDate && currentRange.startDate <= matchup.endDate;
+    if ((ended || running) && !manualScenario) turnToCurrentWeek();
+    else edit(current => ({ ...current, context: { ...current.context, startDate: currentRange.startDate, endDate: currentRange.endDate } }), "current");
+  };
   // While tonight's lineup is unsettled (TJ #312) the plan can't reach back into it, so tomorrow is the slider's first stop.
   const planFloor = afterTonight ?? today, planMin = rangeStart > planFloor ? rangeStart : planFloor;
   const planStart = planFromDate ?? planMin;
