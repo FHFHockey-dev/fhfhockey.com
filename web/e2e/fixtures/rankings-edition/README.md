@@ -1,6 +1,6 @@
 # Rankings edition fixtures
 
-The real `/rankings` page and the real Matrix, Comparison, snapshot and metadata API handlers, on made-up skaters. An isolated Vite server on 127.0.0.1:3118 (`RANKINGS_EDITION_FIXTURE_PORT` changes it) serves both.
+The real `/rankings` page and the real Matrix, Comparison, snapshot, metadata and Trending API handlers, on made-up skaters. Trending only feeds the Comparison panel's opportunity text. It reads the newest game rows, not an edition, and there are none here. An isolated Vite server on 127.0.0.1:3118 (`RANKINGS_EDITION_FIXTURE_PORT` changes it) serves both.
 
 - `db.ts` replaces `lib/supabase/server` with the in-memory stand-in from `lib/rankings/__acceptance__`. Any other Supabase or NHL client import fails.
 - `server.mjs` loads no `.env` file, refuses every outgoing request and records it. The spec fails if anything was refused, in the browser or on the server.

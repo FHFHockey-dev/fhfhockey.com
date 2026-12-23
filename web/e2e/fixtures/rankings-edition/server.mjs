@@ -15,7 +15,7 @@ const mocks = {
   'next/router': `export { useRouter } from ${browser};`,
   'next/head': `export { Head as default } from ${browser};`,
 };
-const HANDLERS = ['matrix', 'comparison', 'snapshot', 'metadata'];
+const HANDLERS = ['matrix', 'comparison', 'snapshot', 'metadata', 'trending'];
 
 // Nothing here may leave this machine: refuse it, and let the spec see that it was tried.
 const refused = [];

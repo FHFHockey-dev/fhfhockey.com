@@ -151,6 +151,7 @@ for (const viewport of [{ width: 1440, height: 1200 }, { width: 390, height: 844
       await expect(snapshot.getByRole("article")).toHaveCount(4);
       await expect(snapshot.locator("strong")).toHaveText(Array(4).fill("Source pending"));
       await expect(page.locator("#root")).not.toContainText(/43\.2|2026-12-10|Dec 10, 2026/);
+      await snapshot.scrollIntoViewIfNeeded(); // it sits below the fold of the side panel
       await picture(page, "last-5-no-composites");
     });
   });

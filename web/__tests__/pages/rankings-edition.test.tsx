@@ -83,7 +83,7 @@ const fetchPage = async (url: string) => {
 const settle = () => act(async () => { for (let i = 0; i < 12; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); });
 let cache: Map<string, never>;
 const open = async () => {
-  cache = new Map(); render(<SWRConfig value={{ provider: () => cache, shouldRetryOnError: false }}><RankingsPage /></SWRConfig>); await settle();
+  cache = new Map<string, never>(); render(<SWRConfig value={{ provider: () => cache, shouldRetryOnError: false }}><RankingsPage /></SWRConfig>); await settle();
 };
 const names = () => screen.getAllByRole("button", { name: /^Select Skater / }).map((button) => Number(button.getAttribute("aria-label")!.match(/\d+/)![0]));
 const newestAnswer = (part: string) => answers.filter((answer) => answer.part === part).at(-1);
