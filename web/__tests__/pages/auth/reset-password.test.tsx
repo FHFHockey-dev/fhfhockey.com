@@ -67,14 +67,14 @@ describe("Reset password page", () => {
     pageState.getSession.mockResolvedValue({
       data: {
         session: {
-          user: { id: "user-1" },
+          user: { id: "user-1", email: "user-1@example.test" },
           access_token: "recovery-access-token"
         }
       },
       error: null
     });
     pageState.onAuthStateChange.mockImplementation((callback: any) => {
-      callback("SIGNED_IN");
+      callback("SIGNED_IN", { user: { id: "user-1" } });
       return {
         data: {
           subscription: {
@@ -170,7 +170,7 @@ describe("Reset password page", () => {
     pageState.exchangeCodeForSession.mockImplementation(async () => {
       expect(window.location.href).toBe("http://localhost:3000/auth/reset-password");
       expect(document.title).toBe("Reset Password | FHFHockey");
-      return { error: null };
+      return { data: { user: { id: "user-1", email: "user-1@example.test" } }, error: null };
     });
     const callbackUrl = "/auth/reset-password?code=recovery-code&type=recovery";
     window.history.replaceState({ __N: true, url: callbackUrl, as: callbackUrl }, "", callbackUrl);
@@ -190,7 +190,7 @@ describe("Reset password page", () => {
       expect(window.location.href).toBe("http://localhost:3000/auth/reset-password");
       expect(document.title).toBe("Reset Password | FHFHockey");
       expect(JSON.stringify(window.history.state)).not.toContain("fake-access");
-      return { error: null };
+      return { data: { user: { id: "user-1", email: "user-1@example.test" } }, error: null };
     });
     const callbackUrl =
       "/auth/reset-password#access_token=fake-access&refresh_token=fake-refresh&type=recovery&next=%2Faccount";
@@ -284,7 +284,7 @@ describe("Reset password page", () => {
     });
     expect(
       await screen.findByText(
-        "Password updated. You're signed in."
+        "Password updated for user-1@example.test."
       )
     ).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Password saved" })).toBeTruthy();
