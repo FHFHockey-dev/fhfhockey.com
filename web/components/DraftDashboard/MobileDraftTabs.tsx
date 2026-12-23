@@ -35,7 +35,7 @@ export function useMobileDraftTab() {
 
   useEffect(() => {
     if (!initialized) return;
-    window.sessionStorage.setItem(MOBILE_DRAFT_TAB_STORAGE_KEY, activeTab);
+    try { window.sessionStorage.setItem(MOBILE_DRAFT_TAB_STORAGE_KEY, activeTab); } catch { /* A full browser only forgets the tab. */ }
   }, [activeTab, initialized]);
 
   return [activeTab, setActiveTab] as const;

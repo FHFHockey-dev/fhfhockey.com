@@ -132,11 +132,15 @@ interface DraftSettingsProps {
   fantraxLeagueEligibilityAvailable?: boolean;
   draftLockReason?: string;
   structuralSettingsLocked?: boolean;
+  /** Whose analysis choices go into a bookmark. */
+  owner?: DraftOwner;
 }
 
 import PlayerAutocomplete from "components/PlayerAutocomplete";
+import { draftKey, type DraftOwner } from "lib/draftDashboard/draftOwner";
 
 const DraftSettings = React.forwardRef<DraftSettingsHandle, DraftSettingsProps>(({
+  owner = null,
   prorate84,
   riskSd,
   matchupWeeks = [],
@@ -407,7 +411,7 @@ const DraftSettings = React.forwardRef<DraftSettingsHandle, DraftSettingsProps>(
   const buildBookmarkPayload = React.useCallback(() => {
     const ls = (k: string, def: any = undefined) => {
       if (typeof window === "undefined") return def;
-      return window.localStorage.getItem(k) ?? def;
+      return window.localStorage.getItem(draftKey(owner, k)) ?? def;
     };
     let personalizeReplacement: boolean | undefined;
     let needWeightEnabled: boolean | undefined;
@@ -448,6 +452,7 @@ const DraftSettings = React.forwardRef<DraftSettingsHandle, DraftSettingsProps>(
       riskSd: riskSd ?? Number(ls("projections.riskSd", "12")),
     };
   }, [
+    owner,
     settings,
     draftedPlayers,
     draftHistory,

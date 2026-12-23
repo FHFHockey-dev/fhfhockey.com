@@ -1,0 +1,19 @@
+@use "styles/vars" as v;
+
+.question {
+  display: grid;
+  gap: v.$space-md;
+  width: min(100% - #{v.$space-lg}, 40rem);
+  margin: v.$space-xl auto;
+  padding: v.$space-lg;
+  border: v.$border-subtle;
+  border-radius: v.$radius-panel;
+  background: v.$background-medium;
+  color: v.$text-primary;
+
+  h1 { margin: 0; color: v.$color-white; font-size: v.$font-size-xl; }
+  p { margin: 0; }
+}
+.answers { display: flex; flex-wrap: wrap; gap: v.$space-sm; }
+.problem { color: v.$warning-color; }
+.note { margin: 0; padding: v.$space-sm v.$space-md; color: v.$text-secondary; font-size: v.$font-size-sm; text-align: center; }

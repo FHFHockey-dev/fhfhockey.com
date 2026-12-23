@@ -1,0 +1,109 @@
+import { useEffect, useRef, useState } from "react";
+
+import { useAuth } from "contexts/AuthProviderContext";
+import { glimpseSignedOutDraft, hasDraft, leaveSignedOutDraft, leftSignedOutDraft, returnToSharedNames, takeOverSignedOutDraft, type DraftGlimpse, type DraftOwner } from "lib/draftDashboard/draftOwner";
+import { DRAFTS_PER_PERSON } from "lib/draftDashboard/draftOwnerSwitch";
+import type { MockFlags } from "lib/mockDraft/flags";
+import { signedOutMockFor, takeOverSignedOutMock } from "lib/mockDraft/storage";
+import DraftDashboard from "./DraftDashboard";
+import styles from "./DraftOwnerGate.module.scss";
+
+/** After this long without an answer about who is signed in, the visitor may choose to go on signed out. */
+const AUTH_WAIT_MS = 8000, MOCK_WAIT_MS = 1500;
+type Claim = { owner: string; state: "checking" | "ask" | "open"; alsoSignedOut: boolean; /** Null when it is only a mock draft. */ glimpse: DraftGlimpse | null };
+
+const when = (time: number) => new Date(time).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+/** What the question says about the draft. It may be a stranger's: no names, notes or files. */
+function describe(glimpse: DraftGlimpse | null) {
+  if (!glimpse) return "It's a mock draft.";
+  const { live, picks, savedAt } = glimpse, following = live ? "A live draft was being followed." : "";
+  if (picks === null) return following || "Its details can't be read here.";
+  const count = picks === 0 ? "no picks yet" : `${picks} ${picks === 1 ? "pick" : "picks"}`;
+  return `${savedAt === null ? `It has ${count}.` : `It was last saved ${when(savedAt)} and has ${count}.`} ${following}`.trim();
+}
+
+/** Shows each person only their own draft. Another person, or nobody, gets a new dashboard on their own storage keys; the hidden draft stays
+ * where it is until its owner is back. It is hidden in the page, not encrypted. */
+export default function DraftOwnerGate({ mockFlags }: { mockFlags?: MockFlags }) {
+  const { user, isLoading } = useAuth(), person = user?.id ?? null;
+  if (!DRAFTS_PER_PERSON) return isLoading ? <Loading /> : <SharedDraft key={person ?? "signed-out"} person={person} mockFlags={mockFlags} />;
+  return <OwnDraft owner={person} isLoading={isLoading} mockFlags={mockFlags} />;
+}
+const Loading = () => <div role="status" aria-live="polite">Loading draft dashboard…</div>;
+
+/** The switch is off: one draft for the browser, as it was. */
+function SharedDraft({ person, mockFlags }: { person: DraftOwner; mockFlags?: MockFlags }) {
+  const [reopen] = useState(() => person !== null && returnToSharedNames(person));
+  return <DraftDashboard mockFlags={mockFlags} reopen={reopen} />;
+}
+
+function OwnDraft({ owner, isLoading, mockFlags }: { owner: DraftOwner; isLoading: boolean; mockFlags?: MockFlags }) {
+  const [waited, setWaited] = useState(false), [signedOutByChoice, setSignedOutByChoice] = useState(false), [claim, setClaim] = useState<Claim | null>(null), [problem, setProblem] = useState<string | null>(null);
+  const seen = useRef(new Set<DraftOwner>()), unsaved = useRef(new Map<DraftOwner, string>()), heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (!isLoading) return;
+    const timer = setTimeout(() => setWaited(true), AUTH_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [isLoading]);
+
+  // Is there something from when nobody was signed in, and if so, may it be offered?
+  useEffect(() => {
+    if (!owner) { setClaim(null); return; }
+    let current = true;
+    const own = hasDraft(owner) || unsaved.current.has(owner), draft = hasDraft(null) || unsaved.current.has(null), left = leftSignedOutDraft(owner);
+    const open = { owner, state: "open", alsoSignedOut: own && draft && !left, glimpse: null } as const;
+    setProblem(null);
+    if (own || left) { setClaim(open); return; }
+    if (draft) { setClaim({ owner, state: "ask", alsoSignedOut: false, glimpse: glimpseSignedOutDraft() }); return; }
+    setClaim({ owner, state: "checking", alsoSignedOut: false, glimpse: null });
+    void Promise.race([signedOutMockFor(owner), new Promise<boolean>(done => setTimeout(() => done(false), MOCK_WAIT_MS))])
+      .then(mock => { if (current) setClaim({ ...open, state: mock ? "ask" : "open" }); });
+    return () => { current = false; };
+  }, [owner]);
+
+  const asking = claim?.owner === owner && claim.state === "ask";
+  useEffect(() => { if (asking) heading.current?.focus(); }, [asking]);
+
+  const take = () => {
+    if (!owner) return;
+    if (hasDraft(null) && !takeOverSignedOutDraft(owner)) {
+      setProblem("There isn't enough room in this browser to move the draft, so it stayed where it was and nothing was lost. Free some space and try again, or open your own draft.");
+      return;
+    }
+    const held = unsaved.current.get(null);
+    if (held) { unsaved.current.delete(null); unsaved.current.set(owner, held); }
+    // A mock draft has its own database. Nobody waits for it: if it can't move, it stays the signed-out one.
+    void takeOverSignedOutMock(owner);
+    seen.current.add(owner);
+    setProblem(null);
+    setClaim({ owner, state: "open", alsoSignedOut: false, glimpse: null });
+  };
+  const leave = () => { if (owner) { leaveSignedOutDraft(owner); setProblem(null); setClaim({ owner, state: "open", alsoSignedOut: false, glimpse: null }); } };
+
+  if (!owner && isLoading && !signedOutByChoice) return waited ? <main className={styles.question}>
+    <h1>Still checking who&apos;s signed in</h1>
+    <p role="status">Sign-in hasn&apos;t answered yet, so no draft is open. We&apos;ll keep trying. You can also go on signed out. Picks you make then are saved on this computer, and we&apos;ll ask about them once you&apos;re signed in.</p>
+    <div className={styles.answers}><button type="button" onClick={() => setSignedOutByChoice(true)}>Continue signed out</button></div>
+  </main> : <Loading />;
+  if (owner && (claim?.owner !== owner || claim.state === "checking")) return <Loading />;
+  if (asking) return <main className={styles.question}>
+    <h1 ref={heading} tabIndex={-1}>Is this your draft?</h1>
+    <p>There&apos;s a draft on this computer from when nobody was signed in. {describe(claim.glimpse)}</p>
+    <p>If it&apos;s yours, it moves to your account on this computer. If not, it stays for whoever made it.</p>
+    {problem && <p role="alert" className={styles.problem}>{problem}</p>}
+    <div className={styles.answers}><button type="button" onClick={take}>Yes, it&apos;s mine</button><button type="button" onClick={leave}>No, open my own</button></div>
+  </main>;
+  const reopen = seen.current.has(owner);
+  return <>
+    {owner && claim?.alsoSignedOut && <p role="status" className={styles.note}>A draft made while nobody was signed in is also on this computer. Sign out to open it.</p>}
+    <DraftDashboard key={owner ?? "signed-out"} owner={owner} mockFlags={mockFlags} reopen={reopen} unsaved={unsaved.current.get(owner) ?? null}
+      onUnsaved={snapshot => { if (snapshot === null) unsaved.current.delete(owner); else unsaved.current.set(owner, snapshot); }} />
+    <Seen owner={owner} onSeen={person => seen.current.add(person)} />
+  </>;
+}
+/** Remembers, after the dashboard is up, that this person's draft has been open on this page. */
+function Seen({ owner, onSeen }: { owner: DraftOwner; onSeen: (owner: DraftOwner) => void }) {
+  useEffect(() => { onSeen(owner); }, [owner, onSeen]);
+  return null;
+}

@@ -3,17 +3,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fantraxAccountRequest } from "hooks/useFantraxConnections";
 import type { FantraxDraftState } from "lib/integrations/fantrax/contracts";
 
+import { draftKey, type DraftOwner } from "lib/draftDashboard/draftOwner";
+
 const SESSION_KEY = "fhfh:fantrax:draft-dashboard:live-session:v1";
 
-function restoredSessionId() {
+function restoredSessionId(owner: DraftOwner) {
   if (typeof window === "undefined") return null;
-  return window.sessionStorage.getItem(SESSION_KEY);
+  return window.sessionStorage.getItem(draftKey(owner, SESSION_KEY));
 }
 
-export function useFantraxDraftSync(authenticated: boolean, authLoading = false, canSync = false) {
+export function useFantraxDraftSync(authenticated: boolean, authLoading = false, canSync = false, owner: DraftOwner = null) {
   const [enabled, setEnabled] = useState(false);
   const [eligible, setEligible] = useState(false);
-  const [sessionId, setSessionId] = useState<string | null>(restoredSessionId);
+  const [sessionId, setSessionId] = useState<string | null>(() => restoredSessionId(owner));
   const [draftState, setDraftState] = useState<FantraxDraftState | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isPolling, setIsPolling] = useState(false);
@@ -44,8 +46,8 @@ export function useFantraxDraftSync(authenticated: boolean, authLoading = false,
     setEligible(false);
     setDraftState(null);
     setSessionId(null);
-    if (typeof window !== "undefined") window.sessionStorage.removeItem(SESSION_KEY);
-  }, [authenticated, authLoading]);
+    if (typeof window !== "undefined") window.sessionStorage.removeItem(draftKey(owner, SESSION_KEY));
+  }, [owner, authenticated, authLoading]);
 
   useEffect(() => {
     if (!authenticated || !sessionId) return;
@@ -76,7 +78,7 @@ export function useFantraxDraftSync(authenticated: boolean, authLoading = false,
       );
       setDraftState(state);
       setSessionId(state.session.id);
-      window.sessionStorage.setItem(SESSION_KEY, state.session.id);
+      window.sessionStorage.setItem(draftKey(owner, SESSION_KEY), state.session.id);
       failures.current = 0;
       return state;
     } catch (requestError) {
@@ -85,7 +87,7 @@ export function useFantraxDraftSync(authenticated: boolean, authLoading = false,
     } finally {
       setIsLoading(false);
     }
-  }, [canSync]);
+  }, [owner, canSync]);
 
   const poll = useCallback(async () => {
     if (!canSync || !sessionId || inFlight.current || Date.now() < retryAt) return;
@@ -136,8 +138,8 @@ export function useFantraxDraftSync(authenticated: boolean, authLoading = false,
       }
     }
     setSessionId(null);
-    window.sessionStorage.removeItem(SESSION_KEY);
-  }, [sessionId]);
+    window.sessionStorage.removeItem(draftKey(owner, SESSION_KEY));
+  }, [owner, sessionId]);
 
   return { enabled, eligible, draftState, isLoading, isPolling, error, start, poll, stop, refreshAccess };
 }

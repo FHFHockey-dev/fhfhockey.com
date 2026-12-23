@@ -41,6 +41,7 @@ import { categoryNeedPressures } from "lib/draftDashboard/categoryNeeds";
 import { applyCategoryBoosts } from "lib/draftDashboard/categoryBoosts";
 import { buildPositionWeightMultipliers, normalizePositionWeights, type PositionWeights } from "lib/draftDashboard/positionWeights";
 import DraftBoard from "./DraftBoard";
+import { DRAFT_DEVICE_KEY, DRAFT_FAVORITES_KEY, DRAFT_SNAPSHOT_KEY, draftKey, draftStore, type DraftOwner, type DraftStore } from "lib/draftDashboard/draftOwner";
 import DraftWorkspaceHeader from "./DraftWorkspaceHeader";
 import dynamic from "next/dynamic";
 import type { MockFlags } from "lib/mockDraft/flags";
@@ -194,10 +195,10 @@ import styles from "./DraftDashboard.module.scss";
 
 const EMPTY_PROJECTION_STYLES: Record<string, string> = {};
 const NOOP_PROJECTION_TOGGLE = () => {};
-const readStoredFavoriteIds = (): string[] => {
+const readStoredFavoriteIds = (store: DraftStore): string[] => {
   if (typeof window === "undefined") return [];
   try {
-    const parsed = JSON.parse(window.localStorage.getItem("projections.favorites") ?? "[]");
+    const parsed = JSON.parse(store.getItem(DRAFT_FAVORITES_KEY) ?? "[]");
     return Array.isArray(parsed) ? parsed.map(String) : [];
   } catch {
     return [];
@@ -488,19 +489,40 @@ function forwardGroupingForRoster(rosterConfig: Record<string, number>) {
 type DraftSnapshotSource = "tab" | "device";
 type HistoricalDraftSource = "tab" | "device" | "bookmark";
 
-function readDraftSnapshot(source: DraftSnapshotSource) {
-  return source === "tab" ? sessionStorage.getItem("draft.snapshot.v2") : localStorage.getItem("draftDashboard.session.v1");
-}
+type DraftDashboardProps = {
+  mockFlags?: MockFlags;
+  /** Whose draft this is. It never changes while the dashboard is mounted: another person gets a new one (DraftOwnerGate). */
+  owner?: DraftOwner;
+  /** The draft was on this screen a moment ago, so open it without asking. */
+  reopen?: boolean;
+  /** A draft that couldn't be saved before it was hidden. It is newer than the stored one. */
+  unsaved?: string | null;
+  /** Reports the draft while it can't be saved, and null once it is. */
+  onUnsaved?: (snapshot: string | null) => void;
+};
 
-const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { enabled: false, collection: false, board: false } }) => {
+const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: false, collection: false, board: false }, owner = null, reopen = false, unsaved = null, onUnsaved }) => {
+  const [{ tabStore, deviceStore }] = useState(() => ({ tabStore: draftStore(owner, "tab"), deviceStore: draftStore(owner, "device") }));
+  const unsavedRef = useRef(unsaved);
+  const onUnsavedRef = useRef(onUnsaved);
+  onUnsavedRef.current = onUnsaved;
+  const reportUnsaved = useCallback((snapshot: string | null) => {
+    if (snapshot === null && unsavedRef.current === null) return;
+    unsavedRef.current = snapshot;
+    onUnsavedRef.current?.(snapshot);
+  }, []);
+  /** A choice that can't be stored is only forgotten; a full browser must not stop the page. */
+  const remember = useCallback((key: string, value: string, store: DraftStore = deviceStore) => { try { store.setItem(key, value); } catch { /* Not remembered. */ } }, [deviceStore]);
+  const readDraftSnapshot = useCallback((source: DraftSnapshotSource) =>
+    source === "tab" ? unsavedRef.current ?? tabStore.getItem(DRAFT_SNAPSHOT_KEY) : deviceStore.getItem(DRAFT_DEVICE_KEY), [tabStore, deviceStore]);
   const [mockOpen, setMockOpen] = useState(false);
   const { user, isLoading: authLoading } = useAuth();
   const draftRanking = useDraftRanking(user?.id || null);
   const providerSync = useProviderSyncAccess();
   const canProviderSync = providerSync.status === "ready" && Boolean(providerSync.access?.eligible);
   const yahooDraftSync = useYahooDraftSync(Boolean(user?.id), canProviderSync);
-  const espnDraftSync = useEspnDraftSync(Boolean(user?.id));
-  const fantraxDraftSync = useFantraxDraftSync(Boolean(user?.id), authLoading, canProviderSync);
+  const espnDraftSync = useEspnDraftSync(Boolean(user?.id), owner);
+  const fantraxDraftSync = useFantraxDraftSync(Boolean(user?.id), authLoading, canProviderSync, owner);
   const {
     enabled: yahooFeatureEnabled,
     selectedLeagueId: yahooSelectedLeagueId,
@@ -522,14 +544,14 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
   // Track the 84-game proration toggle (shared via localStorage).
   const [prorate84, setProrate84] = React.useState<boolean>(() => {
     if (typeof window === "undefined") return false;
-    const current = window.localStorage.getItem("projections.prorate84");
+    const current = deviceStore.getItem("projections.prorate84");
     return current == null
-      ? window.localStorage.getItem("projections.prorate82") === "true"
+      ? deviceStore.getItem("projections.prorate82") === "true"
       : current === "true";
   });
   const [availabilitySpread, setAvailabilitySpread] = useState(() => {
     try {
-      const stored = typeof window === "undefined" ? null : window.localStorage.getItem("projections.riskSd");
+      const stored = typeof window === "undefined" ? null : deviceStore.getItem("projections.riskSd");
       if (stored !== null) return normalizeAvailabilitySpread(Number(stored));
     } catch {}
     return 12;
@@ -540,12 +562,12 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
   const persistAnalysisPreference = useCallback((key: "prorate84" | "riskSd", value: boolean | number) => {
     let failed = false;
     try {
-      window.localStorage.setItem(`projections.${key}`, String(value));
+      deviceStore.setItem(`projections.${key}`, String(value));
     } catch {
       failed = true;
     }
     setAnalysisPreferenceSaveErrors((previous) => previous[key] === failed ? previous : { ...previous, [key]: failed });
-  }, []);
+  }, [deviceStore]);
   const updateProrate84 = useCallback((value: boolean) => {
     setProrate84(value);
     persistAnalysisPreference("prorate84", value);
@@ -584,7 +606,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
   >([]);
   const [draftMode, setDraftMode] = useState<DraftDashboardMode>(() => {
     if (typeof window === "undefined") return "manual";
-    const saved = loadYahooDraftPersistence(window.sessionStorage);
+    const saved = loadYahooDraftPersistence(tabStore);
     return saved.mode === "yahoo" && saved.sessionId ? "yahoo" : "manual";
   });
   const espnLiveActive =
@@ -603,7 +625,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
   const restoredYahooPersistenceRef = useRef(
     typeof window === "undefined"
       ? null
-      : loadYahooDraftPersistence(window.sessionStorage),
+      : loadYahooDraftPersistence(tabStore),
   );
   // Explicit per-player slot overrides (C/LW/RW/FWD/D/G/UTILITY)
   const [positionOverrides, setPositionOverrides] = useState<
@@ -678,7 +700,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
   const [forwardGrouping, setForwardGrouping] = useState<"split" | "fwd">(
     () => {
       if (typeof window === "undefined") return "split";
-      return loadForwardGroupingPreference(window.localStorage);
+      return loadForwardGroupingPreference(deviceStore);
     },
   );
   // NEW: personalized replacement toggle
@@ -686,7 +708,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
     () => {
       if (typeof window === "undefined") return false;
       return (
-        window.localStorage.getItem(
+        deviceStore.getItem(
           "draftDashboard.personalizeReplacement.v1",
         ) === "true"
       );
@@ -704,16 +726,13 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
   const canOpenReportHistory = Boolean(user);
   useEffect(() => {
     if (typeof window === "undefined") return;
-    window.localStorage.setItem(
-      "draftDashboard.personalizeReplacement.v1",
-      String(personalizeReplacement),
-    );
-  }, [personalizeReplacement]);
+    remember("draftDashboard.personalizeReplacement.v1", String(personalizeReplacement));
+  }, [remember, personalizeReplacement]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    saveForwardGroupingPreference(window.localStorage, forwardGrouping);
-  }, [forwardGrouping]);
+    saveForwardGroupingPreference({ setItem: remember }, forwardGrouping);
+  }, [remember, forwardGrouping]);
 
   // NEW: Traded pick ownership overrides and keeper entries
   const [pickTrades, setPickTrades] = useState<PickTradeEntry[]>([]);
@@ -766,7 +785,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
   const [scenarioWorkspace, setScenarioWorkspace] = useState<ScenarioWorkspaceState>({ mounted: false, open: false, candidateIds: [] });
   const [reportsMounted, setReportsMounted] = useState(false);
   const [openedReportDraft, setOpenedReportDraft] = useState<OpenedReportDraft | null>(null);
-  const [favoriteIds, setFavoriteIds] = useState<string[]>(readStoredFavoriteIds);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() => readStoredFavoriteIds(deviceStore));
   const [scenarioSavedImportContext, setScenarioSavedImportContext] = useState<ScenarioSavedImportContext | null>(null);
   const [workspaceAnnotations, setWorkspaceAnnotations] = useState<SavedDraftAnnotations>({
     selectedPlayerId: null,
@@ -833,11 +852,11 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
   useEffect(() => {
     if (typeof window === "undefined" || sourcePreferencesLoadedRef.current) return;
     sourcePreferencesLoadedRef.current = true;
-    const saved = loadSourceControlPreferences(sourceControlDefaults);
+    const saved = loadSourceControlPreferences(sourceControlDefaults, deviceStore);
     setSourceControls(saved.skater);
     setGoalieSourceControls(saved.goalie);
     setSourcePreferencesReady(true);
-  }, [sourceControlDefaults]);
+  }, [deviceStore, sourceControlDefaults]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !sourcePreferencesReady) return;
@@ -846,11 +865,12 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
         saveSourceControlPreferences(
           { version: 4, skater: sourceControls, goalie: goalieSourceControls },
           sourceControlDefaults,
+          deviceStore,
         );
       } catch {}
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [
+  }, [deviceStore,
     goalieSourceControls,
     sourceControlDefaults,
     sourceControls,
@@ -1035,18 +1055,21 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
     try {
       const snapshot = JSON.stringify(payload);
       if (csvUpdate) {
-        const committed = persistRecoveredDraft(csvUpdate.rows, snapshot, undefined, { writeEmptyCsvList: true });
+        const committed = persistRecoveredDraft(csvUpdate.rows, snapshot, tabStore, { writeEmptyCsvList: true });
+        if (committed) reportUnsaved(null);
         setTabSaveFailed(!committed);
         return committed;
       }
-      sessionStorage.setItem("draft.snapshot.v2", snapshot);
+      tabStore.setItem("draft.snapshot.v2", snapshot);
+      reportUnsaved(null);
       setTabSaveFailed(false);
       return true;
     } catch {
+      if (!csvUpdate) reportUnsaved(JSON.stringify(payload));
       setTabSaveFailed(true);
       return false;
     }
-  }, [
+  }, [reportUnsaved, tabStore,
     draftSettings,
     manualDraftedPlayers,
     keepers,
@@ -1102,7 +1125,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
           const { tabCsvSidecar: _sidecar, ...draft } = previous;
           backup = JSON.stringify({ ...draft, customCsvList: recoverCustomCsvEntries(previous, customCsvList) });
         }
-        saved = persistRecoveredDraft(update.rows, backup);
+        saved = persistRecoveredDraft(update.rows, backup, tabStore);
       } catch {}
     }
     if (!saved) {
@@ -1114,7 +1137,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
     setGoalieSourceControls(update.goalie);
     setCustomCsvSessionError(null);
     return true;
-  }, [manualDraftingEnabled, saveSnapshot]);
+  }, [readDraftSnapshot, tabStore, manualDraftingEnabled, saveSnapshot]);
   const prepareSnapshot = useCallback((snap: DraftSnapshotV2, replaceDuplicateCsv = false, historicalSource?: HistoricalDraftSource) => {
     if (!isSnapshotRecord(snap) || snap.v !== 2) throw new Error("Unsupported draft snapshot.");
     if (!isSnapshotRecord(snap.draftSettings) || !isDraftSettings({ ...DEFAULT_DRAFT_SETTINGS, ...snap.draftSettings }) || !Number.isInteger(snap.draftSettings.teamCount) || snap.draftSettings.teamCount < 1) throw new Error("Saved draft settings are invalid.");
@@ -1172,7 +1195,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
           ),
         },
       );
-      const csvSession = loadCustomCsvSessionResult(undefined, !historicalSource);
+      const csvSession = loadCustomCsvSessionResult(tabStore, !historicalSource);
       const replacesDuplicateCsv = "duplicateId" in csvSession;
       if (replacesDuplicateCsv && !replaceDuplicateCsv) {
         throw new Error(`Duplicate projection CSV source ID "${csvSession.duplicateId}".`);
@@ -1239,15 +1262,15 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
           persistAnalysisPreference("riskSd", riskSd);
         }
         freshSessionRef.current = false;
-        try { sessionStorage.removeItem("draft.resume.declined"); } catch {}
+        try { tabStore.removeItem("draft.resume.declined"); } catch {}
         setCustomCsvSessionError(null);
         setWorkspaceAnnotations({ selectedPlayerId: null, notes: [...(snap.notes ?? [])], tiers: snap.tiers ?? {} });
         setFavoriteIds(nextFavorites);
-        try { window.localStorage.setItem("projections.favorites", JSON.stringify(nextFavorites)); } catch {}
+        try { deviceStore.setItem("projections.favorites", JSON.stringify(nextFavorites)); } catch {}
         window.dispatchEvent(new CustomEvent("draft-saved-favorites-changed"));
         restoredLeagueSettingsRef.current = true; manualLeagueSettingsDirtyRef.current = true;
       } };
-  }, [favoriteIds, persistAnalysisPreference, sourceControlDefaults, updateProrate84]);
+  }, [deviceStore, readDraftSnapshot, tabStore, favoriteIds, persistAnalysisPreference, sourceControlDefaults, updateProrate84]);
 
   const blockRecovery = useCallback((source: DraftSnapshotSource | "csv" | "legacy", message: string) => {
     // Mark the guard synchronously: later mount effects must not save defaults.
@@ -1265,9 +1288,9 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
     if (csvSessionLoadedRef.current) return;
     csvSessionLoadedRef.current = true;
     try {
-      const hasLegacyTab = Boolean(sessionStorage.getItem(LEGACY_DRAFT_TAB_KEY));
+      const hasLegacyTab = Boolean(tabStore.getItem(LEGACY_DRAFT_TAB_KEY));
       setLegacyTabAvailable(hasLegacyTab);
-      const csvSession = loadCustomCsvSessionResult(undefined, !hasLegacyTab);
+      const csvSession = loadCustomCsvSessionResult(tabStore, !hasLegacyTab);
       if ("duplicateId" in csvSession) {
         setCsvRecoverySources((["tab", "device"] as const).filter((source) => {
           try { return Boolean(readDraftSnapshot(source)); }
@@ -1283,7 +1306,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
     } catch {
       blockRecovery("csv", "Could not access saved projection CSVs. Your saved draft is retained. Restore browser storage access and reload to retry.");
     }
-  }, [blockRecovery]);
+  }, [readDraftSnapshot, tabStore, blockRecovery]);
 
   const importDraftRecord = useCallback((data: any, historicalSource?: HistoricalDraftSource) => {
     const importedCsv = data.customCsvList === undefined ? undefined : adaptSavedDraftRows({ draftedPlayers: [], customCsvList: data.customCsvList }).customCsvList;
@@ -1318,13 +1341,13 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
       draftHistory: prepared.draftHistory,
       ts: Date.now(), prorate84: data.prorate84 ?? false, riskSd: data.riskSd ?? 12,
     });
-    if (!persistRecoveredDraft(rows, snapshot, undefined, {
+    if (!persistRecoveredDraft(rows, snapshot, tabStore, {
       writeEmptyCsvList: Boolean(historicalSource) || prepared.replacesDuplicateCsv,
       onlyChangedRows: (historicalSource === "tab" || historicalSource === "device") && !prepared.replacesDuplicateCsv,
     })) return null;
     prepared.apply();
     return rows;
-  }, [prepareSnapshot, sourceControlDefaults]);
+  }, [tabStore, prepareSnapshot, sourceControlDefaults]);
 
   const resumeSavedDraft = useCallback((source: DraftSnapshotSource, replacement?: "duplicate-csv" | "failed-tab") => {
     if (typeof window === "undefined") return false;
@@ -1361,7 +1384,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
         : undefined;
       // A normal compact restore must retain sidecar rows even if they no longer match.
       const needsSidecarWrite = source !== "tab" || saved.tabCsvSidecar !== true || Boolean(replacement);
-      if (needsSidecarWrite && !persistRecoveredDraft(prepared.browser.customCsvList as SessionCsvEntry[], snapshot, undefined, {
+      if (needsSidecarWrite && !persistRecoveredDraft(prepared.browser.customCsvList as SessionCsvEntry[], snapshot, tabStore, {
         writeEmptyCsvList: prepared.replacesDuplicateCsv,
         onlyChangedRows: !replacement,
       })) {
@@ -1377,18 +1400,18 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
       }
       return fail("Could not read the saved draft. Its original data is retained and automatic saving is paused. Retry recovery, import a valid bookmark, or confirm Start New Draft.");
     }
-  }, [blockRecovery, importDraftRecord, prepareSnapshot]);
+  }, [readDraftSnapshot, tabStore, blockRecovery, importDraftRecord, prepareSnapshot]);
 
   const confirmHistoricalReplacement = useCallback(() =>
     !(readDraftSnapshot("tab") || readDraftSnapshot("device") || settingsConfigured ||
       manualDraftedPlayers.length || keepers.length || pickTrades.length) ||
     window.confirm("Replace your current saved draft with this older draft? Export your current draft as a bookmark first to keep a copy."),
-  [settingsConfigured, manualDraftedPlayers.length, keepers.length, pickTrades.length]);
+  [readDraftSnapshot, settingsConfigured, manualDraftedPlayers.length, keepers.length, pickTrades.length]);
 
   const restoreLegacyTab = useCallback(() => {
     if (!manualDraftingEnabled) return;
     try {
-      const raw = JSON.parse(sessionStorage.getItem(LEGACY_DRAFT_TAB_KEY) ?? "null");
+      const raw = JSON.parse(tabStore.getItem(LEGACY_DRAFT_TAB_KEY) ?? "null");
       if (!isLegacyDraftV4(raw) || bookmarkImportError(raw)) {
         setSettingsSaveError("Could not read the legacy saved draft. Its original data is retained.");
         return;
@@ -1403,7 +1426,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
     } catch {
       setSettingsSaveError("Could not read the legacy saved draft. Its original data is retained.");
     }
-  }, [confirmHistoricalReplacement, importDraftRecord, manualDraftingEnabled]);
+  }, [tabStore, confirmHistoricalReplacement, importDraftRecord, manualDraftingEnabled]);
 
   const getSavedBrowserSnapshot = useCallback((): BrowserDraftSnapshot => ({
     v: 2,
@@ -1448,7 +1471,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
       if (!persistRecoveredDraft(
         prepared.browser.customCsvList as SessionCsvEntry[],
         JSON.stringify({ ...prepared.browser, ts: Date.now() }),
-        undefined,
+        tabStore,
         { writeEmptyCsvList: prepared.replacesDuplicateCsv },
       )) return false;
       prepared.apply();
@@ -1456,19 +1479,19 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
     } catch {
       return false;
     }
-  }, [adaptBrowserSnapshot, prepareSnapshot]);
+  }, [tabStore, adaptBrowserSnapshot, prepareSnapshot]);
 
   const startNewDraftSession = useCallback((discardLegacyTab = false) => {
     if (!manualDraftingEnabled) return false;
     try {
       clearDraftStorage([
-        [window.localStorage, [
+        [deviceStore, [
           "draftDashboard.session.v1", "draft.sourceControls.v4", "draft.sourceControls.v3", "draft.sourceControls.v2",
           "draftDashboard.forwardGrouping.v1", "draftDashboard.personalizeReplacement.v1", "draftDashboard.baselineMode",
           "draftDashboard.needWeight.v1", "draftDashboard.needAlpha.v1", "projections.prorate84", "projections.prorate82",
           "projections.riskSd",
         ]],
-        [window.sessionStorage, [
+        [tabStore, [
           "draft.snapshot.v2", "draft.resume.declined",
           ...(discardLegacyTab ? [LEGACY_DRAFT_TAB_KEY] : []),
           CUSTOM_CSV_SESSION_KEY, ...LEGACY_CUSTOM_CSV_SESSION_KEYS,
@@ -1478,6 +1501,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
       setSettingsSaveError("Could not clear the saved draft in this browser. Restore browser storage access, then try again.");
       return false;
     }
+    reportUnsaved(null);
     if (discardLegacyTab) setLegacyTabAvailable(false);
     freshSessionRef.current = true;
     restoredLeagueSettingsRef.current = true;
@@ -1527,7 +1551,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
     setAnalysisPreferenceSaveErrors({ prorate84: false, riskSd: false });
     window.dispatchEvent(new CustomEvent("projections:prorate84", { detail: { value: false } }));
     return true;
-  }, [manualDraftingEnabled, sourceControlDefaults]);
+  }, [deviceStore, reportUnsaved, tabStore, manualDraftingEnabled, sourceControlDefaults]);
 
   // On mount: offer to resume snapshot
   useEffect(() => {
@@ -1535,7 +1559,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
     if (snapshotResumeAttemptedRef.current) return;
     snapshotResumeAttemptedRef.current = true;
     try {
-      const raw = sessionStorage.getItem("draft.snapshot.v2");
+      const raw = readDraftSnapshot("tab");
       if (draftMode === "yahoo") {
         restoredLeagueSettingsRef.current = true;
         setSettingsConfigured(true);
@@ -1545,7 +1569,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
       if (recoveryBlockedRef.current === "csv" || recoveryBlockedRef.current === "legacy") return;
       if (raw) {
         snapshotWasPresentRef.current = true;
-        const ok = window.confirm("Resume your last Draft Dashboard session?");
+        const ok = reopen || window.confirm("Resume your last Draft Dashboard session?");
         if (ok) resumeSavedDraft("tab");
         else startNewDraftSession();
       }
@@ -1553,7 +1577,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
       snapshotWasPresentRef.current = true;
       blockRecovery("tab", "Could not access the saved draft. Automatic saving is paused. Restore browser storage access, then retry recovery.");
     }
-  }, [blockRecovery, draftMode, resumeSavedDraft, startNewDraftSession]);
+  }, [readDraftSnapshot, reopen, blockRecovery, draftMode, resumeSavedDraft, startNewDraftSession]);
 
   useEffect(() => {
     const userId = user?.id ?? null;
@@ -1753,49 +1777,43 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
   // Restore persisted baselineMode
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    const saved = window.localStorage.getItem("draftDashboard.baselineMode");
+    const saved = deviceStore.getItem("draftDashboard.baselineMode");
     if (saved === "remaining" || saved === "full") setBaselineMode(saved);
-  }, []);
+  }, [deviceStore]);
   // Persist baselineMode
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    window.localStorage.setItem("draftDashboard.baselineMode", baselineMode);
-  }, [baselineMode]);
+    remember("draftDashboard.baselineMode", baselineMode);
+  }, [remember, baselineMode]);
   // Restore/persist needWeightEnabled
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    const saved = window.localStorage.getItem("draftDashboard.needWeight.v1");
+    const saved = deviceStore.getItem("draftDashboard.needWeight.v1");
     if (saved === "true" || saved === "false")
       setNeedWeightEnabled(saved === "true");
     else {
-      const legacy = window.localStorage.getItem("suggested.rosterVorpEnabled");
+      const legacy = deviceStore.getItem("suggested.rosterVorpEnabled");
       if (legacy === "true" || legacy === "false")
         setNeedWeightEnabled(legacy === "true");
     }
-  }, []);
+  }, [deviceStore]);
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    window.localStorage.setItem(
-      "draftDashboard.needWeight.v1",
-      String(needWeightEnabled),
-    );
-  }, [needWeightEnabled]);
+    remember("draftDashboard.needWeight.v1", String(needWeightEnabled));
+  }, [remember, needWeightEnabled]);
   // Restore/persist needAlpha
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    const saved = window.localStorage.getItem("draftDashboard.needAlpha.v1");
+    const saved = deviceStore.getItem("draftDashboard.needAlpha.v1");
     if (saved != null) {
       const v = parseFloat(saved);
       if (!Number.isNaN(v)) setNeedAlpha(Math.max(0, Math.min(1, v)));
     }
-  }, []);
+  }, [deviceStore]);
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    window.localStorage.setItem(
-      "draftDashboard.needAlpha.v1",
-      String(needAlpha),
-    );
-  }, [needAlpha]);
+    remember("draftDashboard.needAlpha.v1", String(needAlpha));
+  }, [remember, needAlpha]);
 
   // Resume Draft: load saved session on mount (once)
   React.useEffect(() => {
@@ -1807,9 +1825,9 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
       return;
     }
     try {
-      const raw = window.localStorage.getItem("draftDashboard.session.v1");
+      const raw = deviceStore.getItem("draftDashboard.session.v1");
       if (raw) {
-        const ok = window.confirm("Resume draft from previous session?");
+        const ok = reopen || window.confirm("Resume draft from previous session?");
         if (ok) resumeSavedDraft("device");
         else startNewDraftSession();
       }
@@ -1819,13 +1837,13 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
       // The UI can open after the decision; failed recovery still blocks writes.
       setSessionReady(true);
     }
-  }, [blockRecovery, draftMode, resumeSavedDraft, startNewDraftSession]);
+  }, [deviceStore, reopen, blockRecovery, draftMode, resumeSavedDraft, startNewDraftSession]);
 
   // Restore tab-scoped custom source controls without copying row payloads to localStorage.
   React.useEffect(() => {
     if (typeof window === "undefined") return;
     try {
-      sessionStorage.removeItem("draft.resume.declined");
+      tabStore.removeItem("draft.resume.declined");
       if (freshSessionRef.current) return;
       if (!customCsvList.length) return;
       setCustomCsvLabel(customCsvList.at(-1)?.label || "Custom CSV");
@@ -1846,7 +1864,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
         return next;
       });
     } catch {}
-  }, [customCsvList]);
+  }, [tabStore, customCsvList]);
 
   // Persist session on change (only after resume decision)
   React.useEffect(() => {
@@ -1883,7 +1901,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
       riskSd: availabilitySpread,
     };
     try {
-      window.localStorage.setItem(
+      deviceStore.setItem(
         "draftDashboard.session.v1",
         JSON.stringify(payload),
       );
@@ -1891,7 +1909,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
     } catch {
       setDeviceSaveFailed(true);
     }
-  }, [
+  }, [deviceStore,
     sessionReady,
     recoveryFailure,
     customCsvList,
@@ -2308,14 +2326,14 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (draftMode === "yahoo" && !yahooSessionId) return;
-    saveYahooDraftPersistence(window.sessionStorage, {
+    saveYahooDraftPersistence({ ...tabStore, setItem: (key, value) => remember(key, value, tabStore) }, {
       mode: yahooFeatureEnabled ? draftMode : "manual",
       sessionId: yahooFeatureEnabled ? yahooSessionId : null,
       externalLeagueId: yahooFeatureEnabled
         ? yahooSelectedLeagueId || null
         : null,
     });
-  }, [
+  }, [remember, tabStore,
     draftMode,
     yahooFeatureEnabled,
     yahooSelectedLeagueId,
@@ -2488,13 +2506,13 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
       } else {
         // fallback read
         setProrate84(
-          window.localStorage.getItem("projections.prorate84") === "true",
+          deviceStore.getItem("projections.prorate84") === "true",
         );
       }
     };
     window.addEventListener("projections:prorate84", handler as any);
     const onStorage = (ev: StorageEvent) => {
-      if (ev.key === "projections.prorate84") {
+      if (ev.key === draftKey(owner, "projections.prorate84")) {
         setProrate84(ev.newValue === "true");
       }
     };
@@ -2503,7 +2521,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
       window.removeEventListener("projections:prorate84", handler as any);
       window.removeEventListener("storage", onStorage);
     };
-  }, []);
+  }, [deviceStore, owner]);
 
   // Build TeamRosterSelect options from current draft order and custom names
   const teamOptions = useMemo(
@@ -3288,11 +3306,12 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
     setDraftHistory([]);
     if (typeof window !== "undefined") {
       try {
-        window.localStorage.removeItem("draftDashboard.session.v1");
-        sessionStorage.removeItem("draft.snapshot.v2");
+        deviceStore.removeItem("draftDashboard.session.v1");
+        tabStore.removeItem("draft.snapshot.v2");
+        reportUnsaved(null);
       } catch {}
     }
-  }, [manualDraftingEnabled]);
+  }, [deviceStore, reportUnsaved, tabStore, manualDraftingEnabled]);
 
   const updateDraftSettings = useCallback(
     (newSettings: Partial<DraftSettings>) => {
@@ -3918,7 +3937,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
           sourceWeights,
           scoring: draftSettings.leagueType === "categories" ? draftSettings.categoryWeights || {} : draftSettings.scoringCategories,
           goalieScoring: goaliePointValues,
-          adjustments: { prorate84: window.localStorage.getItem("projections.prorate84") === "true" },
+          adjustments: { prorate84: deviceStore.getItem("projections.prorate84") === "true" },
           rows,
         },
       });
@@ -3942,7 +3961,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
     } finally {
       setExportCsvState("idle");
     }
-  }, [allPlayers, canUseProExport, currentSeasonId, customCsvList.length, draftSettings.categoryWeights, draftSettings.leagueType, draftSettings.scoringCategories, goaliePointValues, goalieSourceControls, sourceControls]);
+  }, [deviceStore, allPlayers, canUseProExport, currentSeasonId, customCsvList.length, draftSettings.categoryWeights, draftSettings.leagueType, draftSettings.scoringCategories, goaliePointValues, goalieSourceControls, sourceControls]);
 
   const handleForwardGroupingChange = (mode: "split" | "fwd") => {
     const conflict = validateDraftSettings({ ...settingsValidationInput, forwardGrouping: mode }).errors.find(issue => issue.domain === "roster");
@@ -3995,6 +4014,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
   // Keep table rendering independent of settings navigation and visibility.
   const projectionsTable = useMemo(() => (
     <ProjectionsTable
+            owner={owner}
             draftProrate84={prorate84}
             onDraftProrate84Change={updateProrate84}
             draftUnavailableReason={draftUnavailableReason}
@@ -4062,7 +4082,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
             onFavoriteIdsChange={setFavoriteIds}
             onOpenRosterImpact={canUseProScenarios ? openRosterImpact : undefined}
           />
-  ), [
+  ), [owner,
     myPickWindows, currentSeasonId, tableAllPlayers, keeperPlayerIds, draftedPlayers,
     unavailablePlayerIds, isLoading, errorMessage, draftPlayer,
     manualDraftingEnabled, canMakeManualPick, draftProEligible, adpSource, positionSource, fantraxLeagueEligibilityAvailable, fantraxPlayerDataLoaded,
@@ -4188,6 +4208,7 @@ const DraftDashboard: React.FC<{ mockFlags?: MockFlags }> = ({ mockFlags = { ena
         <div className={styles.setupCore}>
           <div hidden={settingsSection === "integrations" || settingsSection === "saved-drafts" || settingsSection === "roster-impact" || settingsSection === "reports"}>
           <DraftSettings
+        owner={owner}
         prorate84={prorate84}
         riskSd={availabilitySpread}
         draftProEligible={draftProEligible}

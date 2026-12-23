@@ -12,7 +12,8 @@ export type Contribution = Pick<
   | "status"
   | "withdrawn"
 >;
-const KEY = "active";
+/** One mock draft per person; nobody signed in keeps the plain name. */
+const keyFor = (person: string | null) => person ? `active:user:${person}` : "active";
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("fhfh-mock-draft", 2);
@@ -26,14 +27,14 @@ function open(): Promise<IDBDatabase> {
     request.onerror = () => reject(request.error);
   });
 }
-export async function storedSession(): Promise<MockSession | null> {
+export async function storedSession(person: string | null = null): Promise<MockSession | null> {
   const db = await open();
   try {
     return await new Promise((resolve, reject) => {
       const request = db
         .transaction("sessions")
         .objectStore("sessions")
-        .get(KEY);
+        .get(keyFor(person));
       request.onsuccess = () => {
         try {
           const raw = (request.result as Stored | undefined)?.session;
@@ -87,20 +88,21 @@ export async function writeSession(
   owner: string,
   session: MockSession | null,
   takeover = false,
+  person: string | null = null,
 ): Promise<boolean> {
   const db = await open();
   try {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(["sessions", "outbox"], "readwrite"),
         store = tx.objectStore("sessions"),
-        read = store.get(KEY);
+        read = store.get(keyFor(person));
       let owned = false;
       read.onsuccess = () => {
         const current = read.result as Stored | undefined;
         if (!current || current.owner === owner || takeover) {
           store.put(
             { owner, session, touched: Date.now() } satisfies Stored,
-            KEY,
+            keyFor(person),
           );
           owned = true;
           if (
@@ -140,6 +142,34 @@ export async function writeSession(
   } finally {
     db.close();
   }
+}
+const played = (stored: Stored | undefined) => !!stored?.session;
+/** Is there a mock draft from when nobody was signed in, and none of this person's own? Never throws. */
+export async function signedOutMockFor(person: string): Promise<boolean> {
+  try {
+    const db = await open();
+    try {
+      return await new Promise((resolve) => {
+        const store = db.transaction("sessions").objectStore("sessions"), mine = store.get(keyFor(person)), left = store.get(keyFor(null));
+        left.onsuccess = () => resolve(played(left.result) && !played(mine.result));
+        left.onerror = mine.onerror = () => resolve(false);
+      });
+    } finally { db.close(); }
+  } catch { return false; }
+}
+/** Gives it to them. Both changes are one transaction, so it is never lost or in two places; a mock of their own is never replaced. */
+export async function takeOverSignedOutMock(person: string): Promise<boolean> {
+  try {
+    const db = await open();
+    try {
+      return await new Promise((resolve) => {
+        const tx = db.transaction("sessions", "readwrite"), store = tx.objectStore("sessions"), mine = store.get(keyFor(person)), left = store.get(keyFor(null));
+        left.onsuccess = () => { if (played(left.result) && !played(mine.result)) { store.put({ ...left.result, owner: "" }, keyFor(person)); store.delete(keyFor(null)); } };
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = tx.onabort = () => resolve(false);
+      });
+    } finally { db.close(); }
+  } catch { return false; }
 }
 export async function pendingContributions(
   userId: string,

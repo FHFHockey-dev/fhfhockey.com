@@ -12,6 +12,9 @@ const router = vi.hoisted(() => ({ pathname: "/draft-dashboard" }));
 
 vi.mock("next/router", () => ({ useRouter: () => router }));
 
+// Nobody is signed in, and the page knows it.
+vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => ({ user: null, isLoading: false }), useUser: () => null }));
+
 vi.mock("components/Layout/Header", () => ({
   default: () => <header>Site navigation</header>
 }));

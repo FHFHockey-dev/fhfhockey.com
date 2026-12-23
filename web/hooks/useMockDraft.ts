@@ -34,6 +34,8 @@ export function useMockDraft(userId: string | null, collection: boolean) {
     syncing = useRef(false);
   const channel = useRef<BroadcastChannel | null>(null);
   const previousUser = useRef(userId);
+  // A save still under way when somebody signs out belongs to the person who started the mock.
+  const person = useRef(userId);
   const publish = useCallback((value: MockSession | null) => {
     state.current = value;
     setSession(value);
@@ -41,7 +43,7 @@ export function useMockDraft(userId: string | null, collection: boolean) {
   const persist = useCallback(
     async (value: MockSession | null, takeover = false) => {
       try {
-        const ok = await writeSession(owner.current, value, takeover);
+        const ok = await writeSession(owner.current, value, takeover, person.current);
         if (!ok) {
           setOwns(false);
           fast.current = false;
@@ -111,11 +113,11 @@ export function useMockDraft(userId: string | null, collection: boolean) {
   useEffect(() => {
     mounted.current = true;
     owner.current = crypto.randomUUID();
-    void storedSession()
+    void storedSession(person.current)
       .then(async (s) => {
         if (!mounted.current) return;
         publish(s);
-        const ok = await writeSession(owner.current, s);
+        const ok = await writeSession(owner.current, s, false, person.current);
         if (mounted.current) {
           setOwns(ok);
           setReady(true);
@@ -343,7 +345,7 @@ export function useMockDraft(userId: string | null, collection: boolean) {
       }
     },
     async takeover() {
-      const latest = await storedSession().catch(() => state.current);
+      const latest = await storedSession(person.current).catch(() => state.current);
       if (await persist(latest, true)) {
         publish(latest);
         setOwns(true);

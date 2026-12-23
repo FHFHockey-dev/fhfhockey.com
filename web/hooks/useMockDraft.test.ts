@@ -145,4 +145,18 @@ describe("mock session controller", () => {
     expect(result.current.session?.status).toBe("paused");
     unmount();
   });
+
+  it("saves for the person who started the mock, even when someone else is signed in by then", async () => {
+    storage.read.mockResolvedValue(session());
+    storage.write.mockResolvedValue(true);
+    storage.pending.mockResolvedValue([]);
+    const { result, rerender, unmount } = renderHook(({ user }) => useMockDraft(user, false), { initialProps: { user: "ann" as string | null } });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(storage.read).toHaveBeenLastCalledWith("ann");
+    rerender({ user: null });
+    act(() => result.current.restart());
+    unmount();
+    expect(storage.write.mock.calls.length).toBeGreaterThan(1);
+    expect(storage.write.mock.calls.every((call) => call[3] === "ann")).toBe(true);
+  });
 });

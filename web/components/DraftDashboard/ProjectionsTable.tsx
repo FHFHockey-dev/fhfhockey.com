@@ -2,6 +2,7 @@ import { canonicalScheduleTeam } from "lib/draftDashboard/scheduleMetrics";
 // components/DraftDashboard/ProjectionsTable.tsx
 
 import { estimatePlayerAvailability, type SelectionHorizon } from "lib/draftDashboard/availability";
+import { draftKey, type DraftOwner } from "lib/draftDashboard/draftOwner";
 import type { PlayerScheduleMetrics } from "lib/draftDashboard/scheduleMetrics";
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { DraftedPlayer } from "./DraftDashboard";
@@ -94,6 +95,8 @@ interface ProjectionsTableProps {
   dustInsights?: ReadonlyMap<string, DraftDashboardDustInsight>;
   onFavoriteIdsChange?: (ids: string[]) => void;
   onOpenRosterImpact?: (selectedIds: readonly string[]) => void;
+  /** Whose favorites to show. */
+  owner?: DraftOwner;
 }
 
 type SortableField =
@@ -231,6 +234,7 @@ const ProjectionsTable: React.FC<ProjectionsTableProps> = ({
   scheduleMetrics,
   onFavoriteIdsChange,
   onOpenRosterImpact,
+  owner = null,
 }) => {
   const [sortField, setSortField] = useState<SortableField>("yahooAvgPick");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
@@ -253,7 +257,7 @@ const ProjectionsTable: React.FC<ProjectionsTableProps> = ({
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => {
     if (typeof window === "undefined") return new Set();
     try {
-      const raw = window.localStorage.getItem("projections.favorites");
+      const raw = window.localStorage.getItem(draftKey(owner, "projections.favorites"));
       if (!raw) return new Set();
       const arr = JSON.parse(raw);
       return new Set((Array.isArray(arr) ? arr : []).map(String));
@@ -269,7 +273,7 @@ const ProjectionsTable: React.FC<ProjectionsTableProps> = ({
     if (typeof window === "undefined") return;
     try {
       window.localStorage.setItem(
-        "projections.favorites",
+        draftKey(owner, "projections.favorites"),
         JSON.stringify(Array.from(favoriteIds)),
       );
       window.localStorage.setItem(
@@ -277,12 +281,12 @@ const ProjectionsTable: React.FC<ProjectionsTableProps> = ({
         String(favoritesOnly),
       );
     } catch {}
-  }, [favoriteIds, favoritesOnly]);
+  }, [favoriteIds, favoritesOnly, owner]);
   useEffect(() => {
     if (typeof window === "undefined") return;
     const refreshFavorites = () => {
       try {
-        const parsed = JSON.parse(window.localStorage.getItem("projections.favorites") ?? "[]");
+        const parsed = JSON.parse(window.localStorage.getItem(draftKey(owner, "projections.favorites")) ?? "[]");
         setFavoriteIds(new Set((Array.isArray(parsed) ? parsed : []).map(String)));
       } catch {
         setFavoriteIds(new Set());
@@ -290,7 +294,7 @@ const ProjectionsTable: React.FC<ProjectionsTableProps> = ({
     };
     window.addEventListener("draft-saved-favorites-changed", refreshFavorites);
     return () => window.removeEventListener("draft-saved-favorites-changed", refreshFavorites);
-  }, []);
+  }, [owner]);
   const toggleFavorite = (id: string) => {
     const next = new Set(favoriteIds);
     if (next.has(id)) next.delete(id);

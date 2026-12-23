@@ -7,6 +7,8 @@ import type {
 } from "lib/integrations/espn/contracts";
 import { ESPN_DRAFT_POLL_INTERVAL_MS } from "lib/integrations/espn/config";
 
+import { draftKey, type DraftOwner } from "lib/draftDashboard/draftOwner";
+
 const SESSION_KEY = "fhfh:espn:draft-dashboard:live-session:v1";
 
 type ListResponse = {
@@ -20,10 +22,10 @@ type ListResponse = {
   }>;
 };
 
-function restoredSessionId() {
+function restoredSessionId(owner: DraftOwner) {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.sessionStorage.getItem(SESSION_KEY);
+    const raw = window.sessionStorage.getItem(draftKey(owner, SESSION_KEY));
     if (!raw) return null;
     const value = JSON.parse(raw) as { version?: unknown; sessionId?: unknown };
     return value.version === 1 && typeof value.sessionId === "string"
@@ -34,23 +36,23 @@ function restoredSessionId() {
   }
 }
 
-function persistSession(sessionId: string | null) {
+function persistSession(owner: DraftOwner, sessionId: string | null) {
   if (typeof window === "undefined") return;
   if (!sessionId) {
-    window.sessionStorage.removeItem(SESSION_KEY);
+    window.sessionStorage.removeItem(draftKey(owner, SESSION_KEY));
     return;
   }
   window.sessionStorage.setItem(
-    SESSION_KEY,
+    draftKey(owner, SESSION_KEY),
     JSON.stringify({ version: 1, sessionId }),
   );
 }
 
-export function useEspnDraftSync(authenticated = true) {
+export function useEspnDraftSync(authenticated = true, owner: DraftOwner = null) {
   const [enabled, setEnabled] = useState(false);
   const [leagues, setLeagues] = useState<EspnConnectionLeague[]>([]);
   const [selectedLeagueId, setSelectedLeagueId] = useState("");
-  const [sessionId, setSessionId] = useState<string | null>(restoredSessionId);
+  const [sessionId, setSessionId] = useState<string | null>(() => restoredSessionId(owner));
   const [draftState, setDraftState] = useState<EspnDraftState | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isPolling, setIsPolling] = useState(false);
@@ -65,7 +67,7 @@ export function useEspnDraftSync(authenticated = true) {
       setDraftState(next);
       setSessionId(next.session.id);
       setSelectedLeagueId(next.session.externalLeagueId);
-      persistSession(next.session.id);
+      persistSession(owner, next.session.id);
       setError(null);
       return next;
     } catch (requestError) {
@@ -76,12 +78,12 @@ export function useEspnDraftSync(authenticated = true) {
       if (message.toLowerCase().includes("not found")) {
         setSessionId(null);
         setDraftState(null);
-        persistSession(null);
+        persistSession(owner, null);
       }
       setError(message);
       return null;
     }
-  }, []);
+  }, [owner]);
 
   const loadList = useCallback(async () => {
     if (!authenticated) return;
@@ -189,7 +191,7 @@ export function useEspnDraftSync(authenticated = true) {
       );
       setDraftState(next);
       setSessionId(next.session.id);
-      persistSession(next.session.id);
+      persistSession(owner, next.session.id);
       return true;
     } catch (requestError) {
       setError(
@@ -201,7 +203,7 @@ export function useEspnDraftSync(authenticated = true) {
     } finally {
       setIsLoading(false);
     }
-  }, [leagues, selectedLeagueId]);
+  }, [owner, leagues, selectedLeagueId]);
 
   const stop = useCallback(async () => {
     if (!sessionId) return null;
@@ -229,8 +231,8 @@ export function useEspnDraftSync(authenticated = true) {
   const clear = useCallback(() => {
     setSessionId(null);
     setDraftState(null);
-    persistSession(null);
-  }, []);
+    persistSession(owner, null);
+  }, [owner]);
 
   return {
     enabled,

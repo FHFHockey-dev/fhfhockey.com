@@ -4,7 +4,7 @@ import type { GetServerSideProps } from "next";
 import { NextSeo } from "next-seo";
 import { useEffect, useState } from "react";
 
-import DraftDashboard from "components/DraftDashboard/DraftDashboard";
+import DraftOwnerGate from "components/DraftDashboard/DraftOwnerGate";
 import { mockFlags, type MockFlags } from "lib/mockDraft/flags";
 
 export const getServerSideProps: GetServerSideProps = async () => ({
@@ -22,7 +22,7 @@ export default function DraftDashboardPage({ flags }: { flags?: MockFlags }) {
         description="Compare player projections, customize your league scoring, and track your fantasy hockey draft with the Five Hole Fantasy Hockey Draft Dashboard."
       />
       {mounted ? (
-        <DraftDashboard mockFlags={flags} />
+        <DraftOwnerGate mockFlags={flags} />
       ) : (
         <div role="status" aria-live="polite">Loading draft dashboard…</div>
       )}
