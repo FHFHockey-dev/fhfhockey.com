@@ -21,7 +21,8 @@ import TotalGamesPerDayRow from "./TotalGamesPerDayRow";
 import FourWeekGrid from "./utils/FourWeekGrid";
 import PlayerPickupTable from "components/PlayerPickupTable/PlayerPickupTable";
 
-import { getPastDays, gridToday, parseGameGridDateRange, startAndEndOfWeek } from "./utils/date-func";
+import { getPastDays, gridToday, parseDateStr, parseGameGridDateRange, startAndEndOfWeek } from "./utils/date-func";
+import useGridDay from "./utils/useGridDay";
 import { getRegularGamesPerDay } from "./utils/helper";
 import { WEEK_SCORE_VERSION } from "./utils/calcWeekScore";
 import { getSelectedOpponentIds, getTeamScheduleSummary, getFourWeekAverages } from "./utils/scheduleSummary";
@@ -589,6 +590,26 @@ function GameGridInternal({
       setExcludedDays([]);
     }
   }, [dates]);
+
+  // A page left open past the day's turn: open the new week if the address names no dates, else switch off only the days
+  // that ended meanwhile, so the visitor's own day choices stay.
+  const gridDay = useGridDay();
+  const lastGridDay = useRef(gridDay);
+  useEffect(() => {
+    const before = lastGridDay.current;
+    if (before === gridDay) return;
+    lastGridDay.current = gridDay;
+    const today = parseDateStr(gridDay), start = new Date(dates[0]), week = startAndEndOfWeek(today);
+    if (router.query.startDate === undefined && router.query.endDate === undefined && week[0] !== dates[0]) {
+      setDates(week);
+    } else if (!isWithinInterval(today, { start, end: new Date(dates[1]) })) {
+      setExcludedDays([]);
+    } else {
+      const past = getPastDays(start, parseDateStr(before), DAYS);
+      const ended = getPastDays(start, today, DAYS).filter((day) => !past.includes(day));
+      setExcludedDays((previous) => [...previous, ...ended.filter((day) => !previous.includes(day))]);
+    }
+  }, [gridDay, dates, router.query.startDate, router.query.endDate]);
 
   // Weekly opponent/pickup context follows exactly the selected scoring period.
   // Four-week calendar totals remain independent of these day switches.

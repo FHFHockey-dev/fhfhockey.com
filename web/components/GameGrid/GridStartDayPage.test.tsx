@@ -88,3 +88,38 @@ describe.each([["America/New_York", 300], ["America/Los_Angeles", 480], ["Asia/T
     expect(await gamesCounted(monday, new Date(now))).toBe(games);
   });
 });
+
+describe("a page left open", () => {
+  /** The visitor comes back to the tab at `now`. */
+  const backAt = async (now: string) => {
+    vi.setSystemTime(new Date(now));
+    await act(async () => { window.dispatchEvent(new Event("focus")); await new Promise((resolve) => setTimeout(resolve, 30)); });
+  };
+  const team = () => table.props.scheduleRows.find((row: { teamId: number }) => row.teamId === 1);
+  const start = () => format(parseISO(table.props.start), "yyyy-MM-dd");
+  it("switches off only the day that ended and keeps the visitor's own choices", async () => {
+    expect(await gamesCounted("2026-11-16", new Date("2026-11-19T04:00:00Z"))).toBe(5);
+    // Monday back on, Saturday off.
+    await act(async () => table.props.setExcludedDays(["TUE", "SAT"]));
+    await backAt("2026-11-19T07:59:00Z");
+    expect(table.props.excludedDays).toEqual(["TUE", "SAT"]);
+    await backAt("2026-11-19T08:00:00Z");
+    expect(table.props.excludedDays).toEqual(["TUE", "SAT", "WED"]);
+    // Away until Friday afternoon: Thursday ended too.
+    await backAt("2026-11-20T20:00:00Z");
+    expect(table.props.excludedDays).toEqual(["TUE", "SAT", "WED", "THU"]);
+    expect(team().totalGamesPlayed).toBe(3);
+  });
+  it("opens the new week on Monday at 3:00 a.m. when the address names no dates", async () => {
+    expect(await gamesCounted(null, new Date("2026-11-23T04:00:00Z"))).toBe(1);
+    await backAt("2026-11-23T07:59:00Z");
+    expect([start(), team().totalGamesPlayed]).toEqual(["2026-11-16", 1]);
+    await backAt("2026-11-23T08:00:00Z");
+    expect([start(), team().totalGamesPlayed, table.props.excludedDays]).toEqual(["2026-11-23", 7, []]);
+  });
+  it("keeps the dates in the address, and shows a finished week whole as a fresh visit does", async () => {
+    expect(await gamesCounted("2026-11-16", new Date("2026-11-23T04:00:00Z"))).toBe(1);
+    await backAt("2026-11-23T08:00:00Z");
+    expect([start(), team().totalGamesPlayed]).toEqual(["2026-11-16", 7]);
+  });
+});
