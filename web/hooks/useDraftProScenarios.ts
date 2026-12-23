@@ -13,6 +13,7 @@ export function useDraftProScenarios(contextFingerprint: string | null, eligible
   const [state, setState] = useState<State>({ result: null, resultInputFingerprint: null, openedId: null, openedFingerprint: null, status: "idle", listLoading: false, listError: null, error: null, saved: [] });
   const actionOperation = useRef(0);
   const listOperation = useRef(0);
+  const listFailed = useRef(false);
   const accountOperation = useRef(0);
   const actionController = useRef<AbortController | null>(null);
   const listController = useRef<AbortController | null>(null);
@@ -72,12 +73,13 @@ export function useDraftProScenarios(contextFingerprint: string | null, eligible
 
   const list = useCallback(async () => {
     const token = ++listOperation.current;
+    listFailed.current = false;
     setState((current) => ({ ...current, listLoading: true, listError: null }));
     try {
       const saved = await request<DraftProScenarioSummary[]>("/api/v1/account/draft-pro/scenarios", undefined, token, "list");
       if (token === listOperation.current) setState((current) => ({ ...current, saved, listLoading: false, listError: null }));
       return saved;
-    } catch (cause) { if (mounted.current && token === listOperation.current && (cause as Error).name !== "AbortError") setState((current) => ({ ...current, listLoading: false, listError: cause instanceof Error ? cause.message : "Could not load saved scenarios." })); return null; }
+    } catch (cause) { if (mounted.current && token === listOperation.current && (cause as Error).name !== "AbortError") { listFailed.current = true; setState((current) => ({ ...current, listLoading: false, listError: cause instanceof Error ? cause.message : "Could not load saved scenarios." })); } return null; }
   }, [request]);
 
   const generate = useCallback(async (input: ScenarioInput, draftId?: string | null) => {
@@ -144,7 +146,11 @@ export function useDraftProScenarios(contextFingerprint: string | null, eligible
       // Only this listener gets its opening event, so the rest of the page has not heard it.
       if (!active || (event === "INITIAL_SESSION" && accountId.current)) return;
       const next = session?.user?.id ?? null;
-      if (next === (accountId.current ?? null)) return;
+      // The same account signed in again: a list that could not load before can now.
+      if (next === (accountId.current ?? null)) {
+        if (next && listFailed.current) void list();
+        return;
+      }
       accountId.current = next;
       accountOperation.current += 1;
       cancelAction();

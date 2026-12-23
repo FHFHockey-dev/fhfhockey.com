@@ -86,6 +86,12 @@ describe("useDraftProReports with a changing session", () => {
     it("when the session changes before its first event", async () => { const { result } = await openFor("ann"); stored = person("bob"); await hear("INITIAL_SESSION"); await refused(result.current); expect(result.current.error).toContain("different account"); });
     it("when the first read finds nobody", async () => { stored = null; const { result } = await openFor("ann"); stored = person("bob"); await refused(result.current); });
     it("still follows a change this tab hears", async () => { const { result } = await openFor("ann"); stored = person("bob"); await hear("SIGNED_IN"); sent = []; await act(async () => { await result.current.generate(input, "draft_summary"); }); expect(sent.map((call) => call.as)).toEqual(["bob-1"]); });
+    it("loads a list that failed once the same account signs in again, and one that did not fail only once", async () => {
+      stored = null; const { result } = await openFor("ann"); expect([sent, result.current.listError]).toEqual([[], expect.stringContaining("session expired")]);
+      stored = person("ann", 2); await hear("SIGNED_IN"); await act(async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); });
+      expect(sent.map((call) => call.as)).toEqual(["ann-2"]); expect(result.current.listError).toBeNull();
+      sent = []; await hear("SIGNED_IN"); await hear("TOKEN_REFRESHED"); await act(async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); }); expect(sent).toEqual([]);
+    });
     it("without a page account, takes the first one found", async () => { const { result } = await openFor(null); sent = []; await act(async () => { await result.current.generate(input, "draft_summary"); }); expect(sent.map((call) => call.as)).toEqual(["ann-1"]); });
   });
 });

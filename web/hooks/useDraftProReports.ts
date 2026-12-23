@@ -40,6 +40,7 @@ export function useDraftProReports(
   });
   const actionGeneration = useRef(0);
   const listGeneration = useRef(0);
+  const listFailed = useRef(false);
   const accountGeneration = useRef(0);
   const actionController = useRef<AbortController | null>(null);
   const listController = useRef<AbortController | null>(null);
@@ -107,6 +108,7 @@ export function useDraftProReports(
   );
   const list = useCallback(async () => {
     const generation = ++listGeneration.current;
+    listFailed.current = false;
     setState((current) => ({ ...current, listLoading: true, listError: null }));
     try {
       const saved = await request<DraftProReportSummary[]>(
@@ -123,7 +125,8 @@ export function useDraftProReports(
         mounted.current &&
         generation === listGeneration.current &&
         (cause as Error).name !== "AbortError"
-      )
+      ) {
+        listFailed.current = true;
         setState((current) => ({
           ...current,
           listLoading: false,
@@ -132,6 +135,7 @@ export function useDraftProReports(
               ? cause.message
               : "Could not load saved reports.",
         }));
+      }
       return null;
     }
   }, [request]);
@@ -283,7 +287,11 @@ export function useDraftProReports(
         // Only this listener gets its opening event, so the rest of the page has not heard it.
         if (!active || (event === "INITIAL_SESSION" && accountId.current)) return;
         const next = session?.user?.id ?? null;
-        if (next === (accountId.current ?? null)) return;
+        // The same account signed in again: a list that could not load before can now.
+        if (next === (accountId.current ?? null)) {
+          if (next && listFailed.current) void list();
+          return;
+        }
         accountId.current = next;
         accountGeneration.current += 1;
         cancelAction();
