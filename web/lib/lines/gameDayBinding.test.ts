@@ -201,15 +201,18 @@ describe("a lineup that names no day, on the club's only game day (TJ #383)", ()
     expect(late.entry?.units ?? []).toEqual([]);
   });
 
-  // The reader can skip a printed row without saying so, and then every later line moves up one.
+  // A row the reader had to hold a place for, because it could not count it as a line or a pair, refuses the match.
   const dotted = (rows: string[]) => `Jets warmup lines:\n${rows.join("\n")}`;
   const FORWARDS = ["Connor. Scheifele. Vilardi.", "Perfetti. Lowry. Iafallo.", "Barron. Namestnikov. Niederreiter."], PAIRS = ["Morrissey. DeMelo.", "Samberg. Pionk."];
-  it.each([["first line", ["Ehlers. MS55. Laine.", ...FORWARDS, ...PAIRS]], ["middle line", [FORWARDS[0]!, "Ehlers. MS55. Laine.", ...FORWARDS.slice(1), ...PAIRS]], ["first pair", [...FORWARDS, "JM44. Schenn.", ...PAIRS]]])("refuses a lineup whose unread %s would shift the numbers", async (_name, rows) => {
+  it.each([["first line", ["Ehlers. MS55. Laine.", ...FORWARDS, ...PAIRS]], ["middle line", [FORWARDS[0]!, "Ehlers. MS55. Laine.", ...FORWARDS.slice(1), ...PAIRS]], ["first pair", [...FORWARDS, "JM44. Schenn.", ...PAIRS]]])("refuses a lineup with an unread row the reader could not count: %s", async (_name, rows) => {
     expect((await run(dotted(rows))).bound).toEqual([null]);
   });
   it("saves the same style with its printed numbers when every row is read, whatever else the post says", async () => {
     const { entry } = await run(`Jets warmup lines\nper the team:\n${[...FORWARDS, ...PAIRS].join("\n")}\nHellebuyck starts.\n7pm on the radio`);
     expect(entry.units.filter((unit: any) => unit.unit.situation === "es_forward").map((unit: any) => [unit.unit.number, unit.unit.players[0].name])).toEqual([[1, "Kyle Connor"], [2, "Cole Perfetti"], [3, "Morgan Barron"]]);
+  });
+  it("refuses an unread pair the reader would have counted as a fifth line", async () => {
+    expect((await run(`Jets warmup lines:\nConnor - Scheifele - Vilardi\nPerfetti - Lowry - Iafallo\nBarron - Namestnikov - Niederreiter\nNobody - Elsewhere\nMorrissey - DeMelo\nSamberg - Pionk`)).bound).toEqual([null]);
   });
   it("keeps a lineup that shows a gap where a row was not read", async () => {
     const { entry } = await run(`Jets warmup lines:\nConnor - Scheifele - Vilardi\nEhlers - Nobody - Laine\nPerfetti - Lowry - Iafallo\nBarron - Namestnikov - Niederreiter\nMorrissey - DeMelo\nSamberg - Pionk`);

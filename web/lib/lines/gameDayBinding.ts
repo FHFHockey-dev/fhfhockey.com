@@ -42,7 +42,7 @@ function printedNames(row: string): number {
   const names = parts.length > 1 ? parts : row.trim().split(/\s+/);
   return names.length > 1 && names.every((name) => /^\p{Lu}/u.test(name)) ? Math.min(names.length, 3) : 0;
 }
-/** The reader can skip a row it cannot read and move every later line up one. Each number must match the printed place. */
+/** Each line number must match the printed place, whatever else in the post the reader took for a line. */
 function numberedAsPrinted(text: string, units: TweetUnit[]): boolean {
   const read = new Map<number, TweetUnit>();
   for (const unit of units) {
@@ -72,6 +72,9 @@ export type GameDayMatch = { fields: Pick<LineEvidenceContext, "opponentId" | "d
 export function bindSingleGameDay(args: { report: ProjectionReport; games: LineGame[]; publication: LineEvidenceContext["publication"]; observedAt: string | null | undefined; sourceTeamId: number | undefined; provenance: TweetSourceProvenance | undefined }): GameDayMatch | null {
   const { report, games, publication, provenance } = args;
   const { text, teamId, interpretation } = report;
+  // An unread row the reader could not even count: what the post printed there is not known well enough to work out its game.
+  // A row it counted in place but could not read leaves a visible gap, and the rest of the lineup still stands.
+  if (interpretation.unreadRows?.some((row) => row.held)) return null;
   if (!publication || report.session || args.sourceTeamId !== teamId) return null;
   // The author's own post, directly or through a plain repost. A post around somebody else's post can carry older lines.
   const label = text.match(/^\s*RT @(\w{1,15}):/)?.[1];

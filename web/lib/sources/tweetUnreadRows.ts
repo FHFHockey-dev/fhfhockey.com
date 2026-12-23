@@ -11,7 +11,10 @@ export type ReadRow = {
   /** The row gave a complete line or pair. */
   read: Role | null;
 };
-export type UnreadRow = { start: number; end: number; text: string; situation: Role; number: number | null; group: string | null };
+export type UnreadRow = { start: number; end: number; text: string; situation: Role; number: number | null; group: string | null;
+  /** The reader could not count the row itself; its place was worked out from the rows around it. */
+  held?: true;
+};
 
 type Style = "dash" | "dot" | "space";
 const NOT_A_NAME = /\b(?:lines?|line-?ups?|pairs?|pairings?|warm-?ups?|rushes|skate|practice|morning|game|defen[cs]e|forwards?|goal\w*|start\w*|scratch\w*|extras?|injur\w*|out|in|vs|today|tonight|update\w*|projected|expected|period|new)\b/i;
@@ -76,6 +79,6 @@ export function unreadPlaces(rows: ReadRow[], held: ReturnType<typeof heldPlaces
     const number = doubt ? null : row.number;
     if (!doubt && (number == null || number > (role === "es_forward" ? limits.forwards : limits.defense)
       || rows.some((other) => other.read === role && other.group === row.group && other.number === number))) return [];
-    return [{ start: row.start, end: row.end, text: row.text, situation: role, number, group: row.group }];
+    return [{ start: row.start, end: row.end, text: row.text, situation: role, number, group: row.group, ...(held.has(row.start) ? { held: true as const } : {}) }];
   });
 }

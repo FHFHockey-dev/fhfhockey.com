@@ -69,6 +69,12 @@ describe("a row the reader cannot read keeps its printed place", () => {
     expect(unread(reading)).toEqual(["line 3"]);
   });
 
+  it("says which unread rows it had to hold a place for", () => {
+    const held = (reading: Reading) => reading.unreadRows!.map((row) => row.held ?? false);
+    expect(held(read([["Kap", "MS55", "Zed"], ...lines.slice(1), ...pairs]))).toEqual([true]);
+    // Counted in its own place already: names joined by dashes in the forward block.
+    expect(held(read([["Kap", "Goon", "Zed"], ...lines.slice(1), ...pairs], STYLES["tight dashes"]!))).toEqual([false]);
+  });
   it("keeps the post's version, which goalie forecast rows store", () =>
     expect(read([["Kap", "MS55", "Zed"], ...lines.slice(1), ...pairs]).version).toBe(TWEET_INTERPRETATION_VERSION));
 });
