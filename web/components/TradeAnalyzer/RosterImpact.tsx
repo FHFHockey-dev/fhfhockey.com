@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { parseSlotCounts, SLOT_TYPES } from "lib/rosterAutopsy/manual";
 import { rosterFromText, type OfferTeam } from "lib/tradeAnalyzer/offer";
 import type { SlotEntry } from "lib/tradeAnalyzer/slotFeasibility";
-import { compareOffer, type Comparison, type TeamView } from "lib/tradeImpact/compare";
+import { compareOffer, type Comparison, type Starts, type TeamView } from "lib/tradeImpact/compare";
 import type { ImpactIssue, Meter, TeamImpact } from "lib/tradeImpact/impact";
 import type { Lineup } from "lib/tradeImpact/lineup";
 import type { EnteredPlayer, Picks, Unclear } from "lib/tradeImpact/match";
@@ -33,6 +33,12 @@ function updated(from: string, to: string) {
 const entered = (players: { id: string; name: string; positions: string; status: string }[]): EnteredPlayer[] =>
   players.map(({ id, name, positions, status }) => ({ key: `${id}|${name}|${positions}`, name, positions, status }));
 
+/** Skater starts are whole; projected goalie starts keep their own label, as in RSO (TJ #342). */
+function startsText({ skaters, goalies, byGoalie }: Starts) {
+  const own = plural(skaters, "skater start");
+  return !Object.keys(byGoalie).length ? own : goalies === null ? `${own}, projected goalie starts unknown` : `${own} and ${goalies.toFixed(1)} projected goalie starts`;
+}
+
 function issueText(issue: ImpactIssue, team: string, name: (id: string) => string) {
   switch (issue.code) {
     case "limit_unknown": return `Enter and review ${team}'s maximum total players above.`;
@@ -44,14 +50,16 @@ function issueText(issue: ImpactIssue, team: string, name: (id: string) => strin
     default: return "A legal lineup couldn't be worked out from these positions and slots.";
   }
 }
-function skippedText(skipped: SkippedDate[]) {
+function skippedText({ skipped, offDays }: Pick<Comparison, "skipped" | "offDays">) {
   const dates = (reason: SkippedDate["reason"]) => skipped.filter(row => row.reason === reason).map(row => day(row.date)), lines: string[] = [];
   if (dates("started").length) lines.push(`Not counted: ${list(dates("started"))}. Games have started or finished, and this page can't see which lineup spots are locked. Left out for both teams, before and after.`);
   if (dates("start_unknown").length) lines.push(`Not counted: ${list(dates("start_unknown"))}. A game has no confirmed start time, so its lock can't be known.`);
   if (dates("no_forecast").length) lines.push(`Not counted: ${list(dates("no_forecast"))}. FORGE has no projections for ${dates("no_forecast").length === 1 ? "that date" : "those dates"} yet.`);
+  if (dates("schedule_unconfirmed").length) lines.push(`Not counted: ${list(dates("schedule_unconfirmed"))}. No NHL games are listed, but the schedule isn't confirmed.`);
   const gaps = new Map<string, string[]>();
   for (const row of skipped) if (row.reason === "player_unprojected") { const who = list([...new Set(row.players)]); gaps.set(who, [...gaps.get(who) ?? [], day(row.date)]); }
   for (const [who, days] of gaps) lines.push(`Not counted: ${list(days)}. No projection for ${who}. Left out for both teams, before and after.`);
+  if (offDays.length) lines.push(`NHL off-days, not counted as game dates: ${list(offDays.map(day))}.`);
   return lines;
 }
 const REASONS: Record<Unclear["reason"], string> = {
@@ -76,24 +84,30 @@ function missingText(leftOut: { playerId: string; date: string }[], without: str
     left.length > 0 && `No projection for ${list(left)}. Left out of both lineups, not counted as zero.`].filter(Boolean).join(" ");
 }
 
-function Impact({ impact, goalieStarts, name, points, without, covers }: { covers: string | null; impact: TeamImpact; goalieStarts: { before: number | null; after: number | null }; name: (id: string) => string; points: boolean; without: string[] }) {
-  const missing = missingText(impact.leftOut, without, name, points), partial = covers !== null || missing !== "", headline = points ? impact.meters[0] : null;
+function Impact({ impact, starts, name, points, without, covers, short }: { covers: string | null; short: boolean; impact: TeamImpact; starts: { before: Starts; after: Starts }; name: (id: string) => string; points: boolean; without: string[] }) {
+  const missing = missingText(impact.leftOut, without, name, points), partial = short || missing !== "", headline = points ? impact.meters[0] : null;
   const better = (meter: Meter) => meter.delta === null || Math.abs(meter.delta) < 1e-9 ? undefined : (meter.delta > 0) === (meter.direction === "higher") ? "better" : "worse";
-  const chance = (value: number | null) => value === null ? "Unknown" : value.toFixed(1);
+  const chance = (value: number | null) => value === null ? "Unknown" : value.toFixed(1), { before, after } = starts;
+  const goalie = (id: string) => ({ before: before.byGoalie[id] === undefined ? 0 : before.byGoalie[id], after: after.byGoalie[id] === undefined ? 0 : after.byGoalie[id] });
+  const isGoalie = (id: string) => id in before.byGoalie || id in after.byGoalie;
+  // A goalie can swap one day for another: the same number of games, but not the same chance.
+  const swapped = Object.keys(after.byGoalie).filter(id => !impact.changes.some(row => row.playerId === id) && chance(goalie(id).before) !== chance(goalie(id).after)).map(playerId => ({ playerId, before: 0, after: 0, why: "moved" as const }));
+  const changes = [...impact.changes, ...swapped];
   return <>
     {covers && <p><strong>{covers}</strong></p>}
     {headline && headline.delta !== null && <p className={styles.impactTotal}><strong data-change={better(headline)}>{shownChange(headline.before!, headline.after!, 1)} projected points{partial && " (partial)"}</strong>
       <span>{headline.before!.toFixed(1)} before, {headline.after!.toFixed(1)} after</span></p>}
+    {!points && partial && <p><strong>Category changes (partial)</strong></p>}
     <table className={styles.impactTable}><thead><tr><th scope="col">{points ? "Lineup" : "Category"}</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Change</th></tr></thead><tbody>
       {!points && impact.meters.map(meter => <tr key={meter.metric}><th scope="row">{meter.metric}{meter.direction === "lower" && " (lower is better)"}</th>
         <td>{meter.before === null ? "Unknown" : amount(meter, meter.before)}</td><td>{meter.after === null ? "Unknown" : amount(meter, meter.after)}</td>
         <td data-change={better(meter)}>{meter.delta === null ? "Unknown" : meter.metric === "SV%" ? signed(amount(meter, Number(meter.after!.toFixed(3)) - Number(meter.before!.toFixed(3)))) : shownChange(meter.before!, meter.after!, meter.ratio ? 2 : 1)}</td></tr>)}
-      <tr><th scope="row">Starts</th><td>{impact.starts.before}</td><td>{impact.starts.after}</td><td>{signed(String(impact.starts.after - impact.starts.before))}</td></tr>
-      <tr><th scope="row">Goalie starts, by chance</th><td>{chance(goalieStarts.before)}</td><td>{chance(goalieStarts.after)}</td><td>{goalieStarts.before === null || goalieStarts.after === null ? "Unknown" : shownChange(goalieStarts.before, goalieStarts.after, 1)}</td></tr>
+      <tr><th scope="row">Skater starts</th><td>{before.skaters}</td><td>{after.skaters}</td><td>{signed(String(after.skaters - before.skaters))}</td></tr>
+      <tr><th scope="row">Projected goalie starts</th><td>{chance(before.goalies)}</td><td>{chance(after.goalies)}</td><td>{before.goalies === null || after.goalies === null ? "Unknown" : shownChange(before.goalies, after.goalies, 1)}</td></tr>
     </tbody></table>
     {!points && <p className={styles.note}>There is no overall score. Weigh the categories yourself.{impact.meters.some(meter => meter.ratio && meter.delta === null) && " An unknown ratio is missing a goalie's projected parts, or has no projected shots or minutes."}</p>}
     {missing && <p className={styles.note}>{missing}</p>}
-    <h4>Starts change for</h4>{impact.changes.length ? <ul>{impact.changes.map(row => <li key={row.playerId}>{name(row.playerId)}: {row.before} → {row.after}{{ traded_in: " (arrives)", traded_away: " (traded away)", dropped: " (dropped)", moved: "" }[row.why]}</li>)}</ul> : <p>Nobody.</p>}
+    <h4>Starts change for</h4>{changes.length ? <ul>{changes.map(row => <li key={row.playerId}>{name(row.playerId)}: {isGoalie(row.playerId) ? `${chance(goalie(row.playerId).before)} → ${chance(goalie(row.playerId).after)} projected goalie starts` : `${row.before} → ${row.after}`}{{ traded_in: " (arrives)", traded_away: " (traded away)", dropped: " (dropped)", moved: "" }[row.why]}</li>)}</ul> : <p>Nobody.</p>}
     <h4>Roster space</h4><p>{impact.space.after} of {impact.space.limit} spots used after the trade{impact.space.open ? `, ${impact.space.open} open` : ""}.</p>
     {impact.openSpot?.best && <p>Best free agent you listed for an open spot: {name(impact.openSpot.best.playerId)}, {signed(impact.openSpot.best.delta.toFixed(1))} {points ? "projected points" : impact.openSpot.best.metric}. Not included above.</p>}
     <h4>Against the free agents you listed</h4>
@@ -158,15 +172,16 @@ export default function RosterImpact({ teams, slots, from }: { teams: [OfferTeam
       if (!controller.signal.aborted) { setRead(null); setStatus({ state: "error", text: readable(error) }); }
     }
   }
-  // Said beside every number, so a total over fewer dates never looks like the whole window.
+  // Said beside every number, so a total over fewer dates never looks like the whole window. NHL off-days are apart from the game dates (TJ, Dec 22).
+  const off = comparison?.offDays.length ?? 0, gameDates = (comparison?.asked ?? 0) - off, counted = comparison?.status === "ready" ? comparison.dates.length : 0, short = counted < gameDates;
   const lastForecast = current?.forecastDates[current.forecastDates.length - 1] ?? "", beyond = comparison?.skipped.filter(row => row.reason === "no_forecast" && row.date > lastForecast).length ?? 0;
-  const covers = comparison?.status === "ready" && comparison.dates.length < comparison.asked
-    ? `Result covers ${comparison.dates.length} of ${plural(comparison.asked, "date")}${beyond ? `; ${beyond} ${beyond === 1 ? "is" : "are"} beyond FORGE's range` : ""}.` : null;
+  const covers = comparison?.status === "ready" && (short || off)
+    ? `Result covers ${[`${counted} of ${plural(gameDates, "NHL game date")}`, ...(beyond ? [`${beyond} ${beyond === 1 ? "is" : "are"} beyond FORGE's range`] : []), ...(off ? [`${off} ${off === 1 ? "off-day isn't" : "off-days aren't"} counted`] : [])].join("; ")}.` : null;
   const pick = (key: string, value: Picks[string]) => setPicks(all => ({ ...all, [key]: value }));
   const without = comparison?.status === "ready" ? comparison.without : [];
-  const beforeOnly = (before: Lineup, name: (id: string) => string) => {
-    const points = mode === "points", missing = missingText(before.unprojected ?? [], without, name, points), partial = covers || missing ? " (partial)" : "";
-    return <><p><strong>Before the trade:</strong> {points ? `${before.totals.FP.toFixed(1)} projected points${partial}, ${plural(before.usable, "start")}.` : `${plural(before.usable, "start")}${partial}.`}{covers && ` ${covers}`}</p>
+  const beforeOnly = (before: Lineup, starts: Starts, name: (id: string) => string) => {
+    const points = mode === "points", missing = missingText(before.unprojected ?? [], without, name, points), partial = short || missing ? " (partial)" : "";
+    return <><p><strong>Before the trade:</strong> {points ? `${before.totals.FP.toFixed(1)} projected points${partial}, ${startsText(starts)}.` : `${startsText(starts)}${partial}.`}{covers && ` ${covers}`}</p>
       {missing && <p className={styles.note}>{missing}</p>}</>;
   };
   const teamView = (view: TeamView, index: number) => <section key={view.id} className={styles.panel} aria-label={`${label(index)} roster impact`}>
@@ -174,8 +189,8 @@ export default function RosterImpact({ teams, slots, from }: { teams: [OfferTeam
     {view.unclear.length > 0 && <UnclearPlayers title={`Who are these players on ${label(index)}?`} rows={view.unclear} picks={picks} pick={pick} />}
     {view.blockedByPlayers ? <p>{view.unclear.length ? `${label(index)}'s change can't be worked out until these are clear.` : `${label(index)}'s change needs the unclear players on ${label(1 - index)} first.`}</p>
       : view.result.status === "unavailable" ? <><div className={styles.warning}>{view.result.issues.map(issue => issueText(issue, label(index), view.name)).map(line => <p key={line}>{line}</p>)}</div>
-        {view.result.before && beforeOnly(view.result.before, view.name)}</>
-        : <Impact impact={view.result.value} goalieStarts={view.goalieStarts} name={view.name} points={mode === "points"} without={without} covers={covers} />}
+        {view.result.before && view.starts.before && beforeOnly(view.result.before, view.starts.before, view.name)}</>
+        : <Impact impact={view.result.value} starts={{ before: view.starts.before!, after: view.starts.after! }} short={short} name={view.name} points={mode === "points"} without={without} covers={covers} />}
   </section>;
 
   return <section className={styles.impact} aria-labelledby="roster-impact-heading">
@@ -199,10 +214,10 @@ export default function RosterImpact({ teams, slots, from }: { teams: [OfferTeam
         {status.state === "error" && <p className={styles.warning}>{status.text}</p>}
         {status.state === "changed" && current?.edition.status === "one" && <p className={styles.warning}>The projections changed since your last comparison. The new update is from {updated(current.edition.from, current.edition.to)}. Your earlier result is no longer shown.</p>}
         {comparison?.status === "blocked" && <div className={styles.warning}><p>{{ mixed_editions: "No comparison: these dates mix projections from different FORGE updates. Try again after the next update.", no_projections: "FORGE has no projections for these dates yet.",
-          no_dates: "No result: none of these dates can be compared.", too_few_dates: `No result: a traded or dropped player has no projection on ${comparison.skipped.filter(row => row.reason === "player_unprojected").length} of the ${comparison.covered} dates that could be compared. That's more than half.`, stats_unprojected: `FORGE doesn't project ${list(comparison.stats)}, so this scoring can't be compared.` }[comparison.reason]}</p>{skippedText(comparison.skipped).map(line => <p key={line}>{line}</p>)}</div>}
-        {comparison?.status === "ready" && current?.edition.status === "one" && <p><strong>{covers ? `Comparing ${comparison.dates.length} of ${plural(comparison.asked, "date")}` : `Comparing ${plural(comparison.asked, "date")}`}, {day(current.from)} to {day(current.through)}.</strong> Projections: FORGE, updated {updated(current.edition.from, current.edition.to)}.</p>}
+          no_dates: "No result: none of these dates can be compared.", too_few_dates: `No result: a traded or dropped player has no projection on ${comparison.skipped.filter(row => row.reason === "player_unprojected").length} of the ${comparison.covered} dates that could be compared. That's more than half.`, stats_unprojected: `FORGE doesn't project ${list(comparison.stats)}, so this scoring can't be compared.` }[comparison.reason]}</p>{skippedText(comparison).map(line => <p key={line}>{line}</p>)}</div>}
+        {comparison?.status === "ready" && current?.edition.status === "one" && <p><strong>{`Comparing ${short ? `${counted} of ` : ""}${plural(gameDates, "NHL game date")}`}, {day(current.from)} to {day(current.through)}.</strong> Projections: FORGE, updated {updated(current.edition.from, current.edition.to)}.</p>}
       </div>
-      {comparison?.status === "ready" && skippedText(comparison.skipped).map(line => <p key={line} className={styles.note}>{line}</p>)}
+      {comparison?.status === "ready" && skippedText(comparison).map(line => <p key={line} className={styles.note}>{line}</p>)}
       {comparison?.status === "ready" && comparison.listedUnclear.length > 0 && <UnclearPlayers title="Free agents we couldn't match" rows={comparison.listedUnclear} picks={picks} pick={pick} />}
     </div>
     {comparison?.status === "ready" && <><div className={styles.teamGrid}>{comparison.teams.map(teamView)}</div>

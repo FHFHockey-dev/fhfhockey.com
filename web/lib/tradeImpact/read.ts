@@ -13,6 +13,8 @@ export const IMPACT_ZONE = "America/New_York";
 export type ImpactRead = {
   asOf: string; from: string; through: string; edition: Edition;
   catalog: CatalogPlayer[]; teams: string[]; games: WindowGame[]; forecastDates: string[];
+  /** The server vouches for every game in the window. Otherwise a date without games may only be missing them. */
+  scheduleComplete: boolean;
   /** Admitted projections by player, then date; a stat RSO may not total or compare is null. */
   perGame: Record<string, Record<string, ImpactSample["stats"]>>;
   /** A goalie's chance to start, by player then date; null when unknown. */
@@ -54,6 +56,7 @@ export async function readImpactData(from: string, through: string, signal: Abor
       catalog: data.players.map(player => ({ id: player.id, name: player.name, team: player.teamAbbreviation, positions: player.eligiblePositions, playerClass: player.playerClass })),
       teams: [...new Set(data.games.map(game => game.teamAbbreviation))].sort(),
       games: data.games.map(game => ({ date: game.date, team: game.teamAbbreviation, startsAt: game.startsAt, status: game.status })),
+      scheduleComplete: data.evidence?.schedule?.completeness === "complete",
       forecastDates: [...new Set(data.forecasts.flatMap(row => games.get(row.gameId)?.date ?? []))].sort() };
   });
 }

@@ -115,10 +115,10 @@ describe("partial evidence", () => {
 describe("dates and locks", () => {
   const game = (date: string, team: string, startsAt: string | null, status = "scheduled") => ({ date, team, startsAt, status });
   const run = (games: ReturnType<typeof game>[], asOf = "2026-12-28T20:00:00Z") => comparableDates({ from: "2026-12-28", through: "2026-12-30", asOf, timeZone: "America/New_York", teams: new Set(["BOS", "NYR"]), games,
-    forecastDates: new Set(["2026-12-28", "2026-12-29"]) });
+    forecastDates: new Set(["2026-12-28", "2026-12-29"]), scheduleComplete: true });
   it("counts today until the first game of either roster starts, then leaves the date out for everyone", () => {
     const games = [game("2026-12-28", "BOS", "2026-12-28T20:00:00.001Z"), game("2026-12-28", "NYR", "2026-12-29T00:00:00Z")];
-    expect(run(games).dates).toEqual(["2026-12-28", "2026-12-29", "2026-12-30"]);
+    expect(run(games)).toEqual({ dates: ["2026-12-28"], offDays: ["2026-12-29", "2026-12-30"], skipped: [] });
     expect(run(games, "2026-12-28T20:00:00.001Z").skipped).toEqual([{ date: "2026-12-28", reason: "started" }]);
     // A game neither roster is in locks nobody here.
     expect(run([game("2026-12-28", "TOR", "2026-12-28T18:00:00Z"), games[1]]).skipped).toEqual([]);
@@ -128,8 +128,8 @@ describe("dates and locks", () => {
       .toEqual([{ date: "2026-12-28", reason: "start_unknown" }, { date: "2026-12-30", reason: "no_forecast" }]);
   });
   it("ignores postponed games and leaves out past dates", () => {
-    expect(run([game("2026-12-28", "BOS", "2026-12-28T18:00:00Z", "postponed")]).skipped).toEqual([]);
-    expect(run([], "2026-12-29T20:00:00Z").skipped).toEqual([{ date: "2026-12-28", reason: "started" }]);
+    expect(run([game("2026-12-28", "BOS", "2026-12-28T18:00:00Z", "postponed")])).toEqual({ dates: [], offDays: ["2026-12-28", "2026-12-29", "2026-12-30"], skipped: [] });
+    expect(run([game("2026-12-28", "TOR", null)], "2026-12-29T20:00:00Z").skipped).toEqual([{ date: "2026-12-28", reason: "started" }]);
   });
 });
 

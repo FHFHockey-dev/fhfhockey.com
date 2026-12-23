@@ -8,7 +8,7 @@ const DAYS = [21, 22, 23, 24, 25, 26, 27].map(day => `2026-12-${day}`), NOW = "2
 const people = [["1", "Star", "BOS", "C", 1], ["2", "Back", "BOS", "D", 0.1], ["3", "Depth", "NYR", "C", 0.2], ["4", "Useful", "NYR", "D", 0.4], ["5", "Free", "TOR", "C", 0.3]] as const;
 type Setup = { missing?: Record<string, string[]>; started?: [string, string][]; forecastDates?: string[]; drop?: string[]; statuses?: Record<string, string>; listed?: boolean };
 function input({ missing = {}, started = [], forecastDates = DAYS, drop = [], statuses = {}, listed = false }: Setup = {}): CompareInput {
-  const read: ImpactRead = { asOf: NOW, from: DAYS[0], through: DAYS[6], edition: { status: "one", key: "a", from: NOW, to: NOW }, teams: ["BOS", "NYR", "TOR"], forecastDates, startChance: {},
+  const read: ImpactRead = { asOf: NOW, from: DAYS[0], through: DAYS[6], edition: { status: "one", key: "a", from: NOW, to: NOW }, teams: ["BOS", "NYR", "TOR"], scheduleComplete: true, forecastDates, startChance: {},
     catalog: people.map(([id, name, team, position]) => ({ id, name, team, positions: [position], playerClass: "skater" })),
     games: DAYS.flatMap(date => ["BOS", "NYR", "TOR"].map(team => ({ date, team, status: "scheduled", startsAt: started.some(row => row[0] === date && row[1] === team) ? "2026-12-21T13:00:00Z" : `${date}T23:00:00Z` }))),
     perGame: Object.fromEntries(people.map(([id, name, , , goals]) => [id, Object.fromEntries(DAYS.filter(date => !missing[name]?.includes(date)).map(date => [date, { GOALS: goals }]))])) };
@@ -82,10 +82,23 @@ describe("too few dates left (TJ #437: half of the dates FORGE covers)", () => {
     off.read.games = off.read.games.filter(game => game.date < DAYS[5]);
     expect(compareOffer(off)).toMatchObject({ status: "blocked", reason: "no_dates", covered: 0 });
   });
-  it("lists a date beyond FORGE's range even when neither roster plays, and keeps one with no NHL games", () => {
+  it("lists a date beyond FORGE's range even when neither roster plays", () => {
     const idle = input({ forecastDates: DAYS.slice(0, 5) });
-    idle.read.games = idle.read.games.filter(game => game.date < DAYS[5] || game.date === DAYS[5] && game.team === "TOR");
-    expect(ready(compareOffer(idle))).toMatchObject({ dates: [...DAYS.slice(0, 5), DAYS[6]], skipped: [{ date: DAYS[5], reason: "no_forecast" }] });
+    idle.read.games = idle.read.games.filter(game => game.date < DAYS[5] || game.team === "TOR");
+    expect(ready(compareOffer(idle))).toMatchObject({ dates: DAYS.slice(0, 5), offDays: [], skipped: DAYS.slice(5).map(date => ({ date, reason: "no_forecast" })) });
+  });
+  it("sets NHL off-days apart from the game dates, postponed and cancelled games included (TJ, Dec 22)", () => {
+    const week = input({ forecastDates: [DAYS[3]] });
+    week.read.games = week.read.games.filter(game => game.date !== DAYS[0]).map(game => game.date === DAYS[1] ? { ...game, status: "postponed" } : game.date === DAYS[2] ? { ...game, status: "cancelled" } : game);
+    const result = ready(compareOffer(week));
+    expect(result).toMatchObject({ asked: 7, dates: [DAYS[3]], offDays: DAYS.slice(0, 3), skipped: DAYS.slice(4).map(date => ({ date, reason: "no_forecast" })) });
+    expect(lineupDates(result)).toEqual(Array(4).fill([DAYS[3]]));
+  });
+  it("never calls a date an off-day on an incomplete schedule", () => {
+    const week = input();
+    week.read.scheduleComplete = false;
+    week.read.games = week.read.games.filter(game => game.date !== DAYS[2]);
+    expect(ready(compareOffer(week))).toMatchObject({ offDays: [], dates: DAYS.filter(date => date !== DAYS[2]), skipped: [{ date: DAYS[2], reason: "schedule_unconfirmed" }] });
   });
 });
 
@@ -96,4 +109,29 @@ it("applies one lock rule to both teams: a started game on either roster leaves 
     expect(lineupDates(result)).toEqual(Array(4).fill(DAYS.slice(1)));
   }
   expect(impacts(byA)).toEqual(impacts(byB));
+});
+
+describe("starts (TJ #342)", () => {
+  /** Star's team also has a goalie: a 60% start, a 30% start, then nothing said. */
+  function withGoalie(chances: (number | null)[]) {
+    const week = input({ forecastDates: DAYS.slice(0, chances.length) });
+    week.read.catalog.push({ id: "6", name: "Tender", team: "BOS", positions: ["G"], playerClass: "goalie" });
+    week.read.perGame["6"] = Object.fromEntries(chances.map((_, index) => [DAYS[index], { SAVES_GOALIE: 10 }]));
+    week.read.startChance["6"] = Object.fromEntries(chances.map((chance, index) => [DAYS[index], chance]));
+    week.teams[0].players.push({ key: "Tender", name: "Tender", positions: "G", status: "active" });
+    week.slots = { C: 1, D: 1, G: 1 };
+    week.rules.metrics.push({ key: "SV", weight: 0.1, direction: "higher" });
+    return week;
+  }
+  const starts = (week: CompareInput) => ready(compareOffer(week)).teams.map(team => team.blockedByPlayers ? null : team.starts);
+  it("counts skater starts whole and goalie starts by chance, never together", () => {
+    const [a, b] = starts(withGoalie([0.6, 0.3]));
+    expect(a).toEqual({ before: { skaters: 4, goalies: expect.closeTo(0.9), byGoalie: { "6": expect.closeTo(0.9) } }, after: { skaters: 4, goalies: expect.closeTo(0.9), byGoalie: { "6": expect.closeTo(0.9) } } });
+    expect(b).toEqual({ before: { skaters: 4, goalies: 0, byGoalie: {} }, after: { skaters: 4, goalies: 0, byGoalie: {} } });
+  });
+  it("keeps an unknown chance unknown, and splits a before-only lineup the same way", () => {
+    const week = withGoalie([0.6, null]);
+    week.teams[0].capacity = null;
+    expect(starts(week)[0]).toEqual({ before: { skaters: 4, goalies: null, byGoalie: { "6": null } }, after: null });
+  });
 });

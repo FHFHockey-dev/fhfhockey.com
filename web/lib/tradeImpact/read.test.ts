@@ -11,9 +11,9 @@ const forecast = (game: typeof games[number], over = {}) => ({ playerId: "1", ga
   issuedContext: { version: "forge-issued-context-v1", playerId: "1", gameId: game.id, nhlPlayerId: 8470001, teamId: 6, seasonId: 20262027, scheduledAt: game.startsAt, scheduleRevision: game.scheduleRevision, rosterRevision: "r", observedAt: issued,
     scheduleSourceUpdatedAt: null, scheduleFetchedAt: null, identityUpdatedAt: null, membershipCreatedAt: [] }, ...over });
 let requests: [string, RequestInit][] = [];
-function serve(forecasts: unknown[]) {
+function serve(forecasts: unknown[], evidence = {}) {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => { requests.push([url, init]);
-    const data = { players: [player], games, forecasts, evidence: {}, forecastManifest: { version: "planning-forecasts-v1", id: "m", seasonId: 20262027, asOf: NOW, scheduleRevision: "s", rosterRevision: "r", issuedRevisionIds: [BRIDGE], baselineChecksum: null,
+    const data = { players: [player], games, forecasts, evidence, forecastManifest: { version: "planning-forecasts-v1", id: "m", seasonId: 20262027, asOf: NOW, scheduleRevision: "s", rosterRevision: "r", issuedRevisionIds: [BRIDGE], baselineChecksum: null,
       requiredOpportunities: 2, forecastedOpportunities: 2, exclusionCounts: {}, rsoUsePolicy: { version: "rso-target-use-v1", revision: currentRsoUsePolicy().revision, bridgeRevisionIds: [BRIDGE] } } };
     return { ok: true, json: async () => ({ success: true, data, read: { nonce: (init.headers as Record<string, string>)["X-RSO-Read-Nonce"], evaluatedAt: NOW } }) }; }));
 }
@@ -42,6 +42,11 @@ it("returns admitted projections by player and date, on one named edition", asyn
   const read = await readImpactData("2026-12-28", "2026-12-29", new AbortController().signal);
   expect(read.perGame["1"]).toEqual({ "2026-12-28": stats, "2026-12-29": stats });
   expect(read).toMatchObject({ edition: { status: "one", from: issued, to: issued }, forecastDates: ["2026-12-28", "2026-12-29"], asOf: NOW, teams: ["BOS"] });
+});
+it("trusts a date without games only when the server says its schedule is complete", async () => {
+  const complete = async (evidence: object) => { serve(games.map(game => forecast(game)), evidence); return (await readImpactData("2026-12-28", "2026-12-29", new AbortController().signal)).scheduleComplete; };
+  const schedule = { source: "s", asOf: NOW, seasonId: 20262027, completeness: "complete", limitations: [] };
+  expect([await complete({ schedule }), await complete({ schedule: { ...schedule, completeness: "partial" } }), await complete({})]).toEqual([true, false, false]);
 });
 it("says so when the answer mixes editions", async () => {
   serve([forecast(games[0]), forecast(games[1], { issuedAt: "2026-12-27T10:16:00.000Z", cutoffAt: "2026-12-27T10:16:00.000Z" })]);

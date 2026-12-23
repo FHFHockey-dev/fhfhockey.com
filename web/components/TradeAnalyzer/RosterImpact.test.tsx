@@ -11,7 +11,7 @@ const DAYS = ["2026-12-28", "2026-12-29"], NOW = "2026-12-28T14:00:00.000Z";
 const people: [string, string, string, string[], Record<string, number>][] = [["1", "Star Center", "BOS", ["C"], { GOALS: 1, SHOTS_ON_GOAL: 4 }], ["2", "Back One", "BOS", ["D"], { GOALS: 0.1, SHOTS_ON_GOAL: 3 }],
   ["3", "Depth Center", "NYR", ["C"], { GOALS: 0.2, SHOTS_ON_GOAL: 2 }], ["4", "Useful Back", "NYR", ["D"], { GOALS: 0.4, SHOTS_ON_GOAL: 2 }], ["5", "Twin Name", "TOR", ["C"], { GOALS: 0.3, SHOTS_ON_GOAL: 2 }], ["6", "Twin Name", "EDM", ["C"], { GOALS: 0.3, SHOTS_ON_GOAL: 2 }]];
 const data = (over: Partial<ImpactRead> = {}): ImpactRead => ({ asOf: NOW, from: DAYS[0], through: DAYS[1], edition: { status: "one", key: "a", from: "2026-12-28T10:16:00Z", to: "2026-12-28T10:37:00Z" },
-  catalog: people.map(([id, name, team, positions]) => ({ id, name, team, positions, playerClass: "skater" })), teams: ["BOS", "EDM", "NYR", "TOR"],
+  catalog: people.map(([id, name, team, positions]) => ({ id, name, team, positions, playerClass: "skater" })), teams: ["BOS", "EDM", "NYR", "TOR"], scheduleComplete: true,
   games: DAYS.flatMap(date => ["BOS", "NYR", "TOR", "EDM"].map(team => ({ date, team, startsAt: `${date}T23:00:00Z`, status: "scheduled" }))), forecastDates: DAYS,
   perGame: Object.fromEntries(people.map(([id, , , , stats]) => [id, Object.fromEntries(DAYS.map(date => [date, stats]))])), startChance: {}, ...over });
 beforeEach(() => { harness.calls = []; harness.read = async () => data(); vi.useFakeTimers({ now: new Date(NOW), toFake: ["Date"] }); });
@@ -100,10 +100,10 @@ describe("Trade Analyzer roster impact", () => {
     enter();
     await compare();
     expect(screen.getByText(/Not counted: Dec 28\. Games have started or finished, and this page can't see which lineup spots are locked\./)).toBeTruthy();
-    expect(screen.getByText(/Comparing 1 of 2 dates, Dec 28 to Dec 29\./)).toBeTruthy();
+    expect(screen.getByText(/Comparing 1 of 2 NHL game dates, Dec 28 to Dec 29\./)).toBeTruthy();
     expect(within(team("Team B")).getByText("+1.2 projected points (partial)")).toBeTruthy();
     // Team A still needs a drop; its before-only total covers the same date and says so.
-    expect(within(team("Team A")).getByText(/6\.8 projected points \(partial\), 2 starts\. Result covers 1 of 2 dates\./)).toBeTruthy();
+    expect(within(team("Team A")).getByText(/6\.8 projected points \(partial\), 2 skater starts\. Result covers 1 of 2 NHL game dates\./)).toBeTruthy();
   });
   it("shows categories without a total, unknown ratios as unknown, and weekly leagues as unsupported", async () => {
     enter();
@@ -137,7 +137,7 @@ describe("Trade Analyzer roster impact", () => {
     await compare();
     expect(screen.getByText("Not counted: Dec 28. No projection for Depth Center. Left out for both teams, before and after.")).toBeTruthy();
     for (const [name, points] of [["Team A", "−3.0"], ["Team B", "+1.2"]]) {
-      expect(within(team(name)).getByText("Result covers 1 of 2 dates.")).toBeTruthy();
+      expect(within(team(name)).getByText("Result covers 1 of 2 NHL game dates.")).toBeTruthy();
       expect(within(team(name)).getByText(`${points} projected points (partial)`)).toBeTruthy();
     }
   });
@@ -146,25 +146,100 @@ describe("Trade Analyzer roster impact", () => {
     const before = () => within(team("Team A")).getByText("Before the trade:").parentElement!.textContent;
     enter();
     await compare();
-    expect(before()).toBe("Before the trade: 13.6 projected points, 4 starts.");
+    expect(before()).toBe("Before the trade: 13.6 projected points, 4 skater starts.");
     cleanup();
     harness.read = async () => data({ perGame: { ...data().perGame, "2": { [DAYS[1]]: { GOALS: 0.1, SHOTS_ON_GOAL: 3 } } } });
     enter();
     await compare();
-    expect(screen.getByText(/Comparing 2 dates, Dec 28 to Dec 29\./)).toBeTruthy();
-    expect(before()).toBe("Before the trade: 11.8 projected points (partial), 3 starts.");
+    expect(screen.getByText(/Comparing 2 NHL game dates, Dec 28 to Dec 29\./)).toBeTruthy();
+    expect(before()).toBe("Before the trade: 11.8 projected points (partial), 3 skater starts.");
     expect(within(team("Team A")).getByText("No projection for Back One (Dec 28). Left out of both lineups, not counted as zero.")).toBeTruthy();
     change("Scoring", "categories"); change("Categories, one per line", "G\nSOG");
     for (const name of ["Team A", "Team B"]) change(`Category that breaks ties for ${name}`, "G");
-    expect(before()).toBe("Before the trade: 3 starts (partial).");
+    expect(before()).toBe("Before the trade: 3 skater starts (partial).");
     cleanup();
     harness.read = async () => data();
     enter();
     change("Point values, one per line", "G 3\nSOG 0.5\nL -1");
     await compare();
-    expect(screen.getByText(/Comparing 2 dates, Dec 28 to Dec 29\./)).toBeTruthy();
-    expect(before()).toBe("Before the trade: 13.6 projected points (partial), 4 starts.");
+    expect(screen.getByText(/Comparing 2 NHL game dates, Dec 28 to Dec 29\./)).toBeTruthy();
+    expect(before()).toBe("Before the trade: 13.6 projected points (partial), 4 skater starts.");
     expect(within(team("Team A")).getByText("FORGE doesn't project L, so points leave it out.")).toBeTruthy();
+  });
+  const week = (from: number, count: number) => Array.from({ length: count }, (_, index) => `2026-12-${from + index}`);
+  /** Games on `playing`, projections on `projected`, for a window the visitor asks about. */
+  const window = (days: string[], playing: string[], projected: string[], over: Partial<ImpactRead> = {}) => data({ from: days[0], through: days[days.length - 1], forecastDates: projected,
+    games: playing.flatMap(date => data().games.slice(0, 4).map(game => ({ ...game, date, startsAt: `${date}T23:00:00Z` }))),
+    perGame: Object.fromEntries(people.map(([id, , , , stats]) => [id, Object.fromEntries(projected.map(date => [date, stats]))])), ...over });
+  async function compareWindow(days: string[], playing: string[], projected: string[], over: Partial<ImpactRead> = {}) {
+    vi.setSystemTime(new Date(`${days[0]}T14:00:00Z`));
+    harness.read = async () => window(days, playing, projected, { asOf: `${days[0]}T14:00:00.000Z`, ...over });
+    enter({ limit: "3" });
+    change("Proposed effective date", days[0]); change("Last date", days[days.length - 1]);
+    await compare();
+  }
+  it("counts NHL game dates only, and names the off-days apart", async () => {
+    const days = week(23, 7);
+    await compareWindow(days, days.slice(3), days.slice(3, 5));
+    expect(screen.getByText(/Comparing 2 of 4 NHL game dates, Dec 23 to Dec 29\./)).toBeTruthy();
+    expect(screen.getByText("NHL off-days, not counted as game dates: Dec 23, Dec 24, and Dec 25.")).toBeTruthy();
+    for (const name of ["Team A", "Team B"]) expect(within(team(name)).getByText("Result covers 2 of 4 NHL game dates; 2 are beyond FORGE's range; 3 off-days aren't counted.")).toBeTruthy();
+  });
+  it("isn't partial when every NHL game date is covered and the rest are off-days", async () => {
+    const days = week(25, 4);
+    await compareWindow(days, days.slice(1), days.slice(1));
+    expect(within(team("Team B")).getByText("Result covers 3 of 3 NHL game dates; 1 off-day isn't counted.")).toBeTruthy();
+    expect(within(team("Team B")).getByText("+3.6 projected points")).toBeTruthy();
+    expect(screen.queryByText(/partial/)).toBeNull();
+  });
+  it("counts a date without games as a game date while the schedule isn't confirmed", async () => {
+    const days = week(26, 3);
+    await compareWindow(days, days.slice(1), days.slice(1), { scheduleComplete: false });
+    expect(screen.getByText("Not counted: Dec 26. No NHL games are listed, but the schedule isn't confirmed.")).toBeTruthy();
+    expect(within(team("Team B")).getByText("Result covers 2 of 3 NHL game dates.")).toBeTruthy();
+    expect(within(team("Team B")).getByText("+2.4 projected points (partial)")).toBeTruthy();
+  });
+  it("marks category changes partial too", async () => {
+    harness.read = async () => data({ forecastDates: [DAYS[0]] });
+    enter({ limit: "3" });
+    change("Scoring", "categories"); change("Categories, one per line", "G\nSOG");
+    for (const name of ["Team A", "Team B"]) change(`Category that breaks ties for ${name}`, "G");
+    await compare();
+    for (const name of ["Team A", "Team B"]) expect(within(team(name)).getByText("Category changes (partial)")).toBeTruthy();
+    cleanup();
+    harness.read = async () => data();
+    enter({ limit: "3" });
+    change("Scoring", "categories"); change("Categories, one per line", "G\nSOG");
+    for (const name of ["Team A", "Team B"]) change(`Category that breaks ties for ${name}`, "G");
+    await compare();
+    expect(screen.queryByText(/partial/)).toBeNull();
+  });
+  it("shows skater starts and projected goalie starts apart, in the table, the changes and the before-only line", async () => {
+    const goalie = { id: "7", name: "Net Minder", team: "BOS", positions: ["G"], playerClass: "goalie" } as const, base = data();
+    const served = (second: number | null) => data({ catalog: [...base.catalog, { ...goalie, positions: ["G"] }], perGame: { ...base.perGame, "7": Object.fromEntries(DAYS.map(date => [date, { SAVES_GOALIE: 10 }])) }, startChance: { "7": { [DAYS[0]]: 0.6, [DAYS[1]]: second } } });
+    const roster = { a: "Star Center | C | active\nBack One | D | active\nNet Minder | G | active", limit: "4" };
+    async function offerGoalie(second: number | null, limit = roster.limit) {
+      harness.read = async () => served(second);
+      enter({ ...roster, limit });
+      for (const name of ["Team A", "Team B"]) change(`${name} G starting slots`, "1");
+      for (const name of ["Team A", "Team B"]) fireEvent.click(screen.getByLabelText(`I reviewed ${name}'s starting slots.`));
+      change("Point values, one per line", "G 3\nSOG 0.5\nSV 0.1");
+    }
+    await offerGoalie(0.3);
+    fireEvent.click(screen.getByLabelText("Offer Net Minder (G)")); fireEvent.click(screen.getByRole("button", { name: "Preview offer" }));
+    await compare();
+    expect(within(team("Team A")).getByRole("row", { name: "Skater starts 4 4 0" })).toBeTruthy();
+    expect(within(team("Team A")).getByRole("row", { name: "Projected goalie starts 0.9 0.0 −0.9" })).toBeTruthy();
+    expect(within(team("Team A")).getByText("Net Minder: 0.9 → 0.0 projected goalie starts (traded away)")).toBeTruthy();
+    expect(within(team("Team B")).getByRole("row", { name: "Projected goalie starts 0.0 0.9 +0.9" })).toBeTruthy();
+    cleanup();
+    await offerGoalie(null, "3");
+    await compare();
+    expect(within(team("Team A")).getByText("Before the trade:").parentElement!.textContent).toBe("Before the trade: 15.6 projected points, 4 skater starts, projected goalie starts unknown.");
+    cleanup();
+    await offerGoalie(0.3, "3");
+    await compare();
+    expect(within(team("Team A")).getByText("Before the trade:").parentElement!.textContent).toBe("Before the trade: 15.6 projected points, 4 skater starts and 0.9 projected goalie starts.");
   });
   it("gives no number when no date is left, and still names the dates and player", async () => {
     harness.read = async () => data({ perGame: { ...data().perGame, "3": {} } });
@@ -182,10 +257,10 @@ describe("Trade Analyzer roster impact", () => {
     enter({ limit: "3" });
     change("Last date", days[3]);
     await compare();
-    expect(screen.getByText(/Comparing 1 of 4 dates, Dec 28 to Dec 31\./)).toBeTruthy();
+    expect(screen.getByText(/Comparing 1 of 4 NHL game dates, Dec 28 to Dec 31\./)).toBeTruthy();
     expect(screen.getByText("Not counted: Dec 30 and Dec 31. FORGE has no projections for those dates yet.")).toBeTruthy();
     for (const [name, points] of [["Team A", "−3.0"], ["Team B", "+1.2"]]) {
-      expect(within(team(name)).getByText("Result covers 1 of 4 dates; 2 are beyond FORGE's range.")).toBeTruthy();
+      expect(within(team(name)).getByText("Result covers 1 of 4 NHL game dates; 2 are beyond FORGE's range.")).toBeTruthy();
       expect(within(team(name)).getByText(`${points} projected points (partial)`)).toBeTruthy();
     }
   });
