@@ -293,6 +293,7 @@ describe("AccountSettingsPage profile section", () => {
       data: {
         session: {
           access_token: "session-token",
+          user: { id: "user-1" },
         },
       },
     });

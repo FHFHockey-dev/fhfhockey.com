@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/router";
 
-import supabase from "lib/supabase/client";
 import type { Database, Json } from "lib/supabase/database-generated.types";
+import { requireAccountSession } from "lib/user-settings/requireAccountSession";
 
 import styles from "./AccountSettingsPage.module.scss";
 
@@ -59,19 +59,11 @@ async function readResponse(response: Response) {
   return (await response.json().catch(() => ({}))) as Record<string, unknown>;
 }
 
-async function accessToken() {
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-  if (!session?.access_token) {
-    throw new Error(
-      "Your session expired. Sign in again before connecting Patreon.",
-    );
-  }
-  return session.access_token;
-}
-
-export default function PatreonConnectionPanel() {
+export default function PatreonConnectionPanel({
+  accountId,
+}: {
+  accountId: string;
+}) {
   const router = useRouter();
   const [state, setState] = useState<PatreonState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -83,7 +75,7 @@ export default function PatreonConnectionPanel() {
   const loadState = useCallback(async () => {
     setLoading(true);
     try {
-      const token = await accessToken();
+      const token = (await requireAccountSession(accountId)).access_token;
       const response = await fetch("/api/v1/account/patreon", {
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -108,7 +100,7 @@ export default function PatreonConnectionPanel() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [accountId]);
 
   useEffect(() => {
     void loadState();
@@ -147,7 +139,7 @@ export default function PatreonConnectionPanel() {
     setAction("connect");
     setFeedback(null);
     try {
-      const token = await accessToken();
+      const token = (await requireAccountSession(accountId)).access_token;
       const response = await fetch("/api/v1/account/patreon/connect", {
         method: "POST",
         headers: {
@@ -164,6 +156,7 @@ export default function PatreonConnectionPanel() {
             : "Patreon authorization could not be started.",
         );
       }
+      await requireAccountSession(accountId);
       window.location.assign(body.authorizationUrl);
     } catch (error) {
       setFeedback({
@@ -181,7 +174,7 @@ export default function PatreonConnectionPanel() {
     setAction("refresh");
     setFeedback(null);
     try {
-      const token = await accessToken();
+      const token = (await requireAccountSession(accountId)).access_token;
       const response = await fetch("/api/v1/account/patreon/refresh", {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
@@ -223,7 +216,7 @@ export default function PatreonConnectionPanel() {
     setAction("disconnect");
     setFeedback(null);
     try {
-      const token = await accessToken();
+      const token = (await requireAccountSession(accountId)).access_token;
       const response = await fetch("/api/v1/account/patreon/disconnect", {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },

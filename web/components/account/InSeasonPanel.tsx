@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useProviderSyncAccess } from "hooks/useProviderSyncAccess";
 import supabase from "lib/supabase/client";
+import { requireAccountSession } from "lib/user-settings/requireAccountSession";
 
 type Subscription = { subscriptionId: string; cancelledAt: string | null; billingStoppedAt: string | null; stopComplete: boolean };
 type PendingCancellation = { requestId: string; savedAt: number };
@@ -34,7 +35,7 @@ function restoreCancellations(ownerId: string, now = Date.now()) {
   return pending;
 }
 
-export default function InSeasonPanel() {
+export default function InSeasonPanel({ accountId }: { accountId: string }) {
   const { status, access, refresh } = useProviderSyncAccess({ entitlementOnly: true });
   const syncAccess = useProviderSyncAccess();
   const [available, setAvailable] = useState(false);
@@ -95,9 +96,8 @@ export default function InSeasonPanel() {
     const requestEpoch = epoch.current;
     setBusy(true); setMessage(null);
     try {
-      const session = (await supabase.auth.getSession()).data.session;
+      const session = await requireAccountSession(accountId);
       if (requestEpoch !== epoch.current) return;
-      if (!session) throw new Error("Sign in to choose premium access.");
       const response = await fetch("/api/v1/account/in-season/checkout", { method: "POST", headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" }, body: JSON.stringify({ plan }) });
       const body = await response.json();
       if (requestEpoch !== epoch.current) return;
@@ -106,6 +106,7 @@ export default function InSeasonPanel() {
         const url = new URL(body.data.url);
         const host = plan === "monthly" ? "invoice.stripe.com" : "checkout.stripe.com";
         if (url.protocol !== "https:" || url.hostname !== host || url.username || url.password || url.port) throw new Error("Checkout returned an invalid destination.");
+        await requireAccountSession(accountId);
         window.location.assign(url.href);
       } else {
         setMessage(body?.data?.state === "expired" ? "That checkout expired. You can try again." : "Checking payment confirmation. Access begins after payment is verified.");

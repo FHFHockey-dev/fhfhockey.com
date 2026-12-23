@@ -13,6 +13,7 @@ import {
 import type { Database } from "lib/supabase/database-generated.types";
 import type { UserLeagueSettings } from "lib/user-settings/defaults";
 import { mapUserSettingsRowToLeagueSettings } from "lib/user-settings/mappers";
+import { requireAccountSession } from "lib/user-settings/requireAccountSession";
 
 import FantraxImportPanel, {
   type ManualImportPanelConfig,
@@ -110,10 +111,19 @@ function LeagueMapping({ settings }: { settings: EspnLeagueSettingsV1 }) {
 }
 
 export default function EspnImportPanel({
+  accountId,
   onSettingsApplied,
 }: {
+  accountId: string;
   onSettingsApplied?: (settings: UserLeagueSettings) => void;
 }) {
+  async function accountRequest<T>(path: string, init: RequestInit) {
+    const session = await requireAccountSession(accountId);
+    return espnAccountRequest<T>(path, {
+      ...init,
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    });
+  }
   const { data, isLoading, error, reload } = useEspnConnections();
   const [workflow, setWorkflow] = useState<Workflow>("link");
   const [targetAccountId, setTargetAccountId] = useState<string | null>(null);
@@ -163,7 +173,7 @@ export default function EspnImportPanel({
     try {
       if (workflow === "reconnect") {
         if (!targetAccountId) throw new Error("Choose an ESPN account to reconnect.");
-        await espnAccountRequest(
+        await accountRequest(
           `/api/v1/account/espn/connections/${targetAccountId}`,
           {
             method: "PATCH",
@@ -172,7 +182,7 @@ export default function EspnImportPanel({
         );
       } else if (workflow === "add-league") {
         if (!targetAccountId) throw new Error("Choose an ESPN account.");
-        await espnAccountRequest(
+        await accountRequest(
           `/api/v1/account/espn/connections/${targetAccountId}/leagues`,
           {
             method: "POST",
@@ -181,7 +191,7 @@ export default function EspnImportPanel({
         );
       } else {
         if (!consented) throw new Error("Consent is required before linking.");
-        await espnAccountRequest("/api/v1/account/espn/link", {
+        await accountRequest("/api/v1/account/espn/link", {
           method: "POST",
           body: JSON.stringify({
             accountLabel,
@@ -219,7 +229,7 @@ export default function EspnImportPanel({
     setBusyAction(`refresh:${league.id}`);
     setFeedback(null);
     try {
-      await espnAccountRequest("/api/v1/account/espn/refresh", {
+      await accountRequest("/api/v1/account/espn/refresh", {
         method: "POST",
         body: JSON.stringify({ externalLeagueId: league.id }),
       });
@@ -254,7 +264,7 @@ export default function EspnImportPanel({
         league.teams.find((team) => team.isOwned)?.id ||
         league.teams[0]?.id ||
         null;
-      const result = await espnAccountRequest<{
+      const result = await accountRequest<{
         settings: Database["public"]["Tables"]["user_settings"]["Row"];
       }>("/api/v1/account/espn/apply-settings", {
         method: "POST",
@@ -293,7 +303,7 @@ export default function EspnImportPanel({
     }
     setBusyAction(`delete:${league.id}`);
     try {
-      await espnAccountRequest(
+      await accountRequest(
         `/api/v1/account/espn/connections/${account.id}/leagues/${league.id}`,
         { method: "DELETE" },
       );
@@ -322,7 +332,7 @@ export default function EspnImportPanel({
     }
     setBusyAction(`disconnect:${account.id}`);
     try {
-      await espnAccountRequest(`/api/v1/account/espn/connections/${account.id}`, {
+      await accountRequest(`/api/v1/account/espn/connections/${account.id}`, {
         method: "DELETE",
       });
       await reload();
@@ -629,7 +639,7 @@ export default function EspnImportPanel({
 
       <details className={styles.advanced}>
         <summary>Manual CSV/JSON import fallback</summary>
-        <FantraxImportPanel config={ESPN_PANEL_CONFIG} />
+        <FantraxImportPanel accountId={accountId} config={ESPN_PANEL_CONFIG} />
       </details>
     </section>
   );

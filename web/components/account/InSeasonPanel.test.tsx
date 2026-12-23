@@ -16,7 +16,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 it("shows the agreed price, Eastern cutoff and monthly unavailability without legacy checkout", () => {
-  render(<InSeasonPanel />);
+  render(<InSeasonPanel accountId="owner-a" />);
   expect(mocks.access).toHaveBeenCalledWith({ entitlementOnly: true });
   expect(mocks.access).toHaveBeenCalledWith();
   expect(screen.getByRole("heading", { name: "Season pass · $24.99" })).toBeTruthy();
@@ -25,13 +25,13 @@ it("shows the agreed price, Eastern cutoff and monthly unavailability without le
   expect(screen.getByRole("button", { name: /Monthly checkout/ }).hasAttribute("disabled")).toBe(true);
   expect(document.querySelector('[href*="section=draft-pro"]')).toBeNull();
 });
-it.each(["idle", "loading", "error"])("offers no purchase while access is %s", (status) => { mocks.access.mockReturnValue({ status, access: null, refresh: mocks.refresh }); render(<InSeasonPanel />); expect(screen.queryByRole("button", { name: /Buy season pass/ })).toBeNull(); });
-it("retains existing access without selling another purchase", () => { mocks.access.mockReturnValue({ status: "ready", access: { eligible: true }, refresh: mocks.refresh }); render(<InSeasonPanel />); expect(screen.getByText(/Premium sync is active/)).toBeTruthy(); expect(screen.queryByRole("button", { name: /Buy season pass/ })).toBeNull(); });
+it.each(["idle", "loading", "error"])("offers no purchase while access is %s", (status) => { mocks.access.mockReturnValue({ status, access: null, refresh: mocks.refresh }); render(<InSeasonPanel accountId="owner-a" />); expect(screen.queryByRole("button", { name: /Buy season pass/ })).toBeNull(); });
+it("retains existing access without selling another purchase", () => { mocks.access.mockReturnValue({ status: "ready", access: { eligible: true }, refresh: mocks.refresh }); render(<InSeasonPanel accountId="owner-a" />); expect(screen.getByText(/Premium sync is active/)).toBeTruthy(); expect(screen.queryByRole("button", { name: /Buy season pass/ })).toBeNull(); });
 it("sends only the plan to the new authenticated checkout and displays transient failure", async () => {
   const fetcher = vi.mocked(fetch);
   fetcher.mockResolvedValueOnce({ ok: true, json: async () => ({ data: { seasonPassAvailable: true } }) } as Response);
   fetcher.mockResolvedValueOnce({ ok: false, json: async () => ({ error: "Please try again." }) } as Response);
-  render(<InSeasonPanel />);
+  render(<InSeasonPanel accountId="owner-a" />);
   await waitFor(() => expect(screen.getByRole("button", { name: /Buy season pass/ }).hasAttribute("disabled")).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: /Buy season pass/ }));
   await screen.findByText("Please try again.");
@@ -47,7 +47,7 @@ it("ignores an old account's checkout response after authentication changes", as
   let finish!: (value: Response) => void;
   vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ data: { seasonPassAvailable: true } }) } as Response);
   vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
-  render(<InSeasonPanel />);
+  render(<InSeasonPanel accountId="owner-a" />);
   await waitFor(() => expect(screen.getByRole("button", { name: /Buy season pass/ }).hasAttribute("disabled")).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: /Buy season pass/ }));
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
@@ -66,8 +66,26 @@ function fixtureApi(options: { monthly?: boolean; management?: boolean; subscrip
       initialMonthlyAmountCents: 177, monthlyReason: options.reason ?? "disabled" } }) } as Response;
   });
 }
+it("does not start checkout once another account is signed in", async () => {
+  fixtureApi({ monthly: true }); render(<InSeasonPanel accountId="owner-a" />);
+  const button = await screen.findByRole("button", { name: "Start monthly · $4.99" });
+  mocks.session.mockResolvedValue({ data: { session: { access_token: "other-token", user: { id: "someone-else" } } } });
+  fireEvent.click(button); await screen.findByText(/nothing was changed/);
+  expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+});
+it("does not open Stripe when the account changed while checkout was being made", async () => {
+  const assign = vi.fn(); vi.stubGlobal("location", { ...window.location, assign });
+  fixtureApi({ monthly: true }); const implementation = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    if (init?.method !== "POST") return implementation(input, init);
+    mocks.session.mockResolvedValue({ data: { session: { access_token: "other-token", user: { id: "someone-else" } } } });
+    return { ok: true, json: async () => ({ data: { url: "https://invoice.stripe.com/owner" } }) } as Response;
+  });
+  render(<InSeasonPanel accountId="owner-a" />); fireEvent.click(await screen.findByRole("button", { name: "Start monthly · $4.99" }));
+  await screen.findByText(/nothing was changed/); expect(assign).not.toHaveBeenCalled();
+});
 it("starts monthly only after availability and shows pending verification, never grants access locally", async () => {
-  fixtureApi({ monthly: true }); render(<InSeasonPanel />);
+  fixtureApi({ monthly: true }); render(<InSeasonPanel accountId="owner-a" />);
   fireEvent.click(await screen.findByRole("button", { name: "Start monthly · $4.99" }));
   await screen.findByText(/Access begins after payment is verified/);
   expect(fetch).toHaveBeenCalledWith("/api/v1/account/in-season/checkout", expect.objectContaining({ body: '{"plan":"monthly"}' }));
@@ -76,18 +94,18 @@ it("starts monthly only after availability and shows pending verification, never
 it.each(["https://checkout.stripe.com/legacy", "https://invoice.stripe.com.evil.example/path", "https://user:pass@invoice.stripe.com/path", "http://invoice.stripe.com/path", "https://invoice.stripe.com:444/path"])("rejects incorrect monthly payment destination %s", async url => {
   fixtureApi({ monthly: true }); const implementation = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation(async (input, init) => init?.method === "POST" ? { ok: true, json: async () => ({ data: { url } }) } as Response : implementation(input, init));
-  render(<InSeasonPanel />); fireEvent.click(await screen.findByRole("button", { name: "Start monthly · $4.99" }));
+  render(<InSeasonPanel accountId="owner-a" />); fireEvent.click(await screen.findByRole("button", { name: "Start monthly · $4.99" }));
   await screen.findByText("Checkout returned an invalid destination.");
 });
 it("explains below-minimum unavailability without enabling monthly", async () => {
-  fixtureApi({ reason: "below_verified_minimum" }); render(<InSeasonPanel />);
+  fixtureApi({ reason: "below_verified_minimum" }); render(<InSeasonPanel accountId="owner-a" />);
   await screen.findByText(/We will not round it up or carry a balance/);
   expect(screen.getByRole("button", { name: /Monthly checkout/ }).hasAttribute("disabled")).toBe(true);
 });
 it.each(["ready", "error"])("allows owner cancellation independently of entitlement state %s and preserves manual plans", async status => {
   mocks.access.mockReturnValue({ status, access: status === "ready" ? { eligible: true } : null, refresh: mocks.refresh });
   fixtureApi({ management: true }); localStorage.setItem("manual-plan-fixture", "preserved");
-  render(<InSeasonPanel />); fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
+  render(<InSeasonPanel accountId="owner-a" />); fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
   expect(screen.getByRole("alertdialog", { name: "Confirm monthly cancellation" })).toBeTruthy();
   expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" }));
@@ -100,7 +118,7 @@ it.each(["ready", "error"])("allows owner cancellation independently of entitlem
 it("reuses the cancellation request ID after an uncertain response and never claims success", async () => {
   fixtureApi({ management: true }); const implementation = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation(async (input, init) => input === "/api/v1/account/in-season/cancel" ? { ok: false, json: async () => ({ error: "Cancellation could not be saved. Please try again." }) } as Response : implementation(input, init));
-  render(<InSeasonPanel />); fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
+  render(<InSeasonPanel accountId="owner-a" />); fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" })); await screen.findByText(/Cancellation could not be saved/);
   await waitFor(() => expect(screen.getByRole("button", { name: "Confirm cancellation" }).hasAttribute("disabled")).toBe(false));
   fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" }));
@@ -112,20 +130,20 @@ it("clears old billing details on account change and ignores delayed owner readb
   fixtureApi({ management: true }); const implementation = vi.mocked(fetch).getMockImplementation()!;
   let finish!: (value: Response) => void;
   vi.mocked(fetch).mockImplementation((input, init) => input === "/api/v1/account/in-season/subscriptions" ? new Promise(resolve => { finish = resolve; }) : implementation(input, init));
-  render(<InSeasonPanel />); await waitFor(() => expect(finish).toBeTypeOf("function"));
+  render(<InSeasonPanel accountId="owner-a" />); await waitFor(() => expect(finish).toBeTypeOf("function"));
   mocks.session.mockResolvedValue({ data: { session: null } });
   act(() => mocks.auth.mock.calls[0][0]("SIGNED_OUT", null));
   await act(async () => finish({ ok: true, json: async () => ({ data: { subscriptions: [subscription] } }) } as Response));
   expect(screen.queryByRole("button", { name: "Cancel monthly access" })).toBeNull();
 });
 it("does not call owner lookup until management is enabled", async () => {
-  fixtureApi(); render(<InSeasonPanel />); await waitFor(() => expect(fetch).toHaveBeenCalled());
+  fixtureApi(); render(<InSeasonPanel accountId="owner-a" />); await waitFor(() => expect(fetch).toHaveBeenCalled());
   expect(vi.mocked(fetch).mock.calls.some(([url]) => url === "/api/v1/account/in-season/subscriptions")).toBe(false);
 });
 it("does not equate a billing stop request with completed provider cleanup or revoke unrelated access", async () => {
   mocks.access.mockReturnValue({ status: "ready", access: { eligible: true }, refresh: mocks.refresh });
   fixtureApi({ management: true, subscriptions: [{ ...subscription, billingStoppedAt: "2027-05-01T04:00:00Z" }] });
-  render(<InSeasonPanel />); await screen.findByText(/Billing stop requested.*Billing stop is pending/);
+  render(<InSeasonPanel accountId="owner-a" />); await screen.findByText(/Billing stop requested.*Billing stop is pending/);
   expect(screen.getByText(/Premium sync is active/)).toBeTruthy(); expect(screen.queryByText(/Billing stop completed/)).toBeNull();
 });
 it("opens the verified monthly invoice destination without redirecting to the legacy checkout", async () => {
@@ -133,14 +151,14 @@ it("opens the verified monthly invoice destination without redirecting to the le
   Object.defineProperty(browserWindow, "location", { value: { assign } }); vi.stubGlobal("window", browserWindow);
   fixtureApi({ monthly: true }); const implementation = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation(async (input, init) => init?.method === "POST" ? { ok: true, json: async () => ({ data: { url: "https://invoice.stripe.com/fixture" } }) } as Response : implementation(input, init));
-  render(<InSeasonPanel />); fireEvent.click(await screen.findByRole("button", { name: "Start monthly · $4.99" }));
+  render(<InSeasonPanel accountId="owner-a" />); fireEvent.click(await screen.findByRole("button", { name: "Start monthly · $4.99" }));
   await waitFor(() => expect(assign).toHaveBeenCalledWith("https://invoice.stripe.com/fixture"));
 });
 it("ignores an old account's accepted cancellation after sign-out", async () => {
   fixtureApi({ management: true }); const implementation = vi.mocked(fetch).getMockImplementation()!;
   let finish!: (value: Response) => void;
   vi.mocked(fetch).mockImplementation((input, init) => input === "/api/v1/account/in-season/cancel" ? new Promise(resolve => { finish = resolve; }) : implementation(input, init));
-  render(<InSeasonPanel />); fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
+  render(<InSeasonPanel accountId="owner-a" />); fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" })); await waitFor(() => expect(finish).toBeTypeOf("function"));
   mocks.session.mockResolvedValue({ data: { session: null } }); act(() => mocks.auth.mock.calls[0][0]("SIGNED_OUT", null));
   await act(async () => finish({ ok: true, json: async () => ({ data: { accepted: true } }) } as Response));
@@ -154,14 +172,14 @@ it("shows completed stop readback without claiming that an accepted cancellation
     if (input === "/api/v1/account/in-season/cancel") options.subscriptions = [{ ...subscription, cancelledAt: "2027-05-01T04:00:00Z", stopComplete: true }];
     return implementation(input, init);
   });
-  render(<InSeasonPanel />); fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
+  render(<InSeasonPanel accountId="owner-a" />); fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" })); await screen.findByText(/Billing stop completed/);
   expect(screen.queryByText(/Billing stop is pending/)).toBeNull(); expect(screen.queryByRole("button", { name: "Cancel monthly access" })).toBeNull();
 });
 it.each(["TOKEN_REFRESHED", "SIGNED_IN"])("preserves an unresolved cancellation ID through same-owner %s", async event => {
   fixtureApi({ management: true }); const implementation = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation((input, init) => input === "/api/v1/account/in-season/cancel" ? Promise.reject(new Error("Cancellation response lost")) : implementation(input, init));
-  render(<InSeasonPanel />); fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
+  render(<InSeasonPanel accountId="owner-a" />); fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" })); await screen.findByText("Cancellation response lost");
   const refreshed = { access_token: "refreshed-fixture", user: { id: "owner-a" } };
   mocks.session.mockResolvedValue({ data: { session: refreshed } });
@@ -176,7 +194,7 @@ it.each(["TOKEN_REFRESHED", "SIGNED_IN"])("preserves an unresolved cancellation 
 it.each(["owner_change", "owner_change_without_event", "sign_out_then_same_owner"])("clears unresolved cancellation IDs on %s", async transition => {
   fixtureApi({ management: true }); const implementation = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation((input, init) => input === "/api/v1/account/in-season/cancel" ? Promise.reject(new Error("Cancellation response lost")) : implementation(input, init));
-  render(<InSeasonPanel />); fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
+  render(<InSeasonPanel accountId="owner-a" />); fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" })); await screen.findByText("Cancellation response lost");
   if (transition === "sign_out_then_same_owner") {
     mocks.session.mockResolvedValue({ data: { session: null } });
@@ -207,8 +225,8 @@ function loseCancellationResponses() {
 }
 const signIn = (id: string, token = `${id}-fixture`) => { const session = { access_token: token, user: { id } }; mocks.session.mockResolvedValue({ data: { session } }); return session; };
 it.each(["without_callback", "INITIAL_SESSION", "TOKEN_REFRESHED"])("reuses the same owner's unresolved cancellation ID after a browser reload %s", async event => {
-  loseCancellationResponses(); render(<InSeasonPanel />); await attemptCancellation();
-  cleanup(); render(<InSeasonPanel />);
+  loseCancellationResponses(); render(<InSeasonPanel accountId="owner-a" />); await attemptCancellation();
+  cleanup(); render(<InSeasonPanel accountId="owner-a" />);
   if (event !== "without_callback") act(() => mocks.auth.mock.lastCall![0](event, signIn("owner-a", "reloaded-fixture")));
   await attemptCancellation();
   const ids = sentCancellationIds(); expect(ids).toHaveLength(2); expect(ids[1]).toBe(ids[0]);
@@ -217,8 +235,8 @@ it.each(["without_callback", "INITIAL_SESSION", "TOKEN_REFRESHED"])("reuses the 
   expect(JSON.parse(sessionStorage.getItem(storedCancellation)!)).toEqual({ ownerId: "owner-a", requests: { sub_fixture: { requestId: ids[0], savedAt: expect.any(Number) } } });
 });
 it.each(["foreign_owner_without_callback", "foreign_owner_callback", "signed_out_then_same_owner", "anonymous_reload_then_same_owner"])("never recovers an unresolved cancellation ID after reload on %s", async transition => {
-  loseCancellationResponses(); render(<InSeasonPanel />); await attemptCancellation();
-  cleanup(); render(<InSeasonPanel />); const listener = mocks.auth.mock.lastCall![0];
+  loseCancellationResponses(); render(<InSeasonPanel accountId="owner-a" />); await attemptCancellation();
+  cleanup(); render(<InSeasonPanel accountId="owner-a" />); const listener = mocks.auth.mock.lastCall![0];
   if (transition === "foreign_owner_without_callback") signIn("owner-b");
   if (transition === "foreign_owner_callback") act(() => listener("INITIAL_SESSION", signIn("owner-b")));
   if (transition === "signed_out_then_same_owner") { mocks.session.mockResolvedValue({ data: { session: null } }); act(() => listener("SIGNED_OUT", null)); }
@@ -244,25 +262,25 @@ it.each([
   ["wrong shape", () => JSON.stringify({ ownerId: "owner-a", requests: ["sub_fixture", seededId] })],
 ])("fails safe on %s stored cancellation state", async (_, stored) => {
   const seeded = stored(); sessionStorage.setItem(storedCancellation, seeded);
-  loseCancellationResponses(); render(<InSeasonPanel />); await attemptCancellation();
+  loseCancellationResponses(); render(<InSeasonPanel accountId="owner-a" />); await attemptCancellation();
   const [id] = sentCancellationIds(); expect(seeded.toLowerCase()).not.toContain(id); expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   expect(JSON.parse(sessionStorage.getItem(storedCancellation)!)).toEqual({ ownerId: "owner-a", requests: { sub_fixture: { requestId: id, savedAt: expect.any(Number) } } });
 });
 it("restores a real generated request ID after reload", async () => {
   const generated = crypto.randomUUID();
   sessionStorage.setItem(storedCancellation, JSON.stringify({ ownerId: "owner-a", requests: { sub_fixture: { requestId: generated, savedAt: Date.now() - 1000 } } }));
-  loseCancellationResponses(); render(<InSeasonPanel />); await attemptCancellation();
+  loseCancellationResponses(); render(<InSeasonPanel accountId="owner-a" />); await attemptCancellation();
   expect(sentCancellationIds()).toEqual([generated]);
 });
 it("recovers a valid same-owner stored ID without disturbing other subscriptions' entries", async () => {
   const other = { requestId: "99999999-8888-4777-8666-555555555555", savedAt: Date.now() - 1000 };
   sessionStorage.setItem(storedCancellation, JSON.stringify({ ownerId: "owner-a", requests: { sub_fixture: { requestId: seededId, savedAt: Date.now() - 1000 }, sub_other: other } }));
-  loseCancellationResponses(); render(<InSeasonPanel />); await attemptCancellation();
+  loseCancellationResponses(); render(<InSeasonPanel accountId="owner-a" />); await attemptCancellation();
   expect(sentCancellationIds()).toEqual([seededId]);
   expect(JSON.parse(sessionStorage.getItem(storedCancellation)!).requests.sub_other).toEqual(other);
 });
 it("drops the stored ID once cancellation is accepted", async () => {
-  loseCancellationResponses(); render(<InSeasonPanel />); await attemptCancellation();
+  loseCancellationResponses(); render(<InSeasonPanel accountId="owner-a" />); await attemptCancellation();
   fixtureApi({ management: true }); fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" }));
   await screen.findByText(/Cancellation saved/);
   const ids = sentCancellationIds(); expect(ids[1]).toBe(ids[0]); expect(sessionStorage.getItem(storedCancellation)).toBeNull();
@@ -271,7 +289,7 @@ it("keeps mounted retry continuity when browser storage is unavailable", async (
   const blocked = () => { throw new Error("storage blocked"); };
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked); vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked); vi.spyOn(Storage.prototype, "removeItem").mockImplementation(blocked);
   try {
-    loseCancellationResponses(); render(<InSeasonPanel />); await attemptCancellation();
+    loseCancellationResponses(); render(<InSeasonPanel accountId="owner-a" />); await attemptCancellation();
     fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" }));
     await waitFor(() => expect(sentCancellationIds()).toHaveLength(2));
     const ids = sentCancellationIds(); expect(ids[1]).toBe(ids[0]);

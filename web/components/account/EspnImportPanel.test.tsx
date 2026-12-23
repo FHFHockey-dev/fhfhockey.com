@@ -117,7 +117,7 @@ function installFetch(
 describe("EspnImportPanel", () => {
   beforeEach(() => {
     authGetSession.mockResolvedValue({
-      data: { session: { access_token: "access-token" } },
+      data: { session: { access_token: "access-token", user: { id: "owner" } } },
     });
   });
 
@@ -130,7 +130,7 @@ describe("EspnImportPanel", () => {
   it("shows sanitized linked state, mappings, and masked credential controls", async () => {
     const fetchMock = installFetch();
 
-    render(<EspnImportPanel />);
+    render(<EspnImportPanel accountId="owner" />);
 
     expect(await screen.findByText("Office Hockey")).toBeTruthy();
     expect(screen.getByText("Breakaway Club (owned)")).toBeTruthy();
@@ -159,7 +159,7 @@ describe("EspnImportPanel", () => {
       }
       return null;
     });
-    render(<EspnImportPanel />);
+    render(<EspnImportPanel accountId="owner" />);
     await screen.findByText("0 linked");
 
     fireEvent.change(screen.getByLabelText("SWID"), {
@@ -226,7 +226,7 @@ describe("EspnImportPanel", () => {
       return null;
     });
 
-    render(<EspnImportPanel />);
+    render(<EspnImportPanel accountId="owner" />);
     expect(
       await screen.findByText("Updated league settings available"),
     ).toBeTruthy();
@@ -262,7 +262,7 @@ describe("EspnImportPanel", () => {
       return null;
     });
 
-    render(<EspnImportPanel />);
+    render(<EspnImportPanel accountId="owner" />);
     expect(
       await screen.findByText(/ESPN API linking is off for this account/),
     ).toBeTruthy();
@@ -283,5 +283,19 @@ describe("EspnImportPanel", () => {
           path === "/api/v1/account/espn/import" && init?.method === "POST",
       ),
     ).toBe(true);
+  });
+
+  it("does not link typed ESPN session values once another account is signed in", async () => {
+    const fetchMock = installFetch();
+    render(<EspnImportPanel accountId="owner" />);
+    await screen.findByText("Office Hockey");
+    fireEvent.change(screen.getByLabelText("SWID"), { target: { value: "{owner-swid}" } });
+    fireEvent.change(screen.getByLabelText(/^espn_s2/), { target: { value: "owner-value" } });
+    fireEvent.change(screen.getByLabelText("League ID or ESPN league URL"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByLabelText(/I consent to FHFH storing these ESPN session values/));
+    authGetSession.mockResolvedValue({ data: { session: { access_token: "other-token", user: { id: "someone-else" } } } });
+    fireEvent.click(screen.getByRole("button", { name: "Validate and link" }));
+    expect(await screen.findByText(/nothing was changed/)).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   });
 });

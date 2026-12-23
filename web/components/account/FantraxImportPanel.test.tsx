@@ -122,7 +122,7 @@ describe("FantraxImportPanel", () => {
   beforeEach(() => {
     syncAccess.status = "ready"; syncAccess.access.eligible = true;
     authGetSession.mockResolvedValue({
-      data: { session: { access_token: "access-token" } },
+      data: { session: { access_token: "access-token", user: { id: "owner" } } },
     });
   });
 
@@ -141,7 +141,7 @@ describe("FantraxImportPanel", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<FantraxImportPanel />);
+    render(<FantraxImportPanel accountId="owner" />);
 
     expect((await screen.findAllByText("Primary Fantrax")).length).toBeGreaterThan(0);
     expect(screen.getAllByText("Keeper League").length).toBeGreaterThan(0);
@@ -184,7 +184,7 @@ describe("FantraxImportPanel", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<FantraxImportPanel />);
+    render(<FantraxImportPanel accountId="owner" />);
     await screen.findByText("Add Fantrax account");
     expect(screen.getByText("Connect Fantrax in three steps")).toBeTruthy();
     expect(screen.getByText("Settings → Profile → Information")).toBeTruthy();
@@ -272,7 +272,7 @@ describe("FantraxImportPanel", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<FantraxImportPanel onSettingsApplied={onSettingsApplied} />);
+    render(<FantraxImportPanel accountId="owner" onSettingsApplied={onSettingsApplied} />);
     const apply = await screen.findByRole("button", {
       name: "Apply as account default",
     });
@@ -305,7 +305,7 @@ describe("FantraxImportPanel", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<FantraxImportPanel />);
+    render(<FantraxImportPanel accountId="owner" />);
     fireEvent.click(await screen.findByText("Advanced: CSV/JSON import"));
     fireEvent.change(screen.getByLabelText("Import into account"), {
       target: { value: "account-1" },
@@ -330,7 +330,7 @@ describe("FantraxImportPanel", () => {
     syncAccess.status = status; syncAccess.access.eligible = false;
     const fetchMock = vi.fn((input: RequestInfo | URL) => String(input).endsWith("/connections") ? response(connectionState) : response(manualState));
     vi.stubGlobal("fetch", fetchMock);
-    render(<FantraxImportPanel />);
+    render(<FantraxImportPanel accountId="owner" />);
     await screen.findByRole("button", { name: "Disconnect" });
     for (const name of ["Discover NHL leagues", "Manage leagues", "Reconnect", "Refresh", "Refresh league", "Apply as account default"]) {
       const button = screen.getByRole("button", { name }) as HTMLButtonElement;
@@ -342,4 +342,36 @@ describe("FantraxImportPanel", () => {
     if (status === "ready") expect(screen.getByText(/season pass ending July 1, 2027/)).toBeTruthy();
   });
 
+  it("does not send a typed Secret ID once another account is signed in", async () => {
+    syncAccess.status = "ready"; syncAccess.access.eligible = true;
+    const fetchMock = vi.fn((input: RequestInfo | URL, _init?: RequestInit) => String(input).endsWith("/connections") ? response(connectionState) : response(manualState));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<FantraxImportPanel accountId="owner" />);
+    fireEvent.change(await screen.findByLabelText(/Fantrax Secret ID/), { target: { value: "owner-secret" } });
+    authGetSession.mockResolvedValue({ data: { session: { access_token: "other-token", user: { id: "someone-else" } } } });
+    fireEvent.click(screen.getByRole("button", { name: "Discover NHL leagues" }));
+    expect(await screen.findByText(/nothing was changed/)).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+
+  it.each(["Use Puck Luck as active context", "Make Puck Luck the default team"])("does not send %s once another account is signed in", async (name) => {
+    const fetchMock = vi.fn((input: RequestInfo | URL, _init?: RequestInit) => String(input).endsWith("/connections") ? response(connectionState) : response({ ...manualState, preferences: null }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<FantraxImportPanel accountId="owner" />);
+    fireEvent.click(await screen.findByText("Advanced: CSV/JSON import"));
+    const button = await screen.findByRole("button", { name });
+    authGetSession.mockResolvedValue({ data: { session: { access_token: "other-token", user: { id: "someone-else" } } } });
+    fireEvent.click(button);
+    expect(await screen.findByText(/nothing was changed/)).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+
+  it("does not read import details for a different account", async () => {
+    authGetSession.mockResolvedValue({ data: { session: { access_token: "other-token", user: { id: "someone-else" } } } });
+    const fetchMock = vi.fn((_input: RequestInfo | URL) => response({ ...connectionState, accounts: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<FantraxImportPanel accountId="owner" />);
+    expect(await screen.findByText(/nothing was changed/)).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([path]) => String(path).endsWith("/import"))).toBe(false);
+  });
 });

@@ -20,6 +20,7 @@ import {
   mapLeagueSettingsToUserSettingsUpsert,
   mapUserSettingsRowToLeagueSettings,
 } from "lib/user-settings/mappers";
+import { requireAccountSession } from "lib/user-settings/requireAccountSession";
 import type { Database, Json } from "lib/supabase/database-generated.types";
 import {
   YAHOO_CONNECT_DEFAULT_NEXT,
@@ -594,17 +595,55 @@ function getSettingLabel(key: string) {
   );
 }
 
+function getErrorMessage(error: unknown, fallback: string) {
+  return (error as { message?: string } | null)?.message || fallback;
+}
+
+function LoadError({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <>
+      <div className={styles.errorMessage} role="alert">
+        {message}
+      </div>
+      <div className={styles.actionRow}>
+        <button
+          type="button"
+          className={styles.secondaryButton}
+          onClick={onRetry}
+        >
+          Try again
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** Everything the page loads or holds belongs to one account; another account starts fresh. */
 export default function AccountSettingsPage() {
+  const { user } = useAuth();
+  return user ? <AccountSettings key={user.id} accountId={user.id} /> : null;
+}
+
+function AccountSettings({ accountId }: { accountId: string }) {
   const router = useRouter();
   const { user, refreshProfileAvatar } = useAuth();
   const syncAccess = useProviderSyncAccess();
   const providerSyncEligible = syncAccess.status === "ready" && Boolean(syncAccess.access?.eligible);
-  const userId = user?.id ?? null;
+  const userId = accountId;
   const yahooStateUserRef = useRef(userId);
   yahooStateUserRef.current = userId;
   const userDisplayName = user?.displayName ?? "";
   const userAvatarUrl = user?.avatarUrl ?? "";
-  const profileUserIdRef = useRef(userId);
+  const profileEditedRef = useRef(false);
+  const [profileLoadAttempt, setProfileLoadAttempt] = useState(0);
+  const [leagueLoadAttempt, setLeagueLoadAttempt] = useState(0);
+  const [savedTeamsLoadAttempt, setSavedTeamsLoadAttempt] = useState(0);
   const [leagueForm, setLeagueForm] = useState<UserLeagueSettings>(
     createDefaultUserLeagueSettings(),
   );
@@ -636,6 +675,9 @@ export default function AccountSettingsPage() {
     null,
   );
   const [isSavedTeamsLoading, setIsSavedTeamsLoading] = useState(false);
+  const [savedTeamsRecordState, setSavedTeamsRecordState] = useState<
+    "unknown" | "present" | "error"
+  >("unknown");
   const [isSavedTeamSaving, setIsSavedTeamSaving] = useState(false);
   const [profileFeedback, setProfileFeedback] = useState<{
     tone: "error" | "success";
@@ -689,6 +731,9 @@ export default function AccountSettingsPage() {
     [router.query.section],
   );
   const sectionConfig = SECTION_CONFIG[activeSection];
+  // A saved team also stores the league settings, so it needs both reads.
+  const savedTeamsLoadFailed =
+    savedTeamsRecordState === "error" || leagueRecordState === "error";
   const resolvedDisplayName =
     profileForm.displayName.trim() ||
     user?.displayName ||
@@ -814,22 +859,18 @@ export default function AccountSettingsPage() {
   }
 
   useEffect(() => {
-    if (!userId) {
-      profileUserIdRef.current = null;
-      setIsProfileLoading(false);
-      setProfileRecordState("missing");
+    // A token or avatar refresh for the same person must not replace unsaved typing.
+    if (profileEditedRef.current) {
       return;
     }
 
     const currentUserId = userId;
-    const profileUserChanged = profileUserIdRef.current !== currentUserId;
-    profileUserIdRef.current = currentUserId;
     let isMounted = true;
 
     async function loadProfile() {
       setIsProfileLoading(true);
       setProfileFeedback((feedback) =>
-        !profileUserChanged && feedback?.tone === "success" ? feedback : null,
+        feedback?.tone === "success" ? feedback : null,
       );
 
       const { data, error } = await supabase
@@ -844,10 +885,6 @@ export default function AccountSettingsPage() {
 
       if (error) {
         setProfileRecordState("error");
-        setProfileFeedback({
-          tone: "error",
-          message: error.message,
-        });
         setIsProfileLoading(false);
         return;
       }
@@ -866,7 +903,7 @@ export default function AccountSettingsPage() {
     return () => {
       isMounted = false;
     };
-  }, [userAvatarUrl, userDisplayName, userId]);
+  }, [profileLoadAttempt, userAvatarUrl, userDisplayName, userId]);
 
   useEffect(() => {
     if (!userId || activeSection !== "profile") {
@@ -919,13 +956,6 @@ export default function AccountSettingsPage() {
   }, [activeSection, userId]);
 
   useEffect(() => {
-    if (!userId) {
-      setLeagueForm(createDefaultUserLeagueSettings());
-      setIsLeagueLoading(false);
-      setLeagueRecordState("missing");
-      return;
-    }
-
     const currentUserId = userId;
     let isMounted = true;
 
@@ -947,11 +977,6 @@ export default function AccountSettingsPage() {
 
       if (error) {
         setLeagueRecordState("error");
-        setLeagueFeedback({
-          tone: "error",
-          message: error.message,
-        });
-        setLeagueForm(createDefaultUserLeagueSettings());
         setIsLeagueLoading(false);
         return;
       }
@@ -966,7 +991,7 @@ export default function AccountSettingsPage() {
     return () => {
       isMounted = false;
     };
-  }, [userId]);
+  }, [leagueLoadAttempt, userId]);
 
   useEffect(() => {
     if (!userId || activeSection !== "saved-teams") {
@@ -990,16 +1015,13 @@ export default function AccountSettingsPage() {
       }
 
       if (error) {
-        setSavedTeamsFeedback({
-          tone: "error",
-          message: error.message,
-        });
-        setSavedTeams([]);
+        setSavedTeamsRecordState("error");
         setIsSavedTeamsLoading(false);
         return;
       }
 
       const nextTeams = data || [];
+      setSavedTeamsRecordState("present");
       setSavedTeams(nextTeams);
       if (!editingSavedTeamId) {
         setSavedTeamForm((current) => ({
@@ -1015,7 +1037,7 @@ export default function AccountSettingsPage() {
     return () => {
       isMounted = false;
     };
-  }, [activeSection, editingSavedTeamId, userId]);
+  }, [activeSection, editingSavedTeamId, savedTeamsLoadAttempt, userId]);
 
   useEffect(() => {
     setYahooConnectedAccount(null); setYahooLeagues([]); setYahooTeams([]);
@@ -1161,6 +1183,7 @@ export default function AccountSettingsPage() {
   ]);
 
   function updateProfileField(field: keyof typeof profileForm, value: string) {
+    profileEditedRef.current = true;
     setProfileForm((current) => ({
       ...current,
       [field]: value,
@@ -1177,22 +1200,27 @@ export default function AccountSettingsPage() {
     setIsProfileSaving(true);
     setProfileFeedback(null);
 
-    const { error } = await supabase.from("user_profiles").upsert(
-      {
-        user_id: user.id,
-        display_name: profileForm.displayName.trim() || null,
-        avatar_url: profileForm.avatarUrl.trim() || null,
-        timezone: profileForm.timezone.trim() || null,
-      },
-      {
-        onConflict: "user_id",
-      },
-    );
+    try {
+      await requireAccountSession(user.id);
+      const { error } = await supabase.from("user_profiles").upsert(
+        {
+          user_id: user.id,
+          display_name: profileForm.displayName.trim() || null,
+          avatar_url: profileForm.avatarUrl.trim() || null,
+          timezone: profileForm.timezone.trim() || null,
+        },
+        {
+          onConflict: "user_id",
+        },
+      );
 
-    if (error) {
+      if (error) {
+        throw error;
+      }
+    } catch (error) {
       setProfileFeedback({
         tone: "error",
-        message: error.message,
+        message: getErrorMessage(error, "Unable to save profile."),
       });
       setIsProfileSaving(false);
       return;
@@ -1202,6 +1230,7 @@ export default function AccountSettingsPage() {
       tone: "success",
       message: "Profile settings saved.",
     });
+    profileEditedRef.current = false;
     setProfileRecordState("present");
     setIsProfileSaving(false);
     void refreshProfileAvatar(user.id);
@@ -1252,23 +1281,28 @@ export default function AccountSettingsPage() {
     setIsLeagueSaving(true);
     setLeagueFeedback(null);
 
-    const { error } = await supabase.from("user_settings").upsert(
-      mapLeagueSettingsToUserSettingsUpsert(user.id, {
-        ...leagueForm,
-        uiPreferences: {
-          ...leagueForm.uiPreferences,
-          account_settings_section: "league-settings",
+    try {
+      await requireAccountSession(user.id);
+      const { error } = await supabase.from("user_settings").upsert(
+        mapLeagueSettingsToUserSettingsUpsert(user.id, {
+          ...leagueForm,
+          uiPreferences: {
+            ...leagueForm.uiPreferences,
+            account_settings_section: "league-settings",
+          },
+        }),
+        {
+          onConflict: "user_id",
         },
-      }),
-      {
-        onConflict: "user_id",
-      },
-    );
+      );
 
-    if (error) {
+      if (error) {
+        throw error;
+      }
+    } catch (error) {
       setLeagueFeedback({
         tone: "error",
-        message: error.message,
+        message: getErrorMessage(error, "Unable to save league settings."),
       });
       setIsLeagueSaving(false);
       return;
@@ -1332,6 +1366,7 @@ export default function AccountSettingsPage() {
 
     await Promise.all(
       teamsToClear.map(async (team) => {
+        await requireAccountSession(user.id);
         const { error } = await supabase
           .from("user_saved_teams")
           .update({ is_default: false })
@@ -1390,6 +1425,7 @@ export default function AccountSettingsPage() {
         is_default: shouldBeDefault,
       };
 
+      await requireAccountSession(user.id);
       if (editingSavedTeamId) {
         const { error } = await supabase
           .from("user_saved_teams")
@@ -1448,6 +1484,7 @@ export default function AccountSettingsPage() {
     try {
       await clearOtherDefaultSavedTeams(team.id);
 
+      await requireAccountSession(user.id);
       const { error } = await supabase
         .from("user_saved_teams")
         .update({ is_default: true })
@@ -1487,6 +1524,7 @@ export default function AccountSettingsPage() {
     setSavedTeamsFeedback(null);
 
     try {
+      await requireAccountSession(user.id);
       const { error } = await supabase
         .from("user_saved_teams")
         .delete()
@@ -1519,13 +1557,7 @@ export default function AccountSettingsPage() {
     setIsYahooActionLoading(true);
 
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (!session?.access_token) {
-        throw new Error("You must be signed in before connecting Yahoo.");
-      }
+      const session = await requireAccountSession(userId);
 
       const response = await fetch("/api/v1/account/yahoo/connect", {
         method: "POST",
@@ -1545,6 +1577,7 @@ export default function AccountSettingsPage() {
         );
       }
 
+      await requireAccountSession(userId);
       window.location.assign(payload.authorizationUrl);
     } catch (error) {
       setYahooFeedback({
@@ -1563,13 +1596,7 @@ export default function AccountSettingsPage() {
     setIsYahooActionLoading(true);
 
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (!session?.access_token) {
-        throw new Error("You must be signed in before disconnecting Yahoo.");
-      }
+      const session = await requireAccountSession(userId);
 
       const response = await fetch("/api/v1/account/yahoo/disconnect", {
         method: "POST",
@@ -1607,13 +1634,7 @@ export default function AccountSettingsPage() {
     setIsYahooActionLoading(true);
 
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (!session?.access_token) {
-        throw new Error("You must be signed in before refreshing Yahoo.");
-      }
+      const session = await requireAccountSession(userId);
 
       const response = await fetch("/api/v1/account/yahoo/refresh", {
         method: "POST",
@@ -1654,13 +1675,7 @@ export default function AccountSettingsPage() {
     setYahooRosterLoadingTeamId(team.id);
 
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (!session?.access_token) {
-        throw new Error("You must be signed in before loading a Yahoo roster.");
-      }
+      const session = await requireAccountSession(userId);
 
       const response = await fetch("/api/v1/account/yahoo/team-roster", {
         method: "POST",
@@ -1728,6 +1743,7 @@ export default function AccountSettingsPage() {
     setIsYahooActionLoading(true);
 
     try {
+      await requireAccountSession(user.id);
       const { error: preferencesError } = await supabase
         .from("user_provider_preferences")
         .upsert(
@@ -1749,6 +1765,7 @@ export default function AccountSettingsPage() {
         throw preferencesError;
       }
 
+      await requireAccountSession(user.id);
       const { error: settingsError } = await supabase
         .from("user_settings")
         .upsert(
@@ -1823,6 +1840,7 @@ export default function AccountSettingsPage() {
                 savedTeam.is_default && savedTeam.id !== existingSavedTeam?.id,
             )
             .map(async (savedTeam) => {
+              await requireAccountSession(user.id);
               const { error } = await supabase
                 .from("user_saved_teams")
                 .update({ is_default: false })
@@ -1855,6 +1873,7 @@ export default function AccountSettingsPage() {
         is_default: shouldBeDefault,
       };
 
+      await requireAccountSession(user.id);
       const { error } = existingSavedTeam
         ? await supabase
             .from("user_saved_teams")
@@ -1943,6 +1962,7 @@ export default function AccountSettingsPage() {
     setIsYahooActionLoading(true);
 
     try {
+      await requireAccountSession(user.id);
       const { error: preferencesError } = await supabase
         .from("user_provider_preferences")
         .upsert(
@@ -1966,6 +1986,7 @@ export default function AccountSettingsPage() {
         throw preferencesError;
       }
 
+      await requireAccountSession(user.id);
       const { error: settingsError } = await supabase
         .from("user_settings")
         .upsert(
@@ -2221,7 +2242,9 @@ export default function AccountSettingsPage() {
                       <strong>
                         {isProfileLoading
                           ? "…"
-                          : profileForm.timezone || "Not set"}
+                          : profileRecordState === "error"
+                            ? "Unavailable"
+                            : profileForm.timezone || "Not set"}
                       </strong>
                       <AccountIcon name="chevron" />
                     </button>
@@ -2252,6 +2275,13 @@ export default function AccountSettingsPage() {
                       >
                         Loading profile fields...
                       </div>
+                    ) : profileRecordState === "error" ? (
+                      <LoadError
+                        message="We couldn't load your profile."
+                        onRetry={() =>
+                          setProfileLoadAttempt((attempt) => attempt + 1)
+                        }
+                      />
                     ) : (
                       <form
                         className={styles.profileDetailsForm}
@@ -2259,13 +2289,6 @@ export default function AccountSettingsPage() {
                         aria-busy={isProfileSaving}
                       >
                         <div className={styles.profileFields}>
-                          {profileRecordState === "error" ? (
-                            <div className={styles.errorMessage} role="alert">
-                              We could not load your saved profile. Refresh the
-                              page or try saving again.
-                            </div>
-                          ) : null}
-
                           <div className={styles.profileFieldGroup}>
                             <label htmlFor="profile-display-name">
                               Display Name
@@ -2416,6 +2439,13 @@ export default function AccountSettingsPage() {
                   <div className={styles.profileLoading}>
                     Loading league defaults...
                   </div>
+                ) : leagueRecordState === "error" ? (
+                  <LoadError
+                    message="We couldn't load your league settings."
+                    onRetry={() =>
+                      setLeagueLoadAttempt((attempt) => attempt + 1)
+                    }
+                  />
                 ) : (
                   <form
                     className={styles.settingsForm}
@@ -2425,13 +2455,6 @@ export default function AccountSettingsPage() {
                       <div className={styles.infoMessage}>
                         Site defaults are shown until you save your own league
                         settings.
-                      </div>
-                    ) : null}
-
-                    {leagueRecordState === "error" ? (
-                      <div className={styles.errorMessage} role="alert">
-                        We could not load your league settings. Site defaults
-                        are shown instead.
                       </div>
                     ) : null}
 
@@ -3010,6 +3033,15 @@ export default function AccountSettingsPage() {
               <div className={styles.panel}>
                 <h2 className={styles.panelTitle}>Manual Saved Teams</h2>
 
+                {savedTeamsLoadFailed ? (
+                  <LoadError
+                    message="We couldn't load your saved teams."
+                    onRetry={() => {
+                      setSavedTeamsLoadAttempt((attempt) => attempt + 1);
+                      setLeagueLoadAttempt((attempt) => attempt + 1);
+                    }}
+                  />
+                ) : (
                 <div className={styles.savedTeamsGrid}>
                   <form
                     className={styles.savedTeamForm}
@@ -3181,7 +3213,11 @@ export default function AccountSettingsPage() {
                       <button
                         type="submit"
                         className={styles.saveButton}
-                        disabled={isSavedTeamSaving}
+                        disabled={
+                          isSavedTeamSaving ||
+                          isLeagueLoading ||
+                          savedTeamsRecordState !== "present"
+                        }
                       >
                         {isSavedTeamSaving
                           ? "Saving..."
@@ -3279,6 +3315,7 @@ export default function AccountSettingsPage() {
                     )}
                   </div>
                 </div>
+                )}
               </div>
             ) : null}
 
@@ -3646,6 +3683,7 @@ export default function AccountSettingsPage() {
                   hidden={connectedAccountsView !== "fantrax"}
                 >
                   <FantraxImportPanel
+                    accountId={accountId}
                     onSettingsApplied={(settings) => {
                       setLeagueForm(settings);
                       setLeagueRecordState("present");
@@ -3661,6 +3699,7 @@ export default function AccountSettingsPage() {
                   hidden={connectedAccountsView !== "espn"}
                 >
                   <EspnImportPanel
+                    accountId={accountId}
                     onSettingsApplied={(settings) => {
                       setLeagueForm(settings);
                       setLeagueRecordState("present");
@@ -3674,12 +3713,12 @@ export default function AccountSettingsPage() {
               <div className={styles.panel}>
                 <h2 className={styles.panelTitle}>Membership</h2>
 
-                <PatreonConnectionPanel />
+                <PatreonConnectionPanel accountId={accountId} />
               </div>
             ) : null}
 
             {activeSection === "in-season" ? (
-              <div className={styles.panel}><InSeasonPanel /></div>
+              <div className={styles.panel}><InSeasonPanel accountId={accountId} /></div>
             ) : null}
 
             {activeSection === "draft-pro" ? (

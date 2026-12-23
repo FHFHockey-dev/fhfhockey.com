@@ -47,7 +47,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 it("explains free rollout through the actual route and hook without a disabled purchase pitch", async () => {
-  render(<InSeasonPanel />);
+  render(<InSeasonPanel accountId="owner" />);
   await screen.findByText(/sync are currently available without a paid membership/);
   await waitFor(() => expect(mocks.season).toHaveBeenCalledWith("owner"));
   noPurchasePitch();
@@ -59,7 +59,7 @@ it.each(["paid", "grandfathered"])("preserves %s membership and cancellation con
   mocks.management = true;
   const grant = { eligible: true, reason: "eligible", expiresAt: "2027-07-01T04:00:00Z", capabilities: ["rso_sync"] };
   if (kind === "paid") mocks.season.mockResolvedValue(grant); else mocks.draft.mockResolvedValue(grant);
-  render(<InSeasonPanel />);
+  render(<InSeasonPanel accountId="owner" />);
   await screen.findByText(/sync are currently available without a paid membership/);
   await screen.findByText(/Premium sync is active/);
   fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
@@ -70,27 +70,27 @@ it.each(["paid", "grandfathered"])("preserves %s membership and cancellation con
 });
 it("separates a failed membership check from working free sync", async () => {
   mocks.season.mockRejectedValue(new Error("fixture billing unavailable")); mocks.draft.mockRejectedValue(new Error("fixture billing unavailable"));
-  render(<InSeasonPanel />);
+  render(<InSeasonPanel accountId="owner" />);
   await screen.findByText(/sync are currently available without a paid membership/);
   await screen.findByText(/Your membership could not be verified/);
   noPurchasePitch();
 });
 it("retains the purchase presentation when the server explicitly enforces premium", async () => {
   vi.stubEnv("PROVIDER_SYNC_PREMIUM_ENFORCEMENT_ENABLED", "true");
-  render(<InSeasonPanel />);
+  render(<InSeasonPanel accountId="owner" />);
   expect(await screen.findByRole("button", { name: /Buy season pass/ })).toBeTruthy();
   expect(screen.queryByText(/sync are currently available without a paid membership/)).toBeNull();
 });
 it("withholds the purchase pitch when rollout readback fails", async () => {
   const delegate = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation((input, init) => String(input) === "/api/v1/account/provider-sync" ? Promise.reject(new Error("fixture outage")) : delegate(input, init));
-  render(<InSeasonPanel />);
+  render(<InSeasonPanel accountId="owner" />);
   await screen.findByText(/Current sync availability could not be checked/);
   noPurchasePitch();
   expect(screen.queryByText(/sync are currently available without a paid membership/)).toBeNull();
 });
 it("removes the free-rollout and membership state on sign-out", async () => {
-  render(<InSeasonPanel />);
+  render(<InSeasonPanel accountId="owner" />);
   await screen.findByText(/sync are currently available without a paid membership/);
   mocks.session.mockResolvedValue({ data: { session: null } });
   await act(async () => { for (const listener of mocks.listeners) listener("SIGNED_OUT", null); });

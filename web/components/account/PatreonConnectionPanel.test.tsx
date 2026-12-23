@@ -36,7 +36,7 @@ describe("PatreonConnectionPanel", () => {
   beforeEach(() => {
     router.query = {};
     getSession.mockResolvedValue({
-      data: { session: { access_token: "access-token" } },
+      data: { session: { access_token: "access-token", user: { id: "owner" } } },
     });
   });
 
@@ -60,7 +60,7 @@ describe("PatreonConnectionPanel", () => {
       }),
     );
 
-    render(<PatreonConnectionPanel />);
+    render(<PatreonConnectionPanel accountId="owner" />);
     expect(
       await screen.findByText("Patreon connections are unavailable right now."),
     ).toBeTruthy();
@@ -84,7 +84,7 @@ describe("PatreonConnectionPanel", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => connectedState });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<PatreonConnectionPanel />);
+    render(<PatreonConnectionPanel accountId="owner" />);
     expect(
       await screen.findByText(/Supporter access: active/),
     ).toBeTruthy();
@@ -127,7 +127,7 @@ describe("PatreonConnectionPanel", () => {
     vi.stubGlobal("fetch", fetchMock);
     vi.spyOn(window, "confirm").mockReturnValue(true);
 
-    render(<PatreonConnectionPanel />);
+    render(<PatreonConnectionPanel accountId="owner" />);
     fireEvent.click(
       await screen.findByRole("button", { name: "Disconnect Patreon" }),
     );
@@ -146,9 +146,59 @@ describe("PatreonConnectionPanel", () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<PatreonConnectionPanel />);
+    render(<PatreonConnectionPanel accountId="owner" />);
 
     expect(await screen.findByText(/session expired/i)).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not disconnect Patreon once another account is signed in", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => connectedState });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<PatreonConnectionPanel accountId="owner" />);
+    const button = await screen.findByRole("button", { name: "Disconnect Patreon" });
+    getSession.mockResolvedValue({ data: { session: { access_token: "other-token", user: { id: "someone-else" } } } });
+    fireEvent.click(button);
+    expect(await screen.findByText(/nothing was changed/)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["Connect Patreon", "Refresh Patreon Membership"])("does not send %s once another account is signed in", async (name) => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => name === "Connect Patreon" ? { ...connectedState, account: null } : connectedState });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<PatreonConnectionPanel accountId="owner" />);
+    const button = await screen.findByRole("button", { name });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    getSession.mockResolvedValue({ data: { session: { access_token: "other-token", user: { id: "someone-else" } } } });
+    fireEvent.click(button);
+    expect(await screen.findByText(/nothing was changed/)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not open Patreon when the account changed while the link was being made", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ...connectedState, account: null }) })
+      .mockImplementationOnce(async () => {
+        getSession.mockResolvedValue({ data: { session: { access_token: "other-token", user: { id: "someone-else" } } } });
+        return { ok: true, json: async () => ({ authorizationUrl: "https://patreon.test/owner" }) };
+      }));
+    render(<PatreonConnectionPanel accountId="owner" />);
+    const button = await screen.findByRole("button", { name: "Connect Patreon" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    expect(await screen.findByText(/nothing was changed/)).toBeTruthy();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("does not read membership for a different account", async () => {
+    getSession.mockResolvedValue({ data: { session: { access_token: "other-token", user: { id: "someone-else" } } } });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    render(<PatreonConnectionPanel accountId="owner" />);
+    expect(await screen.findByText(/nothing was changed/)).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

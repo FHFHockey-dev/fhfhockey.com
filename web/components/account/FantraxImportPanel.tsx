@@ -3,7 +3,6 @@ import ProviderSyncNotice from "components/account/ProviderSyncNotice";
 import { providerSyncAccessMessage } from "lib/integrations/providerSyncAccess";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
-import supabase from "lib/supabase/client";
 import type { Database } from "lib/supabase/database-generated.types";
 import {
   FANTRAX_CONSENT_VERSION,
@@ -18,6 +17,7 @@ import {
 } from "hooks/useFantraxConnections";
 import type { UserLeagueSettings } from "lib/user-settings/defaults";
 import { mapUserSettingsRowToLeagueSettings } from "lib/user-settings/mappers";
+import { requireAccountSession } from "lib/user-settings/requireAccountSession";
 
 import styles from "./FantraxImportPanel.module.scss";
 
@@ -80,17 +80,13 @@ function jsonExample(config: ManualImportPanelConfig) {
 }`;
 }
 
-async function accessToken() {
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-  if (!session?.access_token) {
-    throw new Error("Your session expired. Sign in again before importing.");
-  }
-  return session.access_token;
-}
-
-function ManualImportPanel({ config }: { config: ManualImportPanelConfig }) {
+function ManualImportPanel({
+  accountId,
+  config,
+}: {
+  accountId: string;
+  config: ManualImportPanelConfig;
+}) {
   const [state, setState] = useState<ManualImportState>(EMPTY_STATE);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -103,7 +99,7 @@ function ManualImportPanel({ config }: { config: ManualImportPanelConfig }) {
   } | null>(null);
 
   const loadState = useCallback(async () => {
-    const token = await accessToken();
+    const token = (await requireAccountSession(accountId)).access_token;
     const response = await fetch(config.endpoint, {
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -115,7 +111,7 @@ function ManualImportPanel({ config }: { config: ManualImportPanelConfig }) {
       );
     }
     setState({ ...EMPTY_STATE, ...body });
-  }, [config.endpoint, config.providerName]);
+  }, [accountId, config.endpoint, config.providerName]);
 
   useEffect(() => {
     let active = true;
@@ -178,7 +174,7 @@ function ManualImportPanel({ config }: { config: ManualImportPanelConfig }) {
           : importContent.trimStart().startsWith("{")
             ? "json"
             : "csv";
-      const token = await accessToken();
+      const token = (await requireAccountSession(accountId)).access_token;
       const response = await fetch(config.endpoint, {
         method: "POST",
         headers: {
@@ -216,7 +212,7 @@ function ManualImportPanel({ config }: { config: ManualImportPanelConfig }) {
     setFeedback(null);
     setIsSubmitting(true);
     try {
-      const token = await accessToken();
+      const token = (await requireAccountSession(accountId)).access_token;
       const response = await fetch(config.endpoint, {
         method: "POST",
         headers: {
@@ -251,7 +247,7 @@ function ManualImportPanel({ config }: { config: ManualImportPanelConfig }) {
     setFeedback(null);
     setIsSubmitting(true);
     try {
-      const token = await accessToken();
+      const token = (await requireAccountSession(accountId)).access_token;
       const response = await fetch(config.endpoint, {
         method: "POST",
         headers: {
@@ -538,8 +534,10 @@ function LeagueMapping({ settings }: { settings: FantraxLeagueSettingsV1 }) {
 }
 
 function FantraxSettingsPanel({
+  accountId,
   onSettingsApplied,
 }: {
+  accountId: string;
   onSettingsApplied?: (settings: UserLeagueSettings) => void;
 }) {
   const syncAccess = useProviderSyncAccess();
@@ -549,6 +547,13 @@ function FantraxSettingsPanel({
     setFeedback({ tone: "error", message: providerSyncAccessMessage(syncAccess.status, syncAccess.access) });
     return false;
   };
+  async function accountRequest<T>(path: string, init: RequestInit) {
+    const session = await requireAccountSession(accountId);
+    return fantraxAccountRequest<T>(path, {
+      ...init,
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    });
+  }
   const { data, isLoading, error, reload } = useFantraxConnections();
   const [secretId, setSecretId] = useState("");
   const [accountLabel, setAccountLabel] = useState("My Fantrax account");
@@ -587,7 +592,7 @@ function FantraxSettingsPanel({
     setBusyAction("discover");
     setFeedback(null);
     try {
-      const result = await fantraxAccountRequest<DiscoveryResponse>(
+      const result = await accountRequest<DiscoveryResponse>(
         "/api/v1/account/fantrax/discover",
         {
           method: "POST",
@@ -621,7 +626,7 @@ function FantraxSettingsPanel({
     setBusyAction("preview");
     setFeedback(null);
     try {
-      const result = await fantraxAccountRequest<DiscoveryResponse>(
+      const result = await accountRequest<DiscoveryResponse>(
         "/api/v1/account/fantrax/discover",
         {
           method: "POST",
@@ -675,7 +680,7 @@ function FantraxSettingsPanel({
     setFeedback(null);
     try {
       if (usingStoredCredential && targetAccountId) {
-        await fantraxAccountRequest(
+        await accountRequest(
           `/api/v1/account/fantrax/connections/${targetAccountId}`,
           {
             method: "PATCH",
@@ -686,7 +691,7 @@ function FantraxSettingsPanel({
           },
         );
       } else {
-        await fantraxAccountRequest("/api/v1/account/fantrax/link", {
+        await accountRequest("/api/v1/account/fantrax/link", {
           method: "POST",
           body: JSON.stringify({
             secretId,
@@ -721,7 +726,7 @@ function FantraxSettingsPanel({
     setBusyAction(`manage:${account.id}`);
     setFeedback(null);
     try {
-      const result = await fantraxAccountRequest<DiscoveryResponse>(
+      const result = await accountRequest<DiscoveryResponse>(
         "/api/v1/account/fantrax/discover",
         {
           method: "POST",
@@ -765,7 +770,7 @@ function FantraxSettingsPanel({
     setBusyAction(action);
     setFeedback(null);
     try {
-      await fantraxAccountRequest("/api/v1/account/fantrax/refresh", {
+      await accountRequest("/api/v1/account/fantrax/refresh", {
         method: "POST",
         body: JSON.stringify({ accountId, externalLeagueId }),
       });
@@ -800,7 +805,7 @@ function FantraxSettingsPanel({
     try {
       const ownedTeam =
         league.teams.find((team) => team.isOwned) ?? league.teams[0] ?? null;
-      const result = await fantraxAccountRequest<{
+      const result = await accountRequest<{
         settings: Database["public"]["Tables"]["user_settings"]["Row"];
       }>("/api/v1/account/fantrax/apply-settings", {
         method: "POST",
@@ -837,7 +842,7 @@ function FantraxSettingsPanel({
     setBusyAction(`disconnect:${account.id}`);
     setFeedback(null);
     try {
-      await fantraxAccountRequest(
+      await accountRequest(
         `/api/v1/account/fantrax/connections/${account.id}`,
         { method: "DELETE" },
       );
@@ -1109,21 +1114,28 @@ function FantraxSettingsPanel({
 
       <details className={styles.advanced}>
         <summary>Advanced: CSV/JSON import</summary>
-        <ManualImportPanel config={FANTRAX_PANEL_CONFIG} />
+        <ManualImportPanel accountId={accountId} config={FANTRAX_PANEL_CONFIG} />
       </details>
     </section>
   );
 }
 
 export default function FantraxImportPanel({
+  accountId,
   config = FANTRAX_PANEL_CONFIG,
   onSettingsApplied,
 }: {
+  accountId: string;
   config?: ManualImportPanelConfig;
   onSettingsApplied?: (settings: UserLeagueSettings) => void;
 }) {
   if (config.providerName !== "Fantrax") {
-    return <ManualImportPanel config={config} />;
+    return <ManualImportPanel accountId={accountId} config={config} />;
   }
-  return <FantraxSettingsPanel onSettingsApplied={onSettingsApplied} />;
+  return (
+    <FantraxSettingsPanel
+      accountId={accountId}
+      onSettingsApplied={onSettingsApplied}
+    />
+  );
 }
