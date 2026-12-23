@@ -107,6 +107,7 @@ describe("useSavedDrafts", () => {
     vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(json({ data: url.endsWith("/draft") ? { ...detail, privateImports: [] } : [] }))));
     const { result } = renderHook(() => useSavedDrafts());
     const auth = onAuthStateChange.mock.calls[0][0] as (event: string, session: unknown) => void;
+    getSession.mockResolvedValue({ data: { session: { access_token: "token-2", user: { id: "user-2" } } } });
     await act(async () => { auth("SIGNED_IN", { user: { id: "user-2" } }); });
     await act(async () => { resolveInitial({ data: { session: { access_token: "old-token", user: { id: "user-1" } } } }); });
     await act(async () => { await result.current.open("draft"); });
@@ -154,7 +155,7 @@ describe("useSavedDrafts", () => {
     const { result } = renderHook(() => useSavedDrafts()); await act(async () => { await Promise.resolve(); });
     let resolveSession!: (value: unknown) => void; getSession.mockImplementationOnce(() => new Promise((resolve) => { resolveSession = resolve; }));
     const cancelled = expect(result.current.saveNow(null, { name: "Draft", snapshot, accountSaveConsent: true })).rejects.toThrow("cancelled");
-    await act(async () => { await Promise.resolve(); (onAuthStateChange.mock.calls[0][0] as (event: string, session: unknown) => void)("SIGNED_OUT", null); resolveSession({ data: { session: { access_token: "new-token", user: { id: "user-2" } } } }); });
+    await act(async () => { for (let i = 0; i < 5; i += 1) await Promise.resolve(); (onAuthStateChange.mock.calls[0][0] as (event: string, session: unknown) => void)("SIGNED_OUT", null); resolveSession({ data: { session: { access_token: "new-token", user: { id: "user-2" } } } }); });
     await cancelled;
     expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "POST" || (init as RequestInit | undefined)?.method === "PUT")).toBe(false);
   });
@@ -171,5 +172,148 @@ describe("useSavedDrafts", () => {
     expect(result.current.adopt(preview!, apply)).toBe(false);
     expect(apply).not.toHaveBeenCalled();
     expect(result.current.opened).toBeNull();
+  });
+});
+
+// The stored session can change in another tab. Every request stays with the account this tab was opened for.
+describe("useSavedDrafts with a changing session", () => {
+  const person = (id: string, version = 1) => ({ access_token: `${id}-${version}`, user: { id } });
+  let stored: ReturnType<typeof person> | null; let sent: Array<{ what: string; as: string }>; let beforeAnswer: (count: number) => void;
+  const hear = (event: string) => act(async () => { (onAuthStateChange.mock.calls[0][0] as (event: string, session: unknown) => void)(event, stored); await Promise.resolve(); });
+  const writes = () => sent.filter((call) => !call.what.startsWith("GET"));
+  /** The accounts requests were made for since the hook was opened. */
+  const people = () => [...new Set(sent.map((call) => call.as.split("-")[0]))];
+  const bigImport = { ...imported, rows: Array.from({ length: 3 }, (_, index) => ({ player: String(index).repeat(700 * 1024) })) };
+  const parts = Math.ceil(new TextEncoder().encode(JSON.stringify(bigImport.rows)).byteLength / (750 * 1024));
+  const summary = { id: "draft", name: "Draft", status: "active", lockVersion: 2, updatedAt: "now" };
+  const options = (more: object = {}) => ({ name: "Draft", snapshot, accountSaveConsent: true, ...more });
+  const openHook = async () => { const view = renderHook(() => useSavedDrafts()); await act(async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); }); return view; };
+  beforeEach(() => {
+    stored = person("ann"); sent = []; beforeAnswer = () => undefined;
+    getSession.mockImplementation(async () => ({ data: { session: stored } }));
+    onAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      sent.push({ what: `${method} ${url.replace("/api/v1/account/draft-pro/", "")}`, as: String(new Headers(init?.headers).get("Authorization")).replace("Bearer ", "") });
+      beforeAnswer(writes().length);
+      if (url.endsWith("/private-imports")) return json({ data: { status: "ready", upload: { upload_id: "up", storage_prefix: "prefix" } } });
+      if (url.includes("/chunks/")) return json({ data: { path: `prefix/${url.split("/").at(-1)}` } });
+      if (url.endsWith("/stage")) return json({ data: { importId: "import" } });
+      if (method === "GET") return json({ data: url.endsWith("/draft") ? { ...detail, privateImports: sent.some((call) => call.what.endsWith("/stage")) ? detail.privateImports : [] } : [] });
+      return json({ data: summary });
+    }));
+  });
+  afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+  it.each([
+    ["a new save", (hook: any) => hook.saveNow(null, options())],
+    ["a save of the opened draft", (hook: any) => hook.saveNow("draft", options())],
+    ["a copy after a conflict", (hook: any) => hook.saveAsAnother(options(), "Copy")],
+    ["a private import", (hook: any) => hook.saveNow(null, options({ privateImports: [imported] }))],
+    ["a rename", (hook: any) => hook.rename("draft", "New", 1)],
+    ["a duplicate", (hook: any) => hook.duplicate("draft", "Copy", 1)],
+    ["a delete", (hook: any) => hook.remove("draft", 1)],
+  ])("sends nothing for %s, says so, and keeps the opened draft", async (_label, action) => {
+    const { result } = await openHook(); await act(async () => { await result.current.open("draft"); }); sent = [];
+    stored = person("bob");
+    await act(async () => { await expect(action(result.current)).rejects.toThrow("different account"); });
+    expect(sent).toEqual([]);
+    expect(result.current).toMatchObject({ status: "error", error: expect.stringContaining("nothing was changed"), opened: { id: "draft" } });
+  });
+
+  it("reads only for the tab's account", async () => {
+    const { result } = await openHook(); sent = []; stored = person("bob");
+    await act(async () => { await result.current.refresh(); await result.current.open("draft").catch(() => undefined); });
+    expect([sent, result.current.opened]).toEqual([[], null]);
+  });
+
+  // One start, the parts, one finish, then the draft itself: the switch comes while each one is being answered.
+  it.each(Array.from({ length: parts + 2 }, (_, index) => index + 1))("stops an upload in several parts when the switch comes during request %i", async (at) => {
+    expect(parts).toBeGreaterThan(2);
+    const { result } = await openHook(); beforeAnswer = (count) => { if (count === at) stored = person("bob"); };
+    await act(async () => { await expect(result.current.saveNow(null, options({ privateImports: [bigImport] }))).rejects.toThrow("different account"); });
+    expect([people(), writes().length]).toEqual([["ann"], at]);
+    expect(result.current).toMatchObject({ status: "error", opened: null });
+  });
+
+  it("when the switch comes as the finished draft is being answered, does not claim that nothing was saved", async () => {
+    const { result } = await openHook(); beforeAnswer = (count) => { if (count === 1) stored = person("bob"); };
+    await act(async () => { await expect(result.current.saveNow(null, options())).rejects.toThrow("Your draft was saved, but"); });
+    expect(people()).toEqual(["ann"]);
+  });
+
+  it("sends no autosave when the switch comes while it is waiting", async () => {
+    const { result } = await openHook(); await act(async () => { await result.current.open("draft"); }); sent = [];
+    vi.useFakeTimers(); let refused: unknown;
+    act(() => { result.current.autosave("draft", options()).catch((cause) => { refused = cause; }); });
+    stored = person("bob");
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
+    expect([sent, String(refused)]).toEqual([[], expect.stringContaining("different account")]);
+    expect(result.current.opened?.id).toBe("draft");
+  });
+
+  it("there and back during an upload: saving again finishes the same attempt", async () => {
+    const { result } = await openHook(); const save = () => result.current.saveNow(null, options({ privateImports: [bigImport] }));
+    beforeAnswer = (count) => { if (count === 2) stored = person("bob"); };
+    await act(async () => { await expect(save()).rejects.toThrow("different account"); });
+    stored = person("ann"); beforeAnswer = () => undefined;
+    await act(async () => { await save(); });
+    expect([people(), result.current.status]).toEqual([["ann"], "saved"]);
+    const keys = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/private-imports")).map(([, init]) => JSON.parse(String(init?.body)).attemptKey);
+    expect([keys.length, new Set(keys).size]).toEqual([2, 1]);
+  });
+
+  it("there and back, heard by this tab: the save that was running is dropped, not finished later", async () => {
+    const { result } = await openHook(); let release!: () => void; const held = new Promise<void>((resolve) => { release = resolve; });
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => { const value = await answer(url, init); if (String(url).endsWith("/chunks/0")) await held; return value; });
+    let outcome = ""; act(() => { result.current.saveNow(null, options({ privateImports: [bigImport] })).then(() => { outcome = "saved"; }, (cause) => { outcome = cause.message; }); });
+    await act(async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); });
+    stored = person("bob"); await hear("SIGNED_IN"); stored = person("ann"); await hear("SIGNED_IN");
+    const before = writes().length; await act(async () => { release(); for (let i = 0; i < 20; i += 1) await Promise.resolve(); });
+    expect([outcome, writes().length]).toEqual(["Saved draft save was cancelled.", before]);
+  });
+
+  it("a renewed sign-in for the same person during an upload loses nothing", async () => {
+    const { result } = await openHook(); await act(async () => { await result.current.open("draft"); });
+    beforeAnswer = (count) => { if (count === 2) { stored = person("ann", 2); (onAuthStateChange.mock.calls[0][0] as (event: string, session: unknown) => void)("TOKEN_REFRESHED", stored); } };
+    await act(async () => { await result.current.saveNow("draft", options({ privateImports: [bigImport] })); });
+    expect(result.current).toMatchObject({ status: "saved", opened: { id: "draft", lockVersion: 2 } });
+    expect(writes().map((call) => call.as)).toEqual(["ann-1", "ann-1", ...Array(parts + 1).fill("ann-2")]);
+  });
+
+  it("sends the session it checked", async () => {
+    const { result } = await openHook(); sent = [];
+    getSession.mockImplementation(async () => { const now = stored; stored = person("bob"); return { data: { session: now } }; });
+    await act(async () => { await result.current.saveNow(null, options()).catch(() => undefined); });
+    expect(sent).toEqual([{ what: "POST drafts", as: "ann-1" }]);
+  });
+
+  it("keeps the first account it read", async () => {
+    getSession.mockImplementationOnce(async () => ({ data: { session: person("ann") } }));
+    getSession.mockImplementationOnce(async () => ({ data: { session: person("bob") } }));
+    stored = person("bob"); const { result } = await openHook(); sent = [];
+    await act(async () => { await expect(result.current.saveNow(null, options())).rejects.toThrow("different account"); });
+    expect(sent).toEqual([]);
+  });
+
+  it("a first read that finds nobody, as when the connection drops, does not lock later saves out", async () => {
+    stored = null; const { result } = await openHook(); expect(result.current.error).toBe("Sign in to use Saved Drafts."); stored = person("ann");
+    await act(async () => { await result.current.saveNow(null, options()); });
+    expect([result.current.status, people()]).toEqual(["saved", ["ann"]]);
+  });
+
+  it("after a sign-out this tab heard, waits to hear of the next sign-in", async () => {
+    const { result } = await openHook(); stored = null; await hear("SIGNED_OUT"); sent = []; stored = person("bob");
+    await act(async () => { await expect(result.current.saveNow(null, options())).rejects.toThrow("Sign in to use Saved Drafts."); });
+    expect(sent).toEqual([]);
+    await hear("SIGNED_IN"); await act(async () => { await result.current.saveNow(null, options()); });
+    expect(people()).toEqual(["bob"]);
+  });
+
+  it("a sign-out this tab has not heard of stops the save and keeps the opened draft", async () => {
+    const { result } = await openHook(); await act(async () => { await result.current.open("draft"); }); sent = []; stored = null;
+    await act(async () => { await expect(result.current.saveNow("draft", options())).rejects.toThrow("session expired"); });
+    expect([sent, result.current.opened?.id]).toEqual([[], "draft"]);
   });
 });
