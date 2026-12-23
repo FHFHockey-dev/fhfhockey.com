@@ -37,11 +37,14 @@ const realtime = vi.hoisted(() => {
 
 const getSession = vi.hoisted(() =>
   vi.fn(async () => ({
-    data: { session: { access_token: "test-token" } },
+    data: { session: { access_token: "test-token", user: { id: "user-1" } } },
     error: null,
   })),
 );
 
+vi.mock("contexts/AuthProviderContext", () => ({
+  useAuth: () => ({ user: { id: "user-1" } }),
+}));
 vi.mock("lib/supabase/client", () => ({
   default: {
     auth: { getSession },

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useAuth } from "contexts/AuthProviderContext";
 import {
   normalizeYahooDraftListResponse,
   normalizeYahooDraftStateResponse,
@@ -9,6 +10,7 @@ import {
   type YahooDraftState,
 } from "lib/draftDashboard/yahooLiveDraft";
 import supabase from "lib/supabase/client";
+import { requireAccountSession } from "lib/user-settings/requireAccountSession";
 
 const ACTIVE_RECONCILIATION_MS = 30_000;
 const BACKGROUND_RECONCILIATION_MS = 120_000;
@@ -92,18 +94,17 @@ function apiErrorCode(body: unknown): string | null {
 }
 
 async function requestJson(
+  accountId: string | null,
   url: string,
   init?: RequestInit,
 ): Promise<{ response: Response; body: unknown }> {
-  const { data, error } = await supabase.auth.getSession();
-  if (error || !data.session?.access_token) {
-    throw new Error("Sign in to connect Yahoo Fantasy.");
-  }
+  if (!accountId) throw new Error("Sign in to connect Yahoo Fantasy.");
+  const session = await requireAccountSession(accountId);
   const response = await fetch(url, {
     ...init,
     headers: {
       Accept: "application/json",
-      Authorization: `Bearer ${data.session.access_token}`,
+      Authorization: `Bearer ${session.access_token}`,
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
       ...(init?.headers || {}),
     },
@@ -120,6 +121,9 @@ export function useYahooDraftSync(
   authenticated = true,
   canSync = false,
 ): UseYahooDraftSyncResult {
+  /** The account the page is showing. Every request is made for it, and an answer counts only while it is still shown. */
+  const { user } = useAuth();
+  const accountId = authenticated ? user?.id ?? null : null;
   const [enabled, setEnabled] = useState(false);
   const [leagues, setLeagues] = useState<YahooDraftLeague[]>([]);
   const [ranking, setRanking] = useState<YahooDraftRankingOption | null>(null);
@@ -134,17 +138,50 @@ export function useYahooDraftSync(
   const stateRequestRef = useRef<Promise<void> | null>(null);
   const stateRequestQueuedRef = useRef(false);
   const pollRequestRef = useRef<Promise<void> | null>(null);
+  const shownAccountRef = useRef(accountId);
+
+  // One account's leagues and live draft are gone before the next one's page is drawn.
+  const [stateAccountId, setStateAccountId] = useState(accountId);
+  if (stateAccountId !== accountId) {
+    setStateAccountId(accountId);
+    if (stateAccountId) {
+      setEnabled(false);
+      setLeagues([]);
+      setRanking(null);
+      setSelectedLeagueId("");
+      setSessionId(null);
+      setDraftState(null);
+      setRequestState(accountId ? "loading" : "idle");
+      setError(null);
+      // The page goes back to manual drafting if it was following the draft that is gone.
+      setTerminalSessionMissing(sessionId !== null);
+      setIsPolling(false);
+    }
+  }
+  // Before the other effects, so the next account never waits for the last one's request.
+  useEffect(() => {
+    if (shownAccountRef.current === accountId) return;
+    shownAccountRef.current = accountId;
+    stateRequestRef.current = null;
+    stateRequestQueuedRef.current = false;
+    pollRequestRef.current = null;
+  }, [accountId]);
 
   const loadSessionState = useCallback(async (id: string) => {
     if (stateRequestRef.current) {
       stateRequestQueuedRef.current = true;
       return stateRequestRef.current;
     }
+    const isShown = () => shownAccountRef.current === accountId;
+    const finish = () => {
+      if (stateRequestRef.current === request) stateRequestRef.current = null;
+    };
     const request = (async () => {
       do {
         stateRequestQueuedRef.current = false;
         try {
-          const { response, body } = await requestJson(draftStateUrl(id));
+          const { response, body } = await requestJson(accountId, draftStateUrl(id));
+          if (!isShown()) return;
           if (!response.ok) {
             if (response.status === 404) {
               setSessionId(null);
@@ -163,6 +200,7 @@ export function useYahooDraftSync(
           setTerminalSessionMissing(false);
           setRequestState("ready");
         } catch (caught) {
+          if (!isShown()) return;
           setError(
             caught instanceof Error
               ? caught.message
@@ -171,18 +209,20 @@ export function useYahooDraftSync(
           setRequestState("error");
         }
       } while (stateRequestQueuedRef.current);
-      stateRequestRef.current = null;
+      finish();
     })();
     stateRequestRef.current = request;
     return request;
-  }, []);
+  }, [accountId]);
 
   const loadList = useCallback(async () => {
     setRequestState((current) => (current === "idle" ? "loading" : current));
     try {
       const { response, body } = await requestJson(
+        accountId,
         "/api/v1/account/yahoo/draft-sessions",
       );
+      if (shownAccountRef.current !== accountId) return;
       if (!response.ok) {
         // Signed-out and disabled deployments both stay inaccessible.
         if (
@@ -215,6 +255,7 @@ export function useYahooDraftSync(
       setError(null);
       setRequestState("ready");
     } catch (caught) {
+      if (shownAccountRef.current !== accountId) return;
       setEnabled(false);
       setError(
         caught instanceof Error
@@ -223,29 +264,32 @@ export function useYahooDraftSync(
       );
       setRequestState("error");
     }
-  }, []);
+  }, [accountId]);
 
   useEffect(() => {
-    if (!authenticated) {
+    if (!accountId) {
       setEnabled(false);
       setLeagues([]);
       setRequestState("idle");
       return;
     }
     void loadList();
-  }, [authenticated, loadList]);
+  }, [accountId, loadList]);
 
   const connect = useCallback(async () => {
     if (!canSync) return;
     setError(null);
     try {
       const { response, body } = await requestJson(
+        accountId,
         "/api/v1/account/yahoo/connect",
         {
           method: "POST",
           body: JSON.stringify({ next: "/draft-dashboard" }),
         },
       );
+      // The link was started for this account. Yahoo's approval page must not open on another account's page.
+      if (shownAccountRef.current !== accountId) return;
       if (!response.ok) {
         throw new Error(errorMessage(body, "Yahoo connection could not start."));
       }
@@ -258,13 +302,14 @@ export function useYahooDraftSync(
       }
       window.location.assign(authorizationUrl);
     } catch (caught) {
+      if (shownAccountRef.current !== accountId) return;
       setError(
         caught instanceof Error
           ? caught.message
           : "Yahoo connection could not start.",
       );
     }
-  }, [canSync]);
+  }, [accountId, canSync]);
 
   const refreshAccount = useCallback(async () => {
     if (!canSync) return;
@@ -272,9 +317,11 @@ export function useYahooDraftSync(
     setError(null);
     try {
       const { response, body } = await requestJson(
+        accountId,
         "/api/v1/account/yahoo/refresh",
         { method: "POST" },
       );
+      if (shownAccountRef.current !== accountId) return;
       if (!response.ok) {
         throw new Error(errorMessage(body, "Yahoo leagues could not be refreshed."));
       }
@@ -282,6 +329,7 @@ export function useYahooDraftSync(
       // Discovery refreshes external team positions; reload the active view too.
       if (sessionId) await loadSessionState(sessionId);
     } catch (caught) {
+      if (shownAccountRef.current !== accountId) return;
       setError(
         caught instanceof Error
           ? caught.message
@@ -289,7 +337,7 @@ export function useYahooDraftSync(
       );
       setRequestState("error");
     }
-  }, [canSync, loadList, loadSessionState, sessionId]);
+  }, [accountId, canSync, loadList, loadSessionState, sessionId]);
 
   const start = useCallback(
     async (externalLeagueId = selectedLeagueId) => {
@@ -319,6 +367,7 @@ export function useYahooDraftSync(
       }
       try {
         const { response, body } = await requestJson(
+          accountId,
           "/api/v1/account/yahoo/draft-sessions",
           {
             method: "POST",
@@ -328,6 +377,7 @@ export function useYahooDraftSync(
             }),
           },
         );
+        if (shownAccountRef.current !== accountId) return false;
         if (!response.ok) {
           throw new Error(errorMessage(body, "Yahoo live sync could not start."));
         }
@@ -350,6 +400,7 @@ export function useYahooDraftSync(
         // cannot land in the subscribe/fetch gap.
         return true;
       } catch (caught) {
+        if (shownAccountRef.current !== accountId) return false;
         setError(
           caught instanceof Error
             ? caught.message
@@ -359,7 +410,7 @@ export function useYahooDraftSync(
         return false;
       }
     },
-    [canSync, leagues, ranking?.id, selectedLeagueId],
+    [accountId, canSync, leagues, ranking?.id, selectedLeagueId],
   );
 
   const refreshDraft = useCallback(async () => {
@@ -370,9 +421,11 @@ export function useYahooDraftSync(
     const request = (async () => {
       try {
         const { response, body } = await requestJson(
+          accountId,
           `${draftStateUrl(sessionId)}/poll`,
           { method: "POST" },
         );
+        if (shownAccountRef.current !== accountId) return;
         if (!response.ok) {
           throw new Error(errorMessage(body, "Yahoo draft poll failed."));
         }
@@ -385,18 +438,21 @@ export function useYahooDraftSync(
           await loadSessionState(sessionId);
         }
       } catch (caught) {
+        if (shownAccountRef.current !== accountId) return;
         setError(
           caught instanceof Error ? caught.message : "Yahoo draft poll failed.",
         );
         setRequestState("error");
       } finally {
-        pollRequestRef.current = null;
-        setIsPolling(false);
+        if (shownAccountRef.current === accountId) {
+          pollRequestRef.current = null;
+          setIsPolling(false);
+        }
       }
     })();
     pollRequestRef.current = request;
     return request;
-  }, [canSync, loadSessionState, sessionId]);
+  }, [accountId, canSync, loadSessionState, sessionId]);
 
   const stop = useCallback(async () => {
     if (!sessionId) return null;
@@ -404,9 +460,11 @@ export function useYahooDraftSync(
     setError(null);
     try {
       const { response, body } = await requestJson(
+        accountId,
         `${draftStateUrl(sessionId)}/stop`,
         { method: "POST" },
       );
+      if (shownAccountRef.current !== accountId) return null;
       if (!response.ok) {
         throw new Error(errorMessage(body, "Yahoo live sync could not stop."));
       }
@@ -418,6 +476,7 @@ export function useYahooDraftSync(
       setRequestState("ready");
       return next;
     } catch (caught) {
+      if (shownAccountRef.current !== accountId) return null;
       setError(
         caught instanceof Error
           ? caught.message
@@ -426,7 +485,7 @@ export function useYahooDraftSync(
       setRequestState("error");
       throw caught;
     }
-  }, [sessionId]);
+  }, [accountId, sessionId]);
 
   const resumeSession = useCallback(
     (id: string, externalLeagueId?: string | null) => {
