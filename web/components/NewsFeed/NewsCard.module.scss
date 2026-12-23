@@ -612,6 +612,7 @@
   }
 
   .railDisclosureButton {
+    position: relative; // above the title row it shares
     grid-column: 3;
     grid-row: 1;
     align-self: center;
@@ -651,7 +652,7 @@
 
     &:focus-visible {
       outline: 2px solid v.$primary-color;
-      outline-offset: 0;
+      outline-offset: -2px; // the card clips anything past its edge
     }
   }
 }
