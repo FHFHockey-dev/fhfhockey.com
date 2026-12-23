@@ -102,14 +102,14 @@ async function openFixture(page: Page, options: { setup?: "fresh" | "decline-tab
     if (sessionStorage.getItem("layout-fixture-installed")) return;
     sessionStorage.setItem("layout-fixture-installed", "true");
     localStorage.setItem("draft.god-view.open", "false");
-    sessionStorage.setItem("draft.snapshot.v2", JSON.stringify({
+    sessionStorage.setItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001", JSON.stringify({
       v: 2, configured: true, currentPick: 12, isSnakeDraft: true, myTeamId,
       draftedPlayers: Array.from({ length: 11 }, (_, i) => ({ playerId: String(1001 + i), teamId: `Team ${i + 1}`, pickNumber: i + 1, round: 1, pickInRound: i + 1 })),
       draftSettings: { ...(tierAccess ? { scoringCategories: { GOALS: 3, ASSISTS: 2, PP_POINTS: 0, SHOTS_ON_GOAL: 0, HITS: 0, BLOCKED_SHOTS: 0 } } : {}), teamCount: 12, draftOrder: Array.from({ length: 12 }, (_, i) => `Team ${i + 1}`), draftOrderMode: "snake", rosterConfig: { C: 2, LW: 2, RW: 2, D: 4, G: 2, utility: 1, bench: 4 } },
       customTeamNames: { "Team 1": name },
     }));
-    if (setup && setup !== "fresh") localStorage.setItem("draftDashboard.session.v1", sessionStorage.getItem("draft.snapshot.v2")!);
-    if (setup === "fresh" || setup?.includes("legacy")) sessionStorage.removeItem("draft.snapshot.v2");
+    if (setup && setup !== "fresh") localStorage.setItem("draftDashboard.session.v1:user:00000000-0000-4000-8000-000000000001", sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001")!);
+    if (setup === "fresh" || setup?.includes("legacy")) sessionStorage.removeItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001");
   }, { key: storageKey, name: longName, setup: options.setup, tierAccess: options.tierAccess, myTeamId: options.myTeamId });
   await page.goto("/draft-dashboard", { waitUntil: "domcontentloaded" });
   await expect(page.locator("#mobile-draft-panel-players tbody tr").first()).toBeVisible({ timeout: 60_000 });
@@ -321,10 +321,10 @@ test("selection, snake turns, undo, graph dismissal and alternate rosters stay f
   }
   // Use the saved local fixture to inspect a nearly complete roster and a larger category configuration.
   await page.evaluate(() => {
-    const snapshot = JSON.parse(sessionStorage.getItem("draft.snapshot.v2")!);
+    const snapshot = JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001")!);
     snapshot.currentPick = 193;
     snapshot.draftedPlayers = Array.from({ length: 16 }, (_, i) => ({ playerId: String(i === 11 ? 2001 : 1001 + i), teamId: "Team 1", round: i + 1, pickInRound: i % 2 ? 12 : 1, pickNumber: i * 12 + (i % 2 ? 12 : 1) }));
-    sessionStorage.setItem("draft.snapshot.v2", JSON.stringify(snapshot));
+    sessionStorage.setItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001", JSON.stringify(snapshot));
     localStorage.setItem("draft.god-view.open", "true");
   });
   await page.reload({ waitUntil: "domcontentloaded" });
@@ -333,13 +333,13 @@ test("selection, snake turns, undo, graph dismissal and alternate rosters stay f
   await page.screenshot({ path: testInfo.outputPath("nearly-complete-roster.png") });
   for (const config of [{ C: 3, LW: 3, RW: 3, D: 5, G: 2, utility: 2, bench: 6 }, { C: 2, LW: 2, RW: 2, D: 4, G: 2, utility: 1, bench: 0 }]) {
     await page.evaluate(rosterConfig => {
-      const snapshot = JSON.parse(sessionStorage.getItem("draft.snapshot.v2")!);
+      const snapshot = JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001")!);
       snapshot.draftSettings.rosterConfig = rosterConfig;
       snapshot.draftSettings.leagueType = "categories";
       snapshot.draftSettings.categoryWeights = { GOALS: 1, ASSISTS: 1, POINTS: 1, PP_POINTS: 1, SHOTS_ON_GOAL: 1, HITS: 1, BLOCKED_SHOTS: 1, WINS_GOALIE: 1, SHUTOUTS_GOALIE: 1, SAVES_GOALIE: 1, GOALS_AGAINST_AVERAGE: 1, SAVE_PERCENTAGE: 1 };
       snapshot.draftedPlayers = [];
       snapshot.currentPick = 1;
-      sessionStorage.setItem("draft.snapshot.v2", JSON.stringify(snapshot));
+      sessionStorage.setItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001", JSON.stringify(snapshot));
     }, config);
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(cards.first()).toHaveAccessibleName(/pick 1, on the clock/);
@@ -414,7 +414,7 @@ for (const setup of ["fresh", "decline-tab", "decline-legacy", "accept-legacy"] 
         await expect(shell.getByRole("tab", { name: "League & Draft", exact: true })).toHaveAttribute("aria-selected", "true");
         await expect(shell.getByLabel("Team name at draft position 1", { exact: true })).toHaveValue("Team 1");
         if (accountDefaults) await expect(shell.getByLabel("Team name at draft position 8")).toBeVisible();
-        const snapshot = await page.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2") || "{}"));
+        const snapshot = await page.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001") || "{}"));
         expect(snapshot.currentPick).toBe(1);
         expect(snapshot.draftedPlayers).toEqual([]);
         expect(snapshot.configured).toBe(false);
@@ -459,9 +459,9 @@ test("Settings names and order persist downstream, and reset reopens League & Dr
 test("the final pick can align left with trailing space", async ({ page }) => {
   await openFixture(page);
   await page.evaluate(() => {
-    const snapshot = JSON.parse(sessionStorage.getItem("draft.snapshot.v2")!);
+    const snapshot = JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001")!);
     snapshot.currentPick = 204;
-    sessionStorage.setItem("draft.snapshot.v2", JSON.stringify(snapshot));
+    sessionStorage.setItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001", JSON.stringify(snapshot));
     localStorage.setItem("draft.god-view.open", "true");
   });
   await page.reload({ waitUntil: "domcontentloaded" });

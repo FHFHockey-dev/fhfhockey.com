@@ -89,7 +89,7 @@ test("position weights update valuation, survive reload, and become neutral with
   const originalProjection = await projection.innerText();
   expect(original).toBeGreaterThan(0);
   const legacyBookmark = await page.evaluate(() => {
-    const snapshot = JSON.parse(sessionStorage.getItem("draft.snapshot.v2") || "{}");
+    const snapshot = JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001") || "{}");
     const { positionWeights: _weights, ...settings } = snapshot.draftSettings;
     return { v: 3, settings, draftedPlayers: snapshot.draftedPlayers, currentPick: snapshot.currentPick, myTeamId: snapshot.myTeamId };
   });
@@ -105,7 +105,7 @@ test("position weights update valuation, survive reload, and become neutral with
   await done();
   await expect(vorp).toHaveText((original * 0.5).toFixed(1));
   await expect(projection).toHaveText(originalProjection);
-  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2") || "{}").draftSettings.positionWeights)).toEqual({ C: 0.5, D: 0.7 });
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001") || "{}").draftSettings.positionWeights)).toEqual({ C: 0.5, D: 0.7 });
   await page.reload();
   await expect(vorp).toHaveText((original * 0.5).toFixed(1), { timeout: 60_000 });
   eligible = false;
@@ -130,7 +130,7 @@ test("position weights update valuation, survive reload, and become neutral with
   await page.getByRole("button", { name: "Import Bookmark", exact: true }).click();
   await done();
   await expect(vorp).toHaveText(original.toFixed(1));
-  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2") || "{}").draftSettings.positionWeights)).toEqual({});
+  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001") || "{}").draftSettings.positionWeights)).toEqual({});
 });
 
 test("inactive access blocks export and shows retained summaries while checkout return confirms after retry", async ({ page }) => {

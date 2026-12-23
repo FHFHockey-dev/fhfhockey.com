@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { installDraftProAuthenticatedFixtures, installDraftProFreeFixtures } from "./draft-pro-fixtures";
+import { installDraftProAuthenticatedFixtures, installDraftProFreeFixtures, SIGNED_IN_SNAPSHOT_KEY } from "./draft-pro-fixtures";
 
 async function setup(page: Page, count: number, paid = true) {
   let enabled = paid;
@@ -8,14 +8,14 @@ async function setup(page: Page, count: number, paid = true) {
     nextVerificationAt: null, reason: enabled ? "eligible" : "expired", capabilities: enabled ? ["god_view"] : [], providerReadiness: { stripe: true, patreon: false, yahoo: false },
   } }));
   else await installDraftProFreeFixtures(page);
-  await page.addInitScript((teamCount) => {
+  await page.addInitScript(({ teamCount, key }) => {
     const session = localStorage.getItem("sb-127-auth-token");
     if (session) localStorage.setItem("sb-fyhftlxokyjtpndbkfse-auth-token", session);
-    sessionStorage.setItem("draft.snapshot.v2", JSON.stringify({ v: 2, configured: true, currentPick: 1, draftedPlayers: [], customTeamNames: { "Team 12": "The Incredibly Long Hockey Team Name That Still Needs To Fit" }, draftSettings: {
+    sessionStorage.setItem(key, JSON.stringify({ v: 2, configured: true, currentPick: 1, draftedPlayers: [], customTeamNames: { "Team 12": "The Incredibly Long Hockey Team Name That Still Needs To Fit" }, draftSettings: {
       teamCount, draftOrder: Array.from({ length: teamCount }, (_, i) => `Team ${i + 1}`), draftOrderMode: "snake",
       rosterConfig: { C: 2, LW: 2, RW: 2, D: 4, G: 2, utility: 1, bench: 4 },
     } }));
-  }, count);
+  }, { teamCount: count, key: paid ? SIGNED_IN_SNAPSHOT_KEY : "draft.snapshot.v2" });
   page.on("dialog", dialog => dialog.accept());
   await page.goto("/draft-dashboard");
   await page.getByRole("button", { name: /God View · Pro/ }).click();
@@ -43,7 +43,7 @@ test("God View lays out 12 picks, preserves suggestions and selects a roster", a
   }
   await cards.nth(1).click();
   await expect(page.locator("#mobile-draft-panel-roster select").first()).toHaveValue("Team 2");
-  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2") || "{}").draftedPlayers.length)).toBe(0);
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001") || "{}").draftedPlayers.length)).toBe(0);
   const graph = region.getByRole("button", { name: "Expand draft graph" });
   await graph.click();
   await expect(page.getByRole("dialog", { name: /draft graph/i })).toBeVisible();
@@ -118,7 +118,7 @@ test("queue returns to the clock after a pick and entitlement loss removes cards
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(region.getByRole("link", { name: "View existing Draft Pro access" })).toBeVisible();
   await expect(region.getByRole("button", { name: /^View .* roster, pick/ })).toHaveCount(0);
-  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2") || "{}").draftedPlayers.length)).toBe(1);
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001") || "{}").draftedPlayers.length)).toBe(1);
 });
 
 test("200 percent zoom reflows cards and supports reduced-motion keyboard scrolling", async ({ page }) => {

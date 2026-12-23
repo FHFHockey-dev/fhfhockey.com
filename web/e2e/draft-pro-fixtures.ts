@@ -4,7 +4,10 @@ import type { DraftProAccess } from "lib/draft-pro/contracts";
 type DraftProAccountResponse = { access: DraftProAccess };
 
 /** Keeps browser smoke coverage local, free, and independent of real accounts. */
-export async function installDraftProFreeFixtures(page: Page, { seedSnapshot = true, skaterCount = 3, skaterPositions }: { seedSnapshot?: boolean; skaterCount?: number; skaterPositions?: string[] } = {}) {
+/** The signed-in fixture person's own draft. Without a sign-in it is the plain "draft.snapshot.v2". */
+export const SIGNED_IN_SNAPSHOT_KEY = "draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001";
+
+export async function installDraftProFreeFixtures(page: Page, { seedSnapshot = true, snapshotKey = "draft.snapshot.v2", skaterCount = 3, skaterPositions }: { seedSnapshot?: boolean; snapshotKey?: string; skaterCount?: number; skaterPositions?: string[] } = {}) {
   const skaters = [{
     player_id: 1001, Player_Name: "Fixture Center", Team_Abbreviation: "AAA", Position: "C",
     Games_Played: 82, Goals: 30, Assists: 45, Points: 75, Shots_on_Goal: 220,
@@ -67,16 +70,16 @@ export async function installDraftProFreeFixtures(page: Page, { seedSnapshot = t
   );
   await page.route("**://*.stripe.com/**", (route) => route.abort());
   await page.route("**://*.patreon.com/**", (route) => route.abort());
-  if (seedSnapshot) await page.addInitScript(() => {
-    if (sessionStorage.getItem("draft.snapshot.v2")) return;
-    sessionStorage.setItem("draft.snapshot.v2", JSON.stringify({
+  if (seedSnapshot) await page.addInitScript((snapshotKey) => {
+    if (sessionStorage.getItem(snapshotKey)) return;
+    sessionStorage.setItem(snapshotKey, JSON.stringify({
       v: 2, configured: true, currentPick: 1, draftedPlayers: [],
       draftSettings: {
         teamCount: 2, draftOrder: ["Team 1", "Team 2"], draftOrderMode: "standard",
         rosterConfig: { C: 1, LW: 0, RW: 0, D: 0, G: 0, utility: 0, bench: 0 },
       },
     }));
-  });
+  }, snapshotKey);
 }
 
 /**
@@ -88,7 +91,7 @@ export async function installDraftProAuthenticatedFixtures(
   page: Page,
   accountResponse: () => DraftProAccountResponse,
 ) {
-  await installDraftProFreeFixtures(page);
+  await installDraftProFreeFixtures(page, { snapshotKey: SIGNED_IN_SNAPSHOT_KEY });
   const expiresAt = Math.floor(Date.now() / 1000) + 60 * 60;
   const user = {
     id: "00000000-0000-4000-8000-000000000001",
