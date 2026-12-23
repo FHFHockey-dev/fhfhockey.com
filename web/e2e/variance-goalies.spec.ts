@@ -194,6 +194,32 @@ for (const width of [320, 390]) {
   });
 }
 
+for (const width of [768, 1440]) {
+  test(`goalie variance headings stay put in their cells by keyboard at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openPage(page);
+    const expectNothingShifted = async () => {
+      const table = page.locator("table").first();
+      await expect(table.locator("tbody tr").nth(20)).toBeAttached();
+      const buttons = table.locator("thead button");
+      const count = await buttons.count();
+      expect(count).toBeGreaterThan(8);
+      await buttons.first().focus();
+      for (const key of ["Tab", "Shift+Tab"]) for (let step = 1; step < count; step++) {
+        await page.keyboard.press(key);
+        await expect(buttons.nth(key === "Tab" ? step : count - 1 - step)).toBeFocused();
+      }
+      expect.soft(await table.locator("thead th").evaluateAll((cells) => cells.filter((cell) => cell.scrollLeft !== 0).map((cell) => `${cell.textContent} moved ${cell.scrollLeft}px`))).toEqual([]);
+    };
+    await expectNothingShifted();
+    await page.getByRole("tab", { name: "Metrics" }).click();
+    await expectNothingShifted();
+    await page.getByRole("button", { name: "Advanced Analytics" }).click();
+    await expect(page.getByRole("heading", { name: "Advanced Goalie Metrics" })).toBeVisible();
+    await expectNothingShifted();
+  });
+}
+
 test("a half-covered heading sorts with the mouse and the table stays put", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openPage(page);

@@ -417,7 +417,8 @@ describe("account navigation", () => {
     HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
     HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
     const { container } = render(<MobileMenu visible onItemClick={vi.fn()} accountUser={{ id: "user-1", displayName, avatarUrl: null }} showAccountControls onSignOut={vi.fn()} />);
-    expect([...container.querySelectorAll("details summary *")].map((element) => element.textContent)).toContain(initials);
+    // The avatar only: the full name beside it can be the same text, such as a lone flag.
+    expect(container.querySelector("details summary > span:first-child")!.textContent).toBe(initials);
   });
 
   it("restores desktop account trigger focus on Escape", async () => {
