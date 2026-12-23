@@ -2,6 +2,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getSession = vi.hoisted(() => vi.fn());
+vi.mock("contexts/AuthProviderContext", () => { const user = { id: "user-1" }; return { useAuth: () => ({ user }) }; });
 vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession } } }));
 
 import { useDraftProRecommendations } from "./useDraftProRecommendations";
@@ -15,7 +16,7 @@ const input = {
 };
 
 describe("useDraftProRecommendations", () => {
-  beforeEach(() => getSession.mockResolvedValue({ data: { session: { access_token: "token" } } }));
+  beforeEach(() => getSession.mockResolvedValue({ data: { session: { access_token: "token", user: { id: "user-1" } } } }));
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
   it("aborts stale responses before they can replace current recommendation results", async () => {
@@ -46,7 +47,7 @@ describe("useDraftProRecommendations", () => {
 
 it("computes private roster-aware ranks only after authorization and clears them on loss of access", async () => {
   vi.useFakeTimers();
-  getSession.mockResolvedValue({ data: { session: { access_token: "token" } } });
+  getSession.mockResolvedValue({ data: { session: { access_token: "token", user: { id: "user-1" } } } });
   const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { authorized: true } }) });
   vi.stubGlobal("fetch", fetchMock);
   const privateInput = { ...input, dataOrigin: "local_csv" as const, needAlpha: 1, positionNeeds: { C: 0, D: 1 }, candidates: [input.candidates[0], { ...input.candidates[0], id: "2", name: "Private Defender", eligiblePositions: ["D"], rankValue: .95 }, { ...input.candidates[0], id: "3", name: "Depth Centre", rankValue: 0 }] };
@@ -62,7 +63,7 @@ it("computes private roster-aware ranks only after authorization and clears them
 
 it("does not calculate imported premium results after server denial", async () => {
   vi.useFakeTimers();
-  getSession.mockResolvedValue({ data: { session: { access_token: "token" } } });
+  getSession.mockResolvedValue({ data: { session: { access_token: "token", user: { id: "user-1" } } } });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, json: async () => ({ error: { message: "Draft Pro access is required." } }) }));
   const { result, unmount } = renderHook(() => useDraftProRecommendations({ ...input, dataOrigin: "private_import" }, true));
   await act(async () => { await vi.advanceTimersByTimeAsync(200); });

@@ -1,7 +1,8 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const getSession = vi.hoisted(() => vi.fn(async () => ({ data: { session: { access_token: "test-token" } } })));
+const getSession = vi.hoisted(() => vi.fn(async () => ({ data: { session: { access_token: "test-token", user: { id: "user-1" } } } })));
+vi.mock("contexts/AuthProviderContext", () => { const user = { id: "user-1" }; return { useAuth: () => ({ user }) }; });
 vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession } } }));
 
 import {

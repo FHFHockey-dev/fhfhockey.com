@@ -1,27 +1,37 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
+import { useAuth } from "contexts/AuthProviderContext";
 import { buildPersonalizedRecommendations, type RecommendationCandidate, type RecommendationOptions, type RecommendationResult } from "lib/draft-pro/recommendations";
 import { draftProRecommendationsInputSchema } from "lib/draft-pro/recommendationsContract";
-import supabase from "lib/supabase/client";
+import { requireAccountSession } from "lib/user-settings/requireAccountSession";
 
 type Input = RecommendationOptions & { candidates: RecommendationCandidate[]; dataOrigin: "server" | "local_csv" | "private_import" };
 
 export function useDraftProRecommendations(input: Input | null, enabled: boolean) {
+  /** The account the page is showing. Advice is asked for by it, and shown only to it. */
+  const { user } = useAuth();
+  const accountId = user?.id ?? null;
+  const failed = useRef(false);
+  const [attempt, setAttempt] = useState(0);
+  // Signed in again: advice that could not load before can now.
+  useEffect(() => { if (user && failed.current) setAttempt((current) => current + 1); }, [user]);
   const [state, setState] = useState<{ key: string | null; status: "idle" | "loading" | "ready" | "error"; results: RecommendationResult[] | null; error: string | null }>({ key: null, status: "idle", results: null, error: null });
   const body = useMemo(() => input ? JSON.stringify(input) : null, [input]);
+  const key = body && `${accountId}:${body}`;
 
   useEffect(() => {
+    failed.current = false;
     if (!enabled || !body) {
-      setState({ key: body, status: "idle", results: null, error: null });
+      setState({ key, status: "idle", results: null, error: null });
       return;
     }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void (async () => {
-        setState({ key: body, status: "loading", results: null, error: null });
-        const session = (await supabase.auth.getSession()).data.session;
+        setState({ key, status: "loading", results: null, error: null });
+        if (!accountId) throw new Error("Sign in to use Draft Pro recommendations.");
+        const session = await requireAccountSession(accountId);
         if (controller.signal.aborted) return;
-        if (!session?.access_token) throw new Error("Sign in to use Draft Pro recommendations.");
         const localInput = JSON.parse(body) as Input;
         const isPrivate = localInput.dataOrigin !== "server";
         // Validate locally without transmitting private player names or statistics.
@@ -39,15 +49,17 @@ export function useDraftProRecommendations(input: Input | null, enabled: boolean
         const results = isPrivate
           ? buildPersonalizedRecommendations(localInput.candidates, localInput)
           : payload.data as RecommendationResult[];
-        setState({ key: body, status: "ready", results, error: null });
+        setState({ key, status: "ready", results, error: null });
       })().catch((error: unknown) => {
-        if (!controller.signal.aborted) setState({ key: body, status: "error", results: null, error: error instanceof Error ? error.message : "Draft Pro recommendations are unavailable." });
+        if (controller.signal.aborted) return;
+        failed.current = true;
+        setState({ key, status: "error", results: null, error: error instanceof Error ? error.message : "Draft Pro recommendations are unavailable." });
       });
     }, 200);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [body, enabled]);
+  }, [accountId, attempt, body, enabled, key]);
 
-  return enabled && state.key === body
+  return enabled && state.key === key
     ? state
-    : { key: body, status: enabled && body ? "loading" as const : "idle" as const, results: null, error: null };
+    : { key, status: enabled && body ? "loading" as const : "idle" as const, results: null, error: null };
 }

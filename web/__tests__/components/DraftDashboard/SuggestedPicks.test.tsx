@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getSession = vi.hoisted(() => vi.fn());
+vi.mock("contexts/AuthProviderContext", () => { const user = { id: "user-1" }; return { useAuth: () => ({ user }) }; });
 vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession } } }));
 
 import { buildPositionTiers } from "../../../lib/draftDashboard/positionalTiers";
@@ -207,7 +208,7 @@ describe("SuggestedPicks grouped-forward presentation", () => {
   });
 
   it("uses the authenticated Draft Pro rank order only when the capability is active", async () => {
-    getSession.mockResolvedValue({ data: { session: { access_token: "token" } } });
+    getSession.mockResolvedValue({ data: { session: { access_token: "token", user: { id: "user-1" } } } });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: [
       { candidate: { id: "2" }, recommendationScore: 20, globalVorp: 9, availabilityEstimate: .8, reasons: ["Roster need"] },
       { candidate: { id: "1" }, recommendationScore: 10, globalVorp: 10, availabilityEstimate: .7, reasons: ["Standard"] },
@@ -219,7 +220,7 @@ describe("SuggestedPicks grouped-forward presentation", () => {
   });
 
   it("enables imported roster-aware recommendations without uploading projections", async () => {
-    getSession.mockResolvedValue({ data: { session: { access_token: "token" } } });
+    getSession.mockResolvedValue({ data: { session: { access_token: "token", user: { id: "user-1" } } } });
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { authorized: true } }) });
     vi.stubGlobal("fetch", fetchMock);
     render(<SuggestedPicks players={[player(1, "Local Player", "C", 100)]} currentPick={1} teamCount={1} draftProEligible recommendationDataOrigin="local_csv" />);
@@ -232,7 +233,7 @@ describe("SuggestedPicks grouped-forward presentation", () => {
   });
 
   it("serializes filtered skater and goalie candidates within the endpoint's output bound", async () => {
-    getSession.mockResolvedValue({ data: { session: { access_token: "token" } } });
+    getSession.mockResolvedValue({ data: { session: { access_token: "token", user: { id: "user-1" } } } });
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: [] }) });
     vi.stubGlobal("fetch", fetchMock);
     render(<SuggestedPicks players={[player(1, "Skater", "C", 100), player(2, "Goalie", "G", 90)]} currentPick={1} teamCount={1} draftProEligible />);
@@ -298,7 +299,7 @@ describe("SuggestedPicks grouped-forward presentation", () => {
   });
 
   it("sends a goalie-only filtered request through the shared contract", async () => {
-    getSession.mockResolvedValue({ data: { session: { access_token: "token" } } });
+    getSession.mockResolvedValue({ data: { session: { access_token: "token", user: { id: "user-1" } } } });
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: [] }) });
     vi.stubGlobal("fetch", fetchMock);
     render(<SuggestedPicks players={[player(1, "Goalie", "G", 90)]} currentPick={1} teamCount={1} draftProEligible />);
@@ -309,7 +310,7 @@ describe("SuggestedPicks grouped-forward presentation", () => {
   });
 
   it("sends more than 200 filtered candidates without dropping later positions", async () => {
-    getSession.mockResolvedValue({ data: { session: { access_token: "token" } } });
+    getSession.mockResolvedValue({ data: { session: { access_token: "token", user: { id: "user-1" } } } });
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: [] }) });
     vi.stubGlobal("fetch", fetchMock);
     const players = Array.from({ length: 201 }, (_, index) => player(index + 1, `Player ${index + 1}`, index === 200 ? "G" : "C", 100 - index));
