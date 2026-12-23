@@ -103,7 +103,7 @@ describe("Trade Analyzer roster impact", () => {
     expect(screen.getByText(/Comparing 1 of 2 dates, Dec 28 to Dec 29\./)).toBeTruthy();
     expect(within(team("Team B")).getByText("+1.2 projected points (partial)")).toBeTruthy();
     // Team A still needs a drop; its before-only total covers the same date and says so.
-    expect(within(team("Team A")).getByText(/6\.8 projected points, 2 starts\. Result covers 1 of 2 dates\./)).toBeTruthy();
+    expect(within(team("Team A")).getByText(/6\.8 projected points \(partial\), 2 starts\. Result covers 1 of 2 dates\./)).toBeTruthy();
   });
   it("shows categories without a total, unknown ratios as unknown, and weekly leagues as unsupported", async () => {
     enter();
@@ -140,6 +140,31 @@ describe("Trade Analyzer roster impact", () => {
       expect(within(team(name)).getByText("Result covers 1 of 2 dates.")).toBeTruthy();
       expect(within(team(name)).getByText(`${points} projected points (partial)`)).toBeTruthy();
     }
+  });
+  it("marks a before-only total partial when a rostered player or a scored stat has no projection, with every date covered", async () => {
+    // Team A needs a drop, so only its before total shows. Back One isn't in the trade.
+    const before = () => within(team("Team A")).getByText("Before the trade:").parentElement!.textContent;
+    enter();
+    await compare();
+    expect(before()).toBe("Before the trade: 13.6 projected points, 4 starts.");
+    cleanup();
+    harness.read = async () => data({ perGame: { ...data().perGame, "2": { [DAYS[1]]: { GOALS: 0.1, SHOTS_ON_GOAL: 3 } } } });
+    enter();
+    await compare();
+    expect(screen.getByText(/Comparing 2 dates, Dec 28 to Dec 29\./)).toBeTruthy();
+    expect(before()).toBe("Before the trade: 11.8 projected points (partial), 3 starts.");
+    expect(within(team("Team A")).getByText("No projection for Back One (Dec 28). Left out of both lineups, not counted as zero.")).toBeTruthy();
+    change("Scoring", "categories"); change("Categories, one per line", "G\nSOG");
+    for (const name of ["Team A", "Team B"]) change(`Category that breaks ties for ${name}`, "G");
+    expect(before()).toBe("Before the trade: 3 starts (partial).");
+    cleanup();
+    harness.read = async () => data();
+    enter();
+    change("Point values, one per line", "G 3\nSOG 0.5\nL -1");
+    await compare();
+    expect(screen.getByText(/Comparing 2 dates, Dec 28 to Dec 29\./)).toBeTruthy();
+    expect(before()).toBe("Before the trade: 13.6 projected points (partial), 4 starts.");
+    expect(within(team("Team A")).getByText("FORGE doesn't project L, so points leave it out.")).toBeTruthy();
   });
   it("gives no number when no date is left, and still names the dates and player", async () => {
     harness.read = async () => data({ perGame: { ...data().perGame, "3": {} } });

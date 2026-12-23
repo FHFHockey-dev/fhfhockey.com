@@ -5,6 +5,7 @@ import { rosterFromText, type OfferTeam } from "lib/tradeAnalyzer/offer";
 import type { SlotEntry } from "lib/tradeAnalyzer/slotFeasibility";
 import { compareOffer, type Comparison, type TeamView } from "lib/tradeImpact/compare";
 import type { ImpactIssue, Meter, TeamImpact } from "lib/tradeImpact/impact";
+import type { Lineup } from "lib/tradeImpact/lineup";
 import type { EnteredPlayer, Picks, Unclear } from "lib/tradeImpact/match";
 import { ratioMetric } from "lib/tradeImpact/metrics";
 import type { ImpactRead } from "lib/tradeImpact/read";
@@ -68,11 +69,17 @@ function UnclearPlayers({ title, rows, picks, pick }: { title: string; rows: Unc
   </li>)}</ul></div>;
 }
 
+/** What a total is missing besides dates: unprojected players and stats FORGE never projects. Every total says it the same way. */
+function missingText(leftOut: { playerId: string; date: string }[], without: string[], name: (id: string) => string, points: boolean) {
+  const left = [...new Set(leftOut.map(row => row.playerId))].map(id => `${name(id)} (${list(leftOut.filter(row => row.playerId === id).map(row => day(row.date)))})`);
+  return [without.length > 0 && `FORGE doesn't project ${list(without)}, so ${points ? "points leave it out" : "that category has no result"}.`,
+    left.length > 0 && `No projection for ${list(left)}. Left out of both lineups, not counted as zero.`].filter(Boolean).join(" ");
+}
+
 function Impact({ impact, goalieStarts, name, points, without, covers }: { covers: string | null; impact: TeamImpact; goalieStarts: { before: number | null; after: number | null }; name: (id: string) => string; points: boolean; without: string[] }) {
-  const partial = covers !== null || impact.leftOut.length > 0 || without.length > 0, headline = points ? impact.meters[0] : null;
+  const missing = missingText(impact.leftOut, without, name, points), partial = covers !== null || missing !== "", headline = points ? impact.meters[0] : null;
   const better = (meter: Meter) => meter.delta === null || Math.abs(meter.delta) < 1e-9 ? undefined : (meter.delta > 0) === (meter.direction === "higher") ? "better" : "worse";
   const chance = (value: number | null) => value === null ? "Unknown" : value.toFixed(1);
-  const left = [...new Set(impact.leftOut.map(row => row.playerId))].map(id => `${name(id)} (${list(impact.leftOut.filter(row => row.playerId === id).map(row => day(row.date)))})`);
   return <>
     {covers && <p><strong>{covers}</strong></p>}
     {headline && headline.delta !== null && <p className={styles.impactTotal}><strong data-change={better(headline)}>{shownChange(headline.before!, headline.after!, 1)} projected points{partial && " (partial)"}</strong>
@@ -85,7 +92,7 @@ function Impact({ impact, goalieStarts, name, points, without, covers }: { cover
       <tr><th scope="row">Goalie starts, by chance</th><td>{chance(goalieStarts.before)}</td><td>{chance(goalieStarts.after)}</td><td>{goalieStarts.before === null || goalieStarts.after === null ? "Unknown" : shownChange(goalieStarts.before, goalieStarts.after, 1)}</td></tr>
     </tbody></table>
     {!points && <p className={styles.note}>There is no overall score. Weigh the categories yourself.{impact.meters.some(meter => meter.ratio && meter.delta === null) && " An unknown ratio is missing a goalie's projected parts, or has no projected shots or minutes."}</p>}
-    {(without.length > 0 || left.length > 0) && <p className={styles.note}>{without.length > 0 && `FORGE doesn't project ${list(without)}, so ${points ? "points leave it out" : "that category has no result"}. `}{left.length > 0 && `No projection for ${list(left)}. Left out of both lineups, not counted as zero.`}</p>}
+    {missing && <p className={styles.note}>{missing}</p>}
     <h4>Starts change for</h4>{impact.changes.length ? <ul>{impact.changes.map(row => <li key={row.playerId}>{name(row.playerId)}: {row.before} → {row.after}{{ traded_in: " (arrives)", traded_away: " (traded away)", dropped: " (dropped)", moved: "" }[row.why]}</li>)}</ul> : <p>Nobody.</p>}
     <h4>Roster space</h4><p>{impact.space.after} of {impact.space.limit} spots used after the trade{impact.space.open ? `, ${impact.space.open} open` : ""}.</p>
     {impact.openSpot?.best && <p>Best free agent you listed for an open spot: {name(impact.openSpot.best.playerId)}, {signed(impact.openSpot.best.delta.toFixed(1))} {points ? "projected points" : impact.openSpot.best.metric}. Not included above.</p>}
@@ -156,13 +163,19 @@ export default function RosterImpact({ teams, slots, from }: { teams: [OfferTeam
   const covers = comparison?.status === "ready" && comparison.dates.length < comparison.asked
     ? `Result covers ${comparison.dates.length} of ${plural(comparison.asked, "date")}${beyond ? `; ${beyond} ${beyond === 1 ? "is" : "are"} beyond FORGE's range` : ""}.` : null;
   const pick = (key: string, value: Picks[string]) => setPicks(all => ({ ...all, [key]: value }));
+  const without = comparison?.status === "ready" ? comparison.without : [];
+  const beforeOnly = (before: Lineup, name: (id: string) => string) => {
+    const points = mode === "points", missing = missingText(before.unprojected ?? [], without, name, points), partial = covers || missing ? " (partial)" : "";
+    return <><p><strong>Before the trade:</strong> {points ? `${before.totals.FP.toFixed(1)} projected points${partial}, ${plural(before.usable, "start")}.` : `${plural(before.usable, "start")}${partial}.`}{covers && ` ${covers}`}</p>
+      {missing && <p className={styles.note}>{missing}</p>}</>;
+  };
   const teamView = (view: TeamView, index: number) => <section key={view.id} className={styles.panel} aria-label={`${label(index)} roster impact`}>
     <h3>{label(index)}: gives {teams[index].givePlayerIds.length}, gets {teams[1 - index].givePlayerIds.length}</h3>
     {view.unclear.length > 0 && <UnclearPlayers title={`Who are these players on ${label(index)}?`} rows={view.unclear} picks={picks} pick={pick} />}
     {view.blockedByPlayers ? <p>{view.unclear.length ? `${label(index)}'s change can't be worked out until these are clear.` : `${label(index)}'s change needs the unclear players on ${label(1 - index)} first.`}</p>
       : view.result.status === "unavailable" ? <><div className={styles.warning}>{view.result.issues.map(issue => issueText(issue, label(index), view.name)).map(line => <p key={line}>{line}</p>)}</div>
-        {view.result.before && <p><strong>Before the trade:</strong> {mode === "points" ? `${view.result.before.totals.FP.toFixed(1)} projected points, ` : ""}{plural(view.result.before.usable, "start")}.{covers && ` ${covers}`}</p>}</>
-        : <Impact impact={view.result.value} goalieStarts={view.goalieStarts} name={view.name} points={mode === "points"} without={comparison?.status === "ready" ? comparison.without : []} covers={covers} />}
+        {view.result.before && beforeOnly(view.result.before, view.name)}</>
+        : <Impact impact={view.result.value} goalieStarts={view.goalieStarts} name={view.name} points={mode === "points"} without={without} covers={covers} />}
   </section>;
 
   return <section className={styles.impact} aria-labelledby="roster-impact-heading">
