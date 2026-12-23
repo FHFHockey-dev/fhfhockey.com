@@ -4,6 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import publicSupabase from "lib/supabase/public-client";
 import SocialMedias from "components/SocialMedias";
+import { firstCharacter } from "components/auth/firstCharacter";
 import {
   isNavigationLinkActive,
   MOBILE_NAVIGATION_GROUPS,
@@ -144,7 +145,7 @@ function MobileMenu({
   const initials = accountTitle
     .split(/\s+/)
     .slice(0, 2)
-    .map((part) => part[0])
+    .map(firstCharacter)
     .join("")
     .toUpperCase();
   const leaveSearch = () => {

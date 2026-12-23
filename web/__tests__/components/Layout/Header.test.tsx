@@ -407,6 +407,19 @@ describe("account navigation", () => {
     expect(summary().querySelector("img")?.getAttribute("src")).toBe("https://fixture.test/new.png");
   });
 
+  it.each([
+    ["🏒🥅 🔥 fan", "🏒🔥"],
+    ["🇨🇦", "🇨🇦"],
+    ["👩🏽‍🚒 avery", "👩🏽‍🚒A"],
+    ["Tim Tester", "TT"],
+  ])("takes whole characters as phone menu initials from %s", async (displayName, initials) => {
+    const { default: MobileMenu } = await vi.importActual<typeof import("components/Layout/MobileMenu/MobileMenu")>("components/Layout/MobileMenu/MobileMenu");
+    HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
+    const { container } = render(<MobileMenu visible onItemClick={vi.fn()} accountUser={{ id: "user-1", displayName, avatarUrl: null }} showAccountControls onSignOut={vi.fn()} />);
+    expect([...container.querySelectorAll("details summary *")].map((element) => element.textContent)).toContain(initials);
+  });
+
   it("restores desktop account trigger focus on Escape", async () => {
     authState.mockUser = { displayName: "Tim Tester", email: "tim@example.com" };
     const { default: UserMenu } = await vi.importActual<typeof import("components/auth/UserMenu")>("components/auth/UserMenu");

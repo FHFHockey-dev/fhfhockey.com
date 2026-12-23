@@ -925,6 +925,11 @@
 
 // Phones: columns keep their natural width, the table scrolls sideways in its own box, and names stay in view.
 @media (max-width: 700px) {
+  .phoneTableScroll,
+  .tableScrollContainer {
+    scroll-padding-left: 9.5rem; // a heading reached by keyboard stops beside the names, not behind them
+  }
+
   .phoneTableScroll {
     min-width: 0;
     overflow-x: auto;

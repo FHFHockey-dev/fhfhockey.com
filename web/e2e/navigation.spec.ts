@@ -40,8 +40,10 @@ test("homepage update provenance remains reachable with keyboard across viewport
     await page.setViewportSize({ width, height });
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await openHomepageWithMadeUpNews(page);
-    await expect(page.getByText(/Published .*Observed /).first()).toBeVisible();
     const news = page.locator('section[aria-label="League news and trends"] article').first();
+    // The times are shown in two places. Each is checked in its own place, so neither can stand in for the other.
+    await expect(news.getByText(/Published .+ · Observed \S/)).toBeVisible();
+    await expect(news.locator("time", { hasText: /^Observed \S/ })).toBeVisible();
     if (width <= 768) {
       const disclosure = news.getByRole("button", { name: /^Expand .* news:/ });
       const control = news.locator(`button[aria-controls="${await disclosure.getAttribute("aria-controls")}"]`);
@@ -69,7 +71,8 @@ test("homepage update provenance remains reachable with keyboard across viewport
       await control.focus();
       await page.keyboard.press("Enter");
       await expect(control).toHaveAttribute("aria-expanded", "true");
-      await expect(page.getByText(/Published .* · Observed /).first()).toBeVisible();
+      const opened = page.locator(`[id="${await control.getAttribute("aria-controls")}"]`);
+      await expect(opened.getByText(/Published .+ · Observed \S/)).toBeVisible();
       await page.keyboard.press("Space");
       await expect(control).toHaveAttribute("aria-expanded", "false");
     } else {

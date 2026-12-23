@@ -1,6 +1,7 @@
 // web/components/GoaliePage/GoalieTable.tsx
 
 import React, { FC } from "react";
+import { showFocusedHeading } from "./showFocusedHeading";
 import styles from "styles/Goalies.module.scss";
 import type {
   NumericGoalieStatKey,
@@ -165,7 +166,7 @@ const GoalieTable: FC<Props> = ({
         from {startDate} to {endDate}
       </h2>
 
-      <div className={styles.phoneTableScroll}>
+      <div className={styles.phoneTableScroll} onFocus={showFocusedHeading}>
       {/* CHANGE table class name */}
       <table className={styles.dataTable}>
         <thead>

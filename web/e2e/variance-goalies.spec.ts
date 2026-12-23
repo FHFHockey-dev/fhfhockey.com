@@ -151,6 +151,70 @@ for (const width of [320, 390]) {
   });
 }
 
+/** Walks every sort button to the last column and back by keyboard. Returns the headings partly covered by the names or the edge. */
+async function coveredHeadings(page: Page) {
+  const buttons = page.locator("table").first().locator("thead button");
+  const count = await buttons.count();
+  expect(count).toBeGreaterThan(8);
+  await buttons.first().focus();
+  const covered: string[] = [];
+  for (const key of ["Tab", "Shift+Tab"]) for (let step = 1; step < count; step++) {
+    await page.keyboard.press(key);
+    await expect(buttons.nth(key === "Tab" ? step : count - 1 - step)).toBeFocused();
+    const problem = await page.evaluate(() => {
+      const button = document.activeElement as HTMLElement;
+      const table = button.closest("table")!;
+      const names = table.querySelector<HTMLElement>("thead tr:last-child th:is([class*='nameColumn'])")!;
+      if (names.contains(button)) return null;
+      let box = table.parentElement!;
+      while (box.scrollWidth <= box.clientWidth && box.parentElement) box = box.parentElement;
+      const [heading, edge, frame] = [button, names, box].map((element) => element.getBoundingClientRect());
+      if (heading.left >= frame.left - 1 && heading.right <= edge.left + 1) return null; // Rank, before the names
+      // A heading wider than the room beside the names must fill that room.
+      const room = frame.right - edge.right;
+      const shown = Math.min(heading.right, frame.right) - Math.max(heading.left, edge.right);
+      return shown >= Math.min(heading.width, room) - 1 ? null : `${button.textContent} shows ${Math.round(shown)} of ${Math.round(heading.width)}px`;
+    });
+    if (problem) covered.push(`${key}: ${problem}`);
+  }
+  return covered;
+}
+
+for (const width of [320, 390]) {
+  test(`goalie variance headings stay in view by keyboard at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await openPage(page);
+    await expect(page.locator("tbody tr").nth(20)).toBeAttached();
+    expect.soft(await coveredHeadings(page)).toEqual([]);
+    await page.getByRole("tab", { name: "Metrics" }).click();
+    expect.soft(await coveredHeadings(page)).toEqual([]);
+    await page.getByRole("button", { name: "Advanced Analytics" }).click();
+    await expect(page.getByRole("heading", { name: "Advanced Goalie Metrics" })).toBeVisible();
+    expect.soft(await coveredHeadings(page)).toEqual([]);
+  });
+}
+
+test("a half-covered heading sorts with the mouse and the table stays put", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openPage(page);
+  const heading = page.getByRole("columnheader", { name: /^Percentile Rank/ });
+  await expect(heading).not.toHaveAttribute("aria-sort");
+  const at = await heading.getByRole("button").evaluate((button) => {
+    let box = button.closest("table")!.parentElement!;
+    while (box.scrollWidth <= box.clientWidth && box.parentElement) box = box.parentElement;
+    const edge = button.closest("tr")!.querySelector("[class*='nameColumn']")!;
+    button.scrollIntoView({ block: "center", inline: "end" });
+    box.scrollLeft += button.getBoundingClientRect().left + button.getBoundingClientRect().width / 2 - edge.getBoundingClientRect().right;
+    box.setAttribute("data-scroll-box", "");
+    const [seen, names] = [button.getBoundingClientRect(), edge.getBoundingClientRect()];
+    return { x: (names.right + seen.right) / 2, y: seen.top + seen.height / 2, half: seen.left < names.right - 5, scrolled: box.scrollLeft };
+  });
+  expect(at.half).toBe(true);
+  await page.mouse.click(at.x, at.y);
+  await expect(heading).toHaveAttribute("aria-sort");
+  expect(await page.locator("[data-scroll-box]").evaluate((box) => box.scrollLeft)).toBe(at.scrolled);
+});
+
 test("the Single Week row is as tall as its control on desktop", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openPage(page);

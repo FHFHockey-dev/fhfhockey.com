@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import { useAuth } from "contexts/AuthProviderContext";
 
+import { firstCharacter } from "./firstCharacter";
 import styles from "./UserMenu.module.scss";
 
 function getUserInitials(label?: string | null) {
@@ -11,10 +12,10 @@ function getUserInitials(label?: string | null) {
 
   const parts = trimmed.split(/\s+/).filter(Boolean);
   if (parts.length === 1) {
-    return parts[0].slice(0, 1).toUpperCase();
+    return firstCharacter(parts[0]).toUpperCase();
   }
 
-  return `${parts[0].slice(0, 1)}${parts[1].slice(0, 1)}`.toUpperCase();
+  return `${firstCharacter(parts[0])}${firstCharacter(parts[1])}`.toUpperCase();
 }
 
 export default function UserMenu() {

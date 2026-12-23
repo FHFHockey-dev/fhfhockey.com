@@ -98,6 +98,18 @@ describe("UserMenu", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
+  it.each([
+    ["🏒🥅 🔥 fan", "🏒🔥"],
+    ["🇨🇦", "🇨🇦"],
+    ["👩🏽‍🚒 avery", "👩🏽‍🚒A"],
+    ["e\u0301mile tester", "E\u0301T"],
+  ])("takes whole characters as initials from %s", (displayName, initials) => {
+    authState.mockUser.displayName = displayName;
+    render(<UserMenu />);
+
+    expect(screen.getByRole("button", { name: "Open account menu" }).textContent).toBe(initials);
+  });
+
   it("shows initials when the avatar image fails", () => {
     authState.mockUser.avatarUrl = "https://example.test/broken.png";
     render(<UserMenu />);

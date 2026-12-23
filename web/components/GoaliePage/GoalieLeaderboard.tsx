@@ -1,6 +1,7 @@
 // web/components/GoaliePage/GoalieLeaderboard.tsx
 
 import React, { FC } from "react";
+import { showFocusedHeading } from "./showFocusedHeading";
 import styles from "styles/Goalies.module.scss";
 // Import updated types
 import type {
@@ -103,7 +104,7 @@ const GoalieLeaderboard: FC<Props> = ({
       <h2 className={styles.goalieRankingLeaderboardHeader}>
         Goalie Ranking Leaderboard
       </h2>
-      <div className={styles.phoneTableScroll}>
+      <div className={styles.phoneTableScroll} onFocus={showFocusedHeading}>
       <table className={styles.dataTable}>
         <thead>
           <tr>

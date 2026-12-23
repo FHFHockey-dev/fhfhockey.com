@@ -1,4 +1,5 @@
 import React, { FC, useMemo, useState } from "react";
+import { showFocusedHeading } from "./showFocusedHeading";
 import styles from "styles/Goalies.module.scss";
 import type {
   GoalieAdvancedMetricsRow,
@@ -203,7 +204,7 @@ const GoalieAdvancedMetricsTable: FC<Props> = ({ rows, strength = "all" }) => {
       <h2 className={styles.goalieRankingLeaderboardHeader}>
         Advanced Goalie Metrics
       </h2>
-      <div className={styles.tableScrollContainer}>
+      <div className={styles.tableScrollContainer} onFocus={showFocusedHeading}>
         <table className={styles.dataTable}>
           <thead>
             <tr>
