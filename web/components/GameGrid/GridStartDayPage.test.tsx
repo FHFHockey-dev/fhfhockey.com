@@ -53,21 +53,38 @@ it.each(STARTS)("leaves out only the two days already past (%s)", async (start) 
   expect(await gamesCounted(start, addDays(new Date(`${start}T17:00:00Z`), 2))).toBe(5);
 });
 
-// Noon on the machine's clock is not the same NHL date everywhere, so "today" is the Eastern date.
+// The grid's day turns at 3:00 a.m. New York time, like Rosters & Schedule: until then last night is still today.
 describe.each([["America/New_York", 300], ["America/Los_Angeles", 480], ["Asia/Tokyo", -540]])("for a visitor in %s", (zone, offset) => {
   beforeEach(() => { process.env.TZ = zone; expect(new Date("2026-11-18T17:00:00Z").getTimezoneOffset()).toBe(offset); });
   it.each([
-    ["11:30 p.m. Eastern Wednesday, still Wednesday", "2026-11-19T04:30:00Z", 5],
-    ["12:30 a.m. Eastern Thursday, now Thursday", "2026-11-19T05:30:00Z", 4],
-    ["10 a.m. Eastern Wednesday, already Thursday in Tokyo", "2026-11-18T15:00:00Z", 5],
-  ])("drops only the Eastern dates already past: %s", async (_label, now, games) => {
+    ["11:59 p.m. Wednesday", "2026-11-19T04:59:00Z", 5],
+    ["midnight, still Wednesday", "2026-11-19T05:00:00Z", 5],
+    ["2:59 a.m., still Wednesday", "2026-11-19T07:59:00Z", 5],
+    ["3:00 a.m., now Thursday", "2026-11-19T08:00:00Z", 4],
+    ["10 a.m. Wednesday, already Thursday in Tokyo", "2026-11-18T15:00:00Z", 5],
+  ])("drops only the days that have turned in New York: %s", async (_label, now, games) => {
     expect(await gamesCounted("2026-11-16", new Date(now))).toBe(games);
   });
   it.each([
-    ["Sunday night Eastern keeps the ending week", "2026-11-23T04:30:00Z", "2026-11-16"],
-    ["just after midnight Eastern opens the new week", "2026-11-23T05:30:00Z", "2026-11-23"],
-  ])("opens on the Eastern week: %s", async (_label, now, monday) => {
-    expect(await gamesCounted(null, new Date(now))).toBe(monday === "2026-11-16" ? 1 : 7);
+    ["Sunday 11:59 p.m. keeps the ending week", "2026-11-23T04:59:00Z", "2026-11-16", 1],
+    ["Monday midnight keeps it", "2026-11-23T05:00:00Z", "2026-11-16", 1],
+    ["Monday 2:59 a.m. keeps it", "2026-11-23T07:59:00Z", "2026-11-16", 1],
+    ["Monday 3:00 a.m. opens the new week", "2026-11-23T08:00:00Z", "2026-11-23", 7],
+  ])("opens on the week that holds New York's day: %s", async (_label, now, monday, games) => {
+    expect(await gamesCounted(null, new Date(now))).toBe(games);
     expect(format(parseISO(table.props.start), "yyyy-MM-dd")).toBe(monday);
+  });
+  it.each([
+    // Clocks go back on Sunday, Nov 1, 2026 (3:00 a.m. is 08:00Z) and forward on Sunday, Mar 14, 2027 (3:00 a.m. is 07:00Z, right after 1:59).
+    ["back, 11:59 p.m. Saturday", "2026-10-26", "2026-11-01T03:59:00Z", 2],
+    ["back, midnight", "2026-10-26", "2026-11-01T04:00:00Z", 2],
+    ["back, 2:59 a.m.", "2026-10-26", "2026-11-01T07:59:00Z", 2],
+    ["back, 3:00 a.m.", "2026-10-26", "2026-11-01T08:00:00Z", 1],
+    ["forward, 11:59 p.m. Saturday", "2027-03-08", "2027-03-14T04:59:00Z", 2],
+    ["forward, midnight", "2027-03-08", "2027-03-14T05:00:00Z", 2],
+    ["forward, 1:59 a.m., the last minute before 3:00", "2027-03-08", "2027-03-14T06:59:00Z", 2],
+    ["forward, 3:00 a.m.", "2027-03-08", "2027-03-14T07:00:00Z", 1],
+  ])("turns at 3:00 a.m. when the clocks go %s", async (_label, monday, now, games) => {
+    expect(await gamesCounted(monday, new Date(now))).toBe(games);
   });
 });

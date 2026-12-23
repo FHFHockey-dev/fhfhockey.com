@@ -56,6 +56,13 @@ const weekly = () => within(screen.getByLabelText("Remaining-week category forec
 const categoryCard = (label: string) => within(screen.getByLabelText(label)).getByText("G", { exact: true }).closest("div")!;
 
 describe("Game Grid team previews", () => {
+  it.each([
+    ["Monday 2:59 a.m., Sunday is still today", "2026-10-12T06:59:00Z", false],
+    ["Monday 3:00 a.m.", "2026-10-12T07:00:00Z", true],
+  ])("calls the week finished only when the grid's day turns: %s", (_label, asOf, finished) => {
+    render(<TeamDetails {...defaults} asOf={asOf} schedule={{ SUN: game(2, dates[6]) }} />);
+    expect(!!screen.queryByText(/Historical selection/)).toBe(finished);
+  });
   it("distinguishes a covered bye from unavailable schedule data", () => {
     const { rerender } = render(<TeamDetails {...defaults} />);
     expect(screen.getByText("No upcoming games in this selection.")).toBeTruthy();

@@ -2,7 +2,7 @@
 
 import { endOfDay, endOfISOWeek, format, startOfISOWeek } from "date-fns";
 import { DAY_ABBREVIATION, EXTENDED_DAY_ABBREVIATION } from "lib/NHL/types";
-import { goalieNewYorkDate } from "./goalieWorkloadView";
+import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 
 function getDayStrInternal(date: Date) {
   return date
@@ -57,11 +57,12 @@ export function dateDiffInDays(a: Date, b: Date) {
 }
 
 /**
- * Today's NHL schedule date (Eastern), as local midnight of that calendar date like every other date on the
- * grid, so a visitor in any time zone sees the same day as today.
+ * The grid's today: Rosters & Schedule's day, which turns at 3:00 a.m. New York time, so last night still counts as today
+ * until then. Given as local midnight of that calendar date like every other date on the grid, so a visitor in any time
+ * zone sees the same day as today. Games keep their own official dates.
  */
-export function easternToday(now = new Date()): Date {
-  return parseDateStr(goalieNewYorkDate(now.toISOString()));
+export function gridToday(now = new Date()): Date {
+  return parseDateStr(planningDay(now.toISOString()));
 }
 
 // https://stackoverflow.com/questions/8381427/get-start-date-and-end-date-of-current-week-week-start-from-monday-and-end-with
@@ -69,10 +70,10 @@ export function easternToday(now = new Date()): Date {
 /**
  * Get an array of ISO string of monday and sunday
  * of the week given by the parameter __date__
- * @param date a date which determines the week; today in Eastern time by default
+ * @param date a date which determines the week; the grid's today by default
  * @returns [monday, sunday] - ISO string
  */
-export function startAndEndOfWeek(date = easternToday()): [string, string] {
+export function startAndEndOfWeek(date = gridToday()): [string, string] {
   const monday = startOfISOWeek(date);
   // Use the actual end of ISO week (end of Sunday) so the interval
   // includes the entire Sunday and isWithinInterval remains true all day.

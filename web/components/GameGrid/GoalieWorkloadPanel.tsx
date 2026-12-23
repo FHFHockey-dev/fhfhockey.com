@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useState } from "react";
 import { useGoaliePresentation, useTeams } from "./contexts/GameGridContext";
-import { buildGoalieWorkloadView, goalieHistoryWindow, goalieNewYorkDate, type GoalieLookback, type GoalieWorkloadSnapshot } from "./utils/goalieWorkloadView";
+import { buildGoalieWorkloadView, goalieHistoryWindow, type GoalieLookback, type GoalieWorkloadSnapshot } from "./utils/goalieWorkloadView";
+import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import styles from "./GameGrid.module.scss";
 
 const windows: { value: string; label: string; lookback: GoalieLookback }[] = [
@@ -18,7 +19,7 @@ export default function GoalieWorkloadPanel() {
   const [window, setWindow] = useState("games-10");
   const team = teams.find(t => t.abbreviation === selection) ?? teams[0];
   const workload = presentation.workload;
-  const asOf = new Date().toISOString(), today = goalieNewYorkDate(asOf);
+  const asOf = new Date().toISOString(), today = planningDay(asOf);
   const through = workload?.seasonId ? goalieHistoryWindow({ kind: "team_games", count: 10 }, {
     today, selectedFrom: workload.selectedFrom, selectedThrough: workload.selectedThrough,
     seasonStartsOn: `${String(workload.seasonId).slice(0, 4)}-07-01`,

@@ -1,3 +1,4 @@
+import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { teamStartShare, type CompletedTeamGame, type GoalieAppearance } from "lib/socialShare/modules/shared/goalieLedger";
 
 export const GOALIE_WORKLOAD_VERSION = "goalie-workload-view-v1" as const;
@@ -29,6 +30,7 @@ export type GoalieWorkloadView = {
 };
 const dateOnly = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 const shiftDate = (s: string, days: number) => new Date(Date.parse(`${s}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+/** The official New York calendar date. The grid's own day turns at 3:00 a.m. instead (`gridToday`). */
 export const goalieNewYorkDate = (instant: string) => {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(instant));
   const part = (name: string) => parts.find(p => p.type === name)!.value;
@@ -61,7 +63,7 @@ export function buildGoalieWorkloadView(team: string, lookback: GoalieLookback, 
   const games = snapshot.games.filter(g => g.team === team && g.seasonId === dates.seasonId && g.state === "final"
     && dateOnly(g.date) && g.date >= dates.seasonStartsOn && g.date <= window.through && (!window.from || g.date >= window.from)
     && (g.completedAt !== null
-      ? Number.isFinite(Date.parse(g.completedAt)) && Date.parse(g.completedAt) <= Date.parse(snapshot.observedAt) && goalieNewYorkDate(g.completedAt) <= window.through
+      ? Number.isFinite(Date.parse(g.completedAt)) && Date.parse(g.completedAt) <= Date.parse(snapshot.observedAt) && planningDay(g.completedAt) <= window.through
       : g.finality?.basis === "single_stored_game_end" && Number.isFinite(Date.parse(g.finality.observedAt))
         && Date.parse(g.finality.observedAt) <= Date.parse(snapshot.observedAt)))
     .sort((a, b) => a.date.localeCompare(b.date) || a.gameId - b.gameId);

@@ -1,5 +1,6 @@
 import { addDays, endOfWeek, format, isValid, parseISO } from "date-fns";
 import { DAYS, EXTENDED_DAYS, EXTENDED_DAY_ABBREVIATION, GameData, WeekData } from "lib/NHL/types";
+import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { useTeam } from "./contexts/GameGridContext";
 import { isRegularScheduleGame } from "./utils/helper";
 import { CategorySummary, TEAM_FORECAST_CATEGORIES, TeamForecastCategory, TeamForecastContext, TeamForecastRecord, summarizeTeamForecasts } from "./utils/teamForecasts";
@@ -70,7 +71,7 @@ export default function TeamDetails({
     ? format(endOfWeek(selectedStart, { weekStartsOn: 1 }), "yyyy-MM-dd") : startDate;
   const checkedAt = parseISO(asOf);
   const checkValid = isValid(checkedAt);
-  const today = checkValid ? calendarDate(checkedAt) : null;
+  const today = checkValid ? planningDay(checkedAt.toISOString()) : null;
   const historical = today !== null && weekEnd < today;
   const coverageComplete = !!scheduleCoverage && scheduleCoverage.expected > 0 &&
     scheduleCoverage.known === scheduleCoverage.expected;

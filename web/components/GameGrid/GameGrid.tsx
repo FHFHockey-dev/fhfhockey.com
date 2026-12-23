@@ -21,7 +21,7 @@ import TotalGamesPerDayRow from "./TotalGamesPerDayRow";
 import FourWeekGrid from "./utils/FourWeekGrid";
 import PlayerPickupTable from "components/PlayerPickupTable/PlayerPickupTable";
 
-import { easternToday, getPastDays, parseGameGridDateRange, startAndEndOfWeek } from "./utils/date-func";
+import { getPastDays, gridToday, parseGameGridDateRange, startAndEndOfWeek } from "./utils/date-func";
 import { getRegularGamesPerDay } from "./utils/helper";
 import { WEEK_SCORE_VERSION } from "./utils/calcWeekScore";
 import { getSelectedOpponentIds, getTeamScheduleSummary, getFourWeekAverages } from "./utils/scheduleSummary";
@@ -552,7 +552,7 @@ function GameGridInternal({
       setDates([newStart.toISOString(), newEnd.toISOString()]);
 
       // check if today is within start and end
-      const withinInterval = isWithinInterval(easternToday(), {
+      const withinInterval = isWithinInterval(gridToday(), {
         start: newStart,
         end: newEnd
       });
@@ -578,14 +578,13 @@ function GameGridInternal({
   useEffect(() => {
     const [start, end] = dates;
     // Check if today is within start and end
-    const withinInterval = isWithinInterval(easternToday(), {
+    const withinInterval = isWithinInterval(gridToday(), {
       start: new Date(start),
       end: new Date(end)
     });
 
     if (withinInterval) {
-      // Eastern date, as the NHL dates its games, whatever the visitor's timezone
-      setExcludedDays(getPastDays(new Date(start), easternToday(), DAYS));
+      setExcludedDays(getPastDays(new Date(start), gridToday(), DAYS));
     } else {
       setExcludedDays([]);
     }
