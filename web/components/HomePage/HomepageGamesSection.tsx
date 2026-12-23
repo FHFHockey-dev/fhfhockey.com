@@ -532,16 +532,20 @@ function MobileGameItem({
   );
 }
 
+const offNotes = (games: any[]) => games.flatMap((game) => getScheduleNote(game)?.toLowerCase() ?? []);
+/** Such as "2 postponed, 1 canceled". */
+const countNotes = (notes: string[]) =>
+  [...new Set(notes)].map((kind) => `${notes.filter((note) => note === kind).length} ${kind}`).join(", ");
+
 /** The headline when nothing on the slate is being played, such as "All 3 games are postponed."; otherwise null. */
 const allOffSummary = (games: any[], noun: string): string | null => {
-  const notes = games.map((game) => getScheduleNote(game)?.toLowerCase());
-  if (notes.length === 0 || notes.some((note) => !note)) return null;
+  const notes = offNotes(games);
+  if (notes.length === 0 || notes.length < games.length) return null;
   if (notes.length === 1) return `The only ${noun} is ${notes[0]}.`;
   const all = notes.length === 2 ? "Both" : `All ${notes.length}`;
-  const kinds = [...new Set(notes)];
-  return kinds.length === 1
-    ? `${all} ${noun}s are ${kinds[0]}.`
-    : `${all} ${noun}s are off: ${kinds.map((kind) => `${notes.filter((note) => note === kind).length} ${kind}`).join(", ")}.`;
+  return new Set(notes).size === 1
+    ? `${all} ${noun}s are ${notes[0]}.`
+    : `${all} ${noun}s are off: ${countNotes(notes)}.`;
 };
 
 export default function HomepageGamesSection({
@@ -862,17 +866,20 @@ export default function HomepageGamesSection({
   const heroDate = moment(currentDate).format("MMMM D");
   const upcomingSuffix = upcomingGames > 0 ? `; ${upcomingGames} upcoming` : "";
   const gameNoun = playoffsActive ? "playoff game" : "game";
+  // Games that are off are not on the board; they are named after it: "2 games on the board, starting at ...; 1 postponed."
+  const off = offNotes(games);
+  const onTheBoard = `${plural(games.length - off.length, gameNoun)} on the board${scheduleContext ? `, starting at ${scheduleContext}` : ""}${off.length > 0 ? `; ${countNotes(off)}` : ""}.`;
   // Plain fan-facing summary: counts and start time, no product jargon.
   const heroDescription = allOffSummary(games, gameNoun) ?? (playoffsActive
     ? liveGames > 0
       ? `${liveGames} of ${plural(games.length, "playoff game")} live now${upcomingSuffix}.`
       : games.length > 0
-        ? `${plural(games.length, "playoff game")} on the board${scheduleContext ? `, starting at ${scheduleContext}` : ""}.`
+        ? onTheBoard
         : `No playoff games on ${heroDate}. The bracket shows where every series stands.`
     : games.length > 0
       ? liveGames > 0
         ? `${liveGames} of ${plural(games.length, "game")} live now${upcomingSuffix}.`
-        : `${plural(games.length, "game")} on the board${scheduleContext ? `, starting at ${scheduleContext}` : ""}.`
+        : onTheBoard
       : `No games on ${heroDate}.`);
   const modulePresentation = buildHomepageModulePresentation({
     source: "homepage-games",
@@ -1193,7 +1200,7 @@ export default function HomepageGamesSection({
           >
             <span>
               <strong>{games.length}</strong>
-              Games
+              {games.length === 1 ? "Game" : "Games"}
             </span>
             {notUpdated ? (
               <span className={styles.gamesNotUpdated} role="status">
@@ -1211,7 +1218,7 @@ export default function HomepageGamesSection({
                 <strong>
                   {liveGames > 0 ? liveGames : startedLive + finalGames}
                 </strong>
-                {liveGames > 0 ? "Live" : "Games started"}
+                {liveGames > 0 ? "Live" : startedLive + finalGames === 1 ? "Game started" : "Games started"}
               </span>
             )}
           </div>
@@ -1417,7 +1424,7 @@ export default function HomepageGamesSection({
               data-mobile-slate="true"
               data-slate-mode={slateMode}
               data-game-count={games.length}
-              aria-label={`${slateMode} slate, ${games.length} games`}
+              aria-label={`${slateMode} slate, ${plural(games.length, "game")}`}
             >
               {slateMode === "light" ? (
                 <div className={styles.mobileGameGroup}>
@@ -1455,7 +1462,7 @@ export default function HomepageGamesSection({
                 href={viewAllHref}
                 className={styles.mobileGamesViewAll}
               >
-                View all {games.length} games
+                View all {plural(games.length, "game")}
                 <span aria-hidden="true">›</span>
               </Link>
             </div>

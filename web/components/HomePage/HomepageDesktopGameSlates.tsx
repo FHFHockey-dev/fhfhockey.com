@@ -600,6 +600,7 @@ export default function HomepageDesktopGameSlates({
   getGameColorStyle,
 }: HomepageDesktopGameSlatesProps) {
   const orderedGames = groups.flatMap((group) => group.games);
+  const countedGames = `${gameCount} ${gameCount === 1 ? "game" : "games"}`;
   const labelOf = (key: HomepageGameGroup) => groups.find((group) => group.key === key)?.label ?? "";
   const liveGames = groups.find((group) => group.key === "live")?.games ?? [];
   const scheduledGames =
@@ -612,7 +613,7 @@ export default function HomepageDesktopGameSlates({
       data-desktop-slate="true"
       data-slate-mode={mode}
       data-game-count={gameCount}
-      aria-label={`${mode} desktop slate, ${gameCount} games`}
+      aria-label={`${mode} desktop slate, ${countedGames}`}
     >
       {mode === "light" ? (
         <div className={styles.desktopLightGrid}>
@@ -686,7 +687,7 @@ export default function HomepageDesktopGameSlates({
         href={viewAllHref}
         className={styles.desktopGamesViewAll}
       >
-        View all {gameCount} games
+        View all {countedGames}
         <span aria-hidden="true">›</span>
       </Link>
     </div>

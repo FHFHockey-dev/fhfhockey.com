@@ -509,7 +509,7 @@ describe("HomepageGamesSection", () => {
       const slateQueries = within(slate as HTMLElement);
       expect(
         slateQueries
-          .getByRole("link", { name: `View all ${gameCount} games` })
+          .getByRole("link", { name: `View all ${gameCount} ${gameCount === 1 ? "game" : "games"}` })
           .getAttribute("href"),
       ).toBe("/game-grid/7-Day-Forecast?startDate=2026-10-05&endDate=2026-10-11");
       const adaptiveGameLinks = Array.from(
@@ -1374,16 +1374,41 @@ describe("HomepageGamesSection", () => {
     [["PPD", "PPD"], "Both games are postponed."],
     [["CNCL"], "The only game is canceled."],
     [["PPD", "CNCL", "PPD", "SUSP"], "All 4 games are off: 2 postponed, 1 canceled, 1 suspended."],
-    [["PPD", "OK"], "2 games on the board"],
   ])("says so in the headline when every game is off: %s", (states, line) => {
     const games = makeGames(states.length).map((game, index) => ({ ...game, gameScheduleState: states[index] }));
     const section = (playoffsActive: boolean) => <HomepageGamesSection currentDate="2026-10-10" games={games} gamesHeaderText="Today's" onChangeDate={vi.fn()} loading={false} error={null} lastUpdatedAt={new Date().toISOString()} playoffsActive={playoffsActive} />;
     const { container, rerender } = render(section(false));
     expect(container.textContent).toContain(line);
-    if (states.includes("OK")) return;
     expect(container.textContent).not.toContain("on the board");
     rerender(section(true));
     expect(container.textContent).toContain(line.replace("game", "playoff game"));
+  });
+
+  it.each([
+    [["OK", "OK", "OK"], /3 games on the board, starting at [^;]+\./],
+    [["PPD", "OK", "OK"], /2 games on the board, starting at [^;]+; 1 postponed\./],
+    [["OK", "PPD"], /1 game on the board, starting at [^;]+; 1 postponed\./],
+    [["PPD", "OK", "CNCL", "PPD", "SUSP"], /1 game on the board, starting at [^;]+; 2 postponed, 1 canceled, 1 suspended\./],
+  ])("counts only the games being played as on the board: %s", (states, line) => {
+    const games = makeGames(states.length).map((game, index) => ({ ...game, gameScheduleState: states[index] }));
+    const section = (playoffsActive: boolean) => <HomepageGamesSection currentDate="2026-10-10" games={games} gamesHeaderText="Today's" onChangeDate={vi.fn()} loading={false} error={null} lastUpdatedAt={new Date().toISOString()} playoffsActive={playoffsActive} />;
+    const { container, rerender } = render(section(false));
+    const headline = () => container.querySelector('[class*="edgeCopy"] p')!.textContent;
+    expect(headline()).toMatch(new RegExp(`^${line.source}$`));
+    rerender(section(true));
+    expect(headline()).toMatch(new RegExp(`^${line.source.replace("game", "playoff game")}$`));
+  });
+
+  it.each([[1, "1Game0Games started", "View all 1 game›", "1 game"], [2, "2Games0Games started", "View all 2 games›", "2 games"]] as const)("uses the singular for one game (%i)", (count, summary, link, spoken) => {
+    const section = (state: string) => <HomepageGamesSection currentDate="2026-10-10" games={makeGames(count, [state])} gamesHeaderText="Today's" onChangeDate={vi.fn()} loading={false} error={null} lastUpdatedAt={new Date().toISOString()} />;
+    const { container, rerender } = render(section("FUT"));
+    const strip = () => container.querySelector('[aria-label="Slate summary"]')!.textContent;
+    expect(strip()).toBe(summary);
+    expect([...container.querySelectorAll("a")].map((a) => a.textContent).filter((text) => text?.startsWith("View all") && text.includes("game"))).toEqual([link, link]);
+    expect(container.querySelector("[data-mobile-slate]")!.getAttribute("aria-label")).toBe(`light slate, ${spoken}`);
+    expect(container.querySelector("[data-desktop-slate]")!.getAttribute("aria-label")).toBe(`light desktop slate, ${spoken}`);
+    rerender(section("OFF"));
+    expect(strip()).toContain("1Game started");
   });
 
   it.each([["phone", 4], ["desktop", 1]] as const)("keeps the %s card's shots line on a %i-game slate while its game is suspended and resumed", (view, count) => {
