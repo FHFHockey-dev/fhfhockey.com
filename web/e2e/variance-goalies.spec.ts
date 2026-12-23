@@ -87,3 +87,75 @@ for (const width of [320, 360, 390, 768]) {
     expect(await problems(page)).toEqual([]);
   });
 }
+
+/** What a reader cannot read: text cut off by its cell, words broken across lines, or names squeezed into a tall stack. */
+const unreadable = (page: Page) => page.evaluate(() => {
+  const found: string[] = [];
+  for (const cell of document.querySelectorAll<HTMLElement>("table th, table td")) {
+    const box = cell.getBoundingClientRect();
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    const lines = new Set<number>();
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) for (const word of node.textContent!.matchAll(/[^\s-]+-?/g)) {
+      const range = document.createRange();
+      range.setStart(node, word.index!);
+      range.setEnd(node, word.index! + word[0].length);
+      const rects = [...range.getClientRects()];
+      rects.forEach((rect) => lines.add(Math.round(rect.top)));
+      if (new Set(rects.map((rect) => Math.round(rect.top))).size > 1) found.push(`"${word[0]}" is broken across lines`);
+      if (rects.some((rect) => rect.left < box.left - 1 || rect.right > box.right + 1)) found.push(`"${word[0]}" is cut off`);
+    }
+    if (/Goalie \d|Maximilian/.test(cell.textContent!) && lines.size > 3) found.push(`"${cell.textContent}" takes ${lines.size} lines`);
+  }
+  return found.slice(0, 10);
+});
+
+/** Scrolls the table to its last column: only the table moves, and the goalie names stay in view. */
+async function expectReadableTable(page: Page) {
+  const table = page.locator("table").first();
+  await expect(table.locator("tbody tr").nth(20)).toBeAttached();
+  expect(await unreadable(page)).toEqual([]);
+  const view = await table.evaluate((element) => {
+    let box = element.parentElement!;
+    while (box.scrollWidth <= box.clientWidth && box.parentElement) box = box.parentElement;
+    const heading = document.querySelector('[role="tabpanel"] h2')!;
+    const before = heading.getBoundingClientRect().left;
+    box.scrollLeft = box.scrollWidth;
+    const frame = box.getBoundingClientRect();
+    const name = [...element.querySelectorAll("tbody td")].find((cell) => cell.textContent!.includes("Maximilian"))!.getBoundingClientRect();
+    const last = element.querySelector("tbody tr")!.lastElementChild!.getBoundingClientRect();
+    return {
+      headingMoved: heading.getBoundingClientRect().left - before,
+      nameInView: name.left >= frame.left - 1 && name.right <= frame.right,
+      lastColumnClear: last.right <= frame.right + 1 && last.left >= name.right - 1,
+      pageScroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  });
+  expect(view).toEqual({ headingMoved: 0, nameInView: true, lastColumnClear: true, pageScroll: 0 });
+}
+
+for (const width of [320, 390]) {
+  test(`goalie variance tables are readable at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await openPage(page);
+    await expectReadableTable(page);
+    await page.getByRole("tab", { name: "Metrics" }).click();
+    await expectReadableTable(page);
+    await page.getByRole("button", { name: "Advanced Analytics" }).click();
+    await expect(page.getByRole("heading", { name: "Advanced Goalie Metrics" })).toBeVisible();
+    await expectReadableTable(page);
+    await page.getByRole("button", { name: "Standard", exact: true }).click();
+    await page.getByRole("button", { name: "Single Week" }).click();
+    await page.getByRole("tab", { name: "Metrics" }).click();
+    await expect(page.getByRole("heading", { name: /Weekly Goalie Metrics/ })).toBeVisible();
+    await expectReadableTable(page);
+  });
+}
+
+test("the Single Week row is as tall as its control on desktop", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openPage(page);
+  await page.getByRole("button", { name: "Single Week" }).click();
+  const week = page.getByLabel("Week", { exact: true });
+  const [row, control] = [await week.locator("..").boundingBox(), await week.boundingBox()];
+  expect(row!.height).toBeLessThanOrEqual(control!.height * 1.5);
+});

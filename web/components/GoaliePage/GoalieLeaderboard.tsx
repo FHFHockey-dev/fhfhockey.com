@@ -103,6 +103,7 @@ const GoalieLeaderboard: FC<Props> = ({
       <h2 className={styles.goalieRankingLeaderboardHeader}>
         Goalie Ranking Leaderboard
       </h2>
+      <div className={styles.phoneTableScroll}>
       <table className={styles.dataTable}>
         <thead>
           <tr>
@@ -113,7 +114,7 @@ const GoalieLeaderboard: FC<Props> = ({
               return (
                 <th
                   key={label}
-                  className={isSortable ? styles.sortableHeader : ""}
+                  className={`${isSortable ? styles.sortableHeader : ""} ${sortKey === "goalieFullName" ? styles.nameColumn : ""}`}
                   aria-sort={
                     isSortable && sortConfig?.key === sortKey
                       ? sortConfig.direction
@@ -159,7 +160,7 @@ const GoalieLeaderboard: FC<Props> = ({
               <tr key={`${goalie.playerId}-${index}`}>
                 {/* Make sure TD order matches headerLabels */}
                 <td>{index + 1}</td> {/* Rank */}
-                <td>{goalie.goalieFullName ?? "N/A"}</td> {/* Name */}
+                <td className={styles.nameColumn}>{goalie.goalieFullName ?? "N/A"}</td> {/* Name */}
                 <td>{goalie.team ?? "N/A"}</td> {/* Team */}
                 <td>
                   {(() => {
@@ -249,6 +250,7 @@ const GoalieLeaderboard: FC<Props> = ({
           })}
         </tbody>
       </table>
+      </div>
 
       <p className={styles.varianceNote}>
         Lower standard deviation indicates more consistent performance; it

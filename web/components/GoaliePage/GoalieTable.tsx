@@ -165,9 +165,7 @@ const GoalieTable: FC<Props> = ({
         from {startDate} to {endDate}
       </h2>
 
-      {/* Optional: Add scroll container if needed */}
-      {/* <div className={styles.tableScrollContainer}> */}
-
+      <div className={styles.phoneTableScroll}>
       {/* CHANGE table class name */}
       <table className={styles.dataTable}>
         <thead>
@@ -193,7 +191,7 @@ const GoalieTable: FC<Props> = ({
           {/* Header Row */}
           <tr>
             <th
-              className={styles.sortableHeader}
+              className={`${styles.sortableHeader} ${isSingleWeek ? "" : styles.nameColumn}`}
               aria-sort={getAriaSort(
                 isSingleWeek ? "gameDate" : "goalieFullName"
               )}
@@ -210,7 +208,7 @@ const GoalieTable: FC<Props> = ({
               </button>
             </th>
             <th
-              className={styles.sortableHeader}
+              className={`${styles.sortableHeader} ${isSingleWeek ? styles.nameColumn : ""}`}
               aria-sort={getAriaSort(
                 isSingleWeek ? "goalieFullName" : "team"
               )}
@@ -273,14 +271,14 @@ const GoalieTable: FC<Props> = ({
                   isSingleWeek ? goalie.gameDate?.toString() : ""
                 }-${index}`}
               >
-                <td>
+                <td className={isSingleWeek ? undefined : styles.nameColumn}>
                   {isSingleWeek
                     ? goalie.gameDate
                       ? new Date(goalie.gameDate).toLocaleDateString()
                       : "N/A"
                     : (goalie.goalieFullName ?? "N/A")}
                 </td>
-                <td>
+                <td className={isSingleWeek ? styles.nameColumn : undefined}>
                   {isSingleWeek
                     ? (goalie.goalieFullName ?? "N/A")
                     : (goalie.team ?? "N/A")}
@@ -326,7 +324,7 @@ const GoalieTable: FC<Props> = ({
           )}
         </tbody>
       </table>
-      {/* </div> End optional tableScrollContainer */}
+      </div>
     </>
   );
 };

@@ -210,7 +210,7 @@ const GoalieAdvancedMetricsTable: FC<Props> = ({ rows, strength = "all" }) => {
               {columns.map((column) => (
                 <th
                   key={column.sortKey}
-                  className={styles.sortableHeader}
+                  className={`${styles.sortableHeader} ${column.sortKey === "goalieName" ? styles.nameColumn : ""}`}
                   aria-sort={
                     sortKey === column.sortKey
                       ? sortDirection
@@ -247,7 +247,14 @@ const GoalieAdvancedMetricsTable: FC<Props> = ({ rows, strength = "all" }) => {
                       ? String(value ?? "N/A")
                       : formatAdvancedMetricNumber(value);
 
-                  return <td key={column.sortKey}>{formattedValue}</td>;
+                  return (
+                    <td
+                      key={column.sortKey}
+                      className={column.sortKey === "goalieName" ? styles.nameColumn : undefined}
+                    >
+                      {formattedValue}
+                    </td>
+                  );
                 })}
               </tr>
             ))}

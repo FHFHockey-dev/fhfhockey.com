@@ -218,6 +218,11 @@
   min-height: 100%;
 }
 
+// In this column the 16rem flex-basis below would be a height, not a width.
+.dateSelectorContainer > .dropdownGroup {
+  flex: 0 0 auto;
+}
+
 .filtersPanel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -915,6 +920,45 @@
 
   .valueTierTier5 {
     background: rgba(v.$danger-color, 0.24);
+  }
+}
+
+// Phones: columns keep their natural width, the table scrolls sideways in its own box, and names stay in view.
+@media (max-width: 700px) {
+  .phoneTableScroll {
+    min-width: 0;
+    overflow-x: auto;
+  }
+
+  .dataTable {
+    table-layout: auto;
+    width: max-content;
+    min-width: 100%;
+
+    th {
+      width: auto !important; // the leaderboard sets percentage widths inline
+    }
+
+    th:first-child:not(.nameColumn) {
+      position: static;
+    }
+
+    .nameColumn {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      min-width: 7rem;
+      max-width: 9.5rem;
+      text-align: left;
+    }
+
+    thead .nameColumn {
+      z-index: 3;
+    }
+
+    tbody tr:hover .nameColumn {
+      background-color: v.$background-dark; // the row's hover tint is see-through
+    }
   }
 }
 
