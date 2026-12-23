@@ -102,11 +102,12 @@ export function compareOffer({ read, now, timeZone, rules, slots, teams, listed,
   const players = new Map(known.map(player => [player.id, player]));
   const crease = leagueOn(dates).slots.filter(slot => slot.type === "G").length;
   /** Goalies FORGE left without a projection aren't in the lineup's totals, but one who would fill an open G slot still starts by
-   * his own chance, as RSO counts him: a confirmed start counts, an unknown one stays unknown. The likelier starter goes first. */
+   * his own chance, as RSO counts him: a confirmed start counts, an unknown one stays unknown. With more of them than open slots,
+   * they go in RSO's order: active before bench, then as the roster lists them. */
   const openCrease = (lineup: Lineup) => dates.flatMap(date => {
     const left = (lineup.unprojected ?? []).filter(row => row.date === date).map(row => players.get(row.playerId)!).filter(player => isGoalie(rules, player));
     const filled = lineup.days.find(day => day.date === date)?.starters.filter(row => isGoalie(rules, players.get(row.playerId)!)).length ?? 0;
-    return left.sort((a, b) => (startChance(chanceOf(b, date)) ?? 0) - (startChance(chanceOf(a, date)) ?? 0) || a.id.localeCompare(b.id)).slice(0, Math.max(0, crease - filled)).map(player => ({ date, playerId: player.id }));
+    return left.sort((a, b) => Number(a.status !== "active") - Number(b.status !== "active")).slice(0, Math.max(0, crease - filled)).map(player => ({ date, playerId: player.id }));
   });
   const startsOf = (lineup: Lineup): Starts => countStarts([...lineup.days.flatMap(({ date, starters }) => starters.map(({ playerId }) => ({ date, playerId }))), ...openCrease(lineup)].map(({ date, playerId }) => {
     const player = players.get(playerId)!;
