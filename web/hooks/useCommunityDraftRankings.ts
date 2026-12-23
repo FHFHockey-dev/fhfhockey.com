@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import supabase from "lib/supabase/client";
+import { requireAccountSession } from "lib/user-settings/requireAccountSession";
 
 export type CommunityRankingRow = {
   playerId: number;
@@ -54,15 +54,19 @@ export type CommunityDraftRankingsResponse = {
   signedInPersonalContext: boolean;
 };
 
-async function requestCommunityRankings(page: number, limit: number) {
-  const { data } = await supabase.auth.getSession();
+async function requestCommunityRankings(
+  userId: string | null,
+  page: number,
+  limit: number,
+) {
+  const session = userId ? await requireAccountSession(userId) : null;
   const response = await fetch(
     `/api/v1/draft-ranker/community?page=${page}&limit=${limit}`,
     {
       headers: {
         Accept: "application/json",
-        ...(data.session
-          ? { Authorization: `Bearer ${data.session.access_token}` }
+        ...(session
+          ? { Authorization: `Bearer ${session.access_token}` }
           : {}),
       },
     },
@@ -83,7 +87,7 @@ export function useCommunityDraftRankings(
 ) {
   return useQuery({
     queryKey: ["draft-ranker", "community", userId, page, limit] as const,
-    queryFn: () => requestCommunityRankings(page, limit),
+    queryFn: () => requestCommunityRankings(userId, page, limit),
     staleTime: 5 * 60_000,
     retry: false,
   });

@@ -19,7 +19,13 @@ function messageFor(error: unknown): string {
     : "The Draft Ranker could not be loaded.";
 }
 
+/** Starts fresh for each account. */
 export default function DraftRankerPage() {
+  const { user } = useAuth();
+  return <DraftRankerBoard key={user?.id ?? "signed-out"} />;
+}
+
+function DraftRankerBoard() {
   const { user, isLoading } = useAuth();
   const ranker = useDraftRanking(user?.id ?? null);
   const [placementCandidate, setPlacementCandidate] =

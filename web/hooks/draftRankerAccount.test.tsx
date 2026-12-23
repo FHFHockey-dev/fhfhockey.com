@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const browser = vi.hoisted(() => ({ stored: null as null | { access_token: string; user: { id: string } } }));
 vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession: async () => ({ data: { session: browser.stored }, error: null }) } } }));
 
+import { useCommunityDraftRankings } from "hooks/useCommunityDraftRankings";
 import { useDraftContributionPreference } from "hooks/useDraftContributionPreference";
 import { useDraftPlayerSearch } from "hooks/useDraftPlayerSearch";
 import { useDraftRanking } from "hooks/useDraftRanking";
@@ -62,5 +63,13 @@ describe("Draft Ranker account checks", () => {
     expect(consent.result.current.state.data).toEqual({ contributionEnabled: false });
     expect(ranking.result.current.bootstrap.data?.ranking?.id).toBe("board-ann");
     await act(async () => { await expect(ranking.result.current.reorder.mutateAsync({ playerId: 1, action: "up" } as any)).rejects.toThrow("No such board."); });
+  });
+  it("shows community rankings with the page's own ranks, or none", async () => {
+    signIn("bob");
+    const ann = renderHook(() => useCommunityDraftRankings("ann", 1), { wrapper: wrapper() });
+    await waitFor(() => expect(ann.result.current.error?.message).toMatch(refused)); expect(server).not.toHaveBeenCalled();
+    const visitor = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, json: async () => ({ data: { rows: [] } }) })); vi.stubGlobal("fetch", visitor);
+    const nobody = renderHook(() => useCommunityDraftRankings(null, 1), { wrapper: wrapper() });
+    await waitFor(() => expect(nobody.result.current.data).toEqual({ rows: [] })); expect(visitor.mock.calls[0][1]?.headers).not.toHaveProperty("Authorization");
   });
 });
