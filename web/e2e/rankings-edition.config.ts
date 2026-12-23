@@ -5,7 +5,7 @@ const origin = `http://127.0.0.1:${process.env.RANKINGS_EDITION_FIXTURE_PORT ?? 
 
 export default defineConfig({
   outputDir: "../test-results/rankings-edition",
-  testDir: ".", testMatch: "rankings-edition.spec.ts", timeout: 60_000, workers: 1, retries: 0,
+  testDir: ".", testMatch: /rankings-(edition|filters)\.spec\.ts/, timeout: 60_000, workers: 1, retries: 0,
   expect: { timeout: 15_000 }, reporter: "list",
   use: { baseURL: origin, screenshot: "only-on-failure", trace: "retain-on-failure" },
   webServer: { command: "node fixtures/rankings-edition/server.mjs", url: origin, reuseExistingServer: false, timeout: 60_000 },
