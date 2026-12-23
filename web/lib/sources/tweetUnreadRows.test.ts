@@ -106,6 +106,11 @@ describe("a lineup with an unread row never counts as full", () => {
       expect(forgeRows(reading)).toBe(0);
     });
   }
+  it("is full again once a reviewer's correction supplies the unread line", () => {
+    const partial = read([["Kap", "MS55", "Zed"], ...lines.slice(1), ...pairs]), whole = read([...lines, ...pairs]);
+    expect(completeEvenStrengthUnits(partial)).toEqual([]);
+    expect(completeEvenStrengthUnits({ ...partial, units: [whole.units[0]!, ...partial.units] })).toHaveLength(7);
+  });
   it("cannot tell an unread two-name row from extras when three pairs follow: numbers stay, but the lineup is not full", () => {
     const reading = read([...lines, ["Moose", "Bear"], ...pairs], STYLES["tight dashes"]!);
     expect(places(reading, "es_defense")).toEqual(["1:Morrissey", "2:Samberg", "3:Stanley"]);

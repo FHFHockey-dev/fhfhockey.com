@@ -90,23 +90,36 @@ describe("capture interpretation boundary", () => {
       const claims = claimsFromReport(unread, [fixtureGame], evidence(keys));
       for (const claim of claims.slice(0, 2)) expect(claim.unreadUnits).toEqual([{ situation: "es_forward", number: 1 }, { situation: "es_defense", number: null }]);
       const without = claimsFromReport(read, [fixtureGame], evidence(keys));
-      expect(claims[2]).toEqual({ ...without[2], id: claims[2]!.id, version: claims[2]!.version });
+      expect(JSON.stringify(claims[2])).toBe(JSON.stringify(without[2]));
       expect(without.some((claim) => "unreadUnits" in claim)).toBe(false);
       // The line that was read is still accepted.
       expect(claims[0]!.reviewReasons).toEqual([]);
     });
-    it("a later reading of the same post replaces the old numbers before the game and leaves a frozen lineup alone", () => {
-      const at = (number: number, interpretedAt: string) => claimsFromReport({ ...report, interpretedAt,
-        interpretation: { ...report.interpretation, version: TWEET_INTERPRETATION_VERSION, units: [fixtureUnit(["A", "B", "C"], "es_forward", number), fixtureUnit(["D", "E"], "es_defense", 1)], ...(number === 2 ? { unreadRows: [row("es_forward", 1)] } : {}) } }, [fixtureGame], evidence([`es_forward:${number}:main`, "es_defense:1:main"]));
-      const old = at(1, "2026-10-01T22:37:00Z"), fresh = at(2, "2026-10-01T22:40:00Z");
-      // Storage ignores a claim id it already holds, so the unchanged pair needs a new id to outlive the old reading.
-      expect(fresh.some((claim) => old.some((other) => other.id === claim.id))).toBe(false);
-      const scheduled = { ...fixtureGame, phase: "scheduled" as const, actualStart: null };
-      const now = "2026-10-01T22:45:00Z";
-      expect(reconcileEntry({ game: scheduled, teamId: 14, claims: [...old, ...fresh], previous: null, now }).units.map(({ unit }) => `${unit.situation}:${unit.number}`)).toEqual(["es_defense:1", "es_forward:2"]);
-      const frozen = reconcileEntry({ game: fixtureGame, teamId: 14, claims: old, previous: null, now: fixtureNow });
+    const at = (minute: string, units: ReturnType<typeof fixtureUnit>[], unreadRows?: ReturnType<typeof row>[]) => claimsFromReport({ ...report, interpretedAt: `2026-10-01T22:${minute}:00Z`,
+      interpretation: { ...report.interpretation, version: TWEET_INTERPRETATION_VERSION, units, ...(unreadRows ? { unreadRows } : {}) } }, [fixtureGame], evidence(units.map((unit) => `${unit.situation}:${unit.number}:main`)));
+    const line = (number: number, first = 10) => ({ ...fixtureUnit(["A", "B", "C"], "es_forward", number), players: [0, 1, 2].map((i) => ({ playerId: first + i, name: `P${first + i}` })) });
+    const pair = { ...fixtureUnit(["D", "E"], "es_defense", 1), players: [90, 91].map((playerId) => ({ playerId, name: `P${playerId}` })) };
+    const goalie = fixtureUnit(["G"], "goalie", 1);
+    const scheduled: typeof fixtureGame = { ...fixtureGame, phase: "scheduled", actualStart: null }, now = "2026-10-01T22:55:00Z";
+    // Storage ignores a claim id it already holds.
+    const stored = (...readings: ReturnType<typeof at>[]) => [...new Map(readings.flat().reverse().map((claim) => [claim.id, claim])).values()];
+    const shown = (claims: ReturnType<typeof at>, previous: Parameters<typeof reconcileEntry>[0]["previous"] = null, game = scheduled) => reconcileEntry({ game, teamId: 14, claims, previous, now: game === scheduled ? now : fixtureNow });
+    const list = (entry: ReturnType<typeof shown>) => [entry.units.map(({ unit }) => `${unit.situation}:${unit.number}:${unit.players[0]!.playerId}`), entry.conflicts];
+    it("a corrected reading of the same post replaces the shifted numbers, and only those", () => {
+      const shifted = at("37", [line(1, 20), line(2, 30), line(3, 40), pair, goalie]), fixed = at("40", [line(2, 20), line(3, 30), pair, goalie], [row("es_forward", 1), row("es_forward", 4)]);
+      for (const claims of [stored(shifted, fixed), stored(fixed, shifted)]) expect(list(shown(claims))).toEqual([["es_defense:1:90", "es_forward:2:20", "es_forward:3:30", "goalie:1:1"], []]);
+      // Goalie and unchanged claims keep their ids and versions.
+      expect(fixed.slice(2).map(({ id, version }) => ({ id, version }))).toEqual(shifted.slice(3).map(({ id, version }) => ({ id, version })));
+    });
+    it("a later reading that lost a row never removes it from the lineup", () => {
+      const full = at("37", [line(1, 10), line(2, 20), pair, goalie]), partial = at("40", [line(2, 20), pair, goalie], [row("es_forward", 1)]);
+      expect(list(shown(stored(full, partial)))).toEqual([["es_defense:1:90", "es_forward:1:10", "es_forward:2:20", "goalie:1:1"], []]);
+    });
+    it("leaves a frozen lineup alone", () => {
+      const shifted = at("37", [line(1, 20)]), fixed = at("40", [line(2, 20)], [row("es_forward", 1)]);
+      const frozen = shown(shifted, null, fixtureGame);
       expect(frozen.status).toBe("frozen");
-      expect(reconcileEntry({ game: fixtureGame, teamId: 14, claims: [...old, ...fresh], previous: frozen, now: fixtureNow })).toBe(frozen);
+      expect(shown(stored(shifted, fixed), frozen, fixtureGame)).toBe(frozen);
     });
   });
 });

@@ -27,7 +27,9 @@ export function projectedSetsToForecastRows(sets: ProjectedUnitSet[]): ForecastL
     const reports = [...new Map(values.flatMap((set) => set.reports).map((report) => [report.key, report])).values()];
     reports.sort((a, b) => Date.parse(b.publishedAt!) - Date.parse(a.publishedAt!));
     const latest = reports[0]!;
-    const interpretation: TweetInterpretation = { ...latest.interpretation, formation: values.find((set) => set.situation === "es")?.reports[0]?.interpretation.formation, units: values.flatMap((set) => set.units), events: [], unresolved: [] };
+    const interpretation: TweetInterpretation = { ...latest.interpretation, formation: values.find((set) => set.situation === "es")?.reports[0]?.interpretation.formation, units: values.flatMap((set) => set.units), events: [], unresolved: [],
+      // The lines come from whole lineups only. An unread row in the newest post is not a gap in them.
+      unreadRows: undefined };
     const base = toLinesCccRow({ source: { snapshotDate: latest.date, team: { id: latest.teamId, abbreviation: latest.teamAbbreviation } as any,
       gameId: latest.gameId, nhlFilterStatus: "accepted", classification: "lineup", rawText: latest.text, tweetPostedAt: latest.publishedAt,
       observedAt: reports.map((report) => report.receivedAt).sort().at(-1), metadata: { interpretation } }, rosterEntries: [] });

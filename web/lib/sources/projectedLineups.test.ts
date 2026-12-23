@@ -1029,6 +1029,12 @@ describe("declared formation publishing", () => {
     expect((mergedRows[0]!.metadata!.interpretation as TweetInterpretation).formation).toEqual(source.interpretation.formation);
     expect(assignmentsFor(mergedRows[0]!).filter((assignment) => ["forward_line", "defense_pair"].includes(assignment.unit_type))).toHaveLength(18);
     expect(mergedRows[0]!.metadata!.projectionReports).toEqual(expect.arrayContaining([source, newerPowerPlay]));
+    // An unread row in the newer power-play post is not a gap in the earlier whole lineup.
+    for (const number of [2, null]) {
+      const partial = { ...newerPowerPlay, interpretation: { ...newerPowerPlay.interpretation, unreadRows: [{ start: 0, end: 9, text: "A - B - C", situation: "es_forward" as const, number, group: null }] } };
+      const [merged] = projectedSetsToForecastRows(selectProjectedUnitSets([source, partial]));
+      expect(assignmentsFor(merged!).filter((assignment) => ["forward_line", "defense_pair"].includes(assignment.unit_type))).toHaveLength(18);
+    }
     const duplicated = structuredClone(units);
     duplicated[7]!.players[0] = duplicated[0]!.players[0]!;
     expect(selectProjectedUnitSets([{ ...source, interpretation: { ...source.interpretation, units: duplicated } }])).toEqual([]);

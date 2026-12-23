@@ -42,6 +42,29 @@ export function captureIdentity(claims: LineClaim[]): (claim: LineClaim) => stri
   };
 }
 
+/**
+ * An earlier reading of the same post may have skipped an unread row and numbered every later line one too low. Once a reading that
+ * names its unread rows puts the same players at another number, that earlier reading's rows from there on are wrong and go.
+ * Rows the two readings agree on stay, so a later reading that lost a row never empties a fuller one.
+ */
+function withoutShiftedRows(claims: LineClaim[]): LineClaim[] {
+  const row = (claim: LineClaim) => claim.unit && ["es_forward", "es_defense"].includes(claim.unit.situation) ? `${claim.unit.situation}:${claim.unit.group}:${signature(claim)}` : null;
+  const numbered = claims.filter((claim) => claim.unreadUnits && row(claim)).sort((a, b) => (instant(a.time.interpretedAt) ?? 0) - (instant(b.time.interpretedAt) ?? 0));
+  if (!numbered.length) return claims;
+  const places = new Map(numbered.map((claim) => [row(claim), claim.unit!.number]));
+  const reading = (claim: LineClaim) => `${claim.time.interpretedAt}:${claim.unit?.situation}:${claim.unit?.group}`;
+  const shiftedFrom = new Map<string, number>();
+  for (const claim of claims) {
+    const place = places.get(row(claim)), number = claim.unit?.number;
+    if (!claim.unreadUnits && place != null && number != null && place !== number) shiftedFrom.set(reading(claim), Math.min(number, shiftedFrom.get(reading(claim)) ?? Infinity));
+  }
+  const unread = numbered.at(-1)!.unreadUnits!;
+  return claims.filter((claim) => {
+    const from = claim.unreadUnits || !row(claim) ? undefined : shiftedFrom.get(reading(claim));
+    return from == null || (claim.unit!.number ?? Infinity) < from && !unread.some(({ situation, number }) => situation === claim.unit!.situation && number === claim.unit!.number);
+  });
+}
+
 // The processor parses the full primary text for one team before splitting it into claims.
 // A newer parser of those exact bytes replaces the old extraction, even when a slot disappeared.
 // A different text (including a partial relay) or a targeted correction has its own scope.
@@ -79,11 +102,13 @@ export function currentSourceReadings(claims: LineClaim[], identity: (claim: Lin
   }
   for (const group of readings.values()) {
     // The suffix after ':' is the snapshot selector version, independent of the tweet parser.
+    const current: LineClaim[] = [];
     const versions = [...new Set(group.filter(claim => claim.accepted).map(claim => claim.version.split(":")[0]!))];
     for (const claim of group) {
       const version = claim.version.split(":")[0]!;
-      if (!versions.some(other => other !== version && compareInterpretationVersions(other, version) > 0)) retained.push(claim);
+      if (!versions.some(other => other !== version && compareInterpretationVersions(other, version) > 0)) current.push(claim);
     }
+    retained.push(...withoutShiftedRows(current));
   }
   return retained;
 }

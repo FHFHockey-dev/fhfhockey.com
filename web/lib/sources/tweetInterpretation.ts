@@ -837,7 +837,9 @@ export function completeEvenStrengthUnits(interpretation: TweetInterpretation, g
   const units = interpretation.units.filter((unit) => unit.group === group && (unit.situation === "es_forward" || unit.situation === "es_defense"));
   const forwards = units.filter((unit) => unit.situation === "es_forward");
   const defense = units.filter((unit) => unit.situation === "es_defense");
-  if (interpretation.unreadRows?.some((row) => row.group === group)) return [];
+  // An unread row leaves a gap unless a reviewer's correction has since supplied that line.
+  if (interpretation.unreadRows?.some((row) => row.group === group && (row.number == null
+    || !units.some((unit) => unit.complete && unit.situation === row.situation && unit.number === row.number)))) return [];
   if (interpretation.formation && (interpretation.formation.forwards !== 11 || interpretation.formation.defense !== 7)) return [];
   const expectedF = interpretation.formation ? [3, 3, 3, 2] : [3, 3, 3, 3];
   const expectedD = interpretation.formation ? [2, 2, 2, 1] : [2, 2, 2];

@@ -1,5 +1,4 @@
 import type { ProjectionReport } from "lib/sources/projectedLineups";
-import { compareInterpretationVersions } from "lib/sources/interpretationVersion";
 import type { EvidenceSpan, TweetInterpretation, TweetUnit } from "lib/sources/tweetInterpretation";
 import { bindLineGame } from "./binding";
 import { evidenceKey } from "./reconcile";
@@ -27,16 +26,6 @@ function supportedSpans(spans: EvidenceSpan[] | undefined, text: string): boolea
     && span.end <= text.length && text.slice(span.start, span.end) === span.text);
 }
 
-/**
- * A reading that names its unread rows may number the post's other rows differently, so on a re-read it must replace the whole older
- * reading. Only Lines claims carry this: the interpretation keeps its version, which goalie forecast rows store.
- */
-const UNREAD_ROWS_VERSION = "2026-12-22.1";
-function claimVersion({ version, unreadRows }: TweetInterpretation): string {
-  const newer = version.replace(/^\d{4}-\d{2}-\d{2}\.\d+/, UNREAD_ROWS_VERSION);
-  return unreadRows?.length && compareInterpretationVersions(newer, version) > 0 ? newer : version;
-}
-
 export function claimsFromReport(report: ProjectionReport, games: LineGame[], context: LineEvidenceContext = {}): LineClaim[] {
   // Only source-wide provenance and clocks may be shared. Semantic decisions belong
   // to individual extracted keys, including relationship-only prose and retractions.
@@ -51,9 +40,6 @@ export function claimsFromReport(report: ProjectionReport, games: LineGame[], co
       ...(count === 0 && common.kind === "retraction" ? claimsFromReport(report, games, { ...sourceContext, ...claimEvidence?.retraction, kind: "retraction" }) : []),
     ];
   }
-  const version = claimVersion(report.interpretation);
-  // The stored claim id must differ too, or the replaced reading's unchanged rows would be lost with it.
-  const readingKey = version === report.interpretation.version ? report.key : `${report.key}:${version}`;
   const captureId = evidenceKey([report.provenance?.originalTweetId ?? report.key, report.provenance?.relayTweetId, report.text, report.receivedAt]);
   const sourceAuthor = report.originalUrl?.match(/^https:\/\/(?:x|twitter)\.com\/([^/]+)\//)?.[1] ?? null;
   const originalIdentity = report.provenance?.originalTweetId ?? report.originalUrl;
@@ -88,7 +74,7 @@ export function claimsFromReport(report: ProjectionReport, games: LineGame[], co
     ...(context.identityStatus !== "resolved_at_event" ? ["event_membership_unverified"] : []),
     ...(instant(time.effectiveAt) == null ? ["effective_time_unresolved"] : [])];
   const base = {
-    captureId, version: `${version}:${LINE_SELECTOR_VERSION}`, originalIdentity: report.provenance?.originalTweetId ?? report.originalUrl, provenance: report.provenance,
+    captureId, version: `${report.interpretation.version}:${LINE_SELECTOR_VERSION}`, originalIdentity: report.provenance?.originalTweetId ?? report.originalUrl, provenance: report.provenance,
     decisionEvidence: decision, publicationEvidence: publication?.evidence ?? [], teamId: report.teamId, gameId, binding: bindingEvidence, phase, text: report.text, sourceUrl: report.originalUrl, author, time,
     explicit: bindingSupported && phaseSupported && !!context.kind, authority: context.authority ?? 1, certainty: context.certainty ?? "reported" as const,
     confirmationEvidence: context.certainty === "confirmed" ? context.confirmationEvidence ?? [] : [], specificity: context.specificity ?? "game" as const,
@@ -98,7 +84,7 @@ export function claimsFromReport(report: ProjectionReport, games: LineGame[], co
   const unreadUnits = (unit: TweetUnit) => unit.situation !== "es_forward" && unit.situation !== "es_defense" ? []
     : (report.interpretation.unreadRows ?? []).filter((row) => row.group === unit.group).map(({ situation, number }) => ({ situation, number }));
   const claims: LineClaim[] = report.interpretation.units.map((unit, index) => ({ ...base,
-    id: evidenceKey([readingKey, binding, context, unit, index]), unit, relationship: null,
+    id: evidenceKey([report.key, binding, context, unit, index]), unit, relationship: null,
     ...(unreadUnits(unit).length ? { unreadUnits: unreadUnits(unit) } : {}),
     kind: context.kind ?? (unit.situation === "pp" ? "pp" : phase === "in_game" ? "iga" : "entry"),
     reviewReasons: [...base.reviewReasons.filter((reason) => !reason.startsWith("extraction:")), ...report.interpretation.unresolved
@@ -106,11 +92,11 @@ export function claimsFromReport(report: ProjectionReport, games: LineGame[], co
       .map((issue) => `extraction:${issue.reason}:${issue.text}`)],
   }));
   for (const relationship of report.interpretation.relationships ?? []) claims.push({ ...base,
-    id: evidenceKey([readingKey, binding, context, relationship]), kind: context.kind ?? "iga", unit: null,
+    id: evidenceKey([report.key, binding, context, relationship]), kind: context.kind ?? "iga", unit: null,
     relationship: { kind: relationship.kind, playerIds: relationship.playerIds, evidence: relationship.evidence },
     // Keep the relationship even when it cannot be reconciled into slots.
     reviewReasons: [...base.reviewReasons, ...(relationship.reviewReason ? [relationship.reviewReason] : [])],
   });
-  if (context.kind === "retraction" && !claims.length) claims.push({ ...base, id: evidenceKey([readingKey, binding, context]), kind: "retraction", unit: null, relationship: null });
+  if (context.kind === "retraction" && !claims.length) claims.push({ ...base, id: evidenceKey([report.key, binding, context]), kind: "retraction", unit: null, relationship: null });
   return claims;
 }
