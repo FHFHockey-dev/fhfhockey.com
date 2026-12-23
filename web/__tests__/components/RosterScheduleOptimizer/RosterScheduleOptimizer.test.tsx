@@ -18,7 +18,7 @@ import { yahooPlanningReadBroker } from "hooks/yahooPlanningReadBroker";
 import { INFERRED_ACQUISITION_TIMING_KEY, INFERRED_ACQUISITION_TIMING_SOURCE } from "lib/rosterScheduleOptimizer/providerRules";
 import { leagueConfirmationsKey, readLeagueConfirmations, writeLeagueConfirmations } from "lib/rosterScheduleOptimizer/leagueConfirmations";
 
-const { authState, planningState } = vi.hoisted(() => ({ authState: { user: null as { id: string } | null, teams: [] as unknown[], preferences: [] as unknown[] }, planningState: { evaluate: null as null | ((snapshot: PlanningSnapshot, intent: PlanIntent) => PlanningResult), metrics: undefined as unknown } }));
+const { authState, planningState } = vi.hoisted(() => ({ authState: { user: null as { id: string } | null, teams: [] as unknown[], preferences: [] as unknown[], session: undefined as string | null | undefined }, planningState: { evaluate: null as null | ((snapshot: PlanningSnapshot, intent: PlanIntent) => PlanningResult), metrics: undefined as unknown } }));
 vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async importOriginal => ({ ...await importOriginal<typeof import("components/RosterScheduleOptimizer/canonicalSchedule")>(), useCanonicalSchedule: vi.fn(() => ({ games: [], teams: [], complete: false, error: "Isolated canonical calendar fixture" })) }));
 vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => authState }));
 // The Load from Fantrax panel is a build switch (default off); one test turns it on.
@@ -32,7 +32,7 @@ vi.mock("hooks/yahooPlanningReadBroker", async importOriginal => {
   const actual = await importOriginal<typeof import("hooks/yahooPlanningReadBroker")>();
   return { yahooPlanningReadBroker: vi.fn(actual.yahooPlanningReadBroker) };
 });
-vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession: async () => ({ data: { session: authState.user ? { access_token: `token-${authState.user.id}`, user: { id: authState.user.id } } : null } }) }, from: (table: string) => ({ select: () => ({ eq: async () => ({ data: table === "user_provider_preferences" ? authState.preferences : authState.teams }) }) }) } }));
+vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession: async () => { const id = authState.session === undefined ? authState.user?.id : authState.session; return { data: { session: id ? { access_token: `token-${id}`, user: { id } } : null } }; } }, from: (table: string) => ({ select: () => ({ eq: async () => ({ data: table === "user_provider_preferences" ? authState.preferences : authState.teams }) }) }) } }));
 // Component tests stub the execution boundary, whose real GET/provenance/worker
 // behavior is covered by executionAdapter.test.ts and the hook tests. Keep actual
 // hook generation/coalescing behavior and existing UI/provider assertions.
@@ -149,7 +149,7 @@ function workspaceControl(role: "button" | "combobox" | "textbox", name: string 
 }
 // The rules section's confirmation; an inline prompt may also offer one where selection is blocked.
 const rulesConfirm = () => { openSetupTab("League & Scoring"); return within(document.getElementById("rso-rule-settings")!).getByRole("button", { name: "Confirm manual lineup settings" }); };
-afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); window.localStorage.clear(); window.sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); fetchMock.mockClear(); authState.user = null; authState.teams = []; authState.preferences = []; planningState.evaluate = null; planningState.metrics = undefined; });
+afterEach(() => { cleanup(); authState.session = undefined; window.history.replaceState(null, "", "/"); window.localStorage.clear(); window.sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); fetchMock.mockClear(); authState.user = null; authState.teams = []; authState.preferences = []; planningState.evaluate = null; planningState.metrics = undefined; });
 /** An owned Yahoo team as Supabase returns it, for the My team list (the League ID and Team ID boxes are gone, TJ 2026-12-06). */
 const ownedTeam = (id: string, league: string) => ({ id, external_league_id: league, team_name: id, provider: "yahoo", team_metadata: { is_owned: true }, external_leagues: { league_name: league } });
 
@@ -893,6 +893,24 @@ describe("connected provider refresh lifecycle", () => {
     state.network.mockReturnValue(true); fireEvent(window, new Event("online")); await advance(60 * 60_000);
     const kinds = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/provider")).map(([, init]) => JSON.parse(String(init?.body)).refresh);
     expect(kinds).toEqual(["auto", "manual"]); expect(state.saved().intent).toEqual(state.workspace.intent);
+  });
+  const sentAs = () => vi.mocked(fetch).mock.calls.map(([url, init]) => [String(url).split("?")[0].split("/").pop(), (init?.headers as Record<string, string> | undefined)?.Authorization] as const);
+  it("checks access and refreshes Yahoo only as the page's person, never as another session", async () => {
+    authState.session = "someone-else"; const state = setup(); await advance(); await advance(10_000);
+    expect(sentAs().filter(([, token]) => token === "Bearer token-someone-else")).toEqual([]); expect(state.reads()).toBe(0); expect(document.body.textContent).toContain("You're signed in to a different account now, so provider access wasn't checked");
+    authState.session = undefined; await returned(); await advance(); expect(state.reads()).toBe(1); expect(document.body.textContent).not.toContain("different account now");
+  });
+  it("grants nothing from an access answer that arrives after the session changed hands", async () => {
+    const state = setup(); const answer = vi.mocked(fetch).getMockImplementation()!; vi.mocked(fetch).mockImplementation((url, init) => { if (String(url).endsWith("/access")) authState.session = "someone-else"; return answer(url, init); });
+    await advance(); expect(state.reads()).toBe(0); expect(document.body.textContent).toContain("provider access wasn't checked");
+  });
+  it("puts no Yahoo roster on the page once the session changed hands during the read", async () => {
+    const state = setup(async snapshot => { authState.session = "someone-else"; return success({ ...snapshot, roster: [] }); }); await advance(); expect(state.reads()).toBe(1);
+    expect(state.saved().roster).toEqual(state.workspace.roster); expect(document.getElementById("rso-provider-refresh-status")!.textContent).toContain("You're signed in to a different account now, so nothing was refreshed");
+  });
+  it("sends no sign-in for a visitor the page shows as signed out", async () => {
+    authState.session = "someone-else"; vi.stubGlobal("fetch", vi.fn(async (url: string) => ({ ok: true, json: async () => url.includes("/data?") ? { success: true, data } : { data: null } }))); authState.user = null; render(<RosterScheduleOptimizer />); await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    expect(sentAs().filter(([, token]) => token)).toEqual([]);
   });
   it("honors Retry-After for manual refresh without automatically retrying", async () => {
     const state = setup(async (snapshot, read) => read === 1 ? { ok: false, status: 429,
@@ -4609,6 +4627,10 @@ describe("owner plan preservation", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Backup saved and other writers independently excluded" }));
     fireEvent.click(screen.getByRole("button", { name: "Use backup for approved test" }));
     await screen.findByText(/Protected planning active/);
+  });
+  it("prepares no backup with another person's session", async () => {
+    const fixture = await setup(); authState.session = "someone-else"; fireEvent.click(screen.getByRole("button", { name: "Prepare plan backup" }));
+    expect((await screen.findAllByText(/signed in to a different account now, so nothing was changed/)).length).toBeGreaterThan(0); expect(fixture.requests.some(request => request.url.includes("preservation="))).toBe(false);
   });
   it("keeps nonzero intent/Undo, restores after reopen, and verifies original local and remote payloads", async () => {
     const fixture = await setup(); await fixture.prepare(); const backup = await fixture.exportBackup();

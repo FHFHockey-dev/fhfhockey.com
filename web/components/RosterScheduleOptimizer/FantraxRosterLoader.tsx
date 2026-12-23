@@ -8,6 +8,7 @@ import {
 } from "lib/rosterScheduleOptimizer/fantraxRosterLoad";
 import type { PlanningPlayer, PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
 
+import { SignInChanged } from "./signInChanged";
 import styles from "./RosterScheduleOptimizer.module.scss";
 
 /** Shown only when the build turns it on; the server keeps its own default-off switch and answers 409 without it. */
@@ -103,7 +104,7 @@ export function FantraxRosterLoader({ workspace, edit, catalog, linkedTeams, pri
       setTeamList({ leagueKey: league.league.externalLeagueKey, leagueName: league.league.name ?? league.league.externalLeagueKey, sample: league.sample === true, teams: league.teams });
       setTeamKey(league.teams?.length === 1 ? league.teams[0].teamKey : "");
     } catch (caught) {
-      if (current() && !(caught instanceof Error && caught.name === "AbortError")) setError("Fantrax could not be reached. Nothing was changed.");
+      if (current() && !(caught instanceof Error && caught.name === "AbortError")) setError(caught instanceof SignInChanged ? caught.message : "Fantrax could not be reached. Nothing was changed.");
     } finally { if (current()) setBusy(null); }
   };
 
@@ -141,7 +142,7 @@ export function FantraxRosterLoader({ workspace, edit, catalog, linkedTeams, pri
       setRecord(saved); setFailedAt(null);
       onLoaded(`Loaded ${saved.teamName} from Fantrax: ${saved.playerIds.length} ${saved.playerIds.length === 1 ? "player" : "players"}${saved.gaps.length ? `, ${saved.gaps.length} not added (listed under Load from Fantrax)` : ""}.`);
     } catch (caught) {
-      if (current() && !(caught instanceof Error && caught.name === "AbortError")) { setError("Fantrax could not be reached. Nothing was changed."); setFailedAt(new Date().toISOString()); }
+      if (current() && !(caught instanceof Error && caught.name === "AbortError")) { setError(caught instanceof SignInChanged ? caught.message : "Fantrax could not be reached. Nothing was changed."); setFailedAt(new Date().toISOString()); }
     } finally { if (current()) setBusy(null); }
   };
 

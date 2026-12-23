@@ -58,6 +58,7 @@ import NewerCopy from "./NewerCopy";
 import { keepPlan, keptPlan, newerCopy } from "lib/rosterScheduleOptimizer/newerCopy";
 import { accountSaveId, accountSlot, newerStoredPlan, offeredAccountSave, parkedPlan, parkPlan, planIsStored, replacedBySave, samePlan, seePlan, settledSaves, type AccountSave, type SeenPlans } from "lib/rosterScheduleOptimizer/newerPlan";
 import NewerPlan from "./NewerPlan";
+import { SignInChanged } from "./signInChanged";
 import { savedMatchup } from "lib/rosterScheduleOptimizer/workspace";
 import { continueMatchup, dismissMatchupTurn, holdsMatchup, keepMatchupBeforeTurn, markMatchupContinued, matchupBeforeContinuing, matchupToContinue, reopenMatchupTurn, type MatchupChoice, type MatchupPart } from "lib/rosterScheduleOptimizer/matchupTurn";
 import StreamingItinerary, { firstDayDrops } from "./StreamingItinerary";
@@ -99,16 +100,13 @@ export function requestErrorMessage(error: unknown, fallback: string): string {
 }
 /** About two seconds of waiting for another tab to finish storing. */
 const WRITER_RETRIES = 40;
-/** Pressing Save again can't help until the page belongs to the signed-in person. */
-class SignInChanged extends Error {}
 /** Sign-in headers only while the browser's session is still the person this page shows: another tab can change it first. */
-async function accountHeaders(principalId: string): Promise<Record<string, string>> {
+async function accountHeaders(principalId: string, nothing = "nothing was saved"): Promise<Record<string, string>> {
   const session = (await supabase.auth.getSession()).data.session;
-  if (!session?.access_token) throw new SignInChanged("Your session expired, so nothing was saved. Sign in again to continue.");
-  if (session.user?.id !== principalId) throw new SignInChanged("You're signed in to a different account now, so nothing was saved. Refresh the page to continue.");
+  if (!session?.access_token) throw new SignInChanged(`Your session expired, so ${nothing}. Sign in again to continue.`);
+  if (session.user?.id !== principalId) throw new SignInChanged(`You're signed in to a different account now, so ${nothing}. Refresh the page to continue.`);
   return { Authorization: `Bearer ${session.access_token}` };
 }
-async function authHeaders(): Promise<Record<string, string>> { const token = (await supabase.auth.getSession()).data.session?.access_token; return token ? { Authorization: `Bearer ${token}` } : {}; }
 const dateLabel = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 /** League time zones by plain name (TJ 2026-12-06); the value stays the IANA id the planner uses. */
 const LEAGUE_TIME_ZONES = [["Eastern", "America/New_York"], ["Central", "America/Chicago"], ["Mountain", "America/Denver"], ["Arizona", "America/Phoenix"],
@@ -376,9 +374,11 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   // manager abandons (a new choice aborts it) is never counted as a write with an uncertain outcome.
   const fantraxRequest = useCallback<FantraxRequest>(async (body, signal) => {
     if (preservationRef.current.phase !== "idle" && preservationRef.current.phase !== "testing") throw new Error("Preservation has suspended application requests.");
-    const headers = await authHeaders();
+    const { userId } = providerRef.current, headers = userId ? await accountHeaders(userId, "nothing was loaded") : {};
     const response = await fetch("/api/v1/roster-schedule-optimizer/provider", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
-    return { status: response.status, body: await response.json().catch(() => null) };
+    const answer = await response.json().catch(() => null);
+    if (userId) await accountHeaders(userId, "nothing was loaded");
+    return { status: response.status, body: answer };
   }, []);
   const history = useRef<PlanningWorkspace[]>([]);
   const seenPlans = useRef<SeenPlans>(new Map());
@@ -725,16 +725,18 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       let timer: ReturnType<typeof setTimeout> | undefined;
       const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => { attempt.abort(); reject(new Error("Access check timed out.")); }, ACCESS_CHECK_TIMEOUT); });
       try {
-        const headers = await Promise.race([authHeaders(), deadline]); if (!current()) return;
+        const person = user?.id, confirm = () => Promise.race([person ? accountHeaders(person, "provider access wasn't checked") : Promise.resolve({}), deadline]);
+        const headers = await confirm(); if (!current()) return;
         const response = await Promise.race([trackedFetch("/api/v1/roster-schedule-optimizer/access", { signal: attempt.signal, headers }), deadline]);
         retryable = response.status >= 500;
         const body = response.ok ? await Promise.race([response.json(), deadline]) : null;
+        await confirm();
         if (current()) {
           setCheckingAccess(false);
           setAccess((body?.data ?? null) as Access | null);
           setAccessError(!response.ok && user?.id ? "Provider synchronization is unavailable because in-season access could not be verified. Your account connection is unchanged; try again shortly." : null);
         }
-      } catch { retryable = true; if (current()) { setCheckingAccess(false); setAccess(null); setAccessError(user?.id ? "Provider synchronization is unavailable because access could not be checked. Your account connection is unchanged; try again shortly." : null); } }
+      } catch (error) { const handedOver = error instanceof SignInChanged; retryable = !handedOver; if (current()) { setCheckingAccess(false); setAccess(null); setAccessError(handedOver ? error.message : user?.id ? "Provider synchronization is unavailable because access could not be checked. Your account connection is unchanged; try again shortly." : null); } }
       finally {
         clearTimeout(timer); controller.signal.removeEventListener("abort", stop);
         // A cold development route can outlast the deadline. Retry once after it warms,
@@ -819,11 +821,12 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     const busy: RequestFeedback = { key: requestKey, userId, state: "busy", text: "Refreshing provider inputs…" };
     providerAuthorityRef.current.refresh = busy; setProviderRefresh(busy);
     const pending = (async () => { try {
-      const headers = await authHeaders(); if (!currentRequest()) return false;
+      const headers = await accountHeaders(userId, "nothing was refreshed"); if (!currentRequest()) return false;
       // Record the attempt at dispatch so effect cleanup before authentication can safely restart the initial read.
       if (selection) selection.attempted = true;
       const response = await trackedFetch("/api/v1/roster-schedule-optimizer/provider", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ provider: context.provider, teamId: context.teamId, startDate: context.startDate, endDate: context.endDate, timeZone: context.timeZone, refresh: signal ? "auto" : "manual" }), signal: controller.signal });
       const body = await response.json(); if (!currentRequest()) return false;
+      await accountHeaders(userId, "nothing was refreshed"); if (!currentRequest()) return false;
       if (selection) selection.settled = true;
       if (typeof body.retryAfterSeconds === "number" && Number.isFinite(body.retryAfterSeconds) && body.retryAfterSeconds >= 0) schedule.cooldownUntil = Math.max(schedule.cooldownUntil, Date.now() + body.retryAfterSeconds * 1000);
       else if (response.status === 429 || body.code === "yahoo_rate_limited") schedule.cooldownUntil = Math.max(schedule.cooldownUntil, Date.now() + PROVIDER_REFRESH_INTERVAL);
@@ -1427,7 +1430,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (!userId || key !== workspaceContextKey(providerRef.current.context) || backup && backup.principalId !== userId) throw new Error("Preservation requires the original principal and exact context.");
     const params = new URLSearchParams({ ...Object.fromEntries(Object.entries(context).map(([name, value]) => [name, String(value)])), preservation: mode, ...extra });
     if (backup) params.set("receipt", backup.remote.receiptId);
-    const headers = await authHeaders();
+    // The answer names its person and is checked below, so only the sending needs the session.
+    const headers = await accountHeaders(userId, "nothing was changed");
     if (providerRef.current.userId !== userId || workspaceContextKey(providerRef.current.context) !== key) throw new Error("Preservation context changed before dispatch.");
     const response = await fetch(`/api/v1/roster-schedule-optimizer/workspace?${params}`, { headers: { ...headers, "Content-Type": "application/json" }, ...(body ? { method: "PUT", body: JSON.stringify(packPlanningSnapshots(body)) } : {}) });
     const result = unpackPlanningSnapshots(await response.json());
