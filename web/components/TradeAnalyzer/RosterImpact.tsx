@@ -84,9 +84,9 @@ function missingText(leftOut: { playerId: string; date: string }[], without: str
     left.length > 0 && `No projection for ${list(left)}. Left out of both lineups, not counted as zero.`].filter(Boolean).join(" ");
 }
 
-function Impact({ impact, starts, name, points, without, covers, short }: { covers: string | null; short: boolean; impact: TeamImpact; starts: { before: Starts; after: Starts }; name: (id: string) => string; points: boolean; without: string[] }) {
+function Impact({ impact, starts, name, points, without, covers, short, early }: { covers: string | null; short: boolean; early: boolean; impact: TeamImpact; starts: { before: Starts; after: Starts }; name: (id: string) => string; points: boolean; without: string[] }) {
   const missing = missingText(impact.leftOut, without, name, points), partial = short || missing !== "", headline = points ? impact.meters[0] : null;
-  const better = (meter: Meter) => meter.delta === null || Math.abs(meter.delta) < 1e-9 ? undefined : (meter.delta > 0) === (meter.direction === "higher") ? "better" : "worse";
+  const better = (meter: Meter) => early || meter.delta === null || Math.abs(meter.delta) < 1e-9 ? undefined : (meter.delta > 0) === (meter.direction === "higher") ? "better" : "worse";
   const chance = (value: number | null) => value === null ? "Unknown" : value.toFixed(1), { before, after } = starts;
   const goalie = (id: string) => ({ before: before.byGoalie[id] === undefined ? 0 : before.byGoalie[id], after: after.byGoalie[id] === undefined ? 0 : after.byGoalie[id] });
   const isGoalie = (id: string) => id in before.byGoalie || id in after.byGoalie;
@@ -174,9 +174,11 @@ export default function RosterImpact({ teams, slots, from }: { teams: [OfferTeam
   }
   // Said beside every number, so a total over fewer dates never looks like the whole window. NHL off-days are apart from the game dates (TJ, Dec 22).
   const off = comparison?.offDays.length ?? 0, gameDates = (comparison?.asked ?? 0) - off, counted = comparison?.status === "ready" ? comparison.dates.length : 0, short = counted < gameDates;
+  // Under half the game dates, the values stay but nothing may read as good or bad (TJ, Dec 22).
+  const early = comparison?.status === "ready" && counted * 2 < gameDates;
   const lastForecast = current?.forecastDates[current.forecastDates.length - 1] ?? "", beyond = comparison?.skipped.filter(row => row.reason === "no_forecast" && row.date > lastForecast).length ?? 0;
   const covers = comparison?.status === "ready" && (short || off)
-    ? `Result covers ${[`${counted} of ${plural(gameDates, "NHL game date")}`, ...(beyond ? [`${beyond} ${beyond === 1 ? "is" : "are"} beyond FORGE's range`] : []), ...(off ? [`${off} ${off === 1 ? "off-day isn't" : "off-days aren't"} counted`] : [])].join("; ")}.` : null;
+    ? `${early ? "Too early to judge: this covers" : "Result covers"} ${[`${counted} of ${plural(gameDates, "NHL game date")}`, ...(beyond ? [`${beyond} ${beyond === 1 ? "is" : "are"} beyond FORGE's range`] : []), ...(off ? [`${off} ${off === 1 ? "off-day isn't" : "off-days aren't"} counted`] : [])].join("; ")}.` : null;
   const pick = (key: string, value: Picks[string]) => setPicks(all => ({ ...all, [key]: value }));
   const without = comparison?.status === "ready" ? comparison.without : [];
   const beforeOnly = (before: Lineup, starts: Starts, name: (id: string) => string) => {
@@ -190,7 +192,7 @@ export default function RosterImpact({ teams, slots, from }: { teams: [OfferTeam
     {view.blockedByPlayers ? <p>{view.unclear.length ? `${label(index)}'s change can't be worked out until these are clear.` : `${label(index)}'s change needs the unclear players on ${label(1 - index)} first.`}</p>
       : view.result.status === "unavailable" ? <><div className={styles.warning}>{view.result.issues.map(issue => issueText(issue, label(index), view.name)).map(line => <p key={line}>{line}</p>)}</div>
         {view.result.before && view.starts.before && beforeOnly(view.result.before, view.starts.before, view.name)}</>
-        : <Impact impact={view.result.value} starts={{ before: view.starts.before!, after: view.starts.after! }} short={short} name={view.name} points={mode === "points"} without={without} covers={covers} />}
+        : <Impact impact={view.result.value} starts={{ before: view.starts.before!, after: view.starts.after! }} short={short} early={early} name={view.name} points={mode === "points"} without={without} covers={covers} />}
   </section>;
 
   return <section className={styles.impact} aria-labelledby="roster-impact-heading">

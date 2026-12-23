@@ -199,6 +199,31 @@ describe("Trade Analyzer roster impact", () => {
     expect(within(team("Team B")).getByText("Result covers 2 of 3 NHL game dates.")).toBeTruthy();
     expect(within(team("Team B")).getByText("+2.4 projected points (partial)")).toBeTruthy();
   });
+  const coloured = () => document.querySelectorAll("[data-change]").length;
+  it("calls a result over fewer than half the game dates too early to judge, without colour and with every value kept (TJ, Dec 22)", async () => {
+    const days = week(21, 7);
+    // Three off-days leave four game dates. Half is enough; one is not.
+    await compareWindow(days, days.slice(3), days.slice(3, 5));
+    expect(coloured()).toBe(2);
+    expect(screen.queryByText(/Too early/)).toBeNull();
+    cleanup();
+    await compareWindow(days, days.slice(3), days.slice(3, 4));
+    for (const [name, points] of [["Team A", "−3.0"], ["Team B", "+1.2"]]) {
+      expect(within(team(name)).getByText("Too early to judge: this covers 1 of 4 NHL game dates; 3 are beyond FORGE's range; 3 off-days aren't counted.")).toBeTruthy();
+      expect(within(team(name)).getByText(`${points} projected points (partial)`)).toBeTruthy();
+    }
+    expect(coloured()).toBe(0);
+    // Just under half of an odd number.
+    cleanup();
+    await compareWindow(days, days, days.slice(0, 3));
+    expect(within(team("Team B")).getByText("Too early to judge: this covers 3 of 7 NHL game dates; 4 are beyond FORGE's range.")).toBeTruthy();
+    expect(coloured()).toBe(0);
+    change("Scoring", "categories"); change("Categories, one per line", "G\nSOG");
+    for (const name of ["Team A", "Team B"]) change(`Category that breaks ties for ${name}`, "G");
+    expect(within(team("Team B")).getByText(/^Too early to judge: this covers 3 of 7/)).toBeTruthy();
+    expect(within(team("Team B")).getByRole("row", { name: "G 1.8 3.0 +1.2" })).toBeTruthy();
+    expect(coloured()).toBe(0);
+  });
   it("marks category changes partial too", async () => {
     harness.read = async () => data({ forecastDates: [DAYS[0]] });
     enter({ limit: "3" });
@@ -260,7 +285,7 @@ describe("Trade Analyzer roster impact", () => {
     expect(screen.getByText(/Comparing 1 of 4 NHL game dates, Dec 28 to Dec 31\./)).toBeTruthy();
     expect(screen.getByText("Not counted: Dec 30 and Dec 31. FORGE has no projections for those dates yet.")).toBeTruthy();
     for (const [name, points] of [["Team A", "−3.0"], ["Team B", "+1.2"]]) {
-      expect(within(team(name)).getByText("Result covers 1 of 4 NHL game dates; 2 are beyond FORGE's range.")).toBeTruthy();
+      expect(within(team(name)).getByText("Too early to judge: this covers 1 of 4 NHL game dates; 2 are beyond FORGE's range.")).toBeTruthy();
       expect(within(team(name)).getByText(`${points} projected points (partial)`)).toBeTruthy();
     }
   });

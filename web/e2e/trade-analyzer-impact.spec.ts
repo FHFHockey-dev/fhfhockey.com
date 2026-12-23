@@ -71,9 +71,10 @@ test("compares an uneven offer from pasted rosters, asking the server for dates 
     await next.click();
     await expect(page.getByText("Not counted: Oct 7. FORGE has no projections for that date yet.")).toBeVisible();
     for (const [card, points] of [[a, "−2.1"], [b, "+0.3"]] as const) {
-      await expect(card.getByText("Result covers 1 of 3 NHL game dates; 1 is beyond FORGE's range.")).toBeVisible();
+      await expect(card.getByText("Too early to judge: this covers 1 of 3 NHL game dates; 1 is beyond FORGE's range.")).toBeVisible();
       await expect(card.getByText(`${points} projected points (partial)`)).toBeVisible();
     }
+    await expect(page.locator("[data-change]")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.locator("section[aria-labelledby='roster-impact-heading']").screenshot({ path: path("impact-beyond-range") });
     // An NHL off-day is named apart, and a result over every game date isn't partial.
