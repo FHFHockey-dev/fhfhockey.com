@@ -17,7 +17,8 @@ export type TopAddsCandidateInput = {
   /** Yahoo ownership %; null when unknown (never 0%). */
   ownership: number | null;
   ownershipTimeline: Array<{ date: string; value: number }>;
-  delta: number;
+  /** Ownership change; null when unknown (never 0). */
+  delta: number | null;
   /** One-game (per-game) projection heads; null when withheld or missing. */
   goals: number | null;
   assists: number | null;
@@ -227,7 +228,7 @@ export function scoreTopAddsCandidate(
 }
 
 /**
- * Complete rows first by expected points, then demand, lower known ownership
+ * Complete rows first by expected points, then known demand, lower known ownership
  * and player id; incomplete rows follow, never ranked above a complete one.
  * The order does not depend on input order (rule 20).
  */
@@ -247,7 +248,11 @@ export function rankTopAddsCandidates(
       if (aComplete && bComplete && b.score.total !== a.score.total) {
         return (b.score.total as number) - (a.score.total as number);
       }
-      if (b.delta !== a.delta) return b.delta - a.delta;
+      if (b.delta !== a.delta) {
+        if (a.delta == null) return 1;
+        if (b.delta == null) return -1;
+        return b.delta - a.delta;
+      }
       if (a.ownership !== b.ownership) {
         if (a.ownership == null) return 1;
         if (b.ownership == null) return -1;

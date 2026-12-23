@@ -82,6 +82,19 @@ describe("Top Adds expected points (decision 118, W3-2 D3)", () => {
     expect(reversed).toEqual(forward);
   });
 
+  it("sorts an unknown ownership change after every known one, and never reads it as 0", () => {
+    const rows = [
+      makeCandidate({ playerId: 1, delta: null }),
+      makeCandidate({ playerId: 2, delta: -4 }),
+      makeCandidate({ playerId: 3, delta: 0 }),
+      makeCandidate({ playerId: 4, delta: null })
+    ];
+    for (const input of [rows, [...rows].reverse()]) {
+      expect(rankTopAddsCandidates(input, "tonight").map((row) => [row.playerId, row.delta]))
+        .toEqual([[3, 0], [2, -4], [1, null], [4, null]]);
+    }
+  });
+
   it("adapts API rows without zero-filling and reads object uncertainty without NaN", () => {
     const uncertainty = { model: { skater_selection: { role_continuity: { volatility_index: 0.4 } } } };
     expect(toTopAddsProjection({ g: null, a: 0.5, pts: null, ppp: 0.2, sog: 3, hit: undefined, blk: 1, uncertainty }))

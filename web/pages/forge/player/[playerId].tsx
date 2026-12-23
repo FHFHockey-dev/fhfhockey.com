@@ -354,7 +354,7 @@ export default function ForgePlayerDetailPage({
         // Unknown ownership stays unknown (never 0%, W3-2 D3).
         ownership: ownershipContext.ownership ?? null,
         ownershipTimeline: ownershipContext.sparkline,
-        delta: ownershipContext.delta ?? 0,
+        delta: ownershipContext.delta,
         ...(perGameLine
           ? toTopAddsProjection(projectionRow)
           : {

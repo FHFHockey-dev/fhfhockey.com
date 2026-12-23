@@ -543,7 +543,7 @@ export default function TopAddsRail({
         headshot: ownershipRow?.headshot ?? null,
         ownership,
         ownershipTimeline: ownershipRow?.sparkline ?? [],
-        delta: ownershipRow?.delta ?? 0,
+        delta: ownershipRow?.delta ?? null,
         // Missing heads stay null to the score (W3-2 D3).
         ...toTopAddsProjection(row),
         degradedProjectionContext: row.degradedProjectionContext ?? null,
@@ -842,7 +842,7 @@ export default function TopAddsRail({
                 {index < MAX_ADD_SPARKS ? (
                   <OwnershipSparkline
                     points={candidate.ownershipTimeline}
-                    variant={candidate.delta >= 0 ? "rise" : "fall"}
+                    variant={(candidate.delta ?? 0) >= 0 ? "rise" : "fall"}
                     width={100}
                     height={24}
                     svgClassName={styles.sparkSvg}

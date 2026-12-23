@@ -151,7 +151,7 @@ export default function TopAddsWatchlist({
           headshot: ownershipRow?.headshot ?? null,
           ownership,
           ownershipTimeline: ownershipRow?.sparkline ?? [],
-          delta: ownershipRow?.delta ?? 0,
+          delta: ownershipRow?.delta ?? null,
           // Missing heads stay null to the score (W3-2 D3). No schedule here,
           // so week mode is incomplete rather than a guessed game count.
           ...toTopAddsProjection(row),
@@ -193,7 +193,7 @@ export default function TopAddsWatchlist({
             <span>{formatMetric(candidate.ownership, 0)}%</span>
             <TrendSparkline
               values={candidate.ownershipTimeline.map((point) => point.value)}
-              tone={candidate.delta >= 0 ? "up" : "down"}
+              tone={candidate.delta == null ? "neutral" : candidate.delta >= 0 ? "up" : "down"}
               label={`${candidate.name} ownership trend`}
             />
             <strong
@@ -207,7 +207,7 @@ export default function TopAddsWatchlist({
               {candidate.score.total == null ? "inc." : formatMetric(candidate.score.total, 1)}
               {candidate.score.lineLabel ? <small> if he plays</small> : null}
             </strong>
-            <StatusChip tone={candidate.delta >= 0 ? "good" : "danger"}>
+            <StatusChip tone={candidate.delta == null ? "muted" : candidate.delta >= 0 ? "good" : "danger"}>
               {formatSigned(candidate.delta)}
             </StatusChip>
           </DenseListRow>

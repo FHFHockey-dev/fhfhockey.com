@@ -270,6 +270,31 @@ describe("TopAddsRail historical schedule ownership", () => {
     expect(await screen.findByText("Schedule included")).toBeTruthy();
   });
 
+  it("shows an unknown ownership change as --, not as no change", async () => {
+    installFetch();
+    const answer = globalThis.fetch as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    // Both are 40% owned today; only Historical Stream has the five-day history a change needs.
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input), "http://localhost");
+      if (pathname === "/api/v1/transactions/ownership-snapshots") {
+        return jsonResponse({ success: true, players: [{ playerId: 1, ownership: 40, observedOn: new Date().toISOString().slice(0, 10) }] });
+      }
+      const response = await answer(input);
+      if (pathname !== "/api/v1/transactions/ownership-trends") return response;
+      const body = await response.json();
+      return jsonResponse({ ...body, selectedPlayers: [{ ...body.selectedPlayers[0], delta: 0 }] });
+    }));
+    render(<TopAddsRail date="2024-03-14" position="all" positionLabel="All" />);
+
+    const unknown = (await screen.findByRole("link", { name: /Current Stream/ })).textContent!;
+    expect(unknown).toContain("Demand --");
+    expect(unknown).toContain("Ownership 5D--");
+    expect(unknown).not.toContain("0.0 pts");
+    const flat = screen.getByRole("link", { name: /Historical Stream/ }).textContent!;
+    expect(flat).toContain("Demand 0.0 pts");
+    expect(flat).toContain("Ownership 5D0.0 pts");
+  });
+
   it("ranks a day-to-day add after a healthy one and labels it 'if he plays' (decision 132)", async () => {
     installFetch(undefined, undefined, (playerId) =>
       playerId === 1
