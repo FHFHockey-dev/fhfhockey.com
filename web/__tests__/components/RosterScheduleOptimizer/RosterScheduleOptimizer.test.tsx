@@ -18,7 +18,7 @@ import { yahooPlanningReadBroker } from "hooks/yahooPlanningReadBroker";
 import { INFERRED_ACQUISITION_TIMING_KEY, INFERRED_ACQUISITION_TIMING_SOURCE } from "lib/rosterScheduleOptimizer/providerRules";
 import { leagueConfirmationsKey, readLeagueConfirmations, writeLeagueConfirmations } from "lib/rosterScheduleOptimizer/leagueConfirmations";
 
-const { authState, planningState } = vi.hoisted(() => ({ authState: { user: null as { id: string } | null, teams: [] as unknown[], preferences: [] as unknown[], session: undefined as string | null | undefined }, planningState: { evaluate: null as null | ((snapshot: PlanningSnapshot, intent: PlanIntent) => PlanningResult), metrics: undefined as unknown } }));
+const { authState, planningState } = vi.hoisted(() => ({ authState: { user: null as { id: string } | null, teams: [] as unknown[], preferences: [] as unknown[], session: undefined as string | null | undefined, offline: false }, planningState: { evaluate: null as null | ((snapshot: PlanningSnapshot, intent: PlanIntent) => PlanningResult), metrics: undefined as unknown } }));
 vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async importOriginal => ({ ...await importOriginal<typeof import("components/RosterScheduleOptimizer/canonicalSchedule")>(), useCanonicalSchedule: vi.fn(() => ({ games: [], teams: [], complete: false, error: "Isolated canonical calendar fixture" })) }));
 vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => authState }));
 // The Load from Fantrax panel is a build switch (default off); one test turns it on.
@@ -32,7 +32,7 @@ vi.mock("hooks/yahooPlanningReadBroker", async importOriginal => {
   const actual = await importOriginal<typeof import("hooks/yahooPlanningReadBroker")>();
   return { yahooPlanningReadBroker: vi.fn(actual.yahooPlanningReadBroker) };
 });
-vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession: async () => { const id = authState.session === undefined ? authState.user?.id : authState.session; return { data: { session: id ? { access_token: `token-${id}`, user: { id } } : null } }; } }, from: (table: string) => ({ select: () => ({ eq: async () => ({ data: table === "user_provider_preferences" ? authState.preferences : authState.teams }) }) }) } }));
+vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession: async () => { if (authState.offline) return { data: { session: null }, error: new AuthRetryableFetchError("Failed to fetch", 0) }; const id = authState.session === undefined ? authState.user?.id : authState.session; return { data: { session: id ? { access_token: `token-${id}`, user: { id } } : null } }; } }, from: (table: string) => ({ select: () => ({ eq: async () => ({ data: table === "user_provider_preferences" ? authState.preferences : authState.teams }) }) }) } }));
 // Component tests stub the execution boundary, whose real GET/provenance/worker
 // behavior is covered by executionAdapter.test.ts and the hook tests. Keep actual
 // hook generation/coalescing behavior and existing UI/provider assertions.
@@ -76,6 +76,7 @@ vi.mock("lib/rosterScheduleOptimizer/executionAdapter", async () => {
   } };
 });
 import { DROP_MARKS } from "components/RosterScheduleOptimizer/dropMarks";
+import { AuthRetryableFetchError } from "@supabase/supabase-js";
 import RosterScheduleOptimizer, { GoalieEvidence as AdmittedGoalieEvidence, grossAcquisitionGames, requestErrorMessage, acquisitionDetail, scheduleFreshnessWarning } from "components/RosterScheduleOptimizer/RosterScheduleOptimizer";
 import ForecastEvidence, { forecastSummary } from "components/RosterScheduleOptimizer/ForecastEvidence";
 import BenchDecisions from "components/RosterScheduleOptimizer/BenchDecisions";
@@ -149,7 +150,7 @@ function workspaceControl(role: "button" | "combobox" | "textbox", name: string 
 }
 // The rules section's confirmation; an inline prompt may also offer one where selection is blocked.
 const rulesConfirm = () => { openSetupTab("League & Scoring"); return within(document.getElementById("rso-rule-settings")!).getByRole("button", { name: "Confirm manual lineup settings" }); };
-afterEach(() => { cleanup(); authState.session = undefined; window.history.replaceState(null, "", "/"); window.localStorage.clear(); window.sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); fetchMock.mockClear(); authState.user = null; authState.teams = []; authState.preferences = []; planningState.evaluate = null; planningState.metrics = undefined; });
+afterEach(() => { cleanup(); authState.session = undefined; authState.offline = false; window.history.replaceState(null, "", "/"); window.localStorage.clear(); window.sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); fetchMock.mockClear(); authState.user = null; authState.teams = []; authState.preferences = []; planningState.evaluate = null; planningState.metrics = undefined; });
 /** An owned Yahoo team as Supabase returns it, for the My team list (the League ID and Team ID boxes are gone, TJ 2026-12-06). */
 const ownedTeam = (id: string, league: string) => ({ id, external_league_id: league, team_name: id, provider: "yahoo", team_metadata: { is_owned: true }, external_leagues: { league_name: league } });
 
@@ -903,6 +904,15 @@ describe("connected provider refresh lifecycle", () => {
   it("grants nothing from an access answer that arrives after the session changed hands", async () => {
     const state = setup(); const answer = vi.mocked(fetch).getMockImplementation()!; vi.mocked(fetch).mockImplementation((url, init) => { if (String(url).endsWith("/access")) authState.session = "someone-else"; return answer(url, init); });
     await advance(); expect(state.reads()).toBe(0); expect(document.body.textContent).toContain("provider access wasn't checked");
+  });
+  it("checks access again once the connection is back, and never says the sign-in expired", async () => {
+    authState.offline = true; const state = setup(); await advance(); expect(state.reads()).toBe(0); expect(document.body.textContent).not.toMatch(/session expired|Sign in again/);
+    authState.offline = false; await advance(3_100); await advance(); expect(state.reads()).toBe(1); expect(document.body.textContent).not.toMatch(/could not be checked|confirm your sign-in/);
+  });
+  it("keeps Yahoo's wait time from an answer it couldn't use, and doesn't suggest refreshing against another session", async () => {
+    const state = setup(async () => { authState.session = "someone-else"; return { ok: false, status: 429, json: async () => ({ success: false, code: "yahoo_rate_limited", retryAfterSeconds: 3600, error: "Yahoo asked us to slow down." }) }; }); await advance(); expect(state.reads()).toBe(1);
+    const text = () => document.getElementById("rso-provider-refresh-status")!.textContent!; expect(text()).toContain("Refresh the page to continue."); expect(text()).not.toContain("Try Refresh provider again");
+    authState.session = undefined; fireEvent.click(workspaceControl("button", "Refresh provider")); await advance(); expect(state.reads()).toBe(1); expect(text()).toContain("paused until");
   });
   it("puts no Yahoo roster on the page once the session changed hands during the read", async () => {
     const state = setup(async snapshot => { authState.session = "someone-else"; return success({ ...snapshot, roster: [] }); }); await advance(); expect(state.reads()).toBe(1);

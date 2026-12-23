@@ -59,6 +59,7 @@ import { keepPlan, keptPlan, newerCopy } from "lib/rosterScheduleOptimizer/newer
 import { accountSaveId, accountSlot, newerStoredPlan, offeredAccountSave, parkedPlan, parkPlan, planIsStored, replacedBySave, samePlan, seePlan, settledSaves, type AccountSave, type SeenPlans } from "lib/rosterScheduleOptimizer/newerPlan";
 import NewerPlan from "./NewerPlan";
 import { SignInChanged } from "./signInChanged";
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { savedMatchup } from "lib/rosterScheduleOptimizer/workspace";
 import { continueMatchup, dismissMatchupTurn, holdsMatchup, keepMatchupBeforeTurn, markMatchupContinued, matchupBeforeContinuing, matchupToContinue, reopenMatchupTurn, type MatchupChoice, type MatchupPart } from "lib/rosterScheduleOptimizer/matchupTurn";
 import StreamingItinerary, { firstDayDrops } from "./StreamingItinerary";
@@ -102,7 +103,9 @@ export function requestErrorMessage(error: unknown, fallback: string): string {
 const WRITER_RETRIES = 40;
 /** Sign-in headers only while the browser's session is still the person this page shows: another tab can change it first. */
 async function accountHeaders(principalId: string, nothing = "nothing was saved"): Promise<Record<string, string>> {
-  const session = (await supabase.auth.getSession()).data.session;
+  const { data: { session }, error } = await supabase.auth.getSession();
+  // A due refresh that can't reach the server also answers with no session; the sign-in is still stored.
+  if (!session && isAuthRetryableFetchError(error)) throw new Error(`We couldn't confirm your sign-in, so ${nothing}. Check your connection.`);
   if (!session?.access_token) throw new SignInChanged(`Your session expired, so ${nothing}. Sign in again to continue.`);
   if (session.user?.id !== principalId) throw new SignInChanged(`You're signed in to a different account now, so ${nothing}. Refresh the page to continue.`);
   return { Authorization: `Bearer ${session.access_token}` };
@@ -257,7 +260,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     noticeRevision.current++;
     setNoticeState(next);
   }, []);
-  const [providerRefresh, setProviderRefresh] = useState<RequestFeedback | null>(null);
+  const [providerRefresh, setProviderRefresh] = useState<(RequestFeedback & { ownSteps?: boolean }) | null>(null);
   const [settledProviderRefresh, setSettledProviderRefresh] = useState(0);
   const [networkFailed, setNetworkFailed] = useState(false);
   const [accountSave, setAccountSave] = useState<(RequestFeedback & { ownSteps?: boolean }) | null>(null);
@@ -826,10 +829,10 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       if (selection) selection.attempted = true;
       const response = await trackedFetch("/api/v1/roster-schedule-optimizer/provider", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ provider: context.provider, teamId: context.teamId, startDate: context.startDate, endDate: context.endDate, timeZone: context.timeZone, refresh: signal ? "auto" : "manual" }), signal: controller.signal });
       const body = await response.json(); if (!currentRequest()) return false;
-      await accountHeaders(userId, "nothing was refreshed"); if (!currentRequest()) return false;
-      if (selection) selection.settled = true;
       if (typeof body.retryAfterSeconds === "number" && Number.isFinite(body.retryAfterSeconds) && body.retryAfterSeconds >= 0) schedule.cooldownUntil = Math.max(schedule.cooldownUntil, Date.now() + body.retryAfterSeconds * 1000);
       else if (response.status === 429 || body.code === "yahoo_rate_limited") schedule.cooldownUntil = Math.max(schedule.cooldownUntil, Date.now() + PROVIDER_REFRESH_INTERVAL);
+      await accountHeaders(userId, "nothing was refreshed"); if (!currentRequest()) return false;
+      if (selection) selection.settled = true;
       schedule.blocked = response.status === 401 || response.status === 403 || body.code === "yahoo_reauth_required" || body.code === "yahoo_access_denied";
       if (!response.ok || !body.success) throw new Error(requestErrorMessage(body.error, "Provider refresh failed."));
       const current = providerRef.current.context;
@@ -876,7 +879,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
           schedule.delay = Math.max(PROVIDER_REFRESH_INTERVAL, Math.min(schedule.delay * 2, 30 * 60_000));
           schedule.nextAutoAt = Math.max(Date.now() + schedule.delay, schedule.cooldownUntil);
         }
-        const feedback: RequestFeedback = { key: requestKey, userId, state: "error", text: message(error) };
+        const feedback = { key: requestKey, userId, state: "error" as const, text: message(error), ownSteps: error instanceof SignInChanged };
         providerAuthorityRef.current = { ...providerAuthorityRef.current, refresh: feedback, schedule }; setProviderRefresh(feedback);
       }
       return false;
@@ -1780,7 +1783,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       const response = await trackedFetch(`/api/v1/roster-schedule-optimizer/workspace${suffix}`, { method: "PUT", headers: { ...headers, "Content-Type": "application/json" }, body: serialized.body });
       const body = unpackPlanningSnapshots(await response.json()); if (!sameContext()) return;
       // The save went to this person's account; the answer is used only while the browser is still theirs.
-      if (!await accountHeaders(userId).then(() => true, () => false)) throw new SignInChanged(`${response.ok ? "This plan was saved, but your" : "Your"} sign-in changed while it was saving. Refresh the page to continue.`);
+      // A connection that dropped meanwhile changes nothing about whose answer this is.
+      if (await accountHeaders(userId).then(() => false, error => error instanceof SignInChanged)) throw new SignInChanged(`${response.ok ? "This plan was saved, but your" : "Your"} sign-in changed while it was saving. Refresh the page to continue.`);
       if (!sameContext()) return;
       // Read the other version now, so it can be offered beside this message.
       if (response.status === 409) { setAskedSlot(accountSlot(workspace.context)); setAccountRead(value => value + 1); }
@@ -1948,7 +1952,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     {/* Success messages leave the rail as a toast that fades (the live region stays put); errors and reasons stay in the rail. */}
     {workspace.context.provider !== "manual" && (refreshToast
       ? <div id="rso-provider-refresh-status" className={`${styles.toastSlot} ${refreshRun ? styles.toastAgain : ""}`} role="status" style={{ "--toast-row": 0 } as CSSProperties}>{refreshFeedback?.text}</div>
-      : <div id="rso-provider-refresh-status" className={`${styles.notice} ${refreshFeedback?.state === "error" && !refreshUnavailable ? styles.noticeError : ""}`} hidden={!refreshUnavailable && !refreshFeedback} role={refreshFeedback?.state === "error" && !refreshUnavailable ? "alert" : "status"}>{refreshUnavailable || refreshFeedback?.text}{!refreshUnavailable && refreshFeedback?.state === "error" && <span> Try Refresh provider again.</span>}</div>)}
+      : <div id="rso-provider-refresh-status" className={`${styles.notice} ${refreshFeedback?.state === "error" && !refreshUnavailable ? styles.noticeError : ""}`} hidden={!refreshUnavailable && !refreshFeedback} role={refreshFeedback?.state === "error" && !refreshUnavailable ? "alert" : "status"}>{refreshUnavailable || refreshFeedback?.text}{!refreshUnavailable && refreshFeedback?.state === "error" && !refreshFeedback.ownSteps && <span> Try Refresh provider again.</span>}</div>)}
     {saveToast
       ? <div id="rso-account-save-status" className={`${styles.toastSlot} ${saveRun ? styles.toastAgain : ""}`} role="status" style={{ "--toast-row": Number(refreshToast) } as CSSProperties}>{saveFeedback?.text}</div>
       : <div id="rso-account-save-status" className={`${styles.notice} ${saveFeedback?.state === "error" ? styles.noticeError : ""}`} hidden={!saveFeedback} role={saveFeedback?.state === "error" ? "alert" : "status"}>{saveFeedback?.text}{saveFeedback?.state === "error" && !saveFeedback.ownSteps && <span> Review the reason and try Save to account again.</span>}</div>}

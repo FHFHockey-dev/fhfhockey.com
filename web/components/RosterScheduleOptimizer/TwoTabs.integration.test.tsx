@@ -1,14 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 const auth = vi.hoisted(() => ({ user: null as { id: string } | null, isLoading: false }));
-/** Whose session the browser holds: the signed-in person's unless a test says otherwise. */
-const session = vi.hoisted(() => ({ id: undefined as string | null | undefined }));
+/** Whose session the browser holds: the signed-in person's unless a test says otherwise. `offline`: a due refresh can't reach the server. */
+const session = vi.hoisted(() => ({ id: undefined as string | null | undefined, offline: false }));
 vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => auth }));
 // Every table read answers empty: a signed-in manager here has no saved account, league or preference.
 vi.mock("lib/supabase/client", () => { const empty: unknown = new Proxy({}, { get: (_, key) => key === "then" ? (done: (value: unknown) => void) => done({ data: null, error: null }) : () => empty });
-  return { default: { from: () => empty, auth: { getSession: async () => { const id = session.id === undefined ? auth.user?.id : session.id; return { data: { session: id ? { access_token: `token-${id}`, user: { id } } : null } }; } } } }; });
+  return { default: { from: () => empty, auth: { getSession: async () => { if (session.offline) return { data: { session: null }, error: new AuthRetryableFetchError("Failed to fetch", 0) }; const id = session.id === undefined ? auth.user?.id : session.id; return { data: { session: id ? { access_token: `token-${id}`, user: { id } } : null } }; } } } }; });
 vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async original => ({ ...await original<typeof import("./canonicalSchedule")>(),
   useCanonicalSchedule: () => ({ games: [], teams: [], complete: false, error: "Offline calendar fixture" }) }));
+import { AuthRetryableFetchError } from "@supabase/supabase-js";
 import RosterScheduleOptimizer from "./RosterScheduleOptimizer";
 import { ANONYMOUS_WORKSPACE_KEY, defaultWorkspace, readWorkspace, writeWorkspace } from "lib/rosterScheduleOptimizer/workspace";
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
@@ -45,7 +46,7 @@ function open(instant: string) {
   }));
   return render(<RosterScheduleOptimizer />);
 }
-afterEach(() => { cleanup(); auth.user = null; vi.restoreAllMocks(); localStorage.clear(); sessionStorage.clear(); account = () => ({ data: null }); capabilities = []; session.id = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); auth.user = null; vi.restoreAllMocks(); localStorage.clear(); sessionStorage.clear(); account = () => ({ data: null }); capabilities = []; session.id = undefined; session.offline = false; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const NOON = "2026-12-16T17:00:00Z";
 let plan: PlanningWorkspace;
@@ -224,9 +225,15 @@ describe("a newer plan saved to the account from another device", () => {
     await press("Save to account"); expect(writes).toHaveLength(1);
   });
   it("never offers or saves with a session that belongs to someone else", async () => {
-    const { writes } = saver(); session.id = "someone-else"; await visit(saved => ({ data: record(goals(saved, 77), later), other: record(whole(saved), later) })); expect(notice()).toBeNull();
+    const { writes } = saver(), answer = (saved: PlanningWorkspace) => ({ data: record(goals(saved, 77), later), other: record(whole(saved), later) }); session.id = "someone-else"; await visit(answer); expect(notice()).toBeNull();
     expect(vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url).includes("/workspace") && JSON.stringify(init?.headers ?? {}).includes("someone-else"))).toEqual([]);
-    await press("Save to account"); expect(writes).toEqual([]); expect(screen.getAllByText(/signed in to a different account now, so nothing was saved/).length).toBeGreaterThan(0); expect(inStorage("owner").realized).toEqual({ GOALS: 9 });
+    cleanup(); session.id = undefined; await visit(() => ({ data: null })); session.id = "someone-else"; await press("Save to account"); expect(writes).toEqual([]); expect(screen.getAllByText(/signed in to a different account now, so nothing was saved/).length).toBeGreaterThan(0); expect(inStorage("owner").realized).toEqual({ GOALS: 9 });
+  });
+  it("doesn't call a dropped connection a sign-out, before a save or after one that went through", async () => {
+    const { writes } = saver(), answer = put, status = () => document.getElementById("rso-account-save-status")!.textContent!; await visit(() => ({ data: null }));
+    put = body => { session.offline = true; return answer(body.expectedVersion === null ? { ...body, expectedVersion: 3 } : body); };
+    session.offline = true; await press("Save to account"); expect(writes).toEqual([]); expect(status()).toBe("We couldn't confirm your sign-in, so nothing was saved. Check your connection. Review the reason and try Save to account again.");
+    session.offline = false; await press("Save to account"); expect(writes).toHaveLength(1); expect(status()).toBe("Saved to account.");
   });
   it("drops an account answer that arrives after the session changed hands", async () => {
     await visit(saved => { session.id = "someone-else"; return { data: record(goals(saved, 77), later), other: record(whole(saved), later) }; }); expect(notice()).toBeNull(); expect(inStorage("owner").realized).toEqual({ GOALS: 9 });
