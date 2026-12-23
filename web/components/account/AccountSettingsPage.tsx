@@ -2287,12 +2287,14 @@ function AccountSettings({ accountId }: { accountId: string }) {
                         Loading profile fields...
                       </div>
                     ) : profileRecordState === "error" ? (
-                      <LoadError
-                        message="We couldn't load your profile."
-                        onRetry={() =>
-                          setProfileLoadAttempt((attempt) => attempt + 1)
-                        }
-                      />
+                      <div className={styles.profileFields}>
+                        <LoadError
+                          message="We couldn't load your profile."
+                          onRetry={() =>
+                            setProfileLoadAttempt((attempt) => attempt + 1)
+                          }
+                        />
+                      </div>
                     ) : (
                       <form
                         className={styles.profileDetailsForm}
