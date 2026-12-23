@@ -294,9 +294,9 @@ export function useHomepageGames({
       if (controller.signal.aborted && controller.signal.reason !== "timeout") return;
       asking = busyRef.current = false;
       show(next);
-      // A missed check on games that are all over leaves nothing out of date to report.
+      // A missed check on games that are all over adds nothing to report, and leaves an earlier failure as it was.
       const wanted = held.games.some((game) => isLiveOrDue(game, Date.now()));
-      setFailure(updated || !wanted ? null : { date: currentDate, message: "Unable to refresh the scores.", live: true });
+      setFailure((held) => updated ? null : !wanted ? held : { date: currentDate, message: "Unable to refresh the scores.", live: true });
       setLastAttempt({ date: currentDate, at: Date.now(), failures: updated || !wanted ? 0 : lastAttempt.failures + 1 });
     };
 

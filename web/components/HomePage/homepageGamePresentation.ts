@@ -91,6 +91,12 @@ export const withholdUnconfirmedGames = (games: any[], now = Date.now()) =>
     };
   });
 
+/** The list a game's card belongs in. A suspended game keeps its score but is not with the live ones. */
+export const getHomepagePlace = (game: any): HomepageGameGroup => {
+  const group = getHomepageGameGroup(game.gameState);
+  return group === "live" && getScheduleNote(game) ? "scheduled" : group;
+};
+
 /** Where each game's card sits. Set when the viewer opens a slate; a background refresh never changes it. */
 export type HomepageGamePlaces = Record<number, HomepageGameGroup>;
 
@@ -98,9 +104,7 @@ export const placeHomepageGames = (
   games: any[],
   held: HomepageGamePlaces = {},
 ): HomepageGamePlaces =>
-  Object.fromEntries(
-    games.map((game) => [game.id, held[game.id] ?? getHomepageGameGroup(game.gameState)]),
-  );
+  Object.fromEntries(games.map((game) => [game.id, held[game.id] ?? getHomepagePlace(game)]));
 
 /**
  * The games to show, each with its place. After a refresh that failed or left a game
@@ -150,7 +154,7 @@ export const getHomepagePredictionNotice = (
 ): string | null => {
   const scheduled = presentations.filter(
     (presentation): presentation is HomepageGamePresentation =>
-      presentation?.group === "scheduled" && !isUnconfirmedGame(presentation.game),
+      presentation?.group === "scheduled" && !presentation.scheduleNote && !isUnconfirmedGame(presentation.game),
   );
   const unavailable = scheduled.filter(
     (presentation) => presentation.predictionUnavailable,
@@ -174,6 +178,9 @@ export const getHomepageGroupLabel = (place: HomepageGameGroup, games: any[]) =>
   if (place === "final") return "Final";
   if (place === "scheduled") {
     return states.every((state) => state === "scheduled") ? "Scheduled" : "Scheduled and started";
+  }
+  if (states.includes("live") && !games.some((game) => getHomepagePlace(game) === "live")) {
+    return states.includes("final") ? "Suspended and just finished" : "Suspended";
   }
   return states.every((state) => state === "final")
     ? "Just finished"
@@ -259,12 +266,14 @@ export const getHomepageGamePresentation = (
         ? "Final"
         : scheduleNote ?? getDisplayGameState(game.gameState);
   const analytics = (game.analytics ?? null) as HomepageGameAnalytics | null;
-  const winPair = group === "scheduled" ? pregameWinPair(analytics) : null;
+  // A game that is off has no odds to show, and is not missing any.
+  const forecast = group === "scheduled" && !scheduleNote;
+  const winPair = forecast ? pregameWinPair(analytics) : null;
   const probabilitiesAvailable = winPair != null;
   const edgeAvailable = probabilitiesAvailable && hasEdge(analytics);
-  const predictionUnavailable = group === "scheduled" && !probabilitiesAvailable && !isUnconfirmedGame(game);
-  const projectedGoalsAvailable = group === "scheduled" && hasProjectedGoals(analytics);
-  const placedAnalytics = place === "scheduled" ? (game.pregameAnalytics ?? analytics) : null;
+  const predictionUnavailable = forecast && !probabilitiesAvailable && !isUnconfirmedGame(game);
+  const projectedGoalsAvailable = forecast && hasProjectedGoals(analytics);
+  const placedAnalytics = place === "scheduled" && !scheduleNote ? (game.pregameAnalytics ?? analytics) : null;
   const placedWinPair = pregameWinPair(placedAnalytics) != null;
   const pregame = {
     winPair: placedWinPair,

@@ -36,19 +36,20 @@ import {
   formatLocalStartTime,
   formatPeriodText,
   getDisplayGameState,
+  getScheduleNote,
   isFinalGameState,
   isLiveGameState,
 } from "./homepageGameFormatting";
 import {
   compactHomepageMetric,
   formatHomepageEdge,
-  getHomepageGameGroup,
   getHomepageGamePresentation,
   getHomepagePredictionNotice,
   getHomepageSlateMode,
   HOMEPAGE_EDGE_LABEL,
   asPlacedForNotice,
   getHomepageGroupLabel,
+  getHomepagePlace,
   getShownHomepageGames,
   placedMetricLine,
   type HomepageGamePlaces,
@@ -553,15 +554,15 @@ export default function HomepageGamesSection({
   openingNightStartTime = null,
 }: HomepageGamesSectionProps) {
   const games = getShownHomepageGames(loadedGames, { notUpdated, lastUpdatedAt, places });
-  const liveGames = games.filter(
-    (game) => game.gameState === "LIVE" || game.gameState === "CRIT",
-  ).length;
+  const startedLive = games.filter((game) => isLiveGameState(game.gameState)).length;
+  // Postponed, canceled and suspended games are neither live nor still to play.
+  const liveGames = games.filter((game) => isLiveGameState(game.gameState) && !getScheduleNote(game)).length;
   const finalGames = games.filter((game) =>
     ["OVER", "FINAL", "OFF"].includes(game.gameState),
   ).length;
-  const upcomingGames = Math.max(games.length - liveGames - finalGames, 0);
+  const upcomingGames = Math.max(games.filter((game) => !getScheduleNote(game)).length - liveGames - finalGames, 0);
   const firstScheduledGame = games.find(
-    (game) => typeof game.startTimeUTC === "string",
+    (game) => typeof game.startTimeUTC === "string" && !getScheduleNote(game),
   );
   const [scheduleContext, setScheduleContext] = useState<string | null>(null);
   const [countdownNow, setCountdownNow] = useState<number | null>(null);
@@ -758,7 +759,7 @@ export default function HomepageGamesSection({
     : "/game-grid/7-Day-Forecast";
   const slateMode = getHomepageSlateMode(games.length);
   const placeOf = (game: any): HomepageGameGroup =>
-    game.slatePlace ?? getHomepageGameGroup(game.gameState);
+    game.slatePlace ?? getHomepagePlace(game);
   const gameGroups: Array<{
     key: HomepageGameGroup;
     label: string;
@@ -1195,7 +1196,7 @@ export default function HomepageGamesSection({
             ) : (
               <span data-live={liveGames > 0 || undefined}>
                 <strong>
-                  {liveGames > 0 ? liveGames : liveGames + finalGames}
+                  {liveGames > 0 ? liveGames : startedLive + finalGames}
                 </strong>
                 {liveGames > 0 ? "Live" : "Games started"}
               </span>

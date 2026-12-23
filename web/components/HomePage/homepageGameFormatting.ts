@@ -21,7 +21,8 @@ export const getDisplayGameState = (gameState: string) => {
 };
 
 const SCHEDULE_NOTES: Record<string, string> = {
-  PPD: "Postponed", POSTPONED: "Postponed", SUSP: "Suspended", SUSPENDED: "Suspended"
+  PPD: "Postponed", POSTPONED: "Postponed", SUSP: "Suspended", SUSPENDED: "Suspended",
+  CNCL: "Canceled", CANCELED: "Canceled", CANCELLED: "Canceled"
 };
 /** What the schedule says has stopped a game, if anything; its game state alone would read as live or scheduled. */
 export const getScheduleNote = (game: any): string | null =>

@@ -1354,4 +1354,18 @@ describe("HomepageGamesSection", () => {
     const time = container.querySelector('a[href="/game/2"][class*="mobileGameLink"] [class*="mobileGameTime"]');
     expect(time?.textContent).toBe(count === 4 ? "2nd 08:15" : "Suspended");
   });
+
+  it("counts neither suspended, postponed nor canceled games as live or still to play", () => {
+    const states = [["LIVE", "OK"], ["LIVE", "SUSP"], ["FUT", "PPD"], ["FUT", "CNCL"], ["FUT", "OK"], ["OFF", "OK"]];
+    const slate = (rows: string[][]) => makeGames(rows.length, rows.map(([state]) => state)).map((game, index) => ({ ...game, gameScheduleState: rows[index][1] }));
+    const section = (rows: string[][]) => <HomepageGamesSection currentDate="2026-10-10" games={slate(rows)} gamesHeaderText="Today's" onChangeDate={vi.fn()} loading={false} error={null} lastUpdatedAt={new Date().toISOString()} />;
+    const { container, rerender } = render(section(states));
+    expect(container.textContent).toContain("1 of 6 games live now; 1 upcoming.");
+    expect(container.querySelector('[data-game-group="live"] a[href="/game/2"]')).toBeNull();
+    expect(container.querySelector('[data-game-group="scheduled"] a[href="/game/2"]')?.textContent).toContain("Suspended");
+    // With nothing live, a suspended game still counts as started.
+    rerender(section(states.slice(1)));
+    expect(container.textContent).not.toMatch(/live now/i);
+    expect(container.textContent).toContain("2Games started");
+  });
 });

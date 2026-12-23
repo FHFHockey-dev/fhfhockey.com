@@ -129,6 +129,17 @@ describe("useHomepageGames live refresh", () => {
     expect(result.current).toMatchObject({ notUpdated: false, error: null });
   });
 
+  it("keeps an earlier slate failure on screen when a later check on finished games fails too", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => { calls.push(url); return { ok: false, status: 502, json: async () => ({}) }; }));
+    const ended = game({ gameState: "FINAL", endedAt: NOW.getTime() });
+    const { result } = renderHook(() => useHomepageGames({ initialGames: [ended], nextGameDate: today }));
+    await pass(0);
+    expect(result.current.notUpdated).toBe(true);
+    await pass(3 * MIN);
+    expect(live()).toHaveLength(1);
+    expect(result.current.notUpdated).toBe(true);
+  });
+
   it("asks nothing in a hidden tab after the last end, once on return that night, and never days later", async () => {
     await mount();
     scores = answer(row(3, { gameState: "FINAL" }));
