@@ -89,6 +89,7 @@ vi.mock("components/DraftDashboard/FantraxLeagueSettingsPanel", () => ({ default
 vi.mock("components/integrations/EspnLeagueSettingsPanel", () => ({ default: () => null }));
 
 import DraftDashboard from "../../../components/DraftDashboard/DraftDashboard";
+import { fantraxAccountRequest } from "hooks/useFantraxConnections";
 
 vi.mock("hooks/useFantraxConnections", () => ({ fantraxAccountRequest: vi.fn(async () => ({ players: external.fantraxPlayers, hasLeagueEligibility: true })) }));
 vi.mock("hooks/useFantraxDraftSync", () => ({ useFantraxDraftSync: () => ({ eligible: false, enabled: false, draftState: null }) }));
@@ -1176,6 +1177,20 @@ it.each([
   const tiers = external.tierPositions.find(row => row.position === position);
   expect(tiers?.bands.flatMap(band => band.players)).toMatchObject([{ id: "2", adp }]);
   expect(external.tierAdpSource).toBe(adpSource === "fantrax" ? "Fantrax" : "Yahoo");
+});
+
+it("asks for Fantrax player data only for the account the page is showing", async () => {
+  external.proEnabled = true;
+  external.providerSyncEnabled = true;
+  external.user = { id: "provider-fixture" };
+  vi.mocked(fantraxAccountRequest).mockClear();
+  sessionStorage.setItem("draft.snapshot.v2", JSON.stringify({
+    ...snapshot(), draftSettings: { ...settings, adpSource: "fantrax" },
+    fantraxLeagueOverride: { provider: "fantrax", namespace: "fantrax:league", connectedAccountId: "account", externalLeagueId: "league", externalTeamId: null, settingsHash: "hash" },
+  }));
+  render(<DraftDashboard />);
+  await waitFor(() => expect(vi.mocked(fantraxAccountRequest).mock.calls.map(([path]) => path.split("?")[0]).sort()).toEqual(expect.arrayContaining(["/api/v1/account/fantrax/player-data", "/api/v1/draft-pro/fantrax-player-data"])));
+  expect(vi.mocked(fantraxAccountRequest).mock.calls.every(([, , account]) => account === "provider-fixture")).toBe(true);
 });
 
 

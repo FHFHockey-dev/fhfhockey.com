@@ -13,7 +13,6 @@ import {
 import type { Database } from "lib/supabase/database-generated.types";
 import type { UserLeagueSettings } from "lib/user-settings/defaults";
 import { mapUserSettingsRowToLeagueSettings } from "lib/user-settings/mappers";
-import { requireAccountSession } from "lib/user-settings/requireAccountSession";
 
 import FantraxImportPanel, {
   type ManualImportPanelConfig,
@@ -117,12 +116,8 @@ export default function EspnImportPanel({
   accountId: string;
   onSettingsApplied?: (settings: UserLeagueSettings) => void;
 }) {
-  async function accountRequest<T>(path: string, init: RequestInit) {
-    const session = await requireAccountSession(accountId);
-    return espnAccountRequest<T>(path, {
-      ...init,
-      headers: { Authorization: `Bearer ${session.access_token}` },
-    });
+  function accountRequest<T>(path: string, init: RequestInit) {
+    return espnAccountRequest<T>(path, init, accountId);
   }
   const { data, isLoading, error, reload } = useEspnConnections(true, accountId);
   const [workflow, setWorkflow] = useState<Workflow>("link");

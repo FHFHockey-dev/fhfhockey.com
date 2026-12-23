@@ -140,6 +140,10 @@ describe.each<[string, () => any]>([["ESPN connections", useEspnLinks], ["Fantra
     const view = await open(hook); auth.session = sessionOf("two"); await hear("SIGNED_IN"); expect(shown(view)).toContain("Linked two"); expect(shown(view)).not.toContain("Linked one");
     auth.session = null; await hear("SIGNED_OUT"); expect(view.result.current.data).toMatchObject({ apiEnabled: false, accounts: [] });
   });
+  it("is not left loading by a sign-out during a load", async () => {
+    const view = await open(hook), release = holdBack("connections"); act(() => { void view.result.current.reload(); }); await settle(); expect(view.result.current.isLoading).toBe(true);
+    auth.session = null; await hear("SIGNED_OUT"); expect(view.result.current.isLoading).toBe(false); await release(); expect(view.result.current).toMatchObject({ isLoading: false, data: { accounts: [] } });
+  });
   it("drops an answer that comes after the page has moved on", async () => {
     const view = await open(hook), release = holdBack("connections"); act(() => { void view.result.current.reload(); }); await settle();
     hold = () => undefined; auth.session = sessionOf("two"); await hear("SIGNED_IN"); await release(); expect(shown(view)).toContain("Linked two"); expect(shown(view)).not.toContain("Linked one");

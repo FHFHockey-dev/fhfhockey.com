@@ -517,6 +517,8 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
     source === "tab" ? unsavedRef.current ?? tabStore.getItem(DRAFT_SNAPSHOT_KEY) : deviceStore.getItem(DRAFT_DEVICE_KEY), [tabStore, deviceStore]);
   const [mockOpen, setMockOpen] = useState(false);
   const { user, isLoading: authLoading } = useAuth();
+  /** The account this page is showing. Its own requests are made for it or not at all. */
+  const pageAccountId = user?.id ?? "";
   const draftRanking = useDraftRanking(user?.id || null);
   const providerSync = useProviderSyncAccess();
   const canProviderSync = providerSync.status === "ready" && Boolean(providerSync.access?.eligible);
@@ -923,11 +925,13 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
     let active = true;
     void fantraxAccountRequest<{ players: FantraxDisplayPlayer[]; eligibilityLoaded: boolean }>(
       `/api/v1/account/fantrax/player-data?externalLeagueId=${encodeURIComponent(selectedFantraxLeagueId)}`,
+      {},
+      pageAccountId,
     )
       .then((result) => { if (active) { setFantraxDisplayPlayers(result.players); setFantraxDisplayLeagueId(selectedFantraxLeagueId); setFantraxEligibilityLoaded(result.eligibilityLoaded); setFantraxDisplayError(null); } })
       .catch(() => { if (active) setFantraxDisplayError("Fantrax player details are unavailable. Draft picks can still sync; ADP is hidden until Fantrax responds."); });
     return () => { active = false; };
-  }, [fantraxDisplayAuthenticated, selectedFantraxLeagueId]);
+  }, [pageAccountId, fantraxDisplayAuthenticated, selectedFantraxLeagueId]);
   const [espnLeagueOverride, setEspnLeagueOverride] =
     useState<EspnLeagueSelection | null>(null);
 
@@ -2025,11 +2029,11 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
     const query = positionSource === "fantrax"
       ? `?includeLeaguePositions=1${fantraxLeagueOverride?.externalLeagueId ? `&leagueId=${encodeURIComponent(fantraxLeagueOverride.externalLeagueId)}` : ""}`
       : "";
-    void fantraxAccountRequest<{ players: FantraxPlayerRow[]; hasLeagueEligibility: boolean }>(`/api/v1/draft-pro/fantrax-player-data${query}`)
+    void fantraxAccountRequest<{ players: FantraxPlayerRow[]; hasLeagueEligibility: boolean }>(`/api/v1/draft-pro/fantrax-player-data${query}`, {}, pageAccountId)
       .then((result) => { if (active) { setFantraxPlayerData({ ...result, key: fantraxRequestKey }); setFantraxPlayerError(null); } })
       .catch(() => { if (active) setFantraxPlayerError({ key: fantraxRequestKey, message: "Fantrax player data is unavailable; Yahoo data is shown." }); });
     return () => { active = false; };
-  }, [canProviderSync, needsFantraxPlayerData, fantraxPlayerData, fantraxRequestKey, positionSource, fantraxLeagueOverride?.externalLeagueId]);
+  }, [pageAccountId, canProviderSync, needsFantraxPlayerData, fantraxPlayerData, fantraxRequestKey, positionSource, fantraxLeagueOverride?.externalLeagueId]);
   const currentFantraxPlayerData = fantraxPlayerData?.key === fantraxRequestKey ? fantraxPlayerData : null;
   const fantraxPlayerDataLoaded = Boolean(currentFantraxPlayerData);
   const fantraxLeagueEligibilityAvailable = Boolean(currentFantraxPlayerData?.hasLeagueEligibility);

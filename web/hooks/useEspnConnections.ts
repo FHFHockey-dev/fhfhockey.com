@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "contexts/AuthProviderContext";
-import supabase from "lib/supabase/client";
 import { requireAccountSession } from "lib/user-settings/requireAccountSession";
 import type { EspnConnectionsResponse } from "lib/integrations/espn/contracts";
 
@@ -16,12 +15,10 @@ const EMPTY_CONNECTIONS: EspnConnectionsResponse = {
 /** `accountId` is the account the page is showing: the request is made for it or not at all. */
 export async function espnAccountRequest<T>(
   path: string,
-  init: RequestInit = {},
-  accountId?: string,
+  init: RequestInit,
+  accountId: string,
 ): Promise<T> {
-  const session = accountId === undefined
-    ? (await supabase.auth.getSession()).data.session
-    : await requireAccountSession(accountId);
+  const session = await requireAccountSession(accountId);
   if (!session?.access_token) {
     throw new Error("Your session expired. Sign in again to use ESPN Fantasy.");
   }
@@ -56,6 +53,7 @@ export function useEspnConnections(requested = true, pageAccountId?: string) {
     setStateAccountId(accountId);
     if (stateAccountId !== undefined) {
       setData(EMPTY_CONNECTIONS);
+      setIsLoading(false);
       setError(null);
     }
   }

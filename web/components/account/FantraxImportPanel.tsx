@@ -547,12 +547,8 @@ function FantraxSettingsPanel({
     setFeedback({ tone: "error", message: providerSyncAccessMessage(syncAccess.status, syncAccess.access) });
     return false;
   };
-  async function accountRequest<T>(path: string, init: RequestInit) {
-    const session = await requireAccountSession(accountId);
-    return fantraxAccountRequest<T>(path, {
-      ...init,
-      headers: { Authorization: `Bearer ${session.access_token}` },
-    });
+  function accountRequest<T>(path: string, init: RequestInit) {
+    return fantraxAccountRequest<T>(path, init, accountId);
   }
   const { data, isLoading, error, reload } = useFantraxConnections(true, accountId);
   const [secretId, setSecretId] = useState("");
