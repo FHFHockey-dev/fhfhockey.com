@@ -137,7 +137,7 @@ async function expectReadableTable(page: Page) {
   expect(view).toEqual({ headingMoved: 0, nameInView: true, lastColumnClear: true, pageScroll: 0 });
 }
 
-for (const width of [320, 390, 768, 834, 1024, 1180, 1279]) {
+for (const width of [320, 390, 768, 834, 1024, 1180, 1280, 1366, 1440, 1600, 1920, 2560]) {
   test(`goalie variance tables are readable at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await openPage(page);
@@ -184,7 +184,7 @@ async function coveredHeadings(page: Page) {
   return covered;
 }
 
-for (const width of [320, 390, 768, 1024, 1279]) {
+for (const width of [320, 390, 768, 1024, 1280, 1440, 1920]) {
   test(`goalie variance headings stay in view by keyboard at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await openPage(page);
@@ -244,6 +244,32 @@ test("a half-covered heading sorts with the mouse and the table stays put", asyn
   await expect(heading).toHaveAttribute("aria-sort");
   expect(await page.locator("[data-scroll-box]").evaluate((box) => box.scrollLeft)).toBe(at.scrolled);
 });
+
+for (const width of [1280, 1366, 1440, 1600, 1920, 2560]) {
+  test(`goalie variance tables that fit do not scroll at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openPage(page);
+    const sidewaysRoom = async () => {
+      const table = page.locator("table").first();
+      await expect(table.locator("tbody tr").nth(20)).toBeAttached();
+      return table.evaluate((element) => element.parentElement!.scrollWidth - element.parentElement!.clientWidth);
+    };
+    // Overview is about 2,000px wide: it scrolls until the screen has room for it.
+    const overview = await sidewaysRoom();
+    if (width < 2560) expect(overview).toBeGreaterThan(0);
+    else expect(overview).toBe(0);
+    await page.getByRole("tab", { name: "Metrics" }).click();
+    expect(await sidewaysRoom()).toBe(0);
+    await page.getByRole("button", { name: "Advanced Analytics" }).click();
+    await expect(page.getByRole("heading", { name: "Advanced Goalie Metrics" })).toBeVisible();
+    expect(await sidewaysRoom()).toBe(0);
+    await page.getByRole("button", { name: "Standard", exact: true }).click();
+    await page.getByRole("button", { name: "Single Week" }).click();
+    await page.getByRole("tab", { name: "Metrics" }).click();
+    await expect(page.getByRole("heading", { name: /Weekly Goalie Metrics/ })).toBeVisible();
+    expect(await sidewaysRoom()).toBe(0);
+  });
+}
 
 test("the Single Week row is as tall as its control on desktop", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

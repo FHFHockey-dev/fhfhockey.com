@@ -923,47 +923,45 @@
   }
 }
 
-// Phones and tablets: columns keep their natural width, the table scrolls sideways in its own box, and names stay in view.
-@media (max-width: 1279px) {
-  .phoneTableScroll,
-  .tableScrollContainer {
-    scroll-padding-left: 9.5rem; // a heading reached by keyboard stops beside the names, not behind them
+// Every width: columns keep their natural width, a table too wide for its box scrolls sideways in it, and names stay in view.
+.phoneTableScroll,
+.tableScrollContainer {
+  scroll-padding-left: 9.5rem; // a heading reached by keyboard stops beside the names, not behind them
+}
+
+.phoneTableScroll {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.dataTable {
+  table-layout: auto;
+  width: max-content;
+  min-width: 100%;
+
+  th {
+    width: auto !important; // the leaderboard sets percentage widths inline
   }
 
-  .phoneTableScroll {
-    min-width: 0;
-    overflow-x: auto;
+  th:first-child:not(.nameColumn) {
+    position: static;
   }
 
-  .dataTable {
-    table-layout: auto;
-    width: max-content;
-    min-width: 100%;
+  .nameColumn {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: 7rem;
+    max-width: 9.5rem;
+    text-align: left;
+  }
 
-    th {
-      width: auto !important; // the leaderboard sets percentage widths inline
-    }
+  thead .nameColumn {
+    z-index: 3;
+  }
 
-    th:first-child:not(.nameColumn) {
-      position: static;
-    }
-
-    .nameColumn {
-      position: sticky;
-      left: 0;
-      z-index: 1;
-      min-width: 7rem;
-      max-width: 9.5rem;
-      text-align: left;
-    }
-
-    thead .nameColumn {
-      z-index: 3;
-    }
-
-    tbody tr:hover .nameColumn {
-      background-color: v.$background-dark; // the row's hover tint is see-through
-    }
+  tbody tr:hover .nameColumn {
+    background-color: v.$background-dark; // the row's hover tint is see-through
   }
 }
 
