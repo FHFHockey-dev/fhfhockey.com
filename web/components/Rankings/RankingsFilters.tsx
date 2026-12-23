@@ -460,7 +460,7 @@ export default function RankingsFilters({
       {value.entity === "skaters" && value.window !== "season" ? (
         // Decision 103: last-N defaults to this season with the actual number
         // of games; the cross-season window is an explicit, labelled choice.
-        <label className={`${styles.filterControl} ${styles.filterWindow}`}>
+        <label className={`${styles.filterControl} ${styles.filterWindowScope}`}>
           <span>Games from</span>
           <div className={styles.controlField}>
             <ToolbarIcon name="calendar" />
