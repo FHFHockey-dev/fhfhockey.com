@@ -82,7 +82,7 @@ function reasonFor(plan: CandidatePlan, categories: boolean, drops: number, goal
 }
 
 export default function CandidateCard({ player, rank, plan, comparison, diagnostic, evaluationState = "completed", snapshot, categories, excluded,
-  select, add, selectPlan, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false, pointsWithout = null, emphasis = "points", goal = emphasis, weekPlan, focus = null,
+  select, add, selectPlan, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false, pointsWithout = null, emphasis = "points", goal = emphasis, weekPlan, focus = null, holdUnknown = false,
   nameOf = id => (players ?? snapshot?.players)?.find(row => row.id === id)?.name ?? id }: {
   player: PlanningPlayer; rank: number | null; calendar?: CanonicalSchedule; upcomingGames?: number | null; plan?: CandidatePlan; comparison?: CandidateComparison;
   snapshot: PlanningSnapshot | null; categories: boolean; excluded: boolean;
@@ -100,6 +100,8 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   weekPlan?: PlanStep[];
   /** The category this list is ranked for (TJ #344): the card leads with its change and says what it costs. */
   focus?: Pick<ScoringCategory, "key" | "direction" | "numerator" | "denominator"> | null;
+  /** A goalie in the no-move lineup has an unknown start chance: his games still move a pooled SV% or GAA. */
+  holdUnknown?: boolean;
   /** Player pool used to describe dropped players; falls back to the snapshot. */
   players?: PlanningPlayer[];
   /** His week when the provider lists him Out: shown greyed, never counted. */
@@ -136,9 +138,9 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   const focusLabel = focus && categoryLabel(focus.key);
   // The manager chose this category: a known improvement in it may be used, even with fewer starts or no opponent total.
   // While a goalie's start chance is unknown it isn't a sure gain, but the manager can still choose it (TJ #434).
-  const focusUncertain = !!plan && !!focus && focusRow?.delta != null && categoryUncertain(plan, focus);
+  const focusUncertain = !!plan && !!focus && categoryUncertain(plan, focus, holdUnknown);
   const focusBetter = !!focus && focusRow?.delta != null && focusRow.delta * (focus.direction === "higher" ? 1 : -1) > 1e-9, focusGain = focusBetter && !focusUncertain;
-  const focusReason = !plan || !focus ? null : focusRow?.delta == null ? `Change for ${focusLabel} isn't known yet`
+  const focusReason = !plan || !focus ? null : focusRow?.delta == null ? focusUncertain ? `Uncertain: the change for ${focusLabel} isn't known, because a goalie's start chance isn't.` : `Change for ${focusLabel} isn't known yet`
     : `${focusUncertain ? "Uncertain: " : focusGain ? "" : "No gain: "}${categoryFormatter(focusRow, short).delta(focusRow.delta)} for ${focusLabel}${focusUncertain ? `, but ${focusBetter ? UNKNOWN_START : "a goalie's start chance isn't known"}` : ""}${plan.netAGP === null ? "; change in starts unknown"
       : plan.starts ? `. Starts: ${startsParts(plan.starts) || "no change"}` : plan.netAGP < 0 ? `. Costs you ${number1(-plan.netAGP)} start${plan.netAGP === -1 ? "" : "s"}` : plan.netAGP > 0 ? `, and adds ${number1(plan.netAGP)} start${plan.netAGP === 1 ? "" : "s"}` : ", same number of starts"}${plan.uncountedPlayerIds?.length && plan.netAGP !== null ? " (partial)" : ""}`;
   const inWeekPlan = plan && weekPlan?.length ? weekPlan.some(step => step.type === "add" && step.playerId === player.id) : null;

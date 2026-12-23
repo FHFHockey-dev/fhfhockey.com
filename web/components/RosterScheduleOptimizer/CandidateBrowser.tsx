@@ -5,7 +5,7 @@ import { useCandidateMetrics } from "hooks/useCandidateMetrics";
 import { normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
 import { candidateAlternativeForSort, candidatePlanForSort, levelPointsOrder, type CandidateComparison, type CandidateDiagnostic, type CandidatePlan } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
 import { byProvenStarts, signedStarts } from "lib/rosterScheduleOptimizer/startCounts";
-import { rankForCategory } from "lib/rosterScheduleOptimizer/categoryGuidance";
+import { categoryUncertain, rankForCategory } from "lib/rosterScheduleOptimizer/categoryGuidance";
 import { categoryLabel } from "lib/rosterScheduleOptimizer/categoryFormat";
 import { unprojectedNames } from "lib/rosterScheduleOptimizer/missingValues";
 import { againstHold, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
@@ -32,7 +32,9 @@ type Candidate = { player: PlanningPlayer; activeGames: number | null; points: n
   /** Place among swaps that improve the chosen category; null when his best one doesn't, or its change is unknown (TJ #344). */
   focusRank?: number | null;
   /** Its change in that category turns on an unknown goalie start chance: listed, never ranked as a gain. */
-  focusUncertain?: boolean };
+  focusUncertain?: boolean;
+  /** That category's change isn't known at all. */
+  focusUnknown?: boolean };
 type Props = {
   /** Category leagues (TJ #344): the category the manager is working on, who to compare first for it, and what was compared. */
   categoryFocus?: Pick<ScoringCategory, "key" | "direction"> | null;
@@ -171,7 +173,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const focusLabel = focus && categoryLabel(focus.key);
   const actionsExpired = planningExpired || expired;
   const expiredReasonId = expired && !planningExpired ? "rso-candidate-evidence-expired" : selectPlanReasonId;
-  const goalieBoost = metrics?.goalieBoost === true;
+  const goalieBoost = metrics?.goalieBoost === true, holdUnknown = Boolean(metrics?.baseline?.starts?.unknown.length);
   // Net Pts is a known-part total when the no-move lineup itself can't be priced in full (decision 132.1; TJ 2026-11-23).
   const pointsPartial = !categories && metrics?.baseline != null && (metrics.baseline.projectedPoints === null || metrics.baseline.unprojectedStats?.length > 0);
   const pointsWithout = metrics?.baseline?.unprojectedStats?.length ? unprojectedNames(metrics.baseline.unprojectedStats, snapshot?.rules.scoring.weights ?? {}) : null;
@@ -201,9 +203,9 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   }, [changesAt]);
   const candidates = useMemo(() => {
     const diagnostics = new Map(metrics?.diagnostics?.map(row => [row.playerId, row]));
-    const focused = focus ? rankForCategory(metrics?.candidates ?? [], focus) : null;
+    const focused = focus ? rankForCategory(metrics?.candidates ?? [], focus, holdUnknown) : null;
     const focusPlans = new Map(focused && [...focused.ranked, ...focused.uncertain, ...focused.noGain, ...focused.unknown].map(row => [row.playerId, row]));
-    const focusUnsure = new Set(focused?.uncertain.map(row => row.playerId));
+    const focusUnsure = new Set(focused?.uncertain.map(row => row.playerId)), focusUnknown = new Set(focused?.unknown.map(row => row.playerId));
     const focusOrder = new Map(focused?.ranked.map((row, index) => [row.playerId, index]));
     return [...new Map(players.map(player => [player.id, player])).values()]
       .filter(player => !rosterIds.has(player.id) && player.availability !== "rostered")
@@ -223,9 +225,9 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
         const statesKnown = teamGames.every(game => typeof game.gameState === "string" && game.gameState.trim().length > 0);
         const upcomingGames = calendar?.complete && clocksKnown && statesKnown && teamKnown && Number.isFinite(discoveryAsOf)
           ? teamGames.filter(game => Date.parse(game.startTimeUTC ?? "") > discoveryAsOf && !["LIVE", "CRIT", "OFF", "FINAL", "CNCL", "POST"].includes(game.gameState ?? "")).length : null;
-        return { player, projection: projections?.get(player.id), eligibilityKnown, availabilityKnown, comparison, plan, alternative, diagnostic: diagnostics.get(player.id), upcomingGames, activeGames: plan?.netAGP ?? null, points: plan?.netPoints ?? null, activePoints: plan?.netPoints ?? null, losing, ...(focused ? { focusUncertain: focusUnsure.has(player.id), focusRank: focusOrder.get(player.id) ?? null } : {}) };
+        return { player, projection: projections?.get(player.id), eligibilityKnown, availabilityKnown, comparison, plan, alternative, diagnostic: diagnostics.get(player.id), upcomingGames, activeGames: plan?.netAGP ?? null, points: plan?.netPoints ?? null, activePoints: plan?.netPoints ?? null, losing, ...(focused ? { focusUncertain: focusUnsure.has(player.id), focusUnknown: focusUnknown.has(player.id), focusRank: focusOrder.get(player.id) ?? null } : {}) };
       });
-  }, [players, rosterIds, projections, metrics, sort, goal, categories, focus, calendar, discoveryAsOf]);
+  }, [players, rosterIds, projections, metrics, sort, goal, categories, focus, holdUnknown, calendar, discoveryAsOf]);
   const teams = [...new Set(candidates.map(row => row.player.teamAbbreviation).filter((value): value is string => Boolean(value)))].sort();
   const positions = [...new Set(candidates.flatMap(row => normalizeEligibility(row.player.eligiblePositions).positions))].sort();
   const filtered = candidates.filter(({ player }) => (!team || player.teamAbbreviation === team)
@@ -247,7 +249,9 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const holdUntilKnown = !focus && !weekPlan?.length && verdicts.some(({ plan, verdict }) => verdict === "unknown" && plan.starts?.range && plan.starts.range[0] <= 1e-9) && !verdicts.some(({ verdict }) => verdict === "better");
   // The same for the manager's category, judged on every compared swap, filtered out of view or not.
   const playable = candidates.filter(item => !providerListsOut(item.player));
-  const focusHold = !!focus && playable.some(item => item.focusUncertain) && !playable.some(item => item.focusRank != null);
+  const noSureGain = !!focus && !playable.some(item => item.focusRank != null), unknownChanges = playable.filter(item => item.focusUnknown).length;
+  // FORGE leaves a goalie's line blank while his chance is unknown, so his swap has no figure at all; that is uncertain too.
+  const focusHold = noSureGain && playable.some(item => item.plan && categoryUncertain(item.plan, focus!, holdUnknown));
   const inputsToVerify = filtered.filter(row => !knownInputs(row)).length;
   // Plain-language reasons, shown once in the collapsed panel footer.
   const unrankedReasons: string[] = [];
@@ -292,7 +296,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
     select={select} add={player => { if (!isExpired()) add(player); }}
     selectPlan={selectPlan && (steps => { if (!isExpired()) selectPlan(steps); })}
     canSelectPlan={canSelectPlan && !actionsExpired} selectPlanReasonId={expiredReasonId} actionsExpired={actionsExpired || readOnly} manual={manual && !readOnly} markAvailable={markAvailable} compare={compare}
-    projection={projection} injuredWeek={injuredWeekOf?.(player.id)} pointsPartial={pointsPartial} pointsWithout={pointsWithout} emphasis={sort === "schedule" ? "games" : "points"} goal={goal} weekPlan={weekPlan} focus={focus} />
+    projection={projection} injuredWeek={injuredWeekOf?.(player.id)} pointsPartial={pointsPartial} pointsWithout={pointsWithout} emphasis={sort === "schedule" ? "games" : "points"} goal={goal} weekPlan={weekPlan} focus={focus} holdUnknown={holdUnknown} />
     {alternative && plan && (alternativeShown(plan, alternative, categories) && !alternativeLoses(alternative) ? alternativeLine(player.name, alternative)
       : <details className={cardStyles.otherDrop}><summary>Other drop</summary>{alternativeLine(player.name, alternative)}</details>)}</Fragment>;
   // A goalie minimum at risk lists goalie options that add expected starts first.
@@ -363,6 +367,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
       {addCutoff && <p className={styles.limitation} role="note">{addCutoff.text}</p>}
       {expired && !planningExpired && <p id="rso-candidate-evidence-expired" className={`${styles.limitation} ${styles.expiredBanner}`} role="status">Out of date. Reload the page before using a swap.</p>}
       {focus && <p className={styles.limitation}>{!loading && focusHold ? `Hold is still the best choice for ${focusLabel}. Some goalies' chances of starting aren't known yet, so no swap we compared is a sure gain.`
+        : !loading && noSureGain && unknownChanges > 0 ? `The change in ${focusLabel} isn't known for ${unknownChanges} player${unknownChanges === 1 ? "" : "s"} we compared${playable.some(item => item.plan && !item.focusUnknown) ? ", and no other swap improves it" : ""}.`
         : !loading && compared.length > 0 && !filtered.some(row => row.focusRank != null) ? `No swap we compared improves ${focusLabel}.`
         : `Ranked for ${focusLabel} only, compared with making no moves. A swap can cost you starts or other categories.`}</p>}
       {categories && !focus && <p className={styles.limitation}>Ranked by more starts. Each card shows the category gains and losses for the whole swap.</p>}

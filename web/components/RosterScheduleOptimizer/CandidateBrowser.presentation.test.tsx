@@ -634,3 +634,18 @@ it("doesn't re-render the page forever with unknown goalie chances, while a prot
   expect(seen).toHaveBeenCalledTimes(2);
   expect(renders).toBeLessThan(10);
 });
+it("doesn't say no swap helps when the change isn't known (blank goalie lines, or a missing skater projection)", () => {
+  const { rebuild, props } = goalieLeague([["maybe", 60, true], ["worse", -5, false]]);
+  const blank = (rows: CandidateComparison[], starts: boolean) => rows.map(row => row.playerId !== "maybe" ? row : { ...row, plans: row.plans.map(plan => ({ ...plan, ...(starts ? {} : { starts: undefined }),
+    categoryBreakdown: plan.categoryBreakdown!.map(item => ({ ...item, after: null, delta: null, coverage: "incomplete" as const })) })) });
+  fixture.candidates = blank(rebuild(), true);
+  render(<CandidateBrowser {...props} />);
+  expect(screen.getByText(/^Hold is still the best choice for SV\./)).toBeTruthy();
+  expect(screen.queryByText(/^No swap we compared improves/)).toBeNull();
+  expect(screen.getByText(/^Uncertain: the change for SV isn't known, because a goalie's start chance isn't\./)).toBeTruthy();
+  cleanup();
+  fixture.candidates = blank(rebuild(), false);
+  render(<CandidateBrowser {...props} />);
+  expect(screen.getByText("The change in SV isn't known for 1 player we compared, and no other swap improves it.")).toBeTruthy();
+  expect(screen.queryByText(/^No swap we compared improves/)).toBeNull();
+});

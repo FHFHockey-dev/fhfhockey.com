@@ -79,7 +79,7 @@ describe("category states", () => {
   });
   it("concedes only when the best case, every start plus the best add, still falls short", () => {
     const members = [...own, { id: "shooter", line: skater(8) }];
-    expect(only(league([SOG], { members, opponent: against({ SHOTS_ON_GOAL: 34 }) }))).toMatchObject({ state: "concede", reason: "best_case_short", decided: null });
+    expect(only(league([SOG], { members, opponent: against({ SHOTS_ON_GOAL: 35 }) }))).toMatchObject({ state: "concede", reason: "best_case_short", decided: null });
     // 9 + 24 = 33 is possible with no slot limits, but no checked swap gets there: not proven either way.
     expect(only(league([SOG], { members, opponent: against({ SHOTS_ON_GOAL: 32 }) }))).toMatchObject({ state: "unknown", reason: "behind_unproven", changing: 0 });
   });
@@ -130,7 +130,7 @@ describe("no opponent projection (Yahoo today)", () => {
   it.each([["no opponent", null, "opponent_missing", null], ["rest of week null", against({ SHOTS_ON_GOAL: 12 }, null), "opponent_remaining_missing", 12]] as const)("%s: no state is claimed, and manual focus still ranks", (_, opponent, reason, theirs) => {
     const { guides: [guide], candidates } = read(league([SOG], { members, realized: { SHOTS_ON_GOAL: 4 }, opponent }));
     expect(guide).toMatchObject({ state: "unknown", reason, own: 13, opponent: null, lead: null, ownBanked: 4, opponentBanked: theirs });
-    expect(rankForCategory(candidates, SOG).ranked[0]).toMatchObject({ playerId: "shooter", delta: 15 });
+    expect(rankForCategory(candidates, SOG, false).ranked[0]).toMatchObject({ playerId: "shooter", delta: 15 });
   });
 });
 
@@ -139,7 +139,7 @@ describe("specialist ranking", () => {
   const members = [...own, { id: "specialist", team: "NYI", line: skater(20, 0) }, { id: "regular", line: skater(3.5, 1) }];
   it("ranks a specialist who loses starts first in his category, with every trade-off kept", () => {
     const { candidates } = read(league([SOG, HITS], { members, opponent: null }));
-    const shots = rankForCategory(candidates, SOG), hits = rankForCategory(candidates, HITS);
+    const shots = rankForCategory(candidates, SOG, false), hits = rankForCategory(candidates, HITS, false);
     const best = shots.ranked[0];
     expect(best.playerId).toBe("specialist");
     expect(best.delta).toBeGreaterThan(shots.ranked.find(row => row.playerId === "regular")!.delta!);
@@ -151,12 +151,12 @@ describe("specialist ranking", () => {
     const data = league([SOG, HITS], { members: members.slice(0, 3), opponent: against({ SHOTS_ON_GOAL: 14 }) });
     const { guides, candidates } = read(data);
     expect(guides[0]).toMatchObject({ state: "chase", own: 9 });
-    const { plan, delta } = rankForCategory(candidates, SOG).ranked[0];
+    const { plan, delta } = rankForCategory(candidates, SOG, false).ranked[0];
     expect([plan.netAGP, 9 + delta!]).toEqual([-1, 23]);
   });
   it("puts a drop in a lower-is-better category first and a worse one out of the ranking", () => {
     const { candidates } = read(league([GAA], { members: [...own, { id: "stingy", team: "NYI", line: goalie(1) }, { id: "leaky", team: "BOS", line: goalie(5) }], opponent: null }));
-    const { ranked, noGain } = rankForCategory(candidates, GAA);
+    const { ranked, noGain } = rankForCategory(candidates, GAA, false);
     expect(ranked.map(row => row.playerId)).toEqual(["stingy"]);
     expect(ranked[0].delta).toBeLessThan(0);
     expect(noGain.map(row => row.playerId)).toContain("leaky");
@@ -164,7 +164,7 @@ describe("specialist ranking", () => {
   it("lists an unknown change last, never as zero", () => {
     const { candidates } = read(league([SOG], { members, opponent: null }));
     const blank = candidates.map(row => row.playerId !== "specialist" ? row : { ...row, plans: row.plans.map(plan => ({ ...plan, categoryBreakdown: null })), alternatives: [] });
-    const result = rankForCategory(blank, SOG);
+    const result = rankForCategory(blank, SOG, false);
     expect(result.unknown.map(row => [row.playerId, row.delta])).toEqual([["specialist", null]]);
     expect(result.ranked.map(row => row.playerId)).toEqual(["regular"]);
   });
@@ -179,7 +179,7 @@ describe("specialist ranking", () => {
     const compared = (requestedPlayerIds: string[]) => candidatePlanMetrics(data, defaultIntent(), { requestedPlayerIds }).candidates;
     expect(compared([]).map(row => row.playerId)).not.toContain("specialist");
     const hold = evaluatePlan(data, defaultIntent(), "agp", [], false);
-    expect(rankForCategory(compared(categoryShortlist(data, hold, "SHOTS_ON_GOAL")), SOG).ranked[0].playerId).toBe("specialist");
+    expect(rankForCategory(compared(categoryShortlist(data, hold, "SHOTS_ON_GOAL")), SOG, false).ranked[0].playerId).toBe("specialist");
   });
 });
 
@@ -210,8 +210,8 @@ describe("unknown goalie start chances (TJ #342, #434)", () => {
   const stingy: Member = { id: "stingy", team: "NYI", line: goalie(1, 100) };
   it("leaves the manager's goalie categories unknown and names the goalie; skater ones are untouched", () => {
     const data = unknownFor(league([SOG, SAVES, GAA], { opponent: against({ SHOTS_ON_GOAL: 2, SAVES_GOALIE: 20, GOALS_AGAINST_GOALIE: 9, GOALIE_MINUTES: 60 }) }), "keeper");
-    expect(read(data).guides.map(row => [row.state, row.reason, row.own, row.lead, row.missingPlayerId])).toEqual([["defend", "ahead", 9, 7, null],
-      ["unknown", "goalie_chance_unknown", null, null, "keeper"], ["unknown", "goalie_chance_unknown", null, null, "keeper"]]);
+    expect(read(data).guides.map(row => [row.state, row.reason, row.own, row.lead, row.unknownGoalieIds])).toEqual([["defend", "ahead", 9, 7, []],
+      ["unknown", "goalie_chance_unknown", null, null, ["keeper"]], ["unknown", "goalie_chance_unknown", null, null, ["keeper"]]]);
   });
   it("still says so with no opponent projection, and still settles a banked count that can't come back", () => {
     expect(only(unknownFor(league([SAVES], { opponent: against({ SAVES_GOALIE: 20 }, null) }), "keeper"))).toMatchObject({ reason: "goalie_chance_unknown", own: null });
@@ -227,14 +227,63 @@ describe("unknown goalie start chances (TJ #342, #434)", () => {
   });
   it("ranks sure gains only, then keeps the uncertain apart from no gain and unknown", () => {
     const members = [...own, stingy, { id: "steady", team: "BOS", line: goalie(1, 60) }];
-    const { candidates } = read(unknownFor(league([SAVES, SOG], { members, opponent: null }), "stingy")), result = rankForCategory(candidates, SAVES);
+    const { candidates } = read(unknownFor(league([SAVES, SOG], { members, opponent: null }), "stingy")), result = rankForCategory(candidates, SAVES, false);
     expect(result.ranked.map(row => row.playerId)).toEqual(["steady"]);
     expect(result.uncertain.map(row => [row.playerId, row.delta! > 0])).toEqual([["stingy", true]]);
     expect([...result.noGain, ...result.unknown]).toEqual([]);
   });
   it("ranks a skater swap as usual when the unknown goalie is on both sides", () => {
     const data = unknownFor(league([SOG, SAVES], { members: [...own, { id: "shooter", line: skater(8) }], opponent: null }), "keeper"), { candidates } = read(data);
-    expect(rankForCategory(candidates, SOG)).toMatchObject({ ranked: [{ playerId: "shooter", delta: 15 }], uncertain: [] });
-    expect(rankForCategory(candidates, SAVES)).toMatchObject({ ranked: [], uncertain: [], noGain: [{ playerId: "shooter", delta: 0 }] });
+    expect(rankForCategory(candidates, SOG, false)).toMatchObject({ ranked: [{ playerId: "shooter", delta: 15 }], uncertain: [] });
+    expect(rankForCategory(candidates, SAVES, false)).toMatchObject({ ranked: [], uncertain: [], noGain: [{ playerId: "shooter", delta: 0 }] });
   });
+  /** As FORGE's bridge sends it: no chance, and every stat blank. */
+  const blank = (data: PlanningSnapshot, ...ids: string[]) => { data.forecasts = data.forecasts.map(row => ids.includes(row.playerId) ? { ...row, startProbability: null, stats: Object.fromEntries(Object.keys(row.stats).map(key => [key, null])) } : row); return data; };
+  it("names every goalie whose chance is unknown when his line is blank, before calling it a missing projection", () => {
+    const pair = league([SAVES, GAA], { members: [...own, { id: "backup", team: "NYI", line: goalie(2), owned: true }], opponent: against({ SAVES_GOALIE: 20, GOALS_AGAINST_GOALIE: 9, GOALIE_MINUTES: 60 }) });
+    pair.rules.rosterSlots = { C: 1, G: 2 };
+    expect(read(blank(pair, "keeper", "backup")).guides.map(row => [row.state, row.reason, row.own, row.unknownGoalieIds])).toEqual(Array(2).fill(["unknown", "goalie_chance_unknown", null, ["backup", "keeper"]]));
+    expect(only(blank(league([SAVES], { opponent: against({ SAVES_GOALIE: 20 }, null) }), "keeper"))).toMatchObject({ reason: "goalie_chance_unknown" });
+    // The banked count alone still settles it.
+    expect(only(blank(league([SAVES], { realized: { SAVES_GOALIE: 40 }, opponent: against({ SAVES_GOALIE: 20 }) }), "keeper"))).toMatchObject({ state: "defend", decided: "won", reason: "already_settled" });
+  });
+  it("counts compared swaps whose change isn't known apart from no swaps at all", () => {
+    const guide = only(blank(league([SAVES], { members: [...own, stingy], opponent: against({ SAVES_GOALIE: 125 }) }), "stingy"));
+    expect(guide).toMatchObject({ state: "unknown", reason: "behind_unproven", checked: expect.any(Number) });
+    expect(guide.unclear).toBeGreaterThan(0);
+    expect(only(league([SOG], { opponent: against({ SHOTS_ON_GOAL: 32 }), adds: 0 })).unclear).toBe(0);
+  });
+  it("doesn't concede while an available goalie has a blank line or no line at all", () => {
+    const far = () => league([SAVES], { members: [...own, stingy], opponent: against({ SAVES_GOALIE: 400 }) });
+    expect(only(far()).state).toBe("concede");
+    expect(only(blank(far(), "stingy"))).toMatchObject({ state: "unknown", reason: "behind_unproven" });
+    const none = far(); none.forecasts = none.forecasts.filter(row => row.playerId !== "stingy");
+    expect(only(none)).toMatchObject({ state: "unknown", reason: "behind_unproven" });
+  });
+  it("never calls a ratio gain sure while an unknown goalie is in both lineups", () => {
+    // The keeper stops 39 of 40 over three games; one 27-of-30 goalie is swapped for an 8-of-9 one. If the keeper never starts, SV% falls.
+    const line = (saves: number, shots: number): StatLine => ({ GOALS_AGAINST_GOALIE: shots - saves, GOALIE_MINUTES: 60, SAVES_GOALIE: saves, SHOTS_AGAINST_GOALIE: shots });
+    const data = league([SV, SAVES], { members: [own[0], { id: "keeper", line: line(39, 40), owned: true }, { id: "busy", team: "NYI", line: line(27, 30), owned: true }, { id: "quiet", team: "NYI", line: line(8, 9) }], opponent: null });
+    data.rules.rosterSlots = { C: 1, G: 2 };
+    const plan = (delta: number, key: string) => ({ playerId: "quiet", complete: true, plans: [{ ...read(data).candidates[0].plans[0], starts: undefined, categoryBreakdown: [{ key, direction: "higher" as const, ratio: key === "SAVE_PERCENTAGE", multiplier: 1, before: 0.95, after: 0.95 + delta, delta, gain: null, sacrifice: null, components: null, opponent: null, coverage: "known" as const, reason: null }] }] });
+    const ratio = [plan(0.009, "SAVE_PERCENTAGE")], count = [plan(3, "SAVES_GOALIE")];
+    expect(rankForCategory(ratio, SV, false).ranked).toHaveLength(1);
+    expect(rankForCategory(ratio, SV, true)).toMatchObject({ ranked: [], uncertain: [{ playerId: "quiet" }] });
+    // In a count he adds the same to both sides, so he cancels.
+    expect(rankForCategory(count, SAVES, true).ranked).toHaveLength(1);
+  });
+});
+
+it("concedes only when the best case is more than one event short, as Close counts it", () => {
+  // Hits: the center projects one a game, three in all, and nobody can be added.
+  const best = (theirs: number) => only(league([HITS], { adds: 0, realized: { HITS: 1.2 }, members: [{ ...own[0], line: skater(3, 1) }, own[1]], opponent: against({ HITS: theirs }) }));
+  expect(best(5)).toMatchObject({ state: "close", reason: "one_event" });
+  // The lineup can't use the second center's three hits, so it is well behind, but the best case comes within one.
+  const crowded = (theirs: number) => {
+    const data = league([HITS], { adds: 0, realized: { HITS: 0.2 }, members: [...own, { id: "second", line: skater(3, 1), owned: true }], opponent: against({ HITS: theirs }) });
+    data.rules.rosterSlots = { C: 1, G: 1, BN: 1 };
+    return only(data);
+  };
+  expect(crowded(7)).toMatchObject({ state: "unknown", reason: "behind_unproven" });
+  expect(crowded(20)).toMatchObject({ state: "concede", reason: "best_case_short" });
 });

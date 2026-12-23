@@ -2,7 +2,7 @@ import { compareCandidatePlans, type CandidateComparison, type CandidatePlan } f
 import { forecastAllows } from "./planning";
 import type { GameForecast, PlanEvaluation, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
 import { providerListsOut } from "./retention";
-import { startChance, startCounts } from "./startCounts";
+import { netStarts, startChance, startCounts } from "./startCounts";
 
 /** Category guidance (TJ #344). It reads the planner's own category values and projections: no weights, no blended score
  * and no chance to win. "Close" is one whole event or one of the manager's own projected starts, never a chosen percentage. */
@@ -25,8 +25,12 @@ export type CategoryGuide = {
   lead: number | null;
   /** Checked legal swaps with a known total in this category, and how many catch up (when behind) or lose the lead (when ahead). */
   checked: number; changing: number;
-  /** A rostered player whose missing projection, or a goalie whose unknown start chance, leaves the total unknown. */
+  /** Compared legal swaps whose total here isn't known, or turns on an unknown goalie start chance. */
+  unclear: number;
+  /** A rostered player whose missing projection leaves the total unknown. */
   missingPlayerId: string | null;
+  /** Goalies in the no-move lineup whose unknown start chance leaves the total unknown. */
+  unknownGoalieIds: string[];
   /** For "one_start": whose start, added or removed, would change who leads. */
   swingPlayerId: string | null;
 };
@@ -47,8 +51,19 @@ const goalieCategory = (category: CategoryKeys) => keysOf(category).some(key =>
   /GOALIE/.test(key) || ["SAVES", "GOALSAGAINST", "SHOTSAGAINST", "WINS", "SHUTOUTS", "GAA", "GOALS_AGAINST_AVERAGE", "SV%", "SAVE_PERCENTAGE", "GAMES_STARTED"].includes(key));
 
 /** Whether a swap's change in this category turns on a goalie start chance nobody has given. It is then never a proven gain,
- * loss or catch-up (TJ #434). A goalie the swap leaves alone cancels, and skater categories don't depend on one. */
-export const categoryUncertain = (plan: Pick<CandidatePlan, "starts">, category: CategoryKeys) => goalieCategory(category) && Boolean(plan.starts?.unknownPlayerIds.length || plan.starts?.range);
+ * loss or catch-up (TJ #434). Skater categories don't depend on one. In a count, a goalie the swap leaves alone adds the same to
+ * both sides and cancels; in SV% or GAA his games still move the pooled ratio, so `holdUnknown` (one is in the no-move lineup) counts too. */
+export const categoryUncertain = (plan: Pick<CandidatePlan, "starts">, category: CategoryKeys, holdUnknown: boolean) => goalieCategory(category)
+  && (Boolean(plan.starts?.unknownPlayerIds.length || plan.starts?.range) || !!category.denominator && holdUnknown);
+const goalieIds = (evaluation: PlanEvaluation) => [...new Set(startCounts(evaluation).unknown.map(key => key.slice(0, key.lastIndexOf(":"))))].sort();
+/** Goalies in a lineup whose unknown start chance its total in this category turns on. */
+export const unknownGoaliesIn = (evaluation: PlanEvaluation, key: string) => goalieCategory({ key }) ? goalieIds(evaluation) : [];
+/** The goalies whose unknown start chance the difference between two lineups turns on in this category: the same rule by name. */
+export function unknownGoaliesBetween(plan: PlanEvaluation, baseline: PlanEvaluation, category: CategoryKeys): string[] {
+  if (!goalieCategory(category)) return [];
+  const net = netStarts(plan, baseline), all = [...new Set([...goalieIds(plan), ...goalieIds(baseline)])].sort();
+  return category.denominator || net.range ? all : net.unknownPlayerIds;
+}
 
 function forecastParts(category: ScoringCategory, forecast: GameForecast | null): Parts | null {
   if (!forecast || forecast.conditioning !== "unconditional") return null;
@@ -65,7 +80,7 @@ function banked(category: ScoringCategory, stats: StatLine | undefined): number 
 }
 
 type Pool = { rosterGames: Array<{ playerId: string; forecast: GameForecast | null; goalie: boolean }>;
-  available: Map<string, { goalie: boolean; forecasts: GameForecast[] }>; adds: number };
+  available: Map<string, { goalie: boolean; forecasts: Array<GameForecast | null> }>; adds: number };
 /** Every remaining game on the roster and every unowned player's, with slots, locks and timing ignored on purpose:
  * a best case that is too generous can prove a category lost, never the reverse. The page's display snapshot is already
  * admitted by the current read; approving it again outside that read would deny every projection. */
@@ -83,7 +98,8 @@ function remainingPool(snapshot: PlanningSnapshot): Pool {
       if (game.teamAbbreviation !== player.teamAbbreviation) continue;
       const forecast = forecasts.get(`${player.id}:${game.id}`) ?? null;
       if (owned.has(player.id)) rosterGames.push({ playerId: player.id, forecast, goalie: player.playerClass === "goalie" });
-      else if (forecast) available.set(player.id, { goalie: player.playerClass === "goalie", forecasts: [...available.get(player.id)?.forecasts ?? [], forecast] });
+      // A goalie with a game and no projection has an unknown chance, not none.
+      else if (forecast || player.playerClass === "goalie") available.set(player.id, { goalie: player.playerClass === "goalie", forecasts: [...available.get(player.id)?.forecasts ?? [], forecast] });
     }
   }
   // Unknown or unlimited adds stay unbounded, so they can only make "concede" harder to reach.
@@ -92,8 +108,8 @@ function remainingPool(snapshot: PlanningSnapshot): Pool {
     ? periods.reduce((sum, row) => sum + Math.max(0, Math.floor(row.remaining! / cost)), 0) : Infinity;
   return { rosterGames, available, adds };
 }
-/** Whether any choice of remaining starts could reach `target`. Null when a rostered player's projection is missing, or a useful
- * goalie's start chance is: he could start more than his projection counts. */
+/** Whether any choice of remaining starts could reach `target`, or come within the one event that would make it close. Null when a
+ * rostered player's projection is missing, or a useful goalie's start chance is: he could start more than his projection counts. */
 function bestCaseReaches(category: ScoringCategory, base: Parts, target: number, pool: Pool): boolean | null {
   const direction = sign(category), multiplier = category.multiplier ?? 1;
   // Reaching a ratio is linear in its parts: sum(n * multiplier - target * d) crosses zero.
@@ -115,7 +131,7 @@ function bestCaseReaches(category: ScoringCategory, base: Parts, target: number,
     return sum + (parts ? Math.max(0, worth(parts)) : 0);
   }, 0)).sort((a, b) => b - a);
   score += pickups.slice(0, pool.adds).reduce((sum, value) => sum + value, 0);
-  return score >= -EPSILON;
+  return score + Math.abs(multiplier) >= -EPSILON;
 }
 
 const planKey = (plan: CandidatePlan) => plan.steps.map(step => [step.type, step.playerId, step.dropPlayerId, step.effectiveAt].join(":")).join("|");
@@ -134,7 +150,7 @@ export function categoryGuidance(snapshot: PlanningSnapshot, hold: PlanEvaluatio
     const forecast = hold.forecastInputs?.find(item => item.playerId === row.playerId && item.gameId === row.gameId);
     return forecast ? [{ playerId: row.playerId, forecast, goalie: players.get(row.playerId)?.playerClass === "goalie" }] : [];
   });
-  const unknownGoalie = startCounts(hold).unknown.map(key => key.slice(0, key.lastIndexOf(":")))[0] ?? null;
+  const unknownGoalies = goalieIds(hold);
   const forfeits = hold.goalie.risk && snapshot.rules.goalieMinimum.penalty === "lose_goalie_categories";
   return snapshot.rules.scoring.categories.map(category => {
     const direction = sign(category), keys = keysOf(category), result = hold.categoryResults.find(row => row.key === category.key);
@@ -144,11 +160,11 @@ export function categoryGuidance(snapshot: PlanningSnapshot, hold: PlanEvaluatio
       return finite(past) && finite(rest) ? past + rest : null;
     };
     const target = opponent?.remaining ? result?.opponent ?? null : null;
-    const uncertain = goalieCategory(category) && unknownGoalie !== null;
+    const uncertain = goalieCategory(category) && unknownGoalies.length > 0;
     const guide = (state: CategoryState, reason: CategoryReason, extra: Partial<CategoryGuide> = {}): CategoryGuide => ({
       key: category.key, direction: category.direction, ratio: !!category.denominator, multiplier: category.multiplier ?? 1,
       state, reason, decided: null, own: uncertain ? null : own, opponent: target, ownBanked: banked(category, snapshot.realized), opponentBanked: banked(category, opponent?.realized),
-      lead: !uncertain && finite(own) && finite(target) ? (own - target) * direction : null, checked: 0, changing: 0, missingPlayerId: null, swingPlayerId: null, ...extra });
+      lead: !uncertain && finite(own) && finite(target) ? (own - target) * direction : null, checked: 0, changing: 0, unclear: 0, missingPlayerId: null, unknownGoalieIds: [], swingPlayerId: null, ...extra });
     if (!hold.legal) return guide("unknown", "hold_unusable");
     // A stat the opponent has banked but the manager's side doesn't list, or lists as null, is missing, not zero.
     const bankMissing = keys.some(key => snapshot.realized[key] === null)
@@ -157,6 +173,14 @@ export function categoryGuidance(snapshot: PlanningSnapshot, hold: PlanEvaluatio
     const base: Parts = { n: snapshot.realized[keys[0]] ?? 0, d: category.denominator ? snapshot.realized[category.denominator] ?? 0 : 0 };
     const counted = starts.filter(row => row.goalie === goalieCategory(category)), lines = counted.map(row => forecastParts(category, row.forecast));
     const total = lines.reduce<Parts>((sum, row) => ({ n: sum.n + (row?.n ?? 0), d: sum.d + (row?.d ?? 0) }), base);
+    const noneLeft = !!opponent?.remaining && finite(target) && keys.every(key => opponent.remaining![key] === 0);
+    // A count that can only rise and is already past their final total.
+    const settledByBank = () => {
+      if (!noneLeft || !onlyRises(category) || !(base.n * (category.multiplier ?? 1) > target! + EPSILON)) return null;
+      return direction > 0 ? guide("defend", "already_settled", { decided: "won" }) : guide("concede", "already_settled", { decided: "lost" });
+    };
+    // FORGE sends a goalie with no known start chance as a blank line, so this comes before a missing projection.
+    if (uncertain) return forfeits ? guide("unknown", "goalie_minimum") : settledByBank() ?? guide("unknown", "goalie_chance_unknown", { unknownGoalieIds: unknownGoalies });
     if (!finite(own)) {
       const missing = hold.recommendation?.unresolved?.find(row => row.missingTargets.some(key => keys.includes(key)));
       return missing || lines.includes(null) ? guide("unknown", "own_projection_missing", { missingPlayerId: missing?.playerId ?? null })
@@ -166,8 +190,6 @@ export function categoryGuidance(snapshot: PlanningSnapshot, hold: PlanEvaluatio
     // The start and event checks re-add the lineup; if they don't reproduce the planner's own total, claim nothing.
     if (Math.abs((valueOf(category, total) ?? Infinity) - own) > 1e-6) return guide("unknown", "hold_unusable");
     if (forfeits && goalieCategory(category)) return guide("unknown", "goalie_minimum");
-    const startUnknown = () => guide("unknown", "goalie_chance_unknown", { missingPlayerId: unknownGoalie });
-    if (uncertain && !(opponent?.remaining && finite(target))) return startUnknown();
     if (!opponent) return guide("unknown", "opponent_missing");
     if (!opponent.remaining) return guide("unknown", "opponent_remaining_missing");
     if (!finite(target)) return guide("unknown", category.denominator && theirs(category.denominator) === 0 ? "opponent_undefined" : "opponent_part_missing");
@@ -175,18 +197,14 @@ export function categoryGuidance(snapshot: PlanningSnapshot, hold: PlanEvaluatio
     const gap = (value: number) => (value - target) * direction, lead = gap(own);
     const outcome = lead > EPSILON ? "won" as const : lead < -EPSILON ? "lost" as const : "tied" as const;
     const settled = { won: "defend", lost: "concede", tied: "close" } as const;
-    if (keys.every(key => opponent.remaining![key] === 0)) {
+    if (noneLeft) {
       const { rosterGames, available, adds } = remaining();
       if (!starts.length && !rosterGames.length && (adds === 0 || !available.size)) return guide(settled[outcome], "final", { decided: outcome });
-      // A count that can only rise and is already past their final total.
-      if (onlyRises(category) && base.n * (category.multiplier ?? 1) > target + EPSILON) {
-        const decided = direction > 0 ? "won" as const : "lost" as const;
-        return guide(settled[decided], "already_settled", { decided });
-      }
+      const decided = settledByBank();
+      if (decided) return decided;
     }
-    if (uncertain) return startUnknown();
-    const after = checkedPlans.filter(plan => !categoryUncertain(plan, category)).flatMap(plan => { const value = breakdownRow(plan, category.key)?.after; return finite(value) ? [gap(value)] : []; });
-    const checked = after.length;
+    const after = checkedPlans.filter(plan => !categoryUncertain(plan, category, false)).flatMap(plan => { const value = breakdownRow(plan, category.key)?.after; return finite(value) ? [gap(value)] : []; });
+    const checked = after.length, unclear = checkedPlans.filter(plan => plan.budgetVerified !== false).length - checked;
     if (outcome === "tied") return guide("close", "tied", { checked });
     const changes = (parts: Parts) => { const value = valueOf(category, parts); return value !== null && (outcome === "won" ? gap(value) <= EPSILON : gap(value) >= -EPSILON); };
     const changing = after.filter(value => outcome === "won" ? value <= EPSILON : value >= -EPSILON).length;
@@ -196,19 +214,19 @@ export function categoryGuidance(snapshot: PlanningSnapshot, hold: PlanEvaluatio
     if (outcome === "won") return guide("defend", "ahead", { checked, changing });
     if (changing) return guide("chase", "plan_catches_up", { checked, changing });
     return bestCaseReaches(category, base, target, remaining()) === false
-      ? guide("concede", "best_case_short", { checked }) : guide("unknown", "behind_unproven", { checked });
+      ? guide("concede", "best_case_short", { checked, unclear }) : guide("unknown", "behind_unproven", { checked, unclear });
   });
 }
 
 /** Specialist ranking: each player's best checked plan by its change in one category against no moves. A tie goes to more
  * added starts, then the existing order. Sure improvements rank; the rest are listed separately: a change that turns on an
  * unknown goalie start chance is uncertain, whatever its size, and unknown is never zero. */
-export function rankForCategory(comparisons: CandidateComparison[], category: CategoryKeys & Pick<ScoringCategory, "direction">) {
+export function rankForCategory(comparisons: CandidateComparison[], category: CategoryKeys & Pick<ScoringCategory, "direction">, holdUnknown: boolean) {
   const direction = sign(category);
   const change = (plan: CandidatePlan) => breakdownRow(plan, category.key)?.delta ?? null;
   const improves = (row: CategoryRank) => row.delta !== null && row.delta * direction > EPSILON;
   // A sure gain, then an uncertain one, then a known no gain, then an uncertain loss, then unknown.
-  const standing = (row: CategoryRank) => row.delta === null ? 4 : categoryUncertain(row.plan, category) ? improves(row) ? 1 : 3 : improves(row) ? 0 : 2;
+  const standing = (row: CategoryRank) => row.delta === null ? 4 : categoryUncertain(row.plan, category, holdUnknown) ? improves(row) ? 1 : 3 : improves(row) ? 0 : 2;
   const order = (a: CategoryRank, b: CategoryRank) => standing(a) - standing(b)
     || (a.delta !== null && b.delta !== null && Math.abs(a.delta - b.delta) > EPSILON ? (b.delta - a.delta) * direction : 0)
     || compareCandidatePlans(a.plan, b.plan, "schedule");
