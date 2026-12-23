@@ -205,6 +205,12 @@ describe("a newer plan saved to the account from another device", () => {
     await press("Load that one"); expect(inStorage("owner").realized).toEqual({ GOALS: 20 }); await press("Undo"); await press("Save to account"); expect(writes).toEqual([[3, { GOALS: 9 }]]);
     await edit(); await press("Save to account"); expect(writes).toHaveLength(2); expect(notice()).toBeNull();
   });
+  it("says what to do next after the choice, and never to repeat a save that went through", async () => {
+    const { writes, row } = saver(); await visit(saved => ({ data: record(goals(saved, 20), row.minute, row.version) })); const status = () => document.getElementById("rso-account-save-status")!.textContent!;
+    await press("Save to account"); expect(status()).toBe("Choose which plan to keep first. Your account has a different one."); await press("Keep mine"); expect(status()).toBe("Kept yours. Save to account to finish.");
+    const answer = put; put = body => { session.id = "someone-else"; return answer(body); }; await press("Save to account"); expect(writes).toHaveLength(1); expect(status()).toBe("This plan was saved, but your sign-in changed while it was saving. Refresh the page to continue.");
+    cleanup(); session.id = undefined; row.version = 9; await visit(saved => ({ data: record(goals(saved, 40), earlier, 9) })); await press("Save to account"); await press("Load that one"); expect(status()).toBe("");
+  });
   it("asks about a copy for the same dates in another time zone", async () => {
     const { writes } = saver(); await visit(saved => { const copy = goals(saved, 20); return { data: record({ ...copy, context: { ...copy.context, timeZone: "America/Chicago" } }, earlier) }; });
     await press("Save to account"); expect(writes).toEqual([]); expect(notice()).not.toBeNull(); await press("Keep mine"); await press("Save to account"); expect(writes).toHaveLength(1);

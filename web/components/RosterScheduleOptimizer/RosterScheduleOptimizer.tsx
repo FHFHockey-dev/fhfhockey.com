@@ -99,11 +99,13 @@ export function requestErrorMessage(error: unknown, fallback: string): string {
 }
 /** About two seconds of waiting for another tab to finish storing. */
 const WRITER_RETRIES = 40;
+/** Pressing Save again can't help until the page belongs to the signed-in person. */
+class SignInChanged extends Error {}
 /** Sign-in headers only while the browser's session is still the person this page shows: another tab can change it first. */
 async function accountHeaders(principalId: string): Promise<Record<string, string>> {
   const session = (await supabase.auth.getSession()).data.session;
-  if (!session?.access_token) throw new Error("Your session expired, so nothing was saved. Sign in again to continue.");
-  if (session.user?.id !== principalId) throw new Error("You're signed in to a different account now, so nothing was saved. Refresh the page to continue.");
+  if (!session?.access_token) throw new SignInChanged("Your session expired, so nothing was saved. Sign in again to continue.");
+  if (session.user?.id !== principalId) throw new SignInChanged("You're signed in to a different account now, so nothing was saved. Refresh the page to continue.");
   return { Authorization: `Bearer ${session.access_token}` };
 }
 async function authHeaders(): Promise<Record<string, string>> { const token = (await supabase.auth.getSession()).data.session?.access_token; return token ? { Authorization: `Bearer ${token}` } : {}; }
@@ -260,7 +262,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const [providerRefresh, setProviderRefresh] = useState<RequestFeedback | null>(null);
   const [settledProviderRefresh, setSettledProviderRefresh] = useState(0);
   const [networkFailed, setNetworkFailed] = useState(false);
-  const [accountSave, setAccountSave] = useState<RequestFeedback | null>(null);
+  const [accountSave, setAccountSave] = useState<(RequestFeedback & { ownSteps?: boolean }) | null>(null);
   const [actionFeedback, setActionFeedback] = useState<{ key: string; userId: string | undefined; text: string; intentRevision?: number } | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [scheduleReadRevision, setScheduleReadRevision] = useState<{ contextKey: string; token: string } | null>(null);
@@ -1334,6 +1336,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     const replaced = sameDates ? mine : readWorkspace(window.localStorage, save.workspace.context, scope);
     history.current = [...sameDates ? history.current : [], ...replaced && !samePlan(replaced, save.workspace) ? [replaced] : []].slice(-WORKSPACE_HISTORY_LIMIT);
     seePlan(seenPlans.current, window.localStorage, save.workspace.context, scope); dateRangeOrigin.current = "restored"; setClearedWeek(null);
+    if (sameDates) setAccountSave(null);
     loadedSave.current = { id: accountSaveId(save), key: workspaceContextKey(save.workspace.context), scope };
     if (!sameDates) setOpened({ from: mine.context, copy: workspaceContextKey(save.workspace.context), scope });
     const authority = connectedRef.current, provider = authority && save.workspace.context.provider !== "manual" && workspaceContextKey(authority.context) === workspaceContextKey(save.workspace.context) ? authority : null;
@@ -1752,7 +1755,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     const contextIdentity = workspaceContextKey(workspace.context);
     // Another device's copy for these dates is replaced only after the manager has seen it and kept this plan.
     if (!backup && accountOwner === userId && replacedBySave(account, workspace, settled)) {
-      setAskedSlot(accountSlot(workspace.context)); setAccountSave({ key: contextIdentity, userId, state: "error", text: "Choose which plan to keep first. Your account has a different one." }); return;
+      setAskedSlot(accountSlot(workspace.context)); setAccountSave({ key: contextIdentity, userId, state: "error", ownSteps: true, text: "Choose which plan to keep first. Your account has a different one." }); return;
     }
     if (accountSaveRequest.current?.key === contextIdentity && accountSaveRequest.current.userId === userId) return;
     const request = { key: contextIdentity, userId }; accountSaveRequest.current = request;
@@ -1772,7 +1775,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       const response = await trackedFetch(`/api/v1/roster-schedule-optimizer/workspace${suffix}`, { method: "PUT", headers: { ...headers, "Content-Type": "application/json" }, body: serialized.body });
       const body = unpackPlanningSnapshots(await response.json()); if (!sameContext()) return;
       // The save went to this person's account; the answer is used only while the browser is still theirs.
-      if (!await accountHeaders(userId).then(() => true, () => false)) throw new Error(`${response.ok ? "This plan was saved, but your" : "Your"} sign-in changed while it was saving. Refresh the page to continue.`);
+      if (!await accountHeaders(userId).then(() => true, () => false)) throw new SignInChanged(`${response.ok ? "This plan was saved, but your" : "Your"} sign-in changed while it was saving. Refresh the page to continue.`);
       if (!sameContext()) return;
       // Read the other version now, so it can be offered beside this message.
       if (response.status === 409) { setAskedSlot(accountSlot(workspace.context)); setAccountRead(value => value + 1); }
@@ -1787,7 +1790,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       if (body.data?.workspace) setSettled(settledSaves(window.localStorage, userId, accountSaveId(alignAccountResets(body.data as AccountRecord))));
       setAccountOwner(userId); setAccount(body.data as AccountRecord); setAccountSave({ ...request, state: "success",
         text: serialized.reloadsSharedForecasts ? `${savedMessage} ${SHARED_FORECAST_SAVE_NOTE}` : savedMessage });
-    } catch (error) { if (sameContext()) { setAccountSave({ ...request, state: "error", text: message(error) }); if (backup) preservationFailure(error); } }
+    } catch (error) { if (sameContext()) { setAccountSave({ ...request, state: "error", ownSteps: error instanceof SignInChanged, text: message(error) }); if (backup) preservationFailure(error); } }
     finally { if (accountSaveRequest.current === request) accountSaveRequest.current = null; }
   };
   const saveAccount = () => {
@@ -1943,7 +1946,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       : <div id="rso-provider-refresh-status" className={`${styles.notice} ${refreshFeedback?.state === "error" && !refreshUnavailable ? styles.noticeError : ""}`} hidden={!refreshUnavailable && !refreshFeedback} role={refreshFeedback?.state === "error" && !refreshUnavailable ? "alert" : "status"}>{refreshUnavailable || refreshFeedback?.text}{!refreshUnavailable && refreshFeedback?.state === "error" && <span> Try Refresh provider again.</span>}</div>)}
     {saveToast
       ? <div id="rso-account-save-status" className={`${styles.toastSlot} ${saveRun ? styles.toastAgain : ""}`} role="status" style={{ "--toast-row": Number(refreshToast) } as CSSProperties}>{saveFeedback?.text}</div>
-      : <div id="rso-account-save-status" className={`${styles.notice} ${saveFeedback?.state === "error" ? styles.noticeError : ""}`} hidden={!saveFeedback} role={saveFeedback?.state === "error" ? "alert" : "status"}>{saveFeedback?.text}{saveFeedback?.state === "error" && <span> Review the reason and try Save to account again.</span>}</div>}
+      : <div id="rso-account-save-status" className={`${styles.notice} ${saveFeedback?.state === "error" ? styles.noticeError : ""}`} hidden={!saveFeedback} role={saveFeedback?.state === "error" ? "alert" : "status"}>{saveFeedback?.text}{saveFeedback?.state === "error" && !saveFeedback.ownSteps && <span> Review the reason and try Save to account again.</span>}</div>}
     <div id="rso-action-status" className={`${styles.toastSlot} ${actionRun ? styles.toastAgain : ""}`} role="status" hidden={!localFeedback} style={{ "--toast-row": Number(refreshToast) + Number(saveToast) } as CSSProperties}>{localFeedback}</div>
     {usingRetainedRoster && <div className={styles.notice} role="status">Retained roster · roster, locks &amp; availability unverified.</div>}
     {usingRetainedRoster && workspace.context.provider === "yahoo" && !yahooEligibility.loading && (yahooEligibility.error || yahooEligibility.receipt?.status === "error") && <div className={styles.notice} role="status">Saved Yahoo positions could not be read; refresh Yahoo to update them.</div>}
@@ -2000,7 +2003,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     {lastMatchup && <MatchupContinues last={lastMatchup} current={workspace} onContinue={bringBackMatchup}
       onDismiss={() => { dismissMatchupTurn(window.localStorage, workspace.context, loadedScope ?? null); setMatchupTurn(value => value + 1); }} />}
     {planChoice ? <NewerPlan from="tab" unsaved={planChoice.unsaved} onSettled={afterChoice} onKeep={() => settlePlanChoice("mine")} onLoad={() => settlePlanChoice("newer")} />
-      : deviceOffer && <NewerPlan from="account" newer={deviceOffer.newer} dates={accountSlot(deviceOffer.save.workspace.context) === accountSlot(workspace.context) ? undefined : deviceOffer.save.workspace.context} onSettled={afterChoice} onKeep={() => settleSave(deviceOffer.save)} onLoad={() => loadAccountSave(deviceOffer.save)} />}
+      : deviceOffer && <NewerPlan from="account" newer={deviceOffer.newer} dates={accountSlot(deviceOffer.save.workspace.context) === accountSlot(workspace.context) ? undefined : deviceOffer.save.workspace.context} onSettled={afterChoice} onKeep={() => { settleSave(deviceOffer.save); setAccountSave(current => current?.state === "error" && accountSlot(deviceOffer.save.workspace.context) === accountSlot(workspace.context) ? { ...current, state: "success", text: "Kept yours. Save to account to finish." } : current); }} onLoad={() => loadAccountSave(deviceOffer.save)} />}
     <NewerCopy current={workspace.context} from={planChoice || deviceOffer ? null : wayBack} copy={storedCopy && !planChoice && !deviceOffer && copyId !== settledCopy ? storedCopy.context : null}
       onOpen={() => { if (storedCopy) swapCopy(storedCopy.context, { from: workspace.context, copy: workspaceContextKey(storedCopy.context), scope: loadedScope ?? null }); }}
       onBack={() => { if (wayBack && swapCopy(wayBack, null)) setSettledCopy(`${accountKey}:${workspaceRef.current.context.asOf}`); }}
