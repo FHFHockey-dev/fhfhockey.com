@@ -1,10 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 const auth = vi.hoisted(() => ({ user: null as { id: string } | null, isLoading: false }));
+/** Whose session the browser holds: the signed-in person's unless a test says otherwise. */
+const session = vi.hoisted(() => ({ id: undefined as string | null | undefined }));
 vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => auth }));
 // Every table read answers empty: a signed-in manager here has no saved account, league or preference.
 vi.mock("lib/supabase/client", () => { const empty: unknown = new Proxy({}, { get: (_, key) => key === "then" ? (done: (value: unknown) => void) => done({ data: null, error: null }) : () => empty });
-  return { default: { from: () => empty, auth: { getSession: async () => ({ data: { session: null } }) } } }; });
+  return { default: { from: () => empty, auth: { getSession: async () => { const id = session.id === undefined ? auth.user?.id : session.id; return { data: { session: id ? { access_token: `token-${id}`, user: { id } } : null } }; } } } }; });
 vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async original => ({ ...await original<typeof import("./canonicalSchedule")>(),
   useCanonicalSchedule: () => ({ games: [], teams: [], complete: false, error: "Offline calendar fixture" }) }));
 import RosterScheduleOptimizer from "./RosterScheduleOptimizer";
@@ -43,7 +45,7 @@ function open(instant: string) {
   }));
   return render(<RosterScheduleOptimizer />);
 }
-afterEach(() => { cleanup(); auth.user = null; vi.restoreAllMocks(); localStorage.clear(); sessionStorage.clear(); account = () => ({ data: null }); capabilities = []; vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); auth.user = null; vi.restoreAllMocks(); localStorage.clear(); sessionStorage.clear(); account = () => ({ data: null }); capabilities = []; session.id = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const NOON = "2026-12-16T17:00:00Z";
 let plan: PlanningWorkspace;
@@ -121,6 +123,16 @@ describe("one plan open in two tabs", () => {
     expect(screen.getAllByText(/could not save the workspace/).length).toBeGreaterThan(0);
     vi.restoreAllMocks(); await press("Keep mine"); expect(notice()).toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 9 });
   });
+  it("keeps saving when only the Undo steps no longer fit, and never blames another tab", async () => {
+    await start(); const real = Storage.prototype.setItem; vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) { if (key.endsWith(":undo")) throw new DOMException("full", "QuotaExceededError"); return real.call(this, key, value); });
+    const from = inStorage().intent.revision;
+    for (const index of [1, 2, 3]) { await edit(); expect(notice()).toBeNull(); expect(inStorage().intent.revision).toBe(from + index); expect(screen.getAllByText(/could not save the workspace/).length).toBeGreaterThan(0); }
+    await otherTab(20, { event: false }); await edit(); await press("Keep mine"); expect(notice()).toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 9 }); expect(inStorage().intent.revision).toBe(from + 4);
+  });
+  it("reopens what was stored last when only part of a save fit", async () => {
+    await start(); const real = Storage.prototype.setItem, before = tick().checked; const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) { if (!key.includes(":context:") || key.endsWith(":undo")) throw new DOMException("full", "QuotaExceededError"); return real.call(this, key, value); });
+    await edit(); full.mockRestore(); cleanup(); open(NOON); await settle(); expect(tick().checked).toBe(!before); expect(notice()).toBeNull();
+  });
   it("still plans where storage is blocked, and offers nothing", async () => {
     await start(); vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("blocked", "SecurityError"); }); vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("blocked", "SecurityError"); });
     const before = tick().checked; await edit(); expect(tick().checked).toBe(!before); expect(notice()).toBeNull();
@@ -173,6 +185,46 @@ describe("a newer plan saved to the account from another device", () => {
     auth.user = { id: "owner" }; plan = save(undefined, "owner"); open(NOON); await settle(); await press("Save to account"); expect(writes).toEqual([]); expect(screen.getAllByText(/Choose which plan to keep first/).length).toBeGreaterThan(0);
     await press("Keep mine"); version = 5; minute = "2026-12-16T09:00:00Z"; await press("Save to account"); expect(writes).toEqual([3]); expect(notice()).not.toBeNull();
     await press("Keep mine"); await press("Save to account"); expect(writes).toEqual([3, 5]); expect(notice()).toBeNull(); cleanup(); open(NOON); await settle(); expect(notice()).toBeNull();
+  });
+  const saver = (version = 3) => { const writes: Array<[number | null, unknown]> = []; capabilities = ["rso_account_save", "rso_sync"]; const row = { version, minute: earlier };
+    put = body => { writes.push([body.expectedVersion, body.workspace.realized]); if (body.expectedVersion !== row.version) return { status: 409, body: { error: {} } }; row.version++; return { status: 200, body: { data: record(body.workspace, "2026-12-16T18:00:00Z", row.version) } }; };
+    return { writes, row }; };
+  it("a Yahoo save the account refused is asked about, not repeated over the other device", async () => {
+    const { writes, row } = saver(); auth.user = { id: "owner" }; plan = save(saved => { saved.context.provider = "yahoo"; }, "owner"); let theirs = goals(plan, 9); account = () => ({ data: record(theirs, later, row.version) }); open(NOON); await settle();
+    row.version = 5; theirs = goals(plan, 20); await press("Save to account"); expect(writes).toHaveLength(1); expect(notice()!.textContent).toContain("Your account has a different version of this plan"); await press("Save to account"); expect(writes).toHaveLength(1); expect(notice()).not.toBeNull();
+    await press("Keep mine"); await press("Save to account"); expect(writes.map(([version]) => version)).toEqual([3, 5]); expect(notice()).toBeNull();
+  });
+  it("asks at Save about another device's copy this browser never saw, even an older one", async () => {
+    const { writes, row } = saver(); await visit(saved => ({ data: record(goals(saved, 20), row.minute, row.version) })); expect(notice()).toBeNull();
+    await press("Save to account"); expect(writes).toEqual([]); expect(notice()!.textContent).toContain("Your account has a different version of this plan"); expect(notice()!.textContent).not.toContain("newer");
+    await press("Load that one"); expect(inStorage("owner").realized).toEqual({ GOALS: 20 }); await press("Undo"); await press("Save to account"); expect(writes).toEqual([[3, { GOALS: 9 }]]);
+    await edit(); await press("Save to account"); expect(writes).toHaveLength(2); expect(notice()).toBeNull();
+  });
+  it("asks about a copy for the same dates in another time zone", async () => {
+    const { writes } = saver(); await visit(saved => { const copy = goals(saved, 20); return { data: record({ ...copy, context: { ...copy.context, timeZone: "America/Chicago" } }, earlier) }; });
+    await press("Save to account"); expect(writes).toEqual([]); expect(notice()).not.toBeNull(); await press("Keep mine"); await press("Save to account"); expect(writes).toHaveLength(1);
+  });
+  it("with two account copies waiting, a save always answers for its own dates", async () => {
+    const { writes } = saver(); await visit(saved => ({ data: record(goals(saved, 20), later), other: record(whole(saved), "2026-12-16T17:45:00Z", 2) })); expect(notice()!.textContent).toContain("Dec 14–Dec 27");
+    await press("Save to account"); expect(writes).toEqual([]); expect(notice()!.textContent).not.toContain("Dec 14–Dec 27"); await press("Keep mine"); expect(notice()!.textContent).toContain("Dec 14–Dec 27");
+    await press("Save to account"); expect(writes).toHaveLength(1);
+  });
+  it("never offers or saves with a session that belongs to someone else", async () => {
+    const { writes } = saver(); session.id = "someone-else"; await visit(saved => ({ data: record(goals(saved, 77), later), other: record(whole(saved), later) })); expect(notice()).toBeNull();
+    expect(vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url).includes("/workspace") && JSON.stringify(init?.headers ?? {}).includes("someone-else"))).toEqual([]);
+    await press("Save to account"); expect(writes).toEqual([]); expect(screen.getAllByText(/signed in to a different account now, so nothing was saved/).length).toBeGreaterThan(0); expect(inStorage("owner").realized).toEqual({ GOALS: 9 });
+  });
+  it("drops an account answer that arrives after the session changed hands", async () => {
+    await visit(saved => { session.id = "someone-else"; return { data: record(goals(saved, 77), later), other: record(whole(saved), later) }; }); expect(notice()).toBeNull(); expect(inStorage("owner").realized).toEqual({ GOALS: 9 });
+  });
+  it("offers a loaded copy again if it could never be stored", async () => {
+    const answer = (saved: PlanningWorkspace) => ({ data: record(goals(saved, 20), later) }); await visit(answer); const real = Storage.prototype.setItem;
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) { if (!key.startsWith("fhfh:rso:settled-saves")) throw new DOMException("full", "QuotaExceededError"); return real.call(this, key, value); });
+    await press("Load newer"); full.mockRestore(); cleanup(); open(NOON); await settle(); expect(inStorage("owner").realized).toEqual({ GOALS: 9 }); expect(notice()).not.toBeNull();
+  });
+  it("puts View account save away while a tab choice is open", async () => {
+    await visit(saved => ({ data: { ...record(goals(saved, 9), earlier), snapshot: { id: "s", context: saved.context, players: [], games: [], forecasts: [], roster: [], rules: saved.rules, lockedAssignments: [], realized: {}, opponent: null, evidence: {} } } }));
+    const view = () => screen.queryByRole("button", { name: "View account save" }); expect(view()).not.toBeNull(); await otherTab(30, { principal: "owner", event: false }); await edit(); expect(notice()).not.toBeNull(); expect(view()).toBeNull(); await press("Keep mine"); expect(view()).not.toBeNull();
   });
   it("asks once when another tab and another device both changed it", async () => {
     await visit(saved => ({ data: record(goals(saved, 20), later) })); await otherTab(30, { principal: "owner" });

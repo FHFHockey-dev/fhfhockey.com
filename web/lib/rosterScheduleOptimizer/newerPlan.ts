@@ -28,6 +28,10 @@ const look = (storage: Reader, context: PlanningContext, principalId: string | n
 export function seePlan(seen: SeenPlans, storage: Reader, context: PlanningContext, principalId: string | null): void {
   seen.set(contextStorageKey(context, principalId), { raw: look(storage, context, principalId), plan: readWorkspace(storage, context, principalId) });
 }
+/** True once the plan itself is stored for its dates, even if its Undo steps didn't fit. */
+export function planIsStored(storage: Reader, plan: PlanningWorkspace, principalId: string | null): boolean {
+  try { return storage.getItem(contextStorageKey(plan.context, principalId)) === JSON.stringify(plan); } catch { return false; }
+}
 /** The stored plan when it isn't the one this tab last saw and differs from `mine`; `unsaved` when `mine` also moved on. */
 export function newerStoredPlan(seen: SeenPlans, storage: Reader, mine: PlanningWorkspace, principalId: string | null): { plan: PlanningWorkspace; unsaved: boolean } | null {
   const last = seen.get(contextStorageKey(mine.context, principalId)), raw = look(storage, mine.context, principalId);
@@ -76,12 +80,22 @@ export function settledSaves(storage: Store, principalId: string | null, id?: st
   return ids;
 }
 const nothingEntered = (plan: PlanningWorkspace) => !plan.roster.length && !plan.manualPlayers.length && !plan.intent.steps.length && !Object.keys(plan.realized ?? {}).length && !plan.opponent;
-/** The latest unsettled account save that is newer than the plan opened here and differs from the one on screen. After the
- * server refused a save for `refused` dates, its copy counts whatever its time. */
-export function newerAccountSave(saves: ReadonlyArray<AccountSave | null>, mine: PlanningWorkspace, opened: PlanningWorkspace, week: Pick<PlanningContext, "startDate" | "endDate">, settled: readonly string[], refused: string | null): AccountSave | null {
-  if (mine.context.provider !== "manual") return null;
-  return saves.filter((save): save is AccountSave => save !== null && !settled.includes(accountSaveId(save))
-    && (nothingEntered(opened) || Date.parse(save.updatedAt) > Date.parse(opened.context.asOf) || workspaceContextKey(save.workspace.context) === refused)
-    && (workspaceContextKey(save.workspace.context) === workspaceContextKey(mine.context) ? !samePlan(save.workspace, mine) : differentCopy(mine, save.workspace, week)))
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0] ?? null;
+/** The account keeps one copy for each league team and range of dates, whatever the time zone. */
+export const accountSlot = (context: PlanningContext) => workspaceContextKey({ ...context, timeZone: "" });
+/** The account's own copy for these dates, when it differs and wasn't made, opened or turned down here: saving would
+ * replace it, so the manager is asked first, whatever its time. */
+export function replacedBySave(save: AccountSave | null, mine: PlanningWorkspace, settled: readonly string[]): boolean {
+  return Boolean(save?.workspace) && accountSlot(save!.workspace.context) === accountSlot(mine.context) && !settled.includes(accountSaveId(save!)) && !samePlan(save!.workspace, mine);
+}
+/** The account copy to offer. By itself only a manual plan's newer copy is, measured against the plan as it was opened;
+ * after a save was stopped or refused for the `asked` dates, the copy it would replace comes first. */
+export function offeredAccountSave(saves: ReadonlyArray<AccountSave | null>, mine: PlanningWorkspace, opened: PlanningWorkspace, week: Pick<PlanningContext, "startDate" | "endDate">, settled: readonly string[], asked: string | null): { save: AccountSave; newer: boolean } | null {
+  const offers = saves.flatMap(save => {
+    if (!save?.workspace || settled.includes(accountSaveId(save))) return [];
+    const exact = accountSlot(save.workspace.context) === accountSlot(mine.context), stopped = exact && asked === accountSlot(mine.context);
+    if (exact ? samePlan(save.workspace, mine) : !differentCopy(mine, save.workspace, week)) return [];
+    const newer = mine.context.provider === "manual" && (nothingEntered(opened) || Date.parse(save.updatedAt) > Date.parse(opened.context.asOf));
+    return newer || stopped ? [{ save, newer, stopped }] : [];
+  });
+  return offers.sort((a, b) => Number(b.stopped) - Number(a.stopped) || Date.parse(b.save.updatedAt) - Date.parse(a.save.updatedAt))[0] ?? null;
 }

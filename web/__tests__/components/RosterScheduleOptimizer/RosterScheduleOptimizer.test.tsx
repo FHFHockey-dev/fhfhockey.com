@@ -32,7 +32,7 @@ vi.mock("hooks/yahooPlanningReadBroker", async importOriginal => {
   const actual = await importOriginal<typeof import("hooks/yahooPlanningReadBroker")>();
   return { yahooPlanningReadBroker: vi.fn(actual.yahooPlanningReadBroker) };
 });
-vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession: async () => ({ data: { session: authState.user ? { access_token: `token-${authState.user.id}` } : null } }) }, from: (table: string) => ({ select: () => ({ eq: async () => ({ data: table === "user_provider_preferences" ? authState.preferences : authState.teams }) }) }) } }));
+vi.mock("lib/supabase/client", () => ({ default: { auth: { getSession: async () => ({ data: { session: authState.user ? { access_token: `token-${authState.user.id}`, user: { id: authState.user.id } } : null } }) }, from: (table: string) => ({ select: () => ({ eq: async () => ({ data: table === "user_provider_preferences" ? authState.preferences : authState.teams }) }) }) } }));
 // Component tests stub the execution boundary, whose real GET/provenance/worker
 // behavior is covered by executionAdapter.test.ts and the hook tests. Keep actual
 // hook generation/coalescing behavior and existing UI/provider assertions.
