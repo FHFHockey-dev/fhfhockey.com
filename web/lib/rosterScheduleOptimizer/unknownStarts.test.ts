@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as rsoPolicy from "../player-forecasts/rsoUsePolicy";
 import { fixtureRsoBound, fixtureRsoPolicy } from "../player-forecasts/rsoUsePolicy.fixtures";
-import { candidatePlanForSort, candidatePlanMetrics } from "./candidatePlanMetrics";
+import { candidatePlanForSort, candidatePlanMetrics, compareCandidatePlans } from "./candidatePlanMetrics";
 import { checkPlanSteps, evaluatePlan, planRoster } from "./planning";
 import { againstHold } from "./pointsComparison";
-import { netStarts } from "./startCounts";
+import { byProvenStarts, netStarts } from "./startCounts";
 import { todayRankings } from "./todayMoves";
 import type { PlanEvaluation, PlanIntent, PlanStep, PlanningPlayer, PlanningSnapshot } from "./planningTypes";
 
@@ -81,5 +81,22 @@ describe("the bounds", () => {
   it("by points, the lineups are set by points, so only the starts that change are uncertain", () => { const data = week([own(null), fa(0.05)], { slots: { G: 1 } }); expect(range(data, [add("fa", "own")], "outcome")).toEqual([-2.85, 0.15]); });
   it("leaves weeks with every chance known, and skaters alone, without a range", () => {
     for (const data of [week([own(0.6), fa(0.9)], { slots: { G: 1 } }), week([skater("mine", [0]), skater("fa", [1, 2], false)], { slots: { C: 1, BN: 2 } })]) expect(netStarts(...pair(data, [add("fa", data.players[0].id)])).range).toBeUndefined();
+  });
+});
+describe("order among proven plans", () => {
+  // A gains a known 2 but drops one unknown game, so it surely gains 1; B surely gains 1.5.
+  const net = (value: number, range?: [number, number]) => ({ value, ...(range ? { range } : {}) });
+  it("goes by what each surely gains, then by known starts", () => {
+    expect(byProvenStarts(net(2, [1, 2]), net(1.5))).toBeGreaterThan(0); expect(byProvenStarts(net(2, [1.5, 3]), net(1.5))).toBeLessThan(0);
+    expect(byProvenStarts(net(2), net(1.5))).toBeLessThan(0); expect(byProvenStarts(net(2), net(2))).toBe(0); expect(byProvenStarts(null, null)).toBe(0); expect(byProvenStarts(null, 1)).toBeGreaterThan(0);
+  });
+  it("puts the surer goalie first in the plan, Best Fit and Today", () => {
+    // A shares a night with my goalie, whose chance is unknown: known +1.3, surely only +0.3. B plays another night: +0.5 for sure.
+    const rows: Row[] = [{ id: "own", starts: [[1, null, 1]] }, { id: "spare", starts: [] }, { id: "a", owned: false, starts: [[1, 1, 1], [2, 0.3, 1]] }, { id: "b", owned: false, starts: [[0, 0.5, 1]] }], data = week(rows, { slots: { G: 1, BN: 1 } });
+    expect([range(data, [add("a", "spare")]), range(data, [add("b", "spare")])]).toEqual([[0.3, 1.3], [0.5, 0.5]]);
+    const result = planRoster(data, most), metrics = candidatePlanMetrics(data, most), today = todayRankings(data, most, result);
+    expect(result.streaming!.chains[0].steps[0].playerId).toBe("b");
+    const plan = (id: string) => candidatePlanForSort(metrics.candidates.find(row => row.playerId === id)!.plans, "schedule")!; expect(compareCandidatePlans(plan("a"), plan("b"), "schedule")).toBeGreaterThan(0);
+    const names = [...today.today?.matchup ?? [], ...today.next?.matchup ?? []].map(move => move.playerId); expect(names.indexOf("b")).toBeLessThan(names.indexOf("a"));
   });
 });

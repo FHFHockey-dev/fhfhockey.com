@@ -103,6 +103,15 @@ export function rowStarts(evaluation: Pick<PlanEvaluation, "assignments">, row: 
 }
 /** The net to attach to a plan when goalies are part of it; undefined when the net is whole skater games only. */
 export const goalieNet = (net: NetStarts): NetStarts | undefined => net.goalieStarts !== 0 || net.unknownPlayerIds.length || net.range ? net : undefined;
+type Gained = Pick<NetStarts, "value" | "range"> | number | null | undefined;
+/** Orders two plans by the starts they gain over holding, most first: what each surely gains, then what is known. An unknown
+ * chance never lifts a plan above one with a larger proven gain (TJ #434); with none, this is the plain order. 0 on a tie. */
+export function byProvenStarts(a: Gained, b: Gained): number {
+  const read = (gain: Gained) => typeof gain === "object" && gain ? [provenStarts(gain), gain.value] : [(gain as number | null) ?? -Infinity, (gain as number | null) ?? -Infinity];
+  const [left, right] = [read(a), read(b)];
+  for (const at of [0, 1]) { const gap = right[at] - left[at]; if (!Number.isNaN(gap) && Math.abs(gap) > START_TOLERANCE) return gap; }
+  return 0;
+}
 /** Goalies with an unknown chance in one plan's net and not the other's: what makes the comparison of the two partial. */
 export const unknownBetween = (a: readonly string[], b: readonly string[]) => [...a.filter(id => !b.includes(id)), ...b.filter(id => !a.includes(id))].sort();
 /** The starts a plan surely gains: the low bound while a chance is unknown. Ranks plans, so an unknown never manufactures a gain. */

@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useCandidateMetrics } from "hooks/useCandidateMetrics";
 import { normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
 import { candidateAlternativeForSort, candidatePlanForSort, levelPointsOrder, type CandidateComparison, type CandidateDiagnostic, type CandidatePlan } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
-import { signedStarts } from "lib/rosterScheduleOptimizer/startCounts";
+import { byProvenStarts, signedStarts } from "lib/rosterScheduleOptimizer/startCounts";
 import { unprojectedNames } from "lib/rosterScheduleOptimizer/missingValues";
 import { againstHold, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
 import type { PlanIntent, PlanningPlayer, PlanningResult, PlanningSnapshot, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
@@ -73,7 +73,7 @@ type Props = {
   injuredWeekOf?: (playerId: string) => InjuredOutWeek | null;
 };
 const byName = (a: Candidate, b: Candidate) => a.player.name.localeCompare(b.player.name) || a.player.id.localeCompare(b.player.id);
-const byFit = (a: Candidate, b: Candidate) => (b.activeGames ?? -Infinity) - (a.activeGames ?? -Infinity) || byName(a, b);
+const byFit = (a: Candidate, b: Candidate) => byProvenStarts(a.plan?.starts ?? a.activeGames, b.plan?.starts ?? b.activeGames) || byName(a, b);
 const signed = (value: number | null) => value === null ? "unknown" : `${value > 0 ? "+" : ""}${Number.isInteger(value) ? value : value.toFixed(1)}`;
 const knownInputs = (row: Candidate) => row.eligibilityKnown === true && row.availabilityKnown === true;
 const compareDiscovery = (a: Candidate, b: Candidate) => Number(knownInputs(b)) - Number(knownInputs(a))

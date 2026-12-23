@@ -3,7 +3,7 @@ import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
 import { expandActiveSlots } from "./slots";
 import { acquisitionEffectiveAt } from "./planningTimeline";
 import { dropEligible, HIGH_DEMAND_OWNERSHIP_PCT, providerListsOut, reservedPlayerIds } from "./retention";
-import { goalieNet, netStarts, START_TOLERANCE, startChance, startScale, startWeight, type NetStarts } from "./startCounts";
+import { byProvenStarts, goalieNet, netStarts, START_TOLERANCE, startChance, startScale, startWeight, type NetStarts } from "./startCounts";
 import { againstHold, comparablePointsDelta, partialNet, ratioCategoriesWorse, totalsComplete } from "./pointsComparison";
 import { INFERRED_GOALIE_MINIMUM_KEY, INFERRED_GOALIE_MINIMUM_SOURCE, INFERRED_GOALIE_NOTE_PREFIX } from "./providerRules";
 import { createJointSearch, type JointDrop, type JointPlan, type JointPlayer } from "./jointStreaming";
@@ -463,13 +463,15 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   // "Most starts": games, then points. "Best projected points": the week's points, then games.
   /** Every game in the plan's points total, and in Hold's, has a projection. */
   const supported = (chain: StreamingChain) => chain.netPoints !== null && totalsComplete(chain.evaluation, baseline);
+  const startsOf = (chain: StreamingChain) => (chain as StreamingChainDetail).starts ?? chain.netGames;
   const objectiveOrder = (byPoints: boolean) => (a: StreamingChain, b: StreamingChain) => {
     const left = pointsOf(a), right = pointsOf(b);
     const points = left !== null && right !== null && Math.abs(left - right) > 1e-9 ? left > right : null;
     if (byPoints && points !== null) return points;
     // More starts has the last word on an exact points tie, but only between totals with nothing missing (TJ #336).
     if (byPoints && rules.scoring.mode === "points" && !(supported(a) && supported(b))) return a.addsUsed !== b.addsUsed ? a.addsUsed < b.addsUsed : openAdds(a) > openAdds(b);
-    return Math.abs(a.netGames - b.netGames) > START_TOLERANCE ? a.netGames > b.netGames : points ?? (a.addsUsed !== b.addsUsed ? a.addsUsed < b.addsUsed : openAdds(a) > openAdds(b));
+    const starts = byProvenStarts(startsOf(a), startsOf(b));
+    return starts ? starts < 0 : points ?? (a.addsUsed !== b.addsUsed ? a.addsUsed < b.addsUsed : openAdds(a) > openAdds(b));
   };
   const objectiveBetter = objectiveOrder(pointsFirst);
   const meets = (chain: StreamingChain) => !chain.evaluation.goalie.risk;
@@ -485,7 +487,6 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   // (within 1e-9) with more active games; an unknown net never supports a points chain (decision 49). A full tie goes to
   // holding. Meeting a goalie minimum the roster misses stays the explicit exception.
   // While a goalie's start chance is unknown, starts are a gain only when every possible chance says so (TJ #434).
-  const startsOf = (chain: StreamingChain) => (chain as StreamingChainDetail).starts ?? chain.netGames;
   const winsGoal = (chain: StreamingChain) => need > 0 && meets(chain) || againstHold(pointsFirst ? "points" : "games", startsOf(chain), chain.netPoints, supported(chain)) === "better";
   /** Not a proven gain in starts, but it could be one: kept for the manager, never pruned or suggested for it. */
   const couldGain = (chain: StreamingChain) => ((chain as StreamingChainDetail).starts?.range?.[1] ?? chain.netGames) > START_TOLERANCE;

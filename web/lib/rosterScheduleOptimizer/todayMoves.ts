@@ -11,7 +11,7 @@ import { againstHold, comparablePointsDelta, totalsComplete, type LineupGoal } f
 import { recentPointsPerGame } from "./recentForm";
 import { dropEligible, providerListsOut, reservedPlayerIds } from "./retention";
 import { expandActiveSlots } from "./slots";
-import { goalieNet, netStarts, rowStarts, startChance, startScale, startWeight, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
+import { byProvenStarts, goalieNet, netStarts, rowStarts, startChance, startScale, startWeight, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
 
 /** Blueprint D2 and D3 (TJ #334, #343): one pickup at a time, for one day. Each move takes effect before that day's first
  * lock and is then kept, with no other move made. Both gains are against holding the same roster: on that day, and from
@@ -154,6 +154,7 @@ function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder
 /** The goal's own number first; the other only settles an exact tie. */
 const compare = (goal: LineupGoal, a: Gain, b: Gain) => {
   const by = (left: number | null, right: number | null) => { const gap = (right ?? -Infinity) - (left ?? -Infinity); return Number.isNaN(gap) || Math.abs(gap) < 1e-9 ? 0 : gap; };
+  const starts = byProvenStarts(a.starts ?? a.games, b.starts ?? b.games);
   // Starts settle a level points total only between complete ones, which go first (TJ #336).
-  return goal === "points" ? by(a.points, b.points) || Number(!!a.pointsIncomplete) - Number(!!b.pointsIncomplete) || (a.pointsIncomplete ? 0 : by(a.games, b.games)) : by(a.games, b.games) || by(a.points, b.points);
+  return goal === "points" ? by(a.points, b.points) || Number(!!a.pointsIncomplete) - Number(!!b.pointsIncomplete) || (a.pointsIncomplete ? 0 : starts) : starts || by(a.points, b.points);
 };

@@ -11,7 +11,7 @@ import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, type BenchEvaluationBudget } from "./benchDecisions";
 import { againstHold, comparablePointsDelta, partialNet, ratioCategoriesWorse, totalsComplete } from "./pointsComparison";
 import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds, userMarkedDrop } from "./retention";
-import { compareStarts, countStarts, goalieChoicesFor, netGamesOf, netStarts, START_MASS_TOLERANCE, START_TOLERANCE, startChance, startChances, startValue, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
+import { byProvenStarts, compareStarts, countStarts, goalieChoicesFor, netGamesOf, netStarts, START_MASS_TOLERANCE, START_TOLERANCE, startChance, startChances, startValue, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
 import { buildStreamingChains, chainFromPlan, type StreamingPlanWithAlternatives } from "./streamingChain";
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
 import type { ContributionPlanningSnapshot, ForecastExclusionReason, ForecastOpportunityExclusion, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningGame, PlanningObjective, PlanningPlayer, PlanningResult, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
@@ -1515,8 +1515,18 @@ function compareCategoryEvaluations(snapshot: PlanningSnapshot, a: PlanEvaluatio
   }
   return relation;
 }
+const startGains = new WeakMap<PlanEvaluation, { reference: PlanEvaluation; net: NetStarts }>();
+/** A plan's starts over one reference, kept while plans are sorted against it. */
+function gainedStarts(evaluation: PlanEvaluation, reference: PlanEvaluation): NetStarts {
+  const held = startGains.get(evaluation);
+  if (held?.reference === reference) return held.net;
+  const net = netStarts(evaluation, reference); startGains.set(evaluation, { reference, net }); return net;
+}
 function compareEvaluations(a: PlanEvaluation, b: PlanEvaluation, intent: PlanIntent, preferred: PlanningObjective, pointsCoverageTarget: number | null, categoryMode: boolean,
-  outcomeReference?: PlanEvaluation): number {
+  outcomeReference?: PlanEvaluation, startsReference?: PlanEvaluation): number {
+  // Against holding on the same goal: what each plan surely gains, then its known starts (TJ #434).
+  const reference = a.objective === "agp" ? startsReference : outcomeReference;
+  const starts = reference ? byProvenStarts(gainedStarts(a, reference), gainedStarts(b, reference)) : compareStarts(b, a);
   if (a.objective !== b.objective) return a.objective === preferred ? -1 : 1;
   // Category presentation orders only the declared starts objective. Partial
   // dominance is handled by frontier filtering, never used as a global sort.
@@ -1526,14 +1536,14 @@ function compareEvaluations(a: PlanEvaluation, b: PlanEvaluation, intent: PlanIn
       const difference = Math.min(pointsCoverageTarget, b.goalie.projected) - Math.min(pointsCoverageTarget, a.goalie.projected);
       if (difference) return difference;
     }
-    return a.objective === "agp" ? compareStarts(b, a) : 0;
+    return a.objective === "agp" ? starts : 0;
   }
   if (intent.goalieCoverage === "cover" && a.goalie.risk !== b.goalie.risk) return a.goalie.risk ? 1 : -1;
   if (a.objective === "outcome" && pointsCoverageTarget !== null && finite(a.goalie.projected) && finite(b.goalie.projected)) {
     const difference = Math.min(pointsCoverageTarget, b.goalie.projected) - Math.min(pointsCoverageTarget, a.goalie.projected);
     if (difference) return difference;
   }
-  if (a.objective === "agp" && compareStarts(a, b)) return compareStarts(b, a);
+  if (a.objective === "agp" && starts) return starts;
   // Points outcome against the no-move plan (TJ, 2026-11-12, decision 132.1): the difference-based net, so an unknown
   // player's unchanged games cancel; a plan whose net is unknown ranks after every known one. With a fully priced
   // reference this orders exactly as the totals do.
@@ -1541,7 +1551,7 @@ function compareEvaluations(a: PlanEvaluation, b: PlanEvaluation, intent: PlanIn
     const left = comparablePointsDelta(a, outcomeReference) ?? -Infinity, right = comparablePointsDelta(b, outcomeReference) ?? -Infinity;
     if (left !== right) return right - left;
   } else if ((a.projectedValue ?? a.assignmentValue ?? -Infinity) !== (b.projectedValue ?? b.assignmentValue ?? -Infinity)) return (b.projectedValue ?? b.assignmentValue ?? -Infinity) - (a.projectedValue ?? a.assignmentValue ?? -Infinity);
-  if (compareStarts(a, b)) return compareStarts(b, a);
+  if (starts) return starts;
   if (intent.goalieCoverage === "cover" && intent.goalieWindow !== "any") {
     const preferredCount = (evaluation: PlanEvaluation) => evaluation.assignments.filter(row => row.slotId.startsWith("G#") && preferredGoalieDate(row.date, intent)).length;
     return preferredCount(b) - preferredCount(a);
@@ -1862,7 +1872,7 @@ function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: P
     // never ordered by its extra starts (deterministic id order among tradeoffs).
     const tradeoff = (state: State) => categoryMode && state.steps.length > 0 && ratioCategoriesWorse(snapshot, state.evaluation, noMoveAgp).length > 0;
     states.sort((a, b) => Number(tradeoff(a)) - Number(tradeoff(b))
-      || (tradeoff(a) && tradeoff(b) ? 0 : compareEvaluations(a.evaluation, b.evaluation, intent, preferred, coverageTarget, categoryMode, noMoveOutcome))
+      || (tradeoff(a) && tradeoff(b) ? 0 : compareEvaluations(a.evaluation, b.evaluation, intent, preferred, coverageTarget, categoryMode, noMoveOutcome, noMoveAgp))
       || stableOrder(a, b));
     // Reorder only exact supported equivalents in their existing positions.
     // Pairwise category tradeoffs are not a transitive global sort relation.
@@ -2013,7 +2023,7 @@ function searchRoster(snapshot: PlanningSnapshot, intent: PlanIntent, options: P
       const [left, right] = [cost(state), cost(chain)], share = droppedOwnership(state.steps, playersById), chainShare = droppedOwnership(chain.steps, playersById);
       return left[0] !== right[0] ? left[0] < right[0] : left[1] !== right[1] ? left[1] < right[1] : share !== null && chainShare !== null && share < chainShare;
     };
-    const top = contenders[0], margin = top && chainState ? compareEvaluations(top.evaluation, chainState.evaluation, intent, objective, coverageTarget, false, noMoveOutcome) : -1;
+    const top = contenders[0], margin = top && chainState ? compareEvaluations(top.evaluation, chainState.evaluation, intent, objective, coverageTarget, false, noMoveOutcome, noMoveAgp) : -1;
     const strongest = top && top !== chainState && (margin < 0 || margin === 0 && winsTie(top, chainState!)) ? top.evaluation : null;
     if (strongest) {
       const perAdd = sourceSnapshot.rules.acquisitionCost ?? 1, asOf = time(sourceSnapshot.context.asOf);

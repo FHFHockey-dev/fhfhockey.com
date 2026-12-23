@@ -36,3 +36,9 @@ describe("pruning a player's swaps", () => {
     expect(supersedesSwap(plan("b", 3), partial)).toBe(false); expect(supersedesSwap(plan("b", 4), partial)).toBe(true);
   });
 });
+it("judges a swap by its points lineup under the points goal, as the full plan does, when a starts-first lineup ties on points (TJ #434)", () => {
+  const byStarts = plan("same", 0, { objective: "agp", netPoints: 0 }), byPoints = plan("same", -0.9, { objective: "outcome", netPoints: 0 });
+  for (const rows of [[byStarts, byPoints], [byPoints, byStarts]]) for (const sort of ["points", "schedule"] as const) expect(candidatePlanForSort(rows, sort, "points")).toBe(byPoints);
+  expect(candidatePlanForSort([byStarts, byPoints], "schedule", "games")).toBe(byStarts);
+  expect(supersedesSwap(byStarts, byPoints)).toBe(false);
+});
