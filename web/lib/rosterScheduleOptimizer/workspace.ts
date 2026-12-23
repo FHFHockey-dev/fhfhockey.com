@@ -167,10 +167,12 @@ export function restorePreservedKeys(storage: Pick<Storage, "getItem" | "setItem
 }
 
 /** Every cooperating RSO writer uses this origin-wide lock, including the global active pointer. */
+/** Another tab is writing: an ordinary save there takes an instant, a preservation hold much longer. */
+export class WorkspaceWriterBusy extends Error {}
 export async function withWorkspaceWriter<T>(locks: LockManager | undefined, write: () => T): Promise<T> {
   if (!locks) return write();
   return locks.request(WORKSPACE_WRITER_LOCK, { ifAvailable: true }, lock => {
-    if (!lock) throw new Error("Another RSO writer holds this workspace. Local changes have not been saved.");
+    if (!lock) throw new WorkspaceWriterBusy("Another RSO writer holds this workspace. Local changes have not been saved.");
     return write();
   });
 }

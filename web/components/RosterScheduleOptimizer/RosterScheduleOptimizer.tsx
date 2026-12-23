@@ -25,7 +25,7 @@ import { forgetLeagueConfirmation, leagueConfirmationItems } from "lib/rosterSch
 import { useLeagueSettings } from "lib/rosterScheduleOptimizer/leagueSettingsAccount";
 import { comparablePointsDelta, partialNet } from "lib/rosterScheduleOptimizer/pointsComparison";
 import type { LeagueRules, LockedAssignment, ManagerRuleOverrides, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningData, PlanningGame, PlanningPlayer, PlanningSnapshot, PlanningWorkspace, ProviderCapabilities, RevisionProposal } from "lib/rosterScheduleOptimizer/planningTypes";
-import { acquirePreservationWriter, alignAccountResets, assertPreservedKeys, capturePreservation, contextStorageKey, preservationChecksum, preservationJson, preservationKeys, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, WORKSPACE_PRESERVATION_JOURNAL, type PreservedKey, type PreservationProvider, type WorkspacePreservation, currentPlanningRange, currentProviderPeriod, planningRangeEnded, moveToPlanningRange, stampManualEdit, clearedWeekNotice, anonymousWorkspace, defaultWorkspace, migrateLegacyWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, workspaceContextKey, writeWorkspace, WORKSPACE_HISTORY_LIMIT, prepareAccountWorkspaceSave, SHARED_FORECAST_SAVE_NOTE } from "lib/rosterScheduleOptimizer/workspace";
+import { acquirePreservationWriter, alignAccountResets, assertPreservedKeys, capturePreservation, contextStorageKey, preservationChecksum, preservationJson, preservationKeys, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, WorkspaceWriterBusy, WORKSPACE_PRESERVATION_JOURNAL, type PreservedKey, type PreservationProvider, type WorkspacePreservation, currentPlanningRange, currentProviderPeriod, planningRangeEnded, moveToPlanningRange, stampManualEdit, clearedWeekNotice, anonymousWorkspace, defaultWorkspace, migrateLegacyWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, workspaceContextKey, writeWorkspace, WORKSPACE_HISTORY_LIMIT, prepareAccountWorkspaceSave, SHARED_FORECAST_SAVE_NOTE } from "lib/rosterScheduleOptimizer/workspace";
 import supabase from "lib/supabase/client";
 import styles from "./RosterScheduleOptimizer.module.scss";
 import ForecastEvidence, { forecastSummary } from "./ForecastEvidence";
@@ -97,6 +97,8 @@ export function requestErrorMessage(error: unknown, fallback: string): string {
   if (error && typeof error === "object" && "message" in error && typeof error.message === "string" && error.message.trim()) return error.message;
   return fallback;
 }
+/** About two seconds of waiting for another tab to finish storing. */
+const WRITER_RETRIES = 40;
 /** Sign-in headers only while the browser's session is still the person this page shows: another tab can change it first. */
 async function accountHeaders(principalId: string): Promise<Record<string, string>> {
   const session = (await supabase.auth.getSession()).data.session;
@@ -490,7 +492,13 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
         }
         if (error) throw new Error(error);
       };
-      if (held.phase === "testing") await run(); else await withWorkspaceWriter(navigator.locks, run);
+      if (held.phase === "testing") { await run(); return; }
+      // Another tab's save takes an instant: wait it out, or this one would stay unsaved until the next edit.
+      for (let tries = 0; ; tries++) {
+        try { await withWorkspaceWriter(navigator.locks, run); return; }
+        catch (error) { if (!(error instanceof WorkspaceWriterBusy) || tries >= WRITER_RETRIES) throw error; }
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
     });
     localWrites.current = operation.catch(error => {
       setNotice(message(error)); const held = preservationRef.current;

@@ -129,6 +129,11 @@ describe("one plan open in two tabs", () => {
     for (const index of [1, 2, 3]) { await edit(); expect(notice()).toBeNull(); expect(inStorage().intent.revision).toBe(from + index); expect(screen.getAllByText(/could not save the workspace/).length).toBeGreaterThan(0); }
     await otherTab(20, { event: false }); await edit(); await press("Keep mine"); expect(notice()).toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 9 }); expect(inStorage().intent.revision).toBe(from + 4);
   });
+  it("stores an edit made in the instant another tab was saving, and says so only if the lock stays taken", async () => {
+    let busy = 0; vi.stubGlobal("navigator", Object.create(navigator, { locks: { value: { request: async (_name: string, _options: unknown, run: (lock: unknown) => unknown) => run(busy-- > 0 ? null : {}) } } }));
+    await start(); const from = inStorage().intent.revision; busy = 1; await edit(); await settle(); expect(inStorage().intent.revision).toBe(from + 1); expect(screen.queryByText(/writer holds this workspace/)).toBeNull();
+    busy = Infinity; await edit(); await act(async () => { await new Promise(resolve => setTimeout(resolve, 2_500)); }); expect(inStorage().intent.revision).toBe(from + 1); expect(screen.getAllByText(/writer holds this workspace/).length).toBeGreaterThan(0);
+  });
   it("reopens what was stored last when only part of a save fit", async () => {
     await start(); const real = Storage.prototype.setItem, before = tick().checked; const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) { if (!key.includes(":context:") || key.endsWith(":undo")) throw new DOMException("full", "QuotaExceededError"); return real.call(this, key, value); });
     await edit(); full.mockRestore(); cleanup(); open(NOON); await settle(); expect(tick().checked).toBe(!before); expect(notice()).toBeNull();
