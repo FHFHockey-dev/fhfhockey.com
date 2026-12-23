@@ -76,7 +76,7 @@ export type GameDayMatch = { fields: Pick<LineEvidenceContext, "opponentId" | "d
 
 /**
  * A full lineup posted on the club's only game day, inside the window before puck drop, belongs to that game when nothing
- * in the post points elsewhere (TJ #383; the clock and same-day checks follow Codex's held line-rush patch e4eb4910).
+ * in the post points elsewhere (TJ #383).
  * The caller has already required an original author on the reviewed beat or club list and a verified original clock.
  * Anything missing, doubled or contradictory refuses: a wrong game is worse than a missing lineup.
  */

@@ -131,7 +131,7 @@ export async function processLineSnapshotEvidence(supabase: any, sources: Parsed
         if (compareInterpretationVersions(revision, report.interpretation.version) > 0) report.interpretation.version = revision;
       }
       if (produced.singleGameDay && !upstream) {
-        // Retire the whole earlier reading together; a person's answer outranks an automatic re-read (Codex e4eb4910).
+        // Retire the whole earlier reading together; a person's answer outranks an automatic re-read.
         decision ??= matchingDecision(keys, [report.text.replace(/^RT @\w+:\s*/i, "")]);
         const revision = report.interpretation.version.replace(/-line-date\.[\d.-]+$/, "") + `-line-date.2026-12-22.${decision ? 2 : 1}`;
         if (compareInterpretationVersions(revision, report.interpretation.version) > 0) report.interpretation.version = revision;
