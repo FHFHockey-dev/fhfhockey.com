@@ -124,7 +124,7 @@ export default function EspnImportPanel({
       headers: { Authorization: `Bearer ${session.access_token}` },
     });
   }
-  const { data, isLoading, error, reload } = useEspnConnections();
+  const { data, isLoading, error, reload } = useEspnConnections(true, accountId);
   const [workflow, setWorkflow] = useState<Workflow>("link");
   const [targetAccountId, setTargetAccountId] = useState<string | null>(null);
   const [accountLabel, setAccountLabel] = useState("My ESPN account");

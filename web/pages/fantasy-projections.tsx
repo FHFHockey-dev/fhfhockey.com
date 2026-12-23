@@ -1408,7 +1408,7 @@ export default function FantasyProjectionsPage() {
           settingsHash: league.settings.sourceHash,
           acknowledgeWarnings: league.settings.diagnostics.status === "partial",
         }),
-      });
+      }, user?.id ?? "");
       const accountSettings = mapUserSettingsRowToLeagueSettings(result.settings);
       hasSessionOverrideRef.current = true;
       setScoringSettings((current) => ({

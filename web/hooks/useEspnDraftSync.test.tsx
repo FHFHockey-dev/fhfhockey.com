@@ -8,6 +8,7 @@ import type {
 
 const espnAccountRequest = vi.hoisted(() => vi.fn());
 
+vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => ({ user: { id: "user-1" } }) }));
 vi.mock("hooks/useEspnConnections", () => ({
   espnAccountRequest,
 }));
@@ -124,6 +125,7 @@ describe("useEspnDraftSync", () => {
           externalTeamId: "team-1",
         }),
       },
+      "user-1",
     );
     await waitFor(() => expect(setInterval).toHaveBeenCalled());
     expect(intervalHandler).not.toBeNull();
@@ -135,6 +137,7 @@ describe("useEspnDraftSync", () => {
       expect(espnAccountRequest).toHaveBeenCalledWith(
         "/api/v1/account/espn/draft-sessions/session-1/poll",
         { method: "POST" },
+        "user-1",
       ),
     );
 

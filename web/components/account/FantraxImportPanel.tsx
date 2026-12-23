@@ -554,7 +554,7 @@ function FantraxSettingsPanel({
       headers: { Authorization: `Bearer ${session.access_token}` },
     });
   }
-  const { data, isLoading, error, reload } = useFantraxConnections();
+  const { data, isLoading, error, reload } = useFantraxConnections(true, accountId);
   const [secretId, setSecretId] = useState("");
   const [accountLabel, setAccountLabel] = useState("My Fantrax account");
   const [discovered, setDiscovered] = useState<FantraxDiscoveredLeague[]>([]);

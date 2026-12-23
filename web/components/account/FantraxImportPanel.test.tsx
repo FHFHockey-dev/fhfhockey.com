@@ -371,7 +371,7 @@ describe("FantraxImportPanel", () => {
     const fetchMock = vi.fn((_input: RequestInfo | URL) => response({ ...connectionState, accounts: [] }));
     vi.stubGlobal("fetch", fetchMock);
     render(<FantraxImportPanel accountId="owner" />);
-    expect(await screen.findByText(/nothing was changed/)).toBeTruthy();
-    expect(fetchMock.mock.calls.some(([path]) => String(path).endsWith("/import"))).toBe(false);
+    expect((await screen.findAllByText(/nothing was changed/)).length).toBeGreaterThan(0);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

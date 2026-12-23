@@ -15,6 +15,10 @@ vi.mock("lib/supabase/client", () => {
 });
 vi.mock("lib/user-settings/ensureUserRecords", () => ({ ensureUserRecords: async () => undefined }));
 import AuthProvider, { useAuth } from "contexts/AuthProviderContext";
+import { espnAccountRequest, useEspnConnections } from "./useEspnConnections";
+import { useEspnDraftSync } from "./useEspnDraftSync";
+import { fantraxAccountRequest, useFantraxConnections } from "./useFantraxConnections";
+import { useFantraxDraftSync } from "./useFantraxDraftSync";
 import { useYahooDraftSync } from "./useYahooDraftSync";
 
 const sessionOf = (id: string, version = 1) => ({ access_token: `token-${id}-${version}`, user: { id, email: null, user_metadata: {}, app_metadata: {} } });
@@ -46,6 +50,10 @@ const hear = async (event: string) => { await act(async () => { for (const liste
 const run = async (action: () => unknown) => { await act(async () => { await Promise.resolve(action()).catch(() => undefined); }); await settle(); };
 const wrapper = ({ children }: any) => <AuthProvider>{children}</AuthProvider>;
 const useYahoo = () => { const { user } = useAuth(); return useYahooDraftSync(Boolean(user?.id), true); };
+const useEspn = () => { const { user } = useAuth(); return useEspnDraftSync(Boolean(user?.id)); };
+const useFantrax = () => { const { user, isLoading } = useAuth(); return useFantraxDraftSync(Boolean(user?.id), isLoading, true); };
+const useEspnLinks = () => { const { user } = useAuth(); return useEspnConnections(Boolean(user?.id)); };
+const useFantraxLinks = () => { const { user } = useAuth(); return useFantraxConnections(Boolean(user?.id)); };
 /** The hook as the dashboard uses it, optionally following a live draft. */
 async function open(hook: () => any, live?: (hook: any) => unknown) {
   const view = renderHook(hook, { wrapper }); await settle();
@@ -90,4 +98,56 @@ describe("Yahoo", () => {
     auth.session = sessionOf("two"); await hear("SIGNED_IN"); await release(); expect(opened).toEqual([]);
     await run(() => view.result.current.connect()); expect(opened).toEqual(["https://yahoo.example.test/two"]);
   });
+});
+
+const startFantrax = (hook: any) => hook.start("league-one", "team-one");
+const tools: Array<[string, () => any, (hook: any) => unknown, (hook: any) => unknown]> = [
+  ["ESPN", useEspn, start, (h) => h.refresh()],
+  ["Fantrax", useFantrax, startFantrax, (h) => h.poll()],
+];
+describe.each(tools)("%s", (name, hook, begin, update) => {
+  it.each<[string, boolean, (hook: any) => unknown]>([["starting", false, begin], ["updating", true, update], ["stopping", true, (h) => h.stop()]])("%s waits for the page's own account, and the live draft goes on after", async (_label, live, action) => {
+    const view = await open(hook, live ? begin : undefined), before = JSON.stringify(view.result.current.draftState);
+    auth.session = sessionOf("two"); await run(() => action(view.result.current));
+    expect(sent).toEqual([]); expect(view.result.current.error).toContain("different account"); expect(JSON.stringify(view.result.current.draftState)).toBe(before);
+    auth.session = sessionOf("one"); await run(() => action(view.result.current));
+    expect(sent[0].as).toBe("one"); expect(view.result.current.error).toBeNull();
+  });
+  it("picks a saved live draft up again once the page knows its account", async () => {
+    const key = `fhfh:${name.toLowerCase()}:draft-dashboard:live-session:v1`;
+    sessionStorage.setItem(key, name === "ESPN" ? JSON.stringify({ version: 1, sessionId: "draft-one" }) : "draft-one");
+    const view = renderHook(hook, { wrapper }); await settle(); expect(view.result.current.draftState?.session.id).toBe("draft-one");
+  });
+  it.each([["another account", "two"], ["nobody", null]])("shows nothing of the last account once the page is for %s", async (_label, next) => {
+    const view = await open(hook, begin); auth.session = next ? sessionOf(next) : null; await hear(next ? "SIGNED_IN" : "SIGNED_OUT");
+    expect(shown(view)).not.toMatch(/-one|League one/); expect(view.result.current.draftState).toBeNull(); expect(sent.every((call) => call.as === next)).toBe(true);
+  });
+  it("drops an answer that comes after the page has moved on, and does not hold up the next account", async () => {
+    const view = await open(hook, begin), release = holdBack("poll"); act(() => { void update(view.result.current); }); await settle();
+    auth.session = sessionOf("two"); await hear("SIGNED_IN"); hold = () => undefined;
+    await run(() => name === "ESPN" ? view.result.current.start() : view.result.current.start("league-two", "team-two")); await run(() => update(view.result.current));
+    expect(sent.at(-1)?.what).toContain("draft-two/poll"); await release();
+    expect(view.result.current.draftState?.session.id).toBe("draft-two"); expect(view.result.current.isPolling).toBe(false);
+  });
+});
+
+describe.each<[string, () => any]>([["ESPN connections", useEspnLinks], ["Fantrax connections", useFantraxLinks]])("%s", (_name, hook) => {
+  it("reload waits for the page's own account and keeps what is shown", async () => {
+    const view = await open(hook); expect(shown(view)).toContain("Linked one"); auth.session = sessionOf("two"); await run(() => view.result.current.reload());
+    expect(sent).toEqual([]); expect(shown(view)).toContain("Linked one"); expect(shown(view)).not.toContain("Linked two");
+  });
+  it("shows the next account's, and nobody's after a sign-out", async () => {
+    const view = await open(hook); auth.session = sessionOf("two"); await hear("SIGNED_IN"); expect(shown(view)).toContain("Linked two"); expect(shown(view)).not.toContain("Linked one");
+    auth.session = null; await hear("SIGNED_OUT"); expect(view.result.current.data).toMatchObject({ apiEnabled: false, accounts: [] });
+  });
+  it("drops an answer that comes after the page has moved on", async () => {
+    const view = await open(hook), release = holdBack("connections"); act(() => { void view.result.current.reload(); }); await settle();
+    hold = () => undefined; auth.session = sessionOf("two"); await hear("SIGNED_IN"); await release(); expect(shown(view)).toContain("Linked two"); expect(shown(view)).not.toContain("Linked one");
+  });
+});
+it("a page that knows its account asks only for that one", async () => {
+  auth.session = sessionOf("two"); const view = renderHook(() => [useEspnConnections(true, "one"), useFantraxConnections(true, "one")]); await settle();
+  expect(sent).toEqual([]); expect(view.result.current.map((links) => links.error)).toEqual([expect.stringContaining("different account"), expect.stringContaining("different account")]);
+  await expect(espnAccountRequest("/api/v1/account/espn/connections", {}, "one")).rejects.toThrow("different account");
+  await expect(fantraxAccountRequest("/api/v1/account/fantrax/connections", {}, "one")).rejects.toThrow("different account");
 });

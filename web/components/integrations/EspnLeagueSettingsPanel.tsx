@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { useAuth } from "contexts/AuthProviderContext";
 import {
   espnAccountRequest,
   useEspnConnections,
@@ -53,6 +54,7 @@ export default function EspnLeagueSettingsPanel({
     league: EspnConnectionLeague,
   ) => { supported: boolean; reason?: string };
 }) {
+  const { user } = useAuth();
   const { data, isLoading, error, reload } = useEspnConnections(enabled);
   const [accountId, setAccountId] = useState("");
   const [leagueId, setLeagueId] = useState("");
@@ -164,7 +166,7 @@ export default function EspnLeagueSettingsPanel({
           settingsHash: league.settings.sourceHash,
           acknowledgeWarnings: league.settings.diagnostics.status === "partial",
         }),
-      });
+      }, user?.id ?? "");
       onApply(league, teamId || null, selection);
       await reload();
       setFeedback(`${league.name} is now the account default.`);

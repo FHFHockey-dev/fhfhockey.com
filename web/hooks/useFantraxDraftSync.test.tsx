@@ -2,6 +2,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fantraxAccountRequest = vi.hoisted(() => vi.fn());
+vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => ({ user: { id: "user-1" } }) }));
 vi.mock("hooks/useFantraxConnections", () => ({ fantraxAccountRequest }));
 
 import { useFantraxDraftSync } from "./useFantraxDraftSync";
@@ -39,7 +40,7 @@ describe("useFantraxDraftSync resume", () => {
     expect(result.current.eligible).toBe(true);
     expect(window.sessionStorage.getItem(sessionKey)).toBe("session-1");
     expect(fantraxAccountRequest).toHaveBeenCalledWith(
-      "/api/v1/account/fantrax/draft-sessions/session-1",
+      "/api/v1/account/fantrax/draft-sessions/session-1", {}, "user-1",
     );
 
     rerender({ authenticated: false, authLoading: false });

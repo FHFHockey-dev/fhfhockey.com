@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useAuth } from "contexts/AuthProviderContext";
 import { espnAccountRequest } from "hooks/useEspnConnections";
 import type {
   EspnConnectionLeague,
@@ -49,6 +50,10 @@ function persistSession(owner: DraftOwner, sessionId: string | null) {
 }
 
 export function useEspnDraftSync(authenticated = true, owner: DraftOwner = null) {
+  /** The account the page is showing. Every request is made for it, and an answer counts only while it is still shown. */
+  const { user } = useAuth();
+  const accountId = authenticated ? user?.id ?? null : null;
+  const shownAccountRef = useRef(accountId);
   const [enabled, setEnabled] = useState(false);
   const [leagues, setLeagues] = useState<EspnConnectionLeague[]>([]);
   const [selectedLeagueId, setSelectedLeagueId] = useState("");
@@ -59,11 +64,38 @@ export function useEspnDraftSync(authenticated = true, owner: DraftOwner = null)
   const [error, setError] = useState<string | null>(null);
   const pollPromiseRef = useRef<Promise<void> | null>(null);
 
+  // One account's leagues and live draft are gone before the next one's page is drawn.
+  const [stateAccountId, setStateAccountId] = useState(accountId);
+  if (stateAccountId !== accountId) {
+    setStateAccountId(accountId);
+    if (stateAccountId) {
+      setEnabled(false);
+      setLeagues([]);
+      setSelectedLeagueId("");
+      setSessionId(null);
+      setDraftState(null);
+      setIsLoading(false);
+      setIsPolling(false);
+      setError(null);
+    }
+  }
+  // Before the other effects, so the next account never waits for the last one's request.
+  useEffect(() => {
+    if (shownAccountRef.current === accountId) return;
+    shownAccountRef.current = accountId;
+    pollPromiseRef.current = null;
+  }, [accountId]);
+  const requestFor = useCallback(<T,>(path: string, init: RequestInit = {}) =>
+    accountId
+      ? espnAccountRequest<T>(path, init, accountId)
+      : Promise.reject<T>(new Error("Sign in to use ESPN Fantasy.")), [accountId]);
+
   const loadState = useCallback(async (id: string) => {
     try {
-      const next = await espnAccountRequest<EspnDraftState>(
+      const next = await requestFor<EspnDraftState>(
         `/api/v1/account/espn/draft-sessions/${encodeURIComponent(id)}`,
       );
+      if (shownAccountRef.current !== accountId) return null;
       setDraftState(next);
       setSessionId(next.session.id);
       setSelectedLeagueId(next.session.externalLeagueId);
@@ -71,6 +103,7 @@ export function useEspnDraftSync(authenticated = true, owner: DraftOwner = null)
       setError(null);
       return next;
     } catch (requestError) {
+      if (shownAccountRef.current !== accountId) return null;
       const message =
         requestError instanceof Error
           ? requestError.message
@@ -83,15 +116,16 @@ export function useEspnDraftSync(authenticated = true, owner: DraftOwner = null)
       setError(message);
       return null;
     }
-  }, [owner]);
+  }, [owner, accountId, requestFor]);
 
   const loadList = useCallback(async () => {
-    if (!authenticated) return;
+    if (!accountId) return;
     setIsLoading(true);
     try {
-      const response = await espnAccountRequest<ListResponse>(
+      const response = await requestFor<ListResponse>(
         "/api/v1/account/espn/draft-sessions",
       );
+      if (shownAccountRef.current !== accountId) return;
       setEnabled(response.enabled);
       setLeagues(response.enabled ? response.leagues : []);
       setSelectedLeagueId((current) =>
@@ -103,6 +137,7 @@ export function useEspnDraftSync(authenticated = true, owner: DraftOwner = null)
       );
       setError(null);
     } catch (requestError) {
+      if (shownAccountRef.current !== accountId) return;
       setEnabled(false);
       setLeagues([]);
       setError(
@@ -111,23 +146,23 @@ export function useEspnDraftSync(authenticated = true, owner: DraftOwner = null)
           : "ESPN live draft could not be loaded.",
       );
     } finally {
-      setIsLoading(false);
+      if (shownAccountRef.current === accountId) setIsLoading(false);
     }
-  }, [authenticated]);
+  }, [accountId, requestFor]);
 
   useEffect(() => {
-    if (!authenticated) {
+    if (!accountId) {
       setEnabled(false);
       setLeagues([]);
       return;
     }
     void loadList();
-  }, [authenticated, loadList]);
+  }, [accountId, loadList]);
 
   useEffect(() => {
-    if (!authenticated || !sessionId) return;
+    if (!accountId || !sessionId) return;
     void loadState(sessionId);
-  }, [authenticated, loadState, sessionId]);
+  }, [accountId, loadState, sessionId]);
 
   const poll = useCallback(async () => {
     if (!sessionId) return;
@@ -135,26 +170,30 @@ export function useEspnDraftSync(authenticated = true, owner: DraftOwner = null)
     setIsPolling(true);
     const request = (async () => {
       try {
-        const next = await espnAccountRequest<EspnDraftState>(
+        const next = await requestFor<EspnDraftState>(
           `/api/v1/account/espn/draft-sessions/${encodeURIComponent(sessionId)}/poll`,
           { method: "POST" },
         );
+        if (shownAccountRef.current !== accountId) return;
         setDraftState(next);
         setError(null);
       } catch (requestError) {
+        if (shownAccountRef.current !== accountId) return;
         setError(
           requestError instanceof Error
             ? requestError.message
             : "ESPN draft poll failed.",
         );
       } finally {
-        setIsPolling(false);
-        pollPromiseRef.current = null;
+        if (shownAccountRef.current === accountId) {
+          setIsPolling(false);
+          pollPromiseRef.current = null;
+        }
       }
     })();
     pollPromiseRef.current = request;
     return request;
-  }, [sessionId]);
+  }, [accountId, requestFor, sessionId]);
 
   useEffect(() => {
     const status = draftState?.session.status;
@@ -179,7 +218,7 @@ export function useEspnDraftSync(authenticated = true, owner: DraftOwner = null)
     setError(null);
     try {
       const team = league.teams.find((candidate) => candidate.isOwned) ?? league.teams[0];
-      const next = await espnAccountRequest<EspnDraftState>(
+      const next = await requestFor<EspnDraftState>(
         "/api/v1/account/espn/draft-sessions",
         {
           method: "POST",
@@ -189,11 +228,13 @@ export function useEspnDraftSync(authenticated = true, owner: DraftOwner = null)
           }),
         },
       );
+      if (shownAccountRef.current !== accountId) return false;
       setDraftState(next);
       setSessionId(next.session.id);
       persistSession(owner, next.session.id);
       return true;
     } catch (requestError) {
+      if (shownAccountRef.current !== accountId) return false;
       setError(
         requestError instanceof Error
           ? requestError.message
@@ -201,22 +242,24 @@ export function useEspnDraftSync(authenticated = true, owner: DraftOwner = null)
       );
       return false;
     } finally {
-      setIsLoading(false);
+      if (shownAccountRef.current === accountId) setIsLoading(false);
     }
-  }, [owner, leagues, selectedLeagueId]);
+  }, [owner, accountId, leagues, requestFor, selectedLeagueId]);
 
   const stop = useCallback(async () => {
     if (!sessionId) return null;
     setIsLoading(true);
     try {
-      const next = await espnAccountRequest<EspnDraftState>(
+      const next = await requestFor<EspnDraftState>(
         `/api/v1/account/espn/draft-sessions/${encodeURIComponent(sessionId)}/stop`,
         { method: "POST" },
       );
+      if (shownAccountRef.current !== accountId) return null;
       setDraftState(next);
       setError(null);
       return next;
     } catch (requestError) {
+      if (shownAccountRef.current !== accountId) return null;
       setError(
         requestError instanceof Error
           ? requestError.message
@@ -224,9 +267,9 @@ export function useEspnDraftSync(authenticated = true, owner: DraftOwner = null)
       );
       return null;
     } finally {
-      setIsLoading(false);
+      if (shownAccountRef.current === accountId) setIsLoading(false);
     }
-  }, [sessionId]);
+  }, [accountId, requestFor, sessionId]);
 
   const clear = useCallback(() => {
     setSessionId(null);
