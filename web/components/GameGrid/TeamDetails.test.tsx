@@ -63,6 +63,15 @@ describe("Game Grid team previews", () => {
     render(<TeamDetails {...defaults} asOf={asOf} schedule={{ SUN: game(2, dates[6]) }} />);
     expect(!!screen.queryByText(/Historical selection/)).toBe(finished);
   });
+  it.each([
+    ["12:30 a.m. Monday, the grid's today is still Sunday", "2026-10-05T04:30:00Z"],
+    ["3:00 a.m. Monday", "2026-10-05T07:00:00Z"],
+  ])("lists each game of a week linked from its first day once, and calls nothing finished: %s", (_label, asOf) => {
+    render(<TeamDetails {...defaults} asOf={asOf} schedule={{ MON: game(1, dates[0], "FUT", { startTimeUTC: `${dates[0]}T23:00:00Z` }), SUN: game(2, dates[6], "FUT", { startTimeUTC: `${dates[6]}T23:00:00Z` }) }} />);
+    expect(screen.queryByText(/Historical selection/)).toBeNull();
+    expect(screen.getByText(/2 confirmed upcoming regular-season games/)).toBeTruthy();
+    expect(screen.getAllByText(/Mon, Oct 5, 2026|Sun, Oct 11, 2026/)).toHaveLength(2);
+  });
   it("distinguishes a covered bye from unavailable schedule data", () => {
     const { rerender } = render(<TeamDetails {...defaults} />);
     expect(screen.getByText("No upcoming games in this selection.")).toBeTruthy();

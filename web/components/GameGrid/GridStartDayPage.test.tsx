@@ -123,3 +123,21 @@ describe("a page left open", () => {
     expect([start(), team().totalGamesPlayed]).toEqual(["2026-11-16", 7]);
   });
 });
+
+// Start Chart and the homepage link to the grid with the calendar date in the address. Between midnight and 3:00 a.m. that
+// is one day ahead of the grid's own today.
+describe("opened from a link between midnight and 3:00 a.m.", () => {
+  const open = () => [format(parseISO(table.props.start), "yyyy-MM-dd"), table.props.scheduleRows.find((row: { teamId: number }) => row.teamId === 1).totalGamesPlayed, table.props.excludedDays];
+  it.each([
+    ["Start Chart, 12:00 a.m. Thursday", "2026-11-19", "2026-11-19T05:00:00Z", "2026-11-19T08:00:00Z"],
+    ["Start Chart, 2:59 a.m. Thursday", "2026-11-19", "2026-11-19T07:59:00Z", "2026-11-19T08:00:00Z"],
+    ["the homepage's new week, 12:30 a.m. Monday", "2026-11-23", "2026-11-23T05:30:00Z", "2026-11-23T08:00:00Z"],
+    ["Start Chart, 12:30 a.m. as the clocks go back", "2026-11-01", "2026-11-01T04:30:00Z", "2026-11-01T08:00:00Z"],
+  ])("counts each of the seven linked dates once, before and after the turn: %s", async (_label, start, now, turn) => {
+    expect(await gamesCounted(start, new Date(now))).toBe(7);
+    expect(open()).toEqual([start, 7, []]);
+    vi.setSystemTime(new Date(turn));
+    await act(async () => { window.dispatchEvent(new Event("focus")); await new Promise((resolve) => setTimeout(resolve, 30)); });
+    expect(open()).toEqual([start, 7, []]);
+  });
+});
