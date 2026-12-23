@@ -8,7 +8,7 @@ import { WORKSPACE_SAVE_BYTE_BUDGET, WORKSPACE_TRANSPORT_BYTE_BUDGET } from "lib
 const state = vi.hoisted(() => ({
   userId: "owner-a", rows: [] as any[], capabilities: [] as string[],
   loadAccess: vi.fn(), requireUser: vi.fn(), dbCalls: 0, ownerCheck: vi.fn(), ownerRecordId: "owner-a", authError: false,
-  teams: [] as any[], leagues: [] as any[], writes: [] as string[], beforeUpdate: null as null | (() => void),
+  teams: [] as any[], leagues: [] as any[], writes: [] as string[], beforeUpdate: null as null | (() => void), nearError: false,
 }));
 vi.mock("lib/api/requireApiUser", () => ({ requireApiUser: state.requireUser }));
 vi.mock("lib/in-season/server", () => ({
@@ -26,12 +26,18 @@ vi.mock("lib/supabase/server", () => ({ default: {
     if (!tableRows) throw new Error(`Unexpected table ${table}`);
     const filters: Record<string, unknown> = {};
     let action: "select" | "insert" | "update" = "select";
-    let values: any;
+    let values: any, sort = "";
+    const ranges: Array<(row: any) => boolean> = [];
     const query = {
       select() { return query; },
       eq(key: string, value: unknown) { filters[key] = value; return query; },
       insert(input: any) { action = "insert"; values = input; return query; },
       update(input: any) { action = "update"; values = input; return query; },
+      lte(key: string, value: string) { ranges.push(row => row[key] <= value); return query; },
+      gte(key: string, value: string) { ranges.push(row => row[key] >= value); return query; },
+      order(key: string) { sort = key; return query; },
+      async limit(count: number) { if (state.nearError) return { data: null, error: new Error("near read failed") };
+        return { data: tableRows.filter(row => matches(row) && ranges.every(test => test(row))).sort((a, b) => a[sort] < b[sort] ? 1 : -1).slice(0, count), error: null }; },
       async maybeSingle() { return run(); },
       async single() { return run(); },
     };
@@ -71,7 +77,7 @@ function savedRow(userId: string, version = 1) { return { id: `workspace-${userI
 
 beforeEach(() => {
   vi.stubGlobal("crypto", webcrypto);
-  state.ownerCheck.mockReset().mockReturnValue(true); state.ownerRecordId = "owner-a"; state.authError = false; state.writes = []; state.beforeUpdate = null;
+  state.ownerCheck.mockReset().mockReturnValue(true); state.ownerRecordId = "owner-a"; state.authError = false; state.writes = []; state.beforeUpdate = null; state.nearError = false;
   state.teams = [{ id: "team", user_id: "owner-a", provider: "yahoo", external_league_id: "league", external_team_key: "477.l.125593.t.10", connected_account_id: "connection", team_metadata: { is_owned: true } }];
   state.leagues = [{ id: "league", user_id: "owner-a", provider: "yahoo", external_league_key: "477.l.125593", connected_account_id: "connection" }];
   state.rows = [];
@@ -166,6 +172,14 @@ describe("in-season workspace routes", () => {
     state.userId = "owner-c";
     const other = res(); await workspaceHandler(req("GET"), other);
     expect(other.body.data).toBeNull();
+  });
+  it("adds the same league team's latest save under overlapping dates only when asked, and only the owner's", async () => {
+    const row = (user: string, start: string, end: string, updated: string, extra = {}) => ({ ...savedRow(user), start_date: start, end_date: end, updated_at: updated, snapshot: { heavy: true }, ...extra });
+    state.rows = [savedRow("owner-a"), row("owner-a", "2026-10-01", "2026-10-14", "2026-10-03T00:00:00Z", { lock_version: 7 }), row("owner-a", "2026-10-05", "2026-10-07", "2026-10-02T00:00:00Z"),
+      row("owner-a", "2026-10-08", "2026-10-14", "2026-10-09T00:00:00Z"), row("owner-b", "2026-10-01", "2026-10-14", "2026-10-09T00:00:00Z"), row("owner-a", "2026-10-01", "2026-10-14", "2026-10-09T00:00:00Z", { league_id: "second" })];
+    const plain = res(); await workspaceHandler(req("GET"), plain); expect(plain.body).not.toHaveProperty("other");
+    const asked = res(); await workspaceHandler(req("GET", undefined, { ...query, other: "1" }), asked); expect(asked.body.data).toEqual(plain.body.data); expect(asked.body.other).toMatchObject({ version: 7, snapshot: null, updatedAt: "2026-10-03T00:00:00Z" });
+    state.nearError = true; const failed = res(); await workspaceHandler(req("GET", undefined, { ...query, other: "1" }), failed); expect(failed.statusCode).toBe(200); expect(failed.body).toEqual({ ...plain.body, other: null });
   });
   it("requires the current save capability and detects stale expected versions", async () => {
     state.rows.push(savedRow("owner-a", 2));

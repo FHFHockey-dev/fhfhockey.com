@@ -1,0 +1,181 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+const auth = vi.hoisted(() => ({ user: null as { id: string } | null, isLoading: false }));
+vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => auth }));
+// Every table read answers empty: a signed-in manager here has no saved account, league or preference.
+vi.mock("lib/supabase/client", () => { const empty: unknown = new Proxy({}, { get: (_, key) => key === "then" ? (done: (value: unknown) => void) => done({ data: null, error: null }) : () => empty });
+  return { default: { from: () => empty, auth: { getSession: async () => ({ data: { session: null } }) } } }; });
+vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async original => ({ ...await original<typeof import("./canonicalSchedule")>(),
+  useCanonicalSchedule: () => ({ games: [], teams: [], complete: false, error: "Offline calendar fixture" }) }));
+import RosterScheduleOptimizer from "./RosterScheduleOptimizer";
+import { ANONYMOUS_WORKSPACE_KEY, defaultWorkspace, readWorkspace, writeWorkspace } from "lib/rosterScheduleOptimizer/workspace";
+import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
+import type { PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
+
+// A manual one-week plan, Dec 14 to 20. "The other tab" writes storage as a second page would; jsdom has no second page.
+const players = [["1", "Kept Center", "NJD"], ["2", "Other Center", "LAK"]].map(([id, name, team], index) => ({ id, nhlId: index + 1, nhlTeamId: index + 1, rosterRevision: `r${id}`, name, teamAbbreviation: team,
+  eligiblePositions: ["C"], eligibilityVerified: true, playerClass: "skater" as const, availability: "rostered" as const, ownership: 5, canDrop: true, holdValue: null, reserveEligibility: [] }));
+const games = ["NJD", "LAK"].map(team => ({ id: `${team}23`, date: "2026-12-23", startsAt: "2026-12-24T00:00:00Z", teamAbbreviation: team, opponent: "NYR", home: true, status: "scheduled" as const, scheduleRevision: `s-${team}` }));
+let account: (url: string) => unknown = () => ({ data: null }), capabilities: string[] = [], put: (body: { expectedVersion: number; workspace: PlanningWorkspace }) => { status: number; body: unknown } = () => ({ status: 500, body: {} });
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 120)); });
+function save(change: (saved: PlanningWorkspace) => void = () => undefined, principal: string | null = null) {
+  const saved = defaultWorkspace(new Date("2026-12-16T15:00:00Z"));
+  saved.context = { ...saved.context, leagueId: "league", teamId: "team", startDate: "2026-12-14", endDate: "2026-12-20", timeZone: "America/New_York" };
+  saved.roster = players.map(player => ({ playerId: player.id, position: "active" })); saved.manualPlayers = players;
+  saved.rules = { ...saved.rules, lineupMode: "daily", rosterSlots: { C: 1, BN: 1 }, acquisitionTiming: "same_day", acquisitionCost: 1,
+    periods: [{ id: "week", start: "2026-12-14T08:00:00Z", end: "2026-12-21T08:00:00Z", remaining: 2, source: "manager" }] };
+  saved.realized = { GOALS: 9 }; saved.opponent = { roster: [], realized: { GOALS: 7 }, remaining: null };
+  saved.lockedAssignments = [{ date: "2026-12-20", playerId: "former", slotId: "C#1", source: "manager" }];
+  change(saved); writeWorkspace(localStorage, saved, [], principal); return saved;
+}
+function open(instant: string) {
+  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(instant)); vi.stubGlobal("Worker", undefined);
+  Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true });
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/access")) return { ok: true, json: async () => ({ data: { eligible: capabilities.length > 0, capabilities } }) } as Response;
+    if (init?.method === "PUT") { const answer = put(JSON.parse(String(init.body))); return { ok: answer.status === 200, status: answer.status, json: async () => answer.body } as Response; }
+    if (url.includes("/workspace?")) return { ok: true, json: async () => account(url) } as Response;
+    if (!url.includes("/data?")) return { ok: true, json: async () => ({ data: null }) } as Response;
+    const at = new Date().toISOString();
+    return { ok: true, json: async () => ({ success: true, data: { players, games, forecasts: [], baselineSources: [], participationSources: [], evidence: { schedule: { source: "synthetic", asOf: at, seasonId: 20262027, completeness: "complete", limitations: [] } },
+      forecastManifest: { version: "planning-forecasts-v1", id: "m", seasonId: 20262027, asOf: at, scheduleRevision: "s", rosterRevision: "r", issuedRevisionIds: [], baselineChecksum: null, requiredOpportunities: 0, forecastedOpportunities: 0, exclusionCounts: {}, rsoUsePolicy: { version: "rso-target-use-v1", revision: currentRsoUsePolicy().revision, bridgeRevisionIds: [] } } },
+      read: { nonce: (init?.headers as Record<string, string>)?.["X-RSO-Read-Nonce"], evaluatedAt: at } }) } as Response;
+  }));
+  return render(<RosterScheduleOptimizer />);
+}
+afterEach(() => { cleanup(); auth.user = null; vi.restoreAllMocks(); localStorage.clear(); sessionStorage.clear(); account = () => ({ data: null }); capabilities = []; vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+const NOON = "2026-12-16T17:00:00Z";
+let plan: PlanningWorkspace;
+const start = async (change?: (saved: PlanningWorkspace) => void, principal: string | null = null) => { plan = save(change, principal); open(NOON); await settle(); };
+const inStorage = (principal: string | null = null) => readWorkspace(localStorage, plan.context, principal)!;
+const goals = (workspace: PlanningWorkspace, GOALS: number, minutes = 5) => ({ ...workspace, realized: { GOALS }, context: { ...workspace.context, asOf: new Date(Date.parse(NOON) + minutes * 60_000).toISOString() } });
+/** Another tab saves. Without the event, this tab was asleep and learns of it only when it looks. */
+const otherTab = async (GOALS: number, { event = true, principal = null as string | null } = {}) => {
+  writeWorkspace(localStorage, goals(inStorage(principal), GOALS), [], principal);
+  if (event) await act(async () => { window.dispatchEvent(new StorageEvent("storage", { key: Object.keys(localStorage).find(key => key.includes(":context:") && !key.endsWith(":undo")) })); });
+};
+const notice = () => screen.queryByRole("region", { name: "Newer plan" }), tick = () => screen.getByRole("checkbox", { name: "Drop Kept Center" }) as HTMLInputElement;
+const press = async (name: string) => { fireEvent.click(screen.getByRole("button", { name })); await settle(); };
+const ticked = (workspace: PlanningWorkspace) => !workspace.intent.protectedPlayerIds.includes("1");
+const edit = async () => { fireEvent.click(tick()); await settle(); };
+
+describe("one plan open in two tabs", () => {
+  it("holds this tab's save when another tab saved first, and says so", async () => {
+    await start(); const before = tick().checked; await otherTab(20, { event: false }); await edit();
+    expect(inStorage().realized).toEqual({ GOALS: 20 }); expect(tick().checked).toBe(!before);
+    expect(notice()!.textContent).toContain("This plan changed in another tab"); expect(notice()!.textContent).toContain("Your changes here aren't saved yet");
+  });
+  it("Keep mine saves this tab's plan, and Undo brings the other back", async () => {
+    await start(); await otherTab(20, { event: false }); await edit(); const mine = tick().checked; await press("Keep mine");
+    expect(notice()).toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 9 }); expect(ticked(inStorage())).toBe(mine);
+    await press("Undo"); expect(inStorage().realized).toEqual({ GOALS: 20 }); expect(notice()).toBeNull();
+  });
+  it("Load newer opens the other tab's plan, and Undo brings this one back", async () => {
+    await start(); const before = tick().checked; await otherTab(20, { event: false }); await edit(); await press("Load newer");
+    expect(notice()).toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 20 }); expect(tick().checked).toBe(before);
+    await press("Undo"); expect(inStorage().realized).toEqual({ GOALS: 9 }); expect(tick().checked).toBe(!before);
+  });
+  it("offers the newer plan before any edit, without calling anything unsaved", async () => {
+    await start(); await otherTab(20); expect(notice()!.textContent).toContain("This plan changed in another tab"); expect(notice()!.textContent).not.toContain("aren't saved");
+    expect(inStorage().realized).toEqual({ GOALS: 20 }); await press("Load newer"); await edit(); expect(notice()).toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 20 });
+  });
+  it("notices on return after hours in the background with no event", async () => {
+    await start(); await otherTab(20, { event: false }); expect(notice()).toBeNull();
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); }); expect(notice()).not.toBeNull();
+  });
+  it("says nothing when both tabs hold the same plan", async () => {
+    await start(); await otherTab(9); expect(notice()).toBeNull(); await edit(); expect(notice()).toBeNull(); expect(ticked(inStorage())).toBe(tick().checked);
+    await otherTab(9); expect(notice()).toBeNull();
+  });
+  it("puts the notice away when the other tab goes back to the same plan", async () => {
+    await start(); await otherTab(20); expect(notice()).not.toBeNull(); await otherTab(9); expect(notice()).toBeNull();
+  });
+  it("offers the latest of three tabs, and Undo returns to it", async () => {
+    await start(); await otherTab(20); await otherTab(30); await press("Keep mine"); expect(inStorage().realized).toEqual({ GOALS: 9 });
+    await press("Undo"); expect(inStorage().realized).toEqual({ GOALS: 30 });
+    await otherTab(40); await press("Load newer"); expect(inStorage().realized).toEqual({ GOALS: 40 });
+  });
+  it("keeps an unsaved plan through a reload, with the choice still open", async () => {
+    await start(); await otherTab(20, { event: false }); await edit(); const mine = tick().checked; cleanup(); open(NOON); await settle();
+    expect(tick().checked).toBe(mine); expect(notice()).not.toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 20 });
+    await press("Keep mine"); expect(inStorage().realized).toEqual({ GOALS: 9 }); cleanup(); open(NOON); await settle(); expect(notice()).toBeNull(); expect(tick().checked).toBe(mine);
+  });
+  it("warns before the tab closes only while its changes are unsaved", async () => {
+    const leaving = () => { const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; };
+    await start(); await otherTab(20); expect(leaving()).toBe(false); await edit(); expect(leaving()).toBe(true); await press("Keep mine"); expect(leaving()).toBe(false);
+  });
+  it("never offers one person's plan to another", async () => {
+    auth.user = { id: "owner" }; await start(undefined, "owner"); await otherTab(20, { event: false, principal: "owner" }); await edit(); expect(notice()).not.toBeNull();
+    cleanup(); auth.user = { id: "someone-else" }; open(NOON); await settle(); expect(notice()).toBeNull(); expect(screen.queryByRole("checkbox", { name: "Drop Kept Center" })).toBeNull();
+    cleanup(); auth.user = null; open(NOON); await settle(); expect(notice()).toBeNull(); expect(screen.queryByRole("checkbox", { name: "Drop Kept Center" })).toBeNull();
+    cleanup(); auth.user = { id: "owner" }; open(NOON); await settle(); expect(notice()).not.toBeNull();
+  });
+  it("drops the offer when the account changes on an open page", async () => {
+    auth.user = { id: "owner" }; plan = save(undefined, "owner"); const view = open(NOON); await settle(); await otherTab(20, { principal: "owner" }); expect(notice()).not.toBeNull();
+    auth.user = { id: "someone-else" }; view.rerender(<RosterScheduleOptimizer />); await settle(); expect(notice()).toBeNull(); expect(inStorage("owner").realized).toEqual({ GOALS: 20 });
+  });
+  it("keeps asking when storage is full, and loses neither plan", async () => {
+    await start(); await otherTab(20, { event: false }); vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+    await edit(); const mine = tick().checked; await press("Keep mine"); expect(notice()).not.toBeNull(); expect(tick().checked).toBe(mine); expect(inStorage().realized).toEqual({ GOALS: 20 });
+    expect(screen.getAllByText(/could not save the workspace/).length).toBeGreaterThan(0);
+    vi.restoreAllMocks(); await press("Keep mine"); expect(notice()).toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 9 });
+  });
+  it("still plans where storage is blocked, and offers nothing", async () => {
+    await start(); vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("blocked", "SecurityError"); }); vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("blocked", "SecurityError"); });
+    const before = tick().checked; await edit(); expect(tick().checked).toBe(!before); expect(notice()).toBeNull();
+  });
+  it("moves the keyboard to Undo after either choice", async () => {
+    await start(); await otherTab(20); for (const name of ["Keep mine", "Load newer"]) { screen.getByRole("button", { name }).focus(); await press(name); expect(document.activeElement).toBe(screen.getByRole("button", { name: "Undo" })); await otherTab(30 + name.length); }
+  });
+  it("doesn't carry an old plan into the next week over a newer one", async () => {
+    await start(); vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); await otherTab(20, { event: false }); await press("Current week"); expect(notice()).not.toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 20 });
+    await press("Load newer"); await press("Current week"); expect(readWorkspace(localStorage, { ...plan.context, startDate: "2026-12-21", endDate: "2026-12-27" })).not.toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 20 });
+  });
+  it("waits for a drag to end before showing", async () => {
+    await start(); fireEvent.pointerDown(document.body); await otherTab(20); expect(notice()).toBeNull(); fireEvent.pointerUp(document.body); await settle(); expect(notice()).not.toBeNull();
+  });
+  it("opens and saves a draft from before this change without asking, then guards it", async () => {
+    plan = save(); for (const key of Object.keys(localStorage)) if (key !== ANONYMOUS_WORKSPACE_KEY) localStorage.removeItem(key);
+    open(NOON); await settle(); expect(notice()).toBeNull(); await edit(); expect(notice()).toBeNull(); expect(ticked(inStorage())).toBe(tick().checked); await otherTab(20); expect(notice()).not.toBeNull();
+  });
+});
+
+describe("a newer plan saved to the account from another device", () => {
+  const record = (workspace: PlanningWorkspace, updatedAt: string, version = 3) => ({ workspace, snapshot: null, version, updatedAt }), later = "2026-12-16T17:30:00Z", earlier = "2026-12-16T14:00:00Z";
+  const visit = async (answer: (saved: PlanningWorkspace) => unknown) => { auth.user = { id: "owner" }; plan = save(undefined, "owner"); account = () => answer(plan); open(NOON); await settle(); };
+  const whole = (saved: PlanningWorkspace) => ({ ...goals(saved, 20), context: { ...saved.context, startDate: "2026-12-14", endDate: "2026-12-27" }, rules: { ...saved.rules, periods: [{ ...saved.rules.periods[0], end: "2026-12-28T08:00:00Z" }] } });
+  it("offers a newer copy of the same dates and never opens it by itself", async () => {
+    await visit(saved => ({ data: record(goals(saved, 20), later) })); expect(notice()!.textContent).toContain("saved a newer version of this plan to your account");
+    expect(inStorage("owner").realized).toEqual({ GOALS: 9 }); await press("Load newer"); expect(notice()).toBeNull(); expect(inStorage("owner").realized).toEqual({ GOALS: 20 });
+    await press("Undo"); expect(inStorage("owner").realized).toEqual({ GOALS: 9 }); expect(notice()).toBeNull();
+  });
+  it("offers a two-week copy saved under other dates, with the way back", async () => {
+    await visit(saved => ({ data: null, other: record(whole(saved), later) })); expect(notice()!.textContent).toContain("Dec 14–Dec 27"); await press("Load newer");
+    expect(readWorkspace(localStorage, whole(plan).context, "owner")!.realized).toEqual({ GOALS: 20 }); expect(inStorage("owner").realized).toEqual({ GOALS: 9 });
+    await press("Back to Dec 14–Dec 20"); expect(JSON.parse(localStorage.getItem("fhfh:rso:workspace:v1:principal:owner")!)).toMatchObject({ context: { endDate: "2026-12-20" }, realized: { GOALS: 9 } });
+  });
+  it("Keep mine settles that save for good, and a later save is offered again", async () => {
+    const same = (saved: PlanningWorkspace) => ({ data: record(goals(saved, 20), later) }); await visit(same); await press("Keep mine"); expect(notice()).toBeNull(); cleanup(); await visit(same); expect(notice()).toBeNull();
+    cleanup(); await visit(saved => ({ data: record(goals(saved, 30), "2026-12-16T18:00:00Z", 4) })); expect(notice()).not.toBeNull();
+  });
+  it("says nothing about an older save, or one that matches", async () => {
+    await visit(saved => ({ data: record(goals(saved, 20), earlier) })); expect(notice()).toBeNull(); cleanup();
+    await visit(saved => ({ data: record(saved, later) })); expect(notice()).toBeNull();
+  });
+  it("offers it on a device where nothing was entered yet", async () => {
+    auth.user = { id: "owner" }; plan = save(); localStorage.clear(); const blank = defaultWorkspace(new Date(NOON));
+    account = () => ({ data: record({ ...goals(plan, 20), context: { ...blank.context, asOf: earlier } }, earlier) }); open(NOON); await settle(); expect(notice()).not.toBeNull();
+  });
+  it("holds an account save until the choice is made, and offers the version a refused save ran into", async () => {
+    const writes: number[] = []; let version = 3, minute = later; capabilities = ["rso_account_save"];
+    account = url => ({ data: record(goals(plan, version * 10), minute, version) }); put = body => { writes.push(body.expectedVersion); if (body.expectedVersion !== version) return { status: 409, body: { error: {} } }; version++; return { status: 200, body: { data: record(body.workspace, "2026-12-16T18:00:00Z", version) } }; };
+    auth.user = { id: "owner" }; plan = save(undefined, "owner"); open(NOON); await settle(); await press("Save to account"); expect(writes).toEqual([]); expect(screen.getAllByText(/Choose which plan to keep first/).length).toBeGreaterThan(0);
+    await press("Keep mine"); version = 5; minute = "2026-12-16T09:00:00Z"; await press("Save to account"); expect(writes).toEqual([3]); expect(notice()).not.toBeNull();
+    await press("Keep mine"); await press("Save to account"); expect(writes).toEqual([3, 5]); expect(notice()).toBeNull(); cleanup(); open(NOON); await settle(); expect(notice()).toBeNull();
+  });
+  it("asks once when another tab and another device both changed it", async () => {
+    await visit(saved => ({ data: record(goals(saved, 20), later) })); await otherTab(30, { principal: "owner" });
+    expect(screen.getAllByRole("region", { name: "Newer plan" })).toHaveLength(1); expect(notice()!.textContent).toContain("another tab");
+  });
+});

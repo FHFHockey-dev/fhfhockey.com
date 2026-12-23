@@ -10,7 +10,7 @@ const stable = (value: unknown) => JSON.stringify(value, (_key, item) => item &&
   ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item);
 
 /** What the manager entered that both copies can hold: past dates, revision counters and drop-tick markers don't count. */
-function entered({ intent, roster, manualPlayers, realized, opponent, rules, lockedAssignments }: PlanningWorkspace, from: string) {
+export function entered({ intent, roster, manualPlayers, realized, opponent, rules, lockedAssignments }: PlanningWorkspace, from: string) {
   const { revision: _revision, protectedPlayerIds, steps, ...choices } = intent, periods = rules.periods.filter(period => period.end > from);
   return stable([choices, steps.filter(step => step.effectiveAt >= from), protectedPlayerIds.filter(id => !id.startsWith("rso:")).sort(), roster, [...manualPlayers].sort((a, b) => a.id < b.id ? -1 : 1), realized, opponent, { ...rules, periods }, (lockedAssignments ?? []).filter(lock => lock.date >= from)]);
 }
@@ -25,7 +25,7 @@ export function keepPlan(storage: Store, current: PlanningWorkspace, history: re
   return stored !== null && Date.parse(stored.context.asOf) > Date.parse(current.context.asOf) || writeWorkspace(storage, current, history, principalId) === null;
 }
 /** The same matchup, over other dates that overlap and haven't ended, with different contents. */
-function differentCopy(current: PlanningWorkspace, other: PlanningWorkspace, week: Dates): boolean {
+export function differentCopy(current: PlanningWorkspace, other: PlanningWorkspace, week: Dates): boolean {
   const [a, b] = [current.context, other.context];
   if (a.provider !== "manual" || !sameLeague(a, b) || a.startDate === b.startDate && a.endDate === b.endDate) return false;
   const matchup = savedMatchup(current) ?? savedMatchup(other), from = a.startDate > b.startDate ? a.startDate : b.startDate;

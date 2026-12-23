@@ -1,0 +1,18 @@
+import { useEffect, useRef } from "react";
+import { dateSpan } from "./NewerCopy";
+import type { PlanningContext } from "lib/rosterScheduleOptimizer/planningTypes";
+import styles from "./MatchupContinues.module.scss";
+
+/** Another tab or device has a different version of this plan. Nothing is replaced until a button is pressed. */
+export default function NewerPlan({ from, unsaved, dates, onKeep, onLoad, onSettled }: { from: "tab" | "account"; unsaved?: boolean; dates?: Pick<PlanningContext, "startDate" | "endDate">; onKeep: () => void; onLoad: () => void; onSettled: () => void }) {
+  const pressed = useRef(false), settled = useRef(onSettled);
+  settled.current = onSettled;
+  // A choice that couldn't be stored leaves the notice, and the keyboard, where they are.
+  useEffect(() => () => { if (pressed.current) setTimeout(() => settled.current(), 0); }, []);
+  const choose = (act: () => void) => () => { pressed.current = true; act(); };
+  return <section className={styles.offer} aria-label="Newer plan">
+    <p role="status">{from === "tab" ? `This plan changed in another tab.${unsaved ? " Your changes here aren't saved yet." : ""} Undo brings back the one you don't pick.`
+      : `You saved a newer version of this plan to your account${dates ? ` (${dateSpan(dates)})` : ""}.`}</p>
+    <div><button type="button" onClick={choose(onLoad)}>Load newer</button> <button type="button" className={styles.quiet} onClick={choose(onKeep)}>Keep mine</button></div>
+  </section>;
+}

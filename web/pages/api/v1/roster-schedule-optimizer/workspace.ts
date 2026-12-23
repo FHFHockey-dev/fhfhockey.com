@@ -175,10 +175,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // This table is created by the accompanying local migration, before generated types are refreshed.
     const db = serviceRoleClient as any;
     if (req.method === "GET") {
-      const context = workspaceQuerySchema.parse({ ...req.query, seasonId: Number(req.query.seasonId) });
+      const { other: wantsOther, ...query } = req.query;
+      const context = workspaceQuerySchema.parse({ ...query, seasonId: Number(query.seasonId) });
       const { data, error } = await contextFilter(db.from("in_season_workspaces").select(select), user.id, context).maybeSingle();
       if (error) throw error;
-      return ok(res, { data: output(data) });
+      const body = { data: output(data) };
+      if (wantsOther !== "1" || context.provider !== "manual") return ok(res, body);
+      // The same matchup may be saved under other dates (a two-week matchup and one of its weeks). Best effort: the
+      // exact plan is answered even when this read fails or both together would be too large.
+      const near = await db.from("in_season_workspaces").select("lock_version,workspace,updated_at,start_date,end_date").eq("user_id", user.id).eq("provider", context.provider)
+        .eq("season_id", context.seasonId).eq("league_id", context.leagueId).eq("team_id", context.teamId).lte("start_date", context.endDate).gte("end_date", context.startDate).order("updated_at", { ascending: false }).limit(3);
+      const row = near.error ? null : (near.data ?? []).find((item: any) => item.start_date !== context.startDate || item.end_date !== context.endDate);
+      const both = { ...body, other: row ? output({ ...row, snapshot: null }) : null };
+      return ok(res, jsonUtf8Bytes(packPlanningSnapshots(both)) > WORKSPACE_TRANSPORT_BYTE_BUDGET ? body : both);
     }
     requireInSeasonCapability(await loadInSeasonAccess(user.id), "rso_account_save");
     if (!readSaveBody(req, res)) return;

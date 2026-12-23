@@ -47,7 +47,7 @@ export function workspaceStorageKey(principalId: string | null = null): string {
   return principalId ? `${WORKSPACE_KEY}:principal:${encodeURIComponent(principalId)}` : ANONYMOUS_WORKSPACE_KEY;
 }
 
-function contextStorageKey(context: PlanningContext, principalId: string | null = null): string {
+export function contextStorageKey(context: PlanningContext, principalId: string | null = null): string {
   return `${workspaceStorageKey(principalId)}:context:${encodeURIComponent(workspaceContextKey(context))}`;
 }
 
