@@ -29,8 +29,15 @@ const articleSchema = z.object({
 }).passthrough();
 export type SanityArticle = { slug: string; title: string; publishedAt: string; [field: string]: any };
 
-/** The Sanity client can wait five minutes; a build page gets one. */
+/** Set once Sanity stops answering during a build. Each build runs in new processes, so it never outlives one. */
+let notAnswering: Error | null = null;
+
+/**
+ * The Sanity client can wait five minutes; a build page gets one. After the first request in a build that times
+ * out or can't connect, later ones fail at once instead of each waiting again. Live requests always ask.
+ */
 export async function fetchSanity(query: string, params?: Record<string, string>): Promise<unknown> {
+  if (notAnswering && isBuilding()) throw notAnswering;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -39,6 +46,13 @@ export async function fetchSanity(query: string, params?: Record<string, string>
         timer = setTimeout(() => reject(new Error("Sanity took too long to answer")), TIME_LIMIT_MS);
       }),
     ]);
+  } catch (error) {
+    // An error with a status came from Sanity itself, so it is answering.
+    if (isBuilding() && !notAnswering && !(error as { statusCode?: number })?.statusCode) {
+      notAnswering = error instanceof Error ? error : new Error(String(error));
+      console.warn("Sanity stopped answering. Using saved copies for the rest of this build:", notAnswering.message);
+    }
+    throw error;
   } finally {
     clearTimeout(timer);
   }

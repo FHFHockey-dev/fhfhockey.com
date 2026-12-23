@@ -14,8 +14,14 @@ vi.mock("next/head", () => ({ default: ({ children }: any) => <>{children}</> })
 vi.mock("next/router", () => ({ useRouter: () => ({ isFallback: false }) }));
 vi.mock("components/Comments", () => ({ default: () => null }));
 vi.mock("components/CommentForm", () => ({ default: () => null }));
-import Blog, { getStaticProps as blogProps } from "pages/blog";
-import Article, { getStaticPaths, getStaticProps as articleProps } from "pages/blog/[slug]";
+
+// Loaded fresh for each test: a build remembers that Sanity is down, and every test is its own build.
+let Blog: any, Article: any, blogProps: any, articleProps: any, getStaticPaths: any;
+const newBuild = async () => {
+  vi.resetModules();
+  ({ default: Blog, getStaticProps: blogProps } = await import("pages/blog"));
+  ({ default: Article, getStaticPaths, getStaticProps: articleProps } = await import("pages/blog/[slug]"));
+};
 
 const doc = (slug: string) => ({ _id: `id-${slug}`, slug, title: `Title ${slug}`, summary: "Own", publishedAt: "2026-12-01T12:00:00Z", mainImage: null, topics: ["Strategy"], author: { _id: "a", name: "Tim" }, body: [{ _type: "block", _key: "k", style: "normal", markDefs: [], children: [{ _type: "span", _key: "s", text: `Body of ${slug}`, marks: [] }] }] });
 const docs = [doc("one"), doc("two")];
@@ -37,7 +43,8 @@ const goodBuild = async () => { building(); works(); sources.substack.mockResolv
 const at = (time: string) => vi.setSystemTime(new Date(time));
 const slugs = (result: any) => result.props.posts.map((post: any) => post.slug);
 const paths = async () => { const result = await getStaticPaths({}); expect(result.fallback).toBe("blocking"); return result.paths.map((entry: any) => entry.params.slug); };
-beforeEach(() => {
+beforeEach(async () => {
+  await newBuild();
   root = mkdtempSync(join(tmpdir(), "blog-sanity-")); copy = join(root, ".next/cache/fhfh/sanity-articles.json");
   vi.spyOn(process, "cwd").mockReturnValue(root); vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -100,6 +107,30 @@ describe("one source or both", () => {
     sources.substack.mockResolvedValue([sub]); const result: any = await blogProps({});
     expect(result.props).toMatchObject({ sanity: { state: "fresh" }, substack: { state: "fresh" } }); expect(result.revalidate).toBe(300);
     expect(((await articleProps({ params: { slug: "one" } })) as any).props.post.savedAt).toBeUndefined();
+  });
+});
+
+describe("once Sanity stops answering during a build", () => {
+  const asked = () => sources.sanity.mock.calls.length;
+  it.each([FAILURES[0], FAILURES[1], FAILURES[2]])("after %s, the rest of that build uses saved copies at once and says so", async (_name, breakSanity) => {
+    await goodBuild(); await newBuild(); breakSanity(); sources.sanity.mockClear();
+    expect(await paths()).toEqual(["one", "two"]); expect(asked()).toBe(1);
+    const article: any = await articleProps({ params: { slug: "one" } }); const list: any = await blogProps({});
+    expect(article.props.post.savedAt).toBeTruthy(); expect(list.props.sanity.state).toBe("stale"); expect(asked()).toBe(1);
+    expect(vi.mocked(console.warn).mock.calls.filter(([text]) => /Sanity stopped answering.*rest of this build/.test(String(text)))).toHaveLength(1);
+  });
+  it("keeps asking after an error Sanity itself sent, which costs no wait", async () => {
+    await goodBuild(); await newBuild(); FAILURES[3][1](); sources.sanity.mockClear();
+    await paths(); await articleProps({ params: { slug: "one" } }); expect(asked()).toBeGreaterThan(1);
+  });
+  it("still asks every time on the live site", async () => {
+    live(); FAILURES[2][1](); sources.sanity.mockClear();
+    await expect(articleProps({ params: { slug: "one" } })).rejects.toThrow(); await expect(articleProps({ params: { slug: "one" } })).rejects.toThrow(); expect(asked()).toBe(2);
+    works(); expect(((await articleProps({ params: { slug: "one" } })) as any).props.post.title).toBe("Title one");
+  });
+  it("asks again in the next build", async () => {
+    await goodBuild(); await newBuild(); FAILURES[2][1](); await paths();
+    await newBuild(); works(); expect(((await blogProps({})) as any).props.sanity).toEqual({ state: "fresh" });
   });
 });
 
