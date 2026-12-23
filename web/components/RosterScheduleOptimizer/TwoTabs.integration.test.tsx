@@ -138,6 +138,9 @@ describe("one plan open in two tabs", () => {
     await start(); const real = Storage.prototype.setItem, before = tick().checked; const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) { if (!key.includes(":context:") || key.endsWith(":undo")) throw new DOMException("full", "QuotaExceededError"); return real.call(this, key, value); });
     await edit(); full.mockRestore(); cleanup(); open(NOON); await settle(); expect(tick().checked).toBe(!before); expect(notice()).toBeNull();
   });
+  it("opens the last opened copy when the one under its dates holds no later edit", async () => {
+    await start(); cleanup(); localStorage.setItem(ANONYMOUS_WORKSPACE_KEY, JSON.stringify({ ...inStorage(), realized: { GOALS: 12 } })); open(NOON); await settle(); expect(inStorage().realized).toEqual({ GOALS: 12 }); expect(notice()).toBeNull();
+  });
   it("still plans where storage is blocked, and offers nothing", async () => {
     await start(); vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("blocked", "SecurityError"); }); vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("blocked", "SecurityError"); });
     const before = tick().checked; await edit(); expect(tick().checked).toBe(!before); expect(notice()).toBeNull();

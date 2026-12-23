@@ -422,8 +422,9 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     migrateLegacyWorkspace(window.localStorage);
     // A plan this tab was still holding for a choice comes back first, with the choice open.
     const waiting = parkedPlan(window.sessionStorage, null, scope);
-    // The copy under its own dates is written first, so it is the later one when only part of a save fit.
-    const last = readWorkspace(window.localStorage, undefined, scope), stored = waiting?.workspace ?? (last && readWorkspace(window.localStorage, last.context, scope)) ?? last;
+    // The copy under its own dates is written first, so it holds the later edit when only part of a save fit.
+    const last = readWorkspace(window.localStorage, undefined, scope), dated = last && readWorkspace(window.localStorage, last.context, scope);
+    const stored = waiting?.workspace ?? (last && dated && dated.intent.revision > last.intent.revision ? dated : last);
     // Signed out, only the manual slot exists: provider data never reaches an anonymous visitor.
     const saved = stored && !scope ? anonymousWorkspace(stored) : stored;
     const switched = loadedScopeRef.current !== undefined;
