@@ -20,7 +20,10 @@ import {
   mapLeagueSettingsToUserSettingsUpsert,
   mapUserSettingsRowToLeagueSettings,
 } from "lib/user-settings/mappers";
-import { requireAccountSession } from "lib/user-settings/requireAccountSession";
+import {
+  readAsAccount,
+  requireAccountSession,
+} from "lib/user-settings/requireAccountSession";
 import type { Database, Json } from "lib/supabase/database-generated.types";
 import {
   YAHOO_CONNECT_DEFAULT_NEXT,
@@ -873,11 +876,13 @@ function AccountSettings({ accountId }: { accountId: string }) {
         feedback?.tone === "success" ? feedback : null,
       );
 
-      const { data, error } = await supabase
-        .from("user_profiles")
-        .select("display_name, avatar_url, timezone")
-        .eq("user_id", currentUserId)
-        .maybeSingle();
+      const { data, error } = await readAsAccount(currentUserId, () =>
+        supabase
+          .from("user_profiles")
+          .select("display_name, avatar_url, timezone")
+          .eq("user_id", currentUserId)
+          .maybeSingle(),
+      ).catch((error: unknown) => ({ data: null, error }));
 
       if (!isMounted) {
         return;
@@ -963,13 +968,15 @@ function AccountSettings({ accountId }: { accountId: string }) {
       setIsLeagueLoading(true);
       setLeagueFeedback(null);
 
-      const { data, error } = await supabase
-        .from("user_settings")
-        .select(
-          "league_type, scoring_categories, goalie_scoring_categories, category_weights, roster_config, team_count, draft_order_type, ui_preferences, active_context",
-        )
-        .eq("user_id", currentUserId)
-        .maybeSingle();
+      const { data, error } = await readAsAccount(currentUserId, () =>
+        supabase
+          .from("user_settings")
+          .select(
+            "league_type, scoring_categories, goalie_scoring_categories, category_weights, roster_config, team_count, draft_order_type, ui_preferences, active_context",
+          )
+          .eq("user_id", currentUserId)
+          .maybeSingle(),
+      ).catch((error: unknown) => ({ data: null, error }));
 
       if (!isMounted) {
         return;
@@ -1004,11 +1011,13 @@ function AccountSettings({ accountId }: { accountId: string }) {
     async function loadSavedTeams() {
       setIsSavedTeamsLoading(true);
 
-      const { data, error } = await supabase
-        .from("user_saved_teams")
-        .select("*")
-        .eq("user_id", currentUserId)
-        .order("created_at", { ascending: false });
+      const { data, error } = await readAsAccount(currentUserId, () =>
+        supabase
+          .from("user_saved_teams")
+          .select("*")
+          .eq("user_id", currentUserId)
+          .order("created_at", { ascending: false }),
+      ).catch((error: unknown) => ({ data: null, error }));
 
       if (!isMounted) {
         return;
@@ -1060,7 +1069,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
       teamResponse,
       preferencesResponse,
       syncRunResponse,
-    ] = await Promise.all([
+    ] = await readAsAccount(userId, () => Promise.all([
       supabase
         .from("connected_accounts")
         .select("*")
@@ -1093,7 +1102,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle(),
-    ]);
+    ]));
 
     if (accountResponse.error) {
       throw accountResponse.error;
@@ -1340,11 +1349,13 @@ function AccountSettings({ accountId }: { accountId: string }) {
       return [];
     }
 
-    const { data, error } = await supabase
-      .from("user_saved_teams")
-      .select("*")
-      .eq("user_id", user.id)
-      .order("created_at", { ascending: false });
+    const { data, error } = await readAsAccount(user.id, () =>
+      supabase
+        .from("user_saved_teams")
+        .select("*")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false }),
+    );
 
     if (error) {
       throw error;
@@ -3723,7 +3734,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
 
             {activeSection === "draft-pro" ? (
               <div className={styles.panel}>
-                <DraftProPanel />
+                <DraftProPanel accountId={accountId} />
               </div>
             ) : null}
           </div>

@@ -90,7 +90,7 @@ function refundFailureMessage(status: number | null, code: unknown) {
   return "Your refund request couldn't be confirmed right now. Try again in a few minutes, or contact support if it keeps happening.";
 }
 
-export default function DraftProPanel() {
+export default function DraftProPanel({ accountId }: { accountId: string }) {
   const router = useRouter();
   const [account, setAccount] = useState<AccountData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -113,7 +113,7 @@ export default function DraftProPanel() {
   const checkoutTimerRef = useRef<number | null>(null);
   const checkoutEpochRef = useRef(0);
   const accountEpochRef = useRef(0);
-  const accountIdentityRef = useRef<string | null | undefined>(undefined);
+  const accountIdentityRef = useRef<string | null>(accountId);
   const checkoutMountedRef = useRef(false);
 
   const selectedPurchase = useMemo(
@@ -124,7 +124,6 @@ export default function DraftProPanel() {
     const session = (await supabase.auth.getSession()).data.session;
     if (!session) throw new PanelMessage("Authentication required.");
     const identity = session.user?.id ?? null;
-    if (accountIdentityRef.current === undefined) accountIdentityRef.current = identity;
     if (!checkoutMountedRef.current || epoch !== accountEpochRef.current || identity !== accountIdentityRef.current) return null;
     const response = await fetch("/api/v1/account/draft-pro", { headers: { Authorization: `Bearer ${session.access_token}` } });
     const body = await response.json();
@@ -151,10 +150,6 @@ export default function DraftProPanel() {
   useEffect(() => {
     const listener = supabase.auth.onAuthStateChange?.((_event, session) => {
       const identity = session?.user?.id ?? null;
-      if (accountIdentityRef.current === undefined) {
-        accountIdentityRef.current = identity;
-        return;
-      }
       if (identity === accountIdentityRef.current) return;
       accountIdentityRef.current = identity;
       accountEpochRef.current += 1;
@@ -192,7 +187,9 @@ export default function DraftProPanel() {
   useEffect(() => {
     let cancelled = false;
     const epoch = accountEpochRef.current;
-    void loadAccount(epoch).catch((loadError) => {
+    void loadAccount(epoch).then((loaded) => {
+      if (!loaded && !cancelled && checkoutMountedRef.current && epoch === accountEpochRef.current) setError(accountUnavailable);
+    }).catch((loadError) => {
       if (!cancelled && checkoutMountedRef.current && epoch === accountEpochRef.current) setError(panelMessage(loadError, accountUnavailable));
     }).finally(() => {
       if (!cancelled && checkoutMountedRef.current && epoch === accountEpochRef.current) setLoading(false);

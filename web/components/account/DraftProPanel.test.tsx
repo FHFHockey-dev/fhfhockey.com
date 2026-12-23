@@ -26,7 +26,7 @@ const account = {
 describe("DraftProPanel", () => {
   it.each([true, false])("lists God View only when the capability is available (%s)", async (enabled) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { ...account, access: { ...account.access, capabilities: enabled ? ["god_view"] : [] } } }) }));
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     await screen.findByText("Active");
     expect(Boolean(screen.queryByText(/God View — upcoming picks/))).toBe(enabled);
   });
@@ -38,7 +38,7 @@ describe("DraftProPanel", () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: account }) }));
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     const code = await screen.findByLabelText("Recovery code for purchase purchase-1");
     expect((code as HTMLInputElement).value).toBe("DPRO-purchase-1");
     fireEvent.click(screen.getByRole("button", { name: "Copy recovery code" }));
@@ -51,7 +51,7 @@ describe("DraftProPanel", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ state: "confirmed" }) })
       .mockResolvedValue({ ok: true, json: async () => ({ data: account }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     fireEvent.change(await screen.findByLabelText("Draft Pro access code"), { target: { value: "DPRO-11111111-1111-4111-8111-111111111111" } });
     fireEvent.submit(screen.getByRole("button", { name: "Redeem code" }).closest("form")!);
     expect(await screen.findByText("Purchase recovered. Draft Pro access is now active.")).toBeTruthy();
@@ -61,7 +61,7 @@ describe("DraftProPanel", () => {
 
   it("shows loading and then the server-computed refund form", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: account }) }));
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     expect(screen.getByText("Loading account access…")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "Submit request" })).toBeTruthy();
     expect(screen.getByText(/June 30, 2027.*Eastern/)).toBeTruthy();
@@ -70,7 +70,7 @@ describe("DraftProPanel", () => {
 
   it("lists only server-enabled features before purchase", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { ...account, access: { ...account.access, eligible: false }, availableFeatures: ["recommendations"] } }) }));
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     expect(await screen.findByText("Roster-aware recommendations and personalized replacement analysis")).toBeTruthy();
     expect(screen.queryByText("Aggregated projection CSV export")).toBeNull();
     expect(screen.getByRole("link", { name: "Refund requests" }).getAttribute("href")).toBe("/draft-pro/policies#refunds");
@@ -78,7 +78,7 @@ describe("DraftProPanel", () => {
 
   it("shows a server error without rendering a refund form", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, json: async () => ({ error: { message: "Account unavailable" } }) }));
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     expect((await screen.findByRole("alert")).textContent).toBe("Draft ProDraft Pro account details are unavailable. Refresh the page to try again, or contact support if it keeps happening.");
     await waitFor(() => expect(screen.queryByRole("button", { name: "Submit request" })).toBeNull());
   });
@@ -92,7 +92,7 @@ describe("DraftProPanel", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: mixedAccount }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { id: "refund-1", status: "open", emailStatus: "pending" } }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     expect(await screen.findByText(/Refund eligibility: purchase_ineligible/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Purchase"), { target: { value: "purchase-old" } });
     expect(await screen.findByRole("button", { name: "Submit request" })).toBeTruthy();
@@ -109,7 +109,7 @@ describe("DraftProPanel", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ success: true }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: refreshed }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     fireEvent.click(await screen.findByRole("button", { name: "Refresh Patreon" }));
     expect(await screen.findByText("Granting access")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -122,7 +122,7 @@ describe("DraftProPanel", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ state: "confirmed" }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: account }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     expect(await screen.findByText("Draft Pro access is confirmed.")).toBeTruthy();
     expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/v1/account/draft-pro/checkout/verify");
   });
@@ -130,7 +130,7 @@ describe("DraftProPanel", () => {
   it("never offers new checkout even from a stale available response", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { ...account, access: { ...account.access, eligible: false } } }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     expect(await screen.findByText(/New Draft Pro purchases are closed/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Get Draft Pro|Buy/ })).toBeNull();
     expect(screen.getByLabelText("Draft Pro access code")).toBeTruthy();
@@ -145,7 +145,7 @@ describe("DraftProPanel", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: account }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ state: "waiting" }) });
     vi.stubGlobal("fetch", fetchMock);
-    const { unmount } = render(<DraftProPanel />);
+    const { unmount } = render(<DraftProPanel accountId="A" />);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(screen.getByText("Checking payment status…")).toBeTruthy();
     unmount();
@@ -160,10 +160,10 @@ describe("DraftProPanel", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: account }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ state: "waiting" }) });
     vi.stubGlobal("fetch", fetchMock);
-    const view = render(<DraftProPanel />);
+    const view = render(<DraftProPanel accountId="A" />);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     delete routerQuery.draft_pro_checkout;
-    view.rerender(<DraftProPanel />);
+    view.rerender(<DraftProPanel accountId="A" />);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -176,7 +176,7 @@ describe("DraftProPanel", () => {
       .mockImplementationOnce(() => new Promise((resolve) => { resolveVerification = resolve; }))
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: account }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     const listener = onAuthStateChange.mock.calls[0]?.[0];
     expect(listener).toBeDefined();
@@ -194,7 +194,7 @@ describe("DraftProPanel", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ state: "confirmed" }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: account }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     expect(await screen.findByRole("button", { name: "Check purchase status again" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Check purchase status again" }));
     expect(await screen.findByText("Draft Pro access is confirmed.")).toBeTruthy();
@@ -203,7 +203,7 @@ describe("DraftProPanel", () => {
   it("invalidates stale account responses after an auth change", async () => {
     let resolveAccount: ((value: unknown) => void) | undefined;
     vi.stubGlobal("fetch", vi.fn(() => new Promise((resolve) => { resolveAccount = resolve; })));
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     await waitFor(() => expect(onAuthStateChange).toHaveBeenCalled());
     const listener = onAuthStateChange.mock.calls[0]?.[0];
     expect(listener).toBeDefined();
@@ -220,7 +220,7 @@ describe("DraftProPanel", () => {
       .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }))
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: accountB }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     await waitFor(() => expect(onAuthStateChange).toHaveBeenCalled());
     getSession.mockResolvedValue({ data: { session: { access_token: "token-b", user: { id: "B" } } } });
     const listener = onAuthStateChange.mock.calls[0]?.[0];
@@ -242,7 +242,7 @@ describe("DraftProPanel", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ redeemed: true }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: complimentary }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     const input = await screen.findByLabelText("Draft Pro access code");
     fireEvent.change(input, { target: { value: "COMP-TEST-2026-VALID" } });
     fireEvent.submit(input.closest("form")!);
@@ -262,7 +262,7 @@ describe("DraftProPanel", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: inactive }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: complimentary }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     const input = await screen.findByLabelText("Draft Pro access code");
     fireEvent.change(input, { target: { value: "COMP-RETRY-2026-VALID" } });
     fireEvent.submit(input.closest("form")!);
@@ -277,7 +277,7 @@ describe("DraftProPanel", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ redeemed: true }) })
       .mockResolvedValue({ ok: true, json: async () => ({ data: inactive }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     const input = await screen.findByLabelText("Draft Pro access code");
     fireEvent.change(input, { target: { value: "COMP-PENDING-2026-VALID" } });
     fireEvent.submit(input.closest("form")!);
@@ -294,7 +294,7 @@ describe("DraftProPanel", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: inactive }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: accountB }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     const input = await screen.findByLabelText("Draft Pro access code");
     fireEvent.change(input, { target: { value: "COMP-SWITCH-2026-VALID" } });
     fireEvent.submit(input.closest("form")!);
@@ -314,7 +314,7 @@ describe("DraftProPanel", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: inactive }) })
       .mockResolvedValueOnce({ ok: false, status, json: async () => ({ error: "Code could not be redeemed." }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     const input = await screen.findByLabelText("Draft Pro access code");
     fireEvent.change(input, { target: { value: "BAD-CODE-2026-VALIDX" } });
     fireEvent.submit(input.closest("form")!);
@@ -331,7 +331,7 @@ describe("DraftProPanel", () => {
       .mockResolvedValueOnce({ ok: false, json: async () => ({ error: { message: "Account refresh failed." } }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: complimentary }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     const input = await screen.findByLabelText("Draft Pro access code");
     fireEvent.change(input, { target: { value: "COMP-RETRY-2026-VALID" } });
     fireEvent.submit(input.closest("form")!);
@@ -348,7 +348,7 @@ describe("DraftProPanel", () => {
       .mockImplementationOnce(() => new Promise((resolve) => { resolveRedeem = resolve; }))
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: accountB }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     const input = await screen.findByLabelText("Draft Pro access code");
     fireEvent.change(input, { target: { value: "COMP-LATE-2026-VALID" } });
     fireEvent.submit(input.closest("form")!);
@@ -395,7 +395,7 @@ describe("DraftProPanel refund request failures", () => {
   ])("shows plain language for a %s and keeps retry and support available", async (_, refundReply, expected, privateText) => {
     const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ data: account }) }).mockImplementationOnce(refundReply);
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     fireEvent.change(await screen.findByLabelText(/Explanation/), { target: { value: "The draft board was unavailable." } });
     fireEvent.submit(screen.getByRole("button", { name: "Submit request" }).closest("form")!);
     expect(await screen.findByText(expected)).toBeTruthy();
@@ -409,7 +409,7 @@ describe("DraftProPanel refund request failures", () => {
   it("asks the user to sign in again when the session is gone at submit time", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ data: account }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     fireEvent.change(await screen.findByLabelText(/Explanation/), { target: { value: "The draft board was unavailable." } });
     getSession.mockResolvedValue({ data: { session: null } });
     fireEvent.submit(screen.getByRole("button", { name: "Submit request" }).closest("form")!);
@@ -421,7 +421,7 @@ describe("DraftProPanel refund request failures", () => {
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({ data: { id: "refund-1", status: "open", emailStatus: "pending" } }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     fireEvent.change(await screen.findByLabelText(/Explanation/), { target: { value: "The draft board was unavailable." } });
     fireEvent.submit(screen.getByRole("button", { name: "Submit request" }).closest("form")!);
     await screen.findByText(copy.connection);
@@ -443,7 +443,7 @@ describe("DraftProPanel refund window tense", () => {
     const purchase = { ...account.purchases[0], refundEligibility: { eligible, deadline, reason: eligible ? "eligible" : "window_closed" } };
     const requests = eligible ? [{ id: "refund-1", purchaseId: purchase.id, reason: "other", status: "open", submittedAt: new Date().toISOString(), emailStatus: "sent" }] : [];
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { ...account, purchases: [purchase], refundRequests: requests } }) }));
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     const notice = await screen.findByText(/The request window (ends|ended)/);
     expect(notice.textContent).toContain(`The request window ${tense} `);
     expect(notice.textContent).not.toContain(tense === "ends" ? "window ended" : "window ends");
@@ -464,13 +464,13 @@ describe("DraftProPanel private-safe account messages", () => {
 
   it.each(Object.entries(failures))("shows fixed copy when the account load fails with %s", async (_, failure) => {
     vi.stubGlobal("fetch", vi.fn().mockImplementationOnce(failure));
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     expect((await screen.findByRole("alert")).textContent).toContain(accountUnavailable);
     expect(document.body.textContent).not.toMatch(privateText);
   });
   it("asks for sign-in when the account load is unauthorized", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({ error: { code: "authentication_required", message: "invalid JWT: token is expired" } }) }));
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     expect((await screen.findByRole("alert")).textContent).toContain("Your sign-in has expired. Sign in again to view Draft Pro.");
     expect(document.body.textContent).not.toMatch(/JWT/);
   });
@@ -482,7 +482,7 @@ describe("DraftProPanel private-safe account messages", () => {
     ["expired sign-in", "COMP-RETRY-2026-VALID", () => Promise.resolve({ ok: false, status: 401, json: async () => ({ error: "Invalid or expired session." }) }), "Your sign-in has expired. Sign in again, then redeem your code."],
   ])("shows fixed copy when code redemption fails with a %s and keeps the code for retry", async (_, code, failure, expected) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ data: inactive }) }).mockImplementationOnce(failure));
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     const input = await screen.findByLabelText("Draft Pro access code");
     fireEvent.change(input, { target: { value: code } });
     fireEvent.submit(input.closest("form")!);
@@ -497,7 +497,7 @@ describe("DraftProPanel private-safe account messages", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ redeemed: true }) })
       .mockImplementation(failures.privateServer);
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     const input = await screen.findByLabelText("Draft Pro access code");
     fireEvent.change(input, { target: { value: "COMP-RETRY-2026-VALID" } });
     fireEvent.submit(input.closest("form")!);
@@ -513,7 +513,7 @@ describe("DraftProPanel private-safe account messages", () => {
   ])("shows fixed copy when checkout verification fails with a %s and keeps the manual retry", async (_, failure, expected) => {
     routerQuery.draft_pro_checkout = "cs_test_private";
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ data: inactive }) }).mockImplementationOnce(failure));
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     expect(await screen.findByRole("button", { name: "Check purchase status again" })).toBeTruthy();
     expect(await screen.findByText(expected)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/STRIPE_SECRET_KEY|not configured|Failed to fetch/);
@@ -525,7 +525,7 @@ describe("DraftProPanel private-safe account messages", () => {
     ["expired sign-in", () => Promise.resolve({ ok: false, status: 401, json: async () => ({ error: "Invalid or expired session." }) }), "Your sign-in has expired. Sign in again, then connect Patreon."],
   ])("shows fixed copy when Patreon connect fails with a %s", async (_, failure, expected) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ data: account }) }).mockImplementationOnce(failure));
-    render(<DraftProPanel />);
+    render(<DraftProPanel accountId="A" />);
     fireEvent.click(await screen.findByRole("button", { name: "Connect Patreon" }));
     expect(await screen.findByText(expected)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(privateText);

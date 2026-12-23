@@ -21,3 +21,26 @@ export async function requireAccountSession(accountId: string) {
   }
   return session;
 }
+
+async function confirmAccount(accountId: string) {
+  await requireAccountSession(accountId).catch(() => {
+    throw new Error(
+      "We couldn't load this account's latest details. Refresh the page to continue.",
+    );
+  });
+}
+
+/**
+ * Runs a direct table read for the account the page was loaded for. The tables
+ * answer "no rows", not an error, to any other session, so an answer counts
+ * only if this account is signed in both before and after the read.
+ */
+export async function readAsAccount<T>(
+  accountId: string,
+  read: () => PromiseLike<T>,
+): Promise<T> {
+  await confirmAccount(accountId);
+  const answer = await read();
+  await confirmAccount(accountId);
+  return answer;
+}

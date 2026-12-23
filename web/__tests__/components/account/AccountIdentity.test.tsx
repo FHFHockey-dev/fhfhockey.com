@@ -245,6 +245,94 @@ describe("profile, when the signed-in person changes", () => {
   });
 });
 
+describe("an empty answer that was read without this person's sign-in", () => {
+  const sections = [
+    ["profile", "user_profiles", "Save Profile"],
+    ["league-settings", "user_settings", "Save League Defaults"],
+    ["saved-teams", "user_saved_teams", "Save Team"],
+  ] as const;
+  const saved = () => JSON.stringify(db.state.rows);
+  const offersNoForm = (name: string) => {
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  };
+
+  describe.each([["someone else", () => person("bob")], ["nobody", () => null]])("while %s is signed in", (_who, session) => {
+    it.each(sections)("%s: counts as a failed read, and Try again brings the saved details back", async (section, table, name) => {
+      failReads(table, "alice"); await open(section); await settle();
+      const before = saved(); db.state.fail = null; store(session());
+      fireEvent.click(screen.getByRole("button", { name: "Try again" })); await settle();
+      offersNoForm(name);
+      store(person("alice", "alice-token-2"));
+      fireEvent.click(screen.getByRole("button", { name: "Try again" })); await settle();
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+      if (section === "profile") expect(field("Display Name").value).toBe("Alice Saved");
+      if (section === "league-settings") expect(field("League teams").value).toBe("8");
+      if (section === "saved-teams") expect(screen.getByText("Alice Team")).toBeTruthy();
+      expect(saved()).toBe(before);
+    });
+  });
+
+  it.each(sections)("%s: counts as a failed read when the person changes just as it is sent", async (section, table, name) => {
+    failReads(table, "alice"); await open(section); await settle(); db.state.fail = null;
+    db.getSession.mockImplementation(async () => { const session = db.state.session; store(person("bob")); return { data: { session }, error: null }; });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" })); await settle();
+    offersNoForm(name);
+  });
+
+  it.each(sections)("%s: counts as a failed read on the first open", async (section, _table, name) => {
+    const { rerender } = render(<AuthProvider><p>waiting</p></AuthProvider>);
+    await emit("SIGNED_IN", person("alice"));
+    db.state.query = { section }; store(person("bob"));
+    rerender(<AuthProvider><AccountPage /></AuthProvider>); await settle();
+    offersNoForm(name);
+  });
+
+  it("saved-teams: counts as a failed read when only the team list was read for someone else", async () => {
+    const { rerender } = await open(); await screen.findByDisplayValue("Alice Saved"); await settle();
+    db.state.query = { section: "saved-teams" }; store(person("bob"));
+    rerender(<AuthProvider><AccountPage /></AuthProvider>); await settle();
+    offersNoForm("Save Team");
+  });
+
+  it("still gives a new account its forms", async () => {
+    for (const table of ["user_profiles", "user_settings", "user_saved_teams"]) db.state.rows[table] = db.state.rows[table].filter((entry) => entry.user_id !== "alice");
+    await open(); await screen.findByDisplayValue("alice sign-in");
+    type("Timezone", "America/New_York");
+    fireEvent.click(screen.getByRole("button", { name: "Save Profile" }));
+    await screen.findByText("Profile settings saved.");
+    expect(row("user_profiles", "alice")).toMatchObject({ display_name: "alice sign-in", timezone: "America/New_York" });
+    cleanup(); await open("league-settings");
+    await screen.findByText(/Site defaults are shown until you save/);
+    expect(screen.getByRole("button", { name: "Save League Defaults" })).toBeTruthy();
+    cleanup(); await open("saved-teams");
+    await screen.findByText(/No saved teams yet/); await settle();
+    expect((screen.getByRole("button", { name: "Save Team" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("does not save an imported team from a team list read for someone else", async () => {
+    await open("connected-accounts");
+    const button = await screen.findByRole("button", { name: "Save Imported Team" }); await settle();
+    db.state.rows.user_saved_teams.push({ id: "alice-imported", user_id: "alice", name: "Imported", provider: "yahoo", external_team_key: "a.t.1", is_default: false, roster_json: {}, settings_snapshot: {}, created_at: "2026-11-03T00:00:00Z", updated_at: "2026-11-03T00:00:00Z" });
+    store(person("bob"));
+    db.state.hold = (request) => { if (request.table === "user_saved_teams" && request.op === "select") store(person("alice")); };
+    fireEvent.click(button); await settle();
+    expect(writes()).toEqual([]);
+  });
+
+  it("does not replace the default Yahoo team from preferences read for someone else", async () => {
+    db.state.rows.user_provider_preferences = [{ user_id: "alice", provider: "yahoo", default_external_team_id: "alice-yahoo-team", default_external_league_id: "alice-league", refresh_on_login: true }];
+    const { rerender } = await open(); await screen.findByDisplayValue("Alice Saved"); await settle();
+    db.state.hold = (request) => { if (request.table === "external_teams") store(person("bob")); };
+    db.state.query = { section: "league-settings" }; rerender(<AuthProvider><AccountPage /></AuthProvider>);
+    fireEvent.click(await screen.findByRole("tab", { name: "Yahoo context" })); await settle();
+    db.state.hold = null; store(person("alice", "alice-token-2"));
+    const select = screen.queryByLabelText("Active Yahoo League");
+    if (select) { fireEvent.change(select, { target: { value: "alice-league" } }); await settle(); }
+    expect(row("user_provider_preferences", "alice")).toMatchObject({ default_external_team_id: "alice-yahoo-team", refresh_on_login: true });
+  });
+});
+
 describe("league settings", () => {
   it("offers no editable site defaults when the second person's settings can't be read", async () => {
     await open("league-settings"); await screen.findByLabelText("League Type");
@@ -339,6 +427,33 @@ describe("saved teams", () => {
   });
 });
 
+describe("Draft Pro", () => {
+  const draftPro = { data: { access: { eligible: false, grantingSources: [], capabilities: [], expiresAt: null, verifiedAt: null, reason: "none", providerReadiness: {} }, passInfo: { priceCents: 599, expiresAt: "2027-07-01T04:00:00Z", renewal: "none" }, checkoutAvailability: { available: false, reason: "closed" }, configurationReadiness: {}, purchases: [], refundRequests: [], savedDrafts: [], privateImports: [] } };
+  beforeEach(() => { vi.mocked(fetch).mockImplementation(async () => ({ ok: true, status: 200, json: async () => draftPro }) as unknown as Response); });
+
+  it("never redeems a code typed on one person's page for the next", async () => {
+    await open("draft-pro");
+    fireEvent.change(await screen.findByLabelText("Draft Pro access code"), { target: { value: "ALICE-CODE" } });
+    store(person("bob"));
+    fireEvent.submit(field("Draft Pro access code").closest("form")!); await settle();
+    expect(posts()).toEqual([]);
+    await emit("SIGNED_IN", person("bob")); await settle();
+    expect(field("Draft Pro access code").value).toBe("");
+  });
+
+  it("offers no code box when it opens for one person while another is signed in", async () => {
+    const { rerender } = render(<AuthProvider><p>waiting</p></AuthProvider>);
+    await emit("SIGNED_IN", person("alice"));
+    db.state.query = { section: "draft-pro" }; store(person("bob"));
+    rerender(<AuthProvider><AccountPage /></AuthProvider>); await settle();
+    const box = screen.queryByLabelText("Draft Pro access code");
+    if (box) { fireEvent.change(box, { target: { value: "ALICE-CODE" } }); fireEvent.submit(box.closest("form")!); await settle(); }
+    expect(posts()).toEqual([]);
+    expect(box).toBeNull();
+    expect(screen.getByRole("alert").textContent).toMatch(/unavailable/i);
+  });
+});
+
 describe("connected accounts", () => {
   it.each(["Refresh Yahoo Data", "Disconnect Yahoo"])("sends nothing for %s when another tab has changed the person", async (name) => {
     await open("connected-accounts");
@@ -354,7 +469,7 @@ describe("connected accounts", () => {
     const button = await screen.findByRole("button", { name }); await settle();
     store(person("bob"));
     fireEvent.click(button);
-    await screen.findByText(/nothing was changed/i);
+    await screen.findByText(/nothing was changed|couldn.t load this account/i);
     expect(writes()).toEqual([]);
   });
 
@@ -394,11 +509,12 @@ describe("connected accounts", () => {
     expect(writes().map((request) => request.table)).toEqual(["user_provider_preferences"]);
   });
 
-  it("does not clear another default team when the person changes while an imported team is being saved", async () => {
-    db.state.rows.user_saved_teams.push({ id: "alice-imported", user_id: "alice", name: "Imported", provider: "yahoo", external_team_key: "a.t.1", is_default: true, roster_json: {}, settings_snapshot: {}, created_at: "2026-11-03T00:00:00Z", updated_at: "2026-11-03T00:00:00Z" });
+  it.each([true, false])("does not write when the person changes while an imported team is being saved (it is the default: %s)", async (isDefault) => {
+    if (isDefault) db.state.rows.user_saved_teams.push({ id: "alice-imported", user_id: "alice", name: "Imported", provider: "yahoo", external_team_key: "a.t.1", is_default: true, roster_json: {}, settings_snapshot: {}, created_at: "2026-11-03T00:00:00Z", updated_at: "2026-11-03T00:00:00Z" });
     await open("connected-accounts");
     const button = await screen.findByRole("button", { name: "Save Imported Team" }); await settle();
-    db.state.hold = (request) => { if (request.table === "user_saved_teams") store(person("bob")); };
+    let checks = 0; // Before and after the list is read again, then before the first write.
+    db.getSession.mockImplementation(async () => { if (++checks === 3) store(person("bob")); return { data: { session: db.state.session }, error: null }; });
     fireEvent.click(button);
     await screen.findByText(/nothing was changed/i);
     expect(writes()).toEqual([]);
