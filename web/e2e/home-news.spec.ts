@@ -7,12 +7,27 @@ for (const width of [1440, 1024, 390, 320]) {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/*", (route) => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
     await page.goto("/");
-    const controls = page.getByRole("complementary", { name: "League separation controls" });
+    const controls = page.getByRole("group", { name: "League separation controls" });
     const chart = page.locator('svg[aria-label="Team standings by games played"]');
+    // Phones start with the team list folded.
+    const teams = controls.locator("details");
+    if (width <= 390) {
+      await expect(teams).toHaveJSProperty("open", false);
+      await teams.locator("summary").click();
+    }
     await expect(controls.getByRole("checkbox")).toHaveCount(32);
     await expect(chart.locator("g.team-group")).toHaveCount(32);
-    await expect(page.getByRole("region", { name: "Practice snapshot players" })).toBeVisible();
-    await expect(page.getByRole("group", { name: "PP1", exact: true })).toBeVisible();
+    const cards = page.getByRole("article");
+    const mini = cards.filter({ hasText: "NYR practice lines" });
+    const power = cards.filter({ hasText: "Captured PP A" });
+    // Phones fold each card's lines behind its + button, one card open at a time.
+    if (width <= 390) {
+      await expect(mini.getByRole("group", { name: "F1", exact: true })).toBeHidden();
+      await power.getByRole("button", { expanded: false }).click();
+    }
+    await expect(power.getByRole("group", { name: "PP1", exact: true })).toBeVisible();
+    if (width <= 390) await mini.getByRole("button", { expanded: false }).click();
+    await expect(mini.getByRole("group", { name: "F1", exact: true })).toBeVisible();
     const teamGrids = await controls.locator('[class*="divisionTeams"]').evaluateAll((nodes) => nodes.map((node) =>
       Array.from(node.children).map((child) => {
         const box = child.getBoundingClientRect();
@@ -21,13 +36,12 @@ for (const width of [1440, 1024, 390, 320]) {
     expect(teamGrids).toHaveLength(4);
     for (const positions of teamGrids) {
       expect(positions).toHaveLength(8);
-      expect(new Set(positions.map(({ x }) => x)).size).toBe(2);
-      expect(new Set(positions.map(({ y }) => y)).size).toBe(4);
-      expect(positions[0].y).toBe(positions[1].y);
-      expect(positions[2].y).toBeGreaterThan(positions[0].y);
-      expect(positions[0].x).toBe(positions[2].x);
+      expect(new Set(positions.map(({ x }) => x)).size).toBe(4);
+      expect(new Set(positions.map(({ y }) => y)).size).toBe(2);
+      expect(positions[0].y).toBe(positions[3].y);
+      expect(positions[4].y).toBeGreaterThan(positions[0].y);
+      expect(positions[0].x).toBe(positions[4].x);
     }
-    const mini = page.getByRole("region", { name: "Practice snapshot players" });
     await expect(mini.locator('span[class*="role"]')).toHaveCount(0);
     await expect(mini.getByRole("group", { name: "F1: Captured Left A", exact: true })).toHaveText("Captured Left A");
     const miniName = mini.getByText("Captured Left A", { exact: true });
@@ -59,19 +73,23 @@ for (const width of [1440, 1024, 390, 320]) {
     await controls.getByRole("combobox", { name: "Metric" }).selectOption("pointPct");
     await expect(chart.getByText("% above .500", { exact: true })).toBeVisible();
 
-    const viewport = page.getByRole("region", { name: "Practice snapshot players" });
-    await viewport.focus();
-    await expect(viewport).toBeFocused();
-    await expect(viewport).toHaveCSS("outline-style", "solid");
-    await page.keyboard.press("End");
-    const overflow = await viewport.evaluate((node) => ({ height: node.clientHeight, content: node.scrollHeight }));
-    expect(overflow.height).toBeLessThanOrEqual(180);
-    if (overflow.content > overflow.height) await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    // Rail cards show every line without an inner scroller, so they are not a named region or a tab stop.
+    await expect(page.getByRole("region", { name: "Practice snapshot players" })).toHaveCount(0);
+    const lines = await mini.locator('[class*="viewport"]').evaluate((node) => ({ height: node.clientHeight, content: node.scrollHeight, focusable: node.hasAttribute("tabindex") }));
+    expect(lines.height).toBeGreaterThan(0);
+    expect(lines.content).toBeLessThanOrEqual(lines.height);
+    expect(lines.focusable).toBe(false);
 
     await page.goto("/?full");
     await expect(page.getByRole("heading", { name: "News grid fixtures" })).toBeVisible();
     const full = page.getByRole("region", { name: "Practice snapshot players" });
     await expect(full.getByText("F1", { exact: true })).toHaveCount(3);
+    await full.focus();
+    await expect(full).toBeFocused();
+    await expect(full).toHaveCSS("outline-style", "solid");
+    await page.keyboard.press("End");
+    const overflow = await full.evaluate((node) => ({ height: node.clientHeight, content: node.scrollHeight }));
+    if (overflow.content > overflow.height) await expect.poll(() => full.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
     const fullFontSize = parseFloat(await full.getByText("Captured Left A", { exact: true }).evaluate((node) => getComputedStyle(node).fontSize));
     expect(miniFontSize).toBeLessThanOrEqual(fullFontSize * 0.85);
     expect(miniCellHeight).toBeLessThan((await full.locator('[class*="slot"]').first().boundingBox())!.height * 0.75);
