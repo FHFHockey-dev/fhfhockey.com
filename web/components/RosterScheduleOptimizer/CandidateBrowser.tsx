@@ -204,6 +204,11 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const compared = filtered.filter(item => item.plan && !providerListsOut(item.player));
   // Every comparison is known and none beats holding: say so, rather than leave the manager to infer it.
   const holdWins = compared.length > 0 && compared.every(({ plan }) => ["same", "worse"].includes(againstHold(goal, plan!.starts ?? plan!.netAGP, categories ? null : plan!.netPoints, !plan!.pointsIncomplete)));
+  // Nothing is a sure gain and a swap turns on an unknown start chance: Hold stays the recommendation, and the page says so
+  // (TJ #434). Judged on every compared swap, filtered out of view or not, and on the week's plan. Swaps stay selectable.
+  const verdicts = candidates.filter(item => !providerListsOut(item.player)).flatMap(({ comparison }) => (comparison?.plans ?? []).filter(plan => goal !== "points" || plan.objective === "outcome")
+    .map(plan => ({ plan, verdict: againstHold(goal, plan.starts ?? plan.netAGP, categories ? null : plan.netPoints, !plan.pointsIncomplete) })));
+  const holdUntilKnown = !weekPlan?.length && verdicts.some(({ plan, verdict }) => verdict === "unknown" && plan.starts?.range && plan.starts.range[0] <= 1e-9) && !verdicts.some(({ verdict }) => verdict === "better");
   const inputsToVerify = filtered.filter(row => !knownInputs(row)).length;
   // Plain-language reasons, shown once in the collapsed panel footer.
   const unrankedReasons: string[] = [];
@@ -316,6 +321,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
       {categories && <p className={styles.limitation}>Ranked by more starts. Each card shows the category gains and losses for the whole swap.</p>}
       {goalieBoost && <p className={styles.limitation}>Your goalie minimum may be missed, so goalies who add starts are listed first.</p>}
       {holdWins && !loading && <p className={styles.limitation}>No swap we compared beats holding your roster.</p>}
+      {holdUntilKnown && !loading && <p className={styles.limitation}>Hold is still the best choice. Some goalies&apos; chances of starting aren&apos;t known yet, so no swap we compared is a sure gain.</p>}
       {retained && <p className={styles.limitation} role="status" aria-live="polite">Updating swaps for your Drop choices…</p>}
       {loading ? <p role="status" aria-live="polite">Comparing free agents…</p>
         : !hasEvaluatedFit && <p role="status" data-empty-roster={emptyRoster || undefined}>{emptyRoster ? "Add your roster to rank free agents for it." : notCompared ? "The search stopped before swaps were compared. Search again to rank them." : noAddsRemain(snapshot) ? "No adds remain this period; adds return when the period resets."

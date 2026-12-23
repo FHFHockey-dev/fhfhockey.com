@@ -2,12 +2,12 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import CandidateBrowser, { alternativeShown, noAddsRemain, noRankingReason } from "./CandidateBrowser";
 import { defaultWorkspace } from "lib/rosterScheduleOptimizer/workspace";
-import type { PlanningPlayer, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
+import type { PlanStep, PlanningPlayer, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { CandidateComparison, CandidateDiagnostic } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
 
-const fixture = vi.hoisted(() => ({ candidates: undefined as CandidateComparison[] | undefined, diagnostics: undefined as CandidateDiagnostic[] | undefined, goalieBoost: undefined as boolean | undefined, retained: false }));
-vi.mock("hooks/useCandidateMetrics", () => ({ useCandidateMetrics: () => ({ metrics: fixture.candidates ? { candidates: fixture.candidates, diagnostics: fixture.diagnostics, goalieBoost: fixture.goalieBoost } : undefined, loading: false, error: null, retained: fixture.retained, expired: false, isExpired: () => false }) }));
-afterEach(() => { cleanup(); fixture.candidates = undefined; fixture.diagnostics = undefined; fixture.goalieBoost = undefined; fixture.retained = false; vi.useRealTimers(); });
+const fixture = vi.hoisted(() => ({ candidates: undefined as CandidateComparison[] | undefined, diagnostics: undefined as CandidateDiagnostic[] | undefined, goalieBoost: undefined as boolean | undefined, retained: false, weekPlan: undefined as PlanStep[] | undefined }));
+vi.mock("hooks/useCandidateMetrics", () => ({ useCandidateMetrics: () => ({ metrics: fixture.candidates ? { candidates: fixture.candidates, diagnostics: fixture.diagnostics, goalieBoost: fixture.goalieBoost } : undefined, loading: false, error: null, retained: fixture.retained, weekPlan: fixture.weekPlan, expired: false, isExpired: () => false }) }));
+afterEach(() => { cleanup(); fixture.candidates = undefined; fixture.diagnostics = undefined; fixture.goalieBoost = undefined; fixture.retained = false; fixture.weekPlan = undefined; vi.useRealTimers(); });
 it("starts with individual cards and respects the selected result count when filtering and expanding", () => {
   const workspace = defaultWorkspace();
   const players: PlanningPlayer[] = Array.from({ length: 12 }, (_, index) => ({ id: String(index), nhlId: null, name: `Candidate ${index}`,
@@ -514,4 +514,28 @@ it.each([["points", "loser"], ["schedule", "fewer"]] as const)("lists swaps that
   view.rerender(<CandidateBrowser players={players.filter(player => player.id === losing)} rosterIds={new Set(["d"])} snapshot={null} intent={workspace.intent} fits={[]} manual preferredSort={preferredSort}
     select={vi.fn()} add={vi.fn()} selectPlan={vi.fn()} canSelectPlan markAvailable={vi.fn()} />);
   expect(screen.getByText("No swap we compared beats holding your roster.")).toBeTruthy();
+});
+
+it.each(["points", "schedule"] as const)("says Hold is still best only when a swap is uncertain and none is a sure gain (%s goal)", preferredSort => {
+  const workspace = defaultWorkspace(), step = (id: string): PlanStep => ({ id, type: "add", playerId: id, dropPlayerId: "d", at: "2026-10-05T00:00:00Z", effectiveAt: "2026-10-05T00:00:00Z", conditional: false, dependsOn: [] });
+  type Net = { starts: number; range?: [number, number]; points: number };
+  const maybe: Net = { starts: 0.6, range: [-0.4, 1.6], points: 0 }, sure: Net = { starts: 1, points: 2 }, proven: Net = { starts: 1, range: [0.5, 1.5], points: 0 }, worse: Net = { starts: -1, points: -2 };
+  const show = (nets: Record<string, Net>) => {
+    cleanup();
+    const players: PlanningPlayer[] = Object.keys(nets).map(id => ({ id, nhlId: null, name: id, teamAbbreviation: "CAR", eligiblePositions: ["G"], playerClass: "goalie", availability: "free_agent", ownership: null, canDrop: true, holdValue: null, reserveEligibility: [] }));
+    fixture.candidates = Object.entries(nets).map(([id, net]) => ({ playerId: id, complete: true, plans: [{ objective: preferredSort === "points" ? "outcome" : "agp", netAGP: net.starts, netPoints: net.points, displacedPlayerIds: [], dropped: [{ playerId: "d", lostAGP: 1, lostPoints: 1 }], steps: [step(id)],
+      starts: { value: net.starts, skaterGames: 0, goalieStarts: net.starts, confirmedStarts: 0, unknownPlayerIds: net.range ? [id] : [], ...(net.range ? { range: net.range } : {}) } }] }));
+    render(<CandidateBrowser players={players} rosterIds={new Set(["d"])} snapshot={null} intent={workspace.intent} fits={[]} manual preferredSort={preferredSort} select={vi.fn()} add={vi.fn()} selectPlan={vi.fn()} canSelectPlan markAvailable={vi.fn()} />);
+    return screen.queryByText("Hold is still the best choice. Some goalies' chances of starting aren't known yet, so no swap we compared is a sure gain.");
+  };
+  expect(show({ maybe, worse })).toBeTruthy();
+  expect(within(screen.getAllByRole("article")[0]).getByText(/^Uncertain: /)).toBeTruthy();
+  expect((within(screen.getAllByRole("article")[0]).getByRole("button", { name: /^Use this swap/ }) as HTMLButtonElement).disabled).toBe(false);
+  expect(show({ maybe, sure })).toBeNull(); expect(show({ maybe, proven })).toBeNull();
+  expect(show({ worse })).toBeNull(); expect(screen.getByText("No swap we compared beats holding your roster.")).toBeTruthy();
+  // Filtering the sure gain out of view doesn't make Hold the best choice.
+  show({ maybe, sure }); fireEvent.click(screen.getByText("Find & filter")); fireEvent.change(screen.getByRole("searchbox", { name: "Find candidate" }), { target: { value: "maybe" } });
+  expect(screen.getAllByRole("article")).toHaveLength(1); expect(screen.queryByText(/^Hold is still the best choice/)).toBeNull();
+  // Nor when the week's plan is itself a sure gain.
+  fixture.weekPlan = [step("maybe")]; expect(show({ maybe })).toBeNull();
 });
