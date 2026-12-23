@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { parseSlotCounts, SLOT_TYPES } from "lib/rosterAutopsy/manual";
 import { rosterFromText, type OfferTeam } from "lib/tradeAnalyzer/offer";
 import type { SlotEntry } from "lib/tradeAnalyzer/slotFeasibility";
-import { compareOffer, type Comparison, type Starts, type TeamView } from "lib/tradeImpact/compare";
+import { compareOffer, goalieStartsChange, goalieStartsOf, type Comparison, type Starts, type TeamView } from "lib/tradeImpact/compare";
 import type { ImpactIssue, Meter, TeamImpact } from "lib/tradeImpact/impact";
 import type { Lineup } from "lib/tradeImpact/lineup";
 import type { EnteredPlayer, Picks, Unclear } from "lib/tradeImpact/match";
@@ -34,9 +34,18 @@ const entered = (players: { id: string; name: string; positions: string; status:
   players.map(({ id, name, positions, status }) => ({ key: `${id}|${name}|${positions}`, name, positions, status }));
 
 /** Skater starts are whole; projected goalie starts keep their own label, as in RSO (TJ #342). */
-function startsText({ skaters, goalies, byGoalie }: Starts) {
-  const own = plural(skaters, "skater start");
-  return !Object.keys(byGoalie).length ? own : goalies === null ? `${own}, projected goalie starts unknown` : `${own} and ${goalies.toFixed(1)} projected goalie starts`;
+function startsText(starts: Starts) {
+  const own = plural(starts.skaterGames, "skater start");
+  if (!Object.keys(starts.goalieGames).length && !starts.unknown.length) return own;
+  const goalies = goalieFigure(starts.goalieStarts, starts.unknown.length > 0);
+  return goalies === "Unknown" ? `${own}, projected goalie starts unknown` : `${own} and ${goalies.replace(" (partial)", "")} projected goalie starts${starts.unknown.length ? " (partial)" : ""}`;
+}
+/** The known part, marked partial while a chance is missing, as RSO shows it; with nothing known, unknown. */
+const goalieFigure = (value: number, partial: boolean, show = (known: number) => known.toFixed(1)) => partial && value === 0 ? "Unknown" : `${show(value)}${partial ? " (partial)" : ""}`;
+function unknownStarts(lineups: Starts[], name: (id: string) => string) {
+  const dates = new Map<string, Set<string>>();
+  for (const key of lineups.flatMap(starts => starts.unknown)) { const [id, game] = key.split(":"); dates.set(id, (dates.get(id) ?? new Set()).add(game.split("|")[0])); }
+  return dates.size ? `Start chance not known for ${list([...dates].map(([id, days]) => `${name(id)} (${list([...days].sort().map(day))})`))}. Left out of projected goalie starts.` : "";
 }
 
 function issueText(issue: ImpactIssue, team: string, name: (id: string) => string) {
@@ -87,11 +96,11 @@ function missingText(leftOut: { playerId: string; date: string }[], without: str
 function Impact({ impact, starts, name, points, without, covers, short, early }: { covers: string | null; short: boolean; early: boolean; impact: TeamImpact; starts: { before: Starts; after: Starts }; name: (id: string) => string; points: boolean; without: string[] }) {
   const missing = missingText(impact.leftOut, without, name, points), partial = short || missing !== "", headline = points ? impact.meters[0] : null;
   const better = (meter: Meter) => early || meter.delta === null || Math.abs(meter.delta) < 1e-9 ? undefined : (meter.delta > 0) === (meter.direction === "higher") ? "better" : "worse";
-  const chance = (value: number | null) => value === null ? "Unknown" : value.toFixed(1), { before, after } = starts;
-  const goalie = (id: string) => ({ before: before.byGoalie[id] === undefined ? 0 : before.byGoalie[id], after: after.byGoalie[id] === undefined ? 0 : after.byGoalie[id] });
-  const isGoalie = (id: string) => id in before.byGoalie || id in after.byGoalie;
+  const { before, after } = starts, net = goalieStartsChange(before, after), noChance = unknownStarts([before, after], name);
+  const goalieIds = [...new Set([before, after].flatMap(side => [...Object.keys(side.goalieGames), ...side.unknown]).map(key => key.split(":")[0]))], isGoalie = (id: string) => goalieIds.includes(id);
+  const figure = (side: Starts, id: string) => { const own = goalieStartsOf(side, id); return goalieFigure(own.value, own.partial); };
   // A goalie can swap one day for another: the same number of games, but not the same chance.
-  const swapped = Object.keys(after.byGoalie).filter(id => !impact.changes.some(row => row.playerId === id) && chance(goalie(id).before) !== chance(goalie(id).after)).map(playerId => ({ playerId, before: 0, after: 0, why: "moved" as const }));
+  const swapped = goalieIds.filter(id => !impact.changes.some(row => row.playerId === id) && figure(before, id) !== figure(after, id)).map(playerId => ({ playerId, before: 0, after: 0, why: "moved" as const }));
   const changes = [...impact.changes, ...swapped];
   return <>
     {covers && <p><strong>{covers}</strong></p>}
@@ -102,12 +111,12 @@ function Impact({ impact, starts, name, points, without, covers, short, early }:
       {!points && impact.meters.map(meter => <tr key={meter.metric}><th scope="row">{meter.metric}{meter.direction === "lower" && " (lower is better)"}</th>
         <td>{meter.before === null ? "Unknown" : amount(meter, meter.before)}</td><td>{meter.after === null ? "Unknown" : amount(meter, meter.after)}</td>
         <td data-change={better(meter)}>{meter.delta === null ? "Unknown" : meter.metric === "SV%" ? signed(amount(meter, Number(meter.after!.toFixed(3)) - Number(meter.before!.toFixed(3)))) : shownChange(meter.before!, meter.after!, meter.ratio ? 2 : 1)}</td></tr>)}
-      <tr><th scope="row">Skater starts</th><td>{before.skaters}</td><td>{after.skaters}</td><td>{signed(String(after.skaters - before.skaters))}</td></tr>
-      <tr><th scope="row">Projected goalie starts</th><td>{chance(before.goalies)}</td><td>{chance(after.goalies)}</td><td>{before.goalies === null || after.goalies === null ? "Unknown" : shownChange(before.goalies, after.goalies, 1)}</td></tr>
+      <tr><th scope="row">Skater starts</th><td>{before.skaterGames}</td><td>{after.skaterGames}</td><td>{signed(String(after.skaterGames - before.skaterGames))}</td></tr>
+      <tr><th scope="row">Projected goalie starts</th><td>{goalieFigure(before.goalieStarts, before.unknown.length > 0)}</td><td>{goalieFigure(after.goalieStarts, after.unknown.length > 0)}</td><td>{goalieFigure(net.value, net.partial, () => shownChange(before.goalieStarts, after.goalieStarts, 1))}</td></tr>
     </tbody></table>
     {!points && <p className={styles.note}>There is no overall score. Weigh the categories yourself.{impact.meters.some(meter => meter.ratio && meter.delta === null) && " An unknown ratio is missing a goalie's projected parts, or has no projected shots or minutes."}</p>}
-    {missing && <p className={styles.note}>{missing}</p>}
-    <h4>Starts change for</h4>{changes.length ? <ul>{changes.map(row => <li key={row.playerId}>{name(row.playerId)}: {isGoalie(row.playerId) ? `${chance(goalie(row.playerId).before)} → ${chance(goalie(row.playerId).after)} projected goalie starts` : `${row.before} → ${row.after}`}{{ traded_in: " (arrives)", traded_away: " (traded away)", dropped: " (dropped)", moved: "" }[row.why]}</li>)}</ul> : <p>Nobody.</p>}
+    {(missing || noChance) && <p className={styles.note}>{[missing, noChance].filter(Boolean).join(" ")}</p>}
+    <h4>Starts change for</h4>{changes.length ? <ul>{changes.map(row => <li key={row.playerId}>{name(row.playerId)}: {isGoalie(row.playerId) ? `${figure(before, row.playerId)} → ${figure(after, row.playerId)} projected goalie starts` : `${row.before} → ${row.after}`}{{ traded_in: " (arrives)", traded_away: " (traded away)", dropped: " (dropped)", moved: "" }[row.why]}</li>)}</ul> : <p>Nobody.</p>}
     <h4>Roster space</h4><p>{impact.space.after} of {impact.space.limit} spots used after the trade{impact.space.open ? `, ${impact.space.open} open` : ""}.</p>
     {impact.openSpot?.best && <p>Best free agent you listed for an open spot: {name(impact.openSpot.best.playerId)}, {signed(impact.openSpot.best.delta.toFixed(1))} {points ? "projected points" : impact.openSpot.best.metric}. Not included above.</p>}
     <h4>Against the free agents you listed</h4>
@@ -184,7 +193,7 @@ export default function RosterImpact({ teams, slots, from }: { teams: [OfferTeam
   const beforeOnly = (before: Lineup, starts: Starts, name: (id: string) => string) => {
     const points = mode === "points", missing = missingText(before.unprojected ?? [], without, name, points), partial = short || missing ? " (partial)" : "";
     return <><p><strong>Before the trade:</strong> {points ? `${before.totals.FP.toFixed(1)} projected points${partial}, ${startsText(starts)}.` : `${startsText(starts)}${partial}.`}{covers && ` ${covers}`}</p>
-      {missing && <p className={styles.note}>{missing}</p>}</>;
+      {(missing || unknownStarts([starts], name)) && <p className={styles.note}>{[missing, unknownStarts([starts], name)].filter(Boolean).join(" ")}</p>}</>;
   };
   const teamView = (view: TeamView, index: number) => <section key={view.id} className={styles.panel} aria-label={`${label(index)} roster impact`}>
     <h3>{label(index)}: gives {teams[index].givePlayerIds.length}, gets {teams[1 - index].givePlayerIds.length}</h3>

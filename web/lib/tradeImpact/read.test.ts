@@ -57,3 +57,10 @@ it("fails with the server's own reason instead of returning an empty comparison"
   await expect(readImpactData("2026-12-28", "2026-12-29", new AbortController().signal)).rejects.toThrow(/temporarily unavailable/);
 });
 it("names the season an autumn or spring date belongs to", () => { expect([seasonIdOf("2026-10-05"), seasonIdOf("2027-04-02")]).toEqual([20262027, 20262027]); });
+it("keeps a goalie's confirmed start apart from the predicted chance, so RSO's rule can read both", async () => {
+  const keeper = { ...player, eligiblePositions: ["G"], playerClass: "goalie" };
+  serve([forecast(games[0], { startProbability: 0.7 }), forecast(games[1], { startProbability: null })]);
+  const fetched = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => { const response = await (fetched as any)(url, init); return { ok: true, json: async () => { const body = await response.json(); return { ...body, data: { ...body.data, players: [keeper] } }; } }; }));
+  expect((await readImpactData("2026-12-28", "2026-12-29", new AbortController().signal)).startChance["1"]).toEqual({ "2026-12-28": { confirmedStart: false, startProbability: 0.7 }, "2026-12-29": { confirmedStart: false, startProbability: null } });
+});

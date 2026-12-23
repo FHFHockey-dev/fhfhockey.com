@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { compareOffer, type CompareInput, type Comparison } from "./compare";
+import { countStarts } from "lib/rosterScheduleOptimizer/startCounts";
 import type { ImpactRead } from "./read";
 
 /** Seven synthetic days. Team A (BOS) gives Star for Team B's (NYR) Depth; every team plays every day. Points: G 3. */
@@ -111,27 +112,45 @@ it("applies one lock rule to both teams: a started game on either roster leaves 
   expect(impacts(byA)).toEqual(impacts(byB));
 });
 
-describe("starts (TJ #342)", () => {
-  /** Star's team also has a goalie: a 60% start, a 30% start, then nothing said. */
-  function withGoalie(chances: (number | null)[]) {
-    const week = input({ forecastDates: DAYS.slice(0, chances.length) });
-    week.read.catalog.push({ id: "6", name: "Tender", team: "BOS", positions: ["G"], playerClass: "goalie" });
-    week.read.perGame["6"] = Object.fromEntries(chances.map((_, index) => [DAYS[index], { SAVES_GOALIE: 10 }]));
-    week.read.startChance["6"] = Object.fromEntries(chances.map((chance, index) => [DAYS[index], chance]));
-    week.teams[0].players.push({ key: "Tender", name: "Tender", positions: "G", status: "active" });
-    week.slots = { C: 1, D: 1, G: 1 };
+describe("starts, counted by RSO's own rule (TJ #342)", () => {
+  type Chance = number | null | "confirmed";
+  const chance = (value: Chance) => ({ confirmedStart: value === "confirmed", startProbability: value === "confirmed" ? 1 : value });
+  /** Star's team also has these goalies, two dates each. */
+  function withGoalies(goalies: Record<string, { team?: string; chances: [Chance, Chance] }>, slots = 1) {
+    const week = input({ forecastDates: DAYS.slice(0, 2) });
+    Object.entries(goalies).forEach(([name, { team = "BOS", chances }], index) => {
+      const id = String(6 + index);
+      week.read.catalog.push({ id, name, team, positions: ["G"], playerClass: "goalie" });
+      week.read.perGame[id] = Object.fromEntries(chances.map((_, at) => [DAYS[at], { SAVES_GOALIE: 10 }]));
+      week.read.startChance[id] = Object.fromEntries(chances.map((value, at) => [DAYS[at], chance(value)]));
+      week.teams[0].players.push({ key: name, name, positions: "G", status: "active" });
+    });
+    week.slots = { C: 1, D: 1, G: slots };
     week.rules.metrics.push({ key: "SV", weight: 0.1, direction: "higher" });
     return week;
   }
-  const starts = (week: CompareInput) => ready(compareOffer(week)).teams.map(team => team.blockedByPlayers ? null : team.starts);
-  it("counts skater starts whole and goalie starts by chance, never together", () => {
-    const [a, b] = starts(withGoalie([0.6, 0.3]));
-    expect(a).toEqual({ before: { skaters: 4, goalies: expect.closeTo(0.9), byGoalie: { "6": expect.closeTo(0.9) } }, after: { skaters: 4, goalies: expect.closeTo(0.9), byGoalie: { "6": expect.closeTo(0.9) } } });
-    expect(b).toEqual({ before: { skaters: 4, goalies: 0, byGoalie: {} }, after: { skaters: 4, goalies: 0, byGoalie: {} } });
+  const before = (week: CompareInput) => { const [a] = ready(compareOffer(week)).teams; if (a.blockedByPlayers) throw new Error("blocked"); return a.starts.before!; };
+  /** The same lineup through RSO's counter. */
+  const rso = (goalies: Record<string, { team?: string; chances: [Chance, Chance] }>) => countStarts(Object.entries(goalies).flatMap(([name, { team = "BOS", chances }], index) => chances.map((value, at) =>
+    ({ player: { id: String(6 + index), playerClass: "goalie" as const, teamAbbreviation: team }, game: { id: `${DAYS[at]}|${team}` }, forecast: chance(value) }))));
+  it.each<[string, Record<string, { team?: string; chances: [Chance, Chance] }>, number, string[]]>([
+    ["one goalie", { Tender: { chances: [0.6, 0.3] } }, 0.9, []],
+    ["one goalie with an unknown chance keeps the part that is known", { Tender: { chances: [0.6, null] } }, 0.6, ["6"]],
+    ["two teammates share one start", { Tender: { chances: [0.6, 0.3] }, Backup: { chances: [0.4, 0.7] } }, 2, []],
+    ["two teammates adding up to more than one start conflict on that date", { Tender: { chances: [0.8, 0.5] }, Backup: { chances: [0.4, 0.5] } }, 1, ["6", "7"]],
+    ["a confirmed starter leaves his teammate none", { Tender: { chances: ["confirmed", 0.5] }, Backup: { chances: [0.4, 0.5] } }, 2, []],
+    ["goalies on two teams add up freely", { Tender: { chances: [0.8, 0.9] }, Other: { team: "NYR", chances: [0.9, 0.8] } }, 3.4, []],
+  ])("%s", (_, goalies, known, unknown) => {
+    const starts = before(withGoalies(goalies, 2)), expected = rso(goalies);
+    // Summed in lineup order, so the total can differ in its last digit.
+    expect(starts).toEqual({ ...expected, skaterGames: 4, goalieStarts: expect.closeTo(expected.goalieStarts, 9), confirmedStarts: expect.closeTo(expected.confirmedStarts, 9) });
+    expect(starts.goalieStarts).toBeCloseTo(known);
+    expect([...new Set(starts.unknown.map(key => key.split(":")[0]))]).toEqual(unknown);
   });
-  it("keeps an unknown chance unknown, and splits a before-only lineup the same way", () => {
-    const week = withGoalie([0.6, null]);
+  it("keeps skater starts whole and splits a before-only lineup the same way", () => {
+    const week = withGoalies({ Tender: { chances: [0.6, null] } });
     week.teams[0].capacity = null;
-    expect(starts(week)[0]).toEqual({ before: { skaters: 4, goalies: null, byGoalie: { "6": null } }, after: null });
+    const [a] = ready(compareOffer(week)).teams;
+    expect(a.blockedByPlayers ? null : [a.starts.before!.skaterGames, a.starts.before!.goalieStarts, a.starts.after]).toEqual([4, 0.6, null]);
   });
 });

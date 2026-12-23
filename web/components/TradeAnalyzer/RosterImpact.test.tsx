@@ -241,7 +241,7 @@ describe("Trade Analyzer roster impact", () => {
   });
   it("shows skater starts and projected goalie starts apart, in the table, the changes and the before-only line", async () => {
     const goalie = { id: "7", name: "Net Minder", team: "BOS", positions: ["G"], playerClass: "goalie" } as const, base = data();
-    const served = (second: number | null) => data({ catalog: [...base.catalog, { ...goalie, positions: ["G"] }], perGame: { ...base.perGame, "7": Object.fromEntries(DAYS.map(date => [date, { SAVES_GOALIE: 10 }])) }, startChance: { "7": { [DAYS[0]]: 0.6, [DAYS[1]]: second } } });
+    const served = (second: number | null) => data({ catalog: [...base.catalog, { ...goalie, positions: ["G"] }], perGame: { ...base.perGame, "7": Object.fromEntries(DAYS.map(date => [date, { SAVES_GOALIE: 10 }])) }, startChance: { "7": { [DAYS[0]]: { confirmedStart: false, startProbability: 0.6 }, [DAYS[1]]: { confirmedStart: false, startProbability: second } } } });
     const roster = { a: "Star Center | C | active\nBack One | D | active\nNet Minder | G | active", limit: "4" };
     async function offerGoalie(second: number | null, limit = roster.limit) {
       harness.read = async () => served(second);
@@ -260,7 +260,16 @@ describe("Trade Analyzer roster impact", () => {
     cleanup();
     await offerGoalie(null, "3");
     await compare();
-    expect(within(team("Team A")).getByText("Before the trade:").parentElement!.textContent).toBe("Before the trade: 15.6 projected points, 4 skater starts, projected goalie starts unknown.");
+    expect(within(team("Team A")).getByText("Before the trade:").parentElement!.textContent).toBe("Before the trade: 15.6 projected points, 4 skater starts and 0.6 projected goalie starts (partial).");
+    expect(within(team("Team A")).getByText("Start chance not known for Net Minder (Dec 29). Left out of projected goalie starts.")).toBeTruthy();
+    cleanup();
+    await offerGoalie(null);
+    fireEvent.click(screen.getByLabelText("Offer Net Minder (G)")); fireEvent.click(screen.getByRole("button", { name: "Preview offer" }));
+    await compare();
+    // RSO's reading: the known part, marked partial, and the goalie named.
+    expect(within(team("Team A")).getByRole("row", { name: "Projected goalie starts 0.6 (partial) 0.0 −0.6 (partial)" })).toBeTruthy();
+    expect(within(team("Team A")).getByText("Net Minder: 0.6 (partial) → 0.0 projected goalie starts (traded away)")).toBeTruthy();
+    expect(within(team("Team B")).getByText("Start chance not known for Net Minder (Dec 29). Left out of projected goalie starts.")).toBeTruthy();
     cleanup();
     await offerGoalie(0.3, "3");
     await compare();

@@ -1,5 +1,6 @@
 import { datesBetween } from "lib/rosterScheduleOptimizer/planningDates";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
+import { countStarts, netStarts } from "lib/rosterScheduleOptimizer/startCounts";
 import { rosterImpact, type ImpactSide, type SideResult } from "./impact";
 import { lineupEvaluator, type Lineup, type Rates } from "./lineup";
 import { matchPlayers, type EnteredPlayer, type Picks, type Unclear } from "./match";
@@ -11,8 +12,19 @@ import { comparableDates, type SkippedDate } from "./window";
 export type EnteredTeam = { id: string; players: EnteredPlayer[]; capacity: number | null; give: string[]; drop: string[]; priority?: string };
 export type CompareInput = { read: ImpactRead; now: string; timeZone: string; rules: ScoringRules; slots: Record<string, number>;
   teams: [EnteredTeam, EnteredTeam]; listed: EnteredPlayer[]; picks: Picks };
-/** A skater start is whole. A goalie's counts by the chance to start and is never added to those (TJ #342); null is unknown. */
-export type Starts = { skaters: number; goalies: number | null; byGoalie: Record<string, number | null> };
+/** RSO's own count (TJ #342): skater starts are whole, a goalie's go by the chance to start and are never added to those. A game
+ * whose chance is unknown, or conflicts with a teammate's, is in `unknown` (`playerId:date|team`) and in neither figure. */
+export type Starts = ReturnType<typeof countStarts>;
+/** Projected goalie starts gained, and the goalies whose unknown chance is on one side only, by RSO's rule. */
+export function goalieStartsChange(before: Starts, after: Starts) {
+  const side = (starts: Starts) => ({ activeGames: 0, starts }), { goalieStarts, unknownPlayerIds } = netStarts(side(after), side(before));
+  return { value: goalieStarts, partial: unknownPlayerIds.length > 0 };
+}
+/** One goalie's known starts in a lineup; `partial` when some of that goalie's games have no known chance. */
+export function goalieStartsOf({ goalieGames, unknown }: Starts, playerId: string) {
+  const own = (key: string) => key.startsWith(`${playerId}:`);
+  return { value: Object.entries(goalieGames).reduce((sum, [key, chance]) => own(key) ? sum + chance : sum, 0), partial: unknown.some(own) };
+}
 export type TeamView = { id: string; name: (playerId: string) => string; unclear: Unclear[] } & (
   | { blockedByPlayers: true } | { blockedByPlayers: false; result: SideResult; starts: { before: Starts | null; after: Starts | null } });
 /** `asked` is every date in the visitor's window and `offDays` those without an NHL game; a result covers `dates` of the rest. `covered` is the dates FORGE has projections for
@@ -81,17 +93,11 @@ export function compareOffer({ read, now, timeZone, rules, slots, teams, listed,
   const names = new Map(known.map(player => [player.id, player.name])), name = (id: string) => names.get(id) ?? id;
   const sides = [side(0), side(1)] as [ImpactSide, ImpactSide];
   const results = rosterImpact({ league: leagueOn(dates), rates, sides, listed: [...wire.matched.values()] });
-  const goalies = new Set(known.filter(player => isGoalie(rules, player)).map(player => player.id));
-  const startsOf = (lineup: Lineup): Starts => {
-    const starts: Starts = { skaters: 0, goalies: 0, byGoalie: {} };
-    for (const { date, starters } of lineup.days) for (const { playerId } of starters) {
-      if (!goalies.has(playerId)) { starts.skaters++; continue; }
-      const chance = read.startChance[playerId]?.[date] ?? null, so = starts.byGoalie[playerId], add = (sum: number | null) => sum === null || chance === null ? null : sum + chance;
-      starts.byGoalie[playerId] = add(so === undefined ? 0 : so);
-      starts.goalies = add(starts.goalies);
-    }
-    return starts;
-  };
+  const players = new Map(known.map(player => [player.id, player]));
+  const startsOf = (lineup: Lineup): Starts => countStarts(lineup.days.flatMap(({ date, starters }) => starters.map(({ playerId }) => {
+    const player = players.get(playerId)!;
+    return { player: { id: playerId, playerClass: isGoalie(rules, player) ? "goalie" as const : "skater" as const, teamAbbreviation: player.team }, game: { id: `${date}|${player.team}` }, forecast: read.startChance[playerId]?.[date] ?? null };
+  })));
   return { status: "ready", asked, offDays, dates, skipped, without, listedUnclear: wire.unclear, teams: teams.map((team, index): TeamView => {
     const { unclear } = matches[index], other = matches[1 - index].unclear, traded = other.some(row => teams[1 - index].give.includes(row.key));
     // An unclear player on this roster, or coming to it, leaves this team without a result; the other team's bystanders don't.

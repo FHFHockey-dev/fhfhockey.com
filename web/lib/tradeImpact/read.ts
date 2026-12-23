@@ -2,7 +2,7 @@ import { resolvePlanningContributions } from "lib/player-forecasts/planningContr
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
 import { withCurrentPlanningRead } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import { forecastAllows, sanitizeForecastInputs } from "lib/rosterScheduleOptimizer/planning";
-import type { PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
+import type { GameForecast, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import type { CatalogPlayer } from "./match";
 import type { ImpactSample } from "./types";
@@ -10,6 +10,7 @@ import { forecastEdition, type Edition, type WindowGame } from "./window";
 
 /** One zone for every visitor, so the request can't carry theirs. RSO's planning day is New York's. */
 export const IMPACT_ZONE = "America/New_York";
+export type StartChance = Pick<GameForecast, "confirmedStart" | "startProbability">;
 export type ImpactRead = {
   asOf: string; from: string; through: string; edition: Edition;
   catalog: CatalogPlayer[]; teams: string[]; games: WindowGame[]; forecastDates: string[];
@@ -17,8 +18,8 @@ export type ImpactRead = {
   scheduleComplete: boolean;
   /** Admitted projections by player, then date; a stat RSO may not total or compare is null. */
   perGame: Record<string, Record<string, ImpactSample["stats"]>>;
-  /** A goalie's chance to start, by player then date; null when unknown. */
-  startChance: Record<string, Record<string, number | null>>;
+  /** A goalie's start, by player then date, as RSO's counter reads it: confirmed, or a chance that may be unknown. */
+  startChance: Record<string, Record<string, StartChance>>;
 };
 
 export function seasonIdOf(date: string) {
@@ -45,7 +46,7 @@ export async function readImpactData(from: string, through: string, signal: Abor
       if (!game) continue;
       (perGame[row.playerId] ??= {})[game.date] = Object.fromEntries(Object.entries(row.stats)
         .map(([key, value]) => [key, forecastAllows(row, key, "totals") && forecastAllows(row, key, "comparison") ? value : null]));
-      if (goalies.has(row.playerId)) (startChance[row.playerId] ??= {})[game.date] = row.confirmedStart ? 1 : row.startProbability;
+      if (goalies.has(row.playerId)) (startChance[row.playerId] ??= {})[game.date] = { confirmedStart: row.confirmedStart, startProbability: row.startProbability };
     }
     // The edition is read from every projection returned, before any is set aside, so a mixed answer can't hide.
     const edition = forecastEdition(data.forecasts.flatMap(({ gameId, issuedAt, modelVersion, revisionId }) => {
