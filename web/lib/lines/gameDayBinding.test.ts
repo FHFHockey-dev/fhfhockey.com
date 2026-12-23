@@ -101,6 +101,12 @@ describe("a lineup that names no day, on the club's only game day (TJ #383)", ()
   const answer = (text: string, id: string, expected: Record<string, unknown>) => [{ id: "review", tweet_id: id, quoted_tweet_id: null, metadata: { answerKey: { version: 2, verdict: "wrong", labeledAt: "2026-11-06T12:00:00Z", labeler: "TJ", tweetId: id,
     textSha256: createHash("sha256").update(text).digest("hex"), input: { text, handles: [], publishedAt: null, hasMedia: false }, parsed: {},
     expected: { type: "line_combination", category: "LINE COMBINATION", subcategory: null, players: [], forwards: [], defensePairs: [], goalies: [], extras: [], extraForwards: [], extraDefensemen: [], powerPlay: [], offPowerPlay: [], ...expected } } } }];
+  it.each(["The Jets lines from the loss to the Avalanche:", "Jets line rushes, lineup from their win over the Avs:", "Jets finished the game with these lines vs. Avalanche:", "If I were coach, Jets lines vs. Avalanche:", "If I was the coach, my Jets lines vs. Avalanche:",
+    "What Jets lines vs. Avalanche could look like when healthy:", "How the Jets lines might look once everyone is healthy vs. Avalanche:", "Jets alumni lines vs. Avalanche:", "Jets split-squad lines vs. Avalanche:"])("refuses lines that are not tonight's: %s", async (heading) =>
+    expect((await run(`${heading}\n${ROWS}`)).bound).toEqual([null]));
+  it.each(["Jets lines vs. Avalanche, same lines from the win:", "No changes to the Jets lines from the loss to the Avalanche:", "Jets lines vs. Avalanche after a loss:", "Jets lines before a win or go home Game 6:", "Jets lines in a must-win Game 7:",
+    "Jets lines vs. Avalanche, with Schenn and Miller healthy scratches:", "Jets lines vs. Avalanche. Vilardi is healthy again:", "If I were to guess, Jets lines vs. Avalanche:", "Jets lines vs. Avalanche on alumni night:", "Coach Arniel's Jets lines vs. Avalanche:", "Jets lines vs. Avalanche, looking to finish the game strong:"])("still saves tonight's lines: %s", async (heading) =>
+    expect((await run(`${heading}\n${ROWS}`)).bound).toEqual([1]));
   it("gives way to a person who called the post practice, and to the game a person set", async () => {
     const id = idAt(AT);
     const practice = await run(LINES, { review: answer(LINES, id, { context: "practice", game: null }) });

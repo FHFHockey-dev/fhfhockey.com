@@ -15,6 +15,17 @@ const NEW_YORK = "America/New_York";
 /** Any of these can mean another day, a practice, or a moment inside a game. Any one of them refuses the match. */
 const ELSEWHERE = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:practi[cs]\p{L}*|skat(?:e|es|ed|ing)|scrimmage\p{L}*|camp|preseason|rookies?|morning|optional|yesterday|tomorrow|last|next|previous(?:ly)?|earlier|ago|throwback|remember\p{L}*|correct(?:ion|ed)|instead|ahl|marlies|rocket|amerks|moose|condors|post-?game|recap|(?<!conference |cup )final|in-?game|mid-?game|periods?|shifts?|intermission|overtime|switch\p{L}*|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat)\.?(?=[\s,:)]|$)|(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.? \d{1,2}|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|entra[iî]nement|pratique|demain|hier|p[eé]riode)(?![\p{L}\p{N}])`, "iu");
 
+/** Whole phrases only: "win or go home", "healthy scratch" and "if I were to guess" belong to tonight's real lineups. */
+const NOT_TONIGHTS_LINES = [
+  // "The lines from the loss to the Avs". A post that says they are unchanged is about tonight.
+  (text: string) => /\b(?:lines?|line-?ups?|pairs?|pairings?) from (?:the |a |their |that |this )?(?:overtime |ot |shootout )?(?:loss|win|defeat|victory)\b/i.test(text)
+    && !/\b(?:same|unchanged|no changes?|back to|sticking)\b/i.test(text),
+  (text: string) => /\bfinished (?:the|that) game with (?:these|this|the following)\b/i.test(text),
+  (text: string) => /\bif (?:i (?:were|was)|i['’]m) (?:the |a )?coach/i.test(text),
+  (text: string) => /\b(?:could|would|might) look\b[^\n]*\b(?:when|once|if)(?: [\w'’]+){0,2} healthy\b/i.test(text),
+  (text: string) => /\balumni (?:game|lines?|line-?ups?|teams?)\b|\bsplit[- ]squads?\b/i.test(text),
+];
+
 const GAME_WORDS = /\bline rushes\b|\b(?:game (?:no\. ?|#)?|g)[1-9]\d?\b/i;
 
 const directory = buildTeamDirectory(Object.values(teamsInfo).filter((team) => team.id && team.abbrev !== "TBD")
@@ -81,7 +92,8 @@ export function bindSingleGameDay(args: { report: ProjectionReport; games: LineG
   if (provenance?.provider !== "fxtwitter" || !["post", "repost"].includes(provenance.postKind) || provenance.quotedTweetId || !provenance.timestampIsOriginal
     || (label && label.toLowerCase() !== provenance.originalAuthor?.toLowerCase())) return null;
   const reading = interpretation.lineContext ?? detectTweetLineContext(text);
-  if (reading.context === "practice" || reading.phase === "in_game" || ELSEWHERE.test(text)) return null;
+  if (reading.context === "practice" || reading.phase === "in_game" || ELSEWHERE.test(text)
+    || NOT_TONIGHTS_LINES.some((says) => says(text))) return null;
 
   // Three full lines and two full pairs, each player once. A fragment can be a change made during a game.
   const rows = interpretation.units.filter((unit) => unit.complete && (unit.situation === "es_forward" && unit.players.length === 3 || unit.situation === "es_defense" && unit.players.length === 2));
