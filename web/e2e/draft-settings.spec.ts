@@ -500,11 +500,14 @@ test.describe("recovery port", () => {
       const restored = await recoverySnapshot(page);
       expect(restored.draftSettings.teamCount).toBe(2);
       expect(restored.sourceControls.custom_csv_fixture.weight).toBe(0.7);
-      expect(restored.customCsvList).toEqual([recoveryCsv]);
+      // Imported rows are kept in their own record beside the draft.
+      expect(await recoveryCsvSidecar(page)).toEqual([recoveryCsv]);
       await recoveryDone(page);
       await page.reload();
+      // The saved records are there before the page starts, so wait until it has read them.
+      await expect(page.locator("#mobile-draft-panel-players tbody tr").first()).toBeVisible();
       await expect.poll(async () => (await recoverySnapshot(page)).draftedPlayers).toEqual(saved.draftedPlayers);
-      expect((await recoverySnapshot(page)).customCsvList).toEqual([recoveryCsv]);
+      expect(await recoveryCsvSidecar(page)).toEqual([recoveryCsv]);
       expect(await page.evaluate(() => JSON.parse(localStorage.getItem("draftDashboard.session.v1")!).draftSettings.teamCount)).toBe(2);
     });
   }

@@ -82,7 +82,8 @@ async function openFixture(page: Page, options: { setup?: "fresh" | "decline-tab
   page.on("dialog", dialog => options.setup?.startsWith("decline") ? dialog.dismiss() : dialog.accept());
   await page.route("**/api/**", route => route.fulfill({ json: route.request().url().endsWith("/season") ? { seasonId: 20262027 } : [] }));
   await installDraftProAuthenticatedFixtures(page, () => ({ access: { ...fixtureAccess, grantingSources: [...access.grantingSources] } }));
-  await installDraftProFreeFixtures(page, { seedSnapshot: false, skaterCount: 120, skaterPositions: ["C,LW", "LW", "RW", "D", "C", "D"] });
+  // Enough skaters to fill 12 teams at every position. With fewer, player values are unknown and nobody is suggested.
+  await installDraftProFreeFixtures(page, { seedSnapshot: false, skaterCount: 600, skaterPositions: ["C,LW", "LW", "RW", "D", "C", "D"] });
   if (options.accountDefaults) await page.route("**/rest/v1/user_settings**", route => route.fulfill({ json: { team_count: 8, league_type: "points", roster_config: { C: 2, LW: 2, RW: 2, D: 4, G: 2, utility: 1, bench: 4 }, scoring_categories: { GOALS: 3, ASSISTS: 2 }, draft_order_type: "snake" } }));
   await page.route("**/api/v1/account/espn/**", route => route.fulfill({ json: { enabled: false, leagues: [], sessions: [] } }));
   await page.route("**/api/v1/account/draft-pro", route => route.fulfill({ json: { data: { access: fixtureAccess } } }));
@@ -378,7 +379,8 @@ test("table controls, roster search and free graph metrics remain available", as
   await roster.getByText("Add a player to the team on the clock", { exact: true }).click();
   await page.route("**/api/v1/account/draft-pro", route => route.fulfill({ json: { data: { access: { ...access, eligible: false, capabilities: [], grantingSources: [], reason: "no_entitlement" } } } }));
   await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(page.getByText("Explore upcoming picks and each team’s open roster slots with Draft Pro.", { exact: false })).toBeVisible();
+  await expect(page.getByText("God View is available to existing Draft Pro accounts. New purchases are closed.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Draft Order", exact: true }).locator("button[data-pick]")).toHaveCount(0);
   await page.getByRole("button", { name: "Expand Draft Graph", exact: true }).click();
   const graph = page.getByRole("dialog", { name: "Draft Graph" });
   await expect(graph.getByRole("region", { name: "League Standings" })).toBeVisible();
@@ -439,13 +441,13 @@ test("Settings names and order persist downstream, and reset reopens League & Dr
   await expect(page.getByRole("region", { name: "League Standings", exact: true }).getByText(/Ice Owls/)).toBeVisible();
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator('button[data-pick="2"]')).toHaveAccessibleName(/Ice Owls/);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Open full draft settings", exact: true }).click();
   await expect(shell.getByLabel("Team name at draft position 2")).toHaveValue("Ice Owls");
   await shell.getByRole("button", { name: "Done", exact: true }).click();
   const players = page.locator('#mobile-draft-panel-players');
   await players.locator('[class*="tableContainer"]').evaluate(el => { el.scrollLeft = el.scrollWidth; });
   await players.getByRole("button", { name: "Draft", exact: true }).first().click();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Open full draft settings", exact: true }).click();
   await expect(shell.getByRole("button", { name: "Move Ice Owls up" })).toBeDisabled();
   await expect(shell.getByLabel("Team name at draft position 2")).toBeEnabled();
   await shell.getByRole("button", { name: "Management", exact: true }).click();
