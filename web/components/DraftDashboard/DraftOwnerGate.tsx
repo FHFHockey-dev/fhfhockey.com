@@ -5,6 +5,7 @@ import { glimpseSignedOutDraft, hasDraft, leaveSignedOutDraft, leftSignedOutDraf
 import { DRAFTS_PER_PERSON } from "lib/draftDashboard/draftOwnerSwitch";
 import type { MockFlags } from "lib/mockDraft/flags";
 import { signedOutMockFor, takeOverSignedOutMock } from "lib/mockDraft/storage";
+import controls from "styles/Controls.module.scss";
 import DraftDashboard from "./DraftDashboard";
 import styles from "./DraftOwnerGate.module.scss";
 
@@ -84,7 +85,7 @@ function OwnDraft({ owner, isLoading, mockFlags }: { owner: DraftOwner; isLoadin
   if (!owner && isLoading && !signedOutByChoice) return waited ? <main className={styles.question}>
     <h1>Still checking who&apos;s signed in</h1>
     <p role="status">Sign-in hasn&apos;t answered yet, so no draft is open. We&apos;ll keep trying. You can also go on signed out. Picks you make then are saved on this computer, and we&apos;ll ask about them once you&apos;re signed in.</p>
-    <div className={styles.answers}><button type="button" onClick={() => setSignedOutByChoice(true)}>Continue signed out</button></div>
+    <div className={`${controls.scope} ${styles.answers}`}><button type="button" onClick={() => setSignedOutByChoice(true)}>Continue signed out</button></div>
   </main> : <Loading />;
   if (owner && (claim?.owner !== owner || claim.state === "checking")) return <Loading />;
   if (asking) return <main className={styles.question}>
@@ -92,7 +93,7 @@ function OwnDraft({ owner, isLoading, mockFlags }: { owner: DraftOwner; isLoadin
     <p>There&apos;s a draft on this computer from when nobody was signed in. {describe(claim.glimpse)}</p>
     <p>If it&apos;s yours, it moves to your account on this computer. If not, it stays for whoever made it.</p>
     {problem && <p role="alert" className={styles.problem}>{problem}</p>}
-    <div className={styles.answers}><button type="button" onClick={take}>Yes, it&apos;s mine</button><button type="button" onClick={leave}>No, open my own</button></div>
+    <div className={`${controls.scope} ${styles.answers}`}><button type="button" onClick={take}>Yes, it&apos;s mine</button><button type="button" onClick={leave}>No, open my own</button></div>
   </main>;
   const reopen = seen.current.has(owner);
   return <>
