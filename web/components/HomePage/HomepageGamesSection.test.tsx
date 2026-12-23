@@ -1369,6 +1369,23 @@ describe("HomepageGamesSection", () => {
     expect(container.textContent).toContain("2Games started");
   });
 
+  it.each([
+    [["PPD", "PPD", "PPD"], "All 3 games are postponed."],
+    [["PPD", "PPD"], "Both games are postponed."],
+    [["CNCL"], "The only game is canceled."],
+    [["PPD", "CNCL", "PPD", "SUSP"], "All 4 games are off: 2 postponed, 1 canceled, 1 suspended."],
+    [["PPD", "OK"], "2 games on the board"],
+  ])("says so in the headline when every game is off: %s", (states, line) => {
+    const games = makeGames(states.length).map((game, index) => ({ ...game, gameScheduleState: states[index] }));
+    const section = (playoffsActive: boolean) => <HomepageGamesSection currentDate="2026-10-10" games={games} gamesHeaderText="Today's" onChangeDate={vi.fn()} loading={false} error={null} lastUpdatedAt={new Date().toISOString()} playoffsActive={playoffsActive} />;
+    const { container, rerender } = render(section(false));
+    expect(container.textContent).toContain(line);
+    if (states.includes("OK")) return;
+    expect(container.textContent).not.toContain("on the board");
+    rerender(section(true));
+    expect(container.textContent).toContain(line.replace("game", "playoff game"));
+  });
+
   it.each([["phone", 4], ["desktop", 1]] as const)("keeps the %s card's shots line on a %i-game slate while its game is suspended and resumed", (view, count) => {
     const odds = { awayWinProbability: 0.43, homeWinProbability: 0.57, awayProjectedGoals: 2.3, homeProjectedGoals: 2.8 };
     const live = { gameState: "LIVE", periodDescriptor: { number: 2, periodType: "REG" }, clock: { timeRemaining: "08:15" }, analytics: { gameId: 1, ...odds, awayShotsOnGoal: 8, homeShotsOnGoal: 9, shotsUpdatedAt: new Date().toISOString() } };

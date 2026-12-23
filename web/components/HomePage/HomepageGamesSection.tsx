@@ -532,6 +532,18 @@ function MobileGameItem({
   );
 }
 
+/** The headline when nothing on the slate is being played, such as "All 3 games are postponed."; otherwise null. */
+const allOffSummary = (games: any[], noun: string): string | null => {
+  const notes = games.map((game) => getScheduleNote(game)?.toLowerCase());
+  if (notes.length === 0 || notes.some((note) => !note)) return null;
+  if (notes.length === 1) return `The only ${noun} is ${notes[0]}.`;
+  const all = notes.length === 2 ? "Both" : `All ${notes.length}`;
+  const kinds = [...new Set(notes)];
+  return kinds.length === 1
+    ? `${all} ${noun}s are ${kinds[0]}.`
+    : `${all} ${noun}s are off: ${kinds.map((kind) => `${notes.filter((note) => note === kind).length} ${kind}`).join(", ")}.`;
+};
+
 export default function HomepageGamesSection({
   currentDate,
   games: loadedGames,
@@ -849,8 +861,9 @@ export default function HomepageGamesSection({
     `${count} ${noun}${count === 1 ? "" : "s"}`;
   const heroDate = moment(currentDate).format("MMMM D");
   const upcomingSuffix = upcomingGames > 0 ? `; ${upcomingGames} upcoming` : "";
+  const gameNoun = playoffsActive ? "playoff game" : "game";
   // Plain fan-facing summary: counts and start time, no product jargon.
-  const heroDescription = playoffsActive
+  const heroDescription = allOffSummary(games, gameNoun) ?? (playoffsActive
     ? liveGames > 0
       ? `${liveGames} of ${plural(games.length, "playoff game")} live now${upcomingSuffix}.`
       : games.length > 0
@@ -860,7 +873,7 @@ export default function HomepageGamesSection({
       ? liveGames > 0
         ? `${liveGames} of ${plural(games.length, "game")} live now${upcomingSuffix}.`
         : `${plural(games.length, "game")} on the board${scheduleContext ? `, starting at ${scheduleContext}` : ""}.`
-      : `No games on ${heroDate}.`;
+      : `No games on ${heroDate}.`);
   const modulePresentation = buildHomepageModulePresentation({
     source: "homepage-games",
     loading,
