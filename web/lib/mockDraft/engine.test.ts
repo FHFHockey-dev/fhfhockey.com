@@ -265,4 +265,15 @@ describe("mock engine", () => {
       target.id,
     );
   });
+  it("judges a player without a known pick on value and need, not on an invented pick", () => {
+    const { config, players } = fixture(12);
+    const orderWhenPlayer5Has = (adp: number | null) => {
+      const pool = players.map((p) => ({ ...p, positions: ["C"], adp: p.id === "5" ? adp : 1 }));
+      const session = newSession({ ...config, roster: { C: 1, bench: 4, utility: 0 } }, pool, "a", "id", null, false);
+      return decide(session, { personality: "Vanilla", variation: 0 }).shortlist.map((row) => row.playerId);
+    };
+    // Value falls by one per player, and only a stated later pick may move one down.
+    expect(orderWhenPlayer5Has(null)).toEqual(["1", "2", "3", "4", "5", "6"]);
+    expect(orderWhenPlayer5Has(5)).not.toContain("5");
+  });
 });

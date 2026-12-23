@@ -247,13 +247,14 @@ export function decide(
     const scarcity =
       Math.max(0, p.value - (replacement?.value ?? p.value)) / range;
     const needed = needs.some((s) => fits(p, s));
-    const market = p.adp ?? rank + 1;
+    const market = p.adp; // null: no known pick, so value and need decide
     let score = (p.value - (pool[0]?.value ?? 0)) / range;
     score += ((p.value - baseline) / range) * tuning.replacementWeight;
     const reasons = ["League-adjusted value"];
-    score -=
-      Math.max(0, market - pick) /
-      (config.teamCount * (profile.personality === "Vanilla" ? 1 : 4));
+    if (market !== null)
+      score -=
+        Math.max(0, market - pick) /
+        (config.teamCount * (profile.personality === "Vanilla" ? 1 : 4));
     score += needed
       ? profile.personality === "Conservative"
         ? 0.65
@@ -343,7 +344,7 @@ export function decide(
   const plausible = ranked.filter(
     (p) =>
       p.rank < config.teamCount * 2 ||
-      p.market <= pick + config.teamCount * 2 ||
+      (p.market !== null && p.market <= pick + config.teamCount * 2) ||
       (p.needed && p.scarcity > 0.2),
   );
   const shortlist: typeof ranked = [];
