@@ -69,10 +69,8 @@ describe("a row the reader cannot read keeps its printed place", () => {
     expect(unread(reading)).toEqual(["line 3"]);
   });
 
-  it("marks a renumbered reading as newer, so a re-read replaces the old numbers", () => {
-    expect(read([...lines, ...pairs]).version).toBe(TWEET_INTERPRETATION_VERSION);
-    expect(read([["Kap", "MS55", "Zed"], ...lines.slice(1), ...pairs]).version).toBe("2026-12-22.1");
-  });
+  it("keeps the post's version, which goalie forecast rows store", () =>
+    expect(read([["Kap", "MS55", "Zed"], ...lines.slice(1), ...pairs]).version).toBe(TWEET_INTERPRETATION_VERSION));
 });
 
 describe("rows that are not a line or a pair take no place", () => {

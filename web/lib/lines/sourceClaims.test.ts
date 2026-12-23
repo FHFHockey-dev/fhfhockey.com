@@ -90,18 +90,20 @@ describe("capture interpretation boundary", () => {
       const claims = claimsFromReport(unread, [fixtureGame], evidence(keys));
       for (const claim of claims.slice(0, 2)) expect(claim.unreadUnits).toEqual([{ situation: "es_forward", number: 1 }, { situation: "es_defense", number: null }]);
       const without = claimsFromReport(read, [fixtureGame], evidence(keys));
-      expect(JSON.stringify(claims[2])).toBe(JSON.stringify(without[2]));
+      expect(claims[2]).toEqual({ ...without[2], id: claims[2]!.id, version: claims[2]!.version });
       expect(without.some((claim) => "unreadUnits" in claim)).toBe(false);
       // The line that was read is still accepted.
       expect(claims[0]!.reviewReasons).toEqual([]);
     });
     it("a later reading of the same post replaces the old numbers before the game and leaves a frozen lineup alone", () => {
-      const at = (version: string, number: number, interpretedAt: string) => claimsFromReport({ ...report, key: `post:${version}`, interpretedAt,
-        interpretation: { ...report.interpretation, version, units: [fixtureUnit(["A", "B", "C"], "es_forward", number)], ...(number === 2 ? { unreadRows: [row("es_forward", 1)] } : {}) } }, [fixtureGame], evidence([`es_forward:${number}:main`]));
-      const old = at(TWEET_INTERPRETATION_VERSION, 1, "2026-10-01T22:37:00Z"), fresh = at("2026-12-22.1", 2, "2026-10-01T22:40:00Z");
+      const at = (number: number, interpretedAt: string) => claimsFromReport({ ...report, interpretedAt,
+        interpretation: { ...report.interpretation, version: TWEET_INTERPRETATION_VERSION, units: [fixtureUnit(["A", "B", "C"], "es_forward", number), fixtureUnit(["D", "E"], "es_defense", 1)], ...(number === 2 ? { unreadRows: [row("es_forward", 1)] } : {}) } }, [fixtureGame], evidence([`es_forward:${number}:main`, "es_defense:1:main"]));
+      const old = at(1, "2026-10-01T22:37:00Z"), fresh = at(2, "2026-10-01T22:40:00Z");
+      // Storage ignores a claim id it already holds, so the unchanged pair needs a new id to outlive the old reading.
+      expect(fresh.some((claim) => old.some((other) => other.id === claim.id))).toBe(false);
       const scheduled = { ...fixtureGame, phase: "scheduled" as const, actualStart: null };
       const now = "2026-10-01T22:45:00Z";
-      expect(reconcileEntry({ game: scheduled, teamId: 14, claims: [...old, ...fresh], previous: null, now }).units.map(({ unit }) => unit.number)).toEqual([2]);
+      expect(reconcileEntry({ game: scheduled, teamId: 14, claims: [...old, ...fresh], previous: null, now }).units.map(({ unit }) => `${unit.situation}:${unit.number}`)).toEqual(["es_defense:1", "es_forward:2"]);
       const frozen = reconcileEntry({ game: fixtureGame, teamId: 14, claims: old, previous: null, now: fixtureNow });
       expect(frozen.status).toBe("frozen");
       expect(reconcileEntry({ game: fixtureGame, teamId: 14, claims: [...old, ...fresh], previous: frozen, now: fixtureNow })).toBe(frozen);

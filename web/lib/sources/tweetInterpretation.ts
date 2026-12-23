@@ -7,8 +7,6 @@ import { heldPlaces, unreadPlaces, type ReadRow, type UnreadRow } from "./tweetU
 import { breakIdentityTie, normalizeIdentityName, positionSlotRole, type PlayerIdentity, type PlayerSlotRole } from "./playerIdentity";
 
 export const TWEET_INTERPRETATION_VERSION = "2026-11-26.1";
-/** A reading whose line numbers changed because an unread row now keeps its place. Newer, so a re-read replaces the old numbers. */
-const HELD_PLACE_VERSION = "2026-12-22.1";
 export type TweetInitialsEvidence = EvidenceSpan & { playerId: number; teamId: number };
 export type EvidenceSpan = { start: number; end: number; text: string };
 export type TweetUnit = {
@@ -384,10 +382,7 @@ export function interpretTweetUnits(...args: ReadArguments): TweetInterpretation
     return resolution.status === "matched" ? playerPositionRole(resolution.player) : null;
   });
   // A row's place is known only once the rows around it are read, so a post with a held place is read again.
-  if ([...held.values()].some((row) => row.place)) {
-    ({ result, rows } = readTweetUnits(args, held));
-    result.version = HELD_PLACE_VERSION;
-  }
+  if ([...held.values()].some((row) => row.place)) ({ result, rows } = readTweetUnits(args, held));
   const unread = unreadPlaces(rows, held, { forwards: 4, defense: result.formation ? 4 : 3 });
   if (unread.length) result.unreadRows = unread;
   return result;

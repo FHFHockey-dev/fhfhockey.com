@@ -15,7 +15,7 @@ export type UnreadRow = { start: number; end: number; text: string; situation: R
 
 type Style = "dash" | "dot" | "space";
 const NOT_A_NAME = /\b(?:lines?|line-?ups?|pairs?|pairings?|warm-?ups?|rushes|skate|practice|morning|game|defen[cs]e|forwards?|goal\w*|start\w*|scratch\w*|extras?|injur\w*|out|in|vs|today|tonight|update\w*|projected|expected|period|new)\b/i;
-const CLUB_WORDS = [...new Set(Object.values(teamsInfo).flatMap((team) => [team.name, team.shortName, team.location]).filter(Boolean).map((name) => name.toLowerCase()))];
+const CLUB_WORDS = [...new Set(Object.values(teamsInfo).flatMap((team) => [team.name, team.shortName, team.location ?? team.name]).map((name) => name.toLowerCase()))];
 const PARTICLE = /^(?:de|del|der|di|la|le|van|von)$/;
 
 /** The names printed in a row, or null when the row is a heading, a note or prose. A name may be a jersey code or carry a footnote mark. */
