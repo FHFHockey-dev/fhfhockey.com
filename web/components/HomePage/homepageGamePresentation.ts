@@ -8,6 +8,7 @@ import {
   formatLocalStartTime,
   formatPeriodText,
   getDisplayGameState,
+  getScheduleNote,
   isFinalGameState,
   isLiveGameState,
   UNCONFIRMED_GAME_STATE,
@@ -33,6 +34,8 @@ export type HomepageGamePresentation = {
   pregame: { winPair: boolean; edge: boolean; projectedGoals: boolean };
   broadcast: string | null;
   stateLabel: string;
+  /** "Postponed" or "Suspended"; null for a game going ahead. */
+  scheduleNote: string | null;
   periodLabel: string | null;
   clock: string | null;
   analytics: HomepageGameAnalytics | null;
@@ -238,7 +241,7 @@ export const getHomepageGamePresentation = (
         ).replace(" Period", "")
       : null;
   const clock =
-    group === "live" && !inIntermission
+    group === "live" && !inIntermission && game?.periodDescriptor?.periodType !== "SO"
       ? game?.clock?.timeRemaining || game?.timeRemaining || "--:--"
       : null;
   const place: HomepageGameGroup = game.slatePlace ?? group;
@@ -248,12 +251,13 @@ export const getHomepageGamePresentation = (
     : staleAt
       ? `As of ${formatLocalClock(staleAt)}`
       : null;
+  const scheduleNote = getScheduleNote(game);
   const stateLabel =
     group === "live"
-      ? staleLabel ?? "Live"
+      ? staleLabel ?? scheduleNote ?? "Live"
       : group === "final"
         ? "Final"
-        : getDisplayGameState(game.gameState);
+        : scheduleNote ?? getDisplayGameState(game.gameState);
   const analytics = (game.analytics ?? null) as HomepageGameAnalytics | null;
   const winPair = group === "scheduled" ? pregameWinPair(analytics) : null;
   const probabilitiesAvailable = winPair != null;
@@ -308,6 +312,7 @@ export const getHomepageGamePresentation = (
     group,
     broadcast,
     stateLabel,
+    scheduleNote,
     staleLabel,
     place,
     pregame,

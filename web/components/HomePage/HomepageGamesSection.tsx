@@ -307,6 +307,7 @@ function MobileGameItem({
     periodLabel,
     clock,
     stateLabel,
+    scheduleNote,
     staleLabel,
     place,
     pregame,
@@ -377,7 +378,9 @@ function MobileGameItem({
       <span className={styles.mobileGameTime}>
         <ClientOnly>
           <span>
-            {group === "scheduled"
+            {scheduleNote && mode !== "light"
+              ? scheduleNote
+              : group === "scheduled"
               ? mode === "light"
                 ? formatLocalStartTime(game.startTimeUTC)
                 : formatLocalStartTime(game.startTimeUTC).replace(
@@ -387,7 +390,7 @@ function MobileGameItem({
               : group === "final" && place !== "final" && mode !== "light"
                 ? "Final"
                 : periodLabel}
-            {clock ? <> <small>{clock}</small></> : null}
+            {clock && !(scheduleNote && mode !== "light") ? <> <small>{clock}</small></> : null}
           </span>
         </ClientOnly>
       </span>
@@ -1296,6 +1299,7 @@ export default function HomepageGamesSection({
                     >
                       <span className={styles.broadcastLabel}>
                         {presentation.staleLabel ??
+                          presentation.scheduleNote ??
                           broadcast ?? getDisplayGameState(game.gameState)}
                       </span>
                       <div
@@ -1332,7 +1336,7 @@ export default function HomepageGamesSection({
                                   ? game.clock.inIntermission
                                   : game?.inIntermission,
                               )
-                            : getDisplayGameState(game.gameState)}
+                            : presentation.scheduleNote ?? getDisplayGameState(game.gameState)}
                         </span>
                         <ClientOnly>
                           <span className={styles.gameTimeText}>

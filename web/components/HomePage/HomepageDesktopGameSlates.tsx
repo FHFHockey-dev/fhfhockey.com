@@ -392,7 +392,7 @@ function HeavyLiveScoreboard({
       </span>
       <span className={styles.desktopHeavyMeta}>
         <span>
-          <i aria-hidden="true" /> {[presentation.group === "live" ? presentation.staleLabel : presentation.stateLabel, gameTime(presentation)]
+          <i aria-hidden="true" /> {[presentation.group === "live" ? presentation.staleLabel ?? presentation.scheduleNote : presentation.stateLabel, gameTime(presentation)]
             .filter(Boolean).join(" · ")}
         </span>
         <span title={presentation.broadcast ?? undefined}>
@@ -479,7 +479,7 @@ function CompactGameRow({
     >
       <ClientOnly>
         <span className={styles.desktopTableTime}>
-          {isFinal ? "Final" : isLive ? gameTime(presentation) : formatLocalStartTime(presentation.game.startTimeUTC)}
+          {isFinal ? "Final" : presentation.scheduleNote ? presentation.scheduleNote : isLive ? gameTime(presentation) : formatLocalStartTime(presentation.game.startTimeUTC)}
         </span>
       </ClientOnly>
       <span className={styles.desktopTableMatchup}>

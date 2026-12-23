@@ -1334,4 +1334,24 @@ describe("HomepageGamesSection", () => {
       expect(card?.textContent).not.toContain("21–24");
     }
   });
+
+  it.each([4, 8, 13])("says a postponed or suspended game is one on every card of a %i-game slate", (count) => {
+    const games = makeGames(count, ["FUT", "LIVE"]).map((game, index) => index > 1 ? game : {
+      ...game, gameScheduleState: ["PPD", "SUSP"][index], periodDescriptor: { number: 2, periodType: "REG" }, clock: { timeRemaining: "08:15", inIntermission: false },
+    });
+    const { container } = render(
+      <HomepageGamesSection currentDate="2026-10-10" games={games} gamesHeaderText="Today's" onChangeDate={vi.fn()} loading={false} error={null} lastUpdatedAt={new Date().toISOString()} />,
+    );
+    for (const [id, word] of [[1, "Postponed"], [2, "Suspended"]] as const) {
+      const cards = [...container.querySelectorAll(`a[href="/game/${id}"]`)];
+      expect(cards.length).toBeGreaterThan(2);
+      for (const card of cards) {
+        expect(card.textContent).toContain(word);
+        expect(card.textContent).not.toMatch(/Scheduled|Live/);
+      }
+    }
+    // Busier phone slates show only the time column, so the word is there and the clock is not.
+    const time = container.querySelector('a[href="/game/2"][class*="mobileGameLink"] [class*="mobileGameTime"]');
+    expect(time?.textContent).toBe(count === 4 ? "2nd 08:15" : "Suspended");
+  });
 });

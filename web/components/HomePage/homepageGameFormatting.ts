@@ -20,6 +20,13 @@ export const getDisplayGameState = (gameState: string) => {
   return gameStateMapping[gameState] || gameState;
 };
 
+const SCHEDULE_NOTES: Record<string, string> = {
+  PPD: "Postponed", POSTPONED: "Postponed", SUSP: "Suspended", SUSPENDED: "Suspended"
+};
+/** What the schedule says has stopped a game, if anything; its game state alone would read as live or scheduled. */
+export const getScheduleNote = (game: any): string | null =>
+  isFinalGameState(game?.gameState) ? null : SCHEDULE_NOTES[game?.gameScheduleState] ?? null;
+
 export const formatPeriodText = (
   periodNumber: number,
   periodDescriptor: string,
@@ -27,6 +34,7 @@ export const formatPeriodText = (
 ) => {
   if (inIntermission) return "Intermission";
   if (periodDescriptor === "OT") return "Overtime";
+  if (periodDescriptor === "SO") return "Shootout";
 
   const periodSuffix =
     {
