@@ -24,9 +24,11 @@ type State = {
 };
 type Retry = () => Promise<unknown>;
 
+/** `pageAccountId` is the account the page is showing. The stored session can already be a different one when this opens. */
 export function useDraftProReports(
   eligible: boolean,
   contextFingerprint: string | null,
+  pageAccountId?: string | null,
 ) {
   const [state, setState] = useState<State>({
     saved: [],
@@ -42,7 +44,7 @@ export function useDraftProReports(
   const actionController = useRef<AbortController | null>(null);
   const listController = useRef<AbortController | null>(null);
   /** Undefined until an account is found signed in; null after a sign-out this tab heard. */
-  const accountId = useRef<string | null | undefined>(undefined);
+  const accountId = useRef<string | null | undefined>(pageAccountId ?? undefined);
   const mounted = useRef(false);
   const eligibleRef = useRef(eligible);
   const contextRef = useRef(contextFingerprint);
@@ -277,8 +279,9 @@ export function useDraftProReports(
       if (accountId.current) void list();
     });
     const subscription = supabase.auth.onAuthStateChange?.(
-      (_event, session) => {
-        if (!active) return;
+      (event, session) => {
+        // Only this listener gets its opening event, so the rest of the page has not heard it.
+        if (!active || (event === "INITIAL_SESSION" && accountId.current)) return;
         const next = session?.user?.id ?? null;
         if (next === (accountId.current ?? null)) return;
         accountId.current = next;

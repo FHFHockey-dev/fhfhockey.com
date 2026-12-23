@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useAuth } from "contexts/AuthProviderContext";
 import { useDraftProAccess } from "hooks/useDraftProAccess";
 import { useSavedDrafts, type SaveOptions } from "hooks/useSavedDrafts";
 import {
@@ -43,7 +44,8 @@ const contentFingerprint = (snapshot: BrowserDraftSnapshot, imports: readonly No
 export default function SavedDraftsWorkspace({ getBrowserSnapshot, applyBrowserSnapshot, players, annotations, onAnnotationsChange, onSavedImportContextChange, onOpenedReportDraftChange }: Props) {
   const { access } = useDraftProAccess();
   const eligible = Boolean(access?.capabilities.includes("saved_drafts"));
-  const saved = useSavedDrafts();
+  const { user } = useAuth();
+  const saved = useSavedDrafts(user?.id);
   const hydrating = useRef(false);
   const hydrationTarget = useRef<string | null>(null);
   const lastCloudFingerprint = useRef<string | null>(null);

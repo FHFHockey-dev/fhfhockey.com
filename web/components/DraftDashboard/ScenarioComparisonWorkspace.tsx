@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useAuth } from "contexts/AuthProviderContext";
 import { useDraftProScenarios } from "hooks/useDraftProScenarios";
 import { scenarioFingerprint, type ScenarioInput } from "lib/draft-pro/scenarios";
 import { ScenarioComparisonPanel } from "./ScenarioComparisonPanel";
@@ -8,7 +9,8 @@ export type ScenarioComparisonWorkspaceProps = Readonly<{ eligible: boolean; inp
 /** Complete W09 surface. W07 only supplies the existing read-only dashboard adapter values and mounts it. */
 export function ScenarioComparisonWorkspace({ eligible, input, draftId }: ScenarioComparisonWorkspaceProps) {
   const contextFingerprint = useMemo(() => input ? scenarioFingerprint(input) : null, [input]);
-  const scenarios = useDraftProScenarios(contextFingerprint, eligible); const [name, setName] = useState("");
+  const { user } = useAuth();
+  const scenarios = useDraftProScenarios(contextFingerprint, eligible, user?.id); const [name, setName] = useState("");
   const unavailable = !scenarios.result && !input ? "Choose two distinct available candidates." : null;
   return <section className={styles.workspace} aria-label="A versus B scenario workspace">
     <div className={styles.actions}>{eligible ? <><button type="button" disabled={!input || scenarios.status === "loading" || scenarios.status === "saving"} onClick={() => input && void scenarios.generate(input, draftId)}>{scenarios.status === "loading" ? "Comparing…" : "Compare A vs B"}</button><label htmlFor="scenario-name">Scenario name</label><input id="scenario-name" maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="A vs B" /><button type="button" disabled={!input || !name.trim() || scenarios.status === "saving"} onClick={() => input && void scenarios.save(name.trim(), input, draftId)}>{scenarios.status === "saving" ? "Saving…" : "Save scenario"}</button></> : <span>Roster-impact scenarios require Draft Pro. Existing free two-player comparison remains available in the projections table.</span>}</div>

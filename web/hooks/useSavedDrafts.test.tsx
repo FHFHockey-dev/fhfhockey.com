@@ -316,4 +316,14 @@ describe("useSavedDrafts with a changing session", () => {
     await act(async () => { await expect(result.current.saveNow("draft", options())).rejects.toThrow("session expired"); });
     expect([sent, result.current.opened?.id]).toEqual([[], "draft"]);
   });
+
+  describe("opened with the page's account", () => {
+    const openFor = async (account: string | null) => { const view = renderHook(() => (useSavedDrafts as (account?: string | null) => ReturnType<typeof useSavedDrafts>)(account)); await act(async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); }); return view; };
+    const refused = async (hook: ReturnType<typeof useSavedDrafts>) => { sent = []; await act(async () => { await expect(hook.saveNow(null, options())).rejects.toThrow("different account"); }); expect(sent).toEqual([]); };
+    it("when the session changed just before", async () => { stored = person("bob"); const { result } = await openFor("ann"); expect(sent).toEqual([]); await refused(result.current); });
+    it("when the session changes before its first event", async () => { const { result } = await openFor("ann"); stored = person("bob"); await hear("INITIAL_SESSION"); await refused(result.current); });
+    it("when the first read finds nobody", async () => { stored = null; const { result } = await openFor("ann"); stored = person("bob"); await refused(result.current); });
+    it("still follows a change this tab hears", async () => { const { result } = await openFor("ann"); stored = person("bob"); await hear("SIGNED_IN"); sent = []; await act(async () => { await result.current.saveNow(null, options()); }); expect(people()).toEqual(["bob"]); });
+    it("without a page account, takes the first one found", async () => { const { result } = await openFor(null); await act(async () => { await result.current.saveNow(null, options()); }); expect(people()).toEqual(["ann"]); });
+  });
 });

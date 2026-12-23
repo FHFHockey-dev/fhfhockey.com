@@ -78,4 +78,14 @@ describe("useDraftProReports with a changing session", () => {
     stored = null; const { result } = await openHook(); stored = person("ann");
     await act(async () => { await result.current.generate(input, "draft_summary"); }); expect(sent.map((call) => call.as)).toEqual(["ann-1"]); expect(result.current.error).toBeNull();
   });
+
+  describe("opened with the page's account", () => {
+    const openFor = async (account: string | null) => { const view = renderHook(() => (useDraftProReports as (...args: any[]) => ReturnType<typeof useDraftProReports>)(true, scenarioFingerprint(input), account)); await act(async () => {}); return view; };
+    const refused = async (hook: ReturnType<typeof useDraftProReports>) => { sent = []; await act(async () => { await hook.generate(input, "draft_summary"); }); expect(sent).toEqual([]); };
+    it("when the session changed just before", async () => { stored = person("bob"); const { result } = await openFor("ann"); expect(sent).toEqual([]); await refused(result.current); expect(result.current.error).toContain("different account"); });
+    it("when the session changes before its first event", async () => { const { result } = await openFor("ann"); stored = person("bob"); await hear("INITIAL_SESSION"); await refused(result.current); expect(result.current.error).toContain("different account"); });
+    it("when the first read finds nobody", async () => { stored = null; const { result } = await openFor("ann"); stored = person("bob"); await refused(result.current); });
+    it("still follows a change this tab hears", async () => { const { result } = await openFor("ann"); stored = person("bob"); await hear("SIGNED_IN"); sent = []; await act(async () => { await result.current.generate(input, "draft_summary"); }); expect(sent.map((call) => call.as)).toEqual(["bob-1"]); });
+    it("without a page account, takes the first one found", async () => { const { result } = await openFor(null); sent = []; await act(async () => { await result.current.generate(input, "draft_summary"); }); expect(sent.map((call) => call.as)).toEqual(["ann-1"]); });
+  });
 });

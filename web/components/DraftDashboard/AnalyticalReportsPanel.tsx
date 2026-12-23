@@ -3,6 +3,7 @@ import type {
   DraftProReportType,
   ReportInput,
 } from "lib/draft-pro/reports";
+import { useAuth } from "contexts/AuthProviderContext";
 import { useDraftProReports } from "hooks/useDraftProReports";
 import { scenarioFingerprint } from "lib/draft-pro/scenarios";
 import { useState } from "react";
@@ -25,9 +26,11 @@ export function AnalyticalReportsPanel({
   scenarioId,
 }: AnalyticalReportsPanelProps) {
   const [printError, setPrintError] = useState<string | null>(null);
+  const { user } = useAuth();
   const reports = useDraftProReports(
     eligible,
     input ? scenarioFingerprint(input) : null,
+    user?.id,
   );
   const generate = (type: DraftProReportType) => {
     if (input)

@@ -8,7 +8,8 @@ type Status = "idle" | "loading" | "saving" | "error";
 type State = { result: ScenarioResult | null; resultInputFingerprint: string | null; openedId: string | null; openedFingerprint: string | null; status: Status; listLoading: boolean; listError: string | null; error: string | null; saved: DraftProScenarioSummary[] };
 type Retry = () => Promise<unknown>;
 
-export function useDraftProScenarios(contextFingerprint: string | null, eligible: boolean) {
+/** `pageAccountId` is the account the page is showing. The stored session can already be a different one when this opens. */
+export function useDraftProScenarios(contextFingerprint: string | null, eligible: boolean, pageAccountId?: string | null) {
   const [state, setState] = useState<State>({ result: null, resultInputFingerprint: null, openedId: null, openedFingerprint: null, status: "idle", listLoading: false, listError: null, error: null, saved: [] });
   const actionOperation = useRef(0);
   const listOperation = useRef(0);
@@ -16,7 +17,7 @@ export function useDraftProScenarios(contextFingerprint: string | null, eligible
   const actionController = useRef<AbortController | null>(null);
   const listController = useRef<AbortController | null>(null);
   /** Undefined until an account is found signed in; null after a sign-out this tab heard. */
-  const accountId = useRef<string | null | undefined>(undefined);
+  const accountId = useRef<string | null | undefined>(pageAccountId ?? undefined);
   const mounted = useRef(true);
   const context = useRef(contextFingerprint);
   const eligibleRef = useRef(eligible);
@@ -139,8 +140,9 @@ export function useDraftProScenarios(contextFingerprint: string | null, eligible
       accountId.current ??= data.session?.user?.id;
       if (accountId.current) void list();
     });
-    const subscription = supabase.auth.onAuthStateChange?.((_event, session) => {
-      if (!active) return;
+    const subscription = supabase.auth.onAuthStateChange?.((event, session) => {
+      // Only this listener gets its opening event, so the rest of the page has not heard it.
+      if (!active || (event === "INITIAL_SESSION" && accountId.current)) return;
       const next = session?.user?.id ?? null;
       if (next === (accountId.current ?? null)) return;
       accountId.current = next;
