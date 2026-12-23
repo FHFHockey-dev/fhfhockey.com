@@ -106,7 +106,68 @@ describe("useHomepageGames live refresh", () => {
     await pass(MIN);
     expect(result.current.games[0]).toMatchObject({ gameState: "FINAL", homeTeam: { score: 3 } });
     await pass(180 * MIN);
+    // The end itself, then 2, 5 and 10 minutes later.
+    expect(live()).toHaveLength(4);
+  });
+
+  it("picks up a score corrected after the last game ended, such as a shootout winner", async () => {
+    const { result } = await mount();
+    scores = answer(row(3, { gameState: "OVER", awayTeam: { score: 3, sog: 30 } }));
+    await pass(MIN);
+    scores = answer(row(4, { gameState: "FINAL", awayTeam: { score: 3, sog: 30 }, homeTeam: { score: 4, sog: 33 } }));
+    await pass(2 * MIN);
+    expect(result.current.games[0]).toMatchObject({ gameState: "FINAL", homeTeam: { score: 4 }, analytics: { homeShotsOnGoal: 33 } });
+  });
+
+  it("says nothing when a check after the last end fails, and still stops", async () => {
+    const { result } = await mount();
+    scores = answer(row(3, { gameState: "FINAL" }));
+    await pass(MIN);
+    scores = down;
+    await pass(60 * MIN);
+    expect(live()).toHaveLength(4);
+    expect(result.current).toMatchObject({ notUpdated: false, error: null });
+  });
+
+  it("asks nothing in a hidden tab after the last end, once on return that night, and never days later", async () => {
+    await mount();
+    scores = answer(row(3, { gameState: "FINAL" }));
+    await pass(MIN);
+    await show("hidden");
+    await pass(120 * MIN);
     expect(live()).toHaveLength(1);
+    await show("visible");
+    await pass(60 * MIN);
+    expect(live()).toHaveLength(2);
+    await show("hidden");
+    await pass(MIN);
+    vi.setSystemTime(NOW.getTime() + 3 * 24 * 60 * MIN);
+    const lists = full().length;
+    await show("visible");
+    await pass(30 * MIN);
+    expect([live().length, full().length]).toEqual([2, lists]);
+  });
+
+  it("asks nothing days later when the tab was hidden right as the last game ended", async () => {
+    await mount();
+    scores = answer(row(3, { gameState: "FINAL" }));
+    await pass(MIN);
+    await show("hidden");
+    vi.setSystemTime(NOW.getTime() + 3 * 24 * 60 * MIN);
+    await show("visible");
+    await pass(30 * MIN);
+    expect(live()).toHaveLength(1);
+  });
+
+  it("follows a game that starts 50 minutes late", async () => {
+    slates[today] = [game({ gameState: "PRE", startTimeUTC: startsIn(1) })];
+    scores = answer(row(0, { gameState: "PRE", startTimeUTC: startsIn(1) }));
+    const { result } = await mount();
+    await pass(50 * MIN);
+    expect(live()).toHaveLength(7);
+    scores = answer(row(1, { startTimeUTC: startsIn(1) }));
+    await pass(15 * MIN);
+    expect(result.current.games[0]).toMatchObject({ gameState: "LIVE", homeTeam: { score: 1 } });
   });
 
   it("finds puck drop with a check five minutes after the start, then refreshes every minute", async () => {

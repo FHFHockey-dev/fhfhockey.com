@@ -17,8 +17,12 @@ export type LiveScore = {
 };
 
 const MINUTE = 60_000;
-const CHECK_STEP = 5 * MINUTE;
-const MAX_CHECKS = 6;
+/** Minutes after a scheduled start: often while a normal puck drop is due, then slowly in case it is delayed. */
+const START_CHECKS = [5, 10, 15, 20, 25, 30, ...Array.from({ length: 14 }, (_, step) => 45 + step * 15)];
+/** Minutes after a game was seen to end, for a late correction such as a shootout winner. */
+const END_CHECKS = [2, 5, 10];
+const checkAfter = (from: number, minutes: number[], last: number) =>
+  minutes.map((minute) => from + minute * MINUTE).filter((at) => at > last).slice(0, 1);
 
 const easternDate = (now: number, daysAgo: number) => {
   const { year, month, day } = zonedParts(new Date(now), "America/New_York");
@@ -79,17 +83,18 @@ const pendingStart = (game: any): number | null => {
   return Number.isFinite(start) ? start : null;
 };
 
-const isLiveOrDue = (game: any, now: number) => {
+export const isLiveOrDue = (game: any, now: number) => {
   const start = pendingStart(game);
   return isLiveGameState(game?.gameState) || (start !== null && start <= now);
 };
 
-function applyScore(game: any, score: LiveScore, updatedAt: string) {
+function applyScore(game: any, score: LiveScore, updatedAt: string, now: number) {
   const {
-    scoreNotUpdatedSince: _since, timeRemaining: _time, inIntermission: _intermission, period: _period, periodType: _type, ...kept
+    scoreNotUpdatedSince: _since, timeRemaining: _time, inIntermission: _intermission, period: _period, periodType: _type, endedAt: _ended, ...kept
   } = game;
   const live = isLiveGameState(score.gameState);
   const finished = isFinalGameState(score.gameState) && !isFinalGameState(game.gameState);
+  const endedAt = finished ? now : isFinalGameState(score.gameState) ? game.endedAt : undefined;
   let analytics = game.analytics;
   if (finished && analytics) {
     // Totals stored part-way through a game are not its final totals.
@@ -97,7 +102,7 @@ function applyScore(game: any, score: LiveScore, updatedAt: string) {
     analytics = rest;
   }
   // Shots are replaced only as a pair (rule 23).
-  if ((live || finished) && score.homeTeam.sog != null && score.awayTeam.sog != null) {
+  if ((live || endedAt !== undefined) && score.homeTeam.sog != null && score.awayTeam.sog != null) {
     analytics = {
       gameId: game.id,
       ...analytics,
@@ -110,6 +115,7 @@ function applyScore(game: any, score: LiveScore, updatedAt: string) {
     next.score == null ? held : { ...held, score: next.score };
   return {
     ...kept,
+    ...(endedAt === undefined ? {} : { endedAt }),
     gameState: score.gameState,
     gameScheduleState: score.gameScheduleState ?? game.gameScheduleState,
     startTimeUTC: score.startTimeUTC ?? game.startTimeUTC,
@@ -131,6 +137,7 @@ export function applyLiveScores(
   scores: LiveScore[],
   updatedAt: string,
   heldSince: string,
+  now = Date.now(),
 ): { games: any[]; allMissing: boolean } {
   const byId = new Map(scores.map((score) => [score.id, score]));
   const wanted = games.filter((game) => isLiveOrDue(game, Date.parse(updatedAt)));
@@ -138,7 +145,7 @@ export function applyLiveScores(
     allMissing: wanted.length > 0 && !wanted.some((game) => byId.has(game.id)),
     games: games.map((game) => {
       const score = byId.get(game.id);
-      if (score) return applyScore(game, score, updatedAt);
+      if (score) return applyScore(game, score, updatedAt, now);
       return wanted.includes(game)
         ? { ...game, scoreNotUpdatedSince: game.scoreNotUpdatedSince ?? heldSince }
         : game;
@@ -148,17 +155,16 @@ export function applyLiveScores(
 
 /**
  * When to ask for scores next, or null for never. Every minute while a game is live,
- * waiting up to five minutes after repeated failures. Before that, only 5, 10 … 30
- * minutes after each scheduled start, because pucks drop some minutes late.
+ * waiting up to five minutes after repeated failures. Otherwise only at a few set times:
+ * after each scheduled start, for up to four hours, and after a game was seen to end.
  */
 export function nextLiveCheckAt(games: any[], lastAttemptAt: number, failures: number): number | null {
   const earliest = lastAttemptAt + Math.min(2 ** Math.max(failures - 1, 0), 5) * MINUTE;
   if (games.some((game) => isLiveGameState(game?.gameState))) return earliest;
   const checks = games.flatMap((game) => {
     const start = pendingStart(game);
-    if (start === null) return [];
-    const step = Math.max(1, Math.floor((lastAttemptAt - start) / CHECK_STEP) + 1);
-    return step > MAX_CHECKS ? [] : [start + step * CHECK_STEP];
+    if (start !== null) return checkAfter(start, START_CHECKS, lastAttemptAt);
+    return typeof game?.endedAt === "number" ? checkAfter(game.endedAt, END_CHECKS, lastAttemptAt) : [];
   });
   return checks.length ? Math.max(Math.min(...checks), earliest) : null;
 }

@@ -5,6 +5,7 @@ import Fetch from "lib/cors-fetch";
 import { placeHomepageGames, type HomepageGamePlaces } from "./homepageGamePresentation";
 import {
   applyLiveScores,
+  isLiveOrDue,
   isLiveRefreshDue,
   isLiveSlateDate,
   isPastSlateDate,
@@ -265,7 +266,7 @@ export function useHomepageGames({
     };
   }, [currentDate, attempt]);
 
-  // Scores only, while the tab is visible and a shown game is live or due to start.
+  // Scores only, while the tab is visible and a shown game is live, due to start or just over.
   useEffect(() => {
     const held = slateRef.current;
     if (!visible || lastAttempt?.date !== currentDate || held?.date !== currentDate) return;
@@ -293,8 +294,10 @@ export function useHomepageGames({
       if (controller.signal.aborted && controller.signal.reason !== "timeout") return;
       asking = busyRef.current = false;
       show(next);
-      setFailure(updated ? null : { date: currentDate, message: "Unable to refresh the scores.", live: true });
-      setLastAttempt({ date: currentDate, at: Date.now(), failures: updated ? 0 : lastAttempt.failures + 1 });
+      // A missed check on games that are all over leaves nothing out of date to report.
+      const wanted = held.games.some((game) => isLiveOrDue(game, Date.now()));
+      setFailure(updated || !wanted ? null : { date: currentDate, message: "Unable to refresh the scores.", live: true });
+      setLastAttempt({ date: currentDate, at: Date.now(), failures: updated || !wanted ? 0 : lastAttempt.failures + 1 });
     };
 
     const wait = () => {

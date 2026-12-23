@@ -146,14 +146,26 @@ describe("nextLiveCheckAt", () => {
     expect([0, 1, 2, 3, 4, 9].map((failures) => next(live, 10, failures))).toEqual([11, 11, 12, 14, 15, 15]);
   });
 
-  it("checks a scheduled game five minutes after its start, then every five up to thirty", () => {
-    expect([-600, 0, 5, 12, 25, 30, 90].map((last) => next([game()], last))).toEqual([5, 5, 10, 15, 30, null, null]);
+  it("checks a scheduled game every five minutes for thirty, then every fifteen up to four hours after its start", () => {
+    expect([-600, 0, 5, 12, 25, 30, 44, 45, 90, 226, 240, 900].map((last) => next([game()], last))).toEqual([5, 5, 10, 15, 30, 45, 45, 60, 105, 240, null, null]);
+  });
+
+  it("checks 2, 5 and 10 minutes after a game was seen to end, then stops", () => {
+    const over = applyLiveScores([game({ gameState: "LIVE" })], [liveRow({ gameState: "OVER" })], at(30), at(29), T0).games;
+    expect([0, 1.5, 2, 4.5, 5, 10, 90].map((last) => next(over, last))).toEqual([2, 2.5, 5, 5.5, 10, null, null]);
+    // The same end reported again, as FINAL, does not start the wait over; play resuming does away with it.
+    const final = applyLiveScores(over, [liveRow({ gameState: "FINAL" })], at(30), at(29), T0 + 9 * MIN).games;
+    expect(next(final, 9)).toBe(10);
+    expect(next(applyLiveScores(over, [liveRow()], at(30), at(29), T0 + 2 * MIN).games, 2)).toBe(3);
+    // A game that was already over when the page opened is not waited on.
+    expect(next(applyLiveScores([game({ gameState: "OFF" })], [liveRow({ gameState: "OFF" })], at(30), at(29), T0).games, 0)).toBeNull();
   });
 
   it("uses one check for games that start together and moves on to the next start", () => {
     const slate = [game(), game({ id: 2 }), game({ id: 3, startTimeUTC: at(180) })];
     expect(next(slate, -10)).toBe(5);
-    expect(next(slate, 30)).toBe(185);
+    expect(next(slate, 175)).toBe(180);
+    expect(next(slate, 180)).toBe(185);
   });
 
   it("never checks within a minute of the last request", () => {
