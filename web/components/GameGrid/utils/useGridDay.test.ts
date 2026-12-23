@@ -31,3 +31,13 @@ it("catches up when a sleeping tab comes back, and stops its timer when the grid
   unmount();
   expect(vi.getTimerCount()).toBe(0);
 });
+it("catches up within a minute of waking with the tab still in front, and redraws only when the day changes", () => {
+  vi.setSystemTime(new Date("2026-11-19T04:59:00Z"));
+  let renders = 0;
+  const { result } = renderHook(() => { renders += 1; return useGridDay(); });
+  advance(60 * 60_000);
+  expect([result.current, renders]).toEqual(["2026-11-18", 1]);
+  vi.setSystemTime(new Date("2026-11-19T08:20:00Z")); // The clock moved on; the timer did not.
+  advance(60_000);
+  expect([result.current, renders]).toEqual(["2026-11-19", 2]);
+});

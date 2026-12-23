@@ -603,7 +603,8 @@ function GameGridInternal({
     if (router.query.startDate === undefined && router.query.endDate === undefined && week[0] !== dates[0]) {
       setDates(week);
     } else if (!isWithinInterval(today, { start, end: new Date(dates[1]) })) {
-      setExcludedDays([]);
+      // Only a week that has just ended is shown whole again. On any other week the turn changes nothing.
+      if (isWithinInterval(parseDateStr(before), { start, end: new Date(dates[1]) })) setExcludedDays([]);
     } else {
       const past = getPastDays(start, parseDateStr(before), DAYS);
       const ended = getPastDays(start, today, DAYS).filter((day) => !past.includes(day));

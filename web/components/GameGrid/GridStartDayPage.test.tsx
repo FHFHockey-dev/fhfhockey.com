@@ -110,6 +110,13 @@ describe("a page left open", () => {
     expect(table.props.excludedDays).toEqual(["TUE", "SAT", "WED", "THU"]);
     expect(team().totalGamesPlayed).toBe(3);
   });
+  it.each([["next week", "2026-11-23", ["SAT", "SUN"]], ["a finished week", "2026-11-09", ["MON"]]])(
+    "keeps the visitor's own days when another week is shown: %s", async (_label, monday, days) => {
+      await gamesCounted(monday, new Date("2026-11-18T04:00:00Z"));
+      await act(async () => table.props.setExcludedDays(days));
+      await backAt("2026-11-18T08:00:00Z");
+      expect(table.props.excludedDays).toEqual(days);
+    });
   it("opens the new week on Monday at 3:00 a.m. when the address names no dates", async () => {
     expect(await gamesCounted(null, new Date("2026-11-23T04:00:00Z"))).toBe(1);
     await backAt("2026-11-23T07:59:00Z");
