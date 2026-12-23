@@ -9,7 +9,7 @@ import { defaultWorkspace, readWorkspace, readWorkspaceHistory, writeWorkspace }
 const auth = vi.hoisted(() => ({ user: null as { id: string } | null }));
 vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => auth }));
 vi.mock("lib/supabase/client", () => ({ default: {
-  auth: { getSession: async () => ({ data: { session: auth.user ? { access_token: "synthetic-test-token" } : null } }) },
+  auth: { getSession: async () => ({ data: { session: auth.user ? { access_token: "synthetic-test-token", user: { id: auth.user.id } } : null } }) },
   from: () => ({ select: () => ({ eq: async () => ({ data: [] }) }) }),
 } }));
 vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async original => ({
