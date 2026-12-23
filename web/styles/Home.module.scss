@@ -6448,7 +6448,8 @@
       }
 
       @media (max-width: 440px) {
-        &[data-has-probabilities="true"] .mobileAnalytics {
+        &[data-has-probabilities="true"] .mobileAnalytics,
+        .mobileAnalytics[data-score-note] {
           font-family: v.$font-family-primary;
           font-variant-numeric: tabular-nums;
         }
