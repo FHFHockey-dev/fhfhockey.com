@@ -3,9 +3,12 @@ import { reportedWarmupMatchup } from "./reportedWarmupMatchup";
 import { isNonPlayerNameUse } from "./playerNameInProse";
 import { resolveTweetRosterIdentity } from "./tweetNameLexicon";
 import type { TweetPlayerEvent } from "./tweetPlayerEvents";
+import { heldPlaces, unreadPlaces, type ReadRow, type UnreadRow } from "./tweetUnreadRows";
 import { breakIdentityTie, normalizeIdentityName, positionSlotRole, type PlayerIdentity, type PlayerSlotRole } from "./playerIdentity";
 
 export const TWEET_INTERPRETATION_VERSION = "2026-11-26.1";
+/** A reading whose line numbers changed because an unread row now keeps its place. Newer, so a re-read replaces the old numbers. */
+const HELD_PLACE_VERSION = "2026-12-22.1";
 export type TweetInitialsEvidence = EvidenceSpan & { playerId: number; teamId: number };
 export type EvidenceSpan = { start: number; end: number; text: string };
 export type TweetUnit = {
@@ -81,6 +84,11 @@ export type TweetInterpretation = {
     reviewReason: "incomplete_replacement" | "unresolved_reference" | "ambiguous_identity";
   }>;
   unresolved: Array<EvidenceSpan & { reason: "missing_player" | "ambiguous" | "invalid_extraction"; number?: number | null; situation?: TweetUnit["situation"] | null; candidates?: number[]; listing?: TweetUnit["listing"]; goalieStarterHold?: "identity" | "conflict" }>;
+  /**
+   * Printed lines and pairs that could not be read, by number. Separate from `unresolved`, which drives name review and News checks.
+   * A null number is a row that may be a pair or may be extras.
+   */
+  unreadRows?: UnreadRow[];
   changes?: TweetUnitChange[];
   /** Legacy binding context: only "game" lets a capture bind to a scheduled game. */
   context: "camp" | "practice" | "game" | "unknown";
@@ -367,11 +375,35 @@ export function beginsSecondaryRosterBlock(line: string, offset: number): boolea
     || (offset > 0 && /^\s*RT\s+@/i.test(line));
 }
 
-export function interpretTweetUnits(
-  text: string, roster: PlayerIdentity[], defenseRoster = roster, paragraphStarts?: ReadonlySet<number>,
+export function interpretTweetUnits(...args: ReadArguments): TweetInterpretation {
+  const [text, roster] = args;
+  let { result, rows } = readTweetUnits(args);
+  if (result.context === "camp") return result;
+  const held = heldPlaces(rows, (name) => {
+    const resolution = resolveTweetRosterIdentity(name, roster);
+    return resolution.status === "matched" ? playerPositionRole(resolution.player) : null;
+  });
+  // A row's place is known only once the rows around it are read, so a post with a held place is read again.
+  if ([...held.values()].some((row) => row.place)) {
+    ({ result, rows } = readTweetUnits(args, held));
+    result.version = HELD_PLACE_VERSION;
+  }
+  const unread = unreadPlaces(rows, held, { forwards: 4, defense: result.formation ? 4 : 3 });
+  if (unread.length) result.unreadRows = unread;
+  return result;
+}
+
+type ReadArguments = [
+  text: string, roster: PlayerIdentity[], defenseRoster?: PlayerIdentity[], paragraphStarts?: ReadonlySet<number>,
   reportedRows?: ReportedLineupRows, forwardRoster?: PlayerIdentity[],
   heldSpans?: ReadonlyArray<{ start: number; end: number }>,
-): TweetInterpretation {
+];
+
+function readTweetUnits(
+  [text, roster, defenseRoster = roster, paragraphStarts, reportedRows, forwardRoster, heldSpans]: ReadArguments,
+  held?: ReturnType<typeof heldPlaces>,
+): { result: TweetInterpretation; rows: ReadRow[] } {
+  const rows: ReadRow[] = [];
   const warmupMatchup = reportedWarmupMatchup(text);
   const result: TweetInterpretation = {
     version: warmupMatchup ? "2026-11-26.5" : TWEET_INTERPRETATION_VERSION,
@@ -593,6 +625,8 @@ export function interpretTweetUnits(
       ?? (identityRow === "es_forward" ? provenForwardHits : null)
       ?? segmentPlayerRow(line, identityRow === "es_defense" ? pairRoster : roster, identityRow, rowHold);
     if (lineSituation === "goalie") rowKind = null;
+    const heldRow = held?.get(lineStart)?.place ? held.get(lineStart)! : null;
+    if (heldRow) { rowKind = heldRow.role; hits = null; }
     // Positions and explicit sections govern admission; length only locates a
     // review row. Rejected short rows cannot consume the other section's slots.
     const rowRole: PlayerSlotRole | null = hits?.length && hits.every((hit) => playerPositionRole(hit.player) === playerPositionRole(hits![0]!.player)) ? playerPositionRole(hits[0]!.player) : null;
@@ -604,9 +638,13 @@ export function interpretTweetUnits(
     const shortRow = hits && kind && (kind === "es_forward" ? hits.length !== 3 && !(result.formation && hits.length === 2) : kind === "es_defense" ? hits.length !== 2 && !(result.formation && hits.length === 1) : hits.length !== 1);
     if (rowKind) {
       const key = `${group}:${rowKind}`;
-      if ((!shortRow || explicitNumber) && (hits || reviewShape || heading && explicitEsHeading)) ordinals.set(key, explicitNumber && number != null ? number : (ordinals.get(key) ?? 0) + 1);
+      if ((!shortRow || explicitNumber) && (hits || reviewShape || heldRow || heading && explicitEsHeading)) ordinals.set(key, explicitNumber && number != null ? number : (ordinals.get(key) ?? 0) + 1);
     }
     const sourceRowNumber = rowKind ? (!shortRow || explicitNumber ? ordinals.get(`${group}:${rowKind}`) ?? null : null) : number;
+    const row: ReadRow = { start: lineStart + rawLine.indexOf(line), end: lineStart + rawLine.indexOf(line) + line.length, text: line, group,
+      counted: rowKind && !shortRow && (hits || reviewShape || heldRow || heading && explicitEsHeading) ? rowKind : null, number: sourceRowNumber,
+      section: explicitEsHeading ? sectionRole as EvenStrengthRow : null, read: null };
+    if (situation !== "goalie" && lineSituation !== "pp" && lineSituation !== "pk" && lineSituation !== "scratch" && lineSituation !== "injury") rows.push(row);
     if (!hits) {
       flush();
       if (sawStructure && lineSituation === "goalie" && /^[\p{L}.'’\s-]+$/u.test(line) && line.length < 90) {
@@ -694,6 +732,7 @@ export function interpretTweetUnits(
     const unit: TweetUnit = { situation: kind, number: kind === "goalie" ? null : rowKind === kind ? ordinals.get(`${group}:${kind}`)! : result.units.filter((unit) => unit.situation === kind && unit.group === group).length + 1,
       explicitNumber, players, evidence, group, complete: true, ...(sourceMarker ? { sourceMarker } : {}) };
     result.units.push(kind === "goalie" ? numberGoalieSlot(unit) : unit);
+    if (kind !== "goalie") row.read = kind;
     if (rowKind) { number = null; explicitNumber = false; }
   }
   flush();
@@ -761,7 +800,7 @@ export function interpretTweetUnits(
       return false;
     });
   }
-  return result;
+  return { result, rows };
 }
 
 export const disputedPowerPlayPersonnel = /\b(?:correction|corrected|last game|prior game|retract\w*|ignore|instead|previous|yesterday|if|would|might|projected|expected|5[- ](?:on[- ])?3|five[- ]on[- ]three)\b|[?“”"]/i;
@@ -803,6 +842,7 @@ export function completeEvenStrengthUnits(interpretation: TweetInterpretation, g
   const units = interpretation.units.filter((unit) => unit.group === group && (unit.situation === "es_forward" || unit.situation === "es_defense"));
   const forwards = units.filter((unit) => unit.situation === "es_forward");
   const defense = units.filter((unit) => unit.situation === "es_defense");
+  if (interpretation.unreadRows?.some((row) => row.group === group)) return [];
   if (interpretation.formation && (interpretation.formation.forwards !== 11 || interpretation.formation.defense !== 7)) return [];
   const expectedF = interpretation.formation ? [3, 3, 3, 2] : [3, 3, 3, 3];
   const expectedD = interpretation.formation ? [2, 2, 2, 1] : [2, 2, 2];
