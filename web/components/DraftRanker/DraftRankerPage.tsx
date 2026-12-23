@@ -158,6 +158,7 @@ export default function DraftRankerPage() {
       ) : null}
 
       <DraftPlayerSearch
+        userId={user.id}
         rankingId={ranker.entries.data.ranking.id}
         rankedPlayerIds={ranker.entries.data.entries.map(
           (entry) => entry.playerId,

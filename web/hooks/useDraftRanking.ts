@@ -58,7 +58,11 @@ export function useDraftRanking(userId: string | null) {
   const bootstrap = useQuery({
     queryKey: bootstrapKey,
     queryFn: () =>
-      draftRankerRequest<DraftRankingBootstrap>("/api/v1/draft-ranker"),
+      draftRankerRequest<DraftRankingBootstrap>(
+        "/api/v1/draft-ranker",
+        undefined,
+        userId ?? "",
+      ),
     enabled,
     retry: false,
   });
@@ -76,10 +80,14 @@ export function useDraftRanking(userId: string | null) {
 
   const initialize = useMutation({
     mutationFn: () =>
-      draftRankerRequest("/api/v1/draft-ranker/initialize", {
-        method: "POST",
-        body: JSON.stringify({ operationId: crypto.randomUUID() }),
-      }),
+      draftRankerRequest(
+        "/api/v1/draft-ranker/initialize",
+        {
+          method: "POST",
+          body: JSON.stringify({ operationId: crypto.randomUUID() }),
+        },
+        userId ?? "",
+      ),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: bootstrapKey });
     },

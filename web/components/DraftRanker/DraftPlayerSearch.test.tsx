@@ -86,6 +86,7 @@ describe("DraftPlayerSearch", () => {
     configureSearch();
     render(
       <DraftPlayerSearch
+        userId="user-1"
         rankingId="ranking-1"
         rankedPlayerIds={[10]}
         onPlacePlayer={onPlacePlayerMock}
@@ -103,6 +104,7 @@ describe("DraftPlayerSearch", () => {
     configureSearch();
     render(
       <DraftPlayerSearch
+        userId="user-1"
         rankingId="ranking-1"
         rankedPlayerIds={[]}
         onPlacePlayer={onPlacePlayerMock}
@@ -149,6 +151,7 @@ describe("DraftPlayerSearch", () => {
     );
     render(
       <DraftPlayerSearch
+        userId="user-1"
         rankingId="ranking-1"
         rankedPlayerIds={[]}
         onPlacePlayer={onPlacePlayerMock}
@@ -186,6 +189,7 @@ describe("DraftPlayerSearch", () => {
 
     render(
       <DraftPlayerSearch
+        userId="user-1"
         rankingId="ranking-1"
         rankedPlayerIds={[]}
         onPlacePlayer={onPlacePlayerMock}
@@ -219,6 +223,7 @@ describe("DraftPlayerSearch", () => {
 
     render(
       <DraftPlayerSearch
+        userId="user-1"
         rankingId="ranking-1"
         rankedPlayerIds={[11]}
         onPlacePlayer={onPlacePlayerMock}
@@ -238,6 +243,7 @@ describe("DraftPlayerSearch", () => {
     );
     render(
       <DraftPlayerSearch
+        userId="user-1"
         rankingId="ranking-1"
         rankedPlayerIds={[]}
         onPlacePlayer={onPlacePlayerMock}

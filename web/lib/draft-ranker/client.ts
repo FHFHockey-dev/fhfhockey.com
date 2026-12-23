@@ -1,4 +1,5 @@
 import supabase from "lib/supabase/client";
+import { requireAccountSession } from "lib/user-settings/requireAccountSession";
 
 export type DraftRankerClientErrorBody = {
   code: string;
@@ -17,10 +18,7 @@ export class DraftRankerClientError extends Error {
   }
 }
 
-export async function draftRankerRequest<T>(
-  url: string,
-  init?: RequestInit,
-): Promise<T> {
+async function currentSession() {
   const { data, error } = await supabase.auth.getSession();
   if (error || !data.session) {
     throw new DraftRankerClientError(401, {
@@ -28,12 +26,28 @@ export async function draftRankerRequest<T>(
       message: "Sign in to access your personal draft ranking.",
     });
   }
+  return data.session;
+}
+
+/**
+ * Pass `accountId` for calls that don't name a ranking, placement or prompt:
+ * they are sent only with the session of the account the page is showing.
+ */
+export async function draftRankerRequest<T>(
+  url: string,
+  init?: RequestInit,
+  accountId?: string,
+): Promise<T> {
+  const session =
+    accountId === undefined
+      ? await currentSession()
+      : await requireAccountSession(accountId);
 
   const response = await fetch(url, {
     ...init,
     headers: {
       Accept: "application/json",
-      Authorization: `Bearer ${data.session.access_token}`,
+      Authorization: `Bearer ${session.access_token}`,
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
       ...init?.headers,
     },

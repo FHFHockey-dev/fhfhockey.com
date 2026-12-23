@@ -8,6 +8,7 @@ import type { PlacementCandidate } from "./AssistedPlacementPanel";
 import styles from "./DraftRanker.module.scss";
 
 type Props = {
+  userId: string;
   rankingId: string;
   rankedPlayerIds: number[];
   onPlacePlayer: (player: PlacementCandidate) => void;
@@ -28,6 +29,7 @@ function lifecycleLabel(status: string): string {
 }
 
 export default function DraftPlayerSearch({
+  userId,
   rankingId,
   rankedPlayerIds,
   onPlacePlayer,
@@ -39,7 +41,12 @@ export default function DraftPlayerSearch({
   const [position, setPosition] = useState("");
   const [notes, setNotes] = useState("");
   const ranked = useMemo(() => new Set(rankedPlayerIds), [rankedPlayerIds]);
-  const playerSearch = useDraftPlayerSearch(query, includeArchived, true);
+  const playerSearch = useDraftPlayerSearch(
+    userId,
+    query,
+    includeArchived,
+    true,
+  );
   const playerActions = useDraftPlayerActions(rankingId);
   const results = playerSearch.search.data?.results ?? [];
   const watched = useMemo(

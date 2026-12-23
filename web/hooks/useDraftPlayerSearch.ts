@@ -35,6 +35,7 @@ type PlayerAdditionResponse = {
 };
 
 export function useDraftPlayerSearch(
+  userId: string,
   query: string,
   includeArchived: boolean,
   enabled: boolean,
@@ -58,6 +59,7 @@ export function useDraftPlayerSearch(
       draftRankerRequest<PlayerAdditionResponse>(
         "/api/v1/draft-ranker/players/request-addition",
         { method: "POST", body: JSON.stringify(input) },
+        userId,
       ),
   });
 

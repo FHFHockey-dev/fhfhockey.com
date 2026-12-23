@@ -23,6 +23,8 @@ export function useDraftContributionPreference(
     queryFn: () =>
       draftRankerRequest<DraftContributionPreference>(
         "/api/v1/draft-ranker/pairwise/consent",
+        undefined,
+        userId,
       ),
     enabled: enabled && Boolean(userId),
     staleTime: 30_000,
@@ -38,6 +40,7 @@ export function useDraftContributionPreference(
             operationId: crypto.randomUUID(),
           }),
         },
+        userId,
       ),
     onSuccess: (data) => queryClient.setQueryData(queryKey, data),
   });
