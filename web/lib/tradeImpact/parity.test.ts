@@ -8,7 +8,11 @@ import { evaluatePlan } from "lib/rosterScheduleOptimizer/planning";
 import type { LeagueRules, PlanningPlayer, PlanningSnapshot, StatLine } from "lib/rosterScheduleOptimizer/planningTypes";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
 import { defaultIntent } from "lib/rosterScheduleOptimizer/workspace";
+import { startCounts } from "lib/rosterScheduleOptimizer/startCounts";
+import { compareOffer } from "./compare";
 import { lineupEvaluator, type Lineup } from "./lineup";
+import { canonicalMetric } from "./metrics";
+import type { ImpactRead } from "./read";
 import type { ImpactMetric } from "./types";
 
 const STATS = ["GOALS", "ASSISTS", "SHOTS_ON_GOAL", "HITS", "WINS_GOALIE", "SAVES_GOALIE", "SHOTS_AGAINST_GOALIE", "GOALS_AGAINST_GOALIE", "GOALIE_MINUTES"];
@@ -66,4 +70,33 @@ it.each(Array.from({ length: 20 }, (_, index) => index + 101))("categories: the 
     const mine = here.ratios?.[key] ? here.ratios[key].value : here.totals[key];
     if (own === null) expect(mine ?? 0).toBe(0); else expect(mine).toBeCloseTo(own, 9);
   }
+});
+
+/** Trade Analyzer's own read and offer built from an RSO week: the first player goes for a listed stranger, so "before" is the whole roster. */
+function offered({ context, players, games, forecasts, rules }: PlanningSnapshot, slots: Record<string, number>) {
+  const date = new Map(games.map(game => [game.id, game.date])), stranger = { id: "x", name: "x", team: players[0].teamAbbreviation!, positions: ["C"], playerClass: "skater" as const };
+  const read: ImpactRead = { asOf: context.asOf, from: context.startDate, through: context.endDate, edition: { status: "one", key: "a", from: ISSUED, to: ISSUED }, teams: TEAMS, scheduleComplete: true,
+    catalog: [...players.map(player => ({ id: player.id, name: player.name, team: player.teamAbbreviation, positions: player.eligiblePositions, playerClass: player.playerClass })), stranger],
+    games: games.map(game => ({ date: game.date, team: game.teamAbbreviation, startsAt: game.startsAt, status: game.status })), forecastDates: [...new Set(games.map(game => game.date))], perGame: {}, startChance: {} };
+  for (const row of forecasts) { (read.perGame[row.playerId] ??= {})[date.get(row.gameId)!] = row.stats;
+    (read.startChance[row.playerId] ??= {})[date.get(row.gameId)!] = { confirmedStart: row.confirmedStart, startProbability: row.startProbability }; }
+  read.perGame.x = read.perGame[players[0].id];
+  const entered = (id: string, positions: string[]) => ({ key: id, name: id, positions: positions.join("/"), status: "active" });
+  const result = compareOffer({ read, now: AS_OF, timeZone: "America/New_York", slots, picks: {}, listed: [], rules: { scoring: "categories", metrics: rules.scoring.categories.map(({ key, direction }) => ({ key: canonicalMetric(key)!, weight: 1, direction })) },
+    teams: [{ id: "a", players: players.map(player => entered(player.id, player.eligiblePositions)), capacity: 20, give: [players[0].id], drop: [], priority: "G" }, { id: "b", players: [entered("x", ["C"])], capacity: 20, give: ["x"], drop: [], priority: "G" }] });
+  if (result.status !== "ready") throw new Error(result.reason);
+  const [a] = result.teams; if (a.blockedByPlayers) throw new Error("blocked");
+  return a.starts.before!;
+}
+it.each(Array.from({ length: 40 }, (_, index) => index + 201))("goalie starts: the same counts and the same unknown goalies as RSO on FORGE's blank lines, week %i (TJ #342, #434)", seed => {
+  const slots = { C: 1, LW: 1, RW: 1, D: 1, G: 3 }, { snapshot } = week(seed, [["C"], ["LW"], ["RW"], ["D"], ["G"], ["G"], ["G"]], slots, { mode: "categories", weights: {}, categories: [{ key: "GOALS", direction: "higher" }, { key: "WINS_GOALIE", direction: "higher" }, { key: "SAVES_GOALIE", direction: "higher" }] });
+  const next = random(seed + 7), goalies = new Set(snapshot.players.filter(player => player.playerClass === "goalie").map(player => player.id));
+  // FORGE's shapes: a blank line with no chance, no row at all, and a confirmed starter whose projected win is null.
+  snapshot.forecasts = snapshot.forecasts.flatMap(row => { const roll = next();
+    return !goalies.has(row.playerId) || roll > 0.7 ? [row] : roll < 0.1 ? [] : roll < 0.45 ? [{ ...row, startProbability: null, stats: Object.fromEntries(Object.keys(row.stats).map(key => [key, null])) }]
+      : [{ ...row, confirmedStart: true, startProbability: 1, stats: { ...row.stats, WINS_GOALIE: null } }]; });
+  const rso = startCounts(evaluatePlan(snapshot, defaultIntent(), "agp", [], false)), here = offered(snapshot, slots);
+  expect([here.skaterGames, here.goalieStarts, here.confirmedStarts]).toEqual([rso.skaterGames, expect.closeTo(rso.goalieStarts, 9), expect.closeTo(rso.confirmedStarts, 9)]);
+  const own = here.unknown.map(key => { const [id, game] = key.split(":"), [date, team] = game.split("|"); return `${id}:${team}-${date}`; }).sort();
+  expect(own).toEqual([...rso.unknown].sort());
 });

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { goalieStartsText, signedStarts } from "lib/rosterScheduleOptimizer/startCounts";
 import { parseSlotCounts, SLOT_TYPES } from "lib/rosterAutopsy/manual";
 import { rosterFromText, type OfferTeam } from "lib/tradeAnalyzer/offer";
 import type { SlotEntry } from "lib/tradeAnalyzer/slotFeasibility";
@@ -23,6 +24,11 @@ const amount = (metric: Pick<Meter, "metric" | "ratio">, value: number) => metri
 const signed = (text: string) => minus(/^-?\.?0*\.?0*$/.test(text) ? text.replace("-", "") : text.startsWith("-") ? text : `+${text}`);
 /** The change between the two numbers as shown, so a row always adds up on screen. */
 const shownChange = (before: number, after: number, digits: number) => signed((Number(after.toFixed(digits)) - Number(before.toFixed(digits))).toFixed(digits));
+/** The same for goalie starts, to RSO's two decimals; a change too small to show still has its sign. */
+function goalieChange(before: number, after: number) {
+  const cents = Math.round(after * 100) - Math.round(before * 100);
+  return signedStarts(cents ? cents / 100 : after - before);
+}
 /** Our own server's sentences pass through; the read's internal wording doesn't. */
 const readable = (error: unknown) => error instanceof Error && !/current read|planning|fetch|json|network|abort/i.test(error.message) ? error.message : "Projections for these dates couldn't be loaded. Try again in a moment.";
 /** When FORGE's update was written: its first and last run, in New York time. */
@@ -41,10 +47,11 @@ function startsText(starts: Starts) {
   return goalies === "Unknown" ? `${own}, projected goalie starts unknown` : `${own} and ${goalies.replace(" (partial)", "")} projected goalie starts${starts.unknown.length ? " (partial)" : ""}`;
 }
 /** The known part, marked partial while a chance is missing, as RSO shows it; with nothing known, unknown. */
-const goalieFigure = (value: number, partial: boolean, show = (known: number) => known.toFixed(1)) => partial && value === 0 ? "Unknown" : `${show(value)}${partial ? " (partial)" : ""}`;
-function unknownStarts(lineups: Starts[], name: (id: string) => string) {
+const goalieFigure = (value: number, partial: boolean, show = (known: number) => goalieStartsText(known).replace(/ projected goalie starts?$/, "")) => partial && value === 0 ? "Unknown" : `${show(value)}${partial ? " (partial)" : ""}`;
+/** `said` are the goalie games another sentence already names. */
+function unknownStarts(lineups: Starts[], name: (id: string) => string, said: Set<string>) {
   const dates = new Map<string, Set<string>>();
-  for (const key of lineups.flatMap(starts => starts.unknown)) { const [id, game] = key.split(":"); dates.set(id, (dates.get(id) ?? new Set()).add(game.split("|")[0])); }
+  for (const key of lineups.flatMap(starts => starts.unknown)) { const [id, game] = key.split(":"), date = game.split("|")[0]; if (!said.has(`${id}|${date}`)) dates.set(id, (dates.get(id) ?? new Set()).add(date)); }
   return dates.size ? `Start chance not known for ${list([...dates].map(([id, days]) => `${name(id)} (${list([...days].sort().map(day))})`))}. Left out of projected goalie starts.` : "";
 }
 
@@ -66,8 +73,12 @@ function skippedText({ skipped, offDays }: Pick<Comparison, "skipped" | "offDays
   if (dates("no_forecast").length) lines.push(`Not counted: ${list(dates("no_forecast"))}. FORGE has no projections for ${dates("no_forecast").length === 1 ? "that date" : "those dates"} yet.`);
   if (dates("schedule_unconfirmed").length) lines.push(`Not counted: ${list(dates("schedule_unconfirmed"))}. No NHL games are listed, but the schedule isn't confirmed.`);
   const gaps = new Map<string, string[]>();
-  for (const row of skipped) if (row.reason === "player_unprojected") { const who = list([...new Set(row.players)]); gaps.set(who, [...gaps.get(who) ?? [], day(row.date)]); }
-  for (const [who, days] of gaps) lines.push(`Not counted: ${list(days)}. No projection for ${who}. Left out for both teams, before and after.`);
+  for (const row of skipped) if (row.reason === "player_unprojected") {
+    const unknown = [...new Set(row.noChance ?? [])], other = [...new Set(row.players)].filter(player => !unknown.includes(player));
+    const why = [...(other.length ? [`No projection for ${list(other)}.`] : []), ...(unknown.length ? [`Start chance not known for ${list(unknown)}.`] : [])].join(" ");
+    gaps.set(why, [...gaps.get(why) ?? [], day(row.date)]);
+  }
+  for (const [why, days] of gaps) lines.push(`Not counted: ${list(days)}. ${why} Left out for both teams, before and after.`);
   if (offDays.length) lines.push(`NHL off-days, not counted as game dates: ${list(offDays.map(day))}.`);
   return lines;
 }
@@ -87,16 +98,19 @@ function UnclearPlayers({ title, rows, picks, pick }: { title: string; rows: Unc
 }
 
 /** What a total is missing besides dates: unprojected players and stats FORGE never projects. Every total says it the same way. */
-function missingText(leftOut: { playerId: string; date: string }[], without: string[], name: (id: string) => string, points: boolean) {
-  const left = [...new Set(leftOut.map(row => row.playerId))].map(id => `${name(id)} (${list(leftOut.filter(row => row.playerId === id).map(row => day(row.date)))})`);
+function missingText(leftOut: { playerId: string; date: string }[], without: string[], name: (id: string) => string, points: boolean, noChance: Set<string>) {
+  const named = (rows: typeof leftOut) => [...new Set(rows.map(row => row.playerId))].map(id => `${name(id)} (${list(rows.filter(row => row.playerId === id).map(row => day(row.date)))})`);
+  const isUnknown = (row: typeof leftOut[number]) => noChance.has(`${row.playerId}|${row.date}`), left = named(leftOut.filter(row => !isUnknown(row))), unknown = named(leftOut.filter(isUnknown));
   return [without.length > 0 && `FORGE doesn't project ${list(without)}, so ${points ? "points leave it out" : "that category has no result"}.`,
-    left.length > 0 && `No projection for ${list(left)}. Left out of both lineups, not counted as zero.`].filter(Boolean).join(" ");
+    left.length > 0 && `No projection for ${list(left)}. Left out of both lineups, not counted as zero.`,
+    // FORGE gives a goalie with no known start chance no projection either, so one sentence says both.
+    unknown.length > 0 && `Start chance not known for ${list(unknown)}, so there's no projection. Left out of both lineups and of projected goalie starts, not counted as zero.`].filter(Boolean).join(" ");
 }
 
-function Impact({ impact, starts, name, points, without, covers, short, early }: { covers: string | null; short: boolean; early: boolean; impact: TeamImpact; starts: { before: Starts; after: Starts }; name: (id: string) => string; points: boolean; without: string[] }) {
-  const missing = missingText(impact.leftOut, without, name, points), partial = short || missing !== "", headline = points ? impact.meters[0] : null;
+function Impact({ impact, starts, name, points, without, covers, short, early, unknown }: { unknown: Set<string>; covers: string | null; short: boolean; early: boolean; impact: TeamImpact; starts: { before: Starts; after: Starts }; name: (id: string) => string; points: boolean; without: string[] }) {
+  const missing = missingText(impact.leftOut, without, name, points, unknown), partial = short || missing !== "", headline = points ? impact.meters[0] : null;
   const better = (meter: Meter) => early || meter.delta === null || Math.abs(meter.delta) < 1e-9 ? undefined : (meter.delta > 0) === (meter.direction === "higher") ? "better" : "worse";
-  const { before, after } = starts, net = goalieStartsChange(before, after), noChance = unknownStarts([before, after], name);
+  const { before, after } = starts, net = goalieStartsChange(before, after), noChance = unknownStarts([before, after], name, unknown);
   const goalieIds = [...new Set([before, after].flatMap(side => [...Object.keys(side.goalieGames), ...side.unknown]).map(key => key.split(":")[0]))], isGoalie = (id: string) => goalieIds.includes(id);
   const figure = (side: Starts, id: string) => { const own = goalieStartsOf(side, id); return goalieFigure(own.value, own.partial); };
   // A goalie can swap one day for another: the same number of games, but not the same chance.
@@ -112,7 +126,7 @@ function Impact({ impact, starts, name, points, without, covers, short, early }:
         <td>{meter.before === null ? "Unknown" : amount(meter, meter.before)}</td><td>{meter.after === null ? "Unknown" : amount(meter, meter.after)}</td>
         <td data-change={better(meter)}>{meter.delta === null ? "Unknown" : meter.metric === "SV%" ? signed(amount(meter, Number(meter.after!.toFixed(3)) - Number(meter.before!.toFixed(3)))) : shownChange(meter.before!, meter.after!, meter.ratio ? 2 : 1)}</td></tr>)}
       <tr><th scope="row">Skater starts</th><td>{before.skaterGames}</td><td>{after.skaterGames}</td><td>{signed(String(after.skaterGames - before.skaterGames))}</td></tr>
-      <tr><th scope="row">Projected goalie starts</th><td>{goalieFigure(before.goalieStarts, before.unknown.length > 0)}</td><td>{goalieFigure(after.goalieStarts, after.unknown.length > 0)}</td><td>{goalieFigure(net.value, net.partial, () => shownChange(before.goalieStarts, after.goalieStarts, 1))}</td></tr>
+      <tr><th scope="row">Projected goalie starts</th><td>{goalieFigure(before.goalieStarts, before.unknown.length > 0)}</td><td>{goalieFigure(after.goalieStarts, after.unknown.length > 0)}</td><td>{goalieFigure(net.value, net.partial, () => goalieChange(before.goalieStarts, after.goalieStarts))}</td></tr>
     </tbody></table>
     {!points && <p className={styles.note}>There is no overall score. Weigh the categories yourself.{impact.meters.some(meter => meter.ratio && meter.delta === null) && " An unknown ratio is missing a goalie's projected parts, or has no projected shots or minutes."}</p>}
     {(missing || noChance) && <p className={styles.note}>{[missing, noChance].filter(Boolean).join(" ")}</p>}
@@ -190,18 +204,18 @@ export default function RosterImpact({ teams, slots, from }: { teams: [OfferTeam
     ? `${early ? "Too early to judge: this covers" : "Result covers"} ${[`${counted} of ${plural(gameDates, "NHL game date")}`, ...(beyond ? [`${beyond} ${beyond === 1 ? "is" : "are"} beyond FORGE's range`] : []), ...(off ? [`${off} ${off === 1 ? "off-day isn't" : "off-days aren't"} counted`] : [])].join("; ")}.` : null;
   const pick = (key: string, value: Picks[string]) => setPicks(all => ({ ...all, [key]: value }));
   const without = comparison?.status === "ready" ? comparison.without : [];
-  const beforeOnly = (before: Lineup, starts: Starts, name: (id: string) => string) => {
-    const points = mode === "points", missing = missingText(before.unprojected ?? [], without, name, points), partial = short || missing ? " (partial)" : "";
+  const beforeOnly = (before: Lineup, starts: Starts, name: (id: string) => string, unknown: Set<string>) => {
+    const points = mode === "points", missing = missingText(before.unprojected ?? [], without, name, points, unknown), noChance = unknownStarts([starts], name, unknown), partial = short || missing ? " (partial)" : "";
     return <><p><strong>Before the trade:</strong> {points ? `${before.totals.FP.toFixed(1)} projected points${partial}, ${startsText(starts)}.` : `${startsText(starts)}${partial}.`}{covers && ` ${covers}`}</p>
-      {(missing || unknownStarts([starts], name)) && <p className={styles.note}>{[missing, unknownStarts([starts], name)].filter(Boolean).join(" ")}</p>}</>;
+      {(missing || noChance) && <p className={styles.note}>{[missing, noChance].filter(Boolean).join(" ")}</p>}</>;
   };
   const teamView = (view: TeamView, index: number) => <section key={view.id} className={styles.panel} aria-label={`${label(index)} roster impact`}>
     <h3>{label(index)}: gives {teams[index].givePlayerIds.length}, gets {teams[1 - index].givePlayerIds.length}</h3>
     {view.unclear.length > 0 && <UnclearPlayers title={`Who are these players on ${label(index)}?`} rows={view.unclear} picks={picks} pick={pick} />}
     {view.blockedByPlayers ? <p>{view.unclear.length ? `${label(index)}'s change can't be worked out until these are clear.` : `${label(index)}'s change needs the unclear players on ${label(1 - index)} first.`}</p>
       : view.result.status === "unavailable" ? <><div className={styles.warning}>{view.result.issues.map(issue => issueText(issue, label(index), view.name)).map(line => <p key={line}>{line}</p>)}</div>
-        {view.result.before && view.starts.before && beforeOnly(view.result.before, view.starts.before, view.name)}</>
-        : <Impact impact={view.result.value} starts={{ before: view.starts.before!, after: view.starts.after! }} short={short} early={early} name={view.name} points={mode === "points"} without={without} covers={covers} />}
+        {view.result.before && view.starts.before && beforeOnly(view.result.before, view.starts.before, view.name, view.noChance)}</>
+        : <Impact unknown={view.noChance} impact={view.result.value} starts={{ before: view.starts.before!, after: view.starts.after! }} short={short} early={early} name={view.name} points={mode === "points"} without={without} covers={covers} />}
   </section>;
 
   return <section className={styles.impact} aria-labelledby="roster-impact-heading">
