@@ -29,7 +29,7 @@ const session = (token: string) => ({ access_token: token, refresh_token: token,
 async function prepare(page: import("playwright").Page, token: string, snapshot: unknown) {
   await page.addInitScript(({ token, snapshot }) => {
     localStorage.setItem("sb-127-auth-token", JSON.stringify(token));
-    sessionStorage.setItem("draft.snapshot.v2", JSON.stringify(snapshot));
+    sessionStorage.setItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000041", JSON.stringify(snapshot));
   }, { token: session(token), snapshot });
 }
 async function closeDashboardOverlay(page: import("playwright").Page) {
@@ -137,7 +137,7 @@ async function main() {
     const created = await (await createdResponse).json();
     const draftId = created.data.id as string;
     await firstPage.getByRole("status").filter({ hasText: "Saved to account." }).waitFor({ timeout: 30_000 });
-    const deviceASnapshot = await firstPage.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2") || "{}"));
+    const deviceASnapshot = await firstPage.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000041") || "{}"));
 
     const second = await browser.newContext(); const secondPage = await second.newPage(); secondPage.setDefaultTimeout(10_000);
     await installPublicDashboardFixtures(secondPage);
@@ -154,10 +154,10 @@ async function main() {
     await secondPage.getByText("Custom Projections", { exact: false }).waitFor();
     await secondPage.getByRole("button", { name: "Unfavorite Fixture Center", exact: true }).waitFor();
     await secondPage.waitForFunction(() => {
-      const snapshot = JSON.parse(sessionStorage.getItem("draft.snapshot.v2") || "{}");
+      const snapshot = JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000041") || "{}");
       return snapshot.favorites?.includes("1001") && snapshot.notes?.some((note: any) => note.id === "1001" && note.text === "Browser note");
     });
-    const restored = await secondPage.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2") || "{}"));
+    const restored = await secondPage.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000041") || "{}"));
     for (const field of ["draftSettings", "draftedPlayers", "keepers", "pickTrades", "sourceControls", "goalieSourceControls", "favorites", "notes", "tiers"] as const) {
       assert.deepEqual(restored[field], deviceASnapshot[field], `device equivalence failed for ${field}`);
     }
@@ -186,7 +186,7 @@ async function main() {
       throw new Error(`hidden-panel autosave rejected before PUT: ${await handle.jsonValue()}`);
     });
     await secondPage.getByRole("button", { name: "Unfavorite Fixture Center", exact: true }).click();
-    await secondPage.waitForFunction(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2") || "{}").favorites?.length === 0);
+    await secondPage.waitForFunction(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000041") || "{}").favorites?.length === 0);
     await Promise.race([autosaved, autosaveError]);
     let detail = await api(`/api/v1/account/draft-pro/drafts/${draftId}`, ownerSecond);
     assert.equal(detail.status, 200);
@@ -196,7 +196,7 @@ async function main() {
     await secondPage.route(`**/api/v1/account/draft-pro/drafts/${draftId}`, (route) => route.abort("failed"), { times: 1 });
     await panel.locator("#player-note").fill("Offline edit remains local");
     await panel.getByRole("alert").waitFor({ timeout: 30_000 });
-    const afterFailedSave = await secondPage.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2") || "{}"));
+    const afterFailedSave = await secondPage.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000041") || "{}"));
     assert.deepEqual(afterFailedSave.notes, [{ id: "1001", text: "Offline edit remains local" }]);
     detail = await api(`/api/v1/account/draft-pro/drafts/${draftId}`, ownerSecond);
     assert.deepEqual(detail.json.data.snapshot.notes, [{ id: "1001", text: "Browser note" }]);
@@ -263,7 +263,7 @@ async function main() {
     assert.equal(await inactivePanel.getByRole("button", { name: "Browser route draft", exact: true }).isDisabled(), true);
     assert.equal(await inactivePanel.getByText("Account actions locked while Draft Pro is inactive.", { exact: true }).count() > 0, true);
     await inactivePage.getByRole("button", { name: "Draft Fixture Center", exact: true }).first().click();
-    await inactivePage.waitForFunction(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2") || "{}").draftedPlayers?.some((pick: any) => pick.playerId === "1001"));
+    await inactivePage.waitForFunction(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000041") || "{}").draftedPlayers?.some((pick: any) => pick.playerId === "1001"));
     await inactive.close();
 
     await setActive(true);
