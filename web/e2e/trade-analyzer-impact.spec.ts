@@ -15,8 +15,8 @@ test("compares an uneven offer from pasted rosters, asking the server for dates 
     allowedUses: { assignment: true, totals: true, comparison: true, conditionalTieBreak: false }, conditioning: "unconditional", startProbability: null, confirmedStart: false, revisionId: RSO_FIXTURE_BRIDGE, modelVersion: "fixture", limitations: [],
     cutoffAt: ISSUED, issuedAt: ISSUED, expiresAt: game.startsAt, issuedContext: { version: "forge-issued-context-v1", playerId: player.id, gameId: game.id, nhlPlayerId: player.nhlId, seasonId: 20262027, teamId: player.nhlTeamId, scheduledAt: game.startsAt,
       scheduleRevision: game.scheduleRevision, rosterRevision: player.rosterRevision, observedAt: ISSUED, scheduleSourceUpdatedAt: null, scheduleFetchedAt: null, identityUpdatedAt: null, membershipCreatedAt: [] } })));
-  let gap = false;
-  const served = () => gap ? forecasts.filter(row => !(row.playerId === "3" && row.gameId.endsWith(DAYS[1]))) : forecasts;
+  let gap = false, short = false;
+  const served = () => forecasts.filter(row => !(gap && row.playerId === "3" && row.gameId.endsWith(DAYS[1])) && !(short && row.gameId.endsWith(DAYS[2])));
   await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players, games, forecasts: served(), evidence: {} } } }));
   const sent: { url: string; headers: string; body: string | null }[] = [];
   page.on("request", request => { if (!/_next|\.(png|svg|woff2?|ico|css|js)(\?|$)/.test(request.url())) sent.push({ url: request.url(), headers: JSON.stringify(request.headers()), body: request.postData() }); });
@@ -63,7 +63,20 @@ test("compares an uneven offer from pasted rosters, asking the server for dates 
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.locator("section[aria-labelledby='roster-impact-heading']").screenshot({ path: path("impact-missing-date") });
-    gap = false;
+    // A date beyond FORGE's range doesn't block a result, and the result says so.
+    short = true;
+    await page.getByRole("button", { name: "Compare lineups" }).click();
+    const next = page.getByRole("button", { name: "Compare with the new projections" });
+    await expect(next).toBeVisible();
+    await next.click();
+    await expect(page.getByText("Not counted: Oct 7. FORGE has no projections for that date yet.")).toBeVisible();
+    for (const [card, points] of [[a, "−2.1"], [b, "+0.3"]] as const) {
+      await expect(card.getByText("Result covers 1 of 3 dates; 1 is beyond FORGE's range.")).toBeVisible();
+      await expect(card.getByText(`${points} projected points (partial)`)).toBeVisible();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await page.locator("section[aria-labelledby='roster-impact-heading']").screenshot({ path: path("impact-beyond-range") });
+    gap = short = false;
     // No request of any kind carries a roster name.
     for (const row of sent) expect(decodeURIComponent(`${row.url} ${row.headers} ${row.body ?? ""}`)).not.toMatch(/Star Center|Steady Back|Depth Center|Useful Back|Listed Center/);
     sent.length = 0;

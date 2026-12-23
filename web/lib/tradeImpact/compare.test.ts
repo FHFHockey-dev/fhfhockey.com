@@ -54,15 +54,38 @@ describe("a traded player with no projection on a date", () => {
   });
 });
 
-describe("too few dates left", () => {
-  it("still compares when three of seven drop out, and gives no result at four, whatever the reasons", () => {
+describe("too few dates left (TJ #437: half of the dates FORGE covers)", () => {
+  it("still compares when a player's gaps take three of seven, and gives no result at four", () => {
     expect(ready(compareOffer(input({ missing: { Star: DAYS.slice(0, 3) } }))).dates).toHaveLength(4);
-    expect(compareOffer(input({ missing: { Star: DAYS.slice(0, 4) } }))).toMatchObject({ status: "blocked", reason: "too_few_dates", asked: 7, skipped: DAYS.slice(0, 4).map(date => ({ date, players: ["Star"] })) });
-    const mixed = compareOffer(input({ started: [[DAYS[0], "NYR"]], missing: { Star: [DAYS[0], DAYS[1], DAYS[2]] }, forecastDates: DAYS.slice(0, 6) }));
-    expect(mixed).toMatchObject({ status: "blocked", reason: "too_few_dates", skipped: [{ reason: "started" }, { reason: "player_unprojected" }, { reason: "player_unprojected" }, { date: DAYS[6], reason: "no_forecast" }] });
+    expect(compareOffer(input({ missing: { Star: DAYS.slice(0, 4) } }))).toMatchObject({ status: "blocked", reason: "too_few_dates", asked: 7, covered: 7, skipped: DAYS.slice(0, 4).map(date => ({ date, players: ["Star"] })) });
   });
-  it("gives no result when every date drops out", () => {
+  it("never blocks for started games or dates beyond FORGE's range alone, and lists each", () => {
+    const result = ready(compareOffer(input({ started: [[DAYS[0], "NYR"]], forecastDates: DAYS.slice(0, 2) })));
+    expect(result).toMatchObject({ asked: 7, dates: [DAYS[1]], skipped: [{ date: DAYS[0], reason: "started" }, ...DAYS.slice(2).map(date => ({ date, reason: "no_forecast" }))] });
+    expect(lineupDates(result)).toEqual(Array(4).fill([DAYS[1]]));
+  });
+  it("measures the half over the covered dates only: two gaps in four compare, three don't", () => {
+    const setup = { started: [[DAYS[0], "NYR"]] as [string, string][], forecastDates: DAYS.slice(0, 5) };
+    expect(ready(compareOffer(input({ ...setup, missing: { Star: [DAYS[0], DAYS[1], DAYS[2]] } }))).dates).toEqual([DAYS[3], DAYS[4]]);
+    expect(compareOffer(input({ ...setup, missing: { Star: [DAYS[1], DAYS[2]], Depth: [DAYS[3]] } }))).toMatchObject({ status: "blocked", reason: "too_few_dates", asked: 7, covered: 4 });
+  });
+  it("counts a dropped player's gaps toward the half, for both teams (TJ #438)", () => {
+    const missing = { Back: DAYS.slice(0, 4) };
+    expect(ready(compareOffer(input({ missing }))).dates).toEqual(DAYS);
+    expect(compareOffer(input({ missing, drop: ["Back"] }))).toMatchObject({ status: "blocked", reason: "too_few_dates", covered: 7 });
+  });
+  it("gives no result when every date drops out, or FORGE covers none of those left", () => {
     expect(compareOffer(input({ missing: { Star: DAYS } }))).toMatchObject({ status: "blocked", reason: "no_dates", skipped: DAYS.map(date => ({ date })) });
+    expect(compareOffer(input({ started: [[DAYS[0], "BOS"]], forecastDates: [DAYS[0]] }))).toMatchObject({ status: "blocked", reason: "no_dates", covered: 0 });
+    // The NHL is off on the last two dates; that leaves nothing projected to compare.
+    const off = input({ started: [[DAYS[0], "BOS"]], forecastDates: [DAYS[0]] });
+    off.read.games = off.read.games.filter(game => game.date < DAYS[5]);
+    expect(compareOffer(off)).toMatchObject({ status: "blocked", reason: "no_dates", covered: 0 });
+  });
+  it("lists a date beyond FORGE's range even when neither roster plays, and keeps one with no NHL games", () => {
+    const idle = input({ forecastDates: DAYS.slice(0, 5) });
+    idle.read.games = idle.read.games.filter(game => game.date < DAYS[5] || game.date === DAYS[5] && game.team === "TOR");
+    expect(ready(compareOffer(idle))).toMatchObject({ dates: [...DAYS.slice(0, 5), DAYS[6]], skipped: [{ date: DAYS[5], reason: "no_forecast" }] });
   });
 });
 

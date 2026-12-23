@@ -150,14 +150,28 @@ describe("Trade Analyzer roster impact", () => {
     expect(screen.queryByText(/projected points/)).toBeNull();
     expect(screen.queryByRole("region", { name: "Team B roster impact" })).toBeNull();
   });
-  it("gives no number when fewer than half the dates are left", async () => {
+  it("says how many of all the dates a result covers and how many are beyond FORGE's range", async () => {
+    const days = [...DAYS, "2026-12-30", "2026-12-31"];
+    harness.read = async () => data({ through: days[3], games: days.flatMap(date => data().games.slice(0, 4).map(game => ({ ...game, date, startsAt: `${date}T23:00:00Z` }))),
+      perGame: { ...data().perGame, "3": { [DAYS[1]]: { GOALS: 0.2, SHOTS_ON_GOAL: 2 } } } });
+    enter({ limit: "3" });
+    change("Last date", days[3]);
+    await compare();
+    expect(screen.getByText(/Comparing 1 of 4 dates, Dec 28 to Dec 31\./)).toBeTruthy();
+    expect(screen.getByText("Not counted: Dec 30 and Dec 31. FORGE has no projections for those dates yet.")).toBeTruthy();
+    for (const [name, points] of [["Team A", "−3.0"], ["Team B", "+1.2"]]) {
+      expect(within(team(name)).getByText("Result covers 1 of 4 dates; 2 are beyond FORGE's range.")).toBeTruthy();
+      expect(within(team(name)).getByText(`${points} projected points (partial)`)).toBeTruthy();
+    }
+  });
+  it("gives no number when fewer than half the covered dates are left", async () => {
     const days = [...DAYS, "2026-12-30"], star = { GOALS: 1, SHOTS_ON_GOAL: 4 };
     harness.read = async () => data({ through: days[2], forecastDates: days, games: days.flatMap(date => data().games.slice(0, 4).map(game => ({ ...game, date, startsAt: `${date}T23:00:00Z` }))),
       perGame: { ...Object.fromEntries(people.map(([id, , , , stats]) => [id, Object.fromEntries(days.map(date => [date, stats]))])), "1": { [days[0]]: star } } });
     enter();
     change("Last date", days[2]);
     await compare();
-    expect(screen.getByText("No result: only 1 of 3 dates can be compared, which is less than half.")).toBeTruthy();
+    expect(screen.getByText("No result: a traded or dropped player has no projection on 2 of the 3 dates that could be compared. That's more than half.")).toBeTruthy();
     expect(screen.queryByText(/projected points/)).toBeNull();
   });
   it("lets no name, roster, limit, scoring or saved account value leave the tab through the real read", async () => {

@@ -13,10 +13,11 @@ export function comparableDates({ from, through, asOf, timeZone, teams, games, f
   const now = Date.parse(asOf), undated = undatedGameCutoff(asOf, timeZone), today = planningDay(asOf);
   const dates: string[] = [], skipped: SkippedDate[] = [];
   for (const date of datesBetween(from, through)) {
-    const playing = games.filter(game => game.date === date && teams.has(game.team) && !["postponed", "cancelled"].includes(game.status));
+    const onDate = games.filter(game => game.date === date && !["postponed", "cancelled"].includes(game.status)), playing = onDate.filter(game => teams.has(game.team));
     if (date < today || playing.some(game => game.status !== "scheduled" || game.startsAt !== null && !(Date.parse(game.startsAt) > now))) skipped.push({ date, reason: "started" });
     else if (playing.some(game => game.startsAt === null && !(game.date > undated))) skipped.push({ date, reason: "start_unknown" });
-    else if (playing.length && !forecastDates.has(date)) skipped.push({ date, reason: "no_forecast" });
+    // Any NHL game counts here, not only these teams': a date FORGE hasn't reached must never look covered.
+    else if (onDate.length && !forecastDates.has(date)) skipped.push({ date, reason: "no_forecast" });
     else dates.push(date);
   }
   return { dates, skipped };

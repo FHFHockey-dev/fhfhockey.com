@@ -13,9 +13,10 @@ export type CompareInput = { read: ImpactRead; now: string; timeZone: string; ru
   teams: [EnteredTeam, EnteredTeam]; listed: EnteredPlayer[]; picks: Picks };
 export type TeamView = { id: string; name: (playerId: string) => string; unclear: Unclear[] } & (
   | { blockedByPlayers: true } | { blockedByPlayers: false; result: SideResult; goalieStarts: { before: number | null; after: number | null } });
-/** `asked` is every date in the visitor's window; a result covers `dates` of them. */
+/** `asked` is every date in the visitor's window; a result covers `dates` of them. `covered` is the dates FORGE has projections for
+ * that nothing else rules out: more than half of those lost to a moving player's gaps means no result (TJ #437). */
 export type Comparison =
-  | { status: "blocked"; reason: "mixed_editions" | "no_projections" | "no_dates" | "too_few_dates" | "stats_unprojected"; asked: number; skipped: SkippedDate[]; stats: string[] }
+  | { status: "blocked"; reason: "mixed_editions" | "no_projections" | "no_dates" | "too_few_dates" | "stats_unprojected"; asked: number; covered: number; skipped: SkippedDate[]; stats: string[] }
   | { status: "ready"; asked: number; dates: string[]; skipped: SkippedDate[]; teams: [TeamView, TeamView]; listedUnclear: Unclear[];
     /** Scored stats FORGE never projects. Points show the supported part without them; a category among them has no result. */
     without: string[] };
@@ -46,14 +47,18 @@ function unprojectedDates(league: LineupLeague, rates: Rates, moving: ImpactPlay
 /** Everything both teams share is settled once here: the read, its edition, the dates, the scoring and the slots. */
 export function compareOffer({ read, now, timeZone, rules, slots, teams, listed, picks }: CompareInput): Comparison {
   const asked = datesBetween(read.from, read.through).length;
-  const blocked = (reason: Extract<Comparison, { status: "blocked" }>["reason"], skipped: SkippedDate[] = [], stats: string[] = []): Comparison => ({ status: "blocked", reason, asked, skipped, stats });
+  let covered = 0;
+  const blocked = (reason: Extract<Comparison, { status: "blocked" }>["reason"], skipped: SkippedDate[] = [], stats: string[] = []): Comparison => ({ status: "blocked", reason, asked, covered, skipped, stats });
   if (read.edition.status === "mixed") return blocked("mixed_editions");
   if (read.edition.status === "none") return blocked("no_projections");
   const matches = teams.map(team => matchPlayers(team.players, read.catalog, picks)), wire = matchPlayers(listed, read.catalog, picks);
   const known = [...matches.flatMap(match => [...match.matched.values()]), ...wire.matched.values()];
   const { dates: open, skipped: closed } = comparableDates({ from: read.from, through: read.through, asOf: Date.parse(now) > Date.parse(read.asOf) ? now : read.asOf, timeZone,
     teams: new Set(known.map(player => player.team)), games: read.games, forecastDates: new Set(read.forecastDates) });
-  if (!open.length) return blocked("no_dates", closed);
+  // A date without any NHL game has nothing to project: it stays in the window, but can't carry a result.
+  const projectedDates = open.filter(date => read.forecastDates.includes(date));
+  covered = projectedDates.length;
+  if (!covered) return blocked("no_dates", closed);
 
   const scored = rules.metrics.filter(metric => rules.scoring === "categories" || metric.weight !== 0), without = scored.filter(metric => !projected(read, metric.key)).map(metric => metric.key);
   if (rules.scoring === "points" && without.some(key => !NEVER_PROJECTED.has(key)) || without.length === scored.length) return blocked("stats_unprojected", closed, without);
@@ -66,8 +71,8 @@ export function compareOffer({ read, now, timeZone, rules, slots, teams, listed,
   const moving = teams.flatMap((team, index) => [...team.give, ...team.drop].flatMap(key => matches[index].matched.get(key) ?? []));
   const gaps = unprojectedDates(leagueOn(open), rates, moving), gone = new Set(gaps.map(gap => gap.date));
   const dates = open.filter(date => !gone.has(date)), skipped = [...closed, ...gaps].sort((a, b) => a.date.localeCompare(b.date));
-  if (!dates.length) return blocked("no_dates", skipped);
-  if (skipped.length * 2 > asked) return blocked("too_few_dates", skipped);
+  if (projectedDates.every(date => gone.has(date))) return blocked("no_dates", skipped);
+  if (gaps.length * 2 > covered) return blocked("too_few_dates", skipped);
 
   const side = (index: number): ImpactSide => {
     const team = teams[index], { matched } = matches[index], ids = (keys: string[]) => keys.map(key => matched.get(key)?.id ?? `unclear:${key}`);

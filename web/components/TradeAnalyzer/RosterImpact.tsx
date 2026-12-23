@@ -152,7 +152,9 @@ export default function RosterImpact({ teams, slots, from }: { teams: [OfferTeam
     }
   }
   // Said beside every number, so a total over fewer dates never looks like the whole window.
-  const covers = comparison?.status === "ready" && comparison.dates.length < comparison.asked ? `Result covers ${comparison.dates.length} of ${plural(comparison.asked, "date")}.` : null;
+  const lastForecast = current?.forecastDates[current.forecastDates.length - 1] ?? "", beyond = comparison?.skipped.filter(row => row.reason === "no_forecast" && row.date > lastForecast).length ?? 0;
+  const covers = comparison?.status === "ready" && comparison.dates.length < comparison.asked
+    ? `Result covers ${comparison.dates.length} of ${plural(comparison.asked, "date")}${beyond ? `; ${beyond} ${beyond === 1 ? "is" : "are"} beyond FORGE's range` : ""}.` : null;
   const pick = (key: string, value: Picks[string]) => setPicks(all => ({ ...all, [key]: value }));
   const teamView = (view: TeamView, index: number) => <section key={view.id} className={styles.panel} aria-label={`${label(index)} roster impact`}>
     <h3>{label(index)}: gives {teams[index].givePlayerIds.length}, gets {teams[1 - index].givePlayerIds.length}</h3>
@@ -184,7 +186,7 @@ export default function RosterImpact({ teams, slots, from }: { teams: [OfferTeam
         {status.state === "error" && <p className={styles.warning}>{status.text}</p>}
         {status.state === "changed" && current?.edition.status === "one" && <p className={styles.warning}>The projections changed since your last comparison. The new update is from {updated(current.edition.from, current.edition.to)}. Your earlier result is no longer shown.</p>}
         {comparison?.status === "blocked" && <div className={styles.warning}><p>{{ mixed_editions: "No comparison: these dates mix projections from different FORGE updates. Try again after the next update.", no_projections: "FORGE has no projections for these dates yet.",
-          no_dates: "No result: none of these dates can be compared.", too_few_dates: `No result: only ${comparison.asked - comparison.skipped.length} of ${plural(comparison.asked, "date")} can be compared, which is less than half.`, stats_unprojected: `FORGE doesn't project ${list(comparison.stats)}, so this scoring can't be compared.` }[comparison.reason]}</p>{skippedText(comparison.skipped).map(line => <p key={line}>{line}</p>)}</div>}
+          no_dates: "No result: none of these dates can be compared.", too_few_dates: `No result: a traded or dropped player has no projection on ${comparison.skipped.filter(row => row.reason === "player_unprojected").length} of the ${comparison.covered} dates that could be compared. That's more than half.`, stats_unprojected: `FORGE doesn't project ${list(comparison.stats)}, so this scoring can't be compared.` }[comparison.reason]}</p>{skippedText(comparison.skipped).map(line => <p key={line}>{line}</p>)}</div>}
         {comparison?.status === "ready" && current?.edition.status === "one" && <p><strong>{covers ? `Comparing ${comparison.dates.length} of ${plural(comparison.asked, "date")}` : `Comparing ${plural(comparison.asked, "date")}`}, {day(current.from)} to {day(current.through)}.</strong> Projections: FORGE, updated {updated(current.edition.from, current.edition.to)}.</p>}
       </div>
       {comparison?.status === "ready" && skippedText(comparison.skipped).map(line => <p key={line} className={styles.note}>{line}</p>)}
