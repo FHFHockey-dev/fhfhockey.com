@@ -122,6 +122,8 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   const gain = verdict === "better";
   // An add that drops nobody and is known to add games may still be chosen while its points are unknown; it is not a gain.
   const unknownAdd = plan && verdict === "unknown" && plan.dropped.length === 0 && plan.netAGP !== null && plan.netAGP > 0;
+  // A swap whose starts gain turns on an unknown start chance isn't recommended, but the manager can still choose it (TJ #434).
+  const uncertainStart = plan && verdict === "unknown" && Boolean(plan.starts?.range) && (judged === "games" || plan.netPoints !== null);
   // Same starts as holding: a verified category swap is the manager's tradeoff only if some category improves.
   const categoryChoice = plan?.categoryComparisonVerified === true && verdict !== "worse" && (gain || !plan.categoryBreakdown
     || plan.categoryBreakdown.some(row => row.delta === null || row.delta * (row.direction === "higher" ? 1 : -1) > 0));
@@ -131,7 +133,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   const effective = plan && injuryDisplay(player) !== "out" ? effectiveText(plan, player, snapshot) : null;
   // An Out player's swap is never the recommendation, in points or categories (TJ, 2026-11-16).
   const selectionAvailable = plan && injuryDisplay(player) !== "out" && plan.netAGP !== null && (categories ? categoryChoice
-    : (gain || sameStarts) && (plan.dropped.length === 0 || plan.netPoints !== null || judged === "games") || unknownAdd) && plan.budgetVerified !== false;
+    : (gain || sameStarts) && (plan.dropped.length === 0 || plan.netPoints !== null || judged === "games") || unknownAdd || uncertainStart) && plan.budgetVerified !== false;
   // F-24: ranked under an unknown add allowance; the swap is shown but can't be used until the league's adds are set.
   const allowanceReasonId = canSelectPlan && plan?.budgetVerified === false ? `rso-allowance-${player.id}` : undefined;
   const lossReasonId = verdict === "worse" && injury !== "out" ? `rso-no-gain-${player.id}` : undefined;
