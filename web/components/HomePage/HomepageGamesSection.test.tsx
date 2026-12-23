@@ -1368,4 +1368,18 @@ describe("HomepageGamesSection", () => {
     expect(container.textContent).not.toMatch(/live now/i);
     expect(container.textContent).toContain("2Games started");
   });
+
+  it.each([["phone", 4], ["desktop", 1]] as const)("keeps the %s card's shots line on a %i-game slate while its game is suspended and resumed", (view, count) => {
+    const odds = { awayWinProbability: 0.43, homeWinProbability: 0.57, awayProjectedGoals: 2.3, homeProjectedGoals: 2.8 };
+    const live = { gameState: "LIVE", periodDescriptor: { number: 2, periodType: "REG" }, clock: { timeRemaining: "08:15" }, analytics: { gameId: 1, ...odds, awayShotsOnGoal: 8, homeShotsOnGoal: 9, shotsUpdatedAt: new Date().toISOString() } };
+    const [first, ...others] = makeGames(count).map((game) => ({ ...game, analytics: { gameId: game.id, ...odds } }));
+    const section = (over: object) => <HomepageGamesSection currentDate="2026-10-10" games={[{ ...first, ...over }, ...others]} places={Object.fromEntries([first, ...others].map((game) => [game.id, "scheduled" as const]))} gamesHeaderText="Today's" onChangeDate={vi.fn()} loading={false} error={null} lastUpdatedAt={new Date().toISOString()} />;
+    const { container, rerender } = render(section({}));
+    const line = () => container.querySelector(view === "phone" ? 'a[href="/game/1"][class*="mobileGameLink"] [class*="mobileAnalytics"]' : 'a[href="/game/1"] [data-light-analytics]')?.textContent;
+    expect(line()).toBeTruthy();
+    for (const gameScheduleState of ["OK", "SUSP", "OK"]) {
+      rerender(section({ ...live, gameScheduleState }));
+      expect(line()).toMatch(/SOG\s*8–9/);
+    }
+  });
 });
