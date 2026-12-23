@@ -124,6 +124,8 @@ export function useSavedDrafts(pageAccountId?: string | null) {
         if (!current()) throw new Error("Saved draft save was cancelled.");
         const saved = await request<SavedDraftSummary>(id ? `/api/v1/account/draft-pro/drafts/${id}` : "/api/v1/account/draft-pro/drafts", { method: id ? "PUT" : "POST", body: JSON.stringify({ name: options.name, snapshot: options.snapshot, ...(expectedVersion === undefined ? {} : { expectedVersion }), attemptKey: attempt.key, importIds: retained }) }, current, signedIn);
         if (!current()) return saved;
+        // Accepted: the next save builds on this version, even if reading the draft back fails.
+        if (id && openedRef.current?.id === id) openedRef.current = { ...openedRef.current, lockVersion: saved.lockVersion };
         await signedIn().catch(() => { throw new Error("Your draft was saved, but you're no longer signed in to its account here. Refresh the page to continue."); });
         const detail = await request<StoredDraftDetail>(`/api/v1/account/draft-pro/drafts/${saved.id}`, undefined, current, signedIn); if (!current()) return saved;
         const local = new Map((options.privateImports ?? []).map((entry) => [entry.sourceId, entry])); const hydrated = detail.privateImports.map((entry) => { const source = sourceId(entry); const value = source ? local.get(source) : undefined; if (!value) throw new Error("Saved private import metadata is incomplete."); return { ...value, id: entry.id, name: entry.name, mapping: headers(entry) as NormalizedPrivateImport["mapping"] }; });

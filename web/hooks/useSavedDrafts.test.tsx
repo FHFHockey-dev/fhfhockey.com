@@ -242,6 +242,16 @@ describe("useSavedDrafts with a changing session", () => {
     expect(people()).toEqual(["ann"]);
   });
 
+  it("builds the next save on the accepted version, even if reading the saved draft back failed", async () => {
+    const { result } = await openHook(); await act(async () => { await result.current.open("draft"); });
+    beforeAnswer = (count) => { if (count === 1) stored = person("bob"); };
+    await act(async () => { await expect(result.current.saveNow("draft", options())).rejects.toThrow("Your draft was saved, but"); });
+    stored = person("ann"); beforeAnswer = () => undefined;
+    await act(async () => { await result.current.saveNow("draft", options({ name: "Edited" })); });
+    const versions = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "PUT").map(([, init]) => JSON.parse(String(init?.body)).expectedVersion);
+    expect(versions).toEqual([1, 2]);
+  });
+
   it("sends no autosave when the switch comes while it is waiting", async () => {
     const { result } = await openHook(); await act(async () => { await result.current.open("draft"); }); sent = [];
     vi.useFakeTimers(); let refused: unknown;
