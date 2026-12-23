@@ -52,6 +52,8 @@ import { openStartingSlots } from "lib/rosterScheduleOptimizer/lineupUtilization
 import Lvrp from "./Lvrp";
 import PlanSearchStatus from "./PlanSearchStatus";
 import MatchupContinues from "./MatchupContinues";
+import NewerCopy from "./NewerCopy";
+import { keepPlan, keptPlan, newerCopy } from "lib/rosterScheduleOptimizer/newerCopy";
 import { savedMatchup } from "lib/rosterScheduleOptimizer/workspace";
 import { continueMatchup, dismissMatchupTurn, holdsMatchup, keepMatchupBeforeTurn, markMatchupContinued, matchupBeforeContinuing, matchupToContinue, reopenMatchupTurn, type MatchupChoice, type MatchupPart } from "lib/rosterScheduleOptimizer/matchupTurn";
 import StreamingItinerary, { firstDayDrops } from "./StreamingItinerary";
@@ -1196,6 +1198,26 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (failed !== null || !markMatchupContinued(window.localStorage, lastMatchup.context, scope)) { setClearedWeek("RSO couldn't store this week on this device, so nothing was brought back. Free up browser storage, then try again."); return; }
     history.current = []; dateRangeOrigin.current = "current"; setClearedWeek(null); setMatchupTurn(value => value + 1); setWorkspace(whole);
   };
+  // TJ #439: newer changes to this matchup stored under other dates are offered, never opened or merged by themselves.
+  const [copyRead, setCopyRead] = useState(0), [settledCopy, setSettledCopy] = useState(() => typeof window === "undefined" ? "" : keptPlan(window.localStorage)), [opened, setOpened] = useState<{ from: PlanningWorkspace["context"]; copy: string; scope: string | null } | null>(null);
+  useEffect(() => {
+    const changed = (event: StorageEvent) => { if (event.key?.includes(":context:") && !event.key.endsWith(":undo")) setCopyRead(value => value + 1); };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, []);
+  const storedCopy = useMemo(() => hydrated && !manualScenario && !planHeld && !viewingSaved ? newerCopy(window.localStorage, workspace, currentRange, loadedScope ?? null) : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read when a plan opens or another tab writes, not on every edit
+    [hydrated, manualScenario, planHeld, viewingSaved, accountKey, loadedScope, copyRead, currentRange.startDate, currentRange.endDate]);
+  const copyId = storedCopy && `${workspaceContextKey(storedCopy.context)}:${storedCopy.context.asOf}`;
+  const wayBack = opened && !viewingSaved && opened.copy === accountKey && opened.scope === (loadedScope ?? null) ? opened.from : null;
+  const swapCopy = (to: PlanningWorkspace["context"], next: typeof opened) => {
+    if (preservationRef.current.phase !== "idle") return false;
+    // The plan on screen must be in storage before it leaves the screen: saving is queued, and storage can be full.
+    const kept = keepPlan(window.localStorage, workspaceRef.current, history.current, loadedScopeRef.current ?? null), copy = kept && readWorkspace(window.localStorage, to, loadedScopeRef.current ?? null);
+    if (!copy) { setClearedWeek(kept ? "RSO couldn't read the other plan on this device, so this one stayed open." : "RSO couldn't store the plan you have open on this device, so it stayed open. Free up browser storage, then try again."); return false; }
+    history.current = readWorkspaceHistory(window.localStorage, copy, loadedScopeRef.current ?? null); dateRangeOrigin.current = "restored";
+    setClearedWeek(null); setOpened(next); setWorkspace(copy); return true;
+  };
   const rangeCrossed = workspace.context.startDate > workspace.context.endDate;
   const rangeTooLong = Date.parse(workspace.context.endDate) - Date.parse(workspace.context.startDate) > 366 * 86_400_000;
   const matchupWeeks = data?.matchupWeeks ?? [];
@@ -1837,6 +1859,10 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
         panels stay mounted and hidden, so ids, deep links, uncontrolled inputs and the Filters portal survive a tab switch. */}
     {lastMatchup && <MatchupContinues last={lastMatchup} current={workspace} onContinue={bringBackMatchup}
       onDismiss={() => { dismissMatchupTurn(window.localStorage, workspace.context, loadedScope ?? null); setMatchupTurn(value => value + 1); }} />}
+    <NewerCopy current={workspace.context} from={wayBack} copy={storedCopy && copyId !== settledCopy ? storedCopy.context : null}
+      onOpen={() => { if (storedCopy) swapCopy(storedCopy.context, { from: workspace.context, copy: workspaceContextKey(storedCopy.context), scope: loadedScope ?? null }); }}
+      onBack={() => { if (wayBack && swapCopy(wayBack, null)) setSettledCopy(`${accountKey}:${workspaceRef.current.context.asOf}`); }}
+      onDismiss={() => { if (!wayBack && copyId) { keptPlan(window.localStorage, copyId); setSettledCopy(copyId); } setOpened(null); }} />
     <div className={styles.upperBand}>
       <section className={styles.plannerSetup} aria-labelledby="rso-planner-setup-title" data-open={setupExpanded} hidden={desktop && !setupExpanded}>
         <h2 id="rso-planner-setup-title" className={styles.bandLabel}><button type="button" className={styles.bandToggle} aria-expanded={setupExpanded} aria-controls="rso-setup-body" onClick={() => setSetupExpanded(!setupExpanded)}>

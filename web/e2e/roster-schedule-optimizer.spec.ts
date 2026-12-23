@@ -2961,3 +2961,60 @@ test("the Plan grid keeps projected goalie starts apart from active games and na
   // The partial mark at the end of the longest line is on screen, not cut.
   expect(await nets.nth(6).evaluate(cell => [...cell.querySelectorAll("b > span[aria-hidden]")].filter(mark => mark.textContent === "*").every(mark => mark.getBoundingClientRect().right <= cell.getBoundingClientRect().right))).toBe(true);
 });
+
+/** A two-week matchup stored whole by this version, and later under its first week by an old tab, which wrote last. */
+async function openWithNewerCopy(page: import("@playwright/test").Page, width: number) {
+  await page.setViewportSize({ width, height: 844 });
+  const { workspace, players, games } = compactWorkspace(6);
+  const plan = (startDate: string, endDate: string, asOf: string, ticked: boolean) => ({ ...workspace, context: { ...workspace.context, startDate, endDate, asOf }, realized: { GOALS: 9 },
+    intent: { ...workspace.intent, protectedPlayerIds: ticked ? ["rso:drop-marks"] : [players[0].id] }, rules: { ...workspace.rules, periods: [{ id: "Two weeks", start: "2026-10-05T07:00:00Z", end: "2026-10-19T07:00:00Z", remaining: 2, source: "manager" as const }] } });
+  const whole = plan("2026-10-05", "2026-10-18", "2026-10-05T12:00:00Z", false), week = plan("2026-10-05", "2026-10-11", "2026-10-05T13:00:00Z", true);
+  await setPlanningTime(page, "2026-10-05T14:00:00Z");
+  // The old tab wrote last, so this browser remembers its one-week copy; the two-week copy is this version's own.
+  await page.addInitScript(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { if ((window as any).fullStorage && key.includes(":context:")) throw new DOMException("full", "QuotaExceededError"); return set.call(this, key, value); }; });
+  await page.addInitScript(({ items }) => { if (!localStorage.length) for (const [key, value] of items) localStorage.setItem(key, value); }, { items: [whole, week].map(item => [savedDraftKey(item.context), JSON.stringify(item)]).concat([[workspaceStorageKey(null), JSON.stringify(week)]]) });
+  await routeCurrentPlanning(page, route => { const query = new URL(route.request().url()).searchParams; return route.fulfill({ json: { success: true, data: { players, games: games.filter(game => game.date <= query.get("endDate")!), forecasts: [], evidence: {} } } }); });
+  await page.goto("/roster-schedule-optimizer");
+  const notice = page.getByRole("region", { name: "Newer changes" }), button = (name: RegExp) => notice.getByRole("button", { name });
+  await expect(notice).toContainText("You have newer changes to this matchup from another tab or an older version.");
+  const ticks = (item: typeof whole) => page.evaluate(key => (JSON.parse(localStorage.getItem(key)!) as PlanningWorkspace).intent.protectedPlayerIds, savedDraftKey(item.context));
+  /** Both clicks in one go, before any queued save can run. */
+  const tickThen = (name: string, then: string) => page.evaluate(([label, text]) => { document.querySelector<HTMLInputElement>(`input[aria-label="Drop ${label}"]`)!.click();
+    [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Newer changes"] button')].find(item => item.textContent!.startsWith(text))!.click(); }, [name, then]);
+  return { notice, button, ticks, tickThen, players, whole, week };
+}
+for (const width of [1440, 390]) test(`offers newer changes to a two-week matchup stored under one week, by keyboard at ${width}px`, async ({ page }) => {
+  const { notice } = await openWithNewerCopy(page, width), dates = () => page.evaluate(key => { const { context, intent } = JSON.parse(localStorage.getItem(key)!); return `${context.endDate} ${intent.protectedPlayerIds.length}`; }, workspaceStorageKey(null));
+  const copies = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.includes(":context:") && !key.endsWith(":undo")).sort().map(key => localStorage.getItem(key)));
+  await expect.poll(dates).toBe("2026-10-18 1"); const before = (await copies()).map(value => JSON.parse(value!).intent.protectedPlayerIds);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  if (width === 390) for (const button of await notice.getByRole("button").all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/newer-${width}.png` });
+  await notice.getByRole("button", { name: "Open newer changes (Oct 5–Oct 11)" }).focus(); await page.keyboard.press("Enter");
+  await expect(notice).toContainText("You're looking at your newer changes (Oct 5–Oct 11). Your other plan is still saved."); await expect.poll(dates).toBe("2026-10-11 1");
+  await expect(notice.getByRole("button", { name: "Back to Oct 5–Oct 18" })).toBeFocused(); if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/newer-open-${width}.png` });
+  await page.keyboard.press("Enter"); await expect(notice).toHaveCount(0); await expect.poll(dates).toBe("2026-10-18 1");
+  expect((await copies()).map(value => JSON.parse(value!).intent.protectedPlayerIds)).toEqual(before);
+  // Offered again on the next visit until it is turned down, and then not again.
+  await page.reload(); await notice.getByRole("button", { name: "Keep this plan" }).click(); await expect(notice).toHaveCount(0);
+  await page.reload(); await expect(page.getByRole("region", { name: "Week", exact: true })).toBeVisible(); await page.waitForTimeout(1000); await expect(notice).toHaveCount(0);
+});
+
+test("an edit made just before opening the newer changes, or going back, is kept", async ({ page }) => {
+  const { button, ticks, tickThen, players, whole, week } = await openWithNewerCopy(page, 1440);
+  expect(await ticks(whole)).toContain(players[0].id); await tickThen(players[0].name, "Open");
+  await expect(button(/^Back/)).toBeVisible(); expect(await ticks(whole)).not.toContain(players[0].id);
+  expect(await ticks(week)).not.toContain(players[1].id); await tickThen(players[1].name, "Back");
+  await expect(button(/^Back/)).toHaveCount(0); expect(await ticks(week)).toContain(players[1].id);
+  await expect(page.getByRole("checkbox", { name: `Drop ${players[0].name}`, exact: true })).toBeChecked();
+});
+
+test("full storage keeps the plan on screen, and the way back belongs to the opened copy alone", async ({ page }) => {
+  const { notice, button } = await openWithNewerCopy(page, 1440), full = (on: boolean) => page.evaluate(value => { (window as any).fullStorage = value; }, on), refused = page.getByText(/^RSO couldn't store the plan you have open on this device, so it stayed open\./).first();
+  await full(true); await button(/^Open/).click(); await expect(refused).toBeVisible(); await expect(notice).toContainText("You have newer changes");
+  await full(false); await button(/^Open/).click(); await expect(button(/^Back/)).toBeVisible(); await expect(refused).toHaveCount(0);
+  await full(true); await button(/^Back/).click(); await expect(refused).toBeVisible(); await expect(notice).toContainText("You're looking at your newer changes (Oct 5–Oct 11).");
+  await full(false); const through = page.locator("#rso-custom-dates").getByLabel("Through"); if (!await through.isVisible()) await page.getByRole("button", { name: "Custom dates" }).click();
+  await through.fill("2026-10-10"); await expect(button(/^Back/)).toHaveCount(0); await through.fill("2026-10-11"); await expect(button(/^Back/)).toBeVisible();
+  await button(/^Back/).click(); await expect(button(/^Back/)).toHaveCount(0); await expect(through).toHaveValue("2026-10-18");
+});

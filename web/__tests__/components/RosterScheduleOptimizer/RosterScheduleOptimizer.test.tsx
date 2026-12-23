@@ -4,7 +4,7 @@ import { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BenchDecision, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningData, PlanningPlayer, PlanningResult, PlanningSnapshot, PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
-import { WORKSPACE_PRESERVATION_JOURNAL, workspaceStorageKey, defaultWorkspace, preservationChecksum, readWorkspaceHistory, writeWorkspace, type WorkspacePreservation } from "lib/rosterScheduleOptimizer/workspace";
+import { WORKSPACE_PRESERVATION_JOURNAL, workspaceStorageKey, writeWorkspace, defaultWorkspace, preservationChecksum, readWorkspaceHistory, type WorkspacePreservation } from "lib/rosterScheduleOptimizer/workspace";
 import { dayTurnText } from "lib/rosterScheduleOptimizer/turnTimes";
 import { planRoster, sanitizeForecastInputs } from "lib/rosterScheduleOptimizer/planning";
 import { buildTimeline } from "lib/rosterScheduleOptimizer/planningTimeline";
@@ -3633,6 +3633,19 @@ describe("RosterScheduleOptimizer workspace", () => {
     expect(JSON.parse(window.localStorage.getItem(activeKey())!)).toMatchObject({ context: workspace.context, roster: [] });
   });
 
+  it("never carries the way back from newer changes into another account's plan for the same dates (TJ #439)", async () => {
+    const base = defaultWorkspace(), { startDate, endDate } = base.context, later = (date: string, days: number) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+    const plan = (end: string, periodDays: number, minutesAgo: number, ticked: boolean) => ({ ...base, context: { ...base.context, endDate: end, asOf: new Date(Date.now() - minutesAgo * 60_000).toISOString() }, manualPlayers: [player], roster: [{ playerId: player.id, position: "bench" as const }],
+      intent: { ...base.intent, protectedPlayerIds: ticked ? [] : [player.id] }, rules: { ...base.rules, periods: [{ id: "Matchup", start: `${startDate}T07:00:00Z`, end: `${later(startDate, periodDays)}T08:00:00Z`, remaining: 2, source: "manager" as const }] } });
+    writeWorkspace(window.localStorage, plan(later(endDate, 7), 14, 20, false)); writeWorkspace(window.localStorage, plan(endDate, 14, 10, true));
+    writeWorkspace(window.localStorage, plan(endDate, 7, 5, false), [], "first");
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => ({ ok: true, json: async () => url.includes("/data?") ? { success: true, data } : url.endsWith("/access") ? { data: { eligible: false, capabilities: [] } } : { data: null } })));
+    authState.user = null; const view = render(<RosterScheduleOptimizer />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Open newer changes/ })); expect(await screen.findByRole("button", { name: /^Back to/ })).toBeTruthy();
+    authState.user = { id: "first" }; view.rerender(<RosterScheduleOptimizer />);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Newer changes" })).toBeNull());
+    expect(JSON.parse(window.localStorage.getItem(workspaceStorageKey("first"))!).context.endDate).toBe(endDate);
+  });
   it("uses the signed-in session for access and account reads, then refreshes after account switch", async () => {
     const workspace = defaultWorkspace();
     workspace.context = { ...workspace.context, provider: "yahoo", teamId: "first-team", leagueId: "first-league" };
