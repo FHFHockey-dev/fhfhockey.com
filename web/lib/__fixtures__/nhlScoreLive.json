@@ -1,0 +1,239 @@
+{
+  "source": "https://api-web.nhle.com/v1/score/2026-12-22",
+  "date": "2026-12-22",
+  "savedAt": "2026-12-23T00:42:01.000Z",
+  "games": [
+    {
+      "id": 2026020590,
+      "gameState": "LIVE",
+      "gameScheduleState": "OK",
+      "startTimeUTC": "2026-12-23T00:00:00Z",
+      "period": 1,
+      "clock": {
+        "timeRemaining": "05:05",
+        "inIntermission": false
+      },
+      "periodDescriptor": {
+        "number": 1,
+        "periodType": "REG"
+      },
+      "homeTeam": {
+        "id": 14,
+        "abbrev": "TBL",
+        "score": 0,
+        "sog": 6
+      },
+      "awayTeam": {
+        "id": 19,
+        "abbrev": "STL",
+        "score": 1,
+        "sog": 3
+      }
+    },
+    {
+      "id": 2026020591,
+      "gameState": "LIVE",
+      "gameScheduleState": "OK",
+      "startTimeUTC": "2026-12-23T00:00:00Z",
+      "period": 1,
+      "clock": {
+        "timeRemaining": "03:27",
+        "inIntermission": false
+      },
+      "periodDescriptor": {
+        "number": 1,
+        "periodType": "REG"
+      },
+      "homeTeam": {
+        "id": 2,
+        "abbrev": "NYI",
+        "score": 2,
+        "sog": 9
+      },
+      "awayTeam": {
+        "id": 6,
+        "abbrev": "BOS",
+        "score": 0,
+        "sog": 6
+      }
+    },
+    {
+      "id": 2026020592,
+      "gameState": "LIVE",
+      "gameScheduleState": "OK",
+      "startTimeUTC": "2026-12-23T00:00:00Z",
+      "period": 1,
+      "clock": {
+        "timeRemaining": "00:40",
+        "inIntermission": false
+      },
+      "periodDescriptor": {
+        "number": 1,
+        "periodType": "REG"
+      },
+      "homeTeam": {
+        "id": 3,
+        "abbrev": "NYR",
+        "score": 0,
+        "sog": 9
+      },
+      "awayTeam": {
+        "id": 1,
+        "abbrev": "NJD",
+        "score": 0,
+        "sog": 11
+      }
+    },
+    {
+      "id": 2026020593,
+      "gameState": "LIVE",
+      "gameScheduleState": "OK",
+      "startTimeUTC": "2026-12-23T00:00:00Z",
+      "period": 1,
+      "clock": {
+        "timeRemaining": "02:27",
+        "inIntermission": false
+      },
+      "periodDescriptor": {
+        "number": 1,
+        "periodType": "REG"
+      },
+      "homeTeam": {
+        "id": 5,
+        "abbrev": "PIT",
+        "score": 1,
+        "sog": 6
+      },
+      "awayTeam": {
+        "id": 7,
+        "abbrev": "BUF",
+        "score": 1,
+        "sog": 8
+      }
+    },
+    {
+      "id": 2026020594,
+      "gameState": "LIVE",
+      "gameScheduleState": "OK",
+      "startTimeUTC": "2026-12-23T00:00:00Z",
+      "period": 1,
+      "clock": {
+        "timeRemaining": "00:30",
+        "inIntermission": false
+      },
+      "periodDescriptor": {
+        "number": 1,
+        "periodType": "REG"
+      },
+      "homeTeam": {
+        "id": 29,
+        "abbrev": "CBJ",
+        "score": 0,
+        "sog": 6
+      },
+      "awayTeam": {
+        "id": 8,
+        "abbrev": "MTL",
+        "score": 0,
+        "sog": 4
+      }
+    },
+    {
+      "id": 2026020595,
+      "gameState": "LIVE",
+      "gameScheduleState": "OK",
+      "startTimeUTC": "2026-12-23T00:00:00Z",
+      "period": 1,
+      "clock": {
+        "timeRemaining": "00:06",
+        "inIntermission": false
+      },
+      "periodDescriptor": {
+        "number": 1,
+        "periodType": "REG"
+      },
+      "homeTeam": {
+        "id": 17,
+        "abbrev": "DET",
+        "score": 2,
+        "sog": 9
+      },
+      "awayTeam": {
+        "id": 10,
+        "abbrev": "TOR",
+        "score": 1,
+        "sog": 5
+      }
+    },
+    {
+      "id": 2026020596,
+      "gameState": "PRE",
+      "gameScheduleState": "OK",
+      "startTimeUTC": "2026-12-23T01:00:00Z",
+      "homeTeam": {
+        "id": 18,
+        "abbrev": "NSH"
+      },
+      "awayTeam": {
+        "id": 52,
+        "abbrev": "WPG"
+      }
+    },
+    {
+      "id": 2026020597,
+      "gameState": "PRE",
+      "gameScheduleState": "OK",
+      "startTimeUTC": "2026-12-23T01:00:00Z",
+      "homeTeam": {
+        "id": 25,
+        "abbrev": "DAL"
+      },
+      "awayTeam": {
+        "id": 20,
+        "abbrev": "CGY"
+      }
+    },
+    {
+      "id": 2026020598,
+      "gameState": "PRE",
+      "gameScheduleState": "OK",
+      "startTimeUTC": "2026-12-23T01:00:00Z",
+      "homeTeam": {
+        "id": 30,
+        "abbrev": "MIN"
+      },
+      "awayTeam": {
+        "id": 26,
+        "abbrev": "LAK"
+      }
+    },
+    {
+      "id": 2026020600,
+      "gameState": "FUT",
+      "gameScheduleState": "OK",
+      "startTimeUTC": "2026-12-23T02:30:00Z",
+      "homeTeam": {
+        "id": 24,
+        "abbrev": "ANA"
+      },
+      "awayTeam": {
+        "id": 54,
+        "abbrev": "VGK"
+      }
+    },
+    {
+      "id": 2026020599,
+      "gameState": "FUT",
+      "gameScheduleState": "OK",
+      "startTimeUTC": "2026-12-23T02:40:00Z",
+      "homeTeam": {
+        "id": 55,
+        "abbrev": "SEA"
+      },
+      "awayTeam": {
+        "id": 28,
+        "abbrev": "SJS"
+      }
+    }
+  ]
+}
