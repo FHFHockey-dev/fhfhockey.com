@@ -367,9 +367,10 @@ $border-strong: rgba(v.$primary-color, 0.36);
   grid-row: 3;
 }
 
+// Goalies show Min Shots as well as Strength, which already holds column 2, row 3.
 .filterMinShots {
   grid-column: 2;
-  grid-row: 3;
+  grid-row: 4;
 }
 
 .filterPosition {

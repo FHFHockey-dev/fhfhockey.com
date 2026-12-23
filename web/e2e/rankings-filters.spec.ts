@@ -66,3 +66,18 @@ for (const width of [1440, 1024, 768, 390]) {
     }
   });
 }
+
+for (const width of [1440, 1024, 768, 390]) {
+  test(`${width}px: goalies can use both Strength and Min Shots`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, "&entity=goalies");
+    const strength = field(page, "Strength").locator("select");
+    const minShots = field(page, "Min Shots").locator("input");
+    await expect(minShots).toBeVisible();
+    await strength.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath(`goalie-filters-${width}.png`) });
+    expect(await overlapping(page)).toEqual([]);
+    expect(await isOnTop(strength)).toBe(true);
+    expect(await isOnTop(minShots)).toBe(true);
+  });
+}
