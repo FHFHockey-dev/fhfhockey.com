@@ -103,7 +103,7 @@ describe("Goalie workload descriptive windows", () => {
     s.seasonId = 20252026; expect(build(s).state).toBe("unavailable");
   });
   it("keeps a game that ended after midnight in last night's lookback", () => {
-    const s = snapshot(); s.games[0] = { ...s.games[0], completedAt: "2026-11-10T00:20:00-05:00" };
+    const s = snapshot(); s.games = [{ ...s.games[0], completedAt: "2026-11-10T00:20:00-05:00" }, ...s.games.slice(1)];
     expect(buildGoalieWorkloadView("BOS", { kind: "team_games", count: 10 }, s, { ...dates, today: "2026-11-09" }).observedTeamGames).toBe(2);
   });
   it("fails closed on duplicate data and validates dates", () => {
