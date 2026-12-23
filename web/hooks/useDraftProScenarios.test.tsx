@@ -19,3 +19,68 @@ describe("useDraftProScenarios", () => {
   it("clears a retry bound to obsolete inputs", async () => { const fetchMock = vi.fn().mockResolvedValue({ ok: false, json: async () => ({ error: { message: "Failed" } }) }); vi.stubGlobal("fetch", fetchMock); const { result: hook, rerender } = renderHook(({ context }) => useDraftProScenarios(context, true), { initialProps: { context: scenarioFingerprint(input) } }); await act(async () => {}); await act(async () => { await hook.current.generate(input); }); const calls = fetchMock.mock.calls.length; rerender({ context: scenarioFingerprint({ ...input, candidateB: { ...input.candidateB, globalVorp: 8 } }) }); await act(async () => { await hook.current.retry(); }); expect(fetchMock).toHaveBeenCalledTimes(calls); expect(hook.current.status).toBe("idle"); });
   it("retries a failed names list without replacing a concurrent action retry", async () => { let listAttempts = 0; let saveAttempts = 0; vi.stubGlobal("fetch", vi.fn(async (url, init) => { if (!init?.method) { listAttempts += 1; return listAttempts === 1 ? { ok: false, json: async () => ({ error: { message: "List failed" } }) } : { ok: true, json: async () => ({ data: [{ id: "owned", name: "Owned", updated_at: "2026-09-07T00:00:00Z" }] }) }; } saveAttempts += 1; return saveAttempts === 1 ? { ok: false, json: async () => ({ error: { message: "Save failed" } }) } : { ok: true, json: async () => ({ data: { id: "saved", name: "Choice", updated_at: "2026-09-07T00:00:00Z", source_fingerprint: "server", result } }) }; })); const { result: hook } = renderHook(() => useDraftProScenarios(scenarioFingerprint(input), true)); await act(async () => {}); expect(hook.current.listError).toBe("List failed"); await act(async () => { await hook.current.save("Choice", input); }); expect(hook.current.error).toBe("Save failed"); await act(async () => { await hook.current.list(); }); expect(hook.current.saved[0]?.name).toBe("Owned"); await act(async () => { await hook.current.retry(); }); expect(saveAttempts).toBe(2); expect(hook.current.openedId).toBe("saved"); });
 });
+
+// The stored session can change in another tab. Every request stays with the account this tab was opened for.
+describe("useDraftProScenarios with a changing session", () => {
+  const person = (id: string, version = 1) => ({ access_token: `${id}-${version}`, user: { id } });
+  let stored: ReturnType<typeof person> | null; let sent: Array<{ what: string; as: string }>;
+  const hear = (event: string) => act(async () => { auth.listeners[0](event, stored); });
+  const openHook = async () => { const view = renderHook(() => useDraftProScenarios(scenarioFingerprint(input), true)); await act(async () => {}); return view; };
+  beforeEach(() => {
+    stored = person("ann"); sent = []; auth.getSession.mockImplementation((async () => ({ data: { session: stored } })) as any);
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      sent.push({ what: `${init?.method ?? "GET"} ${url.replace("/api/v1/account/draft-pro/", "")}`, as: String(new Headers(init?.headers).get("Authorization")).replace("Bearer ", "") });
+      return { ok: true, json: async () => ({ data: init?.method ? { id: "s", name: "Name", updated_at: "now", source_fingerprint: "server", result } : url.endsWith("/s") ? { id: "s", source_fingerprint: "server", input, result } : [] }) };
+    }));
+  });
+  it.each<[string, (hook: any) => Promise<unknown>]>([
+    ["an analysis", (hook) => hook.generate(input)],
+    ["a save", (hook) => hook.save("Name", input)],
+    ["opening a saved one", (hook) => hook.open("s")],
+  ])("sends nothing for %s, and says why", async (_label, action) => {
+    const { result } = await openHook(); sent = []; stored = person("bob");
+    await act(async () => { expect(await action(result.current)).toBeNull(); });
+    expect(sent).toEqual([]);
+    expect(result.current).toMatchObject({ status: "error", error: expect.stringContaining("different account") });
+  });
+  it("reads the list only for the tab's account", async () => {
+    auth.getSession.mockImplementationOnce((async () => { const now = stored; stored = person("bob"); return { data: { session: now } }; }) as any);
+    const { result } = await openHook();
+    expect([sent, result.current.saved]).toEqual([[], []]); expect(result.current.listError).toContain("different account");
+  });
+  it("there and back: trying again sends the same work for the tab's account", async () => {
+    const { result } = await openHook(); sent = []; stored = person("bob");
+    await act(async () => { await result.current.save("Name", input); }); stored = person("ann");
+    await act(async () => { await result.current.retry(); });
+    expect(sent.map((call) => call.as)).toEqual(["ann-1"]); expect(result.current).toMatchObject({ status: "idle", error: null });
+  });
+  it("there and back, heard by this tab: refused work is not sent later", async () => {
+    const { result } = await openHook(); stored = person("bob"); await act(async () => { await result.current.save("Name", input); });
+    await hear("SIGNED_IN"); stored = person("ann"); await hear("SIGNED_IN"); sent = [];
+    await act(async () => { await result.current.retry(); }); expect(sent).toEqual([]);
+  });
+  it("keeps working through a renewed session for the same account", async () => {
+    const { result } = await openHook(); sent = []; stored = person("ann", 2); await hear("TOKEN_REFRESHED");
+    await act(async () => { await result.current.save("Name", input); });
+    expect(sent.map((call) => call.as)).toEqual(["ann-2"]); expect(result.current).toMatchObject({ status: "idle", error: null });
+  });
+  it("sends the session it checked", async () => {
+    const { result } = await openHook(); sent = []; auth.getSession.mockImplementation((async () => { const now = stored; stored = person("bob"); return { data: { session: now } }; }) as any);
+    await act(async () => { await result.current.save("Name", input); }); expect(sent.map((call) => call.as)).toEqual(["ann-1"]);
+  });
+  it("keeps the first account it read", async () => {
+    let answerFirst!: (value: any) => void; auth.getSession.mockImplementationOnce((() => new Promise((resolve) => { answerFirst = resolve; })) as any);
+    const { result } = await openHook(); await act(async () => { await result.current.save("Name", input); }); stored = person("bob");
+    await act(async () => { answerFirst({ data: { session: stored } }); }); sent = [];
+    await act(async () => { await result.current.save("Name", input); }); expect(sent).toEqual([]);
+  });
+  it("after a sign-out this tab heard, waits to hear of the next sign-in", async () => {
+    const { result } = await openHook(); stored = null; await hear("SIGNED_OUT"); stored = person("bob"); sent = [];
+    await act(async () => { await result.current.save("Name", input); }); expect(sent).toEqual([]); expect(result.current.error).toBe("Sign in to use saved scenarios.");
+    await hear("SIGNED_IN"); await act(async () => { await result.current.save("Name", input); }); expect([...new Set(sent.map((call) => call.as))]).toEqual(["bob-1"]);
+  });
+  it("a first read that finds nobody does not lock later work out", async () => {
+    stored = null; const { result } = await openHook(); stored = person("ann");
+    await act(async () => { await result.current.save("Name", input); }); expect(sent.map((call) => call.as)).toEqual(["ann-1"]); expect(result.current.error).toBeNull();
+  });
+});

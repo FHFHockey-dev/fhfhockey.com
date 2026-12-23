@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import supabase from "lib/supabase/client";
 import { scenarioFingerprint, type ScenarioInput, type ScenarioResult } from "lib/draft-pro/scenarios";
+import { requireAccountSession } from "lib/user-settings/requireAccountSession";
 
 export type DraftProScenarioSummary = Readonly<{ id: string; name: string; updated_at: string }>;
 type Status = "idle" | "loading" | "saving" | "error";
@@ -14,7 +15,8 @@ export function useDraftProScenarios(contextFingerprint: string | null, eligible
   const accountOperation = useRef(0);
   const actionController = useRef<AbortController | null>(null);
   const listController = useRef<AbortController | null>(null);
-  const accountId = useRef<string | null>(null);
+  /** Undefined until an account is found signed in; null after a sign-out this tab heard. */
+  const accountId = useRef<string | null | undefined>(undefined);
   const mounted = useRef(true);
   const context = useRef(contextFingerprint);
   const eligibleRef = useRef(eligible);
@@ -32,21 +34,34 @@ export function useDraftProScenarios(contextFingerprint: string | null, eligible
     listController.current = null;
   }, []);
 
+  /** The checked session token of the account this tab belongs to. Ask again for every request, and send exactly what it returns. */
+  const signedIn = useCallback(async () => {
+    if (accountId.current === undefined) {
+      // The first account found signed in is this tab's. After that, only a change this tab has heard of replaces it.
+      const first = (await supabase.auth.getSession()).data.session;
+      if (accountId.current === undefined && first?.user?.id && first.access_token) {
+        accountId.current = first.user.id;
+        return first.access_token;
+      }
+    }
+    if (!accountId.current) throw new Error("Sign in to use saved scenarios.");
+    return (await requireAccountSession(accountId.current)).access_token;
+  }, []);
+
   const request = useCallback(async <T,>(path: string, init: RequestInit | undefined, token: number, kind: "action" | "list"): Promise<T> => {
-    const session = (await supabase.auth.getSession()).data.session;
+    const accessToken = await signedIn();
     const current = kind === "action" ? actionOperation : listOperation;
     const controller = kind === "action" ? actionController : listController;
     if (!mounted.current || token !== current.current) throw new DOMException("Cancelled", "AbortError");
-    if (!session?.access_token) throw new Error("Sign in to use saved scenarios.");
     const next = new AbortController();
     controller.current?.abort();
     controller.current = next;
-    const response = await fetch(path, { ...init, signal: next.signal, headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json", ...init?.headers } });
+    const response = await fetch(path, { ...init, signal: next.signal, headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json", ...init?.headers } });
     const body = await response.json().catch(() => ({}));
     if (!mounted.current || token !== current.current) throw new DOMException("Cancelled", "AbortError");
     if (!response.ok) throw new Error(body.error?.message ?? "Scenarios are unavailable.");
     return body.data as T;
-  }, []);
+  }, [signedIn]);
 
   const fail = useCallback((cause: unknown, token: number, retry: Retry) => {
     if (!mounted.current || token !== actionOperation.current || (cause as Error).name === "AbortError") return;
@@ -121,13 +136,13 @@ export function useDraftProScenarios(contextFingerprint: string | null, eligible
     const initialOperation = accountOperation.current;
     void supabase.auth.getSession().then(({ data }) => {
       if (!active || initialOperation !== accountOperation.current) return;
-      accountId.current = data.session?.user?.id ?? null;
+      accountId.current ??= data.session?.user?.id;
       if (accountId.current) void list();
     });
     const subscription = supabase.auth.onAuthStateChange?.((_event, session) => {
       if (!active) return;
       const next = session?.user?.id ?? null;
-      if (next === accountId.current) return;
+      if (next === (accountId.current ?? null)) return;
       accountId.current = next;
       accountOperation.current += 1;
       cancelAction();
