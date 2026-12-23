@@ -6,12 +6,15 @@ import { isLiveSlateDate, parseLiveScores, type LiveScore } from "lib/homepageLi
 type Scores = { updatedAt: string; games: LiveScore[] };
 
 const FRESH_MS = 60_000;
+/** How long a failed read stands before the NHL is asked again. */
+const FAILED_MS = 30_000;
 /**
  * One NHL read per date at a time, kept for a minute. This covers requests that reach
  * the same running copy of the function; other copies and regions make their own.
- * Failures and empty answers are shared while in flight but never kept.
+ * A failure or an empty answer is kept for 30 seconds here, so open pages can't each
+ * ask an NHL that is refusing; it is never sent as cacheable.
  */
-const reads = new Map<string, { startedAt: number; scores: Promise<Scores | null> }>();
+const reads = new Map<string, { startedAt: number; until: number; scores: Promise<Scores | null> }>();
 
 async function readScores(date: string, startedAt: number): Promise<Scores | null> {
   try {
@@ -27,15 +30,15 @@ async function readScores(date: string, startedAt: number): Promise<Scores | nul
 
 function sharedScores(date: string, now: number) {
   for (const [key, held] of reads) {
-    if (now - held.startedAt >= FRESH_MS || now < held.startedAt) reads.delete(key);
+    if (now >= held.until || now < held.startedAt) reads.delete(key);
   }
   let read = reads.get(date);
   if (!read) {
-    const started = { startedAt: now, scores: readScores(date, now) };
+    const started = { startedAt: now, until: now + FRESH_MS, scores: readScores(date, now) };
     read = started;
     reads.set(date, started);
     void started.scores.then((scores) => {
-      if (!scores?.games.length && reads.get(date) === started) reads.delete(date);
+      if (!scores?.games.length) started.until = Date.now() + FAILED_MS;
     });
   }
   return read;

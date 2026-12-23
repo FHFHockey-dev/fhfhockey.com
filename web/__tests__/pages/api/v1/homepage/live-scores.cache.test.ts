@@ -111,14 +111,44 @@ describe("live-scores under concurrent tabs", () => {
     expect(oldest).toBeLessThan(60_000);
   });
 
-  it("shares one failed call among simultaneous tabs but never keeps the failure", async () => {
+  it.each([
+    ["refuses", { ok: false, status: 429 }], ["fails", { ok: false, status: 503 }], ["sends an unreadable answer", { ok: true, json: async () => ({}) }],
+    ["sends an empty list", { ok: true, json: async () => ({ games: [] }) }],
+  ])("asks the NHL once in 30 s, not once per visitor, when it %s", async (_, reply) => {
+    Fetch.mockResolvedValue(reply);
+    const cdn = await world({ collapse: false });
+    for (let second = 0; second < 30; second += 1) {
+      at(second * 1000);
+      expect((await cdn.ask()).headers["Cache-Control"]).toBe("no-store");
+    }
+    expect([cdn.runs(), Fetch.mock.calls.length]).toEqual([30, 1]);
+    // Then it is asked again, and a good answer is served and cached as usual.
+    Fetch.mockResolvedValue({ ok: true, json: async () => ({ games: [row] }) });
+    at(30_000);
+    expect(await cdn.ask()).toMatchObject({ statusCode: 200, headers: { "Cache-Control": "public, max-age=0, s-maxage=60" } });
+    expect(Fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts the 30 s from when a slow read gave up, and one date's failure never blocks the other", async () => {
+    vi.resetModules();
+    const handler = (await import("../../../../../pages/api/v1/homepage/live-scores")).default;
+    const ask = async (date: string) => { const res: any = { setHeader() {}, status: (code: number) => { res.code = code; return res; }, json: () => res }; await handler({ method: "GET", query: { date } } as any, res); return res.code; };
+    Fetch.mockImplementationOnce(async () => { at(8_000); throw new Error("timeout"); });
+    expect(await ask(DATE)).toBe(502);
+    expect(await ask("2026-12-20")).toBe(200);
+    at(37_999);
+    expect(await ask(DATE)).toBe(502);
+    expect(Fetch).toHaveBeenCalledTimes(2);
+    at(38_000);
+    expect(await ask(DATE)).toBe(200);
+  });
+
+  it("shares one failed call among simultaneous tabs", async () => {
     Fetch.mockResolvedValue({ ok: false, status: 503 });
     const cdn = await world({ collapse: false });
     const answers = await Promise.all(Array.from({ length: 100 }, cdn.ask));
     expect(Fetch).toHaveBeenCalledTimes(1);
     for (const res of answers) expect([res.statusCode, res.headers["Cache-Control"]]).toEqual([502, "no-store"]);
-    await cdn.ask();
-    expect(Fetch).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the two allowed dates apart", async () => {
