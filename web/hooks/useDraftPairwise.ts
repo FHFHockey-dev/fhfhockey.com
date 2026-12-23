@@ -12,7 +12,7 @@ export type DraftPairwisePlayer = {
   organization: string | null;
   headshotUrl: string | null;
   lifecycleStatus: string;
-  evidence: { yahooAdp: number | null; previouslyUndrafted: boolean };
+  evidence: { yahooAdp: number | null };
 };
 
 export type DraftPairwiseQueue = {

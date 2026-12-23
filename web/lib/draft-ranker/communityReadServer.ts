@@ -24,7 +24,6 @@ type ResultRow = {
   model_rank: number;
   public_rank: number | null;
   market_rank: number | null;
-  prior_state: string;
   evidence_state: string;
   confidence_label: string;
   independent_users: number;
@@ -104,8 +103,8 @@ function publicRow(
     playerId: row.fhfh_player_id,
     communityRank: row.public_rank,
     estimatedRank: row.model_rank,
+    // Null is a pick we do not know. Stored prior_state says "previously_undrafted" for those, so it is not read.
     previousYahooAdp: row.market_rank,
-    previouslyUndrafted: row.prior_state === "previously_undrafted",
     evidenceState: row.evidence_state,
     confidenceLabel: row.confidence_label,
     independentUsers: row.independent_users,
@@ -169,7 +168,7 @@ export async function loadCommunityDraftRankings(args: {
   const from = (args.query.page - 1) * args.query.limit;
   const to = from + args.query.limit - 1;
   const select =
-    "fhfh_player_id,model_rank,public_rank,market_rank,prior_state,evidence_state,confidence_label,independent_users,comparison_count,distinct_opponents,cutoff_opponents_inside,cutoff_opponents_outside,stability_buffer_ranks,conservative_rank,admission_basis,previous_public_rank,rank_delta,last_evidence_at";
+    "fhfh_player_id,model_rank,public_rank,market_rank,evidence_state,confidence_label,independent_users,comparison_count,distinct_opponents,cutoff_opponents_inside,cutoff_opponents_outside,stability_buffer_ranks,conservative_rank,admission_basis,previous_public_rank,rank_delta,last_evidence_at";
   const [rankingResult, emergingResult] = await Promise.all([
     client
       .from("draft_ranker_community_player_results")

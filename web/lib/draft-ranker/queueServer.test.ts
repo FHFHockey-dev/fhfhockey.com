@@ -119,6 +119,20 @@ describe("Draft Ranker queue server", () => {
     expect(rpcMock).not.toHaveBeenCalled();
   });
 
+  it("sends a missing pick as unknown, never as undrafted", async () => {
+    baseQueues();
+    const board = entries();
+    board[249].seed_adp = null as never;
+    awaitedQueues.set("draft_ranking_entries", [{ data: board, error: null }]);
+    maybeQueues.set("draft_ranker_pair_prompts", [
+      { data: { ranking_id: rankingId, low_player_id: 20249, high_player_id: 20250, queue_mode: "quick_five", ranking_version: 4 }, error: null },
+    ]);
+    const { prompt } = await issueNextDraftPairPrompt("owner-1", {
+      rankingId, mode: "quick_five", expectedVersion: 4, operationId,
+    });
+    expect(prompt!.players.map((player) => player.evidence)).toEqual([{ yahooAdp: 249.2 }, { yahooAdp: null }]);
+  });
+
   it("rejects operation reuse with a different queue request", async () => {
     baseQueues();
     maybeQueues.set("draft_ranker_pair_prompts", [

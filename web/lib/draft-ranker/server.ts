@@ -982,10 +982,7 @@ function queuePlayerCard(
     organization: identity?.current_organization_name ?? null,
     headshotUrl: identity?.headshot_url ?? null,
     lifecycleStatus: player.lifecycleStatus,
-    evidence: {
-      yahooAdp: player.seedAdp,
-      previouslyUndrafted: player.seedAdp === null,
-    },
+    evidence: { yahooAdp: player.seedAdp },
   };
 }
 

@@ -7,7 +7,6 @@ export type CommunityRankingRow = {
   communityRank: number | null;
   estimatedRank: number;
   previousYahooAdp: number | null;
-  previouslyUndrafted: boolean;
   evidenceState: "market_seeded" | "building" | "emerging" | "established";
   confidenceLabel: string;
   independentUsers: number;
