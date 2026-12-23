@@ -590,3 +590,47 @@ it("reports settled comparisons once, and none while a protect edit keeps rebuil
   view.rerender(<Page />);
   expect(seen).toHaveBeenCalledTimes(1);
 });
+
+/** A category league with goalie swaps: `unknown` ones turn on a start chance nobody has given. */
+function goalieLeague(rows: Array<[id: string, delta: number, unknown: boolean]>) {
+  const workspace = defaultWorkspace(), category = { key: "SAVES_GOALIE", direction: "higher" as const };
+  const players: PlanningPlayer[] = rows.map(([id]) => ({ id, nhlId: null, name: id, teamAbbreviation: "CAR", eligiblePositions: ["G"], playerClass: "goalie", availability: "free_agent", ownership: null, canDrop: true, holdValue: null, reserveEligibility: [] }));
+  const rebuild = (): CandidateComparison[] => rows.map(([id, delta, unknown]) => ({ playerId: id, complete: true, plans: [{ objective: "agp", steps: [{ id, type: "add", playerId: id, at: "", effectiveAt: "", conditional: false, dependsOn: [] }], netAGP: 0.5, netPoints: null, dropped: [], displacedPlayerIds: [],
+    starts: { value: 0.5, skaterGames: 0, goalieStarts: 0.5, confirmedStarts: 0, unknownPlayerIds: unknown ? [id] : [], ...(unknown ? { range: [-0.5, 0.5] as [number, number] } : {}) },
+    categoryBreakdown: [{ ...category, ratio: false, multiplier: 1, before: 9, after: 9 + delta, delta, gain: null, sacrifice: null, components: null, opponent: null, coverage: "known", reason: null }] }] }));
+  const snapshot = { id: "s", context: workspace.context, rules: { ...workspace.rules, scoring: { mode: "categories", weights: {}, categories: [category] } }, games: [], players, roster: [], lockedAssignments: [], forecasts: [], realized: {}, opponent: null, evidence: {} } as PlanningSnapshot;
+  return { category, rebuild, props: { players, rosterIds: new Set<string>(), snapshot, intent: workspace.intent, fits: [], manual: true, select: vi.fn(), add: vi.fn(), markAvailable: vi.fn(), categoryFocus: category } };
+}
+it("ranks sure category gains first, never an uncertain one, and says Hold is still best when that's all there is (TJ #434)", () => {
+  const cards = () => screen.getAllByRole("article").map(card => [card.getAttribute("data-rso-candidate-id"), card.getAttribute("data-ranked")]);
+  const hold = () => screen.queryByText("Hold is still the best choice for SV. Some goalies' chances of starting aren't known yet, so no swap we compared is a sure gain.");
+  const mixed = goalieLeague([["worse", -5, false], ["maybe", 60, true], ["sure", 10, false]]);
+  fixture.candidates = mixed.rebuild();
+  render(<CandidateBrowser {...mixed.props} />);
+  expect(cards()).toEqual([["sure", "true"], ["maybe", "false"], ["worse", "false"]]);
+  expect(hold()).toBeNull();
+  cleanup();
+  const unsure = goalieLeague([["worse", -5, false], ["maybe", 60, true]]);
+  fixture.candidates = unsure.rebuild();
+  render(<CandidateBrowser {...unsure.props} />);
+  expect(cards().every(([, ranked]) => ranked === "false")).toBe(true);
+  expect(hold()).toBeTruthy();
+  expect(screen.queryByText(/^No swap we compared improves/)).toBeNull();
+});
+it("doesn't re-render the page forever with unknown goalie chances, while a protect edit rebuilds the comparisons (TJ #344)", () => {
+  const seen = vi.fn(), { rebuild, props } = goalieLeague([["maybe", 60, true], ["sure", 10, false]]);
+  fixture.candidates = rebuild();
+  let renders = 0;
+  const Page = () => { renders++; const [, setCompared] = useState<CandidateComparison[]>([]), report = useCallback((rows: CandidateComparison[]) => { if (seen.mock.calls.length < 20) { seen(rows); setCompared(rows); } }, []);
+    return <CandidateBrowser {...props} onCompared={report} />; };
+  const view = render(<Page />);
+  expect(seen).toHaveBeenCalledTimes(1);
+  fixture.retained = true;
+  view.rerender(<Page />); view.rerender(<Page />);
+  expect(seen).toHaveBeenCalledTimes(1);
+  // The new comparisons settle: one more report, then quiet.
+  fixture.retained = false; fixture.candidates = rebuild();
+  view.rerender(<Page />);
+  expect(seen).toHaveBeenCalledTimes(2);
+  expect(renders).toBeLessThan(10);
+});

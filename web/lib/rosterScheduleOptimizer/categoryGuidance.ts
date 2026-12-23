@@ -2,13 +2,14 @@ import { compareCandidatePlans, type CandidateComparison, type CandidatePlan } f
 import { forecastAllows } from "./planning";
 import type { GameForecast, PlanEvaluation, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
 import { providerListsOut } from "./retention";
+import { startChance, startCounts } from "./startCounts";
 
 /** Category guidance (TJ #344). It reads the planner's own category values and projections: no weights, no blended score
  * and no chance to win. "Close" is one whole event or one of the manager's own projected starts, never a chosen percentage. */
 export type CategoryState = "chase" | "defend" | "concede" | "close" | "unknown";
 export type CategoryReason =
   | "opponent_missing" | "opponent_remaining_missing" | "opponent_part_missing" | "opponent_undefined"
-  | "own_projection_missing" | "own_banked_missing" | "own_undefined" | "goalie_minimum" | "hold_unusable"
+  | "own_projection_missing" | "own_banked_missing" | "own_undefined" | "goalie_chance_unknown" | "goalie_minimum" | "hold_unusable"
   | "tied" | "one_event" | "one_start" | "ahead" | "plan_catches_up" | "best_case_short" | "behind_unproven"
   | "final" | "already_settled";
 export type CategoryGuide = {
@@ -24,25 +25,30 @@ export type CategoryGuide = {
   lead: number | null;
   /** Checked legal swaps with a known total in this category, and how many catch up (when behind) or lose the lead (when ahead). */
   checked: number; changing: number;
-  /** A rostered player whose missing projection leaves the total unknown. */
+  /** A rostered player whose missing projection, or a goalie whose unknown start chance, leaves the total unknown. */
   missingPlayerId: string | null;
   /** For "one_start": whose start, added or removed, would change who leads. */
   swingPlayerId: string | null;
 };
 export type CategoryRank = { playerId: string; plan: CandidatePlan; delta: number | null };
+type CategoryKeys = Pick<ScoringCategory, "key" | "numerator" | "denominator">;
 
 type Parts = { n: number; d: number };
 const EPSILON = 1e-9;
 const finite = (value: number | null | undefined): value is number => typeof value === "number" && Number.isFinite(value);
 const sign = (category: Pick<ScoringCategory, "direction">) => category.direction === "higher" ? 1 : -1;
-const numeratorOf = (category: ScoringCategory) => category.numerator ?? category.key;
-const keysOf = (category: ScoringCategory) => [numeratorOf(category), ...(category.denominator ? [category.denominator] : [])];
+const numeratorOf = (category: CategoryKeys) => category.numerator ?? category.key;
+const keysOf = (category: CategoryKeys) => [numeratorOf(category), ...(category.denominator ? [category.denominator] : [])];
 const valueOf = (category: ScoringCategory, { n, d }: Parts) => category.denominator
   ? d > 0 ? n / d * (category.multiplier ?? 1) : null : n * (category.multiplier ?? 1);
 /** Plus/minus can fall; every other counted stat only rises. */
 const onlyRises = (category: ScoringCategory) => !category.denominator && !/PLUS_?MINUS|^\+\/-$/i.test(numeratorOf(category));
-const goalieCategory = (category: ScoringCategory) => keysOf(category).some(key =>
-  /GOALIE/.test(key) || ["SAVES", "GOALSAGAINST", "SHOTSAGAINST", "WINS", "SHUTOUTS", "GAA", "SV%", "SAVE_PERCENTAGE", "GAMES_STARTED"].includes(key));
+const goalieCategory = (category: CategoryKeys) => keysOf(category).some(key =>
+  /GOALIE/.test(key) || ["SAVES", "GOALSAGAINST", "SHOTSAGAINST", "WINS", "SHUTOUTS", "GAA", "GOALS_AGAINST_AVERAGE", "SV%", "SAVE_PERCENTAGE", "GAMES_STARTED"].includes(key));
+
+/** Whether a swap's change in this category turns on a goalie start chance nobody has given. It is then never a proven gain,
+ * loss or catch-up (TJ #434). A goalie the swap leaves alone cancels, and skater categories don't depend on one. */
+export const categoryUncertain = (plan: Pick<CandidatePlan, "starts">, category: CategoryKeys) => goalieCategory(category) && Boolean(plan.starts?.unknownPlayerIds.length || plan.starts?.range);
 
 function forecastParts(category: ScoringCategory, forecast: GameForecast | null): Parts | null {
   if (!forecast || forecast.conditioning !== "unconditional") return null;
@@ -59,7 +65,7 @@ function banked(category: ScoringCategory, stats: StatLine | undefined): number 
 }
 
 type Pool = { rosterGames: Array<{ playerId: string; forecast: GameForecast | null; goalie: boolean }>;
-  available: Map<string, GameForecast[]>; adds: number };
+  available: Map<string, { goalie: boolean; forecasts: GameForecast[] }>; adds: number };
 /** Every remaining game on the roster and every unowned player's, with slots, locks and timing ignored on purpose:
  * a best case that is too generous can prove a category lost, never the reverse. The page's display snapshot is already
  * admitted by the current read; approving it again outside that read would deny every projection. */
@@ -77,7 +83,7 @@ function remainingPool(snapshot: PlanningSnapshot): Pool {
       if (game.teamAbbreviation !== player.teamAbbreviation) continue;
       const forecast = forecasts.get(`${player.id}:${game.id}`) ?? null;
       if (owned.has(player.id)) rosterGames.push({ playerId: player.id, forecast, goalie: player.playerClass === "goalie" });
-      else if (forecast) available.set(player.id, [...available.get(player.id) ?? [], forecast]);
+      else if (forecast) available.set(player.id, { goalie: player.playerClass === "goalie", forecasts: [...available.get(player.id)?.forecasts ?? [], forecast] });
     }
   }
   // Unknown or unlimited adds stay unbounded, so they can only make "concede" harder to reach.
@@ -86,7 +92,8 @@ function remainingPool(snapshot: PlanningSnapshot): Pool {
     ? periods.reduce((sum, row) => sum + Math.max(0, Math.floor(row.remaining! / cost)), 0) : Infinity;
   return { rosterGames, available, adds };
 }
-/** Whether any choice of remaining starts could reach `target`. Null when a rostered player's projection is missing. */
+/** Whether any choice of remaining starts could reach `target`. Null when a rostered player's projection is missing, or a useful
+ * goalie's start chance is: he could start more than his projection counts. */
 function bestCaseReaches(category: ScoringCategory, base: Parts, target: number, pool: Pool): boolean | null {
   const direction = sign(category), multiplier = category.multiplier ?? 1;
   // Reaching a ratio is linear in its parts: sum(n * multiplier - target * d) crosses zero.
@@ -96,10 +103,14 @@ function bestCaseReaches(category: ScoringCategory, base: Parts, target: number,
   for (const { forecast, goalie } of pool.rosterGames) {
     if (goalie !== goalies) continue;
     const parts = forecastParts(category, forecast);
-    if (!parts) return null;
+    if (!parts || goalie && startChance(forecast) === null) return null;
     score += Math.max(0, worth(parts));
   }
-  const pickups = [...pool.available.values()].map(rows => rows.reduce((sum, forecast) => {
+  if (goalies && pool.adds > 0 && [...pool.available.values()].some(row => row.goalie && row.forecasts.some(forecast => {
+    const parts = startChance(forecast) === null ? forecastParts(category, forecast) : undefined;
+    return parts === null || parts !== undefined && worth(parts) >= 0;
+  }))) return null;
+  const pickups = [...pool.available.values()].map(row => row.forecasts.reduce((sum, forecast) => {
     const parts = forecastParts(category, forecast);
     return sum + (parts ? Math.max(0, worth(parts)) : 0);
   }, 0)).sort((a, b) => b - a);
@@ -123,6 +134,7 @@ export function categoryGuidance(snapshot: PlanningSnapshot, hold: PlanEvaluatio
     const forecast = hold.forecastInputs?.find(item => item.playerId === row.playerId && item.gameId === row.gameId);
     return forecast ? [{ playerId: row.playerId, forecast, goalie: players.get(row.playerId)?.playerClass === "goalie" }] : [];
   });
+  const unknownGoalie = startCounts(hold).unknown.map(key => key.slice(0, key.lastIndexOf(":")))[0] ?? null;
   const forfeits = hold.goalie.risk && snapshot.rules.goalieMinimum.penalty === "lose_goalie_categories";
   return snapshot.rules.scoring.categories.map(category => {
     const direction = sign(category), keys = keysOf(category), result = hold.categoryResults.find(row => row.key === category.key);
@@ -132,10 +144,11 @@ export function categoryGuidance(snapshot: PlanningSnapshot, hold: PlanEvaluatio
       return finite(past) && finite(rest) ? past + rest : null;
     };
     const target = opponent?.remaining ? result?.opponent ?? null : null;
+    const uncertain = goalieCategory(category) && unknownGoalie !== null;
     const guide = (state: CategoryState, reason: CategoryReason, extra: Partial<CategoryGuide> = {}): CategoryGuide => ({
       key: category.key, direction: category.direction, ratio: !!category.denominator, multiplier: category.multiplier ?? 1,
-      state, reason, decided: null, own, opponent: target, ownBanked: banked(category, snapshot.realized), opponentBanked: banked(category, opponent?.realized),
-      lead: finite(own) && finite(target) ? (own - target) * direction : null, checked: 0, changing: 0, missingPlayerId: null, swingPlayerId: null, ...extra });
+      state, reason, decided: null, own: uncertain ? null : own, opponent: target, ownBanked: banked(category, snapshot.realized), opponentBanked: banked(category, opponent?.realized),
+      lead: !uncertain && finite(own) && finite(target) ? (own - target) * direction : null, checked: 0, changing: 0, missingPlayerId: null, swingPlayerId: null, ...extra });
     if (!hold.legal) return guide("unknown", "hold_unusable");
     // A stat the opponent has banked but the manager's side doesn't list, or lists as null, is missing, not zero.
     const bankMissing = keys.some(key => snapshot.realized[key] === null)
@@ -153,6 +166,8 @@ export function categoryGuidance(snapshot: PlanningSnapshot, hold: PlanEvaluatio
     // The start and event checks re-add the lineup; if they don't reproduce the planner's own total, claim nothing.
     if (Math.abs((valueOf(category, total) ?? Infinity) - own) > 1e-6) return guide("unknown", "hold_unusable");
     if (forfeits && goalieCategory(category)) return guide("unknown", "goalie_minimum");
+    const startUnknown = () => guide("unknown", "goalie_chance_unknown", { missingPlayerId: unknownGoalie });
+    if (uncertain && !(opponent?.remaining && finite(target))) return startUnknown();
     if (!opponent) return guide("unknown", "opponent_missing");
     if (!opponent.remaining) return guide("unknown", "opponent_remaining_missing");
     if (!finite(target)) return guide("unknown", category.denominator && theirs(category.denominator) === 0 ? "opponent_undefined" : "opponent_part_missing");
@@ -169,7 +184,8 @@ export function categoryGuidance(snapshot: PlanningSnapshot, hold: PlanEvaluatio
         return guide(settled[decided], "already_settled", { decided });
       }
     }
-    const after = checkedPlans.flatMap(plan => { const value = breakdownRow(plan, category.key)?.after; return finite(value) ? [gap(value)] : []; });
+    if (uncertain) return startUnknown();
+    const after = checkedPlans.filter(plan => !categoryUncertain(plan, category)).flatMap(plan => { const value = breakdownRow(plan, category.key)?.after; return finite(value) ? [gap(value)] : []; });
     const checked = after.length;
     if (outcome === "tied") return guide("close", "tied", { checked });
     const changes = (parts: Parts) => { const value = valueOf(category, parts); return value !== null && (outcome === "won" ? gap(value) <= EPSILON : gap(value) >= -EPSILON); };
@@ -185,17 +201,21 @@ export function categoryGuidance(snapshot: PlanningSnapshot, hold: PlanEvaluatio
 }
 
 /** Specialist ranking: each player's best checked plan by its change in one category against no moves. A tie goes to more
- * added starts, then the existing order. Known improvements rank; the rest are listed separately, unknown never as zero. */
-export function rankForCategory(comparisons: CandidateComparison[], category: Pick<ScoringCategory, "key" | "direction">) {
+ * added starts, then the existing order. Sure improvements rank; the rest are listed separately: a change that turns on an
+ * unknown goalie start chance is uncertain, whatever its size, and unknown is never zero. */
+export function rankForCategory(comparisons: CandidateComparison[], category: CategoryKeys & Pick<ScoringCategory, "direction">) {
   const direction = sign(category);
   const change = (plan: CandidatePlan) => breakdownRow(plan, category.key)?.delta ?? null;
-  const order = (a: CategoryRank, b: CategoryRank) => Number(b.delta !== null) - Number(a.delta !== null)
+  const improves = (row: CategoryRank) => row.delta !== null && row.delta * direction > EPSILON;
+  // A sure gain, then an uncertain one, then a known no gain, then an uncertain loss, then unknown.
+  const standing = (row: CategoryRank) => row.delta === null ? 4 : categoryUncertain(row.plan, category) ? improves(row) ? 1 : 3 : improves(row) ? 0 : 2;
+  const order = (a: CategoryRank, b: CategoryRank) => standing(a) - standing(b)
     || (a.delta !== null && b.delta !== null && Math.abs(a.delta - b.delta) > EPSILON ? (b.delta - a.delta) * direction : 0)
     || compareCandidatePlans(a.plan, b.plan, "schedule");
   const rows = comparisons.flatMap(comparison => plansOf(comparison)
     .map(plan => ({ playerId: comparison.playerId, plan, delta: change(plan) })).sort(order).slice(0, 1)).sort(order);
-  const improves = (row: CategoryRank) => row.delta !== null && row.delta * direction > EPSILON;
-  return { ranked: rows.filter(improves), noGain: rows.filter(row => row.delta !== null && !improves(row)), unknown: rows.filter(row => row.delta === null) };
+  const [ranked, uncertain, noGain, unknown] = [[0], [1, 3], [2], [4]].map(at => rows.filter(row => at.includes(standing(row))));
+  return { ranked, uncertain, noGain, unknown };
 }
 
 /** Players to compare first for a category. The planner's own shortlist for category leagues goes by games alone, which can
@@ -206,7 +226,7 @@ export function categoryShortlist(snapshot: PlanningSnapshot, hold: PlanEvaluati
   if (!category || category.denominator && !finite(own)) return [];
   const usable = new Set(snapshot.players.filter(player => player.eligibilityVerified === true && !providerListsOut(player)
     && ["free_agent", "manager_available", "waivers"].includes(player.availability)).map(player => player.id));
-  return [...remainingPool(snapshot).available].filter(([id]) => usable.has(id)).map(([id, rows]) => ({ id, worth: rows.reduce((sum, forecast) => {
+  return [...remainingPool(snapshot).available].filter(([id]) => usable.has(id)).map(([id, row]) => ({ id, worth: row.forecasts.reduce((sum, forecast) => {
     const parts = forecastParts(category, forecast);
     return sum + (parts ? sign(category) * (parts.n * (category.multiplier ?? 1) - (category.denominator ? own! * parts.d : 0)) : 0);
   }, 0) })).filter(row => row.worth > EPSILON).sort((a, b) => b.worth - a.worth || a.id.localeCompare(b.id)).slice(0, limit).map(row => row.id);

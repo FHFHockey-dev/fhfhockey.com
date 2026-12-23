@@ -17,6 +17,7 @@ it.each<[string, Partial<Guide>, string, RegExp]>([
   ["a chase", { state: "chase", reason: "plan_catches_up", lead: -9, checked: 64, changing: 6 }, "Chase", /Behind by 9\. 6 of 64 swaps checked catch up\./],
   ["a concession", { state: "concede", reason: "best_case_short", lead: -90 }, "Concede", /generous best case.*falls short/],
   ["unproven", { state: "unknown", reason: "behind_unproven", lead: -30, checked: 5 }, "Not clear", /None of the 5 swaps checked catches up, but others might\./],
+  ["an unknown start chance", { key: "SAVES_GOALIE", state: "unknown", reason: "goalie_chance_unknown", own: null, lead: null, missingPlayerId: "k" }, "Not clear", /Keeper's chance of starting isn't known, so your total isn't either\./],
   ["a decided category", { state: "defend", reason: "already_settled", decided: "won" }, "Won", /already past their total/],
 ])("says %s", (_, over, state, text) => {
   show([guide(over)]);

@@ -392,6 +392,28 @@ describe("a swap ranked for the manager's category (TJ #344)", () => {
     render_({ netAGP: -1, categoryBreakdown: shots, uncountedPlayerIds: ["drop"] });
     expect(screen.getByText("+14 for SOG. Costs you 1 start (partial)")).toBeTruthy();
   });
+  const saves = [change("SAVES_GOALIE", 30)], SAVES = { key: "SAVES_GOALIE", direction: "higher" as const };
+  const starts = (over: object) => ({ value: 0.6, skaterGames: 0, goalieStarts: 0.6, confirmedStarts: 0, unknownPlayerIds: [] as string[], ...over });
+  it("counts goalie starts by chance in what a category swap costs or adds (TJ #342)", () => {
+    render_({ netAGP: 0.6, starts: starts({}), categoryBreakdown: saves }, SAVES);
+    expect(screen.getByText("+30 for SV. Starts: +0.6 projected goalie starts")).toBeTruthy();
+    render_({ netAGP: -0.4, starts: starts({ value: -0.4, skaterGames: -1 }), categoryBreakdown: saves }, SAVES);
+    expect(screen.getByText("+30 for SV. Starts: -1 active game, +0.6 projected goalie starts")).toBeTruthy();
+  });
+  it("calls a goalie-category gain uncertain while a start chance is unknown: not a gain, still the manager's to choose (TJ #434)", () => {
+    const uncertain = { netAGP: 0.6, starts: starts({ unknownPlayerIds: ["g"], range: [-0.4, 0.6] }) };
+    const button = render_({ ...uncertain, categoryBreakdown: saves }, SAVES);
+    expect(button.disabled).toBe(false);
+    expect(screen.getByRole("article").getAttribute("data-gain")).toBe("false");
+    expect(screen.getByText(/^Uncertain: \+30 for SV, but a goalie's start chance isn't known, so holding could be better/)).toBeTruthy();
+    // A projected loss is uncertain too, but nothing the manager would choose for this category.
+    expect(render_({ ...uncertain, categoryBreakdown: [change("SAVES_GOALIE", -27)] }, SAVES).disabled).toBe(true);
+    expect(screen.getByText(/^Uncertain: -27 for SV, but a goalie's start chance isn't known\./)).toBeTruthy();
+    // A skater category doesn't turn on the goalie, but the starts it costs still do.
+    render_({ ...uncertain, categoryBreakdown: shots });
+    expect(screen.getByRole("article").getAttribute("data-gain")).toBe("true");
+    expect(screen.getByText("+14 for SOG. Starts: +0.6 projected goalie starts, a goalie start chance not known")).toBeTruthy();
+  });
   it("keeps today's rule when no category is chosen", () => {
     const button = render_({ netAGP: -1, categoryBreakdown: shots }, null);
     expect([button.disabled, button.textContent]).toEqual([true, "Use this swap"]);

@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { ownershipBrokeTie, type CandidateComparison, type CandidateDiagnostic, type CandidatePlan } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
+import { categoryUncertain } from "lib/rosterScheduleOptimizer/categoryGuidance";
 import { categoryFormatter, categoryLabel } from "lib/rosterScheduleOptimizer/categoryFormat";
 import { OWNERSHIP_TIE_NOTE, injuryDisplay, notCountedText, ownershipLabel, retentionCaution, retentionCautionText } from "lib/rosterScheduleOptimizer/retention";
 import type { GameForecastPoints, InjuredOutWeek, PlayerRangeProjection } from "lib/rosterScheduleOptimizer/planning";
@@ -98,7 +99,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   /** The suggested week plan's moves: a card says when that plan does or doesn't use the player. */
   weekPlan?: PlanStep[];
   /** The category this list is ranked for (TJ #344): the card leads with its change and says what it costs. */
-  focus?: Pick<ScoringCategory, "key" | "direction"> | null;
+  focus?: Pick<ScoringCategory, "key" | "direction" | "numerator" | "denominator"> | null;
   /** Player pool used to describe dropped players; falls back to the snapshot. */
   players?: PlanningPlayer[];
   /** His week when the provider lists him Out: shown greyed, never counted. */
@@ -134,18 +135,20 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   const focusRow = focus ? plan?.categoryBreakdown?.find(row => row.key === focus.key && row.coverage === "known") : undefined;
   const focusLabel = focus && categoryLabel(focus.key);
   // The manager chose this category: a known improvement in it may be used, even with fewer starts or no opponent total.
-  const focusGain = !!focus && focusRow?.delta != null && focusRow.delta * (focus.direction === "higher" ? 1 : -1) > 1e-9;
+  // While a goalie's start chance is unknown it isn't a sure gain, but the manager can still choose it (TJ #434).
+  const focusUncertain = !!plan && !!focus && focusRow?.delta != null && categoryUncertain(plan, focus);
+  const focusBetter = !!focus && focusRow?.delta != null && focusRow.delta * (focus.direction === "higher" ? 1 : -1) > 1e-9, focusGain = focusBetter && !focusUncertain;
   const focusReason = !plan || !focus ? null : focusRow?.delta == null ? `Change for ${focusLabel} isn't known yet`
-    : `${focusGain ? "" : "No gain: "}${categoryFormatter(focusRow, short).delta(focusRow.delta)} for ${focusLabel}${plan.netAGP === null ? "; change in starts unknown"
-      : plan.netAGP < 0 ? `. Costs you ${number1(-plan.netAGP)} start${plan.netAGP === -1 ? "" : "s"}` : plan.netAGP > 0 ? `, and adds ${number1(plan.netAGP)} start${plan.netAGP === 1 ? "" : "s"}` : ", same number of starts"}${plan.uncountedPlayerIds?.length && plan.netAGP !== null ? " (partial)" : ""}`;
+    : `${focusUncertain ? "Uncertain: " : focusGain ? "" : "No gain: "}${categoryFormatter(focusRow, short).delta(focusRow.delta)} for ${focusLabel}${focusUncertain ? `, but ${focusBetter ? UNKNOWN_START : "a goalie's start chance isn't known"}` : ""}${plan.netAGP === null ? "; change in starts unknown"
+      : plan.starts ? `. Starts: ${startsParts(plan.starts) || "no change"}` : plan.netAGP < 0 ? `. Costs you ${number1(-plan.netAGP)} start${plan.netAGP === -1 ? "" : "s"}` : plan.netAGP > 0 ? `, and adds ${number1(plan.netAGP)} start${plan.netAGP === 1 ? "" : "s"}` : ", same number of starts"}${plan.uncountedPlayerIds?.length && plan.netAGP !== null ? " (partial)" : ""}`;
   const inWeekPlan = plan && weekPlan?.length ? weekPlan.some(step => step.type === "add" && step.playerId === player.id) : null;
   const effective = plan && injuryDisplay(player) !== "out" ? effectiveText(plan, player, snapshot) : null;
   // An Out player's swap is never the recommendation, in points or categories (TJ, 2026-11-16).
-  const selectionAvailable = plan && injuryDisplay(player) !== "out" && plan.netAGP !== null && (categories ? focus ? focusGain : categoryChoice
+  const selectionAvailable = plan && injuryDisplay(player) !== "out" && plan.netAGP !== null && (categories ? focus ? focusBetter : categoryChoice
     : (gain || sameStarts) && (plan.dropped.length === 0 || plan.netPoints !== null || judged === "games") || unknownAdd || uncertainStart) && plan.budgetVerified !== false;
   // F-24: ranked under an unknown add allowance; the swap is shown but can't be used until the league's adds are set.
   const allowanceReasonId = canSelectPlan && plan?.budgetVerified === false ? `rso-allowance-${player.id}` : undefined;
-  const lossReasonId = (focus ? !!plan && !focusGain : verdict === "worse") && injury !== "out" ? `rso-no-gain-${player.id}` : undefined;
+  const lossReasonId = (focus ? !!plan && !focusBetter : verdict === "worse") && injury !== "out" ? `rso-no-gain-${player.id}` : undefined;
   const [showAllDays, setShowAllDays] = useState(false);
   const start = snapshot?.context?.startDate, end = snapshot?.context?.endDate;
   const dates = useMemo(() => start && end ? datesBetween(start, end) : [], [start, end]);
@@ -219,7 +222,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
         </div>}
         {plan && <div className={styles.metrics} aria-label="Net plan comparison">
           {!categories && number("Net Pts", plan.netPoints, pointsPartial || Boolean(plan.partialPlayerIds?.length))}
-          {focus && <span data-metric="category" data-shown data-lead><strong data-unknown={focusRow?.delta == null || undefined} data-sign={focusRow?.delta == null ? undefined : focusGain ? "positive" : focusRow.delta === 0 ? "zero" : "negative"}>
+          {focus && <span data-metric="category" data-shown data-lead><strong data-unknown={focusRow?.delta == null || undefined} data-sign={focusRow?.delta == null ? undefined : focusGain ? "positive" : focusUncertain || focusRow.delta === 0 ? "zero" : "negative"}>
             {focusRow?.delta == null ? "unknown" : categoryFormatter(focusRow, short).delta(focusRow.delta)}</strong><small>{focusLabel}</small></span>}
           {(!plan.starts || plan.starts.skaterGames !== 0) && number("Net AGP", plan.starts ? plan.starts.skaterGames : plan.netAGP, Boolean(plan.uncountedPlayerIds?.length))}
           {plan.starts && <span data-metric="goalie-starts" data-shown data-lead={shown === "games" || undefined}>

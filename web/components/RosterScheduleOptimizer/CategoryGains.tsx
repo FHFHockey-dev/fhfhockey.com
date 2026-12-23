@@ -106,6 +106,7 @@ function reasonFor(guide: Guide, nameOf: (id: string) => string): string {
     case "best_case_short": return `Behind by ${gap}. Even a generous best case, every useful start plus your best adds, falls short.`;
     case "behind_unproven": return `Behind by ${gap}. ${guide.checked ? `None of the ${swaps} catches up, but others might.` : "No swaps checked yet."}`;
     case "goalie_minimum": return "You may miss your goalie minimum, which loses the goalie categories.";
+    case "goalie_chance_unknown": return `${nameOf(guide.missingPlayerId!)}'s chance of starting isn't known, so your total isn't either.`;
     case "own_projection_missing": return guide.missingPlayerId ? `${nameOf(guide.missingPlayerId)} has no projection for this.` : "Some of your projections are missing.";
     case "own_banked_missing": return "Your total so far is missing. Add it under Matchup totals.";
     case "own_undefined": return `You have no ${guide.key.startsWith("GOALS_AGAINST") ? "goalie minutes" : "shots"} yet, so there's no ratio.`;

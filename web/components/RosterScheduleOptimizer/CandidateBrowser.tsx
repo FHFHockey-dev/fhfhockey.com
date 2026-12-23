@@ -30,7 +30,9 @@ type Candidate = { player: PlanningPlayer; activeGames: number | null; points: n
   /** His best swap loses to holding on the lineup goal: listed for reference after every other plan, never ranked (TJ #308). */
   losing?: boolean;
   /** Place among swaps that improve the chosen category; null when his best one doesn't, or its change is unknown (TJ #344). */
-  focusRank?: number | null };
+  focusRank?: number | null;
+  /** Its change in that category turns on an unknown goalie start chance: listed, never ranked as a gain. */
+  focusUncertain?: boolean };
 type Props = {
   /** Category leagues (TJ #344): the category the manager is working on, who to compare first for it, and what was compared. */
   categoryFocus?: Pick<ScoringCategory, "key" | "direction"> | null;
@@ -200,7 +202,8 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const candidates = useMemo(() => {
     const diagnostics = new Map(metrics?.diagnostics?.map(row => [row.playerId, row]));
     const focused = focus ? rankForCategory(metrics?.candidates ?? [], focus) : null;
-    const focusPlans = new Map(focused && [...focused.ranked, ...focused.noGain, ...focused.unknown].map(row => [row.playerId, row]));
+    const focusPlans = new Map(focused && [...focused.ranked, ...focused.uncertain, ...focused.noGain, ...focused.unknown].map(row => [row.playerId, row]));
+    const focusUnsure = new Set(focused?.uncertain.map(row => row.playerId));
     const focusOrder = new Map(focused?.ranked.map((row, index) => [row.playerId, index]));
     return [...new Map(players.map(player => [player.id, player])).values()]
       .filter(player => !rosterIds.has(player.id) && player.availability !== "rostered")
@@ -211,7 +214,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
         const comparison = metrics?.candidates?.find(row => row.playerId === player.id);
         const plan = focused ? focusPlans.get(player.id)?.plan : comparison ? candidatePlanForSort(comparison.plans, categories ? "schedule" : sort, goal) : undefined;
         const alternative = comparison && plan && !focused ? candidateAlternativeForSort(comparison, categories ? "schedule" : sort, goal) : undefined;
-        const losing = focused ? focusPlans.get(player.id)?.delta != null && !focusOrder.has(player.id) : !!plan && againstHold(goal, plan.starts ?? plan.netAGP, categories ? null : plan.netPoints, !plan.pointsIncomplete) === "worse";
+        const losing = focused ? focusPlans.get(player.id)?.delta != null && !focusOrder.has(player.id) && !focusUnsure.has(player.id) : !!plan && againstHold(goal, plan.starts ?? plan.netAGP, categories ? null : plan.netPoints, !plan.pointsIncomplete) === "worse";
         const teamKnown = Number.isSafeInteger(player.nhlTeamId) && player.nhlTeamId! > 0
           && (calendar?.teams.some(team => team.id === player.nhlTeamId)
             || calendar?.games.some(game => game.homeTeam.id === player.nhlTeamId || game.awayTeam.id === player.nhlTeamId));
@@ -220,7 +223,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
         const statesKnown = teamGames.every(game => typeof game.gameState === "string" && game.gameState.trim().length > 0);
         const upcomingGames = calendar?.complete && clocksKnown && statesKnown && teamKnown && Number.isFinite(discoveryAsOf)
           ? teamGames.filter(game => Date.parse(game.startTimeUTC ?? "") > discoveryAsOf && !["LIVE", "CRIT", "OFF", "FINAL", "CNCL", "POST"].includes(game.gameState ?? "")).length : null;
-        return { player, projection: projections?.get(player.id), eligibilityKnown, availabilityKnown, comparison, plan, alternative, diagnostic: diagnostics.get(player.id), upcomingGames, activeGames: plan?.netAGP ?? null, points: plan?.netPoints ?? null, activePoints: plan?.netPoints ?? null, losing, ...(focused ? { focusRank: focusOrder.get(player.id) ?? null } : {}) };
+        return { player, projection: projections?.get(player.id), eligibilityKnown, availabilityKnown, comparison, plan, alternative, diagnostic: diagnostics.get(player.id), upcomingGames, activeGames: plan?.netAGP ?? null, points: plan?.netPoints ?? null, activePoints: plan?.netPoints ?? null, losing, ...(focused ? { focusUncertain: focusUnsure.has(player.id), focusRank: focusOrder.get(player.id) ?? null } : {}) };
       });
   }, [players, rosterIds, projections, metrics, sort, goal, categories, focus, calendar, discoveryAsOf]);
   const teams = [...new Set(candidates.map(row => row.player.teamAbbreviation).filter((value): value is string => Boolean(value)))].sort();
@@ -242,6 +245,9 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const verdicts = candidates.filter(item => !providerListsOut(item.player)).flatMap(({ comparison }) => (comparison?.plans ?? []).filter(plan => goal !== "points" || plan.objective === "outcome")
     .map(plan => ({ plan, verdict: againstHold(goal, plan.starts ?? plan.netAGP, categories ? null : plan.netPoints, !plan.pointsIncomplete) })));
   const holdUntilKnown = !focus && !weekPlan?.length && verdicts.some(({ plan, verdict }) => verdict === "unknown" && plan.starts?.range && plan.starts.range[0] <= 1e-9) && !verdicts.some(({ verdict }) => verdict === "better");
+  // The same for the manager's category, judged on every compared swap, filtered out of view or not.
+  const playable = candidates.filter(item => !providerListsOut(item.player));
+  const focusHold = !!focus && playable.some(item => item.focusUncertain) && !playable.some(item => item.focusRank != null);
   const inputsToVerify = filtered.filter(row => !knownInputs(row)).length;
   // Plain-language reasons, shown once in the collapsed panel footer.
   const unrankedReasons: string[] = [];
@@ -301,6 +307,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
     const ranked = new Set([...forecasted, ...schedule]);
     const unranked = rows.filter(item => !ranked.has(item))
       .sort((a, b) => Number(providerListsOut(a.player)) - Number(providerListsOut(b.player))
+        || Number(b.focusUncertain ?? false) - Number(a.focusUncertain ?? false)
         || Number(b.losing ?? false) - Number(a.losing ?? false) || (a.losing && b.losing ? boosted(b) - boosted(a) || compareCandidateFits(a, b, pointsFirst ? "points" : "schedule") : poolOrder(a, b)));
     const visibleForecasted = forecasted.slice(0, limit);
     const visibleSchedule = schedule.slice(0, limit - visibleForecasted.length);
@@ -355,7 +362,8 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
     <div className={styles.candidateStatus}>
       {addCutoff && <p className={styles.limitation} role="note">{addCutoff.text}</p>}
       {expired && !planningExpired && <p id="rso-candidate-evidence-expired" className={`${styles.limitation} ${styles.expiredBanner}`} role="status">Out of date. Reload the page before using a swap.</p>}
-      {focus && <p className={styles.limitation}>{!loading && compared.length > 0 && !filtered.some(row => row.focusRank != null) ? `No swap we compared improves ${focusLabel}.`
+      {focus && <p className={styles.limitation}>{!loading && focusHold ? `Hold is still the best choice for ${focusLabel}. Some goalies' chances of starting aren't known yet, so no swap we compared is a sure gain.`
+        : !loading && compared.length > 0 && !filtered.some(row => row.focusRank != null) ? `No swap we compared improves ${focusLabel}.`
         : `Ranked for ${focusLabel} only, compared with making no moves. A swap can cost you starts or other categories.`}</p>}
       {categories && !focus && <p className={styles.limitation}>Ranked by more starts. Each card shows the category gains and losses for the whole swap.</p>}
       {goalieBoost && !focus && <p className={styles.limitation}>Your goalie minimum may be missed, so goalies who add starts are listed first.</p>}
