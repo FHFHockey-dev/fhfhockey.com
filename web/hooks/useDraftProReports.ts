@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import supabase from "lib/supabase/client";
 import { scenarioFingerprint } from "lib/draft-pro/scenarios";
+import { requireAccountSession } from "lib/user-settings/requireAccountSession";
 import type {
   DraftProReport,
   DraftProReportType,
@@ -40,7 +41,8 @@ export function useDraftProReports(
   const accountGeneration = useRef(0);
   const actionController = useRef<AbortController | null>(null);
   const listController = useRef<AbortController | null>(null);
-  const accountId = useRef<string | null>(null);
+  /** Undefined until an account is found signed in; null after a sign-out this tab heard. */
+  const accountId = useRef<string | null | undefined>(undefined);
   const mounted = useRef(false);
   const eligibleRef = useRef(eligible);
   const contextRef = useRef(contextFingerprint);
@@ -55,6 +57,19 @@ export function useDraftProReports(
     listController.current?.abort();
     listController.current = null;
   }, []);
+  /** The checked session token of the account this tab belongs to. Ask again for every request, and send exactly what it returns. */
+  const signedIn = useCallback(async () => {
+    if (accountId.current === undefined) {
+      // The first account found signed in is this tab's. After that, only a change this tab has heard of replaces it.
+      const first = (await supabase.auth.getSession()).data.session;
+      if (accountId.current === undefined && first?.user?.id && first.access_token) {
+        accountId.current = first.user.id;
+        return first.access_token;
+      }
+    }
+    if (!accountId.current) throw new Error("Sign in to use reports.");
+    return (await requireAccountSession(accountId.current)).access_token;
+  }, []);
   const request = useCallback(
     async <T>(
       path: string,
@@ -62,12 +77,11 @@ export function useDraftProReports(
       generation: number,
       kind: "action" | "list",
     ) => {
-      const session = (await supabase.auth.getSession()).data.session;
+      const accessToken = await signedIn();
       const current = kind === "action" ? actionGeneration : listGeneration;
       const holder = kind === "action" ? actionController : listController;
       if (!mounted.current || generation !== current.current)
         throw new DOMException("Cancelled", "AbortError");
-      if (!session?.access_token) throw new Error("Sign in to use reports.");
       const controller = new AbortController();
       holder.current?.abort();
       holder.current = controller;
@@ -75,7 +89,7 @@ export function useDraftProReports(
         ...init,
         signal: controller.signal,
         headers: {
-          Authorization: `Bearer ${session.access_token}`,
+          Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json",
           ...init?.headers,
         },
@@ -87,7 +101,7 @@ export function useDraftProReports(
         throw new Error(body.error?.message ?? "Reports are unavailable.");
       return body.data as T;
     },
-    [],
+    [signedIn],
   );
   const list = useCallback(async () => {
     const generation = ++listGeneration.current;
@@ -259,14 +273,14 @@ export function useDraftProReports(
     const initial = accountGeneration.current;
     void supabase.auth.getSession().then(({ data }) => {
       if (!active || initial !== accountGeneration.current) return;
-      accountId.current = data.session?.user?.id ?? null;
+      accountId.current ??= data.session?.user?.id;
       if (accountId.current) void list();
     });
     const subscription = supabase.auth.onAuthStateChange?.(
       (_event, session) => {
         if (!active) return;
         const next = session?.user?.id ?? null;
-        if (next === accountId.current) return;
+        if (next === (accountId.current ?? null)) return;
         accountId.current = next;
         accountGeneration.current += 1;
         cancelAction();
