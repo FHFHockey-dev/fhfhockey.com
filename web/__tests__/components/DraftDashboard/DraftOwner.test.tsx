@@ -285,6 +285,21 @@ describe("the first visit after the release", () => {
   });
 });
 
+describe("two tabs that both ask", () => {
+  it("keeps the newer draft when yes was already said, and drafted on, in the other tab", async () => {
+    sessionStorage.setItem("draft.snapshot.v2", JSON.stringify(draftOf("1")));
+    await signIn(ANN); await screen.findByRole("heading", { name: "Is this your draft?" });
+    // The other tab took over its own copy, drafted on and closed: what is left of it is the copy every tab shares.
+    const newer = JSON.stringify({ ...draftOf("9"), version: 1 });
+    localStorage.setItem(`draftDashboard.session.v1:user:${ANN.id}`, newer);
+    fireEvent.click(screen.getByRole("button", { name: "Yes, it's mine" }));
+    await waitFor(() => expect(picks()).toBe("9"));
+    expect(JSON.parse(localStorage.getItem(`draftDashboard.session.v1:user:${ANN.id}`)!).draftedPlayers[0].playerId).toBe("9");
+    expect(sessionStorage.getItem("draft.snapshot.v2")).toContain('"1"');
+    expect(screen.getByText(/also on this computer\. Sign out to open it\./)).toBeTruthy();
+  });
+});
+
 describe("undoing the release", () => {
   it("gives a signed-in person's draft back to the old names, unless something is there already", async () => {
     await signIn(ANN); await importDraft("1", "Ann private rows"); await signIn(null); await settled(); cleanup(); view = null;

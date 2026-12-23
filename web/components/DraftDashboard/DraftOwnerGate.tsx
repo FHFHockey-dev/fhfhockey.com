@@ -68,6 +68,8 @@ function OwnDraft({ owner, isLoading, mockFlags }: { owner: DraftOwner; isLoadin
 
   const take = () => {
     if (!owner) return;
+    // Another tab may have asked too, and the person may have drafted on there: that draft is newer than this one, so it is never replaced.
+    if (hasDraft(owner)) { seen.current.add(owner); setProblem(null); setClaim({ owner, state: "open", alsoSignedOut: hasDraft(null), glimpse: null }); return; }
     if (hasDraft(null) && !takeOverSignedOutDraft(owner)) {
       setProblem("There isn't enough room in this browser to move the draft, so it stayed where it was and nothing was lost. Free some space and try again, or open your own draft.");
       return;
