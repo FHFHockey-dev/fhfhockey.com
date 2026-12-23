@@ -49,19 +49,18 @@ export default function InSeasonPanel({ accountId }: { accountId: string }) {
   const [message, setMessage] = useState<string | null>(null);
   const epoch = useRef(0);
   const cancellationIds = useRef<Record<string, PendingCancellation>>({});
-  const cancellationOwnerId = useRef<string | null>(null);
   const invalidate = useCallback(() => { epoch.current++; }, []);
   const loadManagement = useCallback(async (requestEpoch: number) => {
     try {
-      const session = (await supabase.auth.getSession()).data.session;
-      if (requestEpoch !== epoch.current || !session) return;
+      const session = await requireAccountSession(accountId);
+      if (requestEpoch !== epoch.current) return;
       const response = await fetch("/api/v1/account/in-season/subscriptions", { headers: { Authorization: `Bearer ${session.access_token}` } });
       const body = await response.json();
       if (requestEpoch !== epoch.current) return;
       if (!response.ok || !Array.isArray(body?.data?.subscriptions)) throw new Error("Billing details could not be loaded. Please try again.");
       setSubscriptions(body.data.subscriptions); setManagementError(null);
     } catch { if (requestEpoch === epoch.current) setManagementError("Billing details could not be loaded. Please try again."); }
-  }, []);
+  }, [accountId]);
   const reload = useCallback(async () => {
     const requestEpoch = epoch.current;
     try {
@@ -78,19 +77,21 @@ export default function InSeasonPanel({ accountId }: { accountId: string }) {
     } catch { if (requestEpoch === epoch.current) { setAvailable(false); setMonthlyAvailable(false); setSubscriptions(null); setManagementError("Billing availability could not be checked. Please try again."); } }
   }, [loadManagement]);
   useEffect(() => {
+    cancellationIds.current = restoreCancellations(accountId);
     void reload();
     const listener = supabase.auth.onAuthStateChange((event, session) => {
       const ownerId = event === "SIGNED_OUT" ? null : session?.user?.id ?? null;
+      // The opening event only repeats the stored sign-in, which may already be someone else's.
+      if (event === "INITIAL_SESSION" && ownerId) return;
       // Refreshing this owner's token must not change an uncertain request's ID.
-      if (!ownerId) { cancellationIds.current = {}; saveCancellations(null, {}); }
-      else if (ownerId !== cancellationOwnerId.current) cancellationIds.current = restoreCancellations(ownerId);
-      cancellationOwnerId.current = ownerId;
+      if (ownerId !== accountId) { cancellationIds.current = {}; saveCancellations(null, {}); }
       invalidate(); setBusy(false); setMessage(null); setConfirming(null);
       setAvailable(false); setMonthlyAvailable(false); setSubscriptions(null); setManagementError(null);
-      void reload();
+      // The page opens a new panel for the next person; this one never loads their billing.
+      if (ownerId === accountId) void reload();
     });
     return () => { invalidate(); listener.data.subscription.unsubscribe(); };
-  }, [invalidate, reload]);
+  }, [accountId, invalidate, reload]);
 
   async function checkout(plan: "season_pass" | "monthly") {
     const requestEpoch = epoch.current;
@@ -120,20 +121,17 @@ export default function InSeasonPanel({ accountId }: { accountId: string }) {
     const requestEpoch = epoch.current;
     setBusy(true); setMessage(null);
     try {
-      const session = (await supabase.auth.getSession()).data.session;
+      const session = await requireAccountSession(accountId);
       if (requestEpoch !== epoch.current) return;
-      if (!session?.user?.id) throw new Error("Sign in to manage billing.");
-      if (cancellationOwnerId.current !== session.user.id) cancellationIds.current = restoreCancellations(session.user.id);
-      cancellationOwnerId.current = session.user.id;
       if (!cancellationRequestId.test(cancellationIds.current[subscriptionId]?.requestId ?? "")) cancellationIds.current[subscriptionId] = { requestId: crypto.randomUUID(), savedAt: Date.now() };
       const { requestId } = cancellationIds.current[subscriptionId];
-      saveCancellations(session.user.id, cancellationIds.current);
+      saveCancellations(accountId, cancellationIds.current);
       const response = await fetch("/api/v1/account/in-season/cancel", { method: "POST",
         headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" }, body: JSON.stringify({ subscriptionId, requestId }) });
       const body = await response.json();
       if (requestEpoch !== epoch.current) return;
       if (!response.ok || body?.data?.accepted !== true) throw new Error(body?.error ?? "Cancellation could not be confirmed. Please try again.");
-      delete cancellationIds.current[subscriptionId]; saveCancellations(session.user.id, cancellationIds.current);
+      delete cancellationIds.current[subscriptionId]; saveCancellations(accountId, cancellationIds.current);
       setConfirming(null);
       setMessage("Cancellation saved. This subscription's access has ended. Check its billing stop status below. Your independent supporter access and saved plans remain unchanged.");
       void refresh(); await loadManagement(requestEpoch);

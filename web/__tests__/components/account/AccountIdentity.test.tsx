@@ -450,7 +450,7 @@ describe("Draft Pro", () => {
     if (box) { fireEvent.change(box, { target: { value: "ALICE-CODE" } }); fireEvent.submit(box.closest("form")!); await settle(); }
     expect(posts()).toEqual([]);
     expect(box).toBeNull();
-    expect(screen.getByRole("alert").textContent).toMatch(/unavailable/i);
+    expect(screen.getByRole("alert").textContent).toMatch(/different account/);
   });
 });
 

@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { useRouter } from "next/router";
 
 import supabase from "lib/supabase/client";
+import { requireAccountSession } from "lib/user-settings/requireAccountSession";
 
 import styles from "./DraftProPanel.module.scss";
 
@@ -72,10 +73,23 @@ class PanelMessage extends Error {}
 function panelMessage(error: unknown, fallback: string) {
   return error instanceof PanelMessage ? error.message : fallback;
 }
+/** The checked token of the account the page was opened for. Ask again for every request, and send exactly what it returns. */
+async function tokenFor(accountId: string, expired: string) {
+  try {
+    return (await requireAccountSession(accountId)).access_token;
+  } catch (error) {
+    // Its two refusals are authored copy; anything else stays private.
+    const message = error instanceof Error ? error.message : "";
+    if (message.startsWith("Your session expired")) throw new PanelMessage(expired);
+    if (message.startsWith("You're signed in to a different account")) throw new PanelMessage(message);
+    throw error;
+  }
+}
 const accountUnavailable = "Draft Pro account details are unavailable. Refresh the page to try again, or contact support if it keeps happening.";
 const redeemFailed = "That code couldn't be redeemed. Check it and try again, or contact support if you completed payment.";
 const checkoutUnchecked = "Your purchase status couldn't be checked. Check purchase status again, or contact support if you completed payment.";
 const checkoutFailed = "Checkout could not be started. Try again later, or contact support if it keeps happening.";
+const patreonRefreshFailed = "Patreon verification is unavailable. Try again later.";
 const patreonConnectFailed = "Patreon connection couldn't be started. Try again later, or contact support if it keeps happening.";
 
 // A specific refund claim needs both its status and its known code; anything
@@ -113,7 +127,8 @@ export default function DraftProPanel({ accountId }: { accountId: string }) {
   const checkoutTimerRef = useRef<number | null>(null);
   const checkoutEpochRef = useRef(0);
   const accountEpochRef = useRef(0);
-  const accountIdentityRef = useRef<string | null>(accountId);
+  // True while the panel shows nothing because someone else, or nobody, was signed in.
+  const awayRef = useRef(false);
   const checkoutMountedRef = useRef(false);
 
   const selectedPurchase = useMemo(
@@ -121,19 +136,23 @@ export default function DraftProPanel({ accountId }: { accountId: string }) {
     [account?.purchases, purchaseId],
   );
   const loadAccount = useCallback(async (epoch = accountEpochRef.current): Promise<AccountData | null> => {
-    const session = (await supabase.auth.getSession()).data.session;
-    if (!session) throw new PanelMessage("Authentication required.");
-    const identity = session.user?.id ?? null;
-    if (!checkoutMountedRef.current || epoch !== accountEpochRef.current || identity !== accountIdentityRef.current) return null;
-    const response = await fetch("/api/v1/account/draft-pro", { headers: { Authorization: `Bearer ${session.access_token}` } });
+    let token: string;
+    try {
+      token = await tokenFor(accountId, "Your sign-in has expired. Sign in again to view Draft Pro.");
+    } catch (refusal) {
+      if (epoch === accountEpochRef.current) awayRef.current = true;
+      throw refusal;
+    }
+    if (!checkoutMountedRef.current || epoch !== accountEpochRef.current) return null;
+    const response = await fetch("/api/v1/account/draft-pro", { headers: { Authorization: `Bearer ${token}` } });
     const body = await response.json();
     if (!response.ok) throw new PanelMessage(response.status === 401 ? "Your sign-in has expired. Sign in again to view Draft Pro." : accountUnavailable);
-    if (!checkoutMountedRef.current || epoch !== accountEpochRef.current || identity !== accountIdentityRef.current) return null;
+    if (!checkoutMountedRef.current || epoch !== accountEpochRef.current) return null;
     setAccount(body.data);
     setPurchaseId((current) => current || body.data.purchases[0]?.id || "");
     setError(null);
     return body.data;
-  }, []);
+  }, [accountId]);
   const cancelCheckoutVerification = useCallback(() => {
     checkoutEpochRef.current += 1;
     checkoutVerificationRef.current = null;
@@ -148,10 +167,12 @@ export default function DraftProPanel({ accountId }: { accountId: string }) {
     };
   }, [cancelCheckoutVerification]);
   useEffect(() => {
-    const listener = supabase.auth.onAuthStateChange?.((_event, session) => {
-      const identity = session?.user?.id ?? null;
-      if (identity === accountIdentityRef.current) return;
-      accountIdentityRef.current = identity;
+    const listener = supabase.auth.onAuthStateChange?.((event, session) => {
+      // The opening event only repeats the stored sign-in, which may already be someone else's.
+      if (event === "INITIAL_SESSION") return;
+      const here = session?.user?.id === accountId;
+      if (here && !awayRef.current) return;
+      awayRef.current = !here;
       accountEpochRef.current += 1;
       cancelCheckoutVerification();
       setCheckoutState("idle");
@@ -169,27 +190,26 @@ export default function DraftProPanel({ accountId }: { accountId: string }) {
       setCopyStatus("");
       setAccessCodeState("idle");
       setAccessCodeMessage(null);
-      if (!session) {
-        setError("Authentication required.");
+      if (!here) {
+        // The page opens a new panel for the next person; this one never loads their account.
+        setError(session ? accountUnavailable : "Authentication required.");
         setLoading(false);
         return;
       }
       setLoading(true);
       const epoch = accountEpochRef.current;
       void loadAccount(epoch).catch((loadError) => {
-        if (checkoutMountedRef.current && epoch === accountEpochRef.current && identity === accountIdentityRef.current) setError(panelMessage(loadError, accountUnavailable));
+        if (checkoutMountedRef.current && epoch === accountEpochRef.current) setError(panelMessage(loadError, accountUnavailable));
       }).finally(() => {
-        if (checkoutMountedRef.current && epoch === accountEpochRef.current && identity === accountIdentityRef.current) setLoading(false);
+        if (checkoutMountedRef.current && epoch === accountEpochRef.current) setLoading(false);
       });
     });
     return () => listener?.data.subscription.unsubscribe();
-  }, [cancelCheckoutVerification, loadAccount]);
+  }, [accountId, cancelCheckoutVerification, loadAccount]);
   useEffect(() => {
     let cancelled = false;
     const epoch = accountEpochRef.current;
-    void loadAccount(epoch).then((loaded) => {
-      if (!loaded && !cancelled && checkoutMountedRef.current && epoch === accountEpochRef.current) setError(accountUnavailable);
-    }).catch((loadError) => {
+    void loadAccount(epoch).catch((loadError) => {
       if (!cancelled && checkoutMountedRef.current && epoch === accountEpochRef.current) setError(panelMessage(loadError, accountUnavailable));
     }).finally(() => {
       if (!cancelled && checkoutMountedRef.current && epoch === accountEpochRef.current) setLoading(false);
@@ -204,25 +224,23 @@ export default function DraftProPanel({ accountId }: { accountId: string }) {
     setFeedback(null);
     let failure: { status: number | null; code?: unknown } = { status: null };
     try {
-      const session = (await supabase.auth.getSession()).data.session;
-      if (!session) { failure = { status: 401 }; throw new Error("Authentication required."); }
-      const identity = session.user?.id ?? null;
-      if (!checkoutMountedRef.current || epoch !== accountEpochRef.current || identity !== accountIdentityRef.current) return;
+      const token = await tokenFor(accountId, refundFailureMessage(401, undefined));
+      if (!checkoutMountedRef.current || epoch !== accountEpochRef.current) return;
       const response = await fetch("/api/v1/account/draft-pro/refund-requests", {
         method: "POST",
-        headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ purchaseId: selectedPurchase?.id, reason, explanation, improvementNotes: improvementNotes || undefined, usedDuringLiveDraft: usedDuringLiveDraft === "" ? undefined : usedDuringLiveDraft === "yes" }),
       });
       failure = { status: response.status };
       const body = await response.json();
-      if (!checkoutMountedRef.current || epoch !== accountEpochRef.current || identity !== accountIdentityRef.current) return;
+      if (!checkoutMountedRef.current || epoch !== accountEpochRef.current) return;
       if (!response.ok || !body?.data) { failure = { status: response.ok ? 500 : response.status, code: body?.error?.code }; throw new Error("Refund request failed."); }
       setFeedback("Your request was submitted for case-by-case review. It does not automatically refund or revoke access.");
       setExplanation("");
       setImprovementNotes("");
       setAccount((current) => current ? { ...current, refundRequests: [...current.refundRequests, { ...body.data, purchaseId: selectedPurchase?.id ?? "" }] } : current);
-    } catch {
-      if (checkoutMountedRef.current && epoch === accountEpochRef.current) setFeedback(refundFailureMessage(failure.status, failure.code));
+    } catch (refundError) {
+      if (checkoutMountedRef.current && epoch === accountEpochRef.current) setFeedback(panelMessage(refundError, refundFailureMessage(failure.status, failure.code)));
     } finally {
       if (checkoutMountedRef.current && epoch === accountEpochRef.current) setSubmitting(false);
     }
@@ -241,24 +259,22 @@ export default function DraftProPanel({ accountId }: { accountId: string }) {
     setAccessCodeState("submitting");
     setAccessCodeMessage(null);
     try {
-      const session = (await supabase.auth.getSession()).data.session;
-      if (!session?.access_token) throw new PanelMessage("Your sign-in has expired. Sign in again, then redeem your code.");
-      const identity = session.user?.id ?? null;
-      if (!checkoutMountedRef.current || epoch !== accountEpochRef.current || identity !== accountIdentityRef.current) return;
+      const token = await tokenFor(accountId, "Your sign-in has expired. Sign in again, then redeem your code.");
+      if (!checkoutMountedRef.current || epoch !== accountEpochRef.current) return;
       const response = await fetch(recoveringPurchase ? "/api/v1/account/draft-pro/checkout/verify" : "/api/v1/account/draft-pro/access-codes/redeem", {
         method: "POST",
-        headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify(recoveringPurchase ? { recoveryCode: code } : { code }),
       });
       const body = await response.json().catch(() => ({}));
-      if (!checkoutMountedRef.current || epoch !== accountEpochRef.current || identity !== accountIdentityRef.current) return;
+      if (!checkoutMountedRef.current || epoch !== accountEpochRef.current) return;
       if (!response.ok) throw new PanelMessage(response.status === 401 ? "Your sign-in has expired. Sign in again, then redeem your code." : response.status === 429 ? "Too many attempts. Wait a minute, then try your code again." : redeemFailed);
       if (recoveringPurchase ? !["confirmed", "confirming"].includes(body.state) : body.redeemed !== true) throw new PanelMessage("That code could not activate Draft Pro. Contact support if you completed payment.");
       let refreshedAccount: AccountData | null = null;
       let refreshError: unknown = null;
       for (const delay of [0, 250, 500, 1_000]) {
         if (delay > 0) await new Promise((resolve) => window.setTimeout(resolve, delay));
-        if (!checkoutMountedRef.current || epoch !== accountEpochRef.current || identity !== accountIdentityRef.current) return;
+        if (!checkoutMountedRef.current || epoch !== accountEpochRef.current) return;
         try {
           refreshedAccount = await loadAccount(epoch);
           refreshError = null;
@@ -268,7 +284,7 @@ export default function DraftProPanel({ accountId }: { accountId: string }) {
         }
         if (refreshedAccount?.access.eligible && (recoveringPurchase || refreshedAccount.access.grantingSources.includes("complimentary"))) break;
       }
-      if (!checkoutMountedRef.current || epoch !== accountEpochRef.current || identity !== accountIdentityRef.current) return;
+      if (!checkoutMountedRef.current || epoch !== accountEpochRef.current) return;
       if (refreshError && !refreshedAccount) throw new PanelMessage("Your code was accepted, but your access couldn't be refreshed. Refresh this page to check again.");
       if (!refreshedAccount) return;
       const complimentaryAccessActive = refreshedAccount.access.eligible && (recoveringPurchase || refreshedAccount.access.grantingSources.includes("complimentary"));
@@ -288,26 +304,29 @@ export default function DraftProPanel({ accountId }: { accountId: string }) {
     setPatreonAction(action);
     setFeedback(null);
     try {
-      const session = (await supabase.auth.getSession()).data.session;
-      if (!session) throw new PanelMessage("Your sign-in has expired. Sign in again, then connect Patreon.");
-      const identity = session.user?.id ?? null;
-      if (!checkoutMountedRef.current || epoch !== accountEpochRef.current || identity !== accountIdentityRef.current) return;
+      const signInAgain = `Your sign-in has expired. Sign in again, then ${action} Patreon.`;
+      const token = await tokenFor(accountId, signInAgain);
+      if (!checkoutMountedRef.current || epoch !== accountEpochRef.current) return;
       const response = await fetch(action === "refresh" ? "/api/v1/account/patreon/refresh" : "/api/v1/account/patreon/connect", {
         method: "POST",
-        headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: action === "connect" ? JSON.stringify({ next: "/account?section=patreon" }) : undefined,
       });
       const body = await response.json();
-      if (!checkoutMountedRef.current || epoch !== accountEpochRef.current || identity !== accountIdentityRef.current) return;
-      if (!response.ok) throw new PanelMessage(response.status === 401 ? "Your sign-in has expired. Sign in again, then connect Patreon." : patreonConnectFailed);
-      if (action === "connect" && typeof body.authorizationUrl === "string") window.location.assign(body.authorizationUrl);
-      else {
+      if (!checkoutMountedRef.current || epoch !== accountEpochRef.current) return;
+      if (!response.ok) throw new PanelMessage(response.status === 401 ? signInAgain : action === "refresh" ? patreonRefreshFailed : patreonConnectFailed);
+      if (action === "connect" && typeof body.authorizationUrl === "string") {
+        // Patreon will link whoever approves to this account, so check once more before leaving.
+        await tokenFor(accountId, signInAgain);
+        if (!checkoutMountedRef.current || epoch !== accountEpochRef.current) return;
+        window.location.assign(body.authorizationUrl);
+      } else {
         await loadAccount();
-        if (!checkoutMountedRef.current || epoch !== accountEpochRef.current || identity !== accountIdentityRef.current) return;
+        if (!checkoutMountedRef.current || epoch !== accountEpochRef.current) return;
         setFeedback("Patreon membership refreshed.");
       }
     } catch (actionError) {
-      if (checkoutMountedRef.current && epoch === accountEpochRef.current) setFeedback(action === "refresh" ? "Patreon verification is unavailable. Try again later." : panelMessage(actionError, patreonConnectFailed));
+      if (checkoutMountedRef.current && epoch === accountEpochRef.current) setFeedback(panelMessage(actionError, action === "refresh" ? patreonRefreshFailed : patreonConnectFailed));
     } finally {
       if (checkoutMountedRef.current && epoch === accountEpochRef.current) setPatreonAction(null);
     }
@@ -319,12 +338,11 @@ export default function DraftProPanel({ accountId }: { accountId: string }) {
     setCheckoutState(attempt ? "confirming" : "waiting");
     setCheckoutRetryAvailable(false);
     try {
-      const session = (await supabase.auth.getSession()).data.session;
+      const token = await tokenFor(accountId, "Sign in to confirm your Draft Pro purchase.");
       if (!isCurrent()) return;
-      if (!session?.access_token) throw new PanelMessage("Sign in to confirm your Draft Pro purchase.");
       const response = await fetch("/api/v1/account/draft-pro/checkout/verify", {
         method: "POST",
-        headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId }),
       });
       const body = await response.json().catch(() => ({}));
@@ -348,7 +366,7 @@ export default function DraftProPanel({ accountId }: { accountId: string }) {
       setCheckoutRetryAvailable(true);
       setFeedback(panelMessage(error, checkoutUnchecked));
     }
-  }, [loadAccount]);
+  }, [accountId, loadAccount]);
 
   useEffect(() => {
     const value = Array.isArray(router.query.draft_pro_checkout)

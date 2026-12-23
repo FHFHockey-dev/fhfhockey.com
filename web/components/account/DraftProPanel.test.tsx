@@ -220,12 +220,15 @@ describe("DraftProPanel", () => {
       .mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }))
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: accountB }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel accountId="A" />);
+    const { rerender } = render(<DraftProPanel key="A" accountId="A" />);
     await waitFor(() => expect(onAuthStateChange).toHaveBeenCalled());
     getSession.mockResolvedValue({ data: { session: { access_token: "token-b", user: { id: "B" } } } });
     const listener = onAuthStateChange.mock.calls[0]?.[0];
     expect(listener).toBeDefined();
     act(() => listener?.("SIGNED_IN", { access_token: "token-b", user: { id: "B" } }));
+    expect(screen.queryByText("Opening night")).toBeNull();
+    // As the account page does: the next person gets a panel of their own.
+    rerender(<DraftProPanel key="B" accountId="B" />);
     expect(await screen.findByText("B draft")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Refresh Patreon" }).hasAttribute("disabled")).toBe(false);
     expect(screen.queryByText(/Temporary|Account unavailable|could not be submitted/i)).toBeNull();
@@ -294,7 +297,7 @@ describe("DraftProPanel", () => {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: inactive }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: accountB }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel accountId="A" />);
+    const { rerender } = render(<DraftProPanel key="A" accountId="A" />);
     const input = await screen.findByLabelText("Draft Pro access code");
     fireEvent.change(input, { target: { value: "COMP-SWITCH-2026-VALID" } });
     fireEvent.submit(input.closest("form")!);
@@ -302,6 +305,9 @@ describe("DraftProPanel", () => {
     getSession.mockResolvedValue({ data: { session: { access_token: "token-b", user: { id: "B" } } } });
     const listener = onAuthStateChange.mock.calls[0]?.[0];
     act(() => listener?.("SIGNED_IN", { access_token: "token-b", user: { id: "B" } }));
+    expect(screen.queryByText("Opening night")).toBeNull();
+    // As the account page does: the next person gets a panel of their own.
+    rerender(<DraftProPanel key="B" accountId="B" />);
     expect(await screen.findByText("B draft")).toBeTruthy();
     await new Promise((resolve) => setTimeout(resolve, 350));
     expect(screen.queryByText(/Access code redeemed/)).toBeNull();
@@ -348,7 +354,7 @@ describe("DraftProPanel", () => {
       .mockImplementationOnce(() => new Promise((resolve) => { resolveRedeem = resolve; }))
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: accountB }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<DraftProPanel accountId="A" />);
+    const { rerender } = render(<DraftProPanel key="A" accountId="A" />);
     const input = await screen.findByLabelText("Draft Pro access code");
     fireEvent.change(input, { target: { value: "COMP-LATE-2026-VALID" } });
     fireEvent.submit(input.closest("form")!);
@@ -356,6 +362,9 @@ describe("DraftProPanel", () => {
     getSession.mockResolvedValue({ data: { session: { access_token: "token-b", user: { id: "B" } } } });
     const listener = onAuthStateChange.mock.calls[0]?.[0];
     act(() => listener?.("SIGNED_IN", { access_token: "token-b", user: { id: "B" } }));
+    expect(screen.queryByText("Opening night")).toBeNull();
+    // As the account page does: the next person gets a panel of their own.
+    rerender(<DraftProPanel key="B" accountId="B" />);
     expect(await screen.findByText("B draft")).toBeTruthy();
     await act(async () => { resolveRedeem?.({ ok: true, json: async () => ({ redeemed: true }) }); });
     expect(screen.queryByText(/Access code redeemed/)).toBeNull();

@@ -191,10 +191,10 @@ it.each(["TOKEN_REFRESHED", "SIGNED_IN"])("preserves an unresolved cancellation 
   expect(calls[1][1]!.headers).toEqual({ Authorization: "Bearer refreshed-fixture", "Content-Type": "application/json" });
   expect(screen.queryByText(/Cancellation saved/)).toBeNull();
 });
-it.each(["owner_change", "owner_change_without_event", "sign_out_then_same_owner"])("clears unresolved cancellation IDs on %s", async transition => {
+it.each(["owner_change", "sign_out_then_same_owner"])("clears unresolved cancellation IDs on %s", async transition => {
   fixtureApi({ management: true }); const implementation = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation((input, init) => input === "/api/v1/account/in-season/cancel" ? Promise.reject(new Error("Cancellation response lost")) : implementation(input, init));
-  render(<InSeasonPanel accountId="owner-a" />); fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
+  const { rerender } = render(<InSeasonPanel key="owner-a" accountId="owner-a" />); fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" })); await screen.findByText("Cancellation response lost");
   if (transition === "sign_out_then_same_owner") {
     mocks.session.mockResolvedValue({ data: { session: null } });
@@ -203,7 +203,9 @@ it.each(["owner_change", "owner_change_without_event", "sign_out_then_same_owner
   }
   const nextSession = { access_token: "next-fixture", user: { id: transition === "sign_out_then_same_owner" ? "owner-a" : "owner-b" } };
   mocks.session.mockResolvedValue({ data: { session: nextSession } });
-  if (transition !== "owner_change_without_event") act(() => mocks.auth.mock.calls[0][0]("SIGNED_IN", nextSession));
+  act(() => mocks.auth.mock.calls[0][0]("SIGNED_IN", nextSession));
+  // As the account page does: the next person gets a panel of their own.
+  if (transition === "owner_change") { expect(screen.queryByRole("button", { name: "Cancel monthly access" })).toBeNull(); rerender(<InSeasonPanel key="owner-b" accountId="owner-b" />); }
   fireEvent.click(await screen.findByRole("button", { name: "Cancel monthly access" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" })); await screen.findByText("Cancellation response lost");
   const calls = vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/v1/account/in-season/cancel");
@@ -236,8 +238,8 @@ it.each(["without_callback", "INITIAL_SESSION", "TOKEN_REFRESHED"])("reuses the 
 });
 it.each(["foreign_owner_without_callback", "foreign_owner_callback", "signed_out_then_same_owner", "anonymous_reload_then_same_owner"])("never recovers an unresolved cancellation ID after reload on %s", async transition => {
   loseCancellationResponses(); render(<InSeasonPanel accountId="owner-a" />); await attemptCancellation();
-  cleanup(); render(<InSeasonPanel accountId="owner-a" />); const listener = mocks.auth.mock.lastCall![0];
-  if (transition === "foreign_owner_without_callback") signIn("owner-b");
+  cleanup(); if (transition.startsWith("foreign")) signIn("owner-b"); // The reloaded page belongs to whoever is signed in.
+  render(<InSeasonPanel accountId={transition.startsWith("foreign") ? "owner-b" : "owner-a"} />); const listener = mocks.auth.mock.lastCall![0];
   if (transition === "foreign_owner_callback") act(() => listener("INITIAL_SESSION", signIn("owner-b")));
   if (transition === "signed_out_then_same_owner") { mocks.session.mockResolvedValue({ data: { session: null } }); act(() => listener("SIGNED_OUT", null)); }
   if (transition === "anonymous_reload_then_same_owner") { mocks.session.mockResolvedValue({ data: { session: null } }); act(() => listener("INITIAL_SESSION", null)); }
@@ -248,6 +250,13 @@ it.each(["foreign_owner_without_callback", "foreign_owner_callback", "signed_out
   const ids = sentCancellationIds(); expect(ids).toHaveLength(2); expect(ids[1]).not.toBe(ids[0]); expect(ids[1]).toMatch(/^[a-f0-9-]{36}$/);
   const owner = transition.startsWith("foreign") ? "owner-b" : "owner-a";
   expect(JSON.parse(sessionStorage.getItem(storedCancellation)!)).toEqual({ ownerId: owner, requests: { sub_fixture: { requestId: ids[1], savedAt: expect.any(Number) } } });
+});
+it("keeps the page's person's unresolved cancellation ID when someone else's sign-in is only stored", async () => {
+  loseCancellationResponses(); render(<InSeasonPanel accountId="owner-a" />); await attemptCancellation(); const before = sessionStorage.getItem(storedCancellation);
+  signIn("owner-b"); fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" })); await screen.findByText(/nothing was changed/);
+  expect(sentCancellationIds()).toHaveLength(1); expect(sessionStorage.getItem(storedCancellation)).toBe(before);
+  signIn("owner-a"); fireEvent.click(screen.getByRole("button", { name: "Confirm cancellation" })); await screen.findByText("Cancellation response lost");
+  const ids = sentCancellationIds(); expect(ids).toHaveLength(2); expect(ids[1]).toBe(ids[0]);
 });
 const seededId = "11111111-2222-4333-8444-555555555555";
 it.each([
