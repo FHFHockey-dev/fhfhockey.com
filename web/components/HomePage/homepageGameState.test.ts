@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatPeriodText } from "./homepageGameFormatting";
-import { getHomepageGamePresentation, getHomepageGroupLabel, getHomepagePredictionNotice, placeHomepageGames } from "./homepageGamePresentation";
+import { getHomepageGamePresentation, getHomepageGroupLabel, getHomepagePredictionNotice, placedMetricLine, placeHomepageGames } from "./homepageGamePresentation";
 
 const card = (over: Record<string, unknown>) => getHomepageGamePresentation({
   id: 1, startTimeUTC: "2026-12-22T00:00:00Z", homeTeam: { abbrev: "BOS", score: 3 }, awayTeam: { abbrev: "NYR", score: 3 }, ...over,
@@ -37,5 +37,17 @@ describe("game state wording", () => {
     expect(getHomepageGroupLabel("scheduled", [stopped])).toBe("Scheduled and started");
     // A game suspended while the page is open keeps its place until the viewer comes back.
     expect([[live, stopped], [stopped], [stopped, over]].map((games) => getHomepageGroupLabel("live", games))).toEqual(["Live now", "Suspended", "Suspended and just finished"]);
+  });
+  it("holds a small-slate card's lines through scheduled, live, suspended and live again", () => {
+    const analytics = { awayWinProbability: 0.43, homeWinProbability: 0.57, edgeTeamAbbreviation: "BOS", edgePercentagePoints: 5, awayProjectedGoals: 2.3, homeProjectedGoals: 2.8 };
+    const shots = { homeShotsOnGoal: 20, awayShotsOnGoal: 18, shotsUpdatedAt: new Date().toISOString() };
+    const steps = [{ gameState: "LIVE" }, { gameState: "LIVE", gameScheduleState: "SUSP" }, { gameState: "LIVE", gameScheduleState: "OK" }].map((over) =>
+      card({ ...over, slatePlace: "scheduled", analytics: { ...analytics, ...shots }, pregameAnalytics: analytics }));
+    expect(steps.map((step) => step.stateLabel)).toEqual(["Live", "Suspended", "Live"]);
+    for (const step of steps) {
+      expect(step.pregame).toEqual({ winPair: true, edge: true, projectedGoals: true });
+      expect(placedMetricLine(step, step.pregame.edge || step.pregame.projectedGoals)).toBe("always");
+      expect(step.winPair).toBeNull();
+    }
   });
 });

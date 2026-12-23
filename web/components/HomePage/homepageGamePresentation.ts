@@ -273,7 +273,8 @@ export const getHomepageGamePresentation = (
   const edgeAvailable = probabilitiesAvailable && hasEdge(analytics);
   const predictionUnavailable = forecast && !probabilitiesAvailable && !isUnconfirmedGame(game);
   const projectedGoalsAvailable = forecast && hasProjectedGoals(analytics);
-  const placedAnalytics = place === "scheduled" && !scheduleNote ? (game.pregameAnalytics ?? analytics) : null;
+  // A suspended card keeps the lines it had, so a stop and a resume never change its height.
+  const placedAnalytics = place === "scheduled" && (!scheduleNote || group === "live") ? (game.pregameAnalytics ?? analytics) : null;
   const placedWinPair = pregameWinPair(placedAnalytics) != null;
   const pregame = {
     winPair: placedWinPair,
