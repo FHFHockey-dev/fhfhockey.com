@@ -6377,11 +6377,11 @@
   }
 }
 
-// Short scheduled cards use the dark centre for the time and TV line.
+// Short cards use the dark centre for the time and TV line, so team names and the clock always fit.
 @media (max-width: #{v.$breakpoint-desktop - 1px}) {
   .mobileGamesSlate[data-slate-mode="medium"],
   .mobileGamesSlate[data-slate-mode="heavy"] {
-    .mobileGameLink[data-slate-place="scheduled"] {
+    .mobileGameLink[data-slate-place] {
       // The upper line meets the diagonal earlier than the matchup line.
       --time-gutter: calc(var(--jersey-stripe-width) * 0.55);
       --matchup-gutter: calc(var(--jersey-stripe-width) * 0.65);
@@ -6510,7 +6510,7 @@
     }
   }
 
-  .mobileGamesSlate[data-slate-mode="medium"] .mobileGameLink[data-slate-place="scheduled"] {
+  .mobileGamesSlate[data-slate-mode="medium"] .mobileGameLink[data-slate-place] {
     .mobileTeam {
       gap: v.$space-xxs;
     }
