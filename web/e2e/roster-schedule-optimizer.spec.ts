@@ -3036,11 +3036,11 @@ test("the Plan grid keeps projected goalie starts apart from active games and na
 });
 
 /** A two-week matchup stored whole by this version, and later under its first week by an old tab, which wrote last. */
-async function openWithNewerCopy(page: import("@playwright/test").Page, width: number) {
+async function openWithNewerCopy(page: import("@playwright/test").Page, width: number, scoring?: LeagueRules["scoring"]) {
   await page.setViewportSize({ width, height: 844 });
   const { workspace, players, games } = compactWorkspace(6);
   const plan = (startDate: string, endDate: string, asOf: string, ticked: boolean) => ({ ...workspace, context: { ...workspace.context, startDate, endDate, asOf }, realized: { GOALS: 9 },
-    intent: { ...workspace.intent, protectedPlayerIds: ticked ? ["rso:drop-marks"] : [players[0].id] }, rules: { ...workspace.rules, periods: [{ id: "Two weeks", start: "2026-10-05T07:00:00Z", end: "2026-10-19T07:00:00Z", remaining: 2, source: "manager" as const }] } });
+    intent: { ...workspace.intent, protectedPlayerIds: ticked ? ["rso:drop-marks"] : [players[0].id] }, rules: { ...workspace.rules, ...(scoring ? { scoring } : {}), periods: [{ id: "Two weeks", start: "2026-10-05T07:00:00Z", end: "2026-10-19T07:00:00Z", remaining: 2, source: "manager" as const }] } });
   const whole = plan("2026-10-05", "2026-10-18", "2026-10-05T12:00:00Z", false), week = plan("2026-10-05", "2026-10-11", "2026-10-05T13:00:00Z", true);
   await setPlanningTime(page, "2026-10-05T14:00:00Z");
   // The old tab wrote last, so this browser remembers its one-week copy; the two-week copy is this version's own.
@@ -3071,6 +3071,31 @@ for (const width of [1440, 390]) test(`offers newer changes to a two-week matchu
   // Offered again on the next visit until it is turned down, and then not again.
   await page.reload(); await notice.getByRole("button", { name: "Keep this plan" }).click(); await expect(notice).toHaveCount(0);
   await page.reload(); await expect(page.getByRole("region", { name: "Week", exact: true })).toBeVisible(); await page.waitForTimeout(1000); await expect(notice).toHaveCount(0);
+});
+
+for (const width of [1440, 390]) test(`the newer-changes notice and the category menu fit together at ${width}px (TJ #344, #439)`, async ({ page }) => {
+  const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+  const { notice } = await openWithNewerCopy(page, width, { mode: "categories", weights: {}, categories: [{ key: "SHOTS_ON_GOAL", direction: "higher" }, { key: "HITS", direction: "higher" }] });
+  if (width === 390) await page.getByRole("navigation", { name: "Workspace views" }).getByRole("button", { name: "Candidates", exact: true }).click();
+  const menu = page.getByRole("combobox", { name: "Rank for" }), filter = page.getByRole("button", { name: /Find & filter/ }).or(page.locator("summary", { hasText: "Find & filter" })).filter({ visible: true }).first();
+  const box = async (item: import("@playwright/test").Locator) => (await item.boundingBox())!;
+  const apart = (a: { x: number; y: number; width: number; height: number }, b: typeof a) => a.x + a.width <= b.x + 1 || b.x + b.width <= a.x + 1 || a.y + a.height <= b.y + 1 || b.y + b.height <= a.y + 1;
+  for (const stage of ["offered", "open"]) {
+    await expect(notice).toBeVisible(); await expect(menu).toBeVisible(); await menu.selectOption("SHOTS_ON_GOAL"); await expect(menu).toHaveValue("SHOTS_ON_GOAL");
+    const parts = [await box(notice), await box(menu), await box(filter)];
+    for (const part of parts) { expect(part.x).toBeGreaterThanOrEqual(0); expect(part.x + part.width).toBeLessThanOrEqual(width + 1); }
+    expect([apart(parts[0], parts[1]), apart(parts[0], parts[2]), apart(parts[1], parts[2])]).toEqual([true, true, true]);
+    if (width === 390) { expect(parts[1].height).toBeGreaterThanOrEqual(44);
+      // The menu and Filters share a row, clear of the header's edge.
+      const middle = (part: typeof parts[number]) => part.y + part.height / 2, head = await box(page.locator("[class*=panelHead]").filter({ has: menu }));
+      expect(Math.abs(middle(parts[1]) - middle(parts[2]))).toBeLessThanOrEqual(2); expect(head.y + head.height - (parts[2].y + parts[2].height)).toBeGreaterThanOrEqual(4); }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/notice-category-${stage}-${width}.png` });
+    if (stage === "offered") { await notice.getByRole("button", { name: /^Open newer changes/ }).click(); await expect(notice).toContainText("You're looking at your newer changes"); }
+  }
+  // Swapping plans keeps the category the manager is working on, and putting the notice away leaves the menu alone.
+  await notice.getByRole("button", { name: "Stay here" }).click(); await expect(notice).toHaveCount(0); await expect(menu).toHaveValue("SHOTS_ON_GOAL");
+  expect(errors).toEqual([]);
 });
 
 test("an edit made just before opening the newer changes, or going back, is kept", async ({ page }) => {
