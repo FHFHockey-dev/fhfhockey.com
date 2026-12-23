@@ -1,6 +1,6 @@
 import { scratchLabel } from "lib/sources/reportedScratch";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { EntryRevision, EntryView, GameGoalieReport, GameLinesResponse, GameTeamLines, LineClaim, LineGame, PPDecision, PPEndReason, SelectedLineUnit } from "lib/lines/types";
+import type { EntryRevision, EntryView, GameGoalieReport, GameLinesResponse, GameTeamLines, LineClaim, LineConflict, LineGame, PPDecision, PPEndReason, SelectedLineUnit } from "lib/lines/types";
 import type { TweetUnit } from "lib/sources/tweetInterpretation";
 import SourceFeed from "./SourceFeed";
 import { ORIGINAL_SOURCE_PENDING, formatTime, gameLabel, originalPostUrl, reviewReasonsCopy, revisionReasonCopy, shortDate, sourceAuthor } from "./reviewReasonCopy";
@@ -122,6 +122,33 @@ function UnitRow({ selection, games, decision, hideSource = false }: { selection
   </li>;
 }
 
+type UnreadUnit = NonNullable<LineClaim["unreadUnits"]>[number];
+/** Selected units in order, with a row for each line or pair the same posts printed but that could not be read. */
+function withUnread(units: SelectedLineUnit[], all: SelectedLineUnit[], conflicts: LineConflict[], situations: string[]): Array<SelectedLineUnit | UnreadUnit> {
+  const rows: Array<SelectedLineUnit | UnreadUnit> = [...units];
+  const reported = new Map(all.flatMap((selection) => selection.claims).flatMap((claim) => claim.unreadUnits ?? []).map((unread) => [`${unread.situation}:${unread.number}`, unread]));
+  for (const unread of reported.values()) {
+    const { situation, number } = unread;
+    // Another report supplied the line, or sources disagree on it: that is what the page says instead.
+    if (!situations.includes(situation) || number != null && (all.some(({ unit }) => unit.situation === situation && unit.number === number)
+      || conflicts.some((conflict) => conflict.unitKey.startsWith(`${situation}:${number}:`)))) continue;
+    const place = (row: SelectedLineUnit | UnreadUnit) => "unit" in row ? row.unit : row;
+    const after = rows.findIndex((row) => place(row).situation === situation && (number != null && (place(row).number ?? Infinity) > number));
+    const end = rows.reduce((last, row, index) => place(row).situation === situation ? index + 1 : last, 0) || rows.length;
+    rows.splice(after < 0 ? end : after, 0, unread);
+  }
+  return rows;
+}
+function UnreadUnitRow({ unread }: { unread: UnreadUnit }) {
+  return <li className={styles.unreadRow}>{unread.number == null ? "Another row" : `${unread.situation === "es_forward" ? "Line" : "Pair"} ${unread.number}`} couldn&apos;t be read</li>;
+}
+function UnitRows({ rows, games, hideSource }: { rows: Array<SelectedLineUnit | UnreadUnit>; games: LineGame[]; hideSource?: boolean }) {
+  return <ul className={styles.units}>{rows.map((row, index) => "unit" in row
+    ? <UnitRow key={`${row.unit.situation}:${row.unit.number}:${index}`} selection={row} games={games} hideSource={hideSource} />
+    : <UnreadUnitRow key={`unread:${row.situation}:${row.number}`} unread={row} />)}</ul>;
+}
+const ES_SITUATIONS = ["es_forward", "es_defense"];
+
 function Group({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   // A labelled group, not a landmark: the h3 already gives navigation, and region names like
@@ -132,22 +159,23 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   </div>;
 }
 
-const ES_GROUPS: Array<{ title: string; match: (unit: TweetUnit) => boolean }> = [
-  { title: "Forwards", match: (unit) => unit.situation === "es_forward" },
-  { title: "Defense", match: (unit) => unit.situation === "es_defense" },
-  { title: "Goalies", match: (unit) => unit.situation === "goalie" },
-  { title: "Other", match: (unit) => unit.situation === "pk" || unit.situation === "scratch" || unit.situation === "injury" },
+const ES_GROUPS: Array<{ title: string; situations: Array<TweetUnit["situation"]> }> = [
+  { title: "Forwards", situations: ["es_forward"] },
+  { title: "Defense", situations: ["es_defense"] },
+  { title: "Goalies", situations: ["goalie"] },
+  { title: "Other", situations: ["pk", "scratch", "injury"] },
 ];
 
-function EsGroups({ units, games }: { units: SelectedLineUnit[]; games: LineGame[] }) {
+function EsGroups({ units, conflicts, games }: { units: SelectedLineUnit[]; conflicts: LineConflict[]; games: LineGame[] }) {
   return <>{ES_GROUPS.map((group) => {
-    const rows = units.filter((selection) => group.match(selection.unit));
+    const rows = units.filter((selection) => group.situations.includes(selection.unit.situation));
+    const shown = withUnread(rows, units, conflicts, group.situations);
     // When every row comes from the same report(s), name the source once under the group heading.
     const signature = (selection: SelectedLineUnit) => selection.claims.map((claim) => claim.id).sort().join("|");
     const shared = rows.length > 1 && !!rows[0]!.claims.length && rows.every((selection) => signature(selection) === signature(rows[0]!)) ? rows[0]!.claims : null;
-    return rows.length ? <Group key={group.title} title={group.title}>
+    return shown.length ? <Group key={group.title} title={group.title}>
       {shared && <p className={styles.groupSource}>Source: <Sources claims={shared} /></p>}
-      <ul className={styles.units}>{rows.map((selection, index) => <UnitRow key={`${selection.unit.situation}:${selection.unit.number}:${index}`} selection={selection} games={games} hideSource={!!shared} />)}</ul>
+      <UnitRows rows={shown} games={games} hideSource={!!shared} />
     </Group> : null;
   })}</>;
 }
@@ -204,11 +232,11 @@ function Entry({ team, games, entryView }: { team: GameTeamLines; games: LineGam
     {entering && entry.cutoff && <p className={styles.muted}>{entry.frozenState?.actualStart ? "Set at puck drop" : "Recorded live"} · <time dateTime={entry.cutoff}>{formatTime(entry.cutoff)}</time></p>}
     {entry?.status === "corrected" && <p className={styles.notice}>Lineup corrected · revision {entry.revision} · {revisionReasonCopy(entry.reason)}</p>}
     {!esUnits.length && !fallback && <p className={styles.muted}>No game-entry lineup has been reported yet.</p>}
-    <EsGroups units={esUnits} games={games} />
+    <EsGroups units={esUnits} conflicts={entry?.conflicts ?? []} games={games} />
     {!!entry?.conflicts.length && <p className={styles.notice}>Sources disagree on part of this lineup. Those units stay out until it&apos;s settled.</p>}
     {fallback && <Group title={`Previous game's lineup · ${shortDate(fallback.date)}`}>
       <p className={styles.muted}>From {fallbackGame ? gameLabel(fallbackGame) : "the previous game"}. Nothing has been reported for this game yet.</p>
-      <ul className={styles.units}>{fallback.entry.units.map((selection, index) => <UnitRow key={`${selection.unit.situation}:${selection.unit.number}:${index}`} selection={selection} games={games} />)}</ul>
+      <UnitRows rows={withUnread(fallback.entry.units, fallback.entry.units, fallback.entry.conflicts, ES_SITUATIONS)} games={games} />
     </Group>}
     <PowerPlay team={team} games={games} />
     {team.entryRevisions.length > 1 && <details className={styles.history}>
@@ -216,7 +244,7 @@ function Entry({ team, games, entryView }: { team: GameTeamLines; games: LineGam
       <ol className={styles.revisions}>{team.entryRevisions.map((revision: EntryRevision) => <li key={revision.id}>
         <p className={styles.itemTitle}>Revision {revision.revision} · {revision.status === "frozen" ? (revision.frozenState?.actualStart ? "Set at puck drop" : "Recorded live") : revision.status === "corrected" ? "Corrected" : "Expected"}</p>
         <p className={styles.muted}>{revisionReasonCopy(revision.reason)} · <time dateTime={revision.createdAt}>{formatTime(revision.createdAt)}</time></p>
-        <ul className={styles.units}>{revision.units.map((selection, index) => <UnitRow key={`${selection.unit.situation}:${selection.unit.number}:${index}`} selection={selection} games={games} />)}</ul>
+        <UnitRows rows={withUnread(revision.units, revision.units, revision.conflicts, ES_SITUATIONS)} games={games} />
       </li>)}</ol>
     </details>}
   </section>;

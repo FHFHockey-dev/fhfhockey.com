@@ -1,5 +1,5 @@
 import type { ProjectionReport } from "lib/sources/projectedLineups";
-import type { EvidenceSpan, TweetInterpretation } from "lib/sources/tweetInterpretation";
+import type { EvidenceSpan, TweetInterpretation, TweetUnit } from "lib/sources/tweetInterpretation";
 import { bindLineGame } from "./binding";
 import { evidenceKey } from "./reconcile";
 import { instant, LINE_SELECTOR_VERSION, unitKey, type ClaimDecisionEvidence, type LineClaim, type LineGame, type SourceTime } from "./types";
@@ -81,8 +81,11 @@ export function claimsFromReport(report: ProjectionReport, games: LineGame[], co
     identityStatus: context.identityStatus ?? "unresolved" as const, identityEvidence: context.identityEvidence ?? [],
     accepted: true, reviewReasons: [...new Set(reviews)], supersedes: context.supersedes ?? [], retracts: context.retracts ?? [], relationAuthority: context.relationAuthority ?? "none" as const,
   };
+  const unreadUnits = (unit: TweetUnit) => unit.situation !== "es_forward" && unit.situation !== "es_defense" ? []
+    : (report.interpretation.unreadRows ?? []).filter((row) => row.group === unit.group).map(({ situation, number }) => ({ situation, number }));
   const claims: LineClaim[] = report.interpretation.units.map((unit, index) => ({ ...base,
     id: evidenceKey([report.key, binding, context, unit, index]), unit, relationship: null,
+    ...(unreadUnits(unit).length ? { unreadUnits: unreadUnits(unit) } : {}),
     kind: context.kind ?? (unit.situation === "pp" ? "pp" : phase === "in_game" ? "iga" : "entry"),
     reviewReasons: [...base.reviewReasons.filter((reason) => !reason.startsWith("extraction:")), ...report.interpretation.unresolved
       .filter((issue) => issue.situation == null || issue.situation === unit.situation && (issue.number == null || issue.number === unit.number))

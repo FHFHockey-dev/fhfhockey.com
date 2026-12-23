@@ -95,6 +95,7 @@ export function lineReportTimeScope(text: string) {
       events: original.events?.filter(event => admitted(event.evidence)) ?? [],
       changes: original.changes?.filter(change => admitted(change.evidence)),
       unresolved: (original.unresolved ?? []).filter(span => current(span, true)),
+      ...(original.unreadRows ? { unreadRows: original.unreadRows.filter(span => current(span, true)) } : {}),
       relationships: original.relationships?.filter(relation => current(relation.evidence, false)) ?? [],
       // A confirmation elsewhere in the document cannot confirm a retained lineup.
       certainty: original.certainty === "confirmed" ? "reported" : original.certainty,

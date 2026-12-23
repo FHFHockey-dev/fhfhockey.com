@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { claimsFromReport } from "./sourceClaims";
-import { activeLineClaims } from "./reconcile";
+import { activeLineClaims, reconcileEntry } from "./reconcile";
 import { LINE_SELECTOR_VERSION } from "./types";
 import { TWEET_INTERPRETATION_VERSION } from "lib/sources/tweetInterpretation";
-import { fixtureDecisionEvidence, fixtureGame, fixtureUnit } from "./testFixtures";
+import { fixtureDecisionEvidence, fixtureGame, fixtureNow, fixtureUnit } from "./testFixtures";
 import type { LineEvidenceContext } from "./sourceClaims";
 import type { ProjectionReport } from "lib/sources/projectedLineups";
 
@@ -77,5 +77,34 @@ describe("capture interpretation boundary", () => {
     expect(activeLineClaims([...history, partial, separate]).map(claim => claim.id).sort()).toEqual([fresh!.id, "partial", "separate"].sort());
     // Reprocessing under the same parser alone cannot withdraw an omitted slot.
     expect(activeLineClaims([old!, oldF2!, { ...fresh!, version: old!.version }]).some(claim => claim.id === oldF2!.id)).toBe(true);
+  });
+
+  describe("an unread row that kept its place", () => {
+    const row = (situation: "es_forward" | "es_defense", number: number | null) => ({ start: 0, end: 7, text: "A - B*", situation, number, group: null });
+    const units = [fixtureUnit(["A", "B", "C"], "es_forward", 2), fixtureUnit(["D", "E"], "es_defense", 1), fixtureUnit(["G"], "goalie", 1)];
+    const evidence = (keys: string[]) => ({ ...context, claimEvidence: Object.fromEntries(keys.map((key) => [key, context])) });
+    const keys = ["es_forward:2:main", "es_defense:1:main", "goalie:1:main"];
+    it("travels with the lines and pairs of the same post, never with its goalies", () => {
+      const read = { ...report, interpretation: { ...report.interpretation, units } };
+      const unread = { ...read, interpretation: { ...read.interpretation, unreadRows: [row("es_forward", 1), row("es_defense", null)] } };
+      const claims = claimsFromReport(unread, [fixtureGame], evidence(keys));
+      for (const claim of claims.slice(0, 2)) expect(claim.unreadUnits).toEqual([{ situation: "es_forward", number: 1 }, { situation: "es_defense", number: null }]);
+      const without = claimsFromReport(read, [fixtureGame], evidence(keys));
+      expect(JSON.stringify(claims[2])).toBe(JSON.stringify(without[2]));
+      expect(without.some((claim) => "unreadUnits" in claim)).toBe(false);
+      // The line that was read is still accepted.
+      expect(claims[0]!.reviewReasons).toEqual([]);
+    });
+    it("a later reading of the same post replaces the old numbers before the game and leaves a frozen lineup alone", () => {
+      const at = (version: string, number: number, interpretedAt: string) => claimsFromReport({ ...report, key: `post:${version}`, interpretedAt,
+        interpretation: { ...report.interpretation, version, units: [fixtureUnit(["A", "B", "C"], "es_forward", number)], ...(number === 2 ? { unreadRows: [row("es_forward", 1)] } : {}) } }, [fixtureGame], evidence([`es_forward:${number}:main`]));
+      const old = at(TWEET_INTERPRETATION_VERSION, 1, "2026-10-01T22:37:00Z"), fresh = at("2026-12-22.1", 2, "2026-10-01T22:40:00Z");
+      const scheduled = { ...fixtureGame, phase: "scheduled" as const, actualStart: null };
+      const now = "2026-10-01T22:45:00Z";
+      expect(reconcileEntry({ game: scheduled, teamId: 14, claims: [...old, ...fresh], previous: null, now }).units.map(({ unit }) => unit.number)).toEqual([2]);
+      const frozen = reconcileEntry({ game: fixtureGame, teamId: 14, claims: old, previous: null, now: fixtureNow });
+      expect(frozen.status).toBe("frozen");
+      expect(reconcileEntry({ game: fixtureGame, teamId: 14, claims: [...old, ...fresh], previous: frozen, now: fixtureNow })).toBe(frozen);
+    });
   });
 });

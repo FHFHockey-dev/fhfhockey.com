@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assignmentsFor } from "lib/player-forecasts/sourceObservations";
+import { lineReportTimeScope } from "./lineReportTime";
 import { completeEvenStrengthUnits, interpretTweetUnits, TWEET_INTERPRETATION_VERSION } from "./tweetInterpretation";
 
 // An invented Jets post. Names outside this roster are the ones the reader cannot read.
@@ -122,4 +123,11 @@ describe("goalie rows are untouched", () => {
     expect(places(reading, "es_defense")).toEqual(["2:Samberg", "3:Stanley"]);
     expect(goalie(reading)).toMatch(/"text":"Morrissey Hughes"/);
   });
+});
+
+it("drops an unread row that belongs to the last game's lines", () => {
+  const text = ["Lines from last game:", STYLES.dots!(["Connor", "MS55", "Vilardi"]), "Tonight's lines:", ...lines.slice(1).map(STYLES.dots!)].join("\n");
+  const reading = interpretTweetUnits(text, roster);
+  expect(unread(reading)).toEqual(["line 1"]);
+  expect(lineReportTimeScope(text)!.select(reading).unreadRows).toEqual([]);
 });

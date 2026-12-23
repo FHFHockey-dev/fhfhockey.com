@@ -33,6 +33,8 @@ export type LineClaim = {
   binding: { status: "bound" | "ambiguous" | "unresolved"; evidence: string[]; resolverVersion: string; scheduleIdentity: string | null };
   kind: "entry" | "iga" | "pp" | "entry_correction" | "retraction";
   phase: "pregame" | "in_game" | "unknown";
+  /** Even-strength claims only: the lines and pairs of the same post that could not be read. A null number has no known place. */
+  unreadUnits?: Array<{ situation: "es_forward" | "es_defense"; number: number | null }>;
   unit: TweetUnit | null; relationship: { kind: string; playerIds: number[]; evidence: EvidenceSpan } | null;
   text: string; sourceUrl: string | null; author: string | null;
   time: SourceTime; explicit: boolean; authority: number;

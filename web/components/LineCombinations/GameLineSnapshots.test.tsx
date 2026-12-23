@@ -45,6 +45,42 @@ describe("game Lines presentation", () => {
     expect(labels()).toEqual(["In-game change · Line 1", "In-game change · Line 3"]);
   });
 
+  describe("a line or pair that could not be read", () => {
+    const lineup = (unreadUnits: NonNullable<ReturnType<typeof fixtureClaim>["unreadUnits"]>, units = [fixtureUnit(["Two", "B", "C"], "es_forward", 2), fixtureUnit(["Three", "E", "F"], "es_forward", 3), fixtureUnit(["Pair", "H"], "es_defense", 2)]) => {
+      const data = fixtureResponse(0);
+      const claims = units.map((unit, index) => fixtureClaim(`row${index}`, { captureId: "one", originalIdentity: "one", unit, unreadUnits }));
+      data.teams[0]!.entry = reconcileEntry({ game: fixtureGame, teamId: 14, claims, previous: null, now: fixtureNow });
+      data.teams[0]!.entryRevisions = [data.teams[0]!.entry];
+      return data;
+    };
+    const rows = (title: string) => within(within(entryPanel()).getByRole("group", { name: title })).getAllByRole("listitem").map((node) => node.textContent!);
+    it("is named in its own place", () => {
+      render(<GameLineSnapshots data={lineup([{ situation: "es_forward", number: 1 }, { situation: "es_forward", number: 4 }, { situation: "es_defense", number: 1 }])} />);
+      expect(rows("Forwards")).toEqual(["Line 1 couldn't be read", expect.stringContaining("Two"), expect.stringContaining("Three"), "Line 4 couldn't be read"]);
+      expect(rows("Defense")).toEqual(["Pair 1 couldn't be read", expect.stringContaining("Pair")]);
+    });
+    it("is named even when no row of its group was read", () => {
+      render(<GameLineSnapshots data={lineup([{ situation: "es_defense", number: 1 }], [fixtureUnit(["Two", "B", "C"], "es_forward", 2)])} />);
+      expect(rows("Defense")).toEqual(["Pair 1 couldn't be read"]);
+    });
+    it("is not named when another report supplies the line", () => {
+      const data = lineup([{ situation: "es_forward", number: 2 }]);
+      render(<GameLineSnapshots data={data} />);
+      expect(entryPanel().textContent).not.toContain("couldn't be read");
+    });
+    it("says another row could not be read when its place is unknown", () => {
+      render(<GameLineSnapshots data={lineup([{ situation: "es_defense", number: null }])} />);
+      expect(rows("Defense")).toEqual([expect.stringContaining("Pair"), "Another row couldn't be read"]);
+    });
+    it("is named in the previous game's lineup too", () => {
+      const data = lineup([{ situation: "es_forward", number: 1 }]);
+      const team = data.teams[0]!;
+      data.teams = [{ ...team, entry: null, entryRevisions: [], fallback: { gameId: fixtureGame.id, date: fixtureGame.date, entry: team.entry! } }];
+      render(<GameLineSnapshots data={data} />);
+      expect(screen.getByRole("group", { name: /^Previous game's lineup/ }).textContent).toContain("Line 1 couldn't be read");
+    });
+  });
+
   it("shows dated goalie reporting outside the original lineup, with a later withdrawal first", () => {
     const data = fixtureResponse(0);
     const older = { key: "original", text: "Allen starts tonight.", starter: { status: "confirmed" as const, playerId: 1, playerName: "Allen" },

@@ -84,6 +84,14 @@
   @include panel.panel-divider;
   &:last-child { border-bottom: 0; }
 }
+.unreadRow {
+  padding: vars.$space-sm 0;
+  color: vars.$text-secondary;
+  font-size: vars.$font-size-sm;
+  line-height: 1.5;
+  @include panel.panel-divider;
+  &:last-child { border-bottom: 0; }
+}
 .unitLabel { color: vars.$text-secondary; font-size: vars.$font-size-sm; font-weight: vars.$font-weight-semibold; line-height: 1.5; }
 .unitBody { min-width: 0; }
 .players { display: block; margin: 0; font-weight: vars.$font-weight-medium; line-height: 1.5; overflow-wrap: anywhere; }
