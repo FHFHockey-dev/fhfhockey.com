@@ -12,6 +12,12 @@ import {
   sanitizeAuthReturnPath
 } from "lib/supabase/auth-callback-location";
 import supabase from "lib/supabase/client";
+import {
+  handOverRecovery,
+  recoveryFromCode,
+  recoveryFromVerifiedToken,
+  type PasswordRecovery
+} from "lib/supabase/password-recovery";
 
 import styles from "./Callback.module.scss";
 
@@ -98,6 +104,24 @@ export default function AuthCallbackPage() {
       return;
     }
 
+    async function continueReset(recovery: PasswordRecovery | null) {
+      if (!recovery) {
+        throw new Error("The reset link was not confirmed.");
+      }
+
+      handOverRecovery(recovery);
+      setState({
+        heading: "Reset link accepted",
+        message:
+          "Reset link accepted. Taking you to choose a new password.",
+        tone: "success"
+      });
+      await replaceAfterAuth(
+        router.replace,
+        `/auth/reset-password?next=${encodeURIComponent(nextPath)}`
+      );
+    }
+
     async function handleCallback() {
       const {
         code,
@@ -109,22 +133,14 @@ export default function AuthCallbackPage() {
 
       try {
         if (code) {
-          const { error } = await supabase.auth.exchangeCodeForSession(code);
+          const { data, error } = await supabase.auth.exchangeCodeForSession(code);
           if (error) {
             throw error;
           }
 
-          if (verificationType === "recovery") {
-            setState({
-              heading: "Reset link accepted",
-              message:
-                "Reset link accepted. Taking you to choose a new password.",
-              tone: "success"
-            });
-            await replaceAfterAuth(
-              router.replace,
-              `/auth/reset-password?next=${encodeURIComponent(nextPath)}`
-            );
+          const recovery = recoveryFromCode(data);
+          if (recovery || verificationType === "recovery") {
+            await continueReset(recovery);
             return;
           }
 
@@ -138,7 +154,7 @@ export default function AuthCallbackPage() {
         }
 
         if (tokenHash && VALID_OTP_TYPES.has(verificationType)) {
-          const { error } = await supabase.auth.verifyOtp({
+          const { data, error } = await supabase.auth.verifyOtp({
             token_hash: tokenHash,
             type: verificationType as "email" | "recovery" | "invite" | "email_change"
           });
@@ -148,16 +164,7 @@ export default function AuthCallbackPage() {
           }
 
           if (verificationType === "recovery") {
-            setState({
-              heading: "Reset link accepted",
-              message:
-                "Reset link accepted. Taking you to choose a new password.",
-              tone: "success"
-            });
-            await replaceAfterAuth(
-              router.replace,
-              `/auth/reset-password?next=${encodeURIComponent(nextPath)}`
-            );
+            await continueReset(recoveryFromVerifiedToken(data));
             return;
           }
 
@@ -171,7 +178,8 @@ export default function AuthCallbackPage() {
           return;
         }
 
-        if (accessToken && refreshToken) {
+        // Reset links always arrive as a code or a token hash.
+        if (accessToken && refreshToken && verificationType !== "recovery") {
           const { error } = await supabase.auth.setSession({
             access_token: accessToken,
             refresh_token: refreshToken
@@ -179,20 +187,6 @@ export default function AuthCallbackPage() {
 
           if (error) {
             throw error;
-          }
-
-          if (verificationType === "recovery") {
-            setState({
-              heading: "Reset link accepted",
-              message:
-                "Reset link accepted. Taking you to choose a new password.",
-              tone: "success"
-            });
-            await replaceAfterAuth(
-              router.replace,
-              `/auth/reset-password?next=${encodeURIComponent(nextPath)}`
-            );
-            return;
           }
 
           setState({

@@ -37,6 +37,17 @@ vi.mock("lib/supabase/client", () => ({
 
 import AuthCallbackPage from "pages/auth/callback";
 
+const recovered = {
+  data: {
+    session: {
+      user: { id: "user-1", email: "user-1@example.test" },
+      access_token: `header.${btoa(JSON.stringify({ session_id: "session-1" }))}.signature`
+    },
+    redirectType: "PASSWORD_RECOVERY"
+  },
+  error: null
+};
+
 describe("Auth callback page", () => {
   beforeEach(() => {
     pageState.isReady = true;
@@ -105,7 +116,7 @@ describe("Auth callback page", () => {
   });
 
   it("routes code-based recovery callbacks to the reset-password page", async () => {
-    pageState.exchangeCodeForSession.mockResolvedValue({ error: null });
+    pageState.exchangeCodeForSession.mockResolvedValue(recovered);
     window.history.replaceState(
       {},
       "",
@@ -123,7 +134,7 @@ describe("Auth callback page", () => {
   });
 
   it("routes verified recovery links to the reset-password page", async () => {
-    pageState.verifyOtp.mockResolvedValue({ error: null });
+    pageState.verifyOtp.mockResolvedValue(recovered);
     window.history.replaceState(
       {},
       "",
@@ -165,29 +176,17 @@ describe("Auth callback page", () => {
     expect(pageState.replace).not.toHaveBeenCalled();
   });
 
-  it("routes hash-based recovery sessions to the reset-password page", async () => {
-    pageState.setSession.mockImplementation(async () => {
-      expect(window.location.href).toBe("http://localhost:3000/auth/callback");
-      expect(document.title).toBe("Sign in | FHFHockey");
-      expect(JSON.stringify(window.history.state)).not.toContain("access123");
-      return { error: null };
-    });
+  it("scrubs address-carried recovery tokens without using them", async () => {
     const callbackUrl =
       "/auth/callback#access_token=access123&refresh_token=refresh123&provider_token=provider123&type=recovery&next=%2Fforge";
     window.history.replaceState({ __N: true, url: callbackUrl, as: callbackUrl }, "", callbackUrl);
 
     render(<AuthCallbackPage />);
 
-    await waitFor(() => {
-      expect(pageState.setSession).toHaveBeenCalledWith({
-        access_token: "access123",
-        refresh_token: "refresh123"
-      });
-    });
-    await waitFor(() => {
-      expect(pageState.replace).toHaveBeenCalledWith("/auth/reset-password?next=%2Fforge");
-    });
-    expect(pageState.setSession).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("heading", { name: "Let's try that again" })).toBeTruthy();
+    expect(pageState.setSession).not.toHaveBeenCalled();
+    expect(pageState.replace).not.toHaveBeenCalled();
+    expect(JSON.stringify(window.history.state)).not.toContain("access123");
     expect(document.body.textContent).not.toContain("access123");
     expect(document.body.textContent).not.toContain("provider123");
   });

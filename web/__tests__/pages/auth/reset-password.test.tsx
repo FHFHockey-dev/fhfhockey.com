@@ -43,6 +43,15 @@ vi.mock("lib/supabase/client", () => ({
 
 import ResetPasswordPage from "pages/auth/reset-password";
 
+const recoverySession = {
+  user: { id: "user-1", email: "user-1@example.test" },
+  access_token: `header.${btoa(JSON.stringify({ session_id: "session-1" }))}.recovery-access-token`
+};
+const recovered = {
+  data: { session: recoverySession, user: recoverySession.user, redirectType: "PASSWORD_RECOVERY" },
+  error: null
+};
+
 describe("Reset password page", () => {
   beforeEach(() => {
     pageState.isReady = true;
@@ -54,7 +63,8 @@ describe("Reset password page", () => {
     pageState.onAuthStateChange.mockReset();
     pageState.unsubscribe.mockReset();
     document.title = "";
-    window.history.replaceState({}, "", "http://localhost:3000/auth/reset-password");
+    window.history.replaceState({}, "", "http://localhost:3000/auth/reset-password?code=recovery-code");
+    pageState.exchangeCodeForSession.mockResolvedValue(recovered);
     window.localStorage.clear();
     vi.stubGlobal(
       "fetch",
@@ -66,10 +76,7 @@ describe("Reset password page", () => {
 
     pageState.getSession.mockResolvedValue({
       data: {
-        session: {
-          user: { id: "user-1", email: "user-1@example.test" },
-          access_token: "recovery-access-token"
-        }
+        session: recoverySession
       },
       error: null
     });
@@ -148,14 +155,15 @@ describe("Reset password page", () => {
     expect(screen.queryByLabelText("New Password")).toBeNull();
   });
 
-  it("does not show the form without a recovery session", async () => {
+  it("does not show the form when the reset link is rejected", async () => {
+    pageState.exchangeCodeForSession.mockResolvedValue({ data: { session: null }, error: new Error("expired") });
     pageState.getSession.mockResolvedValue({ data: { session: null }, error: null });
 
     render(<ResetPasswordPage />);
 
     expect(
       await screen.findByText(
-        "This reset link has expired or was already used. Request a new reset email and try again."
+        "We couldn't verify this reset link. Request a new reset email and try again."
       )
     ).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Let's try that again" })).toBeTruthy();
@@ -170,7 +178,7 @@ describe("Reset password page", () => {
     pageState.exchangeCodeForSession.mockImplementation(async () => {
       expect(window.location.href).toBe("http://localhost:3000/auth/reset-password");
       expect(document.title).toBe("Reset Password | FHFHockey");
-      return { data: { user: { id: "user-1", email: "user-1@example.test" } }, error: null };
+      return recovered;
     });
     const callbackUrl = "/auth/reset-password?code=recovery-code&type=recovery";
     window.history.replaceState({ __N: true, url: callbackUrl, as: callbackUrl }, "", callbackUrl);
@@ -184,14 +192,8 @@ describe("Reset password page", () => {
     expect(JSON.stringify(window.history.state)).not.toContain("recovery-code");
   });
 
-  it("consumes hash recovery credentials after scrubbing visible and Next state", async () => {
+  it("scrubs address-carried tokens without using them", async () => {
     pageState.isReady = false;
-    pageState.setSession.mockImplementation(async () => {
-      expect(window.location.href).toBe("http://localhost:3000/auth/reset-password");
-      expect(document.title).toBe("Reset Password | FHFHockey");
-      expect(JSON.stringify(window.history.state)).not.toContain("fake-access");
-      return { data: { user: { id: "user-1", email: "user-1@example.test" } }, error: null };
-    });
     const callbackUrl =
       "/auth/reset-password#access_token=fake-access&refresh_token=fake-refresh&type=recovery&next=%2Faccount";
     window.history.replaceState({ __N: true, url: callbackUrl, as: callbackUrl }, "", callbackUrl);
@@ -202,25 +204,22 @@ describe("Reset password page", () => {
       </StrictMode>
     );
 
-    await waitFor(() => {
-      expect(pageState.setSession).toHaveBeenCalledWith({
-        access_token: "fake-access",
-        refresh_token: "fake-refresh"
-      });
-    });
-    expect(pageState.setSession).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("heading", { name: "Let's try that again" })).toBeTruthy();
+    expect(pageState.setSession).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("New Password")).toBeNull();
     expect(document.body.textContent).not.toContain("fake-access");
+    expect(JSON.stringify(window.history.state)).not.toContain("fake-access");
     expect(window.location.search).toBe("");
     expect(window.location.hash).toBe("");
   });
 
   it("does not render recovery-client errors that contain credential material", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    pageState.setSession.mockRejectedValue(new Error("fake-access should never render or log"));
+    pageState.exchangeCodeForSession.mockRejectedValue(new Error("fake-access should never render or log"));
     window.history.replaceState(
       {},
       "",
-      "/auth/reset-password#access_token=fake-access&refresh_token=fake-refresh&type=recovery"
+      "/auth/reset-password?code=fake-access&type=recovery"
     );
 
     render(<ResetPasswordPage />);
@@ -231,7 +230,7 @@ describe("Reset password page", () => {
       )
     ).toBeTruthy();
     expect(document.body.textContent).not.toContain("fake-access");
-    expect(window.location.hash).toBe("");
+    expect(window.location.search).toBe("");
     expect(JSON.stringify(consoleError.mock.calls)).not.toContain("fake-access");
   });
 
@@ -274,7 +273,7 @@ describe("Reset password page", () => {
         expect.objectContaining({
           method: "PUT",
           headers: expect.objectContaining({
-            Authorization: "Bearer recovery-access-token"
+            Authorization: `Bearer ${recoverySession.access_token}`
           }),
           body: JSON.stringify({
             password: "supersecret1"

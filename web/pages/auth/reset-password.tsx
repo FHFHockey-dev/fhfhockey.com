@@ -12,13 +12,17 @@ import {
   sanitizeAuthReturnPath
 } from "lib/supabase/auth-callback-location";
 import supabase from "lib/supabase/client";
-import { requireAccountSession } from "lib/user-settings/requireAccountSession";
+import {
+  isRecoveryCurrent,
+  recoveryFromCode,
+  recoveryFromVerifiedToken,
+  takeHandedOverRecovery,
+  type PasswordRecovery
+} from "lib/supabase/password-recovery";
 
 import styles from "./ResetPassword.module.scss";
 
 type PageState = "checking" | "ready" | "success" | "error";
-/** The account whose password this page changes. */
-type ResetAccount = { id: string; email: string };
 type FormError = {
   message: string;
   field?: "password" | "confirmPassword";
@@ -28,8 +32,18 @@ const PASSWORD_UPDATE_TIMEOUT_MS = 15000;
 const SAFE_DOCUMENT_TITLE = "Reset Password | FHFHockey";
 const EXPIRED_LINK_MESSAGE =
   "This reset link has expired or was already used. Request a new reset email and try again.";
+const UNCONFIRMED_LINK_MESSAGE =
+  "We couldn't verify this reset link. Request a new reset email and try again.";
+const NO_LINK_MESSAGE =
+  "Open the link in your reset email to choose a new password. If you reloaded or came back to this page, request a new reset email.";
+const TIMED_OUT_MESSAGE =
+  "This reset has timed out. Request a new reset email and try again.";
 const ACCOUNT_LEFT_MESSAGE =
   "This form is closed because the account it was opened for is no longer signed in here. Request a new reset email and try again.";
+
+function reasonEnded(recovery: PasswordRecovery) {
+  return Date.now() >= recovery.expiresAt ? TIMED_OUT_MESSAGE : ACCOUNT_LEFT_MESSAGE;
+}
 
 function getStoredNextPath() {
   if (typeof window === "undefined") {
@@ -109,10 +123,10 @@ export default function ResetPasswordPage() {
   >(null);
   const sessionLoadRef = useRef<Promise<void> | null>(null);
   const mountedRef = useRef(false);
-  const accountRef = useRef<ResetAccount | null>(null);
+  const recoveryRef = useRef<PasswordRecovery | null>(null);
   const isSubmittingRef = useRef(false);
   const [pageState, setPageState] = useState<PageState>("checking");
-  const [account, setAccount] = useState<ResetAccount | null>(null);
+  const [accountEmail, setAccountEmail] = useState<string | null>(null);
   const [message, setMessage] = useState(
     "Checking your reset link…"
   );
@@ -132,10 +146,10 @@ export default function ResetPasswordPage() {
     );
   }, [router.query.next]);
 
-  /** Ends this page's claim on an account: no form, nothing typed left behind, no address shown. */
+  /** Ends the recovery: no form, nothing typed left behind, no address shown. */
   const closeForm = useCallback((reason: string) => {
-    accountRef.current = null;
-    setAccount(null);
+    recoveryRef.current = null;
+    setAccountEmail(null);
     setPassword("");
     setConfirmPassword("");
     setFormError(null);
@@ -143,22 +157,60 @@ export default function ResetPasswordPage() {
     setMessage(reason);
   }, []);
 
-  const openFormFor = useCallback(
-    (user: { id: string; email?: string } | null | undefined) => {
-      if (!user?.id || !user.email) {
-        closeForm(
-          "We couldn't verify this reset link. Request a new reset email and try again."
-        );
+  const closeIfNotCurrent = useCallback(async () => {
+    const recovery = recoveryRef.current;
+    if (!recovery || (await isRecoveryCurrent(recovery))) {
+      return;
+    }
+
+    // While a change is on its way, its own answer decides what the page says.
+    if (mountedRef.current && recoveryRef.current === recovery && !isSubmittingRef.current) {
+      closeForm(reasonEnded(recovery));
+    }
+  }, [closeForm]);
+
+  const openForm = useCallback(
+    async (recovery: PasswordRecovery | null, reasonIfNone: string) => {
+      const isCurrent = recovery !== null && (await isRecoveryCurrent(recovery));
+      if (!mountedRef.current) {
         return;
       }
 
-      accountRef.current = { id: user.id, email: user.email };
-      setAccount(accountRef.current);
+      if (!recovery || !isCurrent) {
+        closeForm(recovery ? reasonEnded(recovery) : reasonIfNone);
+        return;
+      }
+
+      recoveryRef.current = recovery;
+      setAccountEmail(recovery.email);
       setPageState("ready");
       setMessage("Choose a new password for your account.");
     },
     [closeForm]
   );
+
+  useEffect(() => {
+    if (!accountEmail || isSubmitting || !recoveryRef.current) {
+      return;
+    }
+
+    const timeoutId = window.setTimeout(
+      () => void closeIfNotCurrent(),
+      Math.max(0, recoveryRef.current.expiresAt - Date.now())
+    );
+    return () => window.clearTimeout(timeoutId);
+  }, [accountEmail, closeIfNotCurrent, isSubmitting]);
+
+  // A page restored by the back button starts over.
+  useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted && recoveryRef.current) {
+        closeForm(NO_LINK_MESSAGE);
+      }
+    };
+    window.addEventListener("pageshow", handlePageShow);
+    return () => window.removeEventListener("pageshow", handlePageShow);
+  }, [closeForm]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -205,14 +257,11 @@ export default function ResetPasswordPage() {
         }
 
         if (error) {
-          setPageState("error");
-          setMessage(
-            "We couldn't verify this reset link. Request a new reset email and try again."
-          );
+          closeForm(UNCONFIRMED_LINK_MESSAGE);
           return;
         }
 
-        openFormFor(data.user);
+        await openForm(recoveryFromCode(data), UNCONFIRMED_LINK_MESSAGE);
         return;
       }
 
@@ -227,67 +276,21 @@ export default function ResetPasswordPage() {
         }
 
         if (error) {
-          setPageState("error");
-          setMessage(
-            "We couldn't verify this reset link. Request a new reset email and try again."
-          );
+          closeForm(UNCONFIRMED_LINK_MESSAGE);
           return;
         }
 
-        openFormFor(data.user);
+        await openForm(recoveryFromVerifiedToken(data), UNCONFIRMED_LINK_MESSAGE);
         return;
       }
 
-      if (accessToken && refreshToken) {
-        const { data, error } = await supabase.auth.setSession({
-          access_token: accessToken,
-          refresh_token: refreshToken
-        });
-
-        if (!mountedRef.current) {
-          return;
-        }
-
-        if (error) {
-          setPageState("error");
-          setMessage(
-            "We couldn't verify this reset link. Request a new reset email and try again."
-          );
-          return;
-        }
-
-        openFormFor(data.user);
-        return;
-      }
-
+      // Reset links always arrive as a code or a token hash.
       if (tokenHash || accessToken || refreshToken) {
-        closeForm(
-          "We couldn't verify this reset link. Request a new reset email and try again."
-        );
+        closeForm(UNCONFIRMED_LINK_MESSAGE);
         return;
       }
 
-      // No link in the address: the callback page has already opened it, or the visitor is signed in.
-      const { data, error } = await supabase.auth.getSession();
-
-      if (!mountedRef.current) {
-        return;
-      }
-
-      if (error) {
-        setPageState("error");
-        setMessage(
-          "We couldn't read this reset link. Request a new reset email and try again."
-        );
-        return;
-      }
-
-      if (data.session) {
-        openFormFor(data.session.user);
-        return;
-      }
-
-      closeForm(EXPIRED_LINK_MESSAGE);
+      await openForm(takeHandedOverRecovery(), NO_LINK_MESSAGE);
     }
 
     if (!sessionLoadRef.current) {
@@ -296,34 +299,26 @@ export default function ResetPasswordPage() {
           return;
         }
 
-        setPageState("error");
-        setMessage(
-          "We couldn't verify this reset link. Request a new reset email and try again."
-        );
+        closeForm(UNCONFIRMED_LINK_MESSAGE);
       });
     }
 
-    // Close the form if its account leaves. While a change is on its way, its own answer decides.
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!mountedRef.current || !accountRef.current || isSubmittingRef.current) {
-        return;
-      }
-
-      if (session?.user?.id !== accountRef.current.id) {
-        closeForm(ACCOUNT_LEFT_MESSAGE);
-      }
+    // Not awaited: the client finishes telling its listeners before it answers.
+    const { data: authListener } = supabase.auth.onAuthStateChange(() => {
+      void closeIfNotCurrent();
     });
 
     return () => {
       mountedRef.current = false;
       authListener.subscription.unsubscribe();
     };
-  }, [closeForm, openFormFor, replaceRoute]);
+  }, [closeForm, closeIfNotCurrent, openForm, replaceRoute]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (isSubmittingRef.current || !account) {
+    const recovery = recoveryRef.current;
+    if (isSubmittingRef.current || !recovery) {
       return;
     }
 
@@ -348,30 +343,30 @@ export default function ResetPasswordPage() {
     setIsSubmitting(true);
     setMessage("Updating your password now.");
 
-    // Confirm the account again, and send with exactly the session that was confirmed.
-    const session = await requireAccountSession(account.id).catch(() => null);
-    if (!session) {
+    // Confirm the recovery again, then send with its own session.
+    if (!(await isRecoveryCurrent(recovery))) {
       isSubmittingRef.current = false;
       setIsSubmitting(false);
-      closeForm(ACCOUNT_LEFT_MESSAGE);
+      closeForm(reasonEnded(recovery));
       return;
     }
 
     try {
-      await updatePassword(session.access_token, password);
+      await updatePassword(recovery.accessToken, password);
     } catch (error) {
       isSubmittingRef.current = false;
       setFormError({
         message: error instanceof Error ? error.message : "Failed to update password."
       });
       setIsSubmitting(false);
+      await closeIfNotCurrent();
       return;
     }
 
-    accountRef.current = null;
+    recoveryRef.current = null;
     isSubmittingRef.current = false;
     setPageState("success");
-    setMessage(`Password updated for ${account.email}.`);
+    setMessage(`Password updated for ${recovery.email}.`);
     clearStoredNextPath();
     setIsSubmitting(false);
     setPassword("");
@@ -410,7 +405,7 @@ export default function ResetPasswordPage() {
               {formError?.message || message}
             </div>
 
-            {pageState === "ready" && account ? (
+            {pageState === "ready" && accountEmail ? (
               <form
                 className={styles.form}
                 onSubmit={(event) => void handleSubmit(event)}
@@ -420,7 +415,7 @@ export default function ResetPasswordPage() {
                   <span className={styles.fieldLabel}>Account</span>
                   <input
                     type="email"
-                    value={account.email}
+                    value={accountEmail}
                     readOnly
                     className={styles.input}
                     autoComplete="username"
