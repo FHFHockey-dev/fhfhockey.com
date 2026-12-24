@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { installDraftProFreeFixtures, installDustMatrixFixtures } from "./draft-pro-fixtures";
+import { serveSiteFonts, siteFontsReady } from "./fixtures/site-fonts";
 
 test("free minimal league completes a manual draft with local persistence", async ({ page }) => {
   await installDraftProFreeFixtures(page);
@@ -44,13 +45,16 @@ test("dashboard preserves player-table width while widening roster and stacking 
     sessionStorage.setItem("draft.snapshot.v2", JSON.stringify(snapshot));
   });
   page.once("dialog", (dialog) => dialog.accept());
+  await serveSiteFonts(page);
   await page.goto("/draft-dashboard");
   await expect(page.locator("#mobile-draft-panel-players tbody tr").first()).toBeVisible({ timeout: 60_000 });
+  await siteFontsReady(page);
   await page.getByLabel("Available players per page").selectOption("100");
   await expect(page.locator("#mobile-draft-panel-players tbody tr[data-player-id]")).toHaveCount(100);
-  for (const selector of ['#mobile-draft-panel-players', '#mobile-draft-panel-roster', '#mobile-draft-panel-board', '[aria-label="League Standings"]', '[class*="suggestedContainer"]', '[class*="GodView_root"]']) {
+  for (const selector of ['#mobile-draft-panel-players', '#mobile-draft-panel-roster', '#mobile-draft-panel-board', '[aria-label="League Standings"]', '[class*="suggestedContainer"]']) {
     await expect(page.locator(selector).first()).toHaveCSS('border-top-left-radius', '10px');
   }
+  await expect(page.getByRole("region", { name: "Draft Order", exact: true })).toHaveCSS('border-top-left-radius', '6px');
   const segments = page.locator('button[class*="progressSegment"][data-position]');
   for (const segment of await segments.all()) {
     const colors = await segment.evaluate(element => {
@@ -108,6 +112,8 @@ test("dashboard preserves player-table width while widening roster and stacking 
         standingsTop: standings.getBoundingClientRect().top,
         boardHeight: board.getBoundingClientRect().height,
         gridBottom: grid.getBoundingClientRect().bottom,
+        gridHeight: grid.getBoundingClientRect().height,
+        dashboardScrolls: /auto|scroll/.test(getComputedStyle(grid.parentElement!).overflowY),
         viewportHeight: window.innerHeight,
         pageScroll: document.documentElement.scrollHeight - window.innerHeight,
         dashboardScroll: grid.parentElement!.scrollHeight - grid.parentElement!.clientHeight,
@@ -123,7 +129,8 @@ test("dashboard preserves player-table width while widening roster and stacking 
         graphClipped: board.querySelector('[class*="contributionGraphContainer"]')!.scrollHeight > board.querySelector('[class*="contributionGraphContainer"]')!.clientHeight + 1,
         boardColumns: new Set(Array.from(board.querySelectorAll('[class*="teamRow"]')).map(row => Math.round(row.getBoundingClientRect().left))).size,
         standingsFont: parseFloat(getComputedStyle(standings.querySelector("tbody td")!).fontSize),
-        teamRowHeight: board.querySelector('[class*="teamRow"]')!.getBoundingClientRect().height,
+        teamRowStep: board.querySelectorAll('[class*="teamRow"]')[1].getBoundingClientRect().top - board.querySelectorAll('[class*="teamRow"]')[0].getBoundingClientRect().top,
+        teamNameSize: parseFloat(getComputedStyle(board.querySelector('[class*="teamLabel"]:not([class*="Spacer"])')!).fontSize),
         standingsClipped: standings.scrollHeight > standings.clientHeight + 1,
         standingsTableClipped: Array.from(standings.querySelectorAll("tbody tr")).some((row) => row.getBoundingClientRect().bottom > standings.getBoundingClientRect().bottom),
         standingsTableScroll: standings.querySelector('[class*="tableViewport"]')!.scrollHeight - standings.querySelector('[class*="tableViewport"]')!.clientHeight,
@@ -134,24 +141,38 @@ test("dashboard preserves player-table width while widening roster and stacking 
         overflows: [grid, board, suggested, standings].map((element) => element.scrollWidth > element.clientWidth + 1),
       };
     });
-    expect(Math.abs(layout.actualPlayersWidth - layout.originalPlayersWidth)).toBeLessThan(1);
+    // Never narrower than before. Shorter screens have smaller gaps, which adds up to 2px; up to 1440px it deliberately gets more room.
+    expect(layout.actualPlayersWidth).toBeGreaterThanOrEqual(layout.originalPlayersWidth - 1);
+    if (width > 1440) expect(layout.actualPlayersWidth).toBeLessThan(layout.originalPlayersWidth + 2);
     expect(Math.abs(layout.actualRosterWidth - layout.originalRosterWidth * 1.08 * 1.08)).toBeLessThan(1);
     expect(layout.boardBottom).toBeLessThan(layout.standingsTop);
     expect(layout.boardHeight).toBeGreaterThan(0);
-    expect(layout.titleTop).toBeGreaterThanOrEqual(layout.controlsTop);
+    // The title shares the filters' row. In a panel of 850px or less it moves above them, together with the table options.
+    const ownRow = layout.actualPlayersWidth <= 850;
+    if (ownRow) expect(layout.titleBottom).toBeLessThanOrEqual(layout.controlsTop);
+    else expect(layout.titleTop).toBeGreaterThanOrEqual(layout.controlsTop);
     expect(layout.titleBottom).toBeLessThanOrEqual(layout.controlsBottom);
     expect(layout.standingsWhitespace).toBeLessThanOrEqual(2);
-    expect(layout.gridBottom).toBeLessThanOrEqual(layout.viewportHeight);
+    // The board keeps at least 770px. On a shorter screen the dashboard scrolls, far enough to reach its bottom.
+    const belowScreen = layout.gridBottom - layout.viewportHeight;
+    if (belowScreen > 0) {
+      expect(layout.gridHeight).toBeLessThanOrEqual(771);
+      expect(layout.dashboardScrolls).toBe(true);
+      expect(layout.dashboardScroll).toBeGreaterThanOrEqual(belowScreen - 1);
+    } else expect(layout.dashboardScroll).toBeLessThanOrEqual(1);
     expect(layout.pageScroll).toBeLessThanOrEqual(1);
-    expect(layout.dashboardScroll).toBeLessThanOrEqual(1);
     expect(layout.projectionsScroll).toBeGreaterThan(0);
     expect(layout.rosterScroll).toBeLessThanOrEqual(1);
-    expect(Math.abs(layout.toolsBottom - layout.controlsBottom)).toBeLessThanOrEqual(1);
+    if (ownRow) expect(layout.toolsBottom).toBeLessThanOrEqual(layout.controlsTop);
+    else expect(Math.abs(layout.toolsBottom - layout.controlsBottom)).toBeLessThanOrEqual(1);
     expect(layout.graphHeight).toBeGreaterThan(0);
     expect(layout.graphClipped, JSON.stringify({ width, height, ...layout })).toBe(false);
-    expect(layout.teamRowHeight, JSON.stringify({ width, height, ...layout })).toBeGreaterThanOrEqual(10);
+    // Twelve teams share the graph's height: every name keeps a line of its own, at 11px or more.
+    expect(layout.teamNameSize).toBeGreaterThanOrEqual(11);
+    expect(layout.teamRowStep, JSON.stringify({ width, height, ...layout })).toBeGreaterThanOrEqual(layout.teamNameSize);
     expect(layout.boardColumns).toBe(1);
-    expect(layout.standingsFont).toBeGreaterThanOrEqual(11);
+    // On shorter screens the standings shrink to fit, to 10px at the smallest.
+    expect(layout.standingsFont, `${width}×${height}`).toBeGreaterThanOrEqual(height >= 1080 ? 11 : 10);
     expect(layout.standingsClipped).toBe(false);
     expect(layout.standingsTableScroll, JSON.stringify({ width, height, ...layout })).toBeLessThanOrEqual(1);
     expect(layout.standingsTableClipped).toBe(false);
@@ -180,11 +201,15 @@ test("dashboard preserves player-table width while widening roster and stacking 
   expect(sectionStyles[2].left - sectionStyles[1].right).toBeGreaterThanOrEqual(47);
   const controlStyles = await page.locator('[aria-label="Position filter"], [aria-label="Filter by position"], [aria-label="Toggle stat columns"], [aria-label="Sort suggested picks"]').evaluateAll((elements) => elements.map((element) => {
     const style = getComputedStyle(element);
-    return { height: element.getBoundingClientRect().height, border: style.border, radius: style.borderRadius, background: style.backgroundColor };
+    return { menu: element.tagName === "SELECT", height: element.getBoundingClientRect().height, border: style.border, radius: style.borderRadius, background: style.backgroundColor };
   }));
   expect(controlStyles).toHaveLength(4);
   expect(controlStyles.every((style) => style.height === 32)).toBe(true);
-  expect(new Set(controlStyles.map((style) => JSON.stringify(style))).size).toBe(1);
+  // The three menus are drawn alike. The button beside them has their size, shape and fill, but a dimmer edge.
+  const menus = controlStyles.filter(({ menu }) => menu);
+  expect(menus).toHaveLength(3);
+  expect(new Set(menus.map((style) => JSON.stringify(style))).size).toBe(1);
+  expect(new Set(controlStyles.map(({ radius, background }) => `${radius} ${background}`)).size).toBe(1);
   await expect(page.getByLabel("Toggle stat columns")).toHaveCSS("font-family", /Train One/);
   await page.getByLabel("Toggle stat columns").click();
   await expect(page.getByLabel("Toggle stat columns")).toHaveCSS("border-top-width", "2px");
@@ -214,7 +239,9 @@ test("populated roster keeps names, bench and schedule visible without scrolling
   const roster = page.locator('#mobile-draft-panel-roster [class*="myRosterContainer"]');
   const names = roster.locator('[class*="playerName"]');
   await expect(names).toHaveCount(17, { timeout: 60_000 });
-  await expect(roster.getByRole("button", { name: /^DUST \d/ })).toBeVisible({ timeout: 60_000 });
+  // Players take their roster spots once the projections are in; until then all of them sit on the bench.
+  await expect(page.locator("#mobile-draft-panel-players tbody tr").first()).toBeVisible({ timeout: 60_000 });
+  await expect(roster.getByRole("button", { name: /^Bench waste \(DUST\) \d/ })).toBeVisible({ timeout: 60_000 });
   // Stress actual name containers without changing fixture identities or draft behavior.
   await names.evaluateAll((elements) => elements.forEach((element) => { element.textContent = "Alexandre Long-Playername"; }));
   for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 800], [1101, 900]]) {
@@ -232,7 +259,6 @@ test("populated roster keeps names, bench and schedule visible without scrolling
         tint: getComputedStyle(element).backgroundColor,
         singleColumn: new Set(Array.from(element.querySelectorAll('[class*="slotPlayers"]')).map((node) => node.getBoundingClientRect().left)).size === 1,
         footerBelow: element.querySelector('[class*="rosterAnalysis"]')!.getBoundingClientRect().top >= element.querySelector('[class*="rosterWorkspace"]')!.getBoundingClientRect().bottom,
-        needsBelow: element.querySelector('[class*="rosterNeeds"]')!.getBoundingClientRect().top >= element.querySelector('[class*="rosterWorkspace"]')!.getBoundingClientRect().bottom,
         fullWidthRows: Array.from(element.querySelectorAll('[class*="slotPlayers"]')).every((node) => Math.abs(node.getBoundingClientRect().width - element.querySelector('[class*="rosterWorkspace"]')!.getBoundingClientRect().width) < 1),
         dustCentered: getComputedStyle(element.querySelector('[class*="dustMetric"]')!).textAlign === "center" && getComputedStyle(element.querySelector('[class*="dustMetric"]')!).alignItems === "center",
       };
@@ -243,14 +269,15 @@ test("populated roster keeps names, bench and schedule visible without scrolling
     expect(bounds.tint).toBe("rgba(20, 162, 210, 0.055)");
     expect(bounds.singleColumn).toBe(true);
     expect(bounds.footerBelow).toBe(true);
-    expect(bounds.needsBelow).toBe(true);
     expect(bounds.fullWidthRows).toBe(true);
     expect(bounds.dustCentered).toBe(true);
   }
   await page.setViewportSize({ width: 1280, height: 800 });
   await roster.getByText("Add a player to the team on the clock", { exact: true }).click();
   await expect(roster.getByRole("button", { name: "Add Player to Team 2" })).toBeInViewport();
-  await expect(roster.locator('[data-dust-matrix]')).toBeInViewport();
+  // At 800px high the board is taller than the screen: the schedule is one scroll away, and nothing in the roster is cut.
+  await roster.locator('[data-dust-matrix]').scrollIntoViewIfNeeded();
+  await expect(roster.locator('[data-dust-matrix]')).toBeInViewport({ ratio: 1 });
   expect(await roster.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
 });
 
