@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
 import AuthForm from "./AuthForm";
@@ -66,12 +66,28 @@ const MODE_LABELS: Record<AuthModalMode, string> = {
   "forgot-password": "Forgot Password"
 };
 
+const FOCUSABLE =
+  'a[href], button:not(:disabled), input:not(:disabled), [tabindex="0"]';
+
 export default function AuthModal({
   open,
   onClose,
   initialMode = "sign-in"
 }: AuthModalProps) {
   const [mode, setMode] = useState<AuthModalMode>(initialMode);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
+
+  // Only on open and close: onClose changes on every render of the header.
+  useEffect(() => {
+    if (!open) return;
+    const opener = document.activeElement as HTMLElement | null;
+    closeButtonRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -82,6 +98,33 @@ export default function AuthModal({
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         onClose();
+        return;
+      }
+      if (event.key !== "Tab" || !dialogRef.current) return;
+
+      const controls = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)
+      );
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      const active = document.activeElement;
+      // A field that is switched off while a request runs loses the focus. Go on from there, not from the start.
+      const from = lastFocusedRef.current;
+      if (active === document.body && from && dialogRef.current.contains(from)) {
+        const side = event.shiftKey
+          ? Node.DOCUMENT_POSITION_PRECEDING
+          : Node.DOCUMENT_POSITION_FOLLOWING;
+        const beyond = controls.filter(
+          (control) => from.compareDocumentPosition(control) & side
+        );
+        event.preventDefault();
+        (event.shiftKey ? beyond[beyond.length - 1] ?? last : beyond[0] ?? first)?.focus();
+        return;
+      }
+      const outside = !dialogRef.current.contains(active);
+      if (outside || active === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
       }
     }
 
@@ -107,10 +150,14 @@ export default function AuthModal({
   return (
     <div className={styles.backdrop} onClick={onClose}>
       <div
+        ref={dialogRef}
         className={styles.dialog}
         role="dialog"
         aria-modal="true"
         aria-label="Authentication"
+        onFocus={(event) => {
+          lastFocusedRef.current = event.target;
+        }}
         onClick={(event) => event.stopPropagation()}
       >
         <div className={styles.header}>
@@ -119,6 +166,7 @@ export default function AuthModal({
             <h2 className={styles.title}>{copy.title}</h2>
           </div>
           <button
+            ref={closeButtonRef}
             type="button"
             className={styles.closeButton}
             aria-label="Close authentication modal"

@@ -51,6 +51,13 @@
   }
 }
 
+// One clear ring for every control in here, form fields included. The class in
+// front outranks the controls' own focus rules.
+.dialog :is(a, button, input):focus-visible {
+  outline: 2px solid v.$primary-color;
+  outline-offset: 2px;
+}
+
 .header {
   position: relative;
   display: flex;
@@ -114,7 +121,6 @@
     box-shadow:
       0 0 0 1px rgba(v.$secondary-color, 0.24),
       0 0 18px rgba(v.$secondary-color, 0.2);
-    outline: none;
   }
 }
 
@@ -164,7 +170,6 @@
   &:focus-visible {
     color: v.$color-white;
     background: rgba(v.$secondary-color, 0.08);
-    outline: none;
   }
 }
 
@@ -222,7 +227,6 @@
   &:focus-visible {
     color: v.$color-white;
     text-shadow: 0 0 14px rgba(v.$secondary-color, 0.35);
-    outline: none;
   }
 }
 
@@ -267,7 +271,6 @@
     box-shadow:
       0 10px 22px rgba(v.$primary-color, 0.24),
       0 0 26px rgba(v.$secondary-color, 0.22);
-    outline: none;
   }
 }
 
@@ -283,7 +286,6 @@
     color: v.$secondary-color;
     background: rgba(v.$secondary-color, 0.08);
     box-shadow: 0 0 18px rgba(v.$secondary-color, 0.12);
-    outline: none;
   }
 }
 

@@ -221,6 +221,74 @@ test("mobile modal has one scroll area, all destinations and focus restoration",
   ).toBeVisible();
 });
 
+test("sign-in dialog keeps the keyboard inside, shows where it is and gives it back", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const opener = page.getByRole("button", { name: "Sign In / Sign Up" });
+  const dialog = page.getByRole("dialog", { name: "Authentication" });
+  const close = dialog.getByRole("button", { name: "Close authentication modal" });
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  await expect(close).toBeFocused();
+
+  // An email and a password switch the submit button on, so every control takes part in the round.
+  await dialog.getByLabel("Email").fill("fixture@example.com");
+  await dialog.getByLabel("Password").fill("made-up");
+  await expect(dialog.getByRole("button", { name: "Sign In", exact: true })).toBeEnabled();
+  await close.focus();
+  const controls = await dialog.locator("a[href], button:enabled, input:enabled").count();
+  for (let step = 0; step < controls; step += 1) {
+    const focused = dialog.locator(":focus");
+    await expect(focused).toHaveCount(1);
+    await expect(focused, `control ${step + 1}`).toHaveCSS("outline", "rgb(20, 162, 210) solid 2px");
+    await page.keyboard.press("Tab");
+  }
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(dialog.getByRole("button", { name: "Close", exact: true })).toBeFocused();
+
+  // A wrong password: the fields are switched off during the request and lose the focus. The keyboard goes on from the password field.
+  await page.route("**/auth/v1/**", (route) =>
+    route.fulfill({
+      status: route.request().url().includes("/token") ? 400 : 204,
+      headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+      ...(route.request().url().includes("/token")
+        ? { json: { code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" } }
+        : {}),
+    }),
+  );
+  for (const [key, next] of [
+    ["Tab", dialog.getByRole("button", { name: "Sign In", exact: true })],
+    ["Shift+Tab", dialog.getByLabel("Email")],
+  ] as const) {
+    await dialog.getByLabel("Password").focus();
+    const answer = page.waitForResponse((response) => response.url().includes("/token"));
+    await page.keyboard.press("Enter");
+    await answer;
+    await expect(dialog.getByRole("button", { name: "Working..." })).toHaveCount(0);
+    await expect(dialog.getByRole("alert")).toContainText("did not match an active account");
+    await expect(dialog.locator(":focus")).toHaveCount(0);
+    await page.keyboard.press(key);
+    await expect(next).toBeFocused();
+  }
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).not.toBeVisible();
+  await expect(opener).toBeFocused();
+
+  // On a phone the button sits in the menu, which closes: the focus goes back to the button that opened the menu.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const menu = page.getByRole("button", { name: "Open menu", exact: true });
+  await menu.focus();
+  await page.keyboard.press("Enter");
+  const signIn = page.getByRole("dialog", { name: "Site menu" }).getByRole("button", { name: /sign.?in/i });
+  await signIn.focus();
+  await page.keyboard.press("Enter");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).not.toBeVisible();
+  await expect(menu).toBeFocused();
+});
+
 test("search ignores stale responses and recovers from errors", async ({
   page,
 }) => {
