@@ -266,6 +266,42 @@ describe("a failed Yahoo refresh with Planner Setup folded (TJ #522)", () => {
     // With Planner Setup open its own button is on screen, so there is still only one.
     await press(/^Planner setup/); expect(message.contains(screen.getByRole("button", { name: "Refresh provider" }))).toBe(false); expect(message.textContent).toContain("Try Refresh provider again.");
   });
+  it("says until when the refresh is paused, offers no Refresh there meanwhile, and offers it again once the pause is over (TJ #542)", async () => {
+    auth.user = { id: "owner" }; capabilities = ["rso_sync"]; plan = save(saved => { saved.context.provider = "yahoo"; }, "owner"); open(NOON);
+    const other = globalThis.fetch; let reads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (!url.endsWith("/provider")) return other(url, init); reads++;
+      return { ok: false, status: 429, json: async () => ({ success: false, code: "yahoo_rate_limited", retryAfterSeconds: 1, error: "Yahoo asked us to slow down." }) } as Response; }));
+    await settle(); await settle(); expect(reads).toBe(1);
+    const message = document.getElementById("rso-provider-refresh-status")!, until = `Refresh paused until ${new Date(Date.parse(NOON) + 60_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
+    const paused = () => { expect(message.textContent).toContain(until); expect(message.textContent).not.toContain("Try Refresh provider again"); expect(within(message).queryByRole("button")).toBeNull(); };
+    paused(); expect(message.textContent).toContain("Yahoo asked us to slow down.");
+    // Planner Setup's own button only brings up the same message while it lasts.
+    await press(/^Planner setup/); paused(); fireEvent.click(screen.getByRole("button", { name: "Refresh provider" })); await settle(); expect(reads).toBe(1); paused();
+    await press(/^Planner setup/); paused();
+    vi.setSystemTime(new Date(Date.parse(NOON) + 1000));
+    const again = await waitFor(() => within(message).getByRole("button", { name: "Refresh provider" }), { timeout: 3000 }); expect(message.textContent).not.toContain("paused until");
+    fireEvent.click(again); await settle(); expect(reads).toBe(2);
+  });
+  describe("the end of the pause", () => {
+    const message = () => document.getElementById("rso-provider-refresh-status")!, refresh = () => within(message()).queryByRole("button", { name: "Refresh provider" });
+    const wait = (ms: number) => act(async () => { await new Promise(done => setTimeout(done, ms)); });
+    const begin = async (retryAfterSeconds: number) => {
+      auth.user = { id: "owner" }; capabilities = ["rso_sync"]; plan = save(saved => { saved.context.provider = "yahoo"; }, "owner"); open(NOON); const other = globalThis.fetch;
+      vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => !url.endsWith("/provider") ? other(url, init)
+        : { ok: false, status: 429, json: async () => ({ success: false, code: "yahoo_rate_limited", retryAfterSeconds, error: "Yahoo asked us to slow down." }) } as Response));
+      await settle(); await settle(); expect(message().textContent).toContain("Refresh paused until"); expect(refresh()).toBeNull();
+    };
+    it("is waited for again when the timer fires early", async () => {
+      await begin(1); await wait(1300); expect(message().textContent).toContain("Refresh paused until"); expect(refresh()).toBeNull();
+      vi.setSystemTime(new Date(Date.parse(NOON) + 1000)); await wait(1300); expect(refresh()).toBeTruthy();
+    });
+    it("is looked for every 30 seconds, so a computer that slept through it catches up", async () => {
+      // Half a minute passes in a moment here; every other wait keeps its length.
+      const real = globalThis.setTimeout; vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => real(run, ms === 30_000 ? 50 : ms)) as typeof setTimeout);
+      await begin(1200); await wait(200); expect(refresh()).toBeNull();
+      vi.setSystemTime(new Date(Date.parse(NOON) + 1_200_000)); await wait(200); expect(refresh()).toBeTruthy();
+    });
+  });
 });
 
 describe("a finished Yahoo week (TJ #497)", () => {

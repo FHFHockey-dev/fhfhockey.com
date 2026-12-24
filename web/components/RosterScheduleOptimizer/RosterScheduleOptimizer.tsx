@@ -267,7 +267,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     noticeRevision.current++;
     setNoticeState(next);
   }, []);
-  const [providerRefresh, setProviderRefresh] = useState<(RequestFeedback & { ownSteps?: boolean }) | null>(null);
+  const [providerRefresh, setProviderRefresh] = useState<(RequestFeedback & { ownSteps?: boolean; pausedUntil?: number }) | null>(null);
   const [settledProviderRefresh, setSettledProviderRefresh] = useState(0);
   const [networkFailed, setNetworkFailed] = useState(false);
   const [accountSave, setAccountSave] = useState<(RequestFeedback & { ownSteps?: boolean }) | null>(null);
@@ -728,6 +728,14 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
         : !canSync ? checkingAccess ? "Checking access for provider synchronization…" : networkFailed ? OFFLINE_TEXT : accessError ? "Provider refresh is disabled until access can be verified. Try again shortly." : PROVIDER_SYNC_UPSELL + " Your account connection is unchanged."
           : !workspace.context.teamId.trim() || workspace.context.teamId === "manual" ? "Select an owned team before refreshing provider inputs." : null;
   const refreshBusy = !refreshUnavailable && refreshFeedback?.state === "busy";
+  // While the provider asks us to wait, a press only brings the message back (TJ #542): it says until when,
+  // short enough for the title bar and rounded up to the minute, and Refresh returns after.
+  const pausedUntil = refreshFeedback?.pausedUntil, refreshPaused = pausedUntil !== undefined && pausedUntil > Date.now(), [pauseLook, setPauseLook] = useState(0);
+  useEffect(() => {
+    const left = pausedUntil === undefined ? 0 : pausedUntil - Date.now(); if (left <= 0) return;
+    // Timers can stand still while the computer sleeps, so look at the clock at least every 30 seconds.
+    const timer = setTimeout(() => setPauseLook(look => look + 1), Math.min(30_000, left)); return () => clearTimeout(timer);
+  }, [pausedUntil, pauseLook]);
   const saveFeedback = accountSave?.key === accountKey && accountSave.userId === user?.id ? accountSave : null;
   const saveBusy = saveFeedback?.state === "busy";
   const refreshToast = workspace.context.provider !== "manual" && !refreshUnavailable && refreshFeedback?.state === "success";
@@ -845,7 +853,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (providerAbort.current && !providerAbort.current.signal.aborted && providerPending.current?.key === requestKey && providerPending.current.userId === userId) return providerPending.current.promise;
     const schedule = scheduleFor(requestKey, userId);
     if (Date.now() < schedule.cooldownUntil) {
-      setProviderRefresh({ key: requestKey, userId, state: "error", text: `Provider refresh is paused until ${new Date(schedule.cooldownUntil).toLocaleTimeString()}. Your selected plan is preserved.` });
+      setProviderRefresh({ key: requestKey, userId, state: "error", text: "Your selected plan is preserved.", pausedUntil: schedule.cooldownUntil });
       return Promise.resolve(false);
     }
     if (signal && (schedule.blocked || selection?.attempted)) return Promise.resolve(false);
@@ -914,7 +922,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
           schedule.delay = Math.max(PROVIDER_REFRESH_INTERVAL, Math.min(schedule.delay * 2, 30 * 60_000));
           schedule.nextAutoAt = Math.max(Date.now() + schedule.delay, schedule.cooldownUntil);
         }
-        const feedback = { key: requestKey, userId, state: "error" as const, text: message(error), ownSteps: error instanceof SignInChanged };
+        const feedback = { key: requestKey, userId, state: "error" as const, text: message(error), ownSteps: error instanceof SignInChanged,
+          ...(schedule.cooldownUntil > Date.now() && !(error instanceof SignInChanged) ? { pausedUntil: schedule.cooldownUntil } : {}) };
         providerAuthorityRef.current = { ...providerAuthorityRef.current, refresh: feedback, schedule }; setProviderRefresh(feedback);
       }
       return false;
@@ -1992,7 +2001,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const goalieChip = goalieMinimum ? <button className={styles.goalieChip} onClick={() => reachInput("roster", "#rso-rule-settings")} title="Goalie starts so far this week / league minimum"><span className={styles.metricLabel}>Goalie starts</span> <strong>{result?.selected.goalie.credited ?? "?"}/{goalieMinimum}</strong></button> : null;
   const comparisonBox = result && rules.scoring.mode !== "categories" && <div className={styles.comparison} aria-label="Lineup comparison"><span>Compare</span><p data-selected={result.selected.objective === "agp"} title={goaliePart(result.noMoveAgp) ? `Plus ${goaliePart(result.noMoveAgp)}` : undefined}><span className={styles.headLong}>Most starts</span><span className={styles.headShort} data-short="Starts" aria-hidden="true" /> <b>{countsUnknown ? "GP unknown" : gamesPlayed(result.noMoveAgp)} · {comparisonPoints(result.noMoveAgp, without)}</b></p><p data-selected={result.selected.objective === "outcome"} title={goaliePart(result.noMoveOutcome) ? `Plus ${goaliePart(result.noMoveOutcome)}` : undefined}><span className={styles.headLong}>Best projected points</span><span className={styles.headShort} data-short="Points" aria-hidden="true" /> <b>{countsUnknown ? "GP unknown" : gamesPlayed(result.noMoveOutcome)} · {comparisonPoints(result.noMoveOutcome, without)}</b></p></div>;
   // With Planner Setup folded its Refresh button is out of sight, so a failed refresh brings one along.
-  const refreshInMessage = desktop && !setupExpanded && workspace.context.provider === "yahoo" && !refreshUnavailable && refreshFeedback?.state === "error" && !refreshFeedback.ownSteps;
+  const refreshInMessage = desktop && !setupExpanded && workspace.context.provider === "yahoo" && !refreshUnavailable && refreshFeedback?.state === "error" && !refreshFeedback.ownSteps && !refreshPaused;
   return <div ref={workspaceElement} className={styles.workspace} data-rso-tab={tab}>
     {/* The first screen: title bar, Planner Setup beside the team schedules, summary and the three panels fill the viewport. */}
     <div className={styles.firstScreen}>
@@ -2004,7 +2013,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     {/* Success messages leave the rail as a toast that fades (the live region stays put); errors and reasons stay in the rail. */}
     {workspace.context.provider !== "manual" && (refreshToast
       ? <div id="rso-provider-refresh-status" className={`${styles.toastSlot} ${refreshRun ? styles.toastAgain : ""}`} role="status" style={{ "--toast-row": 0 } as CSSProperties}>{refreshFeedback?.text}</div>
-      : <div id="rso-provider-refresh-status" className={`${styles.notice} ${refreshFeedback?.state === "error" && !refreshUnavailable ? styles.noticeError : ""}`} hidden={!refreshUnavailable && !refreshFeedback} role={refreshFeedback?.state === "error" && !refreshUnavailable ? "alert" : "status"}>{refreshInMessage && <button type="button" className={styles.noticeAction} aria-label="Refresh provider" disabled={inputsLocked} onClick={event => { event.currentTarget.closest<HTMLElement>("[role=group]")?.focus(); void refreshProvider(); }}>Refresh</button>}{refreshUnavailable || refreshFeedback?.text}{!refreshUnavailable && refreshFeedback?.state === "error" && !refreshFeedback.ownSteps && !refreshInMessage && <span> Try Refresh provider again.</span>}</div>)}
+      : <div id="rso-provider-refresh-status" className={`${styles.notice} ${refreshFeedback?.state === "error" && !refreshUnavailable ? styles.noticeError : ""}`} hidden={!refreshUnavailable && !refreshFeedback} role={refreshFeedback?.state === "error" && !refreshUnavailable ? "alert" : "status"}>{refreshInMessage && <button type="button" className={styles.noticeAction} aria-label="Refresh provider" disabled={inputsLocked} onClick={event => { event.currentTarget.closest<HTMLElement>("[role=group]")?.focus(); void refreshProvider(); }}>Refresh</button>}{refreshUnavailable || <>{pausedUntil !== undefined && (refreshPaused ? `Refresh paused until ${new Date(Math.ceil(pausedUntil / 60_000) * 60_000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. ` : "The refresh pause is over. ")}{refreshFeedback?.text}</>}{!refreshUnavailable && refreshFeedback?.state === "error" && !refreshFeedback.ownSteps && !refreshPaused && !refreshInMessage && <span> Try Refresh provider again.</span>}</div>)}
     {saveToast
       ? <div id="rso-account-save-status" className={`${styles.toastSlot} ${saveRun ? styles.toastAgain : ""}`} role="status" style={{ "--toast-row": Number(refreshToast) } as CSSProperties}>{saveFeedback?.text}</div>
       : <div id="rso-account-save-status" className={`${styles.notice} ${saveFeedback?.state === "error" ? styles.noticeError : ""}`} hidden={!saveFeedback} role={saveFeedback?.state === "error" ? "alert" : "status"}>{saveFeedback?.text}{saveFeedback?.state === "error" && !saveFeedback.ownSteps && <span> Review the reason and try Save to account again.</span>}</div>}

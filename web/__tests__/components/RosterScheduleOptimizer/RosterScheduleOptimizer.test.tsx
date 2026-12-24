@@ -928,7 +928,7 @@ describe("connected provider refresh lifecycle", () => {
     await advance(); expect(state.reads()).toBe(1);
     const refresh = workspaceControl("button", "Refresh provider");
     fireEvent.click(refresh); await advance();
-    expect(screen.getByText(/Provider refresh is paused until/)).toBeTruthy();
+    expect(screen.getByText(/Refresh paused until/)).toBeTruthy();
     await returned(); await advance(3_599_999); expect(state.reads()).toBe(1);
     await advance(1); expect(state.reads()).toBe(1);
     fireEvent.click(refresh); await advance(); expect(state.reads()).toBe(2);
@@ -1010,7 +1010,7 @@ describe("connected provider refresh lifecycle", () => {
     const refresh = workspaceControl("button", "Refresh provider");
     if (status === 429) {
       fireEvent.click(refresh); await advance(); expect(state.reads()).toBe(2);
-      expect(screen.getByText(/Provider refresh is paused until/)).toBeTruthy();
+      expect(screen.getByText(/Refresh paused until/)).toBeTruthy();
     }
     await advance(60 * 60_000); await returned(); expect(state.reads()).toBe(2);
     fireEvent.click(refresh); await advance(); expect(state.reads()).toBe(3);
