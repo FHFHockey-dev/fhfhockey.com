@@ -1,11 +1,12 @@
 // @vitest-environment node
 // Astra D13: when the 15-second stop cuts the full comparison short, the page keeps whichever plan surely gains more.
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { currentRsoUsePolicy } from "../player-forecasts/rsoUsePolicy";
 import { createCurrentPlanningReadSession, planningMonotonicNow } from "./currentPlanningRead";
 import { executeRosterPlanning } from "./executionAdapter";
 import * as planning from "./planning";
-import type { PlanningData, PlanningResult, PlanningSnapshot } from "./planningTypes";
+import { leadsBy } from "./planSearch";
+import type { LeagueRules, PlanIntent, PlanningData, PlanningResult, PlanningSnapshot } from "./planningTypes";
 import { defaultWorkspace } from "./workspace";
 const now = "2026-10-26T12:00:00.000Z", revision = "forge-daily-bridge-v1:synthetic-run";
 const evidence = (source: string) => ({ source, asOf: now, seasonId: 20262027, completeness: "complete" as const, limitations: [] });
@@ -29,12 +30,14 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 // My goalie's chance is unknown on day 1. Goalie 3 is certain that night and 0.3 another: +1.3 as known, but surely only +0.3. Goalie 4 is +0.5 for sure.
 const league: G[] = [["1", true, [[1, null]]], ["6", true, []], ["7", true, []], ["3", false, [[1, 1], [2, 0.3]]], ["4", false, [[0, 0.5]]]];
 /** The first stage and the stopped full comparison each see only the goalies named, so their plans are known. */
-async function stopped(first: string[], full: string[]) {
-  const input = setup(league, { G: 1, BN: 2 }, 1), real = planning.planRoster, seen: PlanningResult[] = [];
+async function stopped(first: string[], full: string[], { rows = league, minimum, coverage = "accept_risk" }: { rows?: G[]; minimum?: LeagueRules["goalieMinimum"]; coverage?: PlanIntent["goalieCoverage"] } = {}) {
+  const input = setup(rows, { G: 1, BN: 2 }, 1), real = planning.planRoster, seen: PlanningResult[] = [];
+  if (minimum) input.snapshot.rules.goalieMinimum = minimum;
+  const intent = { ...input.intent, goalieCoverage: coverage };
   vi.spyOn(planning, "planRoster").mockImplementation((snapshot, intent, options) => { const names = seen.length ? full : first;
     const result = real({ ...snapshot, players: snapshot.players.filter(player => player.availability !== "free_agent" || names.includes(player.id)) }, intent, options);
     if (seen.length) result.streaming = { ...result.streaming!, stopped: true, bestFound: true } as never; seen.push(result); return result; });
-  const done = await executeRosterPlanning(input.snapshot, input.intent, {}, {}, new AbortController().signal, undefined, createCurrentPlanningReadSession(), { startedAt: planningMonotonicNow(), onStage: () => {} });
+  const done = await executeRosterPlanning(input.snapshot, intent, {}, {}, new AbortController().signal, undefined, createCurrentPlanningReadSession(), { startedAt: planningMonotonicNow(), onStage: () => {} });
   return { plans: seen.map(adds), page: adds(done.result) };
 }
 it("takes the stopped comparison's surer plan over the first stage's larger but unproven one", async () => {
@@ -42,4 +45,25 @@ it("takes the stopped comparison's surer plan over the first stage's larger but 
 });
 it.each([["the surer one", ["3"], "3"], ["the only one", [], undefined]] as const)("keeps the first stage's plan when that is %s", async (_label, full, plan) => {
   expect(await stopped(["4"], [...full])).toEqual({ plans: ["4", plan], page: "4" });
+});
+
+// Two starts needed. Goalie 8 likely starts twice (+1.02) and reaches it; goalie 9 is worth more starts (+1.4) but likely starts only once.
+const short: G[] = [["1", true, []], ["6", true, []], ["7", true, []], ["8", false, [[0, 0.51], [2, 0.51]]], ["9", false, [[0, 1], [2, 0.4]]]];
+const minimum = { required: 2, credited: 0, counts: "starts", penalty: "lose_goalie_points", periodStart: "2026-10-26", periodEnd: "2026-10-30" } as const;
+describe("a goalie minimum when the search is cut short (TJ #542)", () => {
+  it.each([["the first stage", ["8"], ["9"]], ["the stopped comparison", ["9"], ["8"]]])("keeps the plan from %s that reaches a minimum the manager covers, over one with more starts", async (_label, first, full) => {
+    expect(await stopped(first, full, { rows: short, minimum, coverage: "cover" })).toEqual({ plans: [first[0], full[0]], page: "8" });
+  });
+  it.each([["the manager accepts the risk", minimum, "accept_risk"], ["missing it costs nothing", { ...minimum, penalty: "none" }, "cover"]] as const)("goes by starts as before when %s", async (_label, rule, coverage) => {
+    for (const [first, full] of [["8", "9"], ["9", "8"]]) expect((await stopped([first], [full], { rows: short, minimum: rule, coverage })).page).toBe("9");
+  });
+  it("keeps a plan that reaches the minimum over holding a roster that misses it, and otherwise compares with holding as before", () => {
+    const result = (met: boolean, plan?: { risk: boolean; netGames: number }) => ({ baseline: { objective: "agp" }, streaming: { goalieMinimum: { required: 2, baseline: 0, met, cover: true },
+      chains: plan ? [{ netGames: plan.netGames, netPoints: 0, evaluation: { goalie: { risk: plan.risk } } }] : [] } }) as unknown as PlanningResult;
+    const reaches = result(false, { risk: false, netGames: -0.5 }), misses = result(false, { risk: true, netGames: 1 });
+    expect([leadsBy(reaches, result(false)), leadsBy(result(false), reaches)]).toEqual([true, false]);
+    expect([leadsBy(misses, result(false)), leadsBy(result(false), misses)]).toEqual([true, false]);
+    // A finished search also offers more starts to a manager whose own roster already reaches it.
+    const already = result(true, { risk: true, netGames: 1 }); expect([leadsBy(already, result(true)), leadsBy(result(true), already)]).toEqual([true, false]);
+  });
 });

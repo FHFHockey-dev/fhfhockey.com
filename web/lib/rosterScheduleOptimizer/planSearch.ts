@@ -49,8 +49,12 @@ export function planOffer(shown: RosterPlanningExecution, later: RosterPlanningE
   return offer.games === 0 && !offer.starts && !offer.points && offer.adds >= 0 ? null : offer;
 }
 /** Whether `a`'s suggested plan is worth more than `b`'s on the goal; a missing plan is holding. Starts go by what each plan
- * surely gains first, as in the plan, Best Fit and Today (TJ #434, Astra D13). */
+ * surely gains first, as in the plan, Best Fit and Today (TJ #434, Astra D13). Ahead of both, a plan
+ * that reaches a goalie minimum the manager covers leads one that misses it, or a held roster that does (TJ #542). */
 export const leadsBy = (a: PlanningResult, b: PlanningResult) => {
+  const [mine, other] = [a, b].map(result => result.streaming?.chains[0]), minimum = a.streaming?.goalieMinimum;
+  const reaches = (plan: StreamingChain | undefined) => !!plan && !plan.evaluation.goalie.risk;
+  if (minimum?.cover && (mine && other || !minimum.met) && reaches(mine) !== reaches(other)) return reaches(mine);
   const worth = (result: PlanningResult) => { const plan = result.streaming?.chains[0] as StreamingChainDetail | undefined; return { points: plan ? plan.netPoints ?? -Infinity : 0, starts: plan ? plan.starts ?? plan.netGames : 0 }; };
   const [left, right] = [worth(a), worth(b)], points = left.points === right.points ? 0 : left.points > right.points ? 1 : -1, starts = -byProvenStarts(left.starts, right.starts);
   return (a.baseline.objective === "outcome" ? points || starts : starts || points) > 0;
