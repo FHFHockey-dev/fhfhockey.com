@@ -190,6 +190,29 @@ describe("useHomepageGames", () => {
     it("switches after the first draw when the visitor's day is another, and shows no games until its own arrive", async () => {
       expect(await open(new Date(2026, 11, 24, 3, 0))).toEqual({ served: tonight, draws: [tonight, "Today's 2026-12-24 loading"], asked: ["2026-12-24"], faults: 0 });
     });
+    it.each([
+      ["says so while it checks again, when the server found none", true, ["none"], "none"],
+      ["is loading, when the server could not tell", false, ["none", "loading"], "none"],
+    ])("a day without games %s", async (_name, noGamesOnServedDay, seen, last) => {
+      vi.setSystemTime(new Date("2026-12-24T17:00:00Z"));
+      let answer!: () => void;
+      vi.stubGlobal("fetch", vi.fn(() => new Promise((resolve) => { answer = () => resolve({ ok: true, json: async () => [] }); })));
+      vi.mocked(Fetch).mockResolvedValue({ json: async () => ({ standings: [] }) } as Response);
+      const draws: string[] = [];
+      const { result } = renderHook(() => {
+        const view = useHomepageGames({ initialGames: [{ id: 9 }], nextGameDate: "2026-12-26", initialUpdatedAt: "2026-12-24T16:59:00Z", noGamesOnServedDay });
+        draws.push(view.games.length ? "games" : view.loading ? "loading" : "none");
+        return view;
+      });
+      expect([...new Set(draws)]).toEqual(seen);
+      await act(async () => answer());
+      expect(draws.at(-1)).toBe(last);
+      // The server spoke only for its own day: any other day, and a return to this one, loads as usual.
+      act(() => result.current.changeDate(1));
+      expect(result.current.loading).toBe(true);
+      act(() => result.current.changeDate(-1));
+      expect(result.current.loading).toBe(true);
+    });
     it("keeps the day the visitor picks", async () => {
       const { draws, asked } = await open(new Date(2026, 11, 24, 3, 0), true);
       expect(draws.at(-1)).toBe("Tomorrow's 2026-12-25 loading");

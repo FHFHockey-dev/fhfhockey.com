@@ -83,6 +83,27 @@ describe("homepage loading", () => {
     const markup = renderToStaticMarkup(createElement(Home, { ...props, initialGames: [], draftRankerHomepageEnabled: false }));
     expect(markup).toContain(`No games on November ${day.slice(-2)}.`);
   });
+  it("stamps the page with the moment it chose its day, however long the rest takes", async () => {
+    vi.setSystemTime(new Date("2026-11-11T07:59:59Z"));
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (...args) => { vi.setSystemTime(new Date("2026-11-11T08:00:05Z")); return answer(...args); });
+    const { props } = await run();
+    expect(props).toMatchObject({ nextGameDate: "2026-11-10", homepageSnapshotGeneratedAt: "2026-11-11T07:59:59.000Z" });
+    expect(renderToStaticMarkup(createElement(Home, { ...props, draftRankerHomepageEnabled: false }))).toContain("November 10");
+  });
+  it("tells a day without games from a day it could not read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const schedule = (today: () => unknown) => vi.mocked(fetch).mockImplementation(async (url: any) => {
+      const day = /schedule\/([\d-]+)/.exec(decodeURIComponent(String(url)))?.[1];
+      return { ok: true, text: async () => JSON.stringify(!day ? { standings: [] } : day === "2026-11-10" ? today() : { gameWeek: [{ date: day, games: [{ id: 2 }] }] }) } as any;
+    });
+    expect((await run()).props.noGamesToday).toBe(false);
+    schedule(() => ({ gameWeek: [{ date: "2026-11-10", games: [] }] }));
+    expect((await run()).props).toMatchObject({ noGamesToday: true, nextGameDate: "2026-11-11" });
+    schedule(() => { throw new Error("NHL unavailable"); });
+    expect((await run()).props).toMatchObject({ noGamesToday: false, nextGameDate: "2026-11-10", initialGames: [] });
+    vi.restoreAllMocks();
+  });
   it("starts independent sections while injuries are still pending", async () => {
     let resolve!: (rows: any[]) => void;
     mocks.injuries.mockReturnValue(new Promise((done) => { resolve = done; }));

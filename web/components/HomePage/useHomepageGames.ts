@@ -19,6 +19,8 @@ type UseHomepageGamesArgs = {
   nextGameDate: string;
   /** When the server built initialGames; the page itself may be cached. */
   initialUpdatedAt?: string;
+  /** The server looked and found no games on its day; false when it could not tell. */
+  noGamesOnServedDay?: boolean;
 };
 
 type Slate = { date: string; games: any[]; updatedAt: string; places: HomepageGamePlaces };
@@ -31,7 +33,8 @@ const MAX_TIMER_MS = 6 * 60 * 60_000;
 export function useHomepageGames({
   initialGames,
   nextGameDate,
-  initialUpdatedAt
+  initialUpdatedAt,
+  noGamesOnServedDay = false
 }: UseHomepageGamesArgs) {
   // The server cannot know the visitor's clock, so its page is for New York's hockey day. The first draw repeats that
   // day exactly; the browser then moves to the visitor's own day if it is another one (TJ #480).
@@ -368,6 +371,8 @@ export function useHomepageGames({
   const failed = failure?.date === currentDate;
   // From the first draw of another date until its games arrive, not only once the request has begun.
   const awaited = hydrated && !shown && !failed && lastAttempt?.date !== currentDate;
+  // The server has just said this day has no games, so that stays up while the first answer is on its way.
+  const knownEmpty = noGamesOnServedDay && currentDate === servedDay && lastAttempt === null;
 
   return {
     currentDate,
@@ -375,7 +380,7 @@ export function useHomepageGames({
     places: shown?.places ?? NO_PLACES,
     gamesHeaderText,
     changeDate,
-    loading: loading || awaited,
+    loading: (loading || awaited) && !knownEmpty,
     /** Set only when there is nothing to show; otherwise the kept slate is notUpdated. */
     error: failed && games.length === 0 ? failure!.message : null,
     notUpdated: failed && games.length > 0,

@@ -77,6 +77,7 @@ const Home: NextPage<HomeProps> = ({
   playoffSeasonYear,
   playoffWeekGames,
   homepageSnapshotGeneratedAt,
+  noGamesToday,
   standingsLoadError,
   injuriesLoadError,
   latestNews,
@@ -105,6 +106,7 @@ const Home: NextPage<HomeProps> = ({
     initialGames,
     nextGameDate,
     initialUpdatedAt: homepageSnapshotGeneratedAt,
+    noGamesOnServedDay: noGamesToday,
   });
   const [expandedNewsId, setExpandedNewsId] = useState<string | null>(null);
   const [activeHomepageTool, setActiveHomepageTool] =
@@ -515,7 +517,9 @@ export async function getServerSideProps({ req, res }) {
 
   // New York's hockey day, never the server's own date, which is already tomorrow from the evening on. The page is shared
   // by every visitor, so this is a first guess: the browser moves to the visitor's own day.
-  const today = planningDay(new Date().toISOString());
+  // The page is stamped with the moment its day was chosen; the browser reads the day back from that stamp.
+  const builtAt = new Date().toISOString();
+  const today = planningDay(builtAt);
   // These sections do not depend on the slate or one another. Start them
   // together rather than extending the time before the first HTML response.
   const secondaryData = Promise.all([
@@ -537,6 +541,8 @@ export async function getServerSideProps({ req, res }) {
 
   let gamesToday = [];
   let playoffWeekGames = [];
+  // False when the schedule could not be read, which is not the same as a day without games.
+  let noGamesToday = isOffseason;
   let nextGameDateFound = today;
   let openingNightDate = null;
   let openingNightStartTime = null;
@@ -580,6 +586,7 @@ export async function getServerSideProps({ req, res }) {
     const todayGamesResult = await fetchGames(today);
     gamesToday = todayGamesResult.games;
     playoffWeekGames = todayGamesResult.weeklyGames;
+    noGamesToday = !todayGamesResult.failed && gamesToday.length === 0;
     nextGameDateFound = today;
 
     if (
@@ -664,7 +671,8 @@ export async function getServerSideProps({ req, res }) {
       // This week-sized NHL payload is only read by the playoff bracket.
       // Sending it during the regular season bloats __NEXT_DATA__ on every load.
       playoffWeekGames: playoffsActive && playoffBracket ? playoffWeekGames : [],
-      homepageSnapshotGeneratedAt: new Date().toISOString(),
+      homepageSnapshotGeneratedAt: builtAt,
+      noGamesToday,
       standingsLoadError: standingsResult.error,
       injuriesLoadError: injuriesResult.error,
       latestNews,
