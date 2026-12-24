@@ -12,4 +12,8 @@
   (literal "/dev/null")
   (literal "/dev/tty"))
 (deny network*)
-(allow network* (local ip))
+; Three rules, not one: "network*" with a local filter also matches outgoing calls,
+; because their own end is always local.
+(allow network-bind (local ip "localhost:*"))
+(allow network-inbound (local ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:*"))
