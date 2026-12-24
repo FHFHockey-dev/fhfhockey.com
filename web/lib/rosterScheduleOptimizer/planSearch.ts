@@ -55,7 +55,7 @@ export const leadsBy = (a: PlanningResult, b: PlanningResult) => {
   const [mine, other] = [a, b].map(result => result.streaming?.chains[0]), minimum = a.streaming?.goalieMinimum;
   const reaches = (plan: StreamingChain | undefined) => !!plan && !plan.evaluation.goalie.risk;
   if (minimum?.cover && (mine && other || !minimum.met) && reaches(mine) !== reaches(other)) return reaches(mine);
-  const worth = (result: PlanningResult) => { const plan = result.streaming?.chains[0] as StreamingChainDetail | undefined; return { points: plan ? plan.netPoints ?? -Infinity : 0, starts: plan ? plan.starts ?? plan.netGames : 0 }; };
+  const worth = (result: PlanningResult) => { const plan = result.streaming?.chains[0] as (StreamingChain & StreamingChainDetail) | undefined; return { points: plan ? plan.netPoints ?? -Infinity : 0, starts: plan ? plan.starts ?? plan.netGames : 0 }; };
   const [left, right] = [worth(a), worth(b)], points = left.points === right.points ? 0 : left.points > right.points ? 1 : -1, starts = -byProvenStarts(left.starts, right.starts);
   return (a.baseline.objective === "outcome" ? points || starts : starts || points) > 0;
 };
