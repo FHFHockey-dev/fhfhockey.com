@@ -4,6 +4,9 @@ export function textOf(value: unknown): string | null {
   return typeof text === "string" && text.trim() ? text : null;
 }
 
+/** A number as it is, a text as above; nothing else may be drawn. */
+export const shown = (value: unknown) => (typeof value === "number" ? value : textOf(value));
+
 /** The entries of a list the NHL may leave out, empty or send in another shape. */
 export const listOf = <T = any>(value: unknown): NonNullable<T>[] =>
   Array.isArray(value) ? value.filter((entry) => entry && typeof entry === "object") : [];

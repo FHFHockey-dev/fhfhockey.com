@@ -73,6 +73,18 @@ describe("a finished game", () => {
     const text = await open(); for (const name of ["Ann Whole", "Half", "Plain Text"]) expect(text).toContain(name); expect(text).not.toMatch(/undefined|null|\[object/);
   });
 
+  it.each<[string, () => void, string?]>([
+    ["a team record", () => { landing.homeTeam.record = { default: "7-2-1" }; landing.awayTeam.record = {}; }, "7-2-1"],
+    ["the game's status", () => { landing.summary.gameStatus = { detailedState: { default: "Final/OT" }, seriesStatusShort: {} }; }, "Final/OT"],
+    ["a venue", () => { landing.gameSchedule = { venue: { default: {} } }; landing.summary.gameInfo = { venue: { name: { default: "Made-up Hall" } } }; }, "Made-up Hall"],
+    ["broadcasts", () => { landing.gameSchedule = { tvBroadcasts: { network: "TV-1" } }; }],
+    ["a broadcast entry", () => { landing.gameSchedule = { tvBroadcasts: [null, { network: "TV-2" }] }; }, "TV-2"],
+    ["shots and abbreviations", () => { boxscore.homeTeam.sog = {}; boxscore.homeTeam.abbrev = { default: "COL" }; landing.summary.teamGameStats = [{ category: "hits", homeValue: {}, awayValue: 9 }]; }, "COL"],
+    ["a team name", () => { boxscore.homeTeam.commonName = { default: {} }; boxscore.awayTeam.commonName = "Plain Team"; }, "Plain Team"],
+  ])("survives %s in another shape", async (_what, change, words) => {
+    change(); const text = await open(); if (words) expect(text).toContain(words); expect(text).not.toMatch(/undefined|null|\[object/);
+  });
+
   it("survives lists that aren't lists, and no summary at all", async () => {
     landing.summary = { threeStars: {}, teamGameStats: {}, gameInfo: { homeTeam: { scratches: {} } } }; await open(); cleanup();
     landing.summary = null; expect(await open()).toContain("N/A");

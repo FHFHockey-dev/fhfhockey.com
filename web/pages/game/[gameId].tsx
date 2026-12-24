@@ -4,6 +4,7 @@ import type { GetServerSideProps } from "next";
 import { useRouter } from "next/router";
 import { useEffect, useState, useMemo } from "react";
 import Fetch from "lib/cors-fetch";
+import { listOf, shown, starText, textOf } from "components/GamePage/finishedGame";
 import { gameStartText } from "components/GamePage/gameStart";
 import { teamsInfo } from "lib/teamsInfo";
 import PoissonDistributionChart from "components/PoissonDistributionChart";
@@ -11,7 +12,6 @@ import Image from "next/image";
 import styles from "./GamePage.module.scss";
 import Link from "next/link";
 import GamePreview from "components/GamePreview/GamePreview";
-import { listOf, starText, textOf } from "components/GamePage/finishedGame";
 import LiveGameComparison from "components/GamePage/LiveGameComparison";
 import { getScheduleNote, isFinalGameState } from "components/HomePage/homepageGameFormatting";
 
@@ -164,7 +164,7 @@ function GamePage({ gameId }: { gameId?: string }) {
     }
   }
 
-  const finishedTeamName = (team) => textOf(team.commonName) ?? team.abbrev;
+  const finishedTeamName = (team) => textOf(team.commonName) ?? textOf(team.abbrev);
   const homeTeamRecord = gameLandingDetails?.homeTeam?.record;
   const awayTeamRecord = gameLandingDetails?.awayTeam?.record;
   const summary = gameLandingDetails?.summary;
@@ -284,17 +284,17 @@ function GamePage({ gameId }: { gameId?: string }) {
   const formattedStart = gameStartText(gameLandingDetails, gameDetails);
 
   const venueName =
-    gameLandingDetails?.gameSchedule?.venue?.default ||
+    textOf(gameLandingDetails?.gameSchedule?.venue) ||
     textOf(summary?.gameInfo?.venue?.name) ||
-    summary?.gameInfo?.venue?.default ||
-    gameDetails?.venue?.default ||
+    textOf(summary?.gameInfo?.venue) ||
+    textOf(gameDetails?.venue) ||
     null;
 
   const broadcastInfo =
-    gameLandingDetails?.gameSchedule?.tvBroadcasts
-      ?.map(
+    listOf(gameLandingDetails?.gameSchedule?.tvBroadcasts)
+      .map(
         (broadcast) =>
-          broadcast?.callLetters || broadcast?.network || broadcast?.source
+          textOf(broadcast.callLetters) || textOf(broadcast.network) || textOf(broadcast.source)
       )
       .filter(Boolean)
       .join(" • ") || null;
@@ -321,17 +321,17 @@ function GamePage({ gameId }: { gameId?: string }) {
 
   const renderGameHero = () => {
     const homeTeamName =
-      homeTeam?.commonName?.default ||
-      homeTeam?.teamName ||
-      homeTeam?.abbrev ||
+      textOf(homeTeam?.commonName) ||
+      textOf(homeTeam?.teamName) ||
+      textOf(homeTeam?.abbrev) ||
       "Home";
     const awayTeamName =
-      awayTeam?.commonName?.default ||
-      awayTeam?.teamName ||
-      awayTeam?.abbrev ||
+      textOf(awayTeam?.commonName) ||
+      textOf(awayTeam?.teamName) ||
+      textOf(awayTeam?.abbrev) ||
       "Away";
-    const homeAbbrev = homeTeam?.abbrev || "HOME";
-    const awayAbbrev = awayTeam?.abbrev || "AWAY";
+    const homeAbbrev = textOf(homeTeam?.abbrev) || "HOME";
+    const awayAbbrev = textOf(awayTeam?.abbrev) || "AWAY";
     const homeScoreDisplay =
       showScores && homeScore !== null ? String(homeScore) : "—";
     const awayScoreDisplay =
@@ -342,11 +342,11 @@ function GamePage({ gameId }: { gameId?: string }) {
       broadcastInfo
     ].filter(Boolean);
     const scoreboardMeta = showScores
-      ? [statusLabel, seriesSummary, attendanceDisplay].filter(Boolean)
+      ? [textOf(statusLabel), textOf(seriesSummary), attendanceDisplay].filter(Boolean)
       : [
           formattedStart,
-          statusLabel || "Awaiting puck drop",
-          seriesSummary,
+          textOf(statusLabel) || "Awaiting puck drop",
+          textOf(seriesSummary),
           broadcastInfo
         ].filter(Boolean);
 
@@ -372,8 +372,8 @@ function GamePage({ gameId }: { gameId?: string }) {
           <div className={styles["teamCard__details"]}>
             <span className={styles["teamCard__abbr"]}>{abbrev}</span>
             <span className={styles["teamCard__name"]}>{teamName}</span>
-            {record ? (
-              <span className={styles["teamCard__record"]}>{record}</span>
+            {textOf(record) ? (
+              <span className={styles["teamCard__record"]}>{textOf(record)}</span>
             ) : null}
           </div>
         </div>
@@ -393,7 +393,7 @@ function GamePage({ gameId }: { gameId?: string }) {
                   : styles["is-scheduled"] || "is-scheduled"
             }`}
           >
-            {statusLabel}
+            {textOf(statusLabel)}
           </span>
           {heroMetaItems.length ? (
             <div className={styles["gameHero__meta"]}>
@@ -783,24 +783,24 @@ function GamePage({ gameId }: { gameId?: string }) {
 
                         <tbody>
                           <tr>
-                            <td>{gameDetails.homeTeam.sog}</td>
+                            <td>{shown(gameDetails.homeTeam.sog)}</td>
                             <td>SOG</td>
-                            <td>{gameDetails.awayTeam.sog}</td>
+                            <td>{shown(gameDetails.awayTeam.sog)}</td>
                           </tr>
                           <tr>
-                            <td>{hitsStat?.homeValue ?? "N/A"}</td>
+                            <td>{shown(hitsStat?.homeValue) ?? "N/A"}</td>
                             <td>HIT</td>
-                            <td>{hitsStat?.awayValue ?? "N/A"}</td>
+                            <td>{shown(hitsStat?.awayValue) ?? "N/A"}</td>
                           </tr>
                           <tr>
-                            <td>{blockedShotsStat?.homeValue ?? "N/A"}</td>
+                            <td>{shown(blockedShotsStat?.homeValue) ?? "N/A"}</td>
                             <td>BLK</td>
-                            <td>{blockedShotsStat?.awayValue ?? "N/A"}</td>
+                            <td>{shown(blockedShotsStat?.awayValue) ?? "N/A"}</td>
                           </tr>
                           <tr>
-                            <td>{penaltyMinutesStat?.homeValue ?? "N/A"}</td>
+                            <td>{shown(penaltyMinutesStat?.homeValue) ?? "N/A"}</td>
                             <td>PIM</td>
-                            <td>{penaltyMinutesStat?.awayValue ?? "N/A"}</td>
+                            <td>{shown(penaltyMinutesStat?.awayValue) ?? "N/A"}</td>
                           </tr>
                           <tr>
                             <td>
