@@ -10,6 +10,7 @@ import {
   formatRecentFormValue,
   formatRollingMetricValue,
   formatSkaterTrendWindowLabel,
+  formatWindowGames,
   isLockedPlayerBaselineMode,
   splitAroundNeutral,
   summarizeTrendStreak,
@@ -26,6 +27,15 @@ import {
 describe("trendsSurface helpers", () => {
   it("formats skater window labels consistently", () => {
     expect(formatSkaterTrendWindowLabel(20)).toBe("20 GP");
+  });
+
+  it("names the games in a short window, and stays quiet for a full or unknown one", () => {
+    expect(formatWindowGames(3, 5)).toEqual({ text: "3 of 5 GP", spoken: "Only 3 of 5 games" });
+    expect(formatWindowGames(0, 5)).toEqual({ text: "0 of 5 GP", spoken: "Only 0 of 5 games" });
+    expect(formatWindowGames(5, 5)).toBeNull();
+    expect(formatWindowGames(1, 1)).toBeNull();
+    expect(formatWindowGames(undefined, 5)).toBeNull();
+    expect(formatWindowGames(3, undefined)).toBeNull();
   });
 
   it("formats recent-form values in each stat's own unit", () => {

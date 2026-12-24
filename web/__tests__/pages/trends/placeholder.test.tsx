@@ -127,6 +127,47 @@ describe("Trends power ladder SOS pills", () => {
   });
 });
 
+describe("Skater trends with a short window", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("says how many games the window has", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const ranking = { percentile: 60, delta: 0, previousRank: null, latestValue: 9 };
+    const skaters = {
+      windowSize: 5,
+      categories: {
+        shotsPer60: {
+          series: {},
+          rankings: [
+            { ...ranking, playerId: 1, rank: 1, gp: 3, windowGames: 3 },
+            { ...ranking, playerId: 2, rank: 2, gp: 8, windowGames: 5 }
+          ]
+        }
+      },
+      playerMetadata: {}
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.includes("skater-power")
+          ? { ok: true, status: 200, json: async () => skaters }
+          : { ok: false, status: 404, statusText: "Not mocked", json: async () => ({}) }
+      )
+    );
+    render(<TrendsIndexPage />);
+    const tab = await screen.findByRole("tab", { name: /skater/i }).catch(() => screen.getByRole("button", { name: /^skaters?$/i }));
+    fireEvent.click(tab);
+    const short = (await screen.findByText("Player 1")).closest("li")!;
+    expect(short.textContent).toContain("3 of 5 GP");
+    expect(short.textContent).toContain("Only 3 of 5 games");
+    expect(screen.getByText("Player 2").closest("li")!.textContent).not.toContain("of 5");
+  });
+});
+
 describe("Skater trends that fail to load", () => {
   afterEach(() => {
     cleanup();

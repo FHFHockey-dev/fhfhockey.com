@@ -125,6 +125,7 @@ vi.mock("hooks/useDashboardData", () => ({
       recency: dashboardStateFixture.recency,
       teamMeta: {},
       skaterTrends: {
+        windowSize: 5,
         playerMetadata: {
           "88": {
             id: 88,
@@ -163,8 +164,13 @@ vi.mock("hooks/useDashboardData", () => ({
           },
           shotsPer60: {
             rankings: [
-              { playerId: 91, percentile: 93.2, delta: 3, latestValue: 11.2 }
-            ]
+              { playerId: 91, percentile: 93.2, gp: 3, rank: 1, delta: 3, latestValue: 11.2, windowGames: 3 },
+              { playerId: 93, percentile: 80.1, gp: 9, rank: 2, delta: 0, latestValue: 8.4, windowGames: 5 }
+            ],
+            series: {
+              "91": [{ gp: 2, percentile: 90 }, { gp: 3, percentile: 93.2 }],
+              "93": [{ gp: 8, percentile: 81 }, { gp: 9, percentile: 80.1 }]
+            }
           },
           powerPlayTime: {
             rankings: [
@@ -246,6 +252,22 @@ describe("Trends dashboard", () => {
     expect(screen.getByText("goalie share chart")).toBeTruthy();
     expect(screen.getByText("No team trend history yet.")).toBeTruthy();
     expect(screen.getByText("Source update unavailable")).toBeTruthy();
+  });
+
+  it("says when a skater's window has fewer games, on the cards and in the ranking list", () => {
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    const row = (name: string, scope: HTMLElement) =>
+      within(scope).getByText(name).closest("li")!;
+    const card = screen.getByText("Shot Pressure").closest("article")!;
+    expect(within(row("Shot Driver", card)).getByText("3 of 5 GP").getAttribute("aria-hidden")).toBe("true");
+    expect(within(row("Shot Driver", card)).getByText("Only 3 of 5 games")).toBeTruthy();
+    expect(within(row("Chance Creator", card)).queryByText(/ of 5 /)).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Skaters" }));
+    const list = screen.getByRole("list", { name: "Top percentile skaters" });
+    expect(within(row("Shot Driver", list)).getByText("3 of 5 GP")).toBeTruthy();
+    expect(within(row("Shot Driver", list)).getByText("Only 3 of 5 games")).toBeTruthy();
+    expect(within(row("Chance Creator", list)).queryByText(/ of 5 /)).toBeNull();
   });
 
   it("defers the goalie workload chart until its section approaches the viewport", () => {

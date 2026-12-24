@@ -31,6 +31,7 @@ import {
   Brush,
   Tooltip
 } from "recharts";
+import { formatWindowGames } from "lib/trends/trendsSurface";
 import TopMovers from "components/TopMovers/TopMovers";
 import { fallbackTeamLogo } from "lib/images";
 import styles from "./index.module.scss";
@@ -110,6 +111,7 @@ type SkaterRankingRow = {
   previousRank: number | null;
   delta: number;
   latestValue: number | null;
+  windowGames?: number | null;
 };
 
 interface SkaterCategoryResult {
@@ -1142,10 +1144,12 @@ function RankingTable({
 function SkaterRankingTable({
   config,
   result,
+  windowSize,
   playerMetadata
 }: {
   config: SkaterTrendCategoryDefinition;
   result: SkaterCategoryResult;
+  windowSize: number | undefined;
   playerMetadata: Record<string, PlayerMetadata>;
 }) {
   const rows = result.rankings;
@@ -1168,6 +1172,7 @@ function SkaterRankingTable({
         <ul className={styles.skaterRankingList}>
           {rows.map((row) => {
             const meta = playerMetadata[String(row.playerId)];
+            const windowGames = formatWindowGames(row.windowGames, windowSize);
             return (
               <li key={row.playerId} className={styles.skaterRankingRow}>
                 <div className={styles.skaterInfo}>
@@ -1190,6 +1195,14 @@ function SkaterRankingTable({
                     <p className={styles.skaterMeta}>
                       {meta?.teamAbbrev ?? "FA"}
                       {meta?.position ? ` · ${meta.position}` : ""}
+                      {windowGames ? (
+                        <>
+                          <span aria-hidden> · {windowGames.text}</span>
+                          <span className={styles.srOnly}>
+                            {windowGames.spoken}
+                          </span>
+                        </>
+                      ) : null}
                     </p>
                   </div>
                 </div>
@@ -2602,6 +2615,7 @@ export default function TrendsIndexPage() {
                       <SkaterRankingTable
                         config={category}
                         result={categoryResult}
+                        windowSize={skaterTrends?.windowSize}
                         playerMetadata={playerMetadata}
                       />
                       <SkaterCategoryChartCard

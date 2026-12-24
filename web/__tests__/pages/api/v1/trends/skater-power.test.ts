@@ -739,6 +739,33 @@ describe("/api/v1/trends/skater-power", () => {
     ).toBeLessThanOrEqual(280_000);
   });
 
+  it("says how many games a short window really has", async () => {
+    const games = (playerId: number, count: number, skip?: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        player_id: playerId,
+        game_date: `2026-05-${String(index + 1).padStart(2, "0")}`,
+        raw_value: index + 1 === skip ? null : index + 1,
+        season_id: 20252026,
+        position_code: "C",
+      }));
+    supabaseState.current = buildSupabaseMock([
+      ...games(1, 3),
+      ...games(2, 7),
+      // Six games, one unknown: five known games fill the window.
+      ...games(3, 6, 4),
+    ]);
+    const ask = async (window: string) => {
+      const res = createMockRes();
+      await handler({ method: "GET", query: { date: "2026-05-08", position: "forward", window } } as any, res);
+      return Object.fromEntries(
+        res.body.categories.shotsPer60.rankings.map((row: any) => [row.playerId, [row.windowGames, row.latestValue]]),
+      );
+    };
+    // The averages themselves stay as they were.
+    expect(await ask("5")).toEqual({ 1: [3, 2], 2: [5, 5], 3: [5, 3.4] });
+    expect(await ask("1")).toEqual({ 1: [1, 3], 2: [1, 7], 3: [1, 6] });
+  });
+
   it("shrinks tiny-sample percentiles toward neutral and suppresses rank deltas", async () => {
     supabaseState.current = buildSupabaseMock(
       [8471214, 8471215].flatMap((playerId, playerIndex) =>

@@ -72,6 +72,8 @@ interface RankingEntry {
   previousRank: number | null;
   delta: number;
   latestValue: number | null;
+  /** Games behind latestValue; below windowSize when the player has fewer. */
+  windowGames: number;
 }
 
 interface CategoryResult {
@@ -488,6 +490,7 @@ function buildCategoryResult(
         previousRank: null,
         delta: 0,
         latestValue,
+        windowGames: Math.min(sourceList?.length ?? 0, windowSize),
       };
     },
   );

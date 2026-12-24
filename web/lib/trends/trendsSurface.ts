@@ -79,6 +79,7 @@ type LeaderEntry = {
   percentile: number;
   delta: number;
   latestValue: number | null;
+  windowGames: number | null;
 };
 
 type SkaterSummaryCard = {
@@ -257,6 +258,18 @@ export const summarizeTrendStreak = (
   return { direction, games };
 };
 
+/** "3 of 5 GP" for a window with fewer games than its size; null when it is full or unknown. */
+export const formatWindowGames = (
+  windowGames: number | null | undefined,
+  windowSize: number | null | undefined
+): { text: string; spoken: string } | null =>
+  windowGames == null || windowSize == null || windowGames >= windowSize
+    ? null
+    : {
+        text: `${windowGames} of ${windowSize} GP`,
+        spoken: `Only ${windowGames} of ${windowSize} games`
+      };
+
 export const formatPercentileOrdinal = (percentile: number): string => {
   const n = Math.round(percentile);
   const lastTwo = n % 100;
@@ -315,6 +328,7 @@ export const buildSkaterRecentSummaryCards = ({
             percentile: number;
             delta: number;
             latestValue: number | null;
+            windowGames?: number | null;
           }>;
         }
       | undefined;
@@ -361,7 +375,8 @@ export const buildSkaterRecentSummaryCards = ({
             position: player?.position ?? null,
             percentile: row.percentile,
             delta: row.delta,
-            latestValue: row.latestValue ?? null
+            latestValue: row.latestValue ?? null,
+            windowGames: row.windowGames ?? null
           };
         })
     };

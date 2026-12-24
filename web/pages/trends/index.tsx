@@ -31,7 +31,8 @@ import {
   formatGoalieTrendValue,
   formatPercentileOrdinal,
   formatRecentFormValue,
-  formatSkaterTrendWindowLabel
+  formatSkaterTrendWindowLabel,
+  formatWindowGames
 } from "lib/trends/trendsSurface";
 import { useRouter } from "next/router";
 import supabase from "lib/supabase";
@@ -120,6 +121,7 @@ type TrendRankingRow = {
   previousRank: number | null;
   delta: number;
   latestValue: number | null;
+  windowGames?: number | null;
   sampleSize?: number;
   confidence?: "low" | "medium" | "high";
   volatility?: number | null;
@@ -174,6 +176,23 @@ const trendLegendName = (fullName: string | undefined, playerId: string | number
   if (parts.length === 0) return String(playerId);
   if (parts.length === 1) return parts[0];
   return `${parts[0].charAt(0)}. ${parts.slice(1).join(" ")}`;
+};
+
+// "3 of 5 GP" for a skater whose window has fewer games; null for a full one.
+// Takes the reply's own window size: older rows stay on screen while a new window loads.
+const renderWindowGames = (
+  games: number | null | undefined,
+  windowSize: number | null | undefined,
+  lead = ""
+) => {
+  const label = formatWindowGames(games, windowSize);
+  return label ? (
+    <>
+      {lead}
+      <span aria-hidden>{label.text}</span>
+      <span className={styles.srOnly}>{label.spoken}</span>
+    </>
+  ) : null;
 };
 
 type TrendTooltipEntry = { dataKey?: string | number; value?: number | string };
@@ -810,7 +829,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
     name: string;
     meta?: { teamAbbrev: string | null; position: string | null; imageUrl: string | null };
     stat: { value: string; unit: string } | null;
-    detail?: string | null;
+    detail?: React.ReactNode;
   }) => (
     <li className={styles.skaterRankingRow}>
       <div className={styles.rowAvatar}>
@@ -874,6 +893,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
                   name={meta?.fullName ?? `Player ${row.playerId}`}
                   meta={meta}
                   stat={formatRecentFormValue(skaterCategory, row.latestValue)}
+                  detail={renderWindowGames(row.windowGames, data?.skaterTrends?.windowSize)}
                 />
               );
             })}
@@ -1177,6 +1197,11 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
                                   {leader.position
                                     ? ` · ${leader.position}`
                                     : ""}
+                                  {renderWindowGames(
+                                    leader.windowGames,
+                                    data?.skaterTrends?.windowSize,
+                                    " · "
+                                  )}
                                 </span>
                               </div>
                               <div className={styles.summaryLeaderMetrics}>
