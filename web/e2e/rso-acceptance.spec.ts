@@ -336,6 +336,10 @@ test("UI batch 1 desktop: team schedule cards, Bench days tab and goalie cell he
   await expectTeamCards(page, "rows");
   await page.locator('button[aria-controls="rso-setup-body"]:visible').click();
   await expectTeamCards(page, "rows");
+  // The message area shows its outline under the mouse only while it holds a message.
+  const rail = page.getByRole("group", { name: "Status messages" }); await rail.locator("..").hover();
+  expect(await rail.evaluate(node => { const says = [...node.children].some(child => !child.matches('[hidden], [class*="toastSlot"]'));
+    return { says, outlined: getComputedStyle(node).borderTopColor !== "rgba(0, 0, 0, 0)" }; })).toEqual({ says: false, outlined: false });
   // Side by side, every logo and opponent stays inside its own day.
   expect(await page.getByRole("group", { name: "Top team schedule cards" }).locator("b[data-game]").evaluateAll(cells => cells.filter(cell => {
     const box = cell.getBoundingClientRect(), parts = [...cell.children].map(part => part.getBoundingClientRect());

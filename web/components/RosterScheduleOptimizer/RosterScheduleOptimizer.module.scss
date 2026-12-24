@@ -590,7 +590,7 @@ details.alternative .candidateRow button { width: auto; }
 .navBar .commandSearch input { height: 30px; font-size: s.$text-sm; }
 .navStatus { position: relative; flex: 1 1 auto; min-width: 90px; height: 30px; }
 .navStatus > .statusRail { position: absolute; inset: 0 0 auto 0; z-index: 25; display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs; max-height: 30px; overflow: hidden; padding: v.$space-xxs; border: 1px solid transparent; border-radius: s.$radius-small; }
-.navStatus:hover > .statusRail, .navStatus:focus-within > .statusRail { max-height: 60vh; overflow: auto; padding: v.$space-xs; border-color: v.$draft-border; background: v.$draft-surface-raised; box-shadow: v.$shadow-panel; }
+.navStatus:has(.statusRail > :not([hidden], .toastSlot)):is(:hover, :focus-within) > .statusRail { max-height: 60vh; overflow: auto; padding: v.$space-xs; border-color: v.$draft-border; background: v.$draft-surface-raised; box-shadow: v.$shadow-panel; }
 .navStatus .notice, .navStatus .dataHealth { max-width: 100%; }
 .navStatus .notice { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: none; }
 // A caret says the one-line rail holds more; hover or keyboard focus expands it.
@@ -1458,6 +1458,9 @@ details.alternative .candidateRow button { width: auto; }
   .navBar .navSummary .metrics article:nth-child(4) { min-width: 94px; }
   .navBar .navSummary .metrics article:nth-child(5) { min-width: 66px; }
 }
+// Wherever the bar's parts don't fit on one line, the figures take a row under the title (crowdedBar.ts, TJ #522).
+@media (min-width: 1501px) { .navBar > .navStatus { flex-shrink: 1000; } } // messages shorten before a figure does, as below
+@media (min-width: 1101px) { .navBar[data-crowded] { flex-wrap: wrap; row-gap: 0; > .navSummary { order: 20; flex: 1 0 100%; justify-content: center; } } }
 // Below 1280px a goalie minimum, league checks or a notice leave no room, so the figures take a row under the title.
 @media (min-width: 1101px) and (max-width: 1279px) {
   .navBar:has(> .checksDock, .goalieChip, .statusRail > :not([hidden], .toastSlot)) { flex-wrap: wrap; row-gap: 0;
@@ -1848,3 +1851,15 @@ details.alternative .candidateRow button { width: auto; }
   .rosterRow[data-dense-roster] .playerButton > img { width: 20px; height: 20px; }
 }
 @media (min-width: 1280px) { .panels { grid-template-columns: minmax(328px, 1.093fr) minmax(0, 2.3fr) minmax(272px, .907fr); } }
+// The folded Planner Setup leaves its week control in the desktop title bar, sized as the buttons beside it.
+.navBar > .barWeek { flex: none; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: v.$draft-input; }
+.barWeek .navStepper { display: flex; align-items: stretch; }
+.barWeek .navStepper button { min-height: 28px; padding: 0 v.$space-sm; border: 0; border-radius: 0; background: transparent; color: s.$accent; font-size: s.$text-sm; white-space: nowrap; }
+.barWeek .navStepper button:disabled { color: s.$ink-muted; }
+.barWeek .navStepper :is(button, select):focus-visible { @include s.focus-ring(-2px); }
+.barWeek .navStepper .stepperWeek { position: relative; display: grid; border-inline: 1px solid v.$draft-border; }
+.barWeek .navStepper select { min-height: 28px; padding: 0 v.$space-xs-plus; border: 0; border-radius: 0; background: transparent; font-size: s.$text-sm; text-align: center; text-align-last: center; }
+.barWeek .navStepper .stepperRange { display: none; }
+.barWeek .navStepper .nowDot { position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; border-radius: 50%; background: s.$accent; transform: translateX(-50%); pointer-events: none; }
+// Narrower, the status messages need this room, and the week control stays in Planner Setup.
+@media (max-width: 1439px) { .navBar > .barWeek { display: none; } }

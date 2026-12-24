@@ -74,6 +74,7 @@ import UnpricedStarts from "./UnpricedStarts";
 import { missingValueReader, playerMissingValue, unpricedStarts, unprojectedSentence, unprojectedStatText } from "lib/rosterScheduleOptimizer/missingValues";
 import DropBlockerReasons, { blockerLines } from "./DropBlockerReasons";
 import PlanNotes from "./PlanNotes";
+import { useCrowdedBar } from "./crowdedBar";
 import TeamScheduleContext, { teamScheduleContext } from "./TeamScheduleContext";
 import { conflictSummary, hasSettingConflicts, supersededSummary, withoutConflicts } from "./providerConflicts";
 import PlanFromSlider, { type PlanFrom } from "./PlanFromSlider";
@@ -315,6 +316,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const [filterSlot, setFilterSlot] = useState<HTMLDivElement | null>(null);
   const [desktop, setDesktop] = useState(() => typeof window !== "undefined" && window.innerWidth > 1100);
   // The steps fit beside the status and actions from 1600px; narrower, they lead the Workspace tab (TJ 2026-12-19, #218).
+  const titleBar = useRef<HTMLElement>(null); useCrowdedBar(titleBar, desktop);
   // Phones (≤640px) carry the account save in ☰ (TJ 2026-12-06), so the title gets the bar's first row.
   const [phone, setPhone] = useState(() => typeof window !== "undefined" && window.innerWidth <= 640);
   // Phones: Best Fit's sort tabs and filter glyph render into its panel head (TJ 2026-12-06).
@@ -1982,11 +1984,11 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   return <div ref={workspaceElement} className={styles.workspace} data-rso-tab={tab}>
     {/* The first screen: title bar, Planner Setup beside the team schedules, summary and the three panels fill the viewport. */}
     <div className={styles.firstScreen}>
-    <header className={styles.navBar} role="group" aria-label="Planning command bar">
+    <header ref={titleBar} className={styles.navBar} role="group" aria-label="Planning command bar">
       <h1 className={styles.navTitle}>Roster Schedule Optimizer</h1>
-      {desktop && <div className={styles.navSummary} aria-label="Week summary">{planMetrics}{roster.length > 0 && goalieChip}</div>}
+      {desktop && <div className={styles.navSummary} data-bar="figures" aria-label="Week summary">{planMetrics}{roster.length > 0 && goalieChip}</div>}
       {/* Page-wide status and actions only (TJ 2026-12-19); setup lives in the Planner Setup tabs below. */}
-      <div className={styles.navStatus}><div className={styles.statusRail} tabIndex={0} role="group" aria-label="Status messages">
+      <div className={styles.navStatus} data-bar="status"><div className={styles.statusRail} tabIndex={0} role="group" aria-label="Status messages">
     {/* Success messages leave the rail as a toast that fades (the live region stays put); errors and reasons stay in the rail. */}
     {workspace.context.provider !== "manual" && (refreshToast
       ? <div id="rso-provider-refresh-status" className={`${styles.toastSlot} ${refreshRun ? styles.toastAgain : ""}`} role="status" style={{ "--toast-row": 0 } as CSSProperties}>{refreshFeedback?.text}</div>
@@ -2008,6 +2010,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     {supersededSummary(prunedWeekKeys, providerName) && <div className={styles.notice} role="status">{supersededSummary(prunedWeekKeys, providerName)}</div>}
     {clearedWeek && <div className={styles.notice} role="status">{clearedWeek} <button type="button" onClick={() => setClearedWeek(null)}>Dismiss</button></div>}
     </div></div>
+      {/* The week can be changed with Planner Setup folded (TJ #522); open, its Workspace tab holds the same control. */}
+      {desktop && !setupExpanded && <div className={styles.barWeek}>{weekStepper}</div>}
       {desktop && !setupExpanded && <button type="button" className={styles.setupBarToggle} aria-expanded={false} aria-controls="rso-setup-body" onClick={() => setSetupExpanded(true)}>
         {/* Collapsed on desktop (TJ 2026-12-19, #226): Planner Setup waits here, so the band row is only the Top 5's. */}
         <span>Planner setup</span>{SETUP_TABS.some(([id]) => setupAttention[id]) && <><span className={styles.scheduleSrOnly}>, needs attention</span><span className={styles.attentionBadge} aria-hidden="true">!</span></>}<span className={styles.bandChevron} aria-hidden="true" /></button>}
@@ -2029,7 +2033,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
           {leagueChecks.length > 0 && <li><span>{leagueChecks.length === 1 ? "1 league check to answer" : `${leagueChecks.length} league checks to answer`}</span><button type="button" onClick={() => { setStepsOpen(false); setChecksOpen(true); }}>Answer</button></li>}
         </ul>}
       </div>}
-      <div className={styles.commandActions} role="group" aria-label="Workspace actions"><button className={styles.undoButton} onClick={undo} disabled={Boolean(undoUnavailable)} aria-describedby={undoUnavailable ? "rso-undo-reason" : undefined}><svg className={styles.undoGlyph} aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg><span className={styles.undoWord}>Undo</span></button>{undoUnavailable && <small id="rso-undo-reason" className={styles.scheduleSrOnly}>{undoUnavailable}</small>}<button className={styles.matchupToggle} disabled={planHeld} onClick={() => setTab(tab === "matchup" ? "candidates" : "matchup")}>{tab === "matchup" ? "Candidates" : "Matchup"}</button>{!phone && accountActions}</div>
+      <div className={styles.commandActions} data-bar="actions" role="group" aria-label="Workspace actions"><button className={styles.undoButton} onClick={undo} disabled={Boolean(undoUnavailable)} aria-describedby={undoUnavailable ? "rso-undo-reason" : undefined}><svg className={styles.undoGlyph} aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg><span className={styles.undoWord}>Undo</span></button>{undoUnavailable && <small id="rso-undo-reason" className={styles.scheduleSrOnly}>{undoUnavailable}</small>}<button className={styles.matchupToggle} disabled={planHeld} onClick={() => setTab(tab === "matchup" ? "candidates" : "matchup")}>{tab === "matchup" ? "Candidates" : "Matchup"}</button>{!phone && accountActions}</div>
       <details className={styles.navMenu}><summary aria-label="Settings and tools"><span aria-hidden="true">☰</span></summary><div className={styles.navMenuPanel}>
         {phone && accountActions}
         <small id="rso-updated-at" className={styles.updatedAt}>{viewingSaved && inputSnapshot ? `Saved ${actionTime(inputSnapshot.context.asOf, inputSnapshot.context.timeZone)}` : lastUpdated ? `Updated ${new Date(lastUpdated).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}</small>
@@ -2079,7 +2083,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
             <div className={styles.providerControl} data-provider={workspace.context.provider}><span className={styles.providerMark} aria-hidden="true">{workspace.context.provider === "yahoo" ? "Y!" : workspace.context.provider === "manual" ? "M" : "F"}</span><span className={styles.providerText}><strong>{workspace.context.provider === "manual" ? "Manual roster" : workspace.context.provider === "yahoo" ? "Connected to Yahoo" : "Fantrax linked"}</strong><small>{workspace.context.provider === "fantrax" && !viewingSaved && !connectedInput ? "Roster sync unavailable · use Manual" : usingRetainedRoster ? "Saved roster · refresh to sync" : viewingSaved ? "Saved plan" : connectedInput ? `Synced${addsLeft !== null ? ` · ${addsLeft} ${addsLeft === 1 ? "add" : "adds"} left this week` : ""}` : workspace.context.provider === "manual" ? (workspace.context.leagueId.trim() && workspace.context.leagueId !== "manual" ? workspace.context.leagueId : "Change setup")
         : ownTeams.find(team => team.id === workspace.context.teamId)?.team_name ? `${ownTeams.find(team => team.id === workspace.context.teamId)!.team_name} · not synced yet` : "Pick your team"}</small></span></div>
             {workspace.context.provider === "yahoo" && <button className={styles.refreshButton} onClick={() => void refreshProvider()} disabled={inputsLocked || Boolean(refreshUnavailable) || refreshBusy} aria-label="Refresh provider" aria-busy={refreshBusy} aria-describedby="rso-provider-refresh-status"><span aria-hidden="true" className={styles.refreshIcon}>↻</span><span className={styles.refreshWord}>{refreshBusy ? "Refreshing…" : "Refresh"}</span></button>}
-            {desktop && weekStepper}<div className={styles.navWeek}><span className={styles.rangeText}>{shortDate(workspace.context.startDate)} – {shortDate(workspace.context.endDate)}</span><button className={styles.currentWeekButton} disabled={inputsLocked} aria-describedby="rso-current-week-range" onClick={toCurrentWeek}>Current week</button><small id="rso-current-week-range"><span className={styles.scheduleSrOnly}>{dateRangeOrigin.current === "restored" ? "Showing your saved dates. " : dateRangeOrigin.current === "custom" ? "Showing your own dates. " : ""}Current week: {dateLabel(currentRange.startDate)} – {dateLabel(currentRange.endDate)} ({currentRange.source === "provider" ? "your Yahoo matchup" : "Monday to Sunday; check your league's matchup dates"}).</span></small></div>
+            {desktop && setupExpanded && weekStepper}<div className={styles.navWeek}><span className={styles.rangeText}>{shortDate(workspace.context.startDate)} – {shortDate(workspace.context.endDate)}</span><button className={styles.currentWeekButton} disabled={inputsLocked} aria-describedby="rso-current-week-range" onClick={toCurrentWeek}>Current week</button><small id="rso-current-week-range"><span className={styles.scheduleSrOnly}>{dateRangeOrigin.current === "restored" ? "Showing your saved dates. " : dateRangeOrigin.current === "custom" ? "Showing your own dates. " : ""}Current week: {dateLabel(currentRange.startDate)} – {dateLabel(currentRange.endDate)} ({currentRange.source === "provider" ? "your Yahoo matchup" : "Monday to Sunday; check your league's matchup dates"}).</span></small></div>
           </div>
           <fieldset id="rso-planning-setup" className={styles.setupFields} aria-label="Planning setup" disabled={readOnlySaved || !!manualScenario}>
         <label>Source<select value={workspace.context.provider} onChange={(event) => { const provider = event.target.value as PlanningWorkspace["context"]["provider"];

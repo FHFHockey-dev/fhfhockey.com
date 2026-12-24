@@ -60,4 +60,9 @@ describe("Planner Setup and the Top 5 rest as title-bar buttons on desktop (TJ #
     await start();
     expect(setup().getAttribute("aria-expanded")).toBe("false"); expect(setup().textContent).toMatch(/needs attention.*!/);
   });
+  it("keeps one week control: in the title bar while Planner Setup is folded, in its Workspace tab while it is open", async () => {
+    await start(); const week = () => screen.getAllByRole("group", { name: "Matchup week" }), body = document.getElementById("rso-setup-body")!;
+    expect(week()).toHaveLength(1); expect(body.contains(week()[0])).toBe(false);
+    fireEvent.click(setup()); expect(week()).toHaveLength(1); expect(body.contains(week()[0])).toBe(true);
+  });
 });

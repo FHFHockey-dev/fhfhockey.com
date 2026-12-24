@@ -550,6 +550,10 @@ test("provider refresh proposes repairs while keeping a selected move", async ({
   const health = page.locator("#rso-league-checks");
   await expect(health.locator("p").first()).toContainText("1 item to review");
   await expect(health.getByRole("list")).toBeHidden();
+  // Signed in with setup unfinished, the bar is at its fullest: a message, league checks, the steps ring and Save to account.
+  const size = page.viewportSize()!;
+  for (const width of [1101, 1180, 1280, 1366, 1440, 1600, 1728, 1920]) { await page.setViewportSize({ width, height: size.height }); await expectBarApart(page, `${width}px`); }
+  await page.setViewportSize(size);
   await openSetupTab(page, "League & Scoring");
   // Yahoo leagues use the browser's time zone; there is no day-boundary question to answer (TJ 2026-12-19).
   await expect(health).not.toContainText("time zone");
@@ -2915,6 +2919,13 @@ test("the week grid's names keep the room they had on the full-width page, and i
   }
 });
 
+/** No two parts of the title bar share a pixel, on one line or two. */
+async function expectBarApart(page: import("@playwright/test").Page, at: string) {
+  await expect.poll(() => page.getByRole("group", { name: "Planning command bar" }).evaluate(bar => {
+    const parts = [...bar.children].flatMap(part => part.matches("[data-bar=figures]") ? [...part.querySelectorAll("article, button:has(> strong)")] : [part]).filter(part => part.getClientRects().length && getComputedStyle(part).position !== "absolute" && !(part.matches("[data-bar=status]") && !part.querySelector("[role=group] > :not([hidden], [class*=toastSlot])")));
+    return parts.flatMap((a, index) => parts.slice(index + 1).filter(b => { const x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); return Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 1; }).map(b => `${a.textContent!.slice(0, 20)} / ${b.textContent!.slice(0, 20)}`));
+  }), { message: `title bar at ${at}` }).toEqual([]);
+}
 test("the title bar's figures never overlap or cut a count, with unknown values and a goalie minimum", async ({ page }) => {
   await installCompactFixture(page, 20, ({ workspace }) => { workspace.rules.goalieMinimum = { ...workspace.rules.goalieMinimum, required: 4, credited: 2 }; });
   const summary = page.getByLabel("Week summary");
@@ -2927,6 +2938,7 @@ test("the title bar's figures never overlap or cut a count, with unknown values 
     for (const [index, cell] of cells.entries()) { if (index) expect(cell.left, `${cells[index - 1].name} and ${cell.name} at ${width}px`).toBeGreaterThan(cells[index - 1].right);
       if (!["LVRP", "Opponent"].includes(cell.name)) expect(cell.cut, `${cell.name} at ${width}px`).toBe(false); }
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await expectBarApart(page, `${width}px`);
   }
 });
 
@@ -3122,7 +3134,7 @@ test("full storage keeps the plan on screen, and the way back belongs to the ope
   await full(true); await button(/^Open/).click(); await expect(refused).toBeVisible(); await expect(notice).toContainText("You have newer changes");
   await full(false); await button(/^Open/).click(); await expect(button(/^Back/)).toBeVisible(); await expect(refused).toHaveCount(0);
   await full(true); await button(/^Back/).click(); await expect(refused).toBeVisible(); await expect(notice).toContainText("You're looking at your newer changes (Oct 5–Oct 11).");
-  await full(false); const through = page.locator("#rso-custom-dates").getByLabel("Through"); if (!await through.isVisible()) await page.getByRole("button", { name: "Custom dates" }).click();
+  await full(false); await openSetupTab(page, "Workspace"); const through = page.locator("#rso-custom-dates").getByLabel("Through"); if (!await through.isVisible()) await page.getByRole("button", { name: "Custom dates" }).click();
   await through.fill("2026-10-10"); await expect(button(/^Back/)).toHaveCount(0); await through.fill("2026-10-11"); await expect(button(/^Back/)).toBeVisible();
   await button(/^Back/).click(); await expect(button(/^Back/)).toHaveCount(0); await expect(through).toHaveValue("2026-10-18");
 });
