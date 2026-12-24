@@ -143,12 +143,17 @@ describe("shooting evidence: one game", () => {
     expect(kind(await evidence([shot({}, {}, { date: "2026-11-01" }), shot({}, {}, { date: "2026-11-02" }), game]))).toBe(expected);
   });
 
-  it("the ice-time limit is 60 seconds on either row, to the second", async () => {
+  it.each<[string, (seconds: number) => Game]>([
+    ["the counts row, shorter", (seconds) => none({ toi: 905 - seconds }, { toi_per_gp: 905 })],
+    ["the counts row, longer", (seconds) => none({ toi: 905 + seconds }, { toi_per_gp: 905 })],
+    ["the rates row, shorter", (seconds) => none({ toi: 905 }, { toi_per_gp: 905 - seconds })],
+    ["the rates row, longer", (seconds) => none({ toi: 905 }, { toi_per_gp: 905 + seconds })],
+  ])("a game counts up to 90 seconds from the NHL's ice time, not at 91: %s", async (_name, game) => {
     const at = async (seconds: number) => {
       db.tables = {};
-      return kind(await evidence([shot(), shot(), none({ toi: 905 }, { toi_per_gp: 905 - seconds })]));
+      return kind(await evidence([shot(), shot(), game(seconds)]));
     };
-    expect([await at(60), await at(61)]).toEqual(["knownZero", "unknown"]);
+    expect([await at(90), await at(91)]).toEqual(["knownZero", "unknown"]);
   });
 });
 

@@ -10,8 +10,11 @@ export const SHOOTING_EVIDENCE_VERSION = "rolling-player-shooting-evidence-v1" a
 /** The first game day whose rates pages were read only by an importer that keeps dashes apart. */
 const DASHES_KEPT_APART_FROM = "2026-11-13";
 
-/** How far a row's ice time may be from the NHL's, in seconds. TO BE CHOSEN FROM REAL ROWS: 60 is a placeholder. */
-export const ICE_TIME_TOLERANCE_SECONDS = 60;
+/**
+ * How far a row's ice time may be from the NHL's, in seconds. The smallest of the limits compared (5 to 120) that holds
+ * 99.9% of the 10,476 skater games at 5v5 from 2026-11-13 to 2026-12-23. Used for every strength.
+ */
+export const ICE_TIME_TOLERANCE_SECONDS = 90;
 
 export type ShootingEvidence = {
   version: typeof SHOOTING_EVIDENCE_VERSION;
