@@ -265,5 +265,8 @@ describe("a finished Yahoo week (TJ #497)", () => {
     vi.setSystemTime(new Date("2026-12-22T17:00:00Z")); await act(async () => { document.dispatchEvent(new Event("visibilitychange")); }); await settle();
     const kept = JSON.stringify(inStorage("owner")); await press("Refresh provider"); await settle(); expect(reads).toHaveLength(2);
     expect(JSON.stringify(inStorage("owner"))).toBe(kept); expect(screen.getByTitle("Goalie starts so far this week / league minimum").textContent).toMatch(/2/);
+    // The provider supplies a connected league's results, so they can't be corrected by hand (TJ #508).
+    const total = screen.getByLabelText("Your totals so far GOALS total") as HTMLInputElement, shown = total.value; expect(total.closest("[inert]")).not.toBeNull();
+    fireEvent.change(total, { target: { value: "99" } }); await settle(); expect(total.value).toBe(shown); expect(JSON.stringify(inStorage("owner"))).toBe(kept);
   });
 });

@@ -84,3 +84,24 @@ describe("a finished week is read-only (TJ #497)", () => {
     expect(JSON.parse(slot(now)!).context).toMatchObject({ startDate: "2026-12-21", endDate: "2026-12-27" }); expect(off(ticks()[0])).toBe(false); expect(JSON.parse(slot(last)!).realized).toEqual({ GOALS: 9 });
   });
 });
+
+describe("correcting a finished week by hand in a manual league (TJ #508)", () => {
+  const total = () => screen.getByLabelText("Your totals so far GOALS total") as HTMLInputElement;
+  const openLastWeek = async () => { writeWorkspace(localStorage, last, [], null); writeWorkspace(localStorage, now, [], null); await open(); await stepBack(); };
+  it("saves a late score, says it was corrected by hand, and changes nothing else in that week's plan", async () => {
+    await openLastWeek(); expect(screen.queryByText(/corrected by hand/)).toBeNull(); expect(off(total())).toBe(false);
+    fireEvent.change(total(), { target: { value: "11" } }); await settle();
+    const kept = JSON.parse(slot(last)!) as PlanningWorkspace; expect(kept.realized).toEqual({ GOALS: 11 });
+    for (const part of ["roster", "manualPlayers", "rules", "intent", "lockedAssignments", "unresolvedNames"] as const) expect(kept[part], part).toEqual(JSON.parse(JSON.stringify(last))[part]);
+    expect(screen.getByText(/Score corrected by hand on Tue, Dec 22/)).toBeTruthy();
+    for (const box of ticks()) { expect(off(box)).toBe(true); fireEvent.click(box); }
+    await settle(); expect((JSON.parse(slot(last)!) as PlanningWorkspace).intent).toEqual(JSON.parse(JSON.stringify(last)).intent);
+    // It is still there after leaving and coming back, and the current week knows nothing of it.
+    fireEvent.click(screen.getByRole("button", { name: "Current week" })); await settle(); expect(screen.queryByText(/corrected by hand/)).toBeNull(); expect(JSON.parse(slot(now)!).realized).toEqual({ GOALS: 2 });
+    await stepBack(); expect(total().value).toBe("11"); expect(screen.getByText(/Score corrected by hand on Tue, Dec 22/)).toBeTruthy();
+  });
+  it("leaves the current week's edits as they were, without the mark", async () => {
+    writeWorkspace(localStorage, now, [], null); await open(); fireEvent.change(total(), { target: { value: "3" } }); fireEvent.click(ticks()[0]); await settle();
+    const kept = JSON.parse(slot(now)!) as PlanningWorkspace; expect(kept.realized).toEqual({ GOALS: 3 }); expect(kept.intent.protectedPlayerIds.length).toBeGreaterThan(0); expect(JSON.stringify(kept)).not.toContain("rso-week-corrected");
+  });
+});
