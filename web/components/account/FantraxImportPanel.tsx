@@ -540,7 +540,7 @@ function FantraxSettingsPanel({
   accountId: string;
   onSettingsApplied?: (settings: UserLeagueSettings) => void;
 }) {
-  const syncAccess = useProviderSyncAccess();
+  const syncAccess = useProviderSyncAccess({ accountId });
   const canSync = syncAccess.status === "ready" && Boolean(syncAccess.access?.eligible);
   const requireSync = () => {
     if (canSync) return true;

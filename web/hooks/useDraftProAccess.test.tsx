@@ -7,6 +7,7 @@ const authState = vi.hoisted(() => ({
   unsubscribe: vi.fn(),
 }));
 
+vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => ({ user: { id: "user-1" }, isLoading: false }) }));
 vi.mock("lib/supabase/client", () => ({
   default: {
     auth: {
@@ -36,7 +37,7 @@ const access = {
 
 describe.each([["Draft Pro", useDraftProAccess], ["provider sync", useProviderSyncAccess]] as const)("%s access hook", (_name, useAccess) => {
   beforeEach(() => {
-    authState.getSession.mockResolvedValue({ data: { session: { access_token: "token" } } });
+    authState.getSession.mockResolvedValue({ data: { session: { access_token: "token", user: { id: "user-1" } } } });
     authState.listener = null;
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { access } }) }));
   });
@@ -69,7 +70,7 @@ describe.each([["Draft Pro", useDraftProAccess], ["provider sync", useProviderSy
     vi.stubGlobal("fetch", fetchMock);
     const { result } = renderHook(() => useAccess());
     await act(async () => authState.listener?.("SIGNED_OUT", null));
-    await act(async () => resolveSession?.({ data: { session: { access_token: "old-token" } } }));
+    await act(async () => resolveSession?.({ data: { session: { access_token: "old-token", user: { id: "user-1" } } } }));
     expect(result.current).toMatchObject({ status: "idle", access: null });
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -116,7 +117,7 @@ describe.each([["Draft Pro", useDraftProAccess], ["provider sync", useProviderSy
 describe("provider sync free rollout UI", () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
   it("shows no upgrade gate for an authenticated free account", async () => {
-    authState.getSession.mockResolvedValue({ data: { session: { access_token: "fixture" } } });
+    authState.getSession.mockResolvedValue({ data: { session: { access_token: "fixture", user: { id: "user-1" } } } });
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { access: { eligible: true, reason: "rollout_free", expiresAt: null } } }) });
     vi.stubGlobal("fetch", fetchMock);
     function Surface() { const state = useProviderSyncAccess(); return <><ProviderSyncNotice {...state} /><button disabled={state.status !== "ready" || !state.access?.eligible}>Sync fixture</button></>; }
@@ -126,7 +127,7 @@ describe("provider sync free rollout UI", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/account/provider-sync", expect.anything());
   });
   it("requests real entitlements explicitly for billing readback", async () => {
-    authState.getSession.mockResolvedValue({ data: { session: { access_token: "fixture" } } });
+    authState.getSession.mockResolvedValue({ data: { session: { access_token: "fixture", user: { id: "user-1" } } } });
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: { access: { eligible: false, reason: "no_active_grant", expiresAt: null } } }) });
     vi.stubGlobal("fetch", fetchMock);
     const { result } = renderHook(() => useProviderSyncAccess({ entitlementOnly: true }));

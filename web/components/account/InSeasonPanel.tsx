@@ -36,8 +36,8 @@ function restoreCancellations(ownerId: string, now = Date.now()) {
 }
 
 export default function InSeasonPanel({ accountId }: { accountId: string }) {
-  const { status, access, refresh } = useProviderSyncAccess({ entitlementOnly: true });
-  const syncAccess = useProviderSyncAccess();
+  const { status, access, refresh } = useProviderSyncAccess({ entitlementOnly: true, accountId });
+  const syncAccess = useProviderSyncAccess({ accountId });
   const [available, setAvailable] = useState(false);
   const [monthlyAvailable, setMonthlyAvailable] = useState(false);
   const [monthlyReason, setMonthlyReason] = useState("disabled");

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useAuth } from "contexts/AuthProviderContext";
 import supabase from "lib/supabase/client";
+import { requireAccountSession } from "lib/user-settings/requireAccountSession";
 
 type AccessTiming = { eligible: boolean; expiresAt: string | null; nextVerificationAt?: string | null };
 export type AccountAccessState<T> = {
@@ -10,11 +12,22 @@ export type AccountAccessState<T> = {
 };
 
 const EMPTY_STATE: AccountAccessState<never> = { status: "idle", access: null, error: null };
+const CHECKING_STATE: AccountAccessState<never> = { status: "loading", access: null, error: null };
 const MAX_REFRESH_DELAY_MS = 24 * 60 * 60 * 1000;
 
-/** Server access is authoritative. This adapter fails closed between refreshes. */
-export function useAccountAccess<T extends AccessTiming>(endpoint: string) {
+/** Server access is authoritative. This adapter fails closed between refreshes.
+ * Access is read for the account the page is showing, or not at all. A page that already knows its account passes it. */
+export function useAccountAccess<T extends AccessTiming>(endpoint: string, pageAccountId?: string) {
+  const { user, isLoading: authLoading } = useAuth();
+  const accountId = pageAccountId ?? user?.id ?? null;
   const [state, setState] = useState<AccountAccessState<T>>(EMPTY_STATE);
+  // One account's access is gone before the next one's page is drawn.
+  const [stateAccountId, setStateAccountId] = useState(accountId);
+  if (stateAccountId !== accountId) {
+    setStateAccountId(accountId);
+    // Straight to checking, so a signed-in person is never asked to sign in meanwhile.
+    setState(accountId === null ? EMPTY_STATE : CHECKING_STATE);
+  }
   const controllerRef = useRef<AbortController | null>(null);
   const timerRef = useRef<number | null>(null);
   const epochRef = useRef(0);
@@ -27,31 +40,27 @@ export function useAccountAccess<T extends AccessTiming>(endpoint: string) {
     timerRef.current = null;
   }, []);
 
-  const refresh = useCallback(async (token?: string | null) => {
+  const refresh = useCallback(async () => {
     clearPending();
     const epoch = ++epochRef.current;
     const controller = new AbortController();
     controllerRef.current = controller;
     const isCurrent = () => mountedRef.current && epoch === epochRef.current && !controller.signal.aborted;
-    if (token === null) {
+    if (accountId === null) {
       setState(EMPTY_STATE);
       return null;
     }
-    setState({ status: "loading", access: null, error: null });
-    let accessToken = token;
+    setState(CHECKING_STATE);
+    let accessToken: string;
     try {
-      if (accessToken === undefined) {
-        accessToken = (await supabase.auth.getSession()).data.session?.access_token;
-      }
+      accessToken = (await requireAccountSession(accountId)).access_token;
     } catch (error) {
-      if (isCurrent()) setState({ status: "error", access: null, error: error instanceof Error ? error.message : "Premium access is unavailable." });
+      // Nobody is signed in any more: that asks for a sign-in, not for another try.
+      const signedOut = await supabase.auth.getSession().then(({ data }) => !data.session?.access_token, () => false);
+      if (isCurrent()) setState(signedOut ? EMPTY_STATE : { status: "error", access: null, error: error instanceof Error ? error.message : "Premium access is unavailable." });
       return null;
     }
     if (!isCurrent()) return null;
-    if (!accessToken) {
-      setState(EMPTY_STATE);
-      return null;
-    }
     try {
       const response = await fetch(endpoint, {
         headers: { Authorization: `Bearer ${accessToken}` },
@@ -80,15 +89,21 @@ export function useAccountAccess<T extends AccessTiming>(endpoint: string) {
       setState({ status: "error", access: null, error: error instanceof Error ? error.message : "Premium access is unavailable." });
       return null;
     }
-  }, [clearPending, endpoint]);
+  }, [accountId, clearPending, endpoint]);
 
   useEffect(() => {
     mountedRef.current = true;
     void refresh();
     const listener = () => void refresh();
     window.addEventListener("focus", listener);
-    const subscription = supabase.auth.onAuthStateChange?.((_event, session) => {
-      void refresh(session?.access_token ?? null);
+    const subscription = supabase.auth.onAuthStateChange?.((event, session) => {
+      // The opening event only repeats the stored sign-in, which was just read above.
+      if (event === "INITIAL_SESSION") return;
+      if (session?.user?.id === accountId) { void refresh(); return; }
+      // Someone else, or nobody: this account's access ends here, also for an answer on its way.
+      clearPending();
+      epochRef.current += 1;
+      setState(EMPTY_STATE);
     }).data.subscription;
     return () => {
       mountedRef.current = false;
@@ -97,7 +112,8 @@ export function useAccountAccess<T extends AccessTiming>(endpoint: string) {
       subscription?.unsubscribe();
       clearPending();
     };
-  }, [clearPending, refresh]);
+  }, [accountId, clearPending, refresh]);
 
-  return { ...state, refresh };
+  // Until it is known who is signed in, nobody is told to sign in.
+  return { ...(accountId === null && authLoading ? CHECKING_STATE : state), refresh };
 }

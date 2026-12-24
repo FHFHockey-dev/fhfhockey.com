@@ -636,7 +636,7 @@ export default function AccountSettingsPage() {
 function AccountSettings({ accountId }: { accountId: string }) {
   const router = useRouter();
   const { user, refreshProfileAvatar } = useAuth();
-  const syncAccess = useProviderSyncAccess();
+  const syncAccess = useProviderSyncAccess({ accountId });
   const providerSyncEligible = syncAccess.status === "ready" && Boolean(syncAccess.access?.eligible);
   const userId = accountId;
   const yahooStateUserRef = useRef(userId);
