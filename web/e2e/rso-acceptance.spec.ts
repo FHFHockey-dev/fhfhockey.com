@@ -332,6 +332,11 @@ test("UI batch 1 desktop: team schedule cards, Bench days tab and goalie cell he
   await openUiBatch(page);
   // Both rest as title-bar buttons (TJ #522); one click opens each, and neither folds the other.
   await expect(page.getByRole("group", { name: "Top team schedule cards" })).toBeHidden();
+  // Opened and folded from the keyboard, the focus stays on the button that takes over.
+  for (const panel of ["rso-setup-body", "rso-team-schedules"]) {
+    const toggle = page.locator(`button[aria-controls="${panel}"]:visible`); await toggle.focus();
+    for (const open of ["true", "false"]) { await page.keyboard.press("Enter"); await expect(toggle).toHaveAttribute("aria-expanded", open); await expect(toggle).toBeFocused(); }
+  }
   await page.locator('button[aria-controls="rso-team-schedules"]:visible').click();
   await expectTeamCards(page, "rows");
   await page.locator('button[aria-controls="rso-setup-body"]:visible').click();

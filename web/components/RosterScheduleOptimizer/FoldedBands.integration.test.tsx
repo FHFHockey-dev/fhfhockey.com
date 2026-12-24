@@ -56,6 +56,22 @@ describe("Planner Setup and the Top 5 rest as title-bar buttons on desktop (TJ #
     fireEvent.click(topFive()); expect(topFive().getAttribute("aria-expanded")).toBe("false"); expect(setup().getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(setup()); expect(document.getElementById("rso-setup-body")!.hidden).toBe(true);
   });
+  it("hands the keyboard focus from the button pressed to the one that takes its place, and only on those presses", async () => {
+    Element.prototype.scrollIntoView ??= vi.fn(); await start(); const focused = () => document.activeElement as HTMLElement;
+    for (const [button, panel] of [[setup, "rso-setup-body"], [topFive, "rso-team-schedules"]] as const) {
+      const folded = button(); folded.focus(); fireEvent.click(folded);
+      expect(focused()).toBe(button()); expect(focused()).not.toBe(folded); expect(focused().closest("section")!.contains(document.getElementById(panel))).toBe(true);
+      const open = focused(); fireEvent.click(open); expect(focused()).toBe(button()); expect(focused().closest("section")).toBeNull();
+    }
+    // A link into Planner Setup keeps its own target.
+    const link = screen.getAllByRole("button", { name: /^League settings/ })[0]; link.focus(); fireEvent.click(link); await settle();
+    expect(setup().getAttribute("aria-expanded")).toBe("true"); expect(focused()).not.toBe(setup());
+  });
+  it("folds Planner Setup when the window narrows past the desktop layout, as before", async () => {
+    await start(); fireEvent.click(setup()); expect(setup().getAttribute("aria-expanded")).toBe("true");
+    await act(async () => { Object.defineProperty(window, "innerWidth", { value: 820, configurable: true }); window.dispatchEvent(new Event("resize")); });
+    expect(setup().getAttribute("aria-expanded")).toBe("false");
+  });
   it("keeps the mark on the folded button while something needs an answer", async () => {
     await start();
     expect(setup().getAttribute("aria-expanded")).toBe("false"); expect(setup().textContent).toMatch(/needs attention.*!/);

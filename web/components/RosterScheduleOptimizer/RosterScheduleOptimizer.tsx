@@ -317,6 +317,16 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const [desktop, setDesktop] = useState(() => typeof window !== "undefined" && window.innerWidth > 1100);
   // The steps fit beside the status and actions from 1600px; narrower, they lead the Workspace tab (TJ 2026-12-19, #218).
   const titleBar = useRef<HTMLElement>(null); useCrowdedBar(titleBar, desktop);
+  // Below the desktop layout Planner Setup starts folded again.
+  useEffect(() => { if (!desktop) setSetupExpanded(false); }, [desktop]);
+  // The button pressed goes away as its panel opens or folds, so the one that takes its place takes the focus. A link into
+  // the panel leaves this alone and keeps its own target.
+  const nextFocus = useRef<string | null>(null);
+  const pressBand = (body: "rso-setup-body" | "rso-team-schedules", open: boolean) => { nextFocus.current = body; (body === "rso-setup-body" ? setSetupExpanded : setTopFiveOpen)(open); };
+  useEffect(() => {
+    const body = nextFocus.current; nextFocus.current = null;
+    if (body) [...document.querySelectorAll<HTMLElement>(`button[aria-controls="${body}"]`)].find(button => !button.closest("[hidden]"))?.focus({ preventScroll: true });
+  }, [setupExpanded, topFiveOpen]);
   // Phones (≤640px) carry the account save in ☰ (TJ 2026-12-06), so the title gets the bar's first row.
   const [phone, setPhone] = useState(() => typeof window !== "undefined" && window.innerWidth <= 640);
   // Phones: Best Fit's sort tabs and filter glyph render into its panel head (TJ 2026-12-06).
@@ -1981,6 +1991,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const planMetrics = <section className={styles.metrics} aria-label="Plan summary"><Metric label="Active games" extra={!countsUnknown && result && goaliePart(result.selected) ? startCounts(result.selected).goalieStarts ? `+ ${goalieStartsShort(startCounts(result.selected).goalieStarts)}` : "+ G starts ?" : undefined} value={countsUnknown ? "Unknown" : result ? goaliePart(result.selected) ? number(startCounts(result.selected).skaterGames) : `${number(result.selected.activeGames)}${utilizationCapacity ? ` / ${utilizationCapacity}` : ""}` : "—"} detail={result && utilizationCapacity && !countsUnknown ? goaliePart(result.selected) ? `+ ${goaliePart(result.selected)}` : `${Math.round(100 * result.selected.activeGames / utilizationCapacity)}% of slots used` : "Starts in active slots"} /><Metric label="Bench games" value={countsUnknown ? "Unknown" : number(result?.selected.benchGames)} detail={!countsUnknown && result?.selected.scheduledGames ? `${Math.round(100 * result.selected.benchGames / result.selected.scheduledGames)}% on bench` : "Games on bench"} /><Metric label={rules.scoring.mode === "categories" ? "Category outcomes" : "Projected points"} value={tally?.value ?? projectedTotal(result?.selected)} detail={unknownDropDetail(result?.selected, result?.baseline, nameOf) ?? tally?.detail ?? incompleteTotalDetail(result?.selected, without) ?? (result?.selected.projectedValue == null ? "No projections" : "Active games only")} />{shownDrops.length ? <Metric label={<Lvrp />} value={shownDrops.map(nameOf).join(" + ")} detail={shownDrops.map(id => dropFactsFor(id).detail).join(" + ")} /> : noDropNeeded ? <Metric label={<Lvrp />} value="None needed" detail={`The ${chosenNoDrop ? "chosen" : "suggested"} plan drops nobody`} /> : <Metric label={<Lvrp />} value="—" detail={roster.length ? "None suggested" : "Add your roster"} />}<Metric label="Opponent" value={snapshot?.opponent?.teamName ?? "—"} detail={!snapshot?.opponent ? "No matchup data yet" : snapshot.opponent.points != null ? `${number(snapshot.opponent.points)}${rules.scoring.mode === "categories" ? " categories won" : " pts"}${snapshot.opponent.projectedPoints != null ? ` · ${number(snapshot.opponent.projectedPoints)} projected` : ""}` : "Totals not available yet"} /></section>;
   const goalieChip = goalieMinimum ? <button className={styles.goalieChip} onClick={() => reachInput("roster", "#rso-rule-settings")} title="Goalie starts so far this week / league minimum"><span className={styles.metricLabel}>Goalie starts</span> <strong>{result?.selected.goalie.credited ?? "?"}/{goalieMinimum}</strong></button> : null;
   const comparisonBox = result && rules.scoring.mode !== "categories" && <div className={styles.comparison} aria-label="Lineup comparison"><span>Compare</span><p data-selected={result.selected.objective === "agp"} title={goaliePart(result.noMoveAgp) ? `Plus ${goaliePart(result.noMoveAgp)}` : undefined}><span className={styles.headLong}>Most starts</span><span className={styles.headShort} data-short="Starts" aria-hidden="true" /> <b>{countsUnknown ? "GP unknown" : gamesPlayed(result.noMoveAgp)} · {comparisonPoints(result.noMoveAgp, without)}</b></p><p data-selected={result.selected.objective === "outcome"} title={goaliePart(result.noMoveOutcome) ? `Plus ${goaliePart(result.noMoveOutcome)}` : undefined}><span className={styles.headLong}>Best projected points</span><span className={styles.headShort} data-short="Points" aria-hidden="true" /> <b>{countsUnknown ? "GP unknown" : gamesPlayed(result.noMoveOutcome)} · {comparisonPoints(result.noMoveOutcome, without)}</b></p></div>;
+  // With Planner Setup folded its Refresh button is out of sight, so a failed refresh brings one along.
+  const refreshInMessage = desktop && !setupExpanded && workspace.context.provider === "yahoo" && !refreshUnavailable && refreshFeedback?.state === "error" && !refreshFeedback.ownSteps;
   return <div ref={workspaceElement} className={styles.workspace} data-rso-tab={tab}>
     {/* The first screen: title bar, Planner Setup beside the team schedules, summary and the three panels fill the viewport. */}
     <div className={styles.firstScreen}>
@@ -1992,7 +2004,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     {/* Success messages leave the rail as a toast that fades (the live region stays put); errors and reasons stay in the rail. */}
     {workspace.context.provider !== "manual" && (refreshToast
       ? <div id="rso-provider-refresh-status" className={`${styles.toastSlot} ${refreshRun ? styles.toastAgain : ""}`} role="status" style={{ "--toast-row": 0 } as CSSProperties}>{refreshFeedback?.text}</div>
-      : <div id="rso-provider-refresh-status" className={`${styles.notice} ${refreshFeedback?.state === "error" && !refreshUnavailable ? styles.noticeError : ""}`} hidden={!refreshUnavailable && !refreshFeedback} role={refreshFeedback?.state === "error" && !refreshUnavailable ? "alert" : "status"}>{refreshUnavailable || refreshFeedback?.text}{!refreshUnavailable && refreshFeedback?.state === "error" && !refreshFeedback.ownSteps && <span> Try Refresh provider again.</span>}</div>)}
+      : <div id="rso-provider-refresh-status" className={`${styles.notice} ${refreshFeedback?.state === "error" && !refreshUnavailable ? styles.noticeError : ""}`} hidden={!refreshUnavailable && !refreshFeedback} role={refreshFeedback?.state === "error" && !refreshUnavailable ? "alert" : "status"}>{refreshInMessage && <button type="button" className={styles.noticeAction} aria-label="Refresh provider" disabled={inputsLocked} onClick={event => { event.currentTarget.closest<HTMLElement>("[role=group]")?.focus(); void refreshProvider(); }}>Refresh</button>}{refreshUnavailable || refreshFeedback?.text}{!refreshUnavailable && refreshFeedback?.state === "error" && !refreshFeedback.ownSteps && !refreshInMessage && <span> Try Refresh provider again.</span>}</div>)}
     {saveToast
       ? <div id="rso-account-save-status" className={`${styles.toastSlot} ${saveRun ? styles.toastAgain : ""}`} role="status" style={{ "--toast-row": Number(refreshToast) } as CSSProperties}>{saveFeedback?.text}</div>
       : <div id="rso-account-save-status" className={`${styles.notice} ${saveFeedback?.state === "error" ? styles.noticeError : ""}`} hidden={!saveFeedback} role={saveFeedback?.state === "error" ? "alert" : "status"}>{saveFeedback?.text}{saveFeedback?.state === "error" && !saveFeedback.ownSteps && <span> Review the reason and try Save to account again.</span>}</div>}
@@ -2012,10 +2024,10 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     </div></div>
       {/* The week can be changed with Planner Setup folded (TJ #522); open, its Workspace tab holds the same control. */}
       {desktop && !setupExpanded && <div className={styles.barWeek}>{weekStepper}</div>}
-      {desktop && !setupExpanded && <button type="button" className={styles.setupBarToggle} aria-expanded={false} aria-controls="rso-setup-body" onClick={() => setSetupExpanded(true)}>
+      {desktop && !setupExpanded && <button type="button" className={styles.setupBarToggle} aria-expanded={false} aria-controls="rso-setup-body" onClick={() => pressBand("rso-setup-body", true)}>
         {/* Collapsed on desktop (TJ 2026-12-19, #226): Planner Setup waits here, so the band row is only the Top 5's. */}
         <span>Planner setup</span>{SETUP_TABS.some(([id]) => setupAttention[id]) && <><span className={styles.scheduleSrOnly}>, needs attention</span><span className={styles.attentionBadge} aria-hidden="true">!</span></>}<span className={styles.bandChevron} aria-hidden="true" /></button>}
-      {desktop && topFiveReady && !topFiveOpen && <button type="button" className={styles.setupBarToggle} aria-expanded={false} aria-controls="rso-team-schedules" onClick={() => setTopFiveOpen(true)}>
+      {desktop && topFiveReady && !topFiveOpen && <button type="button" className={styles.setupBarToggle} aria-expanded={false} aria-controls="rso-team-schedules" onClick={() => pressBand("rso-team-schedules", true)}>
         <span>Top 5<span className={styles.scheduleSrOnly}> team schedules</span></span><span className={styles.bandChevron} aria-hidden="true" /></button>}
       {(leagueChecks.length > 0 || checksOpen) && <span ref={checksDock} className={styles.checksDock}><button type="button" className={styles.leagueChecksButton} aria-expanded={checksOpen} aria-controls={checksOpen ? "rso-league-checks-panel" : undefined} onClick={() => setChecksOpen(open => !open)}>League checks<span>{leagueChecks.length} {leagueChecks.length === 1 ? "item" : "items"}</span></button>
         {checksOpen && <div id="rso-league-checks-panel" className={styles.checksPanel} role="dialog" aria-labelledby="rso-league-checks-panel-title">
@@ -2063,7 +2075,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       onDismiss={() => { if (!wayBack && copyId) { keptPlan(window.localStorage, copyId); setSettledCopy(copyId); } setOpened(null); }} />
     <div className={styles.upperBand} data-long={remainingDates.length > 7 || undefined}>
       <section className={styles.plannerSetup} aria-labelledby="rso-planner-setup-title" data-open={setupExpanded} hidden={desktop && !setupExpanded}>
-        <h2 id="rso-planner-setup-title" className={styles.bandLabel}><button type="button" className={styles.bandToggle} aria-expanded={setupExpanded} aria-controls="rso-setup-body" onClick={() => setSetupExpanded(!setupExpanded)}>
+        <h2 id="rso-planner-setup-title" className={styles.bandLabel}><button type="button" className={styles.bandToggle} aria-expanded={setupExpanded} aria-controls="rso-setup-body" onClick={() => pressBand("rso-setup-body", !setupExpanded)}>
           {/* Collapsed (narrow or short screens): a one-line header like the Top 5's; the badge still says a tab needs action. */}
           <span>Planner setup</span>{SETUP_TABS.some(([id]) => setupAttention[id]) && <><span className={styles.scheduleSrOnly}>, needs attention</span><span className={styles.attentionBadge} aria-hidden="true">!</span></>}<span className={styles.bandChevron} aria-hidden="true" /></button></h2>
         <div id="rso-setup-body" className={styles.setupBody} hidden={!setupExpanded}>
@@ -2145,7 +2157,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
         </div>
         </div>
       </section>
-      <TeamScheduleContext calendar={calendar} open={desktop ? topFiveOpen : undefined} onFold={() => setTopFiveOpen(false)} dates={remainingDates} seasonId={workspace.context.seasonId} timeZone={workspace.context.timeZone} enabled={hydrated && !networkSuspended} />
+      <TeamScheduleContext calendar={calendar} open={desktop ? topFiveOpen : undefined} onFold={() => pressBand("rso-team-schedules", false)} dates={remainingDates} seasonId={workspace.context.seasonId} timeZone={workspace.context.timeZone} enabled={hydrated && !networkSuspended} />
     </div>
     {tonightUnsettled && <TonightLineup evidence={tonight} players={players} slots={activeSlots} readOnly={readOnlySaved || planHeld} planFrom={planFromDate}
       confirmAll={() => edit(current => ({ ...current, lockedAssignments: confirmAssumed(tonight, current.lockedAssignments ?? []) }))}

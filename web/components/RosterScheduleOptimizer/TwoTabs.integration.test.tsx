@@ -253,6 +253,21 @@ describe("a newer plan saved to the account from another device", () => {
   });
 });
 
+describe("a failed Yahoo refresh with Planner Setup folded (TJ #522)", () => {
+  it("offers Refresh in the message itself, and keeps the keyboard focus there", async () => {
+    auth.user = { id: "owner" }; capabilities = ["rso_sync"]; plan = save(saved => { saved.context.provider = "yahoo"; }, "owner"); open(NOON);
+    const other = globalThis.fetch; let reads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (!url.endsWith("/provider")) return other(url, init); reads++;
+      return { ok: false, status: 503, json: async () => ({ success: false, error: { message: "Provider temporarily unavailable." } }) } as Response; }));
+    await settle(); await settle(); expect(reads).toBe(1);
+    const message = document.getElementById("rso-provider-refresh-status")!; expect(message.textContent).toContain("Provider temporarily unavailable.");
+    const again = screen.getByRole("button", { name: "Refresh provider" }); expect(message.contains(again)).toBe(true);
+    again.focus(); fireEvent.click(again); expect(document.activeElement).toBe(screen.getByRole("group", { name: "Status messages" })); await settle(); expect(reads).toBe(2);
+    // With Planner Setup open its own button is on screen, so there is still only one.
+    await press(/^Planner setup/); expect(message.contains(screen.getByRole("button", { name: "Refresh provider" }))).toBe(false); expect(message.textContent).toContain("Try Refresh provider again.");
+  });
+});
+
 describe("a finished Yahoo week (TJ #497)", () => {
   it("reads late stats on Sync now and leaves what was saved for that week as it was", async () => {
     auth.user = { id: "owner" }; capabilities = ["rso_sync"]; plan = save(saved => { saved.context.provider = "yahoo"; }, "owner"); open(NOON);

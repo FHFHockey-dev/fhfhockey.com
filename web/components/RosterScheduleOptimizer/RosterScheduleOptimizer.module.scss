@@ -1458,6 +1458,11 @@ details.alternative .candidateRow button { width: auto; }
   .navBar .navSummary .metrics article:nth-child(4) { min-width: 94px; }
   .navBar .navSummary .metrics article:nth-child(5) { min-width: 66px; }
 }
+// A failed refresh or save keeps enough room to be read, and its Refresh button leads, so a shortened text never hides it.
+@media (min-width: 1101px) { .navBar .navStatus:has(.noticeError:not([hidden])) { min-width: 240px; } }
+.navStatus .notice .noticeAction { min-height: 24px; margin-right: v.$space-xs-plus; padding: 0 v.$space-sm; border: 0; border-radius: s.$radius-small; background: color-mix(in srgb, #{v.$primary-color} 12%, transparent); box-shadow: inset 0 0 0 2px v.$primary-color; color: s.$accent; font-size: s.$text-sm; font-weight: s.$weight-bold; cursor: pointer; }
+.navStatus .notice .noticeAction:focus-visible { @include s.focus-ring(-2px); }
+.navStatus .notice:has(> .noticeAction) { padding-block: 0; }
 // Wherever the bar's parts don't fit on one line, the figures take a row under the title (crowdedBar.ts, TJ #522).
 @media (min-width: 1501px) { .navBar > .navStatus { flex-shrink: 1000; } } // messages shorten before a figure does, as below
 @media (min-width: 1101px) { .navBar[data-crowded] { flex-wrap: wrap; row-gap: 0; > .navSummary { order: 20; flex: 1 0 100%; justify-content: center; } } }
