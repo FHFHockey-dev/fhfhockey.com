@@ -560,8 +560,7 @@ function seasonShooting(row: RowRecord): {
   }
 
   const evidence = seasonShootingEvidence(row);
-  if (evidence) {
-    if (evidence.appearances !== games) return { full: null, gamesKnown: null };
+  if (evidence?.appearances === games) {
     return {
       full: evidence.unknown === 0 && evidence.iff > 0
         ? { goals: evidence.goals, ixg: evidence.ixg, iff: evidence.iff, sourceFields: [`${SUPPORT_FIELD}.shootingEvidence`] }

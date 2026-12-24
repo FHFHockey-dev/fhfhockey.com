@@ -258,6 +258,11 @@ describe("from the source rows to the season rates", () => {
     expect((await rates([...list, { counts: null, rates: null }])).sax).toBeNull();
   });
 
+  it.each(["all", "ev", "pp", "pk"] as const)("the season fills at %s too, against that strength's own games played", async (strength) => {
+    expect(await rates([...eleven, none()], strength)).toMatchObject({ xs: 6.666667, known: { known: 12, games: 12 } });
+    expect((await rates([...eleven, none({ iff: null })], strength)).sax).toBeNull();
+  });
+
   it("a zero from before Nov 13 keeps the season blank", async () => {
     expect((await rates([none({}, {}, { date: "2026-10-20" }), ...eleven])).sax).toBeNull();
   });

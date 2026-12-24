@@ -160,6 +160,12 @@ describe("x of y games known", () => {
     expect(season().xs).toMatchObject({ rawValue: 13.411765, numerator: 4.56, denominator: 34 });
   });
 
+  it("evidence for other games than those played: the number from part of the games still says how many it knows", () => {
+    lastSkater(block({ appearances: 21, unknown: 1 }));
+    expect(values()).toEqual([13.411765, null]);
+    expect(known()).toEqual([{ known: 19, games: 20 }, { known: 19, games: 20 }]);
+  });
+
   it("says nothing when the pair holds more games than were played", () => {
     lastSkater(null, { pair: [4.56, 34, 21] });
     expect(known()).toEqual([undefined, undefined]);
