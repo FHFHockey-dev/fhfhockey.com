@@ -499,9 +499,11 @@ type DraftDashboardProps = {
   unsaved?: string | null;
   /** Reports the draft while it can't be saved, and null once it is. */
   onUnsaved?: (snapshot: string | null) => void;
+  /** Turns true once this dashboard's draft was put back for somebody else: a file still importing then is dropped. */
+  putBack?: { current: boolean };
 };
 
-const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: false, collection: false, board: false }, owner = null, reopen = false, unsaved = null, onUnsaved }) => {
+const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: false, collection: false, board: false }, owner = null, reopen = false, unsaved = null, onUnsaved, putBack }) => {
   const [{ tabStore, deviceStore }] = useState(() => ({ tabStore: draftStore(owner, "tab"), deviceStore: draftStore(owner, "device") }));
   const unsavedRef = useRef(unsaved);
   const onUnsavedRef = useRef(onUnsaved);
@@ -4767,6 +4769,7 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
           }));
         }}
         onImported={({ headers, rows, playerType, label, resolution }) => {
+          if (putBack?.current) return;
           const list = getCsvList();
           const id = reimportSourceId ?? createCustomCsvId(list);
           const next = [

@@ -342,7 +342,7 @@ describe("putting a draft back after a wrong yes", () => {
   });
   it("takes picks made since along, and says so beforehand", async () => {
     seed(); await yes(); await waitFor(() => expect(picks()).toBe("1"));
-    expect(offer()!.textContent).toMatch(/Anything added since goes back with it\./);
+    expect(offer()!.textContent).toMatch(/Anything added since goes back with it, except new favorites, which aren't kept\./);
     fireEvent.click(screen.getByRole("button", { name: "Draft recovery player" })); await waitFor(() => expect(picks()).toBe("1,2"));
     await back();
     expect(saved("draft.snapshot.v2").draftedPlayers.map((p: any) => p.playerId)).toEqual(["1", "2"]);
@@ -379,6 +379,21 @@ describe("putting a draft back after a wrong yes", () => {
     const calls: unknown[] = []; external.mockMoves = async (from, to) => { calls.push([from, to]); return from === null || moves; };
     seed(); await yes(); await back();
     expect(calls).toEqual([[null, ANN.id], [ANN.id, null]]); expect(screen.getByText(line)).toBeTruthy();
+  });
+  it("stops waiting for a mock draft that doesn't answer", async () => {
+    external.mockMoves = from => from === null ? Promise.resolve(true) : new Promise(() => undefined);
+    seed(); await yes(); fireEvent.click(screen.getByRole("button", { name: "Put it back" }));
+    await waitFor(() => expect(picks()).toBe("none"), { timeout: 2500 });
+    expect(screen.getByText("The draft was put back. Sign out to open it. The mock draft didn't answer in time, so it may still be in your account.")).toBeTruthy();
+  });
+  it("ignores rows that finish importing after the draft was put back", async () => {
+    seed(); await yes(); await waitFor(() => expect(picks()).toBe("1"));
+    const file = { headers: [{ original: "Name", standardized: "full_name", selected: true }], rows: [{ full_name: "Recovery Player", player_id: 2, goals: 12 }], sourceId: "late_file", label: "Late private rows", resolution: { totalRows: 1, idMatched: 1, nameMatched: 0, fuzzyMatched: 0, manualOverrides: 0, unresolved: 0, invalidIds: 0, coverage: 100, lastUpdated: 1, unresolvedNames: [] } };
+    const late = external.importRows!; await back(); const before = everything();
+    await act(async () => { late(file); });
+    expect(everything()).toBe(before); expect(before).not.toContain("Late private rows"); expect(picks()).toBe("none");
+    // The dashboard that is open now still takes a file.
+    await act(async () => { external.importRows!(file); }); expect(everything()).toContain("Late private rows");
   });
   it("leaves the person's own mock draft alone when yes didn't move one", async () => {
     const calls: unknown[] = []; external.mockMoves = async (from, to) => { calls.push([from, to]); return false; };

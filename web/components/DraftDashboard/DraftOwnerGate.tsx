@@ -41,7 +41,7 @@ function SharedDraft({ person, mockFlags }: { person: DraftOwner; mockFlags?: Mo
 function OwnDraft({ owner, isLoading, mockFlags }: { owner: DraftOwner; isLoading: boolean; mockFlags?: MockFlags }) {
   const [waited, setWaited] = useState(false), [signedOutByChoice, setSignedOutByChoice] = useState(false), [claim, setClaim] = useState<Claim | null>(null), [problem, setProblem] = useState<string | null>(null);
   const [offered, setOffered] = useState(false), [returning, setReturning] = useState<MovedDraft | null>(null), [returned, setReturned] = useState<string | null>(null);
-  const seen = useRef(new Set<DraftOwner>()), unsaved = useRef(new Map<DraftOwner, string>()), heading = useRef<HTMLHeadingElement>(null);
+  const seen = useRef(new Set<DraftOwner>()), unsaved = useRef(new Map<DraftOwner, string>()), heading = useRef<HTMLHeadingElement>(null), wasPutBack = useRef({ current: false });
 
   useEffect(() => {
     if (!isLoading) return;
@@ -104,9 +104,10 @@ function OwnDraft({ owner, isLoading, mockFlags }: { owner: DraftOwner; isLoadin
     if (returning.draft && !putBackDraft(returning)) { setProblem("There isn't enough room in this browser to put the draft back, so nothing was changed."); setReturning(null); return; }
     const held = returning.draft ? unsaved.current.get(person) : undefined;
     if (held) { unsaved.current.delete(person); unsaved.current.set(null, setFavorites(held, returning.favorites)); }
+    wasPutBack.current.current = true; wasPutBack.current = { current: false }; // The next dashboard gets its own mark.
     leaveSignedOutDraft(person); rememberMove(null); seen.current.delete(person); setOffered(false);
-    void (returning.mock ? putBackMock(person) : Promise.resolve(true)).then(moved => {
-      setReturned(`The draft was put back. Sign out to open it.${moved ? "" : " The mock draft couldn't move, so it's still in your account."}`);
+    void Promise.race([returning.mock ? putBackMock(person) : true, new Promise<null>(done => setTimeout(() => done(null), MOCK_WAIT_MS))]).then(moved => {
+      setReturned(`The draft was put back. Sign out to open it.${moved ? "" : moved === null ? " The mock draft didn't answer in time, so it may still be in your account." : " The mock draft couldn't move, so it's still in your account."}`);
       setReturning(null);
     });
   }, [returning]);
@@ -129,12 +130,12 @@ function OwnDraft({ owner, isLoading, mockFlags }: { owner: DraftOwner; isLoadin
   return <>
     {owner && claim?.alsoSignedOut && <p role="status" className={styles.note}>A draft made while nobody was signed in is also on this computer. Sign out to open it.</p>}
     {offered && <div className={`${controls.scope} ${styles.answers} ${styles.offer}`}>
-      <span role="status">This draft moved to your account. Not yours? Anything added since goes back with it.</span>
+      <span role="status">This draft moved to your account. Not yours? Anything added since goes back with it, except new favorites, which aren&apos;t kept.</span>
       <button type="button" onClick={putBack}>Put it back</button><button type="button" onClick={() => { rememberMove(null); setProblem(null); setOffered(false); }}>Close</button>
       {problem && <span role="alert" className={styles.problem}>{problem}</span>}
     </div>}
     {returned && <p role="status" className={styles.note}>{returned}</p>}
-    <DraftDashboard key={owner ?? "signed-out"} owner={owner} mockFlags={mockFlags} reopen={reopen} unsaved={unsaved.current.get(owner) ?? null}
+    <DraftDashboard key={owner ?? "signed-out"} owner={owner} mockFlags={mockFlags} reopen={reopen} putBack={wasPutBack.current} unsaved={unsaved.current.get(owner) ?? null}
       onUnsaved={snapshot => { if (snapshot === null) unsaved.current.delete(owner); else unsaved.current.set(owner, snapshot); }} />
     <Seen owner={owner} onSeen={person => seen.current.add(person)} />
   </>;
