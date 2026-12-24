@@ -373,3 +373,16 @@
   .roundLabel:last-child { justify-self: end; }
   .legend { line-height: 10px; }
 }
+
+// More than 20 rounds in a narrow graph: two staggered lines, as in the short
+// layout above, so the round numbers don't touch. The last 2px stay free for the
+// outline around your own team's row.
+@container graph (max-width: 360px) and (min-height: 250.02px) {
+  .draftBoardContainer[data-many-rounds]:not(.expandedDraftBoard) {
+    .roundLabelsRow, .roundLabels { flex-basis: 22px; height: 22px; }
+    .roundLabelsGrid { align-items: start; align-self: flex-start; height: 20px; }
+    .roundLabel { line-height: 10px; width: max-content; justify-self: center; }
+    .roundLabel:nth-child(odd) { align-self: end; }
+    .roundLabel:last-child { justify-self: end; }
+  }
+}

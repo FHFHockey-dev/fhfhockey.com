@@ -603,7 +603,7 @@ const DraftBoard: React.FC<DraftBoardProps> = ({
   };
 
   const board = (
-    <div ref={boardRef} id="draft-graph" className={`${styles.draftBoardContainer} ${isExpanded ? styles.expandedDraftBoard : ""}`} aria-label="Draft Graph" aria-modal={isExpanded || undefined} role={isExpanded ? "dialog" : undefined} style={{ "--graph-top": `${overlayTop}px`, "--team-count": draftSettings.teamCount, "--team-rows": Math.ceil(draftSettings.teamCount / 2), "--round-count": roundsToShow } as React.CSSProperties}>
+    <div ref={boardRef} id="draft-graph" data-many-rounds={roundsToShow > 20 || undefined} className={`${styles.draftBoardContainer} ${isExpanded ? styles.expandedDraftBoard : ""}`} aria-label="Draft Graph" aria-modal={isExpanded || undefined} role={isExpanded ? "dialog" : undefined} style={{ "--graph-top": `${overlayTop}px`, "--team-count": draftSettings.teamCount, "--team-rows": Math.ceil(draftSettings.teamCount / 2), "--round-count": roundsToShow } as React.CSSProperties}>
       {isExpanded && <header className={styles.expandedHeader}>
         <h2>Draft Graph</h2><span>Round {currentTurn.round} · Pick {currentOverallPick} of {draftSettings.teamCount * roundsToShow}</span>
         <button ref={closeExpandedButtonRef} type="button" onClick={() => setIsExpanded(false)} aria-label="Close expanded graph">Close ×</button>
