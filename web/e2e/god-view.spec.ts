@@ -69,6 +69,17 @@ test("every pick of a snake draft is in one strip, in order, and a card opens th
   await expect(page.locator("#mobile-draft-panel-suggested")).toBeVisible();
 });
 
+test("the strip stays one row at every width, and leaves Suggested Picks its room", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const { cards } = await setup(page, 12);
+  for (const width of [1920, 1919, 1024]) {
+    await page.setViewportSize({ width, height: 1080 });
+    await expect.poll(() => cards.evaluateAll((nodes) => new Set(nodes.map((node) => Math.round(node.getBoundingClientRect().top))).size), { message: `rows at ${width}` }).toBe(1);
+    await expect(cards.first()).toBeInViewport();
+    expect((await page.locator("#mobile-draft-panel-suggested").boundingBox())!.height, `at ${width}`).toBeGreaterThanOrEqual(210);
+  }
+});
+
 test("the strip follows the draft, and Current pick brings the reader back", async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 1000 });
   const { strip, track, cards } = await setup(page, 13);

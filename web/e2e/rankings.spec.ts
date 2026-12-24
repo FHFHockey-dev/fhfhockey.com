@@ -172,10 +172,14 @@ test.describe("/rankings", () => {
   });
 });
 
-// The only check of the real rankings data. It runs in the "Rankings E2E" workflow and nowhere else, so a run on
-// someone's own computer can't read the live site. It sits in this file because that workflow runs this file only.
+// The only checks of the real rankings data. They run in the "Rankings E2E" workflow on GitHub and nowhere else: a run on
+// someone's own computer must not read the live site, so one name set by hand is not enough. They sit in this file because
+// that workflow runs this file only.
+// No live goalie data before the goalie study is evaluated, Feb 2, 2027 or later: the answer puts start chances beside
+// results, and a failed run uploads pictures of it. The made-up checks above cover the goalie view.
+const inRankingsWorkflow = process.env.CI === "true" && process.env.GITHUB_ACTIONS === "true" && process.env.GITHUB_WORKFLOW === "Rankings E2E";
 test.describe("/rankings with live data", () => {
-  test.skip(process.env.GITHUB_WORKFLOW !== "Rankings E2E", "Reads live data: only the Rankings E2E workflow runs it.");
+  test.skip(!inRankingsWorkflow, "Reads live data: only the Rankings E2E workflow on GitHub runs it.");
   test.use({ viewport: { width: 1280, height: 1200 } });
 
   test("loads the historical fantasy snapshot and comparison without a history-scan timeout", async ({ page }, testInfo) => {
@@ -235,7 +239,7 @@ test.describe("/rankings with live data", () => {
     await expect(page.getByText("Dataset snapshot", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath("rankings-context-collapsed-390.png"), fullPage: true });
-    await page.setViewportSize({ width: 1180, height: 900 });
+    await page.setViewportSize({ width: 1280, height: 900 });
     const snapshotPayload = await snapshot.json();
     const comparisonPayload = await comparison.json();
     expect(snapshotPayload).toMatchObject({ success: true, status: "available", row: { entity: { id: 8471215 } } });
@@ -265,5 +269,34 @@ test.describe("/rankings with live data", () => {
       body: JSON.stringify(summary),
       contentType: "application/json",
     });
+  });
+
+  test("pages through the live skater matrix, and page 2 shows other players", async ({ page }) => {
+    await page.goto("/rankings?entity=skaters&tab=rankings&strength=5v5&page_size=10");
+    await expect(page.getByRole("heading", { name: "Skater Rankings", exact: true })).toBeVisible();
+    await expect(page.getByText(/^Showing 10 of \d+$/)).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByText(/Page 1 of \d+/)).toBeVisible();
+    const players = page.getByRole("button", { name: /^Select / });
+    const first = await players.first().getAttribute("aria-label");
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(page.getByText(/Page 2 of \d+/)).toBeVisible();
+    await expect(page.getByRole("button", { name: first!, exact: true })).toHaveCount(0);
+    await expect(players).toHaveCount(10);
+    await openSnapshot(page);
+  });
+
+  test("shows live opportunity signals", async ({ page }) => {
+    await page.goto("/rankings?entity=skaters&tab=trending&strength=5v5&page_size=10");
+    await expect(page.getByRole("heading", { name: "Trending Players" })).toBeVisible();
+    await expect(page.getByText(/^Opportunity contracts: \S/)).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByRole("table")).toContainText("Opportunity");
+  });
+
+  test("shows live teams by the metric in the address", async ({ page }) => {
+    await page.goto("/rankings?entity=teams&tab=rankings&team_metric=forward_top_load_index&page_size=10");
+    await expect(page.getByRole("heading", { name: "Team Rankings", exact: true })).toBeVisible();
+    await expect(page.getByText(/Sorted by Fwd Top Load percentile/)).toBeVisible({ timeout: 45_000 });
+    await expect(page.getByText(/^Showing [1-9]\d* of \d+ teams$/)).toBeVisible();
+    await openSnapshot(page);
   });
 });

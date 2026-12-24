@@ -27,17 +27,18 @@ async function audit(page: Page, { suggested = true } = {}) {
       const cuts = /hidden|clip|auto|scroll/.test(style.overflowY);
       // "Your next pick" is a line drawn on purpose over all the cards up to that pick.
       const spansCards = el.matches('[class*="SuggestedPicks_pickWindow__"]') || el.querySelector(':scope > [class*="SuggestedPicks_pickWindow__"]');
-      // KNOWN PAGE FAULTS, seen Dec 23, 2026, live too. The limits are today's sizes, so a worse cut still fails. Delete each line once the page is fixed.
+      // KNOWN PAGE FAULTS, seen Dec 23, 2026, live too. Each is allowed only where it happens, up to today's size: a worse one, or the same one elsewhere, fails. Delete each line once the page is fixed.
       // 1. On tall screens (1920x1080, strip closed) the row cuts the bottom 9px off the suggested cards' Draft and Compare buttons.
-      const cutButtons = el === suggestionsViewport ? 9 : el.matches('[class*="SuggestedPicks_card__"]') ? 10 : 0;
+      const stripOpen = Boolean(timeline?.getClientRects().length);
+      const cutButtons = innerWidth < 1920 || innerHeight < 1080 || stripOpen ? 0 : el === suggestionsViewport ? 9 : el.matches('[class*="SuggestedPicks_card__"]') ? 10 : 0;
       // 2. From pick 100 the draft status is too narrow at 1440px and below: at 1366 "17 of 17" and "193 of 204" touch.
-      const tightStatus = el.parentElement!.matches('[class*="DraftWorkspace_statusMetrics"]') ? 8 : 0;
+      const tightStatus = innerWidth <= 1440 && el.parentElement!.matches('[class*="DraftWorkspace_statusMetrics"]') ? 8 : 0;
       if (cutButtons && el.scrollHeight - el.clientHeight <= cutButtons && (spansCards || el === suggestionsViewport || el.scrollWidth <= el.clientWidth + 1)) return false;
       if (tightStatus && el.scrollWidth - el.clientWidth <= tightStatus && el.scrollHeight <= el.clientHeight + 3) return false;
       // 3. In a 24-slot league the last bench row runs 35px into Schedule Fit, and at 1366px round numbers 10 to 24 touch.
       if ([...dashboard.querySelectorAll('[class*="DraftBoard_roundLabel__"]')].some(label => label.textContent === "24")) {
         if (el.matches('[class*="MyRoster_rosterWorkspace"]') && el.scrollHeight - el.clientHeight <= 35 && el.scrollWidth <= el.clientWidth + 1) return false;
-        if (el.matches('[class*="DraftBoard_roundLabel"], [class*="DraftBoard_contributionGraph"]') && el.scrollWidth - el.clientWidth <= 3 && el.scrollHeight - el.clientHeight <= 3) return false;
+        if (innerWidth <= 1366 && el.matches('[class*="DraftBoard_roundLabel"], [class*="DraftBoard_contributionGraph"]') && el.scrollWidth - el.clientWidth <= 3 && el.scrollHeight - el.clientHeight <= 3) return false;
       }
       return el.scrollHeight > el.clientHeight + (cuts ? 1 : 3) || (!spansCards && el !== suggestionsViewport && el !== timeline && el.scrollWidth > el.clientWidth + 1);
     }).map(el => ({ className: el.className, text: el.textContent?.slice(0, 30), parentLayout: `${getComputedStyle(el.parentElement!).display} ${getComputedStyle(el.parentElement!).gridTemplateColumns}`, height: [el.clientHeight, el.scrollHeight], width: [el.clientWidth, el.scrollWidth] }));
@@ -50,7 +51,9 @@ async function audit(page: Page, { suggested = true } = {}) {
     const standings = rect('[aria-label="League Standings"]');
     const failures: string[] = [];
     const inside = (child: Element, parent: DOMRect, label: string) => {
-      if (!child.getClientRects().length || (!child.children.length && !child.textContent)) return; // A bench of 0 leaves an empty box.
+      if (!child.getClientRects().length) return;
+      // A league without bench spots leaves an empty box. With bench spots, an empty box is a fault, and so is an empty graph cell without height.
+      if (child.matches('[class*="MyRoster_benchSlots"]') && !child.children.length && child.parentElement!.style.flexGrow === "0") return;
       const b = child.getBoundingClientRect();
       if (b.width <= 0 || b.height <= 0 || b.left < parent.left - 1 || b.right > parent.right + 1 || b.top < parent.top - 1 || b.bottom > parent.bottom + 1) failures.push(`${label}: ${child.textContent?.slice(0, 20)} ${[b.left - parent.left, parent.right - b.right, b.top - parent.top, parent.bottom - b.bottom, b.height].map(Math.round)}`);
     };

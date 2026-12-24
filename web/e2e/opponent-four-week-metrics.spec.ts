@@ -39,11 +39,14 @@ for (const width of [1920, 390]) test(`production palette, compact rows, ties an
   expect(await colors(cells(2))).toEqual(high);
   expect((await colors(cells(32))).every(({ band }) => band === null)).toBe(true);
   expect(await cells(32).allTextContents()).toEqual(["-", "-", "-", "-"]);
-  // Total = 16 games + 0.25 x 8 off-nights. Its colour is the top-ten colour, and none when it is missing.
+  // Total = 16 games + 0.25 x 8 off-nights. The best total has the colour of the best source stat, a missing one has none.
   await expect(cells(1).last()).toHaveText("18.0");
   await expect(fourWeek.locator('tr[data-team-id="1"] td').nth(4)).toHaveText("18.0");
   await expect(fourWeek.locator('tr[data-team-id="32"] td').nth(4)).toHaveText("—");
-  expect((await colors(cells(1).last()))[0].background).not.toBe((await colors(cells(32).last()))[0].background);
+  const [best, missing] = [(await colors(cells(1).last()))[0], (await colors(cells(32).last()))[0]];
+  expect(best).toEqual((await colors(row(1).locator("td").nth(2)))[0]);
+  expect(missing.background).not.toBe(best.background);
+  expect((await colors(fourWeek.locator('tr[data-team-id="1"] td').nth(4)))[0]).toEqual((await colors(omt.locator(`tr:has(img[alt="${abbreviations[0]}"]) td:nth-child(4)`)))[0]);
   for (const [band, id] of [["high", 1], ["middle", 6], ["low", 31]] as const) {
     const palette = (cell: Locator) => cell.evaluate((node) => ({ color: getComputedStyle(node).color, background: getComputedStyle(node).backgroundColor }));
     expect(await palette(master.locator(`td[data-favorability="${band}"]`).first())).toEqual(await palette(row(id).locator("td").nth(2)));
