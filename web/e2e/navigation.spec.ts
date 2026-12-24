@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { items } from "./fixtures/home-news/data";
+import { serveSiteFonts, siteFontsReady } from "./fixtures/site-fonts";
 
 /**
  * Opens the homepage with made-up server data. The page's data comes from getServerSideProps, so this arrives from
@@ -84,12 +85,14 @@ test("homepage update provenance remains reachable with keyboard across viewport
 
 // Exercise the shared shell without page-specific hockey data dependencies.
 test.beforeEach(async ({ page }) => {
+  await serveSiteFonts(page);
   await page.goto("/404");
 });
 
 test("desktop standalone links, dropdowns and keyboard dismissal", async ({
   page,
 }) => {
+  await siteFontsReady(page);
   for (const width of [1440, 1100]) {
     await page.setViewportSize({ width, height: 900 });
     const nav = page.getByRole("navigation", {
