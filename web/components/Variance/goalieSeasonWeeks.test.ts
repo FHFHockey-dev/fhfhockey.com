@@ -1,23 +1,57 @@
 import { endOfDay, format, parseISO } from "date-fns";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   buildGoalieSeasonWeekOptions,
   parseSeasonLastDay
 } from "./goalieSeasonWeeks";
 
-// Read the season's dates in Eastern time, whatever zone the machine is in.
-process.env.TZ = "America/New_York";
+// Every date case runs in each of these zones, whatever zone the machine is in.
+const zones = [
+  { zone: "UTC", winter: 0, summer: 0 },
+  { zone: "America/New_York", winter: 300, summer: 240 },
+  { zone: "America/Los_Angeles", winter: 480, summer: 420 }
+];
+
+const machineZone = process.env.TZ;
+const useZone = (zone: string) => {
+  beforeEach(() => {
+    process.env.TZ = zone;
+  });
+  afterEach(() => {
+    if (machineZone === undefined) delete process.env.TZ;
+    else process.env.TZ = machineZone;
+  });
+};
+
+// Without this, a runner that ignored the switch would repeat one zone.
+describe.each(zones)("time zone switch to $zone", ({ zone, winter, summer }) => {
+  useZone(zone);
+
+  it("takes effect", () => {
+    expect(new Date("2027-01-15T12:00:00Z").getTimezoneOffset()).toBe(winter);
+    expect(new Date("2027-04-15T12:00:00Z").getTimezoneOffset()).toBe(summer);
+  });
+});
 
 // Offline fixture shaped like the NHL season endpoint: opening day Tuesday
 // 2025-10-07, last regular-season day Thursday 2026-04-16.
-const seasonStart = parseISO("2025-10-07T00:00:00");
-const thursdayEnd = parseISO("2026-04-16T00:00:00");
-const sundayEnd = parseISO("2026-04-12T00:00:00");
+// Local midnights, so each case reads them in its own zone.
+let seasonStart: Date;
+let thursdayEnd: Date;
+let sundayEnd: Date;
+const readSeason = () => {
+  seasonStart = parseISO("2025-10-07T00:00:00");
+  thursdayEnd = parseISO("2026-04-16T00:00:00");
+  sundayEnd = parseISO("2026-04-12T00:00:00");
+};
 
 const stamp = (date: Date) => format(date, "yyyy-MM-dd HH:mm:ss.SSS");
 
-describe("buildGoalieSeasonWeekOptions", () => {
+describe.each(zones)("buildGoalieSeasonWeekOptions in $zone", ({ zone }) => {
+  useZone(zone);
+  beforeEach(readSeason);
+
   it("keeps the final partial week (Mon 04/13 - Thu 04/16) and labels it partial", () => {
     const weeks = buildGoalieSeasonWeekOptions(seasonStart, thursdayEnd);
 
@@ -71,17 +105,14 @@ describe("buildGoalieSeasonWeekOptions", () => {
 // The retained 2026-12-17 capture of api.nhle.com/stats/rest/en/season
 // (forge-rso/f46-goalie-400/get1-season.json) gives 20262027 as
 // startDate "2026-09-29T17:00:00", regularSeasonEndDate "2027-04-10T00:00:00".
-describe("season end date forms in Eastern time", () => {
+describe.each(zones)("season end date forms in $zone", ({ zone }) => {
+  useZone(zone);
+
   const lastWeekFor = (startDate: string, regularSeasonEndDate: string) =>
     buildGoalieSeasonWeekOptions(
       parseISO(startDate),
       parseSeasonLastDay(regularSeasonEndDate)
     ).at(-1)!;
-
-  it("runs in America/New_York", () => {
-    expect(new Date("2027-01-15T12:00:00Z").getTimezoneOffset()).toBe(300);
-    expect(new Date("2027-04-15T12:00:00Z").getTimezoneOffset()).toBe(240);
-  });
 
   it.each([
     ["retained form", "2027-04-10T00:00:00"],
