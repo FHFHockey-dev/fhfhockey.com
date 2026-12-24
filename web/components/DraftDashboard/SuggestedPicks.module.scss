@@ -469,3 +469,12 @@
 .stat:nth-child(3n) {
   border-right: 0;
 }
+
+// Above the compact layout the suggested row is still only 300px tall, and the
+// "Your next pick" line takes 23px of it. Tighter card spacing keeps the Draft
+// and Compare buttons inside the card.
+@container workspace (min-height: 820.02px) {
+  .card { padding-block: 5px; gap: 4px; }
+  .statsRow { row-gap: 2px; }
+  .statValue { line-height: 20px; }
+}
