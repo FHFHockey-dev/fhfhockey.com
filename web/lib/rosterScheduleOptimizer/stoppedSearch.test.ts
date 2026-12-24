@@ -66,25 +66,42 @@ describe("a goalie minimum when the search is cut short (TJ #542)", () => {
     // A finished search also offers more starts to a manager whose own roster already reaches it.
     const already = result(true, { risk: true, netGames: 1 }); expect([leadsBy(already, result(true)), leadsBy(result(true), already)]).toEqual([true, false]);
   });
-  it("in a category league keeps the plan that reaches the minimum, even when it lowers a ratio", async () => {
-    // My goalie starts once at a .920 save percentage. Three starts needed: goalie 8 brings the other two at .850; goalie 9 is worth more starts at .950 but likely starts once.
-    const rows: G[] = [["1", true, [[1, 1]]], ["6", true, []], ["7", true, []], ["8", false, [[0, 0.51], [2, 0.51]]], ["9", false, [[0, 1], [2, 0.4]]]], saves: Record<string, number> = { 1: 0.92, 8: 0.85, 9: 0.95 };
-    const input = setup(rows, { G: 1, BN: 2 }, 1), real = planning.planRoster, intent = { ...input.intent, goalieCoverage: "cover" as const };
-    input.snapshot.rules.goalieMinimum = { ...minimum, required: 3, penalty: "lose_goalie_categories" };
-    input.snapshot.rules.scoring = { mode: "categories", weights: {}, categories: [{ key: "GAMES_STARTED", direction: "higher" }, { key: "SAVE_PERCENTAGE", direction: "higher", numerator: "SAVES_GOALIE", denominator: "SHOTS_AGAINST_GOALIE" }] };
-    const read = globalThis.fetch;
-    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => { const body = await (await read(url, init)).json();
-      for (const row of body.bridgeForecasts.rows) row[4] = { SAVES_GOALIE: 30 * row[5] * saves[row[0]], SHOTS_AGAINST_GOALIE: 30 * row[5], GAMES_STARTED: row[5] };
-      return { ok: true, json: async () => body } as Response; });
-    /** The first stage sees only goalie `first`, the stopped comparison only `full`. */
-    const search = async (first: string, full: string) => { let calls = 0;
+  describe("in a category league", () => {
+    // My goalie starts once at a .920 save percentage and three starts are needed. Goalie 8 can bring the other two; goalie 9 is worth more starts at .950 but likely starts once.
+    const twice: G = ["8", false, [[0, 0.51], [2, 0.51]]], once: G = ["9", false, [[0, 1], [2, 0.4]]];
+    /** `first` and `full` name the goalie each stage sees, the second one cut short; without them one finished search sees everyone. */
+    const search = async (eight: G, svOfEight: number, first?: string, full?: string, { mine = [[1, 1]] as G[2], others = [once], budget = 1 } = {}) => {
+      vi.restoreAllMocks(); const saves: Record<string, number> = { 1: 0.92, 8: svOfEight, 9: 0.95, 5: 0.95 }, input = setup([["1", true, mine], ["6", true, []], ["7", true, []], eight, ...others], { G: 1, BN: 2 }, budget);
+      const intent = { ...input.intent, goalieCoverage: "cover" as const }, read = globalThis.fetch, real = planning.planRoster; let calls = 0;
+      input.snapshot.rules.goalieMinimum = { ...minimum, required: 3, penalty: "lose_goalie_categories" };
+      input.snapshot.rules.scoring = { mode: "categories", weights: {}, categories: [{ key: "GAMES_STARTED", direction: "higher" }, { key: "SAVE_PERCENTAGE", direction: "higher", numerator: "SAVES_GOALIE", denominator: "SHOTS_AGAINST_GOALIE" }] };
+      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => { const body = await (await read(url, init)).json();
+        for (const row of body.bridgeForecasts.rows) row[4] = { SAVES_GOALIE: 30 * row[5] * saves[row[0]], SHOTS_AGAINST_GOALIE: 30 * row[5], GAMES_STARTED: row[5] };
+        return { ok: true, json: async () => body } as Response; });
       vi.spyOn(planning, "planRoster").mockImplementation((snapshot, wanted, options) => { const only = calls++ ? full : first;
-        const result = real({ ...snapshot, players: snapshot.players.filter(player => player.availability !== "free_agent" || player.id === only) }, wanted, options);
-        if (calls > 1) result.streaming = { ...result.streaming!, stopped: true, bestFound: true } as never; return result; });
+        const result = real(only ? { ...snapshot, players: snapshot.players.filter(player => player.availability !== "free_agent" || player.id === only) } : snapshot, wanted, options);
+        if (full && calls > 1) result.streaming = { ...result.streaming!, stopped: true, bestFound: true } as never; return result; });
       const { result } = await executeRosterPlanning(input.snapshot, intent, {}, {}, new AbortController().signal, undefined, createCurrentPlanningReadSession(), { startedAt: planningMonotonicNow(), onStage: () => {} });
       const plan = result.streaming!.chains[0], ratio = (evaluation: typeof plan.evaluation) => Number(evaluation.categoryResults.find(row => row.key === "SAVE_PERCENTAGE")!.own!.toFixed(3));
-      return { plan: adds(result), reaches: !plan.evaluation.goalie.risk, holding: ratio(result.baseline), withPlan: ratio(plan.evaluation) }; };
-    const reaches = { plan: "8", reaches: true, holding: 0.92, withPlan: 0.885 };
-    expect(await search("8", "9")).toEqual(reaches); expect(await search("9", "8")).toEqual(reaches);
+      return { plan: adds(result), reaches: !plan.evaluation.goalie.risk, holding: ratio(result.baseline), withPlan: ratio(plan.evaluation), saysNone: result.streaming!.limitations.some(text => text.startsWith("No streaming chain reaches the goalie minimum")) };
+    };
+    const lower = { plan: "8", reaches: true, holding: 0.92, withPlan: 0.885, saysNone: false };
+    it("keeps the plan that reaches the minimum when cut short, even when it lowers a ratio", async () => {
+      expect(await search(twice, 0.85, "8", "9")).toEqual(lower); expect(await search(twice, 0.85, "9", "8")).toEqual(lower);
+    });
+    it("is found by a finished search when two likely starts reach the minimum though their chances add up to one (TJ #547)", async () => {
+      expect(await search(twice, 0.97)).toMatchObject({ plan: "8", reaches: true, withPlan: 0.945 });
+    });
+    it("leads a finished search ahead of a plan with the better ratio (TJ #547)", async () => { expect(await search(twice, 0.85)).toEqual(lower); });
+    it.each<[string, G[2], G, G[], number, string]>([
+      ["my own goalie, who likely sits that day, holds the only place", [[0, 0.3], [1, 1]], ["8", false, [[0, 0.55], [2, 0.51]]], [once], 1, "8"],
+      ["my own goalie's chance is unknown that day", [[0, null], [1, 1]], twice, [once], 1, "8"],
+      ["the first pickup likely sits on the second one's day", [[0, 0.3]], ["8", false, [[0, 0.51], [1, 0.3], [2, 0.51]]], [["9", false, [[1, 0.51]]], ["5", false, [[0, 1], [1, 0.45]]]], 2, "8+9"],
+    ])("is found when %s", async (_label, mine, eight, others, budget, plan) => {
+      const found = await search(eight, 0.85, undefined, undefined, { mine, others, budget }); expect(found).toMatchObject({ reaches: true, saysNone: false }); expect(found.plan!.split("+").sort().join("+")).toBe(plan);
+    });
+    it("says so when no plan reaches it, and goes by the ratio and starts as before", async () => {
+      expect(await search(["8", false, [[0, 0.51], [2, 0.45]]], 0.85)).toEqual({ plan: "9", reaches: false, holding: 0.92, withPlan: 0.938, saysNone: true });
+    });
   });
 });

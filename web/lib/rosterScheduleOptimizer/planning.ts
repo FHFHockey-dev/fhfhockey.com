@@ -11,7 +11,7 @@ import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, type BenchEvaluationBudget } from "./benchDecisions";
 import { againstHold, comparablePointsDelta, partialNet, ratioCategoriesWorse, totalsComplete } from "./pointsComparison";
 import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds, userMarkedDrop } from "./retention";
-import { byProvenStarts, compareStarts, countStarts, goalieChoicesFor, goalieRanks, netGamesOf, netStarts, START_MASS_TOLERANCE, START_TOLERANCE, startChance, startChances, startValue, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
+import { byProvenStarts, compareStarts, countStarts, goalieChoicesFor, goalieRanks, netGamesOf, netStarts, PLANNED_START_PROBABILITY, START_MASS_TOLERANCE, START_TOLERANCE, startChance, startChances, startValue, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
 import { buildStreamingChains, chainFromPlan, type StreamingPlanWithAlternatives } from "./streamingChain";
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
 import type { ContributionPlanningSnapshot, ForecastExclusionReason, ForecastOpportunityExclusion, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningGame, PlanningObjective, PlanningPlayer, PlanningResult, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
@@ -688,8 +688,6 @@ function assign(snapshot: PlanningSnapshot, intent: PlanIntent, objective: Plann
 
 /** Starts count toward a starts minimum, and are a floor for an appearances one: every start is an appearance (TJ 2026-12-09). */
 const countsStartsFloor = (counts: PlanningSnapshot["rules"]["goalieMinimum"]["counts"]) => counts === "starts" || counts === "appearances";
-/** A lined-up goalie counts as a planned start when he is confirmed or the likelier starter (above even odds) for that team-game. */
-const PLANNED_START_PROBABILITY = 0.5;
 function goalieMinimumWindowVerified(snapshot: PlanningSnapshot): boolean {
   const minimum = snapshot.rules.goalieMinimum;
   const lastDate = minimum.periodEnd && Number.isFinite(time(minimum.periodEnd))

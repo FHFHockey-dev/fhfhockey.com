@@ -17,6 +17,8 @@ export type WithStartCounts = { starts?: StartCounts;
   goalieGames?: Record<string, number> };
 /** Differences in starts at or below this are a tie; anything larger, however far under one start, is a real difference. */
 export const START_TOLERANCE = 1e-9;
+/** A lined-up goalie counts as a planned start when he is confirmed or the likelier starter (above even odds) for that team-game. */
+export const PLANNED_START_PROBABILITY = 0.5;
 /** One team-game has one starter, so its chances can't add up to more than this. */
 export const START_MASS_TOLERANCE = 1e-9;
 
