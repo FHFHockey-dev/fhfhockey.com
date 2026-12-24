@@ -30,7 +30,8 @@ const MAX_EVALUATIONS = 200_000, EVALUATIONS_PER_SPLIT = 125;
 /** The least `own` can gain over `other`. Against each lineup of `other`, the gain falls as that lineup's unknown chances rise and
  * as the rest fall, so the worst case sets them there; unknown teammates in it split what their team-game leaves. */
 function leastGain(own: Lineup[], other: Lineup[]): number {
-  const keys = own.map(lineup => new Set(lineup.map(game => game.key))); let spent = 0;
+  // Only games `own` has as unknown too: one it knows is already in its own sum, and must not count a second time.
+  const keys = own.map(lineup => new Set(lineup.filter(game => game.chance === null).map(game => game.key))); let spent = 0;
   return Math.min(...other.map(held => {
     // A key is worth the same to every lineup of `own` that has it, so what counts is only which lineups those are. Games whose
     // teammates sit in the same lineups are one split of their shared total, however many games there are.

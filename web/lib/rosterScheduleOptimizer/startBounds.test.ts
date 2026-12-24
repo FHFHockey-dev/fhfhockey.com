@@ -49,6 +49,12 @@ it("treats shared games as one split, so a week of them is as exact as one game"
     expect(low).toBeCloseTo(0, 6); expect(high).toBeCloseTo(.6 * games, 6);
   }
 });
+it("counts a goalie once when his chance is known on one side only", () => {
+  // Two teammates whose chances add up to more than one read as unknown together; drop one and the other's is known again.
+  const side = (rows: Array<[string, number | null]>): GoalieChoice[] => [{ scope: "day", slots: 1, goalies: rows.map(([id, chance]) => ({ id, forced: false, games: [{ key: `${id}:1`, teamGame: "T:1", chance, most: 1, active: id === "a" }] })) }];
+  const hold = side([["a", null], ["b", null]]), plan = side([["a", .6]]), rounded = (bounds: [number, number] | null) => bounds!.map(value => +value.toFixed(6));
+  for (const evaluated of [false, true]) { expect(rounded(goalieStartBounds(plan, hold, evaluated))).toEqual([-.4, .6]); expect(rounded(goalieStartBounds(hold, plan, evaluated))).toEqual([-.6, .4]); }
+});
 it("stops at its work limit with a safe answer: never a gain that isn't proven", () => {
   // Three teams with three unknown goalies each: far too many splits to try.
   const teams = (extra: GoalieChoice["goalies"] = []): GoalieChoice[] => [{ scope: "w", slots: 6, goalies: [...["A", "B", "C"].flatMap(team => [0, 1, 2].map(index => ({ id: `${team}${index}`, forced: false, games: [{ key: `${team}${index}`, teamGame: team, chance: null, most: 1, active: true }] }))), ...extra] }];
