@@ -1,14 +1,13 @@
 import crypto from "crypto";
 import type { NextApiRequest } from "next";
 
+import { linkCanReturnTo, startLinkCookie } from "lib/integrations/accountLink";
 import serviceRoleClient from "lib/supabase/server";
 
 import {
   getYahooClientCredentials,
   getYahooRedirectUri,
-  YAHOO_CALLBACK_PATH,
   YAHOO_CONNECT_DEFAULT_NEXT,
-  YAHOO_OAUTH_BROWSER_COOKIE,
 } from "./config";
 import type { YahooLiveDraftClient } from "./liveDraftDatabase";
 
@@ -68,19 +67,6 @@ export function buildYahooCallbackUrl(_req?: NextApiRequest) {
   return getYahooRedirectUri();
 }
 
-function browserCookie(value: string, maxAgeSeconds: number) {
-  const secure = buildYahooCallbackUrl().startsWith("https://") ? "; Secure" : "";
-  return `${YAHOO_OAUTH_BROWSER_COOKIE}=${encodeURIComponent(value)}; HttpOnly; SameSite=Lax; Path=${YAHOO_CALLBACK_PATH}; Max-Age=${maxAgeSeconds}${secure}`;
-}
-
-export function clearYahooOAuthBrowserCookie() {
-  return browserCookie("", 0);
-}
-
-export function readYahooOAuthBrowserBinding(req: NextApiRequest) {
-  return req.cookies[YAHOO_OAUTH_BROWSER_COOKIE] || null;
-}
-
 export async function createYahooAuthorizationRequest(args: {
   client?: YahooLiveDraftClient;
   next: string;
@@ -93,7 +79,9 @@ export async function createYahooAuthorizationRequest(args: {
   const browserBinding = crypto.randomBytes(32).toString("base64url");
   const codeVerifier = crypto.randomBytes(64).toString("base64url");
   const redirectUri = buildYahooCallbackUrl();
-  const safeNextPath = sanitizeYahooNextPath(args.next);
+  const safeNextPath = linkCanReturnTo(args.next)
+    ? sanitizeYahooNextPath(args.next)
+    : YAHOO_CONNECT_DEFAULT_NEXT;
   const expiresAt = new Date(
     now.getTime() + OAUTH_TRANSACTION_TTL_SECONDS * 1000,
   ).toISOString();
@@ -119,7 +107,14 @@ export async function createYahooAuthorizationRequest(args: {
   });
   return {
     authorizationUrl: `https://api.login.yahoo.com/oauth2/request_auth?${params.toString()}`,
-    browserCookie: browserCookie(browserBinding, OAUTH_TRANSACTION_TTL_SECONDS),
+    browserCookie: startLinkCookie({
+      provider: "yahoo",
+      personId: args.userId,
+      next: safeNextPath,
+      state,
+      browserBinding,
+      callbackUrl: redirectUri,
+    }),
   };
 }
 

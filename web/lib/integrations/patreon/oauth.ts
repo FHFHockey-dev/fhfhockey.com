@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import type { NextApiRequest } from "next";
 
+import { linkCanReturnTo, startLinkCookie } from "lib/integrations/accountLink";
 import type { Json } from "lib/supabase/database-generated.types";
 
 import {
@@ -191,20 +192,28 @@ export function buildPatreonCallbackUrl(req: NextApiRequest) {
   return `${getRequestOrigin(req)}${PATREON_CALLBACK_PATH}`;
 }
 
-export function buildPatreonAuthorizationUrl(
+export function createPatreonAuthorizationRequest(
   req: NextApiRequest,
   userId: string,
-  next: string,
+  requestedNext: string,
 ) {
   const { clientId } = getPatreonConfiguration();
+  const next = linkCanReturnTo(requestedNext)
+    ? sanitizePatreonNextPath(requestedNext)
+    : PATREON_CONNECT_DEFAULT_NEXT;
+  const state = createPatreonOAuthState(userId, next);
+  const callbackUrl = buildPatreonCallbackUrl(req);
   const params = new URLSearchParams({
     response_type: "code",
     client_id: clientId,
-    redirect_uri: buildPatreonCallbackUrl(req),
+    redirect_uri: callbackUrl,
     scope: "identity",
-    state: createPatreonOAuthState(userId, next),
+    state,
   });
-  return `${PATREON_AUTHORIZATION_URL}?${params.toString()}`;
+  return {
+    authorizationUrl: `${PATREON_AUTHORIZATION_URL}?${params.toString()}`,
+    browserCookie: startLinkCookie({ provider: "patreon", personId: userId, next, state, callbackUrl }),
+  };
 }
 
 async function parsePatreonResponse<T>(response: Response, action: string) {

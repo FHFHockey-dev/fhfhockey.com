@@ -93,6 +93,10 @@ describe("Yahoo", () => {
     await run(() => view.result.current.refreshDraft()); expect(sent.at(-1)?.what).toContain("draft-two/poll");
     await release(); expect(view.result.current.draftState?.session.id).toBe("draft-two"); expect(shown(view)).not.toMatch(/-one/);
   });
+  it("connecting asks to come back to the Draft Dashboard", async () => {
+    const view = await open(useYahoo); vi.mocked(fetch).mockClear(); await run(() => view.result.current.connect());
+    expect(vi.mocked(fetch).mock.calls.map(([url, init]) => [url, init?.body])).toEqual([["/api/v1/account/yahoo/connect", JSON.stringify({ next: "/draft-dashboard" })]]);
+  });
   it("does not open the approval page once the page is for another account", async () => {
     const view = await open(useYahoo), release = holdBack("yahoo/connect"); act(() => { void view.result.current.connect(); }); await settle();
     auth.session = sessionOf("two"); await hear("SIGNED_IN"); await release(); expect(opened).toEqual([]);

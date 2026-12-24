@@ -2,7 +2,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 
 import { requireApiUser } from "lib/api/requireApiUser";
 import {
-  buildPatreonAuthorizationUrl,
+  createPatreonAuthorizationRequest,
   sanitizePatreonNextPath,
 } from "lib/integrations/patreon/oauth";
 
@@ -19,9 +19,9 @@ export default async function handler(
 
   try {
     const next = sanitizePatreonNextPath(req.body?.next);
-    return res.status(200).json({
-      authorizationUrl: buildPatreonAuthorizationUrl(req, user.id, next),
-    });
+    const { authorizationUrl, browserCookie } = createPatreonAuthorizationRequest(req, user.id, next);
+    res.setHeader("Set-Cookie", browserCookie);
+    return res.status(200).json({ authorizationUrl });
   } catch (error) {
     console.error("Patreon connect failed", error);
     return res.status(500).json({

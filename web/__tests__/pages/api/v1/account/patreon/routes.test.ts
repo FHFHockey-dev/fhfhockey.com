@@ -16,12 +16,8 @@ const mocks = vi.hoisted(() => {
     getPatreonState: vi.fn(),
     refreshPatreonAccount: vi.fn(),
     disconnectPatreonAccount: vi.fn(),
-    connectPatreonAccount: vi.fn(),
-    buildPatreonAuthorizationUrl: vi.fn(),
+    createPatreonAuthorizationRequest: vi.fn(),
     sanitizePatreonNextPath: vi.fn(),
-    verifyPatreonOAuthState: vi.fn(),
-    exchangePatreonAuthorizationCode: vi.fn(),
-    buildPatreonAccountRedirect: vi.fn(),
   };
 });
 
@@ -36,20 +32,15 @@ vi.mock("lib/integrations/patreon/sync", () => ({
   getPatreonState: mocks.getPatreonState,
   refreshPatreonAccount: mocks.refreshPatreonAccount,
   disconnectPatreonAccount: mocks.disconnectPatreonAccount,
-  connectPatreonAccount: mocks.connectPatreonAccount,
 }));
 vi.mock("lib/integrations/patreon/oauth", () => ({
   PatreonApiError: mocks.TestPatreonApiError,
-  buildPatreonAuthorizationUrl: mocks.buildPatreonAuthorizationUrl,
+  createPatreonAuthorizationRequest: mocks.createPatreonAuthorizationRequest,
   sanitizePatreonNextPath: mocks.sanitizePatreonNextPath,
-  verifyPatreonOAuthState: mocks.verifyPatreonOAuthState,
-  exchangePatreonAuthorizationCode: mocks.exchangePatreonAuthorizationCode,
-  buildPatreonAccountRedirect: mocks.buildPatreonAccountRedirect,
 }));
 
 import statusHandler from "../../../../../../pages/api/v1/account/patreon";
 import connectHandler from "../../../../../../pages/api/v1/account/patreon/connect";
-import callbackHandler from "../../../../../../pages/api/v1/account/patreon/callback";
 import refreshHandler from "../../../../../../pages/api/v1/account/patreon/refresh";
 import disconnectHandler from "../../../../../../pages/api/v1/account/patreon/disconnect";
 
@@ -87,23 +78,10 @@ describe("Patreon account API routes", () => {
       latestRun: null,
     });
     mocks.sanitizePatreonNextPath.mockReturnValue("/account?section=patreon");
-    mocks.buildPatreonAuthorizationUrl.mockReturnValue(
-      "https://www.patreon.com/oauth2/authorize?state=signed",
-    );
-    mocks.verifyPatreonOAuthState.mockReturnValue({
-      userId: "user-1",
-      next: "/account?section=patreon",
+    mocks.createPatreonAuthorizationRequest.mockReturnValue({
+      authorizationUrl: "https://www.patreon.com/oauth2/authorize?state=signed",
+      browserCookie: "fhfh_patreon_oauth=sealed; HttpOnly",
     });
-    mocks.exchangePatreonAuthorizationCode.mockResolvedValue({
-      access_token: "access",
-      refresh_token: "refresh",
-    });
-    mocks.connectPatreonAccount.mockResolvedValue({
-      snapshot: { isEligibleSupporter: true },
-    });
-    mocks.buildPatreonAccountRedirect.mockImplementation(
-      (_next: string, status: string) => `/account?patreon_status=${status}`,
-    );
     mocks.refreshPatreonAccount.mockResolvedValue({
       snapshot: { isEligibleSupporter: true },
       cooldownUntil: "2026-07-14T15:01:00Z",
@@ -127,25 +105,15 @@ describe("Patreon account API routes", () => {
       connectRes,
     );
     expect(connectRes.body.authorizationUrl).toContain("patreon.com");
-    expect(mocks.buildPatreonAuthorizationUrl).toHaveBeenCalledWith(
+    expect(connectRes.headers["Set-Cookie"]).toContain("HttpOnly");
+    expect(mocks.createPatreonAuthorizationRequest).toHaveBeenCalledWith(
       expect.anything(),
       "user-1",
       "/account?section=patreon",
     );
   });
 
-  it("completes callback materialization and returns cooldown errors", async () => {
-    const callbackRes = response();
-    await callbackHandler(
-      { method: "GET", query: { code: "code", state: "signed" } } as any,
-      callbackRes,
-    );
-    expect(mocks.connectPatreonAccount).toHaveBeenCalledWith({
-      userId: "user-1",
-      token: expect.objectContaining({ access_token: "access" }),
-    });
-    expect(callbackRes.redirectTarget).toContain("patreon_status=connected");
-
+  it("returns cooldown errors", async () => {
     mocks.refreshPatreonAccount.mockRejectedValue(
       new mocks.TestPatreonApiError("Cooling down", 429, 12),
     );
@@ -183,7 +151,7 @@ describe("Patreon account API routes", () => {
       code: "PATREON_STATE_UNAVAILABLE",
     });
 
-    mocks.buildPatreonAuthorizationUrl.mockImplementationOnce(() => {
+    mocks.createPatreonAuthorizationRequest.mockImplementationOnce(() => {
       throw new Error("PATREON_CLIENT_SECRET is not configured");
     });
     const connectRes = response();
@@ -219,40 +187,6 @@ describe("Patreon account API routes", () => {
       expect(res.statusCode).toBe(500);
       expect(JSON.stringify(res.body)).not.toMatch(/secret/i);
     }
-    consoleError.mockRestore();
-  });
-
-  it("puts only Patreon's own client-error text in the callback redirect", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-    mocks.buildPatreonAccountRedirect.mockImplementation(
-      (_next: string, status: string, message: string) =>
-        `/account?patreon_status=${status}&patreon_message=${encodeURIComponent(message)}`,
-    );
-
-    mocks.connectPatreonAccount.mockRejectedValueOnce(
-      new Error("duplicate key value violates unique constraint relation private.connected_account_tokens denied Bearer secret"),
-    );
-    const dbRes = response();
-    await callbackHandler(
-      { method: "GET", query: { code: "code", state: "signed" } } as any,
-      dbRes,
-    );
-    expect(decodeURIComponent(dbRes.redirectTarget)).toContain(
-      "Patreon connection could not be completed.",
-    );
-    expect(dbRes.redirectTarget).not.toMatch(/secret|duplicate/i);
-
-    mocks.verifyPatreonOAuthState.mockImplementationOnce(() => {
-      throw new mocks.TestPatreonApiError("Patreon OAuth state has expired.", 400);
-    });
-    const stateRes = response();
-    await callbackHandler(
-      { method: "GET", query: { code: "code", state: "old" } } as any,
-      stateRes,
-    );
-    expect(decodeURIComponent(stateRes.redirectTarget)).toContain(
-      "Patreon OAuth state has expired.",
-    );
     consoleError.mockRestore();
   });
 });

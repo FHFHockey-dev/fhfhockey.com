@@ -215,3 +215,11 @@ describe("the page's person renews their sign-in", () => {
     expect(posts()).toEqual([expect.objectContaining({ path: "/api/v1/account/draft-pro/checkout/verify", as: "ann-token-2", body: { sessionId: "cs_test_ann" } })]);
   });
 });
+
+describe("where linking a Yahoo or Patreon account can start on this page", () => {
+  it.each([["connected-accounts", /^Connect Yahoo/, "yahoo", "/account?section=connected-accounts"], ["patreon", /^Connect Patreon/, "patreon", "/account?section=patreon"], ["draft-pro", /^Connect Patreon/, "patreon", "/account?section=patreon"]] as const)("%s", async (section, name, provider, next) => {
+    answer = (request) => request.path.endsWith(`/${provider}/connect`) ? { authorizationUrl: `https://${provider}.test/ann` } : request.path.includes("/provider-sync") ? { data: { access: { eligible: true, expiresAt: null, reason: "rollout_free" } } } : request.path.endsWith("/account/patreon") ? { configured: true, account: null, entitlement: null, latestRun: null } : standard(request);
+    await open(section); await settle(); fireEvent.click(screen.getAllByRole("button", { name })[0]); await settle();
+    expect(posts().filter((request) => request.path.endsWith("/connect"))).toEqual([expect.objectContaining({ path: `/api/v1/account/${provider}/connect`, as: "ann-token-1", body: { next } })]); expect(assign.mock.calls).toEqual([[`https://${provider}.test/ann`]]);
+  });
+});

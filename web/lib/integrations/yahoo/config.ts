@@ -2,7 +2,6 @@ export const YAHOO_PROVIDER = "yahoo";
 export const YAHOO_GAME_CODE = "nhl";
 export const YAHOO_CONNECT_DEFAULT_NEXT = "/account?section=connected-accounts";
 export const YAHOO_CALLBACK_PATH = "/api/v1/account/yahoo/callback";
-export const YAHOO_OAUTH_BROWSER_COOKIE = "fhfh_yahoo_oauth";
 
 export type YahooLiveDraftSeasonConfig = {
   season: string;

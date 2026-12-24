@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  buildPatreonAuthorizationUrl,
+  createPatreonAuthorizationRequest,
   buildPatreonAccountRedirect,
   createPatreonOAuthState,
   fetchPatreonIdentity,
@@ -102,11 +102,11 @@ describe("Patreon OAuth v2", () => {
     );
 
     const authorizationUrl = new URL(
-      buildPatreonAuthorizationUrl(
+      createPatreonAuthorizationRequest(
         request,
         "user-1",
         "/account?section=patreon",
-      ),
+      ).authorizationUrl,
     );
     expect(authorizationUrl.pathname).toBe("/oauth2/authorize");
     expect(authorizationUrl.searchParams.get("scope")).toBe("identity");
