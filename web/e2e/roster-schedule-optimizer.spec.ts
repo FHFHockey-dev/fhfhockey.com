@@ -2810,6 +2810,7 @@ test("plans tonight's goalie from Yahoo's Starting and Not Starting marks and sh
   const grid = page.getByRole("table", { name: "Lineup by position" });
   const starter = grid.getByRole("button", { name: `Starting Goalie, G, ${date(5)}` });
   await expect(starter.getByLabel(/^Starting \(Yahoo, read .+\); start chance 100% for this game$/)).toHaveText("✓");
+  await grid.getByRole("button", { name: "Show bench and reserves" }).first().click();
   const bench = grid.getByRole("button", { name: `Sitting Goalie, bench, has a game, ${date(5)}` });
   await expect(bench.getByLabel(/^Not starting \(Yahoo, read .+\); start chance 0% for this game$/)).toHaveText("✗");
   await expect(bench.getByLabel(/Expected fantasy points:/)).toContainText("0.0");

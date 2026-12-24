@@ -247,10 +247,11 @@ td[data-pulse] .cellButton, td[data-pulse] .cellBody, td[data-pulse] .empty { an
 // The Plan view fits a full lineup without scrolling (D5). A move takes no more height than any other cell, so rows stay two
 // lines high while they fit; a long lineup, or a short window, puts rows no streaming spot uses on one line.
 .grid[data-plan] { --cell-height: 36px; }
-.grid[data-plan] tbody .row { padding-block: 0 1px; }
-.grid[data-plan] tbody .row + .row { padding-top: 1px; }
+// The Position view on desktop keeps its 40px rows (TJ 2026-12-08) and closes up only the space between them (TJ #497).
+.grid[data-fit] tbody .row { padding-block: 0 1px; }
+.grid[data-fit] tbody .row + .row { padding-top: 1px; }
 .grid[data-plan] .headRow .count, .grid[data-plan] .footRow { display: none; } // the Position view keeps both
-.grid[data-plan] .group { margin-block: 1px; }
+.grid[data-fit] .group { margin-block: 1px; }
 .grid[data-plan] tbody :is(.cellButton, .cellBody) { min-height: 0; row-gap: 0; }
 .grid[data-plan] .net { line-height: 14px; }
 @mixin one-line-rows {

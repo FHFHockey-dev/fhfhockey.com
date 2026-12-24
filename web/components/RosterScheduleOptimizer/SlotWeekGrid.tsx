@@ -43,6 +43,8 @@ export type Props = {
   planFrom?: PlanFrom;
   /** A streaming plan laid over this lineup: its moves, who fills each streaming spot, and each day's net against holding. */
   plan?: PlanGrid;
+  /** Gives the lineup the room (TJ #497): less space between rows, and the bench on one line that unfolds. */
+  fit?: boolean;
 };
 
 const SUFFIXES = new Set(["jr", "jr.", "sr", "sr.", "ii", "iii", "iv"]);
@@ -89,7 +91,7 @@ function Logo({ abbr }: { abbr: string | null }) {
   return <Image className={styles.logo} src={getLocalTeamLogoPath(abbr)} alt="" width={18} height={18} onError={event => { event.currentTarget.src = fallbackTeamLogo; }} />;
 }
 
-export default function SlotWeekGrid({ dates, slots, assignments, games, players, roster, forecasts, pointsFor, injuredFor, missingFor, focusedDate, onSelectPlayer, animationToken, today, benchCapacity = 0, pastLineups, planFrom, plan }: Props) {
+export default function SlotWeekGrid({ dates, slots, assignments, games, players, roster, forecasts, pointsFor, injuredFor, missingFor, focusedDate, onSelectPlayer, animationToken, today, benchCapacity = 0, pastLineups, planFrom, plan, fit = false }: Props) {
   const playerById = new Map(players.map(player => [player.id, player]));
   // An elapsed day shows the lineup the provider recorded, not the planner's assignments (which start today).
   const pastByDate = new Map((pastLineups ?? []).filter(day => today && day.date < today).map(day => [day.date, day]));
@@ -327,13 +329,13 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
     return player && game ? [{ playerClass: player.playerClass, value: pointsFor(player.id, game.id).expected }] : [];
   }));
   const row = (key: string, children: ReactNode) => <tr key={key} role="row" className={styles.row} data-lane={laid?.lanes.has(key) || undefined}>{children}</tr>;
-  const folded = plan && !benchOpen;
-  const foldButton = (label: string) => plan ? <button type="button" className={styles.fold} aria-expanded={benchOpen} aria-label={`${benchOpen ? "Fold" : "Show"} bench and reserves`} onClick={() => setBenchOpen(!benchOpen)}>{label}</button> : <span>{label}</span>;
+  const compact = Boolean(plan) || fit, folded = compact && !benchOpen;
+  const foldButton = (label: string) => compact ? <button type="button" className={styles.fold} aria-expanded={benchOpen} aria-label={`${benchOpen ? "Fold" : "Show"} bench and reserves`} onClick={() => setBenchOpen(!benchOpen)}>{label}</button> : <span>{label}</span>;
   const nameList = (list: Array<{ player: PlanningPlayer }>) => list.map(item => item.player.name).join(", ");
   return (
     <div className={styles.frame}>
     <div className={styles.scroller} ref={gridRef}>
-      <table className={styles.grid} data-plan={plan ? "" : undefined} data-size={plan ? slots.length + (reserve.length ? 1 : 0) <= 10 ? "small" : slots.length + (reserve.length ? 1 : 0) <= 14 ? "medium" : "large" : undefined} aria-label="Lineup by position" style={{ "--day-count": dates.length } as CSSProperties}>
+      <table className={styles.grid} data-plan={plan ? "" : undefined} data-fit={compact ? "" : undefined} data-size={compact ? slots.length + (reserve.length ? 1 : 0) <= 10 ? "small" : slots.length + (reserve.length ? 1 : 0) <= 14 ? "medium" : "large" : undefined} aria-label="Lineup by position" style={{ "--day-count": dates.length } as CSSProperties}>
         <thead role="rowgroup">
           {planFrom && <tr role="row" className={`${styles.row} ${styles.headRow} ${styles.sliderRow}`}>
             <td role="cell" className={styles.sliderCell}><PlanFromSlider days={dates} {...planFrom} /></td>
@@ -370,9 +372,9 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
         {folded && benchRows > 0 && <tbody role="rowgroup" className={`${styles.group} ${styles.bench}`} data-position="BENCH">
           {row("bench-count", <>
             <th scope="row" role="rowheader" className={styles.band}>{foldButton("BN")}</th>
-            {dates.map(date => { const list = benchLists.get(date)!, sits = list.filter(item => item.playing), off = list.length - sits.length, hidden = [...plan.streamers.get(date)?.keys() ?? []].filter(id => list.some(item => item.player.id === id) && ![...laid!.resting].some(([key, held]) => key.startsWith(date) && held === id));
+            {dates.map(date => { const list = benchLists.get(date)!, sits = list.filter(item => item.playing), off = list.length - sits.length, hidden = [...plan?.streamers.get(date)?.keys() ?? []].filter(id => list.some(item => item.player.id === id) && ![...laid!.resting].some(([key, held]) => key.startsWith(date) && held === id));
               // A pickup who sits on the day of the move, with every slot taken, still shows the move itself.
-              const moved = plan.moves.get(date)?.find(move => hidden.includes(move.playerId));
+              const moved = plan?.moves.get(date)?.find(move => hidden.includes(move.playerId));
               if (moved && !skipped(date)) return <td key={date} role="cell" {...columnAttrs(date)}>{wrap(moved.playerId, `${playerById.get(moved.playerId)?.name ?? moved.playerId}, bench, ${date}`, null, false, undefined, date)}</td>;
               return <td key={date} role="cell" {...columnAttrs(date)}>{!skipped(date) && <span className={styles.benchCount} data-sits={sits.length ? "" : undefined} data-spot={hidden.length ? "" : undefined} title={[sits.length && `On the bench with a game: ${nameList(sits)}`, off && `No game: ${nameList(list.filter(item => !item.playing))}`].filter(Boolean).join(". ")}>
                 {hidden.length > 0 ? <b>{hidden.map(id => `${lastName(playerById.get(id)?.name ?? id)} ${sits.some(item => item.player.id === id) ? "sits" : "off"}`).join(", ")}</b> : <>{sits.length > 0 && `${sits.length} sits · `}{off} off</>}</span>}</td>; })}

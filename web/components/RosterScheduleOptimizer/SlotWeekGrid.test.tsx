@@ -260,3 +260,16 @@ describe("a streaming move in the day's cell (TJ #355)", () => {
     show(`${dates[0]}T11:00:00Z`, starts); expect(screen.queryByText("*")).toBeNull();
   });
 });
+
+describe("room for the lineup (TJ #497)", () => {
+  const show = (fit: boolean) => render(<SlotWeekGrid dates={dates} slots={slots} assignments={assignments} games={games} players={players} roster={roster} forecasts={forecasts} onSelectPlayer={vi.fn()} fit={fit} />);
+  it("puts the bench and reserves on one line each, names them, and unfolds on request", () => {
+    show(true);
+    expect(screen.getByRole("table").hasAttribute("data-fit")).toBe(true);
+    expect(screen.queryByRole("button", { name: /^Jack Hughes, bench/ })).toBeNull();
+    expect(screen.getByTitle(/On the bench with a game: Jack Hughes/).textContent).toContain("1 sits"); expect(screen.getByText("1 in reserve: Guy")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show bench and reserves" }));
+    expect(screen.getByRole("button", { name: /^Jack Hughes, bench, has a game, 2026-10-19/ })).toBeTruthy();
+  });
+  it("changes nothing without it, as on phones", () => { show(false); expect(screen.getByRole("table").hasAttribute("data-fit")).toBe(false); expect(screen.getByRole("button", { name: "Jack Hughes, bench, has a game, 2026-10-19" })).toBeTruthy(); });
+});
