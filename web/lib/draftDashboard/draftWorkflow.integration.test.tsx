@@ -190,6 +190,9 @@ describe("representative draft workflow", () => {
       // On the bench, a player never counts for category points.
       expect(missingProjectionNotes([team("A", ["Victor Eklund"])], "categories", (key) => key))
         .toEqual(["No projection for Victor Eklund (A). Totals marked * are partial: they leave that player out. Category points count starters only, so they aren't affected."]);
+      // A missing starter whose categories a listed teammate already leaves unknown: nothing is claimed about the points.
+      expect(missingProjectionNotes([{ ...team("A", ["Victor Eklund"]), missingStarter: true }], "categories", (key) => key))
+        .toEqual(["No projection for Victor Eklund (A). Totals marked * are partial: they leave that player out."]);
       expect(missingProjectionNotes([team("B", ["New Goalie"], { SAVES_GOALIE: { players: ["New Goalie"], known: false }, WINS_GOALIE: { players: ["New Goalie"], known: false } })], "categories", (key) => ({ SAVES_GOALIE: "Saves", WINS_GOALIE: "Wins" })[key]!)[1])
         .toBe("B has no known starter for Saves and Wins without New Goalie, so category points can't be worked out for any team.");
     });

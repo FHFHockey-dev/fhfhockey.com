@@ -323,6 +323,8 @@ export interface TeamDraftStats {
   categoryAggregateQuality?: Record<string, AggregateQuality>;
   /** Names of drafted players no switched-on source projects. Their numbers are unknown, never 0. */
   withoutProjection?: string[];
+  /** Whether one of them is in a starting spot. */
+  missingStarter?: boolean;
   /** Per category, the starters among them, and whether a known part is left. */
   starterMissing?: Record<string, { players: string[]; known: boolean }>;
   /** Starting-slot category totals (projected category standings, decision 114). */
@@ -2846,6 +2848,7 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
         categoryTotals,
         categoryAggregateQuality,
         withoutProjection,
+        missingStarter: starterAssignments.some((pick) => !listed(pick)),
         starterMissing,
         starterCategoryTotals,
         rosterSlots,

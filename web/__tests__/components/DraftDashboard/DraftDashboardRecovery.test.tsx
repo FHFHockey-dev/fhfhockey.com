@@ -20,7 +20,8 @@ const external = vi.hoisted(() => ({
   takenIds: [] as string[],
   standings: [] as any[],
   categoryNeeds: undefined as Record<string, number> | undefined,
-  projectionsLoading: false,
+  projectionsLoading: false as boolean | string,
+  sourceWarnings: [] as object[],
   goalieError: null as string | null,
   suggestable: [] as number[],
   loadSettings: vi.fn(async () => ({ data: null as any, error: null })),
@@ -53,7 +54,7 @@ vi.mock("hooks/useCurrentSeason", () => ({ useCurrentSeasonQuery: () => ({ data:
 vi.mock("hooks/useDraftRanking", () => ({ useDraftRanking: () => ({ entries: { data: { entries: [] } }, bootstrap: { data: null } }) }));
 vi.mock("hooks/useYahooDraftSync", () => ({ useYahooDraftSync: () => ({ enabled: false, selectedLeagueId: null, sessionId: null, requestState: null, terminalSessionMissing: false, resumeSession: noop, clearSession: noop, start: noop, stop: noop, connect: noop, draftState: null, error: null, isPolling: false, leagues: [], ranking: null, refreshAccount: noop, refreshDraft: noop, setSelectedLeagueId: noop }) }));
 vi.mock("hooks/useEspnDraftSync", () => ({ useEspnDraftSync: () => ({ enabled: false, draftState: external.espnState, error: null, isLoading: false, isPolling: false, leagues: [], selectedLeagueId: null, setSelectedLeagueId: noop, start: noop, stop: noop, clear: noop, refresh: noop, reload: noop }) }));
-vi.mock("hooks/useProcessedProjectionsData", () => ({ useProcessedProjectionsData: ({ activePlayerType }: { activePlayerType: string }) => ({ processedPlayers: activePlayerType === "goalie" ? noGoalies : external.players ?? recoveryPlayers, isLoading: external.projectionsLoading, error: activePlayerType === "goalie" ? external.goalieError : null, customSourceResolutions: {}, customFallbackUsage: { total: 0 }, sourceWarnings: [], yahooMappingDiagnostics: null, inclusionDiagnostics: null }) }));
+vi.mock("hooks/useProcessedProjectionsData", () => ({ useProcessedProjectionsData: ({ activePlayerType }: { activePlayerType: string }) => ({ processedPlayers: activePlayerType === "goalie" ? noGoalies : external.players ?? recoveryPlayers, isLoading: external.projectionsLoading === true || external.projectionsLoading === activePlayerType, sourceWarnings: activePlayerType === "skater" ? external.sourceWarnings : [], error: activePlayerType === "goalie" ? external.goalieError : null, customSourceResolutions: {}, customFallbackUsage: { total: 0 }, yahooMappingDiagnostics: null, inclusionDiagnostics: null }) }));
 vi.mock("hooks/useVORPCalculations", () => ({ useVORPCalculations: ({ myFilledSlots }: { myFilledSlots: Record<string, number> }) => {
   external.filledSlots = myFilledSlots;
   const playerMetrics = external.renderProjectionPanels
@@ -203,7 +204,7 @@ afterEach(() => {
   cleanup(); sessionStorage.clear(); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals();
   external.renderProjectionPanels = false; external.showRoster = false; external.showDraftButtons = false; external.players = null; external.filledSlots = {};
   external.proEnabled = false; external.providerSyncEnabled = false; external.fantraxPlayers = []; external.tablePlayers = []; external.tierPositions = []; external.tierAdpSource = "";
-  external.user = null; external.espnState = null; external.projectionsLoading = false; external.goalieError = null; external.loadSettings.mockReset(); external.loadSettings.mockResolvedValue({ data: null, error: null });
+  external.user = null; external.espnState = null; external.projectionsLoading = false; external.sourceWarnings = []; external.goalieError = null; external.loadSettings.mockReset(); external.loadSettings.mockResolvedValue({ data: null, error: null });
 });
 
 it.each(["draft.snapshot.v2", "draftDashboard.session.v1"])("declining %s starts clean and preserves unrelated storage under StrictMode", async (key) => {
@@ -1168,7 +1169,7 @@ it("keeps a category league's standings when a drafted starter has no projection
   await settled();
   expect(external.standings[0]).toMatchObject({
     withoutProjection: ["Victor Eklund"], starterMissing: { GOALS: { players: ["Victor Eklund"], known: true } },
-    categoryTotals: { GOALS: 20 }, categoryAggregateQuality: { GOALS: "partial" }, unknownProjectionCount: 1,
+    categoryTotals: { GOALS: 20 }, categoryAggregateQuality: { GOALS: "partial" }, unknownProjectionCount: 1, missingStarter: true,
   });
   expect(external.standings[1].starterMissing).toEqual({});
   expect(external.standings[1]).toMatchObject({ withoutProjection: [], categoryAggregateQuality: { GOALS: "exact-from-projected-inputs" } });
@@ -1182,6 +1183,7 @@ it("makes category points from starters only, so a bench player without a projec
   await settled();
   expect(external.standings[0]).toMatchObject({ withoutProjection: ["Victor Eklund"], categoryAggregateQuality: { GOALS: "partial" } });
   expect(external.standings[0].starterMissing).toEqual({});
+  expect(external.standings[0].missingStarter).toBe(false);
 });
 
 it("doesn't let a bench player's numbers into the category points", async () => {
@@ -1203,7 +1205,7 @@ it("ignores a category that counts 0 when it says what a missing player leaves u
   expect(external.standings[0].starterMissing).toEqual({});
 });
 
-it.each([["are still loading", { projectionsLoading: true }], ["couldn't all be loaded", { goalieError: "Goalie projections failed" }]])("claims nobody lacks a projection while projections %s", async (_name, state) => {
+it.each<[string, object]>([["are still loading", { projectionsLoading: true }], ["are being loaded again", { projectionsLoading: "skater" }], ["miss one source", { sourceWarnings: [{ sourceId: "cullen_skaters", displayName: "Cullen", message: "failed" }] }], ["couldn't all be loaded", { goalieError: "Goalie projections failed" }]])("claims nobody lacks a projection while projections %s", async (_name, state) => {
   Object.assign(external, state);
   categoryDraft();
   render(<DraftDashboard />);
@@ -1211,10 +1213,10 @@ it.each([["are still loading", { projectionsLoading: true }], ["couldn't all be 
   expect(external.standings.flatMap((team) => team.withoutProjection)).toEqual([]);
 });
 
-it("uses the name an ESPN or Fantrax pick came with", async () => {
-  categoryDraft({ source: "fantrax", yahooDisplayName: undefined, yahooPosition: undefined, yahooMappingStatus: undefined, fantraxDisplayName: "Fantrax Name", fantraxMappingStatus: "unresolved" });
+it.each([["fantrax", "Fantrax"], ["espn", "ESPN"]])("uses the name a pick from %s came with", async (source, label) => {
+  categoryDraft({ source, yahooDisplayName: undefined, yahooPosition: undefined, yahooMappingStatus: undefined, [`${source}DisplayName`]: `${label} Name`, [`${source}MappingStatus`]: "unresolved" });
   render(<DraftDashboard />);
-  await waitFor(() => expect(external.standings[0]?.withoutProjection).toEqual(["Fantrax Name"]));
+  await waitFor(() => expect(external.standings[0]?.withoutProjection).toEqual([`${label} Name`]));
 });
 
 it("never offers a listed player that an unlinked Yahoo pick clearly names", async () => {

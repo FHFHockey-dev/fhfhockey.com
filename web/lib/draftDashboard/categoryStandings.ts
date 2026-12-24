@@ -297,6 +297,7 @@ export function missingProjectionNotes(
   teams: readonly {
     teamName: string;
     withoutProjection?: readonly string[];
+    missingStarter?: boolean;
     starterMissing?: Readonly<Record<string, { players: string[]; known: boolean }>>;
   }[],
   leagueType: "points" | "categories",
@@ -305,8 +306,10 @@ export function missingProjectionNotes(
   const affected = teams.filter((team) => team.withoutProjection?.length);
   if (!affected.length) return [];
   const who = listNames(affected.flatMap((team) => team.withoutProjection!.map((name) => `${name} (${team.teamName})`)));
-  const starters = affected.some((team) => Object.keys(team.starterMissing ?? {}).length);
-  const notes = [`No projection for ${who}. Totals marked * are partial: they leave ${affected.length === 1 && affected[0].withoutProjection!.length === 1 ? "that player" : "those players"} out${leagueType === "points" ? ". Projected points are incomplete there" : starters ? ", and so do the category points" : ". Category points count starters only, so they aren't affected"}.`];
+  // Nothing is said about the points when a missing starter changes no category that is still known.
+  const points = affected.some((team) => Object.keys(team.starterMissing ?? {}).length) ? ", and so do the category points"
+    : affected.some((team) => team.missingStarter) ? "" : ". Category points count starters only, so they aren't affected";
+  const notes = [`No projection for ${who}. Totals marked * are partial: they leave ${affected.length === 1 && affected[0].withoutProjection!.length === 1 ? "that player" : "those players"} out${leagueType === "points" ? ". Projected points are incomplete there" : points}.`];
   if (leagueType === "categories") for (const team of affected) {
     const unknown = Object.entries(team.starterMissing ?? {}).filter(([, entry]) => !entry.known);
     if (unknown.length) notes.push(`${team.teamName} has no known starter for ${listNames(unknown.map(([key]) => categoryName(key)))} without ${listNames([...new Set(unknown.flatMap(([, entry]) => entry.players))])}, so category points can't be worked out for any team.`);
