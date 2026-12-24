@@ -282,6 +282,53 @@ describe("provider snapshot cadence with RSO_YAHOO_DIET=1 (D2, D3, D5, D6, D8)",
     expect(JSON.stringify(upserts)).not.toContain("Private Name");
   });
 
+  describe("goalie games counted for the week shown (TJ #497, #504)", () => {
+    const weeks = [{ gameKey: "453", week: 1, startDate: "2026-09-28", endDate: "2026-10-04" }, { gameKey: "453", week: 2, startDate: "2026-10-05", endDate: "2026-10-11" }];
+    const week = ["2026-09-28", "2026-09-29", "2026-09-30", "2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04"];
+    const mate = { goalie_id: 999, game_id: 77, games_played: 1, team_abbreviation: "TOR" }, own = { ...mate, goalie_id: 102 };
+    /** Goalie 2 was in the G slot on Sep 29, when Toronto played. */
+    const open = async (today: string, currentWeek: string, stats: unknown[], range = [week[0], week[6]], stored = week) => {
+      clock = Date.parse(`${today}T16:00:00Z`);
+      const data = await mocks.planningData();
+      mocks.planningData.mockImplementation(async () => ({ ...data, matchupWeeks: weeks, players: data.players.map((player: any) => player.id === "2" ? { ...player, eligiblePositions: ["G"], playerClass: "goalie" } : { ...player }),
+        games: [{ id: "77", date: "2026-09-29", startsAt: "2026-09-29T23:00:00Z", teamAbbreviation: "TOR", opponent: "OTT", home: true, status: "final" }] }));
+      mocks.settings.mockReturnValue({ ...mocks.settings(), rosterConfig: { C: 1, G: 1, BN: 1 }, minimumGoalieStarts: 3 });
+      const roster = mocks.boardResource.getMockImplementation()!, planning = mocks.planningResource.getMockImplementation()!;
+      mocks.boardResource.mockImplementation(async (args: any) => {
+        if (args.resource.type !== "roster") return roster(args);
+        if (args.resource.date !== today) throw new Error("Past lineup not available");
+        const read = await roster(args); return { ...read, payload: { ...read.payload, roster: { ...read.payload.roster, date: today } } };
+      });
+      mocks.planningResource.mockImplementation(async (args: any) => args.resource.type === "league" ? { payload: { league: [{ league_key: "453.l.1" }, { current_week: currentWeek }] }, transport: transport() } : planning(args));
+      const rows = { from(table: string) {
+        const answer = table === "rso_yahoo_past_lineups" ? stored.map(date => ({ lineup_date: date, entries: date === "2026-09-29" ? [{ player_key: "453.p.2", position: "G", teamAbbreviation: "TOR" }] : [] }))
+          : table === "wgo_goalie_stats" ? stats : null;
+        if (!answer) return db.from(table);
+        const query: any = { select: () => query, eq: () => query, in: () => query, order: () => query, range: async () => ({ data: answer, error: null }), then: (resolve: any) => resolve({ data: answer, error: null }) }; return query;
+      } } as any;
+      const { snapshot } = await loadYahooPlanningSnapshot({ db: rows, userId: "owner-a", teamId: "team-a", startDate: range[0], endDate: range[1], now: new Date(clock), refresh: "manual" });
+      return snapshot.rules.goalieMinimum;
+    };
+    it.each([["first", "2026-10-05"], ["second", "2026-10-06"]])("counts a finished week opened on the current week's %s day, and picks up a late row", async (_day, today) => {
+      expect(await open(today, "2", [mate, own])).toMatchObject({ credited: 1, periodStart: "2026-09-28", periodEnd: "2026-10-05" });
+      expect((await open(today, "2", [mate])).credited).toBe(0);
+    });
+    it.each([["first", "2026-10-05"], ["second", "2026-10-06"]])("says unknown, never 0, when something about the finished week isn't known (%s day)", async (_day, today) => {
+      expect((await open(today, "2", [])).credited).toBeNull();
+      expect((await open(today, "2", [mate, own], undefined, week.filter(date => date !== "2026-10-02"))).credited).toBeNull();
+      expect(await open(today, "2", [mate, own], ["2026-09-20", "2026-10-04"])).toMatchObject({ credited: null, periodStart: null });
+      expect((await open(today, "2", [mate, own], ["2026-09-29", "2026-10-04"], week.slice(1))).credited).toBeNull();
+    });
+    it.each([["its fourth day", "2026-10-01", "1", weeks[0], 1, "2026-10-05"], ["its first day", "2026-10-05", "2", weeks[1], 0, "2026-10-12"]] as const)("leaves the current week as it was, on %s", async (_day, today, current, { startDate, endDate }, credited, periodEnd) => {
+      expect(await open(today, current, [mate, own], [startDate, endDate])).toMatchObject({ credited, periodStart: startDate, periodEnd });
+    });
+    it("leaves the first half of a two-week matchup that is still running as it was", async () => {
+      weeks.splice(0, 2, { gameKey: "453", week: 1, startDate: "2026-09-28", endDate: "2026-10-11" });
+      try { expect(await open("2026-10-05", "1", [mate, own], [week[0], week[6]])).toMatchObject({ credited: 1, periodStart: "2026-09-28", periodEnd: "2026-10-12" }); }
+      finally { weeks.splice(0, 1, { gameKey: "453", week: 1, startDate: "2026-09-28", endDate: "2026-10-04" }, { gameKey: "453", week: 2, startDate: "2026-10-05", endDate: "2026-10-11" }); }
+    });
+  });
+
   it.each([null, "1", "weekly"])("leaves add timing unknown and unlabelled when the weekly deadline is %s", async (deadline) => {
     mocks.settings.mockReturnValue({ ...mocks.settings(), weeklyDeadline: deadline });
     const result = await run();

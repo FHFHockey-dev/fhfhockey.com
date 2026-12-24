@@ -633,8 +633,13 @@ export async function loadYahooPlanningSnapshot(args: {
       ...(acquisitionEvidence.limit.unlimited ? { unlimited: true as const } : {}) }] : [];
   // The goalie minimum covers the current matchup week from yahoo_matchup_weeks, including
   // combined two-week matchups; the rule's period end is exclusive.
-  const goaliePeriod = week.startDate && week.endDate ? { periodStart: week.startDate,
-    periodEnd: new Date(Date.parse(`${week.endDate}T12:00:00Z`) + 86400000).toISOString().slice(0, 10) } : { periodStart: null, periodEnd: null };
+  // A finished week counts its own games (TJ #497), never the current week's; unless it is exactly one known matchup week
+  // around these dates, its count is unknown.
+  const shown = (data.matchupWeeks ?? []).filter(row => row.gameKey === gameContext.gameKey && row.startDate <= query.startDate && row.endDate >= query.endDate);
+  const finished = query.endDate < today && !(shown.length === 1 && shown[0].endDate >= today);
+  const goalieWeek = !finished ? week : shown.length === 1 ? shown[0] : { startDate: null, endDate: null };
+  const goaliePeriod = goalieWeek.startDate && goalieWeek.endDate ? { periodStart: goalieWeek.startDate,
+    periodEnd: new Date(Date.parse(`${goalieWeek.endDate}T12:00:00Z`) + 86400000).toISOString().slice(0, 10) } : { periodStart: null, periodEnd: null };
   const reserveSlots = Object.fromEntries(Object.entries(settings.excludedInjurySlots ?? {})
     .filter(([slot]) => ["IR", "IR+", "NA"].includes(slot.trim().toUpperCase())));
   // D6: same-day or next-day adds inferred from Yahoo's weekly deadline (as Start Chart does), independent of
@@ -684,7 +689,7 @@ export async function loadYahooPlanningSnapshot(args: {
   }
   // Appearances already credited this matchup, from the lineups Yahoo recorded on its elapsed days.
   if ((rules.goalieMinimum.required ?? 0) > 0) rules.goalieMinimum.credited = await yahooCreditedGoalieAppearances(db, {
-    periodStart: rules.goalieMinimum.periodStart, today, pastLineups, slots, players: data.players, games: data.games });
+    periodStart: rules.goalieMinimum.periodStart, today: finished && rules.goalieMinimum.periodEnd ? rules.goalieMinimum.periodEnd : today, pastLineups, slots, players: data.players, games: data.games });
   const scoredPastLineups = await yahooPastLineupPoints(db, { pastLineups, players: data.players, games: data.games, scoring: rules.scoring });
   const unverifiedRules = [...(periods.length ? [] : ["remaining acquisitions, reset periods and counting rules"]),
     ...(rules.goalieMinimum.required === 0 || rules.goalieMinimum.credited !== null ? [] : ["goalie minimum progress"])];
