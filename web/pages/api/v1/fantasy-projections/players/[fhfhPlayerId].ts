@@ -5,10 +5,8 @@ import {
   FantasyProjectionReleaseNotFoundError,
   loadFantasyProjectionPlayerDetail,
 } from "lib/fantasy-projections/queries";
-import {
-  playerForecastErrorMessage,
-  playerForecastRuntimeBoundary,
-} from "lib/player-forecasts/runtimeSafety";
+import { PROJECTIONS_UNAVAILABLE_MESSAGE } from "lib/fantasy-projections/publicMessages";
+import { playerForecastRuntimeBoundary } from "lib/player-forecasts/runtimeSafety";
 import { getServiceRoleClient } from "lib/supabase/server";
 
 function first(value: string | string[] | undefined): string {
@@ -49,9 +47,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (error instanceof FantasyProjectionReleaseNotFoundError) {
       return res.status(404).json({ success: false, message: error.message });
     }
-    return res.status(500).json({
-      success: false,
-      message: playerForecastErrorMessage(error),
-    });
+    console.error("fantasy-projections/player failed", error);
+    return res.status(500).json({ success: false, message: PROJECTIONS_UNAVAILABLE_MESSAGE });
   }
 }

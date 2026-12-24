@@ -15,10 +15,11 @@ import {
   type NullableProjectionValues,
   type ProjectionValues,
 } from "./contracts";
+import { PROJECTIONS_NOT_PUBLISHED_MESSAGE } from "./publicMessages";
 
 export class FantasyProjectionReleaseNotFoundError extends Error {
   constructor() {
-    super("No published fantasy-projection release exists for this selection.");
+    super(PROJECTIONS_NOT_PUBLISHED_MESSAGE);
     this.name = "FantasyProjectionReleaseNotFoundError";
   }
 }

@@ -1,7 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 
 import { loadFantasyProjectionReleases } from "lib/fantasy-projections/queries";
-import { playerForecastErrorMessage, playerForecastRuntimeBoundary } from "lib/player-forecasts/runtimeSafety";
+import { PROJECTIONS_UNAVAILABLE_MESSAGE } from "lib/fantasy-projections/publicMessages";
+import { playerForecastRuntimeBoundary } from "lib/player-forecasts/runtimeSafety";
 import { getServiceRoleClient } from "lib/supabase/server";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -24,6 +25,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     res.setHeader("Cache-Control", "no-store");
     return res.json({ success: true, ...payload });
   } catch (error) {
-    return res.status(500).json({ success: false, message: playerForecastErrorMessage(error) });
+    console.error("fantasy-projections/releases failed", error);
+    return res.status(500).json({ success: false, message: PROJECTIONS_UNAVAILABLE_MESSAGE });
   }
 }

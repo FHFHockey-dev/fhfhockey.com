@@ -37,6 +37,10 @@ import {
   type FantasyProjectionScoringSettingsV2,
 } from "lib/fantasy-projections/scoringSettings";
 import {
+  PROJECTIONS_NOT_PUBLISHED_MESSAGE,
+  PROJECTIONS_UNAVAILABLE_MESSAGE,
+} from "lib/fantasy-projections/publicMessages";
+import {
   fantraxAccountRequest,
   useFantraxConnections,
 } from "hooks/useFantraxConnections";
@@ -1015,7 +1019,7 @@ export default function FantasyProjectionsPage() {
             setReleaseLabel(FANTASY_PROJECTION_BETA_LABEL);
             setIssuedAt(null);
             setRelease(null);
-            setError("No published fantasy-projection release exists for this selection.");
+            setError(PROJECTIONS_NOT_PUBLISHED_MESSAGE);
           }
           return;
         }
@@ -1053,12 +1057,14 @@ export default function FantasyProjectionsPage() {
         setIssuedAt(playerPayload.release.issuedAt);
         setRelease(playerPayload.release);
         setError(null);
-      } catch (caught) {
+      } catch {
         if (!cancelled) {
           setPlayers([]);
           setTeams([]);
+          setReleaseLabel(FANTASY_PROJECTION_BETA_LABEL);
+          setIssuedAt(null);
           setRelease(null);
-          setError(caught instanceof Error ? caught.message : String(caught));
+          setError(PROJECTIONS_UNAVAILABLE_MESSAGE);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -1088,10 +1094,10 @@ export default function FantasyProjectionsPage() {
         }
         if (!cancelled) setPlayerDetail(payload as FantasyProjectionPlayerDetailResponse);
       })
-      .catch((caught) => {
+      .catch(() => {
         if (!cancelled) {
           setPlayerDetail(null);
-          setDetailError(caught instanceof Error ? caught.message : String(caught));
+          setDetailError(PROJECTIONS_UNAVAILABLE_MESSAGE);
         }
       })
       .finally(() => {
@@ -1449,7 +1455,7 @@ export default function FantasyProjectionsPage() {
           </div>
           <div className={styles.release}>
             <span>{releaseLabel}</span>
-            <small>{issuedAt ? `Issued ${new Date(issuedAt).toLocaleString()}` : "No published release yet"}</small>
+            <small>{issuedAt ? `Issued ${new Date(issuedAt).toLocaleString()}` : "Nothing published yet"}</small>
             {release ? (
               <small>
                 {release.metricSetVersion} · {release.healthStatus}
@@ -1632,11 +1638,11 @@ export default function FantasyProjectionsPage() {
 
         {error ? (
           <div className={styles.error} role="alert">
-            <strong>Projection release unavailable.</strong>
+            <strong>No projections to show</strong>
             <span>{error}</span>
           </div>
         ) : null}
-        {loading ? <p className={styles.empty}>Loading published projection release…</p> : null}
+        {loading ? <p className={styles.empty}>Loading projections…</p> : null}
         {!loading && !error && productView === "players" ? (
           <>
             <div className={styles.pagination}>

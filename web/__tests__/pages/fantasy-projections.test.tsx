@@ -581,3 +581,42 @@ describe("Fantasy Projections scoring modes", () => {
     expect(screen.getByText(/units are withheld until strength-specific ice time/)).toBeTruthy();
   });
 });
+
+describe("Fantasy Projections with nothing to show", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("says plainly when no release is published for the view", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({ success: true, releases: [] })));
+    render(<FantasyProjectionsPage />);
+    expect(await screen.findByText("No projections are published for this view yet.")).toBeTruthy();
+    expect(screen.getByText("Nothing published yet")).toBeTruthy();
+  });
+
+  it.each([
+    ["a database message", { ok: false, json: async () => ({ success: false, message: "column player_forecast_season_releases.metric_set_version does not exist (42703)" }) }],
+    ["a reply that isn't JSON", { ok: false, json: async () => JSON.parse("<html>") }],
+  ])("never shows %s", async (_name, reply) => {
+    vi.stubGlobal("fetch", vi.fn(async () => reply as unknown as Response));
+    render(<FantasyProjectionsPage />);
+    expect(await screen.findByText("Projections can't be loaded right now. Please try again later.")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/42703|does not exist|JSON|Unexpected token/);
+  });
+
+  it("shows no players and no issue date when only the team request fails", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/releases")) return response({ success: true, releases: [release] });
+      if (url.includes("/players")) {
+        return response({ success: true, release, players: [player("player-1", "Half Loaded", "forward", { GOALS: 2 })] });
+      }
+      return { ok: false, json: async () => ({ success: false, message: "boom" }) } as Response;
+    }));
+    render(<FantasyProjectionsPage />);
+    expect(await screen.findByText("Projections can't be loaded right now. Please try again later.")).toBeTruthy();
+    expect(screen.queryByText("Half Loaded")).toBeNull();
+    expect(screen.getByText("Nothing published yet")).toBeTruthy();
+  });
+});
