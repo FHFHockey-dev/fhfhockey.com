@@ -1,5 +1,5 @@
 import { capacityPlanningSnapshot, createCurrentPlanningReadSession, planningMonotonicNow, type CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
-import { PLAN_SEARCH_FAILED, EARLY_PLAN_GRACE_MS, PLAN_SEARCH_LIMIT_MS, planOffer, SEARCH_STOPPED_BEFORE_DATA, type PlanSearch } from "lib/rosterScheduleOptimizer/planSearch";
+import { leadsBy, PLAN_SEARCH_FAILED, EARLY_PLAN_GRACE_MS, PLAN_SEARCH_LIMIT_MS, planOffer, SEARCH_STOPPED_BEFORE_DATA, type PlanSearch } from "lib/rosterScheduleOptimizer/planSearch";
 import type { RosterPlanningExecution } from "lib/rosterScheduleOptimizer/executionAdapter";
 import type { PlanCheckRequest } from "lib/rosterScheduleOptimizer/planCheck";
 import type { PlanCheck } from "lib/rosterScheduleOptimizer/planning";
@@ -166,6 +166,8 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
     let shown: PlanDelivery = { search: null, metricsPending: true };
     /** The last plan shown for these inputs, for a search that fails before it finds one itself. */
     let lastPlan: PlanDelivery | null = null, better: RosterPlanningExecution | null = null;
+    /** The best plan of the search before this one. A search that ends early may not get back to it, so it stays a candidate. */
+    let previous: RosterPlanningExecution | null = null;
     const show = (next: PlanDelivery) => { shown = next; if (next.execution) lastPlan = next; for (const listener of [...listeners]) listener(); };
     /** One search, from its request to its answer or the time limit. "Search again" starts another on the same inputs. */
     const search = (): Promise<RosterPlanningExecution> => {
@@ -182,6 +184,8 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
       let latest: RosterPlanningExecution | null = null, grace: ReturnType<typeof setTimeout> | undefined, settled = false, late = false;
       let answer: (execution: RosterPlanningExecution, stopped: boolean) => void = () => {};
       const publish = (state: PlanSearch["state"]) => {
+        if ((state === "stopped" || state === "failed") && previous?.result && (!latest!.result || leadsBy(previous.result, latest!.result)))
+          latest = { ...previous, metrics: previous.metrics ?? latest!.metrics, today: previous.today ?? latest!.today };
         const execution = latest!, onScreen = shown.execution, metricsPending = state === "searching" && !execution.metrics;
         const offer = onScreen ? planOffer(onScreen, execution) : null;
         if (!offer) better = null;
@@ -263,7 +267,7 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
     execution = { promise, users: 0, cancel: () => controller.abort(), listeners, delivery: () => shown, takeOffer: () => takeOffer(),
       searchAgain: () => {
         if (shown.search?.state !== "stopped" && shown.search?.state !== "failed" || controller.signal.aborted) return;
-        abandon();
+        abandon(); previous = better ?? shown.execution ?? null;
         show({ search: null, metricsPending: true });
         search().catch(() => {});
       },

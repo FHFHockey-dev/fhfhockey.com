@@ -5,11 +5,10 @@ import { forecastAllows, planRoster, sanitizeForecastInputs, withPreparedEvaluat
 import { capacityPlanningSnapshot, currentPlanningTime, currentPrivatePlanningDeadline, forecastInputExpiry, planningMonotonicNow, withCurrentPlanningRead, type CurrentPlanningOptions, type CurrentPlanningReadSession } from "./currentPlanningRead";
 import { healthyReserves } from "./healthyReserves";
 import { todayRankings, type TodayRankings } from "./todayMoves";
-import type { StreamingChainDetail, StreamingPlanWithAlternatives } from "./streamingChain";
-import { byProvenStarts } from "./startCounts";
+import type { StreamingPlanWithAlternatives } from "./streamingChain";
 import { planningDay, planningDayEnd } from "./planningDates";
 import type { PlanIntent, PlanningData, PlanningResult, PlanningSnapshot } from "./planningTypes";
-import { PLAN_SEARCH_DELIVERY_MS, PLAN_SEARCH_LIMIT_MS } from "./planSearch";
+import { leadsBy, PLAN_SEARCH_DELIVERY_MS, PLAN_SEARCH_LIMIT_MS } from "./planSearch";
 import { cachedYahooPlayer, yahooEligibilityCycle } from "./yahooEligibility";
 
 /** The part of the time left that comparing plans may use; the rest is Best Fit's. */
@@ -78,13 +77,6 @@ export async function executeRosterPlanning(snapshot: PlanningSnapshot, intent: 
   await nextTask();
   return run("done", plan);
 }
-/** Whether `a`'s suggested plan is worth more than `b`'s on the goal; a missing plan is holding. Starts go by what each plan
- * surely gains first, as in the plan, Best Fit and Today (TJ #434, Astra D13). */
-const leadsBy = (a: PlanningResult, b: PlanningResult) => {
-  const worth = (result: PlanningResult) => { const plan = result.streaming?.chains[0] as StreamingChainDetail | undefined; return { points: plan ? plan.netPoints ?? -Infinity : 0, starts: plan ? plan.starts ?? plan.netGames : 0 }; };
-  const [left, right] = [worth(a), worth(b)], points = left.points === right.points ? 0 : left.points > right.points ? 1 : -1, starts = -byProvenStarts(left.starts, right.starts);
-  return (a.baseline.objective === "outcome" ? points || starts : starts || points) > 0;
-};
 const nextTask = () => new Promise<void>(resolve => { setTimeout(resolve); });
 
 function planningRun(intent: PlanIntent, options: CurrentPlanningOptions, candidateOptions: CandidatePlanOptions, session: CurrentPlanningReadSession | undefined,

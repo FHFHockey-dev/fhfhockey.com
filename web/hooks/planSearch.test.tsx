@@ -18,7 +18,7 @@ class MockWorker {
 const snapshot = { id: "week", context: defaultWorkspace().context } as PlanningSnapshot, intent = defaultWorkspace().intent;
 const chain = (player: string, netGames: number, netPoints: number | null, addsUsed = 1) => ({ netGames, netPoints, addsUsed,
   steps: [{ id: player, type: "add", playerId: player, dropPlayerId: "out", at: "2026-10-23T12:00:00Z", effectiveAt: "2026-10-23T12:00:00Z", conditional: false, dependsOn: [] }] });
-const planWith = (...chains: ReturnType<typeof chain>[]) => ({ snapshotId: "week", intentRevision: intent.revision, streaming: { chains }, alternatives: [] }) as unknown as PlanningResult;
+const planWith = (...chains: ReturnType<typeof chain>[]) => ({ snapshotId: "week", intentRevision: intent.revision, baseline: { objective: "agp" }, streaming: { chains }, alternatives: [] }) as unknown as PlanningResult;
 const EARLY = planWith(chain("early", 1, 2)), BETTER = planWith(chain("better", 3, 5), chain("early", 1, 2)), METRICS = { candidates: [] }, DATA = {}, SHOWN = { ...snapshot, forecasts: [{}] };
 const jobs = () => MockWorker.last.postMessage.mock.calls.map(([message]) => message).filter(message => message.intent);
 const cancelled = () => MockWorker.last.postMessage.mock.calls.flatMap(([message]) => message.cancelId ?? []);
@@ -186,6 +186,20 @@ it("still shows the better plan it had offered after a second search fails", asy
   await act(async () => result.current.page.searchAgain!()); await say(jobs()[1].requestId, { error: PLAN_SEARCH_FAILED });
   expect(result.current.page).toMatchObject({ result: EARLY, search: { state: "failed", offer: { games: 2 } } });
   await act(async () => result.current.page.takeOffer!()); expect(result.current.page).toMatchObject({ result: BETTER, search: { offer: null } });
+});
+it("never lets a search that ends early lose a better plan found before it", async () => {
+  for (const drawn of [true, false]) for (const end of ["failed", "stopped"] as const) {
+    const { result, unmount } = open(); await wait(0); const id = jobs().at(-1)!.requestId;
+    await say(id, { stage: "plan", partial: true, result: BETTER }); await say(id, { error: PLAN_SEARCH_FAILED }); expect(result.current.page.result).toBe(BETTER);
+    await act(async () => result.current.page.searchAgain!()); const again = jobs().at(-1)!.requestId;
+    if (!drawn && end === "stopped") await wait(14_500);
+    await first(again); if (drawn) { await wait(1_000); expect(result.current.page.result).toBe(EARLY); }
+    if (end === "failed") await say(again, { error: PLAN_SEARCH_FAILED }); else await wait(drawn ? 14_000 : 500);
+    // On screen, the plan stays and the better one is offered; before that, the better one is simply shown.
+    expect(result.current.page).toMatchObject(drawn ? { result: EARLY, search: { state: end, offer: { games: 2 } } } : { result: BETTER, search: { state: end, offer: null } });
+    if (drawn) { await act(async () => result.current.page.takeOffer!()); expect(result.current.page.result).toBe(BETTER); }
+    unmount(); await wait(0);
+  }
 });
 it("keeps a first plan that had not been drawn yet when the search fails", async () => {
   const { result } = open(); await wait(0); await first(1); await say(1, { error: PLAN_SEARCH_FAILED });

@@ -1,7 +1,8 @@
 import type { RosterPlanningExecution } from "./executionAdapter";
 import { planningDay } from "./planningDates";
-import type { StreamingChain } from "./planningTypes";
-import { START_TOLERANCE, unknownBetween, type NetStarts } from "./startCounts";
+import type { PlanningResult, StreamingChain } from "./planningTypes";
+import type { StreamingChainDetail } from "./streamingChain";
+import { byProvenStarts, START_TOLERANCE, unknownBetween, type NetStarts } from "./startCounts";
 
 /** Blueprint B06 (TJ #322): a search stops this long after it was asked for, reads and queueing included. */
 export const PLAN_SEARCH_LIMIT_MS = 15_000;
@@ -47,3 +48,10 @@ export function planOffer(shown: RosterPlanningExecution, later: RosterPlanningE
     ...(goalieStarts || unknownPlayerIds.length ? { starts: { skaterGames, goalieStarts, unknownPlayerIds } } : {}) };
   return offer.games === 0 && !offer.starts && !offer.points && offer.adds >= 0 ? null : offer;
 }
+/** Whether `a`'s suggested plan is worth more than `b`'s on the goal; a missing plan is holding. Starts go by what each plan
+ * surely gains first, as in the plan, Best Fit and Today (TJ #434, Astra D13). */
+export const leadsBy = (a: PlanningResult, b: PlanningResult) => {
+  const worth = (result: PlanningResult) => { const plan = result.streaming?.chains[0] as StreamingChainDetail | undefined; return { points: plan ? plan.netPoints ?? -Infinity : 0, starts: plan ? plan.starts ?? plan.netGames : 0 }; };
+  const [left, right] = [worth(a), worth(b)], points = left.points === right.points ? 0 : left.points > right.points ? 1 : -1, starts = -byProvenStarts(left.starts, right.starts);
+  return (a.baseline.objective === "outcome" ? points || starts : starts || points) > 0;
+};
