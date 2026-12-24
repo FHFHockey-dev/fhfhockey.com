@@ -9,6 +9,7 @@ import { evaluatePlan, planRoster } from "./planning";
 import { againstHold } from "./pointsComparison";
 import { goalieStartsText, netStarts, predictedStartChance, signedStarts, startChance, startCounts, startValue } from "./startCounts";
 import { planFacts, type PlanFacts } from "./planFacts";
+import { todayRankings } from "./todayMoves";
 import type { PlanIntent, PlanningPlayer, PlanningSnapshot } from "./planningTypes";
 
 /** TJ #342: future goalie starts count by their start chance; skater games stay whole. */
@@ -168,6 +169,20 @@ describe("net starts against Hold", () => {
     expect(netStarts(both, both).unknownPlayerIds).toEqual([]);
   });
 });
+describe("two teammates whose chances add up to a hair over one", () => {
+  it("dropping only the one on the bench proves no start gained, and Today offers nothing for it", () => {
+    // Together the two read as unknown; without the second, the first is known again. The pickup's game fits no slot.
+    for (const chance of [0.6, 0.6000005, 0.6001]) {
+      const data = week([{ id: "a", team: "TOR", starts: [[1, chance, 3]] }, { id: "b", team: "TOR", starts: [[1, 0.4, 0]] }, { id: "y", owned: false, at: "C", starts: [[2, null, 1]] }], { slots: { G: 1, BN: 1 }, locks: [[1, "a", "G#1"]] });
+      const at = "2026-10-05T07:00:00Z", steps = [{ id: "s", type: "add" as const, playerId: "y", dropPlayerId: "b", at, effectiveAt: at, conditional: true, dependsOn: [] }];
+      const [plan, hold] = [steps, []].map(moves => evaluatePlan(data, intent, "agp", moves, false)), net = netStarts(plan, hold);
+      expect(net.range?.[0] ?? net.value, `${chance}`).toBeLessThanOrEqual(1e-6);
+      const today = todayRankings(data, intent, planRoster(data, intent));
+      expect((today.today ?? today.next)?.matchup.map(move => move.playerId) ?? [], `${chance}`).toEqual([]);
+    }
+  });
+});
+
 describe("goalie minimum", () => {
   it.each(["starts", "appearances"] as const)("adds chances to the credited count when the league counts %s, without calling it met", counts => {
     const plan = run(week([{ id: "a", starts: [[0, 0.95, 4]] }, { id: "b", starts: [[1, 0.1, 1]] }], { minimum: { required: 3, credited: 1, counts, penalty: "none", periodStart: day(0), periodEnd: day(3) } }));
