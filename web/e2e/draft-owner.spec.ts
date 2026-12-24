@@ -53,6 +53,17 @@ for (const [size, viewport] of [["1440", { width: 1440, height: 900 }], ["390", 
     await page.keyboard.press("Enter");
     await expect.poll(() => picks(page)).toBe(3);
     expect(await page.evaluate(() => sessionStorage.getItem("draft.snapshot.v2"))).toBeNull();
+    // A wrong yes can be undone, also after a reload.
+    await page.reload();
+    await expect(player(page).or(page.getByText("Fixture Goalie")).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "Put it back" })).toBeVisible();
+    await fits(page); await shot(page, `put-back-offer-${size}`);
+    await page.getByRole("button", { name: "Put it back" }).click();
+    await expect(page.getByText("The draft was put back. Sign out to open it.")).toBeVisible();
+    await expect(player(page)).toBeVisible();
+    await fits(page); await shot(page, `put-back-done-${size}`);
+    expect(await picks(page, "draft.snapshot.v2")).toBe(3);
+    expect(await picks(page)).toBe(0);
   });
 
   test(`says where the other draft is: ${size}`, async ({ page }) => {

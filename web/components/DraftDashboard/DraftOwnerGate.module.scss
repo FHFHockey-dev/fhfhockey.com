@@ -25,5 +25,6 @@
 
   &:hover:not(:disabled) { background: v.$button-tint-hover !important; color: v.$primary-color !important; }
 }
+.offer { align-items: center; justify-content: center; padding: v.$space-sm v.$space-md; color: v.$text-secondary; font-size: v.$font-size-sm; }
 .problem { color: v.$warning-color; }
 .note { margin: 0; padding: v.$space-sm v.$space-md; color: v.$text-secondary; font-size: v.$font-size-sm; text-align: center; }

@@ -90,19 +90,39 @@ function withFavorites(raw: string, mine: string[]) {
   try { const draft = JSON.parse(raw); return Array.isArray(draft.favorites) ? JSON.stringify({ ...draft, favorites: [...new Set([...draft.favorites.map(String), ...mine])] }) : raw; } catch { return raw; }
 }
 
+/** What a wrong Yes needs to be undone, for this tab only: the person's own values it replaced, the draft's favorites and live draft as they were,
+ * and whether a mock draft moved too. `draft` is false when only a mock draft moved. */
+export type MovedDraft = { owner: string; draft: boolean; mock: boolean; mine: Record<string, string>; was: Record<string, string>; favorites: string[] };
+const MOVED_KEY = "draft.movedOnYes.v1", RESTORED = [DRAFT_FAVORITES_KEY, ...LIVE];
+const values = (owner: DraftOwner, keys: readonly string[]) => Object.fromEntries((["tab", "device"] as const).flatMap(name => keys.map(key => [key, named(owner, name, key)])).filter(([, value]) => value !== null)) as Record<string, string>;
+export function noteMove(owner: string): MovedDraft | null {
+  try {
+    const was = values(null, [...PERSONAL]), saved = [DRAFT_SNAPSHOT_KEY, DRAFT_DEVICE_KEY].map(key => { try { return JSON.parse(was[key]).favorites; } catch { return null; } }).find(Array.isArray);
+    return { owner, draft: hasDraft(null), mock: false, mine: values(owner, [...PERSONAL]), was: Object.fromEntries(Object.entries(was).filter(([key]) => RESTORED.includes(key))), favorites: saved?.map(String) ?? list(was[DRAFT_FAVORITES_KEY] ?? null) };
+  } catch { return null; }
+}
+export function rememberMove(move: MovedDraft | null) { try { window.sessionStorage.removeItem(MOVED_KEY); if (move) window.sessionStorage.setItem(MOVED_KEY, JSON.stringify(move)); } catch { /* No offer to put it back. */ } }
+export function movedDraft(owner: DraftOwner): MovedDraft | null { try { const move = JSON.parse(window.sessionStorage.getItem(MOVED_KEY) ?? "null"); return owner && move?.owner === owner ? move : null; } catch { return null; } }
+export function setFavorites(raw: string, favorites: string[]) { try { return JSON.stringify({ ...JSON.parse(raw), favorites }); } catch { return raw; } }
+
 /** Moves a whole draft from one owner's names to another's. All of it moves or none of it does: on any failure both sides are put back and the
  * answer is false. Each value is removed before it is written under its new name, so a nearly full browser needs room for the longer names only. */
-function moveDraft(giver: DraftOwner, taker: DraftOwner): boolean {
+function moveDraft(giver: DraftOwner, taker: DraftOwner, back: MovedDraft | null = null): boolean {
   const undo: Array<() => void> = [];
   try {
     const mine = list(named(taker, "device", DRAFT_FAVORITES_KEY)), keys = { tab: [...CONTENT.tab, ...LIVE], device: CONTENT.device };
     const moves = (["tab", "device"] as const).flatMap(name => keys[name].map(key => { const from = nameFor(giver, key), to = nameFor(taker, key), store = area(name); return { store, key, from, to, value: store.getItem(from), old: store.getItem(to) }; }));
     for (const { store, key, from, to, value, old } of moves) {
-      if (value === null && (old === null || key === DRAFT_FAVORITES_KEY)) continue;
-      undo.unshift(() => { store.removeItem(to); if (value !== null) store.setItem(from, value); if (old !== null) store.setItem(to, old); });
+      const isDraft = key === DRAFT_SNAPSHOT_KEY || key === DRAFT_DEVICE_KEY;
+      if (!back && value === null && (old === null || key === DRAFT_FAVORITES_KEY)) continue;
+      undo.unshift(() => { store.removeItem(to); store.removeItem(from); if (value !== null) store.setItem(from, value); if (old !== null) store.setItem(to, old); });
       store.removeItem(from);
       store.removeItem(to);
-      if (value !== null) store.setItem(to, key === DRAFT_FAVORITES_KEY ? JSON.stringify([...new Set([...list(value), ...mine])]) : key === DRAFT_SNAPSHOT_KEY || key === DRAFT_DEVICE_KEY ? withFavorites(value, mine) : value);
+      if (back) {
+        const theirs = RESTORED.includes(key) ? back.was[key] ?? null : value !== null && isDraft ? setFavorites(value, back.favorites) : value;
+        if (theirs !== null) store.setItem(to, theirs);
+        if (back.mine[key] !== undefined) store.setItem(from, back.mine[key]);
+      } else if (value !== null) store.setItem(to, key === DRAFT_FAVORITES_KEY ? JSON.stringify([...new Set([...list(value), ...mine])]) : isDraft ? withFavorites(value, mine) : value);
     }
     return true;
   } catch {
@@ -112,6 +132,8 @@ function moveDraft(giver: DraftOwner, taker: DraftOwner): boolean {
 }
 /** Somebody said the signed-out draft is theirs. */
 export const takeOverSignedOutDraft = (owner: string) => moveDraft(null, owner);
+/** The Yes was wrong: the draft goes back to the signed-out names, and the person's own values return. */
+export const putBackDraft = (move: MovedDraft) => moveDraft(move.owner, null, move);
 /** Only while DRAFTS_PER_PERSON is off: puts a person's draft back under the names everybody shares, unless a draft is there already. */
 export const returnToSharedNames = (owner: string) => !hasDraft(owner) || hasDraft(null) ? false : moveDraft(owner, null);
 

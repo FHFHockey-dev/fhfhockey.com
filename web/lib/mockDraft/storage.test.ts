@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockSession } from "./contracts";
 import { newSession } from "./engine";
-import { pendingContributions, signedOutMockFor, storedSession, takeOverSignedOutMock, writeSession } from "./storage";
+import { pendingContributions, signedOutMockFor, putBackMock, storedSession, takeOverSignedOutMock, writeSession } from "./storage";
 
 /** A small in-memory IndexedDB: one database, transactions that commit together or not at all. */
 function fakeIndexedDB() {
@@ -43,6 +43,13 @@ describe("one mock draft per person", () => {
     expect(await signedOutMockFor("ann")).toBe(false);
     await takeOverSignedOutMock("ann");
     expect([await id(null), await id("ann")]).toEqual(["second", "guest"]);
+  });
+  it("puts it back, says whether it moved, and never over a newer signed-out one", async () => {
+    expect(await takeOverSignedOutMock("ann")).toBe(false);
+    await writeSession("tab", mock("guest")); await takeOverSignedOutMock("ann");
+    expect(await putBackMock("ann")).toBe(true); expect([await id(null), await id("ann")]).toEqual(["guest", null]);
+    await takeOverSignedOutMock("ann"); await writeSession("tab", mock("newer"));
+    expect(await putBackMock("ann")).toBe(false); expect([await id(null), await id("ann")]).toEqual(["newer", "guest"]);
   });
   it("doesn't count an empty record as a mock, and copes without a database", async () => {
     await writeSession("tab", null);

@@ -11,6 +11,7 @@ const external = vi.hoisted(() => ({
   csv: [] as string[],
   importRows: null as null | ((result: any) => void),
   espnActive: false,
+  mockMoves: null as null | ((from: string | null, to: string | null) => Promise<boolean>),
   loadSettings: vi.fn(async () => ({ data: null as any, error: null })),
 }));
 const player = {
@@ -77,6 +78,10 @@ vi.mock("components/DraftDashboard/DustMatrix", () => ({ default: () => null }))
 
 const perPerson = vi.hoisted(() => ({ on: true }));
 vi.mock("lib/draftDashboard/draftOwnerSwitch", () => ({ get DRAFTS_PER_PERSON() { return perPerson.on; } }));
+vi.mock("lib/mockDraft/storage", async (original) => {
+  const real = await original<typeof import("lib/mockDraft/storage")>();
+  return { ...real, takeOverSignedOutMock: (person: string) => external.mockMoves ? external.mockMoves(null, person) : real.takeOverSignedOutMock(person), putBackMock: (person: string) => external.mockMoves ? external.mockMoves(person, null) : real.putBackMock(person) };
+});
 vi.mock("next-seo", () => ({ NextSeo: () => null }));
 import DraftDashboardPage from "../../../pages/draft-dashboard";
 
@@ -112,7 +117,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup(); view = null; vi.restoreAllMocks(); sessionStorage.clear(); localStorage.clear(); vi.useRealTimers();
-  perPerson.on = true; external.user = null; external.loading = false; external.csv = []; external.espnActive = false; external.loadSettings.mockReset(); external.loadSettings.mockResolvedValue({ data: null, error: null });
+  perPerson.on = true; external.mockMoves = null; external.user = null; external.loading = false; external.csv = []; external.espnActive = false; external.loadSettings.mockReset(); external.loadSettings.mockResolvedValue({ data: null, error: null });
 });
 
 describe("a draft belongs to the person who made it", () => {
@@ -297,6 +302,87 @@ describe("two tabs that both ask", () => {
     expect(JSON.parse(localStorage.getItem(`draftDashboard.session.v1:user:${ANN.id}`)!).draftedPlayers[0].playerId).toBe("9");
     expect(sessionStorage.getItem("draft.snapshot.v2")).toContain('"1"');
     expect(screen.getByText(/also on this computer\. Sign out to open it\./)).toBeTruthy();
+  });
+});
+
+describe("putting a draft back after a wrong yes", () => {
+  const live = JSON.stringify({ version: 1, sessionId: "live-1" }), LIVE = "fhfh:espn:draft-dashboard:live-session:v1", of = (key: string) => `${key}:user:${ANN.id}`;
+  const guest = { ...draftOf("1", "Guest rows"), favorites: ["5"], notes: [{ id: "1", text: "Guest note" }] };
+  /** A stranger's draft on this computer, and what Ann already had of her own. */
+  const seed = () => {
+    sessionStorage.setItem("draft.snapshot.v2", JSON.stringify(guest)); localStorage.setItem("draftDashboard.session.v1", JSON.stringify({ ...guest, version: 1 }));
+    localStorage.setItem("projections.favorites", '["5"]'); localStorage.setItem("draftDashboard.needAlpha.v1", "0.8");
+    localStorage.setItem(of("projections.favorites"), '["77"]'); localStorage.setItem(of("draftDashboard.needAlpha.v1"), "0.3");
+  };
+  const offer = () => screen.queryByText(/This draft moved to your account/);
+  const yes = async () => { await signIn(ANN); fireEvent.click(await screen.findByRole("button", { name: "Yes, it's mine" })); await settled(); };
+  const back = async () => { await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Put it back" })); }); await settled(); };
+  const signedOutNames = () => [sessionStorage, localStorage].flatMap(store => Object.keys(store).filter(key => !key.includes(":user:") && !["draft.movedOnYes.v1", "draftDashboard.mobileTab.v1"].includes(key)).map(key => `${key}=${store.getItem(key)}`)).sort();
+  const saved = (key: string, store = sessionStorage) => JSON.parse(store.getItem(key)!);
+
+  it("gives back all of it, and gives the person exactly their own favorites and choices again", async () => {
+    seed(); await yes(); expect(offer()).toBeTruthy(); await waitFor(() => expect(picks()).toBe("1"));
+    await waitFor(() => expect(saved(of("draft.snapshot.v2")).favorites.sort()).toEqual(["5", "77"]));
+    await back();
+    expect(picks()).toBe("none"); expect(question()).toBeNull(); expect(offer()).toBeNull();
+    expect(screen.getByText("The draft was put back. Sign out to open it.")).toBeTruthy();
+    for (const [key, store] of [["draft.snapshot.v2", sessionStorage], ["draftDashboard.session.v1", localStorage]] as const) expect(saved(key, store)).toMatchObject({ draftedPlayers: [{ playerId: "1" }], favorites: ["5"] });
+    expect(saved("draft.snapshot.v2").notes).toEqual(guest.notes);
+    expect([localStorage.getItem("projections.favorites"), localStorage.getItem(of("projections.favorites")), localStorage.getItem("draftDashboard.needAlpha.v1"), localStorage.getItem(of("draftDashboard.needAlpha.v1"))]).toEqual(['["5"]', '["77"]', "0.8", "0.3"]);
+    expect(sessionStorage.getItem("draft.snapshot.v2")).toContain("Guest rows"); expect(JSON.stringify([sessionStorage.getItem(of("draft.snapshot.v2")), sessionStorage.getItem(of("draft.customCsvList.v3"))])).not.toContain("Guest");
+    // Not asked again in this tab, and the real owner finds the draft.
+    cleanup(); view = null; await signIn(ANN); await settled(); expect([question(), offer()]).toEqual([null, null]);
+    await signIn(null); await waitFor(() => expect(picks()).toBe("1"));
+  });
+  it("leaves none of the person's favorites behind when the draft had none", async () => {
+    seed(); localStorage.removeItem("projections.favorites"); sessionStorage.setItem("draft.snapshot.v2", JSON.stringify({ ...guest, favorites: [] })); localStorage.removeItem("draftDashboard.session.v1");
+    await yes(); await back();
+    expect(signedOutNames().join()).not.toContain('"77"'); expect(saved("draft.snapshot.v2").favorites).toEqual([]);
+    expect([localStorage.getItem("projections.favorites"), localStorage.getItem(of("projections.favorites"))]).toEqual([null, '["77"]']);
+  });
+  it("takes picks made since along, and says so beforehand", async () => {
+    seed(); await yes(); await waitFor(() => expect(picks()).toBe("1"));
+    expect(offer()!.textContent).toMatch(/Anything added since goes back with it\./);
+    fireEvent.click(screen.getByRole("button", { name: "Draft recovery player" })); await waitFor(() => expect(picks()).toBe("1,2"));
+    await back();
+    expect(saved("draft.snapshot.v2").draftedPlayers.map((p: any) => p.playerId)).toEqual(["1", "2"]);
+  });
+  it("offers it through a reload, until it is closed", async () => {
+    seed(); await yes(); cleanup(); view = null; await signIn(ANN); await settled(); expect(offer()).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" })); expect(offer()).toBeNull(); expect(picks()).toBe("1");
+    cleanup(); view = null; await signIn(ANN); await settled(); expect(offer()).toBeNull();
+  });
+  it.each([["sign-out", null], ["another person", BOB]] as const)("ends the offer at %s", async (_, next) => {
+    seed(); await yes(); expect(offer()).toBeTruthy(); await signIn(next); await signIn(ANN); await settled();
+    expect(offer()).toBeNull(); expect(picks()).toBe("1");
+  });
+  it("never replaces a new signed-out draft", async () => {
+    seed(); await yes(); const newer = JSON.stringify({ ...draftOf("9"), version: 1 }); localStorage.setItem("draftDashboard.session.v1", newer);
+    await back();
+    expect(screen.getByRole("alert").textContent).toMatch(/can't be put back/); expect(picks()).toBe("1"); expect(localStorage.getItem("draftDashboard.session.v1")).toBe(newer);
+  });
+  it("changes nothing when the browser refuses a write", async () => {
+    seed(); localStorage.setItem(of("projections.prorate82"), "true"); await yes(); await waitFor(() => expect(picks()).toBe("1"));
+    const real = Storage.prototype.setItem, plain = signedOutNames(), draft = saved(of("draft.snapshot.v2"));
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) { if (key === "projections.favorites") throw new DOMException("full", "QuotaExceededError"); real.call(this, key, value); });
+    await back();
+    expect(screen.getByRole("alert").textContent).toMatch(/enough room/); expect(picks()).toBe("1"); expect(offer()).toBeTruthy();
+    expect(signedOutNames()).toEqual(plain); expect({ ...saved(of("draft.snapshot.v2")), ts: 0 }).toEqual({ ...draft, ts: 0 });
+    expect(localStorage.getItem(of("projections.favorites"))).toBe('["5","77"]');
+    expect(localStorage.getItem(of("projections.prorate82"))).toBeNull(); // Hers from before the yes: it returns with the draft's going, or not at all.
+  });
+  it("gives back the live draft too, and stops following it for this person", async () => {
+    seed(); sessionStorage.setItem(LIVE, live); await yes(); await back();
+    expect([sessionStorage.getItem(LIVE), sessionStorage.getItem(of(LIVE))]).toEqual([live, null]);
+  });
+  it.each([[true, "The draft was put back. Sign out to open it."], [false, "The draft was put back. Sign out to open it. The mock draft couldn't move, so it's still in your account."]])("gives back the mock draft it moved, or says it stays: %s", async (moves, line) => {
+    const calls: unknown[] = []; external.mockMoves = async (from, to) => { calls.push([from, to]); return from === null || moves; };
+    seed(); await yes(); await back();
+    expect(calls).toEqual([[null, ANN.id], [ANN.id, null]]); expect(screen.getByText(line)).toBeTruthy();
+  });
+  it("leaves the person's own mock draft alone when yes didn't move one", async () => {
+    const calls: unknown[] = []; external.mockMoves = async (from, to) => { calls.push([from, to]); return false; };
+    seed(); await yes(); await back(); expect(calls).toEqual([[null, ANN.id]]);
   });
 });
 

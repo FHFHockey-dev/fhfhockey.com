@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useAuth } from "contexts/AuthProviderContext";
-import { glimpseSignedOutDraft, hasDraft, leaveSignedOutDraft, leftSignedOutDraft, returnToSharedNames, takeOverSignedOutDraft, type DraftGlimpse, type DraftOwner } from "lib/draftDashboard/draftOwner";
+import { glimpseSignedOutDraft, hasDraft, leaveSignedOutDraft, leftSignedOutDraft, movedDraft, noteMove, putBackDraft, rememberMove, returnToSharedNames, setFavorites, takeOverSignedOutDraft, type DraftGlimpse, type DraftOwner, type MovedDraft } from "lib/draftDashboard/draftOwner";
 import { DRAFTS_PER_PERSON } from "lib/draftDashboard/draftOwnerSwitch";
 import type { MockFlags } from "lib/mockDraft/flags";
-import { signedOutMockFor, takeOverSignedOutMock } from "lib/mockDraft/storage";
+import { putBackMock, signedOutMockFor, takeOverSignedOutMock } from "lib/mockDraft/storage";
 import controls from "styles/Controls.module.scss";
 import DraftDashboard from "./DraftDashboard";
 import styles from "./DraftOwnerGate.module.scss";
@@ -40,6 +40,7 @@ function SharedDraft({ person, mockFlags }: { person: DraftOwner; mockFlags?: Mo
 
 function OwnDraft({ owner, isLoading, mockFlags }: { owner: DraftOwner; isLoading: boolean; mockFlags?: MockFlags }) {
   const [waited, setWaited] = useState(false), [signedOutByChoice, setSignedOutByChoice] = useState(false), [claim, setClaim] = useState<Claim | null>(null), [problem, setProblem] = useState<string | null>(null);
+  const [offered, setOffered] = useState(false), [returning, setReturning] = useState<MovedDraft | null>(null), [returned, setReturned] = useState<string | null>(null);
   const seen = useRef(new Set<DraftOwner>()), unsaved = useRef(new Map<DraftOwner, string>()), heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
@@ -50,6 +51,7 @@ function OwnDraft({ owner, isLoading, mockFlags }: { owner: DraftOwner; isLoadin
 
   // Is there something from when nobody was signed in, and if so, may it be offered?
   useEffect(() => {
+    setOffered(!!movedDraft(owner)); setReturned(null);
     if (!owner) { setClaim(null); return; }
     let current = true;
     const own = hasDraft(owner) || unsaved.current.has(owner), draft = hasDraft(null) || unsaved.current.has(null), left = leftSignedOutDraft(owner);
@@ -63,6 +65,9 @@ function OwnDraft({ owner, isLoading, mockFlags }: { owner: DraftOwner; isLoadin
     return () => { current = false; };
   }, [owner]);
 
+  // Signing out, or somebody else, ends the offer to put a draft back.
+  useEffect(() => { if (!isLoading && !movedDraft(owner)) rememberMove(null); }, [owner, isLoading]);
+
   const asking = claim?.owner === owner && claim.state === "ask";
   useEffect(() => { if (asking) heading.current?.focus(); }, [asking]);
 
@@ -70,6 +75,7 @@ function OwnDraft({ owner, isLoading, mockFlags }: { owner: DraftOwner; isLoadin
     if (!owner) return;
     // Another tab may have asked too, and the person may have drafted on there: that draft is newer than this one, so it is never replaced.
     if (hasDraft(owner)) { seen.current.add(owner); setProblem(null); setClaim({ owner, state: "open", alsoSignedOut: hasDraft(null), glimpse: null }); return; }
+    const move = noteMove(owner);
     if (hasDraft(null) && !takeOverSignedOutDraft(owner)) {
       setProblem("There isn't enough room in this browser to move the draft, so it stayed where it was and nothing was lost. Free some space and try again, or open your own draft.");
       return;
@@ -77,13 +83,35 @@ function OwnDraft({ owner, isLoading, mockFlags }: { owner: DraftOwner; isLoadin
     const held = unsaved.current.get(null);
     if (held) { unsaved.current.delete(null); unsaved.current.set(owner, held); }
     // A mock draft has its own database. Nobody waits for it: if it can't move, it stays the signed-out one.
-    void takeOverSignedOutMock(owner);
+    void takeOverSignedOutMock(owner).then(moved => { const now = movedDraft(owner); if (moved && now) rememberMove({ ...now, mock: true }); });
+    rememberMove(move && { ...move, draft: move.draft || !!held });
+    setOffered(!!movedDraft(owner));
     seen.current.add(owner);
     setProblem(null);
     setClaim({ owner, state: "open", alsoSignedOut: false, glimpse: null });
   };
   const leave = () => { if (owner) { leaveSignedOutDraft(owner); setProblem(null); setClaim({ owner, state: "open", alsoSignedOut: false, glimpse: null }); } };
 
+  const putBack = () => {
+    if (hasDraft(null) || unsaved.current.has(null)) { setProblem("It can't be put back: there's a newer signed-out draft on this computer now."); return; }
+    setProblem(null);
+    setReturning(movedDraft(owner));
+  };
+  // The dashboard is closed by now, so its last save is in and nothing is written under the person's names after the move.
+  useEffect(() => {
+    if (!returning) return;
+    const person = returning.owner;
+    if (returning.draft && !putBackDraft(returning)) { setProblem("There isn't enough room in this browser to put the draft back, so nothing was changed."); setReturning(null); return; }
+    const held = returning.draft ? unsaved.current.get(person) : undefined;
+    if (held) { unsaved.current.delete(person); unsaved.current.set(null, setFavorites(held, returning.favorites)); }
+    leaveSignedOutDraft(person); rememberMove(null); seen.current.delete(person); setOffered(false);
+    void (returning.mock ? putBackMock(person) : Promise.resolve(true)).then(moved => {
+      setReturned(`The draft was put back. Sign out to open it.${moved ? "" : " The mock draft couldn't move, so it's still in your account."}`);
+      setReturning(null);
+    });
+  }, [returning]);
+
+  if (returning) return <Loading />;
   if (!owner && isLoading && !signedOutByChoice) return waited ? <main className={styles.question}>
     <h1>Still checking who&apos;s signed in</h1>
     <p role="status">Sign-in hasn&apos;t answered yet, so no draft is open. We&apos;ll keep trying. You can also go on signed out. Picks you make then are saved on this computer, and we&apos;ll ask about them once you&apos;re signed in.</p>
@@ -100,6 +128,12 @@ function OwnDraft({ owner, isLoading, mockFlags }: { owner: DraftOwner; isLoadin
   const reopen = seen.current.has(owner);
   return <>
     {owner && claim?.alsoSignedOut && <p role="status" className={styles.note}>A draft made while nobody was signed in is also on this computer. Sign out to open it.</p>}
+    {offered && <div className={`${controls.scope} ${styles.answers} ${styles.offer}`}>
+      <span role="status">This draft moved to your account. Not yours? Anything added since goes back with it.</span>
+      <button type="button" onClick={putBack}>Put it back</button><button type="button" onClick={() => { rememberMove(null); setProblem(null); setOffered(false); }}>Close</button>
+      {problem && <span role="alert" className={styles.problem}>{problem}</span>}
+    </div>}
+    {returned && <p role="status" className={styles.note}>{returned}</p>}
     <DraftDashboard key={owner ?? "signed-out"} owner={owner} mockFlags={mockFlags} reopen={reopen} unsaved={unsaved.current.get(owner) ?? null}
       onUnsaved={snapshot => { if (snapshot === null) unsaved.current.delete(owner); else unsaved.current.set(owner, snapshot); }} />
     <Seen owner={owner} onSeen={person => seen.current.add(person)} />

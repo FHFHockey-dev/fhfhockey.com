@@ -157,20 +157,23 @@ export async function signedOutMockFor(person: string): Promise<boolean> {
     } finally { db.close(); }
   } catch { return false; }
 }
-/** Gives it to them. Both changes are one transaction, so it is never lost or in two places; a mock of their own is never replaced. */
-export async function takeOverSignedOutMock(person: string): Promise<boolean> {
+/** Both changes are one transaction, so it is never lost or in two places; a mock the taker has is never replaced. Answers whether it moved. */
+async function moveMock(giver: string | null, taker: string | null): Promise<boolean> {
   try {
     const db = await open();
     try {
       return await new Promise((resolve) => {
-        const tx = db.transaction("sessions", "readwrite"), store = tx.objectStore("sessions"), mine = store.get(keyFor(person)), left = store.get(keyFor(null));
-        left.onsuccess = () => { if (played(left.result) && !played(mine.result)) { store.put({ ...left.result, owner: "" }, keyFor(person)); store.delete(keyFor(null)); } };
-        tx.oncomplete = () => resolve(true);
+        const tx = db.transaction("sessions", "readwrite"), store = tx.objectStore("sessions"), mine = store.get(keyFor(taker)), left = store.get(keyFor(giver));
+        let moved = false;
+        left.onsuccess = () => { if (played(left.result) && !played(mine.result)) { moved = true; store.put({ ...left.result, owner: "" }, keyFor(taker)); store.delete(keyFor(giver)); } };
+        tx.oncomplete = () => resolve(moved);
         tx.onerror = tx.onabort = () => resolve(false);
       });
     } finally { db.close(); }
   } catch { return false; }
 }
+export const takeOverSignedOutMock = (person: string) => moveMock(null, person);
+export const putBackMock = (person: string) => moveMock(person, null);
 export async function pendingContributions(
   userId: string,
 ): Promise<Contribution[]> {
