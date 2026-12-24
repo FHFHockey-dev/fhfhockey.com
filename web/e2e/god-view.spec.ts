@@ -1,138 +1,153 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installDraftProAuthenticatedFixtures, installDraftProFreeFixtures, SIGNED_IN_SNAPSHOT_KEY } from "./draft-pro-fixtures";
+import { siteFontsReady, serveSiteFonts } from "./fixtures/site-fonts";
 
-async function setup(page: Page, count: number, paid = true) {
+const LONG_NAME = "The Incredibly Long Hockey Team Name That Still Needs To Fit";
+const ROUNDS = 17; // the roster below: 2 + 2 + 2 + 4 + 2 + 1 + 4
+
+/** Opens the Draft Dashboard on an empty snake draft. Returns a switch that ends the made-up Draft Pro access. */
+async function setup(page: Page, teams: number, paid = true) {
   let enabled = paid;
+  await serveSiteFonts(page);
   if (paid) await installDraftProAuthenticatedFixtures(page, () => ({ access: {
     eligible: enabled, grantingSources: enabled ? ["purchase"] : [], expiresAt: "2027-07-01T04:00:00Z", verifiedAt: null,
     nextVerificationAt: null, reason: enabled ? "eligible" : "expired", capabilities: enabled ? ["god_view"] : [], providerReadiness: { stripe: true, patreon: false, yahoo: false },
   } }));
   else await installDraftProFreeFixtures(page);
-  await page.addInitScript(({ teamCount, key }) => {
-    const session = localStorage.getItem("sb-127-auth-token");
-    if (session) localStorage.setItem("sb-fyhftlxokyjtpndbkfse-auth-token", session);
-    sessionStorage.setItem(key, JSON.stringify({ v: 2, configured: true, currentPick: 1, draftedPlayers: [], customTeamNames: { "Team 12": "The Incredibly Long Hockey Team Name That Still Needs To Fit" }, draftSettings: {
-      teamCount, draftOrder: Array.from({ length: teamCount }, (_, i) => `Team ${i + 1}`), draftOrderMode: "snake",
+  await page.addInitScript(({ teams, key, name }) => {
+    if (sessionStorage.getItem("god-view-fixture")) return;
+    sessionStorage.setItem("god-view-fixture", "true");
+    sessionStorage.setItem(key, JSON.stringify({ v: 2, configured: true, currentPick: 1, draftedPlayers: [], customTeamNames: { "Team 12": name }, draftSettings: {
+      teamCount: teams, draftOrder: Array.from({ length: teams }, (_, i) => `Team ${i + 1}`), draftOrderMode: "snake",
       rosterConfig: { C: 2, LW: 2, RW: 2, D: 4, G: 2, utility: 1, bench: 4 },
     } }));
-  }, { teamCount: count, key: paid ? SIGNED_IN_SNAPSHOT_KEY : "draft.snapshot.v2" });
-  page.on("dialog", dialog => dialog.accept());
+  }, { teams, key: paid ? SIGNED_IN_SNAPSHOT_KEY : "draft.snapshot.v2", name: LONG_NAME });
+  page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/draft-dashboard");
-  await page.getByRole("button", { name: /God View · Pro/ }).click();
-  return () => { enabled = false; };
+  await expect(page.locator("#mobile-draft-panel-players tbody tr").first()).toBeVisible({ timeout: 60_000 });
+  await siteFontsReady(page);
+  const strip = page.getByRole("region", { name: "Draft Order", exact: true });
+  await strip.getByRole("button", { name: "Expand All teams · God View Pro" }).click();
+  const track = strip.getByRole("region", { name: "All draft picks" });
+  return { strip, track, cards: track.getByRole("button", { name: /^View .* roster, pick \d+/ }), endAccess: () => { enabled = false; } };
 }
+const picks = (page: Page, key = SIGNED_IN_SNAPSHOT_KEY) =>
+  page.evaluate((name) => JSON.parse(sessionStorage.getItem(name) || "{}").draftedPlayers?.length, key);
+const draftFirst = (page: Page) =>
+  page.locator("#mobile-draft-panel-players tbody tr").first().getByRole("button", { name: "Draft", exact: true }).click();
 
-test("God View lays out 12 picks, preserves suggestions and selects a roster", async ({ page }) => {
-  await page.setViewportSize({ width: 2000, height: 1100 });
-  await setup(page, 12);
-  const region = page.getByRole("region", { name: "God View", exact: true });
-  const cards = region.getByRole("button", { name: /^View .* roster, pick/ });
-  await expect.poll(() => page.evaluate(() => {
-    const dashboard = document.querySelector('main[data-god-view-open]')!;
-    return dashboard.scrollHeight - dashboard.clientHeight;
-  })).toBeLessThanOrEqual(1);
-
-  await expect(cards).toHaveCount(12);
-  for (const [width, expectedRows] of [[1920, 1], [1919, 2], [1024, 2]]) {
-    await page.setViewportSize({ width, height: 1100 });
-    await expect.poll(async () => new Set((await cards.all()).length ? await cards.evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().top))) : []).size).toBe(expectedRows);
-    const view = region.getByLabel("Upcoming pick cards", { exact: true });
-    expect(await view.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-    expect(await cards.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth))).toBe(true);
-    expect((await page.locator("#mobile-draft-panel-suggested").boundingBox())!.height).toBeGreaterThanOrEqual(210);
-  }
+test("every pick of a snake draft is in one strip, in order, and a card opens that team's roster", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const { strip, track, cards } = await setup(page, 12);
+  await expect(cards).toHaveCount(12 * ROUNDS);
+  const order = await cards.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")!.match(/^View (.+) roster, pick (\d+)/)!.slice(1)));
+  const team = (pick: number) => { const round = Math.floor((pick - 1) / 12), slot = (pick - 1) % 12; return round % 2 ? 12 - slot : slot + 1; };
+  expect(order).toEqual(Array.from({ length: 12 * ROUNDS }, (_, i) => [team(i + 1) === 12 ? LONG_NAME : `Team ${team(i + 1)}`, String(i + 1)]));
+  await expect(track.locator('[aria-label^="Round "]')).toHaveCount(ROUNDS);
+  await expect(cards.first()).toHaveAccessibleName("View Team 1 roster, pick 1, on the clock");
+  await expect(track.locator('[data-on-clock="true"]')).toHaveCount(1);
+  // One row of cards, each tall and wide enough for its own text; only a name may end in dots, and it keeps its full title.
+  const layout = await cards.evaluateAll((nodes) => ({
+    rows: new Set(nodes.map((node) => Math.round(node.getBoundingClientRect().top))).size,
+    spills: nodes.filter((node) => node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1).length,
+  }));
+  expect(layout).toEqual({ rows: 1, spills: 0 });
+  await expect(cards.nth(11).getByTitle(LONG_NAME)).toBeVisible();
   await cards.nth(1).click();
+  await expect(cards.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(cards.nth(0)).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("#mobile-draft-panel-roster select").first()).toHaveValue("Team 2");
-  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001") || "{}").draftedPlayers.length)).toBe(0);
-  const graph = region.getByRole("button", { name: "Expand draft graph" });
+  expect(await picks(page)).toBe(0);
+  const graph = strip.getByRole("button", { name: "Expand Draft Graph" });
   await graph.click();
-  await expect(page.getByRole("dialog", { name: /draft graph/i })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Draft Graph" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(graph).toBeFocused();
-  await page.setViewportSize({ width: 1920, height: 1100 });
-  await expect(page.locator("#mobile-draft-panel-players tbody tr").first()).toBeVisible();
-  await page.screenshot({ path: "/tmp/god-view-desktop.png", fullPage: true });
-  await region.getByRole("button", { name: /God View · Pro/ }).click();
-  await page.setViewportSize({ width: 1280, height: 800 });
-  const suggested = page.locator("#mobile-draft-panel-suggested");
-  await expect(suggested.locator('[class*="header"] [class*="tagsRow"]').first()).toBeVisible();
-  await expect(suggested.locator('[class*="reason"]')).toHaveCount(0);
-  const firstCard = suggested.getByRole("listitem").first();
-  expect(await firstCard.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
-  await expect(firstCard.getByRole("button", { name: /^Draft / })).toBeInViewport();
-  await suggested.getByRole("button", { name: "Advanced", exact: true }).click();
-  await expect(suggested.getByLabel("DUST lineup mode")).toBeVisible();
-  await suggested.getByRole("button", { name: "Advanced", exact: true }).click();
-  await page.screenshot({ path: "/tmp/compact-suggested.png", fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath("strip-open.png") });
+  await strip.getByRole("button", { name: "Collapse All teams · God View Pro" }).click();
+  await expect(track).toBeHidden();
+  await expect(page.locator("#mobile-draft-panel-suggested")).toBeVisible();
 });
 
-test("13 picks paginate and mobile remains scrollable", async ({ page }) => {
+test("the strip follows the draft, and Current pick brings the reader back", async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 1000 });
-  await setup(page, 13);
-  const region = page.getByRole("region", { name: "God View", exact: true });
-  await expect(region.getByText("1–12 of 13 picks")).toBeVisible();
-  await region.getByRole("button", { name: "Next", exact: true }).click();
-  await expect(region.getByText("13–13 of 13 picks")).toBeVisible();
-  await region.getByRole("button", { name: "Previous", exact: true }).click();
+  const { strip, track, cards } = await setup(page, 13);
+  const fromLeft = (index: number) => cards.nth(index).evaluate((card) => Math.round(card.getBoundingClientRect().left - card.parentElement!.getBoundingClientRect().left));
+  await track.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
+  await expect(cards.last()).toBeInViewport();
+  await expect(cards.first()).not.toBeInViewport();
+  await strip.getByRole("button", { name: "Current pick", exact: true }).click();
+  await expect.poll(async () => Math.abs(await fromLeft(0) - 8)).toBeLessThanOrEqual(1);
+  await expect(cards.first()).toBeInViewport();
+  await track.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
+  await draftFirst(page);
+  await expect(cards.nth(1)).toHaveAccessibleName("View Team 2 roster, pick 2, on the clock");
+  await expect.poll(async () => Math.abs(await fromLeft(1) - 8)).toBeLessThanOrEqual(1);
+  await expect(cards.first()).toContainText("Fixture");
+  await expect(cards.first()).toHaveAttribute("data-status", "completed");
+  expect(await picks(page)).toBe(1);
+});
+
+test("on a phone the strip moves by touch and by keyboard, and the page doesn't", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(region.getByText("13 upcoming picks · swipe or use arrow keys to scroll")).toBeVisible();
-  const view = region.getByLabel("Upcoming pick cards", { exact: true });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { track, cards } = await setup(page, 13);
+  const left = () => track.evaluate((element) => element.scrollLeft);
+  const start = await left();
+  await expect(cards.first()).toBeInViewport();
   const touch = await page.context().newCDPSession(page);
   await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true });
-  const box = (await view.boundingBox())!;
+  const box = (await track.boundingBox())!;
   await touch.send("Input.synthesizeScrollGesture", { x: box.x + box.width / 2, y: box.y + 40, xDistance: -150, yDistance: 0, gestureSourceType: "touch" });
-  await expect.poll(() => view.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+  await expect.poll(left).toBeGreaterThan(start + 50);
   await touch.detach();
-  await view.focus();
+  const swiped = await left();
+  await track.focus();
   await page.keyboard.press("ArrowRight");
-  await expect.poll(() => view.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
-  await region.getByRole("button", { name: /^View Team 2 roster/ }).click();
-  await expect(page.locator("#mobile-draft-panel-roster")).toBeVisible();
+  await expect.poll(left).toBeGreaterThan(swiped);
+  await expect(track).toBeFocused();
+  expect(await page.evaluate(() => [window.scrollX, document.documentElement.scrollWidth <= innerWidth])).toEqual([0, true]);
+  await cards.nth(1).click();
   await expect(page.locator("#mobile-draft-panel-roster select").first()).toHaveValue("Team 2");
-  await page.screenshot({ path: "/tmp/god-view-mobile.png", fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath("strip-phone.png"), fullPage: true });
 });
 
-test("free open preference stays locked across reload and drafting remains usable", async ({ page }) => {
-  await setup(page, 2, false);
-  const region = page.getByRole("region", { name: "God View", exact: true });
-  await expect(region.getByRole("link", { name: "View existing Draft Pro access" })).toHaveAttribute("href", "/account?section=draft-pro");
-  await expect(region.getByRole("button", { name: /^View .* roster, pick/ })).toHaveCount(0);
+test("without Draft Pro the strip says so, stays that way after a reload, and drafting still works", async ({ page }) => {
+  const { strip, cards } = await setup(page, 2, false);
+  const locked = strip.getByText("God View is available to existing Draft Pro accounts. New purchases are closed.");
+  await expect(locked).toBeVisible();
+  await expect(locked.getByRole("link", { name: "View existing Draft Pro access" })).toHaveAttribute("href", "/account?section=draft-pro");
+  await expect(cards).toHaveCount(0);
+  await expect(strip.getByRole("button", { name: "Current pick", exact: true })).toHaveCount(0);
   await page.reload();
-  await expect(region.getByRole("button", { name: /God View · Pro/ })).toHaveAttribute("aria-expanded", "true");
-  await page.locator("#mobile-draft-panel-players tbody tr").first().getByRole("button", { name: "Draft", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2") || "{}").draftedPlayers.length)).toBe(1);
+  await expect(strip.getByRole("button", { name: "Collapse All teams · God View Pro" })).toHaveAttribute("aria-expanded", "true");
+  await expect(locked).toBeVisible();
+  await draftFirst(page);
+  await expect.poll(() => picks(page, "draft.snapshot.v2")).toBe(1);
 });
 
-
-test("queue returns to the clock after a pick and entitlement loss removes cards", async ({ page }) => {
-  await page.setViewportSize({ width: 1500, height: 1000 });
-  const expire = await setup(page, 13);
-  const region = page.getByRole("region", { name: "God View", exact: true });
-  await region.getByRole("button", { name: "Next", exact: true }).click();
-  await expect(region.getByText("13–13 of 13 picks")).toBeVisible();
-  await page.locator("#mobile-draft-panel-players tbody tr").first().getByRole("button", { name: "Draft", exact: true }).click();
-  await expect(region.getByText("1–12 of 13 picks")).toBeVisible();
-  await expect(region.getByRole("button", { name: /^View Team 2 roster, pick 2, on the clock/ })).toBeVisible();
-  expect(await region.getByLabel("Upcoming pick cards", { exact: true }).evaluate(el => el.scrollLeft)).toBe(0);
-  expire();
+test("when Draft Pro access ends the cards go, and the draft stays", async ({ page }) => {
+  const { strip, cards, endAccess } = await setup(page, 13);
+  await expect(cards).toHaveCount(13 * ROUNDS);
+  await draftFirst(page);
+  await expect.poll(() => picks(page)).toBe(1);
+  endAccess();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(region.getByRole("link", { name: "View existing Draft Pro access" })).toBeVisible();
-  await expect(region.getByRole("button", { name: /^View .* roster, pick/ })).toHaveCount(0);
-  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("draft.snapshot.v2:user:00000000-0000-4000-8000-000000000001") || "{}").draftedPlayers.length)).toBe(1);
+  await expect(strip.getByText(/^God View is available to existing Draft Pro accounts/)).toBeVisible();
+  await expect(cards).toHaveCount(0);
+  expect(await picks(page)).toBe(1);
 });
 
-test("200 percent zoom reflows cards and supports reduced-motion keyboard scrolling", async ({ page }) => {
+test("at 200 percent zoom the strip still scrolls by keyboard and its cards still fit", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await setup(page, 12);
-  // CSS page zoom exercises layout at 200%, including container breakpoints.
+  const { track, cards } = await setup(page, 12);
   await page.evaluate(() => { document.body.style.zoom = "2"; });
-  const region = page.getByRole("region", { name: "God View", exact: true });
-  await expect(region.getByText("12 upcoming picks · swipe or use arrow keys to scroll")).toBeVisible();
-  const view = region.getByLabel("Upcoming pick cards", { exact: true });
-  await view.focus();
+  await page.waitForTimeout(300); // The strip returns to the current pick after the resize.
+  const start = await track.evaluate((element) => element.scrollLeft);
+  await track.focus();
   await page.keyboard.press("ArrowRight");
-  await expect.poll(() => view.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
-  await expect(view).toBeFocused();
-  await page.screenshot({ path: "/tmp/god-view-zoom.png", fullPage: true });
+  await expect.poll(() => track.evaluate((element) => element.scrollLeft)).toBeGreaterThan(start);
+  await expect(track).toBeFocused();
+  expect(await cards.evaluateAll((nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).length)).toBe(0);
+  await page.screenshot({ path: testInfo.outputPath("strip-zoom.png"), fullPage: true });
 });
