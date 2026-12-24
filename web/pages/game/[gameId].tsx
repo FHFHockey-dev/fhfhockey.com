@@ -10,6 +10,7 @@ import Image from "next/image";
 import styles from "./GamePage.module.scss";
 import Link from "next/link";
 import GamePreview from "components/GamePreview/GamePreview";
+import { listOf, starText, textOf } from "components/GamePage/finishedGame";
 
 function deriveSeasonIdFromGameDate(gameDateLike) {
   const parsedDate = gameDateLike ? new Date(gameDateLike) : new Date();
@@ -156,15 +157,14 @@ function GamePage({ gameId }: { gameId?: string }) {
     }
   }
 
+  const finishedTeamName = (team) => textOf(team.commonName) ?? team.abbrev;
   const homeTeamRecord = gameLandingDetails?.homeTeam?.record;
   const awayTeamRecord = gameLandingDetails?.awayTeam?.record;
   const summary = gameLandingDetails?.summary;
-  const teamGameStats = summary?.teamGameStats ?? [];
-  const threeStars = summary?.threeStars ?? [];
-  const homeScratches =
-    summary?.gameInfo?.homeTeam?.scratches ?? [];
-  const awayScratches =
-    summary?.gameInfo?.awayTeam?.scratches ?? [];
+  const teamGameStats = listOf(summary?.teamGameStats);
+  const threeStars = listOf(summary?.threeStars);
+  const homeScratches = listOf(summary?.gameInfo?.homeTeam?.scratches);
+  const awayScratches = listOf(summary?.gameInfo?.awayTeam?.scratches);
   const findTeamStat = (category) =>
     teamGameStats.find((stat) => stat.category === category);
   const hitsStat = findTeamStat("hits");
@@ -286,7 +286,7 @@ function GamePage({ gameId }: { gameId?: string }) {
 
   const venueName =
     gameLandingDetails?.gameSchedule?.venue?.default ||
-    summary?.gameInfo?.venue?.name ||
+    textOf(summary?.gameInfo?.venue?.name) ||
     summary?.gameInfo?.venue?.default ||
     gameDetails?.venue?.default ||
     null;
@@ -415,7 +415,7 @@ function GamePage({ gameId }: { gameId?: string }) {
             homeTeamName,
             homeAbbrev,
             homeTeamRecord,
-            homeTeam?.logo
+            textOf(homeTeam?.logo)
           )}
           <div
             className={`${styles["gameHero__score"]} ${
@@ -459,7 +459,7 @@ function GamePage({ gameId }: { gameId?: string }) {
             awayTeamName,
             awayAbbrev,
             awayTeamRecord,
-            awayTeam?.logo
+            textOf(awayTeam?.logo)
           )}
         </div>
       </section>
@@ -759,25 +759,29 @@ function GamePage({ gameId }: { gameId?: string }) {
                         <thead className={styles["gameOverHeader"]}>
                           <tr>
                             <th className={styles["GOTLHcell"]}>
-                              <Image
-                                className={styles["GOteamLogoHome"]}
-                                src={gameDetails.homeTeam.logo}
-                                alt={`${gameDetails.homeTeam.commonName.default} logo`}
-                                width={75}
-                                height={75}
-                              />
+                              {textOf(gameDetails.homeTeam.logo) ? (
+                                <Image
+                                  className={styles["GOteamLogoHome"]}
+                                  src={textOf(gameDetails.homeTeam.logo)}
+                                  alt={`${finishedTeamName(gameDetails.homeTeam)} logo`}
+                                  width={75}
+                                  height={75}
+                                />
+                              ) : null}
                             </th>
                             <th className={styles["GOgameDetailsCell"]}>
                               Game Details
                             </th>
                             <th className={styles["GOTLAcell"]}>
-                              <Image
-                                className={styles["GOteamLogoAway"]}
-                                src={gameDetails.awayTeam.logo}
-                                alt={`${gameDetails.awayTeam.commonName.default} logo`}
-                                width={75}
-                                height={75}
-                              />
+                              {textOf(gameDetails.awayTeam.logo) ? (
+                                <Image
+                                  className={styles["GOteamLogoAway"]}
+                                  src={textOf(gameDetails.awayTeam.logo)}
+                                  alt={`${finishedTeamName(gameDetails.awayTeam)} logo`}
+                                  width={75}
+                                  height={75}
+                                />
+                              ) : null}
                             </th>
                           </tr>
                         </thead>
@@ -837,23 +841,28 @@ function GamePage({ gameId }: { gameId?: string }) {
                     <div className={styles["threeStarsHeader"]}>
                       <span>Three Stars of the Game</span>
                     </div>
-                    {threeStars.map((star, index) => (
-                      <div className={styles["starRow"]} key={index}>
-                        <Image
-                          src={star.headshot}
-                          alt={`${star.name}\'s headshot`}
-                          width={75}
-                          height={75}
-                        />
-                        <div className={styles["starStats"]}>
-                          <span>{`${star.goals}G, ${star.assists}A, ${star.points}P`}</span>
-                          <span>{`${star.sweaterNo} | ${star.position}`}</span>
+                    {threeStars.map((star, index) => {
+                      const { name, line, role } = starText(star), headshot = textOf(star.headshot);
+                      return (
+                        <div className={styles["starRow"]} key={index}>
+                          {headshot ? (
+                            <Image
+                              src={headshot}
+                              alt={name ? `${name}\'s headshot` : ""}
+                              width={75}
+                              height={75}
+                            />
+                          ) : null}
+                          <div className={styles["starStats"]}>
+                            {line ? <span>{line}</span> : null}
+                            <span>{role}</span>
+                          </div>
+                          {name ? (
+                            <span className={styles["starName"]}>{name}</span>
+                          ) : null}{" "}
                         </div>
-                        <span className={styles["starName"]}>
-                          {star.name}
-                        </span>{" "}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -865,7 +874,7 @@ function GamePage({ gameId }: { gameId?: string }) {
                   <div className={styles["GOscratchDetails"]}>
                     <div className={styles["GOhomeScratches"]}>
                       <div className={styles["GOscratchHomeHeader"]}>
-                        <span>{gameDetails.homeTeam.commonName.default}</span>
+                        <span>{finishedTeamName(gameDetails.homeTeam)}</span>
                       </div>
                       {homeScratches.map((player) => (
                         <span
@@ -873,7 +882,7 @@ function GamePage({ gameId }: { gameId?: string }) {
                           key={player.id}
                         >
                           -{" "}
-                          {`${player.firstName.default} ${player.lastName.default}`}
+                          {[textOf(player.firstName), textOf(player.lastName)].filter(Boolean).join(" ")}
                           <br />
                         </span>
                       ))}
@@ -881,7 +890,7 @@ function GamePage({ gameId }: { gameId?: string }) {
 
                     <div className={styles["GOawayScratches"]}>
                       <div className={styles["GOscratchAwayHeader"]}>
-                        <span>{gameDetails.awayTeam.commonName.default}</span>
+                        <span>{finishedTeamName(gameDetails.awayTeam)}</span>
                       </div>
                       {awayScratches.map((player) => (
                         <span
@@ -889,7 +898,7 @@ function GamePage({ gameId }: { gameId?: string }) {
                           key={player.id}
                         >
                           -{" "}
-                          {`${player.firstName.default} ${player.lastName.default}`}
+                          {[textOf(player.firstName), textOf(player.lastName)].filter(Boolean).join(" ")}
                           <br />
                         </span>
                       ))}
