@@ -265,7 +265,7 @@
 
 .field:focus-visible {
   border-color: v.$primary-color;
-  box-shadow: 0 0 0 3px rgba(v.$primary-color, 0.2);
+  box-shadow: v.$focus-ring;
 }
 
 .field::placeholder {

@@ -135,6 +135,9 @@
       0 0 0 1px rgba(v.$primary-color, 0.5),
       0 0 28px -4px v.$primary-color;
   }
+  &:focus-visible {
+    box-shadow: v.$focus-ring;
+  }
 }
 
 .grid3 {

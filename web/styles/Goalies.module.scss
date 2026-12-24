@@ -283,7 +283,7 @@
   &:focus-visible {
     outline: none;
     border-color: v.$primary-color;
-    box-shadow: 0 0 0 3px rgba(v.$primary-color, 0.2);
+    box-shadow: v.$focus-ring;
   }
 }
 
@@ -360,6 +360,9 @@
     outline: none;
     border-color: v.$primary-color;
     box-shadow: 0 0 0 3px rgba(v.$primary-color, 0.15);
+  }
+  &:focus-visible {
+    box-shadow: v.$focus-ring;
   }
 }
 
@@ -448,7 +451,7 @@
     &:focus-visible + label::before {
       outline: none;
       border-color: v.$primary-color;
-      box-shadow: 0 0 0 3px rgba(v.$primary-color, 0.2);
+      box-shadow: v.$focus-ring;
     }
 
     & + label {

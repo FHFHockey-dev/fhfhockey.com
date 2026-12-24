@@ -128,13 +128,13 @@
 .teamListItem:focus-visible,
 .filterButton:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px rgba(v.$primary-color, 0.55);
+  box-shadow: v.$focus-ring;
 }
 
 .mobileTabButton:focus-visible,
 .mobileSectionToggle:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px rgba(v.$primary-color, 0.55);
+  box-shadow: v.$focus-ring;
 }
 
 .teamListItem {

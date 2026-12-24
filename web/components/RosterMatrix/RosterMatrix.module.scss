@@ -150,6 +150,10 @@
       outline: 2px solid rgba(v.$secondary-color, 0.5);
       outline-offset: 2px;
     }
+    &:focus-visible {
+      outline: 2px solid v.$primary-color;
+      outline-offset: 2px;
+    }
   }
 }
 

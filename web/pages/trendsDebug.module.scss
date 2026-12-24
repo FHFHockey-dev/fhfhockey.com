@@ -607,6 +607,9 @@
       0 0 0 2px rgba(v.$primary-color, 0.12);
     transform: translateY(-1px);
   }
+  &:focus-visible {
+    box-shadow: v.$focus-ring;
+  }
 
   &:disabled {
     cursor: not-allowed;
@@ -704,6 +707,9 @@
     box-shadow:
       0 12px 28px rgba(0, 0, 0, 0.28),
       0 0 0 2px rgba(v.$primary-color, 0.12);
+  }
+  &:focus-visible {
+    box-shadow: v.$focus-ring;
   }
 }
 

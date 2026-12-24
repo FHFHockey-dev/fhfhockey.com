@@ -259,6 +259,9 @@
     border-color: v.$primary-color;
     box-shadow: 0 0 0 2px rgba(v.$primary-color, 0.2);
   }
+  &:focus-visible {
+    box-shadow: v.$focus-ring;
+  }
 
   option {
     background-color: v.$background-dark;
@@ -309,6 +312,9 @@
     outline: none;
     border-color: v.$primary-color;
     box-shadow: 0 0 0 2px rgba(v.$primary-color, 0.2);
+  }
+  &:focus-visible {
+    box-shadow: v.$focus-ring;
   }
 
   // Remove spinner arrows
@@ -823,6 +829,9 @@
     box-shadow:
       0 0 0 3px rgba(v.$secondary-color, 0.25),
       0 2px 6px rgba(0, 0, 0, 0.5);
+  }
+  &:focus-visible::-webkit-slider-thumb {
+    box-shadow: v.$focus-ring;
   }
 
   // Firefox track and progress

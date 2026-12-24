@@ -242,6 +242,9 @@
       border-color: v.$primary-color;
       box-shadow: 0 0 0 2px rgba(v.$primary-color, 0.2);
     }
+    &:focus-visible {
+      box-shadow: v.$focus-ring;
+    }
   }
 }
 
@@ -263,6 +266,9 @@
   &:focus-within {
     border-color: v.$primary-color;
     box-shadow: 0 0 0 2px rgba(v.$primary-color, 0.2);
+  }
+  &:has(input:focus-visible) {
+    box-shadow: v.$focus-ring;
   }
 
   input {
@@ -1268,7 +1274,7 @@
 
   // Keyboard stop for reading games with the arrow keys.
   &:focus-visible {
-    outline: 2px solid rgba(v.$primary-color, 0.5);
+    outline: 2px solid v.$primary-color;
     outline-offset: 2px;
   }
 
@@ -1457,7 +1463,7 @@
 .chartWrapper {
   // Keyboard stop for reading games with the arrow keys.
   &:focus-visible {
-    outline: 2px solid rgba(v.$primary-color, 0.5);
+    outline: 2px solid v.$primary-color;
     outline-offset: 2px;
   }
 

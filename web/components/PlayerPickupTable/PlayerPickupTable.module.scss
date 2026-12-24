@@ -503,8 +503,14 @@ $selected-border-width: 2px; // The width of the indicator
   &:focus::-webkit-slider-thumb {
     box-shadow: 0 0 0 3px rgba(v.$primary-color, 0.5);
   }
+  &:focus-visible::-webkit-slider-thumb {
+    box-shadow: v.$focus-ring;
+  }
   &:focus::-moz-range-thumb {
     box-shadow: 0 0 0 3px rgba(v.$primary-color, 0.5);
+  }
+  &:focus-visible::-moz-range-thumb {
+    box-shadow: v.$focus-ring;
   }
 }
 
@@ -535,6 +541,9 @@ $selected-border-width: 2px; // The width of the indicator
     outline: none;
     border-color: v.$primary-color;
     box-shadow: 0 0 0 2px rgba(v.$primary-color, 0.3);
+  }
+  &:focus-visible {
+    box-shadow: v.$focus-ring;
   }
 }
 
@@ -581,6 +590,9 @@ $selected-border-width: 2px; // The width of the indicator
     &:focus {
       outline: none;
       box-shadow: 0 0 0 2px rgba(v.$primary-color, 0.3);
+    }
+    &:focus-visible {
+      box-shadow: v.$focus-ring;
     }
   }
 }
@@ -1001,6 +1013,9 @@ $selected-border-width: 2px; // The width of the indicator
     &:focus {
       outline: none;
       box-shadow: 0 0 0 2px rgba(v.$primary-color, 0.3);
+    }
+    &:focus-visible {
+      box-shadow: v.$focus-ring;
     }
   }
 }

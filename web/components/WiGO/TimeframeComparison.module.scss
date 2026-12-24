@@ -96,6 +96,9 @@ $arrow-color: v.$text-color-secondary; // Use theme variable for arrow color
     border-color: v.$primary-color;
     box-shadow: 0 0 0 2px rgba(v.$primary-color, 0.3);
   }
+  &:focus-visible {
+    box-shadow: v.$focus-ring;
+  }
 
   option {
     background-color: v.$background-light;

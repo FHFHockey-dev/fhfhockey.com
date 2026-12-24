@@ -742,6 +742,9 @@ $perf-elite: #5598e7;
       border-color: v.$primary-color;
       box-shadow: 0 0 0 2px rgba(v.$primary-color, 0.2);
     }
+    &:focus-visible {
+      box-shadow: v.$focus-ring;
+    }
   }
 }
 
@@ -1987,6 +1990,9 @@ $perf-elite: #5598e7;
             outline: none;
             border-color: v.$primary-color;
             box-shadow: 0 0 0 2px rgba(v.$primary-color, 0.2);
+          }
+          &:focus-visible {
+            box-shadow: v.$focus-ring;
           }
 
           &:hover {
