@@ -362,14 +362,6 @@
   line-height: 1;
   color: v.$text-button;
   text-shadow: 0 12px 30px rgba(0, 0, 0, 0.6);
-
-  &--home {
-    color: color-mix(in srgb, var(--home-primary-color, #{v.$primary-color}) 70%, v.$text-button 30%);
-  }
-
-  &--away {
-    color: color-mix(in srgb, var(--away-primary-color, #{v.$secondary-color}) 70%, v.$text-button 30%);
-  }
 }
 
 .scoreDivider {

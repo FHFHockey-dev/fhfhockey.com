@@ -4,6 +4,7 @@ import type { GetServerSideProps } from "next";
 import { useRouter } from "next/router";
 import { useEffect, useState, useMemo } from "react";
 import Fetch from "lib/cors-fetch";
+import { gameStartText } from "components/GamePage/gameStart";
 import { teamsInfo } from "lib/teamsInfo";
 import PoissonDistributionChart from "components/PoissonDistributionChart";
 import Image from "next/image";
@@ -264,25 +265,7 @@ function GamePage({ gameId }: { gameId?: string }) {
           ? "Scheduled"
           : normalizedState || "Game");
 
-  const startTimeUTC =
-    gameLandingDetails?.gameSchedule?.startTimeUTC ||
-    gameLandingDetails?.gameDate ||
-    gameDetails?.gameDate ||
-    null;
-
-  const formattedStart = useMemo(() => {
-    if (!startTimeUTC) return null;
-    const date = new Date(startTimeUTC);
-    if (Number.isNaN(date.getTime())) return null;
-    try {
-      return new Intl.DateTimeFormat(undefined, {
-        dateStyle: "full",
-        timeStyle: "short"
-      }).format(date);
-    } catch (error) {
-      return date.toLocaleString();
-    }
-  }, [startTimeUTC]);
+  const formattedStart = gameStartText(gameLandingDetails, gameDetails);
 
   const venueName =
     gameLandingDetails?.gameSchedule?.venue?.default ||
@@ -425,15 +408,11 @@ function GamePage({ gameId }: { gameId?: string }) {
             <div className={styles["gameHero__scoreGlyph"]}>
               {showScores ? (
                 <>
-                  <span
-                    className={`${styles["scoreValue"]} ${styles["scoreValue--home"]}`}
-                  >
+                  <span className={styles["scoreValue"]}>
                     {homeScoreDisplay}
                   </span>
                   <span className={styles["scoreDivider"]}>:</span>
-                  <span
-                    className={`${styles["scoreValue"]} ${styles["scoreValue--away"]}`}
-                  >
+                  <span className={styles["scoreValue"]}>
                     {awayScoreDisplay}
                   </span>
                 </>
@@ -854,8 +833,8 @@ function GamePage({ gameId }: { gameId?: string }) {
                             />
                           ) : null}
                           <div className={styles["starStats"]}>
-                            {line ? <span>{line}</span> : null}
-                            <span>{role}</span>
+                            {line ? <div>{line}</div> : null}
+                            <div>{role}</div>
                           </div>
                           {name ? (
                             <span className={styles["starName"]}>{name}</span>
