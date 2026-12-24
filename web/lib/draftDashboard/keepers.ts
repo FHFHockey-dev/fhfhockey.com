@@ -58,6 +58,12 @@ const integer = (value: unknown) => {
   return Number.isInteger(parsed) ? parsed : null;
 };
 
+/** The one reading of a keeper's cost: missing means "pick", null means it isn't a cost we know. */
+const keeperCost = (value: unknown) => {
+  const cost = String(value ?? "pick").trim().toLowerCase();
+  return cost === "none" || cost === "pick" ? cost : null;
+};
+
 export function keeperPickNumber(
   round: number,
   pickInRound: number,
@@ -97,8 +103,7 @@ export function validateKeeperCandidate(
 ): KeeperValidationResult {
   const playerId = String(candidate.playerId ?? "").trim();
   const teamId = String(candidate.teamId ?? "").trim();
-  const rawCost = String(candidate.cost ?? "pick").trim().toLowerCase();
-  const cost = rawCost === "none" ? "none" : rawCost === "pick" ? "pick" : null;
+  const cost = keeperCost(candidate.cost);
   const teamIds = new Set(Array.from(context.teamIds, String));
   const playerIds = new Set(Array.from(context.playerIds, String));
   const errors: string[] = [];
@@ -260,18 +265,26 @@ export function migrateKeeperEntries(value: unknown, teamCount: number) {
   return migrated;
 }
 
-export function parseKeeperImport(input: string):
+type KeeperImport =
   | { ok: true; candidates: KeeperCandidate[] }
-  | { ok: false; errors: string[] } {
+  | { ok: false; errors: string[] };
+
+/** The page's first-pick lock compares the cost with "none", so every known cost leaves here in that form. */
+const importedRows = (rows: KeeperCandidate[]): KeeperImport =>
+  rows.length
+    ? { ok: true, candidates: rows.map((row) => ({ ...row, cost: keeperCost(row.cost) ?? row.cost })) }
+    : { ok: false, errors: ["Paste at least one keeper row."] };
+
+export function parseKeeperImport(input: string): KeeperImport {
   const trimmed = input.trim();
-  if (!trimmed) return { ok: false, errors: ["Paste at least one keeper row."] };
+  if (!trimmed) return importedRows([]);
   try {
     const parsed = JSON.parse(trimmed);
     const rows = Array.isArray(parsed) ? parsed : [parsed];
     if (!rows.every((row) => row && typeof row === "object")) {
       return { ok: false, errors: ["JSON keeper input must contain objects."] };
     }
-    return { ok: true, candidates: rows as KeeperCandidate[] };
+    return importedRows(rows as KeeperCandidate[]);
   } catch {
     const lines = trimmed.split(/\r?\n/).filter((line) => line.trim());
     const cells = lines.map((line) => line.split(",").map((cell) => cell.trim()));
@@ -288,9 +301,8 @@ export function parseKeeperImport(input: string):
         errors: ["CSV requires playerId and teamId columns."]
       };
     }
-    return {
-      ok: true,
-      candidates: data.map((row) => ({
+    return importedRows(
+      data.map((row) => ({
         playerId: row[header.indexOf("playerid")],
         teamId: row[header.indexOf("teamid")],
         cost: header.includes("cost") ? row[header.indexOf("cost")] : "pick",
@@ -298,8 +310,8 @@ export function parseKeeperImport(input: string):
         pickInRound: header.includes("pickinround")
           ? row[header.indexOf("pickinround")]
           : undefined
-      }))
-    };
+      })),
+    );
   }
 }
 

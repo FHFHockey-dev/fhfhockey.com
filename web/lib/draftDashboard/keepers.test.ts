@@ -202,3 +202,103 @@ describe("keeper contract", () => {
     });
   });
 });
+
+describe("pasted keeper imports", () => {
+  const board = {
+    teamCount: 3,
+    roundCount: 3,
+    teamIds: ["Team 1", "Team 2", "Team 3"],
+    playerIds: ["1", "2", "3", "4"],
+  };
+  const candidates = (input: string) => {
+    const parsed = parseKeeperImport(input);
+    if (!parsed.ok) throw new Error(parsed.errors.join(" "));
+    return parsed.candidates;
+  };
+  // DraftDashboard.importKeepers refuses the whole batch on this check once an ordinary pick has been made.
+  const lockedAfterFirstPick = (input: string) =>
+    candidates(input).some((candidate) => candidate.cost === "none");
+  const json = (cost: unknown) => ({ playerId: "2", teamId: "Team 2", cost });
+  const pick = { playerId: "1", teamId: "Team 1", round: 2, pickInRound: 3 };
+
+  it.each(["none", "NONE", " NoNe ", ["None"]])(
+    "locks a JSON batch holding a no-pick keeper written as %j",
+    (cost) => {
+      expect(candidates(JSON.stringify(json(cost)))[0].cost).toBe("none");
+      expect(lockedAfterFirstPick(JSON.stringify([pick, json(cost)]))).toBe(true);
+    },
+  );
+
+  it.each(["none", "NONE", " NoNe "])(
+    "locks a CSV batch holding a no-pick keeper written as %j",
+    (cost) => {
+      expect(
+        lockedAfterFirstPick(
+          `playerId,teamId,cost,round,pickInRound\n1,Team 1,PICK,2,3\n2,Team 2,${cost},,`,
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("before the first pick, a mixed batch uses one board slot", () => {
+    const result = validateKeeperBatch(
+      candidates(JSON.stringify([{ ...pick, cost: " Pick " }, json("NONE")])),
+      board,
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      keepers: [
+        { playerId: "1", cost: "pick", pickNumber: 6 },
+        { playerId: "2", cost: "none" },
+      ],
+    });
+    expect(
+      materializeKeeperPicks([], result.keepers).map((entry) => entry.pickNumber),
+    ).toEqual([6]);
+  });
+
+  it.each(["", "  \n ", "[]", " [ ] ", "playerId,teamId,cost", "playerId,teamId\n\n"])(
+    "refuses a paste with no keeper rows: %j",
+    (input) => {
+      expect(parseKeeperImport(input)).toEqual({
+        ok: false,
+        errors: ["Paste at least one keeper row."],
+      });
+    },
+  );
+
+  it("still accepts an empty keeper list in saved settings", () => {
+    expect(validateKeeperBatch([], board)).toEqual({ ok: true, keepers: [], errors: [] });
+  });
+
+  it.each([
+    JSON.stringify(pick),
+    JSON.stringify({ ...pick, cost: null }),
+    "playerId,teamId,round,pickInRound\n1,Team 1,2,3",
+    "1,Team 1,2,3",
+  ])("a row without a cost still costs its pick: %s", (input) => {
+    expect(lockedAfterFirstPick(input)).toBe(false);
+    expect(validateKeeperBatch(candidates(input), board)).toMatchObject({
+      ok: true,
+      keepers: [{ playerId: "1", cost: "pick", pickNumber: 6 }],
+    });
+  });
+
+  it.each([
+    ["an unknown cost", { ...pick, playerId: "2", pickInRound: 1, cost: "free" }, {}],
+    ["an empty cost", { ...pick, playerId: "2", pickInRound: 1, cost: "" }, {}],
+    ["a repeated player", { playerId: "1", teamId: "Team 2", cost: "NONE" }, {}],
+    ["a taken pick", { ...pick, playerId: "2" }, {}],
+    ["a full team", { playerId: "2", teamId: "Team 1", cost: "None" }, { rosterCapacity: 1 }],
+  ])("rejects the whole batch and names the row for %s", (_name, row, limits) => {
+    const result = validateKeeperBatch(candidates(JSON.stringify([pick, row])), {
+      ...board,
+      ...limits,
+    });
+    expect(result).toEqual({
+      ok: false,
+      keepers: [],
+      errors: [expect.stringMatching(/^Row 2: /)],
+    });
+  });
+});
