@@ -2264,6 +2264,26 @@
     },
     {
       "order": 226,
+      "path": "supabase/migrations/20261224190000_sync_tweet_review_sources_keep_parsed.sql",
+      "sha256": "67cf72a06f54515a7b5d3fcc1f30f4d3706bd24d7d3e6e326d08c70060569cee",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "News queue sync: replaces the body of one function; its signature, its grants and all stored rows are unchanged. Never db push. Source authorization is not permission to apply; any hosted change needs its own approval. Rollback: supabase/tests/sync_tweet_review_sources_keep_parsed_rollback.sql.",
+      "stateEvidence": "Production schema_migrations version 20261224190000; applied 2026-12-24."
+    },
+    {
+      "order": 227,
+      "path": "supabase/migrations/20270102100000_forge_accountability_season.sql",
+      "sha256": "f96c25fd47a006a601488eb9f2a27b9a00fbe91a3ccb20cdb8f28ecd92560a85",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "feature",
+      "rolloutGate": "FORGE accountability season range: one index, one view and three functions, server access only. Never db push. Source authorization is not permission to apply; any hosted change needs its own approval. Rollback: the statements in the file header.",
+      "stateEvidence": "Production schema_migrations version 20270102100000; applied 2026-12-24. Server-only objects."
+    },
+    {
+      "order": 228,
       "path": "supabase/migrations/20270103000000_internal_table_grants.sql",
       "sha256": "8b2e4f20108271bbc3c11a4bee3fba474814131d54d11dab2e3b9dab3373a723",
       "sourceStatus": "source-authorized",
@@ -2271,6 +2291,16 @@
       "migrationClass": "security",
       "rolloutGate": "Server-only tables. Never db push. Source authorization is not permission to apply; any hosted change needs its own approval.",
       "stateEvidence": "Production schema_migrations version 20270103000000; applied 2026-12-22. Server-only tables."
+    },
+    {
+      "order": 229,
+      "path": "supabase/migrations/20270103020000_internal_table_grants_3.sql",
+      "sha256": "6795b9995bd21709fe6de447a0ce75370c05e7e871e97ffb825b531ac34cbdbe",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "applied",
+      "migrationClass": "security",
+      "rolloutGate": "Server-only object. Never db push. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Production schema_migrations version 20270103020000; applied 2026-12-24. Server-only object."
     }
   ],
   "sourceExtensionApproval": {
