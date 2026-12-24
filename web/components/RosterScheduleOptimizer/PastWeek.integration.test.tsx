@@ -37,6 +37,7 @@ async function open(instant = TUESDAY) {
       read: { nonce: (init?.headers as Record<string, string>)?.["X-RSO-Read-Nonce"], evaluatedAt: at } }) } as Response;
   }));
   render(<RosterScheduleOptimizer />); await settle();
+  fireEvent.click(screen.getByRole("button", { name: /^Planner setup/ })); // holds the week controls, folded on desktop (TJ #522)
 }
 const last = plan("2026-12-14", "2026-12-20", 9), now = plan("2026-12-21", "2026-12-27", 2);
 const slot = (saved: PlanningWorkspace) => localStorage.getItem(contextStorageKey(saved.context, null));

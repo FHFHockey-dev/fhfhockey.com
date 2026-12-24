@@ -6,7 +6,7 @@ import { useCanonicalSchedule, validContextDates, type CanonicalSchedule } from 
 import styles from "./TeamScheduleContext.module.scss";
 import InfoTooltip from "./InfoTooltip";
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { getLocalTeamLogoPath, fallbackTeamLogo } from "lib/images";
 import { teamsInfo } from "lib/teamsInfo";
 import { contrast } from "lib/socialShare/teamNeon";
@@ -41,21 +41,22 @@ export function teamScheduleContext(data: CanonicalSchedule | null, dates: strin
   return { teams, days, counts, reason: teams.length ? null : "No regular-season games are scheduled in this range." };
 }
 
-export default function TeamScheduleContext({ dates, seasonId, timeZone, enabled = true, expanded = false, calendar }: { calendar?: CanonicalSchedule; dates: string[]; seasonId: number; timeZone: string; enabled?: boolean; expanded?: boolean }) {
+export default function TeamScheduleContext({ dates, seasonId, timeZone, enabled = true, open: held, onFold, calendar }: { calendar?: CanonicalSchedule; dates: string[]; seasonId: number; timeZone: string; enabled?: boolean; open?: boolean; onFold?: () => void }) {
   const read = useCanonicalSchedule(dates, seasonId, timeZone, enabled && !calendar);
   const data = calendar ?? read;
   const context = teamScheduleContext(data, dates);
-  // Open on desktop, collapsed on phones; follows the viewport until the reader toggles it.
-  const [open, setOpen] = useState(expanded);
-  useEffect(() => setOpen(expanded), [expanded]);
+  // On desktop the page holds it open or folded and shows the title-bar button (TJ #522); narrower it folds itself.
+  const [ownOpen, setOpen] = useState(false), desktop = held !== undefined, open = held ?? ownOpen;
   // Nothing to act on without a verified schedule; the strip simply stays hidden.
   if (context.reason) return null;
+  const title = <>Top 5 <span className={styles.titleTeam}>team </span>schedules <span className={styles.titleDates}>{dates.length > 1 ? `${labelDate(dates[0])} – ${labelDate(dates.at(-1)!)}` : labelDate(dates[0])}</span></>;
   // Open on desktop, the title runs down a label strip on the left edge (TJ 2026-12-06) instead of taking a row of its
   // own; collapsed and on phones it is a one-line header. The toggle sits beside the info glyph.
-  return <section className={styles.context} data-open={open} aria-labelledby="rso-team-schedules-title">
-    <h2 id="rso-team-schedules-title" className={styles.contextTitle}>Top 5 <span className={styles.titleTeam}>team </span>schedules <span className={styles.titleDates}>{dates.length > 1 ? `${labelDate(dates[0])} – ${labelDate(dates.at(-1)!)}` : labelDate(dates[0])}</span></h2>
+  return <section className={styles.context} data-open={open} hidden={desktop && !open} aria-labelledby="rso-team-schedules-title">
+    <h2 id="rso-team-schedules-title" className={styles.contextTitle}>{desktop
+      ? <button type="button" className={styles.foldLabel} aria-expanded={open} aria-controls="rso-team-schedules" onClick={onFold}>{title}</button> : title}</h2>
     <div className={styles.contextToolbar}>
-      <button type="button" className={styles.contextToggle} aria-expanded={open} aria-controls="rso-team-schedules" aria-labelledby="rso-team-schedules-title" onClick={() => setOpen(value => !value)}><span aria-hidden="true" /></button>
+      {!desktop && <button type="button" className={styles.contextToggle} aria-expanded={open} aria-controls="rso-team-schedules" aria-labelledby="rso-team-schedules-title" onClick={() => setOpen(value => !value)}><span aria-hidden="true" /></button>}
       <InfoTooltip label="About team schedule scores">Teams ranked by their Game Grid schedule score for these dates. Green days are off-nights: 8 or fewer NHL games that day, so more free agents are worth starting. OFF counts them; GP counts every game, including ones already played. Games without matchup odds score as average. This shows each team&apos;s schedule, not how a player fits your roster.</InfoTooltip>
     </div>
     {open && <p className={styles.phoneKey} aria-hidden="true"><i />Off-night: 8 or fewer NHL games that day</p>}

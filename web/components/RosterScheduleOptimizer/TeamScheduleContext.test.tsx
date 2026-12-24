@@ -131,4 +131,16 @@ describe("RSO explanatory team schedule context", () => {
     expect(screen.getByLabelText("Top team schedule cards")).toHaveProperty("tabIndex", 0);
     expect(window.localStorage.getItem("fhfh:rso:workspace:v1")).toBe("retained fixture intent");
   });
+
+  it("on desktop is held by the page: hidden when folded, and its own label folds it again (TJ #522)", () => {
+    state.data = fixture(); const fold = vi.fn();
+    const props = { dates, seasonId: 20262027, timeZone: "America/New_York", onFold: fold };
+    const view = render(<TeamScheduleContext {...props} open={false} />);
+    expect(view.container.querySelector("section")).toHaveProperty("hidden", true);
+    view.rerender(<TeamScheduleContext {...props} open />);
+    expect(view.container.querySelector("section")).toHaveProperty("hidden", false);
+    const label = screen.getByRole("button", { name: /^Top 5 team schedules/ });
+    expect(label.getAttribute("aria-expanded")).toBe("true"); expect(fold).not.toHaveBeenCalled();
+    fireEvent.click(label); expect(fold).toHaveBeenCalledTimes(1);
+  });
 });

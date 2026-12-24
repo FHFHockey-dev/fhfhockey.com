@@ -1389,7 +1389,8 @@ details.alternative .candidateRow button { width: auto; }
 .plannerSetup .bandToggle:focus-visible { @include s.focus-ring(-2px); }
 .plannerSetup[hidden] { display: none; }
 .upperBand:not(:has(> :not([hidden]))) { display: none; }
-.upperBand:has(> .plannerSetup[hidden]) > :not([hidden]) { grid-column: 1 / -1; }
+.upperBand:has(> [hidden]) > :not([hidden]) { grid-column: 1 / -1; }
+.upperBand[data-long] { grid-template-columns: minmax(0, 1fr); } // two weeks of days need the whole row
 @media (min-width: 1101px) { .plannerSetup .bandChevron { display: none; } }
 .navBar .setupBarToggle { display: inline-flex; align-items: center; gap: v.$space-xs; flex-shrink: 0; min-height: 30px; padding: v.$space-xxs v.$space-sm; border: 1px solid v.$draft-border; border-radius: s.$radius-small; background: transparent; color: s.$ink; font-size: s.$text-sm; font-weight: s.$weight-bold; white-space: nowrap; cursor: pointer; }
 .navBar .setupBarToggle:hover { border-color: v.$primary-color; }

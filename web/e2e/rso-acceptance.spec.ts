@@ -330,7 +330,17 @@ async function expectTeamCards(page: Page, layout: "rows" | "cards") {
 test("UI batch 1 desktop: team schedule cards, Bench days tab and goalie cell height", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openUiBatch(page);
+  // Both rest as title-bar buttons (TJ #522); one click opens each, and neither folds the other.
+  await expect(page.getByRole("group", { name: "Top team schedule cards" })).toBeHidden();
+  await page.locator('button[aria-controls="rso-team-schedules"]:visible').click();
   await expectTeamCards(page, "rows");
+  await page.locator('button[aria-controls="rso-setup-body"]:visible').click();
+  await expectTeamCards(page, "rows");
+  // Side by side, every logo and opponent stays inside its own day.
+  expect(await page.getByRole("group", { name: "Top team schedule cards" }).locator("b[data-game]").evaluateAll(cells => cells.filter(cell => {
+    const box = cell.getBoundingClientRect(), parts = [...cell.children].map(part => part.getBoundingClientRect());
+    return parts.some(part => part.left < box.left - 0.5 || part.right > box.right + 0.5) || (parts.length > 1 && parts[0].right > parts[1].left + 0.5);
+  }).map(cell => cell.parentElement!.getAttribute("aria-label")))).toEqual([]);
   await page.getByRole("group", { name: "Top team schedule cards" }).screenshot({ path: testInfo.outputPath("ui1-team-schedules-1440.png") });
   // Active/Bench (the bench-days view) is its own tab, closed by default.
   const benchTab = page.getByRole("group", { name: "My Roster views" }).getByRole("button", { name: "Active/Bench" });
@@ -346,7 +356,7 @@ test("UI batch 1 desktop: team schedule cards, Bench days tab and goalie cell he
   await expect(page.locator('[aria-label="Roster and setup"] [class*="rosterRow"]')).toHaveCount(0);
   await page.getByRole("group", { name: "My Roster views" }).getByRole("button", { name: "Roster list" }).click();
   await expect(page.locator('[aria-label="Roster and setup"] [class*="rosterRow"]')).toHaveCount(20);
-  // Every cell shares one height (TJ 2026-12-08): goalie cells are 40 px like skaters; at 1440 the "if starts" points
+  // Every cell shares one height, 40 px or as little as 36 px where the lineup needs the room (TJ #522); at 1440 the "if starts" points
   // move to the expected points' tooltip so the name keeps the top line.
   await showScheduleView(page, "position");
   const heights = await page.evaluate(() => {
@@ -356,8 +366,8 @@ test("UI batch 1 desktop: team schedule cards, Bench days tab and goalie cell he
   });
   expect(heights.goalie.length).toBeGreaterThan(0);
   expect(heights.center.length).toBeGreaterThan(0);
-  expect(new Set(heights.goalie)).toEqual(new Set([40]));
-  expect(new Set(heights.center)).toEqual(new Set([40]));
+  expect(new Set([...heights.goalie, ...heights.center]).size).toBe(1);
+  expect(heights.center[0]).toBeGreaterThanOrEqual(36); expect(heights.center[0]).toBeLessThanOrEqual(40);
   // The goalie name keeps room beside the stacked expected / if-starts points.
   const goalieName = await page.locator('[data-position="G"] [class*="cellButton"] [class*="_name__"]').first().evaluate(node => node.getBoundingClientRect().width);
   expect(goalieName).toBeGreaterThan(20);

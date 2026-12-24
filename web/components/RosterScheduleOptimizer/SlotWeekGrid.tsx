@@ -333,9 +333,9 @@ export default function SlotWeekGrid({ dates, slots, assignments, games, players
   const foldButton = (label: string) => compact ? <button type="button" className={styles.fold} aria-expanded={benchOpen} aria-label={`${benchOpen ? "Fold" : "Show"} bench and reserves`} onClick={() => setBenchOpen(!benchOpen)}>{label}</button> : <span>{label}</span>;
   const nameList = (list: Array<{ player: PlanningPlayer }>) => list.map(item => item.player.name).join(", ");
   return (
-    <div className={styles.frame}>
+    <div className={styles.frame} data-fit={fit && !plan ? "" : undefined}>
     <div className={styles.scroller} ref={gridRef}>
-      <table className={styles.grid} data-plan={plan ? "" : undefined} data-fit={compact ? "" : undefined} data-size={compact ? slots.length + (reserve.length ? 1 : 0) <= 10 ? "small" : slots.length + (reserve.length ? 1 : 0) <= 14 ? "medium" : "large" : undefined} aria-label="Lineup by position" style={{ "--day-count": dates.length } as CSSProperties}>
+      <table className={styles.grid} data-plan={plan ? "" : undefined} data-fit={compact ? "" : undefined} data-size={compact ? slots.length + (reserve.length ? 1 : 0) <= 10 ? "small" : slots.length + (reserve.length ? 1 : 0) <= 14 ? "medium" : "large" : undefined} aria-label="Lineup by position" style={{ "--day-count": dates.length, ...(fit && !plan ? { "--fit-rows": slots.length + (reserve.length ? 1 : 0), "--fit-groups": groups.length + (reserve.length ? 1 : 0) } : {}) } as CSSProperties}>
         <thead role="rowgroup">
           {planFrom && <tr role="row" className={`${styles.row} ${styles.headRow} ${styles.sliderRow}`}>
             <td role="cell" className={styles.sliderCell}><PlanFromSlider days={dates} {...planFrom} /></td>

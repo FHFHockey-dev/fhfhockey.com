@@ -59,7 +59,7 @@ const otherTab = async (GOALS: number, { event = true, principal = null as strin
   if (event) await act(async () => { window.dispatchEvent(new StorageEvent("storage", { key: Object.keys(localStorage).find(key => key.includes(":context:") && !key.endsWith(":undo")) })); });
 };
 const notice = () => screen.queryByRole("region", { name: "Newer plan" }), tick = () => screen.getByRole("checkbox", { name: "Drop Kept Center" }) as HTMLInputElement;
-const press = async (name: string) => { fireEvent.click(screen.getByRole("button", { name })); await settle(); };
+const press = async (name: string | RegExp) => { fireEvent.click(screen.getByRole("button", { name })); await settle(); };
 const ticked = (workspace: PlanningWorkspace) => !workspace.intent.protectedPlayerIds.includes("1");
 const edit = async () => { fireEvent.click(tick()); await settle(); };
 
@@ -150,7 +150,7 @@ describe("one plan open in two tabs", () => {
     await start(); await otherTab(20); for (const name of ["Keep mine", "Load newer"]) { screen.getByRole("button", { name }).focus(); await press(name); expect(document.activeElement).toBe(screen.getByRole("button", { name: "Undo" })); await otherTab(30 + name.length); }
   });
   it("doesn't carry an old plan into the next week over a newer one", async () => {
-    await start(); vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); await otherTab(20, { event: false }); await press("Current week"); expect(notice()).not.toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 20 });
+    await start(); await press(/^Planner setup/); vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); await otherTab(20, { event: false }); await press("Current week"); expect(notice()).not.toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 20 });
     await press("Load newer"); await press("Current week"); expect(readWorkspace(localStorage, { ...plan.context, startDate: "2026-12-21", endDate: "2026-12-27" })).not.toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 20 });
   });
   it("waits for a drag to end before showing", async () => {
@@ -263,7 +263,7 @@ describe("a finished Yahoo week (TJ #497)", () => {
       return { ok: true, status: 200, json: async () => ({ success: true, snapshot: answer(reads.length), capabilities: { roster: true, availability: true, limitations: [] } }) } as Response; }));
     await settle(); await settle(); expect(reads).toHaveLength(1); expect(inStorage("owner").roster).toEqual([{ playerId: "2", position: "active" }]);
     vi.setSystemTime(new Date("2026-12-22T17:00:00Z")); await act(async () => { document.dispatchEvent(new Event("visibilitychange")); }); await settle();
-    const kept = JSON.stringify(inStorage("owner")); await press("Refresh provider"); await settle(); expect(reads).toHaveLength(2);
+    const kept = JSON.stringify(inStorage("owner")); await press(/^Planner setup/); await press("Refresh provider"); await settle(); expect(reads).toHaveLength(2);
     expect(JSON.stringify(inStorage("owner"))).toBe(kept); expect(screen.getByTitle("Goalie starts so far this week / league minimum").textContent).toMatch(/2/);
     // The provider supplies a connected league's results, so they can't be corrected by hand (TJ #508).
     const total = screen.getByLabelText("Your totals so far GOALS total") as HTMLInputElement, shown = total.value; expect(total.closest("[inert]")).not.toBeNull();

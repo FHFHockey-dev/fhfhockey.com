@@ -2054,10 +2054,10 @@ async function summaryCellBorders(page: import("@playwright/test").Page) {
 for (const count of [19, 20, 29]) test(`compact layout accounts for ${count} slots with a maximum of 20 slot rows and internal labels`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await installCompactFixture(page, count);
-  // Planner Setup opens by default above 1100 px (Superstyle 2026-12-19; TJ #264).
+  // Planner Setup and the Top 5 rest as title-bar buttons on desktop (TJ #522).
   const setupToggle = page.locator('button[aria-controls="rso-setup-body"]:visible');
-  await expect(setupToggle).toHaveAttribute("aria-expanded", "true");
-  await expect(page.locator("#rso-setup-body")).toBeVisible();
+  await expect(setupToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("#rso-setup-body")).toBeHidden();
   await expectDaySliderAligned(page);
   const table = page.getByRole("table", { name: "Individual player weekly schedule" });
   await expect(table.locator('tr[data-player-id]')).toHaveCount(count);
@@ -2195,7 +2195,6 @@ for (const count of [19, 20, 29]) test(`compact layout accounts for ${count} slo
     // The open team schedules strip takes its height from the panels (TJ 2026-12-08); collapsed, all 20 rows fit.
     const strip = page.getByRole("button", { name: /^Top 5 team schedules/ });
     if (await strip.count() && await strip.getAttribute("aria-expanded") === "true") await strip.click();
-    // Planner Setup is open by default on desktop; collapsed, all 20 rows fit at 1920×1080 (TJ #264).
     if (await setupToggle.getAttribute("aria-expanded") === "true") await setupToggle.click();
     await expect(setupToggle).toHaveAttribute("aria-expanded", "false");
     await expect(page.locator("#rso-setup-body")).toBeHidden();
