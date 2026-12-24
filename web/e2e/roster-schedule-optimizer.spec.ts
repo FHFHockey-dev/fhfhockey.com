@@ -2932,6 +2932,7 @@ test("the title bar's figures never overlap or cut a count, with unknown values 
   await expect(summary.getByText("Goalie starts", { exact: true })).toBeVisible();
   for (const width of [1120, 1280, 1370, 1440, 1680]) {
     await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(() => new Promise(drawn => requestAnimationFrame(() => requestAnimationFrame(drawn)))); // the bar rearranges itself as this width is drawn
     const cells = await summary.locator("article, button:has(> strong)").evaluateAll(all => all.map(cell => { const label = cell.querySelector("span span") ?? cell.querySelector("span")!, value = cell.querySelector("strong")!, range = document.createRange(); range.selectNodeContents(label);
       const box = range.getBoundingClientRect(); return { left: box.left, right: box.right, name: label.textContent!, cut: value.scrollWidth > value.clientWidth + 1 }; }));
     expect(cells).toHaveLength(6);
