@@ -122,7 +122,7 @@ export default function FourWeekGrid({ loading = false, teamDataArray, calendar,
             </>}</tr>
             {sorted.map((team) => <tr key={team.teamId} data-team-id={team.teamId}>
               <td className={styles.teamCell}><Link href={`/stats/team/${team.teamAbbreviation}`} aria-label={`Open ${teams[team.teamId]?.name ?? team.teamAbbreviation} Team HQ`} className={styles.teamInfo}>
-                <Image src={teams[team.teamId]?.logo ?? `/teamLogos/${team.teamAbbreviation}.png`} alt={team.teamAbbreviation} width={24} height={24} />
+                <Image src={teams[team.teamId]?.logo ?? `/teamLogos/${team.teamAbbreviation}.png`} alt={team.teamAbbreviation} width={24} height={24} style={{ height: "auto" }} />
                 <span className={styles.teamAbbr} aria-hidden="true">{team.teamAbbreviation}</span>
               </Link></td>
               {expanded && weekly ? buildFourWeekDetailCells(team, [1, 2, 3, 4]).map((week) => {
