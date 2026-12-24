@@ -537,6 +537,8 @@ const SUPPORT_FIELD = "rolling_player_metric_support_payloads.windowCountSupport
 /**
  * The season's shooting inputs. `full` holds goals, ixG and iFF when every game played is known: first from today's
  * pair, otherwise from the evidence block, which also knows the games without attempts. Anything else is not full.
+ * `gamesKnown` comes from the evidence whenever there is any: today's pair also takes games nobody can vouch for, such
+ * as an ixG of 0 that was a dash. A full pair without evidence gets no count.
  */
 function seasonShooting(row: RowRecord): {
   full: { goals: number; ixg: number; iff: number; sourceFields: string[] } | null;
@@ -546,6 +548,10 @@ function seasonShooting(row: RowRecord): {
   const goalsPair = seasonTotalRatio(row, "goals_per_60");
   const games = seasonGamesForRow(row);
   if (games == null || games <= 0) return { full: null, gamesKnown: null };
+  const evidence = seasonShootingEvidence(row);
+  const gamesKnown = evidence
+    ? { known: evidence.counted + evidence.knownZero, games: evidence.appearances }
+    : null;
   if (xsPair && goalsPair && xsPair[2] === games && goalsPair[2] === games) {
     return {
       full: {
@@ -555,17 +561,16 @@ function seasonShooting(row: RowRecord): {
           `${SUPPORT_FIELD}.currentSeason.seasonTotals.goals_per_60`,
         ],
       },
-      gamesKnown: { known: games, games },
+      gamesKnown,
     };
   }
 
-  const evidence = seasonShootingEvidence(row);
-  if (evidence?.appearances === games) {
+  if (evidence) {
     return {
-      full: evidence.unknown === 0 && evidence.iff > 0
+      full: evidence.appearances === games && evidence.unknown === 0 && evidence.iff > 0
         ? { goals: evidence.goals, ixg: evidence.ixg, iff: evidence.iff, sourceFields: [`${SUPPORT_FIELD}.shootingEvidence`] }
         : null,
-      gamesKnown: { known: evidence.counted + evidence.knownZero, games },
+      gamesKnown,
     };
   }
   return { full: null, gamesKnown: xsPair && xsPair[2] <= games ? { known: xsPair[2], games } : null };

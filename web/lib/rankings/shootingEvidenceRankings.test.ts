@@ -145,8 +145,21 @@ describe("season SAX% and xS% with stored evidence", () => {
 });
 
 describe("x of y games known", () => {
-  it("full pair, full evidence, part known, and an old row", () => {
+  it("a full pair without evidence says nothing: no one checked those games", () => {
+    expect(known()).toEqual([undefined, undefined]);
+    support(LAST).shootingEvidence = block({ counted: GAMES, knownZero: 0 });
     expect(known()).toEqual([{ known: 20, games: 20 }, { known: 20, games: 20 }]);
+  });
+
+  it.each<[string, Row, { known: number; games: number }]>([
+    ["one game unknown", { unknown: 1, knownZero: 0 }, { known: 19, games: 20 }],
+    ["a game played that the season's count misses", { appearances: 21, counted: 20, knownZero: 0, unknown: 1 }, { known: 20, games: 21 }],
+  ])("a full pair never says more than the evidence: %s", (_name, over, expected) => {
+    support(LAST).shootingEvidence = block(over);
+    expect(known()).toEqual([expected, expected]);
+  });
+
+  it("full evidence, part known, and an old row", () => {
     lastSkater(block());
     expect(known()).toEqual([{ known: 20, games: 20 }, { known: 20, games: 20 }]);
     support(LAST).shootingEvidence = block({ knownZero: 0, unknown: 1 });
@@ -163,7 +176,7 @@ describe("x of y games known", () => {
   it("evidence for other games than those played: the number from part of the games still says how many it knows", () => {
     lastSkater(block({ appearances: 21, unknown: 1 }));
     expect(values()).toEqual([13.411765, null]);
-    expect(known()).toEqual([{ known: 19, games: 20 }, { known: 19, games: 20 }]);
+    expect(known()).toEqual([{ known: 20, games: 21 }, { known: 20, games: 21 }]);
   });
 
   it("says nothing when the pair holds more games than were played", () => {
@@ -172,6 +185,7 @@ describe("x of y games known", () => {
   });
 
   it("no other metric and no last-N window carries it", () => {
+    lastSkater(block());
     for (const entry of buildSkaterWindowAggregatesFromRollingRow(rolling(LAST) as never)) {
       const labelled = entry.window === "season" && ["expected_shooting_percentage", "sax_percentage"].includes(entry.metricKey);
       expect("gamesKnown" in entry, `${entry.metricKey} ${entry.window}`).toBe(labelled);

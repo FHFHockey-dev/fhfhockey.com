@@ -617,7 +617,7 @@ const CONTEXTUAL_RANKING_METRIC_DEFINITION_INPUTS = [
       dependsOn: ["goals", "ixg", "individual_unblocked_attempts"],
       xgShotUniverse: "fenwick_unblocked",
       seasonWindowStatus:
-        "Available when every game of the season is known: attempts with goals and ixG, or a printed 0 attempts per 60. Otherwise blank.",
+        "Available when the season's stored totals cover every game played, or when the stored evidence shows every game is known: attempts with goals and ixG, or a printed 0 attempts per 60. Stored totals can include a game the evidence calls unknown; the games-known count then says so.",
     },
   },
   {

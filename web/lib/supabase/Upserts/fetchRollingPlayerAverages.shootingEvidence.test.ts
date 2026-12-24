@@ -268,6 +268,16 @@ describe("from the source rows to the season rates", () => {
     expect((await rates([...eleven, none({ iff: null })], strength)).sax).toBeNull();
   });
 
+  // Today's pair counts these games as known. The number stays as today; the label must not claim them.
+  it.each<[string, Game, number, { known: number; games: number }]>([
+    ["attempts with a dash for ixG, stored as 0", shot({ ixg: 0 }, { ixg_per_60: null }), 17.5, { known: 3, games: 4 }],
+    ["a row read mid-game", shot({ toi: 250 }), 15.833333, { known: 3, games: 4 }],
+    ["NHL ice time but 0 seconds on the counts row", none({ toi: 0 }), 23.333333, { known: 3, games: 4 }],
+  ])("a full pair with a game nobody can vouch for: %s", async (_name, game, sax, known) => {
+    const three = Array.from({ length: 3 }, () => shot({ goals: 1, ixg: 0.3 }));
+    expect(await rates([...three, game])).toMatchObject({ sax, known });
+  });
+
   it("a zero from before Nov 13 keeps the season blank", async () => {
     expect((await rates([none({}, {}, { date: "2026-10-20" }), ...eleven])).sax).toBeNull();
   });
