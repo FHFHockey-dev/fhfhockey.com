@@ -27,19 +27,6 @@ async function audit(page: Page, { suggested = true } = {}) {
       const cuts = /hidden|clip|auto|scroll/.test(style.overflowY);
       // "Your next pick" is a line drawn on purpose over all the cards up to that pick.
       const spansCards = el.matches('[class*="SuggestedPicks_pickWindow__"]') || el.querySelector(':scope > [class*="SuggestedPicks_pickWindow__"]');
-      // KNOWN PAGE FAULTS, seen Dec 23, 2026, live too. Each is allowed only where it happens, up to today's size: a worse one, or the same one elsewhere, fails. Delete each line once the page is fixed.
-      // 1. On tall screens (1920x1080, strip closed) the row cuts the bottom 9px off the suggested cards' Draft and Compare buttons.
-      const stripOpen = Boolean(timeline?.getClientRects().length);
-      const cutButtons = innerWidth < 1920 || innerHeight < 1080 || stripOpen ? 0 : el === suggestionsViewport ? 9 : el.matches('[class*="SuggestedPicks_card__"]') ? 10 : 0;
-      // 2. From pick 100 the draft status is too narrow at 1440px and below: at 1366 "17 of 17" and "193 of 204" touch.
-      const tightStatus = innerWidth <= 1440 && el.parentElement!.matches('[class*="DraftWorkspace_statusMetrics"]') ? 8 : 0;
-      if (cutButtons && el.scrollHeight - el.clientHeight <= cutButtons && (spansCards || el === suggestionsViewport || el.scrollWidth <= el.clientWidth + 1)) return false;
-      if (tightStatus && el.scrollWidth - el.clientWidth <= tightStatus && el.scrollHeight <= el.clientHeight + 3) return false;
-      // 3. In a 24-slot league the last bench row runs 35px into Schedule Fit, and at 1366px round numbers 10 to 24 touch.
-      if ([...dashboard.querySelectorAll('[class*="DraftBoard_roundLabel__"]')].some(label => label.textContent === "24")) {
-        if (el.matches('[class*="MyRoster_rosterWorkspace"]') && el.scrollHeight - el.clientHeight <= 35 && el.scrollWidth <= el.clientWidth + 1) return false;
-        if (innerWidth <= 1366 && el.matches('[class*="DraftBoard_roundLabel"], [class*="DraftBoard_contributionGraph"]') && el.scrollWidth - el.clientWidth <= 3 && el.scrollHeight - el.clientHeight <= 3) return false;
-      }
       return el.scrollHeight > el.clientHeight + (cuts ? 1 : 3) || (!spansCards && el !== suggestionsViewport && el !== timeline && el.scrollWidth > el.clientWidth + 1);
     }).map(el => ({ className: el.className, text: el.textContent?.slice(0, 30), parentLayout: `${getComputedStyle(el.parentElement!).display} ${getComputedStyle(el.parentElement!).gridTemplateColumns}`, height: [el.clientHeight, el.scrollHeight], width: [el.clientWidth, el.scrollWidth] }));
     const rect = (selector: string) => dashboard.querySelector(selector)!.getBoundingClientRect();
@@ -281,7 +268,7 @@ test("Draft Order fits every required viewport and resizes its contents", async 
     return { row1: measure('[class*="DraftWorkspace_workspaceHeader"]', 1), row2: measure('[class*="GodView_header"]', 2), gap: 10 };
   });
   const measurements = [];
-  for (const [width, height] of [[1920,1080], [1728,900], [1440,900], [1366,768]]) {
+  for (const [width, height] of [[1920,1080], [1920,1200], [1728,1117], [1728,900], [1440,900], [1366,768]]) {
     await page.setViewportSize({ width, height });
     const states = [];
     for (const expanded of [false, true]) {
@@ -296,7 +283,7 @@ test("Draft Order fits every required viewport and resizes its contents", async 
     // Opening the strip takes room from the workspace, down to its 770px minimum.
     expect(states[1].workspace).toBeLessThanOrEqual(states[0].workspace);
     expect(states[1].workspace).toBeGreaterThanOrEqual(769);
-    if (width === 1920) {
+    if (height === 1080) {
       expect(states[1].workspace).toBeLessThan(states[0].workspace);
       expect(states[1].graphCell).toBeLessThan(states[0].graphCell);
       expect(states[1].rosterSlot).toBeLessThan(states[0].rosterSlot);

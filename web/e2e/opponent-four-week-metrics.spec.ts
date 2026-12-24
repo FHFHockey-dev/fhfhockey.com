@@ -93,15 +93,12 @@ for (const width of [1920, 390]) test(`production palette, compact rows, ties an
     expect(Math.abs(logo.dx)).toBeLessThanOrEqual(0.6);
     expect(Math.abs(logo.dy)).toBeLessThanOrEqual(0.6);
   }
-  // KNOWN PAGE FAULT, seen Dec 23, 2026, live too: the four-week panel draws every logo 24px square, so the few that aren't square are
-  // stretched, Ottawa's the most at 26%. Once it keeps their shape, as the opponent table does, drop `stretched` here.
-  const stretched = (index: number) => index >= 32;
   const standaloneImages = await page.locator('.panels tbody img').evaluateAll((images) => images.map((image) => ({ loaded: (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0, width: image.getBoundingClientRect().width, height: image.getBoundingClientRect().height, ratio: (image as HTMLImageElement).naturalHeight / (image as HTMLImageElement).naturalWidth })));
   expect(standaloneImages).toHaveLength(64);
-  for (const [index, logo] of standaloneImages.entries()) {
+  for (const logo of standaloneImages) {
     expect(logo.loaded).toBe(true);
     expect(logo.width).toBe(24);
-    expect(logo.height).toBeCloseTo(stretched(index) ? 24 : 24 * logo.ratio, 1);
+    expect(logo.height).toBeCloseTo(24 * logo.ratio, 1);
   }
   const scroll = master.locator('table:has(tbody)').locator('..');
   await scroll.evaluate((node) => { node.scrollLeft = node.scrollWidth - node.clientWidth; });
