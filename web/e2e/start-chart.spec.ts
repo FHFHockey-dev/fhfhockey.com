@@ -4,6 +4,7 @@ import { loadEnvConfig } from "@next/env";
 import { boardGoalieForecast } from "../lib/projections/starterBoardScoring";
 import { buildBoardValidationDisclosure } from "../lib/projections/starterBoardValidation";
 import { installDraftProAuthenticatedFixtures } from "./draft-pro-fixtures";
+import { serveSiteFonts } from "./fixtures/site-fonts";
 import { defaultWorkspace } from "../lib/rosterScheduleOptimizer/workspace";
 import type { PlanningPlayer } from "../lib/rosterScheduleOptimizer/planningTypes";
 
@@ -253,6 +254,7 @@ test.describe("/start-chart", () => {
   test.beforeEach(async ({ page }) => {
     await page.clock.install({ time: new Date("2026-02-07T17:00:00Z") });
     await page.clock.setFixedTime(new Date("2026-02-07T17:00:00Z"));
+    await serveSiteFonts(page);
     // Invented IDs exercise the placeholder without external network errors.
     await page.route("https://assets.nhle.com/mugs/**", (route) => route.fulfill({ status: 200, contentType: "image/png", body: Buffer.from("unavailable") }));
     await page.route("https://cms.nhl.bamgrid.com/**", (route) => route.fulfill({ status: 200, contentType: "image/png", body: Buffer.from("unavailable") }));
