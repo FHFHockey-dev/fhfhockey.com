@@ -35,3 +35,23 @@ it("keeps a locked goalie in and counts a whole weekly window together", () => {
   expect(goalieStartBounds(plan, hold, false)!.map(value => +value.toFixed(6))).toEqual([-.3, 0]);
   expect(goalieStartBounds(plan, [{ ...hold[0], goalies: [goalie("a", [.5, null], true), goalie("b", [.6, .6])] }], false)!.map(value => +value.toFixed(6))).toEqual([-.3, .7]);
 });
+
+/** Astra D10: in a weekly lineup two unknown teammates share every game, and each shared game used to multiply the work by 120. */
+const tandem = (games: number, extra: GoalieChoice["goalies"] = [], slots = 2): GoalieChoice[] => [{ scope: "w", slots, goalies: [...["a", "b"].map(id => ({ id, forced: false, games: Array.from({ length: games }, (_, index) => ({ key: `${id}${index}`, teamGame: `T${index}`, chance: null, most: 1, active: true })) })), ...extra] }];
+const known = (id: string, chance: number, games = 1) => ({ id, forced: false, games: Array.from({ length: games }, (_, index) => ({ key: `${id}${index}`, teamGame: `${id}${index}`, chance, most: 1, active: true })) });
+it("answers 0 at once when both sides hold the same goalies", () => {
+  for (const evaluated of [true, false]) expect(goalieStartBounds(tandem(7), tandem(7), evaluated)).toEqual([0, 0]);
+});
+it("treats shared games as one split, so a week of them is as exact as one game", () => {
+  // One slot. c brings 0.6 a game: he gains nothing when a or b starts them all, and everything when neither does.
+  for (const games of [1, 2, 3, 4, 7]) {
+    const [low, high] = goalieStartBounds([{ ...tandem(games, [known("c", .6, games)], 1)[0] }], tandem(games, [], 1), false)!;
+    expect(low).toBeCloseTo(0, 6); expect(high).toBeCloseTo(.6 * games, 6);
+  }
+});
+it("stops at its work limit with a safe answer: never a gain that isn't proven", () => {
+  // Three teams with three unknown goalies each: far too many splits to try.
+  const teams = (extra: GoalieChoice["goalies"] = []): GoalieChoice[] => [{ scope: "w", slots: 6, goalies: [...["A", "B", "C"].flatMap(team => [0, 1, 2].map(index => ({ id: `${team}${index}`, forced: false, games: [{ key: `${team}${index}`, teamGame: team, chance: null, most: 1, active: true }] }))), ...extra] }];
+  const began = Date.now(), [low, high] = goalieStartBounds(teams([known("c", .5)]), teams(), false)!;
+  expect(low).toBeLessThanOrEqual(0); expect(high).toBeGreaterThan(0); expect(Date.now() - began).toBeLessThan(5_000);
+});
