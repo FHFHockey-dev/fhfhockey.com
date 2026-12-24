@@ -3,7 +3,7 @@ import { reportedWarmupMatchup } from "./reportedWarmupMatchup";
 import { isNonPlayerNameUse } from "./playerNameInProse";
 import { resolveTweetRosterIdentity } from "./tweetNameLexicon";
 import type { TweetPlayerEvent } from "./tweetPlayerEvents";
-import { heldPlaces, unreadPlaces, type ReadRow, type UnreadRow } from "./tweetUnreadRows";
+import { heldPlaces, isPrintedRow, unreadPlaces, type ReadRow, type UnreadRow } from "./tweetUnreadRows";
 import { breakIdentityTie, normalizeIdentityName, positionSlotRole, type PlayerIdentity, type PlayerSlotRole } from "./playerIdentity";
 
 export const TWEET_INTERPRETATION_VERSION = "2026-11-26.1";
@@ -373,17 +373,21 @@ export function beginsSecondaryRosterBlock(line: string, offset: number): boolea
     || (offset > 0 && /^\s*RT\s+@/i.test(line));
 }
 
+/** "Line 2: Dale - Esker - Fenn", "Pair 1: TBD": the printed number belongs to that row alone. */
+const PRINTED_ROW_NUMBER = /^(?:(line)|(?:d[ -]?)?pair(?:ing)?)\s*#?\s*([1-5])\s*[:)–—-]\s*(?=\S)/i;
+
 export function interpretTweetUnits(...args: ReadArguments): TweetInterpretation {
   const [text, roster] = args;
   let { result, rows } = readTweetUnits(args);
   if (result.context === "camp") return result;
+  const limits = { forwards: 4, defense: result.formation ? 4 : 3, formation: result.formation != null };
   const held = heldPlaces(rows, (name) => {
     const resolution = resolveTweetRosterIdentity(name, roster);
     return resolution.status === "matched" ? playerPositionRole(resolution.player) : null;
-  });
+  }, limits);
   // A row's place is known only once the rows around it are read, so a post with a held place is read again.
   if ([...held.values()].some((row) => row.place)) ({ result, rows } = readTweetUnits(args, held));
-  const unread = unreadPlaces(rows, held, { forwards: 4, defense: result.formation ? 4 : 3 });
+  const unread = unreadPlaces(rows, held, limits);
   if (unread.length) result.unreadRows = unread;
   return result;
 }
@@ -419,6 +423,7 @@ function readTweetUnits(
   let situation: TweetUnit["situation"] | null = initialSituation;
   let number: number | null = null;
   let explicitNumber = false;
+  let numberedRow = false;
   let group: string | null = null;
   let sectionRole: EvenStrengthRow | "goalie" | null = null;
   let explicitEsHeading = false;
@@ -446,6 +451,7 @@ function readTweetUnits(
   for (const rawLine of text.split("\n")) {
     const lineStart = offset;
     offset += rawLine.length + 1;
+    if (numberedRow) { number = null; explicitNumber = false; numberedRow = false; }
     if ((defenseRoster !== roster || forwardRoster) && beginsSecondaryRosterBlock(rawLine, lineStart)) secondary = true;
     const pairRoster = secondary || /^\s*>/.test(rawLine) ? roster : defenseRoster;
     // Embeds can remove the blank line between forward and defense blocks. Keep evidence offsets in the selected text.
@@ -485,6 +491,16 @@ function readTweetUnits(
     }
     const inlineHeading = line.match(/^(?:[\p{L}#@]+\s+)+(pp\s*[12]\s*:)/iu);
     if (inlineHeading) line = line.slice(inlineHeading[0].indexOf(inlineHeading[1]!));
+    const printedNumber = situation !== "pp" && situation !== "pk" ? line.match(PRINTED_ROW_NUMBER) : null;
+    const printedRest = printedNumber && line.slice(printedNumber[0].length);
+    const printedRole: EvenStrengthRow | null = printedRest && (isPrintedRow(printedRest) || segmentPlayerRow(printedRest, roster))
+      ? printedNumber![1] ? "es_forward" : "es_defense" : null;
+    if (printedRole) {
+      flush(); sawStructure = true; numberedRow = true;
+      situation = null; sectionRole = null; explicitEsHeading = false;
+      number = Number(printedNumber![2]); explicitNumber = true;
+      line = printedRest!;
+    }
     // Reporters put a closing parenthesis or a formation note between the printed unit number and its five.
     const printedPp = allowPrintedPp ? line.match(printedPowerPlayListHeading) : null;
     const heading = printedPp ?? line.match(/^(?:(pp|power[ -]?play|pk|penalty kill|forwards?|defen[cs]e(?: pairs?)?|goalies?|scratches?|extras?|injur(?:ed|ies)|even[ -]strength|[fdg](?=\s*\d?\s*:))\s*([1-9])?\s*[:–—-]?\s*)/i);
@@ -550,7 +566,7 @@ function readTweetUnits(
       }
     }
     // After the even-strength rows, a lone one-name line ("UPL", "Ellis") is a goalie slot unless it names a skater.
-    const implicitGoalie = !extras && situation == null && sawStructure && line.length <= 40 && !PROSE.test(line)
+    const implicitGoalie = !extras && !printedRole && situation == null && sawStructure && line.length <= 40 && !PROSE.test(line)
       && /^[\p{L}.'’]+(?: [\p{L}.'’]+){0,2}$/u.test(line)
       && result.units.some((unit) => unit.group === group && (unit.situation === "es_forward" || unit.situation === "es_defense"))
       && (segmentPlayerRow(line, roster)?.every((hit) => playerPositionRole(hit.player) === "goalie") ?? true);
@@ -602,7 +618,8 @@ function readTweetUnits(
     })) reviewShape = null;
     let rowKind: EvenStrengthRow | null = null;
     if (lineSituation !== "pp" && lineSituation !== "pk" && lineSituation !== "scratch" && lineSituation !== "injury") {
-      if (explicitEsHeading) rowKind = sectionRole as EvenStrengthRow;
+      if (printedRole) rowKind = printedRole;
+      else if (explicitEsHeading) rowKind = sectionRole as EvenStrengthRow;
       else if (positiveRole === "es_forward" || positiveRole === "es_defense") rowKind = positiveRole;
       // The first two-cell row after four forward lines can start the defense block
       // even if one name is on hold. A positively identified defenseman anchors the
@@ -633,12 +650,12 @@ function readTweetUnits(
     const shortRow = hits && kind && (kind === "es_forward" ? hits.length !== 3 && !(result.formation && hits.length === 2) : kind === "es_defense" ? hits.length !== 2 && !(result.formation && hits.length === 1) : hits.length !== 1);
     if (rowKind) {
       const key = `${group}:${rowKind}`;
-      if ((!shortRow || explicitNumber) && (hits || reviewShape || heldRow || heading && explicitEsHeading)) ordinals.set(key, explicitNumber && number != null ? number : (ordinals.get(key) ?? 0) + 1);
+      if ((!shortRow || explicitNumber) && (hits || reviewShape || heldRow || printedRole || heading && explicitEsHeading)) ordinals.set(key, explicitNumber && number != null ? number : (ordinals.get(key) ?? 0) + 1);
     }
     const sourceRowNumber = rowKind ? (!shortRow || explicitNumber ? ordinals.get(`${group}:${rowKind}`) ?? null : null) : number;
     const row: ReadRow = { start: lineStart + rawLine.indexOf(line), end: lineStart + rawLine.indexOf(line) + line.length, text: line, group,
-      counted: rowKind && !shortRow && (hits || reviewShape || heldRow || heading && explicitEsHeading) ? rowKind : null, number: sourceRowNumber,
-      section: explicitEsHeading ? sectionRole as EvenStrengthRow : null, read: null };
+      counted: rowKind && !shortRow && (hits || reviewShape || heldRow || printedRole || heading && explicitEsHeading) ? rowKind : null, number: sourceRowNumber,
+      section: printedRole ?? (explicitEsHeading ? sectionRole as EvenStrengthRow : null), read: null };
     if (situation !== "goalie" && lineSituation !== "pp" && lineSituation !== "pk" && lineSituation !== "scratch" && lineSituation !== "injury") rows.push(row);
     if (!hits) {
       flush();

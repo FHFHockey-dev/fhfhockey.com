@@ -125,6 +125,128 @@ describe("a lineup with an unread row never counts as full", () => {
   });
 });
 
+describe("a row the reader used to skip without a word", () => {
+  const dash = STYLES["spaced dashes"]!, extraLine = ["Kupari", "Koepke", "Barlow"], extraPair = ["Miller", "Fleury"];
+  const restOfLines = ["2:Perfetti", "3:Barron", "4:Toews"], restOfPairs = ["2:Samberg", "3:Stanley"];
+  const firstLines: Record<string, string> = {
+    "single letters": "K - G - Z", "single letters and marks": "K? - G? - Z?", "initials": "K.G. - G.M. - Z.B.", "one initial": "Connor - S - Vilardi",
+    "bare numbers": "81 - 55 - 13", "names without dashes": "Kap Goon Zed", "names with dots": "Kap. Goon. Zed.", TBD: "TBD", "a question mark": "?",
+  };
+  for (const [why, row] of Object.entries(firstLines)) it(`first line, ${why}: ${row}`, () => {
+    const reading = read([row, ...lines.slice(1), ...pairs], dash);
+    expect(places(reading, "es_forward")).toEqual(restOfLines);
+    expect(places(reading, "es_defense")).toEqual(["1:Morrissey", "2:Samberg", "3:Stanley"]);
+    expect(unread(reading)).toEqual(["line 1"]);
+    // With a spare line there are four lines and three pairs again, and it still isn't full.
+    const spare = read([row, ...lines.slice(1), extraLine, ...pairs], dash);
+    expect(places(spare, "es_forward")).toEqual(restOfLines);
+    expect(unread(spare)).toEqual(["line 1"]);
+    expect(forgeRows(spare)).toBe(0);
+  });
+  const firstPairs: Record<string, string> = {
+    "single letters": "M - D", "single letters and marks": "M? - D?", initials: "M.M. - D.D.", "bare numbers": "44 - 2",
+    "names without dashes": "Moose Bear", "names with dots": "Moose. Bear.", TBD: "TBD", "a question mark": "?",
+  };
+  for (const [why, row] of Object.entries(firstPairs)) it(`first pair, ${why}: ${row}`, () => {
+    const reading = read([...lines, row, ...pairs.slice(1)], dash);
+    expect(places(reading, "es_forward")).toHaveLength(4);
+    expect(places(reading, "es_defense")).toEqual(restOfPairs);
+    expect(unread(reading)).toEqual(["pair 1"]);
+  });
+  it.each([["K.G. G.M. Z.B.", "M.M. D.D."], ["K. G. Z.", "M. D."]])("initials in a post written with dots: %s and %s", (line, pair) => {
+    const reading = read([line, ...lines.slice(1), pair, ...pairs.slice(1)]);
+    expect(places(reading, "es_forward")).toEqual(restOfLines);
+    expect(places(reading, "es_defense")).toEqual(restOfPairs);
+    expect(unread(reading)).toEqual(["line 1", "pair 1"]);
+    // With a spare pair it might be an extras row: no number, but never full.
+    const spare = read([...lines, pair, ...pairs.slice(1), extraPair]);
+    expect(unread(spare)).toEqual(["pair null"]);
+    expect(forgeRows(spare)).toBe(0);
+  });
+  it("holds the place of a row in the middle and at the end", () => {
+    const reading = read([lines[0]!, "TBD", lines[2]!, "K - G - Z", pairs[0]!, "44 - 2", "TBD"], dash);
+    expect(places(reading, "es_forward")).toEqual(["1:Connor", "3:Barron"]);
+    expect(places(reading, "es_defense")).toEqual(["1:Morrissey"]);
+    expect(unread(reading)).toEqual(["line 2", "line 4", "pair 2", "pair 3"]);
+  });
+  it.each(["Moose Bear", "M - D", "44 - 2"])("above three pairs it can read, a two-name row in any style stops the lineup being full: %s", (row) => {
+    const reading = read([...lines, row, ...pairs], dash);
+    expect(places(reading, "es_defense")).toEqual(["1:Morrissey", "2:Samberg", "3:Stanley"]);
+    expect(unread(reading)).toEqual(["pair null"]);
+    expect(forgeRows(reading)).toBe(0);
+  });
+});
+
+describe("printed line and pair numbers", () => {
+  const dash = STYLES["spaced dashes"]!;
+  const numbered = (from: number, kind: "Line" | "Pair", rows: string[][]) => rows.map((row, index) => `${kind} ${from + index}: ${dash(row)}`);
+  it("reads a whole lineup by its printed numbers", () => {
+    const reading = read([...numbered(1, "Line", lines), ...numbered(1, "Pair", pairs)]);
+    expect(places(reading, "es_forward")).toEqual(["1:Connor", "2:Perfetti", "3:Barron", "4:Toews"]);
+    expect(places(reading, "es_defense")).toEqual(["1:Morrissey", "2:Samberg", "3:Stanley"]);
+    expect(forgeRows(reading)).toBe(18);
+  });
+  it("keeps the numbers of a post that starts at line 2, and never calls it full", () => {
+    const reading = read([...numbered(2, "Line", [...lines.slice(1), ["Kupari", "Koepke", "Barlow"]]), ...pairs], dash);
+    expect(places(reading, "es_forward").slice(0, 3)).toEqual(["2:Perfetti", "3:Barron", "4:Toews"]);
+    expect(places(reading, "es_defense")).toEqual(["1:Morrissey", "2:Samberg", "3:Stanley"]);
+    expect(forgeRows(reading)).toBe(0);
+  });
+  it("records a printed line it can't read under its printed number", () => {
+    const reading = read(["Line 1: K - G - Z", ...numbered(2, "Line", lines.slice(1)), "Pair 1: TBD", ...numbered(2, "Pair", pairs.slice(1))]);
+    expect(places(reading, "es_forward")).toEqual(["2:Perfetti", "3:Barron", "4:Toews"]);
+    expect(places(reading, "es_defense")).toEqual(["2:Samberg", "3:Stanley"]);
+    expect(unread(reading)).toEqual(["line 1", "pair 1"]);
+    expect(JSON.stringify([reading.units, reading.unresolved])).not.toContain('"goalie"');
+  });
+});
+
+describe("11 forwards and 7 defensemen", () => {
+  const dash = STYLES["spaced dashes"]!, heading = "Jets lines, 11 forwards and 7 defensemen:";
+  const fourth = ["Toews", "Nyquist"], single = ["Miller"];
+  const forwards = [...lines.slice(0, 3), fourth], defense = [...pairs, single];
+  it("reads every row", () => {
+    const reading = read([...forwards, ...defense], dash, heading);
+    expect(places(reading, "es_forward")).toEqual(["1:Connor", "2:Perfetti", "3:Barron", "4:Toews"]);
+    expect(places(reading, "es_defense")).toEqual(["1:Morrissey", "2:Samberg", "3:Stanley", "4:Miller"]);
+    expect(forgeRows(reading)).toBe(18);
+  });
+  it.each(["JM44 - DD2", "M? - D?", "Moose - Bear", "TBD"])("an unread first pair keeps its place: %s", (row) => {
+    const reading = read([...forwards, row, ...pairs.slice(1), single], dash, heading);
+    expect(places(reading, "es_forward")).toHaveLength(4);
+    expect(places(reading, "es_defense")).toEqual(["2:Samberg", "3:Stanley", "4:Miller"]);
+    expect(unread(reading)).toEqual(["pair 1"]);
+    expect(forgeRows(reading)).toBe(0);
+  });
+  it("an unread two-name fourth line is a line, not a pair", () => {
+    const reading = read([...lines.slice(0, 3), "Kap - Goon", ...defense], dash, heading);
+    expect(places(reading, "es_defense")).toEqual(["1:Morrissey", "2:Samberg", "3:Stanley", "4:Miller"]);
+    expect(unread(reading)).toEqual(["line 4"]);
+  });
+});
+
+describe("rows that look odd but aren't a line or a pair", () => {
+  const dash = STYLES["spaced dashes"]!;
+  const whole = (reading: Reading) => {
+    expect(places(reading, "es_forward")).toEqual(["1:Connor", "2:Perfetti", "3:Barron", "4:Toews"]);
+    expect(places(reading, "es_defense")).toEqual(["1:Morrissey", "2:Samberg", "3:Stanley"]);
+    expect(reading.unreadRows).toBeUndefined();
+    expect(forgeRows(reading)).toBe(18);
+  };
+  it.each(["12-23", "3-2", "21-10-7", "Jets 21-10-7", "Record: 21 - 10 - 7", "Winnipeg Jets", "Game 35", "Warmup Lines Tonight", "Toronto Maple Leafs"])("above the lines: %s", (row) =>
+    whole(read([row, ...lines, ...pairs], dash)));
+  it.each(["X Kupari", "Kupari Barlow", "Steeves, Ivan", "Kupari", "J.T. Kupari", "J. Fleury", "J.T. Skarek", "—"])("between the lines and the pairs: %s", (row) =>
+    whole(read([...lines, row, ...pairs], dash)));
+  it("one extra defenseman's full name", () => {
+    const named = roster.map((player) => player.lastName === "Fleury" ? { ...player, fullName: "Haydn Fleury" } : player);
+    whole(interpretTweetUnits(["Jets warmup lines:", ...lines.map(dash), "Haydn Fleury", ...pairs.map(dash)].join("\n"), named));
+  });
+  it.each(["D - Tyrel Bauer", "Vladislav Kolyachonok - D", "Francesco Arcuri - C", "Benjamin Kraws - G"])("a player with a position letter: %s", (row) =>
+    expect(read(["Winnipeg did not qualify:", row, "Kyle McDonald - F"], dash, "Jets moves").unreadRows).toBeUndefined());
+  it.each(["Jakub Skarek", "J. Skarek", "TBD", "?", "Hellebuyck - Comrie", "35 - 1", "Kap Goon Zed"])("after the last pair: %s", (row) =>
+    whole(read([...lines, ...pairs, row], dash)));
+});
+
 describe("goalie rows are untouched", () => {
   const goalie = (reading: Reading) => JSON.stringify([reading.units.filter((unit) => unit.situation === "goalie"), reading.unresolved.filter((issue) => issue.situation === "goalie")]);
   it("a two-name pair once taken for a goalie name keeps that goalie record", () => {
