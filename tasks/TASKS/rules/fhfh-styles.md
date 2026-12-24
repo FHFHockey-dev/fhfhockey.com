@@ -26,7 +26,7 @@ When styling or re-styling a page:
 3. Readability, hierarchy, and data scanning take priority over atmosphere.
 4. `DraftDashboard` is the primary visual reference for reusable application UI; Forge Dashboard should use it as the live command-center derivative unless a better canonical site example is explicitly documented.
 5. New page work should extend the system, not invent a parallel one.
-6. Page workspaces never run edge to edge: cap them with `max-width: v.$page-max-width` (90%) and `margin-inline: auto`, even inside `Container contentVariant="full"`.
+6. Page workspaces never run edge to edge: cap them with `max-width: v.$page-max-width` (90%) and `margin-inline: auto`, even inside `Container contentVariant="full"`. Exceptions (TJ #501, 2026-12-24): the Roster Schedule Optimizer is 97% wide and centred; WiGO Charts is 95% wide and centred (TJ, 2026-11-01); Tweet Pattern Review and the season editor may be wider than 90%. Every other page stays at 90%, and none runs edge to edge.
 7. The site is dark only. There is no light theme to design for or derive.
 
 ### 2.2 Background And Surface Rules
