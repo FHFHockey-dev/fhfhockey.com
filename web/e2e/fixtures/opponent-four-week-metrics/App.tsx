@@ -3,7 +3,8 @@ import { createRoot } from "react-dom/client";
 import DesktopMasterTable from "components/GameGrid/DesktopMasterTable";
 import OpponentMetricsTable from "components/GameGrid/OpponentMetricsTable";
 import FourWeekGrid from "components/GameGrid/utils/FourWeekGrid";
-import { getFourWeekAverages, getFourWeekScore } from "components/GameGrid/utils/scheduleSummary";
+import { buildOpponentRatings, opportunityScale, type TeamOpportunity } from "components/GameGrid/utils/scheduleOpportunity";
+import { getFourWeekAverages } from "components/GameGrid/utils/scheduleSummary";
 import type { TeamDataWithTotals } from "lib/NHL/types";
 import type { OpponentMetricAverages, OpponentMetricColumn, OpponentMetricCoverage, UseOpponentMetricsDataResult } from "components/GameGrid/utils/useOpponentMetricsData";
 import { teams } from "./data";
@@ -23,21 +24,34 @@ function App() {
     const gamesPlayed = equal ? 12 : 16 - Math.floor(rank / 3);
     const offNights = equal ? 5 : 8 - Math.floor(rank / 2);
     const missing = failed || (state === "partial" && team.id === 32);
-    return { teamId: team.id, teamAbbreviation: team.abbreviation,
-      weeks: [
-        { weekNumber: 1, gamesPlayed: 3, offNights: 1, opponents: [{ teamId: 2, abbreviation: teams[2].abbreviation }], scheduleCoverage: { known: missing ? 0 : 7, expected: 7 } },
-        { weekNumber: 2, gamesPlayed: 3, offNights: 1, opponents: [{ teamId: 2, abbreviation: teams[2].abbreviation }], scheduleCoverage: { known: missing ? 3 : 7, expected: 7 } },
-      ],
-      totals: { gamesPlayed, offNights, opponents: [], scheduleCoverage: { known: missing ? 21 : 28, expected: 28 } },
+    // Games spread over the four weeks; the missing team has no schedule for week 1 and part of week 2.
+    const share = (total: number, week: number) => Math.floor(total / 4) + (week < total % 4 ? 1 : 0);
+    const weeks = [0, 1, 2, 3].map((week) => ({ weekNumber: week + 1, gamesPlayed: share(gamesPlayed, week), offNights: share(offNights, week),
+      opponents: [{ teamId: 2, abbreviation: teams[2].abbreviation }], scheduleCoverage: { known: failed ? 0 : missing && week < 2 ? [0, 3][week] : 7, expected: 7 } }));
+    return { teamId: team.id, teamAbbreviation: team.abbreviation, weeks,
+      totals: { gamesPlayed, offNights, opponents: [], scheduleCoverage: { known: weeks.reduce((sum, week) => sum + week.scheduleCoverage.known, 0), expected: 28 } },
       avgOpponentPointPct: missing ? null : equal ? .5 : .3 + rank / 64,
       opponentCoverage: { known: missing ? 0 : 12, expected: 12 },
     };
   });
-  const averages = getFourWeekAverages(teamData);
+  // The page's own rule: games + 0.25 x off-night games, and no total while any week is incomplete.
+  const opportunity: Record<number, TeamOpportunity> = Object.fromEntries(teamData.map((team) => {
+    const weeks = team.weeks.map((week, index): TeamOpportunity["weeks"][number] => {
+      const known = week.scheduleCoverage!.known === 7;
+      return { weekNumber: week.weekNumber, start: `2026-10-${String(5 + index * 7).padStart(2, "0")}`, end: `2026-10-${String(11 + index * 7).padStart(2, "0")}`,
+        gamesPlayed: known ? week.gamesPlayed : null, offNights: known ? week.offNights : null, opportunity: known ? week.gamesPlayed + .25 * week.offNights : null,
+        observedGP: known ? week.gamesPlayed : 0, observedON: known ? week.offNights : 0, excluded: 0, unknown: 0, coverage: week.scheduleCoverage!,
+        opponents: ["BOS"], xgf: null, xga: null, skaterMatchup: known ? "average" : "unknown" };
+    });
+    const total = weeks.every((week) => week.opportunity != null) ? weeks.reduce((sum, week) => sum + week.opportunity!, 0) : null;
+    return [team.teamId, { calculatedAt: "2026-10-05T12:00:00Z", weeks, opportunity: total, teamData: team }];
+  }));
+  const totals = Object.values(opportunity).flatMap((team) => team.opportunity == null ? [] : [team.opportunity]);
+  const averages = { ...getFourWeekAverages(teamData), score: totals.length ? totals.reduce((sum, value) => sum + value, 0) / totals.length : null };
   const summaries = Object.fromEntries(teamData.map((team) => [team.teamId, {
     gamesPlayed: team.totals.scheduleCoverage!.known < 28 ? null : team.totals.gamesPlayed,
     offNights: team.totals.scheduleCoverage!.known < 28 ? null : team.totals.offNights,
-    avgOpponentPointPct: team.avgOpponentPointPct, score: getFourWeekScore(team, averages),
+    avgOpponentPointPct: team.avgOpponentPointPct, score: opportunity[team.teamId].opportunity,
     opponentCoverage: team.opponentCoverage, scheduleCoverage: team.totals.scheduleCoverage,
   }]));
   const entries = teamData.map((team, index) => {
@@ -62,10 +76,11 @@ function App() {
       opponentMetricsLoading={false} opponentMetricsError={metrics.statsError} opponentCoverageByTeamId={metrics.coverageByTeamId}
       opponentLeagueCoverage={metrics.leagueCoverage} opponentSourceLabel={metrics.sourceLabel}
       fourWeekSummaryByTeamId={summaries} fourWeekAverages={averages} fourWeekCalendar={calendar}
+      opponentRatings={buildOpponentRatings(entries)} opportunityByTeamId={opportunity} sharedOpportunityScale={opportunityScale(opportunity)}
       onToggleTeam={() => {}}
     /></section>
     <div className="panels"><section aria-label="Standalone OMT"><OpponentMetricsTable teamData={teamData} metricsData={metrics} /></section>
-      <section aria-label="Standalone 4WG"><FourWeekGrid teamDataArray={teamData} calendar={calendar} /></section></div>
+      <section aria-label="Standalone 4WG"><FourWeekGrid teamDataArray={teamData} calendar={calendar} opportunityByTeamId={opportunity} sharedScale={opportunityScale(opportunity)} /></section></div>
   </main>;
 }
 document.body.style.cssText = "margin:0;background:#101115;color:#fff;font-family:Arial,sans-serif";
