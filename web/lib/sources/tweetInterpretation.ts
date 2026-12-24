@@ -377,19 +377,32 @@ export function beginsSecondaryRosterBlock(line: string, offset: number): boolea
 const PRINTED_ROW_NUMBER = /^(?:(line)|(?:d[ -]?)?pair(?:ing)?)\s*#?\s*([1-5])\s*[:)–—-]\s*(?=\S)/i;
 
 export function interpretTweetUnits(...args: ReadArguments): TweetInterpretation {
+  const reading = readWithUnreadRows(args, true);
+  if (!reading.numbered) return reading.result;
+  // A printed row number changes how skaters are read, never goalies: their rows come from a reading that passes over the numbers.
+  const plain = readWithUnreadRows(args, false).result;
+  const goalies = <T extends { situation?: unknown }>(numbered: T[] | undefined, passedOver: T[] | undefined) =>
+    [...(numbered ?? []).filter((item) => item.situation !== "goalie"), ...(passedOver ?? []).filter((item) => item.situation === "goalie")];
+  const excludedUnits = goalies(reading.result.excludedUnits, plain.excludedUnits);
+  const { excludedUnits: _excluded, ...result } = reading.result;
+  return { ...result, units: goalies(result.units, plain.units), unresolved: goalies(result.unresolved, plain.unresolved),
+    ...(excludedUnits.length ? { excludedUnits } : {}) };
+}
+
+function readWithUnreadRows(args: ReadArguments, printedNumbers: boolean): { result: TweetInterpretation; numbered: boolean } {
   const [text, roster] = args;
-  let { result, rows } = readTweetUnits(args);
-  if (result.context === "camp") return result;
+  let { result, rows, numbered } = readTweetUnits(args, printedNumbers);
+  if (result.context === "camp") return { result, numbered };
   const limits = { forwards: 4, defense: result.formation ? 4 : 3, formation: result.formation != null };
   const held = heldPlaces(rows, (name) => {
     const resolution = resolveTweetRosterIdentity(name, roster);
     return resolution.status === "matched" ? playerPositionRole(resolution.player) : null;
   }, limits);
   // A row's place is known only once the rows around it are read, so a post with a held place is read again.
-  if ([...held.values()].some((row) => row.place)) ({ result, rows } = readTweetUnits(args, held));
+  if ([...held.values()].some((row) => row.place)) ({ result, rows } = readTweetUnits(args, printedNumbers, held));
   const unread = unreadPlaces(rows, held, limits);
   if (unread.length) result.unreadRows = unread;
-  return result;
+  return { result, numbered };
 }
 
 type ReadArguments = [
@@ -400,8 +413,9 @@ type ReadArguments = [
 
 function readTweetUnits(
   [text, roster, defenseRoster = roster, paragraphStarts, reportedRows, forwardRoster, heldSpans]: ReadArguments,
+  printedNumbers: boolean,
   held?: ReturnType<typeof heldPlaces>,
-): { result: TweetInterpretation; rows: ReadRow[] } {
+): { result: TweetInterpretation; rows: ReadRow[]; numbered: boolean } {
   const rows: ReadRow[] = [];
   const warmupMatchup = reportedWarmupMatchup(text);
   const result: TweetInterpretation = {
@@ -423,7 +437,7 @@ function readTweetUnits(
   let situation: TweetUnit["situation"] | null = initialSituation;
   let number: number | null = null;
   let explicitNumber = false;
-  let numberedRow = false;
+  let numberedRow = false, numbered = false;
   let group: string | null = null;
   let sectionRole: EvenStrengthRow | "goalie" | null = null;
   let explicitEsHeading = false;
@@ -491,12 +505,12 @@ function readTweetUnits(
     }
     const inlineHeading = line.match(/^(?:[\p{L}#@]+\s+)+(pp\s*[12]\s*:)/iu);
     if (inlineHeading) line = line.slice(inlineHeading[0].indexOf(inlineHeading[1]!));
-    const printedNumber = situation !== "pp" && situation !== "pk" ? line.match(PRINTED_ROW_NUMBER) : null;
+    const printedNumber = printedNumbers && situation !== "pp" && situation !== "pk" ? line.match(PRINTED_ROW_NUMBER) : null;
     const printedRest = printedNumber && line.slice(printedNumber[0].length);
-    const printedRole: EvenStrengthRow | null = printedRest && (isPrintedRow(printedRest) || segmentPlayerRow(printedRest, roster))
+    const printedRole: EvenStrengthRow | null = printedRest && (isPrintedRow(printedRest) || segmentPlayerRow(printedRest, roster)?.some((hit) => playerPositionRole(hit.player) !== "goalie"))
       ? printedNumber![1] ? "es_forward" : "es_defense" : null;
     if (printedRole) {
-      flush(); sawStructure = true; numberedRow = true;
+      flush(); sawStructure = true; numberedRow = true; numbered = true;
       situation = null; sectionRole = null; explicitEsHeading = false;
       number = Number(printedNumber![2]); explicitNumber = true;
       line = printedRest!;
@@ -812,7 +826,7 @@ function readTweetUnits(
       return false;
     });
   }
-  return { result, rows };
+  return { result, rows, numbered };
 }
 
 export const disputedPowerPlayPersonnel = /\b(?:correction|corrected|last game|prior game|retract\w*|ignore|instead|previous|yesterday|if|would|might|projected|expected|5[- ](?:on[- ])?3|five[- ]on[- ]three)\b|[?“”"]/i;

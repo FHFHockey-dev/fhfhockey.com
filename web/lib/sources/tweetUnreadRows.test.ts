@@ -201,6 +201,24 @@ describe("printed line and pair numbers", () => {
   });
 });
 
+describe("printed row numbers never move, drop or add a goalie", () => {
+  const dash = STYLES["spaced dashes"]!, L = lines.map(dash), P = pairs.map(dash);
+  const goalies = (reading: Reading) => JSON.stringify([reading.units, reading.excludedUnits ?? [], reading.unresolved].map((items: any[]) => items.filter((item) => item.situation === "goalie")
+    .map((item) => [item.number, item.players?.map((player: any) => player.playerId) ?? item.text, item.sourceMarker?.certainty ?? null])));
+  const layouts: Record<string, (rows: string[]) => string[]> = {
+    "on every row": (rows) => rows.map((row, at) => `Line ${at + 1}: ${row}`), "on the first row only": (rows) => rows.map((row, at) => at ? row : `Line 1: ${row}`),
+    "on every row but an odd one": (rows) => rows.map((row, at) => at === 1 ? row : `Line ${at + 1}: ${row}`),
+  };
+  for (const [where, number] of Object.entries(layouts)) for (const headings of [false, true]) for (const odd of ["TBD", "Kap Goon Zed", "K.G. G.M. Z.B.", "Skarek"])
+    it(`${where}${headings ? ", under headings" : ""}, with "${odd}" as a line`, () => {
+      const rows = number([L[0]!, odd, L[2]!, L[3]!]), pairRows = P.map((row, at) => `Pair ${at + 1}: ${row}`);
+      const body = headings ? ["Forwards:", ...rows, "Defense:", ...pairRows] : [...rows, ...pairRows];
+      expect(goalies(read([...body, "G: Hellebuyck"]))).toBe('[[[1,[300],null]],[],[]]');
+      expect(goalies(read([...body, "🥅: Hellebuyck ✅"]))).toBe('[[[1,[300],"confirmed"]],[],[]]');
+      expect(goalies(read(["Goalies:", "Hellebuyck", "Comrie", "", ...body]))).toBe('[[[1,[300],null],[2,[301],null]],[],[]]');
+    });
+});
+
 describe("11 forwards and 7 defensemen", () => {
   const dash = STYLES["spaced dashes"]!, heading = "Jets lines, 11 forwards and 7 defensemen:";
   const fourth = ["Toews", "Nyquist"], single = ["Miller"];
