@@ -1814,8 +1814,8 @@
     // Last, and the same color as .playerRow:hover, which also wins over a ticked row.
     .playerRow:hover > td:is(.playerName, .colAction) { background-color: color.adjust(v.$background-dark, $lightness: 2%); }
 
-    // An opened row's details stay in the visible part of the panel.
-    .expandRow > td { white-space: normal; }
+    // An opened row's details stay in the visible part of the panel. The narrow panel cuts every cell, which would unstick them.
+    .expandRow > td { overflow: visible; white-space: normal; }
     .expandRow > td > div { position: sticky; left: 0; box-sizing: border-box; width: calc(100cqi - 24px); }
 
     .inlineGoalieStats { gap: 12px; grid-template-columns: repeat(var(--goalie-stat-count), max-content); }

@@ -50,17 +50,27 @@ test("Stats view: every heading and number reads in full on desktops, by scroll 
     const problems = await viewport.evaluate((box) => {
       // Where the letters are, not the button or cell around them.
       const letters = (el: Element) => {
-        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), at = { left: Infinity, right: -Infinity };
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), at = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
         while (walk.nextNode()) {
           // The next-pick label lies over the row on purpose.
           if (!walk.currentNode.textContent?.trim() || walk.currentNode.parentElement?.closest('[class*="pickLabel"]')) continue;
           const range = document.createRange();
           range.selectNodeContents(walk.currentNode);
-          for (const rect of range.getClientRects()) { at.left = Math.min(at.left, rect.left); at.right = Math.max(at.right, rect.right); }
+          for (const rect of range.getClientRects()) { at.left = Math.min(at.left, rect.left); at.right = Math.max(at.right, rect.right); at.top = Math.min(at.top, rect.top); at.bottom = Math.max(at.bottom, rect.bottom); }
         }
         return at;
       };
       const found: string[] = [];
+      // Up and down: the letters must fit in every box around them that cuts, up to the table.
+      for (const el of box.querySelectorAll('th button, tbody tr:nth-child(-n+3) :is([class*="fullName"], [class*="statCol"], [class*="valueNumeric"], [class*="inlineGoalieStat"])')) {
+        if (el.children.length || !el.textContent?.trim() || el.closest('[class*="pickLabel"]')) continue;
+        const text = letters(el), size = parseFloat(getComputedStyle(el).fontSize);
+        for (let around: Element | null = el; around && around.tagName !== "TR"; around = around.parentElement) {
+          const edge = around.getBoundingClientRect();
+          // Digits and capitals fill about the middle 0.72 of the font size; the space above and below may be cut.
+          if (getComputedStyle(around).overflowY !== "visible" && Math.min(text.bottom, edge.bottom) - Math.max(text.top, edge.top) < Math.min(text.bottom - text.top, size * 1.0) - 0.6) found.push(`${el.textContent.trim()} is cut above or below`);
+        }
+      }
       for (const cell of box.querySelectorAll("th, tbody td")) {
         if (cell.querySelector("input")) continue;
         const inside = letters(cell), edge = cell.getBoundingClientRect();
@@ -83,6 +93,26 @@ test("Stats view: every heading and number reads in full on desktops, by scroll 
       }))).toEqual([true, true]);
     }
   }
+  // Nothing shows through the two fixed columns, in the heading or in a row.
+  expect(await panel.locator("thead th:is([class*=colName], [class*=colAction]), tbody td:is([class*=playerName], [class*=colAction])").evaluateAll((cells) =>
+    cells.filter((cell) => { const color = getComputedStyle(cell).backgroundColor; return color === "transparent" || /rgba\(.*, 0?\.?\d*\)|\/ 0?\./.test(color); }).map((cell) => cell.textContent))).toEqual([]);
+
+  // An opened row's details stay in the visible part of the panel, in the narrow panel too.
+  await panel.locator("tbody button[aria-expanded]").first().click();
+  const details = panel.locator('tr[class*="expandRow"] > td > div').first();
+  await expect(details).toBeVisible();
+  for (const width of [1280, 1340, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const left of [0, 150, 1e5]) {
+      await viewport.evaluate((el, to) => { el.scrollLeft = to; }, left);
+      expect(await details.evaluate((el) => {
+        const box = el.closest('[class*="tableContainer"]')!.getBoundingClientRect(), at = el.getBoundingClientRect();
+        return at.left >= box.left - 1 && at.right <= box.right + 1;
+      }), `opened row at ${width}, scrolled ${left}`).toBe(true);
+    }
+  }
+  await panel.locator('tbody button[aria-expanded="true"]').first().click();
+
   // A mouse click must not move the table between press and release: 4px from the Draft column, on a half-hidden heading.
   await page.setViewportSize({ width: 1280, height: 900 });
   const vorp = panel.getByRole("columnheader").filter({ has: page.getByRole("button", { name: "VORP", exact: true }) });
@@ -100,6 +130,22 @@ test("Stats view: every heading and number reads in full on desktops, by scroll 
   await page.waitForTimeout(60);
   await page.mouse.up();
   await expect.poll(() => vorp.getAttribute("aria-sort")).not.toBe(sortedBefore);
+
+  // The same for a star that is partly under the panel's left edge.
+  const star = panel.getByRole("button", { name: /^Favorite / }).first();
+  const starred = await star.getAttribute("aria-label");
+  const edge = await star.evaluate((el) => {
+    const box = el.closest<HTMLElement>('[class*="tableContainer"]')!;
+    box.scrollLeft = 0;
+    box.scrollLeft = el.getBoundingClientRect().left + 12 - box.getBoundingClientRect().left;
+    const at = el.getBoundingClientRect();
+    return { x: box.getBoundingClientRect().left + 3, y: at.top + at.height / 2 };
+  });
+  await page.mouse.move(edge.x, edge.y);
+  await page.mouse.down();
+  await page.waitForTimeout(60);
+  await page.mouse.up();
+  await expect(panel.getByRole("button", { name: `Unfavorite ${starred!.replace(/^Favorite /, "")}`, exact: true })).toBeVisible();
 
   // A ticked row is one color from end to end while the pointer is on it.
   await panel.locator("tbody input[type=checkbox]:enabled").nth(1).check();
