@@ -84,14 +84,30 @@ describe("season SAX% and xS% with stored evidence", () => {
     expect(season().sax.rawValue).toBeNull();
   });
 
-  it("a full pair answers as today, whatever the block says", () => {
+  it("a full pair answers as today when the evidence agrees or there is none", () => {
     const today = values();
-    for (const evidence of [block(), block({ counted: 9, knownZero: 0, unknown: 11, iff: 9, goals: 0, ixg: 0 })]) {
-      support(LAST).shootingEvidence = evidence;
-      expect(values()).toEqual(today);
-      expect(season().sax.sourceFields).toHaveLength(2);
-    }
     expect(today[1]).not.toBeNull();
+    support(LAST).shootingEvidence = block({ goals: 1 });
+    expect(values()).toEqual(today);
+    expect(season().sax.sourceFields).toHaveLength(2);
+  });
+
+  it.each<[string, Row]>([
+    ["one game unknown", { unknown: 1, knownZero: 0 }],
+    ["more appearances than games played", { appearances: 21, unknown: 1 }],
+    ["fewer appearances than games played", { appearances: 19, counted: 18 }],
+  ])("a full pair against the evidence: SAX% is blank, xS% keeps its number (%s)", (_name, over) => {
+    const [xs] = values();
+    support(LAST).shootingEvidence = block(over);
+    expect(values()).toEqual([xs, null]);
+  });
+
+  it("evidence of another version, strength or season takes nothing away", () => {
+    const today = values();
+    for (const other of [{ version: "v2" }, { strength: "ev" }, { season: 20252026 }]) {
+      support(LAST).shootingEvidence = block({ unknown: 1, knownZero: 0, ...other });
+      expect(values()).toEqual(today);
+    }
   });
 
   it.each<[string, Row]>([
@@ -228,6 +244,15 @@ describe("the scores", () => {
     const before = await composites();
     support(LAST).shootingEvidence = block({ knownZero: 0, unknown: 1 });
     expect(await composites()).toEqual(before);
+  });
+
+  it("a full pair with an unknown game loses its Offense score, and nothing else moves for anyone", async () => {
+    const before = await composites();
+    support(LAST).shootingEvidence = block({ unknown: 1, knownZero: 0 });
+    const after = await composites();
+    expect(before.every((row) => row.offense_rating_overall !== null)).toBe(true);
+    expect(after.map((row) => row.offense_rating_overall !== null)).toEqual([true, true, true, true, true, false]);
+    expect(after.map(others)).toEqual(before.map(others));
   });
 
   it("others' SAX% percentiles move only when a real new value joins them; every other metric stays", async () => {

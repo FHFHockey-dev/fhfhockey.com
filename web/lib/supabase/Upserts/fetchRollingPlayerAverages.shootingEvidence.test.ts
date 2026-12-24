@@ -268,14 +268,15 @@ describe("from the source rows to the season rates", () => {
     expect((await rates([...eleven, none({ iff: null })], strength)).sax).toBeNull();
   });
 
-  // Today's pair counts these games as known. The number stays as today; the label must not claim them.
-  it.each<[string, Game, number, { known: number; games: number }]>([
-    ["attempts with a dash for ixG, stored as 0", shot({ ixg: 0 }, { ixg_per_60: null }), 17.5, { known: 3, games: 4 }],
-    ["a row read mid-game", shot({ toi: 250 }), 15.833333, { known: 3, games: 4 }],
-    ["NHL ice time but 0 seconds on the counts row", none({ toi: 0 }), 23.333333, { known: 3, games: 4 }],
-  ])("a full pair with a game nobody can vouch for: %s", async (_name, game, sax, known) => {
+  // Today's pair counts these games as known. The evidence doesn't, so the season isn't full.
+  it.each<[string, Game]>([
+    ["attempts with a dash for ixG, stored as 0", shot({ ixg: 0 }, { ixg_per_60: null })],
+    ["a row read mid-game", shot({ toi: 250 })],
+    ["NHL ice time but 0 seconds on the counts row", none({ toi: 0 })],
+  ])("a full pair with a game nobody can vouch for: %s", async (_name, game) => {
     const three = Array.from({ length: 3 }, () => shot({ goals: 1, ixg: 0.3 }));
-    expect(await rates([...three, game])).toMatchObject({ sax, known });
+    expect(await rates([...three, game])).toMatchObject({ sax: null, known: { known: 3, games: 4 } });
+    expect(await rates([...three, shot()])).toMatchObject({ sax: 15.833333, known: { known: 4, games: 4 } });
   });
 
   it("a zero from before Nov 13 keeps the season blank", async () => {

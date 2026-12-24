@@ -536,7 +536,8 @@ const SUPPORT_FIELD = "rolling_player_metric_support_payloads.windowCountSupport
 
 /**
  * The season's shooting inputs. `full` holds goals, ixG and iFF when every game played is known: first from today's
- * pair, otherwise from the evidence block, which also knows the games without attempts. Anything else is not full.
+ * pair unless the evidence block contradicts it, otherwise from that block, which also knows the games without
+ * attempts. Anything else is not full.
  * `gamesKnown` comes from the evidence whenever there is any: today's pair also takes games nobody can vouch for, such
  * as an ixG of 0 that was a dash. A full pair without evidence gets no count.
  */
@@ -552,7 +553,9 @@ function seasonShooting(row: RowRecord): {
   const gamesKnown = evidence
     ? { known: evidence.counted + evidence.knownZero, games: evidence.appearances }
     : null;
-  if (xsPair && goalsPair && xsPair[2] === games && goalsPair[2] === games) {
+  // The evidence says a game is unknown, or covers other games than those played: the pair isn't full after all.
+  const gap = evidence != null && (evidence.unknown > 0 || evidence.appearances !== games);
+  if (!gap && xsPair && goalsPair && xsPair[2] === games && goalsPair[2] === games) {
     return {
       full: {
         goals: goalsPair[0], ixg: xsPair[0], iff: xsPair[1],
