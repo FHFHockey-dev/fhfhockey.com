@@ -10,7 +10,7 @@ export type FantraxPlayerRow = {
   adp: number | null;
 };
 
-const normalizedName = (name: string, lastFirst: boolean) => {
+export const normalizedName = (name: string, lastFirst: boolean) => {
   const parts = lastFirst ? name.split(",") : [];
   const full = parts.length === 2 ? `${parts[1]} ${parts[0]}` : name;
   return full.normalize("NFD").replace(/[\u0300-\u036f]/g, "")

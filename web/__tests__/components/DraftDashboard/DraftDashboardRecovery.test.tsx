@@ -17,6 +17,8 @@ const external = vi.hoisted(() => ({
   tablePlayers: [] as any[],
   tierPositions: [] as import("../../../lib/draftDashboard/positionalTiers").PositionTiers[],
   tierAdpSource: "",
+  takenIds: [] as string[],
+  suggestable: [] as number[],
   loadSettings: vi.fn(async () => ({ data: null as any, error: null })),
 }));
 const player = {
@@ -101,6 +103,7 @@ vi.mock("components/DraftDashboard/ProjectionsTable", async () => {
   const { default: Table } = await vi.importActual<typeof import("../../../components/DraftDashboard/ProjectionsTable")>("components/DraftDashboard/ProjectionsTable");
   return { default: (props: React.ComponentProps<typeof Table>) => {
     external.tablePlayers = props.allPlayers ?? [];
+    external.takenIds = [...(props.unavailablePlayerIds ?? [])];
     if (external.renderProjectionPanels) return <Table {...props} />;
     return external.showDraftButtons
       ? external.tablePlayers.map((row) => (
@@ -115,6 +118,7 @@ vi.mock("components/DraftDashboard/SuggestedPicks", async () => {
   const { default: Suggested } = await vi.importActual<typeof import("../../../components/DraftDashboard/SuggestedPicks")>("components/DraftDashboard/SuggestedPicks");
   return { default: (props: React.ComponentProps<typeof Suggested>) => {
     external.tierPositions = props.tierPositions ?? [];
+    external.suggestable = props.players.map((row) => row.playerId);
     external.tierAdpSource = props.adpSource ?? "";
     return external.renderProjectionPanels ? <Suggested {...props} /> : null;
   } };
@@ -1116,6 +1120,38 @@ it("keeps reserved no-pick keepers and unmapped picks in the rendered roster", a
   expect(saved().draftedPlayers).toEqual(draftedPlayers);
   expect(saved().keepers).toMatchObject([{ playerId: "9", teamId: "Team 1", cost: "none" }]);
   expect(saved().positionOverrides).toEqual({ "9": "UTILITY", "999": "RW" });
+});
+
+it("shows a drafted player no projection has by name, in their own position, and keeps that after a reload", async () => {
+  external.showRoster = true;
+  const picks = [
+    { playerId: "2", teamId: "Team 1", pickNumber: 1, round: 1, pickInRound: 1 },
+    { playerId: "8485388", teamId: "Team 1", pickNumber: 3, round: 2, pickInRound: 1, source: "yahoo", yahooDisplayName: "Victor Eklund", yahooPosition: "LW,RW", yahooMappingStatus: "mapped" },
+    { playerId: "-5", teamId: "Team 1", pickNumber: 5, round: 3, pickInRound: 1, source: "yahoo", yahooDisplayName: "Not Linked", yahooPosition: "D", yahooMappingStatus: "unresolved" },
+  ];
+  sessionStorage.setItem("draft.snapshot.v2", JSON.stringify({
+    ...snapshot(), draftSettings: { ...settings, rosterConfig: { ...settings.rosterConfig, RW: 1, D: 1, bench: 2 } },
+    draftedPlayers: picks, currentPick: 6, keepers: [], positionOverrides: {}, draftHistory: [], forwardGrouping: "split",
+    customCsvList: [], sourceControls: { dtz_skaters: { isSelected: true, weight: 1 } },
+  }));
+  render(<DraftDashboard />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "RW 1: Victor Eklund" })).toBeTruthy());
+  expect(screen.getByRole("button", { name: "D 1: Not Linked" })).toBeTruthy();
+  expect(external.filledSlots).toMatchObject({ C: 1, RW: 1, D: 1, BENCH: 0 });
+  expect(external.tablePlayers.map(row => row.playerId)).toEqual([2, 9]);
+  expect(saved().draftedPlayers).toEqual(picks);
+});
+
+it("never offers a listed player that an unlinked Yahoo pick clearly names", async () => {
+  external.renderProjectionPanels = true;
+  sessionStorage.setItem("draft.snapshot.v2", JSON.stringify({
+    ...snapshot(), keepers: [], positionOverrides: {}, draftHistory: [], currentPick: 2,
+    draftedPlayers: [{ playerId: "-1", teamId: "Team 1", pickNumber: 1, round: 1, pickInRound: 1, source: "yahoo", yahooPlayerId: "7", yahooDisplayName: "Recovery Player", yahooPosition: "C,LW", yahooMappingStatus: "unresolved" }],
+    customCsvList: [], sourceControls: { dtz_skaters: { isSelected: true, weight: 1 } },
+  }));
+  render(<DraftDashboard />);
+  await waitFor(() => expect(external.takenIds).toEqual(["-1", "2"]));
+  expect(external.suggestable).toEqual([9]);
 });
 
 it("keeps roster moves locked while a provider controls drafting", async () => {

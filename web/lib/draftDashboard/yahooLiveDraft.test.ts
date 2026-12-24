@@ -2,14 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import type { ProcessedPlayer } from "hooks/useProcessedProjectionsData";
 import {
+  draftedPlayersWithoutProjection,
   deriveYahooDraftDashboardConfiguration,
   getFirstMissingYahooPick,
+  listedPlayersNamedByUnlinkedPicks,
   normalizeYahooDraftListResponse,
   normalizeYahooDraftStateResponse,
   reconcileYahooDraftState,
   yahooUnsupportedLeagueMessage,
   yahooSettingsRequireScoringConfirmation,
   type YahooDraftState,
+  type YahooDraftPick,
 } from "./yahooLiveDraft";
 
 function projectionPlayer(
@@ -303,6 +306,76 @@ describe("Yahoo live draft reconciliation", () => {
       yahooMappingStatus: "review_required",
     });
     expect(result.unresolved[0]?.reason).toContain("requires review");
+  });
+
+  describe("a linked player with no projection", () => {
+    const linked: YahooDraftPick = { ...state.picks[0], fhfhPlayerId: 9796, nhlPlayerId: 8485388, displayName: "V. Eklund", mappingStatus: "mapped", fhfhName: "Victor Eklund", fhfhPosition: "RW", position: "LW,RW" };
+    const drafted = (pick: Partial<YahooDraftPick>, players = [projectionPlayer(8470001, "101")]) =>
+      // As the page gets it: through the reader of the server's answer.
+      reconcileYahooDraftState(normalizeYahooDraftStateResponse({ ...state, picks: [{ ...linked, yahooPlayerKey: "477.p.33430", yahooPlayerId: "33430", ...pick }] }), players);
+
+    it("keeps the pick under the player's own id, with our name and position", () => {
+      const result = drafted({});
+      expect(result.draftedPlayers).toEqual([expect.objectContaining({ playerId: "8485388", yahooMappingStatus: "mapped", yahooDisplayName: "Victor Eklund", yahooPosition: "LW,RW" })]);
+      expect(result.unresolved).toEqual([]);
+    });
+
+    it("is the same player once a source projects them, so they are never on offer", () => {
+      expect(drafted({}, [projectionPlayer(8485388, "33430")]).draftedPlayers[0].playerId).toBe("8485388");
+    });
+
+    it.each([["no link", { mappingStatus: "unmapped" }], ["a link under review", { mappingStatus: "review_required" }], ["no NHL number", { nhlPlayerId: null }]])("stays unmatched with %s", (_name, pick) => {
+      const result = drafted(pick);
+      expect(result.draftedPlayers[0].playerId).toBe("-1");
+      expect(result.unresolved).toHaveLength(1);
+    });
+
+    it("takes Yahoo's position over ours, and ours when Yahoo has none", () => {
+      expect(drafted({ position: "D" }).draftedPlayers[0].yahooPosition).toBe("D");
+      expect(drafted({ position: null }).draftedPlayers[0].yahooPosition).toBe("RW");
+    });
+
+    it("lists drafted players the projections don't have, without inventing numbers", () => {
+      const listed = projectionPlayer(8470001, "101");
+      const [pick] = drafted({}).draftedPlayers;
+      const extra = draftedPlayersWithoutProjection([listed], [pick, { ...pick, playerId: "8470001" }, { ...pick, playerId: "999", yahooDisplayName: undefined }]);
+      expect(extra).toHaveLength(1);
+      expect(extra[0]).toMatchObject({ playerId: 8485388, fullName: "Victor Eklund", displayPosition: "LW,RW", combinedStats: {}, fantasyPoints: { projected: null, actual: null } });
+    });
+  });
+
+  describe("a listed player an unlinked pick names", () => {
+    const pick = { playerId: "-3", source: "yahoo", yahooPlayerId: "33913", yahooDisplayName: "Ivar Stenberg", yahooPosition: "LW" };
+    const listed = (playerId: number, fullName: string, displayPosition: string | null, yahooPlayerId?: string): ProcessedPlayer =>
+      ({ ...projectionPlayer(playerId, "", fullName), displayPosition, eligiblePositions: undefined, yahooPlayerId });
+    const held = (players: ProcessedPlayer[], ...picks: Array<Partial<typeof pick>>) =>
+      [...listedPlayersNamedByUnlinkedPicks(players, (picks.length ? picks : [{}]).map((change) => ({ ...pick, ...change })))];
+
+    it.each(["LW", "L", "F", "C/LW", "RW"])("is taken when the name and position (%s) fit one player", (position) => {
+      expect(held([listed(1, "Ivar Sténberg", position), listed(2, "Otto Stenberg", "LW")])).toEqual(["1"]);
+    });
+
+    it.each<[string, ProcessedPlayer[]]>([
+      ["two players fit", [listed(1, "Ivar Stenberg", "LW"), listed(2, "Ivar Stenberg", "C")]],
+      ["the position is another one", [listed(1, "Ivar Stenberg", "D")]],
+      ["the position isn't known", [listed(1, "Ivar Stenberg", null)]],
+      ["that player belongs to another Yahoo player", [listed(1, "Ivar Stenberg", "LW", "477.p.7")]],
+    ])("is left alone when %s", (_name, players) => { expect(held(players)).toEqual([]); });
+
+    it("is left alone when two picks name the same player, or a pick has only a number", () => {
+      const players = [listed(1, "Ivar Stenberg", "LW")];
+      expect(held(players, {}, { playerId: "-9", yahooPlayerId: "8" })).toEqual([]);
+      expect(held(players, { yahooDisplayName: "477.p.33913" })).toEqual([]);
+    });
+
+    it("tells two players of one name apart by position", () => {
+      const players = [listed(1, "Elias Pettersson", "C"), listed(2, "Elias Pettersson", "D")];
+      expect(held(players, { yahooDisplayName: "Elias Pettersson", yahooPosition: "D" })).toEqual(["2"]);
+    });
+
+    it("needs nothing for a pick that already has its player", () => {
+      expect(held([listed(1, "Ivar Stenberg", "LW")], { playerId: "1" })).toEqual([]);
+    });
   });
 
   it("retains validated playoff week IDs from the server", () => {

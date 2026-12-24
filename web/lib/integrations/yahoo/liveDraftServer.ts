@@ -274,10 +274,11 @@ function formatSession(row: YahooDraftSessionRow, now = new Date()) {
 
 function formatPicks(
   rows: YahooDraftPickRow[],
-  nhlPlayerIdByIdentityId: Map<number, number>,
+  playerByIdentityId: Map<number, { nhlPlayerId: number; name: string; position: string | null }>,
   gameKey: string,
 ) {
   return rows.map((row) => {
+    const player = row.fhfh_player_id === null ? undefined : playerByIdentityId.get(row.fhfh_player_id);
     return {
       pickNumber: row.pick_number,
       roundNumber: row.round_number,
@@ -288,10 +289,9 @@ function formatPicks(
       yahooPlayerId: row.yahoo_player_id,
       yahooGameKey: gameKey,
       fhfhPlayerId: row.fhfh_player_id,
-      nhlPlayerId:
-        row.fhfh_player_id === null
-          ? null
-          : (nhlPlayerIdByIdentityId.get(row.fhfh_player_id) ?? null),
+      nhlPlayerId: player?.nhlPlayerId ?? null,
+      fhfhName: player?.name ?? null,
+      fhfhPosition: player?.position ?? null,
       displayName: row.player_name,
       nhlTeamAbbreviation: row.nhl_team_abbreviation,
       position: row.position,
@@ -880,20 +880,25 @@ export async function loadYahooDraftSession(
   const identityResult = identityIds.length
     ? await client
         .from("fhfh_player_identities")
-        .select("id,nhl_player_id,verification_status")
+        .select("id,nhl_player_id,verification_status,canonical_name,canonical_position")
         .in("id", identityIds)
     : { data: [], error: null };
   if (identityResult.error) {
     throw queryError("Failed to load canonical draft-pick identities", identityResult.error);
   }
-  const nhlPlayerIdByIdentityId = new Map(
+  const playerByIdentityId = new Map(
     (identityResult.data ?? [])
       .filter(
         (identity) =>
           identity.verification_status === "verified" &&
           identity.nhl_player_id !== null,
       )
-      .map((identity) => [identity.id, Number(identity.nhl_player_id)]),
+      .map((identity) => [identity.id, {
+        nhlPlayerId: Number(identity.nhl_player_id),
+        name: identity.canonical_name,
+        // The NHL's L and R are LW and RW everywhere on the dashboard.
+        position: identity.canonical_position?.replace(/^[LR]$/u, "$&W") ?? null,
+      }]),
   );
   return {
     session: formatSession(session as YahooDraftSessionRow, now),
@@ -906,7 +911,7 @@ export async function loadYahooDraftSession(
         ...record(leagueResult.data.roster_settings),
       }) ?? settings.playoffWeeks,
     },
-    picks: formatPicks(pickRows, nhlPlayerIdByIdentityId, context.gameKey),
+    picks: formatPicks(pickRows, playerByIdentityId, context.gameKey),
   };
 }
 

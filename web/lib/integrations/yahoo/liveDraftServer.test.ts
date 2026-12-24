@@ -314,7 +314,14 @@ describe("Yahoo live draft ownership", () => {
     };
     const responses: any = {
       yahoo_draft_sessions: { data: session, error: null },
-      yahoo_draft_picks: { data: [], error: null },
+      yahoo_draft_picks: {
+        data: [
+          { pick_number: 1, round_number: 1, pick_in_round: 1, yahoo_player_key: "477.p.33430", yahoo_player_id: "33430", fhfh_player_id: 9796, mapping_status: "mapped", player_name: "V. Eklund", position: "LW,RW", is_active: true },
+          { pick_number: 2, round_number: 2, pick_in_round: 1, yahoo_player_key: "477.p.1", yahoo_player_id: "1", fhfh_player_id: null, mapping_status: "unmapped", player_name: "Not Linked", position: "D", is_active: true },
+        ],
+        error: null,
+      },
+      fhfh_player_identities: { data: [{ id: 9796, nhl_player_id: 8485388, verification_status: "verified", canonical_name: "Victor Eklund", canonical_position: "R" }], error: null },
       external_leagues: {
         data: {
           id: session.external_league_id,
@@ -359,6 +366,7 @@ describe("Yahoo live draft ownership", () => {
       from(table: string) {
         const builder = queryBuilder(table, responses, filters);
         builder.order = () => builder;
+        builder.in = () => builder;
         return builder;
       },
     };
@@ -374,6 +382,10 @@ describe("Yahoo live draft ownership", () => {
       unchanged: true,
       retryAfterSeconds: 10,
     });
+    expect(result.picks).toEqual([
+      expect.objectContaining({ nhlPlayerId: 8485388, displayName: "V. Eklund", position: "LW,RW", fhfhName: "Victor Eklund", fhfhPosition: "RW" }),
+      expect.objectContaining({ nhlPlayerId: null, displayName: "Not Linked", position: "D", fhfhName: null, fhfhPosition: null }),
+    ]);
     expect(result.settings.playoffWeeks).toEqual([24, 25, 26]);
     expect(result.settings.categoryWeights).toEqual({ GOALS: 1, SAVES_GOALIE: 1 });
     expect(session.normalized_settings.categoryWeights.GOALS_AGAINST_GOALIE).toBe(1);

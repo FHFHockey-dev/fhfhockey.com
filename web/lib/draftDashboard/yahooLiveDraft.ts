@@ -1,6 +1,7 @@
 import { getNextOpenPick, keeperUsesPick, type KeeperEntry } from "./keepers";
 import { originalPickOwner, type PickTradeEntry } from "./pickTrades";
 import { normalizeDraftOrderPattern } from "./draftOrder";
+import { normalizedName } from "./fantraxPlayerSources";
 
 import type { ProcessedPlayer } from "hooks/useProcessedProjectionsData";
 import { STATS_MASTER_LIST } from "lib/projectionsConfig/statsMasterList";
@@ -74,6 +75,11 @@ export interface YahooDraftPick {
   fhfhPlayerId?: string | number | null;
   nhlPlayerId?: number | null;
   displayName?: string | null;
+  /** Yahoo's positions, such as "LW,RW". */
+  position?: string | null;
+  /** The linked player's name and position in our own records. */
+  fhfhName?: string | null;
+  fhfhPosition?: string | null;
   mappingStatus?: string | null;
   cost?: number | null;
   active: boolean;
@@ -122,6 +128,7 @@ export interface YahooReconciledDraftedPlayer {
   yahooPlayerKey?: string;
   yahooPlayerId?: string;
   yahooDisplayName?: string;
+  yahooPosition?: string;
   yahooMappingStatus?: "mapped" | "unresolved" | "review_required";
   auctionCost?: number | null;
 }
@@ -398,6 +405,9 @@ function normalizeYahooDraftPick(value: unknown): YahooDraftPick | null {
       "playerName",
       "player_name",
     ),
+    position: readString(value, "position"),
+    fhfhName: readString(value, "fhfhName"),
+    fhfhPosition: readString(value, "fhfhPosition"),
     mappingStatus: readString(value, "mappingStatus", "mapping_status"),
     cost: readNumber(value, "cost", "auctionCost", "auction_cost"),
     active: readBoolean(value, "active", "isActive", "is_active") ?? true,
@@ -698,6 +708,52 @@ export function yahooCompatibleKeepers(
   });
 }
 
+/** What kind of player a position says: "LW", "L", "F" and "C/LW" are all forwards. Sources write it in their own ways. */
+function positionGroups(positions: string | null | undefined): Set<"F" | "D" | "G"> {
+  return new Set((positions ?? "").toUpperCase().split(/[^A-Z]+/u).flatMap((position): Array<"F" | "D" | "G"> =>
+    position === "G" ? ["G"] : ["D", "LD", "RD"].includes(position) ? ["D"]
+      : ["C", "L", "R", "W", "LW", "RW", "F", "FWD"].includes(position) ? ["F"] : []));
+}
+
+/** Listed players that a pick without a link names beyond doubt. The pick stays unmatched, but the player must not be offered.
+ * Beyond doubt: exactly one listed player has that name and kind of position, belongs to no other Yahoo player, and no second pick names them. */
+export function listedPlayersNamedByUnlinkedPicks(
+  players: readonly ProcessedPlayer[],
+  drafted: ReadonlyArray<{ playerId: string; source?: string; yahooPlayerId?: string; yahooDisplayName?: string; yahooPosition?: string }>,
+): Set<string> {
+  const unlinked = drafted.filter((pick) => pick.source === "yahoo" && Number(pick.playerId) < 0 && pick.yahooDisplayName);
+  if (!unlinked.length) return new Set();
+  const byName = new Map<string, ProcessedPlayer[]>();
+  for (const player of players) {
+    const name = normalizedName(player.fullName, false);
+    if (name) byName.set(name, [...(byName.get(name) ?? []), player]);
+  }
+  const named = unlinked.flatMap((pick) => {
+    const groups = positionGroups(pick.yahooPosition);
+    const matches = (byName.get(normalizedName(pick.yahooDisplayName!, false)) ?? []).filter((player) =>
+      [...positionGroups(player.eligiblePositions?.join() || player.displayPosition)].some((group) => groups.has(group)));
+    const yahooId = matches[0]?.yahooPlayerId?.split(".").pop();
+    return matches.length === 1 && (!yahooId || yahooId === pick.yahooPlayerId) ? [String(matches[0].playerId)] : [];
+  });
+  return new Set(named.filter((id) => named.indexOf(id) === named.lastIndexOf(id)));
+}
+
+/** Drafted players the switched-on projections don't have: name and position only, every number unknown. */
+export function draftedPlayersWithoutProjection(
+  players: ProcessedPlayer[],
+  drafted: ReadonlyArray<{ playerId: string; yahooDisplayName?: string; yahooPosition?: string }>,
+): ProcessedPlayer[] {
+  const listed = new Set(players.map((player) => String(player.playerId)));
+  return drafted.flatMap((pick) => listed.has(pick.playerId) || !pick.yahooDisplayName ? [] : [{
+    playerId: Number(pick.playerId),
+    fullName: pick.yahooDisplayName,
+    displayTeam: null,
+    displayPosition: pick.yahooPosition ?? null,
+    combinedStats: {},
+    fantasyPoints: { projected: null, actual: null, diffPercentage: null, projectedPerGame: null, actualPerGame: null },
+  }]);
+}
+
 export function reconcileYahooDraftState(
   state: YahooDraftState | null,
   players: ProcessedPlayer[],
@@ -780,9 +836,14 @@ export function reconcileYahooDraftState(
         : yahooCandidates;
     const matchedPlayer = candidates.length === 1 ? candidates[0] : undefined;
     const reviewRequired = pick.mappingStatus === "review_required";
-    const displayName = pick.displayName || pick.yahooPlayerKey || "Unknown Yahoo player";
+    // The server linked this player, but no switched-on projection lists them. The pick keeps the player's own id, so they count as taken if one ever does.
+    const linkedId = candidates.length === 0 && pick.mappingStatus === "mapped" && Number(pick.nhlPlayerId) > 0
+      ? pick.nhlPlayerId
+      : undefined;
+    const matchedId = reviewRequired ? undefined : matchedPlayer?.playerId ?? linkedId;
+    const displayName = pick.fhfhName || pick.displayName || pick.yahooPlayerKey || "Unknown Yahoo player";
 
-    if (!matchedPlayer || reviewRequired) {
+    if (matchedId == null) {
       unresolved.push({
         pickNumber: pick.pickNumber,
         yahooPlayerKey: pick.yahooPlayerKey || undefined,
@@ -797,9 +858,7 @@ export function reconcileYahooDraftState(
     }
 
     draftedPlayers.push({
-      playerId: matchedPlayer && !reviewRequired
-        ? String(matchedPlayer.playerId)
-        : String(-pick.pickNumber),
+      playerId: String(matchedId ?? -pick.pickNumber),
       teamId: pick.yahooTeamKey || `Yahoo Team ${pick.pickInRound || 1}`,
       pickNumber: pick.pickNumber,
       round: pick.roundNumber,
@@ -812,9 +871,11 @@ export function reconcileYahooDraftState(
       yahooPlayerKey: pick.yahooPlayerKey || undefined,
       yahooPlayerId: exactYahooId,
       yahooDisplayName: displayName,
+      // Yahoo's position decides the roster spot in a Yahoo league.
+      yahooPosition: pick.position || pick.fhfhPosition || undefined,
       yahooMappingStatus: reviewRequired
         ? "review_required"
-        : matchedPlayer
+        : matchedId != null
           ? "mapped"
           : "unresolved",
       auctionCost: pick.cost,

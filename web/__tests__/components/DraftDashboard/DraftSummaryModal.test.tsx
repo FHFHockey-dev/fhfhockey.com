@@ -15,6 +15,7 @@ vi.mock("next/image", () => ({
 
 import DraftSummaryModal from "../../../components/DraftDashboard/DraftSummaryModal";
 import RoundRankChart from "../../../components/DraftDashboard/RoundRankChart";
+import { draftedPlayersWithoutProjection } from "lib/draftDashboard/yahooLiveDraft";
 
 afterEach(cleanup);
 
@@ -48,6 +49,19 @@ describe("round rank chart", () => {
 });
 
 describe("DraftSummaryModal configuration evidence", () => {
+  it("names a drafted player without a projection and shows no points for them", () => {
+    const pick = { playerId: "8485388", teamId: "Team 1", pickNumber: 1, round: 1, pickInRound: 1, source: "yahoo" as const, yahooDisplayName: "Victor Eklund", yahooPosition: "RW,LW" };
+    const { container } = render(
+      <DraftSummaryModal isOpen onClose={vi.fn()}
+        draftSettings={{ teamCount: 1, draftOrder: ["Team 1"], scoringCategories: {}, rosterConfig: { C: 0, LW: 0, RW: 1, D: 0, G: 0, utility: 0, bench: 0 } }}
+        draftedPlayers={[pick]} allPlayers={draftedPlayersWithoutProjection([], [pick])}
+        teamStats={[{ teamId: "Team 1", teamName: "Only Team", owner: "Team 1", projectedPoints: 0, unknownProjectionCount: 1, categoryTotals: {}, rosterSlots: { RW: [pick] }, bench: [], teamVorp: 0 }]}
+      />,
+    );
+    expect(screen.getAllByText("Victor Eklund").length).toBeGreaterThan(0);
+    expect(container.ownerDocument.body.textContent).not.toMatch(/8485388|NaN/);
+  });
+
   it("lists no-pick keepers separately from the recap board", () => {
     render(
       <DraftSummaryModal

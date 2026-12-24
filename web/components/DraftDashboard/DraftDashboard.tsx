@@ -171,6 +171,8 @@ import { buildProjectionFreshnessNotices } from "lib/draftDashboard/projectionFr
 import { replaceManualDraftPick } from "lib/draftDashboard/quickFix";
 import {
   continueManuallyFromYahoo,
+  draftedPlayersWithoutProjection,
+  listedPlayersNamedByUnlinkedPicks,
   deriveYahooDraftDashboardConfiguration,
   loadYahooDraftPersistence,
   reconcileYahooDraftState,
@@ -282,6 +284,7 @@ export interface DraftedPlayer {
   yahooPlayerKey?: string;
   yahooPlayerId?: string;
   yahooDisplayName?: string;
+  yahooPosition?: string;
   yahooMappingStatus?: "mapped" | "unresolved" | "review_required";
   espnSessionId?: string;
   espnPlayerId?: string;
@@ -423,7 +426,7 @@ const isSnapshotRecord = (value: unknown): value is Record<string, unknown> => B
 export function adaptSavedDraftRows(snapshot: { draftedPlayers: readonly unknown[]; customCsvList?: readonly unknown[] }) {
   const draftedPlayers = snapshot.draftedPlayers.map((value) => {
     if (!isSnapshotRecord(value) || typeof value.playerId !== "string" || typeof value.teamId !== "string" || !Number.isInteger(value.pickNumber) || !Number.isInteger(value.round) || !Number.isInteger(value.pickInRound)) throw new Error("Saved draft picks are invalid.");
-    const optionalStrings = ["yahooSessionId", "yahooPlayerKey", "yahooPlayerId", "yahooDisplayName", "espnSessionId", "espnPlayerId", "espnDisplayName", "fantraxPlayerId", "fantraxDisplayName"] as const;
+    const optionalStrings = ["yahooSessionId", "yahooPlayerKey", "yahooPlayerId", "yahooDisplayName", "yahooPosition", "espnSessionId", "espnPlayerId", "espnDisplayName", "fantraxPlayerId", "fantraxDisplayName"] as const;
     if (optionalStrings.some((field) => value[field] !== undefined && typeof value[field] !== "string")) throw new Error("Saved draft pick metadata is invalid.");
     if (value.source !== undefined && !["manual", "yahoo", "espn", "fantrax"].includes(String(value.source))) throw new Error("Saved draft pick source is invalid.");
     if (value.yahooMappingStatus !== undefined && !["mapped", "unresolved", "review_required"].includes(String(value.yahooMappingStatus))) throw new Error("Saved Yahoo mapping status is invalid.");
@@ -2200,6 +2203,8 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
     manualDraftedPlayers,
     yahooDraftedPlayers,
   );
+  // For showing rosters only. Lists of players to draft are always made from allPlayers.
+  const rosterPlayers = useMemo(() => [...allPlayers, ...draftedPlayersWithoutProjection(allPlayers, draftedPlayers)], [allPlayers, draftedPlayers]);
   const draftPlayerNames = useMemo(() => {
     const names = new Map(allPlayers.map(player => [String(player.playerId), player.fullName]));
     for (const pick of draftedPlayers) {
@@ -2229,8 +2234,8 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
     [rosterAssignments],
   );
   const unavailablePlayerIds = useMemo(
-    () => new Set(rosterAssignments.map((assignment) => assignment.playerId)),
-    [rosterAssignments],
+    () => new Set([...rosterAssignments.map((assignment) => assignment.playerId), ...listedPlayersNamedByUnlinkedPicks(allPlayers, draftedPlayers)]),
+    [allPlayers, draftedPlayers, rosterAssignments],
   );
   const teamRosterCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -2578,7 +2583,7 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
         players: rosterAssignments
           .filter((assignment) => assignment.teamId === teamId)
           .map((assignment) => {
-            const player = allPlayers.find(
+            const player = rosterPlayers.find(
               (candidate) => String(candidate.playerId) === assignment.playerId,
             );
             return {
@@ -2595,7 +2600,7 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
       }),
     ]),
   ), [
-    allPlayers,
+    rosterPlayers,
     draftSettings.draftOrder,
     draftSettings.rosterConfig,
     rosterAssignments,
@@ -2679,7 +2684,7 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
     () => rosterAssignments
       .filter((assignment) => assignment.teamId === myTeamId)
       .map((assignment) => {
-        const player = allPlayers.find((candidate) => String(candidate.playerId) === assignment.playerId);
+        const player = rosterPlayers.find((candidate) => String(candidate.playerId) === assignment.playerId);
         const positions = groupPlayerEligibility(
           normalizePlayerEligibility(player?.displayPosition, player?.eligiblePositions),
           forwardGrouping,
@@ -2691,7 +2696,7 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
           position: override && positions.includes(override) ? override : positions[0] ?? "Unassigned",
         };
       }),
-    [allPlayers, forwardGrouping, myTeamId, positionOverrides, rosterAssignments],
+    [rosterPlayers, forwardGrouping, myTeamId, positionOverrides, rosterAssignments],
   );
 
   const effectiveRosterConfig = useMemo(
@@ -4647,7 +4652,7 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
             currentTurn={currentTurn}
             teamStats={teamStats}
             draftOrderPattern={draftOrderPattern}
-            allPlayers={allPlayers}
+            allPlayers={rosterPlayers}
             onUpdateTeamName={updateTeamName}
             canEditTeamNames={manualDraftingEnabled}
             pickTrades={effectivePickTrades}
@@ -4682,7 +4687,7 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
             teamStatsList={teamStats}
             draftSettings={draftSettings}
             availablePlayers={availablePlayers}
-            allPlayers={allPlayers}
+            allPlayers={rosterPlayers}
             onDraftPlayer={(id) => draftPlayer(id)}
             onMovePlayer={assignPlayerToSlot}
             canDraft={canMakeManualPick}
@@ -4745,7 +4750,7 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
         draftSettings={draftSettings}
         draftedPlayers={draftedPlayers}
         teamStats={teamStats}
-        allPlayers={allPlayers}
+        allPlayers={rosterPlayers}
         vorpMetrics={vorpMetrics}
         forwardGrouping={forwardGrouping}
         pickTrades={effectivePickTrades}
