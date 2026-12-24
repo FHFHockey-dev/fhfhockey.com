@@ -367,7 +367,7 @@ export const defineTickSuite = (label: string, stampTriggers: boolean) => descri
         const tick = await world.tick({ runId, hardStopAt, maxPairs: 10, concurrency: 1, store: { ...store, commit } });
         expect(new Set(asked)).toEqual(new Set([hardStopAt])); // the tick gives every batch its own limit
         expect(answers[0]).toBe("committed");
-        expect(answers.length).toBeGreaterThan(1);
+        expect(answers).toHaveLength(2); // one refusal ends the tick, also when the worker's own clock is slow
         // A machine that stalls for two seconds may be refused at the opening check instead of the closing one.
         for (const answer of answers.slice(1)) expect(answer).toMatch(/hard_stop/i);
         expect(tick.telemetry).toMatchObject({ stopReason: "hard_stop", playersProcessed: 0, unitErrors: 0 });

@@ -59,14 +59,21 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
   let held: string | null = null;
   let resume: string | null = null;
   let waits = 0;
+  // Set once time is up for a player, by this clock or by either of the database's two time checks. No player is started after that.
+  let timeUp: "budget" | "hard_stop" | null = null;
   let outputsClean = false;
   const abort = new AbortController();
   const abortTimer = setTimeout(() => abort.abort(), Math.max(0, deadlineAt - now()));
 
   const processUnit = async (unit: ClaimedUnit, cutoff: string, shared: SharedReads) => {
-    const release = async () => { telemetry.playersAbandoned += 1; resume ??= `${unit.playerId}@${unit.start}`; await store.release(unit.unitId, unit.token); };
+    const release = async (hardStop = now() >= options.hardStopAt) => {
+      timeUp = hardStop ? "hard_stop" : timeUp ?? "budget";
+      telemetry.playersAbandoned += 1;
+      resume ??= `${unit.playerId}@${unit.start}`;
+      await store.release(unit.unitId, unit.token);
+    };
     try {
-      if (now() >= deadlineAt) return await release();
+      if (timeUp || now() >= deadlineAt) return await release();
       const { value, recording } = await recordInputs({ shared, signal: abort.signal }, () =>
         options.compute({ playerId: unit.playerId, season, startDate: unit.start, endDate: cutoff, deadlineAt }));
       const packed = packRecording(recording, `${Math.floor(season / 10000)}-09-01`);
@@ -77,7 +84,7 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
           notAfterMs: options.hardStopAt, inputs: packed.inputs });
         if (result.outcome === "stale_commit_rejected") { telemetry.staleCommits += 1; return; }
         if (result.outcome === "input_drift_rejected") { telemetry.driftRejections += 1; return; }
-        if (result.outcome === "gate_held") { held ??= result.reason; resume ??= `${unit.playerId}@${unit.start}`; return; }
+        if (result.outcome === "gate_held") { if (result.reason === "hard_stop") timeUp = "hard_stop"; held ??= result.reason; resume ??= `${unit.playerId}@${unit.start}`; return; }
         telemetry.rowsWritten += result.written;
         telemetry.rowsNoop += result.noop;
         telemetry.rowsDeleted += result.deleted;
@@ -85,7 +92,8 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
       telemetry.playersProcessed += 1;
     } catch (error) {
       // The deadline is a planned stop. So is running into the hard stop inside a commit, which rolled back whole.
-      if (error instanceof ComputeDeadlineError || abort.signal.aborted || now() >= deadlineAt || /ROLLING_CATCHUP_HARD_STOP/.test(message(error))) return release();
+      if (/ROLLING_CATCHUP_HARD_STOP/.test(message(error))) return release(true);
+      if (error instanceof ComputeDeadlineError || abort.signal.aborted || now() >= deadlineAt) return release();
       telemetry.unitErrors += 1;
       await store.fail(unit.unitId, unit.token, message(error));
     }
@@ -100,7 +108,8 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
       const detected = await store.consume(1500);
       telemetry.changesConsumed += detected.consumed;
       telemetry.unitsEnqueued += detected.enqueued;
-      if (detected.more) continue;
+      // The consume may have come back after the limit. The top of the loop then stops; no player is claimed late.
+      if (detected.more || now() >= claimUntil) continue;
       const claimed = await store.claim(concurrency * 2, Math.ceil((deadlineAt - now()) / 1000) + 15);
       if (claimed.held) { held = claimed.held; break; }
       if (claimed.units.length) {
@@ -112,6 +121,8 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
           for (let unit = queue.shift(); unit; unit = queue.shift()) await processUnit(unit, claimed.cutoff!, shared);
         }));
         if (held) break;
+        // A slow clock would go on claiming the player it has just handed back.
+        if (timeUp) { telemetry.stopReason = timeUp; break; }
         continue;
       }
       if (claimed.taken) continue;
@@ -128,7 +139,7 @@ export async function runCatchupTick(options: TickOptions): Promise<TickResult> 
       if (sweep.phase === "waiting" && waits < 5) { waits += 1; await new Promise((resolve) => setTimeout(resolve, 300)); continue; }
       if (!["players", "done", "changes_first"].includes(sweep.phase)) break;
     }
-    if (now() < claimUntil) await store.prune(500);
+    if (!timeUp && now() < claimUntil) await store.prune(500);
     counts = await store.status();
   } catch (error) {
     failure = message(error);
