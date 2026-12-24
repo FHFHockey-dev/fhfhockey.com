@@ -552,7 +552,7 @@ The site header, nav, bottom nav, footer and user menu use the `$chrome-*` token
 - Control heights: `$control-height-xs` 24, `sm` 32, `md` 34, `lg` 44. Checkbox 18px. Touch targets: `$touch-target-min` 44px, `-small` 36, `-comfortable` 48, `-large` 56, `-inline` 24 (WCAG 2.5.8 inline text buttons).
 - Tables: `$table-header-height` 35px; `$table-cell-padding` `8px 16px`; `$table-cell-padding-compact` `0.7rem 0.72rem` (mobile `0.58rem 0.6rem`). `$site-header-offset` 72px for in-page jump targets.
 - Shadows: `$shadow-panel`, `$shadow-panel-hover`, `$shadow-hover`, `$shadow-focus`. All are dark and ambient; none is a coloured glow.
-- Focus: `$focus-ring-desktop` `0 0 0 2px rgba(primary,.5)`, `$focus-ring-mobile` `0 0 0 3px rgba(primary,.8)`, and the `focus-ring-desktop` / `focus-ring-mobile` mixins.
+- Focus: `$focus-ring-desktop` is full-strength primary with a 2px dark gap (`0 0 0 2px $surface-0, 0 0 0 4px primary`); `$focus-ring-mobile` is the same. It reaches 4px past the control: where an edge clips it or a neighbour covers it, use `$focus-ring-inset`. Mixins: `focus-ring-desktop` / `focus-ring-mobile`.
 - Blur (overlays only): `$blur-backdrop-soft` 12px, `$blur-backdrop-strong` 28px.
 - Motion: `$hover-transition` `0.2s ease`; Controls use 150ms; `$ease-desktop-standard` `cubic-bezier(0.3,0.2,0.2,1)`, `$ease-desktop-emphasized` `cubic-bezier(0.4,0,0.2,1)`.
 - Layers: desktop `$z-desktop-sticky` 30, `-overlay` 400, `-popover` 500, `-dialog` 600, `-toast` 650. Mobile `$mobile-z-index-*` runs 1–60. The site header uses `z-index: 1000`.

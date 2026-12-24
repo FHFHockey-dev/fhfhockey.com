@@ -239,7 +239,8 @@ $shadow-hover:
   0 4px 16px -4px rgba(0, 0, 0, 0.55),
   0 0 0 1px rgba(255, 255, 255, 0.04);
 $shadow-focus:
-  0 0 0 2px rgba($primary-color, 0.55),
+  0 0 0 2px $surface-0,
+  0 0 0 4px $primary-color,
   0 4px 16px -4px rgba(0, 0, 0, 0.6);
 $shadow-panel:
   0 18px 36px -24px rgba(0, 0, 0, 0.78),
@@ -489,9 +490,16 @@ $mobile-surface-bg: $background-medium;
 $mobile-surface-elevated: color.adjust($background-medium, $lightness: 2%);
 $mobile-separator: rgba($border-secondary, 0.6);
 
-// Focus rings
-$focus-ring-desktop: 0 0 0 2px rgba($primary-color, 0.5);
-$focus-ring-mobile: 0 0 0 3px rgba($primary-color, 0.8);
+// Focus rings: full-strength blue outside a dark gap, so the ring also stands
+// out around blue controls. It reaches 4px past the control; where a clipping
+// edge or a neighbour is closer than that, use the inset form.
+$focus-ring-desktop:
+  0 0 0 2px $surface-0,
+  0 0 0 4px $primary-color;
+$focus-ring-mobile: $focus-ring-desktop;
+$focus-ring-inset:
+  inset 0 0 0 2px $primary-color,
+  inset 0 0 0 4px $surface-0;
 $focus-ring: $focus-ring-desktop;
 $focus-ring-strong: $focus-ring-mobile;
 

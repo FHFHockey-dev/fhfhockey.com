@@ -3000,9 +3000,9 @@
         }
 
         &:focus-visible {
-          outline-offset: -2px;
+          outline: none;
           z-index: 2;
-          box-shadow: v.$focus-ring-desktop;
+          box-shadow: v.$focus-ring-inset;
         }
       }
 
@@ -4647,7 +4647,7 @@
     }
     &:focus-visible {
       outline: none;
-      box-shadow: v.$focus-ring-desktop;
+      box-shadow: v.$focus-ring-inset;
       z-index: 2;
     }
     &:disabled {
