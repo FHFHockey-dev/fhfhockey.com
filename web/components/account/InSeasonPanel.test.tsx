@@ -304,3 +304,15 @@ it("keeps mounted retry continuity when browser storage is unavailable", async (
     const ids = sentCancellationIds(); expect(ids[1]).toBe(ids[0]);
   } finally { vi.restoreAllMocks(); }
 });
+it("a late refusal from before a switch does not cost the next renewal its answer", async () => {
+  const base = vi.mocked(fetch), session = (id: string) => ({ data: { session: { access_token: id, user: { id } } } }); let refuse!: (value: unknown) => void, finish!: (value: Response) => void;
+  fixtureApi({ monthly: true, management: true }); const answer = base.getMockImplementation()!;
+  base.mockImplementation(async (url, init) => init?.method === "POST" ? new Promise<Response>((resolve) => { finish = resolve; }) : answer(url, init));
+  mocks.session.mockReturnValueOnce(new Promise((resolve) => { refuse = resolve; }));
+  render(<InSeasonPanel accountId="owner-a" />); await waitFor(() => expect(mocks.session).toHaveBeenCalledTimes(1)); const hear = mocks.auth.mock.calls[0][0];
+  await act(async () => { hear("SIGNED_IN", { user: { id: "someone-else" } }); hear("SIGNED_IN", { user: { id: "owner-a" } }); });
+  await screen.findByRole("button", { name: "Cancel monthly access" }); await act(async () => { refuse(session("someone-else")); });
+  fireEvent.click(screen.getByRole("button", { name: "Start monthly · $4.99" })); await waitFor(() => expect(finish).toBeTypeOf("function"));
+  await act(async () => { hear("TOKEN_REFRESHED", { user: { id: "owner-a" } }); finish({ ok: true, json: async () => ({ data: { state: "confirming", url: null } }) } as Response); });
+  expect(await screen.findByText(/Checking payment confirmation/)).toBeTruthy();
+});

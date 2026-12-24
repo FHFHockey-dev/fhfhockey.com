@@ -48,11 +48,16 @@ export default function InSeasonPanel({ accountId }: { accountId: string }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const epoch = useRef(0);
+  // True while someone else, or nobody, was signed in, so there is something to load again.
+  const away = useRef(false);
   const cancellationIds = useRef<Record<string, PendingCancellation>>({});
   const invalidate = useCallback(() => { epoch.current++; }, []);
   const loadManagement = useCallback(async (requestEpoch: number) => {
     try {
-      const session = await requireAccountSession(accountId);
+      const session = await requireAccountSession(accountId).catch((refusal) => {
+        if (requestEpoch === epoch.current) away.current = true;
+        throw refusal;
+      });
       if (requestEpoch !== epoch.current) return;
       const response = await fetch("/api/v1/account/in-season/subscriptions", { headers: { Authorization: `Bearer ${session.access_token}` } });
       const body = await response.json();
@@ -83,7 +88,9 @@ export default function InSeasonPanel({ accountId }: { accountId: string }) {
       const ownerId = event === "SIGNED_OUT" ? null : session?.user?.id ?? null;
       // The opening event only repeats the stored sign-in, which may already be someone else's.
       if (event === "INITIAL_SESSION" && ownerId) return;
-      // Refreshing this owner's token must not change an uncertain request's ID.
+      // A renewed sign-in changes nothing here: an answer may be on its way.
+      if (ownerId === accountId && !away.current) return;
+      away.current = ownerId !== accountId;
       if (ownerId !== accountId) { cancellationIds.current = {}; saveCancellations(null, {}); }
       invalidate(); setBusy(false); setMessage(null); setConfirming(null);
       setAvailable(false); setMonthlyAvailable(false); setSubscriptions(null); setManagementError(null);

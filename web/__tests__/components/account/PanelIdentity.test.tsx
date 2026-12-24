@@ -193,3 +193,25 @@ describe("the same person and sign-out", () => {
     await open(action.section); store(null); await action.run(); expect(posts()).toEqual([]); expect(screen.getByText(/expired/)).toBeTruthy();
   });
 });
+
+describe("the page's person renews their sign-in", () => {
+  it.each(named(IN_SEASON))("%s: the answer on its way still counts", async (_name, action) => {
+    await open(action.section); let release!: () => void; const held = new Promise<void>((resolve) => { release = resolve; });
+    answer = async (request) => { if (request.method === "POST") await held; return standard(request); };
+    await action.run(); expect(posts()).toHaveLength(1); store(person("ann", 2)); await hear("TOKEN_REFRESHED"); await hear("SIGNED_IN");
+    release(); await settle(); expect(document.body.textContent).toMatch(action.name === "Cancel monthly access" ? /Cancellation saved/ : /Checking payment confirmation/); expect(posts()).toHaveLength(1);
+  });
+  it("buying: the way to the payment page is not lost", async () => {
+    await open("in-season"); let release!: () => void; const held = new Promise<void>((resolve) => { release = resolve; });
+    answer = async (request) => { if (request.method !== "POST") return standard(request); await held; return { data: { url: "https://checkout.stripe.com/c/ann" } }; };
+    await press(/Buy season pass/); store(person("ann", 2)); await hear("SIGNED_IN"); release(); await settle(); expect(assign).toHaveBeenCalledWith("https://checkout.stripe.com/c/ann");
+  });
+  it("in-season loads the billing once they are back after a lapse", async () => {
+    await openAfterSwitch("in-season", null); store(person("ann", 2)); await hear("SIGNED_IN"); expect(button("Cancel monthly access")).toBeTruthy();
+  });
+  it("Draft Pro checks a purchase in the address once they are back after a lapse, and only once", async () => {
+    await openAfterSwitch("draft-pro", null, { draft_pro_checkout: "cs_test_ann" }); expect(panel()).toEqual([]);
+    store(person("ann", 2)); await hear("SIGNED_IN"); await hear("TOKEN_REFRESHED");
+    expect(posts()).toEqual([expect.objectContaining({ path: "/api/v1/account/draft-pro/checkout/verify", as: "ann-token-2", body: { sessionId: "cs_test_ann" } })]);
+  });
+});

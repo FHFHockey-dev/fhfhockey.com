@@ -130,6 +130,7 @@ export default function DraftProPanel({ accountId }: { accountId: string }) {
   // True while the panel shows nothing because someone else, or nobody, was signed in.
   const awayRef = useRef(false);
   const checkoutMountedRef = useRef(false);
+  const [returns, setReturns] = useState(0);
 
   const selectedPurchase = useMemo(
     () => account?.purchases.find((purchase) => purchase.id === purchaseId) ?? account?.purchases[0] ?? null,
@@ -197,6 +198,8 @@ export default function DraftProPanel({ accountId }: { accountId: string }) {
         return;
       }
       setLoading(true);
+      // A purchase in the address is still waiting to be checked.
+      setReturns((current) => current + 1);
       const epoch = accountEpochRef.current;
       void loadAccount(epoch).catch((loadError) => {
         if (checkoutMountedRef.current && epoch === accountEpochRef.current) setError(panelMessage(loadError, accountUnavailable));
@@ -385,7 +388,7 @@ export default function DraftProPanel({ accountId }: { accountId: string }) {
     cancelCheckoutVerification();
     checkoutVerificationRef.current = value;
     void verifyCheckout(value, 0, checkoutEpochRef.current);
-  }, [cancelCheckoutVerification, router.query.draft_pro_checkout, verifyCheckout]);
+  }, [cancelCheckoutVerification, returns, router.query.draft_pro_checkout, verifyCheckout]);
 
   if (loading) return <section className={styles.panel} aria-busy="true"><h2>Draft Pro</h2><p>Loading account access…</p></section>;
   if (error) return <section className={styles.panel} role="alert"><h2>Draft Pro</h2><p>{error}</p></section>;
