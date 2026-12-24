@@ -513,7 +513,8 @@ export async function getServerSideProps({ req, res }) {
   const { isOffseason } = homepageSeason;
   let playoffsActive = !isOffseason && isPlayoffsActive(currentSeason);
 
-  // The hockey day, never the server's own date, which is already tomorrow from the evening on.
+  // New York's hockey day, never the server's own date, which is already tomorrow from the evening on. The page is shared
+  // by every visitor, so this is a first guess: the browser moves to the visitor's own day.
   const today = planningDay(new Date().toISOString());
   // These sections do not depend on the slate or one another. Start them
   // together rather than extending the time before the first HTML response.

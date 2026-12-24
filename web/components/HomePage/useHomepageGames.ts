@@ -3,6 +3,7 @@ import moment from "moment";
 
 import Fetch from "lib/cors-fetch";
 import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
+import { viewerDay } from "lib/viewerDay";
 import { placeHomepageGames, type HomepageGamePlaces } from "./homepageGamePresentation";
 import {
   applyLiveScores,
@@ -32,7 +33,8 @@ export function useHomepageGames({
   nextGameDate,
   initialUpdatedAt
 }: UseHomepageGamesArgs) {
-  // The hockey day when the server built the page. The first draw uses it, so the server's page and the browser's match.
+  // The server cannot know the visitor's clock, so its page is for New York's hockey day. The first draw repeats that
+  // day exactly; the browser then moves to the visitor's own day if it is another one (TJ #480).
   const [servedDay] = useState(() => planningDay(initialUpdatedAt ?? moment().toISOString()));
   const [currentDate, setCurrentDate] = useState(servedDay);
   const [hydrated, setHydrated] = useState(false);
@@ -66,13 +68,6 @@ export function useHomepageGames({
   };
 
   useEffect(() => {
-    setHydrated(true);
-    // A page built just before the day turned can open just after it.
-    const day = planningDay(moment().toISOString());
-    if (day !== servedDay) setCurrentDate(day);
-  }, [servedDay]);
-
-  useEffect(() => {
     let hidden = false;
     const update = () => {
       const visibleNow = document.visibilityState !== "hidden";
@@ -85,7 +80,17 @@ export function useHomepageGames({
     return () => document.removeEventListener("visibilitychange", update);
   }, []);
 
+  const openedRef = useRef(false);
   useEffect(() => {
+    if (!openedRef.current) {
+      openedRef.current = true;
+      setHydrated(true);
+      const day = viewerDay();
+      if (day !== currentDate) {
+        setCurrentDate(day);
+        return;
+      }
+    }
     let cancelled = false;
     // Revalidate a slate that is already on screen without removing its cards.
     const hasGamesForDate = () =>
@@ -341,7 +346,7 @@ export function useHomepageGames({
   }, [currentDate, lastAttempt, visible]);
 
   // Read on every render: a page left open past the day's turn must not call yesterday "Today's".
-  const today = moment(hydrated ? planningDay(moment().toISOString()) : servedDay);
+  const today = moment(hydrated ? viewerDay() : servedDay);
   const gamesHeaderText =
     currentDate === today.format("YYYY-MM-DD")
       ? "Today's"
@@ -361,6 +366,8 @@ export function useHomepageGames({
   const shown = slate?.date === currentDate ? slate : null;
   const games = shown?.games ?? [];
   const failed = failure?.date === currentDate;
+  // From the first draw of another date until its games arrive, not only once the request has begun.
+  const awaited = hydrated && !shown && !failed && lastAttempt?.date !== currentDate;
 
   return {
     currentDate,
@@ -368,7 +375,7 @@ export function useHomepageGames({
     places: shown?.places ?? NO_PLACES,
     gamesHeaderText,
     changeDate,
-    loading,
+    loading: loading || awaited,
     /** Set only when there is nothing to show; otherwise the kept slate is notUpdated. */
     error: failed && games.length === 0 ? failure!.message : null,
     notUpdated: failed && games.length > 0,

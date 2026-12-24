@@ -1411,6 +1411,15 @@ describe("HomepageGamesSection", () => {
     expect(strip()).toContain("1Game started");
   });
 
+  it("says it is loading a day's games, not that there are none", () => {
+    const section = (loading: boolean) => <HomepageGamesSection currentDate="2026-12-24" games={[]} gamesHeaderText="Today's" onChangeDate={vi.fn()} loading={loading} error={null} lastUpdatedAt={null} />;
+    const { container, rerender } = render(section(true));
+    expect(container.textContent).toContain("Loading games for December 24.");
+    expect(container.textContent).not.toContain("No games on December 24.");
+    rerender(section(false));
+    expect(container.textContent).toContain("No games on December 24.");
+  });
+
   it.each([["phone", 4], ["desktop", 1]] as const)("keeps the %s card's shots line on a %i-game slate while its game is suspended and resumed", (view, count) => {
     const odds = { awayWinProbability: 0.43, homeWinProbability: 0.57, awayProjectedGoals: 2.3, homeProjectedGoals: 2.8 };
     const live = { gameState: "LIVE", periodDescriptor: { number: 2, periodType: "REG" }, clock: { timeRemaining: "08:15" }, analytics: { gameId: 1, ...odds, awayShotsOnGoal: 8, homeShotsOnGoal: 9, shotsUpdatedAt: new Date().toISOString() } };

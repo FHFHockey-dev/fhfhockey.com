@@ -495,7 +495,10 @@ describe("useHomepageGames live refresh", () => {
     scores = answer(row(2, { startTimeUTC: puckDrop }));
     const { result } = renderHook(() => useHomepageGames({ initialGames: [], nextGameDate: began }));
     await pass(0);
-    expect(result.current).toMatchObject({ currentDate: began, gamesHeaderText: "Today's" });
+    // A viewer east of New York is already on the next date, and steps back to the game's own.
+    const back = moment(began).diff(moment(result.current.currentDate), "days");
+    if (back) act(() => result.current.changeDate(back));
+    await pass(0);
     calls = [];
     await pass(30 * MIN);
     expect(live()).toHaveLength(30);
