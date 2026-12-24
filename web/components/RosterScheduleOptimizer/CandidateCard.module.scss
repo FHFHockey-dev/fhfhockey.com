@@ -69,10 +69,13 @@
 .warning.warning { margin: 0; color: s.$warn; line-height: 1.3; }
 // Use this swap stays slim (TJ 2026-12-06): 24px on desktop, 32px like the chrome controls on touch widths.
 .action.action { min-height: v.$control-height-xs; padding-block: v.$space-xxs; padding-inline: v.$space-sm; background: v.$primary-color; color: s.$on-accent; font-weight: s.$weight-bold; }
+.actions { display: flex; flex: none; gap: v.$space-xs; }
+.tryAction.tryAction { min-height: v.$control-height-xs; padding-block: v.$space-xxs; padding-inline: v.$space-sm; }
+.tryAction.tryAction[aria-pressed="true"] { @include s.toggle-on; }
 .textButton.textButton { min-height: 28px; padding: 0 !important; background: transparent !important; border: 0 !important; color: s.$ink-muted; font-size: s.$text-xs; text-decoration: underline; }
 @media (max-width: 1100px) {
   .textButton.textButton { min-height: v.$touch-target-min !important; }
-  .action.action { min-height: v.$control-height-sm !important; }
+  .action.action, .tryAction.tryAction { min-height: v.$control-height-sm !important; }
   .name.name { min-height: v.$control-height-sm !important; }
 }
 

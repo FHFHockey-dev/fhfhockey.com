@@ -1,0 +1,10 @@
+@use "styles/vars" as v;
+@use "scale" as s;
+
+.trial { display: flex; flex: 1 1 auto; flex-direction: column; gap: v.$space-xs; min-height: 0; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-xs v.$space-sm; padding: v.$space-xs v.$space-sm; border: 1px solid v.$primary-color; border-radius: s.$radius-small; background: v.$draft-surface-raised; font-size: s.$text-sm; }
+.bar p { flex: 1 1 240px; margin: 0; }
+.bar em { color: s.$warn; font-style: normal; }
+.actions { display: flex; flex: none; gap: v.$space-xs; }
+.note { margin: 0; color: s.$ink-muted; font-size: s.$text-xs; }
+@media (max-width: 640px) { .actions { width: 100%; } .actions button { flex: 1; min-height: v.$touch-target-min !important; } }

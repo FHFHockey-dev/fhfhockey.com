@@ -78,6 +78,8 @@ type Props = {
   select: (id: string) => void;
   add: (player: PlanningPlayer) => void;
   selectPlan?: (steps: PlanStep[]) => void;
+  /** Shows a swap in the week without choosing it (TJ #497). */
+  tryPlan?: (steps: PlanStep[], canUse: boolean) => void; triedSteps?: PlanStep[];
   canSelectPlan?: boolean;
   planningExpired?: boolean;
   readOnly?: boolean;
@@ -142,7 +144,7 @@ export function noRankingReason(diagnostics: CandidateDiagnostic[] | undefined):
 const priorityClears = (snapshot: PlanningSnapshot | null) => snapshot?.rules.waivers?.mode === "priority"
   ? snapshot.players.flatMap(player => player.availability === "waivers" && player.waiverClearsAt ? [player.waiverClearsAt] : []) : [];
 
-export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null, openFilters, detailSlot = null, selectedId = null, readOnly = false, emptyRoster = false, projectionsLoaded, projections, scheduleGames, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf, weekOver = false, categoryFocus, onCategoryFocus, categoryRequests, categoryAsks = 0, onCompared }: Props) {
+export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null, openFilters, detailSlot = null, selectedId = null, readOnly = false, emptyRoster = false, projectionsLoaded, projections, scheduleGames, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, tryPlan, triedSteps, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf, weekOver = false, categoryFocus, onCategoryFocus, categoryRequests, categoryAsks = 0, onCompared }: Props) {
   const [view, setView] = useState<"team" | "all">("all");
   const [localQuery, setLocalQuery] = useState("");
   const query = searchQuery ?? localQuery;
@@ -295,6 +297,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
     excluded={intent.excludedPlayerIds.includes(player.id)} nameOf={nameOf} players={players} goalieBoost={goalieBoost}
     select={select} add={player => { if (!isExpired()) add(player); }}
     selectPlan={selectPlan && (steps => { if (!isExpired()) selectPlan(steps); })}
+    tryPlan={tryPlan && ((steps, canUse) => { if (!isExpired()) tryPlan(steps, canUse); })} trying={Boolean(plan && triedSteps === plan.steps)}
     canSelectPlan={canSelectPlan && !actionsExpired} selectPlanReasonId={expiredReasonId} actionsExpired={actionsExpired || readOnly} manual={manual && !readOnly} markAvailable={markAvailable} compare={compare}
     projection={projection} injuredWeek={injuredWeekOf?.(player.id)} pointsPartial={pointsPartial} pointsWithout={pointsWithout} emphasis={sort === "schedule" ? "games" : "points"} goal={goal} weekPlan={weekPlan} focus={focus} holdUnknown={holdUnknown} />
     {alternative && plan && (alternativeShown(plan, alternative, categories) && !alternativeLoses(alternative) ? alternativeLine(player.name, alternative)

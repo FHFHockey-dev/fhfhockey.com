@@ -82,7 +82,7 @@ function reasonFor(plan: CandidatePlan, categories: boolean, drops: number, goal
 }
 
 export default function CandidateCard({ player, rank, plan, comparison, diagnostic, evaluationState = "completed", snapshot, categories, excluded,
-  select, add, selectPlan, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false, pointsWithout = null, emphasis = "points", goal = emphasis, weekPlan, focus = null, holdUnknown = false,
+  select, add, selectPlan, tryPlan, trying = false, canSelectPlan, selectPlanReasonId, actionsExpired, manual, markAvailable, compare, calendar, upcomingGames, goalieBoost, players, injuredWeek, projection, pointsPartial = false, pointsWithout = null, emphasis = "points", goal = emphasis, weekPlan, focus = null, holdUnknown = false,
   nameOf = id => (players ?? snapshot?.players)?.find(row => row.id === id)?.name ?? id }: {
   player: PlanningPlayer; rank: number | null; calendar?: CanonicalSchedule; upcomingGames?: number | null; plan?: CandidatePlan; comparison?: CandidateComparison;
   snapshot: PlanningSnapshot | null; categories: boolean; excluded: boolean;
@@ -90,7 +90,9 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
   details?: (plan: CandidatePlan) => ReactNode;
   diagnostic?: CandidateDiagnostic; evaluationState?: "no_snapshot" | "loading" | "error" | "completed";
   select: (id: string) => void; add: (player: PlanningPlayer) => void;
-  selectPlan?: (steps: PlanStep[]) => void; canSelectPlan?: boolean; selectPlanReasonId?: string; actionsExpired?: boolean; manual: boolean; markAvailable: (player: PlanningPlayer) => void;
+  selectPlan?: (steps: PlanStep[]) => void;
+  /** Shows the swap in the week without choosing it (TJ #497); `canUse` is whether this card lets it be chosen. */
+  tryPlan?: (steps: PlanStep[], canUse: boolean) => void; trying?: boolean; canSelectPlan?: boolean; selectPlanReasonId?: string; actionsExpired?: boolean; manual: boolean; markAvailable: (player: PlanningPlayer) => void;
   compare?: (id: string) => void; nameOf?: (id: string) => string; goalieBoost?: boolean;
   /** The list's sort (TJ 2026-12-06): its metric reads larger, Net AGP for starts, Net Pts (else projected FP) for points. */
   emphasis?: "points" | "games";
@@ -306,10 +308,12 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
           {reserves.map(step => <p key={step.id} className={styles.warning}>Move {nameOf(step.playerId)} to {step.reservePosition} first</p>)}
           {allowanceReasonId && <p id={allowanceReasonId} className={styles.warning}>Adds left for these dates are unknown. Set them in League rules to use this swap.</p>}
         </div>
-        {plan && selectPlan ? <button className={styles.action} disabled={!canSelectPlan || !selectionAvailable}
+        {plan && (tryPlan || selectPlan) ? <div className={styles.actions}>{tryPlan ? <button type="button" className={styles.tryAction} disabled={actionsExpired} aria-pressed={trying}
+          aria-label={`Try this swap: add ${player.name}${drops.length ? `, drop ${drops.map(nameOf).join(", ")}` : ""}`} onClick={() => tryPlan(plan.steps, Boolean(selectionAvailable))}>Try it</button> : null}
+        {selectPlan ? <button className={styles.action} disabled={!canSelectPlan || !selectionAvailable}
           aria-describedby={!canSelectPlan ? selectPlanReasonId : lossReasonId ?? allowanceReasonId}
           aria-label={`Use this swap: add ${player.name}${drops.length ? `, drop ${drops.map(nameOf).join(", ")}` : ""}${focus ? `, for ${focusLabel}` : ""}`}
-          onClick={() => selectPlan(plan.steps)}>{focus ? `Use this swap for ${focusLabel}` : "Use this swap"}</button> : null}
+          onClick={() => selectPlan(plan.steps)}>{focus ? `Use this swap for ${focusLabel}` : "Use this swap"}</button> : null}</div> : null}
       </div>
     </div>
   </article>;

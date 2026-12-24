@@ -371,6 +371,24 @@ describe("RSO Best Fit player details", () => {
     expect([reads(), savedIntent().steps]).toEqual([before + 1, chosen]);
   });
 
+  it("tries a Best Fit swap in the week without touching the chosen plan, then uses it (TJ #497)", async () => {
+    await mount({ stats: { GOALS: 1, ASSISTS: 0 }, pickup: "open spot" });
+    const browser = screen.getByRole("region", { name: "Candidate browser" }), before = JSON.stringify(savedIntent());
+    const tryIt = await within(browser).findByRole("button", { name: /^Try this swap: add Useful pickup/ });
+    fireEvent.click(tryIt);
+    const trial = await screen.findByRole("region", { name: "Trying a swap" });
+    await waitFor(() => expect(within(trial).getByRole("status").textContent).toMatch(/^Trying: add Useful pickup\. Against holding your roster: \+1 AGP, \+12\.0 FPts\. Your plan hasn't changed\.$/));
+    expect(within(trial).getByRole("button", { name: /^Useful pickup, C, 2026-10-23/ })).toBeTruthy(); expect(tryIt.getAttribute("aria-pressed")).toBe("true");
+    await new Promise(resolve => setTimeout(resolve, 100)); expect(JSON.stringify(savedIntent())).toBe(before);
+    fireEvent.click(within(trial).getByRole("button", { name: "Stop trying" })); expect(screen.queryByRole("region", { name: "Trying a swap" })).toBeNull(); expect(JSON.stringify(savedIntent())).toBe(before);
+    fireEvent.click(within(browser).getByRole("button", { name: /^Try this swap: add Useful pickup/ })); const again = await screen.findByRole("region", { name: "Trying a swap" });
+    // The page's own league check still comes first, here as on the card.
+    const use = () => within(screen.getByRole("region", { name: "Trying a swap" })).getByRole("button", { name: "Use this swap" }) as HTMLButtonElement;
+    await within(again).findByRole("button", { name: "Use this swap" }); expect(use().disabled).toBe(true); expect(within(again).getByText(/^Check your league/)).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Confirm/ })[0]); await waitFor(() => expect(use().disabled).toBe(false)); fireEvent.click(use());
+    await waitFor(() => expect(savedIntent().steps.map((step: { playerId: string }) => step.playerId)).toEqual(["9"])); expect(screen.queryByRole("region", { name: "Trying a swap" })).toBeNull();
+  });
+
   it("keeps saying Out of date when the day turn's reload fails, refuses the old plan, and doesn't retry by itself (TJ #343)", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
     const { fetcher } = await mount({ stats: { GOALS: 1, ASSISTS: 0 }, freeAgents: true }), reads = () => fetcher.mock.calls.filter(([url]) => url.includes("/data?")).length, before = reads();
