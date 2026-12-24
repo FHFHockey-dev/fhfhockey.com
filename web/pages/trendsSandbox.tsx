@@ -22,6 +22,7 @@ import { TRENDS_SURFACE_LINKS } from "lib/navigation/siteSurfaceLinks";
 import supabase from "lib/supabase/client";
 import type { Database } from "lib/supabase/database-generated.types";
 import { teamsInfo } from "lib/teamsInfo";
+import { viewerDay } from "lib/viewerDay";
 import {
   extractReasonHighlights,
   SANDBOX_ENTITY_CONFIG,
@@ -159,11 +160,6 @@ type HistoryTrendBundle = {
 };
 
 const WINDOW_OPTIONS = ["l3", "l5", "l10", "l20"] as const;
-// The visitor's own calendar date. A UTC date (toISOString) turned into
-// tomorrow from 7 PM Eastern, which has no scores yet.
-function todayLocalIsoDate() {
-  return format(new Date(), "yyyy-MM-dd");
-}
 // Pipeline and contract notes are for us while building; fans never see them.
 const SHOW_DEV_DIAGNOSTICS = process.env.NODE_ENV !== "production";
 const RESET_CONFIRM_MS = 5000;
@@ -1903,7 +1899,7 @@ export default function TrendsSandboxPage() {
     selectedEntity?.subtitle && searchQuery === selectedEntity.name
       ? formatEntityTag(selectedEntity.subtitle)
       : null;
-  const [requestedDate, setRequestedDate] = useState(todayLocalIsoDate);
+  const [requestedDate, setRequestedDate] = useState(""); // set once the address and the visitor's own day are known
   const [windowCode, setWindowCode] = useState<(typeof WINDOW_OPTIONS)[number]>(
     "l5"
   );
@@ -1968,7 +1964,7 @@ export default function TrendsSandboxPage() {
     const nextDate =
       typeof query.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(query.date)
         ? query.date
-        : todayLocalIsoDate();
+        : viewerDay();
     const nextWindowCode = parseWindowCodeQuery(query.windowCode) ?? "l5";
     const nextChartTab =
       parseChartSurfaceTabQuery(query.chartSurfaceTab) ?? "elasticity";
@@ -2780,7 +2776,7 @@ export default function TrendsSandboxPage() {
     setSearchQuery("");
     setSearchResults([]);
     setSelectedEntity(null);
-    setRequestedDate(todayLocalIsoDate());
+    setRequestedDate(viewerDay());
     setWindowCode("l5");
     setSelectedMetric(SANDBOX_ENTITY_CONFIG.skater.metrics[0]?.key ?? "ixg_per_60");
     setScoreData(null);
@@ -3702,7 +3698,7 @@ export default function TrendsSandboxPage() {
                   </ul>
                 ) : (
                   <div className={styles.bandEmpty}>
-                    {scoreLoading
+                    {scoreLoading || !queryHydrated
                       ? "Loading…"
                       : state === "unavailable"
                         ? `No ${entityNounPlural} scored on ${requestedDate}.`

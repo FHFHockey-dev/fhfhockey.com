@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 
 const { router, routerMode, supabaseFromMock } = vi.hoisted(() => ({
   router: { isReady: true, pathname: "/trendsSandbox", query: {} as Record<string, string>, replace: vi.fn() },
@@ -191,6 +193,36 @@ describe("sandbox expectation presentation", () => {
     } finally {
       vi.useRealTimers();
       process.env.TZ = previousTz;
+    }
+  });
+
+  it.each([
+    ["2:59 a.m. is still last night", new Date(2026, 9, 24, 2, 59), {}, "2026-10-23"],
+    ["3:00 a.m. is the new day", new Date(2026, 9, 24, 3, 0), {}, "2026-10-24"],
+    ["a date in the address wins", new Date(2026, 9, 24, 12, 0), { date: "2026-10-19" }, "2026-10-19"],
+  ])("opens a page saved on another day without a fault: %s", async (_name, now, query, day) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-10-20T12:00:00Z") });
+    router.query = { entityType: "skater", ...query };
+    mockScoreResponse(legacyRow);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined), recovered = vi.fn();
+    const box = document.createElement("div");
+    document.body.append(box);
+    box.innerHTML = renderToString(<TrendsSandboxPage />);
+    expect(box.textContent).not.toMatch(/on (2026-\d\d-\d\d)?\./);
+    vi.setSystemTime(now);
+    let root!: ReturnType<typeof hydrateRoot>;
+    await act(async () => { root = hydrateRoot(box, <TrendsSandboxPage />, { onRecoverableError: recovered }); });
+    try {
+      expect(box.querySelector<HTMLInputElement>("#entity-date")!.value).toBe(day);
+      expect(recovered).not.toHaveBeenCalled();
+      expect(errors.mock.calls.filter(([message]) => /did not match|hydrat/i.test(String(message)))).toEqual([]);
+      const asked = vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url), "http://localhost")).filter((url) => url.pathname.endsWith("/entity-scores"));
+      expect(new Set(asked.map((url) => url.searchParams.get("date")))).toEqual(new Set([day]));
+    } finally {
+      act(() => root.unmount());
+      box.remove();
+      errors.mockRestore();
+      vi.useRealTimers();
     }
   });
 

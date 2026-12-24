@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import ForgeForecastsPage from "pages/forge/forecasts";
 import { buildGameExpectations, type GameExpectationScope } from "lib/player-forecasts/gameExpectations";
 import { buildGameExpectationView } from "lib/player-forecasts/gameExpectationView";
@@ -142,6 +144,31 @@ describe("FORGE forecast page synthetic API readback", () => {
     fireEvent.click(screen.getByRole("button", { name: "Load released forecasts" }));
     expect(await screen.findByRole("table", { name: "Conditional category values for admitted games" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+  it.each([
+    ["2:59 a.m. is still last night", new Date(2026, 9, 24, 2, 59), "2026-10-23", "2026-10-29"],
+    ["3:00 a.m. is the new day", new Date(2026, 9, 24, 3, 0), "2026-10-24", "2026-10-30"],
+  ])("opens on the visitor's own day, from a page saved on another day: %s", async (_name, at, from, through) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined), recovered = vi.fn();
+    const box = document.createElement("div");
+    document.body.append(box);
+    box.innerHTML = renderToString(<ForgeForecastsPage />);
+    vi.mocked(Date.now).mockReturnValue(at.getTime());
+    let root!: ReturnType<typeof hydrateRoot>;
+    await act(async () => { root = hydrateRoot(box, <ForgeForecastsPage />, { onRecoverableError: recovered }); });
+    const field = (name: string) => within(box).getByLabelText<HTMLInputElement>(name);
+    expect(field("From (UTC)").value).toBe(from);
+    fireEvent.change(field("Window"), { target: { value: "calendar" } });
+    expect(field("Through (UTC)").value).toBe(through);
+    // A day the visitor picks stays, and nothing is requested until they ask.
+    fireEvent.change(field("From (UTC)"), { target: { value: "2026-11-02" } });
+    expect(field("From (UTC)").value).toBe("2026-11-02");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(recovered.mock.calls.length + errors.mock.calls.length).toBe(0);
+    act(() => root.unmount());
+    box.remove();
   });
   it("offers a 20-team-game horizon", () => {
     render(<ForgeForecastsPage />);

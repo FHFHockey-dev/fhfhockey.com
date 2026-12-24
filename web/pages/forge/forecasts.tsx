@@ -2,6 +2,7 @@ import Head from "next/head";
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { decodeGameExpectationView, GAME_EXPECTATION_VIEW_VERSION, type GameExpectationDisplayResponse } from "lib/player-forecasts/gameExpectationView";
+import { viewerDay } from "lib/viewerDay";
 import styles from "styles/ForgeForecasts.module.scss";
 
 const skaterColumns = [["GOALS", "G"], ["ASSISTS", "A"], ["PP_POINTS", "PPP"], ["SHOTS_ON_GOAL", "SOG"],
@@ -15,8 +16,13 @@ function addDays(date: string, days: number) {
 }
 
 export default function ForgeForecastsPage() {
-  const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [endDate, setEndDate] = useState(() => addDays(new Date().toISOString().slice(0, 10), 6));
+  // Empty until the browser gives the visitor's own day: this page is saved when the site is built.
+  const [startDate, setStartDate] = useState(""), [endDate, setEndDate] = useState("");
+  useEffect(() => {
+    const day = viewerDay();
+    setStartDate(current => current || day);
+    setEndDate(current => current || addDays(day, 6));
+  }, []);
   const [mode, setMode] = useState("next_n"), [games, setGames] = useState("1");
   const [playerClass, setPlayerClass] = useState("skater"), [search, setSearch] = useState("");
   const [data, setData] = useState<GameExpectationDisplayResponse | null>(null);
