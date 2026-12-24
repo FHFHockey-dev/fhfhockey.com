@@ -42,7 +42,11 @@ const unknownKeys = (data: PlanningSnapshot) => data.forecasts.filter(row => row
 function worstGain(data: PlanningSnapshot, steps: PlanStep[], goal: LineupGoal, day?: string) {
   const { objective } = asked(goal);
   const keys = unknownKeys(data), goalies = data.forecasts.filter(row => data.players.find(p => p.id === row.playerId)!.playerClass === "goalie");
-  const values = keys.map(key => { const game = key.split("|")[1], left = Math.max(0, 1 - goalies.filter(row => row.gameId === game).reduce((sum, row) => sum + (row.startProbability ?? 0), 0)); return [...new Set([0, 0.5, 1, left, left / 2])].filter(value => value <= left + 1e-9); });
+  const values = keys.map(key => { const game = key.split("|")[1], left = Math.max(0, 1 - goalies.filter(row => row.gameId === game).reduce((sum, row) => sum + (row.startProbability ?? 0), 0)); // With few unknowns, also the splits at which one goalie's total overtakes another's: that is where the best lineup changes, and
+    // where the worst case can sit (Astra D17).
+    const total = (id: string) => goalies.filter(row => row.playerId === id).reduce((sum, row) => sum + (row.confirmedStart ? 1 : row.startProbability ?? 0), 0), mine = total(key.split("|")[0]);
+    const turns = keys.length > 2 ? [] : [...new Set(goalies.map(row => row.playerId))].flatMap(id => [total(id) - mine, (total(id) - mine + left) / 2]).flatMap(value => [value, left - value]).filter(value => value >= 0);
+    return [...new Set([0, 0.5, 1, left, left / 2, ...turns])].filter(value => value <= left + 1e-9); });
   let worst = Infinity;
   const walk = (index: number, x: Record<string, number>) => {
     if (index < keys.length) { for (const value of values[index]) walk(index + 1, { ...x, [keys[index]]: value }); return; }
@@ -92,6 +96,13 @@ function faults(label: string, data: PlanningSnapshot, goal: LineupGoal = "games
     return verdict === "better" && worst <= 1e-9 || verdict !== "better" && Number.isFinite(worst) && worst > 0.1 ? [`${label} | ${where} | ${verdict} | ${steps.map(step => `${step.playerId}${step.dropPlayerId ? ` for ${step.dropPlayerId}` : ""}`).join(", ")} | worst ${worst.toFixed(3)}`] : []; });
 }
 it.each(named)("%s", (label, rows, slots) => { expect(faults(label, week(rows, { slots }))).toEqual([]); });
+it("finds the split of two unknown teammates at which an added goalie gains nothing (Astra D17)", () => {
+  // a has 0.05 and b 0.45 beside one shared unknown game. At 0.7 against 0.3 both reach 0.75, exactly what c brings, so adding c surely gains 0.
+  const tandem = (c: number) => week([{ id: "a", team: "T", starts: [[1, null, 1], [2, 0.05, 1]] }, { id: "b", team: "T", starts: [[1, null, 1], [2, 0.45, 1]] }, { id: "c", team: "U", owned: false, starts: [[1, 0.3, 1], [2, c, 1]] }], { weekly: true, slots: { G: 2, BN: 1 } });
+  const at = tandem(0.45).context.asOf, steps: PlanStep[] = [{ id: "add", type: "add", playerId: "c", at, effectiveAt: at, conditional: true, dependsOn: [] }];
+  expect(worstGain(tandem(0.45), steps, "games")).toBeCloseTo(0, 6); expect(faults("tandem", tandem(0.45))).toEqual([]);
+  expect(worstGain(tandem(0.6), steps, "games")).toBeCloseTo(0.15, 6); expect(faults("tandem", tandem(0.6))).toEqual([]);
+});
 it("points goal: level points are a gain only when complete and the starts are proven", () => {
   // Swapping "own" (3 points) for "fa" (3 points) is level on points, so only the starts can settle it.
   const verdicts = (own: number | null, points: number | null = 3) => { const data = week([{ id: "own", starts: [[0, own, 3]] }, { id: "fa", owned: false, starts: [[0, 0.6, points]] }], { slots: { G: 1 } }); expect(faults("level", data, "points")).toEqual([]); return shown(data, "points").filter(row => row.where === "Best Fit card").map(row => row.verdict); };

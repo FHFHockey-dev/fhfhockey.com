@@ -97,6 +97,6 @@ describe("order among proven plans", () => {
     const result = planRoster(data, most), metrics = candidatePlanMetrics(data, most), today = todayRankings(data, most, result);
     expect(result.streaming!.chains[0].steps[0].playerId).toBe("b");
     const plan = (id: string) => candidatePlanForSort(metrics.candidates.find(row => row.playerId === id)!.plans, "schedule")!; expect(compareCandidatePlans(plan("a"), plan("b"), "schedule")).toBeGreaterThan(0);
-    const names = [...today.today?.matchup ?? [], ...today.next?.matchup ?? []].map(move => move.playerId); expect(names.indexOf("b")).toBeLessThan(names.indexOf("a"));
+    const names = [...today.today?.matchup ?? [], ...today.next?.matchup ?? []].map(move => move.playerId); expect(names, "the surest goalie is listed at all").toContain("b"); expect(names).toContain("a"); expect(names.indexOf("b")).toBeLessThan(names.indexOf("a"));
   });
 });
