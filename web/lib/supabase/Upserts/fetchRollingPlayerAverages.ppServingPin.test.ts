@@ -95,7 +95,10 @@ async function upsertRows(): Promise<{ rows: Record<string, unknown>[]; queried:
       skipDiagnostics: true,
       dryRunBatchObserver: (batch) => rows.push(...batch.rankingRows, ...batch.supportRows)
     });
-    return { rows: JSON.parse(JSON.stringify(rows)), queried };
+    const stored = JSON.parse(JSON.stringify(rows));
+    // Added after the baseline and tested in fetchRollingPlayerAverages.shootingEvidence.test.ts; everything else must match.
+    for (const row of stored) delete row.support_payload?.windowCountSupport?.shootingEvidence;
+    return { rows: stored, queried };
   } finally {
     vi.doUnmock("@supabase/supabase-js");
   }
