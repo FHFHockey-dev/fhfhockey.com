@@ -297,8 +297,8 @@ export const CronAuditEmail: React.FC<CronAuditEmailProps> = ({ audits, sinceDat
     {silentVercelRuns.length > 0 ? <div style={{ fontSize: 13, margin: "16px 0", padding: "10px 14px", borderLeft: `4px solid ${amber}`, borderRadius: "4px 6px 6px 4px", backgroundColor: "#FFF5DE", overflowWrap: "anywhere" }}>
       <strong style={{ color: amber }}>NO EVIDENCE</strong> that {silentVercelRuns.length === 1 ? "a due Vercel job" : `${silentVercelRuns.length} due Vercel jobs`} ran. This is a warning, not a failure: the job may have run without leaving a receipt.
       {allVercelRunsSilent(configuredVercelSchedules.flatMap((entry) => entry.evidence ?? []))
-        ? <div style={{ marginTop: 4 }}>No due Vercel job left a receipt. Check whether cron jobs are switched off for the whole project in Vercel.</div>
-        : silentVercelRuns.map((entry) => <div key={`${entry.route}|${entry.schedule}`} style={{ marginTop: 4 }}>{entry.route} · due {reportLocal(entry.evidence!.lastDueAt!)}{entry.evidence!.dueRuns > 1 ? ` · ${entry.evidence!.recordedRuns.toLocaleString("en-US")} of ${entry.evidence!.dueRuns.toLocaleString("en-US")} runs recorded in 24 h` : ""}</div>)}
+        ? <div style={{ marginTop: 4 }}>No receipt for the latest due run of any Vercel job. Check whether cron jobs are switched off for the whole project in Vercel.</div> : null}
+      {silentVercelRuns.map((entry) => <div key={`${entry.route}|${entry.schedule}`} style={{ marginTop: 4 }}>{entry.route} · due {reportLocal(entry.evidence!.lastDueAt!)}{entry.evidence!.dueRuns > 1 ? ` · ${entry.evidence!.recordedRuns.toLocaleString("en-US")} of ${entry.evidence!.dueRuns.toLocaleString("en-US")} runs recorded in 24 h` : ""}</div>)}
     </div> : null}
     {configuredVercelSchedules.length > 0 ? <div style={{ ...muted, marginTop: 18 }}>
       <strong>{configuredVercelSchedules.length} configured Vercel schedules; activation unverified.</strong>

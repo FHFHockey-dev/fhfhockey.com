@@ -421,7 +421,17 @@ SELECT cron.schedule('daily','0 8 * * *',$$SELECT 1;$$);`);
 
     it("points at Vercel's own switch when every due job is silent", async () => {
       const { text } = await report([]);
-      expect(text).toContain("No due Vercel job left a receipt. Check whether cron jobs are switched off for the whole project in Vercel.");
+      expect(text).toContain("No receipt for the latest due run of any Vercel job. Check whether cron jobs are switched off for the whole project in Vercel.");
+    });
+
+    it("keeps each job's count when only the latest runs are silent", async () => {
+      const route = "/api/v1/db/auto-news-feed-items?limit=300&daysBack=14&perSourceLimit=500";
+      const { text, find } = await report([row(route, "2026-12-22T11:00:09.000Z")]);
+      const { dueRuns } = find("/api/v1/db/auto-news-feed-items").evidence;
+      expect(find("/api/v1/db/auto-news-feed-items").evidence).toMatchObject({ state: "no_evidence", recordedRuns: 1 });
+      expect(text).toContain("No receipt for the latest due run of any Vercel job.");
+      expect(text).toContain(`1 of ${dueRuns} runs recorded in 24 h`);
+      expect(text).toContain("/api/v1/db/forge-served-forecast-snapshot · due 12/22/2026, 7:40:00 AM EST");
     });
 
     it("says it could not check when the receipts could not be read", async () => {
