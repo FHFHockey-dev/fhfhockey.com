@@ -9,6 +9,7 @@ import {
   type RollingWindowCountSupport,
   type WindowCountSupportWindow
 } from "lib/rollingPlayerWindowCountSupport";
+import { createShootingEvidenceBuilder } from "lib/rollingPlayerShootingEvidence";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { ROLLING_RATIO_METRIC_SPECS } from "./rollingRatioMetricSpecs";
 import { teamsInfo } from "lib/teamsInfo";
@@ -69,6 +70,7 @@ import {
   type RollingPlayerToiSuspiciousReason,
   type RollingPlayerToiTrustTier,
   type RollingPlayerWgoToiNormalization,
+  normalizeWgoToiPerGame,
   resolveFallbackToiSeed,
   resolveRollingPlayerToiContext
 } from "./rollingPlayerToiContract";
@@ -919,6 +921,9 @@ export interface NstRatesRow {
   season: number;
   shots_per_60: number | null;
   ixg_per_60: number | null;
+  /** Null when the source printed a dash, 0 only when it printed 0 (games from 2026-11-13 on). */
+  iff_per_60?: number | null;
+  icf_per_60?: number | null;
   toi_per_gp: number | null;
 }
 
@@ -3237,7 +3242,7 @@ async function fetchRates(
       async () => {
         const { data, error } = await supabase
           .from(tableName as any)
-          .select("date_scraped, season, shots_per_60, ixg_per_60, toi_per_gp")
+          .select("date_scraped, season, shots_per_60, ixg_per_60, iff_per_60, icf_per_60, toi_per_gp")
           .eq("player_id", playerId)
           .gte("date_scraped", startDate)
           .lte("date_scraped", endDate)
@@ -3979,6 +3984,7 @@ async function processPlayer(
       const strengthOutputs: any[] = [];
       const appearanceRefs: AppearanceRef[] = [];
       const historicalGpPctState = createHistoricalGpPctAccumulator();
+      const shootingEvidence = createShootingEvidenceBuilder(config.state);
       const derivePhaseStartedAt = Date.now();
       logPipelinePhase({
         phase: "derive",
@@ -4068,6 +4074,23 @@ async function processPlayer(
           ),
           regularSeason: canonicalGame ? isRegularSeasonGame(canonicalGame) : true
         });
+        const nhlToiSeconds = normalizeWgoToiPerGame({
+          toiPerGame: getWgoToiForStrength(game.wgo, config.state),
+          strengthSpecific: config.state !== "all"
+        }).seconds;
+        // The same games as the season's games played above, plus any the NHL shows ice time for and that count misses:
+        // those make the evidence disagree with the games played, so a reader leaves the rate blank.
+        if (
+          (playedThisGame || (nhlToiSeconds ?? 0) > 0) &&
+          (!canonicalGame || isRegularSeasonGame(canonicalGame))
+        ) {
+          shootingEvidence.push(game.season, {
+            gameDate: game.gameDate,
+            counts: game.counts,
+            rates: game.rates,
+            nhlToiSeconds
+          });
+        }
 
         // The aligned-count builder is stateful, so it advances on every game.
         const alignedCountSupport =
@@ -4153,7 +4176,8 @@ async function processPlayer(
                 key,
                 acc.bySeason.get(game.season) ?? null
               ])
-            )
+            ),
+            shootingEvidence: shootingEvidence.snapshot(game.season)
           }),
         };
         outputs.push(output);

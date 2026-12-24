@@ -6,6 +6,7 @@ import {
   isRollingRatioMetricKey,
   ROLLING_RATIO_METRIC_SPECS
 } from "lib/supabase/Upserts/rollingRatioMetricSpecs";
+import type { ShootingEvidence } from "lib/rollingPlayerShootingEvidence";
 
 /**
  * Explicit count support for rolling windows (W1 P0 #10, W2-P0-11, W3-6 N1).
@@ -43,6 +44,9 @@ import {
  *   strength state where both were known (the source of the `_season` ratio
  *   fields). `expected_sh_pct` is [Σ ixG, Σ iFF, matched games] (decision 17).
  * The cross-season `windows` above are unchanged.
+ *
+ * Additive block `shootingEvidence` (its own version, see `lib/rollingPlayerShootingEvidence.ts`): for the season so
+ * far, how many appearances have known unblocked attempts, proven zeros included. No other number here uses it.
  */
 export const ROLLING_WINDOW_COUNT_SUPPORT_VERSION =
   "rolling-player-window-counts-v1" as const;
@@ -100,6 +104,8 @@ export type RollingWindowCountSupport = {
       secondary: Record<string, [number, number]>;
     };
   };
+  /** Absent on rows written before it existed: unknown, never zero. */
+  shootingEvidence?: ShootingEvidence;
 };
 
 export type AppearanceRef = {
@@ -162,6 +168,7 @@ export function buildRollingWindowCountSupport(args: {
   >;
   /** Season-to-date components of the anchor's season, per ratio metric. */
   seasonComponents?: Record<string, RatioComponentTotals | null>;
+  shootingEvidence?: ShootingEvidence;
 }): RollingWindowCountSupport {
   const windows = {} as RollingWindowCountSupport["windows"];
   const currentSeasonWindows =
@@ -235,7 +242,8 @@ export function buildRollingWindowCountSupport(args: {
       selection: "chronological_appearances_in_strength_state_current_season",
       windows: currentSeasonWindows,
       seasonTotals
-    }
+    },
+    ...(args.shootingEvidence ? { shootingEvidence: args.shootingEvidence } : {})
   };
 }
 

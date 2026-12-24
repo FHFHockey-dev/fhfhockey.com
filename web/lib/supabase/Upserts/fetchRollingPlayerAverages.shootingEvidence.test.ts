@@ -1,0 +1,253 @@
+import { createHash } from "node:crypto";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+type Row = Record<string, any>;
+type Strength = "all" | "ev" | "5v5" | "pp" | "pk";
+const PLAYER = 8470001;
+const SEASON = 20262027;
+const TABLE: Record<Strength, string> = { all: "as", ev: "es", "5v5": "5v5", pp: "pp", pk: "pk" };
+const NHL_TOI: Record<Strength, string> = {
+  all: "toi_per_game", ev: "es_toi_per_game", "5v5": "toi_per_game_5v5", pp: "pp_toi", pk: "sh_toi_per_game",
+};
+
+// Made-up tables. Like the real API, a read returns only the columns it selects.
+const db: { tables: Record<string, Row[]>; selects: Record<string, string> } = { tables: {}, selects: {} };
+const client = {
+  rpc: async () => ({ data: null, error: null }),
+  from(table: string) {
+    let columns: string[] = [];
+    let from = 0;
+    const tests: Array<(row: Row) => boolean> = [];
+    const query: Row = {};
+    for (const name of ["order", "limit", "or", "not", "neq", "is"]) query[name] = () => query;
+    query.select = (fields: string) => {
+      db.selects[table] = fields;
+      columns = fields.split(",").map((field) => field.trim());
+      return query;
+    };
+    query.eq = (key: string, value: unknown) => (tests.push((row) => row[key] === value), query);
+    query.gte = (key: string, value: any) => (tests.push((row) => row[key] >= value), query);
+    query.lte = (key: string, value: any) => (tests.push((row) => row[key] <= value), query);
+    query.in = (key: string, values: unknown[]) => (tests.push((row) => values.includes(row[key])), query);
+    query.range = (start: number) => ((from = start), query);
+    query.then = (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) =>
+      Promise.resolve({
+        data: from > 0 ? [] : (db.tables[table] ?? []).filter((row) => tests.every((test) => test(row)))
+          .map((row) => Object.fromEntries(columns.map((column) => [column, row[column] ?? null]))),
+        error: null,
+      }).then(resolve, reject);
+    return query;
+  },
+};
+
+let recompute: typeof import("./fetchRollingPlayerAverages").recomputePlayerRowsForValidation;
+beforeAll(async () => {
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co");
+  vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key");
+  vi.resetModules();
+  vi.doMock("@supabase/supabase-js", () => ({ createClient: () => client }));
+  ({ recomputePlayerRowsForValidation: recompute } = await import("./fetchRollingPlayerAverages"));
+  vi.doUnmock("@supabase/supabase-js");
+});
+beforeEach(() => {
+  db.tables = {};
+  db.selects = {};
+  for (const method of ["info", "warn", "debug", "error", "time", "timeEnd"] as const) {
+    vi.spyOn(console, method).mockImplementation(() => undefined);
+  }
+});
+afterEach(() => vi.restoreAllMocks());
+
+/** One game: the NHL row, and the NST counts and rates rows (null = no such row). */
+type Game = { nhl?: Row; counts?: Row | null; rates?: Row | null; date?: string; type?: number; season?: number };
+const shot = (counts: Row = {}, rates: Row = {}, more: Partial<Game> = {}): Game => ({
+  counts: { toi: 900, iff: 3, ixg: 0.2, goals: 0, icf: 4, shots: 2, ...counts },
+  rates: { toi_per_gp: 900, iff_per_60: 12, ixg_per_60: 0.8, icf_per_60: 16, ...rates },
+  ...more,
+});
+const none = (counts: Row = {}, rates: Row = {}, more: Partial<Game> = {}): Game => ({
+  counts: { toi: 900, iff: 0, ixg: 0, goals: 0, icf: 0, shots: 0, ...counts },
+  rates: { toi_per_gp: 900, iff_per_60: 0, ixg_per_60: 0, icf_per_60: 0, ...rates },
+  ...more,
+});
+
+const dateAt = (index: number) => new Date(Date.UTC(2026, 10, 13 + index)).toISOString().slice(0, 10);
+function load(games: Game[], strength: Strength) {
+  const add = (table: string, row: Row) => (db.tables[table] ??= []).push(row);
+  games.forEach((game, index) => {
+    const date = game.date ?? dateAt(index);
+    const season = game.season ?? SEASON;
+    const type = game.type ?? 2;
+    const id = Math.floor(season / 10000) * 1_000_000 + type * 10_000 + index + 1;
+    add("games", { id, date, seasonId: season, type, homeTeamId: 10, awayTeamId: 8 });
+    add("wgo_skater_stats", {
+      player_id: PLAYER, game_id: id, date, season_id: season, team_abbrev: "TOR", goals: 0, assists: 0, shots: 0, points: 0,
+      toi_per_game: 1080, [NHL_TOI[strength]]: 905, ...game.nhl,
+    });
+    const key = { player_id: PLAYER, date_scraped: date, season };
+    if (game.counts) add(`nst_gamelog_${TABLE[strength]}_counts`, { ...key, ...game.counts });
+    if (game.rates) add(`nst_gamelog_${TABLE[strength]}_rates`, { ...key, ...game.rates });
+  });
+}
+async function run(games: Game[], strength: Strength = "5v5"): Promise<Row[]> {
+  load(games, strength);
+  return (await recompute({ playerId: PLAYER, strengths: [strength], skipDiagnostics: true })).rows;
+}
+async function evidence(games: Game[], strength: Strength = "5v5") {
+  return (await run(games, strength)).at(-1)!.window_count_support.shootingEvidence;
+}
+const kind = (block: Row | undefined, before = 2) =>
+  block && (block.unknown ? "unknown" : block.knownZero ? "knownZero" : block.counted === before + 1 ? "counted" : "?");
+
+describe("shooting evidence: one game", () => {
+  const printed: Array<[string, Game, "counted" | "knownZero" | "unknown"]> = [
+    ["a printed 0 everywhere", none(), "knownZero"],
+    ["blocked attempts only", none({ icf: 2 }, { icf_per_60: 8 }), "knownZero"],
+    ["iCF unknown, iFF a printed 0", none({ icf: null }, { icf_per_60: null }), "knownZero"],
+    ["only the ixG rate is a dash: no attempts means no ixG", none({}, { ixg_per_60: null }), "knownZero"],
+    ["no NST rows", { counts: null, rates: null }, "unknown"],
+    ["no counts row", { ...none(), counts: null }, "unknown"],
+    ["no rates row", { ...none(), rates: null }, "unknown"],
+    ["iFF missing", none({ iff: null }), "unknown"],
+    ["ixG missing", none({ ixg: null }), "unknown"],
+    ["goals missing", none({ goals: null }), "unknown"],
+    ["iFF a dash: count 0, rate empty", none({}, { iff_per_60: null }), "unknown"],
+    ["a rate that says there were attempts", none({}, { iff_per_60: 4 }), "unknown"],
+    ["a printed 0 on Nov 12, before dashes were kept apart", none({}, {}, { date: "2026-11-12" }), "unknown"],
+    ["no ice time on the counts row", none({ toi: 0 }), "unknown"],
+    ["ice time missing on the counts row", none({ toi: null }), "unknown"],
+    ["counts read mid-game: 4:10 against 16:20", none({ toi: 250 }, {}, { nhl: { toi_per_game_5v5: 980 } }), "unknown"],
+    ["rates read mid-game, counts later", none({}, { toi_per_gp: 250 }), "unknown"],
+    ["ice time missing on the rates row", none({}, { toi_per_gp: null }), "unknown"],
+    ["the NHL's ice time missing", none({}, {}, { nhl: { toi_per_game_5v5: null } }), "unknown"],
+    ["ixG with iFF 0", none({ ixg: 0.04 }), "unknown"],
+    ["a goal with iFF 0", none({ goals: 1 }), "unknown"],
+    ["a shot with iFF 0", none({ shots: 1 }), "unknown"],
+    ["a negative iFF", none({ iff: -1 }), "unknown"],
+    ["attempts, all known", shot(), "counted"],
+    ["attempts, ixG a printed 0", shot({ ixg: 0 }, { ixg_per_60: 0 }), "counted"],
+    ["attempts before Nov 13", shot({}, {}, { date: "2026-11-12" }), "counted"],
+    ["attempts without a rates row", { ...shot(), rates: null }, "counted"],
+    ["attempts, iCF a dash stored as 0", shot({ icf: 0 }, { icf_per_60: null }), "counted"],
+    ["attempts, ixG 0 that may have been a dash", shot({ ixg: 0 }, { ixg_per_60: null }), "unknown"],
+    ["attempts before Nov 13, ixG 0", shot({ ixg: 0 }, { ixg_per_60: 0 }, { date: "2026-11-12" }), "unknown"],
+    ["attempts, ixG missing", shot({ ixg: null }, { ixg_per_60: 0 }), "unknown"],
+    ["attempts, read mid-game", shot({ toi: 250 }, {}, { nhl: { toi_per_game_5v5: 980 } }), "unknown"],
+    ["attempts, iCF a printed 0", shot({ icf: 0 }, { icf_per_60: 0 }), "unknown"],
+    ["iFF above iCF", shot({ iff: 5, icf: 4 }), "unknown"],
+    ["goals above iFF", shot({ iff: 1, goals: 2, shots: 1 }), "unknown"],
+    ["shots above iFF", shot({ iff: 1, shots: 2 }), "unknown"],
+  ];
+  it.each(printed)("%s", async (_name, game, expected) => {
+    expect(kind(await evidence([shot({}, {}, { date: "2026-11-01" }), shot({}, {}, { date: "2026-11-02" }), game]))).toBe(expected);
+  });
+
+  it("the ice-time limit is 60 seconds on either row, to the second", async () => {
+    const at = async (seconds: number) => {
+      db.tables = {};
+      return kind(await evidence([shot(), shot(), none({ toi: 905 }, { toi_per_gp: 905 - seconds })]));
+    };
+    expect([await at(60), await at(61)]).toEqual(["knownZero", "unknown"]);
+  });
+});
+
+describe("shooting evidence: the season block", () => {
+  it("counts every appearance once and adds only the counted games", async () => {
+    const block = await evidence([shot({ goals: 2, ixg: 0.31 }), shot({ iff: 7, icf: 9, ixg: 0.4 }), none(), { counts: null, rates: null }]);
+    expect(block).toEqual({
+      version: "rolling-player-shooting-evidence-v1", strength: "5v5", season: SEASON,
+      appearances: 4, counted: 2, knownZero: 1, unknown: 1, goals: 2, ixg: 0.71, iff: 10,
+    });
+  });
+
+  it("goals come from the same NST row as the attempts, not from the NHL row", async () => {
+    expect((await evidence([shot({ goals: 1 }, {}, { nhl: { goals: 2 } })])).goals).toBe(1);
+  });
+
+  it("asks the rates table for the columns the rule needs", async () => {
+    await run([none()]);
+    expect(db.selects.nst_gamelog_5v5_rates.split(",").map((field) => field.trim())).toEqual(
+      expect.arrayContaining(["iff_per_60", "icf_per_60", "ixg_per_60", "toi_per_gp"]));
+  });
+
+  it("each row carries the season so far, and a new season starts empty", async () => {
+    const rows = await run([
+      shot({}, {}, { date: "2026-04-10", season: 20252026 }), shot({}, {}, { date: "2026-11-13" }), none({}, {}, { date: "2026-11-15" }),
+    ]);
+    expect(rows.map((row) => row.window_count_support.shootingEvidence)).toMatchObject([
+      { season: 20252026, appearances: 1, counted: 1 }, { season: SEASON, appearances: 1, counted: 1, knownZero: 0 },
+      { season: SEASON, appearances: 2, counted: 1, knownZero: 1 },
+    ]);
+  });
+
+  it("covers the same games as the season's games played: no preseason, no playoffs, no game without ice time", async () => {
+    const rows = await run([
+      shot({}, {}, { type: 1, date: "2026-09-25" }), shot(), none(),
+      { nhl: { toi_per_game_5v5: 0 }, counts: null, rates: null }, shot({}, {}, { type: 3, date: "2027-04-20" }),
+    ]);
+    const last = rows.at(-1)!;
+    expect(last.season_participation_games).toBe(2);
+    expect(last.window_count_support.shootingEvidence).toMatchObject({ appearances: 2, counted: 1, knownZero: 1, unknown: 0 });
+  });
+
+  it("a game the NHL shows ice time for but the counts row stores as 0 seconds can't pass as a full season", async () => {
+    const last = (await run([shot(), none(), none({ toi: 0 })])).at(-1)!;
+    expect(last.season_participation_games).toBe(2);
+    expect(last.window_count_support.shootingEvidence).toMatchObject({ appearances: 3, unknown: 1 });
+  });
+
+  it("two appearances on one date can't share one NST row: both are unknown", async () => {
+    expect(await evidence([shot(), none({}, {}, { date: "2026-11-20" }), { date: "2026-11-20", counts: null, rates: null }]))
+      .toMatchObject({ appearances: 3, counted: 1, knownZero: 0, unknown: 2 });
+  });
+
+  it("a trade changes nothing", async () => {
+    expect(await evidence([shot({}, {}, { nhl: { team_abbrev: "BOS" } }), none()])).toMatchObject({ appearances: 2, counted: 1, knownZero: 1, unknown: 0 });
+  });
+
+  it.each(["all", "ev", "5v5", "pp", "pk"] as const)("the same rule at %s, read from that strength's own tables", async (strength) => {
+    expect(await evidence([shot(), none()], strength)).toMatchObject({ strength, appearances: 2, counted: 1, knownZero: 1, unknown: 0 });
+    db.tables = {};
+    expect(await evidence([shot(), none({ iff: null })], strength)).toMatchObject({ counted: 1, knownZero: 0, unknown: 1 });
+  });
+
+  it("reads all-strength NHL ice time given in minutes", async () => {
+    expect(await evidence([none({}, {}, { nhl: { toi_per_game: 15.08 } })], "all")).toMatchObject({ knownZero: 1 });
+  });
+});
+
+describe("everything else the writer stores", () => {
+  // Two seasons, all strengths, gaps of every kind. The pin was taken before the evidence block existed.
+  it("is byte for byte what it was", async () => {
+    let seed = 7;
+    const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const int = (n: number) => Math.floor(next() * n);
+    const maybe = (value: number) => (next() < 0.08 ? null : value);
+    const add = (table: string, row: Row) => (db.tables[table] ??= []).push(row);
+    for (let index = 0; index < 60; index += 1) {
+      const season = index < 25 ? 20252026 : SEASON;
+      const date = new Date(Date.UTC(index < 25 ? 2026 : 2026, index < 25 ? 1 : 9, 1 + (index < 25 ? index * 2 : (index - 25) * 2))).toISOString().slice(0, 10);
+      const type = index === 25 ? 1 : 2;
+      const id = Math.floor(season / 10000) * 1_000_000 + type * 10_000 + index + 1;
+      add("games", { id, date, seasonId: season, type, homeTeamId: 10, awayTeamId: 8 });
+      const goals = int(3), assists = int(3);
+      add("wgo_skater_stats", {
+        player_id: PLAYER, game_id: id, date, season_id: season, team_abbrev: index < 40 ? "TOR" : "MTL", goals, assists,
+        total_primary_assists: assists, total_secondary_assists: 0, shots: goals + int(4), points: goals + assists, hits: int(4), blocked_shots: int(3),
+        pp_points: 0, pp_goals: 0, toi_per_game: 900 + int(300), es_toi_per_game: 800, toi_per_game_5v5: 750, pp_toi: int(2) * 90, sh_toi_per_game: int(2) * 60,
+      });
+      for (const strength of Object.values(TABLE)) {
+        if (next() < 0.1) continue;
+        const key = { player_id: PLAYER, date_scraped: date, season }, iff = int(5), toi = 60 + int(900);
+        add(`nst_gamelog_${strength}_counts`, { ...key, toi, goals: Math.min(iff, int(2)), total_assists: int(2), first_assists: int(2), second_assists: 0,
+          shots: iff, icf: iff + int(3), iff: maybe(iff), ixg: maybe(Number((iff * 0.07).toFixed(2))), hits: int(3), shots_blocked: int(2) });
+        if (next() < 0.9) add(`nst_gamelog_${strength}_rates`, { ...key, toi_per_gp: toi, shots_per_60: 5, ixg_per_60: maybe(0.5), iff_per_60: maybe(iff), icf_per_60: 1 });
+        add(`nst_gamelog_${strength}_counts_oi`, { ...key, toi, gf: int(2), ga: int(2), xgf: 0.4, xga: 0.3, sf: 5, sa: 4 });
+      }
+    }
+    const { rows } = await recompute({ playerId: PLAYER });
+    for (const row of rows) delete row.window_count_support.shootingEvidence;
+    expect(rows).toHaveLength(300);
+    expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe("e27d5a448f6e5a694dcfa12898daf2f0b578288838c4ada9699778395b1b2e47");
+  });
+});
