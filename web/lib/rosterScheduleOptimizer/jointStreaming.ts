@@ -232,6 +232,7 @@ export function createJointSearch({ days, pool: all, budget, maxWork = MAX_WORK,
       const ruled = open.shift()!, path = solve(drops, ruled);
       if (!path || path.value <= path.hold + 1e-9 || found && path.value <= found.value + 1e-9) continue;
       const legs = path.spots.flat().sort((x, y) => x.start - y.start);
+      if (!legs.length) continue; // rounding alone: holding is best
       const again = legs.findIndex((leg, index) => legs.findIndex(other => other.index === leg.index) < index);
       if (again < 0) { found = path; continue; }
       const { index, start } = legs[again];

@@ -75,3 +75,13 @@ describe("joint streaming search", () => {
     }
   });
 });
+
+it("is no plan when holding is best, however the last decimals round", () => {
+  // Weights of ordinary decimal points in the millions: adding them up in two orders differs by about a billionth. That used
+  // to read as a gain, and the plan it returned had no move in it, which stopped the whole search.
+  const held = (x: number[]) => ({ held: x, added: x, droppable: true, canEnter: x.map(() => true) });
+  const pool: JointPlayer[] = [{ id: "x", types: 1, ...held([1000001.52, 1000001.97, 1000003.3, 1000006.46, 0, 1000004.21, 1000002.6]) }, { id: "y", types: 2, ...held([250001.91, 50005.15, 0, 0, 450004.38, 650005.58, 0]) }];
+  const a = [1000000.76, 1000006.83, 1000005.03, 0, 1000004.1, 1000003.68, 1000007.18], g = [900004.3, 0, 0, 300004.02, 0, 0, 0];
+  const days: JointDay[] = a.map((weight, day) => ({ slots: [0, 1], roster: [{ id: "a", types: 1, weight }, { id: "g", types: 2, weight: g[day] }] }));
+  expect(createJointSearch({ pool, days, budget: 2, expired: () => false }).plan([{ id: "a", from: 0 }])).toBeNull();
+});
