@@ -1,9 +1,11 @@
 // Failure modes, fencing, gates, continuation, shadow, restore and replay, through real ticks. Run once per state of the
 // unconfirmed stamp-integrity migration (G3).
 import { createHash, randomUUID } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { chunkByDate, ComputeDeadlineError, computePlayerRows } from "../compute";
 import { recordInputs, replayInputs, unpackRecording } from "../inputRecorder";
+import { createCatchupStore, type CatchupStore, type RpcClient } from "../store";
 import { LAST_SERVED, LATER_DATES, PLAYERS, SEASON } from "./fixtureSeason";
 import { hasLocalPostgres } from "./localDatabase";
 import { quietProducerLogs } from "./producer";
@@ -291,16 +293,101 @@ export const defineTickSuite = (label: string, stampTriggers: boolean) => descri
       expect(max).toBe(1); // no committed pair was written twice
     });
 
-    it("stops at 17:15Z with no write after it", async () => {
-      await correct();
-      const before = await world.pairs("true");
-      const tick = await world.tick({ hardStopAt: Date.now() - 1 });
-      expect(tick).toMatchObject({ outcome: "continued", telemetry: { stopReason: "hard_stop", rowsWritten: 0 } });
-      // And inside the database, for a worker whose clock is wrong.
-      const late = await world.tick({ hardStopAt: Date.now() + 250, now: () => Date.now() - 60_000 });
-      expect(late.telemetry.unitErrors).toBe(0);
-      expect([0, 1]).toContain(late.telemetry.playersProcessed);
-      if (late.telemetry.playersProcessed === 0) expect(await world.pairs("true")).toEqual(before);
+    describe("stops at 17:15Z with no write after it, by the database's clock", () => {
+      const iso = (ms: number) => new Date(ms).toISOString();
+      const databaseNow = async () => Math.ceil((await world.sql<{ ms: number }>("select (extract(epoch from clock_timestamp()) * 1000)::float8 as ms"))[0].ms);
+      const waitUntil = (ms: number) => `pg_catalog.pg_sleep(greatest(0, extract(epoch from timestamptz '${iso(ms)}' - pg_catalog.clock_timestamp())) + 0.002)`;
+      // Deferred, so each row is timed while its transaction commits, deletions included. A refused batch leaves no line.
+      const recordWrites = () => world.sql(`create table public.write_log (at timestamptz not null, player_id bigint not null, game_date date not null);
+        create function public.log_write() returns trigger language plpgsql security definer set search_path = '' as $$ begin
+          insert into public.write_log values (pg_catalog.clock_timestamp(), coalesce(new.player_id, old.player_id), coalesce(new.game_date, old.game_date)); return null; end $$;
+        create constraint trigger zz_log_write after insert or update or delete on public.rolling_player_game_metrics deferrable initially deferred for each row execute function public.log_write();
+        create constraint trigger zz_log_write after insert or update or delete on public.rolling_player_metric_support_payloads deferrable initially deferred for each row execute function public.log_write()`);
+      const writes = async (limit: number) => (await world.sql<{ total: number; late: number }>("select count(*)::int as total, count(*) filter (where at >= $1::timestamptz)::int as late from public.write_log", [iso(limit)]))[0];
+      const finishNextDay = async () => {
+        await world.sql("truncate public.write_log");
+        await world.nextDay();
+        for (const tick of await world.drain()) expect(tick.telemetry.unitErrors).toBe(0);
+        expect(await unit(CORRECTED.player)).toMatchObject({ state: expect.stringMatching(/^(done|deferred_k1)$/), errors: 0 });
+        const [{ first }] = await world.sql<{ first: string | null }>("select min(game_date)::text as first from public.write_log");
+        expect(await world.differenceFromRebuild()).toEqual(NO_DIFFERENCE);
+        return first;
+      };
+
+      it("before the first batch: nothing is written, and the next day does the whole player", async () => {
+        await correct();
+        await recordWrites();
+        const before = await world.pairs("true");
+        let commits = 0, limit = Date.now() - 1;
+        lab.shim.before = async ({ path }) => { if (isCommit(path)) { commits += 1; await world.sql(`select ${waitUntil(limit)}`); } };
+        expect(await world.tick({ hardStopAt: limit })).toMatchObject({ outcome: "continued", telemetry: { stopReason: "hard_stop", rowsWritten: 0 } });
+        expect(commits).toBe(0);
+        // And inside the database, for a worker whose clock is ten minutes behind: its batch arrives after the limit.
+        const behind = 600_000;
+        limit = await databaseNow() + 250;
+        const late = await world.tick({ hardStopAt: limit, now: () => Date.now() - behind,
+          compute: (request) => computePlayerRows(lab.producer, { ...request, deadlineAt: request.deadlineAt + behind }) });
+        expect(late.telemetry).toMatchObject({ stopReason: "hard_stop", playersProcessed: 0, rowsWritten: 0, rowsDeleted: 0, unitErrors: 0 });
+        expect(commits).toBe(1);
+        lab.shim.before = null;
+        expect(await writes(limit)).toEqual({ total: 0, late: 0 });
+        expect(await world.pairs("true")).toEqual(before);
+        expect(await unit(CORRECTED.player)).toMatchObject({ state: "pending", errors: 0 });
+        const first = await finishNextDay();
+        expect(first !== null && first >= CORRECTED.date).toBe(true);
+      });
+
+      it.each([
+        ["between two batches", false],
+        ["inside the second batch, which is undone whole", true],
+      ])("%s: the first batch stays, the player stays pending, and the next day goes on after it", async (_when, inside) => {
+        await correct();
+        await recordWrites();
+        const before = await world.pairs("true");
+        const runId = randomUUID(), hardStopAt = Date.now() + 3_600_000;
+        const store = createCatchupStore(createClient(lab.shim.url, "local-test-key", { auth: { persistSession: false } }) as unknown as RpcClient, runId, SEASON);
+        const asked: number[] = [], answers: string[] = [];
+        // The limit is set once the first batch has been answered, so no machine is too slow or too fast for this test.
+        let limit = hardStopAt;
+        const commit: CatchupStore["commit"] = async (args) => {
+          asked.push(args.notAfterMs);
+          if (answers.length === 1) {
+            limit = await databaseNow() + (inside ? 2_000 : 0);
+            // The progress is a batch's last write: holding it there until the limit leaves only the closing check.
+            if (inside) await world.sql(`create function public.wait_for_limit() returns trigger language plpgsql as $$ begin perform ${waitUntil(limit)}; return new; end $$;
+              create trigger zz_wait_for_limit before update of progress_date on rolling_catchup.units for each row execute function public.wait_for_limit()`);
+            else await world.sql(`select ${waitUntil(limit)}`);
+          }
+          try {
+            const result = await store.commit({ ...args, notAfterMs: limit });
+            answers.push(result.outcome === "gate_held" ? result.reason : result.outcome);
+            return result;
+          } catch (error) { answers.push(String(error)); throw error; }
+        };
+        const tick = await world.tick({ runId, hardStopAt, maxPairs: 10, concurrency: 1, store: { ...store, commit } });
+        expect(new Set(asked)).toEqual(new Set([hardStopAt])); // the tick gives every batch its own limit
+        expect(answers[0]).toBe("committed");
+        expect(answers.length).toBeGreaterThan(1);
+        // A machine that stalls for two seconds may be refused at the opening check instead of the closing one.
+        for (const answer of answers.slice(1)) expect(answer).toMatch(/hard_stop/i);
+        expect(tick.telemetry).toMatchObject({ stopReason: "hard_stop", playersProcessed: 0, unitErrors: 0 });
+        expect(tick.telemetry.rowsWritten).toBeGreaterThan(0);
+        const { total, late } = await writes(limit);
+        expect(total).toBeGreaterThan(0);
+        expect(late).toBe(0);
+        // Exactly the first batch is stored, in whole pairs, and the player waits behind it.
+        const half = await unit(CORRECTED.player);
+        expect(half).toMatchObject({ state: "pending", errors: 0, progress: expect.any(String) });
+        expect(half.progress < LAST_SERVED).toBe(true);
+        const stored = await world.pairs("true");
+        const changed = changedKeys(before, stored);
+        expect(changed.length).toBe(tick.telemetry.rowsWritten);
+        expect(changed.every((key) => key.startsWith(`${CORRECTED.player}|`) && key.split("|")[1] <= half.progress)).toBe(true);
+        expect([...stored.values()].every((pair) => pair.metrics && pair.support && pair.metricsStamp === pair.supportStamp)).toBe(true);
+        await world.sql("drop function if exists public.wait_for_limit() cascade");
+        const first = await finishNextDay();
+        expect(first !== null && first > half.progress).toBe(true);
+      });
     });
   });
 
