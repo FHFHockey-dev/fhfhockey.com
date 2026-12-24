@@ -12,6 +12,8 @@ import styles from "./GamePage.module.scss";
 import Link from "next/link";
 import GamePreview from "components/GamePreview/GamePreview";
 import { listOf, starText, textOf } from "components/GamePage/finishedGame";
+import LiveGameComparison from "components/GamePage/LiveGameComparison";
+import { getScheduleNote, isFinalGameState } from "components/HomePage/homepageGameFormatting";
 
 function deriveSeasonIdFromGameDate(gameDateLike) {
   const parsedDate = gameDateLike ? new Date(gameDateLike) : new Date();
@@ -42,6 +44,8 @@ function GamePage({ gameId }: { gameId?: string }) {
   const [gameDetailsStatus, setGameDetailsStatus] = useState<RequestStatus>("loading");
   const [gameLandingStatus, setGameLandingStatus] = useState<RequestStatus>("loading");
   const [retryCount, setRetryCount] = useState(0);
+  // When each answer arrived. A game in progress shows the older of the two.
+  const [loadedAt, setLoadedAt] = useState<{ boxscore?: string; landing?: string }>({});
   const [homeTeamStats, setHomeTeamStats] = useState({});
   const [awayTeamStats, setAwayTeamStats] = useState({});
   const [homeTeamPowerPlayStats, setHomeTeamPowerPlayStats] = useState({});
@@ -69,6 +73,7 @@ function GamePage({ gameId }: { gameId?: string }) {
           String(response?.season ?? response?.seasonId ?? "").trim() ||
           deriveSeasonIdFromGameDate(response?.gameDate);
         setGameDetails(response);
+        setLoadedAt((times) => ({ ...times, boxscore: new Date().toISOString() }));
         setGameDetailsStatus("ready");
         fetchTeamStats(response.homeTeam.abbrev, "home", seasonId, isCurrent);
         fetchTeamStats(response.awayTeam.abbrev, "away", seasonId, isCurrent);
@@ -96,6 +101,7 @@ function GamePage({ gameId }: { gameId?: string }) {
           return;
         }
         setGameLandingDetails(landingResponse); // Update state with fetched game landing details
+        setLoadedAt((times) => ({ ...times, landing: new Date().toISOString() }));
         setGameLandingStatus("ready");
       } catch (error) {
         if (!active) return;
@@ -246,15 +252,25 @@ function GamePage({ gameId }: { gameId?: string }) {
     .toString()
     .toUpperCase();
   const isUpcoming = normalizedState === "FUT" || normalizedState === "PRE";
+  // CRIT is the NHL's word for the closing minutes of a close game. A postponed, suspended or canceled game isn't live.
+  const showLive =
+    ["LIVE", "CRIT", "IN", "STARTED"].includes(normalizedState) &&
+    !getScheduleNote(gameDetails) &&
+    !getScheduleNote(gameLandingDetails);
+  // The two answers are separate requests, so the game can end between them.
+  const justEnded = showLive && isFinalGameState(gameDetails?.gameState);
   const isFinal =
+    justEnded ||
     normalizedState === "FINAL" ||
     normalizedState === "OVER" ||
     normalizedState === "OFF" ||
     normalizedState === "F";
   const isLive =
-    normalizedState === "LIVE" ||
-    normalizedState === "IN" ||
-    normalizedState === "STARTED";
+    !justEnded &&
+    (showLive ||
+      normalizedState === "LIVE" ||
+      normalizedState === "IN" ||
+      normalizedState === "STARTED");
   const statusLabel =
     summary?.gameStatus?.detailedState ||
     (isFinal
@@ -885,6 +901,28 @@ function GamePage({ gameId }: { gameId?: string }) {
                   </div>
                 </div>
               </div>
+            </section>
+          </>
+        ) : null}
+      </div>
+    );
+  } else if (showLive) {
+    return (
+      <div className={styles["game-page"]} style={themeStyles}>
+        {requestFeedback}
+        {gameDetails ? (
+          <>
+            {renderGameHero()}
+
+            <section className={styles["gameContent"]}>
+              <LiveGameComparison
+                boxscore={gameDetails}
+                landing={gameLandingDetails}
+                homeName={homeTeam.commonName?.default || homeTeam.abbrev}
+                awayName={awayTeam.commonName?.default || awayTeam.abbrev}
+                loadedAt={[loadedAt.boxscore, loadedAt.landing].filter(Boolean).sort()[0] ?? null}
+                justEnded={justEnded}
+              />
             </section>
           </>
         ) : null}

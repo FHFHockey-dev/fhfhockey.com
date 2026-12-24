@@ -1,0 +1,14 @@
+@use "styles/vars" as v;
+
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.status.status { text-align: center; }
+
+// Most team colours are too dark for text here, so the numbers keep the page's text colour and a small square carries the team's.
+.value.value { gap: v.$space-sm; color: v.$text-primary; }
+.mark { flex: none; box-sizing: border-box; width: 10px; height: 16px; border: 1px solid v.$text-secondary; border-radius: 0; background: var(--team); }
+
+// On a phone the period and clock take the whole line above the two team names.
+@media (max-width: v.$breakpoint-tablet) {
+  .head { flex-wrap: wrap; row-gap: v.$space-xs; }
+  .status.status { flex: 1 0 100%; order: -1; letter-spacing: 0.04em; }
+}
