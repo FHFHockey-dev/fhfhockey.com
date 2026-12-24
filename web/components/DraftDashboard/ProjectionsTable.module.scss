@@ -1810,8 +1810,9 @@
     th:is(.colName, .colAction) { z-index: 3; }
     td:is(.playerName, .colAction) { z-index: 2; background-color: v.$draft-input; }
     .playerRow[data-stripe="1"] > td:is(.playerName, .colAction) { background-color: v.$draft-zebra; }
-    .playerRow:hover > td:is(.playerName, .colAction) { background-color: v.$draft-surface-raised; }
     .playerRow[data-selected="true"] > td:is(.playerName, .colAction) { background-color: color-mix(in srgb, #{v.$primary-color} 10%, #{v.$draft-input}); }
+    // Last, and the same color as .playerRow:hover, which also wins over a ticked row.
+    .playerRow:hover > td:is(.playerName, .colAction) { background-color: color.adjust(v.$background-dark, $lightness: 2%); }
 
     // An opened row's details stay in the visible part of the panel.
     .expandRow > td { white-space: normal; }

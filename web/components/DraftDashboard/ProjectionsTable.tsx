@@ -373,7 +373,8 @@ const ProjectionsTable: React.FC<ProjectionsTableProps> = ({
   }, [managedProration]);
 
   // The desktop Stats view scrolls sideways under a fixed player column and Draft column. The browser does not count
-  // those when it brings a focused control into view, so move the rest of the way.
+  // those when it brings a focused control into view, so move the rest of the way. Keyboard focus only: moving the table
+  // between a mouse press and its release would lose the click.
   const keepFocusClearOfFixedColumns = (event: React.FocusEvent<HTMLDivElement>) => {
     const box = event.currentTarget;
     const cell = event.target.closest("th, td");
@@ -381,6 +382,7 @@ const ProjectionsTable: React.FC<ProjectionsTableProps> = ({
     const action = cell?.parentElement?.querySelector(`.${styles.colAction}`);
     if (!cell || !player || !action || cell === player || cell === action) return;
     if (box.scrollWidth <= box.clientWidth || getComputedStyle(player).position !== "sticky") return;
+    if (!event.target.matches(":focus-visible")) return;
     const at = cell.getBoundingClientRect();
     const from = player.getBoundingClientRect().right;
     const to = action.getBoundingClientRect().left;

@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { installDraftProAuthenticatedFixtures, installDraftProFreeFixtures } from "./draft-pro-fixtures";
 
 const USER = "00000000-0000-4000-8000-000000000001";
@@ -28,6 +28,14 @@ async function openSignedInDraft(page: Page) {
   await expect(page.locator("#mobile-draft-panel-players tbody tr").first()).toBeVisible({ timeout: 60_000 });
   const done = page.getByRole("button", { name: "Done", exact: true });
   if (await done.isVisible()) await done.click();
+}
+
+/** Tabs onto the control, as a person would, from the one before it or after it. */
+async function focusByKeyboard(page: Page, control: Locator) {
+  await control.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(control).toBeFocused();
 }
 
 test("Stats view: every heading and number reads in full on desktops, by scroll and by keyboard", async ({ page }, testInfo) => {
@@ -75,12 +83,39 @@ test("Stats view: every heading and number reads in full on desktops, by scroll 
       }))).toEqual([true, true]);
     }
   }
+  // A mouse click must not move the table between press and release: 4px from the Draft column, on a half-hidden heading.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const vorp = panel.getByRole("columnheader").filter({ has: page.getByRole("button", { name: "VORP", exact: true }) });
+  const point = await vorp.evaluate((el) => {
+    const box = el.closest<HTMLElement>('[class*="tableContainer"]')!, action = el.parentElement!.querySelector('[class*="colAction"]')!;
+    box.scrollLeft = 0;
+    box.scrollLeft = el.getBoundingClientRect().left + 22 - action.getBoundingClientRect().left;
+    const at = el.getBoundingClientRect();
+    return { x: action.getBoundingClientRect().left - 4, y: at.top + at.height / 2, shown: Math.round(action.getBoundingClientRect().left - at.left) };
+  });
+  expect(point.shown, "VORP is half hidden").toBe(22);
+  const sortedBefore = await vorp.getAttribute("aria-sort");
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await page.waitForTimeout(60);
+  await page.mouse.up();
+  await expect.poll(() => vorp.getAttribute("aria-sort")).not.toBe(sortedBefore);
+
+  // A ticked row is one color from end to end while the pointer is on it.
+  await panel.locator("tbody input[type=checkbox]:enabled").nth(1).check();
+  const ticked = panel.locator('tbody tr[data-selected="true"]').first();
+  await ticked.hover();
+  await expect.poll(() => ticked.evaluate((row) => {
+    const color = getComputedStyle(row).backgroundColor;
+    return ['[class*="playerName"]', '[class*="colAction"]'].map((cell) => getComputedStyle(row.querySelector(`td${cell}`)!).backgroundColor === color);
+  })).toEqual([true, true]);
+
   // By keyboard: each heading scrolls clear of the two fixed columns, and Enter sorts by it.
   await page.setViewportSize({ width: 1280, height: 900 });
   for (const name of ["SOG", "VORP", "VONA", "VBD", "Value Δ", "ADP", "AVL%", "Player", "VONA", "G"]) {
     const heading = panel.getByRole("columnheader").filter({ has: page.getByRole("button", { name: name === "Value Δ" ? /^Value/ : name, exact: true }) });
     const button = heading.getByRole("button");
-    await button.focus();
+    await focusByKeyboard(page, button);
     await expect.poll(() => button.evaluate((el) => {
       const box = el.getBoundingClientRect(), y = box.top + box.height / 2;
       return [box.left + 2, box.right - 2].every((x) => el.contains(document.elementFromPoint(x, y)));
@@ -90,7 +125,7 @@ test("Stats view: every heading and number reads in full on desktops, by scroll 
   }
   // The star sits left of the player's name and the comparison box right of Draft; both come into view too.
   for (const control of [panel.locator("tbody input[type=checkbox]").first(), panel.getByRole("button", { name: /^Favorite / }).first()]) {
-    await control.focus();
+    await focusByKeyboard(page, control);
     await expect.poll(() => control.evaluate((el) => { const box = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)); })).toBe(true);
   }
   await panel.screenshot({ path: testInfo.outputPath("stats-view.png") });
