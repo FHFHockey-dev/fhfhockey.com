@@ -87,6 +87,42 @@ describe("a finished game", () => {
 
   it("survives lists that aren't lists, and no summary at all", async () => {
     landing.summary = { threeStars: {}, teamGameStats: {}, gameInfo: { homeTeam: { scratches: {} } } }; await open(); cleanup();
-    landing.summary = null; expect(await open()).toContain("N/A");
+    landing.summary = null; expect(await open()).toContain("SOG");
+  });
+
+  // Player numbers are made up; the NHL's answer has no team totals for them.
+  const players = (hits: unknown, blockedShots: unknown) => ({ forwards: [{ hits, blockedShots, pim: 2 }, { hits: 3, blockedShots: 1, pim: 0 }], defense: [{ hits: 1, blockedShots: 4, pim: 4 }], goalies: [{ hits: 50, blockedShots: 50, pim: 50 }] });
+  const table = () => [...document.querySelectorAll("tbody tr")].map((row) => [...row.children].map((cell) => cell.textContent).join(" "));
+  const official = (category: string, homeValue: unknown, awayValue: unknown) => ({ category, homeValue, awayValue });
+
+  it("adds hits and blocks up from the players the page already loads, and hides rows nobody can fill", async () => {
+    boxscore.playerByGameStats = { homeTeam: players(6, 2), awayTeam: players(0, 0) };
+    const text = await open(); expect(table()).toEqual(["24 SOG 34", "10 HIT 4", "7 BLK 5"]); expect(text).not.toContain("N/A");
+    expect(fetchMock.mock.calls.filter(([url]) => !url.includes("/stats/rest/")).length).toBe(2);
+  });
+
+  it("prefers the NHL's own team numbers and shows every row they fill", async () => {
+    boxscore.playerByGameStats = { homeTeam: players(6, 2), awayTeam: players(0, 0) };
+    landing.summary.teamGameStats = [official("hits", 21, 25), official("blockedShots", 14, 11), official("pim", 6, 0), official("faceoffWinningPctg", 0.5375, 0.4625), official("powerPlay", "1/4", "0/3"), official("powerPlayPctg", 0.25, 0)];
+    await open(); expect(table()).toEqual(["24 SOG 34", "21 HIT 25", "14 BLK 11", "6 PIM 0", "53.75% FO% 46.25%", "25.00% PPG 0.00%"]);
+  });
+
+  it("shows a dash, never a lower sum or 0, for the one team with a missing player number", async () => {
+    boxscore.playerByGameStats = { homeTeam: players(undefined, 2), awayTeam: players(0, 0) }; await open();
+    expect(table()).toEqual(["24 SOG 34", "— HIT 4", "7 BLK 5"]);
+  });
+
+  it.each<[string, any]>([["an empty player entry", { forwards: [null], defense: [{ hits: 1, blockedShots: 1 }] }], ["groups that aren't lists", { forwards: {}, defense: "x" }], ["no players", {}]])("survives %s", async (_what, homeTeam) => {
+    boxscore.playerByGameStats = { homeTeam, awayTeam: players(0, 0) }; await open(); expect(table()).toEqual(["24 SOG 34", "— HIT 4", "— BLK 5"]);
+  });
+
+  it("doesn't add up penalty minutes, because players' numbers lack bench penalties", async () => {
+    boxscore.playerByGameStats = { homeTeam: players(6, 2), awayTeam: players(0, 0) }; await open(); expect(table().join()).not.toContain("PIM");
+  });
+
+  it("hides the scratches box with its heading when nobody is listed, and a team without any", async () => {
+    expect(await open()).not.toContain("Scratches"); cleanup();
+    landing.summary.gameInfo = { homeTeam: { scratches: [] }, awayTeam: { scratches: [{ id: 1, firstName: { default: "Ann" }, lastName: { default: "Whole" } }] } }; await open();
+    const box = screen.getByText("Scratches").parentElement!.parentElement!; expect(box.textContent).toContain("Lightning"); expect(box.textContent).toContain("Ann Whole"); expect(box.textContent).not.toContain("Avalanche");
   });
 });

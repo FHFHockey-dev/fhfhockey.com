@@ -4,7 +4,7 @@ import type { GetServerSideProps } from "next";
 import { useRouter } from "next/router";
 import { useEffect, useState, useMemo } from "react";
 import Fetch from "lib/cors-fetch";
-import { listOf, shown, starText, textOf } from "components/GamePage/finishedGame";
+import { finishedRows, listOf, starText, textOf } from "components/GamePage/finishedGame";
 import { gameStartText } from "components/GamePage/gameStart";
 import { teamsInfo } from "lib/teamsInfo";
 import PoissonDistributionChart from "components/PoissonDistributionChart";
@@ -168,17 +168,9 @@ function GamePage({ gameId }: { gameId?: string }) {
   const homeTeamRecord = gameLandingDetails?.homeTeam?.record;
   const awayTeamRecord = gameLandingDetails?.awayTeam?.record;
   const summary = gameLandingDetails?.summary;
-  const teamGameStats = listOf(summary?.teamGameStats);
   const threeStars = listOf(summary?.threeStars);
   const homeScratches = listOf(summary?.gameInfo?.homeTeam?.scratches);
   const awayScratches = listOf(summary?.gameInfo?.awayTeam?.scratches);
-  const findTeamStat = (category) =>
-    teamGameStats.find((stat) => stat.category === category);
-  const hitsStat = findTeamStat("hits");
-  const blockedShotsStat = findTeamStat("blockedShots");
-  const penaltyMinutesStat = findTeamStat("pim");
-  const faceoffStat = findTeamStat("faceoffWinningPctg");
-  const powerPlayPctgStat = findTeamStat("powerPlayPctg");
 
   // Extract team abbreviations to access team colors
   const homeTeamAbbreviation = gameDetails?.homeTeam?.abbrev;
@@ -782,52 +774,13 @@ function GamePage({ gameId }: { gameId?: string }) {
                         </thead>
 
                         <tbody>
-                          <tr>
-                            <td>{shown(gameDetails.homeTeam.sog)}</td>
-                            <td>SOG</td>
-                            <td>{shown(gameDetails.awayTeam.sog)}</td>
-                          </tr>
-                          <tr>
-                            <td>{shown(hitsStat?.homeValue) ?? "N/A"}</td>
-                            <td>HIT</td>
-                            <td>{shown(hitsStat?.awayValue) ?? "N/A"}</td>
-                          </tr>
-                          <tr>
-                            <td>{shown(blockedShotsStat?.homeValue) ?? "N/A"}</td>
-                            <td>BLK</td>
-                            <td>{shown(blockedShotsStat?.awayValue) ?? "N/A"}</td>
-                          </tr>
-                          <tr>
-                            <td>{shown(penaltyMinutesStat?.homeValue) ?? "N/A"}</td>
-                            <td>PIM</td>
-                            <td>{shown(penaltyMinutesStat?.awayValue) ?? "N/A"}</td>
-                          </tr>
-                          <tr>
-                            <td>
-                              {faceoffStat?.homeValue != null
-                                ? `${(faceoffStat.homeValue * 100).toFixed(2)}%`
-                                : "N/A"}
-                            </td>
-                            <td>FO%</td>
-                            <td>
-                              {faceoffStat?.awayValue != null
-                                ? `${(faceoffStat.awayValue * 100).toFixed(2)}%`
-                                : "N/A"}
-                            </td>
-                          </tr>
-                          <tr>
-                            <td>
-                              {powerPlayPctgStat?.homeValue != null
-                                ? `${(powerPlayPctgStat.homeValue * 100).toFixed(2)}%`
-                                : "N/A"}
-                            </td>
-                            <td>PPG</td>
-                            <td>
-                              {powerPlayPctgStat?.awayValue != null
-                                ? `${(powerPlayPctgStat.awayValue * 100).toFixed(2)}%`
-                                : "N/A"}
-                            </td>
-                          </tr>
+                          {finishedRows(gameDetails, gameLandingDetails).map(({ label, home, away }) => (
+                            <tr key={label}>
+                              <td>{home}</td>
+                              <td>{label}</td>
+                              <td>{away}</td>
+                            </tr>
+                          ))}
                         </tbody>
                       </table>
                     </div>
@@ -861,46 +814,52 @@ function GamePage({ gameId }: { gameId?: string }) {
                   </div>
                 </div>
               </div>
-              <div className={styles["gameOverScratchesContainer"]}>
-                <div className={styles["GOscratches"]}>
-                  <div className={styles["GOscratchHeader"]}>
-                    <span>Scratches</span>
-                  </div>
-                  <div className={styles["GOscratchDetails"]}>
-                    <div className={styles["GOhomeScratches"]}>
-                      <div className={styles["GOscratchHomeHeader"]}>
-                        <span>{finishedTeamName(gameDetails.homeTeam)}</span>
-                      </div>
-                      {homeScratches.map((player) => (
-                        <span
-                          className={styles["scratchesName"]}
-                          key={player.id}
-                        >
-                          -{" "}
-                          {[textOf(player.firstName), textOf(player.lastName)].filter(Boolean).join(" ")}
-                          <br />
-                        </span>
-                      ))}
+              {homeScratches.length || awayScratches.length ? (
+                <div className={styles["gameOverScratchesContainer"]}>
+                  <div className={styles["GOscratches"]}>
+                    <div className={styles["GOscratchHeader"]}>
+                      <span>Scratches</span>
                     </div>
+                    <div className={styles["GOscratchDetails"]}>
+                      {homeScratches.length ? (
+                        <div className={styles["GOhomeScratches"]}>
+                          <div className={styles["GOscratchHomeHeader"]}>
+                            <span>{finishedTeamName(gameDetails.homeTeam)}</span>
+                          </div>
+                          {homeScratches.map((player) => (
+                            <span
+                              className={styles["scratchesName"]}
+                              key={player.id}
+                            >
+                              -{" "}
+                              {[textOf(player.firstName), textOf(player.lastName)].filter(Boolean).join(" ")}
+                              <br />
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
 
-                    <div className={styles["GOawayScratches"]}>
-                      <div className={styles["GOscratchAwayHeader"]}>
-                        <span>{finishedTeamName(gameDetails.awayTeam)}</span>
-                      </div>
-                      {awayScratches.map((player) => (
-                        <span
-                          className={styles["scratchesName"]}
-                          key={player.id}
-                        >
-                          -{" "}
-                          {[textOf(player.firstName), textOf(player.lastName)].filter(Boolean).join(" ")}
-                          <br />
-                        </span>
-                      ))}
+                      {awayScratches.length ? (
+                        <div className={styles["GOawayScratches"]}>
+                          <div className={styles["GOscratchAwayHeader"]}>
+                            <span>{finishedTeamName(gameDetails.awayTeam)}</span>
+                          </div>
+                          {awayScratches.map((player) => (
+                            <span
+                              className={styles["scratchesName"]}
+                              key={player.id}
+                            >
+                              -{" "}
+                              {[textOf(player.firstName), textOf(player.lastName)].filter(Boolean).join(" ")}
+                              <br />
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 </div>
-              </div>
+              ) : null}
             </section>
           </>
         ) : null}

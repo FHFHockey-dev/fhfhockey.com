@@ -17,14 +17,14 @@ const known = (value: unknown) => typeof value === "number" && Number.isFinite(v
 
 /** A team's total over its skaters, or null while any of them, or a whole group, lacks the number. */
 function skaterTotal(groups: PlayerGroups | undefined, key: string): number | null {
-  if (!groups?.forwards?.length || !groups.defense?.length) return null;
-  const values = [...groups.forwards, ...groups.defense].map((skater) => known(skater[key]));
+  if (!Array.isArray(groups?.forwards) || !Array.isArray(groups.defense) || !groups.forwards.length || !groups.defense.length) return null;
+  const values = [...groups.forwards, ...groups.defense].map((skater) => known(skater?.[key]));
   return values.some((value) => value === null) ? null : values.reduce<number>((sum, value) => sum + value!, 0);
 }
 
 /** Rows for the numbers at least one side has. A missing number stays unknown; it is never counted as 0. */
 export function comparisonRows(boxscore: LiveBoxscore | null | undefined, landing: LiveLanding | null | undefined): ComparisonRow[] {
-  const stats = landing?.summary?.teamGameStats ?? [];
+  const sent = landing?.summary?.teamGameStats, stats = Array.isArray(sent) ? sent.filter(Boolean) : [];
   const stat = (category: string) => { const row = stats.find((item) => item.category === category); return { home: row?.homeValue, away: row?.awayValue }; };
   const counted = (category: string, key: string) => {
     const { home, away } = stat(category);
