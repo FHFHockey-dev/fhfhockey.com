@@ -62,6 +62,15 @@ describe("DraftSummaryModal configuration evidence", () => {
     expect(container.ownerDocument.body.textContent).not.toMatch(/8485388|NaN/);
   });
 
+  it("withholds a category winner while a drafted starter has no projection, and says who", () => {
+    const team = (teamId: string, points: number, more = {}) => ({ teamId, teamName: teamId, owner: teamId, projectedPoints: 0, categoryTotals: { GOALS: 20 }, categoryStandingsPoints: points, rosterSlots: {}, bench: [], ...more });
+    render(<DraftSummaryModal isOpen onClose={vi.fn()} allPlayers={[]} draftedPlayers={[]}
+      draftSettings={{ teamCount: 2, draftOrder: ["A", "B"], leagueType: "categories", scoringCategories: {}, rosterConfig: { C: 1, LW: 0, RW: 0, D: 0, G: 0, utility: 0, bench: 0 } }}
+      teamStats={[team("A", 2), team("B", 1, { withoutProjection: ["Victor Eklund"], categoryAggregateQuality: { GOALS: "partial" }, starterMissing: { GOALS: { players: ["Victor Eklund"], known: true } } })]} />);
+    expect(screen.queryByLabelText("Winner of the Draft")).toBeNull();
+    expect(screen.getByText(/No projection for Victor Eklund \(B\)/)).toBeTruthy();
+  });
+
   it("lists no-pick keepers separately from the recap board", () => {
     render(
       <DraftSummaryModal

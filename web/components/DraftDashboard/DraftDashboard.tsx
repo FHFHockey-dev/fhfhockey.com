@@ -321,6 +321,10 @@ export interface TeamDraftStats {
   unknownProjectionCount?: number;
   categoryTotals: Record<string, number | null>;
   categoryAggregateQuality?: Record<string, AggregateQuality>;
+  /** Names of drafted players no switched-on source projects. Their numbers are unknown, never 0. */
+  withoutProjection?: string[];
+  /** Per category, the starters among them, and whether a known part is left. */
+  starterMissing?: Record<string, { players: string[]; known: boolean }>;
   /** Starting-slot category totals (projected category standings, decision 114). */
   starterCategoryTotals?: Record<string, number | null>;
   /** Projected category-standings points; null when incomplete or a points league. */
@@ -2809,22 +2813,25 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
         return sum + vorp;
       }, 0);
 
-      const toProjected = (drafted: RosterAssignment) =>
-        allPlayers.find((player) => String(player.playerId) === drafted.playerId) ?? {};
-      const categoryAggregates = aggregateTeamCategoryTotals(
-        teamPlayers.map(toProjected),
+      const listed = (pick: RosterAssignment) => allPlayers.find((player) => String(player.playerId) === pick.playerId);
+      const unlisted = (pick: RosterAssignment) => rosterPlayers.find((player) => String(player.playerId) === pick.playerId)
+        ?? { fullName: "pickNumber" in pick ? `Pick ${pick.pickNumber}` : `Player #${pick.playerId}` };
+      const totalsOf = (drafted: RosterAssignment[]) => aggregateTeamCategoryTotals(
+        drafted.flatMap((pick) => listed(pick) ?? []),
         Object.keys(activeScoringCategories),
+        drafted.filter((pick) => !listed(pick)).map(unlisted),
       );
+      const withoutProjection = teamPlayers.filter((pick) => !listed(pick)).map((pick) => unlisted(pick).fullName);
+      const categoryAggregates = totalsOf(teamPlayers);
       const categoryTotals = Object.fromEntries(Object.entries(categoryAggregates).map(([key, aggregate]) => [key, aggregate.value]));
       const categoryAggregateQuality = Object.fromEntries(Object.entries(categoryAggregates).map(([key, aggregate]) => [key, aggregate.quality]));
       const starterAssignments = teamPlayers.filter(
         (drafted) => (allocation.assignments[drafted.playerId] ?? "BENCH") !== "BENCH",
       );
-      const starterCategoryTotals = Object.fromEntries(
-        Object.entries(
-          aggregateTeamCategoryTotals(starterAssignments.map(toProjected), Object.keys(activeScoringCategories)),
-        ).map(([key, aggregate]) => [key, aggregate.value]),
-      );
+      const starterAggregates = Object.entries(totalsOf(starterAssignments));
+      const starterCategoryTotals = Object.fromEntries(starterAggregates.map(([key, aggregate]) => [key, aggregate.value]));
+      const starterMissing = Object.fromEntries(starterAggregates.flatMap(([key, { missing, quality }]) =>
+        missing ? [[key, { players: missing, known: quality === "partial" }]] : []));
 
       return {
         teamId,
@@ -2834,6 +2841,8 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
         unknownProjectionCount,
         categoryTotals,
         categoryAggregateQuality,
+        withoutProjection,
+        starterMissing,
         starterCategoryTotals,
         rosterSlots,
         bench,
@@ -2852,6 +2861,7 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
     draftSettings,
     rosterAssignments,
     allPlayers,
+    rosterPlayers,
     customTeamNames,
     vorpMetrics,
     effectiveRosterConfig,
@@ -2951,7 +2961,9 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
     if ((draftSettings.leagueType || "points") !== "categories")
       return undefined;
     return categoryNeedPressures(
-      teamStats.map((team) => ({ teamId: team.teamId, totals: team.categoryTotals })),
+      // Pick advice never leans on a partial total: it stays unknown here.
+      teamStats.map((team) => ({ teamId: team.teamId, totals: Object.fromEntries(Object.entries(team.categoryTotals).map(([key, value]) =>
+        [key, team.categoryAggregateQuality?.[key] === "partial" ? null : value])) })),
       myTeamId,
       activeScoringCategories,
     );

@@ -9,7 +9,7 @@ import { groupPlayerEligibility } from "./forwardGrouping";
 import { materializeKeeperPicks, validateKeeperCandidate } from "./keepers";
 import { resolvePickOwner, upsertPickTrade } from "./pickTrades";
 import { buildDraftConfigurationSummary } from "./summaryConfiguration";
-import { aggregateTeamCategoryTotals, categoryRankBand, rankTeamCategories } from "./categoryStandings";
+import { aggregateTeamCategoryTotals, categoryRankBand, missingProjectionNotes, rankTeamCategories } from "./categoryStandings";
 import { bookmarkImportError, validateDraftSettings } from "./settingsValidation";
 
 const csvPlayer = (id: number, name: string, position: string) => ({
@@ -149,6 +149,41 @@ describe("representative draft workflow", () => {
     ], ["SAVE_PERCENTAGE", "GOALS_AGAINST_AVERAGE"]);
     expect(totals.SAVE_PERCENTAGE.value).toBeCloseTo(1090 / 1200);
     expect(totals.GOALS_AGAINST_AVERAGE).toEqual({ value: 2.2, quality: "exact-from-projected-inputs" });
+  });
+
+  describe("a drafted player no source projects", () => {
+    const member = (position: string, stats: Record<string, number>) => ({ displayPosition: position, combinedStats: Object.fromEntries(Object.entries(stats).map(([key, projected]) => [key, { projected }])) });
+    const skater = member("C", { GOALS: 20, SHOTS_ON_GOAL: 200 }), goalie = member("G", { SAVES_GOALIE: 900, GOALS_AGAINST_GOALIE: 100 });
+    const keys = ["GOALS", "SHOOTING_PERCENTAGE", "SAVES_GOALIE", "SAVE_PERCENTAGE"];
+
+    it("leaves the known part, marked partial with the name, only where that player would count", () => {
+      const totals = aggregateTeamCategoryTotals([skater, goalie], keys, [{ fullName: "Victor Eklund", displayPosition: "LW,RW" }]);
+      expect(totals.GOALS).toEqual({ value: 20, quality: "partial", missing: ["Victor Eklund"] });
+      expect(totals.SHOOTING_PERCENTAGE).toEqual({ value: 0.1, quality: "partial", missing: ["Victor Eklund"] });
+      expect(totals.SAVES_GOALIE).toEqual({ value: 900, quality: "exact-from-projected-inputs" });
+      expect(totals.SAVE_PERCENTAGE).toEqual({ value: 0.9, quality: "exact-from-projected-inputs" });
+    });
+
+    it("never becomes a 0: without a known goalie, goalie categories stay unknown and name the goalie", () => {
+      const totals = aggregateTeamCategoryTotals([skater], keys, [{ fullName: "New Goalie", displayPosition: "G" }]);
+      expect(totals.SAVES_GOALIE).toEqual({ value: null, quality: "unavailable", missing: ["New Goalie"] });
+      expect(totals.SAVE_PERCENTAGE).toEqual({ value: null, quality: "unavailable", missing: ["New Goalie"] });
+      expect(totals.GOALS).toEqual({ value: 20, quality: "exact-from-projected-inputs" });
+    });
+
+    it("counts anywhere when the position is unknown too", () => {
+      const totals = aggregateTeamCategoryTotals([skater, goalie], keys, [{ fullName: "Pick 9" }]);
+      expect(keys.map((key) => totals[key].quality)).toEqual(["partial", "partial", "partial", "partial"]);
+    });
+
+    it("says who is missing, and which category that leaves unknown", () => {
+      const team = (teamName: string, withoutProjection: string[] = [], starterMissing = {}) => ({ teamName, withoutProjection, starterMissing });
+      expect(missingProjectionNotes([team("A")], "categories", (key) => key)).toEqual([]);
+      expect(missingProjectionNotes([team("A", ["Victor Eklund"], { GOALS: { players: ["Victor Eklund"], known: true } }), team("B")], "categories", (key) => key))
+        .toEqual(["No projection for Victor Eklund (A). Totals marked * are partial: they leave that player out, and so do the category points."]);
+      expect(missingProjectionNotes([team("B", ["New Goalie"], { SAVES_GOALIE: { players: ["New Goalie"], known: false }, WINS_GOALIE: { players: ["New Goalie"], known: false } })], "categories", (key) => ({ SAVES_GOALIE: "Saves", WINS_GOALIE: "Wins" })[key]!)[1])
+        .toBe("B has no known starter for Saves and Wins without New Goalie, so category points can't be worked out for any team.");
+    });
   });
 
   it("marks workload estimates and keeps incomplete or invalid workloads unavailable", () => {

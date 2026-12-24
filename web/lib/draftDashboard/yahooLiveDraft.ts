@@ -853,7 +853,7 @@ export function reconcileYahooDraftState(
           ? "This identity match requires review and was not applied automatically."
           : candidates.length > 1
             ? "The Yahoo player ID matched multiple projection players, so no player was selected."
-            : "No exact Yahoo player ID mapping was found. Name matching was not attempted.",
+            : "No verified link to this Yahoo player was found, so the pick has no confirmed player.",
       });
     }
 

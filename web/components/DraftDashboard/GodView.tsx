@@ -89,7 +89,8 @@ export default function GodView({ toolbar, quickSettings, settingsOpen = false, 
           // Before picks (or any full tie) every team ranks #1: neutral "—", like League Standings.
           const allTied = teams.length > 1 && teams.every(team => teamRanks[team.teamId]?.[key] === 1);
           const rank = teamRanks[pick.teamId]?.[key];
-          return <span key={key} data-category={key} data-rank={rank} data-band={allTied ? undefined : categoryRankBand(rank ?? teams.length, teams.length)} title={`${definition?.displayName || key}: ${allTied ? "all teams tied" : `team rank ${rank ?? "unavailable"} of ${teams.length}`}`}><span>{definition?.shortDisplayName || definition?.displayName || key}</span><strong>{rank && !allTied ? `#${rank}` : "—"}</strong></span>;
+          const partial = team?.categoryAggregateQuality?.[key] === "partial";
+          return <span key={key} data-category={key} data-rank={rank} data-band={allTied ? undefined : categoryRankBand(rank ?? teams.length, teams.length)} title={`${definition?.displayName || key}: ${allTied ? "all teams tied" : `team rank ${rank ?? "unavailable"} of ${teams.length}`}${partial ? ". Partial: leaves out drafted players without a projection" : ""}`}><span>{definition?.shortDisplayName || definition?.displayName || key}</span><strong>{rank && !allTied ? `#${rank}${partial ? "*" : ""}` : "—"}</strong></span>;
         })}
         {!categoryKeys.length && <span>No scoring categories configured</span>}
       </span> : pick.status === "skipped" ? <span className={styles.needs}>No player selected</span> : <>

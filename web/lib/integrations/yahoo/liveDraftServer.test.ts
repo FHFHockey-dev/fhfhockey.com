@@ -318,10 +318,12 @@ describe("Yahoo live draft ownership", () => {
         data: [
           { pick_number: 1, round_number: 1, pick_in_round: 1, yahoo_player_key: "477.p.33430", yahoo_player_id: "33430", fhfh_player_id: 9796, mapping_status: "mapped", player_name: "V. Eklund", position: "LW,RW", is_active: true },
           { pick_number: 2, round_number: 2, pick_in_round: 1, yahoo_player_key: "477.p.1", yahoo_player_id: "1", fhfh_player_id: null, mapping_status: "unmapped", player_name: "Not Linked", position: "D", is_active: true },
+          { pick_number: 3, round_number: 3, pick_in_round: 1, yahoo_player_key: "477.p.2", yahoo_player_id: "2", fhfh_player_id: 9797, mapping_status: "mapped", player_name: "Not Verified", position: "C", is_active: true },
         ],
         error: null,
       },
-      fhfh_player_identities: { data: [{ id: 9796, nhl_player_id: 8485388, verification_status: "verified", canonical_name: "Victor Eklund", canonical_position: "R" }], error: null },
+      fhfh_player_identities: { data: [{ id: 9796, nhl_player_id: 8485388, verification_status: "verified", canonical_name: "Victor Eklund", canonical_position: "R" },
+        { id: 9797, nhl_player_id: 8480000, verification_status: "review_required", canonical_name: "Somebody Else", canonical_position: "C" }], error: null },
       external_leagues: {
         data: {
           id: session.external_league_id,
@@ -385,6 +387,8 @@ describe("Yahoo live draft ownership", () => {
     expect(result.picks).toEqual([
       expect.objectContaining({ nhlPlayerId: 8485388, displayName: "V. Eklund", position: "LW,RW", fhfhName: "Victor Eklund", fhfhPosition: "RW" }),
       expect.objectContaining({ nhlPlayerId: null, displayName: "Not Linked", position: "D", fhfhName: null, fhfhPosition: null }),
+      // Our own record isn't verified, so it must supply neither the player nor a name.
+      expect.objectContaining({ nhlPlayerId: null, displayName: "Not Verified", fhfhName: null, fhfhPosition: null }),
     ]);
     expect(result.settings.playoffWeeks).toEqual([24, 25, 26]);
     expect(result.settings.categoryWeights).toEqual({ GOALS: 1, SAVES_GOALIE: 1 });

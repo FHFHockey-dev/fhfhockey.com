@@ -18,6 +18,7 @@ const external = vi.hoisted(() => ({
   tierPositions: [] as import("../../../lib/draftDashboard/positionalTiers").PositionTiers[],
   tierAdpSource: "",
   takenIds: [] as string[],
+  standings: [] as any[],
   suggestable: [] as number[],
   loadSettings: vi.fn(async () => ({ data: null as any, error: null })),
 }));
@@ -66,7 +67,7 @@ vi.mock("components/DraftDashboard/MyRoster", async () => {
     : <button disabled={!props.canDraft} onClick={() => props.onDraftPlayer("2")}>Draft recovery player</button> };
 });
 vi.mock("components/DraftDashboard/DraftBoard", () => ({ default: () => null }));
-vi.mock("components/DraftDashboard/LeagueStandings", () => ({ default: () => null }));
+vi.mock("components/DraftDashboard/LeagueStandings", () => ({ default: ({ teams }: { teams: any[] }) => { external.standings = teams; return null; } }));
 vi.mock("components/DraftDashboard/DraftSummaryModal", () => ({ default: () => null }));
 vi.mock("components/DraftDashboard/ImportCsvModal", () => ({
   default: ({ open, onImported, onClose }: any) => open ? (
@@ -1140,6 +1141,27 @@ it("shows a drafted player no projection has by name, in their own position, and
   expect(external.filledSlots).toMatchObject({ C: 1, RW: 1, D: 1, BENCH: 0 });
   expect(external.tablePlayers.map(row => row.playerId)).toEqual([2, 9]);
   expect(saved().draftedPlayers).toEqual(picks);
+});
+
+it("keeps a category league's standings when a drafted starter has no projection, and names that player", async () => {
+  external.players = [{ ...player, combinedStats: { GOALS: { projected: 20 } } }, { ...keeperPlayer, combinedStats: { GOALS: { projected: 30 } } }];
+  sessionStorage.setItem("draft.snapshot.v2", JSON.stringify({
+    ...snapshot(), keepers: [], positionOverrides: {}, draftHistory: [], currentPick: 4, forwardGrouping: "split",
+    draftSettings: { ...settings, leagueType: "categories", categoryWeights: { GOALS: 1, WINS_GOALIE: 0, SAVES_GOALIE: 0, SAVE_PERCENTAGE: 0 }, rosterConfig: { ...settings.rosterConfig, RW: 1 } },
+    draftedPlayers: [
+      { playerId: "2", teamId: "Team 1", pickNumber: 1, round: 1, pickInRound: 1 },
+      { playerId: "9", teamId: "Team 2", pickNumber: 2, round: 1, pickInRound: 2 },
+      { playerId: "8485388", teamId: "Team 1", pickNumber: 3, round: 2, pickInRound: 1, source: "yahoo", yahooDisplayName: "Victor Eklund", yahooPosition: "RW", yahooMappingStatus: "mapped" },
+    ],
+    customCsvList: [], sourceControls: { dtz_skaters: { isSelected: true, weight: 1 } },
+  }));
+  render(<DraftDashboard />);
+  await waitFor(() => expect(external.standings.map((team) => team.categoryStandingsPoints)).toEqual([1, 2]));
+  expect(external.standings[0]).toMatchObject({
+    withoutProjection: ["Victor Eklund"], starterMissing: { GOALS: { players: ["Victor Eklund"], known: true } },
+    categoryTotals: { GOALS: 20 }, categoryAggregateQuality: { GOALS: "partial" }, unknownProjectionCount: 1,
+  });
+  expect(external.standings[1]).toMatchObject({ withoutProjection: [], starterMissing: {}, categoryAggregateQuality: { GOALS: "exact-from-projected-inputs" } });
 });
 
 it("never offers a listed player that an unlinked Yahoo pick clearly names", async () => {

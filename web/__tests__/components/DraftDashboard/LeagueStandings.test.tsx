@@ -30,3 +30,17 @@ it("marks estimated rates, leaves unavailable rates unranked, and sorts unavaila
   fireEvent.click(screen.getByRole("button", { name: "GAA" }));
   expect(within(screen.getByRole("table")).getAllByRole("row")[2].textContent).toContain("Unavailable");
 });
+
+it("keeps the standings when a drafted player has no projection, marks them partial and names the player", () => {
+  const team = (teamId: string, points: number, more = {}) => ({ teamId, teamName: teamId, owner: teamId, projectedPoints: 0, teamVorp: 0, categoryTotals: { GOALS: 20 }, categoryStandingsPoints: points, rosterSlots: {}, bench: [], ...more });
+  const teams = [team("A", 2, { withoutProjection: ["Victor Eklund"], categoryAggregateQuality: { GOALS: "partial" }, starterMissing: { GOALS: { players: ["Victor Eklund"], known: true } } }), team("B", 1)];
+  const props = { teams, categories: { GOALS: 1 }, leagueType: "categories" as const, myTeamId: "A", vorpMetrics: new Map(), onUpdateTeamName: vi.fn(), canEdit: false, error: null };
+  const { rerender } = render(<LeagueStandings {...props} isLoading={false} />);
+  const [, a, b] = within(screen.getByRole("table")).getAllByRole("row");
+  expect(a.textContent).toContain("20*");
+  expect(a.textContent).toContain("2.0*");
+  expect(b.textContent).not.toContain("*");
+  expect(screen.getByRole("note").textContent).toContain("No projection for Victor Eklund (A).");
+  rerender(<LeagueStandings {...props} isLoading />);
+  expect(screen.queryByRole("note")).toBeNull();
+});

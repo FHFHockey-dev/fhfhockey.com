@@ -5,6 +5,7 @@ import type { PlayerVorpMetrics } from "hooks/useVORPCalculations";
 import { STATS_MASTER_LIST } from "lib/projectionsConfig/statsMasterList";
 import {
   categoryRankBand,
+  missingProjectionNotes,
   rankTeamCategories,
 } from "lib/draftDashboard/categoryStandings";
 import styles from "./LeagueStandings.module.scss";
@@ -88,6 +89,7 @@ export default function LeagueStandings({
     if (bv == null) return -1;
     return (sort.ascending ? 1 : -1) * (av - bv);
   });
+  const notes = isLoading || error ? [] : missingProjectionNotes(teams, leagueType, (key) => STATS_MASTER_LIST.find((stat) => stat.key === key)?.displayName || key);
   const changeSort = (key: string) =>
     setSort((current) => ({
       key,
@@ -215,28 +217,34 @@ export default function LeagueStandings({
                   );
                   const value = team.categoryTotals[key] ?? (rank == null ? null : 0);
                   const estimated = team.categoryAggregateQuality?.[key] === "estimated";
+                  const partial = team.categoryAggregateQuality?.[key] === "partial";
                   return (
                     <td
                       key={key}
                       data-category={key}
                       data-rank={rank}
                       data-band={rank == null || tiedColumns.has(key) ? undefined : categoryRankBand(rank, teams.length)}
-                      title={`${definition?.displayName || key}: ${rank == null ? "unranked" : tiedColumns.has(key) ? "all teams tied" : `rank ${rank} of ${teams.length}`}${estimated ? " · Estimated" : ""}`}
+                      title={`${definition?.displayName || key}: ${rank == null ? "unranked" : tiedColumns.has(key) ? "all teams tied" : `rank ${rank} of ${teams.length}`}${estimated ? " · Estimated" : ""}${partial ? " · Partial" : ""}`}
                     >
                       {value == null ? <span aria-label="Unavailable team rate">N/A</span> : <>
                         {value.toFixed(definition?.decimalPlaces ?? 0)}
                         {estimated && <sup aria-label="Estimated team rate based on projected workload" title="Estimated from projected workload">≈</sup>}
+                        {partial && <sup aria-label="Partial total">*</sup>}
                       </>}
                     </td>
                   );
                 })}
                 <td>{(team.teamVorp ?? 0).toFixed(1)}</td>
-                <td>{values[team.teamId] == null ? "—" : (values[team.teamId] as number).toFixed(1)}</td>
+                <td>{values[team.teamId] == null ? "—" : <>
+                  {(values[team.teamId] as number).toFixed(1)}
+                  {leagueType === "categories" && Object.keys(team.starterMissing ?? {}).length > 0 && <sup aria-label="Partial total">*</sup>}
+                </>}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      {notes.length > 0 && <div className={styles.missing} role="note">{notes.map((note) => <p key={note}>{note}</p>)}</div>}
       <footer>
         {isLoading
           ? "Updating projections…"

@@ -12,6 +12,8 @@ import { toPng } from "html-to-image";
 import type { PlayerVorpMetrics } from "hooks/useVORPCalculations";
 import Image from "next/image";
 import RoundRankChart from "./RoundRankChart";
+import { missingProjectionNotes } from "lib/draftDashboard/categoryStandings";
+import { STATS_MASTER_LIST } from "lib/projectionsConfig/statsMasterList";
 import type { RoundRankSnapshot } from "lib/draftDashboard/roundRankHistory";
 import {
   getEffectiveRosterConfig,
@@ -42,6 +44,12 @@ interface DraftSummaryModalProps {
 }
 
 const MAX_TEAMS_PER_ROW = 16;
+
+const categoryTotal = (team: TeamDraftStats, key: string) => {
+  const value = team.categoryTotals[key];
+  if (value == null) return "—";
+  return <>{value.toFixed(0)}{team.categoryAggregateQuality?.[key] === "partial" && <sup aria-label="Partial total">*</sup>}</>;
+};
 
 export default function DraftSummaryModal({
   rankHistory = [],
@@ -265,7 +273,8 @@ export default function DraftSummaryModal({
   const draftWinner = useMemo(() => {
     if (!teamStats?.length) return null;
     if (draftSettings.leagueType === "categories") {
-      if (teamStats.some((t) => typeof t.categoryStandingsPoints !== "number")) return null;
+      // Nor can totals that leave a drafted starter out.
+      if (teamStats.some((t) => typeof t.categoryStandingsPoints !== "number" || Object.keys(t.starterMissing ?? {}).length)) return null;
       const ranked = [...teamStats].sort(
         (a, b) => (b.categoryStandingsPoints as number) - (a.categoryStandingsPoints as number) || a.teamId.localeCompare(b.teamId),
       );
@@ -653,6 +662,8 @@ export default function DraftSummaryModal({
               Winner of the Draft is withheld: some teams have unknown projections or category totals.
             </p>
           )}
+          {missingProjectionNotes(teamStats, draftSettings.leagueType ?? "points", (key) => STATS_MASTER_LIST.find((stat) => stat.key === key)?.displayName || key)
+            .map((note) => <p key={note} className={styles.privacyNote} role="note">{note}</p>)}
 
           <RoundRankChart history={rankHistory} teams={teamStats} myTeamId={myTeamId} players={playerMap} />
 
@@ -783,15 +794,15 @@ export default function DraftSummaryModal({
                     >
                       <td>{t.rank}</td>
                       <td>{t.teamName}</td>
-                      <td>{t.categoryTotals.GOALS == null ? "—" : t.categoryTotals.GOALS.toFixed(0)}</td>
-                      <td>{t.categoryTotals.ASSISTS == null ? "—" : t.categoryTotals.ASSISTS.toFixed(0)}</td>
-                      <td>{t.categoryTotals.PP_POINTS == null ? "—" : t.categoryTotals.PP_POINTS.toFixed(0)}</td>
+                      <td>{categoryTotal(t, "GOALS")}</td>
+                      <td>{categoryTotal(t, "ASSISTS")}</td>
+                      <td>{categoryTotal(t, "PP_POINTS")}</td>
                       <td>
-                        {t.categoryTotals.SHOTS_ON_GOAL == null ? "—" : t.categoryTotals.SHOTS_ON_GOAL.toFixed(0)}
+                        {categoryTotal(t, "SHOTS_ON_GOAL")}
                       </td>
-                      <td>{t.categoryTotals.HITS == null ? "—" : t.categoryTotals.HITS.toFixed(0)}</td>
+                      <td>{categoryTotal(t, "HITS")}</td>
                       <td>
-                        {t.categoryTotals.BLOCKED_SHOTS == null ? "—" : t.categoryTotals.BLOCKED_SHOTS.toFixed(0)}
+                        {categoryTotal(t, "BLOCKED_SHOTS")}
                       </td>
                       <td>{(t.teamVorp ?? 0).toFixed(1)}{t.unknownVorpCount ? ` (${t.unknownVorpCount} unknown)` : ""}</td>
                       <td>{t.projectedPoints.toFixed(1)}{t.unknownProjectionCount ? ` (${t.unknownProjectionCount} unknown)` : ""}</td>

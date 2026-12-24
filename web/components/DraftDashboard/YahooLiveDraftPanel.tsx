@@ -502,8 +502,10 @@ const YahooLiveDraftPanel: React.FC<YahooLiveDraftPanelProps> = ({
             {unresolvedCount} Yahoo pick{unresolvedCount === 1 ? "" : "s"} could
             not be mapped automatically.
           </strong>{" "}
-          The picks remain visible as placeholders and no name-based match was
-          applied. Compare them with Yahoo. If they are correct, stop sync and use Quick Fix to assign the players manually.
+          Each pick stays on its team under Yahoo&apos;s name, without a projection. If exactly one player in our list has
+          that name and kind of position, that player shows as taken, so you aren&apos;t offered someone who is probably
+          drafted. It isn&apos;t a confirmed match. Compare these picks with Yahoo. Quick Fix can&apos;t change Yahoo picks:
+          once we link a player, the pick corrects itself the next time this draft is opened.
           <ul>
             {reconciliation.unresolved.map((pick) => (
               <li key={pick.pickNumber}>

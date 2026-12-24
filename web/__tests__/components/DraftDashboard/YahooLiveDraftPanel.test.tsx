@@ -314,11 +314,14 @@ describe("YahooLiveDraftPanel", () => {
       screen.getByText(/could not be mapped automatically/).closest('[role="alert"]')
         ?.textContent,
     ).toContain("Unknown Player");
+    const warning = screen.getByText(/could not be mapped automatically/).closest('[role="alert"]')!.textContent!;
+    expect(warning).toContain("that player shows as taken");
+    expect(warning).toContain("Quick Fix can't change Yahoo picks");
+    expect(warning).not.toMatch(/no name-based|use Quick Fix/);
     expect(screen.getByText(/scoring values incomplete/)).toBeTruthy();
     expect(screen.getByText(/Applying updates roster and scoring/)).toBeTruthy();
     expect(screen.getByText("Your team: Tim's Team")).toBeTruthy();
     expect(screen.getByText(/Yahoo updates are delayed/)).toBeTruthy();
-    expect(screen.getByText(/use Quick Fix to assign the players manually/)).toBeTruthy();
     const attribution = screen.getByRole("img", { name: "Powered by Yahoo" });
     expect(attribution.getAttribute("src")).toBe(
       "https://poweredby.yahoo.com/poweredby_yahoo_h_white_retina.png",
