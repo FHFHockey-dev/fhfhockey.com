@@ -372,6 +372,22 @@ const ProjectionsTable: React.FC<ProjectionsTableProps> = ({
       );
   }, [managedProration]);
 
+  // The desktop Stats view scrolls sideways under a fixed player column and Draft column. The browser does not count
+  // those when it brings a focused control into view, so move the rest of the way.
+  const keepFocusClearOfFixedColumns = (event: React.FocusEvent<HTMLDivElement>) => {
+    const box = event.currentTarget;
+    const cell = event.target.closest("th, td");
+    const player = cell?.parentElement?.querySelector(`.${styles.colName}, .${styles.playerName}`);
+    const action = cell?.parentElement?.querySelector(`.${styles.colAction}`);
+    if (!cell || !player || !action || cell === player || cell === action) return;
+    if (box.scrollWidth <= box.clientWidth || getComputedStyle(player).position !== "sticky") return;
+    const at = cell.getBoundingClientRect();
+    const from = player.getBoundingClientRect().right;
+    const to = action.getBoundingClientRect().left;
+    if (at.right > to) box.scrollLeft += at.right - to;
+    else if (at.left < from) box.scrollLeft -= from - at.left;
+  };
+
   const goalieStatColumns = useMemo(() => {
     const src = enabledGoalieStatKeys
       ? enabledGoalieStatKeys // if provided (even empty) respect it
@@ -1679,7 +1695,7 @@ const ProjectionsTable: React.FC<ProjectionsTableProps> = ({
       )}
 
       {/* Players Table */}
-      <div className={styles.tableContainer}>
+      <div className={styles.tableContainer} onFocus={keepFocusClearOfFixedColumns}>
         <table
           className={`${styles.playersTable} ${statColumnsMode ? styles.statColumnsTable : ""}`}
           style={{

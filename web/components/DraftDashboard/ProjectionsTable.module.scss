@@ -1782,6 +1782,46 @@
   padding-inline: 2px;
 }
 
+// Desktop Stats view: about twenty columns cannot share a 530 to 950px panel, so each column is as wide as its content
+// and the table scrolls sideways. The player and the Draft button stay in view. Phones and tablets keep their own layout.
+@media (min-width: 1280px) {
+  .tableContainer:has(.statColumnsTable) { overflow-x: auto; }
+
+  .playersTable.statColumnsTable {
+    table-layout: auto;
+
+    :is(.colName, .colFav, .colPos, .colTeam, .colStat, .colFP, .colVorp, .colValueDelta, .colAdp, .colSchedule, .colNextPick, .colAction, .colCompare) { width: auto; }
+    th, td, .statHeader, .statCol, .colSchedule { padding-inline: 6px; white-space: nowrap; }
+    .statHeader, .statCol { min-width: 34px; }
+    // Room to scroll, so the narrow panel's 8px headings and 10px numbers are not needed here.
+    th { height: 30px; font-size: 11px; letter-spacing: 0.02em; }
+    td { padding-block: 5px; font-size: 13px; }
+    .valueNumeric { font-size: 12px; }
+    .draftButton { width: 50px; }
+    th .sortButton { width: 100%; max-width: none; margin: 0; padding-inline: 0; }
+    td.playerName { width: auto; }
+    .fullName { overflow: visible; }
+    .nameContainer { width: max-content; max-width: none; }
+    .queueName { width: auto; min-width: 11rem; }
+
+    // Both ends stay put. Their backgrounds are solid so the scrolled columns do not show through.
+    th.colName, td.playerName { position: sticky; left: 0; border-right: 1px solid v.$draft-border; }
+    th.colAction, td.colAction { position: sticky; right: 0; border-left: 1px solid v.$draft-border; }
+    th:is(.colName, .colAction) { z-index: 3; }
+    td:is(.playerName, .colAction) { z-index: 2; background-color: v.$draft-input; }
+    .playerRow[data-stripe="1"] > td:is(.playerName, .colAction) { background-color: v.$draft-zebra; }
+    .playerRow:hover > td:is(.playerName, .colAction) { background-color: v.$draft-surface-raised; }
+    .playerRow[data-selected="true"] > td:is(.playerName, .colAction) { background-color: color-mix(in srgb, #{v.$primary-color} 10%, #{v.$draft-input}); }
+
+    // An opened row's details stay in the visible part of the panel.
+    .expandRow > td { white-space: normal; }
+    .expandRow > td > div { position: sticky; left: 0; box-sizing: border-box; width: calc(100cqi - 24px); }
+
+    .inlineGoalieStats { gap: 12px; grid-template-columns: repeat(var(--goalie-stat-count), max-content); }
+    .inlineGoalieStat { grid-template-columns: max-content max-content; justify-content: start; min-width: max-content; }
+  }
+}
+
 @container player-table (max-width: 850px) {
   .controlsBarTitle { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title tools" "controls controls"; padding: 4px 8px; gap: 4px; }
   .primaryControls { gap: 4px; }
