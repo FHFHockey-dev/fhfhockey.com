@@ -296,9 +296,10 @@ export function forgeEditionStates(runs: Iterable<{ runId: string; asOfDate: str
     const outcome = update.get(date);
     const mark = outcome ? outcome.held ? { heldAt: outcome.at } : { failedAt: outcome.at } : {};
     if (!newest) return { date, state: "unavailable", runId: null, issuedAt: null, ageHours: null, ...mark };
-    const ageHours = Math.max(0, Math.floor((now.getTime() - Date.parse(newest.issuedAt)) / 3_600_000));
-    const state = ageHours > VALID_DAYS * 24 ? "unavailable" : outcome ? outcome.held ? "held" : "failed"
-      : ageHours > FORGE_EDITION_CURRENT_HOURS || missedUpdate(date, newest.issuedAt) ? "last_good" : newer === null ? "unknown"
+    // The state compares exact elapsed time; only the age shown is in whole hours.
+    const elapsedHours = (now.getTime() - Date.parse(newest.issuedAt)) / 3_600_000, ageHours = Math.max(0, Math.floor(elapsedHours));
+    const state = elapsedHours > VALID_DAYS * 24 ? "unavailable" : outcome ? outcome.held ? "held" : "failed"
+      : elapsedHours > FORGE_EDITION_CURRENT_HOURS || missedUpdate(date, newest.issuedAt) ? "last_good" : newer === null ? "unknown"
         : slateDate(new Date(newest.issuedAt)) < today ? "pending" : "current";
     return { date, state, runId: newest.runId, issuedAt: newest.issuedAt, ageHours, ...mark };
   });

@@ -597,6 +597,17 @@ describe("FORGE daily bridge", () => {
         run("newer", "2026-12-19", "2026-12-19T10:11:00.000Z")], [slate("2026-12-19")], at);
       expect(states).toEqual([{ date: "2026-12-19", state: "current", runId: "newer", issuedAt: "2026-12-19T10:11:00.000Z", ageHours: 2 }]);
     });
+
+    it.each([["30 hours", 30, "pending", "last_good"], ["8 days", 8 * 24, "last_good", "unavailable"]])(
+      "changes state 1 ms past %s, while the age shown stays in whole hours", (_name, hours, atLimit, after) => {
+        const date = "2026-12-27", limit = Date.parse(`${date}T16:00:00.000Z`);
+        const issuedAt = new Date(limit - hours * 3_600_000).toISOString();
+        const state = (ms: number) => forgeEditionStates([run("good", date, issuedAt)], [slate(date)], new Date(limit + ms))[0];
+        expect(state(0)).toMatchObject({ state: atLimit, ageHours: hours });
+        expect(state(1)).toMatchObject({ state: after, ageHours: hours });
+        expect(state(3_600_000 - 1)).toMatchObject({ state: after, ageHours: hours });
+        expect(state(3_600_000)).toMatchObject({ state: after, ageHours: hours + 1 });
+      });
   });
 
   it("is empty with a plain reason when no run exists", () => {
