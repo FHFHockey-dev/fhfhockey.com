@@ -66,4 +66,25 @@ describe("a goalie minimum when the search is cut short (TJ #542)", () => {
     // A finished search also offers more starts to a manager whose own roster already reaches it.
     const already = result(true, { risk: true, netGames: 1 }); expect([leadsBy(already, result(true)), leadsBy(result(true), already)]).toEqual([true, false]);
   });
+  it("in a category league keeps the plan that reaches the minimum, even when it lowers a ratio", async () => {
+    // My goalie starts once at a .920 save percentage. Three starts needed: goalie 8 brings the other two at .850; goalie 9 is worth more starts at .950 but likely starts once.
+    const rows: G[] = [["1", true, [[1, 1]]], ["6", true, []], ["7", true, []], ["8", false, [[0, 0.51], [2, 0.51]]], ["9", false, [[0, 1], [2, 0.4]]]], saves: Record<string, number> = { 1: 0.92, 8: 0.85, 9: 0.95 };
+    const input = setup(rows, { G: 1, BN: 2 }, 1), real = planning.planRoster, intent = { ...input.intent, goalieCoverage: "cover" as const };
+    input.snapshot.rules.goalieMinimum = { ...minimum, required: 3, penalty: "lose_goalie_categories" };
+    input.snapshot.rules.scoring = { mode: "categories", weights: {}, categories: [{ key: "GAMES_STARTED", direction: "higher" }, { key: "SAVE_PERCENTAGE", direction: "higher", numerator: "SAVES_GOALIE", denominator: "SHOTS_AGAINST_GOALIE" }] };
+    const read = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => { const body = await (await read(url, init)).json();
+      for (const row of body.bridgeForecasts.rows) row[4] = { SAVES_GOALIE: 30 * row[5] * saves[row[0]], SHOTS_AGAINST_GOALIE: 30 * row[5], GAMES_STARTED: row[5] };
+      return { ok: true, json: async () => body } as Response; });
+    /** The first stage sees only goalie `first`, the stopped comparison only `full`. */
+    const search = async (first: string, full: string) => { let calls = 0;
+      vi.spyOn(planning, "planRoster").mockImplementation((snapshot, wanted, options) => { const only = calls++ ? full : first;
+        const result = real({ ...snapshot, players: snapshot.players.filter(player => player.availability !== "free_agent" || player.id === only) }, wanted, options);
+        if (calls > 1) result.streaming = { ...result.streaming!, stopped: true, bestFound: true } as never; return result; });
+      const { result } = await executeRosterPlanning(input.snapshot, intent, {}, {}, new AbortController().signal, undefined, createCurrentPlanningReadSession(), { startedAt: planningMonotonicNow(), onStage: () => {} });
+      const plan = result.streaming!.chains[0], ratio = (evaluation: typeof plan.evaluation) => Number(evaluation.categoryResults.find(row => row.key === "SAVE_PERCENTAGE")!.own!.toFixed(3));
+      return { plan: adds(result), reaches: !plan.evaluation.goalie.risk, holding: ratio(result.baseline), withPlan: ratio(plan.evaluation) }; };
+    const reaches = { plan: "8", reaches: true, holding: 0.92, withPlan: 0.885 };
+    expect(await search("8", "9")).toEqual(reaches); expect(await search("9", "8")).toEqual(reaches);
+  });
 });
