@@ -2,6 +2,7 @@ import {
   getContextualRankingMetricDefinition,
   type ContextualRankingMetricKey,
 } from "./metricDefinitions";
+import type { GamesKnown } from "./gamesKnown";
 import { defaultMinGpForWindow, type RankingsFilterState } from "./rankingUrlState";
 
 export type ContextualRankingPositionGroup = "forward" | "defense";
@@ -31,6 +32,7 @@ export type ContextualRankingCandidate = {
   toiSeconds?: number | null;
   positionGroup?: ContextualRankingPositionGroup | null;
   deploymentBucket?: string | null;
+  gamesKnown?: GamesKnown;
 };
 
 export type ContextualRankingRow = ContextualRankingCandidate & {

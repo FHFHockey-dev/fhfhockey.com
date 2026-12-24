@@ -7,6 +7,7 @@ import {
   type ContextualRankingMetricDefinition,
   type ContextualRankingMetricKey,
 } from "./metricDefinitions";
+import { gamesKnownNote, readGamesKnown } from "./gamesKnown";
 import {
   CONTEXTUAL_RANKINGS_METHODOLOGY_UPDATED_AT,
 } from "./rankingMetadata";
@@ -604,6 +605,7 @@ function toApiRow(args: {
   const gamesPlayed = finiteNumber(ranking.gamesPlayed);
   const toiSeconds = finiteNumber(ranking.toiSeconds);
   const minimumSampleMet = ranking.minimumSampleMet;
+  const gamesKnown = readGamesKnown(args.row.explanation_items);
   return {
     entity: {
       id: args.row.entity_id,
@@ -644,14 +646,15 @@ function toApiRow(args: {
       ...(minimumSampleMet ? [] : ["low-sample"]),
     ],
     warnings: ranking.warnings,
-    explanationItems: ranking.rawRank == null
+    ...(gamesKnown ? { gamesKnown } : {}),
+    explanationItems: [...(ranking.rawRank == null
       ? [minimumSampleMet
         ? "Metric unavailable; rank and percentile unavailable."
         : "Sample unavailable or below selected minimums; rank and percentile unavailable."]
       : [
         `Rank ${ranking.rawRank} of ${ranking.qualifiedPeerCount} in ${ranking.peerGroupType}:${ranking.peerGroupKey}.`,
         `Mid-rank percentile ${ranking.percentile?.toFixed(1)} among qualified peers after metric directionality is applied (ties share the mid-rank).`,
-      ],
+      ]), ...(gamesKnown ? [gamesKnownNote(gamesKnown)] : [])],
   };
 }
 

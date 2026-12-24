@@ -102,7 +102,7 @@ describe("skaterCompositeMethodology", () => {
         allCategoryThresholds: null,
       },
     ]);
-    expect(SKATER_COMPOSITE_METHODOLOGY_VERSION).toBe("contextual_composites_v3");
+    expect(SKATER_COMPOSITE_METHODOLOGY_VERSION).toBe("contextual_composites_v5");
   });
 
   it("documents transparent archetype tags and a non-overlapping luck baseline", () => {

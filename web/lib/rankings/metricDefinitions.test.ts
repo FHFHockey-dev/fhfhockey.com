@@ -43,7 +43,9 @@ describe("metricDefinitions", () => {
       expect(definition.sampleRequirements.minimumGp).toBeGreaterThanOrEqual(0);
       expect(definition.sampleRequirements.minimumToiSeconds).toBeGreaterThanOrEqual(0);
       expect(definition.sampleRequirements.windowSource).not.toBe("");
-      expect(definition.methodologyVersion).toBe("contextual_rankings_v1");
+      expect(definition.methodologyVersion).toBe(
+        ["expected_shooting_percentage", "sax_percentage"].includes(definition.metricKey) ? "contextual_rankings_v2" : "contextual_rankings_v1",
+      );
       expect(Array.isArray(definition.sourceQualityFlags)).toBe(true);
     }
 

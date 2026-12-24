@@ -77,7 +77,9 @@ type ContextualRankingMetricDefinitionInput = Omit<
     >
   >;
 
-const DEFAULT_METHODOLOGY_VERSION = "contextual_rankings_v1";
+export const DEFAULT_METHODOLOGY_VERSION = "contextual_rankings_v1";
+/** xS% and SAX%, v2: a season also counts the games proven to have no unblocked attempts, and says how many games are known. */
+export const SHOOTING_METHODOLOGY_VERSION = "contextual_rankings_v2";
 const PLAYER_WINDOW_SOURCE = "player_last_n_games_played";
 const TEAM_DEPLOYMENT_WINDOW_SOURCE = "team_last_n_games";
 
@@ -567,8 +569,10 @@ const CONTEXTUAL_RANKING_METRIC_DEFINITION_INPUTS = [
     sourceTable: "rolling_player_game_metrics",
     sourceFields: [
       "rolling_player_metric_support_payloads.windowCountSupport.last{n}.expected_sh_pct",
+      "rolling_player_metric_support_payloads.windowCountSupport.shootingEvidence",
       "rolling_player_game_metrics.expected_sh_pct_season",
     ],
+    methodologyVersion: SHOOTING_METHODOLOGY_VERSION,
     denominatorKey: "individual_unblocked_attempts",
     denominatorDescription:
       "Individual unblocked shot attempts (iFF) over the same games as ixG (decision 17).",
@@ -601,7 +605,9 @@ const CONTEXTUAL_RANKING_METRIC_DEFINITION_INPUTS = [
     sourceFields: [
       "rolling_player_metric_support_payloads.windowCountSupport.last{n}.goals_per_60",
       "rolling_player_metric_support_payloads.windowCountSupport.last{n}.expected_sh_pct",
+      "rolling_player_metric_support_payloads.windowCountSupport.shootingEvidence",
     ],
+    methodologyVersion: SHOOTING_METHODOLOGY_VERSION,
     denominatorKey: "individual_unblocked_attempts",
     denominatorDescription:
       "Individual unblocked shot attempts (iFF) over the same games as goals and ixG (decision 17).",
@@ -611,7 +617,7 @@ const CONTEXTUAL_RANKING_METRIC_DEFINITION_INPUTS = [
       dependsOn: ["goals", "ixg", "individual_unblocked_attempts"],
       xgShotUniverse: "fenwick_unblocked",
       seasonWindowStatus:
-        "Unavailable for the season window until a season iFF count is stored.",
+        "Available when every game of the season is known: attempts with goals and ixG, or a printed 0 attempts per 60. Otherwise blank.",
     },
   },
   {

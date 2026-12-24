@@ -192,7 +192,7 @@ describe("skaterCompositeWriter", () => {
       mcm_score: 86.23,
       beast_tier: "BEAST",
       results_luck_index: null,
-      methodology_version: "contextual_composites_v3",
+      methodology_version: "contextual_composites_v5",
     });
     expect(row.tags).toEqual(["play_driver", "BEAST"]);
     expect(JSON.stringify(row.components_json)).toContain("not_computed");
@@ -229,7 +229,7 @@ describe("skaterCompositeWriter", () => {
         },
       },
     });
-    expect(JSON.stringify(row.provenance)).toContain("contextual_composites_v3");
+    expect(JSON.stringify(row.provenance)).toContain("contextual_composites_v5");
     expect(row.provenance).toMatchObject({
       sourceFreshness,
     });

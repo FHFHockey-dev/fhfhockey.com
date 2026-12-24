@@ -4,6 +4,7 @@ import {
   getContextualRankingMetricDefinition,
   type ContextualRankingMetricKey,
 } from "./metricDefinitions";
+import type { GamesKnown } from "./gamesKnown";
 import type {
   ContextualRankingPeerGroupType,
   RankingPeerGroupWarning,
@@ -104,6 +105,8 @@ export type ContextualRankingApiRow = {
   tags: string[];
   warnings: RankingPeerGroupWarning[];
   explanationItems: string[];
+  /** Season xS% and SAX% only; absent on rows published before it existed. */
+  gamesKnown?: GamesKnown;
 };
 
 export type ContextualRankingsResponse = {

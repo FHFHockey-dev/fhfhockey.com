@@ -4,6 +4,7 @@ import type {
   PlayerMatrixRow,
   PlayerMatrixRankScopes,
 } from "lib/rankings/playerMatrix";
+import { gamesKnownNote } from "lib/rankings/gamesKnown";
 import {
   formatDeploymentLabel,
   formatToiClock,
@@ -104,6 +105,7 @@ function metricCellTitle(
       ? "Snapshot is older than latest available matrix snapshot"
       : null,
     cell.lowerIsBetter ? "Lower raw values are better" : null,
+    cell.gamesKnown ? gamesKnownNote(cell.gamesKnown) : null,
     cell.availabilityReason,
     cell.sourceQualityFlags.length > 0
       ? `Caveats: ${formatCaveats(cell.sourceQualityFlags)}`

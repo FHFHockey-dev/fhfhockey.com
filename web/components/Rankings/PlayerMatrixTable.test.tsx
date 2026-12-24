@@ -397,6 +397,25 @@ describe("PlayerMatrixTable", () => {
     expect(screen.getByLabelText("Points/60 value 3.20")).toBeTruthy();
   });
 
+  it("says how many games a season shooting rate knows", () => {
+    const [row] = payload.rows;
+    const cell = { ...row.metrics.points_per_60, gamesKnown: { known: 11, games: 12 } };
+    render(
+      <PlayerMatrixTable
+        payload={{ ...payload, rows: [{ ...row, metrics: { ...row.metrics, points_per_60: cell } }] }}
+        isLoading={false}
+        selectedPlayerId={1}
+        onSelectPlayer={vi.fn()}
+        onSortMetric={vi.fn()}
+        onPageChange={vi.fn()}
+        onPageSizeChange={vi.fn()}
+        displayMode="metric_value"
+      />,
+    );
+
+    expect(screen.getAllByTitle(/Shot data known for 11 of 12 games this season\./)).toHaveLength(1);
+  });
+
   it("renders planned, unavailable, low-sample, true-zero, and stale-source states", () => {
     const statePayload: PlayerMatrixResponse = {
       ...payload,

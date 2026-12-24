@@ -4,12 +4,14 @@ import {
   ROLLING_WINDOW_COUNT_SUPPORT_VERSION,
   type RollingWindowCountSupport,
 } from "lib/rollingPlayerWindowCountSupport";
+import { readShootingEvidence, type ShootingEvidence } from "lib/rollingPlayerShootingEvidence";
 
 import {
   AVAILABLE_CONTEXTUAL_RANKING_METRIC_KEYS,
   getContextualRankingMetricDefinition,
   type ContextualRankingMetricKey,
 } from "./metricDefinitions";
+import type { GamesKnown } from "./gamesKnown";
 
 export type RollingPlayerGameMetricRow =
   Database["public"]["Tables"]["rolling_player_game_metrics"]["Row"] & {
@@ -85,6 +87,8 @@ export type SkaterWindowAggregate = {
     /** True when the window counted here includes earlier-season games. */
     crossesSeasons: boolean | null;
   } | null;
+  /** Season xS% and SAX% only: how many of the games played have known shot data. */
+  gamesKnown?: GamesKnown;
 };
 
 type RowRecord = Record<string, unknown>;
@@ -518,6 +522,7 @@ type ExtractedWindowMetric = {
   numerator: number | null;
   denominator: number | null;
   sourceFields: string[];
+  gamesKnown?: GamesKnown;
 };
 
 const UNAVAILABLE_METRIC: ExtractedWindowMetric = {
@@ -528,6 +533,51 @@ const UNAVAILABLE_METRIC: ExtractedWindowMetric = {
 };
 
 const SUPPORT_FIELD = "rolling_player_metric_support_payloads.windowCountSupport";
+
+/**
+ * The season's shooting inputs. `full` holds goals, ixG and iFF when every game played is known: first from today's
+ * pair, otherwise from the evidence block, which also knows the games without attempts. Anything else is not full.
+ */
+function seasonShooting(row: RowRecord): {
+  full: { goals: number; ixg: number; iff: number; sourceFields: string[] } | null;
+  gamesKnown: GamesKnown | null;
+} {
+  const xsPair = seasonTotalRatio(row, "expected_sh_pct");
+  const goalsPair = seasonTotalRatio(row, "goals_per_60");
+  const games = seasonGamesForRow(row);
+  if (games == null || games <= 0) return { full: null, gamesKnown: null };
+  if (xsPair && goalsPair && xsPair[2] === games && goalsPair[2] === games) {
+    return {
+      full: {
+        goals: goalsPair[0], ixg: xsPair[0], iff: xsPair[1],
+        sourceFields: [
+          `${SUPPORT_FIELD}.currentSeason.seasonTotals.expected_sh_pct`,
+          `${SUPPORT_FIELD}.currentSeason.seasonTotals.goals_per_60`,
+        ],
+      },
+      gamesKnown: { known: games, games },
+    };
+  }
+
+  const evidence = seasonShootingEvidence(row);
+  if (evidence) {
+    if (evidence.appearances !== games) return { full: null, gamesKnown: null };
+    return {
+      full: evidence.unknown === 0 && evidence.iff > 0
+        ? { goals: evidence.goals, ixg: evidence.ixg, iff: evidence.iff, sourceFields: [`${SUPPORT_FIELD}.shootingEvidence`] }
+        : null,
+      gamesKnown: { known: evidence.counted + evidence.knownZero, games },
+    };
+  }
+  return { full: null, gamesKnown: xsPair && xsPair[2] <= games ? { known: xsPair[2], games } : null };
+}
+
+function seasonShootingEvidence(row: RowRecord): ShootingEvidence | null {
+  const support = row.windowCountSupport as RollingWindowCountSupport | null | undefined;
+  const season = readNumber(row, "season");
+  if (!support || support.version !== ROLLING_WINDOW_COUNT_SUPPORT_VERSION || season == null) return null;
+  return readShootingEvidence(support.shootingEvidence, String(row.strength_state), season);
+}
 
 /**
  * Goals and ixG counts for one window, on the same games (decision 75).
@@ -639,9 +689,22 @@ function extractDerivedWindowMetric(args: {
     // Only L6-writer rows carry that definition (older rows divide by shots
     // or all attempts), so the support version is the provenance (W2-4 D5).
     if (window === "season") {
+      const shooting = seasonShooting(row);
+      const gamesKnown = shooting.gamesKnown ? { gamesKnown: shooting.gamesKnown } : {};
+      if (shooting.full) {
+        return {
+          rawValue: percent(shooting.full.ixg, shooting.full.iff),
+          numerator: shooting.full.ixg,
+          denominator: shooting.full.iff,
+          sourceFields: [shooting.full.sourceFields[0]],
+          ...gamesKnown,
+        };
+      }
+      // Not every game is known: the rate still covers the known ones, and `gamesKnown` says how many.
       const seasonPair = seasonTotalRatio(row, "expected_sh_pct");
       if (seasonPair) {
         return {
+          ...gamesKnown,
           rawValue: percent(seasonPair[0], seasonPair[1]),
           numerator: seasonPair[0],
           denominator: seasonPair[1],
@@ -666,31 +729,20 @@ function extractDerivedWindowMetric(args: {
   }
 
   if (args.formula === "sax_percentage") {
-    // SAX% = (goals − ixG) ÷ Fenwick × 100 on the same games. Season: L6
-    // season totals, only when goals and the ixG/iFF pair cover every one of
-    // the season's games (rule 13).
+    // SAX% = (goals − ixG) ÷ Fenwick × 100 on the same games. Season: only
+    // when every one of the season's games is known (rule 13), games proven to
+    // have no attempts included.
     if (window === "season") {
-      const xsPair = seasonTotalRatio(row, "expected_sh_pct");
-      const goalsPair = seasonTotalRatio(row, "goals_per_60");
-      const seasonGames = seasonGamesForRow(row);
-      if (
-        !xsPair ||
-        !goalsPair ||
-        seasonGames == null ||
-        xsPair[2] !== seasonGames ||
-        goalsPair[2] !== seasonGames
-      ) {
-        return UNAVAILABLE_METRIC;
-      }
-      const goalsMinusIxg = Number((goalsPair[0] - xsPair[0]).toFixed(6));
+      const { full, gamesKnown } = seasonShooting(row);
+      const label = gamesKnown ? { gamesKnown } : {};
+      if (!full) return { ...UNAVAILABLE_METRIC, ...label };
+      const goalsMinusIxg = Number((full.goals - full.ixg).toFixed(6));
       return {
-        rawValue: percent(goalsMinusIxg, xsPair[1]),
+        rawValue: percent(goalsMinusIxg, full.iff),
         numerator: goalsMinusIxg,
-        denominator: xsPair[1],
-        sourceFields: [
-          `${SUPPORT_FIELD}.currentSeason.seasonTotals.expected_sh_pct`,
-          `${SUPPORT_FIELD}.currentSeason.seasonTotals.goals_per_60`,
-        ],
+        denominator: full.iff,
+        sourceFields: full.sourceFields,
+        ...label,
       };
     }
     const supportWindow = readSupportWindow(row, window);
@@ -917,6 +969,7 @@ export function buildSkaterWindowAggregatesFromRollingRow(
           windowScope,
           getSkaterProductionWindowSize(window),
         ),
+        ...(extracted.gamesKnown ? { gamesKnown: extracted.gamesKnown } : {}),
       });
     }
   }

@@ -77,7 +77,10 @@ export const MCM_MINIMUM_PEER_COUNT = 3;
 // Defense refuse missing inputs (decision 102) and are labelled scores
 // (decision 74). BEAST gates were re-evaluated on the v3 scale and recorded as
 // the v3 gates with the same numbers (decision 143; see BEAST_TIER_GATES_VERSION).
-export const SKATER_COMPOSITE_METHODOLOGY_VERSION = "contextual_composites_v3";
+// v5: Offense's xS% and SAX% inputs also count games proven to have no unblocked
+// attempts (contextual_rankings_v2). Formulas, weights, Defense, MCM and BEAST are
+// as in v3. v4 was never published.
+export const SKATER_COMPOSITE_METHODOLOGY_VERSION = "contextual_composites_v5";
 export const MCM_SOURCE_PENDING_COMPONENTS = [] as const;
 
 export const MCM_SCORE_CONTRACT = {

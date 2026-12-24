@@ -5,6 +5,7 @@ import {
   type ContextualRankingMetricDefinition,
   type ContextualRankingMetricKey,
 } from "./metricDefinitions";
+import { gamesKnownNote } from "./gamesKnown";
 import {
   CONTEXTUAL_RANKINGS_METHODOLOGY_UPDATED_AT,
 } from "./rankingMetadata";
@@ -168,6 +169,7 @@ function explanationItems(row: ContextualRankingRow) {
   if (!row.minimumSampleMet) {
     items.push("Minimum GP or TOI sample was not met before ranking.");
   }
+  if (row.gamesKnown) items.push(gamesKnownNote(row.gamesKnown));
   return items;
 }
 
@@ -605,6 +607,7 @@ function buildCandidates(args: {
         toiSeconds: aggregate.toiSeconds,
         positionGroup,
         deploymentBucket,
+        ...(aggregate.gamesKnown ? { gamesKnown: aggregate.gamesKnown } : {}),
       });
     }
     contextByEntityId.set(row.player_id, {
@@ -674,6 +677,7 @@ function toApiRow(args: {
     ],
     warnings: args.row.warnings,
     explanationItems: explanationItems(args.row),
+    ...(args.row.gamesKnown ? { gamesKnown: args.row.gamesKnown } : {}),
   };
 }
 

@@ -4,9 +4,12 @@ import supabase from "lib/supabase/server";
 import type { Database, Json } from "lib/supabase/database-generated.types";
 
 import {
+  DEFAULT_METHODOLOGY_VERSION,
   getContextualRankingMetricDefinition,
+  SHOOTING_METHODOLOGY_VERSION,
   type ContextualRankingMetricKey,
 } from "./metricDefinitions";
+import { gamesKnownNote } from "./gamesKnown";
 import { getDefaultMatrixMetricColumns } from "./matrixMetricRegistry";
 import type {
   ContextualRankingPeerGroupType,
@@ -77,7 +80,18 @@ export type EntityMetricRankingBuildResult = {
   expectedPlayerIds: number[];
 };
 
-const METHODOLOGY_VERSION = "contextual_rankings_v1";
+/** The version a metric's rows are published under. */
+function metricVersion(metricKey: ContextualRankingMetricKey) {
+  return getContextualRankingMetricDefinition(metricKey)?.methodologyVersion ?? DEFAULT_METHODOLOGY_VERSION;
+}
+
+/** One version for a whole publication: the newest among its metrics. */
+function publicationVersion(metricKeys: ContextualRankingMetricKey[]) {
+  return metricKeys.map(metricVersion).includes(SHOOTING_METHODOLOGY_VERSION)
+    ? SHOOTING_METHODOLOGY_VERSION
+    : DEFAULT_METHODOLOGY_VERSION;
+}
+
 const DEFAULT_UPSERT_CHUNK_SIZE = 100;
 const MAX_UPSERT_CHUNK_SIZE = 500;
 const UPSERT_CONFLICT_COLUMNS =
@@ -135,6 +149,7 @@ function explanationItems(row: ContextualRankingRow) {
   if (!row.minimumSampleMet) {
     items.push("Minimum GP or TOI sample was not met before ranking.");
   }
+  if (row.gamesKnown) items.push(gamesKnownNote(row.gamesKnown));
   return items;
 }
 
@@ -209,7 +224,7 @@ function toInsertRow(args: {
       sourceTable: "rolling_player_game_metrics",
       writer: "entityMetricRankingWriter",
       snapshotUpdatedAt: args.snapshotUpdatedAt,
-      methodologyVersion: METHODOLOGY_VERSION,
+      methodologyVersion: metricVersion(args.row.metricKey),
       metric: {
         key: args.row.metricKey,
         higherIsBetter: definition?.higherIsBetter ?? null,
@@ -218,7 +233,7 @@ function toInsertRow(args: {
       },
       warnings: args.row.warnings,
     } as unknown as Json,
-    methodology_version: METHODOLOGY_VERSION,
+    methodology_version: metricVersion(args.row.metricKey),
   };
 }
 
@@ -564,7 +579,7 @@ function publicationMarker(
     metric_set: [...new Set(built.request.metricKeys)].sort(),
     min_gp: PUBLICATION_MIN_GP,
     min_toi_seconds: PUBLICATION_MIN_TOI_SECONDS,
-    methodology_version: METHODOLOGY_VERSION,
+    methodology_version: publicationVersion(built.request.metricKeys),
     expected_rows: window.rows.length,
     expected_entities: built.expectedEntities,
     ...fields,
@@ -690,7 +705,7 @@ export async function publishEntityMetricRankingRows(
     if (options.stage) {
       await recordRankingPairStageReceipt(client, options.stage, {
         surface: "entity_metric_rankings", windowType: window.windowType, windowSize: window.windowSize,
-        methodologyVersion: METHODOLOGY_VERSION, metricSet: [...new Set(built.request.metricKeys)].sort(),
+        methodologyVersion: publicationVersion(built.request.metricKeys), metricSet: [...new Set(built.request.metricKeys)].sort(),
         expectedRows: window.rows.length, dbWrittenRows: counted.dbWrittenRows,
         expectedEntities: built.expectedEntities, writtenEntities: window.writtenEntities,
       });

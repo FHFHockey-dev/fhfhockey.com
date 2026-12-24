@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildSkaterWindowAggregatesFromRollingRow } from "lib/rankings/skaterWindowAggregation";
 
 type Row = Record<string, any>;
 type Strength = "all" | "ev" | "5v5" | "pp" | "pk";
@@ -213,6 +214,52 @@ describe("shooting evidence: the season block", () => {
 
   it("reads all-strength NHL ice time given in minutes", async () => {
     expect(await evidence([none({}, {}, { nhl: { toi_per_game: 15.08 } })], "all")).toMatchObject({ knownZero: 1 });
+  });
+});
+
+describe("from the source rows to the season rates", () => {
+  const rates = async (games: Game[], strength: Strength = "5v5") => {
+    db.tables = {};
+    const row = (await run(games, strength)).at(-1)!;
+    const read = buildSkaterWindowAggregatesFromRollingRow({ ...row, windowCountSupport: row.window_count_support } as never, {
+      windows: ["season"], metricKeys: ["expected_shooting_percentage", "sax_percentage"],
+    });
+    const { window_count_support: support, ...wide } = row;
+    const { shootingEvidence: _block, ...rest } = support;
+    return { xs: read[0].rawValue, sax: read[1].rawValue, known: read[1].gamesKnown, today: JSON.stringify([wide, rest]) };
+  };
+  const eleven = Array.from({ length: 11 }, () => shot());
+
+  it("iFF missing stays blank, iFF 0 may score, and today's numbers can't tell them apart", async () => {
+    const seen = await rates([...eleven, none()]), missing = await rates([...eleven, none({ iff: null })]);
+    expect(seen).toMatchObject({ xs: 6.666667, sax: -6.666667, known: { known: 12, games: 12 } });
+    expect(missing).toMatchObject({ sax: null, known: { known: 11, games: 12 } });
+    expect(missing.today).toBe(seen.today);
+  });
+
+  it("two blocked attempts: with iFF 0 the skater may score, with iFF missing not", async () => {
+    const seen = await rates([...eleven, none({ icf: 2 }, { icf_per_60: 8 })]);
+    const missing = await rates([...eleven, none({ icf: 2, iff: null }, { icf_per_60: 8 })]);
+    expect([seen.sax, missing.sax]).toEqual([-6.666667, null]);
+  });
+
+  it("ixG missing beside an ixG rate of 0: blank, never a division by 36 when 38 attempts are known", async () => {
+    const list = [...eleven.slice(1), shot({ iff: 6, icf: 6 }), shot({ iff: 2, ixg: null }, { ixg_per_60: 0 })];
+    expect(list.reduce((sum, game) => sum + game.counts!.iff, 0)).toBe(38);
+    expect(await rates(list)).toMatchObject({ sax: null, known: { known: 11, games: 12 } });
+  });
+
+  it("the worked example: 30 attempts in 11 games, 4 goals, ixG 2.4, and one proven zero", async () => {
+    const list = [
+      ...Array.from({ length: 4 }, () => shot({ goals: 1, ixg: 0.3 })), ...Array.from({ length: 5 }, () => shot({ ixg: 0.24 })),
+      shot({ iff: 2, ixg: 0 }, { ixg_per_60: 0 }), shot({ iff: 1, ixg: 0, shots: 1 }, { ixg_per_60: 0 }),
+    ];
+    expect(await rates([...list, none()])).toMatchObject({ xs: 8, sax: 5.333333 });
+    expect((await rates([...list, { counts: null, rates: null }])).sax).toBeNull();
+  });
+
+  it("a zero from before Nov 13 keeps the season blank", async () => {
+    expect((await rates([none({}, {}, { date: "2026-10-20" }), ...eleven])).sax).toBeNull();
   });
 });
 

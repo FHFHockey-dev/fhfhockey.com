@@ -48,6 +48,7 @@ import {
   type SkaterWindowScope,
   type SkaterWindowStrengthState,
 } from "./skaterWindowAggregation";
+import type { GamesKnown } from "./gamesKnown";
 import { CONTEXTUAL_RANKINGS_METHODOLOGY_UPDATED_AT } from "./rankingMetadata";
 import { defaultMinGpForWindow } from "./rankingUrlState";
 import { WINDOW_COUNT_SUPPORT_TABLE } from "./rollingWindowCountSupportReader";
@@ -106,6 +107,8 @@ export type PlayerMatrixMetricCell = {
   snapshotDate: string | null;
   warnings: RankingPeerGroupWarning[];
   rankScopes?: PlayerMatrixRankScopes;
+  /** Season xS% and SAX% only. */
+  gamesKnown?: GamesKnown;
 };
 
 export type PlayerMatrixComposite = {
@@ -917,6 +920,7 @@ function cellFromRow(args: {
     snapshotDate: args.snapshotDate,
     warnings: args.row?.warnings ?? [],
     rankScopes: args.rankScopes,
+    ...(args.row?.gamesKnown ? { gamesKnown: args.row.gamesKnown } : {}),
   };
 }
 
