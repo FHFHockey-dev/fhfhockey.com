@@ -722,7 +722,7 @@ $neon-strip-width: 8px;
 }
 
 .statLabel {
-  font-size: 9px;
+  font-size: v.$font-size-xxs;
   color: v.$text-secondary;
   text-transform: uppercase;
   letter-spacing: 0.02em;
@@ -821,7 +821,7 @@ $neon-strip-width: 8px;
 
   dt {
     color: v.$text-secondary;
-    font-size: 8px;
+    font-size: v.$font-size-xxs;
   }
 
   dd {
@@ -855,7 +855,7 @@ $neon-strip-width: 8px;
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.06);
     color: v.$text-secondary;
-    font-size: 9px;
+    font-size: v.$font-size-xxs;
     text-transform: capitalize;
   }
 }
@@ -870,7 +870,7 @@ $neon-strip-width: 8px;
   padding-top: v.$space-xs;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   color: v.$text-secondary;
-  font-size: 9px;
+  font-size: v.$font-size-xxs;
 }
 
 .loadMore {
@@ -1366,7 +1366,7 @@ $neon-strip-width: 8px;
 .header .meta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .primaryProjection { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; align-items: flex-end; min-width: 38px; font-variant-numeric: tabular-nums; }
 .primaryProjection strong { color: var(--accent); font-size: v.$font-size-md; line-height: 1; }
-.primaryProjection span { max-width: 70px; color: v.$text-secondary; font-size: 8px; line-height: 1.15; text-align: right; text-transform: uppercase; }
+.primaryProjection span { max-width: 80px; color: v.$text-secondary; font-size: v.$font-size-xxs; line-height: 1; text-align: right; text-transform: uppercase; }
 .cardSignals { line-height: 1.1; grid-column: 2; display: flex; flex-wrap: wrap; gap: 2px 5px; min-height: 12px; margin-top: 3px; color: v.$text-secondary; font-size: 10px; }
 .playerDetails { grid-column: 1 / -1; margin-top: 0; }
 .playerDetails > summary { min-height: 22px; padding: 2px 4px; border: 0; border-top: 1px solid v.$border-secondary; border-radius: 0; color: v.$text-secondary; font-size: 10px; }
