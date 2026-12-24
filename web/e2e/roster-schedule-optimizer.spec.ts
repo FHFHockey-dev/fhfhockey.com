@@ -3010,6 +3010,16 @@ test("the Plan grid shows a full 14-slot lineup without scrolling, with goalie s
   }
 });
 
+test("the page is centred at 97% of the window on desktop, with no sideways scroll, and fills phones and tablets as before (TJ #501)", async ({ page }) => {
+  await installCompactFixture(page, 20);
+  const box = () => page.locator("main[class*=workspace], [class*=RosterScheduleOptimizer_workspace]").first().evaluate(el => { const rect = el.getBoundingClientRect(), room = el.parentElement!.getBoundingClientRect(); return { share: rect.width / room.width, left: rect.left - room.left, right: room.right - rect.right, scroll: document.documentElement.scrollWidth - innerWidth }; });
+  for (const width of [390, 1024, 1101, 1280, 1366, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(async () => Number((await box()).share.toFixed(3)), `share at ${width}px`).toBe(width > 1100 ? .97 : 1);
+    const { left, right, scroll } = await box(); expect(Math.abs(left - right), `centred at ${width}px`).toBeLessThanOrEqual(1); expect(scroll, `sideways scroll at ${width}px`).toBeLessThanOrEqual(0);
+  }
+});
+
 test("choosing a plan says so on phones and tablets, even with no other notice showing", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const plan = await openPlanGrid(page, [["Riley Rock", "NJD", "C", true, [1, 3, 5], 4], ["Hollis Hold", "BUF", "C", true, [], 0, true], ["Finley First", "TOR", "C", false, [0, 2, 6], 2]], { C: 1, BN: 1 }, 1);

@@ -13,6 +13,9 @@ $weight-regular: 400;
 $weight-medium: 500; // player names: content, not labels (unslop pass, TJ 2026-12-07)
 $weight-bold: 700;
 
+// Page: TJ's exception for RSO only (#501, 2026-12-24), 95 to 97%. Every other page keeps v.$page-max-width.
+$page-width: 97%;
+
 // Shape: a small radius for controls, chips and cells, the card radius for panels and cards, and round.
 $radius-small: v.$radius-control;
 $radius-card: v.$radius-card;

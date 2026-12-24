@@ -11,3 +11,5 @@
 // Canonical rail (fhfh-styles §2.7): laid over the 1px border so the accent never miters against the top edge.
 .navigation::before { content: ""; position: absolute; top: -1px; bottom: -1px; left: -1px; width: 3px; border-radius: 3px 0 0 3px; background: s.$accent; }
 @media (max-width: 700px) { .panels { grid-template-columns: 1fr; } .panel:nth-child(n + 2) { display: none; } }
+// The same width as the workspace that replaces it.
+@media (min-width: 1101px) { .loading { width: s.$page-width; margin-inline: auto; } }
