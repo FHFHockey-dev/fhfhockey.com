@@ -252,3 +252,18 @@ describe("a newer plan saved to the account from another device", () => {
     expect(screen.getAllByRole("region", { name: "Newer plan" })).toHaveLength(1); expect(notice()!.textContent).toContain("another tab");
   });
 });
+
+describe("a finished Yahoo week (TJ #497)", () => {
+  it("reads late stats on Sync now and leaves what was saved for that week as it was", async () => {
+    auth.user = { id: "owner" }; capabilities = ["rso_sync"]; plan = save(saved => { saved.context.provider = "yahoo"; }, "owner"); open(NOON);
+    const other = globalThis.fetch, reads: string[] = [];
+    const answer = (credited: number) => ({ id: `yahoo:${reads.length}`, context: { ...plan.context, asOf: new Date().toISOString() }, players: [{ ...players[1] }], games: [], forecasts: [], roster: [{ playerId: "2", position: "active" }],
+      rules: { ...plan.rules, goalieMinimum: { ...plan.rules.goalieMinimum, required: 3, credited } }, lockedAssignments: [], realized: {}, opponent: null, evidence: {} });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (!url.endsWith("/provider")) return other(url, init); reads.push(url);
+      return { ok: true, status: 200, json: async () => ({ success: true, snapshot: answer(reads.length), capabilities: { roster: true, availability: true, limitations: [] } }) } as Response; }));
+    await settle(); await settle(); expect(reads).toHaveLength(1); expect(inStorage("owner").roster).toEqual([{ playerId: "2", position: "active" }]);
+    vi.setSystemTime(new Date("2026-12-22T17:00:00Z")); await act(async () => { document.dispatchEvent(new Event("visibilitychange")); }); await settle();
+    const kept = JSON.stringify(inStorage("owner")); await press("Refresh provider"); await settle(); expect(reads).toHaveLength(2);
+    expect(JSON.stringify(inStorage("owner"))).toBe(kept); expect(screen.getByTitle("Goalie starts so far this week / league minimum").textContent).toMatch(/2/);
+  });
+});

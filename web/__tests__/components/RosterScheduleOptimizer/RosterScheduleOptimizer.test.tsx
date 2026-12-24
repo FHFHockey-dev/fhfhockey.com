@@ -4552,6 +4552,8 @@ describe("compact RSO schedule", () => {
 
 describe("owner plan preservation", () => {
   async function setup(deferSave = false, absent = false, fixtureOptions: { initialProviderAbsent?: boolean; deferProtectedAck?: boolean } = {}) {
+    // The saved plan is this week's: a finished week can't be changed or saved to the account (TJ #497).
+    pinMidweek();
     vi.stubGlobal("crypto", webcrypto); vi.stubGlobal("Blob", NodeBlob);
     let occupied = false;
     const locks = { request: (_name: string, _options: unknown, callback: (lock: unknown) => unknown) => {
@@ -4875,8 +4877,9 @@ describe("current-week date controls", () => {
     // A past week the manager picks in this session stays put.
     fireEvent.change(input("From"), { target: { value: "2026-10-05" } });
     fireEvent.change(input("Through"), { target: { value: "2026-10-11" } });
-    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(activeKey())!).context.endDate).toBe("2026-10-11"));
-    expect(input("From").value).toBe("2026-10-05");
+    // It is shown, not stored: stepping back makes no new record of a finished week (TJ #497).
+    await waitFor(() => expect(input("Through").value).toBe("2026-10-11"));
+    expect(input("From").value).toBe("2026-10-05"); expect(JSON.parse(window.localStorage.getItem(activeKey())!).context.endDate).not.toBe("2026-10-11");
   });
   it.each([
     ["a future saved week", "2026-10-19", "2026-10-25", [], "Planned moves for Oct 19–25 were cleared; adds reset Monday."],
