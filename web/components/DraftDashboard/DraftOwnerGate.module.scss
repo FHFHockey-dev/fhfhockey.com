@@ -12,8 +12,18 @@
   color: v.$text-primary;
 
   h1 { margin: 0; color: v.$color-white; font-size: v.$font-size-xl; }
+  // The focus moves to the title for screen readers; it is not a control, so it shows no ring.
+  h1:focus { outline: none; }
   p { margin: 0; }
 }
 .answers { display: flex; flex-wrap: wrap; gap: v.$space-sm; }
+// The site button (fhfh-styles §9.4). The repeated class and !important win over the shared control family's own.
+.answers.answers.answers button {
+  border: 2px solid v.$primary-color !important;
+  background: v.$button-tint !important;
+  color: v.$primary-color !important;
+
+  &:hover:not(:disabled) { background: v.$button-tint-hover !important; color: v.$primary-color !important; }
+}
 .problem { color: v.$warning-color; }
 .note { margin: 0; padding: v.$space-sm v.$space-md; color: v.$text-secondary; font-size: v.$font-size-sm; text-align: center; }
