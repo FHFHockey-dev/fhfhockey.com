@@ -77,6 +77,8 @@ test("another account in this browser gets its own leagues and live draft, and n
   await expect(panel(page).getByText("Live", { exact: true })).toBeVisible();
   await tell(page, "SIGNED_IN", next);
   await expect(page.locator("body")).not.toContainText("Harbor", { timeout: 15_000 });
+  // A first visit opens the league review by itself once the account's settings are in. Going to another section before that is undone.
+  await expect(page.getByText("Review your league setup, then select Done to start drafting.")).toBeVisible();
   await integrations(page); await expect(panel(page)).toContainText("Summit League"); await expect(panel(page)).toContainText("Not syncing");
   await follow(page); await expect(page.locator("body")).not.toContainText("Harbor");
   expect(sent.slice(before).filter((call) => call.as !== "Summit")).toEqual([]);
