@@ -171,6 +171,12 @@ describe("representative draft workflow", () => {
       expect(totals.GOALS).toEqual({ value: 20, quality: "exact-from-projected-inputs" });
     });
 
+    it("doesn't blame the player without a projection when a listed player lacks the category", () => {
+      const totals = aggregateTeamCategoryTotals([skater, member("RW", { GOALS: 5 }), member("RW", { GOALS: 5, SHOTS_ON_GOAL: 50 })], ["GOALS", "SHOTS_ON_GOAL"], [{ fullName: "Victor Eklund", displayPosition: "RW" }]);
+      expect(totals.GOALS).toEqual({ value: 30, quality: "partial", missing: ["Victor Eklund"] });
+      expect(totals.SHOTS_ON_GOAL).toEqual({ value: null, quality: "unavailable" });
+    });
+
     it("counts anywhere when the position is unknown too", () => {
       const totals = aggregateTeamCategoryTotals([skater, goalie], keys, [{ fullName: "Pick 9" }]);
       expect(keys.map((key) => totals[key].quality)).toEqual(["partial", "partial", "partial", "partial"]);
@@ -181,6 +187,9 @@ describe("representative draft workflow", () => {
       expect(missingProjectionNotes([team("A")], "categories", (key) => key)).toEqual([]);
       expect(missingProjectionNotes([team("A", ["Victor Eklund"], { GOALS: { players: ["Victor Eklund"], known: true } }), team("B")], "categories", (key) => key))
         .toEqual(["No projection for Victor Eklund (A). Totals marked * are partial: they leave that player out, and so do the category points."]);
+      // On the bench, a player never counts for category points.
+      expect(missingProjectionNotes([team("A", ["Victor Eklund"])], "categories", (key) => key))
+        .toEqual(["No projection for Victor Eklund (A). Totals marked * are partial: they leave that player out. Category points count starters only, so they aren't affected."]);
       expect(missingProjectionNotes([team("B", ["New Goalie"], { SAVES_GOALIE: { players: ["New Goalie"], known: false }, WINS_GOALIE: { players: ["New Goalie"], known: false } })], "categories", (key) => ({ SAVES_GOALIE: "Saves", WINS_GOALIE: "Wins" })[key]!)[1])
         .toBe("B has no known starter for Saves and Wins without New Goalie, so category points can't be worked out for any team.");
     });

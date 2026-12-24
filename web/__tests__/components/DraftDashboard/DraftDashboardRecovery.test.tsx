@@ -19,6 +19,9 @@ const external = vi.hoisted(() => ({
   tierAdpSource: "",
   takenIds: [] as string[],
   standings: [] as any[],
+  categoryNeeds: undefined as Record<string, number> | undefined,
+  projectionsLoading: false,
+  goalieError: null as string | null,
   suggestable: [] as number[],
   loadSettings: vi.fn(async () => ({ data: null as any, error: null })),
 }));
@@ -50,7 +53,7 @@ vi.mock("hooks/useCurrentSeason", () => ({ useCurrentSeasonQuery: () => ({ data:
 vi.mock("hooks/useDraftRanking", () => ({ useDraftRanking: () => ({ entries: { data: { entries: [] } }, bootstrap: { data: null } }) }));
 vi.mock("hooks/useYahooDraftSync", () => ({ useYahooDraftSync: () => ({ enabled: false, selectedLeagueId: null, sessionId: null, requestState: null, terminalSessionMissing: false, resumeSession: noop, clearSession: noop, start: noop, stop: noop, connect: noop, draftState: null, error: null, isPolling: false, leagues: [], ranking: null, refreshAccount: noop, refreshDraft: noop, setSelectedLeagueId: noop }) }));
 vi.mock("hooks/useEspnDraftSync", () => ({ useEspnDraftSync: () => ({ enabled: false, draftState: external.espnState, error: null, isLoading: false, isPolling: false, leagues: [], selectedLeagueId: null, setSelectedLeagueId: noop, start: noop, stop: noop, clear: noop, refresh: noop, reload: noop }) }));
-vi.mock("hooks/useProcessedProjectionsData", () => ({ useProcessedProjectionsData: ({ activePlayerType }: { activePlayerType: string }) => ({ processedPlayers: activePlayerType === "goalie" ? noGoalies : external.players ?? recoveryPlayers, isLoading: false, error: null, customSourceResolutions: {}, customFallbackUsage: { total: 0 }, sourceWarnings: [], yahooMappingDiagnostics: null, inclusionDiagnostics: null }) }));
+vi.mock("hooks/useProcessedProjectionsData", () => ({ useProcessedProjectionsData: ({ activePlayerType }: { activePlayerType: string }) => ({ processedPlayers: activePlayerType === "goalie" ? noGoalies : external.players ?? recoveryPlayers, isLoading: external.projectionsLoading, error: activePlayerType === "goalie" ? external.goalieError : null, customSourceResolutions: {}, customFallbackUsage: { total: 0 }, sourceWarnings: [], yahooMappingDiagnostics: null, inclusionDiagnostics: null }) }));
 vi.mock("hooks/useVORPCalculations", () => ({ useVORPCalculations: ({ myFilledSlots }: { myFilledSlots: Record<string, number> }) => {
   external.filledSlots = myFilledSlots;
   const playerMetrics = external.renderProjectionPanels
@@ -121,6 +124,7 @@ vi.mock("components/DraftDashboard/SuggestedPicks", async () => {
     external.tierPositions = props.tierPositions ?? [];
     external.suggestable = props.players.map((row) => row.playerId);
     external.tierAdpSource = props.adpSource ?? "";
+    external.categoryNeeds = props.catNeeds;
     return external.renderProjectionPanels ? <Suggested {...props} /> : null;
   } };
 });
@@ -199,7 +203,7 @@ afterEach(() => {
   cleanup(); sessionStorage.clear(); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals();
   external.renderProjectionPanels = false; external.showRoster = false; external.showDraftButtons = false; external.players = null; external.filledSlots = {};
   external.proEnabled = false; external.providerSyncEnabled = false; external.fantraxPlayers = []; external.tablePlayers = []; external.tierPositions = []; external.tierAdpSource = "";
-  external.user = null; external.espnState = null; external.loadSettings.mockReset(); external.loadSettings.mockResolvedValue({ data: null, error: null });
+  external.user = null; external.espnState = null; external.projectionsLoading = false; external.goalieError = null; external.loadSettings.mockReset(); external.loadSettings.mockResolvedValue({ data: null, error: null });
 });
 
 it.each(["draft.snapshot.v2", "draftDashboard.session.v1"])("declining %s starts clean and preserves unrelated storage under StrictMode", async (key) => {
@@ -1143,25 +1147,74 @@ it("shows a drafted player no projection has by name, in their own position, and
   expect(saved().draftedPlayers).toEqual(picks);
 });
 
-it("keeps a category league's standings when a drafted starter has no projection, and names that player", async () => {
+const categoryDraft = (more: object = {}, categoryWeights: Record<string, number> = { GOALS: 1, WINS_GOALIE: 0, SAVES_GOALIE: 0, SAVE_PERCENTAGE: 0 }) => {
   external.players = [{ ...player, combinedStats: { GOALS: { projected: 20 } } }, { ...keeperPlayer, combinedStats: { GOALS: { projected: 30 } } }];
   sessionStorage.setItem("draft.snapshot.v2", JSON.stringify({
     ...snapshot(), keepers: [], positionOverrides: {}, draftHistory: [], currentPick: 4, forwardGrouping: "split",
-    draftSettings: { ...settings, leagueType: "categories", categoryWeights: { GOALS: 1, WINS_GOALIE: 0, SAVES_GOALIE: 0, SAVE_PERCENTAGE: 0 }, rosterConfig: { ...settings.rosterConfig, RW: 1 } },
+    draftSettings: { ...settings, leagueType: "categories", categoryWeights, rosterConfig: { ...settings.rosterConfig, RW: 1 } },
     draftedPlayers: [
       { playerId: "2", teamId: "Team 1", pickNumber: 1, round: 1, pickInRound: 1 },
       { playerId: "9", teamId: "Team 2", pickNumber: 2, round: 1, pickInRound: 2 },
-      { playerId: "8485388", teamId: "Team 1", pickNumber: 3, round: 2, pickInRound: 1, source: "yahoo", yahooDisplayName: "Victor Eklund", yahooPosition: "RW", yahooMappingStatus: "mapped" },
+      { playerId: "8485388", teamId: "Team 1", pickNumber: 3, round: 2, pickInRound: 1, source: "yahoo", yahooDisplayName: "Victor Eklund", yahooPosition: "RW", yahooMappingStatus: "mapped", ...more },
     ],
     customCsvList: [], sourceControls: { dtz_skaters: { isSelected: true, weight: 1 } },
   }));
+};
+const settled = () => waitFor(() => expect(external.standings.map((team) => team.categoryStandingsPoints)).toEqual([1, 2]));
+
+it("keeps a category league's standings when a drafted starter has no projection, and names that player", async () => {
+  categoryDraft();
   render(<DraftDashboard />);
-  await waitFor(() => expect(external.standings.map((team) => team.categoryStandingsPoints)).toEqual([1, 2]));
+  await settled();
   expect(external.standings[0]).toMatchObject({
     withoutProjection: ["Victor Eklund"], starterMissing: { GOALS: { players: ["Victor Eklund"], known: true } },
     categoryTotals: { GOALS: 20 }, categoryAggregateQuality: { GOALS: "partial" }, unknownProjectionCount: 1,
   });
-  expect(external.standings[1]).toMatchObject({ withoutProjection: [], starterMissing: {}, categoryAggregateQuality: { GOALS: "exact-from-projected-inputs" } });
+  expect(external.standings[1].starterMissing).toEqual({});
+  expect(external.standings[1]).toMatchObject({ withoutProjection: [], categoryAggregateQuality: { GOALS: "exact-from-projected-inputs" } });
+  // My own total is only partial, so it can't say what I need.
+  expect(external.categoryNeeds?.GOALS ?? 0).toBe(0);
+});
+
+it("makes category points from starters only, so a bench player without a projection changes nothing there", async () => {
+  categoryDraft({ yahooPosition: "D" });
+  render(<DraftDashboard />);
+  await settled();
+  expect(external.standings[0]).toMatchObject({ withoutProjection: ["Victor Eklund"], categoryAggregateQuality: { GOALS: "partial" } });
+  expect(external.standings[0].starterMissing).toEqual({});
+});
+
+it("doesn't let a bench player's numbers into the category points", async () => {
+  categoryDraft({ playerId: "9", teamId: "Team 1", source: undefined, yahooDisplayName: undefined, yahooPosition: undefined, yahooMappingStatus: undefined });
+  const saved = JSON.parse(sessionStorage.getItem("draft.snapshot.v2")!);
+  saved.draftedPlayers.splice(1, 1); sessionStorage.setItem("draft.snapshot.v2", JSON.stringify(saved));
+  render(<DraftDashboard />);
+  await waitFor(() => expect(external.standings[0]?.categoryTotals.GOALS).toBe(50));
+  expect(external.standings[0].starterCategoryTotals.GOALS).toBe(20);
+});
+
+it("ignores a category that counts 0 when it says what a missing player leaves unknown", async () => {
+  categoryDraft({ yahooPosition: "G" }, { GOALS: 1, WINS_GOALIE: 0, SAVES_GOALIE: 0, SAVE_PERCENTAGE: 0 });
+  const saved = JSON.parse(sessionStorage.getItem("draft.snapshot.v2")!);
+  saved.draftSettings.rosterConfig.G = 1; sessionStorage.setItem("draft.snapshot.v2", JSON.stringify(saved));
+  render(<DraftDashboard />);
+  await settled();
+  expect(external.standings[0].rosterSlots.G).toHaveLength(1);
+  expect(external.standings[0].starterMissing).toEqual({});
+});
+
+it.each([["are still loading", { projectionsLoading: true }], ["couldn't all be loaded", { goalieError: "Goalie projections failed" }]])("claims nobody lacks a projection while projections %s", async (_name, state) => {
+  Object.assign(external, state);
+  categoryDraft();
+  render(<DraftDashboard />);
+  await waitFor(() => expect(external.standings[0]?.rosterSlots.RW?.length).toBe(1));
+  expect(external.standings.flatMap((team) => team.withoutProjection)).toEqual([]);
+});
+
+it("uses the name an ESPN or Fantrax pick came with", async () => {
+  categoryDraft({ source: "fantrax", yahooDisplayName: undefined, yahooPosition: undefined, yahooMappingStatus: undefined, fantraxDisplayName: "Fantrax Name", fantraxMappingStatus: "unresolved" });
+  render(<DraftDashboard />);
+  await waitFor(() => expect(external.standings[0]?.withoutProjection).toEqual(["Fantrax Name"]));
 });
 
 it("never offers a listed player that an unlinked Yahoo pick clearly names", async () => {

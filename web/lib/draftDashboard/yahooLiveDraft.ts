@@ -741,12 +741,13 @@ export function listedPlayersNamedByUnlinkedPicks(
 /** Drafted players the switched-on projections don't have: name and position only, every number unknown. */
 export function draftedPlayersWithoutProjection(
   players: ProcessedPlayer[],
-  drafted: ReadonlyArray<{ playerId: string; yahooDisplayName?: string; yahooPosition?: string }>,
+  drafted: ReadonlyArray<{ playerId: string; yahooDisplayName?: string; yahooPosition?: string; espnDisplayName?: string; fantraxDisplayName?: string }>,
 ): ProcessedPlayer[] {
   const listed = new Set(players.map((player) => String(player.playerId)));
-  return drafted.flatMap((pick) => listed.has(pick.playerId) || !pick.yahooDisplayName ? [] : [{
+  const nameOf = (pick: (typeof drafted)[number]) => pick.yahooDisplayName || pick.espnDisplayName || pick.fantraxDisplayName;
+  return drafted.flatMap((pick) => listed.has(pick.playerId) || !nameOf(pick) ? [] : [{
     playerId: Number(pick.playerId),
-    fullName: pick.yahooDisplayName,
+    fullName: nameOf(pick)!,
     displayTeam: null,
     displayPosition: pick.yahooPosition ?? null,
     combinedStats: {},

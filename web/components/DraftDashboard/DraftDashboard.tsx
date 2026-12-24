@@ -2767,6 +2767,9 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
     })),
   }), [draftSettings.draftOrder, draftSettings.rosterConfig, draftSettings.leagueType, draftedPlayers, activeKeepers, effectivePickTrades, draftOrderPattern, currentPick, allPlayers, vorpMetrics]);
 
+  // Until every switched-on source has loaded, a player who isn't listed may still have a projection.
+  const projectionsComplete = allPlayers.length > 0 && !seasonLoading &&
+    [skaterData, goalieData].every((data) => !data.isLoading && !data.error && !data.sourceWarnings?.length);
   const teamStats = useMemo((): TeamDraftStats[] => {
     const stats = draftSettings.draftOrder.map((teamId): TeamDraftStats => {
       const teamPlayers = rosterAssignments.filter((p) => p.teamId === teamId);
@@ -2821,7 +2824,7 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
         Object.keys(activeScoringCategories),
         drafted.filter((pick) => !listed(pick)).map(unlisted),
       );
-      const withoutProjection = teamPlayers.filter((pick) => !listed(pick)).map((pick) => unlisted(pick).fullName);
+      const withoutProjection = projectionsComplete ? teamPlayers.filter((pick) => !listed(pick)).map((pick) => unlisted(pick).fullName) : [];
       const categoryAggregates = totalsOf(teamPlayers);
       const categoryTotals = Object.fromEntries(Object.entries(categoryAggregates).map(([key, aggregate]) => [key, aggregate.value]));
       const categoryAggregateQuality = Object.fromEntries(Object.entries(categoryAggregates).map(([key, aggregate]) => [key, aggregate.quality]));
@@ -2830,8 +2833,9 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
       );
       const starterAggregates = Object.entries(totalsOf(starterAssignments));
       const starterCategoryTotals = Object.fromEntries(starterAggregates.map(([key, aggregate]) => [key, aggregate.value]));
+      // A category that counts 0 decides nothing, so nobody is missing from it.
       const starterMissing = Object.fromEntries(starterAggregates.flatMap(([key, { missing, quality }]) =>
-        missing ? [[key, { players: missing, known: quality === "partial" }]] : []));
+        missing && activeScoringCategories[key] ? [[key, { players: missing, known: quality === "partial" }]] : []));
 
       return {
         teamId,
@@ -2867,6 +2871,7 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
     effectiveRosterConfig,
     teamRosterAllocations,
     activeScoringCategories,
+    projectionsComplete,
   ]);
 
   // NEW: compute my team's positional needs normalized 0..1 (remaining slots / total slots)

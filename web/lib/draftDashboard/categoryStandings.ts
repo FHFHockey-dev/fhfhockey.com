@@ -21,7 +21,7 @@ export interface ProjectedCategoryPlayer {
 export interface TeamCategoryAggregate {
   value: number | null;
   quality: AggregateQuality;
-  /** Players without any projection that this category would count. */
+  /** Players without any projection that make this total partial, or leave it with nobody known. */
   missing?: string[];
 }
 
@@ -280,9 +280,9 @@ export function aggregateTeamCategoryTotals(
       .filter((player) => (!player.displayPosition && !player.eligiblePositions?.length) || countsFor(key, player))
       .map((player) => player.fullName ?? "Unknown player");
     if (!missing.length) return [key, totals[key]];
-    return [key, totals[key].value != null && players.some((player) => countsFor(key, player))
-      ? { value: totals[key].value, quality: "partial", missing }
-      : { value: null, quality: "unavailable", missing }];
+    if (!players.some((player) => countsFor(key, player))) return [key, { value: null, quality: "unavailable", missing }];
+    // Unknown even without them: a listed player lacks this category, so they aren't the reason.
+    return [key, totals[key].value == null ? totals[key] : { value: totals[key].value, quality: "partial", missing }];
   }));
 }
 
@@ -305,7 +305,8 @@ export function missingProjectionNotes(
   const affected = teams.filter((team) => team.withoutProjection?.length);
   if (!affected.length) return [];
   const who = listNames(affected.flatMap((team) => team.withoutProjection!.map((name) => `${name} (${team.teamName})`)));
-  const notes = [`No projection for ${who}. Totals marked * are partial: they leave ${affected.length === 1 && affected[0].withoutProjection!.length === 1 ? "that player" : "those players"} out${leagueType === "points" ? ". Projected points are incomplete there" : ", and so do the category points"}.`];
+  const starters = affected.some((team) => Object.keys(team.starterMissing ?? {}).length);
+  const notes = [`No projection for ${who}. Totals marked * are partial: they leave ${affected.length === 1 && affected[0].withoutProjection!.length === 1 ? "that player" : "those players"} out${leagueType === "points" ? ". Projected points are incomplete there" : starters ? ", and so do the category points" : ". Category points count starters only, so they aren't affected"}.`];
   if (leagueType === "categories") for (const team of affected) {
     const unknown = Object.entries(team.starterMissing ?? {}).filter(([, entry]) => !entry.known);
     if (unknown.length) notes.push(`${team.teamName} has no known starter for ${listNames(unknown.map(([key]) => categoryName(key)))} without ${listNames([...new Set(unknown.flatMap(([, entry]) => entry.players))])}, so category points can't be worked out for any team.`);
