@@ -326,3 +326,13 @@
   .statusMetrics span { font-size: 10px; line-height: 1; letter-spacing: 0; white-space: nowrap; }
   .statusMetrics strong, .statusMetrics small { font-size: 11px; line-height: 1; }
 }
+
+// Laptops: size the round and pick columns to their text, so "17 of 17" and
+// "193 of 204" stay apart late in a draft. The team name takes what is left.
+@container graph (max-width: 370px) and (min-height: 220.02px) {
+  .status { gap: 8px; padding-inline: 10px; }
+  .status:not(.statusCompact) .statusMetrics {
+    grid-template-columns: max-content max-content minmax(0, 1fr) min-content min-content;
+    gap: 8px;
+  }
+}
