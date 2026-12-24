@@ -24,6 +24,7 @@ import {
 import { getPlayoffBracket } from "lib/NHL/server/playoffBracket";
 import { getCurrentSeason } from "lib/NHL/server";
 import { fetchNewsFeedItems } from "lib/newsFeed";
+import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { fetchHomepageAccuracyPoints, fetchHomepagePulse } from "lib/homepagePulse";
 import { enrichHomepageGames } from "lib/homepageGameAnalytics";
 import { resolveHomepageSeason } from "lib/homepageSeason";
@@ -512,7 +513,8 @@ export async function getServerSideProps({ req, res }) {
   const { isOffseason } = homepageSeason;
   let playoffsActive = !isOffseason && isPlayoffsActive(currentSeason);
 
-  const today = moment().format("YYYY-MM-DD");
+  // The hockey day, never the server's own date, which is already tomorrow from the evening on.
+  const today = planningDay(new Date().toISOString());
   // These sections do not depend on the slate or one another. Start them
   // together rather than extending the time before the first HTML response.
   const secondaryData = Promise.all([

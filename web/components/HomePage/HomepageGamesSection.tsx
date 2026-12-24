@@ -27,6 +27,7 @@ import { notAhead } from "lib/homepageLiveScores";
 import { type PlayoffBracketResponse } from "lib/NHL/server/playoffBracket";
 import { fallbackNHLLogo, getTeamLogoSvg } from "lib/images";
 import { HOME_SURFACE_LINKS } from "lib/navigation/siteSurfaceLinks";
+import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { teamsInfo } from "lib/teamsInfo";
 import styles from "styles/Home.module.scss";
 import HomepagePlayoffBracket from "./HomepagePlayoffBracket";
@@ -768,7 +769,7 @@ export default function HomepageGamesSection({
       ),
     );
   }, [displayedCalendarMonth]);
-  const todayDate = moment().format("YYYY-MM-DD");
+  const todayDate = planningDay(moment().toISOString());
   const monday = moment(currentDate, "YYYY-MM-DD", true).startOf("isoWeek");
   const viewAllHref = monday.isValid()
     ? `/game-grid/7-Day-Forecast?startDate=${monday.format("YYYY-MM-DD")}&endDate=${monday.clone().add(6, "days").format("YYYY-MM-DD")}`

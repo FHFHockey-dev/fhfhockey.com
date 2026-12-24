@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import moment from "moment";
 
 import Fetch from "lib/cors-fetch";
+import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { placeHomepageGames, type HomepageGamePlaces } from "./homepageGamePresentation";
 import {
   applyLiveScores,
@@ -31,9 +32,10 @@ export function useHomepageGames({
   nextGameDate,
   initialUpdatedAt
 }: UseHomepageGamesArgs) {
-  const [currentDate, setCurrentDate] = useState(() =>
-    moment().format("YYYY-MM-DD")
-  );
+  // The hockey day when the server built the page. The first draw uses it, so the server's page and the browser's match.
+  const [servedDay] = useState(() => planningDay(initialUpdatedAt ?? moment().toISOString()));
+  const [currentDate, setCurrentDate] = useState(servedDay);
+  const [hydrated, setHydrated] = useState(false);
   // The last good response, tied to its date so it can never stand in for another day.
   const [slate, setSlate] = useState<Slate | null>(() =>
     currentDate === nextGameDate
@@ -62,6 +64,13 @@ export function useHomepageGames({
     slateRef.current = { ...next, places: placeHomepageGames(next.games, keep ? held.places : undefined) };
     setSlate(slateRef.current);
   };
+
+  useEffect(() => {
+    setHydrated(true);
+    // A page built just before the day turned can open just after it.
+    const day = planningDay(moment().toISOString());
+    if (day !== servedDay) setCurrentDate(day);
+  }, [servedDay]);
 
   useEffect(() => {
     let hidden = false;
@@ -331,8 +340,8 @@ export function useHomepageGames({
     };
   }, [currentDate, lastAttempt, visible]);
 
-  // Read on every render: a page left open past midnight must not call yesterday "Today's".
-  const today = moment();
+  // Read on every render: a page left open past the day's turn must not call yesterday "Today's".
+  const today = moment(hydrated ? planningDay(moment().toISOString()) : servedDay);
   const gamesHeaderText =
     currentDate === today.format("YYYY-MM-DD")
       ? "Today's"

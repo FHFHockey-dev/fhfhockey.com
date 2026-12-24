@@ -1,9 +1,14 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import moment from "moment";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import Fetch from "lib/cors-fetch";
+import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import { useHomepageGames } from "./useHomepageGames";
+
+const hockeyToday = () => planningDay(new Date().toISOString());
 
 vi.mock("lib/cors-fetch", () => ({ default: vi.fn() }));
 
@@ -14,7 +19,7 @@ describe("useHomepageGames", () => {
   });
 
   it("preserves selected-date navigation and exposes schedule errors", async () => {
-    const today = moment().format("YYYY-MM-DD");
+    const today = hockeyToday();
     const fetchMock = vi.fn().mockResolvedValue({
       ok: false,
       status: 503,
@@ -48,7 +53,7 @@ describe("useHomepageGames", () => {
   });
 
   it("keeps the server-rendered slate visible during same-date refresh but blocks a different date", async () => {
-    const today = moment().format("YYYY-MM-DD");
+    const today = hockeyToday();
     const tomorrow = moment(today).add(1, "day").format("YYYY-MM-DD");
     let finishRefresh!: (response: Response) => void;
     const refresh = new Promise<Response>((resolve) => { finishRefresh = resolve; });
@@ -79,8 +84,8 @@ describe("useHomepageGames", () => {
   });
 
   describe("after a failed refresh", () => {
-    const today = moment().format("YYYY-MM-DD");
-    const builtAt = "2026-12-21T15:00:00.000Z";
+    const today = hockeyToday();
+    const builtAt = new Date().toISOString();
     const mount = (...answers: Array<() => Promise<unknown>>) => {
       const fetchMock = vi.fn();
       answers.forEach((answer) => fetchMock.mockImplementationOnce(answer));
@@ -129,7 +134,7 @@ describe("useHomepageGames", () => {
       expect(result.current.lastUpdatedAt).toBeNull();
     });
 
-    it("stops calling the kept list Today's once midnight passes", async () => {
+    it("stops calling the kept list Today's once the day turns", async () => {
       const { result, rerender } = mount(down);
       await waitFor(() => expect(result.current.notUpdated).toBe(true));
       vi.spyOn(Date, "now").mockReturnValue(moment().add(1, "day").valueOf());
@@ -148,8 +153,41 @@ describe("useHomepageGames", () => {
     });
   });
 
+  describe("on the hockey day, which turns at 3:00 a.m. New York time", () => {
+    const Page = ({ builtAt, day }: { builtAt: string; day: string }) => {
+      const { currentDate, gamesHeaderText, games } = useHomepageGames({ initialGames: [{ id: 7 }], nextGameDate: day, initialUpdatedAt: builtAt });
+      return <p>{`${gamesHeaderText} ${currentDate} ${games.map(({ id }) => id).join()}`}</p>;
+    };
+    const open = async (builtAt: string, openedAt: string, day: string) => {
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date(builtAt) });
+      vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const box = document.createElement("div");
+      box.innerHTML = renderToString(<Page builtAt={builtAt} day={day} />);
+      const served = box.textContent;
+      vi.setSystemTime(new Date(openedAt));
+      const recovered = vi.fn();
+      let root!: ReturnType<typeof hydrateRoot>;
+      await act(async () => { root = hydrateRoot(box, <Page builtAt={builtAt} day={day} />, { onRecoverableError: recovered }); });
+      const shown = box.textContent, faults = recovered.mock.calls.length + errors.mock.calls.length;
+      act(() => root.unmount());
+      vi.useRealTimers();
+      return { served, shown, faults };
+    };
+    it.each([
+      ["7:30 p.m.", "2026-12-24T00:30:00Z"], ["11:30 p.m.", "2026-12-24T04:30:00Z"], ["2:30 a.m.", "2026-12-24T07:30:00Z"],
+    ])("keeps tonight's games from the server's first draw at %s", async (_time, now) => {
+      const tonight = "Today's 2026-12-23 7";
+      expect(await open(now, now, "2026-12-23")).toEqual({ served: tonight, shown: tonight, faults: 0 });
+    });
+    it("draws what the server sent, then moves on, when a page built before the turn opens after it", async () => {
+      expect(await open("2026-12-24T07:59:00Z", "2026-12-24T17:00:00Z", "2026-12-23"))
+        .toEqual({ served: "Today's 2026-12-23 7", shown: "Today's 2026-12-24 ", faults: 0 });
+    });
+  });
+
   it("does not render a server slate for a different selected date", () => {
-    const today = moment().format("YYYY-MM-DD");
+    const today = hockeyToday();
     const yesterday = moment(today).subtract(1, "day").format("YYYY-MM-DD");
     const fetchMock = vi.fn(() => new Promise(() => {}));
     vi.stubGlobal("fetch", fetchMock);
@@ -164,7 +202,7 @@ describe("useHomepageGames", () => {
   });
 
   it("keeps a late error for the original date from overwriting the newly selected date", async () => {
-    const today = moment().format("YYYY-MM-DD");
+    const today = hockeyToday();
     const tomorrow = moment(today).add(1, "day").format("YYYY-MM-DD");
     let finishOriginal!: (response: Response) => void;
     const original = new Promise<Response>((resolve) => { finishOriginal = resolve; });
@@ -201,7 +239,7 @@ describe("useHomepageGames", () => {
     ["only the home side is official", { homeTeam: { sog: 30 }, awayTeam: {} }, { home: 24, away: 20 }],
     ["both sides are official", { homeTeam: { sog: 31 }, awayTeam: { sog: 29 } }, { home: 31, away: 29 }],
   ])("overlays live SOG as a pair when %s", async (_label, landing, expected) => {
-    const today = moment().format("YYYY-MM-DD");
+    const today = hockeyToday();
     const storedAt = new Date().toISOString();
     vi.stubGlobal(
       "fetch",

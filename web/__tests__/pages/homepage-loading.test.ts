@@ -68,6 +68,21 @@ describe("homepage loading", () => {
     expect(result.props).toMatchObject({ isOffseason: false, homepagePlayerCount: 10, nextGameDate: "2026-11-10" });
     expect(result.props.homepageAccuracyPoints).toEqual([{ timestamp: "2026-11-09", value: 0.62 }]);
   });
+  it.each([
+    ["7:30 p.m.", "2026-11-11T00:30:00Z", "2026-11-10"],
+    ["11:30 p.m.", "2026-11-11T04:30:00Z", "2026-11-10"],
+    ["2:30 a.m., with last night's games still the slate", "2026-11-11T07:30:00Z", "2026-11-10"],
+    ["3:00 a.m., when the day turns", "2026-11-11T08:00:00Z", "2026-11-11"],
+  ])("serves the hockey day, not the server's own date, at %s New York time", async (_time, now, day) => {
+    vi.setSystemTime(new Date(now));
+    const { props } = await run();
+    expect(props.nextGameDate).toBe(day);
+    const asked = vi.mocked(fetch).mock.calls.flatMap(([url]) => /schedule\/([\d-]+)/.exec(decodeURIComponent(String(url)))?.[1] ?? []);
+    expect(asked).toEqual([day]);
+    expect(mocks.pulse).toHaveBeenCalledWith(expect.objectContaining({ currentDate: day }));
+    const markup = renderToStaticMarkup(createElement(Home, { ...props, initialGames: [], draftRankerHomepageEnabled: false }));
+    expect(markup).toContain(`No games on November ${day.slice(-2)}.`);
+  });
   it("starts independent sections while injuries are still pending", async () => {
     let resolve!: (rows: any[]) => void;
     mocks.injuries.mockReturnValue(new Promise((done) => { resolve = done; }));
