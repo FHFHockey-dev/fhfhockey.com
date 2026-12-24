@@ -419,6 +419,12 @@
     font-size: 13px;
   }
 }
+// Rows grow to fill the panel, so a lower minimum only shows in deep rosters:
+// 24 slots then end above Schedule Fit instead of running under it.
+@container roster (min-height: 680.02px) {
+  .slotPlayers, .benchSlots { grid-auto-rows: minmax(0, 1fr); }
+  .slotPlayer, .benchSlot { min-height: 17px; padding-block: 1px; }
+}
 @media (max-width: 799px) {
   .rosterSlots {
     flex: none;
