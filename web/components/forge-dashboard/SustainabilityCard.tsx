@@ -140,6 +140,7 @@ export default function SustainabilityCard({
   const [hotRows, setHotRows] = useState<NormalizedSustainabilityRow[]>([]);
   const [coldRows, setColdRows] = useState<NormalizedSustainabilityRow[]>([]);
   const [snapshotDate, setSnapshotDate] = useState<string | null>(null);
+  const [coldDate, setColdDate] = useState<string | null>(null);
   const [servingMessage, setServingMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -166,6 +167,7 @@ export default function SustainabilityCard({
         setHotRows(hot.rows ?? []);
         setColdRows(cold.rows ?? []);
         setSnapshotDate(hot.snapshot_date ?? cold.snapshot_date ?? null);
+        setColdDate(cold.snapshot_date ?? null);
         setServingMessage(hot.serving?.message ?? cold.serving?.message ?? null);
       })
       .catch(() => {
@@ -174,6 +176,7 @@ export default function SustainabilityCard({
         setHotRows([]);
         setColdRows([]);
         setSnapshotDate(null);
+        setColdDate(null);
         setServingMessage(null);
       })
       .finally(() => {
@@ -264,7 +267,10 @@ export default function SustainabilityCard({
     [hotRows, withinOwnershipBand]
   );
   const isStale = Boolean(snapshotDate && snapshotDate !== date);
-  const metaSnapshot = snapshotDate ?? date;
+  const metaSnapshot =
+    snapshotDate && coldDate && coldDate !== snapshotDate
+      ? `Trust ${coldDate} • Fade ${snapshotDate}`
+      : (snapshotDate ?? date);
   const trustworthyGuide = describePlayerSignalFrame("trustworthy");
   const overheatedGuide = describePlayerSignalFrame("overheated");
   const scoreThresholds = useMemo(

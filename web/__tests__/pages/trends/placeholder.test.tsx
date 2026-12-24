@@ -1,6 +1,6 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { TEAM_TREND_CATEGORIES } from "lib/trends/teamMetricConfig";
 import styles from "../../../pages/trends/index.module.scss";
 
@@ -124,5 +124,37 @@ describe("Trends power ladder SOS pills", () => {
     // Other rating pills keep their tones.
     expect(screen.getByText("+2.10").classList.contains(styles.tierElite)).toBe(true);
     expect(screen.getByText("-1.80").classList.contains(styles.tierPoor)).toBe(true);
+  });
+});
+
+describe("Skater trends that fail to load", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("shows a plain message and a retry", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let skaterRequests = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("skater-power") && ++skaterRequests > 1) {
+          return { ok: true, status: 200, json: async () => ({ categories: {}, playerMetadata: {} }) };
+        }
+        return { ok: false, status: 500, statusText: "Internal Server Error", json: async () => ({}) };
+      })
+    );
+    render(<TrendsIndexPage />);
+    const tab = await screen.findByRole("tab", { name: /skater/i }).catch(() => screen.getByRole("button", { name: /^skaters?$/i }));
+    fireEvent.click(tab);
+
+    const message = "Skater trends didn't load. Please try again.";
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.queryByText(/Skater trend API failed/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(skaterRequests).toBe(2));
+    await waitFor(() => expect(screen.queryByText(message)).toBeNull());
   });
 });

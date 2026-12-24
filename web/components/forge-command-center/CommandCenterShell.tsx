@@ -139,10 +139,26 @@ export function CommandCenterPanel({
 export function ModuleState<T>({
   module,
   children,
+  onRetry,
+  retrying = false,
 }: {
   module: CommandCenterModuleState<T>;
   children?: ReactNode;
+  /** Shown only when part of the module failed to load. */
+  onRetry?: () => void;
+  retrying?: boolean;
 }) {
+  const retry =
+    onRetry && module.error ? (
+      <button
+        type="button"
+        className={styles.moduleRetryButton}
+        disabled={retrying}
+        onClick={onRetry}
+      >
+        {retrying ? "Retrying…" : "Try again"}
+      </button>
+    ) : null;
   if (
     module.status === "ready" ||
     module.status === "stale" ||
@@ -152,7 +168,11 @@ export function ModuleState<T>({
       <>
         {module.status !== "ready" ? (
           <p className={styles.moduleStateWarning}>
-            {module.message ?? `${module.contract.label} is ${module.status}.`}
+            {module.message ??
+              (retry
+                ? "Some of this data didn't load."
+                : `${module.contract.label} is ${module.status}.`)}{" "}
+            {retry}
           </p>
         ) : null}
         {children}
@@ -175,6 +195,7 @@ export function ModuleState<T>({
               ? `Loading ${module.contract.label.toLowerCase()}...`
               : module.contract.emptyStateRule))}
       </p>
+      {module.status === "error" ? retry : null}
     </div>
   );
 }

@@ -78,6 +78,8 @@ const ForgeCommandCenterPage: NextPage = () => {
     null,
   );
   const [dataError, setDataError] = useState<string | null>(null);
+  // Parts that already loaded come from the page's own cache, so a retry asks again only for what failed.
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [dataLoading, setDataLoading] = useState(false);
   const [routeStateHydrated, setRouteStateHydrated] = useState(false);
   const teamOptions = useMemo(
@@ -227,7 +229,7 @@ const ForgeCommandCenterPage: NextPage = () => {
     return () => {
       active = false;
     };
-  }, [resolvedDate, routeState, routeStateHydrated, router.isReady]);
+  }, [loadAttempt, resolvedDate, routeState, routeStateHydrated, router.isReady]);
 
   const resetFilters = () => {
     setDate(todayEt);
@@ -361,6 +363,8 @@ const ForgeCommandCenterPage: NextPage = () => {
               <PlayerInsightCore
                 module={commandData.modules.playerInsight}
                 playerHref={destinations.trendsPlayer}
+                onRetry={() => setLoadAttempt((attempt) => attempt + 1)}
+                retrying={dataLoading}
               />
             ) : (
               <p className={styles.panelText}>Loading player insight...</p>

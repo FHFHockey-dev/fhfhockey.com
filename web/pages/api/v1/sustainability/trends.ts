@@ -11,6 +11,7 @@ import {
   fetchSustainabilityTrendScores,
   type SustainabilityTrendScoreRow,
 } from "lib/sustainability/trendsIdentity";
+import { trendsCacheControl } from "lib/trends/sharedCache";
 
 type Direction = "hot" | "cold";
 type WindowCode = "l3" | "l5" | "l10" | "l20";
@@ -267,6 +268,10 @@ export default async function handler(
       points: 10,
     });
 
+    // The reply names its own date (snapshot_date). Without rows it is not shared.
+    if (selectedRows.length > 0) {
+      res.setHeader("Cache-Control", trendsCacheControl());
+    }
     return res.status(200).json({
       success: true,
       requested_snapshot_date: requestedSnapshot,

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.test";
@@ -86,6 +86,7 @@ function buildSupabaseMock(
         const query = {
           rangeStart: 0,
           rangeEnd: metricRows.length - 1,
+          through: "9999-12-31",
           select(columns: string) {
             selectCalls.push(columns);
             return this;
@@ -96,7 +97,8 @@ function buildSupabaseMock(
           gte() {
             return this;
           },
-          lte() {
+          lte(_column: string, date: string) {
+            this.through = date;
             return this;
           },
           in() {
@@ -119,7 +121,15 @@ function buildSupabaseMock(
             }) => unknown,
           ) {
             const result = {
-              data: metricRows.slice(this.rangeStart, this.rangeEnd + 1),
+              // The same filter and order as the real request.
+              data: metricRows
+                .filter((row) => String(row.game_date) <= this.through)
+                .sort(
+                  (a, b) =>
+                    String(b.game_date).localeCompare(String(a.game_date)) ||
+                    Number(a.player_id) - Number(b.player_id),
+                )
+                .slice(this.rangeStart, this.rangeEnd + 1),
               error: null,
             };
             if (!queryConcurrency) {
@@ -174,6 +184,10 @@ function buildSupabaseMock(
 }
 
 describe("/api/v1/trends/skater-power", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     fetchCurrentSeasonMock.mockResolvedValue({
@@ -326,6 +340,111 @@ describe("/api/v1/trends/skater-power", () => {
       ["game_date", { ascending: false }],
       ["player_id", { ascending: true }],
     ]);
+  });
+
+  it("shares a reply for a minute while the day's rows are written, longer afterwards, and never an empty one", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const row = {
+      player_id: 8471214,
+      game_date: "2026-02-06",
+      raw_value: 2.1,
+      rolling_avg_3: 2.0,
+      season_id: 20252026,
+      position_code: "D",
+    };
+    const ask = async (date: string) => {
+      const res = createMockRes();
+      await handler({ method: "GET", query: { date, window: "3", position: "defense", limit: "7" } } as any, res);
+      expect(res.statusCode).toBe(200);
+      return res;
+    };
+
+    supabaseState.current = buildSupabaseMock([row]);
+    vi.setSystemTime(new Date("2026-02-07T12:01:00Z"));
+    // Once from the database, once from memory.
+    for (const _ of [1, 2]) {
+      expect((await ask("2026-02-07")).headers["Cache-Control"]).toBe("s-maxage=60, stale-while-revalidate=0");
+    }
+    vi.setSystemTime(new Date("2026-02-07T13:01:00Z"));
+    expect((await ask("2026-02-07")).headers["Cache-Control"]).toBe("s-maxage=900, stale-while-revalidate=3600");
+
+    supabaseState.current = buildSupabaseMock([]);
+    for (const _ of [1, 2]) {
+      const empty = await ask("2026-02-06");
+      expect(empty.body.coverage.playerCount).toBe(0);
+      expect(empty.headers["Cache-Control"]).toBeUndefined();
+    }
+  });
+
+  it("pages by game date, and misses or repeats no rows", async () => {
+    // 700 skaters a night for six nights, plus one night with more rows than two pages hold.
+    const table = ["01", "02", "03", "04", "05", "06", "07"].flatMap((night) =>
+      Array.from({ length: night === "04" ? 2300 : 700 }, (_, index) => ({
+        player_id: 8_470_000 + index,
+        game_date: `2026-02-${night}`,
+        raw_value: (index * 37 + Number(night) * 11) % 101,
+      })),
+    );
+    const requests: Array<{ through: string; from: number }> = [];
+    supabaseState.current = {
+      from(name: string) {
+        const asked = { through: "9999", from: 0, to: 0 };
+        const query: any = {
+          select: () => query,
+          eq: () => query,
+          gte: () => query,
+          order: () => query,
+          lte: (_: string, date: string) => ((asked.through = date), query),
+          in: () =>
+            name === "players" ? Promise.resolve({ data: [], error: null }) : query,
+          range: (from: number, to: number) => ((asked.from = from), (asked.to = to), query),
+          then: (resolve: (value: unknown) => unknown) => {
+            requests.push({ through: asked.through, from: asked.from });
+            const rows = table
+              .filter((row) => row.game_date <= asked.through)
+              .sort((a, b) => b.game_date.localeCompare(a.game_date) || a.player_id - b.player_id);
+            return Promise.resolve(resolve({ data: rows.slice(asked.from, asked.to + 1), error: null }));
+          },
+        };
+        return query;
+      },
+    };
+    const res = createMockRes();
+    await handler(
+      { method: "GET", query: { date: "2026-02-07", position: "all", window: "1", limit: "50", seriesGames: "82" } } as any,
+      res,
+    );
+
+    expect(res.statusCode).toBe(200);
+    const rankings = res.body.categories.shotsPer60.rankings;
+    // Everyone below 700 played all seven nights; a lost or doubled page would change the count.
+    for (const entry of rankings.filter((row: any) => row.playerId < 8_470_700)) expect(entry.gp).toBe(7);
+    for (const entry of rankings.filter((row: any) => row.playerId >= 8_470_700)) expect(entry.gp).toBe(1);
+    const perCategory = requests.length / SKATER_TREND_CATEGORIES.length;
+    expect(perCategory).toBeLessThanOrEqual(10);
+    expect(requests.filter((request) => request.from > 0).every((request) => request.through === "2026-02-04")).toBe(true);
+    expect(Math.max(...requests.map((request) => request.from))).toBe(2000);
+  });
+
+  it("stops with a plain error when a page does not move forward", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const stuck = Array.from({ length: 1000 }, (_, index) => ({
+      player_id: index + 1,
+      game_date: index < 500 ? "2026-02-08" : "2026-02-06",
+      raw_value: 1,
+    }));
+    const query: any = new Proxy({}, {
+      get: (_, name) =>
+        name === "then"
+          ? (resolve: (value: unknown) => unknown) => Promise.resolve(resolve({ data: stuck, error: null }))
+          : () => query,
+    });
+    supabaseState.current = { from: () => query };
+    const res = createMockRes();
+    await handler({ method: "GET", query: { date: "2026-02-08", window: "3", position: "defense" } } as any, res);
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toEqual({ message: "Failed to compute skater trends.", error: "SKATER_TRENDS_UNAVAILABLE" });
+    expect(res.headers["Cache-Control"]).toBeUndefined();
   });
 
   it("loads independent metric categories concurrently", async () => {

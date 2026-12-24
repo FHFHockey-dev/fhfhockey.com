@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import { fetchCurrentSeason } from "utils/fetchCurrentSeason";
 import { getSeasonById } from "lib/NHL/server";
 import { getTeamAbbreviationById } from "lib/teamsInfo";
+import { trendsCacheControl } from "lib/trends/sharedCache";
 import { computeMidRankPercentiles } from "lib/trends/utils";
 import {
   DEFAULT_SKATER_LIMIT,
@@ -136,6 +137,13 @@ const responseCache = new Map<
   { expiresAt: number; payload: SkaterTrendResponse }
 >();
 const inFlight = new Map<string, Promise<SkaterTrendResponse>>();
+
+// A reply without players is not shared.
+function shareReply(res: NextApiResponse, payload: SkaterTrendResponse) {
+  if (payload.coverage.playerCount > 0) {
+    res.setHeader("Cache-Control", trendsCacheControl());
+  }
+}
 
 function logRequestCompletion(
   req: NextApiRequest,
@@ -560,14 +568,18 @@ async function fetchMetricRows(
           ? ", rolling_avg_10"
           : "";
   const selectColumns = `player_id, game_date, raw_value${rollingColumn}`;
-  for (let from = 0; ; from += PAGE_SIZE) {
+  // Pages end on a whole game date; the next one starts at the date that was cut.
+  // An offset is only needed if one date fills a page.
+  let through = asOfDate;
+  let from = 0;
+  for (;;) {
     let query = supabase
       .from("player_trend_metrics")
       .select(selectColumns)
       .eq("metric_key", category.metricKey)
       .eq("season_id", seasonId)
       .gte("game_date", seasonStart)
-      .lte("game_date", asOfDate)
+      .lte("game_date", through)
       .order("game_date", { ascending: false })
       .order("player_id", { ascending: true })
       .range(from, from + PAGE_SIZE - 1);
@@ -582,13 +594,26 @@ async function fetchMetricRows(
         `Failed to load trend data for ${category.metricKey}: ${error.message}`,
       );
     }
-    if (!data || data.length === 0) {
+    const page = (data ?? []) as unknown as PlayerTrendRow[];
+    if (page.length < PAGE_SIZE) {
+      rows.push(...page);
       break;
     }
-    rows.push(...(data as unknown as PlayerTrendRow[]));
-    if (data.length < PAGE_SIZE) {
-      break;
+    const cutDate = page[page.length - 1].game_date;
+    const wholeDates = page.filter((row) => row.game_date !== cutDate);
+    if (wholeDates.length === 0) {
+      rows.push(...page);
+      from += PAGE_SIZE;
+    } else {
+      if (cutDate >= through) {
+        throw new Error(
+          `Trend pages for ${category.metricKey} stopped moving at ${cutDate}`,
+        );
+      }
+      rows.push(...wholeDates);
+      from = 0;
     }
+    through = cutDate;
   }
   return rows;
 }
@@ -660,7 +685,7 @@ export default async function handler(
     const cached = responseCache.get(cacheKey);
     if (cached && cached.expiresAt > nowMs) {
       logRequestCompletion(req, requestStartedAt, "memory-hit");
-      res.setHeader("Cache-Control", "s-maxage=900, stale-while-revalidate=60");
+      shareReply(res, cached.payload);
       return res.status(200).json(cached.payload);
     }
 
@@ -668,7 +693,7 @@ export default async function handler(
     if (pending) {
       const payload = await pending;
       logRequestCompletion(req, requestStartedAt, "in-flight");
-      res.setHeader("Cache-Control", "s-maxage=900, stale-while-revalidate=60");
+      shareReply(res, payload);
       return res.status(200).json(payload);
     }
 
@@ -783,7 +808,7 @@ export default async function handler(
     inFlight.delete(cacheKey);
 
     logRequestCompletion(req, requestStartedAt, "miss", metricFetchMs);
-    res.setHeader("Cache-Control", "s-maxage=900, stale-while-revalidate=60");
+    shareReply(res, response);
     return res.status(200).json(response);
   } catch (error: any) {
     const limit = parseLimit(req.query.limit);

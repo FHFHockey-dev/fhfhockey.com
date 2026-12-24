@@ -799,6 +799,21 @@
   border-color: rgba(v.$danger-color, 0.3);
 }
 
+.retryButton {
+  margin-left: 0.75rem;
+  border: 1px solid v.$secondary-color;
+  border-radius: v.$radius-pill;
+  padding: 0.35rem 0.75rem;
+  background: transparent;
+  color: v.$secondary-color;
+  cursor: pointer;
+
+  &:disabled {
+    cursor: wait;
+    opacity: 0.6;
+  }
+}
+
 .chartShellLarge {
   height: 520px;
 }

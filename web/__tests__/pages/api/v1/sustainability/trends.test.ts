@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { fromMock, historyMock, identityMock, scoresMock } = vi.hoisted(() => ({
   fromMock: vi.fn(),
@@ -44,6 +44,10 @@ function createRes() {
     json(body: any) {
       this.body = body;
       return this;
+    },
+    headers: {} as Record<string, string>,
+    setHeader(name: string, value: string) {
+      this.headers[name] = value;
     },
   } as any;
 }
@@ -101,6 +105,33 @@ describe("GET /api/v1/sustainability/trends", () => {
         ],
       ]),
     );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["2026-03-14T11:06:00Z", "s-maxage=60, stale-while-revalidate=0"],
+    ["2026-03-14T18:00:00Z", "s-maxage=900, stale-while-revalidate=3600"],
+  ])("shares a reply with rows, at %s: %s", async (now, header) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(now));
+    const res = createRes();
+    await handler({ method: "GET", query: { snapshot_date: "2026-03-14" } } as any, res);
+    expect(res.body.rows).toHaveLength(1);
+    expect(res.headers["Cache-Control"]).toBe(header);
+    // The reply names the date it is from, so a shared copy can't pass as newer.
+    expect(res.body.snapshot_date).toBe("2026-03-07");
+  });
+
+  it("does not share a reply without rows", async () => {
+    scoresMock.mockResolvedValue([]);
+    const res = createRes();
+    await handler({ method: "GET", query: { snapshot_date: "2026-03-14" } } as any, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.rows).toEqual([]);
+    expect(res.headers["Cache-Control"]).toBeUndefined();
   });
 
   it("serves the canonical identity returned by the bounded trends lookup", async () => {
@@ -163,6 +194,7 @@ describe("GET /api/v1/sustainability/trends", () => {
     );
 
     expect(res.statusCode).toBe(500);
+    expect(res.headers).toEqual({});
     expect(res.body).toEqual({
       success: false,
       message: "Sustainability trends are temporarily unavailable.",

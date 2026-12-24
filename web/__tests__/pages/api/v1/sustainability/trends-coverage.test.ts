@@ -64,6 +64,7 @@ function createRes() {
       this.statusCode = code;
       return this;
     },
+    setHeader() {},
     json(body: any) {
       this.body = body;
       return this;

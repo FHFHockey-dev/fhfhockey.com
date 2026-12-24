@@ -15,6 +15,8 @@ import styles from "styles/ForgeCommandCenter.module.scss";
 type PlayerInsightCoreProps = {
   module: CommandCenterData["modules"]["playerInsight"];
   playerHref: (playerId: number | string) => string;
+  onRetry?: () => void;
+  retrying?: boolean;
 };
 
 type OwnershipTrendRow = {
@@ -86,7 +88,9 @@ function positionLabel(row: NormalizedSustainabilityRow) {
 
 export default function PlayerInsightCore({
   module,
-  playerHref
+  playerHref,
+  onRetry,
+  retrying
 }: PlayerInsightCoreProps) {
   const ownershipById = useMemo(
     () => getOwnershipMap(module.data.ownershipTrends as OwnershipResponse | null),
@@ -183,7 +187,7 @@ export default function PlayerInsightCore({
       : module;
 
   return (
-    <ModuleState module={renderedModule}>
+    <ModuleState module={renderedModule} onRetry={onRetry} retrying={retrying}>
       <div className={styles.playerInsightCore}>
         <div className={styles.topAddsHeaderRow}>
           <StatusChip tone="good">Own {MIN_OWNERSHIP}-{MAX_OWNERSHIP}%</StatusChip>

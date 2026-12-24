@@ -1527,6 +1527,7 @@ export default function TrendsIndexPage() {
   const [skaterTrendsError, setSkaterTrendsError] = useState<string | null>(
     null
   );
+  const [skaterLoadAttempt, setSkaterLoadAttempt] = useState(0);
   // Dashboard tabs state
   const [activeTopTab, setActiveTopTab] = useState<"teams" | "skaters">(
     "teams"
@@ -1928,9 +1929,7 @@ export default function TrendsIndexPage() {
         if (err.name === "AbortError") return;
         console.error("Failed to load skater trends", err);
         if (mounted) {
-          setSkaterTrendsError(
-            err?.message ?? "Unexpected error fetching skater trends."
-          );
+          setSkaterTrendsError("Skater trends didn't load. Please try again.");
         }
       } finally {
         if (mounted) {
@@ -1944,7 +1943,7 @@ export default function TrendsIndexPage() {
       mounted = false;
       controller.abort();
     };
-  }, [skaterPositionGroup, skaterLimit, rollingWindow]);
+  }, [skaterPositionGroup, skaterLimit, rollingWindow, skaterLoadAttempt]);
 
   return (
     <div className={styles.page}>
@@ -2573,7 +2572,19 @@ export default function TrendsIndexPage() {
               aria-label="Skater chart"
             >
               {skaterTrendsError && (
-                <div className={styles.teamError}>{skaterTrendsError}</div>
+                <div className={styles.teamError} role="alert">
+                  <span>{skaterTrendsError}</span>
+                  <button
+                    type="button"
+                    className={styles.retryButton}
+                    disabled={skaterTrendsLoading}
+                    onClick={() =>
+                      setSkaterLoadAttempt((attempt) => attempt + 1)
+                    }
+                  >
+                    {skaterTrendsLoading ? "Retrying…" : "Try again"}
+                  </button>
+                </div>
               )}
               {skaterTrendsLoading ? (
                 <div className={styles.teamLoading}>Loading skater trends…</div>

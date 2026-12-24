@@ -24,8 +24,13 @@ export type SustainabilityTrendHistoryPoint = {
   s_100: number;
 };
 
-const SCORE_PAGE_SIZE = 500;
+// Supabase returns at most 1,000 rows a request. One window's scores for one date
+// fit in that, so they are sorted once instead of once per page.
+const SCORE_PAGE_SIZE = 1000;
 const IDENTITY_CHUNK_SIZE = 200;
+const HISTORY_DAYS = 90;
+// Scores are written daily. A few spare days cover missed ones.
+const HISTORY_SPARE_DAYS = 4;
 
 function uniquePlayerIds(rows: SustainabilityTrendScoreRow[]): number[] {
   return Array.from(
@@ -147,6 +152,43 @@ export async function fetchSustainabilityTrendIdentity(
   );
 }
 
+function daysBefore(date: string, days: number): string {
+  const value = new Date(`${date}T00:00:00.000Z`);
+  value.setUTCDate(value.getUTCDate() - days);
+  return value.toISOString().slice(0, 10);
+}
+
+type HistoryRow = { player_id: number; snapshot_date: string; s_100: number };
+
+/** Each request covers so few players that its rows fit in one page. */
+async function fetchHistoryRows(
+  client: SupabaseClient<Database>,
+  args: { playerIds: number[]; windowCode: string; from: string; endDate: string },
+): Promise<HistoryRow[]> {
+  const rows: HistoryRow[] = [];
+  const days =
+    (Date.parse(args.endDate) - Date.parse(args.from)) / 86_400_000 + 1;
+  const playersPerRequest = Math.max(
+    1,
+    Math.min(IDENTITY_CHUNK_SIZE, Math.floor((SCORE_PAGE_SIZE - 1) / days)),
+  );
+  for (const playerIdChunk of chunks(args.playerIds, playersPerRequest)) {
+    const { data, error } = await client
+      .from("sustainability_scores")
+      .select("player_id, snapshot_date, s_100")
+      .in("player_id", playerIdChunk)
+      .eq("window_code", args.windowCode)
+      .gte("snapshot_date", args.from)
+      .lte("snapshot_date", args.endDate)
+      .order("player_id", { ascending: true })
+      .order("snapshot_date", { ascending: true })
+      .range(0, SCORE_PAGE_SIZE - 1);
+    if (error) throw error;
+    rows.push(...((data ?? []) as HistoryRow[]));
+  }
+  return rows;
+}
+
 export async function fetchSustainabilityTrendHistory(
   client: SupabaseClient<Database>,
   args: {
@@ -157,33 +199,23 @@ export async function fetchSustainabilityTrendHistory(
   },
 ): Promise<Map<number, SustainabilityTrendHistoryPoint[]>> {
   const points = Math.max(2, Math.min(30, args.points ?? 10));
-  const start = new Date(`${args.endDate}T00:00:00.000Z`);
-  start.setUTCDate(start.getUTCDate() - 90);
-  const startDate = start.toISOString().slice(0, 10);
-  const rows: Array<{
-    player_id: number;
-    snapshot_date: string;
-    s_100: number;
-  }> = [];
+  const startDate = daysBefore(args.endDate, HISTORY_DAYS);
+  const recentStart = daysBefore(args.endDate, points + HISTORY_SPARE_DAYS - 1);
 
-  for (const playerIdChunk of chunks(args.playerIds, IDENTITY_CHUNK_SIZE)) {
-    for (let offset = 0; ; offset += SCORE_PAGE_SIZE) {
-      const { data, error } = await client
-        .from("sustainability_scores")
-        .select("player_id, snapshot_date, s_100")
-        .in("player_id", playerIdChunk)
-        .eq("window_code", args.windowCode)
-        .gte("snapshot_date", startDate)
-        .lte("snapshot_date", args.endDate)
-        .order("player_id", { ascending: true })
-        .order("snapshot_date", { ascending: true })
-        .range(offset, offset + SCORE_PAGE_SIZE - 1);
-      if (error) throw error;
-      const page = data ?? [];
-      rows.push(...page);
-      if (page.length < SCORE_PAGE_SIZE) break;
-    }
+  // Only the last few points are shown, so read the recent days first and go
+  // back over the full 90 days only for players who don't have enough there.
+  const recent = await fetchHistoryRows(client, { ...args, from: recentStart });
+  const found = new Map<number, number>();
+  for (const row of recent) {
+    found.set(row.player_id, (found.get(row.player_id) ?? 0) + 1);
   }
+  const older = await fetchHistoryRows(client, {
+    playerIds: args.playerIds.filter((id) => (found.get(id) ?? 0) < points),
+    windowCode: args.windowCode,
+    endDate: daysBefore(recentStart, 1),
+    from: startDate,
+  });
+  const rows = [...older, ...recent];
 
   const byPlayer = new Map<number, SustainabilityTrendHistoryPoint[]>();
   for (const row of rows) {

@@ -412,6 +412,25 @@ describe("Forge command center page", () => {
     );
   });
 
+  it("offers a retry when player insight fails, in plain words, and loads again", async () => {
+    const failed = buildCommandData() as unknown as CommandCenterData;
+    failed.modules.playerInsight = {
+      ...failed.modules.playerInsight,
+      status: "partial",
+      error: "Request failed (500) for skater power",
+    };
+    loadCommandCenterDataMock.mockResolvedValueOnce(failed).mockResolvedValueOnce(buildCommandData());
+
+    render(<ForgeCommandCenterPage />);
+
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByText(/Some of this data didn't load\./)).toBeTruthy();
+    expect(screen.queryByText(/500/)).toBeNull();
+    fireEvent.click(retry);
+    await waitFor(() => expect(loadCommandCenterDataMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Try again|Retrying/ })).toBeNull());
+  });
+
   it("preserves upstream error states when row-driven modules have no rows", async () => {
     const data = buildCommandData() as unknown as CommandCenterData;
     data.modules.topAdds = {

@@ -102,8 +102,8 @@ describe("sustainability trend identity", () => {
 
   it("pages score rows until Supabase returns a short page", async () => {
     const pages = [
-      Array.from({ length: 500 }, (_, index) => score(index + 1)),
-      [score(501)],
+      Array.from({ length: 1000 }, (_, index) => score(index + 1)),
+      [score(1001)],
     ];
     const ranges: Array<[number, number]> = [];
     const client = {
@@ -132,11 +132,81 @@ describe("sustainability trend identity", () => {
       windowCode: "l10",
     });
 
-    expect(rows).toHaveLength(501);
+    expect(rows).toHaveLength(1001);
     expect(ranges).toEqual([
-      [0, 499],
-      [500, 999],
+      [0, 999],
+      [1000, 1999],
     ]);
+  });
+
+  describe("score history", () => {
+    type Row = { player_id: number; snapshot_date: string; s_100: number };
+    const day = (back: number) =>
+      new Date(Date.UTC(2026, 11, 23) - back * 86_400_000).toISOString().slice(0, 10);
+
+    /** Applies the filters, order and 1,000-row cap a real request would get. */
+    function historyClient(table: Row[]) {
+      const requests: Array<{ ids: number[]; from: string; to: string; rows: number }> = [];
+      const client = {
+        from() {
+          const asked = { ids: [] as number[], from: "", to: "" };
+          const builder: any = {
+            select: () => builder,
+            eq: () => builder,
+            order: () => builder,
+            in: (_: string, ids: number[]) => ((asked.ids = ids), builder),
+            gte: (_: string, date: string) => ((asked.from = date), builder),
+            lte: (_: string, date: string) => ((asked.to = date), builder),
+            range: (from: number, to: number) => {
+              const all = table
+                .filter((row) => asked.ids.includes(row.player_id) && row.snapshot_date >= asked.from && row.snapshot_date <= asked.to)
+                .sort((a, b) => a.player_id - b.player_id || a.snapshot_date.localeCompare(b.snapshot_date));
+              const data = all.slice(from, Math.min(to + 1, from + 1000));
+              requests.push({ ...asked, rows: data.length });
+              expect(all.length).toBeLessThan(1000);
+              return Promise.resolve({ data, error: null });
+            },
+          };
+          return builder;
+        },
+      };
+      return { client: client as any, requests };
+    }
+    const lastPoints = (table: Row[], id: number, points: number) => {
+      const rows = table
+        .filter((row) => row.player_id === id && row.snapshot_date >= day(90) && row.snapshot_date <= day(0))
+        .sort((a, b) => a.snapshot_date.localeCompare(b.snapshot_date))
+        .slice(-points)
+        .map(({ snapshot_date, s_100 }) => ({ snapshot_date, s_100 }));
+      return rows.length ? rows : undefined;
+    };
+
+    it("reads only recent days when every player has enough points there", async () => {
+      const ids = Array.from({ length: 200 }, (_, index) => index + 1);
+      const table = ids.flatMap((player_id) => Array.from({ length: 95 }, (_, back) => ({ player_id, snapshot_date: day(back), s_100: (player_id * 7 + back) % 100 })));
+      const { client, requests } = historyClient(table);
+      const history = await fetchSustainabilityTrendHistory(client, { playerIds: ids, windowCode: "l10", endDate: day(0), points: 10 });
+      for (const id of ids) expect(history.get(id)).toEqual(lastPoints(table, id, 10));
+      expect(requests.every((request) => request.from === day(13))).toBe(true);
+      expect(requests).toHaveLength(3);
+    });
+
+    it("goes back 90 days only for players with too few recent points, and never further", async () => {
+      const table: Row[] = [];
+      const add = (player_id: number, backs: number[]) => backs.forEach((back) => table.push({ player_id, snapshot_date: day(back), s_100: back }));
+      add(1, Array.from({ length: 60 }, (_, back) => back));
+      add(2, [0, 1, 2]);
+      add(3, [0, 5, 13, 14, 40, 41, 42, 43, 60, 70, 80, 90, 91, 92]);
+      add(4, [30, 31]);
+      add(5, [91, 100]);
+      const { client, requests } = historyClient(table);
+      const history = await fetchSustainabilityTrendHistory(client, { playerIds: [1, 2, 3, 4, 5], windowCode: "l10", endDate: day(0), points: 10 });
+      for (const id of [1, 2, 3, 4, 5]) expect(history.get(id)).toEqual(lastPoints(table, id, 10));
+      expect(requests.map(({ ids, from, to }) => ({ ids, from, to }))).toEqual([
+        { ids: [1, 2, 3, 4, 5], from: day(13), to: day(0) },
+        { ids: [2, 3, 4, 5], from: day(90), to: day(14) },
+      ]);
+    });
   });
 
   it("returns a bounded recent score history for each requested player", async () => {
@@ -177,6 +247,6 @@ describe("sustainability trend identity", () => {
       { snapshot_date: "2026-03-20", s_100: 50 },
       { snapshot_date: "2026-03-21", s_100: 60 },
     ]);
-    expect(ranges).toEqual([[0, 499]]);
+    expect(ranges).toEqual([[0, 999]]);
   });
 });
