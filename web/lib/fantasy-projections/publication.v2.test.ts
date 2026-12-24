@@ -53,7 +53,7 @@ function mockDb(tables: Record<string, any[]>, single: Record<string, unknown>) 
   const client = {
     from(table: string) {
       const query: any = {};
-      for (const method of ["select", "eq", "in", "order", "range", "limit"]) {
+      for (const method of ["select", "eq", "neq", "in", "order", "range", "limit"]) {
         query[method] = () => query;
       }
       query.maybeSingle = async () => ({ data: single[table] ?? null, error: null });

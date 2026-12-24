@@ -184,6 +184,8 @@ const GOALIE_COLUMNS = [
 ];
 
 type PlayerMode = "all" | "skater" | "goalie";
+/** The projection routes serve skaters. */
+const SHOW_GOALIES: boolean = false;
 // Unknown projection values are null (or absent), never 0 (W3-5 F6/PR3).
 type FantasyProjectionPlayer = FantasyProjectionNullablePlayer;
 type FantasyProjectionPlayerDetailResponse = {
@@ -201,6 +203,11 @@ type FantasyProjectionPlayerDetailResponse = {
 };
 type ProductView = "players" | "teams";
 type ColumnPreset = "standard" | "fantasy" | "deployment" | "advanced" | "custom";
+
+function isGoalieOnlyTarget(target: string): boolean {
+  return (GOALIE_SCORING_TARGETS as readonly string[]).includes(target) &&
+    !(SKATER_SCORING_TARGETS as readonly string[]).includes(target);
+}
 
 function numberValue(value: unknown): number {
   const parsed = Number(value);
@@ -333,7 +340,9 @@ function ScoringEditor({
 }) {
   const pointTargets = [
     { label: "Skater points", key: "skaterPoints" as const, targets: SKATER_SCORING_TARGETS },
-    { label: "Goalie points", key: "goaliePoints" as const, targets: GOALIE_SCORING_TARGETS },
+    ...(SHOW_GOALIES
+      ? [{ label: "Goalie points", key: "goaliePoints" as const, targets: GOALIE_SCORING_TARGETS }]
+      : []),
   ];
   const categoryTargets = Array.from(
     new Set([
@@ -341,7 +350,7 @@ function ScoringEditor({
       ...SKATER_SCORING_TARGETS,
       ...GOALIE_SCORING_TARGETS,
     ]),
-  );
+  ).filter((target) => SHOW_GOALIES || !isGoalieOnlyTarget(target));
   const doubleCounting =
     settings.leagueType === "points" &&
     ((numberValue(settings.skaterPoints.ASSISTS) !== 0 &&
@@ -350,8 +359,9 @@ function ScoringEditor({
       (numberValue(settings.skaterPoints.POINTS) !== 0 &&
         (numberValue(settings.skaterPoints.GOALS) !== 0 ||
           numberValue(settings.skaterPoints.ASSISTS) !== 0)) ||
-      numberValue(settings.goaliePoints.SAVE_PERCENTAGE) !== 0 ||
-      numberValue(settings.goaliePoints.GOALS_AGAINST_AVERAGE) !== 0);
+      (SHOW_GOALIES &&
+        (numberValue(settings.goaliePoints.SAVE_PERCENTAGE) !== 0 ||
+          numberValue(settings.goaliePoints.GOALS_AGAINST_AVERAGE) !== 0)));
   const updateMap = (
     key: "skaterPoints" | "goaliePoints" | "categoryWeights",
     target: string,
@@ -807,7 +817,7 @@ function TeamProjectionTable({
     "powerPlay",
     "penaltyKill",
     "pace",
-  ];
+  ].filter((key) => SHOW_GOALIES || (key !== "overall" && key !== "goaltending"));
   const advancedMetrics = [
     ["TEAM_EXPECTED_GOALS_FOR", "xGF"],
     ["TEAM_EXPECTED_GOALS_AGAINST", "xGA"],
@@ -881,7 +891,9 @@ function TeamProjectionTable({
                   {(team.deployment.defensePairs as unknown[] | undefined)?.map((group, index) => (
                     <div key={`D${index + 1}`}><dt>Defense {index * 2 + 1}–{index * 2 + 2}</dt><dd>{names(group)}</dd></div>
                   ))}
-                  <div><dt>Goalie order</dt><dd>{names(team.deployment.goalieOrder)}</dd></div>
+                  {SHOW_GOALIES ? (
+                    <div><dt>Goalie order</dt><dd>{names(team.deployment.goalieOrder)}</dd></div>
+                  ) : null}
                 </dl>
                 <p>Power-play and penalty-kill units are withheld until strength-specific ice time is modelled.</p>
               </>
@@ -898,7 +910,7 @@ export default function FantasyProjectionsPage() {
   const { user } = useAuth();
   const [view, setView] = useState<FantasyProjectionView>("current");
   const [productView, setProductView] = useState<ProductView>("players");
-  const [mode, setMode] = useState<PlayerMode>("all");
+  const [mode, setMode] = useState<PlayerMode>(SHOW_GOALIES ? "all" : "skater");
   const [players, setPlayers] = useState<FantasyProjectionPlayer[]>([]);
   const [teams, setTeams] = useState<FantasyProjectionTeam[]>([]);
   const [releaseLabel, setReleaseLabel] = useState(FANTASY_PROJECTION_BETA_LABEL);
@@ -1192,7 +1204,7 @@ export default function FantasyProjectionsPage() {
   const availableColumns = useMemo(
     () => Array.from(new Set([
       ...SKATER_SCORING_TARGETS,
-      ...GOALIE_SCORING_TARGETS,
+      ...(SHOW_GOALIES ? GOALIE_SCORING_TARGETS : []),
       ...players.flatMap((player) => Object.keys(player.publishedValues)),
     ])).sort((left, right) => columnLabel(left).localeCompare(columnLabel(right))),
     [players],
@@ -1435,7 +1447,7 @@ export default function FantasyProjectionsPage() {
   }
 
   const sortTargets = Array.from(
-    new Set([...SKATER_SCORING_TARGETS, ...GOALIE_SCORING_TARGETS]),
+    new Set([...SKATER_SCORING_TARGETS, ...(SHOW_GOALIES ? GOALIE_SCORING_TARGETS : [])]),
   );
   return (
     <>
@@ -1449,7 +1461,7 @@ export default function FantasyProjectionsPage() {
       <main className={styles.page}>
         <header className={styles.hero}>
           <div>
-            <p className={styles.eyebrow}>Full-season player forecasts</p>
+            <p className={styles.eyebrow}>Full-season skater forecasts</p>
             <h1>2026–27 Fantasy Projections</h1>
             <p>Independent game projections, deployment, confidence, and customizable scoring.</p>
           </div>
@@ -1496,14 +1508,16 @@ export default function FantasyProjectionsPage() {
           </label>
           {productView === "players" ? (
             <>
-              <label>
-                Population
-                <select value={mode} onChange={(event) => setMode(event.target.value as PlayerMode)}>
-                  <option value="all">All</option>
-                  <option value="skater">Skaters</option>
-                  <option value="goalie">Goalies</option>
-                </select>
-              </label>
+              {SHOW_GOALIES ? (
+                <label>
+                  Population
+                  <select value={mode} onChange={(event) => setMode(event.target.value as PlayerMode)}>
+                    <option value="all">All</option>
+                    <option value="skater">Skaters</option>
+                    <option value="goalie">Goalies</option>
+                  </select>
+                </label>
+              ) : null}
               <label>
                 Team
                 <select value={teamFilter} onChange={(event) => setTeamFilter(event.target.value)}>

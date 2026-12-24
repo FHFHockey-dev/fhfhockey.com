@@ -168,7 +168,7 @@ describe("Fantasy Projections scoring modes", () => {
     });
   });
 
-  it("uses role-specific point maps and switches to the category-score presentation", async () => {
+  it("scores skaters with their own point map and switches to the category-score presentation", async () => {
     window.localStorage.setItem(
       FANTASY_PROJECTION_SCORING_V2_KEY,
       JSON.stringify({
@@ -205,10 +205,9 @@ describe("Fantasy Projections scoring modes", () => {
     await screen.findByText("Skater One");
     await waitFor(() => {
       const skaterRow = screen.getByRole("row", { name: /Skater One/ });
-      const goalieRow = screen.getByRole("row", { name: /Goalie One/ });
       expect(skaterRow.querySelectorAll("td")[2]?.textContent).toBe("4.0");
-      expect(goalieRow.querySelectorAll("td")[2]?.textContent).toBe("30.0");
     });
+    expect(screen.queryByText("Goalie One")).toBeNull();
     expect(
       screen.getByRole("button", { name: "Fantasy total" }),
     ).toBeTruthy();
@@ -219,10 +218,12 @@ describe("Fantasy Projections scoring modes", () => {
     expect(screen.getByRole("button", { name: "Category score" })).toBeTruthy();
     expect(
       screen.getAllByTitle("FHFH projected category-value composite").length,
-    ).toBe(2);
+    ).toBe(1);
+    expect(screen.queryByText(/Goalie points|Population/)).toBeNull();
+    expect(screen.queryByLabelText("W")).toBeNull();
   });
 
-  it("shows role-appropriate advanced columns in the combined player view", async () => {
+  it("shows the advanced skater columns", async () => {
     const advancedRelease = { ...release, metricSetVersion: "advanced-v5" };
     const players = [
       player("player-1", "Advanced Skater", "forward", {
@@ -261,12 +262,9 @@ describe("Fantasy Projections scoring modes", () => {
       target: { value: "advanced" },
     });
 
-    expect(screen.getByRole("button", { name: "ixG / xGA" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "ixA / GSAx" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "iCF / HD SA" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "xGF% / HD SV%" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /GSAx|HD SA|HD SV|^xGA$/ })).toBeNull();
     expect(screen.getByRole("row", { name: /Advanced Skater/ }).textContent).toContain("560");
-    expect(screen.getByRole("row", { name: /Advanced Goalie/ }).textContent).toContain("453");
+    expect(screen.queryByText("Advanced Goalie")).toBeNull();
   });
 
   it("shows deployment, adjustment, history, fallback, and provenance details on demand", async () => {
@@ -417,6 +415,8 @@ describe("Fantasy Projections scoring modes", () => {
     expect(await screen.findByText("Advanced season forecast")).toBeTruthy();
     expect(screen.getByText("CF").nextElementSibling?.textContent).toBe("5701");
     expect(screen.getByText("FF").nextElementSibling?.textContent).toBe("4141");
+    expect(screen.queryByText("goaltending")).toBeNull();
+    expect(screen.queryByText("overall")).toBeNull();
   });
   it.each(["summary-v2", "full"] as const)("renders an unknown fantasy total as unknown and sorts it last in both directions (%s payload; W3-5 F6, L13)", async (format) => {
     window.localStorage.setItem(
@@ -575,6 +575,7 @@ describe("Fantasy Projections scoring modes", () => {
     expect(screen.getByText("Forwards 1–3").nextElementSibling?.textContent).toBe(
       "Skater 1 · Skater 2 · Skater 3",
     );
+    expect(screen.queryByText("Goalie order")).toBeNull();
     expect(screen.queryByText("Line 1")).toBeNull();
     expect(screen.queryByText("PP1")).toBeNull();
     expect(screen.queryByText("PK1")).toBeNull();

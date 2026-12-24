@@ -17,6 +17,18 @@ import {
 } from "./contracts";
 import { PROJECTIONS_NOT_PUBLISHED_MESSAGE } from "./publicMessages";
 
+/** The populations the public routes serve. Applied in the queries, so no route returns another one. */
+const SERVED_POPULATIONS: FantasyProjectionPopulation[] = ["forward", "defense"];
+
+/** Team fields built from populations the routes don't serve. */
+const UNSERVED_TEAM_KEYS = new Set(["goaltending", "overall", "goalieOrder", "goalies"]);
+
+function servedTeamFields(value: unknown): Record<string, any> {
+  return Object.fromEntries(
+    Object.entries(record(value)).filter(([key]) => !UNSERVED_TEAM_KEYS.has(key)),
+  );
+}
+
 export class FantasyProjectionReleaseNotFoundError extends Error {
   constructor() {
     super(PROJECTIONS_NOT_PUBLISHED_MESSAGE);
@@ -186,17 +198,17 @@ export async function loadFantasyProjectionPlayers(args: {
     "fhfh_player_id,team_id,player_name,position,population,pool_status,roster_status,roster_confidence,source_fresh_at,rookie_profile,ratings,deployment,published_values,adjusted,fallback_flags";
   const fullColumns =
     "id,release_id,fhfh_player_id,team_id,player_name,position,population,pool_status,roster_status,roster_confidence,source_fresh_at,rookie_profile,expected_games,expected_starts,expected_toi,ratings,deployment,base_values,published_values,p10,p50,p90,adjustment_delta,adjusted,provenance,fallback_flags";
+  const populations = args.population === "goalie" ? [] : SERVED_POPULATIONS;
   const rows: any[] = [];
-  for (let start = 0; ; start += 1000) {
-    let query = client
+  for (let start = 0; populations.length > 0; start += 1000) {
+    const { data, error } = await client
       .from("player_forecast_season_release_players")
       .select(format === "summary" ? summaryColumns : fullColumns)
       .eq("release_id", release.id)
+      .in("population", populations)
+      .neq("position", "G")
       .order("player_name", { ascending: true })
       .range(start, start + 999);
-    if (args.population === "goalie") query = query.eq("population", "goalie");
-    if (args.population === "skater") query = query.in("population", ["forward", "defense"]);
-    const { data, error } = await query;
     if (error) throw error;
     rows.push(...(data ?? []));
     if ((data ?? []).length < 1000) break;
@@ -414,6 +426,8 @@ export async function loadFantasyProjectionPlayerDetail(args: {
     )
     .eq("release_id", release.id)
     .eq("fhfh_player_id", args.fhfhPlayerId)
+    .in("population", SERVED_POPULATIONS)
+    .neq("position", "G")
     .maybeSingle();
   if (error) throw error;
   if (!row) throw new FantasyProjectionReleaseNotFoundError();
@@ -432,6 +446,8 @@ export async function loadFantasyProjectionPlayerDetail(args: {
         .from("player_forecast_season_release_players")
         .select("release_id,team_id,published_values")
         .eq("fhfh_player_id", args.fhfhPlayerId)
+        .in("population", SERVED_POPULATIONS)
+        .neq("position", "G")
         .in("release_id", releaseIds)
     : { data: [], error: null };
   if (historyError) throw historyError;
@@ -514,10 +530,10 @@ export async function loadFantasyProjectionTeams(args: {
       teamId: Number(row.team_id),
       teamName: String(row.team_name),
       abbreviation: String(row.abbreviation),
-      modelRatings: record(row.base_ratings),
-      publishedRatings: record(row.published_ratings),
-      deployment: publicProvenance(row.deployment),
-      rosterCounts: numberRecord(row.roster_counts),
+      modelRatings: servedTeamFields(row.base_ratings),
+      publishedRatings: servedTeamFields(row.published_ratings),
+      deployment: publicProvenance(servedTeamFields(row.deployment)),
+      rosterCounts: numberRecord(servedTeamFields(row.roster_counts)),
       modelValues: numberRecord(row.base_values),
       publishedValues: numberRecord(row.published_values),
       p10: numberRecord(row.p10),
