@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { gameFixture, fullRosterFixture } from "../components/ShiftChart/testFixtures";
+import { siteFontsReady, serveSiteFonts } from "./fixtures/site-fonts";
 
 async function fixtures(
   page: Page,
@@ -179,8 +180,10 @@ test("responsive layouts contain chart scrolling and support keyboard seeking wi
 
 
 test("full rosters and overtime fit every desktop viewport without clipping", async ({ page }) => {
+  await serveSiteFonts(page);
   const requests = await fixtures(page, { full: true, overtime: true });
   await openGame(page);
+  await siteFontsReady(page);
   for (const [width, height] of [[1920, 1080], [1728, 900], [1708, 864], [1440, 900]]) {
     await page.setViewportSize({ width, height });
     await expect(page.locator("tr[data-player-id]")).toHaveCount(40);
