@@ -6,7 +6,14 @@ import ForgeForecastsPage from "pages/forge/forecasts";
 import { buildGameExpectations, type GameExpectationScope } from "lib/player-forecasts/gameExpectations";
 import { buildGameExpectationView } from "lib/player-forecasts/gameExpectationView";
 import type { PlanningData } from "lib/rosterScheduleOptimizer/planningTypes";
+import { parseGameExpectationScope } from "lib/player-forecasts/gameExpectationReader";
 vi.mock("next/head", () => ({ default: () => null }));
+// The page's own rule, with the visitor's time zone set by a test. Undefined is this machine's.
+const visitor = vi.hoisted(() => ({ zone: undefined as string | undefined }));
+vi.mock("lib/viewerDay", async (load) => {
+  const actual = await load<typeof import("lib/viewerDay")>();
+  return { ...actual, viewerDay: () => actual.viewerDay(new Date(Date.now()), visitor.zone) };
+});
 const now = new Date("2026-10-15T12:00:00Z");
 const scope: GameExpectationScope = { seasonId: 20262027, startDate: "2026-10-15", endDate: "2026-10-18", timeZone: "UTC", mode: "next_n", games: 1 };
 function payload() {
@@ -23,7 +30,7 @@ function payload() {
   return buildGameExpectations(fixture, scope, now);
 }
 beforeEach(() => { vi.restoreAllMocks(); vi.spyOn(Date, "now").mockReturnValue(now.getTime()); });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); visitor.zone = undefined; });
 describe("FORGE forecast page synthetic API readback", () => {
   it("shows a conditional-only head immediately without multiplying it into next-N totals", async () => {
     const data = payload(), player = data.players[0];
@@ -169,6 +176,42 @@ describe("FORGE forecast page synthetic API readback", () => {
     expect(recovered.mock.calls.length + errors.mock.calls.length).toBe(0);
     act(() => root.unmount());
     box.remove();
+  });
+  describe("against the route's own check", () => {
+    /** What the page sends when the button is pressed, and what the route says to it at that moment. */
+    const press = (at: Date, picked?: string, window = "next_n") => {
+      vi.mocked(Date.now).mockReturnValue(at.getTime());
+      const fetchMock = vi.fn((_url: string) => new Promise(() => {}));
+      vi.stubGlobal("fetch", fetchMock);
+      render(<ForgeForecastsPage />);
+      fireEvent.change(screen.getByLabelText("Window"), { target: { value: window } });
+      const from = screen.getByLabelText<HTMLInputElement>("From (UTC)");
+      if (picked) fireEvent.change(from, { target: { value: picked } });
+      const shown = from.value;
+      fireEvent.click(screen.getByRole("button", { name: "Load released forecasts" }));
+      const query = Object.fromEntries(new URL(fetchMock.mock.calls[0]![0], "http://localhost").searchParams);
+      cleanup();
+      let answer = "accepted";
+      try { parseGameExpectationScope(query, at); } catch (error) { answer = (error as Error).message; }
+      return { shown, startDate: query.startDate, endDate: query.endDate, timeZone: query.timeZone, answer };
+    };
+    it.each(["America/New_York", "Europe/Berlin", "Asia/Tokyo", "Australia/Sydney", "Pacific/Auckland"])("the opening day is accepted at every hour in %s", (zone) => {
+      visitor.zone = zone;
+      const refused = Array.from({ length: 24 }, (_, hour) => press(new Date(Date.UTC(2026, 11, 26, hour, 30)))).filter(({ answer }) => answer !== "accepted");
+      expect(refused).toEqual([]);
+    });
+    // 5:30 a.m. on December 27 in Tokyo, still December 26 in UTC.
+    const tokyoMorning = new Date("2026-12-26T20:30:00Z");
+    it("reads from the UTC date only while the visitor's day is ahead of it, and still shows the visitor's day", () => {
+      visitor.zone = "Asia/Tokyo";
+      expect(press(tokyoMorning)).toEqual({ shown: "2026-12-27", startDate: "2026-12-26", endDate: "2027-02-23", timeZone: "UTC", answer: "accepted" });
+      expect(press(new Date("2026-12-27T03:30:00Z"))).toMatchObject({ shown: "2026-12-27", startDate: "2026-12-27", answer: "accepted" });
+    });
+    it("never changes a later day the visitor picks, or selected dates", () => {
+      visitor.zone = "Asia/Tokyo";
+      expect(press(tokyoMorning, "2026-12-30")).toMatchObject({ startDate: "2026-12-30", answer: expect.stringContaining("use calendar mode") });
+      expect(press(tokyoMorning, undefined, "calendar")).toMatchObject({ startDate: "2026-12-27", endDate: "2027-01-02", answer: "accepted" });
+    });
   });
   it("offers a 20-team-game horizon", () => {
     render(<ForgeForecastsPage />);

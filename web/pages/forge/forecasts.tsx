@@ -55,9 +55,13 @@ export default function ForgeForecastsPage() {
     event.preventDefault(); controller.current?.abort();
     const pending = new AbortController(); controller.current = pending;
     setLoading(true); setError(null); setData(null); setExpandedPlayers(new Set());
-    const year = Number(startDate.slice(0, 4)) - (Number(startDate.slice(5, 7)) < 7 ? 1 : 0);
-    const query = new URLSearchParams({ seasonId: `${year}${year + 1}`, startDate,
-      endDate: mode === "next_n" ? addDays(startDate, 59) : endDate, mode, games, timeZone: "UTC" });
+    // "Next games" must include today in UTC. East of it the visitor's own day can already be ahead, so read from the UTC
+    // date then: games that have started are left out anyway. A day the visitor picked is sent as it is.
+    const utcDay = new Date(Date.now()).toISOString().slice(0, 10);
+    const from = mode === "next_n" && startDate === viewerDay() && startDate > utcDay ? utcDay : startDate;
+    const year = Number(from.slice(0, 4)) - (Number(from.slice(5, 7)) < 7 ? 1 : 0);
+    const query = new URLSearchParams({ seasonId: `${year}${year + 1}`, startDate: from,
+      endDate: mode === "next_n" ? addDays(from, 59) : endDate, mode, games, timeZone: "UTC" });
     try {
       const response = await fetch(`/api/v1/forge/forecasts?${query}`, { signal: pending.signal, cache: "no-store" });
       const payload = await response.json();
