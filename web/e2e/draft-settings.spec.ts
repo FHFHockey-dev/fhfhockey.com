@@ -872,3 +872,37 @@ test("CSV-backed pick, undo, and utility move survive reload", async ({ page }) 
   expect((await session(page)).positionOverrides?.["2101"]).toBeUndefined();
   expect(errors).toEqual([]);
 });
+
+test("a pasted keeper without a pick is locked after the first ordinary pick, however its cost is written", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await activateDraftWorkflow(page);
+  await settingsDomain(page, "League & Draft");
+  await settings(page).getByRole("group", { name: "Keeper League:" }).getByRole("button", { name: "Yes", exact: true }).click();
+  const savedKeepers = async () => ((await session(page)).keepers ?? []).map((keeper: { playerId: string; cost: string }) => [keeper.playerId, keeper.cost]);
+  const paste = async (rows: string) => {
+    await settings(page).getByLabel(/^Bulk keepers/).fill(rows);
+    await settings(page).getByRole("button", { name: "Import Keepers", exact: true }).click();
+  };
+
+  await paste("[]");
+  await expect(settings(page).getByRole("alert")).toHaveText("Paste at least one keeper row.");
+  await paste("playerId,teamId,cost\n1002,Team 2,NONE");
+  await expect(settings(page).getByText("1 keeper imported.", { exact: true })).toBeVisible();
+  await expect.poll(savedKeepers).toEqual([["1002", "none"]]);
+  await done(page);
+
+  await page.locator('#mobile-draft-panel-players tr[data-player-id="1001"]').getByRole("button", { name: "Draft", exact: true }).click();
+  await expect.poll(async () => (await session(page)).draftedPlayers?.map((pick: { playerId: string }) => pick.playerId)).toContain("1001");
+  await recoveryOpen(page);
+  await settingsDomain(page, "League & Draft");
+  for (const rows of ["playerId,teamId,cost\n1003,Team 3,NONE", '[{"playerId":"1003","teamId":"Team 3","cost":" NoNe "}]']) {
+    await paste("[]"); // Clears the previous answer, so each one below is new.
+    await expect(settings(page).getByRole("alert")).toHaveText("Paste at least one keeper row.");
+    await paste(rows);
+    await expect(settings(page).getByRole("alert")).toHaveText("Keepers without assigned picks are locked after the first ordinary pick.");
+  }
+  expect(await savedKeepers()).toEqual([["1002", "none"]]);
+  expect(errors).toEqual([]);
+});
