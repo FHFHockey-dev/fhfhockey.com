@@ -82,6 +82,18 @@ export function compareStarts(a: Pick<PlanEvaluation, "activeGames">, b: Pick<Pl
  * with goalies in it needs the larger `scale` to keep the smallest difference ahead of points; the evaluator decides. */
 export const startWeight = (start: number | null, points: number | null, scale: number) => start !== null && start > 0 ? scale * start + (points ?? 0) : 0;
 export const startScale = (goalies: boolean) => goalies ? 1e6 : 1e4;
+/** Goalies in the order a Most-starts lineup takes them: the higher chance first, points only on a tie (missing points count
+ * as 0 there and nowhere else). Level ones share a rank. Every goalie slot is alike, so any slots go to the highest ranks,
+ * and no points can outweigh a chance, however close (Astra D07, D08). */
+export function goalieRanks<T>(goalies: readonly T[], chance: (goalie: T) => number, points: (goalie: T) => number | null): Map<T, number> {
+  const level = (goalie: T) => Math.round(chance(goalie) / START_TOLERANCE), ranks = new Map<T, number>();
+  let rank = 0, previous: T | undefined;
+  for (const goalie of [...goalies].sort((a, b) => level(a) - level(b) || (points(a) ?? 0) - (points(b) ?? 0))) {
+    if (previous === undefined || level(goalie) !== level(previous) || (points(goalie) ?? 0) !== (points(previous) ?? 0)) rank++;
+    ranks.set(goalie, rank); previous = goalie;
+  }
+  return ranks;
+}
 /** Starts gained over another plan. `value` ranks; the parts are shown. `unknownPlayerIds` are goalies whose unknown
  * chance is in one plan and not the other, which makes the net partial. */
 export type NetStarts = { value: number; skaterGames: number; goalieStarts: number; confirmedStarts: number; unknownPlayerIds: string[];

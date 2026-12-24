@@ -544,9 +544,10 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   const jointPlans = (): { ones: JointPlan[]; twos: JointPlan[]; complete: boolean } => {
     // Under Most starts any start outranks any points, and a goalie's game is worth his start chance (TJ #342). Best projected points counts points alone (TJ #336): a start adds
     // nothing by itself, and a player projected below zero sits.
-    const scale = startScale(rankTypes.includes("G") && [...pool, ...days.flatMap(day => day.flexible)].some(player => player.playerClass === "goalie"));
+    // Chances can differ by millionths, so with goalies the points weigh 1/128 here: they still break a tie, and no more (Astra D08).
+    const goalies = rankTypes.includes("G") && [...pool, ...days.flatMap(day => day.flexible)].some(player => player.playerClass === "goalie"), scale = startScale(goalies);
     const weight = (player: PlanningPlayer, gameId: string, points: number | null) => pointsFirst ? points ?? 0
-      : startWeight(player.playerClass === "goalie" ? chanceOf(player, gameId) : 1, points, scale);
+      : startWeight(player.playerClass === "goalie" ? chanceOf(player, gameId) : 1, goalies && points !== null ? points / 128 : points, scale);
     // Between equal plans the search keeps the player listed first: free agents, then better form (blueprint B04), then id.
     const ordered = [...pool].sort((a, b) => Number(isWaiver(a)) - Number(isWaiver(b)) || byForm(recent(a), recent(b)) || (a.id < b.id ? -1 : 1));
     const players = ordered.flatMap((player): JointPlayer[] => {

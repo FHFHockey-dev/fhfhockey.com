@@ -11,7 +11,7 @@ import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, type BenchEvaluationBudget } from "./benchDecisions";
 import { againstHold, comparablePointsDelta, partialNet, ratioCategoriesWorse, totalsComplete } from "./pointsComparison";
 import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds, userMarkedDrop } from "./retention";
-import { byProvenStarts, compareStarts, countStarts, goalieChoicesFor, netGamesOf, netStarts, START_MASS_TOLERANCE, START_TOLERANCE, startChance, startChances, startValue, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
+import { byProvenStarts, compareStarts, countStarts, goalieChoicesFor, goalieRanks, netGamesOf, netStarts, START_MASS_TOLERANCE, START_TOLERANCE, startChance, startChances, startValue, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
 import { buildStreamingChains, chainFromPlan, type StreamingPlanWithAlternatives } from "./streamingChain";
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
 import type { ContributionPlanningSnapshot, ForecastExclusionReason, ForecastOpportunityExclusion, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningGame, PlanningObjective, PlanningPlayer, PlanningResult, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
@@ -654,14 +654,15 @@ function assign(snapshot: PlanningSnapshot, intent: PlanIntent, objective: Plann
   const agpBonus = 1 + candidate.reduce((sum, play) => sum + (finite(supported(play)) ? Math.abs(supported(play)!) : 0), 0);
   const eligible = (weight: (play: Play) => number | null) => weightedAssignment(slots, candidate, (slot, play) =>
     canEligibilityOccupySlot(normalizeEligibility(play.player.eligiblePositions), slot.type) ? weight(play) : null);
-  // Chances differ by far less than one start; the scale keeps the smallest difference ahead of any points.
-  const goalieBonus = agpBonus * 1e6;
-  const forced = (play: Play) => play.player.id === forcePlayerId ? byStarts && play.player.playerClass === "goalie" ? goalieBonus * 10 : agpBonus : 0;
-  // These add no known start or points. They fill what the known players leave open, and never take a slot from one.
-  const filler = (play: Play) => pointsLineup && supported(play) === null || byStarts && play.player.playerClass === "goalie" && !((startsOf(play) ?? 0) > 0);
+  // These add no known start or points. They fill what the known players leave open, and never take a slot from one. By
+  // starts, a goalie with a known chance above zero is never one of them, whatever is known of his points (Astra D07).
+  const startsGoalie = (play: Play) => byStarts && play.player.playerClass === "goalie";
+  const filler = (play: Play) => startsGoalie(play) ? !((startsOf(play) ?? 0) > 0) : pointsLineup && supported(play) === null;
+  const ranks = goalieRanks(candidate.filter(play => startsGoalie(play) && !filler(play)), play => startsOf(play)!, play => pointsLineup ? supported(play) : unknown.has(play) ? conditionalTies.get(play) ?? 0 : values.get(play) ?? null);
+  const forced = (play: Play) => play.player.id === forcePlayerId ? startsGoalie(play) ? agpBonus * (ranks.size + 1) : agpBonus : 0;
   let matched = eligible(play => {
     const value = pointsLineup ? supported(play) : unknown.has(play) ? conditionalTies.get(play) ?? 0 : values.get(play) ?? null;
-    if (byStarts && play.player.playerClass === "goalie") return filler(play) ? forced(play) || null : startsOf(play)! * goalieBonus + (value ?? 0) + forced(play);
+    if (startsGoalie(play)) return filler(play) ? forced(play) || null : ranks.get(play)! * agpBonus + forced(play);
     if (byStarts) return (play.gamesCount ?? 1) * agpBonus + (value ?? 0) + forced(play);
     return value === null ? forced(play) || null : value + forced(play);
   });

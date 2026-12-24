@@ -199,7 +199,7 @@ export function createJointSearch({ days, pool: all, budget, maxWork = MAX_WORK,
     // Read the plan back from the tables.
     const spots: Array<Array<{ index: number; start: number; end: number }>> = second ? [[], []] : [[]];
     let a = 0, b = 0, left = budget;
-    const close = (target: number, value: number) => Math.abs(target - value) < 1e-11 * Math.max(1, Math.abs(target));
+    const close = (target: number, value: number) => Math.abs(target - value) < 1e-13 * Math.max(1, Math.abs(target));
     const move = (spot: number, index: number, day: number) => { const legs = spots[spot]; if (legs.length) legs[legs.length - 1].end = day; legs.push({ index, start: day, end: n }); };
     for (let day = 0; day < n; day++) {
       const target = best[day][left][a * width + b], after = (count: number, x: number, y: number) => best[day + 1][count][x * width + y];

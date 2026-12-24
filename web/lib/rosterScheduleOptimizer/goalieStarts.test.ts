@@ -94,6 +94,65 @@ describe("Most starts with goalies", () => {
     }
   });
 });
+describe("a known chance with missing points under Most starts (Astra D07, D08)", () => {
+  const goalie = (id: string, chance: number | "confirmed" | null, points: number | null, owned = true): Row => ({ id, owned, starts: [[1, chance, points]] });
+  const one = { slots: { G: 1, BN: 3 } }, two = { slots: { G: 2, BN: 3 } };
+  const goalies = (plan: ReturnType<typeof run>) => plan.assignments.filter(row => row.slotId.startsWith("G#")).map(row => row.playerId).sort();
+  const search = (data: PlanningSnapshot) => (planRoster(data, { ...intent, objective: "agp" }).streaming?.chains ?? []).map(chain => chain.legs.map(leg => leg.playerId));
+  describe.each([["daily", false], ["weekly", true]] as const)("in a %s lineup", (_name, weekly) => {
+    const lineup = (rows: Row[], shape = one) => run(week(rows, { ...shape, weekly }));
+    it.each([["confirmed", 1], [0.8, 0.8], [0.51, 0.51]] as const)("starts a goalie at %s whose points are missing over one at 5%% with points", (chance, starts) => {
+      for (const rows of [[goalie("a", chance, null), goalie("b", 0.05, 1)], [goalie("b", 0.05, 1), goalie("a", chance, null)]]) {
+        const plan = lineup(rows); expect(goalies(plan)).toEqual(["a"]); expect(startCounts(plan).goalieStarts).toBe(starts);
+      }
+    });
+    it("starts the likelier of two goalies who both lack points, whichever is listed first", () => {
+      for (const rows of [[goalie("a", 0.05, null), goalie("b", 0.95, null)], [goalie("b", 0.95, null), goalie("a", 0.05, null)], [goalie("a", 0.95, null), goalie("b", 0.05, null)]]) {
+        const plan = lineup(rows); expect(goalies(plan)).toEqual([rows.find(row => row.starts[0][1] === 0.95)!.id]); expect(startCounts(plan).goalieStarts).toBe(0.95);
+      }
+    });
+    it("counts missing points as 0 only to break a tie", () => {
+      expect(goalies(lineup([goalie("a", 0.5, null), goalie("b", 0.5, 2)]))).toEqual(["b"]);
+      expect(goalies(lineup([goalie("b", 0.5, -2), goalie("c", 0.5, null)]))).toEqual(["c"]);
+    });
+    it("fills two slots with the two likeliest, points or not", () => {
+      expect(goalies(lineup([goalie("a", "confirmed", null), goalie("b", 0.05, 1), goalie("c", 0.6, 3)], two))).toEqual(["a", "c"]);
+      expect(goalies(lineup([goalie("a", 0.3, null), goalie("b", 0.2, 9), goalie("c", 0.1, 9), goalie("d", 0.25, null)], two))).toEqual(["a", "d"]);
+    });
+    it("lets no points outweigh a chance that is higher by a hair", () => {
+      for (const more of [1e-3, 1e-6, 1e-7, 1e-8]) expect(goalies(lineup([goalie("a", 0.5 + more, 1), goalie("b", 0.5, 12)])), String(more)).toEqual(["a"]);
+      expect(goalies(lineup([goalie("a", 0.5 + 1e-12, 1), goalie("b", 0.5, 12)]))).toEqual(["b"]);
+    });
+    it("still lets an unknown or zero chance only fill an open slot", () => {
+      for (const chance of [null, 0]) {
+        expect(goalies(lineup([goalie("a", chance, 9), goalie("b", 0.05, null)]))).toEqual(["b"]);
+        expect(goalies(lineup([goalie("a", chance, 9), goalie("b", 0.05, null)], two))).toEqual(["a", "b"]);
+      }
+    });
+  });
+  it("keeps his points shown as missing, never as a real 0", () => {
+    const plan = run(week([goalie("a", "confirmed", null), goalie("b", 0.05, 1)], one));
+    expect(plan.projectedStats.pts ?? null).toBeNull(); expect(plan.projectedValue).toBeNull();
+  });
+  it("leaves Best projected points alone: there a goalie without points still only fills an open slot", () => {
+    expect(goalies(run(week([goalie("a", "confirmed", null), goalie("b", 0.05, 1)], one), "outcome"))).toEqual(["b"]);
+  });
+  it("suggests no pickup that only looks useful because a likelier goalie was benched", () => {
+    expect(search(week([goalie("a", "confirmed", null), goalie("b", 0.05, 1), goalie("c", 0.6, 3, false)], { slots: { G: 1, BN: 1 } }))).toEqual([]);
+    expect(search(week([goalie("a", 0.05, 1), goalie("b", 0.05, 1), goalie("c", 0.6, null, false)], { slots: { G: 1, BN: 1 } }))[0]).toEqual(["c"]);
+  });
+  it("ranks free agents by chance first in the search, and by points only on a tie", () => {
+    const pool = (rows: Row[]) => search(week([goalie("held", 0.05, 1), ...rows], { slots: { G: 1, BN: 1 } }))[0];
+    for (const more of [1e-3, 1e-5, 1e-6, 1e-7]) expect(pool([goalie("x", 0.5 + more, 1, false), goalie("y", 0.5, 12, false)]), String(more)).toEqual(["x"]);
+    expect(pool([goalie("x", 0.5, null, false), goalie("y", 0.5, 12, false)])).toEqual(["y"]);
+    // Over several days, where the whole plan is weighed at once: 3 millionths of a start against 13 points.
+    const rows: Row[] = [{ id: "a", starts: [[0, 0.8, -1], [1, 0, 2], [2, 0.3, -1]] }, { id: "b", starts: [[1, 0.05, 2], [2, 0.500003, 0]] }, { id: "u", owned: false, starts: [[1, 0.5, 1]] },
+      { id: "w", owned: false, starts: [[0, 1, 0], [1, 0.3, 12]] }, { id: "x", owned: false, starts: [[0, 0, 1], [1, 0.500003, 0]] }];
+    expect(search(week(rows, { slots: { G: 1, BN: 1 } }))[0]).toEqual(["x"]);
+    expect(pool([goalie("x", 0.8, null, false), goalie("y", 0.6, 12, false)])).toEqual(["x"]);
+  });
+});
+
 describe("net starts against Hold", () => {
   it("adds the two parts for ranking only and keeps them apart", () => {
     const hold = run(week([{ id: "sk", at: "C", starts: [[0, null, 1]] }])), plan = run(week([{ id: "sk", at: "C", starts: [[0, null, 1], [1, null, 1]] }, sure]));
