@@ -7,6 +7,8 @@ const NOINDEX_PATHS = [
   "/cssTestingGrounds", "/trendsDebug", "/trendsTestingGrounds",
   "/trendsSandbox", "/trends/placeholder", "/statsPlaceholder",
   "/skoCharts", "/underlying-stats/xg/operations",
+  // Public, not linked from the navigation.
+  "/forge/accountability",
 ];
 
 function cleanPath(path) {

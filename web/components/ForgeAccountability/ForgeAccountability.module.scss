@@ -1,0 +1,275 @@
+@use "styles/vars" as v;
+
+.page {
+  --chart-forge: #{v.$chart-color-1};
+  --chart-ink: #{v.$chart-tick-color};
+  --chart-grid: #{v.$chart-grid-color};
+  --chart-surface: #{v.$background-medium};
+
+  display: grid;
+  // With large text a long word breaks instead of stretching the page.
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: break-word;
+  gap: v.$space-md;
+  width: 100%;
+  max-width: v.$page-max-width;
+  margin: v.$space-md auto v.$space-xl;
+  color: v.$text-primary;
+  font-family: v.$font-family-primary;
+  font-size: v.$font-size-sm;
+
+  // Grid children must be able to shrink so only the tables scroll sideways.
+  > *, section { min-width: 0; }
+
+  h2 { @include v.section-title; }
+  h3, h4 { margin: 0; color: v.$color-white; font-size: v.$font-size-base; font-weight: v.$font-weight-semibold; line-height: 1.3; }
+  h4 { font-size: v.$font-size-sm; }
+  p { margin: 0; line-height: 1.5; }
+}
+
+.header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: v.$space-xs;
+
+  h1 {
+    margin: 0;
+    color: v.$color-white;
+    font-family: v.$font-family-accent;
+    font-size: clamp(1.5rem, 4vw, 2.25rem);
+    font-weight: v.$font-weight-regular;
+    letter-spacing: 0.04em;
+    line-height: 1.15;
+    text-transform: uppercase;
+  }
+  p { max-width: 80ch; font-size: v.$font-size-base; }
+}
+
+.panel {
+  overflow: hidden;
+  border: v.$border-subtle;
+  border-radius: v.$radius-panel;
+  background: v.$background-medium;
+}
+.panelHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: v.$space-sm;
+  padding: v.$space-sm v.$space-md;
+  border-bottom: 1px solid v.$border-soft;
+  background: v.$background-dark;
+}
+.note { padding: v.$space-sm v.$space-md; color: v.$text-secondary; font-size: v.$font-size-xs; }
+.empty { padding: v.$space-lg v.$space-md; color: v.$text-secondary; text-align: center; }
+.stale { opacity: 0.55; }
+.pending { padding: v.$space-sm v.$space-md; color: v.$text-primary; font-size: v.$font-size-xs; }
+.hidden { @include v.visually-hidden; }
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: v.$space-sm v.$space-md;
+  padding: v.$space-sm v.$space-md;
+
+  label { display: grid; gap: v.$space-xs; }
+  label > span { color: v.$text-secondary; font-size: v.$font-size-xs; }
+  input[type="date"] { color-scheme: dark; }
+}
+.scopeBar { border: v.$border-subtle; border-radius: v.$radius-panel; background: v.$background-medium; }
+.search { flex: 0 1 220px; input { width: 100%; } }
+.toggle { display: flex; flex-wrap: wrap; gap: v.$space-xs; }
+.help, .problem { align-self: center; font-size: v.$font-size-xs; }
+.help { color: v.$text-secondary; }
+.problem { color: v.$danger-color; font-weight: v.$font-weight-semibold; }
+
+.notice, .sample {
+  padding: v.$space-sm v.$space-md;
+  border: v.$border-subtle;
+  border-radius: v.$radius-control;
+  background: v.$background-dark;
+  strong { color: v.$color-white; }
+}
+.sample { margin: v.$space-sm 0 !important; strong { color: v.$warning-color; } }
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1px;
+  margin: v.$space-sm 0;
+  overflow: hidden;
+  border: v.$border-subtle;
+  border-radius: v.$radius-panel;
+  background: v.$border-secondary;
+}
+.tile, .leadTile {
+  grid-column: span 1;
+  padding: v.$space-sm v.$space-md;
+  background: v.$background-medium;
+
+  dt { color: v.$text-secondary; font-size: v.$font-size-xs; }
+  dd { display: grid; gap: v.$space-xxs; margin: v.$space-xs 0 0; }
+  b { color: v.$color-white; font-size: v.$font-size-lg; font-weight: v.$font-weight-semibold; line-height: 1.2; }
+  dd > span { color: v.$text-primary; font-size: v.$font-size-xs; line-height: 1.4; }
+}
+.leadTile { grid-column: span 3; b { font-size: clamp(1.5rem, 3vw, 2rem); } }
+
+.charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: v.$space-md;
+  margin: v.$space-md 0;
+}
+.wide { grid-column: 1 / -1; margin-top: calc(-1 * #{v.$space-sm}); }
+.plot { padding: 0 v.$space-sm v.$space-sm; }
+.legend {
+  display: flex;
+  gap: v.$space-md;
+  margin: 0;
+  padding: 0;
+  color: v.$text-primary;
+  font-size: v.$font-size-xs;
+  list-style: none;
+  li { display: flex; align-items: center; gap: v.$space-xs; }
+}
+.keyDot { width: 8px; height: 8px; border-radius: v.$radius-pill; background: var(--chart-forge); opacity: 0.55; }
+.keyLine { width: 16px; height: 2px; background: var(--chart-forge); }
+.tooltip {
+  display: grid;
+  gap: v.$space-xxs;
+  min-width: 140px;
+  padding: v.$space-sm;
+  border: 1px solid v.$chart-tooltip-border;
+  border-radius: v.$radius-xs;
+  background: v.$background-dark;
+  color: v.$chart-tooltip-text;
+  font-size: v.$font-size-xs;
+  strong { color: v.$color-white; }
+  span { display: flex; justify-content: space-between; gap: v.$space-md; }
+  b { color: v.$color-white; font-variant-numeric: tabular-nums; }
+}
+.tableView {
+  border-top: 1px solid v.$border-soft;
+  > summary { min-height: v.$touch-target-inline; padding: v.$space-sm v.$space-md; color: v.$primary-color; font-size: v.$font-size-xs; cursor: pointer; }
+}
+.wide .tableView { border: v.$border-subtle; border-radius: v.$radius-control; }
+
+.scroll {
+  // Clear of the site's sticky header, or keyboard focus lands underneath it.
+  &, thead button { scroll-margin-top: 80px; }
+  max-width: 100%;
+  overflow-x: auto;
+
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  caption { padding: v.$space-xs v.$space-sm; color: v.$text-secondary; font-size: v.$font-size-xs; text-align: left; }
+  th, td { padding: v.$space-xs-plus v.$space-sm; border-bottom: 1px solid v.$border-soft; text-align: right; white-space: nowrap; }
+  thead th { background: v.$background-dark; color: v.$text-primary; font-size: v.$font-size-xs; font-weight: v.$font-weight-semibold; }
+  td { font-family: v.$font-family-numbers; font-size: v.$font-size-xs; }
+  // Direct children only: a player's stat table sits inside the outer table's body and has headings of its own.
+  tbody > tr > th { color: v.$color-white; font-weight: v.$font-weight-medium; }
+  tbody > tr > th, thead th:first-child { text-align: left; }
+  abbr { text-decoration: none; }
+  .textCell { font-family: v.$font-family-primary; font-size: v.$font-size-sm; text-align: left; }
+  thead .textCell { font-size: v.$font-size-xs; }
+  .hidden { @include v.visually-hidden; }
+  thead button {
+    display: inline-flex;
+    align-items: center;
+    vertical-align: middle;
+    gap: v.$space-xs;
+    min-height: v.$touch-target-inline;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    span { min-width: 1ch; color: v.$primary-color; }
+    &:hover { color: v.$primary-color; }
+  }
+}
+.page :is(.scroll, .scroll button, .textButton, .tableView > summary):focus-visible { outline: 2px solid v.$primary-color; outline-offset: -2px; }
+
+.main {
+  // The player stays in view while the numbers scroll.
+  th:first-child { position: sticky; left: 0; z-index: 1; background: v.$background-medium; }
+  thead th:first-child { background: v.$background-dark; }
+  tbody tr:hover > td, tbody tr:hover > th { background: v.$background-dark; }
+  small { margin-left: v.$space-xs-plus; color: v.$text-secondary; font-size: v.$font-size-xs; }
+  em { margin-left: v.$space-xs-plus; color: v.$warning-color; font-size: v.$font-size-xs; font-style: normal; }
+}
+.openRow > * { background: v.$background-dark !important; }
+.expander {
+  display: inline-flex;
+  align-items: center;
+  gap: v.$space-xs-plus;
+  min-height: v.$touch-target-inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  > span { width: 1ch; color: v.$primary-color; font-family: v.$font-family-numbers; }
+  &:hover { color: v.$primary-color; }
+}
+.textButton { padding: 0; border: 0; background: none; color: v.$primary-color; font: inherit; text-decoration: underline; cursor: pointer; }
+.high { color: v.$chart-color-6; }
+.low { color: v.$chart-color-8; }
+
+.scroll .detailCell { padding: 0; font-family: v.$font-family-primary; text-align: left; white-space: normal; }
+.detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: v.$space-md;
+  padding: v.$space-sm v.$space-md v.$space-md;
+  background: v.$background-dark;
+  .note { padding: v.$space-sm 0 0; }
+}
+.checkpoints {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: v.$space-sm;
+  margin: v.$space-sm 0 0;
+  dt { color: v.$text-secondary; font-size: v.$font-size-xs; }
+  dd { margin: v.$space-xxs 0 0; color: v.$text-secondary; }
+  .captured { color: v.$color-white; font-family: v.$font-family-numbers; font-weight: v.$font-weight-semibold; }
+}
+.drift { display: block; width: 100%; max-width: 300px; margin-top: v.$space-sm; line { stroke: var(--chart-forge); stroke-width: 2; stroke-linecap: round; } circle { fill: var(--chart-forge); stroke: v.$background-dark; stroke-width: 2; } }
+.times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: v.$space-sm v.$space-md;
+  margin: v.$space-sm 0 0;
+  font-size: v.$font-size-xs;
+  dt { color: v.$text-secondary; }
+  dd { margin: v.$space-xxs 0 0; }
+}
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: v.$space-sm; padding: v.$space-sm v.$space-md; span { margin-right: auto; } button[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; } }
+.failure { display: grid; justify-items: center; gap: v.$space-sm; padding: v.$space-lg v.$space-md;
+  button { min-height: v.$control-height-sm; padding: 0 v.$space-md; border: 1px solid v.$primary-color; border-radius: v.$radius-control; background: rgba(v.$primary-color, 0.12); color: v.$primary-color; font: inherit; cursor: pointer; }
+}
+.method { ul { display: grid; gap: v.$space-sm; max-width: 90ch; margin: v.$space-sm 0 0; padding-left: v.$space-md; line-height: 1.5; } strong { color: v.$color-white; } }
+
+@media (max-width: v.$breakpoint-desktop) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tile, .leadTile { grid-column: span 1; }
+  .charts, .detail { grid-template-columns: minmax(0, 1fr); }
+  .wide { order: 0; }
+}
+@media (max-width: v.$breakpoint-mobile-lg) {
+  .page.page .filters { --control-height: #{v.$touch-target-min}; }
+  .filters > label { flex: 1 1 130px; }
+  .filters .search { flex-basis: 100%; }
+  .filters input[type="date"] { width: 100%; }
+  .leadTile { grid-column: 1 / -1; }
+  .tableView > summary, .failure button, .pager button { min-height: v.$touch-target-min; }
+  .scroll thead button, .expander { min-height: v.$touch-target-min; }
+  .checkpoints { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  // The open detail follows the screen, not the width of the scrolled table.
+  .detail { position: sticky; left: 0; width: calc(90vw - 2px); }
+  .main th:first-child { max-width: 44vw; white-space: normal; }
+  .main .expander { text-align: left; }
+}
