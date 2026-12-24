@@ -14,6 +14,6 @@ export function useCandidateMetrics(snapshot: PlanningSnapshot | null, intent: P
     today: page.today ?? page.expired?.today, todayLoading: page.loading || !page.today && page.metricsPending && !page.expired,
     // The plan can arrive before the free agents have been compared.
     loading: loading || metricsPending && !expired,
-    /** The 15-second stop came before any swap was compared. */
-    notCompared: !metrics && !expired && page.search?.state === "stopped" && Boolean(page.result), retained, expired: Boolean(expired), isExpired };
+    /** The search ended early, at 15 seconds or by a fault, before any swap was compared. */
+    notCompared: !metrics && !expired && (page.search?.state === "stopped" || page.search?.state === "failed") && Boolean(page.result), retained, expired: Boolean(expired), isExpired };
 }

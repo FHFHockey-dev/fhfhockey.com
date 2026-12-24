@@ -1,6 +1,7 @@
 // TJ #322, blueprint B05/B06: an early legal plan, a better one offered beside it, and a stop at 15 seconds.
 import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { PLAN_SEARCH_FAILED } from "lib/rosterScheduleOptimizer/planSearch";
 import PlanSearchStatus, { offerText } from "components/RosterScheduleOptimizer/PlanSearchStatus";
 import type { PlanIntent, PlanningResult, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import { defaultWorkspace } from "lib/rosterScheduleOptimizer/workspace";
@@ -166,6 +167,46 @@ it("checks an edited early plan at once instead of behind the rest of the search
   expect(result.current.page.search).toMatchObject({ state: "found", offer: { games: 2 } });
 });
 
+it("keeps the plan it has when the search fails, and searches again on request", async () => {
+  const { result } = open(); await wait(0);
+  await first(1); await wait(1_000); await planned(1);
+  await say(1, { error: PLAN_SEARCH_FAILED });
+  // The better plan it had found stays on offer beside the one on screen.
+  expect(result.current.page).toMatchObject({ result: EARLY, error: null, loading: false, metricsPending: false, displaySnapshot: SHOWN, search: { state: "failed", offer: { games: 2 } } });
+  expect(result.current.fits).toMatchObject({ loading: false, notCompared: true });
+  await act(async () => result.current.page.takeOffer!()); expect(result.current.page).toMatchObject({ result: BETTER, search: { state: "failed", offer: null } });
+  // Asked again it runs again, and failing at once it goes back to the plan it had.
+  await act(async () => result.current.page.searchAgain!()); expect(result.current.page).toMatchObject({ loading: true });
+  await say(jobs()[1].requestId, { error: PLAN_SEARCH_FAILED }); expect(result.current.page).toMatchObject({ result: BETTER, error: null, search: { state: "failed" } });
+  await act(async () => result.current.page.searchAgain!()); const next = jobs()[2].requestId; await say(next, { stage: "plan", partial: true, result: BETTER }); await say(next, { stage: "done", result: BETTER, metrics: METRICS });
+  expect(result.current.page).toMatchObject({ result: BETTER, metrics: METRICS, search: { state: "found" } });
+});
+it("still shows the better plan it had offered after a second search fails", async () => {
+  const { result } = open(); await wait(0); await first(1); await wait(1_000); await planned(1); await say(1, { error: PLAN_SEARCH_FAILED });
+  await act(async () => result.current.page.searchAgain!()); await say(jobs()[1].requestId, { error: PLAN_SEARCH_FAILED });
+  expect(result.current.page).toMatchObject({ result: EARLY, search: { state: "failed", offer: { games: 2 } } });
+  await act(async () => result.current.page.takeOffer!()); expect(result.current.page).toMatchObject({ result: BETTER, search: { offer: null } });
+});
+it("keeps a first plan that had not been drawn yet when the search fails", async () => {
+  const { result } = open(); await wait(0); await first(1); await say(1, { error: PLAN_SEARCH_FAILED });
+  expect(result.current.page).toMatchObject({ result: EARLY, error: null, search: { state: "failed", early: true, offer: null } });
+});
+it("says in plain words that there is no plan when the search fails before one, and can try again", async () => {
+  const { result } = open(); await wait(0); await say(1, { error: PLAN_SEARCH_FAILED });
+  expect(result.current.page).toMatchObject({ result: null, error: PLAN_SEARCH_FAILED, loading: false, search: { state: "failed", offer: null } });
+  await act(async () => result.current.page.searchAgain!()); expect(result.current.page).toMatchObject({ error: null, loading: true });
+  const next = jobs()[1].requestId; await say(next, { stage: "plan", partial: true, result: BETTER }); await done(next);
+  expect(result.current.page).toMatchObject({ result: BETTER, error: null, search: { state: "found" } });
+});
+it("never sends the page the text of a programming error", async () => {
+  const post = vi.fn(); vi.stubGlobal("self", { postMessage: post }); vi.resetModules();
+  vi.doMock("lib/rosterScheduleOptimizer/executionAdapter", () => ({ executeRosterPlanning: async () => { throw new TypeError("Cannot read properties of undefined (reading 'start')"); } }));
+  const { runWorkerRequest } = await import("./rosterPlanning.worker");
+  await runWorkerRequest({ data: { snapshot, intent, requestId: 7 }, ports: [] } as never);
+  expect(post.mock.calls).toEqual([[{ requestId: 7, error: PLAN_SEARCH_FAILED }]]); expect(PLAN_SEARCH_FAILED).not.toMatch(/undefined|error/i);
+  vi.doUnmock("lib/rosterScheduleOptimizer/executionAdapter");
+});
+
 it("reads plainly in the status strip", () => {
   const take = vi.fn(), again = vi.fn(), base = { goal: "games" as const, loaded: true, hasPlan: true, hasSelectedPlan: false, takeOffer: take, searchAgain: again }, timing = { firstMs: null, finishedMs: null };
   const { rerender } = render(<PlanSearchStatus {...base} search={null} />), strip = () => screen.getByRole("status").textContent;
@@ -181,6 +222,13 @@ it("reads plainly in the status strip", () => {
   expect(strip()).toBe("Search stopped at 15 seconds, before every better plan was checked. None of the plans checked beats holding your roster. Search again");
   rerender(<PlanSearchStatus {...base} loaded={false} hasPlan={false} search={stopped} />);
   expect(strip()).toBe("Still loading your schedule and projections, which is taking longer than 15 seconds. A first plan shows as soon as they arrive. Search again");
+  const failed = { ...stopped, state: "failed" as const };
+  rerender(<PlanSearchStatus {...base} search={failed} />);
+  expect(strip()).toBe("The search ran into a problem and stopped early. The suggested plan is the best found before that. Search again");
+  rerender(<PlanSearchStatus {...base} hasPlan={false} search={failed} />);
+  expect(strip()).toBe("The search ran into a problem and stopped early. None of the plans checked before that beats holding your roster. Search again");
+  rerender(<PlanSearchStatus {...base} loaded={false} hasPlan={false} search={failed} />);
+  expect(strip()).toBe("No plan to show: the search ran into a problem. If it happens again, switch the goal or change a player. Search again");
   rerender(<PlanSearchStatus {...base} search={{ state: "found", early: false, offer: null, timing }} />);
   expect(strip()).toBe("");
   expect(offerText({ games: -1, points: 4, adds: 0 }, "points")).toBe("+4 projected points, 1 fewer active game");

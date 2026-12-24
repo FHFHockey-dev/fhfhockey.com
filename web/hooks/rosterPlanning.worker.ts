@@ -1,5 +1,6 @@
 import { executeRosterPlanning, type RosterPlanningExecution } from "lib/rosterScheduleOptimizer/executionAdapter";
 import { createCurrentPlanningReadSession, planningMonotonicNow, type CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
+import { PLAN_SEARCH_FAILED } from "lib/rosterScheduleOptimizer/planSearch";
 import type { CandidatePlanOptions } from "lib/rosterScheduleOptimizer/candidatePlanMetrics";
 import { executePlanCheck, type PlanCheckRequest } from "lib/rosterScheduleOptimizer/planCheck";
 import type { PlanIntent, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
@@ -40,7 +41,9 @@ export async function runWorkerRequest(event: MessageEvent<WorkerRequest>) {
     post(await executeRosterPlanning(snapshot, intent, options, candidateOptions, controller.signal, event.ports?.[0], reuse ? session : undefined,
       startedAt === undefined ? undefined : { startedAt, fitOnly, ...(reuse ? { onStage: execution => post(execution, true) } : {}) }), false);
   } catch (error) {
-    if (!controller.signal.aborted) self.postMessage({ requestId, error: error instanceof Error ? error.message : "Planning failed." });
+    // A failed read is part of the answer, so whatever lands here is a fault in the search.
+    if (process.env.NODE_ENV === "development") console.error("[rso] plan search failed", error);
+    if (!controller.signal.aborted) self.postMessage({ requestId, error: PLAN_SEARCH_FAILED });
   } finally {
     if (reuse) running.delete(requestId);
   }

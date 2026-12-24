@@ -11,13 +11,17 @@ export const PLAN_SEARCH_DELIVERY_MS = 1_000;
 export const EARLY_PLAN_GRACE_MS = 1_000;
 export const SEARCH_STOPPED_BEFORE_DATA = "Your schedule and projections are taking longer than 15 seconds. A first plan shows as soon as they arrive.";
 
+/** Said instead of a plan when the search itself failed. The cause's own text is for developers and never reaches the page. */
+export const PLAN_SEARCH_FAILED = "We couldn't work out a plan. Your roster, moves and settings are unchanged.";
+
 /** The better plan minus the plan on screen. */
 export type PlanOffer = { games: number; points: number | null; adds: number;
   /** The parts of `games` when goalies are part of either plan (TJ #342). */
   starts?: Pick<NetStarts, "skaterGames" | "goalieStarts" | "unknownPlayerIds"> };
 export type PlanSearch = {
-  /** "found": the search ended by itself. "stopped": the time limit ended it. Neither claims every plan was checked. */
-  state: "searching" | "found" | "stopped";
+  /** "found": the search ended by itself. "stopped": the time limit ended it. "failed": a fault ended it. None claims
+   * every plan was checked. */
+  state: "searching" | "found" | "stopped" | "failed";
   /** The suggested plan on screen came before the full comparison. */
   early: boolean;
   /** A better plan, waiting for the manager to show it; the plan on screen never changes by itself. */

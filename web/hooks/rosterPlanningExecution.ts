@@ -1,5 +1,5 @@
 import { capacityPlanningSnapshot, createCurrentPlanningReadSession, planningMonotonicNow, type CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
-import { EARLY_PLAN_GRACE_MS, PLAN_SEARCH_LIMIT_MS, planOffer, SEARCH_STOPPED_BEFORE_DATA, type PlanSearch } from "lib/rosterScheduleOptimizer/planSearch";
+import { PLAN_SEARCH_FAILED, EARLY_PLAN_GRACE_MS, PLAN_SEARCH_LIMIT_MS, planOffer, SEARCH_STOPPED_BEFORE_DATA, type PlanSearch } from "lib/rosterScheduleOptimizer/planSearch";
 import type { RosterPlanningExecution } from "lib/rosterScheduleOptimizer/executionAdapter";
 import type { PlanCheckRequest } from "lib/rosterScheduleOptimizer/planCheck";
 import type { PlanCheck } from "lib/rosterScheduleOptimizer/planning";
@@ -28,6 +28,12 @@ type Execution = { promise: Promise<RosterPlanningExecution>; users: number; can
   delivery: () => PlanDelivery; listeners: Set<() => void>; takeOffer: () => void; searchAgain: () => void };
 type Search = { startedAt?: number; fitOnly?: boolean; onStage?: (execution: RosterPlanningExecution) => void };
 type JobResult = RosterPlanningExecution & { check?: PlanCheck | null };
+/** Without a worker the search runs in the page: a fault reads the same there, and an abandoned request stays one. */
+const searchFault = (error: unknown): never => {
+  if (error instanceof DOMException && error.name === "AbortError") throw error;
+  if (process.env.NODE_ENV === "development") console.error("[rso] plan search failed", error);
+  throw new Error(PLAN_SEARCH_FAILED);
+};
 const obsolete = () => new DOMException("Obsolete planning generation", "AbortError");
 const generations = new WeakMap<PlanningSnapshot, Map<string, Execution>>();
 
@@ -95,7 +101,7 @@ export function createRosterPlanningSession() {
       const { executeRosterPlanning } = await import("lib/rosterScheduleOptimizer/executionAdapter");
       if (scope.signal.aborted || signal.aborted) throw new DOMException("Obsolete planning generation", "AbortError");
       return executeRosterPlanning(snapshot, intent, options, candidateOptions, signal, openRead(), localRead,
-        search.startedAt === undefined ? undefined : { startedAt: search.startedAt, fitOnly: search.fitOnly });
+        search.startedAt === undefined ? undefined : { startedAt: search.startedAt, fitOnly: search.fitOnly }).catch(searchFault);
     }
     startWorker();
     return new Promise<JobResult>((resolve, reject) => {
@@ -158,7 +164,9 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
     const controller = new AbortController();
     const listeners = new Set<() => void>();
     let shown: PlanDelivery = { search: null, metricsPending: true };
-    const show = (next: PlanDelivery) => { shown = next; for (const listener of [...listeners]) listener(); };
+    /** The last plan shown for these inputs, for a search that fails before it finds one itself. */
+    let lastPlan: PlanDelivery | null = null, better: RosterPlanningExecution | null = null;
+    const show = (next: PlanDelivery) => { shown = next; if (next.execution) lastPlan = next; for (const listener of [...listeners]) listener(); };
     /** One search, from its request to its answer or the time limit. "Search again" starts another on the same inputs. */
     const search = (): Promise<RosterPlanningExecution> => {
       const startedAt = planningMonotonicNow(), job = new AbortController();
@@ -171,11 +179,12 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
         // Also on the browser's own timeline, for performance tools; nothing is sent anywhere.
         try { performance.measure?.(part === "firstMs" ? "rso-plan-first" : "rso-plan-finished", { start: startedAt - performance.timeOrigin, duration: timing[part]! }); } catch { /* A clock change can make the span invalid. */ }
       };
-      let latest: RosterPlanningExecution | null = null, better: RosterPlanningExecution | null = null, grace: ReturnType<typeof setTimeout> | undefined, settled = false, late = false;
+      let latest: RosterPlanningExecution | null = null, grace: ReturnType<typeof setTimeout> | undefined, settled = false, late = false;
       let answer: (execution: RosterPlanningExecution, stopped: boolean) => void = () => {};
       const publish = (state: PlanSearch["state"]) => {
         const execution = latest!, onScreen = shown.execution, metricsPending = state === "searching" && !execution.metrics;
         const offer = onScreen ? planOffer(onScreen, execution) : null;
+        if (!offer) better = null;
         if (!onScreen) show({ execution, search: { state, early: execution.stage === "first", offer: null, timing: { ...timing } }, metricsPending });
         // The manager may be reading or choosing from the plan on screen: keep it, and offer the better one beside it.
         else if (offer) { better = execution; show({ execution: { ...execution, result: onScreen.result }, search: { state, early: true, offer, timing: { ...timing } }, metricsPending }); }
@@ -200,7 +209,16 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
         answer = (execution, stopped) => {
           settle(); latest = execution; record("firstMs"); record("finishedMs"); publish(stopped ? "stopped" : "found"); resolve(shown.execution!);
         };
-        const fail = (error: Error) => { settle(); if (!controller.signal.aborted) show({ error: error.message, search: null, metricsPending: false }); reject(error); };
+        const fail = (error: Error) => {
+          settle(); record("finishedMs");
+          if (controller.signal.aborted) { reject(error); return; }
+          // Only a failed search can be tried again: a worker that broke down has ended this whole session.
+          if (error.message !== PLAN_SEARCH_FAILED) { show({ error: error.message, search: null, metricsPending: false }); reject(error); return; }
+          if (latest) { publish("failed"); resolve(shown.execution!); return; }
+          const early = lastPlan?.search?.early ?? false, offer = lastPlan?.search?.offer ?? null, search: PlanSearch = { state: "failed", early, offer, timing: { ...timing } };
+          if (lastPlan) { show({ ...lastPlan, search, metricsPending: false }); resolve(shown.execution!); }
+          else { show({ error: PLAN_SEARCH_FAILED, search, metricsPending: false }); reject(error); }
+        };
         abandon = () => { settle(); job.abort(); };
         const limit = setTimeout(() => {
           if (settled) return;
@@ -235,7 +253,7 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
         } catch (error) { end(); reject(error); }
       } else {
         import("lib/rosterScheduleOptimizer/executionAdapter").then(({ executeRosterPlanning }) =>
-          executeRosterPlanning(input, intent, options, { requestedPlayerIds: ids }, signal, broker?.port, undefined, { startedAt: search.startedAt! }))
+          executeRosterPlanning(input, intent, options, { requestedPlayerIds: ids }, signal, broker?.port, undefined, { startedAt: search.startedAt! }).catch(searchFault))
           .then(resolve, reject).finally(() => broker?.close());
       }
     });
@@ -244,7 +262,7 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
     promise.catch(() => {}); // each consumer handles its own rejection; an unobserved released run is not an error
     execution = { promise, users: 0, cancel: () => controller.abort(), listeners, delivery: () => shown, takeOffer: () => takeOffer(),
       searchAgain: () => {
-        if (shown.search?.state !== "stopped" || controller.signal.aborted) return;
+        if (shown.search?.state !== "stopped" && shown.search?.state !== "failed" || controller.signal.aborted) return;
         abandon();
         show({ search: null, metricsPending: true });
         search().catch(() => {});
