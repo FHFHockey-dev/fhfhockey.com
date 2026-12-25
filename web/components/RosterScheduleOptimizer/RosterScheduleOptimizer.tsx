@@ -126,6 +126,9 @@ const zoneTime = (zone: string) => { const label = zoneLabel(zone); return label
 const weekdayLabel = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" });
 /** The command bar's range: the week stepper beside it already names the week, so the weekdays are dropped. */
 const shortDate = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+/** A plan with the league inputs saved in another copy of the same week. */
+const withInputsOf = (plan: PlanningWorkspace, saved: PlanningWorkspace): PlanningWorkspace => ({ ...plan, context: saved.context, rules: saved.rules, roster: saved.roster,
+  manualPlayers: [...saved.manualPlayers, ...plan.manualPlayers.filter(player => !saved.manualPlayers.some(({ id }) => id === player.id))] });
 /** Every day of the selected dates has ended (3:00 a.m. New York), so the plan is locked. The one switch for that lock: the
  * controls, every edit, storing and the notice all ask here. */
 const weekFinished = (workspace: PlanningWorkspace) => planningRangeEnded(workspace.context, new Date());
@@ -368,7 +371,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const preservationPhaseRef = useRef(preservation.phase);
   preservationPhaseRef.current = preservation.phase;
   /** Picking one of two copies is allowed on a finished week too: the pick is stored, and Undo takes back that pick only. */
-  const [pickedOver, setPickedOver] = useState<PlanningWorkspace | null>(null), storesPick = useRef<string | null>(null);
+  const [pickedCopy, setPickedCopy] = useState<{ over: PlanningWorkspace; finished: boolean } | null>(null);
   /** The plan exactly as it was opened: looking at it stores nothing. */
   const asOpened = useRef<PlanningWorkspace | null>(null);
   const skipRestoredPersist = useRef<PlanningWorkspace | null>(null);
@@ -570,8 +573,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (!pressing.current || !newer) setNewerPlan(current => !newer ? null : current?.slot === slot && current.unsaved === newer.unsaved && current.differs === differs ? current : { slot, unsaved: newer.unsaved, differs });
     return newer !== null;
   }, [manualScenario]);
-  const storePlan = useCallback(() => {
-    const mine = workspaceRef.current, scope = loadedScopeRef.current ?? null;
+  const storePlan = useCallback((mine = workspaceRef.current) => {
+    const scope = loadedScopeRef.current ?? null;
     if (!keepLastOpened(window.localStorage, mine, scope)) return { stored: false, problem: "This browser is out of storage, so RSO couldn't save this plan without losing a version of the last one. Free up browser storage, then change something here to save it." };
     const problem = writeWorkspace(window.localStorage, mine, history.current, scope), stored = planIsStored(window.localStorage, mine, scope);
     if (stored) {
@@ -586,11 +589,9 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const keepsFinishedWeek = useCallback((plan: PlanningWorkspace) => !manualScenario && weekFinished(plan) && !weekCorrectedAt(plan)
     && (dateRangeOrigin.current !== "restored" || readWorkspace(window.localStorage, plan.context, loadedScopeRef.current ?? null) !== null), [manualScenario]);
   useEffect(() => {
-    // The permission to store a pick is for its own week alone, and ends when the page leaves that week.
-    const slot = contextStorageKey(workspace.context, loadedScope ?? null); if (storesPick.current !== slot) storesPick.current = null;
     if (workspace === skipRestoredPersist.current) { skipRestoredPersist.current = null; seePlan(seenPlans.current, window.localStorage, workspace.context, loadedScope ?? null); return; }
     // The week the page is about to leave stays stored exactly as it was: its own copy can hold more than the last plan opened.
-    if (hydrated && !opening && loadedScope !== undefined) void persistLocal(() => workspaceRef.current !== workspace || heldByNewerPlan() || workspace === asOpened.current || storesPick.current !== slot && keepsFinishedWeek(workspace) ? null : (storesPick.current = null, storePlan().problem));
+    if (hydrated && !opening && loadedScope !== undefined) void persistLocal(() => workspaceRef.current !== workspace || heldByNewerPlan() || workspace === asOpened.current || keepsFinishedWeek(workspace) ? null : storePlan().problem);
   }, [hydrated, opening, workspace, loadedScope, persistLocal, heldByNewerPlan, storePlan, keepsFinishedWeek]);
   useEffect(() => {
     if (!hydrated || manualScenario) return;
@@ -622,19 +623,29 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (!newer) { setNewerPlan(null); return storePlan().problem; }
     const slot = contextStorageKey(mine.context, scope), seen = seenPlans.current.get(slot), steps = history.current;
     const undoTo = (entries: PlanningWorkspace[], plan: PlanningWorkspace) => [...entries, plan].slice(-WORKSPACE_HISTORY_LIMIT);
+    // A finished week keeps the inputs saved with it (TJ #497): the provider's latest roster and rules are only shown.
+    const finished = weekFinished(mine), saved = seen?.copies?.shown ?? seen?.plan;
+    const own = !finished || mine.context.provider === "manual" || !saved ? mine : saved.intent.revision === mine.intent.revision ? saved : withInputsOf(mine, saved);
     seePlan(seenPlans.current, window.localStorage, mine.context, scope);
+    const store = (plan: PlanningWorkspace) => {
+      const result = storePlan(plan);
+      if (!result.stored) { history.current = steps; if (seen) seenPlans.current.set(slot, seen); else seenPlans.current.delete(slot); }
+      return result;
+    };
     if (choice === "mine") {
       history.current = undoTo(steps, newer.plan);
-      const { stored, problem } = storePlan();
-      if (stored) { setNewerPlan(null); if (newer.copies) setPickedOver(newer.plan); }
-      else { history.current = steps; if (seen) seenPlans.current.set(slot, seen); else seenPlans.current.delete(slot); }
+      const { stored, problem } = store(own);
+      if (stored) { setNewerPlan(null); if (newer.copies) setPickedCopy({ over: newer.plan, finished }); }
       return problem;
     }
     const authority = connectedRef.current;
-    history.current = undoTo(readWorkspaceHistory(window.localStorage, newer.plan, scope), mine);
-    setNewerPlan(null); if (newer.copies) { setPickedOver(mine); storesPick.current = slot; }
+    history.current = undoTo(readWorkspaceHistory(window.localStorage, newer.plan, scope), own);
+    // Nothing stores a finished week later, so its pick is stored here.
+    const { stored, problem } = finished && newer.copies ? store(newer.plan) : { stored: true, problem: null };
+    if (!stored) return problem;
+    setNewerPlan(null); if (newer.copies) setPickedCopy({ over: own, finished });
     setWorkspace(authority && mine.context.provider !== "manual" && workspaceContextKey(authority.context) === workspaceContextKey(mine.context) ? retainProviderInputs(newer.plan, authority) : newer.plan);
-    return null;
+    return problem;
   });
   useEffect(() => {
     const held = preservationRef.current;
@@ -702,10 +713,29 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const continuedMatchup = useMemo(() => hydrated && !manualScenario && workspace.context.provider === "manual" && matchupBeforeContinuing(window.localStorage, workspace.context, loadedScope ?? null) !== null,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the stored answer changes only with these
     [hydrated, manualScenario, workspaceContextKey(workspace.context), loadedScope, matchupTurn]);
-  const undoesPick = pastWeek && !inputsLocked && loadedScope !== undefined && pickedOver !== null && history.current.at(-1) === pickedOver;
+  const undoesPick = pastWeek && !inputsLocked && loadedScope !== undefined && pickedCopy !== null && history.current.at(-1) === pickedCopy.over;
+  const stepBack = (previous: PlanningWorkspace) => setWorkspace(current => {
+    const keys = ["provider", "seasonId", "leagueId", "teamId", "startDate", "endDate", "timeZone"] as const;
+    const sameContext = keys.every(key => previous.context[key] === current.context[key]);
+    const authority = connectedRef.current;
+    const currentAuthority = sameContext && current.context.provider !== "manual" && authority
+      && keys.every(key => authority.context[key] === current.context[key]);
+    const next = currentAuthority ? retainProviderInputs(previous, authority)
+      : sameContext ? { ...previous, context: { ...previous.context, asOf: current.context.asOf } } : previous;
+    return { ...next, intent: { ...next.intent, revision: current.intent.revision + 1 } };
+  });
   const undo = () => {
-    if (readOnlySaved && !undoesPick) return;
-    if (undoesPick) { setPickedOver(null); storesPick.current = contextStorageKey(workspace.context, loadedScope ?? null); }
+    if (undoesPick) return void persistLocal(() => {
+      const steps = history.current, scope = loadedScopeRef.current ?? null, { over, finished } = pickedCopy;
+      if (steps.at(-1) !== over) return null;
+      // A connected week that was still live at the pick may have been refreshed since: its last saved inputs stay.
+      const saved = finished || over.context.provider === "manual" ? null : readWorkspace(window.localStorage, over.context, scope), plan = saved ? withInputsOf(over, saved) : over;
+      history.current = steps.slice(0, -1);
+      const { stored, problem } = storePlan({ ...plan, intent: { ...plan.intent, revision: workspaceRef.current.intent.revision + 1 } });
+      if (stored) { setPickedCopy(null); stepBack(plan); } else history.current = steps;
+      return problem;
+    });
+    if (readOnlySaved) return;
     history.current = history.current.filter(entry => workspaceContextKey(entry.context) === workspaceContextKey(workspace.context));
     const previous = history.current.pop();
     if (!previous) {
@@ -716,16 +746,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       history.current = readWorkspaceHistory(window.localStorage, before, loadedScope ?? null); dateRangeOrigin.current = "current"; seePlan(seenPlans.current, window.localStorage, before.context, loadedScope ?? null); setWorkspace(before);
       return;
     }
-    setWorkspace(current => {
-      const keys = ["provider", "seasonId", "leagueId", "teamId", "startDate", "endDate", "timeZone"] as const;
-      const sameContext = keys.every(key => previous.context[key] === current.context[key]);
-      const authority = connectedRef.current;
-      const currentAuthority = sameContext && current.context.provider !== "manual" && authority
-        && keys.every(key => authority.context[key] === current.context[key]);
-      const next = currentAuthority ? retainProviderInputs(previous, authority)
-        : sameContext ? { ...previous, context: { ...previous.context, asOf: current.context.asOf } } : previous;
-      return { ...next, intent: { ...next.intent, revision: current.intent.revision + 1 } };
-    });
+    stepBack(previous);
   };
   const contextKey = `${workspace.context.seasonId}:${workspace.context.startDate}:${workspace.context.endDate}:${workspace.context.timeZone}`;
   const accountKey = workspaceContextKey(workspace.context);

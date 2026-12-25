@@ -235,14 +235,50 @@ describe("two different copies of one plan in this browser (TJ #556)", () => {
     // With nothing done after it, the pick can still be taken back once the week is over; so can one whose later edit was undone first.
     apart(); await again(); await press("Keep this one"); await edit(); await press("Undo"); await weekEnds(); expect(undoOff()).toBe(false); await press("Undo"); expect(inStorage().realized).toEqual({ GOALS: 9 }); expect(undoOff()).toBe(true);
   });
-  it("a pick whose save was turned away lets no other finished week be stored", async () => {
-    let refuse = false, armed = false; vi.stubGlobal("navigator", Object.create(navigator, { locks: { value: { request: async (_name: string, _options: unknown, run: (lock: unknown) => unknown) => {
-      if (refuse) return run(null); const done = await run({}); if (armed) { armed = false; refuse = true; } return done; } } } }));
-    apart(); await again("2026-12-21T17:00:00Z"); armed = true; await press("Load the other"); await act(async () => { await new Promise(resolve => setTimeout(resolve, 2_600)); }); expect(lastOpened().realized).toEqual({ GOALS: 12 }); refuse = false;
-    const date = (label: string, value: string) => { fireEvent.change(document.querySelector(`input[type="date"][aria-label="${label}"]`) ?? screen.getByLabelText(label), { target: { value } }); }, before = everything();
-    date("From", "2026-12-07"); await settle(); date("Through", "2026-12-13"); await settle(); expect(everything()).toBe(before);
-    // Back on the picked week too: the permission went with the pick.
-    date("Through", "2026-12-20"); await settle(); date("From", "2026-12-14"); await settle(); expect(everything()).toBe(before);
+  for (const choice of ["Keep this one", "Load the other"]) it(`${choice} that can't be saved on a finished week changes nothing and can be pressed again; no other finished week is stored after it`, async () => {
+    let refuse = false; vi.stubGlobal("navigator", Object.create(navigator, { locks: { value: { request: async (_name: string, _options: unknown, run: (lock: unknown) => unknown) => run(refuse ? null : {}) } } }));
+    const date = (label: string, value: string) => { fireEvent.change(document.querySelector(`input[type="date"][aria-label="${label}"]`) ?? screen.getByLabelText(label), { target: { value } }); };
+    apart(); await again("2026-12-21T17:00:00Z"); const before = everything();
+    refuse = true; await press(choice); await act(async () => { await new Promise(resolve => setTimeout(resolve, 2_600)); }); refuse = false; expect(everything()).toBe(before); expect(notice()).not.toBeNull();
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); }); await press(choice); full.mockRestore(); expect(everything()).toBe(before); expect(notice()).not.toBeNull();
+    await press(choice); expect(notice()).toBeNull(); expect(inStorage().realized).toEqual({ GOALS: choice === "Keep this one" ? 12 : 9 }); const picked = everything();
+    date("From", "2026-12-07"); await settle(); date("Through", "2026-12-13"); await settle(); expect(everything()).toBe(picked);
+    date("Through", "2026-12-20"); await settle(); date("From", "2026-12-14"); await settle(); expect(everything()).toBe(picked);
+  }, 15_000);
+  it("an Undo that can't be saved on a finished week changes nothing and can be pressed again", async () => {
+    apart(); await again("2026-12-21T17:00:00Z"); await press("Load the other"); const before = everything(), full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+    await press("Undo"); full.mockRestore(); expect(everything()).toBe(before); expect(undoOff()).toBe(false); await press("Undo"); expect(inStorage().realized).toEqual({ GOALS: 12 }); expect(undoOff()).toBe(true);
+  });
+  for (const choice of ["Keep this one", "Load the other"]) it(`${choice} on a finished Yahoo week keeps that week's own roster, not the provider's latest`, async () => {
+    auth.user = { id: "owner" }; capabilities = ["rso_sync"]; plan = save(saved => { saved.context.provider = "yahoo"; }, "owner"); plan = readWorkspace(localStorage, undefined, "owner")!; localStorage.setItem(workspaceStorageKey("owner"), JSON.stringify({ ...plan, realized: { GOALS: 12 } }));
+    cleanup(); open("2026-12-21T17:00:00Z"); const other = globalThis.fetch; let reads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (!url.endsWith("/provider")) return other(url, init); reads++;
+      return { ok: true, status: 200, json: async () => ({ success: true, snapshot: { id: `yahoo:${reads}`, context: { ...plan.context, asOf: new Date().toISOString() }, players: [{ ...players[1] }], games: [], forecasts: [], roster: [{ playerId: "2", position: "active" }],
+        rules: { ...plan.rules, goalieMinimum: { ...plan.rules.goalieMinimum, required: 3, credited: reads } }, lockedAssignments: [], realized: {}, opponent: null, evidence: {} }, capabilities: { roster: true, availability: true, limitations: [] } }) } as Response; }));
+    await settle(); await settle(); expect(reads).toBe(1); expect(notice()).not.toBeNull();
+    const asSaved = (GOALS: number) => { for (const stored of [inStorage("owner"), lastOpened("owner")]) { expect(stored.roster).toEqual(plan.roster); expect(stored.manualPlayers).toEqual(plan.manualPlayers); expect(stored.rules).toEqual(plan.rules); expect(stored.context).toEqual(plan.context); expect(stored.intent.protectedPlayerIds).toEqual(plan.intent.protectedPlayerIds); expect(stored.realized).toEqual({ GOALS }); } };
+    const [picked, back] = choice === "Keep this one" ? [12, 9] : [9, 12];
+    await press(choice); expect(notice()).toBeNull(); asSaved(picked); await press(/^Planner setup/); await press("Refresh provider"); await settle(); expect(reads).toBe(2); asSaved(picked);
+    await press("Undo"); asSaved(back); expect(undoOff()).toBe(true);
+  });
+  it("Keep this one after a Yahoo week ended keeps an edit made while it was live, with that week's own roster", async () => {
+    auth.user = { id: "owner" }; plan = save(saved => { saved.context.provider = "yahoo"; }, "owner"); plan = readWorkspace(localStorage, undefined, "owner")!; localStorage.setItem(workspaceStorageKey("owner"), JSON.stringify({ ...plan, realized: { GOALS: 12 } }));
+    capabilities = ["rso_sync"]; cleanup(); open(NOON); const other = globalThis.fetch; let reads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (!url.endsWith("/provider")) return other(url, init); reads++;
+      return { ok: true, status: 200, json: async () => ({ success: true, snapshot: { id: `yahoo:${reads}`, context: { ...plan.context, asOf: new Date().toISOString() }, players: players.map(player => ({ ...player })), games: [], forecasts: [], roster: reads === 1 ? plan.roster : [{ playerId: "2", position: "active" }],
+        rules: plan.rules, lockedAssignments: [], realized: {}, opponent: null, evidence: {} }, capabilities: { roster: true, availability: true, limitations: [] } }) } as Response; }));
+    await settle(); await settle(); await edit(); const mine = tick().checked; vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); act(() => { document.dispatchEvent(new Event("visibilitychange")); }); await settle();
+    await press(/^Planner setup/); await press("Refresh provider"); await settle(); expect(reads).toBeGreaterThan(1); await press("Keep this one"); expect(ticked(inStorage("owner"))).toBe(mine); expect(inStorage("owner").roster).toEqual(plan.roster);
+  });
+  for (const choice of ["Keep this one", "Load the other"]) it(`Undo of ${choice} once a Yahoo week ended keeps the roster refreshed while it was still live`, async () => {
+    auth.user = { id: "owner" }; plan = save(saved => { saved.context.provider = "yahoo"; }, "owner"); plan = readWorkspace(localStorage, undefined, "owner")!; localStorage.setItem(workspaceStorageKey("owner"), JSON.stringify({ ...plan, realized: { GOALS: 12 } }));
+    capabilities = ["rso_sync"]; cleanup(); open(NOON); const other = globalThis.fetch; let reads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (!url.endsWith("/provider")) return other(url, init); reads++;
+      return { ok: true, status: 200, json: async () => ({ success: true, snapshot: { id: `yahoo:${reads}`, context: { ...plan.context, asOf: new Date().toISOString() }, players: players.map(player => ({ ...player })), games: [], forecasts: [], roster: reads === 1 ? plan.roster : [{ playerId: "2", position: "active" }],
+        rules: plan.rules, lockedAssignments: [], realized: {}, opponent: null, evidence: {} }, capabilities: { roster: true, availability: true, limitations: [] } }) } as Response; }));
+    await settle(); await settle(); await press(choice); await press(/^Planner setup/); await press("Refresh provider"); await settle(); expect(inStorage("owner").roster).toEqual([{ playerId: "2", position: "active" }]);
+    vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); act(() => { document.dispatchEvent(new Event("visibilitychange")); }); await settle(); await press("Undo");
+    expect(inStorage("owner").realized).toEqual({ GOALS: choice === "Keep this one" ? 9 : 12 }); expect(inStorage("owner").roster).toEqual([{ playerId: "2", position: "active" }]);
   });
   /** A two-week plan with a second version put aside, and one of its weeks last opened. */
   const aside = (principal: string | null = null) => {
