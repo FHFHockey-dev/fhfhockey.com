@@ -270,6 +270,16 @@ describe("two different copies of one plan in this browser (TJ #556)", () => {
     await settle(); await settle(); await edit(); const mine = tick().checked; vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); act(() => { document.dispatchEvent(new Event("visibilitychange")); }); await settle();
     await press(/^Planner setup/); await press("Refresh provider"); await settle(); expect(reads).toBeGreaterThan(1); await press("Keep this one"); expect(ticked(inStorage("owner"))).toBe(mine); expect(inStorage("owner").roster).toEqual(plan.roster);
   });
+  for (const choice of ["Keep this one", "Load the other"]) it(`${choice} after a Yahoo week ended never loses a score typed while it was live`, async () => {
+    auth.user = { id: "owner" }; plan = save(saved => { saved.context.provider = "yahoo"; }, "owner"); plan = readWorkspace(localStorage, undefined, "owner")!; localStorage.setItem(workspaceStorageKey("owner"), JSON.stringify({ ...plan, realized: { GOALS: 12 } }));
+    capabilities = ["rso_sync"]; cleanup(); open(NOON); const other = globalThis.fetch; let reads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => { if (!url.endsWith("/provider")) return other(url, init); reads++;
+      return { ok: true, status: 200, json: async () => ({ success: true, snapshot: { id: `yahoo:${reads}`, context: { ...plan.context, asOf: new Date().toISOString() }, players: players.map(player => ({ ...player })), games: [], forecasts: [], roster: reads === 1 ? plan.roster : [{ playerId: "2", position: "active" }],
+        rules: plan.rules, lockedAssignments: [], realized: {}, opponent: null, evidence: {} }, capabilities: { roster: true, availability: true, limitations: [] } }) } as Response; }));
+    await settle(); await settle(); const total = screen.getByLabelText("Your totals so far GOALS total"); fireEvent.change(total, { target: { value: "15" } }); fireEvent.blur(total); await settle(); expect(notice()).not.toBeNull();
+    vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); act(() => { document.dispatchEvent(new Event("visibilitychange")); }); await settle(); await press(/^Planner setup/); await press("Refresh provider"); await settle(); expect(reads).toBeGreaterThan(1);
+    await press(choice); if (choice === "Load the other") { expect(inStorage("owner").realized).toEqual({ GOALS: 9 }); await press("Undo"); } expect(inStorage("owner").realized).toEqual({ GOALS: 15 }); expect(inStorage("owner").roster).toEqual(plan.roster);
+  });
   for (const choice of ["Keep this one", "Load the other"]) it(`Undo of ${choice} once a Yahoo week ended keeps the roster refreshed while it was still live`, async () => {
     auth.user = { id: "owner" }; plan = save(saved => { saved.context.provider = "yahoo"; }, "owner"); plan = readWorkspace(localStorage, undefined, "owner")!; localStorage.setItem(workspaceStorageKey("owner"), JSON.stringify({ ...plan, realized: { GOALS: 12 } }));
     capabilities = ["rso_sync"]; cleanup(); open(NOON); const other = globalThis.fetch; let reads = 0;

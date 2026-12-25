@@ -625,7 +625,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     const undoTo = (entries: PlanningWorkspace[], plan: PlanningWorkspace) => [...entries, plan].slice(-WORKSPACE_HISTORY_LIMIT);
     // A finished week keeps the inputs saved with it (TJ #497): the provider's latest roster and rules are only shown.
     const finished = weekFinished(mine), saved = seen?.copies?.shown ?? seen?.plan;
-    const own = !finished || mine.context.provider === "manual" || !saved ? mine : saved.intent.revision === mine.intent.revision ? saved : withInputsOf(mine, saved);
+    const own = !finished || mine.context.provider === "manual" || !saved ? mine : saved.intent.revision === mine.intent.revision && samePlan(saved, mine) ? saved : withInputsOf(mine, saved);
     seePlan(seenPlans.current, window.localStorage, mine.context, scope);
     const store = (plan: PlanningWorkspace) => {
       const result = storePlan(plan);
