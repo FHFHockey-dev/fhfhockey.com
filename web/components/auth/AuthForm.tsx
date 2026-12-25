@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
 import supabase from "lib/supabase/client";
@@ -94,6 +94,27 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
   });
 }
 
+const ANSWER_TIMEOUT_MS = 12000;
+
+/** What the user started last, in any form on the page. Only something newer ends it, not closing the form. */
+let current: AbortController | null = null;
+
+/**
+ * Starts the password sign-in so that it can be cancelled. The library acts on an answer by itself, whatever the form shows,
+ * so only a cancelled request is really over.
+ * It takes no cancel signal, but reads its request function once, at the call: only this one request gets the signal.
+ */
+function startPasswordSignIn(email: string, password: string, signal: AbortSignal) {
+  const auth = supabase.auth as unknown as { fetch?: typeof fetch };
+  const send = auth.fetch;
+  if (send) auth.fetch = (input, init) => send(input, { ...init, signal });
+  try {
+    return supabase.auth.signInWithPassword({ email, password });
+  } finally {
+    if (send) auth.fetch = send;
+  }
+}
+
 export default function AuthForm({ mode, onSuccess, showFallbackLink = true }: AuthFormProps) {
   const [formState, setFormState] = useState<FormState>({
     email: "",
@@ -102,6 +123,15 @@ export default function AuthForm({ mode, onSuccess, showFallbackLink = true }: A
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<AuthFeedback | null>(null);
+  // Counts what the user starts. A late answer may speak only while nothing newer has begun.
+  const attemptRef = useRef(0);
+
+  useEffect(() => {
+    const attempts = attemptRef;
+    return () => {
+      attempts.current += 1;
+    };
+  }, [mode]);
 
   useEffect(() => {
     setFeedback(null);
@@ -140,7 +170,29 @@ export default function AuthForm({ mode, onSuccess, showFallbackLink = true }: A
     setFeedback({ tone: "success", message });
   }
 
+  function startAttempt() {
+    const attempt = ++attemptRef.current;
+    current?.abort();
+    const controller = new AbortController();
+    current = controller;
+    return { controller, isLatest: () => attemptRef.current === attempt };
+  }
+
+  /** The request failed or gave no answer in time: say so and switch the form on again. */
+  function giveUp(error: unknown) {
+    setError(normalizeAuthErrorMessage(error instanceof Error ? error.message : String(error), mode));
+    setIsSubmitting(false);
+  }
+
+  /** After "No answer yet": a refusal means that no mail will come. After a server fault or a lost connection it still may. */
+  function showLateRefusal(error: { message: string; status?: number }) {
+    if (error.status && error.status >= 400 && error.status < 500) {
+      setError(normalizeAuthErrorMessage(error.message, mode));
+    }
+  }
+
   async function handleResetLocalSession() {
+    startAttempt();
     setIsSubmitting(true);
     setFeedback(null);
 
@@ -187,22 +239,34 @@ export default function AuthForm({ mode, onSuccess, showFallbackLink = true }: A
   }
 
   async function handleOAuthAuth(provider: "google" | "github") {
+    const { controller } = startAttempt();
     setIsSubmitting(true);
     setFeedback(null);
 
     await resetSupabaseBrowserAuthState(supabase);
+    if (controller.signal.aborted) {
+      setIsSubmitting(false);
+      return;
+    }
 
     const providerLabel = provider === "github" ? "GitHub" : "Google";
-    const { error } = await withTimeout(
-      supabase.auth.signInWithOAuth({
-        provider,
-        options: {
-          redirectTo: buildCallbackRedirectUrl()
-        }
-      }),
-      12000,
-      `${providerLabel} sign-in did not start cleanly. Reset the local auth session and try again.`
-    );
+    const timeoutMessage = `${providerLabel} sign-in did not start cleanly. Reset the local auth session and try again.`;
+    let error: { message: string } | null;
+    try {
+      ({ error } = await withTimeout(
+        supabase.auth.signInWithOAuth({
+          provider,
+          options: {
+            redirectTo: buildCallbackRedirectUrl()
+          }
+        }),
+        ANSWER_TIMEOUT_MS,
+        timeoutMessage
+      ));
+    } catch (failure) {
+      giveUp(failure);
+      return;
+    }
 
     if (error) {
       setError(
@@ -212,7 +276,11 @@ export default function AuthForm({ mode, onSuccess, showFallbackLink = true }: A
         )
       );
       setIsSubmitting(false);
+      return;
     }
+
+    // The browser is on its way to the provider. If this page is still here later, it didn't get there.
+    window.setTimeout(() => giveUp(new Error(timeoutMessage)), ANSWER_TIMEOUT_MS);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -225,14 +293,36 @@ export default function AuthForm({ mode, onSuccess, showFallbackLink = true }: A
         return;
       }
 
+      const { isLatest } = startAttempt();
       setIsSubmitting(true);
       setFeedback(null);
 
       rememberPasswordResetReturnPath();
 
-      const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
+      const showSent = () =>
+        setSuccess(
+          "Password reset email sent. Open the recovery link from your inbox to choose a new password."
+        );
+      const request = supabase.auth.resetPasswordForEmail(normalizedEmail, {
         redirectTo: buildPasswordResetRedirectUrl()
       });
+      let error: { message: string } | null;
+      try {
+        ({ error } = await withTimeout(
+          request,
+          ANSWER_TIMEOUT_MS,
+          "No answer yet. The recovery email may still arrive: check your inbox before you ask again."
+        ));
+      } catch (failure) {
+        giveUp(failure);
+        // Not cancelled: the mail may be on its way, and the library would delete the key its link needs.
+        void request.then((late) => {
+          if (!isLatest()) return;
+          if (late.error) showLateRefusal(late.error);
+          else showSent();
+        }, () => {});
+        return;
+      }
 
       if (error) {
         setError(normalizeAuthErrorMessage(error.message, mode));
@@ -240,9 +330,7 @@ export default function AuthForm({ mode, onSuccess, showFallbackLink = true }: A
         return;
       }
 
-      setSuccess(
-        "Password reset email sent. Open the recovery link from your inbox to choose a new password."
-      );
+      showSent();
       setIsSubmitting(false);
       return;
     }
@@ -258,23 +346,38 @@ export default function AuthForm({ mode, onSuccess, showFallbackLink = true }: A
       return;
     }
 
+    const { controller, isLatest } = startAttempt();
     setIsSubmitting(true);
     setFeedback(null);
 
     if (mode === "sign-in") {
       await resetSupabaseBrowserAuthState(supabase);
+      if (controller.signal.aborted) {
+        setIsSubmitting(false);
+        return;
+      }
 
-      const { error } = await withTimeout(
-        supabase.auth.signInWithPassword({
-          email: normalizedEmail,
-          password: formState.password
-        }),
-        12000,
-        "Sign-in timed out while reusing stale local auth state. Reset the local auth session and try again."
-      );
+      const request = startPasswordSignIn(normalizedEmail, formState.password, controller.signal);
+      let error: { message: string } | null;
+      try {
+        ({ error } = await withTimeout(
+          request,
+          ANSWER_TIMEOUT_MS,
+          "Sign-in timed out while reusing stale local auth state. Reset the local auth session and try again."
+        ));
+      } catch (failure) {
+        controller.abort();
+        giveUp(failure);
+        // Only if the answer had arrived in time and the library was still storing it: the user is signed in after all.
+        void request.then((late) => {
+          if (!late.error && isLatest()) onSuccess?.();
+        }, () => {});
+        return;
+      }
 
       if (error) {
-        setError(normalizeAuthErrorMessage(error.message, mode));
+        // Cancelled because the user went on elsewhere: nothing to report.
+        if (!controller.signal.aborted) setError(normalizeAuthErrorMessage(error.message, mode));
         setIsSubmitting(false);
         return;
       }
@@ -283,20 +386,41 @@ export default function AuthForm({ mode, onSuccess, showFallbackLink = true }: A
       return;
     }
 
-    const { data, error } = await supabase.auth.signUp({
+    const request = supabase.auth.signUp({
       email: normalizedEmail,
       password: formState.password,
       options: {
         emailRedirectTo: buildCallbackRedirectUrl()
       }
     });
+    let answer: Awaited<typeof request>;
+    try {
+      answer = await withTimeout(
+        request,
+        ANSWER_TIMEOUT_MS,
+        "No answer yet. Your account may already have been created: check your inbox before you try again."
+      );
+    } catch (failure) {
+      giveUp(failure);
+      // Not cancelled, for the same reasons as the recovery email.
+      void request.then((late) => {
+        if (!isLatest()) return;
+        if (late.error) showLateRefusal(late.error);
+        else finishSignUp(late.data);
+      }, () => {});
+      return;
+    }
 
-    if (error) {
-      setError(normalizeAuthErrorMessage(error.message, mode));
+    if (answer.error) {
+      setError(normalizeAuthErrorMessage(answer.error.message, mode));
       setIsSubmitting(false);
       return;
     }
 
+    finishSignUp(answer.data);
+  }
+
+  function finishSignUp(data: { user: unknown; session: unknown }) {
     if (data.session) {
       onSuccess?.();
       return;
