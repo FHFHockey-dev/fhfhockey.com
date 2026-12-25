@@ -498,6 +498,9 @@
 }
 
 .dateDisplay {
+  // Room for the longest date ("Wed, Dec 10"), so the day buttons stay put after "Wed, Dec 9".
+  --date-width: calc(11 * (1ch + 0.04em));
+  min-width: var(--date-width);
   color: v.$text-primary;
   font-family: v.$font-family-numbers;
   font-size: v.$font-size-xs;
@@ -838,6 +841,28 @@
 
 .desktopGamesSlate {
   display: none;
+}
+
+// Where the title shares a line with the day buttons, it keeps room for the longest
+// titles, so the buttons don't move sideways when the day changes.
+@media (min-width: #{v.$breakpoint-tablet + 1px}) {
+  .gamesStrip:not([data-opening-night]) .gamesHeaderTitle h2 {
+    &::before,
+    &::after {
+      display: block;
+      height: 0;
+      overflow: hidden;
+      visibility: hidden;
+    }
+
+    &::before {
+      content: "Yesterday's Games";
+    }
+
+    &::after {
+      content: "Tomorrow's Games";
+    }
+  }
 }
 
 // Phones and tablets keep their own page; the desktop rules below show it.
@@ -2458,6 +2483,7 @@
     display: inline-flex;
     align-items: center;
     gap: 7px;
+    min-width: calc(var(--date-width) + 22px); // and its 15px icon with a 7px gap
 
     &::before {
       width: 13px;

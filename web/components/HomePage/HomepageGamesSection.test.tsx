@@ -6,6 +6,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -615,6 +617,14 @@ describe("HomepageGamesSection", () => {
       for (let index = 1; index < order.length; index++) {
         expect(order[index - 1].compareDocumentPosition(order[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       }
+    });
+
+    it("keeps room in the stylesheet for the longest titles the games hook can give", () => {
+      const read = (file: string) => readFileSync(resolve(process.cwd(), file), "utf8");
+      const titles = [...read("components/HomePage/useHomepageGames.ts").matchAll(/[?:] "([A-Z][a-z]+(?:'s)?)"/g)].map((match) => match[1]);
+      expect(titles).toEqual(["Today's", "Yesterday's", "Tomorrow's", "Upcoming"]);
+      const styles = read("styles/Home.module.scss");
+      for (const title of ["Yesterday's", "Tomorrow's"]) expect(styles).toContain(`content: "${title} Games";`);
     });
 
     it("settles once a day turns out to be empty, and the next press starts from that height", () => {
