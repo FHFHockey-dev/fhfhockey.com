@@ -130,17 +130,10 @@
 
 .previewWorkspace {
   display: grid;
-  grid-template-columns: minmax(340px, 1fr) minmax(460px, 1.12fr) minmax(400px, 1fr);
+  // The preview arranges its own panels, so it gets the whole width.
+  grid-template-columns: 1fr;
   gap: v.$space-xl;
   align-items: start;
-
-  @media (max-width: 1480px) {
-    grid-template-columns: minmax(320px, 1fr) minmax(420px, 1fr);
-  }
-
-  @media (max-width: v.$breakpoint-desktop) {
-    grid-template-columns: 1fr;
-  }
 }
 
 // Component: Game Hero
