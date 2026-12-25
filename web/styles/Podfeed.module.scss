@@ -29,15 +29,19 @@
     align-items: center;
     min-height: 36px;
     padding: 0 $space-md;
-    border: 1px solid rgba($primary-color, 0.55);
+    border: 2px solid $primary-color;
     border-radius: $border-radius-sm;
-    color: $secondary-color;
-    background: rgba($primary-color, 0.12);
+    color: $secondary-color; // 4.8:1 here; $primary-color would be 4.4:1 on this lighter panel
+    background: $button-tint;
     font-family: $font-family-accent;
     font-size: $font-size-sm;
     font-weight: 700;
     letter-spacing: 0.04em;
     text-transform: uppercase;
+
+    @media (max-width: $screen-small-max) {
+      min-height: $touch-target-min;
+    }
   }
 
   span {
@@ -142,6 +146,15 @@
 
   span {
     color: rgba($color-white, 0.82);
+  }
+}
+
+// Tablets and desktops: the 1100px column also stays inside the 90% workspace.
+@media (min-width: $screen-medium-min) {
+  .pageIntro,
+  .feedError,
+  .episodeList {
+    max-width: min(1100px, $page-max-width);
   }
 }
 
