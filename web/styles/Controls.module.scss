@@ -69,7 +69,8 @@
       border-color: v.$color-gold-400 !important;
       color: v.$color-gold-400 !important;
     }
-    &:focus-visible { outline-color: v.$color-gold-400 !important; }
+    // Outside: on the edge it would lie on the gold border and not show.
+    &:focus-visible { outline-color: v.$color-gold-400 !important; outline-offset: 2px; }
   }
 
   input::placeholder {
@@ -83,6 +84,16 @@
     outline: 2px solid v.$primary-color !important;
     outline-offset: 2px;
     box-shadow: v.$focus-ring-desktop;
+  }
+  // Buttons sit close together in bars and tables that cut off an outer ring.
+  :is(button, summary):focus-visible {
+    outline-offset: -2px;
+    box-shadow: v.$focus-ring-inset;
+  }
+  // Narrow table headings: right at the edge, so it does not run through the letters.
+  th button:focus-visible {
+    outline-offset: 0;
+    box-shadow: none;
   }
 
   input[type="range"] { accent-color: v.$primary-color; }

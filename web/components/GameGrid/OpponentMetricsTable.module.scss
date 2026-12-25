@@ -191,7 +191,7 @@
   justify-content: center;
   &:focus-visible {
     outline: none;
-    box-shadow: v.$focus-ring-desktop;
+    box-shadow: none;
   }
   th:first-child & {
     justify-content: flex-start;
@@ -201,6 +201,11 @@
   @media (max-width: v.$breakpoint-mobile-max) {
     min-height: 44px;
   }
+}
+
+// The heading cell shows the ring: around the small button the table edge would cut it off.
+th:has(.sortButton:focus-visible) {
+  box-shadow: v.$focus-ring-inset;
 }
 
 /* --- Table Body Styling --- */

@@ -1746,8 +1746,13 @@ $selected-border-width: 2px; // The width of the indicator
 
   &:focus-visible {
     outline: none;
-    box-shadow: v.$focus-ring-desktop;
+    box-shadow: none;
   }
+}
+
+// The heading cell shows the ring: around the small button the table edge would cut it off.
+th:has(.sortButton:focus-visible) {
+  box-shadow: v.$focus-ring-inset;
 }
 
 .expandedDetails {

@@ -3082,6 +3082,7 @@
         cursor: pointer;
       }
       &:has(input:focus-visible) {
+        z-index: 1; // above the other half of the switch
         box-shadow: v.$focus-ring-desktop;
       }
     }

@@ -61,6 +61,11 @@
     outline-offset: 2px;
     box-shadow: v.$focus-ring;
   }
+  // Table cells and toolbars next to these would cover an outer ring.
+  &.page :is(.axisCell input, .timelineToolbar select):focus-visible {
+    outline-offset: -2px;
+    box-shadow: v.$focus-ring-inset;
+  }
 }
 .pageGrid {
   display: grid;

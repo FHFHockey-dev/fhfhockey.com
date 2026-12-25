@@ -1605,6 +1605,7 @@
   }
 
   &:focus-visible {
+    z-index: 1; // above the other half of the switch
     box-shadow: v.$focus-ring;
   }
 }
@@ -1667,8 +1668,13 @@
   }
 
   &:focus-visible {
-    box-shadow: v.$focus-ring;
+    box-shadow: none;
   }
+}
+
+// The heading cell shows the ring: a sticky neighbour would cover it around the button.
+.table th:has(.sortButton:focus-visible) {
+  box-shadow: v.$focus-ring-inset;
 }
 
 .sortIndicator {
@@ -2000,6 +2006,10 @@
     tbody td {
       background: transparent !important;
       box-shadow: none !important;
+    }
+
+    thead th:has(.sortButton:focus-visible) {
+      box-shadow: v.$focus-ring-inset !important;
     }
 
     thead th {

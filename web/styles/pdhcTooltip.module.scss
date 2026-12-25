@@ -11,7 +11,12 @@
   width: 100%;
   border-radius: v.$radius-sm;
 
-  @include v.focus-ring-desktop;
+  // Inside: the grid cell would cut off an outer ring. The outline lies above the logos.
+  &:focus-visible {
+    outline: 2px solid v.$primary-color;
+    outline-offset: -2px;
+    box-shadow: v.$focus-ring-inset;
+  }
 }
 
 .backdrop {

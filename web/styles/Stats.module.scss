@@ -153,6 +153,9 @@
   transform: translateY(-2px);
   box-shadow: v.$shadow-hover;
 }
+.teamListItem:focus-visible {
+  box-shadow: v.$focus-ring;
+}
 .teamListItem:active {
   transform: translateY(0);
 }

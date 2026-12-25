@@ -160,6 +160,11 @@
         border: 1px solid #e5d2b0; // Use a class to apply the highlight style
       }
 
+      // Above the next cells, which would cover part of the ring.
+      &:focus-visible {
+        z-index: 2;
+      }
+
       & .content {
         width: 100%;
         height: 100%;
