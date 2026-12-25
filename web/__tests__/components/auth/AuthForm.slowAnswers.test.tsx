@@ -35,7 +35,7 @@ const button = (name: string) => screen.getByRole("button", { name }) as HTMLBut
 const alerts = () => screen.queryAllByRole("alert").map((element) => element.textContent);
 const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
-const TIMED_OUT = "Sign-in timed out while reusing stale local auth state. Reset the local auth session and try again.";
+const TIMED_OUT = "Signing in took too long. Check your connection and try again.";
 
 async function signIn(name = "anna") {
   fill("Email", `${name}@example.com`);
@@ -214,7 +214,7 @@ describe("AuthForm with slow, late and missing answers", () => {
     await wait(11_900);
     expect([alerts(), button(`Continue with ${provider}`).disabled]).toEqual([[], true]);
     await wait(200);
-    expect(alerts()).toEqual([`${provider} sign-in did not start cleanly. Reset the local auth session and try again.`]);
+    expect(alerts()).toEqual([`${provider} sign-in didn't open. Check your connection and try again.`]);
     expect(button(`Continue with ${provider}`).disabled).toBe(false);
   });
 
@@ -233,7 +233,7 @@ describe("AuthForm with slow, late and missing answers", () => {
     render(<AuthForm mode="sign-in" />);
     fireEvent.click(button("Continue with Google"));
     await wait(12_100);
-    expect(alerts()).toEqual(["Google sign-in did not start cleanly. Reset the local auth session and try again."]);
+    expect(alerts()).toEqual(["Google sign-in didn't open. Check your connection and try again."]);
     fireEvent.click(button("Continue with Google"));
     await wait(1);
     expect([alerts(), start.mock.calls.length]).toEqual([["Storage is blocked"], 2]);

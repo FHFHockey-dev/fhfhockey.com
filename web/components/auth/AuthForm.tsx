@@ -250,7 +250,7 @@ export default function AuthForm({ mode, onSuccess, showFallbackLink = true }: A
     }
 
     const providerLabel = provider === "github" ? "GitHub" : "Google";
-    const timeoutMessage = `${providerLabel} sign-in did not start cleanly. Reset the local auth session and try again.`;
+    const timeoutMessage = `${providerLabel} sign-in didn't open. Check your connection and try again.`;
     let error: { message: string } | null;
     try {
       ({ error } = await withTimeout(
@@ -363,7 +363,7 @@ export default function AuthForm({ mode, onSuccess, showFallbackLink = true }: A
         ({ error } = await withTimeout(
           request,
           ANSWER_TIMEOUT_MS,
-          "Sign-in timed out while reusing stale local auth state. Reset the local auth session and try again."
+          "Signing in took too long. Check your connection and try again."
         ));
       } catch (failure) {
         controller.abort();
