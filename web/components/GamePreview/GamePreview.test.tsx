@@ -98,7 +98,10 @@ describe("GamePreview data states", () => {
     useSWRMock.mockReset();
   });
 
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllEnvs();
+  });
 
   it("renders complete real odds and team metrics without mock analytics", () => {
     mockResponses(
@@ -168,6 +171,36 @@ describe("GamePreview data states", () => {
     expect(
       screen.getByText("Market odds are unavailable for this game."),
     ).toBeTruthy();
+  });
+
+  it.each([
+    ["America/New_York", "Oct 30, 2026"],
+    ["UTC", "Oct 31, 2026"],
+    ["Pacific/Auckland", "Oct 31, 2026"],
+  ])("shows an earlier meeting on its own day in %s", (zone, dayOfTimedMeeting) => {
+    const meeting = (id: number, gameDate: string) => ({
+      ...completeRightRail.seasonSeries[1],
+      id,
+      gameDate,
+    });
+    vi.stubEnv("TZ", zone);
+    mockResponses(
+      {
+        data: {
+          seasonSeries: [
+            meeting(1, "2026-01-01"),
+            // With a time it is a moment, shown on the visitor's own day.
+            meeting(2, "2026-10-31T02:00:00Z"),
+          ],
+        },
+      },
+      { data: completeSchedule },
+    );
+
+    render(<GamePreview gameId="2026020001" gameContext={gameContext} />);
+
+    expect(screen.getByText("Jan 1, 2026")).toBeTruthy();
+    expect(screen.getByText(dayOfTimedMeeting)).toBeTruthy();
   });
 
   it("preserves partial real metrics and marks each missing field unavailable", () => {

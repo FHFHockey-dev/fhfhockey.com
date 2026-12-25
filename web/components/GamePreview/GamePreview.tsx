@@ -149,6 +149,8 @@ function formatGameDate(value: string | undefined) {
     month: "short",
     day: "numeric",
     year: "numeric",
+    // A plain date is that calendar day everywhere, not midnight UTC.
+    timeZone: /^\d{4}-\d{2}-\d{2}$/.test(value) ? "UTC" : undefined,
   });
 }
 
