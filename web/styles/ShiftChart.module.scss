@@ -688,6 +688,12 @@
 }
 
 // Desktop dimensions are owned by the application shell, not by chart content.
+// From 1280px the 90% workspace still fits the three top panels; at 1200-1279px it would not.
+@media (min-width: 1280px) {
+  .page.page { width: min(1800px, v.$page-max-width); }
+  // The page title needs 168px; at 90% of 1280px its column would be 156px and the scoreboard would cover the last letter.
+  .page.page .topPanels { grid-template-columns: minmax(172px, .65fr) minmax(245px, 1fr) minmax(350px, 1.55fr); }
+}
 @media (min-width: 1200px) {
   .page { container-type: size; width: 100%; min-height: 0; padding: 8px 10px; background: v.$background-dark; }
   .pageGrid { height: 100%; min-height: 0; grid-template-columns: minmax(0, 1fr) clamp(328px, calc(50cqh - 44px), 26%); gap: 10px; align-items: stretch; }
