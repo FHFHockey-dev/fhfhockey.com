@@ -622,7 +622,7 @@ describe("HomepageGamesSection", () => {
     it("keeps room in the stylesheet for the longest titles the games hook can give", () => {
       const read = (file: string) => readFileSync(resolve(process.cwd(), file), "utf8");
       const titles = [...read("components/HomePage/useHomepageGames.ts").matchAll(/[?:] "([A-Z][a-z]+(?:'s)?)"/g)].map((match) => match[1]);
-      expect(titles).toEqual(["Today's", "Yesterday's", "Tomorrow's", "Upcoming"]);
+      expect(titles).toEqual(["Today's", "Yesterday's", "Tomorrow's", "Past", "Upcoming"]);
       const styles = read("styles/Home.module.scss");
       for (const title of ["Yesterday's", "Tomorrow's"]) expect(styles).toContain(`content: "${title} Games";`);
     });

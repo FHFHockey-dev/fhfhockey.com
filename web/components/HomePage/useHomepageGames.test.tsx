@@ -55,6 +55,21 @@ describe("useHomepageGames", () => {
     expect(result.current.gamesHeaderText).toBe("Tomorrow's");
   });
 
+  it.each([
+    [-7, "Past"],
+    [-2, "Past"],
+    [-1, "Yesterday's"],
+    [0, "Today's"],
+    [1, "Tomorrow's"],
+    [2, "Upcoming"],
+    [9, "Upcoming"],
+  ])("titles the day %i from today %s", (days, title) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+    const { result } = renderHook(() => useHomepageGames({ initialGames: [], nextGameDate: TODAY }));
+    if (days) act(() => result.current.changeDate(days));
+    expect(result.current.gamesHeaderText).toBe(title);
+  });
+
   it("keeps the server-rendered slate visible during same-date refresh but blocks a different date", async () => {
     const today = TODAY;
     const tomorrow = moment(today).add(1, "day").format("YYYY-MM-DD");

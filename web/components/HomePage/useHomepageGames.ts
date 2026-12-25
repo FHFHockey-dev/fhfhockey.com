@@ -357,7 +357,9 @@ export function useHomepageGames({
         ? "Yesterday's"
         : currentDate === today.clone().add(1, "days").format("YYYY-MM-DD")
           ? "Tomorrow's"
-          : "Upcoming";
+          : currentDate < today.format("YYYY-MM-DD")
+            ? "Past"
+            : "Upcoming";
 
   const changeDate = (days: number) => {
     regroupRef.current = true;
