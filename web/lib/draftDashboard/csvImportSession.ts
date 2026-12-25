@@ -45,6 +45,16 @@ function parseList(raw: string | null): SessionCsvEntry[] {
   }
 }
 
+/** The current list, or null when any part of it can't be read: leaving out only the bad part would lose projections silently. */
+function parseCurrentList(raw: string): SessionCsvEntry[] | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.every(isSessionCsvEntry) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function findDuplicateCustomCsvId(entries: readonly Pick<SessionCsvEntry, "id">[]) {
   const ids = new Set<string>();
   for (const { id } of entries) {
@@ -82,6 +92,7 @@ export function loadCustomCsvSession(
   if ("duplicateId" in result) {
     throw new Error(`Duplicate projection CSV source ID "${result.duplicateId}".`);
   }
+  if ("unreadable" in result) throw new Error("Saved projection CSVs could not be read.");
   return result.entries;
 }
 
@@ -89,13 +100,15 @@ export function loadCustomCsvSessionResult(
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> =
     window.sessionStorage,
   migrateLegacy = true,
-): { entries: SessionCsvEntry[] } | { duplicateId: string } {
+): { entries: SessionCsvEntry[] } | { duplicateId: string } | { unreadable: true } {
   const currentRaw = storage.getItem(CUSTOM_CSV_SESSION_KEY);
-  const current = parseList(currentRaw);
-  const currentDuplicateId = findDuplicateCustomCsvId(current);
-  if (currentDuplicateId) return { duplicateId: currentDuplicateId };
-  // An explicitly emptied current list supersedes legacy data.
-  if (current.length || currentRaw === "[]") return { entries: current };
+  // A current list always supersedes legacy data, also when it is empty or can't be read.
+  if (currentRaw !== null) {
+    const current = parseCurrentList(currentRaw);
+    if (!current) return { unreadable: true };
+    const currentDuplicateId = findDuplicateCustomCsvId(current);
+    return currentDuplicateId ? { duplicateId: currentDuplicateId } : { entries: current };
+  }
 
   const legacyList = parseList(storage.getItem("draft.customCsvList.v2"));
   let migrated = legacyList;

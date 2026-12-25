@@ -1211,9 +1211,10 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
         },
       );
       const csvSession = loadCustomCsvSessionResult(tabStore, !historicalSource);
-      const replacesDuplicateCsv = "duplicateId" in csvSession;
+      // Repeated IDs and an unreadable list alike: only an explicit replacement may go on, and never with those rows.
+      const replacesDuplicateCsv = !("entries" in csvSession);
       if (replacesDuplicateCsv && !replaceDuplicateCsv) {
-        throw new Error(`Duplicate projection CSV source ID "${csvSession.duplicateId}".`);
+        throw new Error("Saved projection CSVs have a repeated source ID or could not be read.");
       }
       const useHistoricalSidecar = historicalSource === "tab" && !readDraftSnapshot("tab") && !readDraftSnapshot("device");
       const availableCsv = replacesDuplicateCsv || (historicalSource && !useHistoricalSidecar)
@@ -1306,12 +1307,12 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
       const hasLegacyTab = Boolean(tabStore.getItem(LEGACY_DRAFT_TAB_KEY));
       setLegacyTabAvailable(hasLegacyTab);
       const csvSession = loadCustomCsvSessionResult(tabStore, !hasLegacyTab);
-      if ("duplicateId" in csvSession) {
+      if (!("entries" in csvSession)) {
         setCsvRecoverySources((["tab", "device"] as const).filter((source) => {
           try { return Boolean(readDraftSnapshot(source)); }
           catch { return false; }
         }));
-        blockRecovery("csv", `Duplicate projection CSV source ID "${csvSession.duplicateId}". Your saved data is retained. Restore a saved draft if available, import a valid draft bookmark, or confirm Start New Draft and reimport your original CSVs.`);
+        blockRecovery("csv", `${"duplicateId" in csvSession ? `Duplicate projection CSV source ID "${csvSession.duplicateId}".` : "Your saved projections could not be read."} Your saved data is retained. Restore a saved draft if available, import a valid draft bookmark, or confirm Start New Draft and reimport your original CSVs.`);
         return;
       }
       setCustomCsvList(csvSession.entries);

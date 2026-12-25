@@ -328,6 +328,168 @@ it("retains saved bytes after a failed clean start, then clears the duplicate on
   expect(dialog().textContent).not.toContain("Duplicate projection CSV source ID");
 });
 
+const UNREADABLE = "Your saved projections could not be read";
+const olderCsv = { ...csv, id: "custom_csv_old", label: "Older import" };
+/** Everything saved for the draft and its projections, in both stores. Display preferences are not part of it. */
+const draftKeys = [
+  ...["draft.customCsvList.v3", "draft.customCsvList.v2", "draft.customCsv.v1", "draft.snapshot.v2", "draft.snapshot.v4"].map((key) => [sessionStorage, key] as const),
+  [localStorage, "draftDashboard.session.v1"] as const,
+];
+const draftBytes = () => draftKeys.map(([store, key]) => store.getItem(key));
+function watchDraftWrites() {
+  const writes: string[] = [];
+  const { setItem, removeItem } = Storage.prototype;
+  const isDraft = (store: Storage, key: string) => draftKeys.some(([own, name]) => own === store && name === key);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) { if (isDraft(this, key)) writes.push(`set ${key}`); return setItem.call(this, key, value); });
+  vi.spyOn(Storage.prototype, "removeItem").mockImplementation(function (this: Storage, key) { if (isDraft(this, key)) writes.push(`remove ${key}`); return removeItem.call(this, key); });
+  return writes;
+}
+function seedUnreadable(raw: string, compact = false) {
+  sessionStorage.setItem("draft.customCsvList.v3", raw);
+  sessionStorage.setItem("draft.customCsvList.v2", JSON.stringify([olderCsv]));
+  sessionStorage.setItem("draft.customCsv.v1", JSON.stringify({ label: "Oldest import", rows: csv.rows }));
+  sessionStorage.setItem("draft.snapshot.v2", JSON.stringify({ ...snapshot(), ...(compact ? { customCsvList: undefined, tabCsvSidecar: true, customSourceMetadata: [{ id: csv.id, label: csv.label }] } : {}) }));
+  localStorage.setItem("draftDashboard.session.v1", JSON.stringify({ ...snapshot(), currentPick: 3 }));
+}
+
+it.each([
+  ["an empty value", ""],
+  ["cut-off JSON", JSON.stringify([csv]).slice(0, -5)],
+  ["an object", JSON.stringify({ rows: csv.rows })],
+  ["null", "null"],
+  ["one unreadable entry beside a good one", JSON.stringify([csv, { id: "custom_csv_two", label: "No rows" }])],
+])("blocks a saved projections list with %s and changes nothing, also after a reload", async (_, raw) => {
+  seedUnreadable(raw);
+  const before = draftBytes(), writes = watchDraftWrites();
+  for (const visit of ["first visit", "reload"]) {
+    const view = render(<React.StrictMode><DraftDashboard /></React.StrictMode>);
+    await waitFor(() => expect(dialog().textContent, visit).toContain(UNREADABLE));
+    // The page names the problem and never shows what was saved or calls it a permissions fault.
+    for (const text of [csv.label, olderCsv.label, "Oldest import", "storage access", "Duplicate"]) expect(dialog().textContent).not.toContain(text);
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect((screen.getByRole("button", { name: "Draft recovery player", hidden: true }) as HTMLButtonElement).disabled).toBe(true);
+    for (const source of ["tab", "device"]) expect((within(dialog()).getByRole("button", { name: `Restore saved ${source} draft` }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
+    openSettings(); management();
+    fireEvent.click(screen.getByRole("button", { name: "Start New Draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel New Draft" }));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(dialog().textContent).toContain(UNREADABLE);
+    view.unmount();
+    expect(writes, visit).toEqual([]);
+    expect(draftBytes(), visit).toEqual(before);
+  }
+});
+
+it.each(["[]", "[ ]", "[\n]"])("keeps an emptied projections list empty over older imports: %j", async (raw) => {
+  sessionStorage.setItem("draft.customCsvList.v3", raw);
+  sessionStorage.setItem("draft.customCsvList.v2", JSON.stringify([olderCsv]));
+  sessionStorage.setItem("draft.snapshot.v2", JSON.stringify({ ...snapshot(), customCsvList: [], sourceControls: { dtz_skaters: { isSelected: true, weight: 1 } } }));
+  render(<DraftDashboard />);
+  await waitFor(() => expect(tabSnapshot().tabCsvSidecar).toBe(true));
+  expect(screen.queryByText(new RegExp(UNREADABLE))).toBeNull();
+  expect(saved().customCsvList).toEqual([]);
+  expect(sessionStorage.getItem("draft.customCsvList.v2")).toBe(JSON.stringify([olderCsv]));
+});
+
+it("keeps the unreadable projections through a refused bookmark and a failed save, then replaces them once saved", async () => {
+  const raw = JSON.stringify([csv]).slice(0, -5);
+  seedUnreadable(raw);
+  const before = draftBytes();
+  const view = render(<DraftDashboard />);
+  await waitFor(() => expect(dialog().textContent).toContain(UNREADABLE));
+  importBookmark({ ...bookmark(), customCsvList: [{ id: csv.id, label: csv.label }] });
+  expect(dialog().textContent).toContain("The current draft has not changed");
+  expect(draftBytes()).toEqual(before);
+
+  const setItem = Storage.prototype.setItem;
+  let rejectSnapshot = true;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (rejectSnapshot && this === sessionStorage && key === "draft.snapshot.v2") throw new DOMException("quota", "QuotaExceededError");
+    return setItem.call(this, key, value);
+  });
+  fireEvent.change(screen.getByLabelText("Import draft bookmark"), { target: { value: JSON.stringify(bookmark()) } });
+  fireEvent.click(screen.getByRole("button", { name: "Import Bookmark" }));
+  expect(dialog().textContent).not.toContain("Draft bookmark imported.");
+  expect(dialog().textContent).toContain(UNREADABLE);
+  expect(draftBytes()).toEqual(before);
+
+  rejectSnapshot = false;
+  fireEvent.click(screen.getByRole("button", { name: "Import Bookmark" }));
+  await waitFor(() => expect(dialog().textContent).toContain("Draft bookmark imported."));
+  expect(dialog().textContent).not.toContain(UNREADABLE);
+  expect(JSON.parse(sessionStorage.getItem("draft.customCsvList.v3")!)).toEqual([csv]);
+  view.unmount();
+  render(<DraftDashboard />);
+  await waitFor(() => expect(saved().customCsvList).toEqual([csv]));
+  expect(screen.queryByText(new RegExp(UNREADABLE))).toBeNull();
+});
+
+it.each(["tab", "device"] as const)("restores the saved %s draft over unreadable projections only on request, and never from an older import", async (source) => {
+  const raw = JSON.stringify([csv, null]);
+  seedUnreadable(raw, true);
+  if (source === "device") sessionStorage.removeItem("draft.snapshot.v2");
+  else localStorage.removeItem("draftDashboard.session.v1");
+  if (source === "device") localStorage.setItem("draftDashboard.session.v1", JSON.stringify({ ...snapshot(), customCsvList: undefined, customSourceMetadata: [{ id: csv.id, label: csv.label }] }));
+  const view = render(<DraftDashboard />);
+  const restore = await screen.findByRole("button", { name: `Restore saved ${source} draft` });
+  expect(sessionStorage.getItem("draft.customCsvList.v3")).toBe(raw);
+  // Reachable without a mouse: an ordinary, enabled button in the tab order.
+  expect(restore.tabIndex).toBe(0); restore.focus(); expect(document.activeElement).toBe(restore);
+  fireEvent.click(restore);
+  // The good half of a damaged list isn't trusted either: its source is named as missing until it is imported again.
+  const missing = [{ id: csv.id, label: csv.label, playerType: "skater", rows: [] }];
+  await waitFor(() => expect(saved().draftedPlayers).toContainEqual(snapshot().draftedPlayers[0]));
+  expect(saved().customCsvList).toEqual(missing);
+  expect(screen.queryByText(new RegExp(UNREADABLE))).toBeNull();
+  expect(dialog().textContent).toContain("Reimport or remove this source before drafting");
+  view.unmount();
+  render(<DraftDashboard />);
+  await waitFor(() => expect(saved().customCsvList).toEqual(missing));
+});
+
+it("restores an older saved tab draft over unreadable projections only on request, with that draft's own rows", async () => {
+  const raw = JSON.stringify([olderCsv, null]);
+  sessionStorage.setItem("draft.customCsvList.v3", raw);
+  sessionStorage.setItem("draft.customCsvList.v2", JSON.stringify([olderCsv]));
+  sessionStorage.setItem("draft.snapshot.v4", JSON.stringify(legacyV4Draft(true)));
+  const before = draftBytes();
+  render(<DraftDashboard />);
+  await waitFor(() => expect(dialog().textContent).toContain(UNREADABLE));
+  expect(draftBytes()).toEqual(before);
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Restore legacy saved tab draft" }));
+  await waitFor(() => expect(saved().currentPick).toBe(2));
+  expect(JSON.parse(sessionStorage.getItem("draft.customCsvList.v3")!)).toEqual([expect.objectContaining({ id: csv.id, rows: csv.rows })]);
+  expect(screen.queryByText(new RegExp(UNREADABLE))).toBeNull();
+});
+
+it("clears unreadable projections only on a confirmed new draft that could clear everything", async () => {
+  const raw = "{";
+  seedUnreadable(raw);
+  const before = draftBytes();
+  const view = render(<DraftDashboard />);
+  await waitFor(() => expect(dialog().textContent).toContain(UNREADABLE));
+  const removeItem = Storage.prototype.removeItem;
+  let reject = true;
+  vi.spyOn(Storage.prototype, "removeItem").mockImplementation(function (this: Storage, key) {
+    if (reject && this === sessionStorage && key === "draft.customCsvList.v2") throw new DOMException("blocked", "SecurityError");
+    return removeItem.call(this, key);
+  });
+  const startNew = () => { management(); fireEvent.click(screen.getByRole("button", { name: "Start New Draft" })); fireEvent.click(screen.getByRole("button", { name: "Confirm Start New Draft" })); };
+  startNew();
+  expect(dialog().textContent).toContain("Could not clear the saved draft");
+  expect(dialog().textContent).toContain(UNREADABLE);
+  expect(draftBytes()).toEqual(before);
+  reject = false;
+  startNew();
+  await waitFor(() => expect(saved().draftSettings.teamCount).toBe(12));
+  expect(["draft.customCsvList.v3", "draft.customCsvList.v2", "draft.customCsv.v1"].map((key) => sessionStorage.getItem(key))).toEqual([null, null, null]);
+  view.unmount();
+  render(<DraftDashboard />);
+  await waitFor(() => expect(saved().customCsvList ?? []).toEqual([]));
+  expect(screen.queryByText(new RegExp(UNREADABLE))).toBeNull();
+});
+
 it.each(["tab", "device"] as const)(
   "explicitly restores the existing %s draft without trusting duplicate rows",
   async (source) => {
