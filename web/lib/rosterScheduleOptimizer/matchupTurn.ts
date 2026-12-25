@@ -17,7 +17,8 @@ const nextDay = (date: string) => new Date(Date.parse(`${date}T12:00:00Z`) + 86_
 const turnKey = (context: PlanningContext, principalId: string | null) => `fhfh:rso:matchup-turn:v1:${encodeURIComponent(principalId ?? "")}:${encodeURIComponent(workspaceContextKey({ ...context, startDate: "", endDate: "" }))}`;
 const credited = (workspace: PlanningWorkspace) => workspace.rules.goalieMinimum.credited;
 export const holdsMatchup = (workspace: PlanningWorkspace) => Object.keys(workspace.realized ?? {}).length > 0 || Boolean(workspace.opponent) || credited(workspace) !== null;
-const matchupPart = (workspace: PlanningWorkspace) => JSON.stringify([workspace.realized ?? {}, workspace.opponent ?? null, credited(workspace), workspace.lockedAssignments ?? []]);
+/** The matchup values a week turn must keep: score, opponent, credited goalie starts and lineup locks. */
+export const matchupPart = (workspace: PlanningWorkspace) => JSON.stringify([workspace.realized ?? {}, workspace.opponent ?? null, credited(workspace), workspace.lockedAssignments ?? []]);
 
 function readTurn(storage: Store, context: PlanningContext, principalId: string | null): Turn | null {
   try {

@@ -1,7 +1,7 @@
 // The Today view's states and wording (blueprint D2, D3; TJ #334, #343).
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { PlanningPlayer } from "lib/rosterScheduleOptimizer/planningTypes";
+import type { PlanningPlayer, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { TodayMove, TodayRankings } from "lib/rosterScheduleOptimizer/todayMoves";
 import { todayWindow } from "lib/rosterScheduleOptimizer/todayWindow";
 import TodayMoves, { gainText } from "./TodayMoves";
@@ -39,6 +39,26 @@ it("says when the week plan skips tonight's best", () => {
   show("2026-12-22T20:00:00Z", { weekPlan: plan("b") }); expect(list("Best tonight")[0]).toContain("Not in the suggested week plan, which adds +4 starts, +16 pts.");
   show("2026-12-22T20:00:00Z", { weekPlan: plan("a") }); expect(list("Best tonight")[0]).not.toContain("Not in the suggested");
 });
+it("says why the week plan on screen drops someone else", () => {
+  const swap = (planDrop?: TodayMove["planDrop"], over: Partial<TodayMove> = {}) => move("a", [1, 5], [1, 5], { dropPlayerId: "weak", planDrop, ...over });
+  const add = (playerId: string, dropPlayerId: string | null, day: string) => ({ ...move(playerId, [0, 0], [0, 0]).steps[0], ...(dropPlayerId ? { dropPlayerId } : {}), effectiveAt: `${day}T08:00:00Z` });
+  const row = (item: TodayMove, steps: PlanStep[], at = "2026-12-22T20:00:00Z") => { show(at, { weekPlan: { steps, gain: { games: 4, points: 16 } }, rankings: { today: { day: "2026-12-22", goal: "points", matchup: [item], tonight: [] }, next: { day: "2026-12-26", goal: "points", matchup: [item], tonight: [] } } }); return list("Best for the rest of the matchup")[0]; };
+  const less = { dropPlayerId: "hurt", span: "matchup" as const, gain: { games: 0, points: 2 } }, today = [add("a", "hurt", "2026-12-22")], later = [add("a", "hurt", "2026-12-23")];
+  expect(row(swap(less), today)).toContain("The week plan drops Hurt Holder instead; doing that today gives 0 starts, +2 pts through Sun, Dec 27.");
+  expect(row(swap(less), later)).toContain("The week plan adds Player A on Wed, Dec 23 and drops Hurt Holder instead; doing that today gives 0 starts, +2 pts through Sun, Dec 27.");
+  expect(row(swap({ ...less, span: "day", gain: { games: 0, points: null } }), today)).toContain("doing that today gives 0 starts, points unknown tonight.");
+  // Too close to tell apart as shown: never the same numbers twice.
+  expect(row(swap({ ...less, gain: { games: 1, points: 4.99 } }), today)).toContain("doing that today gives no more through Sun, Dec 27.");
+  expect(row(swap(), [add("hurt", "d", "2026-12-22"), ...later])).toContain("The week plan adds Player A on Wed, Dec 23 and drops Hurt Holder instead, after picking them up first.");
+  expect(row(swap(undefined, { dropPlayerId: null }), today)).toContain("The week plan drops Hurt Holder instead; this way nobody has to be dropped.");
+  expect(row(swap({ ...less, dropPlayerId: null }), [add("a", null, "2026-12-22")])).toContain("The week plan drops nobody; doing that today gives 0 starts, +2 pts through Sun, Dec 27.");
+  // A preview names its own day.
+  expect(row(swap(less), today, "2026-12-23T17:00:00Z")).toContain("The week plan adds Player A on Tue, Dec 22 and drops Hurt Holder instead; doing that for Sat, Dec 26 gives 0 starts, +2 pts through Sun, Dec 27.");
+  // While a better plan is offered, Today was ranked beside that one: the sentence is still about the plan on screen, without the other's numbers.
+  expect(row(swap(less), [add("a", "d", "2026-12-22")])).toContain("The week plan drops Player D instead; that wasn't compared here.");
+  expect(row(swap(), today)).toContain("The week plan drops Hurt Holder instead; that wasn't compared here.");
+  for (const steps of [[add("a", "weak", "2026-12-24")], [add("b", "hurt", "2026-12-22")], []]) expect(row(swap(less), steps)).not.toContain("week plan");
+});
 it("closes at the lock: when it locked, when it reopens, later games in Full Week, and a dated preview nobody can use", () => {
   show("2026-12-23T00:00:00Z");
   expect(state()).toBe("Today is closed. The first game locked at 7:00 PM. Today reopens at 3:00 a.m. ET.Games later tonight still count in Full Week.Next games: Sat, Dec 26, from 1:00 PM.");
@@ -67,6 +87,12 @@ it("warns that adds run out before the next game", () => {
   expect(screen.getByRole("list", { name: "Before the next games" }).textContent).toBe("Your 2 adds left expire Fri, Dec 25, 3:00 AM ET, before the next game.");
   show("2026-12-23T17:00:00Z", {}, { periods: [{ ...rules.periods[0], end: "2026-12-25T08:00:00Z", remaining: 1 }] });
   expect(screen.getByRole("list", { name: "Before the next games" }).textContent).toContain("Your 1 add left expires");
+});
+it("gives the next day without a time, and no deadline before it, while one of its games has no start time", () => {
+  const now = new Date("2026-12-24T17:00:00Z"), slate = [...games, { id: "s2", date: "2026-12-26", startsAt: null, status: "scheduled" as const }];
+  show("2026-12-24T17:00:00Z", { window: todayWindow(slate, { ...rules, periods: [{ ...rules.periods[0], end: "2026-12-26T17:00:00Z" }] }, now, ["2026-12-26T17:00:00Z"]) });
+  expect(state()).toBe("No games today (Thu, Dec 24).The next games are Sat, Dec 26.");
+  expect(screen.queryByRole("list", { name: "Before the next games" })).toBeNull();
 });
 it("offers no move for tonight in a next-day league, with an unknown first lock, or with weekly lineups", () => {
   show("2026-12-22T20:00:00Z", {}, { acquisitionTiming: "next_day" });

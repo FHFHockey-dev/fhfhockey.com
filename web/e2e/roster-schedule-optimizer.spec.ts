@@ -2505,8 +2505,8 @@ test("compact opens on the current week and keeps future weeks and clipped horiz
   fixture.workspace.context.endDate = "2026-10-18";
   await setPlanningTime(page, new Date("2026-10-07T12:00:00Z"));
   await seedWorkspace(page, fixture.workspace);
-  // The saved future-week draft, stored under its own dates. It protects one player so a restore is visible.
-  const futureDraft: PlanningWorkspace = { ...fixture.workspace, intent: { ...fixture.workspace.intent, protectedPlayerIds: [fixture.players[0].id] } };
+  // The saved future-week draft, stored under its own dates. It protects another player than the last opened copy does.
+  const futureDraft: PlanningWorkspace = { ...fixture.workspace, intent: { ...fixture.workspace.intent, protectedPlayerIds: [fixture.players[1].id] } };
   await seedSavedDraft(page, futureDraft);
   const draftKey = savedDraftKey(futureDraft.context), draft = JSON.stringify(futureDraft);
   await page.goto("/roster-schedule-optimizer");
@@ -2519,6 +2519,10 @@ test("compact opens on the current week and keeps future weeks and clipped horiz
   expect(await storedDraft(page, draftKey)).toBe(draft);
   // Future-week selection stays available by hand and brings back that week's saved draft.
   await pickDatesByHand(page, "2026-10-12", "2026-10-18");
+  // The copy this page first opened differs from the one under these dates, so it asks before the first save (TJ #556).
+  await expect(page.getByRole("region", { name: "Newer plan" })).toContainText("protected players");
+  expect(await storedDraft(page, draftKey)).toBe(draft);
+  await page.getByRole("button", { name: "Keep this one" }).click();
   await openCompactControls(page);
   await expect.poll(async () => JSON.parse((await anonymousWorkspace(page))!).intent.protectedPlayerIds).toEqual(futureDraft.intent.protectedPlayerIds);
   await expect(slider).toHaveAttribute("aria-valuetext", "Mon, Oct 12");

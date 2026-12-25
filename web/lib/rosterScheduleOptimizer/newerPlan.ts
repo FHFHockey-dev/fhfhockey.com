@@ -1,6 +1,7 @@
 import { differentCopy, entered } from "./newerCopy";
+import { matchupPart } from "./matchupTurn";
 import type { PlanningContext, PlanningWorkspace } from "./planningTypes";
-import { contextStorageKey, readWorkspace, workspaceContextKey, workspaceStorageKey } from "./workspace";
+import { anonymousWorkspace, contextStorageKey, readWorkspace, workspaceContextKey, workspaceStorageKey } from "./workspace";
 
 /** One plan open in two places: before a tab stores its plan, it checks that nobody stored a different one since it last
  * looked. Contents are compared, never times: Undo and provider plans don't move `asOf`. Nothing is merged. */
@@ -19,7 +20,7 @@ export function samePlan(a: PlanningWorkspace, b: PlanningWorkspace): boolean {
 }
 
 /** What this tab last read or stored, by storage slot, so accounts, leagues and dates never mix. */
-export type SeenPlans = Map<string, { raw: string | null; plan: PlanningWorkspace | null }>;
+export type SeenPlans = Map<string, { raw: string | null; plan: PlanningWorkspace | null; copies?: { shown: PlanningWorkspace; other: PlanningWorkspace } }>;
 const look = (storage: Reader, context: PlanningContext, principalId: string | null) => {
   let raw: string | null = null;
   try { raw = storage.getItem(contextStorageKey(context, principalId)) ?? storage.getItem(workspaceStorageKey(principalId)); } catch { /* blocked storage holds nothing */ }
@@ -32,12 +33,15 @@ export function seePlan(seen: SeenPlans, storage: Reader, context: PlanningConte
 export function planIsStored(storage: Reader, plan: PlanningWorkspace, principalId: string | null): boolean {
   try { return storage.getItem(contextStorageKey(plan.context, principalId)) === JSON.stringify(plan); } catch { return false; }
 }
-/** The stored plan when it isn't the one this tab last saw and differs from `mine`; `unsaved` when `mine` also moved on. */
-export function newerStoredPlan(seen: SeenPlans, storage: Reader, mine: PlanningWorkspace, principalId: string | null): { plan: PlanningWorkspace; unsaved: boolean } | null {
-  const last = seen.get(contextStorageKey(mine.context, principalId)), raw = look(storage, mine.context, principalId);
-  if (raw === null || raw === last?.raw) return null;
+/** The stored plan when it isn't the one this tab last saw and differs from `mine`; `unsaved` when `mine` also moved on.
+ * `copies`: no other tab, but this browser held two different copies when the plan opened, and this is the one not shown. */
+export function newerStoredPlan(seen: SeenPlans, storage: Reader, mine: PlanningWorkspace, principalId: string | null): { plan: PlanningWorkspace; unsaved: boolean; copies?: true } | null {
+  const last = seen.get(contextStorageKey(mine.context, principalId)), raw = look(storage, mine.context, principalId), copies = last?.copies;
+  if (raw === null) return null;
+  const other = copies && !sameCopy(copies.other, mine) ? { plan: copies.other, unsaved: !sameCopy(copies.shown, mine), copies: true as const } : null;
+  if (raw === last?.raw) return other;
   const plan = readWorkspace(storage, mine.context, principalId);
-  if (!plan || last?.plan && samePlan(last.plan, plan) || samePlan(plan, mine)) return null;
+  if (!plan || last?.plan && samePlan(last.plan, plan) || samePlan(plan, mine)) return other;
   return { plan, unsaved: !last?.plan || !samePlan(last.plan, mine) };
 }
 
@@ -63,6 +67,60 @@ export function parkedPlan(storage: Reader, context: PlanningContext | null, pri
   const found = context ? plans.find(plan => workspaceContextKey(plan.workspace.context) === workspaceContextKey(context)) : plans[0];
   const workspace = found && readWorkspace({ getItem: () => JSON.stringify(found.workspace) }, undefined, principalId);
   return workspace ? { workspace, history: found.history } : null;
+}
+
+/** RSO stores a plan twice: as the last one opened and under its own dates. Values an older version left out count as empty. */
+const filled = (plan: PlanningWorkspace): PlanningWorkspace => ({ ...plan, realized: plan.realized ?? {}, opponent: plan.opponent ?? null, intent: { ...plan.intent, objective: plan.intent.objective ?? "auto" } });
+const sameCopy = (a: PlanningWorkspace, b: PlanningWorkspace) => samePlan(filled(a), filled(b));
+/** The last-opened copy as the page shows it: signed out, never as a provider's plan. */
+const lastOpened = (storage: Reader, principalId: string | null) => { const last = readWorkspace(storage, undefined, principalId); return last && !principalId ? anonymousWorkspace(last) : last; };
+/** The last-opened copy when it isn't what its own dates hold. One the dated copy was edited from here is no second
+ * version: a save that only half fitted leaves the Undo record naming that earlier copy. */
+function lastOpenedApart(storage: Reader, principalId: string | null): PlanningWorkspace | null {
+  const last = lastOpened(storage, principalId), dated = last && readWorkspace(storage, last.context, principalId);
+  if (!last || !dated || sameCopy(last, dated)) return null;
+  if (dated.intent.revision > last.intent.revision) try {
+    const undo = JSON.parse(storage.getItem(`${contextStorageKey(last.context, principalId)}:undo`) ?? "null");
+    if (undo && JSON.stringify(undo.current) === storage.getItem(workspaceStorageKey(principalId))) return null;
+  } catch { /* unreadable, so ask */ }
+  return last;
+}
+/** When a plan opens: remembers the copy of it that isn't shown, so nothing is stored over either before the manager picks. */
+export function seeCopies(seen: SeenPlans, storage: Reader, shown: PlanningWorkspace, principalId: string | null): void {
+  const key = workspaceContextKey(shown.context), dated = readWorkspace(storage, shown.context, principalId), last = lastOpenedApart(storage, principalId);
+  const other = [dated, last && workspaceContextKey(last.context) === key ? last : null, parkedPlan(storage, shown.context, principalId)?.workspace].find(copy => copy && !sameCopy(copy, shown));
+  const slot = contextStorageKey(shown.context, principalId), entry = seen.get(slot);
+  if (other && entry) seen.set(slot, { ...entry, copies: { shown, other } });
+}
+/** Before another plan becomes the last one opened. Opening stores nothing, so a draft that has no copy under its own dates
+ * gets one now; a copy that differs from the one there is put aside, to be asked about when those dates open again.
+ * False when it doesn't fit, so nothing may take its place. */
+export function keepLastOpened(storage: Store, next: PlanningWorkspace, principalId: string | null): boolean {
+  const last = lastOpened(storage, principalId);
+  if (!last || workspaceContextKey(last.context) === workspaceContextKey(next.context)) return true;
+  const key = contextStorageKey(last.context, principalId);
+  try { if (storage.getItem(key) === null) storage.setItem(key, JSON.stringify(last)); } catch { return false; }
+  if (!lastOpenedApart(storage, principalId)) return true;
+  parkPlan(storage, last, [], principalId);
+  const kept = parkedPlan(storage, last.context, principalId);
+  return kept !== null && sameCopy(kept.workspace, last);
+}
+/** Once `mine` is stored: a version put aside for its dates goes only if `mine` or a stored Undo step still holds it. */
+export function settlePutAside(storage: Store, mine: PlanningWorkspace, undo: readonly PlanningWorkspace[], principalId: string | null): void {
+  const aside = parkedPlan(storage, mine.context, principalId)?.workspace, key = workspaceContextKey(mine.context);
+  if (aside && [mine, ...undo].some(plan => workspaceContextKey(plan.context) === key && sameCopy(plan, aside))) parkPlan(storage, mine, null, principalId);
+}
+/** Leaving these dates stores nothing over either copy, unless their matchups differ: a week turn keeps only one of those. */
+export const mayLeaveCopies = (offer: { plan: PlanningWorkspace; unsaved: boolean; copies?: true }, mine: PlanningWorkspace) =>
+  offer.copies === true && !offer.unsaved && matchupPart(offer.plan) === matchupPart(mine);
+/** What two versions of a plan disagree on, in the manager's words. */
+export function planDifferences(a: PlanningWorkspace, b: PlanningWorkspace): string {
+  const [one, two] = [filled(a), filled(b)], differ = (pick: (plan: PlanningWorkspace) => unknown) => JSON.stringify(pick(one)) !== JSON.stringify(pick(two));
+  const marks = (plan: PlanningWorkspace) => plan.intent.protectedPlayerIds.filter(id => !id.startsWith("rso:")).sort(), manual = one.context.provider === "manual";
+  const rest = (plan: PlanningWorkspace): PlanningWorkspace => ({ ...plan, realized: {}, opponent: null, roster: [], manualPlayers: [], intent: { ...plan.intent, steps: [], protectedPlayerIds: [] } });
+  const parts = [differ(marks) && "protected players", differ(plan => [plan.realized, plan.opponent?.realized]) && "typed scores", differ(plan => [plan.opponent?.roster, plan.opponent?.remaining]) && "the opponent",
+    differ(plan => plan.intent.steps) && "chosen moves", manual && differ(plan => [plan.roster, plan.manualPlayers]) && "the roster", !samePlan(rest(one), rest(two)) && "settings"].filter((part): part is string => Boolean(part));
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] ?? "settings";
 }
 
 /** A plan saved to the account. The server's save time is compared with the plan as it was opened here. */

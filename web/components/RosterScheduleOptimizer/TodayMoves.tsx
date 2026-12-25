@@ -33,10 +33,11 @@ export default function TodayMoves({ window, rankings, loading, now, endDate, ca
   const today = window.state === "open" && !window.nextDayAdds && rankings?.today?.day === window.day ? rankings.today : null;
   // Ranked before the day turned: still only a preview until the page has recomputed for the new day.
   const ahead = rankings?.next && rankings.next.day >= window.day ? rankings.next : null;
-  const move = (item: TodayMove, index: number, list: "matchup" | "day", dayName: string, usable: boolean) => {
+  const move = (item: TodayMove, index: number, list: "matchup" | "day", listDay: string, dayName: string, usable: boolean) => {
     const player = players.get(item.playerId), lines = [[through, item.matchup, "matchup"], [dayName, item.day, "day"]] as const;
     const blocked = !item.budgetVerified ? `rso-today-allowance-${item.playerId}` : undefined;
     const skipped = usable && list === "day" && index === 0 && weekPlan?.steps.length && !weekPlan.steps.some(step => step.type === "add" && step.playerId === item.playerId);
+    const planNote = planDrops(item, listDay, dayName, usable);
     return <li key={item.playerId} className={styles.move}>
       <div className={styles.who}><span className={styles.rank} aria-label={`Number ${index + 1}`}>{index + 1}</span><span className={styles.add}>ADD</span>
         <button type="button" className={styles.name} onClick={() => select(item.playerId)}>{name(item.playerId)}</button>
@@ -47,15 +48,28 @@ export default function TodayMoves({ window, rankings, loading, now, endDate, ca
         <div key={key} data-lead={key === list || undefined}><dt>{label}</dt><dd>{gainText(gain, categories)}</dd></div>)}</dl>
       {item.claim && <p>Only if your waiver claim goes through.</p>}
       {skipped && <p>Not in the suggested week plan, which adds {gainText(weekPlan!.gain, categories)}.</p>}
+      {planNote && <p>{planNote}</p>}
       {usable && blocked && <p id={blocked}>Adds left for these dates are unknown. Set them in League rules to use this swap.</p>}
       {usable && onUse && <button type="button" className={styles.use} disabled={!canUse || !item.budgetVerified} aria-describedby={!canUse ? reasonId : blocked}
         aria-label={`Use this swap: add ${name(item.playerId)}${item.dropPlayerId ? `, drop ${name(item.dropPlayerId)}` : ""}`} onClick={() => onUse(item.steps)}>Use this swap</button>}
     </li>;
   };
+  /** One sentence on why the week plan on screen drops someone else for the same pickup, or null (TJ #533). */
+  const planDrops = (item: TodayMove, listDay: string, dayName: string, usable: boolean) => {
+    const steps = weekPlan?.steps ?? [], index = steps.findIndex(step => step.type === "add" && step.playerId === item.playerId), dropId = steps[index]?.dropPlayerId ?? null;
+    if (index < 0 || dropId === item.dropPlayerId) return null;
+    const day = planningDay(steps[index].effectiveAt), instead = item.planDrop?.dropPlayerId === dropId ? item.planDrop : undefined;
+    const plan = `The week plan ${day === listDay ? "" : `adds ${name(item.playerId)} on ${dayText(day)} and `}${dropId ? `drops ${name(dropId)} instead` : "drops nobody"}`;
+    if (item.dropPlayerId === null) return `${plan}; this way nobody has to be dropped.`;
+    if (steps.slice(0, index).some(step => step.type === "add" && step.playerId === dropId)) return `${plan}, after picking them up first.`;
+    if (!instead) return `${plan}; that wasn't compared here.`;
+    const text = gainText(instead.gain, categories), same = text === gainText(item[instead.span], categories);
+    return `${plan}; doing that ${usable ? "today" : `for ${dayName}`} gives ${same ? "no more" : text} ${instead.span === "matchup" ? through.replace("Through", "through") : usable ? "tonight" : "that day"}.`;
+  };
   const lists = (moves: DayMoves, dayName: string, usable: boolean) => ([["matchup", "Best for the rest of the matchup", moves.matchup, "for the rest of the matchup"],
     ["day", usable ? "Best tonight" : `Best on ${dayName}`, moves.tonight, usable ? "tonight" : `on ${dayName}`]] as const).map(([key, title, rows, span]) => <section key={key} aria-label={title}>
       <h4>{title}</h4>
-      {rows.length ? <ol>{rows.slice(0, SHOWN).map((item, index) => move(item, index, key, dayName, usable))}</ol> : <p>No move we checked beats holding your roster {span}.</p>}
+      {rows.length ? <ol>{rows.slice(0, SHOWN).map((item, index) => move(item, index, key, moves.day, dayName, usable))}</ol> : <p>No move we checked beats holding your roster {span}.</p>}
     </section>);
   const waiting = loading && !rankings, unranked = !loading && !rankings;
   return <div className={styles.today}>

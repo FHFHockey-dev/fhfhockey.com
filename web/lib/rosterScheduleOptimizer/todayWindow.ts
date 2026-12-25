@@ -13,7 +13,7 @@ export type TodayWindow = {
   reopensAt: string;
   /** Games still to start tonight after the lock; they count in Full Week only. */
   laterTonight: boolean;
-  /** The next day with games in the planning dates; null when none is left. */
+  /** The next day with games in the planning dates; null when none is left. Its first game's time only once every start is known. */
   next: { day: string; firstGameAt: string | null } | null;
   /** Adds count from the next day, so no pickup can help today. `addBy` is the last moment to add for `next`. */
   nextDayAdds: boolean; addBy: string | null;
@@ -30,10 +30,12 @@ export function todayWindow(games: readonly Game[], rules: Pick<LeagueRules, "li
   const first = (rows: Game[]) => rows.map(game => game.startsAt!).filter(value => Number.isFinite(time(value))).sort((a, b) => time(a) - time(b))[0] ?? null;
   const today = slates.get(day) ?? [], lockAt = first(today), begun = (game: Game) => game.status !== "scheduled" || time(game.startsAt) <= at;
   const nextDay = [...slates].filter(([date, rows]) => date > day && rows.some(game => game.status === "scheduled")).map(([date]) => date).sort()[0];
-  const next = nextDay ? { day: nextDay, firstGameAt: first(slates.get(nextDay)!) } : null;
+  const timed = (rows: Game[]) => rows.every(game => Number.isFinite(time(game.startsAt)));
+  const next = nextDay ? { day: nextDay, firstGameAt: timed(slates.get(nextDay)!) ? first(slates.get(nextDay)!) : null } : null;
   const state = rules.lineupMode === "weekly" ? "weekly" : !today.length ? "off" : today.some(begun) ? "closed"
-    : today.every(game => Number.isFinite(time(game.startsAt))) ? "open" : "unknown";
-  const until = next ? Math.min(time(next.firstGameAt), Infinity) || time(planningDayEnd(next.day)) : NaN;
+    : timed(today) ? "open" : "unknown";
+  // Without every start time only what ends by the start of that day is sure to come before its first game.
+  const until = !next ? NaN : next.firstGameAt ? time(next.firstGameAt) : time(planningDayStart(next.day)) + 1;
   const period = rules.periods.find(item => time(item.start) <= at && at < time(item.end));
   const cost = rules.acquisitionCost && rules.acquisitionCost > 0 ? rules.acquisitionCost : 1, left = period?.remaining == null || period.source === "unknown" ? null : Math.floor(period.remaining / cost);
   const nextDayAdds = rules.acquisitionTiming === "next_day";

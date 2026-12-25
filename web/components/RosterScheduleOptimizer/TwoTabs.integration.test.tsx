@@ -11,7 +11,8 @@ vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async original =
   useCanonicalSchedule: () => ({ games: [], teams: [], complete: false, error: "Offline calendar fixture" }) }));
 import { AuthRetryableFetchError } from "@supabase/supabase-js";
 import RosterScheduleOptimizer from "./RosterScheduleOptimizer";
-import { ANONYMOUS_WORKSPACE_KEY, defaultWorkspace, readWorkspace, writeWorkspace } from "lib/rosterScheduleOptimizer/workspace";
+import { ANONYMOUS_WORKSPACE_KEY, contextStorageKey, defaultWorkspace, readWorkspace, withWorkspaceWriter, workspaceStorageKey, WorkspaceWriterBusy, writeWorkspace } from "lib/rosterScheduleOptimizer/workspace";
+import { parkedPlan, parkPlan } from "lib/rosterScheduleOptimizer/newerPlan";
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
 import type { PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
 
@@ -139,9 +140,6 @@ describe("one plan open in two tabs", () => {
     await start(); const real = Storage.prototype.setItem, before = tick().checked; const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) { if (!key.includes(":context:") || key.endsWith(":undo")) throw new DOMException("full", "QuotaExceededError"); return real.call(this, key, value); });
     await edit(); full.mockRestore(); cleanup(); open(NOON); await settle(); expect(tick().checked).toBe(!before); expect(notice()).toBeNull();
   });
-  it("opens the last opened copy when the one under its dates holds no later edit", async () => {
-    await start(); cleanup(); localStorage.setItem(ANONYMOUS_WORKSPACE_KEY, JSON.stringify({ ...inStorage(), realized: { GOALS: 12 } })); open(NOON); await settle(); expect(inStorage().realized).toEqual({ GOALS: 12 }); expect(notice()).toBeNull();
-  });
   it("still plans where storage is blocked, and offers nothing", async () => {
     await start(); vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("blocked", "SecurityError"); }); vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("blocked", "SecurityError"); });
     const before = tick().checked; await edit(); expect(tick().checked).toBe(!before); expect(notice()).toBeNull();
@@ -159,6 +157,113 @@ describe("one plan open in two tabs", () => {
   it("opens and saves a draft from before this change without asking, then guards it", async () => {
     plan = save(); for (const key of Object.keys(localStorage)) if (key !== ANONYMOUS_WORKSPACE_KEY) localStorage.removeItem(key);
     open(NOON); await settle(); expect(notice()).toBeNull(); await edit(); expect(notice()).toBeNull(); expect(ticked(inStorage())).toBe(tick().checked); await otherTab(20); expect(notice()).not.toBeNull();
+  });
+});
+
+describe("two different copies of one plan in this browser (TJ #556)", () => {
+  /** The last-opened copy says 12 goals, the one under its own dates 9, unless a test says otherwise. */
+  const apart = (last: (saved: PlanningWorkspace) => PlanningWorkspace = saved => ({ ...saved, realized: { GOALS: 12 } }), principal: string | null = null) => {
+    save(undefined, principal); plan = readWorkspace(localStorage, undefined, principal)!; localStorage.setItem(workspaceStorageKey(principal), JSON.stringify(last(plan)));
+  };
+  const lastOpened = (principal: string | null = null) => readWorkspace(localStorage, undefined, principal)!, everything = () => JSON.stringify(Object.entries(localStorage).sort());
+  const again = async (instant = NOON) => { cleanup(); open(instant); await settle(); };
+  it("opening a plan and only looking at it stores nothing", async () => {
+    plan = save(); const before = everything(); open(NOON); await settle(); expect(everything()).toBe(before); await edit(); expect(everything()).not.toBe(before);
+  });
+  it("opens the last opened copy, keeps both and asks before the first save", async () => {
+    apart(); const before = everything(); await again(); expect(everything()).toBe(before);
+    expect(notice()!.textContent).toContain("they don't match: typed scores."); expect(notice()!.textContent).not.toMatch(/\btab\b|aren't saved/);
+    await edit(); expect(everything()).toBe(before); expect(notice()!.textContent).toContain("Your changes here aren't saved yet");
+  });
+  it("Keep this one stores the plan on screen, and Undo brings back the other", async () => {
+    apart(); await again(); await press("Keep this one"); expect(notice()).toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 12 });
+    await press("Undo"); expect(inStorage().realized).toEqual({ GOALS: 9 }); expect(lastOpened().realized).toEqual({ GOALS: 9 }); await again(); expect(notice()).toBeNull();
+  });
+  it("Load the other opens it, and Undo brings this one back with its edit", async () => {
+    apart(); await again(); await edit(); const mine = tick().checked; await press("Load the other"); expect(notice()).toBeNull(); expect(lastOpened().realized).toEqual({ GOALS: 9 });
+    await press("Undo"); expect(inStorage().realized).toEqual({ GOALS: 12 }); expect(tick().checked).toBe(mine); await again(); expect(notice()).toBeNull();
+  });
+  it("copies that differ only in when they were saved, or in values an older version left out, raise no question", async () => {
+    apart(saved => ({ ...saved, context: { ...saved.context, asOf: "2026-12-16T16:00:00Z" }, intent: { ...saved.intent, revision: saved.intent.revision + 3 } })); await again(); expect(notice()).toBeNull(); await edit(); expect(ticked(inStorage())).toBe(tick().checked);
+    cleanup(); localStorage.clear(); save(saved => { saved.realized = {}; saved.opponent = null; }); plan = lastOpened();
+    const { realized: _realized, opponent: _opponent, ...older } = plan; localStorage.setItem(ANONYMOUS_WORKSPACE_KEY, JSON.stringify(older)); await again(); expect(notice()).toBeNull();
+  });
+  it("names everything that differs", async () => {
+    apart(saved => ({ ...saved, realized: { GOALS: 12 }, intent: { ...saved.intent, protectedPlayerIds: ["2"], goalieCoverage: saved.intent.goalieCoverage === "cover" ? "accept_risk" : "cover" } })); await again();
+    expect(notice()!.textContent).toContain("they don't match: protected players, typed scores and settings.");
+  });
+  it("asks too when the copy under its dates has more edits but wasn't made from the last opened one", async () => {
+    apart(saved => ({ ...saved, realized: { GOALS: 12 } })); const key = contextStorageKey(plan.context), own = { ...plan, intent: { ...plan.intent, revision: plan.intent.revision + 4 } }; localStorage.setItem(key, JSON.stringify(own));
+    await again(); expect(notice()).not.toBeNull(); await press("Load the other"); expect(inStorage().realized).toEqual({ GOALS: 12 }); await press("Undo"); expect(inStorage().realized).toEqual({ GOALS: 9 });
+  });
+  it("keeps asking, without blaming a tab, through an edit and a reload", async () => {
+    apart(); await again(); await edit(); const mine = tick().checked; await again(); expect(tick().checked).toBe(mine); expect(notice()!.textContent).toContain("they don't match"); expect(inStorage().realized).toEqual({ GOALS: 9 });
+    await press("Keep this one"); expect(inStorage().realized).toEqual({ GOALS: 12 }); await again(); expect(notice()).toBeNull();
+  });
+  it("stays usable when storage is full, and loses neither copy", async () => {
+    apart(); await again(); const before = everything(), full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+    const shown = tick().checked; await edit(); expect(tick().checked).toBe(!shown); await press("Keep this one"); expect(everything()).toBe(before); expect(notice()).not.toBeNull();
+    full.mockRestore(); await press("Keep this one"); expect(notice()).toBeNull(); expect(inStorage().realized).toEqual({ GOALS: 12 });
+  });
+  it("on an old week with other scores it stays there and asks", async () => {
+    apart(); const before = everything(); await again("2026-12-21T17:00:00Z"); expect(notice()).not.toBeNull(); expect(everything()).toBe(before);
+    await press("Keep this one"); await press("Undo"); expect(inStorage().realized).toEqual({ GOALS: 9 }); expect(lastOpened().realized).toEqual({ GOALS: 9 }); expect((screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled).toBe(true);
+    apart(); await again("2026-12-21T17:00:00Z"); await press("Load the other"); expect(inStorage().realized).toEqual({ GOALS: 9 }); expect(lastOpened().realized).toEqual({ GOALS: 9 }); await press("Undo"); expect(inStorage().realized).toEqual({ GOALS: 12 });
+    await press(/^Planner setup/); await press("Current week"); expect(lastOpened().context.startDate).toBe("2026-12-21"); expect(inStorage().realized).toEqual({ GOALS: 12 });
+  });
+  it("on an old week with the same scores it moves on, keeps both copies, and asks when that week is opened again", async () => {
+    apart(saved => ({ ...saved, intent: { ...saved.intent, protectedPlayerIds: ["2"] } })); await again("2026-12-21T17:00:00Z"); expect(notice()).toBeNull(); expect(lastOpened().context.startDate).toBe("2026-12-21");
+    expect(inStorage().intent.protectedPlayerIds).toEqual(plan.intent.protectedPlayerIds); expect(parkedPlan(localStorage, plan.context, null)!.workspace.intent.protectedPlayerIds).toEqual(["2"]);
+    // Back to that week in a later visit: its dates typed by hand.
+    localStorage.setItem(ANONYMOUS_WORKSPACE_KEY, localStorage.getItem(contextStorageKey(plan.context))!); await again(); expect(notice()!.textContent).toContain("protected players");
+    await press("Load the other"); expect(inStorage().intent.protectedPlayerIds).toEqual(["2"]); expect(parkedPlan(localStorage, plan.context, null)).toBeNull(); await again(); expect(notice()).toBeNull();
+  });
+  it("asks when the old week's dates are picked by hand in the same visit", async () => {
+    apart(saved => ({ ...saved, intent: { ...saved.intent, protectedPlayerIds: ["2"] } })); const own = localStorage.getItem(contextStorageKey(plan.context)); await again("2026-12-09T17:00:00Z"); expect(lastOpened().context.startDate).toBe("2026-12-07"); expect(notice()).toBeNull();
+    const date = (label: string, value: string) => { fireEvent.change(document.querySelector(`input[type="date"][aria-label="${label}"]`) ?? screen.getByLabelText(label), { target: { value } }); };
+    date("Through", "2026-12-20"); await settle(); date("From", "2026-12-14"); await settle(); expect(notice()!.textContent).toContain("protected players"); expect(localStorage.getItem(contextStorageKey(plan.context))).toBe(own);
+    await press("Load the other"); expect(inStorage().intent.protectedPlayerIds).toEqual(["2"]); await press("Undo"); expect(inStorage().intent.protectedPlayerIds).toEqual(plan.intent.protectedPlayerIds);
+  });
+  /** A two-week plan with a second version put aside, and one of its weeks last opened. */
+  const aside = (principal: string | null = null) => {
+    plan = save(undefined, principal); const dates = { startDate: "2026-12-14", endDate: "2026-12-27" }, rules = { ...plan.rules, periods: [{ ...plan.rules.periods[0], end: "2026-12-28T08:00:00Z" }] };
+    const whole = { ...goals(plan, 33), context: { ...goals(plan, 33).context, ...dates }, rules }, other = { ...whole, intent: { ...whole.intent, protectedPlayerIds: ["2"] } };
+    writeWorkspace(localStorage, whole, [], principal); writeWorkspace(localStorage, plan, [], principal); parkPlan(localStorage, other, [], principal);
+    return { whole, kept: () => parkedPlan(localStorage, whole.context, principal)?.workspace.intent.protectedPlayerIds, stored: () => readWorkspace(localStorage, whole.context, principal)!.intent.protectedPlayerIds };
+  };
+  it("Open newer changes asks at once about a version put aside, and loses neither", async () => {
+    const { whole, kept, stored } = aside(); open(NOON); await settle(); await press("Open newer changes (Dec 14–Dec 27)"); expect(notice()!.textContent).toContain("they don't match: protected players."); expect(kept()).toEqual(["2"]);
+    await press("Load the other"); expect(stored()).toEqual(["2"]); expect(kept()).toBeUndefined(); await press("Undo"); expect(stored()).toEqual(whole.intent.protectedPlayerIds); expect(notice()).toBeNull();
+  });
+  it("Load newer from the account keeps a version put aside, and it is asked about the next time that week opens", async () => {
+    auth.user = { id: "owner" }; const { whole, kept } = aside("owner"); account = () => ({ data: null, other: { workspace: goals(whole, 40), snapshot: null, version: 3, updatedAt: "2026-12-16T17:30:00Z" } }); open(NOON); await settle();
+    await press("Load newer"); expect(readWorkspace(localStorage, whole.context, "owner")!.realized).toEqual({ GOALS: 40 }); expect(kept()).toEqual(["2"]); account = () => ({ data: null }); await again(); expect(notice()!.textContent).toContain("protected players");
+  });
+  it("keeps the version put aside while the Undo steps that would hold it don't fit", async () => {
+    const { kept } = aside(); open(NOON); await settle(); await press("Open newer changes (Dec 14–Dec 27)"); const real = Storage.prototype.setItem;
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) { if (key.endsWith(":undo")) throw new DOMException("full", "QuotaExceededError"); return real.call(this, key, value); });
+    await press("Keep this one"); expect(kept()).toEqual(["2"]); expect(notice()).toBeNull(); full.mockRestore(); await edit(); expect(kept()).toBeUndefined();
+  });
+  it("a draft stored only as the last opened plan gets its own copy before the next week takes its place", async () => {
+    plan = save(); const key = contextStorageKey(plan.context), draft = lastOpened(); for (const item of Object.keys(localStorage)) if (item !== ANONYMOUS_WORKSPACE_KEY) localStorage.removeItem(item);
+    await again(); expect(localStorage.getItem(key)).toBeNull(); act(() => { vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); document.dispatchEvent(new Event("visibilitychange")); }); await settle(); await press(/^Planner setup/); await press("Current week");
+    expect(lastOpened().context.startDate).toBe("2026-12-21"); expect(JSON.parse(localStorage.getItem(key)!)).toEqual(draft);
+  });
+  it("the same draft opened a week later keeps its week too", async () => {
+    plan = save(); const key = contextStorageKey(plan.context), draft = lastOpened(); for (const item of Object.keys(localStorage)) if (item !== ANONYMOUS_WORKSPACE_KEY) localStorage.removeItem(item);
+    await again("2026-12-21T17:00:00Z"); expect(lastOpened().context.startDate).toBe("2026-12-21"); expect(JSON.parse(localStorage.getItem(key)!)).toEqual(draft); expect(notice()).toBeNull();
+  });
+  it("moves on to no other week while the last opened copy can't be put aside", async () => {
+    apart(saved => ({ ...saved, intent: { ...saved.intent, protectedPlayerIds: ["2"] } })); const last = localStorage.getItem(ANONYMOUS_WORKSPACE_KEY), real = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) { if (key.includes("unsaved-plan")) throw new DOMException("full", "QuotaExceededError"); return real.call(this, key, value); });
+    await again("2026-12-21T17:00:00Z"); expect(localStorage.getItem(ANONYMOUS_WORKSPACE_KEY)).toBe(last); expect(screen.getAllByText(/out of storage/).length).toBeGreaterThan(0); const before = tick().checked; await edit(); expect(tick().checked).toBe(!before);
+  });
+  it("keeps each account's copies apart", async () => {
+    auth.user = { id: "owner" }; apart(undefined, "owner"); await again(); expect(notice()).not.toBeNull();
+    save(undefined, "second"); auth.user = { id: "second" }; await again(); expect(notice()).toBeNull(); auth.user = { id: "owner" }; await again(); expect(notice()).not.toBeNull();
+  });
+  it("another tab's later save is still asked about as another tab's", async () => {
+    apart(); await again(); await otherTab(20); expect(notice()!.textContent).toContain("changed in another tab"); await press("Keep mine"); expect(inStorage().realized).toEqual({ GOALS: 12 }); await press("Undo"); expect(inStorage().realized).toEqual({ GOALS: 20 });
   });
 });
 
@@ -250,6 +355,103 @@ describe("a newer plan saved to the account from another device", () => {
   it("asks once when another tab and another device both changed it", async () => {
     await visit(saved => ({ data: record(goals(saved, 20), later) })); await otherTab(30, { principal: "owner" });
     expect(screen.getAllByRole("region", { name: "Newer plan" })).toHaveLength(1); expect(notice()!.textContent).toContain("another tab");
+  });
+});
+
+describe("the four actions that store outside an ordinary save take the same lock (E06)", () => {
+  /** The browser's lock, one holder at a time. `other` is the second tab; every plan or matchup key this page writes without holding it is listed. */
+  const browserLock = () => {
+    const lock = { holder: null as "other" | "this" | null, unlocked: [] as string[], refused: 0, tryOther: false };
+    vi.stubGlobal("navigator", Object.create(navigator, { locks: { value: { request: async (_name: string, _options: unknown, run: (held: unknown) => unknown) => {
+      if (lock.holder) return run(null);
+      lock.holder = "this"; try { return await run({}); } finally { lock.holder = null; } } } } }));
+    const real = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (this === localStorage && /^fhfh:rso:(workspace|matchup-turn):/.test(key)) {
+        if (lock.holder !== "this") lock.unlocked.push(key);
+        // The second tab tries to save in the middle of this one's: the browser turns it away.
+        if (lock.tryOther && lock.holder === "this") { lock.tryOther = false; void withWorkspaceWriter(navigator.locks, () => real.call(localStorage, "second-tab", "in the middle")).catch(error => { if (error instanceof WorkspaceWriterBusy) lock.refused++; }); }
+      }
+      return real.call(this, key, value);
+    });
+    return lock;
+  };
+  const weekTwo = { startDate: "2026-12-21", endDate: "2026-12-27" }, both = { startDate: "2026-12-14", endDate: "2026-12-27" };
+  const at = (dates: { startDate: string; endDate: string }, principal: string | null = null) => readWorkspace(localStorage, { ...plan.context, ...dates }, principal);
+  const twoWeeks = (saved: PlanningWorkspace) => ({ ...goals(saved, 33), context: { ...goals(saved, 33).context, ...both }, rules: { ...saved.rules, periods: [{ ...saved.rules.periods[0], end: "2026-12-28T08:00:00Z" }] } });
+  /** Left open past the turn: the page learns the new day when it is looked at again. */
+  const monday = async () => { vi.setSystemTime(new Date("2026-12-21T17:00:00Z")); act(() => { document.dispatchEvent(new Event("visibilitychange")); }); await settle(); };
+  /** Opens the page, up to the button. `shown`: the dates on screen, `next`: the dates the action goes to, `stored`: goals found there after it. */
+  const actions = {
+    "Current week": { shown: undefined, next: weekTwo, stored: undefined, principal: null, open: async () => { await start(); await press(/^Planner setup/); await monday(); }, button: "Current week" },
+    "This matchup continues": { shown: weekTwo, next: both, stored: 9, principal: null, open: async () => { plan = save(); open("2026-12-21T17:00:00Z"); await settle(); fireEvent.click(screen.getByRole("button", { name: "This matchup continues" })); }, button: "Bring it back" },
+    "Open newer changes": { shown: undefined, next: both, stored: 33, principal: null, open: async () => { const first = save(); writeWorkspace(localStorage, twoWeeks(first)); plan = save(); open(NOON); await settle(); }, button: "Open newer changes (Dec 14–Dec 27)" },
+    "Load an account save": { shown: undefined, next: both, stored: 33, principal: "owner", open: async () => { auth.user = { id: "owner" }; plan = save(undefined, "owner"); account = () => ({ data: null, other: { workspace: twoWeeks(plan), snapshot: null, version: 3, updatedAt: "2026-12-16T17:30:00Z" } }); open(NOON); await settle(); }, button: "Load newer" },
+  };
+  const secondTabSaves = (dates: { startDate: string; endDate: string } | undefined, principal: string | null) => writeWorkspace(localStorage, goals(dates ? at(dates, principal)! : inStorage(principal), 20, 6 * 24 * 60), [], principal);
+  const pointer = (principal: string | null) => readWorkspace(localStorage, undefined, principal)!.context.endDate;
+
+  it.each(Object.entries(actions))("%s: the other tab saves first, so this one waits, keeps that save and asks", async (_, { shown, next, principal, open: go, button }) => {
+    const lock = browserLock(); await go(); lock.unlocked = []; const there = at(next, principal);
+    lock.holder = "other"; await press(button); const from = shown ?? plan.context;
+    expect(lock.unlocked).toEqual([]); expect(pointer(principal)).toBe(from.endDate); expect(at(next, principal)).toEqual(there);
+    secondTabSaves(shown, principal); lock.holder = null; lock.unlocked = []; await settle();
+    expect(at(from, principal)!.realized).toEqual({ GOALS: 20 }); expect(at(next, principal)).toEqual(there); expect(pointer(principal)).toBe(from.endDate);
+    expect(notice()!.textContent).toContain("This plan changed in another tab"); expect(lock.unlocked).toEqual([]);
+  });
+  it.each(Object.entries(actions))("%s: this tab goes first, the other can't save in the middle, and both plans are kept", async (_, { shown, next, stored, principal, open: go, button }) => {
+    const lock = browserLock(); await go(); lock.unlocked = []; lock.tryOther = true; await press(button);
+    expect(lock).toMatchObject({ unlocked: [], refused: 1 }); expect(localStorage.getItem("second-tab")).toBeNull(); expect(pointer(principal)).toBe(next.endDate);
+    if (stored !== undefined) expect(at(next, principal)!.realized).toEqual({ GOALS: stored });
+    const moved = at(next, principal)!.realized; lock.holder = "other"; secondTabSaves(shown, principal); lock.holder = null; await settle();
+    expect(at(shown ?? plan.context, principal)!.realized).toEqual({ GOALS: 20 }); expect(at(next, principal)!.realized).toEqual(moved);
+  });
+  it("the week turn on opening waits for the lock too", async () => {
+    const lock = browserLock(); plan = save(); lock.unlocked = []; lock.holder = "other"; open("2026-12-21T17:00:00Z"); await settle(); expect(at(weekTwo)).toBeNull(); expect(lock.unlocked).toEqual([]);
+    lock.holder = null; await settle(); expect(at(weekTwo)!.realized).toEqual({}); expect(lock.unlocked).toEqual([]); expect(inStorage().realized).toEqual({ GOALS: 9 });
+  });
+  it("an edit made just before opening the newer changes is stored with its week", async () => {
+    const lock = browserLock(), { open: go, button } = actions["Open newer changes"]; await go(); const from = inStorage().intent.revision;
+    lock.unlocked = []; lock.holder = "other"; fireEvent.click(tick()); fireEvent.click(screen.getByRole("button", { name: button })); await settle(); expect(inStorage().intent.revision).toBe(from);
+    lock.holder = null; await settle(); expect(inStorage().intent.revision).toBe(from + 1); expect(pointer(null)).toBe(both.endDate); expect(at(both)!.realized).toEqual({ GOALS: 33 }); expect(lock.unlocked).toEqual([]);
+  });
+  it.each(Object.entries(actions))("%s: stays where it is and says so when the lock never comes", async (_, { shown, next, principal, open: go, button }) => {
+    const lock = browserLock(); await go(); const there = at(next, principal); lock.holder = "other"; await press(button); await act(async () => { await new Promise(resolve => setTimeout(resolve, 2_500)); });
+    expect(pointer(principal)).toBe((shown ?? plan.context).endDate); expect(at(next, principal)).toEqual(there); expect(screen.getAllByText(/Another RSO tab is saving, so this plan stayed open/).length).toBeGreaterThan(0);
+    lock.holder = null; await press(button); expect(pointer(principal)).toBe(next.endDate); expect(screen.queryByText(/Another RSO tab is saving/)).toBeNull();
+  });
+  it("asks the server only for the week it opens on, also while it waits, and for the old week when it has to stay", async () => {
+    const asked = () => vi.mocked(fetch).mock.calls.flatMap(([url]) => { const from = /(workspace|data)\?.*startDate=([^&]*)/.exec(String(url)); return from ? [`${from[1]} ${from[2]}`] : []; }).sort();
+    const lock = browserLock(); plan = save(); open("2026-12-21T17:00:00Z"); await settle(); expect(asked()).toEqual(["data 2026-12-21", "workspace 2026-12-21"]); cleanup(); localStorage.clear();
+    plan = save(); lock.holder = "other"; open("2026-12-21T17:00:00Z"); await settle(); expect(asked()).toEqual([]);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 4_500)); }); expect(screen.getAllByText(/Another RSO tab is saving/).length).toBeGreaterThan(0); expect(asked()).toEqual(["data 2026-12-14", "workspace 2026-12-14"]); cleanup(); localStorage.clear(); lock.holder = null;
+    // On the current week already, nothing has to be stored first, so a busy lock delays nothing.
+    plan = save(); lock.unlocked = []; lock.holder = "other"; open(NOON); await settle(); expect(asked()).toEqual(["data 2026-12-14", "workspace 2026-12-14"]); expect(lock.unlocked).toEqual([]);
+  }, 15_000);
+  it("opening on another week leaves that week's own stored plan exactly as it was, also while it waits", async () => {
+    for (const busy of [false, true]) {
+      const lock = browserLock(); save(); plan = inStorage(); const key = Object.keys(localStorage).find(item => item.includes(":context:") && !item.endsWith(":undo"))!, own = JSON.stringify({ ...plan, intent: { ...plan.intent, protectedPlayerIds: ["2"] } });
+      localStorage.setItem(key, own); if (busy) lock.holder = "other"; open("2026-12-21T17:00:00Z"); await settle(); expect(localStorage.getItem(key)).toBe(own);
+      lock.holder = null; await settle(); expect(localStorage.getItem(key)).toBe(own); expect(pointer(null)).toBe(weekTwo.endDate); cleanup(); localStorage.clear(); vi.restoreAllMocks();
+    }
+  });
+  it("opens the next account on its own week though the last one's page was still waiting", async () => {
+    const lock = browserLock(); save(undefined, "owner"); plan = save(undefined, "second"); auth.user = { id: "owner" }; lock.holder = "other"; const view = open("2026-12-21T17:00:00Z"); await settle();
+    auth.user = { id: "second" }; view.rerender(<RosterScheduleOptimizer />); await settle(); lock.holder = null; await settle(); await settle(); expect(pointer("second")).toBe(weekTwo.endDate); expect(at(weekTwo, "second")).not.toBeNull(); expect(at(weekTwo, "owner")).toBeNull(); expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/data?")).map(([url]) => /startDate=([^&]*)/.exec(String(url))![1])).toEqual([weekTwo.startDate]);
+  });
+  it("puts the message away once an ordinary edit has been stored", async () => {
+    const lock = browserLock(), { open: go, button } = actions["Open newer changes"]; await go(); lock.holder = "other"; await press(button); await act(async () => { await new Promise(resolve => setTimeout(resolve, 2_500)); }); expect(screen.getAllByText(/Another RSO tab is saving/).length).toBeGreaterThan(0);
+    lock.holder = null; await edit(); expect(screen.queryByText(/Another RSO tab is saving/)).toBeNull(); expect(ticked(inStorage())).toBe(tick().checked);
+  });
+  it("a second press while it waits does nothing more", async () => {
+    const lock = browserLock(), { open: go, button } = actions["This matchup continues"]; await go(); lock.holder = "other"; const confirm = screen.getByRole("button", { name: button });
+    fireEvent.click(confirm); fireEvent.click(confirm); await settle(); lock.holder = null; await settle();
+    expect(at(both)!.realized).toEqual({ GOALS: 9 }); expect(screen.queryByText(/nothing was brought back/)).toBeNull();
+  });
+  it("brings nothing back when another tab changed last week while this one waited, and shows the new values", async () => {
+    const lock = browserLock(), { open: go, button } = actions["This matchup continues"]; await go(); lock.holder = "other"; await press(button);
+    writeWorkspace(localStorage, goals(at(plan.context)!, 21)); lock.holder = null; await settle(); expect(at(both)).toBeNull();
+    expect(screen.getByRole("group", { name: "Bring back last week's matchup?" }).textContent).toContain("Goals 21"); await press(button); expect(at(both)!.realized).toEqual({ GOALS: 21 });
   });
 });
 

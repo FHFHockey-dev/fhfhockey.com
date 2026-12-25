@@ -17,7 +17,7 @@ afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); vi.use
 const DAY_BEFORE = "2026-10-22T12:00:00.000Z", GAME_DAY = "2026-10-23T12:00:00.000Z";
 let now = DAY_BEFORE;
 beforeEach(() => { now = DAY_BEFORE; });
-type Scenario = { weights?: Record<string, number>; goalie?: boolean; stats: StatLine; conditional?: StatLine; probability?: number | null; native?: boolean; reserve?: boolean; benchStats?: StatLine; freeAgents?: boolean; pickup?: "open spot" | "full roster"; ownership?: number; ownershipEvidence?: PlanningPlayer["ownershipEvidence"] };
+type Scenario = { weights?: Record<string, number>; goalie?: boolean; stats: StatLine; conditional?: StatLine; probability?: number | null; native?: boolean; reserve?: boolean; benchStats?: StatLine; /** More rostered centers, each with a slot; null has no projection. */ others?: Array<StatLine | null>; freeAgents?: boolean; pickup?: "open spot" | "full roster"; ownership?: number; ownershipEvidence?: PlanningPlayer["ownershipEvidence"] };
 async function mount(scenario: Scenario) {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(now)); vi.stubGlobal("Worker", undefined);
   const workspace = defaultWorkspace(new Date(now));
@@ -54,6 +54,15 @@ async function mount(scenario: Scenario) {
     workspace.manualPlayers.push(bench);
     workspace.roster.push({ playerId: bench.id, position: "bench" });
     workspace.rules.rosterSlots.BN = 1;
+  }
+  if (scenario.others) {
+    for (const [index, stats] of scenario.others.entries()) {
+      const other = { ...player, id: String(50 + index), nhlId: 500 + index, name: `Other center ${index}` };
+      data.players.push(other); workspace.manualPlayers.push(other); workspace.roster.push({ playerId: other.id, position: "active" });
+      if (stats) wire.rows.push([other.id, game.id, 0, "2026-10-24T00:00:00Z", stats, null, false, null]);
+    }
+    workspace.rules.rosterSlots.C = data.players.length; workspace.lockedAssignments = [];
+    data.forecastManifest!.requiredOpportunities = data.players.length; data.forecastManifest!.forecastedOpportunities = wire.rows.length;
   }
   if (scenario.freeAgents) {
     for (let i = 0; i < 25; i++) {
@@ -106,6 +115,19 @@ describe("RSO live grid points callback", () => {
     const last = within(browser).getByRole("article", { name: "Free agent 0 compared acquisition" });
     expect(within(last).getByLabelText("Expected fantasy points: 0.0")).toBeTruthy();
     expect(fetcher.mock.calls.filter(([url]) => url.includes("/data?"))).toHaveLength(1);
+  });
+  it.each([
+    ["a player priced at 0 beside one with no projection", { GOALS: 0, ASSISTS: 0 }, [null], undefined, "0", "Partial: 1 player has no projection", "0 pts partial"],
+    ["a plus and a minus that cancel beside one with no projection", { GOALS: 1, ASSISTS: 0 }, [{ GOALS: 0, ASSISTS: 1 }, null], { GOALS: 1, ASSISTS: -1 }, null, null, "0 pts partial"],
+    ["a player priced above 0 beside one with no projection", { GOALS: 1, ASSISTS: 0 }, [null], undefined, "3", "Partial: 1 player has no projection", "3 pts partial"],
+    ["everyone priced at 0", { GOALS: 0, ASSISTS: 0 }, [{ GOALS: 0, ASSISTS: 0 }], undefined, "0", "Active games only", "0 pts"],
+    ["nobody priced", { GOALS: null, ASSISTS: null }, [null], undefined, "—", "No projection for 2 players", "— pts"],
+  ] as Array<[string, StatLine, Array<StatLine | null>, Record<string, number> | undefined, string | null, string | null, string]>)("totals %s: a dash only when nobody is priced (TJ #520)", async (_, stats, others, weights, value, detail, mostStarts) => {
+    await mount({ stats, others, weights });
+    const compare = await screen.findByLabelText("Lineup comparison");
+    await waitFor(() => expect(compare.querySelector("p b")!.textContent).toMatch(new RegExp(`· ${mostStarts}$`)));
+    const metric = screen.getAllByText("Projected points")[0].closest("article")!;
+    if (value !== null) expect([metric.querySelector("strong")!.textContent, metric.textContent]).toEqual([value, `Projected points${value}${detail}`]);
   });
   it("shows an admitted reserve projection after an injury clears, with participation still unknown", async () => {
     const { cell } = await mount({ stats: { GOALS: null, ASSISTS: null }, conditional: { GOALS: 1, ASSISTS: 2 },

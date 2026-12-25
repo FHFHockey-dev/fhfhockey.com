@@ -69,6 +69,10 @@ describe("Today's moves", () => {
     expect(counts >= Date.parse(`${WEEK[0]}T20:00:00Z`) && counts < Date.parse(`${WEEK[0]}T23:00:00Z`)).toBe(true);
     expect(list(`${WEEK[0]}T23:00:01Z`)).toEqual([]);
   });
+  it.each(goals)("needs the claim to clear before the first lock, not at it, even for a later game that night, under %s", goal => {
+    const adds = (clears: string) => rank(week([{ ...core, hour: 20 }, { ...A, hour: 23, clearsAt: `${WEEK[0]}T${clears}Z` }], { C: 2, G: 0 }, 0, 1, { rules: { waivers: { mode: "priority", remainingBudget: null } } }), goal).today!.tonight.map(move => move.playerId);
+    expect([adds("19:59:59.999"), adds("20:00:00.000"), adds("20:00:00.001")]).toEqual([["a"], [], []]);
+  });
   it("moves an injured-reserve player first when that makes room without a drop", () => {
     const hurt: Row = { id: "hurt", on: [], value: 1, own: true, reserve: ["IR"] }, snapshot = week([core, hurt, B], { C: 2, G: 0 }, 0, 1);
     snapshot.rules.rosterSlots = { ...snapshot.rules.rosterSlots, IR: 1 };
@@ -93,6 +97,40 @@ describe("Today's moves", () => {
   it("drops nobody the manager protects", () => {
     const holder: Row = { id: "holder", on: [], value: 1, own: true };
     expect(rank(week([core, holder, A], { C: 2, G: 0 }, 0, 1), "outcome", ["core", "holder"]).today!.matchup).toEqual([]);
+  });
+});
+
+describe("beside the week plan's drop for the same pickup (TJ #533)", () => {
+  /** Today's list when the week plan makes these moves. */
+  const beside = (list: Row[], goal: Goal, plan: Array<[add: string, drop: string | null, day: number]>, keep = ["core"], slots: Slots = { C: 2, G: 0 }, bench = 1) => {
+    const snapshot = week(list, slots, bench, 2), intent = { ...defaultIntent(), objective: goal, goalieCoverage: "accept_risk", protectedPlayerIds: keep } as PlanIntent, result = planRoster(snapshot, intent), chain = result.streaming!.chains[0];
+    const steps = plan.map(([playerId, dropPlayerId, day], index) => ({ id: `plan:${index}`, type: "add" as const, playerId, ...(dropPlayerId ? { dropPlayerId } : {}), at: `${WEEK[day]}T07:00:00.000Z`, effectiveAt: `${WEEK[day]}T07:00:00.000Z`, conditional: true, dependsOn: [] }));
+    return todayRankings(snapshot, intent, { ...result, streaming: { ...result.streaming!, chains: [{ ...chain, steps }] } }).today!;
+  };
+  // Dropping "early" costs nothing, as "late" plays that night anyway; dropping "late" costs 2 that night and 3 later.
+  const idle = (id: string): Row => ({ id, on: [], value: 1, own: true }), early: Row = { id: "early", on: [1], value: 1, own: true }, late: Row = { id: "late", on: [1, 4], value: 3, own: true };
+  it.each(goals)("takes it when the gain is the same, whichever of the two the plan names, under %s", goal => {
+    for (const drop of ["one", "two"]) { const [move] = beside([core, idle("one"), idle("two"), A], goal, [["a", drop, 0]]).matchup; expect(move).toMatchObject({ playerId: "a", dropPlayerId: drop, steps: [{ dropPlayerId: drop }] }); expect(move.planDrop).toBeUndefined(); }
+  });
+  it.each(goals)("keeps its own when the plan's costs more today, and carries what that would give, under %s", goal => {
+    const [move] = beside([core, early, late, { ...A, on: [0, 5] }], goal, [["a", "late", 5]]).matchup;
+    expect(move).toMatchObject({ playerId: "a", dropPlayerId: "early", planDrop: { dropPlayerId: "late", span: "matchup" } });
+    expect(move.planDrop!.gain[goal === "agp" ? "games" : "points"]!).toBeLessThan(move.matchup[goal === "agp" ? "games" : "points"]!); expect(move.planDrop!.gain.points).toBe(10 - 5);
+  });
+  it("doesn't take one that is level tonight but worse for the matchup", () => {
+    const list = beside([core, early, late, A], "outcome", [["a", "late", 5]]).tonight; expect(list[0]).toMatchObject({ playerId: "a", dropPlayerId: "early", planDrop: { span: "matchup", gain: { points: 5 - 5 } } });
+  });
+  it("never drops somebody where nobody has to go", () => {
+    const hurt: Row = { id: "hurt", on: [], value: 1, own: true, reserve: ["IR"] }, [move] = beside([core, hurt, idle("one"), B], "outcome", [["b", "one", 2]], ["core"], { C: 2, G: 0, IR: 1 }).matchup;
+    expect(move).toMatchObject({ playerId: "b", dropPlayerId: null, reserve: { playerId: "hurt" } }); expect(move.planDrop).toBeUndefined();
+  });
+  it("leaves out a player the plan picks up first, or one the manager protects", () => {
+    const [first] = beside([core, idle("one"), A, B], "outcome", [["a", "one", 0], ["b", "a", 1]], ["core"], { C: 2, G: 0 }, 0).matchup; expect(first).toMatchObject({ playerId: "b", dropPlayerId: "one" }); expect(first.planDrop).toBeUndefined();
+    const [kept] = beside([core, idle("one"), idle("two"), A], "outcome", [["a", "two", 0]], ["core", "two"]).matchup; expect(kept).toMatchObject({ dropPlayerId: "one" }); expect(kept.planDrop).toBeUndefined();
+  });
+  it("says nothing where the plan has another pickup, or the same drop", () => {
+    for (const plan of [[["b", "one", 0]], [["a", "one", 3]], []] as Array<Array<[string, string, number]>>) expect(beside([core, idle("one"), A, B], "outcome", plan, ["core"], { C: 2, G: 0 }, 0).tonight[0]).toMatchObject({ playerId: "a", dropPlayerId: "one" });
+    expect(beside([core, idle("one"), A, B], "outcome", [["b", "one", 0]], ["core"], { C: 2, G: 0 }, 0).tonight[0].planDrop).toBeUndefined(); expect(beside([core, idle("one"), A], "outcome", [["a", "one", 3]], ["core"], { C: 2, G: 0 }, 0).matchup[0].planDrop).toBeUndefined();
   });
 });
 

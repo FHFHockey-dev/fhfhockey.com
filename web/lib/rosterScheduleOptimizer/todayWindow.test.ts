@@ -50,6 +50,18 @@ describe("Today closes at the first lock (blueprint D3, TJ #343)", () => {
     expect(at("2026-12-24T17:00:00Z", { acquisitionTiming: "next_day" })).toMatchObject({ nextDayAdds: true, addBy: "2026-12-26T08:00:00.000Z" });
     expect(at("2026-12-24T17:00:00Z", {}, holiday, ["2026-12-24T10:00:00Z", "2026-12-26T10:00:00Z", "2026-12-25T10:00:00Z", "2026-12-28T10:00:00Z"]).waiversFrom).toBe("2026-12-25T10:00:00Z");
   });
+  it("names no first game, and calls nothing due before it, on a day with a game that has no start time", () => {
+    // The game without a time could be at 1:00 p.m. ET; a claim and a manager's own reset time fall at 2:00, before the known 3:00 one.
+    const noon = "2026-12-24T17:00:00Z", known = game("s1", "2026-12-26T20:00:00Z", "2026-12-26"), untimed = game("s2", null, "2026-12-26"), two = "2026-12-26T19:00:00Z";
+    const exact = { periods: [period("2026-12-21T08:00:00Z", two, 2, "manager")] };
+    expect(at(noon, exact, [known], [two])).toMatchObject({ next: { firstGameAt: known.startsAt }, waiversFrom: two, addsEnd: { at: two, remaining: 2 } });
+    for (const slate of [[known, untimed], [untimed]]) expect(at(noon, exact, slate, [two])).toMatchObject({ next: { day: "2026-12-26", firstGameAt: null }, waiversFrom: null, addsEnd: null });
+    // What ends by that day's start is before any game on it: an earlier claim, and the usual 3:00 a.m. ET reset.
+    const early = "2026-12-25T10:00:00Z", turn = "2026-12-26T08:00:00Z";
+    expect(at(noon, { periods: [period("2026-12-21T08:00:00Z", turn, 2)] }, [known, untimed], [two, early])).toMatchObject({ waiversFrom: early, addsEnd: { at: turn, remaining: 2 } });
+    // A game called off needs no time.
+    expect(at(noon, exact, [known, { ...untimed, status: "postponed" }], [two])).toMatchObject({ next: { firstGameAt: known.startsAt }, waiversFrom: two });
+  });
   it("doesn't guess a lock it can't know, and has no Today for weekly lineups", () => {
     expect(at("2026-12-22T20:00:00Z", {}, [...holiday, game("t3", null)]).state).toBe("unknown");
     expect(at("2026-12-23T00:30:00Z", {}, [...holiday, game("t3", null)]).state).toBe("closed");

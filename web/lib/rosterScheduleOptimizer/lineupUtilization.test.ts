@@ -20,3 +20,8 @@ it("leaves out slots held by games under way, dates outside the range and dates 
   expect(openStartingSlots([...slate, late], [row(WEEK[3], "g3", "C#1")], 2, range(asOf))).toBe(7);
   expect(openStartingSlots([], [], 2, range(asOf))).toBe(0);
 });
+it("leaves out a game from the instant it starts, as the plan does, while the provider still calls it scheduled", () => {
+  const slate = [{ id: "one", date: WEEK[0], startsAt: `${WEEK[0]}T23:00:00.000Z`, status: "scheduled" as const }, { id: "two", date: WEEK[0], startsAt: `${WEEK[0]}T23:30:00.000Z`, status: "scheduled" as const }];
+  const lineup = [row(WEEK[0], "one", "C#1"), row(WEEK[0], "two", "C#2")], open = (time: string) => openStartingSlots(slate, lineup, 2, range(`${WEEK[0]}T${time}Z`));
+  expect([open("22:59:59.999"), open("23:00:00.000"), open("23:00:00.001")]).toEqual([2, 1, 1]);
+});

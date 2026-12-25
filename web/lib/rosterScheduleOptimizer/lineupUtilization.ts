@@ -7,7 +7,7 @@ export function openStartingSlots(games: Pick<PlanningGame, "id" | "date" | "sta
   slotCount: number, range: { startDate: string; endDate: string; asOf: string; today: string }): number {
   const asOf = Date.parse(range.asOf);
   const ahead = (game: Pick<PlanningGame, "date" | "startsAt" | "status">) => game.status === "scheduled" && game.date >= range.startDate && game.date <= range.endDate
-    && (game.startsAt ? Date.parse(game.startsAt) >= asOf : game.date >= range.today);
+    && (game.startsAt ? Date.parse(game.startsAt) > asOf : game.date >= range.today);
   const dates = new Set(games.filter(ahead).map(game => game.date)), waiting = new Set(games.filter(ahead).map(game => game.id));
   const held = new Set(assignments.filter(row => dates.has(row.date) && !waiting.has(row.gameId)).map(row => `${row.date}:${row.slotId}`));
   return dates.size * slotCount - held.size;
