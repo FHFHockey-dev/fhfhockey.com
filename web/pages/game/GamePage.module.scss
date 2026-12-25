@@ -13,7 +13,7 @@
 
   min-height: 100vh;
   width: 100%;
-  padding: v.$space-xl v.$space-xxl;
+  padding: v.$space-xl 5%; // 5% each side: the working area is 90%
   background:
     linear-gradient(
       180deg,
@@ -32,7 +32,7 @@
   overflow-x: hidden;
 
   @media (max-width: v.$breakpoint-desktop) {
-    padding: v.$space-lg;
+    padding: v.$space-lg 5%;
     gap: v.$space-lg;
   }
 
@@ -90,7 +90,7 @@
 // Layout Containers
 .gameDetailsContainer,
 .gameOverDetailsContainer {
-  width: min(1640px, 98vw);
+  width: min(1640px, 100%);
   display: flex;
   justify-content: center;
 }
@@ -98,7 +98,7 @@
 .gameContent,
 .gameOverPageContainer,
 .statsAndPlayerCompContainer {
-  width: min(1640px, 98vw);
+  width: min(1640px, 100%);
   display: flex;
   flex-direction: column;
   gap: v.$space-xl;
@@ -139,7 +139,7 @@
 // Component: Game Hero
 .gameHero {
   position: relative;
-  width: min(1640px, 98vw);
+  width: min(1640px, 100%);
   margin-bottom: v.$space-md;
   @include glass-panel($padding: clamp(v.$space-lg, 2vw, v.$space-xl), $radius: v.$border-radius-lg);
   overflow: hidden;
@@ -184,12 +184,10 @@
   border: 1px solid rgba(v.$border-secondary, 0.5);
   background: rgba(255, 255, 255, 0.06);
   color: v.$text-button;
-  box-shadow: 0 0 12px rgba(v.$secondary-color, 0.25);
 
   &.is-live {
     background: color-mix(in srgb, var(--away-primary-color, #{v.$secondary-color}) 25%, rgba(255, 255, 255, 0.08));
     border-color: color-mix(in srgb, var(--away-primary-color, #{v.$secondary-color}) 60%, transparent);
-    box-shadow: 0 0 18px rgba(v.$secondary-color, 0.3);
   }
 
   &.is-final {
@@ -314,6 +312,24 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: rgba(v.$text-button, 0.65);
+}
+
+// Tablets and small laptops: three narrow cards side by side. Logo and name grow with the screen, so the longest name
+// (Blackhawks) fits beside its logo from 769px, where the name is 16px, up to the full size above 1280px.
+@media (min-width: #{v.$breakpoint-tablet + 1px}) and (max-width: 1280px) {
+  .teamCard { padding: v.$space-md v.$space-sm; }
+  .teamCard__inner { gap: v.$space-sm; }
+  .teamCard__logoWrap { flex: none; width: calc(8.6vw - 26px); height: calc(8.6vw - 26px); }
+  .teamCard__logo { width: 84%; height: 84%; }
+  .teamCard__name { font-size: calc(2.35vw - 2px); }
+}
+
+// The narrowest phones: a smaller logo leaves room for the longest team name.
+@media (max-width: 380px) {
+  .teamCard__inner { gap: v.$space-sm; }
+  .teamCard__logoWrap { width: 48px; height: 48px; }
+  .teamCard__logo { width: 40px; height: 40px; }
+  .teamCard__name { font-size: 1.2rem; }
 }
 
 // Component: Score

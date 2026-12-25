@@ -127,13 +127,15 @@
 .mobileLeaderboardCard:focus-visible,
 .teamListItem:focus-visible,
 .filterButton:focus-visible {
-  outline: none;
+  outline: 2px solid v.$primary-color;
+  outline-offset: 2px;
   box-shadow: v.$focus-ring;
 }
 
 .mobileTabButton:focus-visible,
 .mobileSectionToggle:focus-visible {
-  outline: none;
+  outline: 2px solid v.$primary-color;
+  outline-offset: 2px;
   box-shadow: v.$focus-ring;
 }
 
@@ -719,7 +721,6 @@
   // Mobile: Enhanced active state styling
   @media (max-width: v.$breakpoint-mobile-max) {
     font-weight: 700;
-    box-shadow: 0 2px 8px rgba(7, 170, 226, 0.3);
     transform: translateY(-1px);
     // Flat left rule: the left radius matches the 6px ::before stripe.
     border-radius: 6px v.$border-radius-md v.$border-radius-md 6px;
