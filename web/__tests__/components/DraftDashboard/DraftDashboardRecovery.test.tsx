@@ -6,6 +6,7 @@ const noop = vi.fn();
 const external = vi.hoisted(() => ({
   user: null as { id: string } | null,
   espnState: null as any,
+  yahooState: null as any,
   showRoster: false,
   showDraftButtons: false,
   renderProjectionPanels: false,
@@ -52,7 +53,7 @@ vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => ({ user: externa
 vi.mock("lib/supabase", () => ({ default: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: () => external.loadSettings() }) }) }) } }));
 vi.mock("hooks/useCurrentSeason", () => ({ useCurrentSeasonQuery: () => ({ data: null, isLoading: false }) }));
 vi.mock("hooks/useDraftRanking", () => ({ useDraftRanking: () => ({ entries: { data: { entries: [] } }, bootstrap: { data: null } }) }));
-vi.mock("hooks/useYahooDraftSync", () => ({ useYahooDraftSync: () => ({ enabled: false, selectedLeagueId: null, sessionId: null, requestState: null, terminalSessionMissing: false, resumeSession: noop, clearSession: noop, start: noop, stop: noop, connect: noop, draftState: null, error: null, isPolling: false, leagues: [], ranking: null, refreshAccount: noop, refreshDraft: noop, setSelectedLeagueId: noop }) }));
+vi.mock("hooks/useYahooDraftSync", () => ({ useYahooDraftSync: () => ({ enabled: Boolean(external.yahooState), selectedLeagueId: null, sessionId: null, requestState: null, terminalSessionMissing: false, resumeSession: noop, clearSession: noop, start: noop, stop: noop, connect: noop, draftState: external.yahooState, error: null, isPolling: false, leagues: [], ranking: null, refreshAccount: noop, refreshDraft: noop, setSelectedLeagueId: noop }) }));
 vi.mock("hooks/useEspnDraftSync", () => ({ useEspnDraftSync: () => ({ enabled: false, draftState: external.espnState, error: null, isLoading: false, isPolling: false, leagues: [], selectedLeagueId: null, setSelectedLeagueId: noop, start: noop, stop: noop, clear: noop, refresh: noop, reload: noop }) }));
 vi.mock("hooks/useProcessedProjectionsData", () => ({ useProcessedProjectionsData: ({ activePlayerType }: { activePlayerType: string }) => ({ processedPlayers: activePlayerType === "goalie" ? noGoalies : external.players ?? recoveryPlayers, isLoading: external.projectionsLoading === true || external.projectionsLoading === activePlayerType, sourceWarnings: activePlayerType === "skater" ? external.sourceWarnings : [], error: activePlayerType === "goalie" ? external.goalieError : null, customSourceResolutions: {}, customFallbackUsage: { total: 0 }, yahooMappingDiagnostics: null, inclusionDiagnostics: null }) }));
 vi.mock("hooks/useVORPCalculations", () => ({ useVORPCalculations: ({ myFilledSlots }: { myFilledSlots: Record<string, number> }) => {
@@ -204,7 +205,7 @@ afterEach(() => {
   cleanup(); sessionStorage.clear(); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals();
   external.renderProjectionPanels = false; external.showRoster = false; external.showDraftButtons = false; external.players = null; external.filledSlots = {};
   external.proEnabled = false; external.providerSyncEnabled = false; external.fantraxPlayers = []; external.tablePlayers = []; external.tierPositions = []; external.tierAdpSource = "";
-  external.user = null; external.espnState = null; external.projectionsLoading = false; external.sourceWarnings = []; external.goalieError = null; external.loadSettings.mockReset(); external.loadSettings.mockResolvedValue({ data: null, error: null });
+  external.user = null; external.espnState = null; external.yahooState = null; external.projectionsLoading = false; external.sourceWarnings = []; external.goalieError = null; external.loadSettings.mockReset(); external.loadSettings.mockResolvedValue({ data: null, error: null });
 });
 
 it.each(["draft.snapshot.v2", "draftDashboard.session.v1"])("declining %s starts clean and preserves unrelated storage under StrictMode", async (key) => {
@@ -1373,6 +1374,42 @@ it.each<[string, object]>([["are still loading", { projectionsLoading: true }], 
   render(<DraftDashboard />);
   await waitFor(() => expect(external.standings[0]?.rosterSlots.RW?.length).toBe(1));
   expect(external.standings.flatMap((team) => team.withoutProjection)).toEqual([]);
+});
+
+const namedAsMissing = () => external.standings.flatMap((team) => team.withoutProjection);
+
+it.each([
+  ["names him when the page knows every source", "[]", ["Only In My File"]],
+  ["names nobody while the saved projections can't be read", JSON.stringify([csv]).slice(0, -5), []],
+])("a player drafted in Yahoo whom no loaded source lists: %s", async (_name, list, named) => {
+  sessionStorage.setItem("draftDashboard.yahooLiveDraft.v3", JSON.stringify({ v: 3, mode: "yahoo", sessionId: "live", externalLeagueId: "league" }));
+  sessionStorage.setItem("draft.customCsvList.v3", list);
+  external.yahooState = {
+    session: { id: "live", status: "active" }, settings: { teamCount: 2 },
+    teams: [{ yahooTeamKey: "team.1", name: "One", draftPosition: 1, isUserTeam: true }, { yahooTeamKey: "team.2", name: "Two", draftPosition: 2 }],
+    picks: [{ pickNumber: 1, roundNumber: 1, pickInRound: 1, yahooTeamKey: "team.1", nhlPlayerId: 8485388, displayName: "Only In My File", position: "C", mappingStatus: "mapped", active: true }],
+  };
+  render(<DraftDashboard />);
+  await waitFor(() => expect(external.standings[0]).toMatchObject({ teamId: "team.1", unknownProjectionCount: 1 }));
+  expect(screen.queryAllByText(new RegExp(UNREADABLE)).length > 0).toBe(!named.length);
+  expect(namedAsMissing()).toEqual(named);
+});
+
+it.each([["tab", "Remove"], ["device", "Reimport"]])("a draft restored from the saved %s copy without its own projections names nobody until its source is settled (%s)", async (source, action) => {
+  seedUnreadable(JSON.stringify([csv, null]));
+  const own = { ...snapshot(), keepers: [], customCsvList: undefined, customSourceMetadata: [{ id: csv.id, label: csv.label }] };
+  sessionStorage.setItem("draft.snapshot.v2", JSON.stringify(own));
+  localStorage.setItem("draftDashboard.session.v1", JSON.stringify(own));
+  render(<DraftDashboard />);
+  fireEvent.click(await screen.findByRole("button", { name: `Restore saved ${source} draft` }));
+  await waitFor(() => expect(external.standings[0]).toMatchObject({ teamId: "Team 1", unknownProjectionCount: 1 }));
+  expect(screen.queryByText(new RegExp(UNREADABLE))).toBeNull();
+  expect(namedAsMissing()).toEqual([]);
+
+  fireEvent.click(within(dialog()).getByRole("tab", { name: /^Projections/ }));
+  fireEvent.click(within(dialog()).getAllByRole("button", { name: `${action} Tab source` })[0]);
+  if (action === "Reimport") fireEvent.click(screen.getByRole("button", { name: "Complete CSV reimport" }));
+  await waitFor(() => expect(namedAsMissing()).toEqual(["Pick 1"]));
 });
 
 it.each([["fantrax", "Fantrax"], ["espn", "ESPN"]])("uses the name a pick from %s came with", async (source, label) => {

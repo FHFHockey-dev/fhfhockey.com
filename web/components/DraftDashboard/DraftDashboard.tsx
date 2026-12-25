@@ -2771,7 +2771,9 @@ const DraftDashboard: React.FC<DraftDashboardProps> = ({ mockFlags = { enabled: 
   }), [draftSettings.draftOrder, draftSettings.rosterConfig, draftSettings.leagueType, draftedPlayers, activeKeepers, effectivePickTrades, draftOrderPattern, currentPick, allPlayers, vorpMetrics]);
 
   // Until every switched-on source has loaded, a player who isn't listed may still have a projection.
+  // The same holds while the person's own projections can't be read or came back without their rows.
   const projectionsComplete = allPlayers.length > 0 && !seasonLoading &&
+    recoveryFailure?.source !== "csv" && customCsvList.every((entry) => entry.rows?.length) &&
     [skaterData, goalieData].every((data) => !data.isLoading && !data.error && !data.sourceWarnings?.length);
   const teamStats = useMemo((): TeamDraftStats[] => {
     const stats = draftSettings.draftOrder.map((teamId): TeamDraftStats => {
