@@ -3005,8 +3005,10 @@
           }
         }
 
-        &:focus-visible {
-          outline: none;
+        // As strong as the hover rule: on its bright fill only the dark gap shows the ring.
+        &:focus-visible:not(:disabled) {
+          outline: 2px solid v.$primary-color;
+          outline-offset: -2px;
           z-index: 2;
           box-shadow: v.$focus-ring-inset;
         }
@@ -4653,7 +4655,8 @@
       transform: translateY(-1px);
     }
     &:focus-visible {
-      outline: none;
+      outline: 2px solid v.$primary-color;
+      outline-offset: -2px;
       box-shadow: v.$focus-ring-inset;
       z-index: 2;
     }
