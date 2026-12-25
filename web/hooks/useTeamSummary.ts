@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { TeamSummary } from "lib/NHL/types";
 import Fetch from "lib/cors-fetch";
+import { readNhlStatsPage } from "lib/NHL/canonicalStatsCayenne";
 
 interface UseTeamSummaryReturn {
   teamSummaries: TeamSummary[];
@@ -34,11 +35,8 @@ export default function useTeamSummary(
         );
         const url = `https://api.nhle.com/stats/rest/en/team/summary?isAggregate=false&isGame=false&sort=%5B%7B%22property%22:%22points%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22wins%22,%22direction%22:%22DESC%22%7D,%7B%22property%22:%22teamId%22,%22direction%22:%22ASC%22%7D%5D&start=0&limit=50&cayenneExp=${encodedCayenneExp}`;
 
-        const response = await Fetch(url);
-        if (!response.ok) {
-          throw new Error(`API request failed with status ${response.status}`);
-        }
-        const data = await response.json();
+        // An answer without its list is an error, not an empty league.
+        const data = await readNhlStatsPage<{ data: TeamSummary[] }>(await Fetch(url), "team summary");
         if (isMounted) {
           setTeamSummaries(data.data);
           setLoading(false);
