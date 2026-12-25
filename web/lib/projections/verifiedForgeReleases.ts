@@ -403,6 +403,14 @@ export const VERIFIED_FORGE_PRODUCER_CLOSURES: readonly VerifiedForgeProducerClo
     verifierVersion: "forge-release-sha-verifier-v1",
     note: "Starter Board audit names failed capture sub-calls, timeouts and counts, and RSO contribution resolution looks up players and games once per call, restacked on e09fe131b. The exact release verifier cleared all 246 producer modules.",
   },
+  {
+    closureSha256: "9ebac815cf151ad9d5ddf5b8dee87021b95627eeacfaaa60a538876da7f970c4",
+    commit: "68f60f2450a2eaa83328b89303147bc369ca9354",
+    receipt: "tasks/artifacts/forge-release-reverification-2026-11-16/68f60f2450a2eaa83328b89303147bc369ca9354.json",
+    receiptSha256: "cbfa3317620ac27e3409d91438aa5e863e9eecb5f6384bb77e8038f5a4a0e7c7",
+    verifierVersion: "forge-release-sha-verifier-v1",
+    note: "Rolling averages store how many of a season's games have known shot attempts, and accept a game's ice time that differs from the NHL's by up to 90 seconds, restacked on 4480e1a5c. The exact release verifier cleared all 247 producer modules.",
+  },
 ];
 
 const FULL_SHA = /^[0-9a-f]{40}$/, SHA256 = /^[0-9a-f]{64}$/;
