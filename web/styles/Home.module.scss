@@ -6650,6 +6650,14 @@
   }
 }
 
+// The narrowest phones: up to this width "Tomorrow's" ran over the Previous day button.
+@media (max-width: 338px) {
+  .gamesHeaderTitle h2 {
+    font-size: 0.75rem;
+    letter-spacing: 0.05em;
+  }
+}
+
 // Standings: desktop always shows all 32; phones fold to the top 16 behind
 // a "Show all 32 teams" button (TJ, 2026-11-15).
 .standingsToggle {
