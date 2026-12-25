@@ -224,6 +224,26 @@ describe("two different copies of one plan in this browser (TJ #556)", () => {
     date("Through", "2026-12-20"); await settle(); date("From", "2026-12-14"); await settle(); expect(notice()!.textContent).toContain("protected players"); expect(localStorage.getItem(contextStorageKey(plan.context))).toBe(own);
     await press("Load the other"); expect(inStorage().intent.protectedPlayerIds).toEqual(["2"]); await press("Undo"); expect(inStorage().intent.protectedPlayerIds).toEqual(plan.intent.protectedPlayerIds);
   });
+  const undoOff = () => (screen.getByRole("button", { name: "Undo" }) as HTMLButtonElement).disabled;
+  it("on a finished week Undo takes back the pick only, never an edit or a corrected score made after it", async () => {
+    const ended = "2026-12-21T17:00:00Z", weekEnds = async () => { vi.setSystemTime(new Date(ended)); act(() => { document.dispatchEvent(new Event("visibilitychange")); }); await settle(); };
+    for (const choice of ["Keep this one", "Load the other"]) {
+      apart(); await again(); await press(choice); await edit(); const kept = JSON.stringify(inStorage()); await weekEnds(); expect(undoOff()).toBe(true); expect(JSON.stringify(inStorage())).toBe(kept);
+      apart(); await again(ended); await press(choice); expect(undoOff()).toBe(false); const total = screen.getByLabelText("Your totals so far GOALS total");
+      fireEvent.change(total, { target: { value: "15" } }); fireEvent.blur(total); await settle(); expect(inStorage().realized).toEqual({ GOALS: 15 }); expect(undoOff()).toBe(true);
+    }
+    // With nothing done after it, the pick can still be taken back once the week is over; so can one whose later edit was undone first.
+    apart(); await again(); await press("Keep this one"); await edit(); await press("Undo"); await weekEnds(); expect(undoOff()).toBe(false); await press("Undo"); expect(inStorage().realized).toEqual({ GOALS: 9 }); expect(undoOff()).toBe(true);
+  });
+  it("a pick whose save was turned away lets no other finished week be stored", async () => {
+    let refuse = false, armed = false; vi.stubGlobal("navigator", Object.create(navigator, { locks: { value: { request: async (_name: string, _options: unknown, run: (lock: unknown) => unknown) => {
+      if (refuse) return run(null); const done = await run({}); if (armed) { armed = false; refuse = true; } return done; } } } }));
+    apart(); await again("2026-12-21T17:00:00Z"); armed = true; await press("Load the other"); await act(async () => { await new Promise(resolve => setTimeout(resolve, 2_600)); }); expect(lastOpened().realized).toEqual({ GOALS: 12 }); refuse = false;
+    const date = (label: string, value: string) => { fireEvent.change(document.querySelector(`input[type="date"][aria-label="${label}"]`) ?? screen.getByLabelText(label), { target: { value } }); }, before = everything();
+    date("From", "2026-12-07"); await settle(); date("Through", "2026-12-13"); await settle(); expect(everything()).toBe(before);
+    // Back on the picked week too: the permission went with the pick.
+    date("Through", "2026-12-20"); await settle(); date("From", "2026-12-14"); await settle(); expect(everything()).toBe(before);
+  });
   /** A two-week plan with a second version put aside, and one of its weeks last opened. */
   const aside = (principal: string | null = null) => {
     plan = save(undefined, principal); const dates = { startDate: "2026-12-14", endDate: "2026-12-27" }, rules = { ...plan.rules, periods: [{ ...plan.rules.periods[0], end: "2026-12-28T08:00:00Z" }] };
