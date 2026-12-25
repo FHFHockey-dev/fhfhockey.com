@@ -90,3 +90,47 @@ describe("/stats/game/[gameId] market odds", () => {
     expect(screen.getByText(PREDICTIONS_NOTICE)).toBeTruthy();
   });
 });
+
+describe("/stats/game/[gameId] earlier meetings", () => {
+  beforeEach(() => useSWRMock.mockReset());
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ["America/New_York", "Oct 30, 2026"],
+    ["UTC", "Oct 31, 2026"],
+    ["Pacific/Auckland", "Oct 31, 2026"],
+  ])("shows an earlier meeting on its own day in %s", (zone, dayOfTimedMeeting) => {
+    const meeting = (id: number, gameDate: string) => ({
+      id,
+      gameDate,
+      gameState: "OFF",
+      awayTeam: { id: 6, abbrev: "BOS", score: 4 },
+      homeTeam: { id: 3, abbrev: "NYR", score: 2 },
+    });
+    vi.stubEnv("TZ", zone);
+    useSWRMock.mockImplementation((key: string | null) => {
+      if (key?.includes("/right-rail")) {
+        return {
+          data: {
+            seasonSeries: [
+              ...rightRail.seasonSeries,
+              meeting(1, "2026-10-05"),
+              // With a time it is a moment, shown on the visitor's own day.
+              meeting(2, "2026-10-31T02:00:00Z"),
+            ],
+          },
+        };
+      }
+      if (key?.includes("/schedule/date/")) return { data: schedule(9) };
+      return { error: new Error("not started") };
+    });
+
+    render(<GameStatsPage />);
+
+    expect(screen.getByText("Oct 5, 2026")).toBeTruthy();
+    expect(screen.getByText(dayOfTimedMeeting)).toBeTruthy();
+  });
+});

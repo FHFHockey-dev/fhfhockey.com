@@ -476,7 +476,11 @@ export default function GameStatsPage() {
                     return (
                       <div className={styles.h2hCard} key={game.id}>
                         <div className={styles.h2hDate}>
-                          {new Date(game.gameDate).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}
+                          {/* A plain date is that calendar day everywhere, not midnight UTC. */}
+                          {new Date(game.gameDate).toLocaleDateString([], {
+                            month: 'short', day: 'numeric', year: 'numeric',
+                            timeZone: /^\d{4}-\d{2}-\d{2}$/.test(game.gameDate) ? "UTC" : undefined,
+                          })}
                         </div>
                         <div className={styles.h2hScore}>
                           {aTeam.abbrev} {aTeam.score ?? "-"} - {hTeam.score ?? "-"} {hTeam.abbrev}
