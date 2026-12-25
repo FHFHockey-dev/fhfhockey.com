@@ -3,7 +3,7 @@
 
 .pageShell {
   min-height: 100vh;
-  padding: 112px clamp(16px, 4vw, 48px) 64px;
+  padding: 112px 5% 64px; // 5% each side: the working area is 90%
   background: v.$surface-0;
   color: v.$text-primary;
 }
