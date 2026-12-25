@@ -564,6 +564,9 @@
       box-shadow: none;
     }
 
+    // Blue instead of the button block's yellow frame. An outline, as hover takes the shadow away.
+    &:focus-visible { outline: 2px solid v.$primary-color; }
+
     &:disabled {
       opacity: 0.5;
       cursor: not-allowed;
