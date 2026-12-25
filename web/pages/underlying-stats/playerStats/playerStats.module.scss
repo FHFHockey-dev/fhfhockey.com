@@ -271,7 +271,12 @@ $page-max-width: 1600px;
     border-color: v.$color-brand-yellow;
     background: rgba(v.$color-brand-yellow, 0.18);
     color: v.$color-white;
-    outline: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid v.$primary-color;
+    outline-offset: 2px;
+    box-shadow: v.$focus-ring-desktop;
   }
 
   &:disabled {
@@ -294,7 +299,12 @@ $page-max-width: 1600px;
   &:hover,
   &:focus-visible {
     color: v.$color-brand-yellow;
-    outline: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid v.$primary-color;
+    outline-offset: 2px;
+    box-shadow: v.$focus-ring-desktop;
   }
 }
 
@@ -415,7 +425,12 @@ $page-max-width: 1600px;
   &:focus-visible {
     border-color: rgba(v.$color-brand-yellow, 0.55);
     background: rgba(v.$color-brand-yellow, 0.18);
-    outline: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid v.$primary-color;
+    outline-offset: 2px;
+    box-shadow: v.$focus-ring-desktop;
   }
 }
 

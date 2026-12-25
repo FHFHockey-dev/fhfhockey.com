@@ -162,7 +162,8 @@
   font-weight: 700;
 
   &:focus-visible {
-    outline: none;
+    outline: 2px solid v.$primary-color;
+    outline-offset: 2px;
     box-shadow: v.$focus-ring;
   }
 }
@@ -1606,6 +1607,8 @@
 
   &:focus-visible {
     z-index: 1; // above the other half of the switch
+    outline: 2px solid v.$primary-color;
+    outline-offset: 2px;
     box-shadow: v.$focus-ring;
   }
 }
@@ -1695,7 +1698,8 @@
 }
 
 .metricPopoverSummary:focus-visible {
-  outline: none;
+  outline: 2px solid v.$primary-color;
+  outline-offset: 2px;
   box-shadow: v.$focus-ring;
 }
 
@@ -1764,7 +1768,8 @@
   text-align: left;
 
   &:focus-visible {
-    outline: none;
+    outline: 2px solid v.$primary-color;
+    outline-offset: 2px;
     box-shadow: v.$focus-ring;
   }
 }
