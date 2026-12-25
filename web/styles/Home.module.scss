@@ -840,7 +840,29 @@
   display: none;
 }
 
+// Phones and tablets keep their own page; the desktop rules below show it.
+.desktopSlateWeekLink {
+  display: none;
+}
+
 @media (min-width: #{v.$breakpoint-desktop}) {
+  // The date and its controls, then the counts right beside them.
+  .gamesStrip:not([data-opening-night]) {
+    .gamesHeader {
+      grid-template-columns: auto auto minmax(148px, auto) auto minmax(0, 1fr);
+    }
+
+    .dateDisplay {
+      color: v.$color-white;
+      font-size: v.$font-size-sm;
+      font-weight: v.$font-weight-semibold;
+    }
+
+    .gamesSummary {
+      justify-self: start;
+    }
+  }
+
   .gamesStrip[data-opening-night="true"] {
     box-sizing: border-box;
     gap: clamp(10px, 0.725vw, 13px);
@@ -945,6 +967,15 @@
   .gamesContainer {
     min-height: 0;
     padding: v.$space-xs-plus;
+  }
+
+  // The message stays at the top and the week link at the bottom of the space the games had.
+  .gamesContainer[data-slate-message] {
+    display: grid;
+    grid-template-rows: 1fr auto;
+    gap: v.$space-xs-plus;
+    box-sizing: border-box;
+    min-height: var(--slate-held-height, 0);
   }
 
   .gamesGrid {

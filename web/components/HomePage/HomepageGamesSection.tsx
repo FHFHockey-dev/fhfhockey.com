@@ -592,6 +592,9 @@ export default function HomepageGamesSection({
   const dateSelectorRef = useRef<HTMLDivElement | null>(null);
   const dateButtonRef = useRef<HTMLButtonElement | null>(null);
   const calendarDialogRef = useRef<HTMLDivElement | null>(null);
+  const gamesContainerRef = useRef<HTMLDivElement | null>(null);
+  // How tall the games were when the visitor left their day, so the desktop page stays put until the next day's games.
+  const [slateHeight, setSlateHeight] = useState(0);
   const updateCalendarPosition = useCallback(() => {
     const anchor = dateButtonRef.current;
     if (!anchor) return;
@@ -808,12 +811,16 @@ export default function HomepageGamesSection({
       window.requestAnimationFrame(() => dateButtonRef.current?.focus());
     }
   };
+  const changeDate = (days: number) => {
+    if (showAdaptiveGames || slateSettled) setSlateHeight(gamesContainerRef.current?.offsetHeight ?? 0);
+    onChangeDate(days);
+  };
   const selectDate = (selectedDate: string) => {
     const dayOffset = moment(selectedDate, "YYYY-MM-DD", true).diff(
       moment(currentDate, "YYYY-MM-DD", true),
       "days",
     );
-    if (dayOffset !== 0) onChangeDate(dayOffset);
+    if (dayOffset !== 0) changeDate(dayOffset);
     closeCalendar();
   };
   const focusCalendarDate = (date: moment.Moment) => {
@@ -908,6 +915,14 @@ export default function HomepageGamesSection({
   const showAdaptiveGames = Boolean(
     !hasBlockingPanelState && games.length > 0 && !showPlayoffSnapshot,
   );
+  // Loading, empty or failed, on a page that otherwise shows games.
+  const showSlateMessage = Boolean(
+    games.length === 0 && !showPlayoffSnapshot && !showOpeningNightCountdown,
+  );
+  // A day known to have no games takes its own height; loading and failed days keep the height before them.
+  const slateSettled = showSlateMessage && modulePresentation.panelState === "empty";
+  const heldHeight = showSlateMessage && !slateSettled ? slateHeight : 0;
+  const countKnown = games.length > 0 || !hasBlockingPanelState;
   const calendar =
     calendarOpen && calendarPosition && typeof document !== "undefined"
       ? createPortal(
@@ -1167,7 +1182,7 @@ export default function HomepageGamesSection({
           </div>
           <button
             type="button"
-            onClick={() => onChangeDate(-1)}
+            onClick={() => changeDate(-1)}
             aria-label="Previous day"
           ></button>
           <div className={styles.dateSelector} ref={dateSelectorRef}>
@@ -1191,7 +1206,7 @@ export default function HomepageGamesSection({
           </div>
           <button
             type="button"
-            onClick={() => onChangeDate(1)}
+            onClick={() => changeDate(1)}
             aria-label="Next day"
           ></button>
           <div
@@ -1200,8 +1215,11 @@ export default function HomepageGamesSection({
             data-not-updated={notUpdated || undefined}
           >
             <span>
-              <strong>{games.length}</strong>
+              <strong>{countKnown ? games.length : "—"}</strong>
               {games.length === 1 ? "Game" : "Games"}
+              {countKnown ? null : (
+                <span className={styles.visuallyHidden}>. Not known yet.</span>
+              )}
             </span>
             {notUpdated ? (
               <span className={styles.gamesNotUpdated} role="status">
@@ -1217,7 +1235,7 @@ export default function HomepageGamesSection({
             ) : (
               <span data-live={liveGames > 0 || undefined}>
                 <strong>
-                  {liveGames > 0 ? liveGames : startedLive + finalGames}
+                  {!countKnown ? "—" : liveGames > 0 ? liveGames : startedLive + finalGames}
                 </strong>
                 {liveGames > 0 ? "Live" : startedLive + finalGames === 1 ? "Game started" : "Games started"}
               </span>
@@ -1225,7 +1243,16 @@ export default function HomepageGamesSection({
           </div>
         </div>
 
-        <div className={styles.gamesContainer}>
+        <div
+          ref={gamesContainerRef}
+          className={styles.gamesContainer}
+          data-slate-message={showSlateMessage || undefined}
+          style={
+            heldHeight > 0
+              ? ({ "--slate-held-height": `${heldHeight}px` } as CSSProperties)
+              : undefined
+          }
+        >
           {modulePresentation.panelState &&
           !(
             (showOpeningNightCountdown || showPlayoffSnapshot) &&
@@ -1236,6 +1263,15 @@ export default function HomepageGamesSection({
               message={modulePresentation.message ?? ""}
               className={styles.moduleStatusPanel}
             />
+          ) : null}
+          {showSlateMessage && monday.isValid() ? (
+            <Link
+              href={viewAllHref}
+              className={`${styles.desktopGamesViewAll} ${styles.desktopSlateWeekLink}`}
+            >
+              See the week of {monday.format("MMM D")}
+              <span aria-hidden="true">›</span>
+            </Link>
           ) : null}
           {showOpeningNightCountdown ? (
             <section

@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { createElement } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import HomepageGamesSection from "./HomepageGamesSection";
 import {
@@ -586,6 +586,111 @@ describe("HomepageGamesSection", () => {
       ),
     ).toBeTruthy();
     expect(screen.getAllByRole("link", { name: "View all 6 games" })).toHaveLength(2);
+  });
+
+  describe("the desktop Slate keeps its place", () => {
+    const panel = () => document.querySelector<HTMLElement>('[class*="gamesContainer"]')!;
+    const held = () => panel().style.getPropertyValue("--slate-held-height");
+    const counts = () => [...document.querySelectorAll('[aria-label="Slate summary"] strong')].map((node) => node.textContent);
+    const weekLink = () => screen.queryByRole("link", { name: "See the week of Dec 14" });
+    const slate = (props: Record<string, unknown> = {}) => (
+      <HomepageGamesSection currentDate="2026-12-14" games={makeGames(3)} gamesHeaderText="Today's" onChangeDate={() => {}}
+        loading={false} error={null} lastUpdatedAt={new Date().toISOString()} {...props} />
+    );
+    const next = { currentDate: "2026-12-15", games: [], gamesHeaderText: "Tomorrow's" };
+    let height = 240;
+    beforeEach(() => {
+      height = 240;
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+        return /gamesContainer/.test(this.className) ? height : 0;
+      });
+    });
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it("leads with the date, then its controls, the count, the games and View all", () => {
+      const { container } = render(slate());
+      const strip = container.querySelector('section[aria-labelledby="games-strip-heading"]')!;
+      const order = ['[aria-label="Previous day"]', '[aria-haspopup="dialog"]', '[aria-label="Next day"]', '[aria-label="Slate summary"]',
+        '[data-desktop-slate] a[href^="/game/"]', '[data-desktop-slate] a[href^="/game-grid/"]'].map((selector) => strip.querySelector(selector)!);
+      for (let index = 1; index < order.length; index++) {
+        expect(order[index - 1].compareDocumentPosition(order[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
+    });
+
+    it("settles once a day turns out to be empty, and the next press starts from that height", () => {
+      const { rerender } = render(slate());
+      fireEvent.click(screen.getByRole("button", { name: "Next day" }));
+      rerender(slate({ ...next, loading: true }));
+      expect(held()).toBe("240px");
+      rerender(slate(next));
+      expect(held()).toBe("");
+      expect(weekLink()).toBeTruthy();
+      height = 90;
+      fireEvent.click(screen.getByRole("button", { name: "Next day" }));
+      rerender(slate({ ...next, currentDate: "2026-12-16", loading: true }));
+      expect(held()).toBe("90px");
+      rerender(slate({ currentDate: "2026-12-16" }));
+      expect(held()).toBe("");
+    });
+
+    it.each([
+      ["loading", { loading: true }, "Refreshing the slate...", ["—", "—"]],
+      ["failed", { error: "The schedule feed is unavailable." }, "The schedule feed is unavailable.", ["—", "—"]],
+    ])("holds the height it had when the next day is %s", (_name, state, message, tiles) => {
+      const { rerender, container } = render(slate());
+      expect(held()).toBe("");
+      fireEvent.click(screen.getByRole("button", { name: "Next day" }));
+      height = 40;
+      rerender(slate({ ...next, ...state }));
+      expect(held()).toBe("240px");
+      expect(screen.getAllByText(message)).toHaveLength(1);
+      expect(container.querySelector('a[href^="/game/"]')).toBeNull();
+      expect(weekLink()!.getAttribute("href")).toBe("/game-grid/7-Day-Forecast?startDate=2026-12-14&endDate=2026-12-20");
+      expect(counts()).toEqual(tiles);
+      // A second press before the games arrive keeps the games' height, not the message's.
+      fireEvent.click(screen.getByRole("button", { name: "Next day" }));
+      rerender(slate({ ...next, currentDate: "2026-12-16", loading: true }));
+      expect(held()).toBe("240px");
+      rerender(slate({ currentDate: "2026-12-16" }));
+      expect(held()).toBe("");
+      expect(weekLink()).toBeNull();
+      expect(counts()).toEqual(["3", "0"]);
+    });
+
+    it("also holds it when the day is picked in the calendar", () => {
+      const { rerender } = render(slate());
+      fireEvent.click(screen.getByRole("button", { name: /Choose game date/ }));
+      fireEvent.click(screen.getByRole("gridcell", { name: "December 18, 2026" }));
+      rerender(slate({ ...next, currentDate: "2026-12-18", loading: true }));
+      expect(held()).toBe("240px");
+      expect(weekLink()!.getAttribute("href")).toBe("/game-grid/7-Day-Forecast?startDate=2026-12-14&endDate=2026-12-20");
+    });
+
+    it("holds nothing on a page that never had games, and says when a count is not known", () => {
+      const { rerender } = render(slate({ games: [], loading: true }));
+      expect(held()).toBe("");
+      expect(screen.getByLabelText("Slate summary").textContent).toContain("Not known yet");
+      rerender(slate({ games: [] }));
+      expect(held()).toBe("");
+      expect(counts()).toEqual(["0", "0"]);
+      expect(screen.getByLabelText("Slate summary").textContent).not.toContain("Not known yet");
+    });
+
+    it("adds nothing to the opening-night page", () => {
+      render(slate({ games: [], openingNightDate: "2999-10-06" }));
+      expect(screen.getByText(/opening night/i)).toBeTruthy();
+      expect(weekLink()).toBeNull();
+      expect(held()).toBe("");
+    });
+
+    it("keeps the games through a failed refresh of the same day, and the general Game Grid link undated", () => {
+      const { container } = render(slate({ notUpdated: true }));
+      expect(container.querySelectorAll('[data-desktop-slate] a[href^="/game/"]')).toHaveLength(3);
+      expect(counts()[0]).toBe("3");
+      const tools = within(screen.getByRole("navigation", { name: "Homepage tools" })).getAllByRole("link").map((link) => link.getAttribute("href"));
+      expect(tools.some((href) => href?.startsWith("/game-grid"))).toBe(true);
+      expect(tools.join()).not.toContain("Date=");
+    });
   });
 
   it("groups medium and heavy slates with live games first", () => {
