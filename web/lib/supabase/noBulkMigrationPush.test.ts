@@ -80,6 +80,7 @@ const RESERVED: Record<string, string> = {
   "20261222160000": "x_timeline_watchdog_one_hour_rule",
   "20261223100000": "cron_report_watchdog",
   "20261223110000": "cron_report_slot_new_york",
+  "20261225100000": "rolling_catchup_rates_columns",
 };
 
 export function migrationNumberProblems(names: string[]) {

@@ -96,6 +96,7 @@ export type LocalDatabase = {
 
 export const CATCHUP_MIGRATIONS = [
   "20261222100000_rolling_catchup_change_capture.sql",
+  "20261225100000_rolling_catchup_rates_columns.sql", // installed before the queue
   "20261222110000_rolling_catchup_queue.sql",
 ];
 
@@ -149,7 +150,7 @@ export async function startCluster(): Promise<LocalCluster> {
         await admin.query(`create database ${name} template base owner postgres`);
         const connection = await client("postgres", name);
         if (stampTriggers) await connection.query(migrationSql("20261207100000_rolling_stamp_integrity.sql"));
-        if (catchup) for (const migration of catchup === "capture" ? CATCHUP_MIGRATIONS.slice(0, 1) : CATCHUP_MIGRATIONS) await connection.query(migrationSql(migration));
+        if (catchup) for (const migration of catchup === "capture" ? CATCHUP_MIGRATIONS.slice(0, 2) : CATCHUP_MIGRATIONS) await connection.query(migrationSql(migration));
         await connection.end();
         return name;
       })());

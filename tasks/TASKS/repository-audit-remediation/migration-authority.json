@@ -2274,6 +2274,16 @@
     },
     {
       "order": 227,
+      "path": "supabase/migrations/20261225100000_rolling_catchup_rates_columns.sql",
+      "sha256": "f6f99bdd0f6e6c0e530c6f06376c1c7fbee697bb2a18592b709ad77cffb52a81",
+      "sourceStatus": "source-authorized",
+      "deploymentState": "pending",
+      "migrationClass": "feature",
+      "rolloutGate": "Rolling catch-up change log, two more watched columns: replaces one function and five list rows of 20261222100000; no trigger changes and no import table is locked. After 20261222100000 and before the season is seeded. Apply alone, by exact version, in its own approved window, never db push. Rollback: supabase/tests/rolling_catchup_rates_columns_rollback.sql. Source authorization is not permission to apply; any hosted change needs its own approval.",
+      "stateEvidence": "Not applied anywhere hosted: written offline 2026-12-24 (job278-build)."
+    },
+    {
+      "order": 228,
       "path": "supabase/migrations/20270102100000_forge_accountability_season.sql",
       "sha256": "f96c25fd47a006a601488eb9f2a27b9a00fbe91a3ccb20cdb8f28ecd92560a85",
       "sourceStatus": "source-authorized",
@@ -2283,7 +2293,7 @@
       "stateEvidence": "Production schema_migrations version 20270102100000; applied 2026-12-24. Server-only objects."
     },
     {
-      "order": 228,
+      "order": 229,
       "path": "supabase/migrations/20270103000000_internal_table_grants.sql",
       "sha256": "8b2e4f20108271bbc3c11a4bee3fba474814131d54d11dab2e3b9dab3373a723",
       "sourceStatus": "source-authorized",
@@ -2293,7 +2303,7 @@
       "stateEvidence": "Production schema_migrations version 20270103000000; applied 2026-12-22. Server-only tables."
     },
     {
-      "order": 229,
+      "order": 230,
       "path": "supabase/migrations/20270103020000_internal_table_grants_3.sql",
       "sha256": "6795b9995bd21709fe6de447a0ce75370c05e7e871e97ffb825b531ac34cbdbe",
       "sourceStatus": "source-authorized",

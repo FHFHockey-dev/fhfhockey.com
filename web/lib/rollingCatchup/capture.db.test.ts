@@ -63,6 +63,91 @@ describe.skipIf(!hasLocalPostgres)("change capture", () => {
     }
   }, 400_000);
 
+  const RATES = INPUT_TABLES.filter((table) => table.endsWith("_rates"));
+
+  it("logs a change to only iff_per_60 or icf_per_60 in each of the five rates tables", async () => {
+    expect(RATES).toHaveLength(5);
+    for (const table of RATES) for (const column of ["iff_per_60", "icf_per_60"]) {
+      await owner.query("truncate rolling_catchup.change_log");
+      const set = (value: string) => writer.query(`update public.${table} set ${column} = ${value} where player_id = $1 and date_scraped = '2026-10-07'`, [PLAYERS.ironman]);
+      await set("null"); await owner.query("truncate rolling_catchup.change_log");
+      await set("0"); await set("0"); // a dash becomes a printed 0; the same value again is no change
+      const entries = await log(`source = '${table}'`);
+      expect(entries.map((entry) => [entry.op, entry.changed, entry.same]), `${table}.${column}`).toEqual([["update", [column], false]]);
+      // A replace writes delete and insert. Their hashes differ only if the content does: equal ones count as no change.
+      const { rows: [row] } = await owner.query(`select to_jsonb(t) as row from public.${table} t where player_id = $1 and date_scraped = '2026-10-07'`, [PLAYERS.ironman]);
+      for (const [value, equal] of [[row.row[column], true], [7, false]] as const) {
+        await owner.query("truncate rolling_catchup.change_log");
+        await writer.query("begin"); await writer.query(`delete from public.${table} where player_id = $1 and date_scraped = '2026-10-07'`, [PLAYERS.ironman]);
+        await writer.query(upsert(table, [{ ...row.row, [column]: value }], "player_id, date_scraped")); await writer.query("commit");
+        const { rows: hashes } = await owner.query("select op, old_hash, new_hash from rolling_catchup.change_log order by seq");
+        expect(hashes.map((entry) => entry.op)).toEqual(["delete", "insert"]);
+        expect(hashes[0].old_hash === hashes[1].new_hash, `${table}.${column} = ${value}`).toBe(equal);
+      }
+    }
+  }, 60_000);
+
+  describe("20261225100000, on top of the installed change log", () => {
+    const APPLY = CATCHUP_MIGRATIONS[1], UNDO = readFileSync(join(REPO_ROOT, "supabase/tests/rolling_catchup_rates_columns_rollback.sql"), "utf8");
+    const script = (name: string) => readFileSync(join(REPO_ROOT, `supabase/tests/rolling_catchup_emergency_${name}.sql`), "utf8");
+    const list = async (on = owner) => (await on.query("select array_agg(distinct columns::text) as c from rolling_catchup.watched_tables where shape = 'nst_rates'")).rows[0].c;
+    // Everything in the schema except the one function's text: triggers with their row versions, owners, rights and settings.
+    const rest = async (on: typeof owner) => (await on.query(`select md5(string_agg(x, ',' order by x)) as m from (
+      select 't' || oid || xmin::text || tgenabled::text as x from pg_trigger where tgname like 'rolling\\_catchup\\_%'
+      union all select 'f' || oid || proowner || coalesce(proacl::text, '') || coalesce(proconfig::text, '') || prosecdef || case when proname = 'capture_nst_rates' then '' else md5(prosrc) end from pg_proc where pronamespace = 'rolling_catchup'::regnamespace) s`)).rows[0].m;
+    const source = async (on: typeof owner) => (await on.query("select md5(prosrc) as m from pg_proc where oid = 'rolling_catchup.capture_nst_rates()'::regprocedure")).rows[0].m;
+    const refused = async (text: string, why: RegExp) => { await expect(owner.query(text)).rejects.toThrow(why); await owner.query("rollback"); };
+
+    it("changes one function and five list rows, waits for no import, and its undo restores the installed text", async () => {
+      const bare = await cluster.database({ catchup: false }), on = await bare.connect("postgres"), busy = await bare.connect("postgres");
+      await on.query(migrationSql(CATCHUP_MIGRATIONS[0]));
+      const before = [await source(on), await list(on), await rest(on)];
+      await busy.query("begin");
+      for (const table of INPUT_TABLES) await busy.query(`lock table public."${table}" in row exclusive mode`);
+      const started = Date.now();
+      await on.query(migrationSql(APPLY));
+      expect(Date.now() - started).toBeLessThan(1000);
+      const after = [await source(on), await list(on), await rest(on)];
+      expect(after[0]).not.toBe(before[0]); expect(after[1]).toEqual([expect.stringContaining("iff_per_60,icf_per_60")]); expect(after[2]).toBe(before[2]);
+      expect((await on.query("select rolling_catchup.capture_problems() as p")).rows[0].p).toEqual([]);
+      await on.query(UNDO);
+      expect([await source(on), await list(on), await rest(on)]).toEqual(before);
+      await expect(on.query(UNDO)).rejects.toThrow(/not the version 20261225100000 installed/); await on.query("rollback");
+      await expect(on.query(script("on"))).rejects.toThrow(/20261225100000 is not installed/); await on.query("rollback");
+      expect(await source(on)).toBe(before[0]);
+      await busy.query("rollback"); await Promise.all([on.end(), busy.end()]); await bare.drop();
+    });
+
+    it("accepts the installed text with Windows line ends", async () => {
+      await owner.query(UNDO);
+      await owner.query("do $$ begin execute replace(pg_get_functiondef('rolling_catchup.capture_nst_rates()'::regprocedure), E'\\n', E'\\r\\n'); end $$");
+      await owner.query(migrationSql(APPLY));
+      expect(await list()).toEqual([expect.stringContaining("icf_per_60")]);
+    });
+
+    it("refuses a second run and a switched-off log, and the emergency switch brings back this version", async () => {
+      await refused(migrationSql(APPLY), /switched off or already changed/);
+      const good = await source(owner);
+      await owner.query(script("off")); await refused(UNDO, /switched off or already changed/); await owner.query(script("on"));
+      expect(await source(owner)).toBe(good); // the emergency switch brings back this version, not the older one
+      await owner.query(UNDO);
+      await owner.query(script("off")); await refused(migrationSql(APPLY), /switched off or already changed/);
+    });
+
+    it("refuses an unexpected list, a missing column, a disabled trigger and a seeded season, each alone", async () => {
+      await owner.query(UNDO);
+      const wrong = async (damage: string, repair: string, why: RegExp) => { await owner.query(damage); await refused(migrationSql(APPLY), why); await owner.query(repair); };
+      await wrong("update rolling_catchup.watched_tables set columns = columns || 'x'::text where table_name = 'nst_gamelog_pk_rates'",
+        "update rolling_catchup.watched_tables set columns = array_remove(columns, 'x') where table_name = 'nst_gamelog_pk_rates'", /column list of the rates tables/);
+      await wrong("alter table public.nst_gamelog_pp_rates rename column iff_per_60 to other", "alter table public.nst_gamelog_pp_rates rename column other to iff_per_60", /no iff_per_60 or icf_per_60/);
+      await wrong("alter table public.games disable trigger rolling_catchup_capture_update", "alter table public.games enable trigger rolling_catchup_capture_update", /not healthy/);
+      await owner.query("create table rolling_catchup.settings (seeded_season int); insert into rolling_catchup.settings values (null)");
+      await wrong("update rolling_catchup.settings set seeded_season = 20262027", "update rolling_catchup.settings set seeded_season = null", /already seeded/);
+      await owner.query(migrationSql(APPLY)); // nothing else stands in the way
+      await owner.query("update rolling_catchup.settings set seeded_season = 20262027"); await refused(UNDO, /already seeded/);
+    });
+  });
+
   it("stores keys, column names and hashes, and no input value (#250)", async () => {
     const { rows } = await owner.query("select attname as name from pg_attribute where attrelid = 'rolling_catchup.change_log'::regclass and attnum > 0 order by attnum");
     expect(rows.map((row) => row.name)).toEqual(["seq", "source", "op", "player_id", "game_id", "team_id", "other_team_id", "members", "season", "old_date", "new_date", "changed",
