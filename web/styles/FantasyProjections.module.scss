@@ -372,6 +372,22 @@
   cursor: pointer;
 }
 
+.phoneTable {
+  min-width: 0;
+
+  th,
+  td {
+    padding-right: 9px;
+    padding-left: 9px;
+  }
+
+  .playerButton {
+    overflow: hidden;
+    max-width: 138px;
+    text-overflow: ellipsis;
+  }
+}
+
 .dataRow {
   content-visibility: auto;
   contain-intrinsic-size: 0 74px;

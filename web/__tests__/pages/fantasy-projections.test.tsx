@@ -748,6 +748,24 @@ describe("Fantasy Projections with the simple mix", () => {
     expect(await screen.findByText("Some of these stats are from an earlier day.")).toBeTruthy();
   });
 
+  it.each([
+    ["a phone", true, ["Player", "FP", "Team", "Pos", "GP"], ["96.0", "TST", "C"]],
+    ["a computer", false, ["Player", "Team", "Pos", "Fantasy total", "GP"], ["TST", "C", "96.0"]],
+  ])("orders the columns for %s", async (_name, matches, heads, cells) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 767px)" && matches, addEventListener: () => undefined, removeEventListener: () => undefined,
+    }));
+    serve();
+    render(<FantasyProjectionsPage />);
+    const button = await screen.findByRole("button", { name: "First Skater" });
+    expect(Array.from(document.querySelectorAll("thead th")).slice(0, 5).map((head) => head.textContent)).toEqual(heads);
+    await waitFor(() => expect(Array.from(button.closest("tr")!.querySelectorAll("td")).slice(0, 3).map((cell) => cell.textContent)).toEqual(cells));
+    expect(button.closest("tr")!.querySelectorAll("td")).toHaveLength(11);
+    // Read out in full on both, and still the sort button.
+    fireEvent.click(screen.getByRole("button", { name: matches ? "FP, fantasy total" : "Fantasy total" }));
+    await waitFor(() => expect(document.querySelector("tbody th button")!.textContent).toBe("New Skater"));
+  });
+
   it("brings a hidden part back with one switch, empty instead of zero", async () => {
     serve();
     render(<FantasyProjectionsPage parts={{ ...SIMPLE_MIX_PARTS, rating: true, deployment: true }} />);

@@ -717,6 +717,24 @@ function columnLabel(target: string): string {
   return STAT_LABELS[target] ?? target;
 }
 
+const PHONE = "(max-width: 767px)";
+
+/** True below 768 px. Read at the first render: the table only appears in the browser, after loading, so nothing jumps. */
+function useIsPhone(): boolean {
+  const [phone, setPhone] = useState(
+    () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(PHONE).matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia(PHONE);
+    const update = () => setPhone(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return phone;
+}
+
 function PlayerProjectionTable({
   parts,
   players,
@@ -741,21 +759,31 @@ function PlayerProjectionTable({
   const shownColumns = columns.includes(sortKey) || !STAT_LABELS[sortKey]
     ? columns
     : [...columns, sortKey];
+  // On a phone the total stands right after the name; the order in the page follows, so screen readers hear the same.
+  const phone = useIsPhone();
+  const totalName = scoringSettings.leagueType === "categories" ? "Category score" : "Fantasy total";
+  const shortName = scoringSettings.leagueType === "categories" ? "Score" : "FP";
+  const totalHead = (
+    <th>
+      <button
+        type="button"
+        aria-label={phone ? `${shortName}, ${totalName.toLowerCase()}` : undefined}
+        onClick={() => onSort("fantasyTotal")}
+      >
+        {phone ? shortName : totalName}
+      </button>
+    </th>
+  );
   return (
     <div className={styles.tableScroll}>
-      <table className={styles.table}>
+      <table className={phone ? `${styles.table} ${styles.phoneTable}` : styles.table}>
         <thead>
           <tr>
             <th><button type="button" onClick={() => onSort("player")}>Player</button></th>
+            {phone ? totalHead : null}
             <th><button type="button" onClick={() => onSort("team")}>Team</button></th>
             <th><button type="button" onClick={() => onSort("position")}>Pos</button></th>
-            <th>
-              <button type="button" onClick={() => onSort("fantasyTotal")}>
-                {scoringSettings.leagueType === "categories"
-                  ? "Category score"
-                  : "Fantasy total"}
-              </button>
-            </th>
+            {phone ? null : totalHead}
             {parts.rating ? <th><button type="button" onClick={() => onSort("rating")}>Rating</button></th> : null}
             {parts.deployment ? <th><button type="button" onClick={() => onSort("deployment")}>Deployment</button></th> : null}
             {shownColumns.map((target) => (
@@ -771,10 +799,26 @@ function PlayerProjectionTable({
           {players.map((player) => {
             const total = playerTotal(player, scoringSettings, categoryScores);
             const rating = ratingValue(player);
+            const totalCell = (
+              <td
+                className={styles.total}
+                title={
+                  total === null
+                    ? "Unknown: a scored projection is missing"
+                    : scoringSettings.leagueType === "categories"
+                      ? "FHFH projected category-value composite"
+                      : undefined
+                }
+              >
+                {total === null
+                  ? "—"
+                  : total.toFixed(scoringSettings.leagueType === "categories" ? 2 : 1)}
+              </td>
+            );
             return (
               <tr key={player.id} className={styles.dataRow}>
                 <th scope="row">
-                  <button type="button" className={styles.playerButton} onClick={() => onSelect(player)}>
+                  <button type="button" title={phone ? player.playerName : undefined} className={styles.playerButton} onClick={() => onSelect(player)}>
                     {player.playerName}
                   </button>
                   <span className={styles.badges}>
@@ -783,22 +827,10 @@ function PlayerProjectionTable({
                     ))}
                   </span>
                 </th>
+                {phone ? totalCell : null}
                 <td>{player.teamAbbreviation ?? "FA"}</td>
                 <td>{player.position}</td>
-                <td
-                  className={styles.total}
-                  title={
-                    total === null
-                      ? "Unknown: a scored projection is missing"
-                      : scoringSettings.leagueType === "categories"
-                        ? "FHFH projected category-value composite"
-                        : undefined
-                  }
-                >
-                  {total === null
-                    ? "—"
-                    : total.toFixed(scoringSettings.leagueType === "categories" ? 2 : 1)}
-                </td>
+                {phone ? null : totalCell}
                 {parts.rating ? (
                   <td>
                     {Object.keys(player.ratings).length === 0 ? "—" : (
