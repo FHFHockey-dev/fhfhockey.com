@@ -19,6 +19,11 @@
   @media (min-width: v.$breakpoint-tablet-min) {
     padding: v.$space-lg v.$space-md;
   }
+
+  // Page width rule: content 90% wide and centred; the background stays full width.
+  @media (min-width: 769px) {
+    padding-inline: calc((100% - #{v.$page-max-width}) / 2);
+  }
 }
 
 // Accessibility utilities
@@ -285,8 +290,20 @@
   // ~390/580/390 at 1440px.
   @media (min-width: v.$breakpoint-desktop) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr);
-    gap: v.$space-lg;
+    gap: v.$space-md;
     margin-bottom: v.$space-lg;
+  }
+
+  // From here the side lists have room to spare, so the charts keep their columns.
+  @media (min-width: 1280px) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr) minmax(0, 1fr);
+  }
+}
+
+// The charts keep as many columns inside the 90% page as they had before it.
+@media (min-width: 769px) {
+  .goalieChartSection > div {
+    padding: v.$space-md;
   }
 }
 
@@ -741,19 +758,9 @@
   padding: 0;
   background: transparent;
   position: relative;
-  // Full-bleed technique while inside padded container
-  width: 100vw;
-  margin-left: calc(50% - 50vw);
-  // Height transition variables
-  // NOTE: Original single heuristic (340px) caused clipping on narrower breakpoints when the grid reflowed to more rows.
-  // Provide responsive heuristics; JS can still override via inline style if present.
-  --teams-grid-expanded-height: 360px; // base desktop (16x2)
-  @media (max-width: v.$breakpoint-desktop) {
-    --teams-grid-expanded-height: 420px;
-  } // 8x4 layout
-  @media (max-width: v.$breakpoint-tablet) {
-    --teams-grid-expanded-height: 620px;
-  } // 4x8 stack
+  width: 100%;
+  // Phones only, until the logo strip replaces this grid. Wider screens show every row.
+  --teams-grid-expanded-height: 620px;
   --teams-grid-collapsed-height: 48px;
   max-height: var(--teams-grid-expanded-height);
   // Keep overflow hidden only while expanded/collapsed animation runs; allow internal items breathing room
@@ -793,6 +800,9 @@
 
   &.expanded {
     max-height: var(--teams-grid-expanded-height);
+    @media (min-width: v.$breakpoint-tablet-min) {
+      max-height: none;
+    }
     &::before {
       opacity: 0.55;
     }
@@ -814,12 +824,8 @@
       transform 260ms ease;
   }
 
-  // Desktop: constrain back to layout width
   @media (min-width: v.$breakpoint-desktop) {
     border-radius: v.$border-radius-lg;
-    width: 100%;
-    margin-left: 0;
-    max-width: 100%;
   }
 }
 
@@ -1070,19 +1076,36 @@
   height: auto;
   padding: 0;
 
+  // Sixteen tiles in a row stay as wide as their logos on small desktops.
+  @media (max-width: 1365px) {
+    gap: v.$space-sm;
+  }
+
   // Responsive adjustments for smaller desktop screens
   @media (max-width: v.$breakpoint-desktop) {
     grid-template-columns: repeat(8, 1fr);
     grid-template-rows: repeat(4, 1fr);
     gap: v.$space-sm;
-    aspect-ratio: 8/4;
+    aspect-ratio: auto; // rows as tall as a logo and its name, so all 32 fit
   }
 
   @media (max-width: v.$breakpoint-tablet) {
+    gap: v.$space-xs;
+  }
+
+  @media (max-width: v.$breakpoint-mobile-max) {
     grid-template-columns: repeat(4, 1fr);
     grid-template-rows: repeat(8, 1fr);
     gap: v.$space-sm;
     aspect-ratio: 4/8;
+  }
+}
+
+// Eight teams in a row on small tablets, sixteen on small desktops.
+@mixin narrow-team-row {
+  @media (min-width: v.$breakpoint-tablet-min) and (max-width: 619px),
+    (min-width: 1025px) and (max-width: 1319px) {
+    @content;
   }
 }
 
@@ -1121,6 +1144,11 @@
     opacity: 0.4;
     filter: blur(1px);
   }
+
+  // Where a full row is wider than the page, smaller tiles keep every team inside.
+  @include narrow-team-row {
+    padding: v.$space-xs;
+  }
 }
 
 .teamLogoContainer {
@@ -1154,6 +1182,11 @@
   object-fit: contain;
   border: none;
   border-radius: 0;
+
+  @include narrow-team-row {
+    width: 36px;
+    height: 36px;
+  }
 }
 
 // =============================================================================
@@ -1179,6 +1212,10 @@
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
+
+  @media (min-width: v.$breakpoint-desktop) and (max-width: 1365px) {
+    padding: v.$space-md;
+  }
 }
 
 .title {
@@ -1224,6 +1261,11 @@
     height: auto;
   }
 
+  // Narrow side lists: the padding goes to the player names.
+  @media (min-width: v.$breakpoint-desktop) and (max-width: 1365px) {
+    padding-inline: v.$space-sm;
+  }
+
   &:hover {
     transform: translateY(-1px);
     border-color: v.$border-accent;
@@ -1248,14 +1290,15 @@
 }
 
 .cardLeft {
-  flex: 0 1 20%;
+  // Beside a long name the photo gives way first, then the name shortens.
+  flex: 0 999999 20%;
   display: flex;
   flex-direction: column;
   align-items: center;
 
   // Mobile: Reduce image container size
   @media (max-width: v.$breakpoint-mobile-max) {
-    flex: 0 1 15%;
+    flex: 0 999999 15%;
   }
 
   a {
@@ -1287,7 +1330,8 @@
 }
 
 .cardRight {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -1420,6 +1464,11 @@
   align-items: center;
   gap: v.$space-sm;
 
+  // A long name shortens, so its number stays inside the row.
+  > :first-child {
+    min-width: 0;
+  }
+
   // Mobile: Reduce gap for tighter layout
   @media (max-width: v.$breakpoint-mobile-max) {
     gap: v.$mobile-space-xs;
@@ -1474,6 +1523,11 @@
   @media (max-width: v.$breakpoint-mobile-max) {
     font-size: v.$mobile-font-size-xxs;
   }
+}
+
+// The note above the goalie lists wraps; the details in a player row stay on one line.
+.leaderboards > .playerDetails {
+  white-space: normal;
 }
 
 .leaderValue {
@@ -1673,10 +1727,6 @@
 
   .grid {
     grid-template-columns: repeat(2, 1fr);
-  }
-
-  .teamList {
-    grid-template-columns: repeat(4, 1fr);
   }
 
   .leaderboardHeader {

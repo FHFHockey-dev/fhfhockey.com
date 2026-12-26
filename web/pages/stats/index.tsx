@@ -267,7 +267,8 @@ export default function StatsPage({
   // scroll morph collapsed the grid, which shortened the page, pulled scrollY
   // back under the expand threshold and re-expanded it.
   useEffect(() => {
-    if (isMobile) setTeamsGridState("collapsed");
+    // Back to the full grid when a phone is turned sideways or the window widens.
+    setTeamsGridState(isMobile ? "collapsed" : "expanded");
   }, [isMobile]);
 
   // Mobile detection hook

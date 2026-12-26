@@ -262,6 +262,31 @@ describe("StatsPage mobile team grid", () => {
       addEventListener.mock.calls.filter(([event]) => event === "scroll"),
     ).toHaveLength(0);
   });
+
+  it("shows the full team grid again when a phone is turned sideways", async () => {
+    const setWidth = (value: number) =>
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        value,
+        writable: true,
+      });
+    setWidth(390);
+    render(<StatsPage {...emptyStatsProps} teams={[]} />);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("mobile-team-list").getAttribute("data-grid-state"),
+      ).toBe("collapsed"),
+    );
+
+    setWidth(844);
+    fireEvent(window, new Event("resize"));
+
+    const picker = await screen.findByRole("region", {
+      name: "Select an NHL team",
+    });
+    await waitFor(() => expect(picker.className).toMatch(/expanded/));
+    expect(picker.className).not.toMatch(/collapsed/);
+  });
 });
 
 describe("StatsPage goalie qualifier (W3-2 D5, decision 89)", () => {

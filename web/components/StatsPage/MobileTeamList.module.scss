@@ -241,6 +241,11 @@
       overflow-x: auto;
       overflow-y: hidden;
       padding: v.$mobile-space-xs v.$mobile-space-sm;
+      // The strip fades out at the right, so it is plain that more teams follow.
+      // The extra end padding lets the last team scroll clear of the fade.
+      padding-right: 40px;
+      scroll-padding-right: 40px; // a team reached by keyboard stops clear of the fade too
+      mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
       background: transparent;
       width: 100%;
       min-height: auto;
