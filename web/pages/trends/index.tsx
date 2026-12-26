@@ -1411,6 +1411,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
                               </p>
                             ) : (
                               <TopMovers
+                                rankMoves
                                 improved={teamMovementMovers.improved}
                                 degraded={teamMovementMovers.degraded}
                               />

@@ -322,8 +322,8 @@ describe("Trends dashboard", () => {
               percentile: 88.5,
               gp: 78,
               rank: 1,
-              previousRank: 3,
-              delta: 4.5
+              previousRank: 5,
+              delta: 4
             },
             {
               team: "ANA",
@@ -331,7 +331,7 @@ describe("Trends dashboard", () => {
               gp: 78,
               rank: 32,
               previousRank: 29,
-              delta: -3.2
+              delta: -3
             }
           ],
           series: {
@@ -351,12 +351,12 @@ describe("Trends dashboard", () => {
     render(<TrendsDashboardPage initialDate="2026-04-08" />);
 
     expect(screen.getByText("Risers And Fallers")).toBeTruthy();
-    expect(screen.getByText("Most Improved (last 5 GP)")).toBeTruthy();
-    expect(screen.getByText("Most Degraded (last 5 GP)")).toBeTruthy();
+    expect(screen.getByText("Most Improved (since the last game)")).toBeTruthy();
+    expect(screen.getByText("Most Degraded (since the last game)")).toBeTruthy();
     expect(screen.getAllByText("CAR").length).toBeGreaterThan(0);
     expect(screen.getAllByText("ANA").length).toBeGreaterThan(0);
-    expect(screen.getByText("▲4.5%")).toBeTruthy();
-    expect(screen.getByText("▼3.2%")).toBeTruthy();
+    expect(screen.getByText("▲4 spots")).toBeTruthy();
+    expect(screen.getByText("▼3 spots")).toBeTruthy();
     expect(screen.getByText("Rolling percentile by games played")).toBeTruthy();
     expect(screen.getByText("Source updated 2026-04-08")).toBeTruthy();
 

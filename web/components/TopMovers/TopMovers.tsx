@@ -10,10 +10,21 @@ type Mover = {
   current?: number;
 };
 
-// Bar = change out of 100% on a grey track. Past 100% the fill loops back from the
+// The most places a team can move in a ranking of 32.
+const MAX_RANK_MOVE = 31;
+
+// Bar = change out of 100% on a grey track (rank moves: out of 31 spots). Past 100% the fill loops back from the
 // start in a brighter shade of the same colour (TJ, 2026-11-06).
-function DeltaBar({ delta, tone }: { delta: number; tone: "positive" | "negative" }) {
-  const size = Math.abs(delta);
+function DeltaBar({
+  delta,
+  tone,
+  rankMoves
+}: {
+  delta: number;
+  tone: "positive" | "negative";
+  rankMoves: boolean;
+}) {
+  const size = rankMoves ? (Math.abs(delta) / MAX_RANK_MOVE) * 100 : Math.abs(delta);
   const base = Math.min(size, 100);
   const lap = Math.min(Math.max(size - 100, 0), 100);
   return (
@@ -29,17 +40,26 @@ function DeltaBar({ delta, tone }: { delta: number; tone: "positive" | "negative
   );
 }
 
+const formatDelta = (delta: number, rankMoves: boolean) => {
+  const size = Math.abs(delta);
+  return rankMoves ? `${size} ${size === 1 ? "spot" : "spots"}` : `${size.toFixed(1)}%`;
+};
+
 export default function TopMovers({
   improved,
-  degraded
+  degraded,
+  rankMoves = false
 }: {
   improved: Mover[];
   degraded: Mover[];
+  /** The deltas are spots moved in the ranking since the last game, not percentages over five games. */
+  rankMoves?: boolean;
 }) {
+  const period = rankMoves ? "since the last game" : "last 5 GP";
   return (
     <section className={styles.panel} aria-label="Top movers">
       <div>
-        <div className={styles.columnHeader}>Most Improved (last 5 GP)</div>
+        <div className={styles.columnHeader}>Most Improved ({period})</div>
         {improved.length === 0 ? (
           <div className={styles.empty}>Not enough data</div>
         ) : (
@@ -64,9 +84,9 @@ export default function TopMovers({
                 />
                 <div className={styles.name}>{m.name}</div>
                 <div className={styles.deltaGroup}>
-                  <DeltaBar delta={m.delta} tone="positive" />
+                  <DeltaBar delta={m.delta} tone="positive" rankMoves={rankMoves} />
                   <div className={`${styles.delta} ${styles.positive}`}>
-                    ▲{Math.abs(m.delta).toFixed(1)}%
+                    ▲{formatDelta(m.delta, rankMoves)}
                   </div>
                 </div>
               </li>
@@ -76,7 +96,7 @@ export default function TopMovers({
       </div>
 
       <div>
-        <div className={styles.columnHeader}>Most Degraded (last 5 GP)</div>
+        <div className={styles.columnHeader}>Most Degraded ({period})</div>
         {degraded.length === 0 ? (
           <div className={styles.empty}>Not enough data</div>
         ) : (
@@ -101,9 +121,9 @@ export default function TopMovers({
                 />
                 <div className={styles.name}>{m.name}</div>
                 <div className={styles.deltaGroup}>
-                  <DeltaBar delta={m.delta} tone="negative" />
+                  <DeltaBar delta={m.delta} tone="negative" rankMoves={rankMoves} />
                   <div className={`${styles.delta} ${styles.negative}`}>
-                    ▼{Math.abs(m.delta).toFixed(1)}%
+                    ▼{formatDelta(m.delta, rankMoves)}
                   </div>
                 </div>
               </li>
