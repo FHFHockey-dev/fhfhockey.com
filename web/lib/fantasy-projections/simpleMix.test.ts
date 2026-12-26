@@ -118,6 +118,15 @@ describe("the simple mix", () => {
     expect(build([row(1, "20262027")], "2026-12-30T00:00:00Z").stale).toBe(true);
   });
 
+  it("says so when many skaters kept older totals, not for a single one", () => {
+    const rows = (older: number) => Array.from({ length: 20 }, (_, index) =>
+      row(index + 1, "20262027", index < older ? { updated_at: "2026-12-25T07:40:00Z" } : {}));
+    expect(build(rows(0)).partlyRefreshed).toBe(false);
+    expect(build(rows(1)).partlyRefreshed).toBe(false);
+    expect(build(rows(12)).partlyRefreshed).toBe(true);
+    expect(build(rows(12)).stale).toBe(false);
+  });
+
   it("gives nothing when there is no skater or no refresh time", () => {
     expect(build([])).toBeNull();
     expect(build([row(1, "20262027", { updated_at: null })])).toBeNull();
@@ -176,11 +185,11 @@ describe("who may read the simple mix", () => {
       for (const entry of readdirSync(join(root, folder), { withFileTypes: true })) {
         const path = `${folder}/${entry.name}`;
         if (entry.isDirectory()) walk(path);
-        else if (/\.[jt]sx?$/.test(entry.name) && !/\.test\./.test(entry.name) &&
-          /fantasy-projections\/simple|\.\/simpleMix"/.test(readFileSync(join(root, path), "utf8"))) users.push(path);
+        else if (/\.[cm]?[jt]sx?$/.test(entry.name) && !/\.test\./.test(entry.name) &&
+          /fantasy-projections\/simple|\.\/simpleMix/.test(readFileSync(join(root, path), "utf8"))) users.push(path);
       }
     };
-    ["lib", "pages", "components", "hooks", "utils", "contexts"].forEach(walk);
+    ["lib", "pages", "components", "hooks", "utils", "contexts", "scripts"].forEach(walk);
     expect(users.sort()).toEqual([
       "lib/fantasy-projections/simpleMixQueries.ts",
       "pages/api/v1/fantasy-projections/simple.ts",

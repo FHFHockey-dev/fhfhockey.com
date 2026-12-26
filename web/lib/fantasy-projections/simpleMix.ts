@@ -32,6 +32,9 @@ const HOUR = 60 * 60 * 1000;
 /** A game counts as played when it started this long before the totals were refreshed. */
 const GAME_LENGTH = 3 * HOUR;
 const STALE_AFTER = 72 * HOUR;
+/** The nightly write goes in groups; one failed group leaves many rows clearly older than the rest. */
+const REFRESH_SPREAD = 12 * HOUR;
+const MANY_OLDER_ROWS = 0.1;
 const SKATER_POSITIONS = ["C", "L", "R", "D"];
 
 export type SimpleMixTotalsRow = {
@@ -77,6 +80,8 @@ export type SimpleMixPayload = {
   gamesThrough: string | null;
   refreshedAt: string;
   stale: boolean;
+  /** Many skaters kept older totals than the rest. */
+  partlyRefreshed: boolean;
   /** Skaters with a game this season but no clear current team. */
   withoutTeam: number;
   players: SimpleMixPlayer[];
@@ -148,6 +153,10 @@ export function buildSimpleMix(args: {
   );
   const refreshed = Math.max(...current.map((row) => Date.parse(row.updated_at ?? "")).filter(Number.isFinite));
   if (!current.length || !Number.isFinite(refreshed)) return null;
+  const older = current.filter((row) => {
+    const at = Date.parse(row.updated_at ?? "");
+    return !Number.isFinite(at) || refreshed - at > REFRESH_SPREAD;
+  }).length;
   const last = new Map(
     skaters
       .filter((row) => Number(row.season) === SIMPLE_MIX_LAST_SEASON_ID && (known(row.games_played) ?? 0) > 0)
@@ -201,6 +210,7 @@ export function buildSimpleMix(args: {
     gamesThrough,
     refreshedAt: new Date(refreshed).toISOString(),
     stale: args.now.getTime() - refreshed > STALE_AFTER,
+    partlyRefreshed: older > current.length * MANY_OLDER_ROWS,
     withoutTeam,
     players: players.sort((a, b) => a.name.localeCompare(b.name) || a.nhlPlayerId - b.nhlPlayerId),
   };

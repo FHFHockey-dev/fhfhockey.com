@@ -25,6 +25,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (payload.withoutTeam > 0) {
       console.warn(`fantasy-projections/simple: ${payload.withoutTeam} skaters left out without a clear team`);
     }
+    if (payload.partlyRefreshed) {
+      console.warn("fantasy-projections/simple: many skaters have older totals than the last refresh");
+    }
     // The totals change once a night.
     res.setHeader("Cache-Control", "public, s-maxage=3600, stale-while-revalidate=3600");
     return res.json({ success: true, ...payload });

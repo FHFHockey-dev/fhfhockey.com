@@ -1,6 +1,14 @@
 import type { FantasyProjectionView } from "./contracts";
 
-/** What /fantasy-projections shows. To bring a part back, set it to true in SIMPLE_MIX_PARTS. */
+/**
+ * What /fantasy-projections shows. To bring a part back, set it to true in SIMPLE_MIX_PARTS.
+ * The simple mix has no data for these parts, so a part that is switched on there says little or misleads:
+ * - rating, deployment, extraColumnSets: every value reads "—";
+ * - teamsTab: an empty area;
+ * - confidenceFilter, rosterStatusFilter: every skater counts as "Low" and "Unresolved";
+ * - playerTypeFilter, adjustmentsFilter: they find nobody.
+ * The page ignores openingView and firstView "opening" for the simple mix: it has no opening projections.
+ */
 export type FantasyProjectionPageParts = {
   source: "release" | "simple-mix";
   firstView: FantasyProjectionView;

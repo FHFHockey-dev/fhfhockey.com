@@ -633,7 +633,7 @@ describe("Fantasy Projections with the simple mix", () => {
     lastSeason: values(30), thisSeason: values(20), restOfSeason: values(goals), ...extra,
   });
   const mix = {
-    success: true, gamesThrough: "2026-12-25", refreshedAt: "2026-12-26T07:40:00.000Z", stale: false, withoutTeam: 0,
+    success: true, gamesThrough: "2026-12-25", refreshedAt: "2026-12-26T07:40:00.000Z", stale: false, partlyRefreshed: false, withoutTeam: 0,
     players: [skater(1, "First Skater", 12), skater(2, "New Skater", 8, { lastSeason: null, fewGames: true })],
   };
   const serve = (body: unknown = mix, status = 200) => {
@@ -697,6 +697,55 @@ describe("Fantasy Projections with the simple mix", () => {
     fireEvent.click(screen.getByRole("button", { name: "Categories" }));
     expect(screen.queryByText(/Your scoring counts stats/)).toBeNull();
     expect(screen.getByRole("button", { name: "First Skater" }).closest("tr")!.querySelectorAll("td")[2]?.textContent).not.toBe("—");
+  });
+
+  it("says who isn't listed, at the top and when a search finds nobody", async () => {
+    serve();
+    render(<FantasyProjectionsPage />);
+    await screen.findByRole("button", { name: "First Skater" });
+    expect(screen.getByText(/Half last season/).textContent).toContain("Missed games count as zero. Only skaters who have played this season are listed.");
+    fireEvent.change(screen.getByPlaceholderText("Player name"), { target: { value: "Injured Star" } });
+    expect((await screen.findByText(/No players match these filters/)).textContent).toContain("Only skaters who have played this season are listed.");
+  });
+
+  const categories = (categoryWeights: Record<string, number>) => {
+    window.localStorage.setItem(FANTASY_PROJECTION_SCORING_V2_KEY, JSON.stringify({
+      version: 2, leagueType: "categories", skaterPoints: { PENALTY_MINUTES: 1 }, goaliePoints: {}, categoryWeights,
+    }));
+    serve();
+    render(<FantasyProjectionsPage />);
+  };
+  const total = () => screen.getByRole("button", { name: "First Skater" }).closest("tr")!.querySelectorAll("td")[2]?.textContent;
+
+  it.each([
+    ["shooting % and ice time per game, which the score works out", { GOALS: 1, SHOOTING_PERCENTAGE: 1, TIME_ON_ICE_PER_GAME: 1 }],
+    ["empty weights, where the default categories count", {}],
+  ])("shows a category score and no note for %s", async (_name, weights) => {
+    categories(weights as Record<string, number>);
+    await screen.findByRole("button", { name: "First Skater" });
+    await waitFor(() => expect(total()).toMatch(/\d/));
+    expect(screen.queryByText(/Your scoring counts stats/)).toBeNull();
+  });
+
+  it("names only the category it can't work out", async () => {
+    categories({ GOALS: 1, SHOOTING_PERCENTAGE: 1, PENALTY_MINUTES: 1, WINS_GOALIE: 1 });
+    const note = await screen.findByText(/Your scoring counts stats/);
+    expect(note.textContent).toMatch(/don't cover: PIM\./);
+    expect(total()).toBe("—");
+  });
+
+  it("never calls the full season Opening, whatever the switches say", async () => {
+    serve();
+    render(<FantasyProjectionsPage parts={{ ...SIMPLE_MIX_PARTS, openingView: true, firstView: "opening" }} />);
+    await screen.findByRole("button", { name: "First Skater" });
+    expect((screen.getByLabelText("Projection view") as HTMLSelectElement).value).toBe("ros");
+    expect(screen.queryByRole("option", { name: "Opening" })).toBeNull();
+  });
+
+  it("says when only some stats were refreshed", async () => {
+    serve({ ...mix, partlyRefreshed: true });
+    render(<FantasyProjectionsPage />);
+    expect(await screen.findByText("Some of these stats are from an earlier day.")).toBeTruthy();
   });
 
   it("brings a hidden part back with one switch, empty instead of zero", async () => {

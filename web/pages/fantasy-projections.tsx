@@ -29,7 +29,10 @@ import {
   type FantasyProjectionView,
 } from "lib/fantasy-projections/contracts";
 import supabase from "lib/supabase";
-import { calculateCategoryScores } from "lib/scoring/categoryScores";
+import {
+  calculateCategoryScoreDetails,
+  calculateCategoryScores,
+} from "lib/scoring/categoryScores";
 import {
   defaultFantasyProjectionScoringSettings,
   readFantasyProjectionScoringSettings,
@@ -47,7 +50,6 @@ import {
   type SimpleMixPlayer,
   type SimpleMixValues,
 } from "lib/fantasy-projections/simpleMix";
-import { statAppliesToRole } from "lib/projectionsConfig/statsMasterList";
 import {
   PROJECTIONS_NOT_PUBLISHED_MESSAGE,
   PROJECTIONS_UNAVAILABLE_MESSAGE,
@@ -198,6 +200,7 @@ const GOALIE_COLUMNS = [
 type PlayerMode = "all" | "skater" | "goalie";
 /** The projection routes serve skaters. */
 const SHOW_GOALIES: boolean = false;
+const SIMPLE_MIX_WHO = "Only skaters who have played this season are listed.";
 // Unknown projection values are null (or absent), never 0 (W3-5 F6/PR3).
 type FantasyProjectionPlayer = FantasyProjectionNullablePlayer;
 type FantasyProjectionPlayerDetailResponse = {
@@ -828,7 +831,11 @@ function PlayerProjectionTable({
           })}
         </tbody>
       </table>
-      {players.length === 0 ? <p className={styles.empty}>No players match these filters.</p> : null}
+      {players.length === 0 ? (
+        <p className={styles.empty}>
+          No players match these filters.{parts.source === "simple-mix" ? ` ${SIMPLE_MIX_WHO}` : ""}
+        </p>
+      ) : null}
       <span className={styles.srOnly} aria-live="polite">
         Sorted by {sortKey}, {sortDirection}.
       </span>
@@ -984,7 +991,9 @@ export default function FantasyProjectionsPage({
 }) {
   const simple = parts.source === "simple-mix";
   const { user } = useAuth();
-  const [view, setView] = useState<FantasyProjectionView>(parts.firstView);
+  const [view, setView] = useState<FantasyProjectionView>(
+    simple && parts.firstView === "opening" ? "ros" : parts.firstView,
+  );
   const [simpleMix, setSimpleMix] = useState<SimpleMixPayload | null>(null);
   const simpleMixRef = useRef<SimpleMixPayload | null>(null);
   const [productView, setProductView] = useState<ProductView>("players");
@@ -1303,15 +1312,22 @@ export default function FantasyProjectionsPage({
   // Stats the league scores that the simple mix has no number for; they leave the total unknown.
   const missingScoredStats = useMemo(() => {
     if (!simple) return [];
-    const weights = scoringSettings.leagueType === "categories"
-      ? scoringSettings.categoryWeights
-      : scoringSettings.skaterPoints;
-    return Object.keys(weights)
-      .filter((target) => numberValue(weights[target]) !== 0 &&
-        statAppliesToRole(target, "skater") && !SIMPLE_MIX_COVERED_STATS.includes(target))
-      .map((target) => columnLabel(target))
-      .sort();
-  }, [scoringSettings, simple]);
+    let missing: string[];
+    if (scoringSettings.leagueType === "categories") {
+      // The score itself knows which rates it can work out, such as shooting %.
+      const details = [...calculateCategoryScoreDetails(
+        players.map((player) => ({ id: player.id, role: "skater" as const, values: player.publishedValues })),
+        scoringSettings.categoryWeights,
+      ).players.values()];
+      missing = (details[0]?.missing ?? []).filter((target) =>
+        details.every((detail) => detail.missing.includes(target)));
+    } else {
+      const weights = scoringSettings.skaterPoints;
+      missing = Object.keys(weights).filter((target) => numberValue(weights[target]) !== 0 &&
+        !SIMPLE_MIX_COVERED_STATS.includes(target));
+    }
+    return missing.map((target) => columnLabel(target)).sort();
+  }, [players, scoringSettings, simple]);
   const availableColumns = useMemo(
     () => Array.from(new Set([
       ...(simple ? SIMPLE_MIX_COVERED_STATS : SKATER_SCORING_TARGETS),
@@ -1582,6 +1598,7 @@ export default function FantasyProjectionsPage({
               <p>
                 Half last season, half this season so far, per team game, times the games left.
                 Not included: injuries, line changes, call-ups. No ranges yet.
+                Missed games count as zero. {SIMPLE_MIX_WHO}
               </p>
             ) : <p>Independent game projections, deployment, confidence, and customizable scoring.</p>}
           </div>
@@ -1593,6 +1610,7 @@ export default function FantasyProjectionsPage({
                   : loading ? "Loading projections…"
                   : error === PROJECTIONS_UNAVAILABLE_MESSAGE ? "Not available right now" : "Nothing published yet"}</span>
                 <small>{view === "ros" ? "Rest of season" : "Full season: so far plus the rest"}</small>
+                {simpleMix?.partlyRefreshed ? <small>Some of these stats are from an earlier day.</small> : null}
                 {simpleMix?.stale ? <small>These stats are more than three days old.</small> : null}
               </>
             ) : (
@@ -1636,7 +1654,7 @@ export default function FantasyProjectionsPage({
               setView(next);
               if (next === "ros") setProductView("players");
             }}>
-              {parts.openingView ? <option value="opening">Opening</option> : null}
+              {parts.openingView && !simple ? <option value="opening">Opening</option> : null}
               {simple ? <option value="ros">Rest of season</option> : null}
               <option value="current">{simple ? "Full season" : "Current full season"}</option>
               {simple ? null : <option value="ros">Rest of season</option>}
