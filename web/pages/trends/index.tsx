@@ -21,6 +21,7 @@ import {
 } from "lib/trends/skaterMetricConfig";
 import {
   GOALIE_TREND_CATEGORIES,
+  GOALIE_WINDOW_OPTIONS,
   type GoalieTrendCategoryId
 } from "lib/trends/goalieMetricConfig";
 import { TRENDS_SURFACE_LINKS } from "lib/navigation/siteSurfaceLinks";
@@ -334,6 +335,8 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
   const [skaterPosition, setSkaterPosition] =
     useState<SkaterPositionGroup>("forward");
   const [skaterWindow, setSkaterWindow] = useState<SkaterWindowSize>(3);
+  // Goalie trends stop at 10 games: with 20 chosen for skaters, goalies are read over 10.
+  const goalieWindow: SkaterWindowSize = skaterWindow === 20 ? 10 : skaterWindow;
   const [query, setQuery] = useState("");
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -1571,7 +1574,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
                     </div>
                     <div className={styles.chartMetaStack}>
                       <div className={styles.panelMeta}>
-                        Window {formatSkaterTrendWindowLabel(skaterWindow)}
+                        Window {formatSkaterTrendWindowLabel(goalieWindow)}
                       </div>
                     </div>
                   </div>
@@ -1597,17 +1600,17 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
                         className={styles.windowToggle}
                         aria-label="Goalie window size"
                       >
-                        {(SKATER_WINDOW_OPTIONS as readonly SkaterWindowSize[]).map(
+                        {(GOALIE_WINDOW_OPTIONS as readonly SkaterWindowSize[]).map(
                           (windowSize) => (
                             <button
                               key={windowSize}
                               type="button"
                               className={`${styles.windowButton} ${
-                                skaterWindow === windowSize
+                                goalieWindow === windowSize
                                   ? styles.windowActive
                                   : ""
                               }`}
-                              aria-pressed={skaterWindow === windowSize}
+                              aria-pressed={goalieWindow === windowSize}
                               onClick={() => setSkaterWindow(windowSize)}
                             >
                               {windowSize} GP

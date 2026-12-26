@@ -408,4 +408,29 @@ describe("Trends dashboard", () => {
     );
     expect(screen.getAllByText(/downgraded/i).length).toBeGreaterThan(0);
   });
+
+  it("offers goalies only the windows they are read over, and keeps the skaters' 20 games", () => {
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    const pressed = (group: string) =>
+      within(screen.getByLabelText(group))
+        .getAllByRole("button")
+        .filter((button) => button.getAttribute("aria-pressed") === "true")
+        .map((button) => button.textContent);
+    const goalieView = () => screen.getByLabelText("Goalie categories").parentElement!;
+
+    fireEvent.click(screen.getByRole("tab", { name: "Skaters" }));
+    fireEvent.click(within(screen.getByLabelText("Skater window size")).getByRole("button", { name: "20 GP" }));
+    expect(pressed("Skater window size")).toEqual(["20 GP"]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Goalies" }));
+    expect(
+      within(screen.getByLabelText("Goalie window size")).getAllByRole("button").map((button) => button.textContent)
+    ).toEqual(["1 GP", "3 GP", "5 GP", "10 GP"]);
+    expect(pressed("Goalie window size")).toEqual(["10 GP"]);
+    expect(within(goalieView()).getByText("Window 10 GP")).toBeTruthy();
+    expect(within(goalieView()).queryByText(/20 GP/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Skaters" }));
+    expect(pressed("Skater window size")).toEqual(["20 GP"]);
+  });
 });
