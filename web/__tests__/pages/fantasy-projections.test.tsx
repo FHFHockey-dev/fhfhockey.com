@@ -23,6 +23,7 @@ vi.mock("contexts/AuthProviderContext", () => ({
   useAuth: () => ({ user: null, isLoading: false, signOut: vi.fn() }),
 }));
 
+import { RELEASE_PARTS, SIMPLE_MIX_PARTS } from "lib/fantasy-projections/pageParts";
 import FantasyProjectionsPage from "../../pages/fantasy-projections";
 
 const release: FantasyProjectionRelease = {
@@ -160,7 +161,7 @@ describe("Fantasy Projections scoring modes", () => {
       }),
     );
 
-    render(<FantasyProjectionsPage />);
+    render(<FantasyProjectionsPage parts={RELEASE_PARTS} />);
 
     const row = await screen.findByRole("row", { name: /ESPN Skater/ });
     await waitFor(() => {
@@ -200,7 +201,7 @@ describe("Fantasy Projections scoring modes", () => {
       }),
     );
 
-    render(<FantasyProjectionsPage />);
+    render(<FantasyProjectionsPage parts={RELEASE_PARTS} />);
 
     await screen.findByText("Skater One");
     await waitFor(() => {
@@ -256,7 +257,7 @@ describe("Fantasy Projections scoring modes", () => {
       }),
     );
 
-    render(<FantasyProjectionsPage />);
+    render(<FantasyProjectionsPage parts={RELEASE_PARTS} />);
     await screen.findByText("Advanced Skater");
     fireEvent.change(screen.getByLabelText("Columns"), {
       target: { value: "advanced" },
@@ -344,7 +345,7 @@ describe("Fantasy Projections scoring modes", () => {
       }),
     );
 
-    render(<FantasyProjectionsPage />);
+    render(<FantasyProjectionsPage parts={RELEASE_PARTS} />);
     fireEvent.click(await screen.findByRole("button", { name: "Detail Skater" }));
 
     const detailDialog = await screen.findByRole("dialog", { name: "Player projection details" });
@@ -408,7 +409,7 @@ describe("Fantasy Projections scoring modes", () => {
       }),
     );
 
-    render(<FantasyProjectionsPage />);
+    render(<FantasyProjectionsPage parts={RELEASE_PARTS} />);
     await screen.findByText("0 players");
     fireEvent.click(screen.getByRole("button", { name: "Team Ratings & Ice Time" }));
 
@@ -473,7 +474,7 @@ describe("Fantasy Projections scoring modes", () => {
     const total = (name: string) =>
       screen.getByRole("row", { name: new RegExp(name) }).querySelectorAll("td")[2]?.textContent;
 
-    render(<FantasyProjectionsPage />);
+    render(<FantasyProjectionsPage parts={RELEASE_PARTS} />);
     await screen.findByText("Unknown Takeaways");
     await waitFor(() => expect(total("High Total")).toBe("6.0"));
     expect(total("Unknown Takeaways")).toBe("—");
@@ -516,7 +517,7 @@ describe("Fantasy Projections scoring modes", () => {
       }),
     );
 
-    render(<FantasyProjectionsPage />);
+    render(<FantasyProjectionsPage parts={RELEASE_PARTS} />);
     const row = (await screen.findByRole("button", { name: "New Arrival" })).closest("tr")!;
     expect(row.textContent).toContain("Population prior");
     expect(row.textContent).toContain("Role unknown");
@@ -568,7 +569,7 @@ describe("Fantasy Projections scoring modes", () => {
       }),
     );
 
-    render(<FantasyProjectionsPage />);
+    render(<FantasyProjectionsPage parts={RELEASE_PARTS} />);
     await screen.findByText("4 players");
     fireEvent.click(screen.getByRole("button", { name: "Team Ratings & Ice Time" }));
     expect(await screen.findByText("Projected ice-time order")).toBeTruthy();
@@ -591,7 +592,7 @@ describe("Fantasy Projections with nothing to show", () => {
 
   it("says plainly when no release is published for the view", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => response({ success: true, releases: [] })));
-    render(<FantasyProjectionsPage />);
+    render(<FantasyProjectionsPage parts={RELEASE_PARTS} />);
     expect(await screen.findByText("No projections are published for this view yet.")).toBeTruthy();
     expect(screen.getByText("Nothing published yet")).toBeTruthy();
   });
@@ -601,7 +602,7 @@ describe("Fantasy Projections with nothing to show", () => {
     ["a reply that isn't JSON", { ok: false, json: async () => JSON.parse("<html>") }],
   ])("never shows %s", async (_name, reply) => {
     vi.stubGlobal("fetch", vi.fn(async () => reply as unknown as Response));
-    render(<FantasyProjectionsPage />);
+    render(<FantasyProjectionsPage parts={RELEASE_PARTS} />);
     expect(await screen.findByText("Projections can't be loaded right now. Please try again later.")).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/42703|does not exist|JSON|Unexpected token/);
   });
@@ -615,9 +616,106 @@ describe("Fantasy Projections with nothing to show", () => {
       }
       return { ok: false, json: async () => ({ success: false, message: "boom" }) } as Response;
     }));
-    render(<FantasyProjectionsPage />);
+    render(<FantasyProjectionsPage parts={RELEASE_PARTS} />);
     expect(await screen.findByText("Projections can't be loaded right now. Please try again later.")).toBeTruthy();
     expect(screen.queryByText("Half Loaded")).toBeNull();
     expect(screen.getByText("Nothing published yet")).toBeTruthy();
+  });
+});
+
+describe("Fantasy Projections with the simple mix", () => {
+  const values = (goals: number, assists: number | null = 10) => ({
+    GAMES_PLAYED: 40, TOTAL_TOI: 40000, GOALS: goals, ASSISTS: assists,
+    SHOTS_ON_GOAL: 100, HITS: 50, BLOCKED_SHOTS: 20, PP_POINTS: 5,
+  });
+  const skater = (nhlPlayerId: number, name: string, goals: number, extra = {}) => ({
+    nhlPlayerId, name, position: "C", team: "TST", teamGamesPlayed: 40, teamGamesLeft: 44, fewGames: false,
+    lastSeason: values(30), thisSeason: values(20), restOfSeason: values(goals), ...extra,
+  });
+  const mix = {
+    success: true, gamesThrough: "2026-12-25", refreshedAt: "2026-12-26T07:40:00.000Z", stale: false, withoutTeam: 0,
+    players: [skater(1, "First Skater", 12), skater(2, "New Skater", 8, { lastSeason: null, fewGames: true })],
+  };
+  const serve = (body: unknown = mix, status = 200) => {
+    const fetchMock = vi.fn(async () => ({ ok: status === 200, status, json: async () => body }) as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+  afterEach(() => { cleanup(); window.localStorage.clear(); window.sessionStorage.clear(); vi.unstubAllGlobals(); });
+
+  it("opens on the rest of the season, asks its own route once, and hides what the mix has no data for", async () => {
+    const fetchMock = serve();
+    render(<FantasyProjectionsPage />);
+    const row = (await screen.findByRole("button", { name: "First Skater" })).closest("tr")!;
+    expect((screen.getByLabelText("Projection view") as HTMLSelectElement).value).toBe("ros");
+    expect(row.textContent).toContain("12.0");
+    expect(screen.getByText(/Half last season, half this season so far/).textContent).toContain("injuries, line changes, call-ups");
+    expect(screen.getByText("Games through Dec 25, 2026")).toBeTruthy();
+    for (const label of ["Roster status", "Player type", "Confidence", "Adjustments"]) expect(screen.queryByLabelText(label)).toBeNull();
+    for (const name of ["Rating", "Deployment", "Team Ratings & Ice Time"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    for (const name of ["Opening", "Advanced", "Fantasy"]) expect(screen.queryByRole("option", { name })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/confidence|Role pending|goalie/i);
+
+    fireEvent.change(screen.getByLabelText("Projection view"), { target: { value: "current" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "First Skater" }).closest("tr")!.textContent).toContain("32.0"));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/fantasy-projections/simple");
+  });
+
+  it("shows where a number comes from, without another request", async () => {
+    const fetchMock = serve();
+    render(<FantasyProjectionsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "New Skater" }));
+    const dialog = await screen.findByRole("dialog", { name: "Player projection details" });
+    expect(dialog.textContent).toContain("only this season counts");
+    expect(dialog.textContent).toContain("TST has 44 games left");
+    expect(dialog.textContent).toContain("Few games");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("names a scored stat it has no number for and shows the total as unknown", async () => {
+    window.localStorage.setItem(FANTASY_PROJECTION_SCORING_V2_KEY, JSON.stringify({
+      version: 2, leagueType: "points", skaterPoints: { GOALS: 2, PENALTY_MINUTES: 0.5 }, goaliePoints: {}, categoryWeights: {},
+    }));
+    serve();
+    render(<FantasyProjectionsPage />);
+    const note = await screen.findByText(/Your scoring counts stats/);
+    expect(note.textContent).toContain("PIM");
+    expect(screen.getByRole("button", { name: "First Skater" }).closest("tr")!.querySelectorAll("td")[2]?.textContent).toBe("—");
+  });
+
+  it("covers the default points and category scoring", async () => {
+    serve();
+    render(<FantasyProjectionsPage />);
+    const row = (await screen.findByRole("button", { name: "First Skater" })).closest("tr")!;
+    // 12×3 + 10×2 + 5×1 + 100×0.2 + 50×0.2 + 20×0.25
+    await waitFor(() => expect(row.querySelectorAll("td")[2]?.textContent).toBe("96.0"));
+    fireEvent.click(screen.getByText("Customize fantasy scoring"));
+    fireEvent.click(screen.getByRole("button", { name: "Categories" }));
+    expect(screen.queryByText(/Your scoring counts stats/)).toBeNull();
+    expect(screen.getByRole("button", { name: "First Skater" }).closest("tr")!.querySelectorAll("td")[2]?.textContent).not.toBe("—");
+  });
+
+  it("brings a hidden part back with one switch, empty instead of zero", async () => {
+    serve();
+    render(<FantasyProjectionsPage parts={{ ...SIMPLE_MIX_PARTS, rating: true, deployment: true }} />);
+    const row = (await screen.findByRole("button", { name: "First Skater" })).closest("tr")!;
+    expect(screen.getByRole("button", { name: "Rating" })).toBeTruthy();
+    expect([3, 4].map((index) => row.querySelectorAll("td")[index]?.textContent)).toEqual(["—", "—"]);
+  });
+
+  it("says when the stats are old, and stays plain when there is nothing or the read fails", async () => {
+    serve({ ...mix, stale: true });
+    render(<FantasyProjectionsPage />);
+    expect(await screen.findByText(/more than three days old/)).toBeTruthy();
+    cleanup();
+    serve({ success: false, message: "x" }, 404);
+    render(<FantasyProjectionsPage />);
+    expect(await screen.findByText("No projections are published for this view yet.")).toBeTruthy();
+    cleanup();
+    serve({ success: false, message: "column 42703" }, 500);
+    render(<FantasyProjectionsPage />);
+    expect(await screen.findByText("Projections can't be loaded right now. Please try again later.")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("42703");
   });
 });

@@ -37,6 +37,18 @@ import {
   type FantasyProjectionScoringSettingsV2,
 } from "lib/fantasy-projections/scoringSettings";
 import {
+  SIMPLE_MIX_PARTS,
+  type FantasyProjectionPageParts,
+} from "lib/fantasy-projections/pageParts";
+import {
+  SIMPLE_MIX_COVERED_STATS,
+  simpleMixPagePlayer,
+  type SimpleMixPayload,
+  type SimpleMixPlayer,
+  type SimpleMixValues,
+} from "lib/fantasy-projections/simpleMix";
+import { statAppliesToRole } from "lib/projectionsConfig/statsMasterList";
+import {
   PROJECTIONS_NOT_PUBLISHED_MESSAGE,
   PROJECTIONS_UNAVAILABLE_MESSAGE,
 } from "lib/fantasy-projections/publicMessages";
@@ -241,6 +253,13 @@ function ratingValue(
         : "offense");
   const value = player.ratings[preferred];
   return typeof value === "number" ? value : numberValue(value?.value);
+}
+
+/** "2026-12-25" as a local-looking date, without a time zone shift. */
+function formatDay(day: string): string {
+  return new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, {
+    month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
+  });
 }
 
 function formatValue(target: string, value: number): string {
@@ -647,6 +666,7 @@ function playerBadges(player: FantasyProjectionPlayer): string[] {
   if (player.poolStatus === "active_prospect") badges.push("Prospect");
   if (isPopulationPrior(player)) badges.push("Population prior");
   else if (player.fallbackFlags.includes("prior_based_projection")) badges.push("Prior-based");
+  if (player.fallbackFlags.includes("few_games")) badges.push("Few games");
   if (player.adjusted) badges.push("Adjusted");
   if (player.fallbackFlags.some((flag) => flag.includes("roster_changed"))) badges.push("Roster changed");
   if (
@@ -695,6 +715,7 @@ function columnLabel(target: string): string {
 }
 
 function PlayerProjectionTable({
+  parts,
   players,
   columns,
   scoringSettings,
@@ -704,6 +725,7 @@ function PlayerProjectionTable({
   onSort,
   onSelect,
 }: {
+  parts: FantasyProjectionPageParts;
   players: FantasyProjectionPlayer[];
   columns: string[];
   scoringSettings: FantasyProjectionScoringSettingsV2;
@@ -731,8 +753,8 @@ function PlayerProjectionTable({
                   : "Fantasy total"}
               </button>
             </th>
-            <th><button type="button" onClick={() => onSort("rating")}>Rating</button></th>
-            <th><button type="button" onClick={() => onSort("deployment")}>Deployment</button></th>
+            {parts.rating ? <th><button type="button" onClick={() => onSort("rating")}>Rating</button></th> : null}
+            {parts.deployment ? <th><button type="button" onClick={() => onSort("deployment")}>Deployment</button></th> : null}
             {shownColumns.map((target) => (
               <th key={target}>
                 <button type="button" onClick={() => onSort(target)}>
@@ -774,14 +796,26 @@ function PlayerProjectionTable({
                     ? "—"
                     : total.toFixed(scoringSettings.leagueType === "categories" ? 2 : 1)}
                 </td>
-                <td>
-                  <strong>{rating.toFixed(0)}</strong>
-                  <small>{confidenceLabel(player.rosterConfidence)} confidence</small>
-                </td>
-                <td>
-                  <span>{roleLabel(player)}</span>
-                  <small>{confidenceLabel(numberValue(player.deployment.confidence))}</small>
-                </td>
+                {parts.rating ? (
+                  <td>
+                    {Object.keys(player.ratings).length === 0 ? "—" : (
+                      <>
+                        <strong>{rating.toFixed(0)}</strong>
+                        <small>{confidenceLabel(player.rosterConfidence)} confidence</small>
+                      </>
+                    )}
+                  </td>
+                ) : null}
+                {parts.deployment ? (
+                  <td>
+                    {Object.keys(player.deployment).length === 0 ? "—" : (
+                      <>
+                        <span>{roleLabel(player)}</span>
+                        <small>{confidenceLabel(numberValue(player.deployment.confidence))}</small>
+                      </>
+                    )}
+                  </td>
+                ) : null}
                 {shownColumns.map((target) => (
                   <td key={target}>
                     {player.publishedValues[allModeTarget(player, target)] == null ? "—" : (
@@ -906,9 +940,53 @@ function TeamProjectionTable({
   );
 }
 
-export default function FantasyProjectionsPage() {
+/** Where a skater's simple projection comes from: both seasons, and the rest of this one. */
+function SimpleMixDetail({ player }: { player: SimpleMixPlayer }) {
+  const columns: Array<[string, SimpleMixValues | null]> = [
+    ["Last season", player.lastSeason],
+    ["This season so far", player.thisSeason],
+    ["Rest of season", player.restOfSeason],
+  ];
+  return (
+    <>
+      <p className={styles.eyebrow}>{player.team} · {player.position}</p>
+      <h2>{player.name}</h2>
+      <p>
+        {player.lastSeason
+          ? "Half last season, half this season so far, per team game."
+          : "No NHL games last season, so only this season counts."}{" "}
+        {player.team} has {player.teamGamesLeft} games left.
+      </p>
+      {player.fewGames ? <p>Few games: fewer than 20 NHL games in the two seasons together.</p> : null}
+      {columns.map(([title, values]) => (
+        <section key={title}>
+          <h3>{title}</h3>
+          {values ? (
+            <dl className={styles.detailStats}>
+              {Object.entries(values).map(([target, value]) => (
+                <div key={target}>
+                  <dt>{columnLabel(target)}</dt>
+                  <dd>{value === null ? "Unknown" : formatValue(target, value)}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : <p>No NHL games.</p>}
+        </section>
+      ))}
+    </>
+  );
+}
+
+export default function FantasyProjectionsPage({
+  parts = SIMPLE_MIX_PARTS,
+}: {
+  parts?: FantasyProjectionPageParts;
+}) {
+  const simple = parts.source === "simple-mix";
   const { user } = useAuth();
-  const [view, setView] = useState<FantasyProjectionView>("current");
+  const [view, setView] = useState<FantasyProjectionView>(parts.firstView);
+  const [simpleMix, setSimpleMix] = useState<SimpleMixPayload | null>(null);
+  const simpleMixRef = useRef<SimpleMixPayload | null>(null);
   const [productView, setProductView] = useState<ProductView>("players");
   const [mode, setMode] = useState<PlayerMode>(SHOW_GOALIES ? "all" : "skater");
   const [players, setPlayers] = useState<FantasyProjectionPlayer[]>([]);
@@ -1014,6 +1092,26 @@ export default function FantasyProjectionsPage() {
     setLoading(true);
     void (async () => {
       try {
+        if (simple) {
+          let payload = simpleMixRef.current;
+          if (!payload) {
+            const response = await fetch("/api/v1/fantasy-projections/simple");
+            const body = await response.json();
+            if (response.status === 404) {
+              if (!cancelled) setError(PROJECTIONS_NOT_PUBLISHED_MESSAGE);
+              return;
+            }
+            if (!response.ok || !body.success) throw new Error(body.message ?? "Unable to load projections.");
+            payload = body as SimpleMixPayload;
+          }
+          if (cancelled) return;
+          simpleMixRef.current = payload;
+          setSimpleMix(payload);
+          setPlayers(payload.players.map((player) =>
+            simpleMixPagePlayer(player, view === "ros" ? "ros" : "current")));
+          setError(null);
+          return;
+        }
         const releasesResponse = await fetch(
           `/api/v1/fantasy-projections/releases?seasonId=${FANTASY_PROJECTION_SEASON_ID}`,
           { cache: "no-store" },
@@ -1085,9 +1183,10 @@ export default function FantasyProjectionsPage() {
     return () => {
       cancelled = true;
     };
-  }, [view]);
+  }, [simple, view]);
 
   useEffect(() => {
+    if (simple) return;
     if (selectedPlayerId == null) {
       setPlayerDetail(null);
       setDetailError(null);
@@ -1118,7 +1217,7 @@ export default function FantasyProjectionsPage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedPlayerId, view, release?.id]);
+  }, [selectedPlayerId, simple, view, release?.id]);
 
   const teamsForFilter = useMemo(
     () => Array.from(new Set(players.map((player) => player.teamAbbreviation).filter(Boolean) as string[])).sort(),
@@ -1201,13 +1300,25 @@ export default function FantasyProjectionsPage() {
     teamFilter,
   ]);
 
+  // Stats the league scores that the simple mix has no number for; they leave the total unknown.
+  const missingScoredStats = useMemo(() => {
+    if (!simple) return [];
+    const weights = scoringSettings.leagueType === "categories"
+      ? scoringSettings.categoryWeights
+      : scoringSettings.skaterPoints;
+    return Object.keys(weights)
+      .filter((target) => numberValue(weights[target]) !== 0 &&
+        statAppliesToRole(target, "skater") && !SIMPLE_MIX_COVERED_STATS.includes(target))
+      .map((target) => columnLabel(target))
+      .sort();
+  }, [scoringSettings, simple]);
   const availableColumns = useMemo(
     () => Array.from(new Set([
-      ...SKATER_SCORING_TARGETS,
+      ...(simple ? SIMPLE_MIX_COVERED_STATS : SKATER_SCORING_TARGETS),
       ...(SHOW_GOALIES ? GOALIE_SCORING_TARGETS : []),
       ...players.flatMap((player) => Object.keys(player.publishedValues)),
     ])).sort((left, right) => columnLabel(left).localeCompare(columnLabel(right))),
-    [players],
+    [players, simple],
   );
   const selectedColumns = useMemo(() => {
     if (columnPreset === "custom") return customColumns;
@@ -1279,15 +1390,14 @@ export default function FantasyProjectionsPage() {
     )).sort();
     const escape = (value: unknown) => `"${String(value ?? "").replaceAll('"', '""')}"`;
     const lines = [
-      ["Player", "Team", "Position", "Roster status", "Role", ...targets]
+      ["Player", "Team", "Position", ...(simple ? [] : ["Roster status", "Role"]), ...targets]
         .map(escape)
         .join(","),
       ...sortedPlayers.map((player) => [
         player.playerName,
         player.teamAbbreviation ?? "FA",
         player.position,
-        player.rosterStatus,
-        roleLabel(player),
+        ...(simple ? [] : [player.rosterStatus, roleLabel(player)]),
         ...targets.map((target) => player.publishedValues[target] ?? ""),
       ].map(escape).join(",")),
     ];
@@ -1446,28 +1556,50 @@ export default function FantasyProjectionsPage() {
     }
   }
 
-  const sortTargets = Array.from(
-    new Set([...SKATER_SCORING_TARGETS, ...(SHOW_GOALIES ? GOALIE_SCORING_TARGETS : [])]),
+  const sortTargets = simple ? SIMPLE_MIX_COVERED_STATS : Array.from(
+    new Set<string>([...SKATER_SCORING_TARGETS, ...(SHOW_GOALIES ? GOALIE_SCORING_TARGETS : [])]),
   );
+  const selectedSimplePlayer = simple
+    ? simpleMix?.players.find((player) => player.nhlPlayerId === selectedPlayerId) ?? null
+    : null;
   return (
     <>
       <Head>
         <title>2026–27 Fantasy Hockey Projections | FHFH</title>
         <meta
           name="description"
-          content="Customizable 2026–27 NHL player and team fantasy projections with confidence intervals and deployment probabilities."
+          content={simple
+            ? "Simple 2026–27 NHL skater projections for the rest of the season, with customizable fantasy scoring."
+            : "Customizable 2026–27 NHL player and team fantasy projections with confidence intervals and deployment probabilities."}
         />
       </Head>
       <main className={styles.page}>
         <header className={styles.hero}>
           <div>
-            <p className={styles.eyebrow}>Full-season skater forecasts</p>
+            <p className={styles.eyebrow}>{simple ? "Simple projections, skaters only" : "Full-season skater forecasts"}</p>
             <h1>2026–27 Fantasy Projections</h1>
-            <p>Independent game projections, deployment, confidence, and customizable scoring.</p>
+            {simple ? (
+              <p>
+                Half last season, half this season so far, per team game, times the games left.
+                Not included: injuries, line changes, call-ups. No ranges yet.
+              </p>
+            ) : <p>Independent game projections, deployment, confidence, and customizable scoring.</p>}
           </div>
           <div className={styles.release}>
-            <span>{releaseLabel}</span>
-            <small>{issuedAt ? `Issued ${new Date(issuedAt).toLocaleString()}` : "Nothing published yet"}</small>
+            {simple ? (
+              <>
+                <span>{simpleMix?.gamesThrough
+                  ? `Games through ${formatDay(simpleMix.gamesThrough)}`
+                  : loading ? "Loading projections…" : "Nothing published yet"}</span>
+                <small>{view === "ros" ? "Rest of season" : "Full season: so far plus the rest"}</small>
+                {simpleMix?.stale ? <small>These stats are more than three days old.</small> : null}
+              </>
+            ) : (
+              <>
+                <span>{releaseLabel}</span>
+                <small>{issuedAt ? `Issued ${new Date(issuedAt).toLocaleString()}` : "Nothing published yet"}</small>
+              </>
+            )}
             {release ? (
               <small>
                 {release.metricSetVersion} · {release.healthStatus}
@@ -1479,19 +1611,21 @@ export default function FantasyProjectionsPage() {
           </div>
         </header>
 
-        <nav className={styles.viewTabs} aria-label="Projection product view">
-          <button type="button" aria-pressed={productView === "players"} onClick={() => setProductView("players")}>
-            Player projections
-          </button>
-          <button
-            type="button"
-            aria-pressed={productView === "teams"}
-            disabled={view === "ros"}
-            onClick={() => setProductView("teams")}
-          >
-            Team Ratings &amp; Ice Time
-          </button>
-        </nav>
+        {parts.teamsTab ? (
+          <nav className={styles.viewTabs} aria-label="Projection product view">
+            <button type="button" aria-pressed={productView === "players"} onClick={() => setProductView("players")}>
+              Player projections
+            </button>
+            <button
+              type="button"
+              aria-pressed={productView === "teams"}
+              disabled={view === "ros"}
+              onClick={() => setProductView("teams")}
+            >
+              Team Ratings &amp; Ice Time
+            </button>
+          </nav>
+        ) : null}
 
         <section className={styles.controls} aria-label="Projection filters">
           <label>
@@ -1501,9 +1635,10 @@ export default function FantasyProjectionsPage() {
               setView(next);
               if (next === "ros") setProductView("players");
             }}>
-              <option value="opening">Opening</option>
-              <option value="current">Current full season</option>
-              <option value="ros">Rest of season</option>
+              {parts.openingView ? <option value="opening">Opening</option> : null}
+              {simple ? <option value="ros">Rest of season</option> : null}
+              <option value="current">{simple ? "Full season" : "Current full season"}</option>
+              {simple ? null : <option value="ros">Rest of season</option>}
             </select>
           </label>
           {productView === "players" ? (
@@ -1532,42 +1667,50 @@ export default function FantasyProjectionsPage() {
                   {positionsForFilter.map((position) => <option key={position}>{position}</option>)}
                 </select>
               </label>
-              <label>
-                Roster status
-                <select value={rosterFilter} onChange={(event) => setRosterFilter(event.target.value)}>
-                  <option value="">All statuses</option>
-                  <option value="active_nhl">Active NHL</option>
-                  <option value="injured_nhl">Injured NHL</option>
-                  <option value="affiliate">Affiliate / AHL</option>
-                  <option value="prospect_reserve">Prospect reserve</option>
-                  <option value="unsigned">Unsigned</option>
-                  <option value="unresolved">Unresolved</option>
-                </select>
-              </label>
-              <label>
-                Player type
-                <select value={rookieFilter} onChange={(event) => setRookieFilter(event.target.value as "" | "rookie" | "prospect")}>
-                  <option value="">Everyone</option>
-                  <option value="rookie">Rookies</option>
-                  <option value="prospect">Prospects</option>
-                </select>
-              </label>
-              <label>
-                Confidence
-                <select value={confidenceFilter} onChange={(event) => setConfidenceFilter(event.target.value)}>
-                  <option value="">All confidence</option>
-                  <option value="high">High</option>
-                  <option value="medium">Medium</option>
-                  <option value="low">Low</option>
-                </select>
-              </label>
-              <label>
-                Adjustments
-                <select value={adjustedFilter} onChange={(event) => setAdjustedFilter(event.target.value)}>
-                  <option value="">All rows</option>
-                  <option value="adjusted">Adjusted only</option>
-                </select>
-              </label>
+              {parts.rosterStatusFilter ? (
+                <label>
+                  Roster status
+                  <select value={rosterFilter} onChange={(event) => setRosterFilter(event.target.value)}>
+                    <option value="">All statuses</option>
+                    <option value="active_nhl">Active NHL</option>
+                    <option value="injured_nhl">Injured NHL</option>
+                    <option value="affiliate">Affiliate / AHL</option>
+                    <option value="prospect_reserve">Prospect reserve</option>
+                    <option value="unsigned">Unsigned</option>
+                    <option value="unresolved">Unresolved</option>
+                  </select>
+                </label>
+              ) : null}
+              {parts.playerTypeFilter ? (
+                <label>
+                  Player type
+                  <select value={rookieFilter} onChange={(event) => setRookieFilter(event.target.value as "" | "rookie" | "prospect")}>
+                    <option value="">Everyone</option>
+                    <option value="rookie">Rookies</option>
+                    <option value="prospect">Prospects</option>
+                  </select>
+                </label>
+              ) : null}
+              {parts.confidenceFilter ? (
+                <label>
+                  Confidence
+                  <select value={confidenceFilter} onChange={(event) => setConfidenceFilter(event.target.value)}>
+                    <option value="">All confidence</option>
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                  </select>
+                </label>
+              ) : null}
+              {parts.adjustmentsFilter ? (
+                <label>
+                  Adjustments
+                  <select value={adjustedFilter} onChange={(event) => setAdjustedFilter(event.target.value)}>
+                    <option value="">All rows</option>
+                    <option value="adjusted">Adjusted only</option>
+                  </select>
+                </label>
+              ) : null}
               <label>
                 Search
                 <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Player name" />
@@ -1583,9 +1726,13 @@ export default function FantasyProjectionsPage() {
                 Columns
                 <select value={columnPreset} onChange={(event) => setColumnPreset(event.target.value as ColumnPreset)}>
                   <option value="standard">Standard</option>
-                  <option value="fantasy">Fantasy</option>
-                  <option value="deployment">Deployment</option>
-                  <option value="advanced">Advanced</option>
+                  {parts.extraColumnSets ? (
+                    <>
+                      <option value="fantasy">Fantasy</option>
+                      <option value="deployment">Deployment</option>
+                      <option value="advanced">Advanced</option>
+                    </>
+                  ) : null}
                   <option value="custom">Custom</option>
                 </select>
               </label>
@@ -1677,7 +1824,14 @@ export default function FantasyProjectionsPage() {
                 Next
               </button>
             </div>
+            {missingScoredStats.length ? (
+              <p className={styles.warning} role="status">
+                Your scoring counts stats these projections don&apos;t cover: {missingScoredStats.join(", ")}.
+                Totals show — until you set them to 0.
+              </p>
+            ) : null}
             <PlayerProjectionTable
+              parts={parts}
               players={pagedPlayers}
               columns={selectedColumns}
               scoringSettings={scoringSettings}
@@ -1700,6 +1854,7 @@ export default function FantasyProjectionsPage() {
               <button type="button" className={styles.drawerClose} onClick={() => setSelectedPlayerId(null)}>
                 Close
               </button>
+              {selectedSimplePlayer ? <SimpleMixDetail player={selectedSimplePlayer} /> : null}
               {detailLoading ? <p>Loading player detail…</p> : null}
               {detailError ? <p className={styles.warning}>{detailError}</p> : null}
               {playerDetail ? (() => {
