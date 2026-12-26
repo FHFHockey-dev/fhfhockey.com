@@ -720,5 +720,7 @@ describe("Fantasy Projections with the simple mix", () => {
     render(<FantasyProjectionsPage />);
     expect(await screen.findByText("Projections can't be loaded right now. Please try again later.")).toBeTruthy();
     expect(document.body.textContent).not.toContain("42703");
+    expect(screen.getByText("Not available right now")).toBeTruthy();
+    expect(screen.queryByText("Nothing published yet")).toBeNull();
   });
 });

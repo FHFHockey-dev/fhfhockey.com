@@ -1590,7 +1590,8 @@ export default function FantasyProjectionsPage({
               <>
                 <span>{simpleMix?.gamesThrough
                   ? `Games through ${formatDay(simpleMix.gamesThrough)}`
-                  : loading ? "Loading projections…" : "Nothing published yet"}</span>
+                  : loading ? "Loading projections…"
+                  : error === PROJECTIONS_UNAVAILABLE_MESSAGE ? "Not available right now" : "Nothing published yet"}</span>
                 <small>{view === "ros" ? "Rest of season" : "Full season: so far plus the rest"}</small>
                 {simpleMix?.stale ? <small>These stats are more than three days old.</small> : null}
               </>
