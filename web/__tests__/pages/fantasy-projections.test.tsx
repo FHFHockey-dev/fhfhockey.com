@@ -670,6 +670,9 @@ describe("Fantasy Projections with the simple mix", () => {
     expect(dialog.textContent).toContain("only this season counts");
     expect(dialog.textContent).toContain("TST has 44 games left");
     expect(dialog.textContent).toContain("Few games");
+    // Past seasons are counts; the projection keeps one decimal.
+    expect(dialog.textContent).toMatch(/This season so farGP40TOI667G20A10/);
+    expect(dialog.textContent).toMatch(/Rest of seasonGP40\.0TOI667G8\.0A10\.0/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

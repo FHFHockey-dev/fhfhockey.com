@@ -942,10 +942,10 @@ function TeamProjectionTable({
 
 /** Where a skater's simple projection comes from: both seasons, and the rest of this one. */
 function SimpleMixDetail({ player }: { player: SimpleMixPlayer }) {
-  const columns: Array<[string, SimpleMixValues | null]> = [
-    ["Last season", player.lastSeason],
-    ["This season so far", player.thisSeason],
-    ["Rest of season", player.restOfSeason],
+  const columns: Array<[string, SimpleMixValues | null, boolean]> = [
+    ["Last season", player.lastSeason, true],
+    ["This season so far", player.thisSeason, true],
+    ["Rest of season", player.restOfSeason, false],
   ];
   return (
     <>
@@ -958,7 +958,7 @@ function SimpleMixDetail({ player }: { player: SimpleMixPlayer }) {
         {player.team} has {player.teamGamesLeft} games left.
       </p>
       {player.fewGames ? <p>Few games: fewer than 20 NHL games in the two seasons together.</p> : null}
-      {columns.map(([title, values]) => (
+      {columns.map(([title, values, counted]) => (
         <section key={title}>
           <h3>{title}</h3>
           {values ? (
@@ -966,7 +966,7 @@ function SimpleMixDetail({ player }: { player: SimpleMixPlayer }) {
               {Object.entries(values).map(([target, value]) => (
                 <div key={target}>
                   <dt>{columnLabel(target)}</dt>
-                  <dd>{value === null ? "Unknown" : formatValue(target, value)}</dd>
+                  <dd>{value === null ? "Unknown" : counted && target !== "TOTAL_TOI" ? value.toFixed(0) : formatValue(target, value)}</dd>
                 </div>
               ))}
             </dl>

@@ -455,7 +455,8 @@
 
 .drawerBackdrop {
   position: fixed;
-  z-index: 100;
+  // Above the site header (1000), which covered the Close button.
+  z-index: 1100;
   inset: 0;
   display: flex;
   justify-content: flex-end;
