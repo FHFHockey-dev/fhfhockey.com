@@ -302,6 +302,4 @@ Operational status:
 - Use `/api/v1/db/cron-report` plus the ranking performance smokes to watch for
   failed recomputes, stale snapshots, and null-only source-dependent metrics.
 
-<!-- WiGO D18 env carrier (2026-12-17): documentation-only change; a W build after the rearm bakes the pilot env. -->
-
 <!-- P6 D19 env carrier (2026-12-18): documentation-only change; a W build after the key create bakes the qualification date. -->
