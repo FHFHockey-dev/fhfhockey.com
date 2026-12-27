@@ -1,13 +1,14 @@
+import { matchupPart, samePlan } from "./newerPlan";
 import { datesBetween } from "./planningDates";
 import type { PlanningContext, PlanningWorkspace } from "./planningTypes";
-import { contextStorageKey, readWorkspace, savedMatchup, workspaceContextKey, writeWorkspace } from "./workspace";
+import { contextStorageKey, planningRangeEnded, readWorkspace, savedMatchup, workspaceContextKey, workspaceStorageKey, workspaceUndo } from "./workspace";
 
 /** A manual league's matchup may run past the week it was saved in, and RSO can't tell. When the week turns, last week's
  * score, opponent and credited goalie starts are kept under their own dates and a marker remembers the turn, so the
  * manager can say "This matchup continues" (TJ #340). Nothing is restored without that answer. */
 type Dates = { startDate: string; endDate: string };
 type Turn = { version: 1; from: Dates; to: Dates; state: "open" | "dismissed" | "continued" };
-type Store = Pick<Storage, "getItem" | "setItem">;
+type Store = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "removeItem">>;
 
 const datesOf = ({ startDate, endDate }: PlanningContext): Dates => ({ startDate, endDate });
 const sameDates = (left: Dates, right: Dates) => left.startDate === right.startDate && left.endDate === right.endDate;
@@ -17,8 +18,6 @@ const nextDay = (date: string) => new Date(Date.parse(`${date}T12:00:00Z`) + 86_
 const turnKey = (context: PlanningContext, principalId: string | null) => `fhfh:rso:matchup-turn:v1:${encodeURIComponent(principalId ?? "")}:${encodeURIComponent(workspaceContextKey({ ...context, startDate: "", endDate: "" }))}`;
 const credited = (workspace: PlanningWorkspace) => workspace.rules.goalieMinimum.credited;
 export const holdsMatchup = (workspace: PlanningWorkspace) => Object.keys(workspace.realized ?? {}).length > 0 || Boolean(workspace.opponent) || credited(workspace) !== null;
-/** The matchup values a week turn must keep: score, opponent, credited goalie starts and lineup locks. */
-export const matchupPart = (workspace: PlanningWorkspace) => JSON.stringify([workspace.realized ?? {}, workspace.opponent ?? null, credited(workspace), workspace.lockedAssignments ?? []]);
 
 function readTurn(storage: Store, context: PlanningContext, principalId: string | null): Turn | null {
   try {
@@ -35,26 +34,70 @@ function writeTurn(storage: Store, context: PlanningContext, principalId: string
 const wholePlan = (workspace: PlanningWorkspace | null) => workspace && JSON.stringify(workspace, (_key, item) => item && typeof item === "object" && !Array.isArray(item)
   ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item);
 
-/** Before a week's matchup values are cleared: proves its copy can be read back from its own dates, and remembers the turn.
- * False means nothing may be cleared. A copy more than one week old, or of a matchup known to have ended, is only kept.
- * One that has ended is kept whole, with its moves and add periods. `bothStored`: the page has just found this plan and a
- * different copy for its dates in storage, so neither is written over. */
-export function keepMatchupBeforeTurn(storage: Store, before: PlanningWorkspace, after: PlanningWorkspace, principalId: string | null, history: readonly PlanningWorkspace[] = [], bothStored = false): boolean {
-  if (before.context.provider !== "manual") return true;
-  const matchup = savedMatchup(before);
-  // A known matchup that still runs opens on dates that hold all of it.
-  if (matchup && matchup.startDate < after.context.startDate && !bothStored) {
-    const mine = wholePlan(readWorkspace({ getItem: () => JSON.stringify(before) }, before.context, principalId));
-    // Its own dates must hold it: reading falls back to the last plan opened, which the next save replaces.
-    const own = () => { try { return storage.getItem(contextStorageKey(before.context, principalId)) !== null; } catch { return false; } };
-    const same = () => mine !== null && own() && wholePlan(readWorkspace(storage, before.context, principalId)) === mine;
-    return same() || writeWorkspace(storage, before, history, principalId) === null && same();
-  }
-  if (!holdsMatchup(before) || holdsMatchup(after)) return true;
-  const kept = () => { const copy = readWorkspace(storage, before.context, principalId); return copy !== null && matchupPart(copy) === matchupPart(before); };
-  if (!kept() && (writeWorkspace(storage, before, history, principalId) !== null || !kept())) return false;
-  if (matchup || nextDay(before.context.endDate) !== after.context.startDate) return true;
-  return writeTurn(storage, before.context, principalId, { version: 1, from: datesOf(before.context), to: datesOf(after.context), state: "open" });
+/** A plan with the league inputs saved in another copy of the same week. */
+export const withInputsOf = (plan: PlanningWorkspace, saved: PlanningWorkspace): PlanningWorkspace => ({ ...plan, context: saved.context, rules: saved.rules, roster: saved.roster,
+  manualPlayers: [...saved.manualPlayers, ...plan.manualPlayers.filter(player => !saved.manualPlayers.some(({ id }) => id === player.id))] });
+
+/** Stores every entry and reads each one back, or puts back what was there. An entry that reads differently from what this
+ * attempt wrote, where nothing was before, is left: removing it could remove a copy that can't be seen. */
+function storeTogether(storage: Store, entries: ReadonlyArray<readonly [key: string, value: string]>): boolean {
+  const before: Array<{ key: string; value: string; was: string | null }> = [];
+  try {
+    for (const [key, value] of entries) before.push({ key, value, was: storage.getItem(key) });
+    if (entries.every(([key, value]) => { storage.setItem(key, value); return storage.getItem(key) === value; })) return true;
+  } catch { /* full or blocked */ }
+  // What shrinks goes back first, so every step fits in the room there was.
+  const size = ({ value, was }: typeof before[number]) => (was?.length ?? 0) - value.length;
+  for (const { key, value, was } of before.sort((a, b) => size(a) - size(b))) try {
+    const now = storage.getItem(key);
+    if (now === was) continue;
+    if (was !== null) storage.setItem(key, was); else if (now === value) storage.removeItem?.(key);
+  } catch { /* the other entries still go back */ }
+  return false;
+}
+/** The plan under its own dates. Unlike `readWorkspace` it never falls back to the last plan opened, which the next save replaces. */
+const datedCopy = (storage: Store, context: PlanningContext, principalId: string | null) => {
+  const key = contextStorageKey(context, principalId);
+  return readWorkspace({ getItem: asked => asked === key ? storage.getItem(key) : null }, context, principalId);
+};
+/** What has to be stored of the plan on screen. A finished connected week keeps the inputs saved with it (TJ #497): what the
+ * provider sent later is only shown, so just the manager's own changes are added, and without any its copy stays as it is. */
+function planToKeep(storage: Store, mine: PlanningWorkspace, principalId: string | null, now: Date): PlanningWorkspace {
+  const saved = mine.context.provider !== "manual" && planningRangeEnded(mine.context, now) ? readWorkspace(storage, mine.context, principalId) : null;
+  return !saved ? mine : saved.intent.revision === mine.intent.revision && samePlan(saved, mine) ? saved : withInputsOf(mine, saved);
+}
+
+/** Before a week turn changes anything: the whole plan being left, with what isn't saved yet, can be read back from its own
+ * dates, and the turn is remembered. False means nothing may change; what was stored is then as it was. A copy that is
+ * already equal is not written again, so a finished week is stored over only by changes made to it on this page.
+ * `bothStored`: the page has just found this plan and a different copy for its dates in storage (`storedApart` proves
+ * that), so neither is written over. */
+export function keepMatchupBeforeTurn(storage: Store, before: PlanningWorkspace, after: PlanningWorkspace, principalId: string | null, history: readonly PlanningWorkspace[] = [], bothStored = false, now = new Date()): boolean {
+  if (after === before) return true;
+  try {
+    const entries: Array<[string, string]> = [], { context } = before;
+    let whole: string | null = null;
+    const same = () => wholePlan(datedCopy(storage, context, principalId)) === whole;
+    if (!bothStored) {
+      const plan = planToKeep(storage, before, principalId, now), value = JSON.stringify(plan), dated = contextStorageKey(context, principalId);
+      whole = wholePlan(readWorkspace({ getItem: () => value }, context, principalId));
+      if (whole === null) return false;
+      if (!same()) {
+        entries.push([dated, value]);
+        // The last plan opened may be another week's; only this week's own older copy there is brought up to date.
+        const last = readWorkspace(storage, undefined, principalId);
+        if (!last || workspaceContextKey(last.context) === workspaceContextKey(context)) entries.push([workspaceStorageKey(principalId), value]);
+        entries.push([`${dated}:undo`, workspaceUndo(plan, history)]);
+      }
+    } else {
+      const copy = readWorkspace(storage, context, principalId);
+      if (!copy || matchupPart(copy) !== matchupPart(before)) return false;
+    }
+    // Only a matchup whose length RSO doesn't know, left for the week right after it, can be asked about.
+    if (context.provider === "manual" && holdsMatchup(before) && !holdsMatchup(after) && !savedMatchup(before) && nextDay(context.endDate) === after.context.startDate)
+      entries.push([turnKey(context, principalId), JSON.stringify({ version: 1, from: datesOf(context), to: datesOf(after.context), state: "open" } satisfies Turn)]);
+    return storeTogether(storage, entries) && (bothStored || same());
+  } catch { return false; }
 }
 
 /** Last week's workspace while its matchup may still be continued: the same account, league and team, the week just

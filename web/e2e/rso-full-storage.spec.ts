@@ -1,0 +1,69 @@
+import { expect, test, type Page } from "@playwright/test";
+import { routeCurrentPlanning, setPlanningTime } from "./roster-schedule-optimizer-fixtures";
+import { compactWorkspace } from "./fixtures/rso-continuity";
+import type { PlanningWorkspace } from "../lib/rosterScheduleOptimizer/planningTypes";
+import { contextStorageKey, workspaceStorageKey } from "../lib/rosterScheduleOptimizer/workspace";
+
+/** TJ, Dec 27, 2026: "A failed save must leave the old plan and unsaved edits intact." The browser's own storage limit is
+ * reached here for real; nothing about storage is faked. */
+const { workspace, players, games } = compactWorkspace(6);
+const week = { startDate: "2026-10-05", endDate: "2026-10-11" }, after = { startDate: "2026-10-12", endDate: "2026-10-18" }, later = { startDate: "2026-10-19", endDate: "2026-10-25" };
+const matchupWeeks = [week, after, later].map((dates, index) => ({ gameKey: "nhl", week: index + 1, ...dates }));
+const season = [0, 7, 14].flatMap(days => games.map(game => { const move = (value: string) => new Date(Date.parse(value) + days * 86_400_000).toISOString(); return { ...game, id: `${game.id}-${days}`, date: move(`${game.date}T12:00:00Z`).slice(0, 10), startsAt: game.startsAt && move(game.startsAt) }; }));
+const at = (dates: typeof week): PlanningWorkspace => ({ ...workspace, context: { ...workspace.context, ...dates } }), own = (dates: typeof week) => contextStorageKey(at(dates).context, null);
+const box = (page: Page, index: number) => page.locator(`input[aria-label="Drop ${players[index].name}"]`).first();
+const toggle = (page: Page, index: number) => box(page, index).evaluate((input: HTMLInputElement) => input.click());
+const stored = (page: Page, dates: typeof week) => page.evaluate(key => localStorage.getItem(key), own(dates));
+const plans = (page: Page) => page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([key]) => /workspace:v1|matchup-turn/.test(key)).sort()));
+const warning = (page: Page, dates: string) => page.getByText(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing.`).filter({ visible: true }).first();
+const currentWeek = (page: Page) => page.getByRole("button", { name: "Current week", exact: true }).filter({ visible: true }).first().click();
+const range = (page: Page, text: RegExp) => expect(page.locator("body")).toContainText(text);
+
+async function open(page: Page, dates: typeof week, instant: string) {
+  await page.setViewportSize({ width: 1440, height: 900 }); await setPlanningTime(page, instant);
+  await page.addInitScript(({ key, pointer, value }) => { if (!localStorage.getItem(pointer)) { localStorage.setItem(key, value); localStorage.setItem(pointer, value); } }, { key: own(dates), pointer: workspaceStorageKey(null), value: JSON.stringify(at(dates)) });
+  await routeCurrentPlanning(page, route => { const asked = new URL(route.request().url()).searchParams;
+    return route.fulfill({ json: { success: true, data: { players, games: season.filter(game => game.date >= asked.get("startDate")! && game.date <= asked.get("endDate")!), matchupWeeks, forecasts: [], evidence: {} } } }); });
+  await page.goto("/roster-schedule-optimizer"); await expect(box(page, 0)).toBeAttached();
+  await page.getByRole("button", { name: /^Planner setup/ }).filter({ visible: true }).first().click(); await page.waitForTimeout(500);
+}
+/** Fills localStorage to its last character, and proves that not one more fits. */
+const fill = (page: Page) => page.evaluate(() => {
+  let text = "", size = 1 << 22, refused = "";
+  while (size >= 1) { try { localStorage.setItem("fill", text + "x".repeat(size)); text += "x".repeat(size); } catch (error) { refused = (error as DOMException).name; size >>= 1; } }
+  try { localStorage.setItem("fill", `${text}x`); return "still room"; } catch { return refused; }
+});
+const free = (page: Page) => page.evaluate(() => localStorage.removeItem("fill"));
+/** Three ticks are stored while there is room: taking one or two away again makes the plan longer. */
+async function tickThree(page: Page) { for (const index of [0, 1, 2]) { if (!await box(page, index).isChecked()) await toggle(page, index); await expect(box(page, index)).toBeChecked(); } await page.waitForTimeout(400); }
+async function untick(page: Page, index: number) { await toggle(page, index); await expect(box(page, index)).not.toBeChecked(); await page.waitForTimeout(400); }
+
+test("a week that ends while storage is full: stays, warns and keeps the edit; a reload shows the plan as last stored", async ({ page }) => {
+  await open(page, week, "2026-10-11T14:00:00Z"); await tickThree(page); const last = await stored(page, week); expect(await fill(page)).toBe("QuotaExceededError"); const before = await plans(page);
+  await untick(page, 0); expect(await plans(page), "the edit didn't fit").toBe(before);
+  await setPlanningTime(page, "2026-10-14T14:00:00Z");
+  await page.evaluate(now => { const Native = Date; window.Date = class extends Native { constructor(...args: any[]) { super(...(args.length ? args : [now]) as [any]); } static now() { return now; } } as DateConstructor; document.dispatchEvent(new Event("visibilitychange")); }, Date.parse("2026-10-14T14:00:00Z"));
+  await currentWeek(page); await expect(warning(page, "Oct 5–11")).toBeVisible();
+  await expect(page.getByRole("group", { name: "Status messages" }).locator(":scope > :not([hidden])").first()).toContainText("Your Oct 5–11 plan"); await range(page, /Oct 5 – Oct 11/); await expect(box(page, 0)).not.toBeChecked(); expect(await plans(page)).toBe(before);
+  if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/full-storage-stays.png` });
+  await page.reload(); await expect(box(page, 0)).toBeAttached(); await page.waitForTimeout(800);
+  expect(await stored(page, week)).toBe(last); await range(page, /Oct 5 – Oct 11/); await expect(box(page, 0)).toBeChecked();
+});
+
+test("after space is freed, Current week stores the latest draft and turns", async ({ page }) => {
+  await open(page, week, "2026-10-11T14:00:00Z"); await tickThree(page); expect(await fill(page)).toBe("QuotaExceededError"); await untick(page, 0); await setPlanningTime(page, "2026-10-14T14:00:00Z");
+  await page.evaluate(now => { const Native = Date; window.Date = class extends Native { constructor(...args: any[]) { super(...(args.length ? args : [now]) as [any]); } static now() { return now; } } as DateConstructor; document.dispatchEvent(new Event("visibilitychange")); }, Date.parse("2026-10-14T14:00:00Z"));
+  await currentWeek(page); await expect(warning(page, "Oct 5–11")).toBeVisible(); await free(page); await currentWeek(page);
+  await range(page, /Oct 12 – Oct 18/); await expect(warning(page, "Oct 5–11")).toHaveCount(0); const kept = JSON.parse((await stored(page, week))!) as PlanningWorkspace;
+  expect(kept.context).toMatchObject(week); expect(kept.intent.protectedPlayerIds).toContain(players[0].id);
+});
+
+test("an edit made after the first attempt is in the copy the next one stores", async ({ page }) => {
+  await open(page, after, "2026-10-14T14:00:00Z");
+  await page.getByRole("button", { name: "Next matchup week" }).filter({ visible: true }).first().click(); await range(page, /Oct 19 – Oct 25/); await tickThree(page);
+  expect(await fill(page)).toBe("QuotaExceededError"); const before = await plans(page); await untick(page, 0); await currentWeek(page);
+  await expect(warning(page, "Oct 19–25")).toBeVisible(); expect(await plans(page)).toBe(before); await untick(page, 1); expect(await plans(page), "the second edit didn't fit either").toBe(before);
+  await free(page); await currentWeek(page); await range(page, /Oct 12 – Oct 18/); const kept = JSON.parse((await stored(page, later))!) as PlanningWorkspace;
+  expect(kept.intent.protectedPlayerIds).toEqual(expect.arrayContaining([players[0].id, players[1].id])); expect(kept.intent.protectedPlayerIds).not.toContain(players[2].id);
+  await page.getByRole("button", { name: "Next matchup week" }).filter({ visible: true }).first().click(); await range(page, /Oct 19 – Oct 25/); await expect(box(page, 0)).not.toBeChecked(); await expect(box(page, 1)).not.toBeChecked(); await expect(box(page, 2)).toBeChecked();
+});

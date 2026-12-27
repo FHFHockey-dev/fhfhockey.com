@@ -1,0 +1,216 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+const auth = vi.hoisted(() => ({ user: { id: "owner" } as { id: string } | null, isLoading: false }));
+vi.mock("contexts/AuthProviderContext", () => ({ useAuth: () => auth }));
+vi.mock("lib/supabase/client", () => { const empty: unknown = new Proxy({}, { get: (_, key) => key === "then" ? (done: (value: unknown) => void) => done({ data: null, error: null }) : () => empty });
+  return { default: { from: () => empty, auth: { getSession: async () => ({ data: { session: { access_token: "token-owner", user: { id: "owner" } } } }) } } }; });
+vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async original => ({ ...await original<typeof import("./canonicalSchedule")>(),
+  useCanonicalSchedule: () => ({ games: [], teams: [], complete: false, error: "Offline calendar fixture" }) }));
+import RosterScheduleOptimizer from "./RosterScheduleOptimizer";
+import { contextStorageKey, defaultWorkspace, workspaceStorageKey, writeWorkspace } from "lib/rosterScheduleOptimizer/workspace";
+import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
+import type { PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
+
+/** TJ, Dec 27, 2026: "A failed save must leave the old plan and unsaved edits intact." Every way RSO turns a plan to this
+ * week, for every kind of plan, with storage that fails in every way it can. Dec 14 to 20 is last week; today is Wed, Dec 23. */
+type Provider = "manual" | "yahoo" | "fantrax";
+const KINDS: Provider[] = ["manual", "yahoo", "fantrax"], CONNECTED: Provider[] = ["yahoo", "fantrax"];
+const players = [["1", "Kept Center", "NJD"], ["2", "Other Center", "LAK"]].map(([id, name, team], index) => ({ id, nhlId: index + 1, nhlTeamId: index + 1, rosterRevision: `r${id}`, name, teamAbbreviation: team,
+  eligiblePositions: ["C"], eligibilityVerified: true, playerClass: "skater" as const, availability: "rostered" as const, ownership: 5, canDrop: true, holdValue: null, reserveEligibility: [] }));
+const games = ["NJD", "LAK"].flatMap(team => ["2026-12-16", "2026-12-23", "2026-12-30"].map(date => ({ id: `${team}${date}`, date, startsAt: `${date}T23:59:00Z`, teamAbbreviation: team, opponent: "NYR", home: true, status: date < "2026-12-20" ? "final" as const : "scheduled" as const, scheduleRevision: `s-${team}` })));
+const last = { startDate: "2026-12-14", endDate: "2026-12-20" }, current = { startDate: "2026-12-21", endDate: "2026-12-27" }, next = { startDate: "2026-12-28", endDate: "2027-01-03" };
+const matchupWeeks = [last, current, next].map((dates, index) => ({ ...dates, week: 11 + index, gameKey: "g" }));
+const LIVE = "2026-12-20T17:00:00Z", TODAY = "2026-12-23T17:00:00Z";
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 90)); });
+
+function plan(provider: Provider, dates = last, change: (saved: PlanningWorkspace) => void = () => undefined) {
+  const saved = defaultWorkspace(new Date(`${dates.startDate}T15:00:00Z`));
+  saved.context = { ...saved.context, provider, leagueId: "league", teamId: "team", ...dates, timeZone: "America/New_York" };
+  saved.roster = players.map(player => ({ playerId: player.id, position: "active" })); saved.manualPlayers = players;
+  saved.rules = { ...saved.rules, lineupMode: "daily", rosterSlots: { C: 1, BN: 1 }, acquisitionTiming: "same_day", acquisitionCost: 1 };
+  saved.intent = { ...saved.intent, steps: [{ id: "move", type: "add", playerId: "2", at: `${dates.endDate}T17:00:00.000Z`, effectiveAt: `${dates.endDate}T17:00:00.000Z`, conditional: true, dependsOn: [] }] };
+  change(saved); return saved;
+}
+const key = (dates = last, provider: Provider = "manual") => contextStorageKey(plan(provider, dates).context, "owner"), pointer = workspaceStorageKey("owner");
+let answers: Array<(open: boolean) => void>;
+async function access(open = true) { for (const give of answers.splice(0)) await act(async () => give(open)); await settle(); }
+async function open(instant: string) {
+  vi.setSystemTime(new Date(instant));
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/access")) return new Promise<Response>(resolve => answers.push(allowed => resolve({ ok: true, status: 200, json: async () => ({ data: { eligible: allowed, capabilities: allowed ? ["rso_sync"] : [] } }) } as Response)));
+    if (url.endsWith("/provider")) return { ok: false, status: 503, json: async () => ({ success: false, error: "offline fixture" }) } as Response;
+    if (!url.includes("/data?")) return { ok: true, status: 200, json: async () => ({ data: null }) } as Response;
+    const at = new Date().toISOString(), query = new URL(url, "http://localhost").searchParams;
+    return { ok: true, status: 200, json: async () => ({ success: true, data: { players, games: games.filter(game => game.date >= query.get("startDate")! && game.date <= query.get("endDate")!), matchupWeeks, forecasts: [], baselineSources: [], participationSources: [], evidence: { schedule: { source: "synthetic", asOf: at, seasonId: 20262027, completeness: "complete", limitations: [] } },
+      forecastManifest: { version: "planning-forecasts-v1", id: "m", seasonId: 20262027, asOf: at, scheduleRevision: "s", rosterRevision: "r", issuedRevisionIds: [], baselineChecksum: null, requiredOpportunities: 0, forecastedOpportunities: 0, exclusionCounts: {}, rsoUsePolicy: { version: "rso-target-use-v1", revision: currentRsoUsePolicy().revision, bridgeRevisionIds: [] } } },
+      read: { nonce: (init?.headers as Record<string, string>)?.["X-RSO-Read-Nonce"], evaluatedAt: at } }) } as Response;
+  }));
+  render(<RosterScheduleOptimizer />); await settle();
+}
+const later = async (instant = TODAY) => { vi.setSystemTime(new Date(instant)); act(() => { document.dispatchEvent(new Event("visibilitychange")); }); await settle(); };
+const press = async () => { fireEvent.click(screen.getAllByText("Current week", { selector: "button" })[0]); await settle(); };
+const shown = () => ({ startDate: (screen.getAllByLabelText("From")[0] as HTMLInputElement).value, endDate: (screen.getAllByLabelText("Through")[0] as HTMLInputElement).value });
+const tick = (index: number) => screen.getAllByRole("checkbox", { name: `Drop ${players[index].name}` })[0] as HTMLInputElement;
+const flip = async (index: number) => { fireEvent.click(tick(index)); await settle(); };
+const marks = (saved: PlanningWorkspace) => saved.intent.protectedPlayerIds.filter(id => !id.startsWith("rso:")).sort();
+/** Storage as it really is, whatever a test makes the page see. */
+const raw = () => { const all = { ...localStorage } as Record<string, string>; return Object.fromEntries(Object.entries(all).filter(([name]) => /workspace:v1|matchup-turn/.test(name))); };
+const real = (name: string) => raw()[name] === undefined ? null : JSON.parse(raw()[name]) as PlanningWorkspace;
+
+/** What storage does from now on. `partial` names the write that no longer fits. */
+type Fault = "full" | "blocked" | "differs" | { partial: "last-opened" | "undo" | "marker" };
+const original = { getItem: Storage.prototype.getItem, setItem: Storage.prototype.setItem };
+const heal = () => { Storage.prototype.getItem = original.getItem; Storage.prototype.setItem = original.setItem; };
+function fail(fault: Fault) {
+  heal(); const quota = () => { throw new DOMException("full", "QuotaExceededError"); };
+  if (fault === "full") Storage.prototype.setItem = quota;
+  else if (fault === "blocked") { Storage.prototype.setItem = quota; Storage.prototype.getItem = () => { throw new DOMException("blocked", "SecurityError"); }; }
+  else if (fault === "differs") {
+    // The write is accepted, but its own dates read back something else from then on.
+    const wrote = new Set<string>();
+    Storage.prototype.setItem = function (name: string, value: string) { if (name.includes(":context:") && !name.endsWith(":undo")) wrote.add(name); original.setItem.call(this, name, value); };
+    Storage.prototype.getItem = function (name: string) { const value = original.getItem.call(this, name); return value !== null && wrote.has(name) ? value.replace('"steps":[{', '"steps":[],"x":[{') : value; };
+  } else {
+    const stops = { "last-opened": (name: string) => name === pointer, undo: (name: string) => name.endsWith(":undo"), marker: (name: string) => name.includes("matchup-turn") }[fault.partial];
+    Storage.prototype.setItem = function (name: string, value: string) { if (stops(name)) quota(); original.setItem.call(this, name, value); };
+  }
+}
+const name = (fault: Fault) => typeof fault === "string" ? fault : `only the ${fault.partial} write fails`;
+const warned = (dates: string) => screen.queryByText(new RegExp(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing\\. Unsaved edits are only in this tab, so keep it open\\. Free up browser storage, then press Current week to try again\\.`));
+/** The first message in the title bar, where only one line shows. */
+const first = () => screen.getByRole("group", { name: "Status messages" }).querySelector(":scope > :not([hidden])")!.textContent;
+const FAULTS: Fault[] = ["full", { partial: "last-opened" }, { partial: "undo" }, "blocked", "differs"];
+const each = (kinds: Provider[]) => kinds.flatMap(kind => FAULTS.map(fault => [kind, name(fault), fault] as const));
+
+beforeEach(() => { answers = []; vi.useFakeTimers({ toFake: ["Date"] }); vi.stubGlobal("Worker", undefined); Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true }); });
+afterEach(() => { heal(); cleanup(); localStorage.clear(); sessionStorage.clear(); window.history.replaceState(null, "", "/"); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe("\"Current week\" on a page left open past its week, with an edit that isn't saved yet", () => {
+  /** Opened on Sunday, one tick changed while nothing could be stored, and left open until Wednesday. */
+  async function unsaved(kind: Provider, week = false, change?: (saved: PlanningWorkspace) => void) {
+    if (week) writeWorkspace(localStorage, plan(kind, current, item => { item.realized = { GOALS: 2 }; }), [], "owner");
+    writeWorkspace(localStorage, plan(kind, last, change), [], "owner"); await open(LIVE); await access(); expect(shown()).toEqual(last);
+    const before = raw(), was = tick(0).checked; fail("full"); await flip(0); expect(tick(0).checked).toBe(!was); expect(raw()).toEqual(before); await later();
+    return { before, edited: !was };
+  }
+  it.each(each(KINDS))("changed: a %s plan stays, warns, keeps the edit and what was stored (%s)", async (kind, _name, fault) => {
+    const { before, edited } = await unsaved(kind); fail(fault); await press();
+    expect(shown()).toEqual(last); expect(warned("Dec 14–20")).not.toBeNull(); expect(first()).toMatch(/^Your Dec 14–20 plan/); expect(tick(0).checked).toBe(edited); expect(raw()).toEqual(before);
+  });
+  it.each(each(KINDS))("changed: the same when this week is stored already: a %s plan (%s)", async (kind, _name, fault) => {
+    const { before, edited } = await unsaved(kind, true); fail(fault); await press();
+    expect(shown()).toEqual(last); expect(warned("Dec 14–20")).not.toBeNull(); expect(tick(0).checked).toBe(edited); expect(raw()).toEqual(before);
+  });
+  it.each(KINDS.flatMap(kind => [[kind, false], [kind, true]] as const))("changed: a %s plan turns once there is room, with the edit stored under its own dates, and opens again (this week stored: %s)", async (kind, week) => {
+    const { edited } = await unsaved(kind, week); await press(); expect(shown()).toEqual(last); heal(); await press();
+    expect(shown()).toEqual(current); expect(warned("Dec 14–20")).toBeNull(); const kept = real(key(last, kind))!; expect(marks(kept).includes("1")).toBe(!edited); expect(kept.intent.steps).toHaveLength(1);
+    if (week) expect(real(key(current, kind))!.realized).toEqual({ GOALS: 2 });
+    fireEvent.click(screen.getByRole("button", { name: "Previous matchup week" })); await settle(); expect(shown()).toEqual(last); expect(tick(0).checked).toBe(edited);
+  });
+  it("changed: a manual matchup's turn that can't be remembered changes nothing", async () => {
+    const { before, edited } = await unsaved("manual", false, item => { item.realized = { GOALS: 9 }; }); fail({ partial: "marker" }); await press();
+    expect(shown()).toEqual(last); expect(warned("Dec 14–20")).not.toBeNull(); expect(tick(0).checked).toBe(edited); expect(raw()).toEqual(before);
+  });
+  it.each(KINDS)("changed: a reload after a failed save brings back the %s plan as it was last stored", async kind => {
+    const { before, edited } = await unsaved(kind); await press(); expect(shown()).toEqual(last); expect(new URL(window.location.href).searchParams.get("week")).toBe(last.startDate);
+    cleanup(); await open(TODAY); await access(); expect(raw()[key(last, kind)]).toBe(before[key(last, kind)]);
+    if (shown().startDate !== last.startDate) { fireEvent.click(screen.getByRole("button", { name: "Previous matchup week" })); await settle(); }
+    expect(shown()).toEqual(last); expect(tick(0).checked).toBe(!edited);
+  });
+  it("a corrected score made after the first attempt is in the copy the next one stores", async () => {
+    await unsaved("manual", false, item => { item.realized = { GOALS: 9 }; }); await press(); expect(shown()).toEqual(last);
+    fireEvent.change(screen.getByLabelText("Your totals so far GOALS total"), { target: { value: "11" } }); await settle(); heal(); await press();
+    expect(shown()).toEqual(current); expect(real(key())!.realized).toEqual({ GOALS: 11 });
+  });
+});
+
+describe("\"Current week\" from next week, with an edit that isn't saved yet", () => {
+  async function unsaved(kind: Provider) {
+    writeWorkspace(localStorage, plan(kind, next), [], "owner"); writeWorkspace(localStorage, plan(kind, current), [], "owner"); await open(TODAY); await access();
+    fireEvent.click(screen.getByRole("button", { name: "Next matchup week" })); await settle(); expect(shown()).toEqual(next);
+    const before = raw(), was = [tick(0).checked, tick(1).checked]; fail("full"); await flip(0); expect(raw()).toEqual(before); return { before, was };
+  }
+  it.each(each(KINDS).filter(([, , fault]) => fault !== "differs"))("changed: a %s plan stays, warns, keeps the edit and what was stored (%s)", async (kind, _name, fault) => {
+    const { before, was } = await unsaved(kind); fail(fault); await press();
+    expect(shown()).toEqual(next); expect(warned("Dec 28–Jan 3")).not.toBeNull(); expect(tick(0).checked).toBe(!was[0]); expect(raw()).toEqual(before);
+  });
+  it.each(KINDS)("changed: trying again stores the latest %s draft, not the one from the first attempt", async kind => {
+    const { was } = await unsaved(kind); await press(); expect(shown()).toEqual(next); await flip(1); heal(); await press();
+    expect(shown()).toEqual(current); const kept = marks(real(key(next, kind))!); expect([kept.includes("1"), kept.includes("2")]).toEqual(was);
+  });
+});
+
+describe("another tab stored a different plan for the week being left (neither is written over)", () => {
+  async function held(kind: Provider) {
+    writeWorkspace(localStorage, plan(kind, next), [], "owner"); writeWorkspace(localStorage, plan(kind, current), [], "owner"); await open(TODAY); await access();
+    fireEvent.click(screen.getByRole("button", { name: "Next matchup week" })); await settle();
+    const theirs = JSON.stringify(plan(kind, next, item => { item.intent = { ...item.intent, objective: "agp", revision: 7 }; })); localStorage.setItem(key(next, kind), theirs); return theirs;
+  }
+  it.each(KINDS)("a %s draft waits in this tab, and comes back with the choice", async kind => {
+    const theirs = await held(kind), was = tick(0).checked; await flip(0); await press();
+    expect(shown()).toEqual(current); expect(raw()[key(next, kind)]).toBe(theirs);
+    fireEvent.click(screen.getByRole("button", { name: "Next matchup week" })); await settle(); expect(tick(0).checked).toBe(!was); expect(screen.queryByRole("region", { name: "Newer plan" })).not.toBeNull();
+  });
+  it.each(KINDS)("changed: a %s draft that this tab can't keep either stays on screen", async kind => {
+    const theirs = await held(kind), was = tick(0).checked; fail("full"); await flip(0); await press();
+    expect(shown()).toEqual(next); expect(warned("Dec 28–Jan 3")).not.toBeNull(); expect(tick(0).checked).toBe(!was); expect(raw()[key(next, kind)]).toBe(theirs);
+  });
+});
+
+describe("opening on this week", () => {
+  /** An interrupted save: only the last-opened copy holds the later draft, so its own dates have to get it first. */
+  function halfSaved(kind: Provider) { const draft = plan(kind, last, item => { item.intent = { ...item.intent, revision: 3, protectedPlayerIds: ["1"] }; }); localStorage.setItem(pointer, JSON.stringify(draft)); return draft; }
+  it.each(each(KINDS).filter(([kind,, fault]) => kind !== "manual" || fault !== "blocked"))("changed: a %s plan stays on its week and warns when its own copy can't be made (%s)", async (kind, _name, fault) => {
+    halfSaved(kind); const before = raw(); if (fault === "blocked") { await open(TODAY); fail(fault); } else { fail(fault); await open(TODAY); }
+    await access(); expect(shown()).toEqual(last); expect(warned("Dec 14–20")).not.toBeNull(); expect(tick(0).checked).toBe(false); expect(raw()[pointer]).toBe(before[pointer]);
+    if (fault !== "differs") expect(raw()).toEqual(before);
+  });
+  it.each(KINDS)("a %s plan turns when it can be stored, and its week holds all of it", async kind => {
+    const draft = halfSaved(kind); await open(TODAY); await access(); expect(shown()).toEqual(current); expect(real(key(last, kind))).toMatchObject({ intent: { protectedPlayerIds: ["1"], steps: draft.intent.steps }, roster: draft.roster });
+  });
+  it.each(KINDS)("a %s plan already stored under its dates turns even without room for more, and stays stored as it was", async kind => {
+    writeWorkspace(localStorage, plan(kind), [], "owner"); const before = raw(); fail("full"); await open(TODAY); await access(); expect(shown()).toEqual(current); expect(raw()).toEqual(before);
+  });
+  it("a plan that can't be read isn't opened, and nothing is written over it", async () => {
+    halfSaved("manual"); const before = raw(); fail("blocked"); await open(TODAY); expect(shown()).toEqual(current); await press(); expect(raw()).toEqual(before);
+  });
+  it("when storage becomes blocked, an empty plan still goes from next week to this one, and its rules come along", async () => {
+    await open(TODAY); await access(); fail("blocked"); for (const [label, value] of [["Through", next.endDate], ["From", next.startDate]]) { fireEvent.change(screen.getAllByLabelText(label)[0], { target: { value } }); await settle(); }
+    expect(shown()).toEqual(next); await press(); expect(shown()).toEqual(current); expect(warned("Dec 28–Jan 3")).toBeNull();
+  });
+  it("changed: a manual plan with only a move and a period that can't be stored loses neither", async () => {
+    writeWorkspace(localStorage, plan("manual"), [], "owner"); localStorage.removeItem(key()); fail("full"); await open(TODAY);
+    expect(shown()).toEqual(last); expect(warned("Dec 14–20")).not.toBeNull(); expect(real(pointer)!.intent.steps).toHaveLength(1);
+  });
+});
+
+describe("when access arrives late, with a goal chosen meanwhile that isn't saved yet", () => {
+  async function unsaved(kind: Provider) {
+    writeWorkspace(localStorage, plan(kind, next, item => { item.intent.objective = "outcome"; }), [], "owner"); await open(TODAY); expect(shown()).toEqual(next);
+    const before = raw(), goal = within(screen.getByRole("group", { name: "Lineup goal" })).getByRole("button", { name: /Most starts/ }); fail("full"); fireEvent.click(goal); await settle(); expect(raw()).toEqual(before); return before;
+  }
+  const chosen = () => within(screen.getByRole("group", { name: "Lineup goal" })).getByRole("button", { name: /Most starts/ }).getAttribute("aria-pressed");
+  it.each(each(CONNECTED))("changed: a %s plan stays, warns, keeps the goal and what was stored (%s)", async (kind, _name, fault) => {
+    const before = await unsaved(kind); fail(fault); await access();
+    expect(shown()).toEqual(next); expect(warned("Dec 28–Jan 3")).not.toBeNull(); expect(chosen()).toBe("true");
+    // Next week isn't over, so the ordinary save goes on trying: its own dates hold the old plan or the whole new draft.
+    if (fault === "full" || fault === "blocked") expect(raw()).toEqual(before);
+    else { const dated = real(key(next, kind))!, old = JSON.parse(before[key(next, kind)]) as PlanningWorkspace; expect([old, { ...old, intent: { ...old.intent, objective: "agp", revision: dated.intent.revision } }]).toContainEqual(dated); }
+    // The turn that failed isn't tried again by itself.
+    heal(); await press(); expect(shown()).toEqual(current); expect(real(key(next, kind))!.intent.objective).toBe("agp");
+  });
+  it.each(CONNECTED)("changed: once the ordinary save has stored a %s draft whole, Current week turns even if its Undo steps still don't fit", async kind => {
+    await unsaved(kind); fail({ partial: "undo" }); await access(); expect(shown()).toEqual(next); expect(real(key(next, kind))!.intent.objective).toBe("agp");
+    await press(); expect(shown()).toEqual(current); expect(real(key(next, kind))!.intent.objective).toBe("agp");
+  });
+  it.each(CONNECTED)("changed: a %s plan turns when there is room, with the goal stored under its own dates", async kind => {
+    await unsaved(kind); heal(); await access(); expect(shown()).toEqual(current); expect(real(key(next, kind))!.intent.objective).toBe("agp");
+  });
+});
+
+describe("a finished connected week keeps the inputs saved with it (TJ #497)", () => {
+  it.each(CONNECTED)("changed: only the manager's unsaved change is added to a %s week, never the roster or rules on screen", async kind => {
+    writeWorkspace(localStorage, plan(kind), [], "owner"); await open(LIVE); await access(); fail("full"); await flip(0); await later(); heal(); const before = real(key(last, kind))!; await press();
+    const kept = real(key(last, kind))!; expect(shown()).toEqual(current); expect(kept.roster).toEqual(before.roster); expect(kept.rules).toEqual(before.rules); expect(kept.context).toEqual(before.context); expect(marks(kept)).not.toEqual(marks(before));
+  });
+});

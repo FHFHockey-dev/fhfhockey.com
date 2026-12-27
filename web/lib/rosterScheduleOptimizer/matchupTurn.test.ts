@@ -3,7 +3,8 @@ import { continueMatchup, dismissMatchupTurn, keepMatchupBeforeTurn, markMatchup
 import { currentLineupLocks } from "./lineupLocks";
 import { planningDay, planningDayEnd, planningDayStart } from "./planningDates";
 import type { PlanningWorkspace } from "./planningTypes";
-import { currentPlanningRange, defaultWorkspace, moveToPlanningRange, readWorkspace, writeWorkspace } from "./workspace";
+import { parkedPlan, storedApart } from "./newerPlan";
+import { contextStorageKey, currentPlanningRange, defaultWorkspace, moveToPlanningRange, readWorkspace, workspaceStorageKey, writeWorkspace } from "./workspace";
 
 const store = (fail: (key: string) => boolean = () => false) => { const map = new Map<string, string>();
   return { map, getItem: (key: string) => map.get(key) ?? null, setItem: (key: string, value: string) => { if (fail(key)) throw new Error("QuotaExceededError"); map.set(key, value); } }; };
@@ -80,5 +81,52 @@ describe("a matchup whose length RSO can't know (TJ #340)", () => {
     expect(matchupBeforeContinuing(storage, whole.context, null)).toEqual(now); expect(matchupBeforeContinuing(storage, whole.context, "someone")).toBeNull();
     reopenMatchupTurn(storage, now.context, null); expect(matchupToContinue(storage, now, week, null)).not.toBeNull();
     dismissMatchupTurn(storage, now.context, null); expect(matchupToContinue(storage, now, week, null)).toBeNull();
+  });
+});
+
+describe("the whole plan is kept before any week turn (TJ, Dec 27, 2026)", () => {
+  const KINDS = ["manual", "yahoo", "fantrax"] as const;
+  /** Last week as stored, this page's later draft of it, and this week after the turn. */
+  function drafts(provider: typeof KINDS[number]) {
+    const { saved, day } = lastWeek(); saved.context.provider = provider; saved.realized = {}; saved.opponent = null; saved.rules.goalieMinimum.credited = null; saved.lockedAssignments = [];
+    const draft: PlanningWorkspace = { ...saved, intent: { ...saved.intent, revision: 4, protectedPlayerIds: ["7"] } }, week = currentPlanningRange(at(day(7), 0), "America/New_York");
+    return { saved, draft, after: moveToPlanningRange(draft, week, day(7)) };
+  }
+  const removable = (fail: (key: string) => boolean = () => false) => { const base = store(fail); return { ...base, removeItem: (key: string) => { base.map.delete(key); } }; };
+  it.each(KINDS)("changed: stores a %s draft whole under its own dates, also one that holds only moves and protections", provider => {
+    const { saved, draft, after } = drafts(provider), storage = removable(); writeWorkspace(storage, saved, [], "me");
+    expect(keepMatchupBeforeTurn(storage, draft, after, "me")).toBe(true); expect(readWorkspace(storage, saved.context, "me")).toEqual(draft); expect(JSON.parse(storage.map.get(contextStorageKey(saved.context, "me"))!)).toEqual(draft);
+  });
+  it.each(KINDS.flatMap(provider => ["", ":undo", "last"].map(stop => [provider, stop || "dated"] as const)))("changed: a %s save that only partly fits (%s doesn't) leaves every stored copy as it was", (provider, stop) => {
+    const { saved, draft, after } = drafts(provider), dated = contextStorageKey(saved.context, "me"); let full = false;
+    const storage = removable(key => full && key === { dated, ":undo": `${dated}:undo`, last: workspaceStorageKey("me") }[stop]); writeWorkspace(storage, saved, [], "me"); const before = [...storage.map]; full = true;
+    expect(keepMatchupBeforeTurn(storage, draft, after, "me")).toBe(false); expect([...storage.map]).toEqual(before);
+  });
+  it.each(KINDS)("changed: a %s copy that reads back different counts as not stored, and the old one goes back", provider => {
+    const { saved, draft, after } = drafts(provider), storage = removable(), dated = contextStorageKey(saved.context, "me"); writeWorkspace(storage, saved, [], "me"); const before = [...storage.map];
+    let cuts = 1; const damaged = { ...storage, setItem: (key: string, value: string) => { storage.setItem(key, key === dated && cuts-- > 0 ? value.slice(0, -9) : value); } };
+    expect(keepMatchupBeforeTurn(damaged, draft, after, "me")).toBe(false); expect([...storage.map]).toEqual(before);
+  });
+  it("changed: what was never there is removed again, and another week's last-opened copy isn't touched", () => {
+    const { saved, draft, after } = drafts("yahoo"), dated = contextStorageKey(saved.context, "me"); let full = true; const storage = removable(key => full && key.endsWith(":undo"));
+    storage.map.set(workspaceStorageKey("me"), JSON.stringify(after)); const before = [...storage.map];
+    expect(keepMatchupBeforeTurn(storage, draft, after, "me")).toBe(false); expect([...storage.map]).toEqual(before);
+    full = false; expect(keepMatchupBeforeTurn(storage, draft, after, "me")).toBe(true); expect(storage.map.get(workspaceStorageKey("me"))).toBe(before[0][1]); expect(JSON.parse(storage.map.get(dated)!)).toEqual(draft);
+  });
+  it("changed: a finished connected week whose roster and rules the provider changed since isn't written again (TJ #497)", () => {
+    for (const provider of ["yahoo", "fantrax"] as const) {
+      const { saved, after } = drafts(provider), storage = removable(); writeWorkspace(storage, saved, [], "me"); const before = [...storage.map];
+      const refreshed: PlanningWorkspace = { ...saved, context: { ...saved.context, asOf: "2026-12-22T12:00:00.000Z" }, roster: [{ playerId: "44", position: "active" }], rules: { ...saved.rules, rosterSlots: { C: 9 } } };
+      expect(keepMatchupBeforeTurn(storage, refreshed, after, "me")).toBe(true); expect([...storage.map]).toEqual(before);
+      const edited = { ...refreshed, intent: { ...refreshed.intent, revision: 5, protectedPlayerIds: ["7"] } };
+      expect(keepMatchupBeforeTurn(storage, edited, after, "me")).toBe(true); expect(readWorkspace(storage, saved.context, "me")).toEqual({ ...saved, intent: edited.intent });
+    }
+  });
+  it("changed (new function): two stored copies: each stays as it is, and a plan that is neither is put aside or stays on screen", () => {
+    const { saved } = drafts("yahoo"), [other, draft] = (["agp", "outcome"] as const).map(objective => ({ ...saved, intent: { ...saved.intent, objective } })); let full = false; const storage = removable(key => full && key.includes("unsaved-plan"));
+    writeWorkspace(storage, other, [], "me"); storage.map.set(workspaceStorageKey("me"), JSON.stringify(saved)); const before = [...storage.map];
+    expect(storedApart(storage, saved, "me")).toBe(true); expect(storedApart(storage, other, "me")).toBe(true); expect([...storage.map]).toEqual(before);
+    full = true; expect(storedApart(storage, draft, "me")).toBe(false); expect([...storage.map]).toEqual(before);
+    full = false; expect(storedApart(storage, draft, "me")).toBe(true); expect([...storage.map].slice(0, before.length)).toEqual(before); expect(parkedPlan(storage, saved.context, "me")!.workspace).toEqual(draft);
   });
 });

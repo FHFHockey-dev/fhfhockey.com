@@ -25,7 +25,7 @@ import { forgetLeagueConfirmation, leagueConfirmationItems } from "lib/rosterSch
 import { useLeagueSettings } from "lib/rosterScheduleOptimizer/leagueSettingsAccount";
 import { comparablePointsDelta, partialNet } from "lib/rosterScheduleOptimizer/pointsComparison";
 import type { LeagueRules, LockedAssignment, ManagerRuleOverrides, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningData, PlanningGame, PlanningPlayer, PlanningSnapshot, PlanningWorkspace, ProviderCapabilities, RevisionProposal } from "lib/rosterScheduleOptimizer/planningTypes";
-import { acquirePreservationWriter, alignAccountResets, assertPreservedKeys, capturePreservation, contextStorageKey, preservationChecksum, preservationJson, preservationKeys, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, WorkspaceWriterBusy, WORKSPACE_PRESERVATION_JOURNAL, type PreservedKey, type PreservationProvider, type WorkspacePreservation, currentPlanningRange, currentProviderPeriod, planningRangeEnded, moveToPlanningRange, stampManualEdit, clearedWeekNotice, anonymousWorkspace, defaultWorkspace, migrateLegacyWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, workspaceContextKey, writeWorkspace, WORKSPACE_HISTORY_LIMIT, prepareAccountWorkspaceSave, SHARED_FORECAST_SAVE_NOTE } from "lib/rosterScheduleOptimizer/workspace";
+import { acquirePreservationWriter, alignAccountResets, assertPreservedKeys, capturePreservation, contextStorageKey, datesText, preservationChecksum, preservationJson, preservationKeys, readPreservedKeys, restorePreservedKeys, validatePreservation, withWorkspaceWriter, WorkspaceWriterBusy, WORKSPACE_PRESERVATION_JOURNAL, type PreservedKey, type PreservationProvider, type WorkspacePreservation, currentPlanningRange, currentProviderPeriod, planningRangeEnded, moveToPlanningRange, stampManualEdit, clearedWeekNotice, anonymousWorkspace, defaultWorkspace, migrateLegacyWorkspace, readWorkspace, readWorkspaceHistory, resolveImportedNames, retainedScheduleSnapshot, retainProviderInputs, workspaceContextKey, writeWorkspace, WORKSPACE_HISTORY_LIMIT, prepareAccountWorkspaceSave, SHARED_FORECAST_SAVE_NOTE } from "lib/rosterScheduleOptimizer/workspace";
 import supabase from "lib/supabase/client";
 import styles from "./RosterScheduleOptimizer.module.scss";
 import ForecastEvidence, { forecastSummary } from "./ForecastEvidence";
@@ -56,7 +56,7 @@ import PlanSearchStatus from "./PlanSearchStatus";
 import MatchupContinues from "./MatchupContinues";
 import NewerCopy from "./NewerCopy";
 import { keepPlan, keptPlan, newerCopy } from "lib/rosterScheduleOptimizer/newerCopy";
-import { accountSaveId, accountSlot, keepLastOpened, mayLeaveCopies, newerStoredPlan, offeredAccountSave, parkedPlan, parkPlan, planDifferences, planIsStored, replacedBySave, samePlan, seeCopies, seePlan, settledSaves, settlePutAside, type AccountSave, type SeenPlans } from "lib/rosterScheduleOptimizer/newerPlan";
+import { accountSaveId, accountSlot, keepLastOpened, mayLeaveCopies, newerStoredPlan, nothingEntered, offeredAccountSave, parkedPlan, parkPlan, planDifferences, planIsStored, replacedBySave, samePlan, seeCopies, seePlan, settledSaves, settlePutAside, storedApart, type AccountSave, type SeenPlans } from "lib/rosterScheduleOptimizer/newerPlan";
 import NewerPlan from "./NewerPlan";
 import TrySwap, { type SwapTrial } from "./TrySwap";
 import type { PlanGrid } from "./planGrid";
@@ -64,7 +64,7 @@ import { SignInChanged } from "./signInChanged";
 import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { savedMatchup } from "lib/rosterScheduleOptimizer/workspace";
 import { canCorrectWeek, correctFinishedWeek, weekCorrectedAt } from "lib/rosterScheduleOptimizer/weekCorrection";
-import { continueMatchup, dismissMatchupTurn, holdsMatchup, keepMatchupBeforeTurn, markMatchupContinued, matchupBeforeContinuing, matchupToContinue, reopenMatchupTurn, type MatchupChoice, type MatchupPart } from "lib/rosterScheduleOptimizer/matchupTurn";
+import { continueMatchup, dismissMatchupTurn, holdsMatchup, keepMatchupBeforeTurn, markMatchupContinued, matchupBeforeContinuing, matchupToContinue, reopenMatchupTurn, withInputsOf, type MatchupChoice, type MatchupPart } from "lib/rosterScheduleOptimizer/matchupTurn";
 import StreamingItinerary, { firstDayDrops } from "./StreamingItinerary";
 import InfoTooltip from "./InfoTooltip";
 import SetupSteps, { type SetupStep } from "./SetupSteps";
@@ -126,9 +126,6 @@ const zoneTime = (zone: string) => { const label = zoneLabel(zone); return label
 const weekdayLabel = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" });
 /** The command bar's range: the week stepper beside it already names the week, so the weekdays are dropped. */
 const shortDate = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
-/** A plan with the league inputs saved in another copy of the same week. */
-const withInputsOf = (plan: PlanningWorkspace, saved: PlanningWorkspace): PlanningWorkspace => ({ ...plan, context: saved.context, rules: saved.rules, roster: saved.roster,
-  manualPlayers: [...saved.manualPlayers, ...plan.manualPlayers.filter(player => !saved.manualPlayers.some(({ id }) => id === player.id))] });
 /** Every day of the selected dates has ended (3:00 a.m. New York), so the plan is locked. The one switch for that lock: the
  * controls, every edit, storing and the notice all ask here. */
 const weekFinished = (workspace: PlanningWorkspace) => planningRangeEnded(workspace.context, new Date());
@@ -246,6 +243,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
    * unlock (TJ #611, F-004). Names the account and plan, so another plan on screen never moves for it. */
   const [movesOnAccess, setMovesOnAccess] = useState<string | null>(null);
   const [clearedWeek, setClearedWeek] = useState<string | null>(null);
+  // A plan that couldn't be stored before its week was left: said first, and only while that plan is on screen.
+  const [stayed, setStayed] = useState<{ key: string; text: string } | null>(null);
   // Changes when the question about last week's matchup is asked or answered; the answer itself is stored (matchupTurn).
   const [matchupTurn, setMatchupTurn] = useState(0);
   const [hydrated, setHydrated] = useState(!!manualScenario);
@@ -1396,20 +1395,54 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     // A what-if stores nothing, and a held or testing session keeps its own rules (see `edit`).
     if (manualScenario || preservationRef.current.phase !== "idle") { turn(); done?.(); } else underWriterLock(turn, done);
   };
+  /** Nothing changes: the plan, its unsaved edits and what was stored stay as they are, and the page says so. */
+  const stayOn = ({ context }: PlanningWorkspace) => setStayed({ key: `${loadedScopeRef.current ?? ""}:${workspaceContextKey(context)}`,
+    text: `Your ${datesText(context)} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing. Unsaved edits are only in this tab, so keep it open. Free up browser storage, then press Current week to try again.` });
+  /** Dates the manager only stepped back to, with nothing stored under them: no record is made of them. */
+  const onlySteppedTo = (plan: PlanningWorkspace) => steppedBack.current.has(workspaceContextKey(plan.context)) && !weekCorrectedAt(plan)
+    && window.localStorage.getItem(contextStorageKey(plan.context, loadedScopeRef.current ?? null)) === null;
   /** `reopens`: this week is already stored and opens as it was left, so nothing is cleared and nothing is said. */
   const turnWeek = (reopens = false) => {
     const currentRange = rangeNow(); // a page left open may still show an earlier day
-    const offer = newerStoredPlan(seenPlans.current, window.localStorage, workspaceRef.current, loadedScopeRef.current ?? null);
-    if (!(offer && mayLeaveCopies(offer, workspaceRef.current)) && heldByNewerPlan()) return;
-    const before = workspaceRef.current, after = moveToPlanningRange(before, currentRange, currentRange.today);
-    // TJ #340: nothing about a matchup is cleared until its copy has been read back. Without one, RSO stays on that week.
-    if (!manualScenario && !keepMatchupBeforeTurn(window.localStorage, before, after, loadedScopeRef.current ?? null, history.current, offer !== null)) {
-      setClearedWeek(`RSO couldn't store last week's matchup on this device, so it stayed on ${shortDate(before.context.startDate)}–${shortDate(before.context.endDate)} and cleared nothing. Free up browser storage, then reload.`);
-      return;
+    const before = workspaceRef.current, after = moveToPlanningRange(before, currentRange, currentRange.today), scope = loadedScopeRef.current ?? null;
+    // A testing session refuses other dates itself (see `edit`), so nothing is stored for it here.
+    if (!manualScenario && after !== before && preservationRef.current.phase === "idle") {
+      // Nothing changes until the whole plan has been read back from its own dates. Without that, RSO stays on that week.
+      let kept = false;
+      try {
+        const storage = window.localStorage, offer = newerStoredPlan(seenPlans.current, storage, before, scope);
+        if (!(offer && mayLeaveCopies(offer, before)) && heldByNewerPlan()) return;
+        kept = onlySteppedTo(before) && (!holdsMatchup(before) || holdsMatchup(after))
+          || (!offer || storedApart(storage, before, scope)) && keepMatchupBeforeTurn(storage, before, after, scope, history.current, offer !== null);
+      } catch { /* blocked storage */ }
+      if (!kept) { stayOn(before); return; }
     }
-    setMatchupTurn(value => value + 1);
+    setMatchupTurn(value => value + 1); setStayed(null);
     setClearedWeek(reopens ? null : clearedWeekNotice(before, after));
     edit(current => moveToPlanningRange(current, currentRange, currentRange.today), "current");
+  };
+  /** "Current week" from a week that isn't over, or when this week is stored already: this week opens as it was left. The
+   * plan on screen has to be stored first, as in a turn. */
+  const openCurrentWeek = () => {
+    const { startDate, endDate } = rangeNow(), before = workspaceRef.current, after = { ...before, context: { ...before.context, startDate, endDate } }, scope = loadedScopeRef.current ?? null;
+    const go = () => { setStayed(null); edit(current => ({ ...current, context: { ...current.context, startDate, endDate } }), "current"); };
+    // Dates that name no range can't be stored under any.
+    const days = datesBetween(before.context.startDate, before.context.endDate).length;
+    if (manualScenario || preservationRef.current.phase !== "idle" || !days || rangeTooLong || workspaceContextKey(before.context) === workspaceContextKey(after.context)) { go(); return; }
+    underWriterLock(() => {
+      const mine = workspaceRef.current;
+      let kept = false;
+      try {
+        const storage = window.localStorage, offer = newerStoredPlan(seenPlans.current, storage, mine, scope);
+        // With no plan stored for this week, everything on screen, rules included, comes along: an empty plan leaves nothing behind.
+        if (nothingEntered(mine) && readWorkspace(storage, after.context, scope) === null || onlySteppedTo(mine)) kept = true;
+        // A plan that waits for a choice is kept in this tab; one another tab replaced holds nothing of its own.
+        else if (offer?.unsaved) { heldByNewerPlan(); const held = parkedPlan(window.sessionStorage, mine.context, scope)?.workspace; kept = held !== undefined && samePlan(held, mine); }
+        else if (offer) kept = offer.copies !== true || storedApart(storage, mine, scope);
+        else kept = keepMatchupBeforeTurn(storage, mine, after, scope, history.current);
+      } catch { /* blocked storage */ }
+      if (kept) go(); else stayOn(mine);
+    });
   };
   // TJ #171 (2026-12-17): RSO opens on today's week. A saved workspace reopened on its own dates, so a week saved last
   // week came back with every game played (recorded lineups only, no projections, no adds, an empty Optimize). On open
@@ -1420,9 +1453,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (!workspaceReady || !openOnCurrentWeek.current) return;
     openOnCurrentWeek.current = false;
     const opened = () => setOpening(false);
-    // Already on the current week with its matchup kept, the move stores nothing, so there is nothing to wait for.
-    const mine = workspaceRef.current, { startDate, endDate } = mine.context, here = startDate === currentRange.startDate && endDate === currentRange.endDate
-      && (!holdsMatchup(mine) || holdsMatchup(moveToPlanningRange(mine, currentRange, currentRange.today)));
+    // Already on the current week, nothing moves, so there is nothing to store or wait for.
+    const mine = workspaceRef.current, { startDate, endDate } = mine.context, here = moveToPlanningRange(mine, currentRange, currentRange.today) === mine;
     if (inputsLocked || planHeld) {
       // A plan whose dates hold today stays on them, such as a two-week matchup: only the provider knows its length.
       if (!planHeld && !viewingSaved && !(startDate <= currentRange.today && currentRange.today <= endDate)) setMovesOnAccess(openedKey);
@@ -1534,7 +1566,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     // A matchup known to run today stays whole.
     const running = matchup !== null && matchup.startDate <= today && today <= matchup.endDate;
     if ((ended || running) && !manualScenario) turnToCurrentWeek(undefined, over && kept);
-    else edit(current => ({ ...current, context: { ...current.context, startDate: currentRange.startDate, endDate: currentRange.endDate } }), "current");
+    else openCurrentWeek();
   };
   // While tonight's lineup is unsettled (TJ #312) the plan can't reach back into it, so tomorrow is the slider's first stop.
   const planFloor = afterTonight ?? today, planMin = rangeStart > planFloor ? rangeStart : planFloor;
@@ -2112,6 +2144,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       {desktop && <div className={styles.navSummary} data-bar="figures" aria-label="Week summary">{planMetrics}{roster.length > 0 && goalieChip}</div>}
       {/* Page-wide status and actions only (TJ 2026-12-19); setup lives in the Planner Setup tabs below. */}
       <div className={styles.navStatus} data-bar="status"><div className={styles.statusRail} tabIndex={0} role="group" aria-label="Status messages">
+    {stayed?.key === openedKey && <div className={`${styles.notice} ${styles.noticeError}`} role="alert">{stayed.text} <button type="button" onClick={() => setStayed(null)}>Dismiss</button></div>}
     {/* Success messages leave the rail as a toast that fades (the live region stays put); errors and reasons stay in the rail. */}
     {workspace.context.provider !== "manual" && (refreshToast
       ? <div id="rso-provider-refresh-status" className={`${styles.toastSlot} ${refreshRun ? styles.toastAgain : ""}`} role="status" style={{ "--toast-row": 0 } as CSSProperties}>{refreshFeedback?.text}</div>

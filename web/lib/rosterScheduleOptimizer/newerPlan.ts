@@ -1,5 +1,4 @@
 import { differentCopy, entered } from "./newerCopy";
-import { matchupPart } from "./matchupTurn";
 import type { PlanningContext, PlanningWorkspace } from "./planningTypes";
 import { anonymousWorkspace, contextStorageKey, readWorkspace, workspaceContextKey, workspaceStorageKey } from "./workspace";
 
@@ -8,6 +7,8 @@ import { anonymousWorkspace, contextStorageKey, readWorkspace, workspaceContextK
 type Reader = Pick<Storage, "getItem">;
 type Store = Pick<Storage, "getItem" | "setItem">;
 
+/** The matchup values a week turn must keep: score, opponent, credited goalie starts and lineup locks. */
+export const matchupPart = (workspace: PlanningWorkspace) => JSON.stringify([workspace.realized ?? {}, workspace.opponent ?? null, workspace.rules.goalieMinimum.credited, workspace.lockedAssignments ?? []]);
 /** The same choices. A provider's roster and rules are read again by every tab on its own, so there only what the manager
  * chose counts, and a Drop tick only for players on both rosters. */
 export function samePlan(a: PlanningWorkspace, b: PlanningWorkspace): boolean {
@@ -105,6 +106,18 @@ export function keepLastOpened(storage: Store, next: PlanningWorkspace, principa
   const kept = parkedPlan(storage, last.context, principalId);
   return kept !== null && sameCopy(kept.workspace, last);
 }
+/** Before a week with two stored copies is left: proves that `mine` is one of them, under its dates, as the last plan opened
+ * or put aside, or puts it aside too. Neither copy is written over: the next save puts the last plan opened aside first
+ * (`keepLastOpened`), or doesn't happen. */
+export function storedApart(storage: Store, mine: PlanningWorkspace, principalId: string | null): boolean {
+  const slot = contextStorageKey(mine.context, principalId), aside = () => parkedPlan(storage, mine.context, principalId)?.workspace ?? null;
+  const at = (key: string) => readWorkspace({ getItem: () => storage.getItem(key) }, mine.context, principalId), put = aside();
+  if ([at(slot), at(workspaceStorageKey(principalId)), put].some(copy => copy !== null && sameCopy(copy, mine))) return true;
+  if (put) return false;
+  parkPlan(storage, mine, [], principalId);
+  const kept = aside();
+  return kept !== null && sameCopy(kept, mine);
+}
 /** Once `mine` is stored: a version put aside for its dates goes only if `mine` or a stored Undo step still holds it. */
 export function settlePutAside(storage: Store, mine: PlanningWorkspace, undo: readonly PlanningWorkspace[], principalId: string | null): void {
   const aside = parkedPlan(storage, mine.context, principalId)?.workspace, key = workspaceContextKey(mine.context);
@@ -137,7 +150,7 @@ export function settledSaves(storage: Store, principalId: string | null, id?: st
   try { storage.setItem(key, JSON.stringify(ids)); } catch { /* remembered until this tab closes */ }
   return ids;
 }
-const nothingEntered = (plan: PlanningWorkspace) => !plan.roster.length && !plan.manualPlayers.length && !plan.intent.steps.length && !Object.keys(plan.realized ?? {}).length && !plan.opponent;
+export const nothingEntered = (plan: PlanningWorkspace) => !plan.roster.length && !plan.manualPlayers.length && !plan.intent.steps.length && !Object.keys(plan.realized ?? {}).length && !plan.opponent;
 /** The account keeps one copy for each league team and range of dates, whatever the time zone. */
 export const accountSlot = (context: PlanningContext) => workspaceContextKey({ ...context, timeZone: "" });
 /** The account's own copy for these dates, when it differs and wasn't made, opened or turned down here: saving would

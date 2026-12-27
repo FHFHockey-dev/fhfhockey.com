@@ -285,6 +285,14 @@ export function stampManualEdit(workspace: PlanningWorkspace, now: Date, transit
     ? { ...workspace, context: { ...workspace.context, asOf: now.toISOString() } } : workspace;
 }
 
+/** A plan's dates in a sentence: "Dec 14–20", "Dec 28–Jan 3". */
+export function datesText({ startDate, endDate }: Pick<PlanningContext, "startDate" | "endDate">): string {
+  const day = (date: string) => new Date(`${date}T12:00:00Z`);
+  const month = (date: string) => day(date).toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+  return month(startDate) === month(endDate) ? `${month(startDate)} ${day(startDate).getUTCDate()}–${day(endDate).getUTCDate()}`
+    : `${month(startDate)} ${day(startDate).getUTCDate()}–${month(endDate)} ${day(endDate).getUTCDate()}`;
+}
+
 /** TJ #181 (2026-12-18): one line saying what opening on the current week left behind, or null when nothing was.
  * Counts selected moves, lineup locks and the manager's own Adds left entries; provider-reported periods are not his. */
 export function clearedWeekNotice(before: PlanningWorkspace, after: PlanningWorkspace): string | null {
@@ -301,11 +309,7 @@ export function clearedWeekNotice(before: PlanningWorkspace, after: PlanningWork
   if (!(matchup && matchup.startDate < after.context.startDate) && after.context.startDate <= before.context.startDate && before.context.endDate <= after.context.endDate)
     return "Planned moves from last week were cleared. This matchup's score, opponent and locks were kept.";
   const list = cleared.length === 1 ? cleared[0] : `${cleared.slice(0, -1).join(", ")} and ${cleared.at(-1)}`;
-  const day = (date: string) => new Date(`${date}T12:00:00Z`);
-  const month = (date: string) => day(date).toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
-  const { startDate, endDate } = before.context;
-  const range = month(startDate) === month(endDate) ? `${month(startDate)} ${day(startDate).getUTCDate()}–${day(endDate).getUTCDate()}`
-    : `${month(startDate)} ${day(startDate).getUTCDate()}–${month(endDate)} ${day(endDate).getUTCDate()}`;
+  const range = datesText(before.context);
   const plural = cleared.length > 1 || cleared[0] !== "Adds left";
   return `${list[0].toUpperCase()}${list.slice(1)} for ${range} ${plural ? "were" : "was"} cleared; adds reset Monday.`;
 }
@@ -437,16 +441,19 @@ export function readWorkspaceHistory(storage: Pick<Storage, "getItem">, workspac
   } catch { return []; }
 }
 
+/** The Undo steps as they are stored beside their plan. */
+export const workspaceUndo = (workspace: PlanningWorkspace, history: readonly PlanningWorkspace[]) => JSON.stringify({ version: 1, current: workspace,
+  entries: history.filter(entry => workspaceContextKey(entry.context) === workspaceContextKey(workspace.context)).slice(-WORKSPACE_HISTORY_LIMIT) });
+
 export function writeWorkspace(storage: Pick<Storage, "setItem">, workspace: PlanningWorkspace, history: readonly PlanningWorkspace[] = [], principalId: string | null = null): string | null {
   try {
     const value = JSON.stringify(workspace);
     storage.setItem(contextStorageKey(workspace.context, principalId), value);
     storage.setItem(workspaceStorageKey(principalId), value);
-    storage.setItem(`${contextStorageKey(workspace.context, principalId)}:undo`, JSON.stringify({ version: 1, current: workspace,
-      entries: history.filter(entry => workspaceContextKey(entry.context) === workspaceContextKey(workspace.context)).slice(-WORKSPACE_HISTORY_LIMIT) }));
+    storage.setItem(`${contextStorageKey(workspace.context, principalId)}:undo`, workspaceUndo(workspace, history));
     return null;
   }
-  catch { return "This browser could not save the workspace. Your current changes remain available until this tab closes."; }
+  catch { return "This browser could not save the workspace. Your current changes remain available until this tab closes or reloads."; }
 }
 
 /** Keep only inputs needed to resume a local plan; provider availability must be reverified. */
