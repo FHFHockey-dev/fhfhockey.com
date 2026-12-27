@@ -17,7 +17,13 @@ const stored = (page: Page, dates: typeof week) => page.evaluate(key => localSto
 const plans = (page: Page) => page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([key]) => /workspace:v1|matchup-turn/.test(key)).sort()));
 const warning = (page: Page, dates: string) => page.getByText(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing.`).filter({ visible: true }).first();
 const currentWeek = (page: Page) => page.getByRole("button", { name: "Current week", exact: true }).filter({ visible: true }).first().click();
-const range = (page: Page, text: RegExp) => expect(page.locator("body")).toContainText(text);
+/** The dates on screen, from the date fields themselves. */
+const onWeek = async (page: Page, dates: typeof week) => { const fields = page.locator("#rso-custom-dates input"); await expect(fields.nth(0)).toHaveValue(dates.startDate); await expect(fields.nth(1)).toHaveValue(dates.endDate); };
+/** What matters first: the page stayed, the edit is still in its box, and what was stored is as it was. Only then the words. */
+async function staysWith(page: Page, dates: typeof week, unticked: number, before: string, text: string) {
+  await page.waitForTimeout(600); await onWeek(page, dates); await expect(box(page, unticked)).not.toBeChecked(); expect(await plans(page), "stored plans").toBe(before);
+  await expect(warning(page, text)).toBeVisible(); await expect(page.getByText(/then reload/)).toHaveCount(0);
+}
 
 async function open(page: Page, dates: typeof week, instant: string) {
   await page.setViewportSize({ width: 1440, height: 900 }); await setPlanningTime(page, instant);
@@ -43,27 +49,27 @@ test("a week that ends while storage is full: stays, warns and keeps the edit; a
   await untick(page, 0); expect(await plans(page), "the edit didn't fit").toBe(before);
   await setPlanningTime(page, "2026-10-14T14:00:00Z");
   await page.evaluate(now => { const Native = Date; window.Date = class extends Native { constructor(...args: any[]) { super(...(args.length ? args : [now]) as [any]); } static now() { return now; } } as DateConstructor; document.dispatchEvent(new Event("visibilitychange")); }, Date.parse("2026-10-14T14:00:00Z"));
-  await currentWeek(page); await expect(warning(page, "Oct 5–11")).toBeVisible();
-  await expect(page.getByRole("group", { name: "Status messages" }).locator(":scope > :not([hidden])").first()).toContainText("Your Oct 5–11 plan"); await range(page, /Oct 5 – Oct 11/); await expect(box(page, 0)).not.toBeChecked(); expect(await plans(page)).toBe(before);
+  await currentWeek(page); await staysWith(page, week, 0, before, "Oct 5–11");
+  await expect(page.getByRole("group", { name: "Status messages" }).locator(":scope > :not([hidden])").first()).toContainText("Your Oct 5–11 plan");
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/full-storage-stays.png` });
   await page.reload(); await expect(box(page, 0)).toBeAttached(); await page.waitForTimeout(800);
-  expect(await stored(page, week)).toBe(last); await range(page, /Oct 5 – Oct 11/); await expect(box(page, 0)).toBeChecked();
+  expect(await stored(page, week)).toBe(last); await onWeek(page, week); await expect(box(page, 0)).toBeChecked();
 });
 
 test("after space is freed, Current week stores the latest draft and turns", async ({ page }) => {
-  await open(page, week, "2026-10-11T14:00:00Z"); await tickThree(page); expect(await fill(page)).toBe("QuotaExceededError"); await untick(page, 0); await setPlanningTime(page, "2026-10-14T14:00:00Z");
+  await open(page, week, "2026-10-11T14:00:00Z"); await tickThree(page); expect(await fill(page)).toBe("QuotaExceededError"); const before = await plans(page); await untick(page, 0); await setPlanningTime(page, "2026-10-14T14:00:00Z");
   await page.evaluate(now => { const Native = Date; window.Date = class extends Native { constructor(...args: any[]) { super(...(args.length ? args : [now]) as [any]); } static now() { return now; } } as DateConstructor; document.dispatchEvent(new Event("visibilitychange")); }, Date.parse("2026-10-14T14:00:00Z"));
-  await currentWeek(page); await expect(warning(page, "Oct 5–11")).toBeVisible(); await free(page); await currentWeek(page);
-  await range(page, /Oct 12 – Oct 18/); await expect(warning(page, "Oct 5–11")).toHaveCount(0); const kept = JSON.parse((await stored(page, week))!) as PlanningWorkspace;
+  await currentWeek(page); await staysWith(page, week, 0, before, "Oct 5–11"); await free(page); await currentWeek(page);
+  await onWeek(page, after); await expect(warning(page, "Oct 5–11")).toHaveCount(0); const kept = JSON.parse((await stored(page, week))!) as PlanningWorkspace;
   expect(kept.context).toMatchObject(week); expect(kept.intent.protectedPlayerIds).toContain(players[0].id);
 });
 
 test("an edit made after the first attempt is in the copy the next one stores", async ({ page }) => {
   await open(page, after, "2026-10-14T14:00:00Z");
-  await page.getByRole("button", { name: "Next matchup week" }).filter({ visible: true }).first().click(); await range(page, /Oct 19 – Oct 25/); await tickThree(page);
+  await page.getByRole("button", { name: "Next matchup week" }).filter({ visible: true }).first().click(); await onWeek(page, later); await tickThree(page);
   expect(await fill(page)).toBe("QuotaExceededError"); const before = await plans(page); await untick(page, 0); await currentWeek(page);
-  await expect(warning(page, "Oct 19–25")).toBeVisible(); expect(await plans(page)).toBe(before); await untick(page, 1); expect(await plans(page), "the second edit didn't fit either").toBe(before);
-  await free(page); await currentWeek(page); await range(page, /Oct 12 – Oct 18/); const kept = JSON.parse((await stored(page, later))!) as PlanningWorkspace;
+  await staysWith(page, later, 0, before, "Oct 19–25"); await untick(page, 1); expect(await plans(page), "the second edit didn't fit either").toBe(before);
+  await free(page); await currentWeek(page); await onWeek(page, after); const kept = JSON.parse((await stored(page, later))!) as PlanningWorkspace;
   expect(kept.intent.protectedPlayerIds).toEqual(expect.arrayContaining([players[0].id, players[1].id])); expect(kept.intent.protectedPlayerIds).not.toContain(players[2].id);
-  await page.getByRole("button", { name: "Next matchup week" }).filter({ visible: true }).first().click(); await range(page, /Oct 19 – Oct 25/); await expect(box(page, 0)).not.toBeChecked(); await expect(box(page, 1)).not.toBeChecked(); await expect(box(page, 2)).toBeChecked();
+  await page.getByRole("button", { name: "Next matchup week" }).filter({ visible: true }).first().click(); await onWeek(page, later); await expect(box(page, 0)).not.toBeChecked(); await expect(box(page, 1)).not.toBeChecked(); await expect(box(page, 2)).toBeChecked();
 });
