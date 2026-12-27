@@ -187,7 +187,8 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
         if ((state === "stopped" || state === "failed") && previous?.result && (!latest!.result || leadsBy(previous.result, latest!.result)))
           latest = { ...previous, metrics: previous.metrics ?? latest!.metrics, today: previous.today ?? latest!.today };
         const execution = latest!, onScreen = shown.execution, metricsPending = state === "searching" && !execution.metrics;
-        const offer = onScreen ? planOffer(onScreen, execution) : null;
+        // An answer whose evidence has expired takes the old plan's numbers with it, so nothing stays beside it.
+        const offer = onScreen && !execution.readExpired ? planOffer(onScreen, execution) : null;
         if (!offer) better = null;
         if (!onScreen) show({ execution, search: { state, early: execution.stage === "first", offer: null, timing: { ...timing } }, metricsPending });
         // The manager may be reading or choosing from the plan on screen: keep it, and offer the better one beside it.

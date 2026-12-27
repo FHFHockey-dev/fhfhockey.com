@@ -1,11 +1,12 @@
 // TJ #322, blueprint B05/B06: an early legal plan, a better one offered beside it, and a stop at 15 seconds.
 import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PLAN_SEARCH_FAILED } from "lib/rosterScheduleOptimizer/planSearch";
 import PlanSearchStatus, { offerText } from "components/RosterScheduleOptimizer/PlanSearchStatus";
 import type { PlanIntent, PlanningResult, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import { defaultWorkspace } from "lib/rosterScheduleOptimizer/workspace";
 import { useCandidateMetrics } from "./useCandidateMetrics";
+import { createRosterPlanningSession, requestRosterPlanning } from "./rosterPlanningExecution";
 import { useRosterPlanning, useRosterPlanningSession } from "./useRosterPlanning";
 
 class MockWorker {
@@ -211,6 +212,41 @@ it("says in plain words that there is no plan when the search fails before one, 
   await act(async () => result.current.page.searchAgain!()); expect(result.current.page).toMatchObject({ error: null, loading: true });
   const next = jobs()[1].requestId; await say(next, { stage: "plan", partial: true, result: BETTER }); await done(next);
   expect(result.current.page).toMatchObject({ result: BETTER, error: null, search: { state: "found" } });
+});
+/** One request as the page's hook makes it, with its delivery and its promise in view. */
+const ask = async () => {
+  const session = createRosterPlanningSession(); session.retain();
+  const request = requestRosterPlanning(snapshot, intent, {}, [], undefined, session), ended: unknown[] = [];
+  request.promise.then(answer => ended.push(answer), error => ended.push((error as Error).name)); await wait(0);
+  return { request, ended, id: jobs().at(-1)!.requestId as number, close: async () => { request.release(); session.release(); await wait(0); } };
+};
+describe("an answer whose evidence has expired (J06)", () => {
+  // Without the lapsed evidence the same week gives other moves, and no points.
+  const UNPRICED = planWith(chain("better", 3, null)), SAME = planWith(chain("early", 1, null)), LAPSED = { result: UNPRICED, displaySnapshot: { ...snapshot, forecasts: [] }, repeats: [], data: null, reuseData: false, readExpired: true, expiresAt: null };
+  it("changed: replaces the plan on screen whole, with no old number and no offer", async () => {
+    const { request, ended, id, close } = await ask(); await first(id); await wait(1_000); expect(request.delivery().execution!.result).toBe(EARLY);
+    await done(id, LAPSED); const shown = request.delivery();
+    expect(shown).toMatchObject({ execution: { result: UNPRICED, readExpired: true, data: null }, search: { state: "found", offer: null }, metricsPending: false });
+    expect(shown.execution!.result!.streaming!.chains.map(row => row.netPoints)).toEqual([null]); expect(ended).toEqual([shown.execution]);
+    request.takeOffer(); expect(request.delivery()).toBe(shown); await close();
+  });
+  it("unchanged: is withdrawn as before for the same moves, or with nothing on screen", async () => {
+    for (const drawn of [true, false]) {
+      const { request, id, close } = await ask(); if (drawn) { await first(id); await wait(1_000); } await done(id, { ...LAPSED, result: drawn ? SAME : UNPRICED });
+      expect(request.delivery()).toMatchObject({ execution: { result: drawn ? SAME : UNPRICED, readExpired: true }, search: { offer: null } }); await close();
+    }
+  });
+  it.each([["a puck drop", "lock"], ["the day turn", "day"]])("unchanged: a plan past %s stays, with the better one beside it", async (_label, boundary) => {
+    const { request, id, close } = await ask(); await first(id); await wait(1_000);
+    // The boundary passed while it was computed: out of date at once, but no evidence has lapsed.
+    await done(id, { result: BETTER, repeats: ["displaySnapshot"], readExpired: false, boundary, expiresAt: Date.now() });
+    expect(request.delivery()).toMatchObject({ execution: { result: EARLY, boundary, readExpired: false }, search: { offer: { games: 2, points: 3 } } });
+    request.takeOffer(); expect(request.delivery()).toMatchObject({ execution: { result: BETTER }, search: { offer: null } }); await close();
+  });
+  it("unchanged: the page shows no number from either", async () => {
+    const { result } = open(); await wait(0); await first(1); await wait(1_000); await done(1, LAPSED);
+    expect(result.current.page).toMatchObject({ result: null, search: null, expired: { result: null } });
+  });
 });
 it("never sends the page the text of a programming error", async () => {
   const post = vi.fn(); vi.stubGlobal("self", { postMessage: post }); vi.resetModules();
