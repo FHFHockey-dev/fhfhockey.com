@@ -233,6 +233,15 @@ describe("the whole warning above the week's grid (TJ, point 4)", () => {
   });
 });
 
+describe("the warning stands twice and is announced once", () => {
+  it.each([1440, 390])("changed: one whole copy in the bar, one in the week's panel, one live alert, at %ipx", async width => {
+    writeWorkspace(localStorage, plan("manual"), [], "owner"); await open(LIVE); await access(); fail("full"); await flip(0); await later(); Object.defineProperty(window, "innerWidth", { value: width, configurable: true }); act(() => { window.dispatchEvent(new Event("resize")); }); await press();
+    const text = /^Your Dec 14–20 plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing\. Unsaved edits are only in this tab, so keep it open\. Free up browser storage, then press Current week to try again\.$/;
+    expect(within(screen.getByRole("group", { name: "Status messages" })).getAllByText(text)).toHaveLength(1); expect(within(screen.getByRole("region", { name: "Week" })).getAllByText(text)).toHaveLength(1);
+    const all = screen.getAllByText(text); expect(all).toHaveLength(2); expect(all.filter(item => item.closest("[role=alert], [role=status], [aria-live]"))).toHaveLength(1);
+  });
+});
+
 describe("another tab stored a different plan for the week being left (neither is written over)", () => {
   async function held(kind: Provider) {
     writeWorkspace(localStorage, plan(kind, next), [], "owner"); writeWorkspace(localStorage, plan(kind, current), [], "owner"); await open(TODAY); await access();

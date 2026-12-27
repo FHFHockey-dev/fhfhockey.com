@@ -98,7 +98,7 @@ describe("\"This matchup continues\", when RSO can't tell (TJ #340)", () => {
   it("stays dismissed", async () => { save(weekly); await start(); press("No, it ended"); expect(offer()).toBeNull(); await again(); expect(offer()).toBeNull(); });
   it("clears nothing and says so when the week can't be stored", async () => {
     const saved = save(weekly); vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); }); await start();
-    expect(screen.getByText(/Your Dec 14–20 plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing/)).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Status messages" })).getByText(/Your Dec 14–20 plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing/)).toBeTruthy();
     expect(stored()).toMatchObject({ context: { startDate: "2026-12-14" }, realized: saved.realized }); expect(offer()).toBeNull();
   });
   it("never offers one account's matchup to another, and offers none after a missed week", async () => {
@@ -128,7 +128,7 @@ describe("\"Current week\" on a page left open past the turn follows the same ru
   });
   it("stays on the week and says so when it can't be stored", async () => {
     await sunday(); vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); }); await press();
-    expect(screen.getByText(/Your Dec 14–20 plan couldn't be saved on this device/)).toBeTruthy(); expect(stored()).toMatchObject({ context: { startDate: "2026-12-14" }, realized: { GOALS: 9 } });
+    expect(within(screen.getByRole("group", { name: "Status messages" })).getByText(/Your Dec 14–20 plan couldn't be saved on this device/)).toBeTruthy(); expect(stored()).toMatchObject({ context: { startDate: "2026-12-14" }, realized: { GOALS: 9 } });
   });
   it("still returns from a week the manager browsed to with this week's own values", async () => {
     await sunday(); await press(); cleanup(); writeWorkspace(localStorage, { ...stored(), realized: { GOALS: 2 } }); open("2026-12-22T17:00:00Z"); await settle();
@@ -174,7 +174,7 @@ describe("a matchup that ends midweek (R06)", () => {
     const saved = save(item => { midweek(item); item.realized = {}; item.opponent = null; item.lockedAssignments = []; item.rules.goalieMinimum.credited = null; });
     open("2026-12-23T01:00:00Z"); await settle(); full(); fireEvent.change(screen.getAllByLabelText("Adds left")[0], { target: { value: "1" } }); fireEvent.blur(screen.getAllByLabelText("Adds left")[0]); await settle();
     await later("2026-12-23T17:00:00Z"); await current();
-    expect(screen.getByText(/Your Dec 14–22 plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing/)).toBeTruthy(); expect(own(saved)).toEqual(saved);
+    expect(within(screen.getByRole("group", { name: "Status messages" })).getByText(/Your Dec 14–22 plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing/)).toBeTruthy(); expect(own(saved)).toEqual(saved);
     expect((screen.getAllByLabelText("Adds left")[0] as HTMLInputElement).value).toBe("1");
   });
   it("writes over neither of two stored copies of a matchup that ended midweek", async () => {
