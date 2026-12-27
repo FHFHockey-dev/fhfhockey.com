@@ -241,7 +241,10 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   // Set when the page opens a saved workspace; the first render after hydration moves it to the current week (TJ #171).
   const openOnCurrentWeek = useRef(false);
   // True until that move is done: it may wait for the lock, and nothing is read or stored for the week the page is about to leave.
-  const [opening, setOpening] = useState(false);
+  const [openingPlan, setOpening] = useState(false);
+  /** A connected plan for another week that opened before access was known: it moves to this week once, when its inputs
+   * unlock (TJ #611, F-004). Names the account and plan, so another plan on screen never moves for it. */
+  const [movesOnAccess, setMovesOnAccess] = useState<string | null>(null);
   const [clearedWeek, setClearedWeek] = useState<string | null>(null);
   // Changes when the question about last week's matchup is asked or answered; the answer itself is stored (matchupTurn).
   const [matchupTurn, setMatchupTurn] = useState(0);
@@ -434,6 +437,9 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const canSync = Boolean(access?.capabilities.includes("rso_sync"));
   const canAutoUpkeep = Boolean(access?.capabilities.includes("rso_auto_upkeep"));
   const inputsLocked = planHeld || viewingSaved || (workspace.context.provider !== "manual" && !canSync && Boolean(account?.snapshot || workspace.roster.length));
+  const openedKey = `${loadedScope ?? ""}:${workspaceContextKey(workspace.context)}`;
+  // While that move waits for the store, nothing is read or saved for the week being left, as when the page opens.
+  const movesNow = movesOnAccess === openedKey && !inputsLocked, opening = openingPlan || movesNow;
   // Pending, failed or missing provider access is the only lock. The lineup goal is a local planning choice, so it
   // stays changeable; every other control keeps the lock. A goal changed under that lock replans from the public
   // read (no private Yahoo read) until access returns; an untouched page reads exactly as before.
@@ -1417,11 +1423,22 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     // Already on the current week with its matchup kept, the move stores nothing, so there is nothing to wait for.
     const mine = workspaceRef.current, { startDate, endDate } = mine.context, here = startDate === currentRange.startDate && endDate === currentRange.endDate
       && (!holdsMatchup(mine) || holdsMatchup(moveToPlanningRange(mine, currentRange, currentRange.today)));
-    if (inputsLocked || planHeld) { opened(); return; }
+    if (inputsLocked || planHeld) {
+      // A plan whose dates hold today stays on them, such as a two-week matchup: only the provider knows its length.
+      if (!planHeld && !viewingSaved && !(startDate <= currentRange.today && currentRange.today <= endDate)) setMovesOnAccess(openedKey);
+      opened(); return;
+    }
     // TJ #181: say once what was left behind; the saved week itself stays stored under its own dates.
     if (here) { turnWeek(); opened(); } else turnToCurrentWeek(opened);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on open only; the turn reads the current workspace itself
   }, [workspaceReady, inputsLocked, planHeld, currentRange, edit]);
+  useEffect(() => {
+    if (movesOnAccess === null) return;
+    // Another plan or the account copy came on screen meanwhile: that was the manager's choice.
+    if (movesOnAccess !== openedKey || planHeld || viewingSaved) { setMovesOnAccess(null); return; }
+    if (movesNow) turnToCurrentWeek(() => setMovesOnAccess(null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when access unlocks the plan; the turn reads the current workspace itself
+  }, [movesOnAccess, movesNow, openedKey, planHeld, viewingSaved]);
   const lastMatchup = useMemo(() => hydrated && !manualScenario && !readOnlySaved && !planHeld ? matchupToContinue(window.localStorage, workspace, currentRange, loadedScope ?? null) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- it reads the stored week, bound to this account, league and week
     [hydrated, manualScenario, readOnlySaved, planHeld, accountKey, loadedScope, matchupTurn, currentRange.startDate, currentRange.endDate]);
