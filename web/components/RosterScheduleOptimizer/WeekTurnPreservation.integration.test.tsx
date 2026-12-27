@@ -18,8 +18,8 @@ const KINDS: Provider[] = ["manual", "yahoo", "fantrax"], CONNECTED: Provider[] 
 const players = [["1", "Kept Center", "NJD"], ["2", "Other Center", "LAK"]].map(([id, name, team], index) => ({ id, nhlId: index + 1, nhlTeamId: index + 1, rosterRevision: `r${id}`, name, teamAbbreviation: team,
   eligiblePositions: ["C"], eligibilityVerified: true, playerClass: "skater" as const, availability: "rostered" as const, ownership: 5, canDrop: true, holdValue: null, reserveEligibility: [] }));
 const games = ["NJD", "LAK"].flatMap(team => ["2026-12-16", "2026-12-23", "2026-12-30"].map(date => ({ id: `${team}${date}`, date, startsAt: `${date}T23:59:00Z`, teamAbbreviation: team, opponent: "NYR", home: true, status: date < "2026-12-20" ? "final" as const : "scheduled" as const, scheduleRevision: `s-${team}` })));
-const last = { startDate: "2026-12-14", endDate: "2026-12-20" }, current = { startDate: "2026-12-21", endDate: "2026-12-27" }, next = { startDate: "2026-12-28", endDate: "2027-01-03" };
-const matchupWeeks = [last, current, next].map((dates, index) => ({ ...dates, week: 11 + index, gameKey: "g" }));
+const last = { startDate: "2026-12-14", endDate: "2026-12-20" }, current = { startDate: "2026-12-21", endDate: "2026-12-27" }, next = { startDate: "2026-12-28", endDate: "2027-01-03" }, third = { startDate: "2027-01-04", endDate: "2027-01-10" };
+const matchupWeeks = [last, current, next, third].map((dates, index) => ({ ...dates, week: 11 + index, gameKey: "g" }));
 const LIVE = "2026-12-20T17:00:00Z", TODAY = "2026-12-23T17:00:00Z";
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 90)); });
 
@@ -80,6 +80,10 @@ const name = (fault: Fault) => typeof fault === "string" ? fault : `only the ${f
 const warned = (dates: string) => screen.queryByText(new RegExp(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing\\. Unsaved edits are only in this tab, so keep it open\\. Free up browser storage, then press Current week to try again\\.`));
 /** The first message in the title bar, where only one line shows. */
 const first = () => screen.getByRole("group", { name: "Status messages" }).querySelector(":scope > :not([hidden])")!.textContent;
+/** What a provider answers for these dates. */
+const answered = (kind: Provider, { startDate, endDate }: typeof last, change: object = {}) => { const base = plan(kind, { startDate, endDate }), asOf = "2026-12-23T16:59:00Z";
+  return { id: "s", context: { ...base.context, asOf }, players, roster: base.roster, games: [], forecasts: [], rules: { ...base.rules, periods: [] }, lockedAssignments: [], realized: {}, opponent: null, evidence: { roster: { source: "synthetic", asOf, seasonId: 20262027, completeness: "complete", limitations: [] } }, ...change }; };
+const again = async () => { const setup = screen.queryAllByRole("button", { name: /^Planner setup/ })[0]; if (setup?.getAttribute("aria-expanded") === "false") fireEvent.click(setup); const button = screen.queryAllByRole("button", { name: "Refresh provider" })[0]; if (button) fireEvent.click(button); await settle(); };
 const FAULTS: Fault[] = ["full", { partial: "last-opened" }, { partial: "undo" }, "blocked", "differs"];
 const each = (kinds: Provider[]) => kinds.flatMap(kind => FAULTS.map(fault => [kind, name(fault), fault] as const));
 
@@ -151,6 +155,37 @@ describe("\"Current week\" from next week, with an edit that isn't saved yet", (
   });
 });
 
+describe("only looking at other weeks, with full storage (V-02)", () => {
+  const step = async (label: "Next" | "Previous") => { fireEvent.click(screen.getByRole("button", { name: `${label} matchup week` })); await settle(); }, quiet = () => screen.queryByText(/couldn't be saved on this device/) === null;
+  async function looking(kind: Provider) { writeWorkspace(localStorage, plan(kind, current), [], "owner"); await open(TODAY); await access(); expect(shown()).toEqual(current); fail("full"); return raw(); }
+  it.each(KINDS)("changed: \"Current week\" gets back from next week, and nothing is written: a %s plan", async kind => {
+    const before = await looking(kind); await step("Next"); expect(shown()).toEqual(next); await press(); expect(shown()).toEqual(current); expect(quiet()).toBe(true); expect(raw()).toEqual(before);
+  });
+  it.each(KINDS)("changed: also after several steps, coming and past weeks mixed: a %s plan", async kind => {
+    const before = await looking(kind); await step("Next"); await step("Next"); expect(shown()).toEqual(third); await press(); expect(shown()).toEqual(current);
+    for (const label of ["Previous", "Next", "Next", "Next", "Previous"] as const) await step(label); expect(shown()).toEqual(next); await press(); expect(shown()).toEqual(current); expect(quiet()).toBe(true); expect(raw()).toEqual(before);
+  });
+  it.each(KINDS)("an edit made before stepping, that couldn't be saved, never leaves the page: a %s plan", async kind => {
+    const before = await looking(kind), was = tick(0).checked; await flip(0); await step("Next"); await press(); expect(tick(0).checked).toBe(!was); expect(quiet()).toBe(false); expect(raw()).toEqual(before);
+  });
+  it.each(KINDS)("an edit made on the week looked at holds that week: a %s plan", async kind => {
+    const before = await looking(kind); await step("Next"); const was = tick(0).checked; await flip(0); await press(); expect(shown()).toEqual(next); expect(warned("Dec 28–Jan 3")).not.toBeNull(); expect(tick(0).checked).toBe(!was); expect(raw()).toEqual(before);
+  });
+  it.each(CONNECTED.flatMap(kind => [[kind, false], [kind, true]] as const))("changed: a refresh while looking isn't the manager's change, an edit after it is: a %s plan (edited: %s)", async (kind, edited) => {
+    const before = await looking(kind); await step("Next"); provided = body => answered(kind, body, { roster: [{ playerId: "1", position: "active" }] }); await again(); await settle(); expect(screen.queryAllByRole("checkbox", { name: "Drop Other Center" })).toHaveLength(kind === "yahoo" ? 0 : 1);
+    if (edited) await flip(0); await press(); expect(shown()).toEqual(edited ? next : current); expect(quiet()).toBe(!edited); expect(raw()).toEqual(before);
+  });
+  it.each(KINDS.flatMap(kind => ["Previous", "Current week"].map(way => [kind, way] as const)))("after a reload on next week a %s plan still gets out when nothing was changed: %s", async (kind, way) => {
+    const before = await looking(kind); await step("Next"); expect(new URL(window.location.href).searchParams.get("week")).toBe(next.startDate); cleanup(); await open(TODAY); await access(); await settle();
+    // A connected plan is still locked when the address is read, so it is on this week already.
+    expect(shown()).toEqual(kind === "manual" ? next : current); if (way === "Previous" && kind === "manual") await step("Previous"); else await press(); expect(shown()).toEqual(current); expect(quiet()).toBe(true); expect(raw()).toEqual(before);
+  });
+  it.each(KINDS)("changed: the warning leaves once the plan on screen is stored, and not before: a %s plan", async kind => {
+    await looking(kind); await step("Next"); await flip(0); await press(); expect(warned("Dec 28–Jan 3")).not.toBeNull(); await flip(1); expect(warned("Dec 28–Jan 3")).not.toBeNull();
+    heal(); await flip(1); expect(warned("Dec 28–Jan 3")).toBeNull(); expect(shown()).toEqual(next); const kept = marks(real(key(next, kind))!); expect(kept.includes("1")).toBe(!tick(0).checked);
+  });
+});
+
 describe("another tab stored a different plan for the week being left (neither is written over)", () => {
   async function held(kind: Provider) {
     writeWorkspace(localStorage, plan(kind, next), [], "owner"); writeWorkspace(localStorage, plan(kind, current), [], "owner"); await open(TODAY); await access();
@@ -203,7 +238,9 @@ describe("when access arrives late, with a goal chosen meanwhile that isn't save
   const chosen = () => within(screen.getByRole("group", { name: "Lineup goal" })).getByRole("button", { name: /Most starts/ }).getAttribute("aria-pressed");
   it.each(each(CONNECTED))("changed: a %s plan stays, warns, keeps the goal and what was stored (%s)", async (kind, _name, fault) => {
     const before = await unsaved(kind); fail(fault); await access();
-    expect(shown()).toEqual(next); expect(warned("Dec 28–Jan 3")).not.toBeNull(); expect(chosen()).toBe("true");
+    expect(shown()).toEqual(next); expect(chosen()).toBe("true");
+    // Once that save has stored the draft whole, the warning has done its work (V-03).
+    const stored = (real(key(next, kind))?.intent.objective === "agp" && fault !== "differs"); expect(warned("Dec 28–Jan 3") === null).toBe(stored); if (typeof fault === "string") expect(stored).toBe(false);
     // Next week isn't over, so the ordinary save goes on trying: its own dates hold the old plan or the whole new draft.
     if (fault === "full" || fault === "blocked") expect(raw()).toEqual(before);
     else { const dated = real(key(next, kind))!, old = JSON.parse(before[key(next, kind)]) as PlanningWorkspace; expect([old, { ...old, intent: { ...old.intent, objective: "agp", revision: dated.intent.revision } }]).toContainEqual(dated); }
