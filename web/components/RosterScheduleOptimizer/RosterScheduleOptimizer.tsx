@@ -58,6 +58,7 @@ import NewerCopy from "./NewerCopy";
 import { keepPlan, keptPlan, newerCopy } from "lib/rosterScheduleOptimizer/newerCopy";
 import { accountSaveId, accountSlot, keepLastOpened, mayLeaveCopies, newerStoredPlan, nothingEntered, offeredAccountSave, parkedPlan, parkPlan, planDifferences, planIsStored, replacedBySave, samePlan, seeCopies, seePlan, settledSaves, settlePutAside, storedApart, type AccountSave, type SeenPlans } from "lib/rosterScheduleOptimizer/newerPlan";
 import NewerPlan from "./NewerPlan";
+import DateField from "./DateField";
 import TrySwap, { type SwapTrial } from "./TrySwap";
 import type { PlanGrid } from "./planGrid";
 import { SignInChanged } from "./signInChanged";
@@ -128,6 +129,9 @@ const weekdayLabel = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDat
 const shortDate = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 /** Every day of the selected dates has ended (3:00 a.m. New York), so the plan is locked. The one switch for that lock: the
  * controls, every edit, storing and the notice all ask here. */
+const CURRENT_WEEK_AGAIN = "press Current week to try again";
+/** Dates a plan can be stored under: in order, and at most 367 days. */
+const namesRange = ({ startDate, endDate }: PlanningWorkspace["context"]) => datesBetween(startDate, endDate).length > 0 && Date.parse(endDate) - Date.parse(startDate) <= 366 * 86_400_000;
 const weekFinished = (workspace: PlanningWorkspace) => planningRangeEnded(workspace.context, new Date());
 const actionTime = (value: string, timeZone: string) => new Intl.DateTimeFormat(undefined, { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(value));
 const periodName = (value: string, rules: LeagueRules) => rules.periods.find((period) => Date.parse(value) >= Date.parse(period.start) && Date.parse(value) < Date.parse(period.end))?.id ?? "period unknown";
@@ -244,7 +248,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const [movesOnAccess, setMovesOnAccess] = useState<string | null>(null);
   const [clearedWeek, setClearedWeek] = useState<string | null>(null);
   // A plan that couldn't be stored before its week was left: said first, and only while that plan is on screen.
-  const [stayed, setStayed] = useState<{ key: string; text: string } | null>(null);
+  const [stayed, setStayed] = useState<{ key: string; text: string; dismissed?: true } | null>(null);
   // Changes when the question about last week's matchup is asked or answered; the answer itself is stored (matchupTurn).
   const [matchupTurn, setMatchupTurn] = useState(0);
   const [hydrated, setHydrated] = useState(!!manualScenario);
@@ -583,7 +587,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (!keepLastOpened(window.localStorage, mine, scope)) return { stored: false, problem: "This browser is out of storage, so RSO couldn't save this plan without losing a version of the last one. Free up browser storage, then change something here to save it." };
     const problem = writeWorkspace(window.localStorage, mine, history.current, scope), stored = planIsStored(window.localStorage, mine, scope);
     if (stored) {
-      if (mine === workspaceRef.current) setStayed(null); // the warning has done its work
+      if (mine === workspaceRef.current && namesRange(mine.context)) setStayed(null); // the warning has done its work
       seePlan(seenPlans.current, window.localStorage, mine.context, scope); parkPlan(window.sessionStorage, mine, null, scope); settlePutAside(window.localStorage, mine, problem === null ? history.current : [], scope);
       const loaded = loadedSave.current; loadedSave.current = null;
       if (loaded && loaded.scope === scope && loaded.key === workspaceContextKey(mine.context)) setSettled(settledSaves(window.localStorage, scope, loaded.id));
@@ -674,6 +678,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   /** Dates the manager only stepped to, coming or past, that had no plan of their own, with the plan as it came along. They are
    * remembered only when the plan they came from was stored whole, so without a change there is nothing on them to keep. */
   const steppedTo = useRef(new Map<string, PlanningWorkspace>());
+  /** For typed dates that name no range: the week they were typed over. */
+  const cameFrom = useRef(new Map<string, Pick<PlanningWorkspace["context"], "startDate" | "endDate" | "timeZone">>());
   const slotOf = (plan: PlanningWorkspace) => contextStorageKey(plan.context, loadedScopeRef.current ?? null);
   const asSteppedTo = (plan: PlanningWorkspace) => { const came = steppedTo.current.get(slotOf(plan)); return came !== undefined && came.intent.revision === plan.intent.revision && samePlan(came, plan); };
   /** What a provider's answer changes on such dates isn't the manager's doing. */
@@ -727,7 +733,9 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       // Changing the dates of a matchup that is over doesn't make its values belong to another week.
       if (changedContext) steppedBack.current[!restoredContext && weekFinished(next) && !matchupOver(current, planningDay(new Date().toISOString())) ? "add" : "delete"](workspaceContextKey(next.context));
       history.current = changedContext ? waiting?.history ?? readWorkspaceHistory(window.localStorage, next, scope) : [...history.current.slice(-(WORKSPACE_HISTORY_LIMIT - 1)), current];
-      if (!manualScenario && changedContext) { if (!restoredContext && (asSteppedTo(current) || storedWhole(current))) steppedTo.current.set(slotOf(next), next); else steppedTo.current.delete(slotOf(next)); }
+      if (!manualScenario && changedContext) { if (!restoredContext && (asSteppedTo(current) || storedWhole(current))) steppedTo.current.set(slotOf(next), next); else steppedTo.current.delete(slotOf(next));
+        const { startDate, endDate, timeZone } = current.context, from = namesRange(current.context) ? { startDate, endDate, timeZone } : cameFrom.current.get(slotOf(current));
+        if (from && !namesRange(next.context)) cameFrom.current.set(slotOf(next), from); }
       if (!manualScenario) next = stampManualEdit(next, new Date(), restoredContext ? "restored" : rangeOrigin === "current" ? "week_move" : "edit");
     }
     return next;
@@ -1382,12 +1390,14 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const rangeNow = () => { const now = new Date(); return { ...currentPlanningRange(now, workspace.context.timeZone, currentProviderPeriod(connected, workspace.context, now)), today: planningDay(now.toISOString()) }; };
   const currentRange = rangeNow();
   useEffect(() => {
+    // Said once: after a failed save it waits until the plan on screen is stored.
+    if (stayed?.key === openedKey) return;
     if (!hydrated || networkSuspended || inputsLocked || workspace.intent.steps.length || currentRange.source !== "provider"
       || !["default", "current"].includes(dateRangeOrigin.current)
       || currentRange.startDate === workspace.context.startDate && currentRange.endDate === workspace.context.endDate) return;
-    openDates(currentRange);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- when the provider's dates arrive; the check reads the current plan itself
-  }, [hydrated, networkSuspended, inputsLocked, workspace.intent.steps.length, workspace.context.startDate, workspace.context.endDate,
+    openDates({ startDate: currentRange.startDate, endDate: currentRange.endDate }, "current", CURRENT_WEEK_AGAIN);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when the provider's dates arrive, or the plan has been stored since; the check reads the current plan itself
+  }, [stayed, hydrated, networkSuspended, inputsLocked, workspace.intent.steps.length, workspace.context.startDate, workspace.context.endDate,
     currentRange.source, currentRange.startDate, currentRange.endDate, edit]);
   // Four actions check for a plan from another tab, store and then change the plan on screen (E06). They do it in the same
   // queue and under the same lock as every other save, so no tab can store in between. A second press while one waits is ignored.
@@ -1410,8 +1420,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (manualScenario || preservationRef.current.phase !== "idle") { turn(); done?.(); } else underWriterLock(turn, done);
   };
   /** Nothing changes: the plan, its unsaved edits and what was stored stay as they are, and the page says so. */
-  const stayOn = ({ context }: PlanningWorkspace) => { setClearedWeek(null); setStayed({ key: `${loadedScopeRef.current ?? ""}:${workspaceContextKey(context)}`,
-    text: `Your ${datesText(context)} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing. Unsaved edits are only in this tab, so keep it open. Free up browser storage, then press Current week to try again.` }); };
+  const stayOn = (plan: PlanningWorkspace, retry = CURRENT_WEEK_AGAIN, context = plan.context) => { setClearedWeek(null); setStayed({ key: `${loadedScopeRef.current ?? ""}:${workspaceContextKey(plan.context)}`,
+    text: `Your ${datesText(context)} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing. Unsaved edits are only in this tab, so keep it open. Free up browser storage, then ${retry}.` }); };
   /** An empty plan goes along whole to dates that hold none, its rules included, so nothing stays behind. */
   const allComesAlong = (plan: PlanningWorkspace, to: PlanningWorkspace) => nothingEntered(plan) && readWorkspace(window.localStorage, to.context, loadedScopeRef.current ?? null) === null;
   /** `reopens`: this week is already stored and opens as it was left, so nothing is cleared and nothing is said. */
@@ -1434,28 +1444,33 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     setClearedWeek(reopens ? null : clearedWeekNotice(before, after));
     edit(current => moveToPlanningRange(current, currentRange, currentRange.today), "current");
   };
-  /** Opens other dates as they were left ("Current week" when this week is stored already or from a later one, and Yahoo's own
-   * matchup dates arriving). The plan on screen has to be stored first, as in a turn. */
-  const openDates = ({ startDate, endDate }: Pick<PlanningWorkspace["context"], "startDate" | "endDate">) => {
-    const before = workspaceRef.current, after = { ...before, context: { ...before.context, startDate, endDate } }, scope = loadedScopeRef.current ?? null;
-    const go = () => { setStayed(null); edit(current => ({ ...current, context: { ...current.context, startDate, endDate } }), "current"); };
-    // Dates that name no range can't be stored under any.
-    const days = datesBetween(before.context.startDate, before.context.endDate).length;
-    if (manualScenario || preservationRef.current.phase !== "idle" || !days || rangeTooLong || workspaceContextKey(before.context) === workspaceContextKey(after.context)) { go(); return; }
+  /** A stored week that is over and was only looked at: nothing of the manager's is at stake, even when storage can't be read. */
+  const onlyLookedAt = (plan: PlanningWorkspace) => {
+    const seen = weekFinished(plan) && seenPlans.current.get(slotOf(plan))?.plan;
+    return Boolean(seen) && (seen as PlanningWorkspace).intent.revision === plan.intent.revision && samePlan(seen as PlanningWorkspace, plan);
+  };
+  /** Opens other dates, or the same ones in another time zone, as they were left. The plan on screen has to be stored first,
+   * as in a turn; when it can't be, the page stays and `retry` ends its warning. Every way to change the dates comes here. */
+  const openDates = (to: Partial<Pick<PlanningWorkspace["context"], "startDate" | "endDate" | "timeZone">>, origin: "custom" | "current" = "custom", retry = "try again") => {
+    const before = workspaceRef.current, after = { ...before, context: { ...before.context, ...to } }, scope = loadedScopeRef.current ?? null;
+    const change = () => edit(current => ({ ...current, context: { ...current.context, ...to } }), origin), go = () => { setStayed(null); change(); };
+    if (manualScenario || preservationRef.current.phase !== "idle" || workspaceContextKey(before.context) === workspaceContextKey(after.context)) { change(); return; }
     // Stored already, or only looked at: nothing to write, so nothing to wait for.
-    try { if (asSteppedTo(before) || planIsKept(window.localStorage, before, scope)) { go(); return; } } catch { /* blocked storage: the check below says so */ }
+    try { if (asSteppedTo(before) || onlyLookedAt(before) || planIsKept(window.localStorage, before, scope)) { go(); return; } } catch { /* blocked storage: the check below says so */ }
     underWriterLock(() => {
-      const mine = workspaceRef.current;
+      // Dates that name no range can't be stored under any: what was changed on them belongs to the week they were typed over.
+      const page = workspaceRef.current, typedOver = namesRange(page.context) ? null : cameFrom.current.get(slotOf(page)), mine = typedOver ? { ...page, context: { ...page.context, ...typedOver } } : page;
       let kept = false;
       try {
-        const storage = window.localStorage, offer = newerStoredPlan(seenPlans.current, storage, mine, scope);
-        if (allComesAlong(mine, after)) kept = true;
+        const storage = window.localStorage, offer = newerStoredPlan(seenPlans.current, storage, mine, scope), stored = typedOver ? readWorkspace(storage, mine.context, scope) : null;
+        const steps = !typedOver ? history.current : stored ? [...readWorkspaceHistory(storage, stored, scope), stored] : [];
+        if (allComesAlong(page, after)) kept = true;
         // A plan that waits for a choice is kept in this tab; one another tab replaced holds nothing of its own.
-        else if (offer?.unsaved) { heldByNewerPlan(); const held = parkedPlan(window.sessionStorage, mine.context, scope)?.workspace; kept = held !== undefined && samePlan(held, mine); }
+        else if (offer?.unsaved) { if (typedOver) parkPlan(window.sessionStorage, mine, steps, scope); else heldByNewerPlan(); const held = parkedPlan(window.sessionStorage, mine.context, scope)?.workspace; kept = held !== undefined && samePlan(held, mine); }
         else if (offer) kept = offer.copies !== true || storedApart(storage, mine, scope);
-        else kept = keepMatchupBeforeTurn(storage, mine, after, scope, history.current);
+        else kept = keepMatchupBeforeTurn(storage, mine, after, scope, steps);
       } catch { /* blocked storage */ }
-      if (kept) go(); else stayOn(mine);
+      if (kept) go(); else stayOn(page, retry, mine.context);
     });
   };
   // TJ #171 (2026-12-17): RSO opens on today's week. A saved workspace reopened on its own dates, so a week saved last
@@ -1564,7 +1579,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     set("week", weekIndex >= 0 ? workspace.context.startDate : null);
     if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url);
   }, [tab, setupTab, weekIndex, workspace.context.startDate]);
-  const selectWeek = (index: number) => { const week = matchupWeeks[index]; if (week) edit(current => ({ ...current, context: { ...current.context, startDate: week.startDate, endDate: week.endDate } })); };
+  const selectWeek = (index: number) => { const week = matchupWeeks[index]; if (week) openDates({ startDate: week.startDate, endDate: week.endDate }); };
   const today = manualScenario ? scheduleToday : planningDay(new Date().toISOString()); // turns at 3:00 a.m. New York time (A04)
   const { startDate: rangeStart, endDate: rangeEnd } = workspace.context;
   // A week picked after it ended (TJ #171 opens on today's week; ‹ can still go back): every game has been played, so
@@ -1580,7 +1595,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     // A matchup known to run today stays whole.
     const running = matchup !== null && matchup.startDate <= today && today <= matchup.endDate;
     if ((ended || running) && !manualScenario) turnToCurrentWeek(undefined, over && kept);
-    else openDates(currentRange);
+    else openDates({ startDate: currentRange.startDate, endDate: currentRange.endDate }, "current", CURRENT_WEEK_AGAIN);
   };
   // While tonight's lineup is unsettled (TJ #312) the plan can't reach back into it, so tomorrow is the slider's first stop.
   const planFloor = afterTonight ?? today, planMin = rangeStart > planFloor ? rangeStart : planFloor;
@@ -1602,7 +1617,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (readOnlySaved || planHeld) return;
     setPlanFromChoice(null);
     // Widening the range is a range change like "Current week": the context changes, so the provider refreshes once.
-    if (rangeStart > weekStart) edit(current => ({ ...current, context: { ...current.context, startDate: weekStart, endDate: weekEnd } }),
+    if (rangeStart > weekStart) openDates({ startDate: weekStart, endDate: weekEnd },
       weekStart === currentRange.startDate && weekEnd === currentRange.endDate ? "current" : "custom");
   };
   const plannableDates = useMemo(() => dates.filter(date => date < today || date >= planStart), [dates, today, planStart]);
@@ -2127,7 +2142,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const accountActions = <>{account?.snapshot && !planChoice && <button className={phone ? styles.commandControl : undefined} disabled={planHeld} onClick={() => { settleSave(account); dateRangeOrigin.current = "restored"; setWorkspace(account.workspace); setViewingSaved(true); }}>View account save</button>}{access?.capabilities.includes("rso_account_save") && !readOnlySaved && <button className={phone ? styles.commandControl : styles.primaryAction} onClick={() => void saveAccount()} disabled={saveBusy} aria-busy={saveBusy} aria-describedby="rso-account-save-status">Save to account{saveBusy && <span aria-hidden="true"> · Saving…</span>}</button>}</>;
   // The one control that answers each league check, shown right under it in the League checks panel.
   const checkFix = (item: string) => {
-    if (item === timeZoneItem) return <div className={styles.checkFix}><label>Your league&apos;s time zone<select disabled={readOnlySaved} value={workspace.context.timeZone} onChange={(event) => { const zone = event.target.value; edit((current) => ({ ...current, context: { ...current.context, timeZone: zone } })); }}>
+    if (item === timeZoneItem) return <div className={styles.checkFix}><label>Your league&apos;s time zone<select disabled={readOnlySaved} value={workspace.context.timeZone} onChange={(event) => { const zone = event.target.value; openDates({ timeZone: zone }); }}>
       {!LEAGUE_TIME_ZONES.some(([, zone]) => zone === workspace.context.timeZone) && <option value={workspace.context.timeZone}>{zoneLabel(workspace.context.timeZone)}</option>}
       {LEAGUE_TIME_ZONES.map(([label, zone]) => <option key={zone} value={zone}>{label}</option>)}</select></label><button type="button" disabled={readOnlySaved} onClick={() => confirmTimeZone(true)}>That&apos;s right</button></div>;
     if (/^Enter your goalie starts/.test(item)) return <div className={styles.checkFix}><label>Goalie starts so far this week<CommitNumber disabled={readOnlySaved} value={rules.goalieMinimum.credited ?? null} onCommit={(raw) => updateRules((rules) => ({ ...rules, goalieMinimum: { ...rules.goalieMinimum, credited: raw ? Number(raw) : null } }))} /></label></div>;
@@ -2148,7 +2163,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const planMetrics = <section className={styles.metrics} aria-label="Plan summary"><Metric label="Active games" extra={!countsUnknown && result && goaliePart(result.selected) ? startCounts(result.selected).goalieStarts ? `+ ${goalieStartsShort(startCounts(result.selected).goalieStarts)}` : "+ G starts ?" : undefined} value={countsUnknown ? "Unknown" : result ? goaliePart(result.selected) ? number(startCounts(result.selected).skaterGames) : `${number(result.selected.activeGames)}${utilizationCapacity ? ` / ${utilizationCapacity}` : ""}` : "—"} detail={result && utilizationCapacity && !countsUnknown ? goaliePart(result.selected) ? `+ ${goaliePart(result.selected)}` : `${Math.round(100 * result.selected.activeGames / utilizationCapacity)}% of slots used` : "Starts in active slots"} /><Metric label="Bench games" value={countsUnknown ? "Unknown" : number(result?.selected.benchGames)} detail={!countsUnknown && result?.selected.scheduledGames ? `${Math.round(100 * result.selected.benchGames / result.selected.scheduledGames)}% on bench` : "Games on bench"} /><Metric label={rules.scoring.mode === "categories" ? "Category outcomes" : "Projected points"} value={tally?.value ?? projectedTotal(result?.selected)} detail={unknownDropDetail(result?.selected, result?.baseline, nameOf) ?? tally?.detail ?? incompleteTotalDetail(result?.selected, without) ?? (result?.selected.projectedValue == null ? "No projections" : "Active games only")} />{shownDrops.length ? <Metric label={<Lvrp />} value={shownDrops.map(nameOf).join(" + ")} detail={shownDrops.map(id => dropFactsFor(id).detail).join(" + ")} /> : noDropNeeded ? <Metric label={<Lvrp />} value="None needed" detail={`The ${chosenNoDrop ? "chosen" : "suggested"} plan drops nobody`} /> : <Metric label={<Lvrp />} value="—" detail={roster.length ? "None suggested" : "Add your roster"} />}<Metric label="Opponent" value={snapshot?.opponent?.teamName ?? "—"} detail={!snapshot?.opponent ? "No matchup data yet" : snapshot.opponent.points != null ? `${number(snapshot.opponent.points)}${rules.scoring.mode === "categories" ? " categories won" : " pts"}${snapshot.opponent.projectedPoints != null ? ` · ${number(snapshot.opponent.projectedPoints)} projected` : ""}` : "Totals not available yet"} /></section>;
   const goalieChip = goalieMinimum ? <button className={styles.goalieChip} onClick={() => reachInput("roster", "#rso-rule-settings")} title="Goalie starts so far this week / league minimum"><span className={styles.metricLabel}>Goalie starts</span> <strong>{result?.selected.goalie.credited ?? "?"}/{goalieMinimum}</strong></button> : null;
   const comparisonBox = result && rules.scoring.mode !== "categories" && <div className={styles.comparison} aria-label="Lineup comparison"><span>Compare</span><p data-selected={result.selected.objective === "agp"} title={goaliePart(result.noMoveAgp) ? `Plus ${goaliePart(result.noMoveAgp)}` : undefined}><span className={styles.headLong}>Most starts</span><span className={styles.headShort} data-short="Starts" aria-hidden="true" /> <b>{countsUnknown ? "GP unknown" : gamesPlayed(result.noMoveAgp)} · {comparisonPoints(result.noMoveAgp, without)}</b></p><p data-selected={result.selected.objective === "outcome"} title={goaliePart(result.noMoveOutcome) ? `Plus ${goaliePart(result.noMoveOutcome)}` : undefined}><span className={styles.headLong}>Best projected points</span><span className={styles.headShort} data-short="Points" aria-hidden="true" /> <b>{countsUnknown ? "GP unknown" : gamesPlayed(result.noMoveOutcome)} · {comparisonPoints(result.noMoveOutcome, without)}</b></p></div>;
-  const stayWarning = stayed?.key === openedKey && <>{stayed.text} <button type="button" onClick={() => setStayed(null)}>Dismiss</button></>;
+  const stayWarning = stayed?.key === openedKey && !stayed.dismissed && <>{stayed.text} <button type="button" onClick={() => setStayed({ ...stayed, dismissed: true })}>Dismiss</button></>;
   // With Planner Setup folded its Refresh button is out of sight, so a failed refresh brings one along.
   const refreshInMessage = desktop && !setupExpanded && workspace.context.provider === "yahoo" && !refreshUnavailable && refreshFeedback?.state === "error" && !refreshFeedback.ownSteps && !refreshPaused;
   return <div ref={workspaceElement} className={styles.workspace} data-rso-tab={tab}>
@@ -2263,8 +2278,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
           const team = ownTeams.find(row => row.provider === provider && row.id === defaultTeams[provider]);
           edit((current) => ({ ...current, context: { ...current.context, provider, ...(team ? { teamId: team.id, leagueId: team.external_league_id } : {}) } })); setConnected(null); }}><option value="manual">Manual</option><option value="yahoo">Yahoo{!access?.capabilities.includes("rso_sync") ? " saved view" : ""}</option><option value="fantrax">Fantrax{!access?.capabilities.includes("rso_sync") ? " saved view" : ""}</option></select></label>
         {/* No Season picker (TJ 2026-12-19): lineups are only managed for the current season, which the workspace already holds. */}
-        <span id="rso-custom-dates" className={styles.customDates} data-open={customDates || dateRangeOrigin.current === "custom"}><label>From<input type="date" value={workspace.context.startDate} onChange={(event) => edit((current) => ({ ...current, context: { ...current.context, startDate: event.target.value } }))} /></label>
-        <label>Through<input type="date" value={workspace.context.endDate} onChange={(event) => edit((current) => ({ ...current, context: { ...current.context, endDate: event.target.value } }))} /></label></span>
+        <span id="rso-custom-dates" className={styles.customDates} data-open={customDates || dateRangeOrigin.current === "custom"}><DateField label="From" value={workspace.context.startDate} pick={startDate => openDates({ startDate })} />
+        <DateField label="Through" value={workspace.context.endDate} pick={endDate => openDates({ endDate })} /></span>
         {workspace.context.provider !== "manual" && <>{ownTeams.some((team) => team.provider === workspace.context.provider) ? <label>My team<select value={workspace.context.teamId} onChange={(event) => { const team = ownTeams.find((row) => row.id === event.target.value); if (team) edit((current) => ({ ...current, context: { ...current.context, teamId: team.id, leagueId: team.external_league_id } })); }}><option value="manual">Select an owned team</option>{ownTeams.filter((team) => team.provider === workspace.context.provider).map((team) => <option key={team.id} value={team.id}>{team.team_name} — {team.external_leagues?.league_name ?? team.external_league_id}</option>)}</select></label> : <p className={styles.setupNote}>No {workspace.context.provider === "yahoo" ? "Yahoo" : "Fantrax"} team yet. <Link href="/account">Connect your league in Account settings ›</Link></p>}</>}
         {/* Plain setup (TJ 2026-12-06): a manual league's ID is just a name that keeps your manual leagues apart, so it
             reads as one ("manual" shows as blank); a connected team picked under My team already names its league, and
@@ -2282,7 +2297,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
           {leagueChecks.length || (showDiagnostics && capabilities?.diagnostics?.length) ? <section id="rso-league-checks" className={styles.setupChecks} tabIndex={-1} aria-labelledby="rso-league-checks-title"><h3 id="rso-league-checks-title">League checks</h3><p>{leagueChecks.length ? `${leagueChecks.length} ${leagueChecks.length === 1 ? "item" : "items"} to review` : "No items to review"}{showDiagnostics && ` · ${partialProviderInputs ? "Planning uses partial provider inputs" : "Provider inputs complete"}`}</p><ul>{leagueChecks.map((limitation, index) => <li key={index}>{limitation}{limitation === timeZoneItem && <> <button type="button" onClick={() => confirmTimeZone(true)}>Confirm {zoneTime(workspace.context.timeZone)}</button></>}{confirmableNote(limitation) && <> <button type="button" onClick={() => confirmRuleNote(limitation)}>Confirm</button></>}</li>)}</ul>{showDiagnostics && capabilities?.diagnostics?.length ? <details><summary>Provider diagnostics</summary><ul>{capabilities.diagnostics.map((line, index) => <li key={index}>{line}</li>)}</ul></details> : null}</section> : null}
           <div className={styles.setupRules} {...readOnlyInert}>{leagueItems.length > 0 && <div id="rso-league-confirmations" aria-label="Confirmed for this league"><h3>Confirmed for this league</h3><p>Reused for every week of this team until the setting changes. Ask again to answer one afresh.</p><ul>{leagueItems.map(item => <li key={item.id}>{item.label}{carriedIds.includes(item.id) ? " · confirmed in an earlier week" : ""} <button type="button" disabled={readOnlySaved} aria-label={`Ask again: ${item.label}`} onClick={() => askAgain(item.id)}>Ask again</button></li>)}</ul></div>}<div className={styles.settingsGrid}>
         {/* A short list of plain zone names (TJ 2026-12-06), stored as the same IANA ids; an unusual saved zone stays as an extra choice. */}
-        <label>League time zone<select id="rso-time-zone" disabled={readOnlySaved || !!manualScenario} value={workspace.context.timeZone} onChange={(event) => { const zone = event.target.value; edit((current) => ({ ...current, context: { ...current.context, timeZone: zone } })); }}>
+        <label>League time zone<select id="rso-time-zone" disabled={readOnlySaved || !!manualScenario} value={workspace.context.timeZone} onChange={(event) => { const zone = event.target.value; openDates({ timeZone: zone }); }}>
           {!LEAGUE_TIME_ZONES.some(([, zone]) => zone === workspace.context.timeZone) && <option value={workspace.context.timeZone}>{zoneLabel(workspace.context.timeZone)}</option>}
           {LEAGUE_TIME_ZONES.map(([label, zone]) => <option key={zone} value={zone}>{label}</option>)}</select></label>
         <label>Lineup mode<select id="rso-lineup-mode" value={rules.lineupMode} onChange={(event) => updateRules((rules) => ({ ...rules, lineupMode: event.target.value as LeagueRules["lineupMode"] }))}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="unsupported">Other / unknown</option></select></label><label>Scoring<select value={rules.scoring.mode} onChange={(event) => updateRules((rules) => ({ ...rules, scoring: { ...rules.scoring, mode: event.target.value as LeagueRules["scoring"]["mode"] } }))}><option value="points">Points</option><option value="categories">Categories</option></select></label>{Object.entries(rules.rosterSlots).map(([slot, count]) => <label key={slot}>{slot}<input type="number" min="0" value={count} onChange={(event) => updateRules((rules) => ({ ...rules, rosterSlots: { ...rules.rosterSlots, [slot]: Number(event.target.value) } }))} /></label>)}</div>

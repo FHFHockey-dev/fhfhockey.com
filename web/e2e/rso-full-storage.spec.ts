@@ -82,3 +82,28 @@ for (const width of [1440, 390]) test(`the whole warning stands above the week's
   await expect(page.locator("#rso-week-over")).toHaveCount(0); expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   await whole.scrollIntoViewIfNeeded(); if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/whole-warning-${width}.png` });
 });
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).filter({ visible: true }).first();
+/** Digits as a person types them into the field (US order), then Enter, or a click somewhere else. */
+async function typeDate(page: Page, index: number, digits: string, leave: "Enter" | "click" = "Enter") { await page.locator("#rso-custom-dates input").nth(index).click({ position: { x: 14, y: 12 } }); await page.keyboard.type(digits, { delay: 40 }); if (leave === "Enter") await page.keyboard.press("Enter"); else await page.getByRole("heading", { name: "Optimized Week" }).click(); await page.waitForTimeout(300); }
+
+test("only looking around with full storage: every way back works and nothing is written", async ({ page }) => {
+  await open(page, after, "2026-10-14T14:00:00Z"); await tickThree(page); expect(await fill(page)).toBe("QuotaExceededError"); const before = await plans(page);
+  const list = (index: string) => page.getByRole("group", { name: "Matchup week" }).filter({ visible: true }).first().getByRole("combobox").selectOption(index);
+  const dates = page.getByRole("button", { name: "Custom dates" }).filter({ visible: true }).first();
+  const ways: Array<[string, () => Promise<unknown>]> = [["‹ Prev", () => button(page, "Previous matchup week").click()], ["Current week", () => currentWeek(page)], ["the week list", () => list("1")],
+    ["typed dates", async () => { if (await page.locator("#rso-custom-dates input").first().isHidden()) await dates.click(); await typeDate(page, 0, "10122026"); await typeDate(page, 1, "10182026", "click"); }]];
+  for (const [name, back] of ways) await test.step(`from next week: ${name}`, async () => { await button(page, "Next matchup week").click(); await onWeek(page, later); await back(); await onWeek(page, after); });
+  for (const [name, back] of [["Next", () => button(page, "Next matchup week").click()], ways[1], ways[2]] as typeof ways) await test.step(`from last week: ${name}`, async () => { await button(page, "Previous matchup week").click(); await onWeek(page, week); await back(); await onWeek(page, after); });
+  await expect(page.getByText(/couldn't be saved on this device/)).toHaveCount(0); expect(await plans(page)).toBe(before); await expect(box(page, 0)).toBeChecked();
+});
+
+test("an edit that doesn't fit holds the week against the arrow and a typed date, and goes along once it fits", async ({ page }) => {
+  await open(page, after, "2026-10-14T14:00:00Z"); await tickThree(page); await page.getByRole("button", { name: "Custom dates" }).filter({ visible: true }).first().click(); expect(await fill(page)).toBe("QuotaExceededError"); const before = await plans(page); await untick(page, 0);
+  await button(page, "Next matchup week").click(); await staysWith(page, after, 0, before, "Oct 12–18"); await expect(page.locator("#rso-week-kept")).toContainText("Free up browser storage, then try again.");
+  if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/arrow-stays.png` });
+  await typeDate(page, 0, "10132026"); await staysWith(page, after, 0, before, "Oct 12–18");
+  await free(page); const slots = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.includes(":context:") && !key.endsWith(":undo")).length), had = await slots();
+  await typeDate(page, 0, "10132026"); await onWeek(page, { startDate: "2026-10-13", endDate: "2026-10-18" }); await expect(page.getByText(/couldn't be saved on this device/)).toHaveCount(0);
+  expect(await slots(), "one new plan, none for a half-typed date").toBe(had + 1); expect((JSON.parse((await stored(page, after))!) as PlanningWorkspace).intent.protectedPlayerIds).toContain(players[0].id);
+});

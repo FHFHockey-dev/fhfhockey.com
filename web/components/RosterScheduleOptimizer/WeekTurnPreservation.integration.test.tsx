@@ -156,7 +156,7 @@ describe("\"Current week\" from next week, with an edit that isn't saved yet", (
 });
 
 describe("only looking at other weeks, with full storage (V-02)", () => {
-  const step = async (label: "Next" | "Previous") => { fireEvent.click(screen.getByRole("button", { name: `${label} matchup week` })); await settle(); }, quiet = () => screen.queryByText(/couldn't be saved on this device/) === null;
+  const step = async (label: "Next" | "Previous") => { fireEvent.click(screen.getByRole("button", { name: `${label} matchup week` })); await settle(); }, quiet = () => screen.queryAllByText(/couldn't be saved on this device/).length === 0;
   async function looking(kind: Provider) { writeWorkspace(localStorage, plan(kind, current), [], "owner"); await open(TODAY); await access(); expect(shown()).toEqual(current); fail("full"); return raw(); }
   it.each(KINDS)("changed: \"Current week\" gets back from next week, and nothing is written: a %s plan", async kind => {
     const before = await looking(kind); await step("Next"); expect(shown()).toEqual(next); await press(); expect(shown()).toEqual(current); expect(quiet()).toBe(true); expect(raw()).toEqual(before);
@@ -286,6 +286,90 @@ describe("Yahoo's own matchup dates arrive and are longer than this week", () =>
   it("changed: stays, warns and keeps an edit that can't be stored", async () => {
     await waiting(); const was = tick(0).checked, before = raw(); fail("full"); await flip(0); await refresh(); expect(shown()).toEqual(current); expect(warned("Dec 21–27")).not.toBeNull(); expect(tick(0).checked).toBe(!was); expect(raw()).toEqual(before);
     heal(); await press(); expect(shown()).toEqual(matchup); expect(marks(real(key(current, "yahoo"))!).includes("1")).toBe(was);
+  });
+  it("changed: it warns once, tries again neither by itself nor on Dismiss, and goes there once the plan is stored", async () => {
+    await waiting(); const was = tick(0).checked; let tries = 0; fail("full"); await flip(0); await refresh(); expect(warned("Dec 21–27")).not.toBeNull();
+    Storage.prototype.setItem = (name: string) => { if (name === key(current, "yahoo")) tries++; throw new DOMException("full", "QuotaExceededError"); };
+    await later(TODAY); await later(TODAY); expect(tries).toBe(0); fireEvent.click(screen.getAllByRole("button", { name: "Dismiss" })[0]); await settle(); expect(tries).toBe(0); expect(shown()).toEqual(current); expect(warned("Dec 21–27")).toBeNull();
+    heal(); await flip(1); await settle(); expect(shown()).toEqual(matchup); expect(marks(real(key(current, "yahoo"))!).includes("1")).toBe(was);
+  });
+});
+
+describe("the ‹ Prev and Next arrows (section 1b)", () => {
+  const ARROWS = [["Previous matchup week", last], ["Next matchup week", next]] as const;
+  const step = async (label: string) => { fireEvent.click(screen.getByRole("button", { name: label })); await settle(); };
+  const stays = (dates: string) => within(screen.getByRole("group", { name: "Status messages" })).queryByText(new RegExp(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing\\. Unsaved edits are only in this tab, so keep it open\\. Free up browser storage, then try again\\.`));
+  /** This week on screen, last and next week stored too, and one tick changed that didn't fit. */
+  async function unsaved(kind: Provider) {
+    for (const dates of [last, next, current]) writeWorkspace(localStorage, plan(kind, dates), [], "owner"); await open(TODAY); await access(); expect(shown()).toEqual(current);
+    const before = raw(), was = tick(0).checked; fail("full"); await flip(0); expect(raw()).toEqual(before); return { before, was };
+  }
+  const STOPS = FAULTS.filter(fault => fault !== "differs");
+  it.each(KINDS.flatMap(kind => ARROWS.flatMap(([label]) => STOPS.map(fault => [kind, label, name(fault), fault] as const))))("changed: a %s plan stays, warns, keeps the edit and what was stored: %s (%s)", async (kind, label, _name, fault) => {
+    const { before, was } = await unsaved(kind); fail(fault); await step(label);
+    expect(shown()).toEqual(current); expect(stays("Dec 21–27")).not.toBeNull(); expect(first()).toMatch(/^Your Dec 21–27 plan/); expect(screen.queryByText(/press Current week to try again/)).toBeNull(); expect(tick(0).checked).toBe(!was); expect(raw()).toEqual(before);
+  });
+  it.each(KINDS.flatMap(kind => ARROWS.map(([label, dates]) => [kind, label, dates] as const)))("changed: once there is room a %s plan leaves with its latest edit stored, and opens again: %s", async (kind, label, dates) => {
+    const { was } = await unsaved(kind); await step(label); expect(shown()).toEqual(current); await flip(1); heal(); await step(label);
+    expect(shown()).toEqual(dates); expect(stays("Dec 21–27")).toBeNull(); expect(marks(real(key(current, kind))!)).toEqual(was ? ["1", "2"] : []);
+    await step(label === ARROWS[0][0] ? "Next matchup week" : "Previous matchup week"); expect(shown()).toEqual(current); expect([tick(0).checked, tick(1).checked]).toEqual([!was, !was]);
+  });
+  it.each(KINDS)("changed: the week list and the phone's stepper do the same for a %s plan", async kind => {
+    const { before, was } = await unsaved(kind); fireEvent.change(within(screen.getByRole("group", { name: "Matchup week" })).getByRole("combobox"), { target: { value: "0" } }); await settle();
+    expect(shown()).toEqual(current); expect(stays("Dec 21–27")).not.toBeNull(); expect(tick(0).checked).toBe(!was); expect(raw()).toEqual(before);
+    cleanup(); heal(); Object.defineProperty(window, "innerWidth", { value: 390, configurable: true }); await open(TODAY); await access(); fail("full"); await flip(0); await step("Next matchup week"); expect(shown()).toEqual(current); expect(stays("Dec 21–27")).not.toBeNull();
+  });
+  it.each(KINDS.flatMap(kind => ["full", "blocked"].map(fault => [kind, fault as Fault] as const)))("a finished %s week that is only looked at can be left, with storage %s, and gets no new record", async (kind, fault) => {
+    for (const dates of [last, current]) writeWorkspace(localStorage, plan(kind, dates), [], "owner"); await open(TODAY); await access(); await step("Previous matchup week"); expect(shown()).toEqual(last); const before = raw();
+    fail(fault as Fault); await step("Next matchup week"); expect(shown()).toEqual(current); expect(screen.queryAllByText(/couldn't be saved/)).toEqual([]); expect(raw()).toEqual(before);
+  });
+  it.each(KINDS.flatMap(kind => ["full", "blocked"].map(fault => [kind, fault as Fault] as const)))("the same for a finished week with no %s plan of its own (storage %s)", async (kind, fault) => {
+    writeWorkspace(localStorage, plan(kind, current), [], "owner"); await open(TODAY); await access(); await step("Previous matchup week"); expect(shown()).toEqual(last); expect(real(key(last, kind))).toBeNull(); const before = raw();
+    fail(fault as Fault); await step("Next matchup week"); expect(shown()).toEqual(current); expect(screen.queryAllByText(/couldn't be saved/)).toEqual([]); expect(raw()).toEqual(before);
+  });
+  it.each(KINDS.flatMap(kind => ARROWS.map(([label, dates]) => [kind, label, dates] as const)))("a %s plan that is stored leaves at the press itself, also with full storage: %s", async (kind, label, dates) => {
+    for (const other of [last, next, current]) writeWorkspace(localStorage, plan(kind, other), [], "owner"); await open(TODAY); await access(); await flip(0); const before = raw(); fail("full");
+    fireEvent.click(screen.getByRole("button", { name: label })); expect(shown()).toEqual(dates); await settle(); expect(shown()).toEqual(dates); expect(screen.queryAllByText(/couldn't be saved/)).toEqual([]); expect(raw()).toEqual(before);
+  });
+  it("a plan with nothing entered goes from week to week at the press itself", async () => {
+    await open(TODAY); await access(); fireEvent.click(screen.getByRole("button", { name: "Next matchup week" })); expect(shown()).toEqual(next); await settle(); fail("full"); fireEvent.click(screen.getByRole("button", { name: "Previous matchup week" })); expect(shown()).toEqual(current);
+  });
+});
+
+describe("every other way to change the dates (section 1b)", () => {
+  const field = (label: string) => screen.getAllByLabelText(label)[0] as HTMLInputElement, set = (label: string) => async (value: string) => { fireEvent.change(field(label), { target: { value } }); await settle(); };
+  const list = async (index: string) => { fireEvent.change(within(screen.getByRole("group", { name: "Matchup week" })).getByRole("combobox"), { target: { value: index } }); await settle(); };
+  const arrow = async (label: string) => { fireEvent.click(screen.getByRole("button", { name: `${label} matchup week` })); await settle(); }, zone = set("League time zone");
+  const stays = (dates: string) => screen.queryAllByText(new RegExp(`Your ${dates} plan couldn't be saved on this device.*then try again\\.`)).length > 0, quiet = () => screen.queryAllByText(/couldn't be saved on this device/).length === 0;
+  const AWAY: Array<[string, () => Promise<void>]> = [["From", () => set("From")("2026-12-24")], ["Through", () => set("Through")("2027-01-03")], ["the time zone", () => zone("America/Chicago")], ["the week list", () => list("0")]];
+  async function unsaved(kind: Provider) { writeWorkspace(localStorage, plan(kind, current), [], "owner"); await open(TODAY); await access(); const before = raw(), was = tick(0).checked; fail("full"); await flip(0); expect(raw()).toEqual(before); return { before, was }; }
+  it.each(KINDS.flatMap(kind => AWAY.flatMap(([label, go]) => (["full", "blocked"] as const).map(fault => [kind, label, fault, go] as const))))("changed: a %s plan stays, warns and keeps the edit: %s (%s), and the control goes back", async (kind, _label, fault, go) => {
+    const { before, was } = await unsaved(kind); fail(fault); await go();
+    expect(shown()).toEqual(current); expect(field("League time zone").value).toBe("America/New_York"); expect(stays("Dec 21–27")).toBe(true); expect(tick(0).checked).toBe(!was); expect(raw()).toEqual(before);
+    heal(); await go(); expect(quiet()).toBe(true); expect(marks(real(key(current, kind))!).includes("1")).toBe(was);
+  });
+  it.each(KINDS)("changed: \"Full week\" from part of a week: a %s plan", async kind => {
+    const part = { startDate: "2026-12-24", endDate: "2026-12-27" }; writeWorkspace(localStorage, plan(kind, current), [], "owner"); await open(TODAY); await access(); await set("From")(part.startDate); expect(shown()).toEqual(part); const before = raw(), was = tick(0).checked;
+    const full = () => screen.getAllByRole("button", { name: /^(Plan the )?[Ff]ull week$/ })[0]; fail("full"); await flip(0); fireEvent.click(full()); await settle(); expect(shown()).toEqual(part); expect(stays("Dec 24–27")).toBe(true); expect(tick(0).checked).toBe(!was); expect(raw()).toEqual(before);
+    heal(); fireEvent.click(full()); await settle(); expect(shown()).toEqual(current); expect(marks(real(key(part, kind))!).includes("1")).toBe(was);
+  });
+  const BACK: Array<[string, () => Promise<void>]> = [["‹ Prev", () => arrow("Previous")], ["the week list", () => list("1")], ["From and Through", async () => { await set("From")(current.startDate); await set("Through")(current.endDate); }], ["Current week", press]];
+  it.each(KINDS.flatMap(kind => BACK.map(([label, go]) => [kind, label, go] as const)))("a coming week a %s plan only looked at lets go with full storage, and nothing is written: %s", async (kind, _label, go) => {
+    writeWorkspace(localStorage, plan(kind, current), [], "owner"); await open(TODAY); await access(); fail("full"); const before = raw(); await arrow("Next"); await go(); expect(shown()).toEqual(current); expect(quiet()).toBe(true); expect(raw()).toEqual(before);
+  });
+  it.each(KINDS.flatMap(kind => ([["Next", () => arrow("Next")], ["the week list", () => list("1")], ["Through and From", async () => { await set("Through")(current.endDate); await set("From")(current.startDate); }], ["Current week", press]] as Array<[string, () => Promise<void>]>).map(([label, go]) => [kind, label, go] as const)))("a finished week a %s plan only looked at lets go too: %s", async (kind, _label, go) => {
+    writeWorkspace(localStorage, plan(kind, current), [], "owner"); await open(TODAY); await access(); fail("full"); const before = raw(); await arrow("Previous"); expect(shown()).toEqual(last); await go(); expect(shown()).toEqual(current); expect(quiet()).toBe(true); expect(raw()).toEqual(before);
+  });
+  it("a typed date counts on Enter or on leaving the field; its half-typed steps and a half date change nothing", async () => {
+    const stored = () => Object.keys(raw()).sort(); writeWorkspace(localStorage, plan("manual", current), [], "owner"); await open(TODAY); await access(); const before = stored(), type = async (value: string) => { fireEvent.keyDown(field("From"), { key: "2" }); await set("From")(value); };
+    for (const step of ["2026-01-24", "2026-12-02", "0002-12-24", "2026-12-24"]) { await type(step); expect(field("From").value).toBe(step); expect(stored()).toEqual(before); }
+    fireEvent.keyDown(field("From"), { key: "Enter" }); await settle(); expect(shown()).toEqual({ startDate: "2026-12-24", endDate: current.endDate }); expect(stored()).not.toEqual(before);
+    await type("2026-12-23"); fireEvent.blur(field("From")); await settle(); expect(shown().startDate).toBe("2026-12-23"); await type("0002-12-23"); fireEvent.blur(field("From")); await settle(); expect(shown().startDate).toBe("2026-12-23");
+  });
+  it.each(KINDS)("changed: an edit made while the typed dates name no range is stored with the week they were typed over: a %s plan", async kind => {
+    writeWorkspace(localStorage, plan(kind, current), [], "owner"); await open(TODAY); await access(); const was = tick(0).checked; await set("From")("2026-12-30"); expect(shown()).toEqual({ startDate: "2026-12-30", endDate: current.endDate }); expect(screen.getAllByText("Start date must be on or before end date.").length).toBeGreaterThan(0);
+    expect(tick(0).closest("[inert]")).toBeNull(); await flip(0); expect(tick(0).checked).toBe(!was); fail("full"); const before = raw()[key(current, kind)]; await press(); expect(tick(0).checked).toBe(!was); expect(raw()[key(current, kind)]).toBe(before); expect(quiet()).toBe(false);
+    heal(); await press(); expect(shown()).toEqual(current); expect(tick(0).checked).toBe(!was); expect(marks(real(key(current, kind))!).includes("1")).toBe(was);
   });
 });
 
