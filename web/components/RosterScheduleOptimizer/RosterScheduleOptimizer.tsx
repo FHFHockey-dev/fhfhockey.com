@@ -675,15 +675,14 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   }, []);
   /** Dates that were already over when the manager stepped to them: they hold no matchup of their own (R06). */
   const steppedBack = useRef(new Set<string>());
-  /** Dates the manager only stepped to, coming or past, that had no plan of their own, with the plan as it came along. They are
-   * remembered only when the plan they came from was stored whole, so without a change there is nothing on them to keep. */
+  /** Plans on screen with nothing of the manager's to keep, by their dates: dates only stepped to, coming or past, from a plan
+   * that was stored whole, and what RSO itself changed since (a provider's answer, league answers carried over). */
   const steppedTo = useRef(new Map<string, PlanningWorkspace>());
   /** For typed dates that name no range: the week they were typed over. */
   const cameFrom = useRef(new Map<string, Pick<PlanningWorkspace["context"], "startDate" | "endDate" | "timeZone">>());
   const slotOf = (plan: PlanningWorkspace) => contextStorageKey(plan.context, loadedScopeRef.current ?? null);
   const asSteppedTo = (plan: PlanningWorkspace) => { const came = steppedTo.current.get(slotOf(plan)); return came !== undefined && came.intent.revision === plan.intent.revision && samePlan(came, plan); };
-  /** What a provider's answer changes on such dates isn't the manager's doing. */
-  const stillSteppedTo = (current: PlanningWorkspace, next: PlanningWorkspace) => { if (asSteppedTo(current)) steppedTo.current.set(slotOf(next), next); return next; };
+  const stillSteppedTo = (current: PlanningWorkspace, next: PlanningWorkspace) => { if (next !== current && (asSteppedTo(current) || storedWhole(current))) steppedTo.current.set(slotOf(next), next); return next; };
   const storedWhole = (plan: PlanningWorkspace) => {
     const scope = loadedScopeRef.current ?? null;
     try { const offer = newerStoredPlan(seenPlans.current, window.localStorage, plan, scope); return offer ? !offer.unsaved : planIsKept(window.localStorage, plan, scope); } catch { return false; }
@@ -730,6 +729,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
         if (next.context.startDate !== current.context.startDate || next.context.endDate !== current.context.endDate || next.context.timeZone !== current.context.timeZone)
           dateRangeOrigin.current = rangeOrigin;
       }
+      if (!changedContext) steppedTo.current.delete(slotOf(current)); // the manager's own change
       // Changing the dates of a matchup that is over doesn't make its values belong to another week.
       if (changedContext) steppedBack.current[!restoredContext && weekFinished(next) && !matchupOver(current, planningDay(new Date().toISOString())) ? "add" : "delete"](workspaceContextKey(next.context));
       history.current = changedContext ? waiting?.history ?? readWorkspaceHistory(window.localStorage, next, scope) : [...history.current.slice(-(WORKSPACE_HISTORY_LIMIT - 1)), current];
@@ -787,7 +787,10 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   if (workspaceReady && openedPlan.current?.key !== `${loadedScope}:${accountKey}`) openedPlan.current = { key: `${loadedScope}:${accountKey}`, plan: workspace };
   // F-25 + account save (TJ 2026-12-06): league answers and goalie setup carry into each range of the same league team,
   // kept in this browser and, for a signed-in manager, on the account automatically (no button, no paid capability).
-  const league = useLeagueSettings({ principalId, workspace, setWorkspace,
+  const setByRso = useCallback((change: Parameters<typeof setWorkspace>[0]) => setWorkspace(current => stillSteppedTo(current, typeof change === "function" ? change(current) : change)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads refs only
+    []);
+  const league = useLeagueSettings({ principalId, workspace, setWorkspace: setByRso,
     ready: workspaceReady && !readOnlySaved && preservationRef.current.phase === "idle" });
   const leagueKey = league.leagueKey;
   const data = manualScenario?.data ?? (workspaceReady && loadedData?.contextKey === contextKey && loadedData.principalId === principalId ? loadedData.data : null);
@@ -1465,8 +1468,9 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
         const storage = window.localStorage, offer = newerStoredPlan(seenPlans.current, storage, mine, scope), stored = typedOver ? readWorkspace(storage, mine.context, scope) : null;
         const steps = !typedOver ? history.current : stored ? [...readWorkspaceHistory(storage, stored, scope), stored] : [];
         if (allComesAlong(page, after)) kept = true;
-        // A plan that waits for a choice is kept in this tab; one another tab replaced holds nothing of its own.
-        else if (offer?.unsaved) { if (typedOver) parkPlan(window.sessionStorage, mine, steps, scope); else heldByNewerPlan(); const held = parkedPlan(window.sessionStorage, mine.context, scope)?.workspace; kept = held !== undefined && samePlan(held, mine); }
+        // A plan that waits for a choice is kept in this tab, as is one typed over a week whose record is closed; one another tab
+        // replaced holds nothing of its own.
+        else if (offer?.unsaved || typedOver && weekFinished(mine)) { if (typedOver) parkPlan(window.sessionStorage, mine, steps, scope); else heldByNewerPlan(); const held = parkedPlan(window.sessionStorage, mine.context, scope)?.workspace; kept = held !== undefined && samePlan(held, mine); }
         else if (offer) kept = offer.copies !== true || storedApart(storage, mine, scope);
         else kept = keepMatchupBeforeTurn(storage, mine, after, scope, steps);
       } catch { /* blocked storage */ }
