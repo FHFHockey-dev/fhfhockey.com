@@ -188,16 +188,34 @@ describe("only looking at other weeks, with full storage (V-02)", () => {
   });
 });
 
-describe("what RSO fills in by itself is no change by the manager, with full storage", () => {
-  const record = (kind: Provider) => writeLeagueConfirmations(localStorage, leagueConfirmationsKey("owner", plan(kind).context), { version: 1, confirmedRuleNotes: ["League answer from an earlier week"], acquisitionTiming: "next_day", setup: { goalieCoverage: "cover", goalieWindow: "late", goalieSplit: plan(kind).intent.goalieSplit } });
-  const step = async (label: string) => { fireEvent.click(screen.getByRole("button", { name: `${label} matchup week` })); await settle(); }, quiet = () => screen.queryAllByText(/couldn't be saved on this device/).length === 0;
-  it.each(CONNECTED.flatMap(kind => ["Previous", "Next", "Current week"].map(way => [kind, way] as const)))("changed: a %s week whose league answers RSO carried over lets go: %s", async (kind, way) => {
-    record(kind); for (const dates of [next, current]) writeWorkspace(localStorage, plan(kind, dates), [], "owner"); fail("full"); const before = raw(); await open(TODAY); await access(); await settle(); expect(shown()).toEqual(current);
-    if (way === "Current week") { await step("Next"); expect(shown()).toEqual(next); await settle(); await press(); expect(shown()).toEqual(current); } else { await step(way); expect(shown()).toEqual(way === "Next" ? next : last); }
-    expect(quiet()).toBe(true); expect(raw()).toEqual(before);
+describe("what RSO writes by itself is no change by the manager", () => {
+  type Own = [name: string, prepare: (kind: Provider) => void, arrive: (kind: Provider) => Promise<void>, seen: (saved: PlanningWorkspace) => boolean];
+  const field = (label: string) => screen.getAllByLabelText(label)[0], from = async (value: string) => { fireEvent.change(field("From"), { target: { value } }); await settle(); }, part = { startDate: "2026-12-24", endDate: current.endDate };
+  const quiet = () => screen.queryAllByText(/couldn't be saved on this device/).length === 0, store = (kind: Provider, change?: (saved: PlanningWorkspace) => void) => { for (const dates of [next, current]) writeWorkspace(localStorage, plan(kind, dates, change), [], "owner"); };
+  const answers = (record: object) => (kind: Provider) => { store(kind); writeLeagueConfirmations(localStorage, leagueConfirmationsKey("owner", plan(kind).context), { version: 1, confirmedRuleNotes: [], ...record }); };
+  const nothing = async () => undefined, refresh = (change: object) => async (kind: Provider) => { provided = body => answered(kind, body, change); await again(); await settle(); };
+  const week = { id: "week", start: "2026-12-21T08:00:00Z", end: "2026-12-28T08:00:00Z" };
+  const OWN: Own[] = [
+    ["league answers carried over", answers({ confirmedRuleNotes: ["League answer from an earlier week"], acquisitionTiming: "next_day" }), nothing, saved => saved.managerRuleOverrides?.acquisitionTiming === "next_day"],
+    ["the league's goalie setup carried over", answers({ setup: { goalieCoverage: "cover", goalieWindow: "late", goalieSplit: "mon_thu" } }), nothing, saved => saved.intent.goalieCoverage === "cover" && saved.intent.revision > 0],
+    ["a refresh: roster, rules and Drop ticks", store, refresh({ roster: [{ playerId: "1", position: "active" }], rules: { ...plan("yahoo").rules, rosterSlots: { C: 2, BN: 3 }, periods: [] } }), saved => saved.roster.length === 1 && saved.rules.rosterSlots.BN === 3],
+    ["week entries Yahoo reports itself now", kind => store(kind, saved => { saved.managerRuleOverrides = { periods: [{ ...week, remaining: 1, source: "manager" }] }; }), refresh({ rules: { ...plan("yahoo").rules, periods: [{ ...week, remaining: 3, source: "provider" }] } }), saved => !saved.managerRuleOverrides?.periods?.length],
+  ];
+  // Fantrax has no refresh button here, so its answers come from the league record only.
+  const CASES = OWN.flatMap(own => (own[2] === nothing ? CONNECTED : ["yahoo"] as Provider[]).map(kind => [own[0], kind, own] as const));
+  const begin = async (kind: Provider, own: Own, full: boolean) => { own[1](kind); if (full) fail("full"); const before = raw(); await open(TODAY); await access(); await settle(); await own[2](kind); expect(shown()).toEqual(current); return before; };
+  it.each(CASES)("changed: with full storage and nothing pressed every way out stays free, and nothing is written: %s (%s)", async (_name, kind, own) => {
+    const before = await begin(kind, own, true); await from(part.startDate); expect(shown()).toEqual(part); expect(quiet()).toBe(true); await press(); expect(shown()).toEqual(current); expect(quiet()).toBe(true); expect(raw()).toEqual(before);
   });
-  it.each(CONNECTED)("changed: an edit after that still holds a %s week", async kind => {
-    record(kind); for (const dates of [next, current]) writeWorkspace(localStorage, plan(kind, dates), [], "owner"); fail("full"); await open(TODAY); await access(); await settle(); await flip(0); const now = tick(0).checked; await step("Next"); expect(shown()).toEqual(current); expect(quiet()).toBe(false); expect(tick(0).checked).toBe(now);
+  it.each(CASES)("changed: a real edit beside it holds the page, and is stored once there is room: %s (%s)", async (_name, kind, own) => {
+    const before = await begin(kind, own, true), was = tick(0).checked; await flip(0); await from(part.startDate); expect(shown()).toEqual(current); expect(quiet()).toBe(false); expect(tick(0).checked).toBe(!was); expect(raw()).toEqual(before);
+    heal(); await from(part.startDate); expect(shown()).toEqual(part); expect(marks(real(key(current, kind))!).includes("1")).toBe(was);
+  });
+  it.each(CASES)("with storage working it is written as before: %s (%s)", async (_name, kind, own) => { await begin(kind, own, false); expect(own[3](real(key(current, kind))!)).toBe(true); });
+  it("changed: past moves RSO drops from a matchup that still runs don't hold it either; an edit does", async () => {
+    const matchup = { startDate: "2026-12-14", endDate: "2026-12-27" }; writeWorkspace(localStorage, plan("manual", matchup, item => { item.realized = { GOALS: 9 }; item.intent.steps[0] = { ...item.intent.steps[0], at: "2026-12-16T17:00:00.000Z", effectiveAt: "2026-12-16T17:00:00.000Z" }; item.rules.periods = [{ id: "matchup", start: "2026-12-14T08:00:00Z", end: "2026-12-28T08:00:00Z", remaining: 2, source: "manager" }]; }), [], "owner");
+    fail("full"); const before = raw(); await open(TODAY); await access(); expect(shown()).toEqual(matchup); expect(screen.queryAllByText(/Planned moves from last week were cleared/).length).toBeGreaterThan(0);
+    await from("2026-12-21"); expect(shown()).toEqual(current); expect(quiet()).toBe(true); await from(matchup.startDate); expect(shown()).toEqual(matchup); await flip(0); await from("2026-12-21"); expect(shown()).toEqual(matchup); expect(quiet()).toBe(false); expect(raw()).toEqual(before);
   });
 });
 
