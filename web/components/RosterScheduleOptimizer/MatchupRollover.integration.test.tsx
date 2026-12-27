@@ -177,6 +177,16 @@ describe("a matchup that ends midweek (R06)", () => {
     expect(screen.getByText(/RSO couldn't store last week's matchup on this device, so it stayed on Dec 14–Dec 22 and cleared nothing/)).toBeTruthy(); expect(own(saved)).toEqual(saved);
     expect((screen.getAllByLabelText("Adds left")[0] as HTMLInputElement).value).toBe("1");
   });
+  it("writes over neither of two stored copies of a matchup that ended midweek", async () => {
+    const midweek = (item: PlanningWorkspace) => { item.context.endDate = "2026-12-22"; item.rules.periods = [{ id: "matchup", start: "2026-12-14T08:00:00Z", end: "2026-12-23T08:00:00Z", remaining: 2, source: "manager" }]; };
+    const marked = (id: string) => (item: PlanningWorkspace) => { midweek(item); item.intent = { ...item.intent, protectedPlayerIds: [id] }; };
+    // The matchup's own dates hold one copy, the last plan opened another: they differ only in a protected player.
+    const shown = save(marked("2")), last = localStorage.getItem(ANONYMOUS_WORKSPACE_KEY)!, dated = save(marked("1")); localStorage.setItem(ANONYMOUS_WORKSPACE_KEY, last);
+    open("2026-12-23T17:00:00Z"); await settle();
+    expect(stored()).toMatchObject({ context: { startDate: "2026-12-21" }, realized: {} });
+    expect(readWorkspace(localStorage, dated.context)!.intent.protectedPlayerIds).toEqual(["1"]);
+    expect(Object.values(localStorage).some(value => String(value).includes('"protectedPlayerIds":["2"]')), "the other copy is still stored").toBe(true); expect(shown.intent.protectedPlayerIds).toEqual(["2"]);
+  });
   it("changed: \"Current week\" stays on a running matchup that began midweek", async () => {
     save(item => { item.context = { ...item.context, startDate: "2026-12-23", endDate: "2027-01-03" }; item.lockedAssignments = []; item.rules.periods = [{ id: "matchup", start: "2026-12-23T08:00:00Z", end: "2027-01-04T08:00:00Z", remaining: 2, source: "manager" }]; });
     open("2026-12-24T17:00:00Z"); await settle(); expect(stored().context.startDate).toBe("2026-12-23"); await current();
