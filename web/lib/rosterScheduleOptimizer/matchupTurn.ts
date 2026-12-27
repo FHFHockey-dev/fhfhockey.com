@@ -60,11 +60,16 @@ const datedCopy = (storage: Store, context: PlanningContext, principalId: string
   const key = contextStorageKey(context, principalId);
   return readWorkspace({ getItem: asked => asked === key ? storage.getItem(key) : null }, context, principalId);
 };
-/** What has to be stored of the plan on screen. A finished connected week keeps the inputs saved with it (TJ #497): what the
- * provider sent later is only shown, so just the manager's own changes are added, and without any its copy stays as it is. */
+/** What has to be stored of the plan on screen. What a provider sent since is read again, so without a change by the manager
+ * a connected week's copy stays as it is. A finished one keeps the inputs saved with it (TJ #497): only his changes are added. */
 function planToKeep(storage: Store, mine: PlanningWorkspace, principalId: string | null, now: Date): PlanningWorkspace {
-  const saved = mine.context.provider !== "manual" && planningRangeEnded(mine.context, now) ? readWorkspace(storage, mine.context, principalId) : null;
-  return !saved ? mine : saved.intent.revision === mine.intent.revision && samePlan(saved, mine) ? saved : withInputsOf(mine, saved);
+  const saved = mine.context.provider === "manual" ? null : readWorkspace(storage, mine.context, principalId);
+  return !saved ? mine : saved.intent.revision === mine.intent.revision && samePlan(saved, mine) ? saved : planningRangeEnded(mine.context, now) ? withInputsOf(mine, saved) : mine;
+}
+/** The plan on screen is whole under its own dates already, so leaving them needs no write. Blocked storage proves nothing. */
+export function planIsKept(storage: Store, mine: PlanningWorkspace, principalId: string | null, now = new Date()): boolean {
+  const value = JSON.stringify(planToKeep(storage, mine, principalId, now)), whole = wholePlan(readWorkspace({ getItem: () => value }, mine.context, principalId));
+  return whole !== null && wholePlan(datedCopy(storage, mine.context, principalId)) === whole;
 }
 
 /** Before a week turn changes anything: the whole plan being left, with what isn't saved yet, can be read back from its own

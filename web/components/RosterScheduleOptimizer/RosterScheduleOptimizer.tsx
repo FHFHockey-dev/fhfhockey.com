@@ -64,7 +64,7 @@ import { SignInChanged } from "./signInChanged";
 import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { savedMatchup } from "lib/rosterScheduleOptimizer/workspace";
 import { canCorrectWeek, correctFinishedWeek, weekCorrectedAt } from "lib/rosterScheduleOptimizer/weekCorrection";
-import { continueMatchup, dismissMatchupTurn, holdsMatchup, keepMatchupBeforeTurn, markMatchupContinued, matchupBeforeContinuing, matchupToContinue, reopenMatchupTurn, withInputsOf, type MatchupChoice, type MatchupPart } from "lib/rosterScheduleOptimizer/matchupTurn";
+import { continueMatchup, dismissMatchupTurn, holdsMatchup, keepMatchupBeforeTurn, markMatchupContinued, matchupBeforeContinuing, matchupToContinue, planIsKept, reopenMatchupTurn, withInputsOf, type MatchupChoice, type MatchupPart } from "lib/rosterScheduleOptimizer/matchupTurn";
 import StreamingItinerary, { firstDayDrops } from "./StreamingItinerary";
 import InfoTooltip from "./InfoTooltip";
 import SetupSteps, { type SetupStep } from "./SetupSteps";
@@ -1372,7 +1372,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (!hydrated || networkSuspended || inputsLocked || workspace.intent.steps.length || currentRange.source !== "provider"
       || !["default", "current"].includes(dateRangeOrigin.current)
       || currentRange.startDate === workspace.context.startDate && currentRange.endDate === workspace.context.endDate) return;
-    edit(current => ({ ...current, context: { ...current.context, startDate: currentRange.startDate, endDate: currentRange.endDate } }), "current");
+    openDates(currentRange);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- when the provider's dates arrive; the check reads the current plan itself
   }, [hydrated, networkSuspended, inputsLocked, workspace.intent.steps.length, workspace.context.startDate, workspace.context.endDate,
     currentRange.source, currentRange.startDate, currentRange.endDate, edit]);
   // Four actions check for a plan from another tab, store and then change the plan on screen (E06). They do it in the same
@@ -1396,8 +1397,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (manualScenario || preservationRef.current.phase !== "idle") { turn(); done?.(); } else underWriterLock(turn, done);
   };
   /** Nothing changes: the plan, its unsaved edits and what was stored stay as they are, and the page says so. */
-  const stayOn = ({ context }: PlanningWorkspace) => setStayed({ key: `${loadedScopeRef.current ?? ""}:${workspaceContextKey(context)}`,
-    text: `Your ${datesText(context)} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing. Unsaved edits are only in this tab, so keep it open. Free up browser storage, then press Current week to try again.` });
+  const stayOn = ({ context }: PlanningWorkspace) => { setClearedWeek(null); setStayed({ key: `${loadedScopeRef.current ?? ""}:${workspaceContextKey(context)}`,
+    text: `Your ${datesText(context)} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing. Unsaved edits are only in this tab, so keep it open. Free up browser storage, then press Current week to try again.` }); };
   /** Dates the manager only stepped back to, with nothing stored under them: no record is made of them. */
   const onlySteppedTo = (plan: PlanningWorkspace) => steppedBack.current.has(workspaceContextKey(plan.context)) && !weekCorrectedAt(plan)
     && window.localStorage.getItem(contextStorageKey(plan.context, loadedScopeRef.current ?? null)) === null;
@@ -1421,14 +1422,16 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     setClearedWeek(reopens ? null : clearedWeekNotice(before, after));
     edit(current => moveToPlanningRange(current, currentRange, currentRange.today), "current");
   };
-  /** "Current week" from a week that isn't over, or when this week is stored already: this week opens as it was left. The
-   * plan on screen has to be stored first, as in a turn. */
-  const openCurrentWeek = () => {
-    const { startDate, endDate } = rangeNow(), before = workspaceRef.current, after = { ...before, context: { ...before.context, startDate, endDate } }, scope = loadedScopeRef.current ?? null;
+  /** Opens other dates as they were left ("Current week" when this week is stored already or from a later one, and Yahoo's own
+   * matchup dates arriving). The plan on screen has to be stored first, as in a turn. */
+  const openDates = ({ startDate, endDate }: Pick<PlanningWorkspace["context"], "startDate" | "endDate">) => {
+    const before = workspaceRef.current, after = { ...before, context: { ...before.context, startDate, endDate } }, scope = loadedScopeRef.current ?? null;
     const go = () => { setStayed(null); edit(current => ({ ...current, context: { ...current.context, startDate, endDate } }), "current"); };
     // Dates that name no range can't be stored under any.
     const days = datesBetween(before.context.startDate, before.context.endDate).length;
     if (manualScenario || preservationRef.current.phase !== "idle" || !days || rangeTooLong || workspaceContextKey(before.context) === workspaceContextKey(after.context)) { go(); return; }
+    // Stored already: nothing to write, so nothing to wait for.
+    try { if (planIsKept(window.localStorage, before, scope)) { go(); return; } } catch { /* blocked storage: the check below says so */ }
     underWriterLock(() => {
       const mine = workspaceRef.current;
       let kept = false;
@@ -1566,7 +1569,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     // A matchup known to run today stays whole.
     const running = matchup !== null && matchup.startDate <= today && today <= matchup.endDate;
     if ((ended || running) && !manualScenario) turnToCurrentWeek(undefined, over && kept);
-    else openCurrentWeek();
+    else openDates(currentRange);
   };
   // While tonight's lineup is unsettled (TJ #312) the plan can't reach back into it, so tomorrow is the slider's first stop.
   const planFloor = afterTonight ?? today, planMin = rangeStart > planFloor ? rangeStart : planFloor;

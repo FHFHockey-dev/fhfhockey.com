@@ -32,12 +32,13 @@ function plan(provider: Provider, dates = last, change: (saved: PlanningWorkspac
   change(saved); return saved;
 }
 const key = (dates = last, provider: Provider = "manual") => contextStorageKey(plan(provider, dates).context, "owner"), pointer = workspaceStorageKey("owner");
-let answers: Array<(open: boolean) => void>;
+let answers: Array<(open: boolean) => void>, provided: ((body: { startDate: string; endDate: string }) => unknown) | null;
 async function access(open = true) { for (const give of answers.splice(0)) await act(async () => give(open)); await settle(); }
 async function open(instant: string) {
   vi.setSystemTime(new Date(instant));
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith("/access")) return new Promise<Response>(resolve => answers.push(allowed => resolve({ ok: true, status: 200, json: async () => ({ data: { eligible: allowed, capabilities: allowed ? ["rso_sync"] : [] } }) } as Response)));
+    if (url.endsWith("/provider") && provided) { const snapshot = provided(JSON.parse(String(init?.body))); return { ok: true, status: 200, json: async () => ({ success: true, snapshot, capabilities: { roster: true, availability: true, rules: true, matchup: true, acquisitions: true, limitations: [] } }) } as Response; }
     if (url.endsWith("/provider")) return { ok: false, status: 503, json: async () => ({ success: false, error: "offline fixture" }) } as Response;
     if (!url.includes("/data?")) return { ok: true, status: 200, json: async () => ({ data: null }) } as Response;
     const at = new Date().toISOString(), query = new URL(url, "http://localhost").searchParams;
@@ -82,7 +83,7 @@ const first = () => screen.getByRole("group", { name: "Status messages" }).query
 const FAULTS: Fault[] = ["full", { partial: "last-opened" }, { partial: "undo" }, "blocked", "differs"];
 const each = (kinds: Provider[]) => kinds.flatMap(kind => FAULTS.map(fault => [kind, name(fault), fault] as const));
 
-beforeEach(() => { answers = []; vi.useFakeTimers({ toFake: ["Date"] }); vi.stubGlobal("Worker", undefined); Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true }); });
+beforeEach(() => { answers = []; provided = null; vi.useFakeTimers({ toFake: ["Date"] }); vi.stubGlobal("Worker", undefined); Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true }); });
 afterEach(() => { heal(); cleanup(); localStorage.clear(); sessionStorage.clear(); window.history.replaceState(null, "", "/"); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("\"Current week\" on a page left open past its week, with an edit that isn't saved yet", () => {
@@ -106,6 +107,16 @@ describe("\"Current week\" on a page left open past its week, with an edit that 
     expect(shown()).toEqual(current); expect(warned("Dec 14–20")).toBeNull(); const kept = real(key(last, kind))!; expect(marks(kept).includes("1")).toBe(!edited); expect(kept.intent.steps).toHaveLength(1);
     if (week) expect(real(key(current, kind))!.realized).toEqual({ GOALS: 2 });
     fireEvent.click(screen.getByRole("button", { name: "Previous matchup week" })); await settle(); expect(shown()).toEqual(last); expect(tick(0).checked).toBe(edited);
+  });
+  it.each(KINDS)("changed: the new week of a %s plan has no score, credited starts, moves or locks of the old one, and keeps the roster and goalie minimum", async kind => {
+    await unsaved(kind, false, item => { item.realized = { GOALS: 9 }; item.opponent = { roster: [], realized: { GOALS: 7 }, remaining: null }; item.rules.goalieMinimum = { ...item.rules.goalieMinimum, required: 4, credited: 2 }; item.lockedAssignments = [{ date: "2026-12-20", playerId: "1", slotId: "C#1", source: "manager" }]; });
+    await press(); expect(shown()).toEqual(last); heal(); await press(); expect(shown()).toEqual(current); const now = real(key(current, kind))!, old = real(key(last, kind))!;
+    expect(now).toMatchObject({ realized: {}, opponent: null, lockedAssignments: [], intent: { steps: [] }, rules: { goalieMinimum: { required: 4, credited: null } } }); expect(now.realized).toEqual({}); expect(now.roster).toEqual(old.roster);
+    expect(old).toMatchObject({ realized: { GOALS: 9 }, opponent: { realized: { GOALS: 7 } }, rules: { goalieMinimum: { required: 4, credited: 2 } }, lockedAssignments: [{ playerId: "1" }] }); expect(old.intent.steps).toHaveLength(1);
+  });
+  it("changed: an earlier \"were cleared\" line doesn't stand beside the warning, and nothing says to reload", async () => {
+    writeWorkspace(localStorage, plan("manual", { startDate: "2026-12-07", endDate: "2026-12-13" }), [], "owner"); await open("2026-12-20T17:00:00Z"); await access(); expect(shown()).toEqual(last); expect(screen.queryByText(/were cleared/)).not.toBeNull();
+    fail("full"); await flip(0); await later(); await press(); expect(shown()).toEqual(last); expect(warned("Dec 14–20")).not.toBeNull(); expect(screen.queryByText(/were cleared/)).toBeNull(); expect(screen.queryByText(/then reload/)).toBeNull();
   });
   it("changed: a manual matchup's turn that can't be remembered changes nothing", async () => {
     const { before, edited } = await unsaved("manual", false, item => { item.realized = { GOALS: 9 }; }); fail({ partial: "marker" }); await press();
@@ -205,6 +216,25 @@ describe("when access arrives late, with a goal chosen meanwhile that isn't save
   });
   it.each(CONNECTED)("changed: a %s plan turns when there is room, with the goal stored under its own dates", async kind => {
     await unsaved(kind); heal(); await access(); expect(shown()).toEqual(current); expect(real(key(next, kind))!.intent.objective).toBe("agp");
+  });
+});
+
+describe("Yahoo's own matchup dates arrive and are longer than this week", () => {
+  const matchup = { startDate: "2026-12-21", endDate: "2027-01-03" }, at = "2026-12-23T16:59:00Z";
+  const snapshot = ({ startDate, endDate }: { startDate: string; endDate: string }) => { const base = plan("yahoo", { startDate, endDate }); return { id: "s", context: { ...base.context, asOf: at }, players, roster: base.roster, games: [], forecasts: [], rules: { ...base.rules, periods: [] }, lockedAssignments: [], realized: {}, opponent: null,
+    evidence: { roster: { source: "synthetic", asOf: at, seasonId: 20262027, completeness: "complete", limitations: [] } },
+    acquisitionEvidence: { source: "Yahoo team roster_adds and league current_week", asOf: at, counter: { coverageType: "week", coverageWeek: 12, reportedValue: 1, used: 1 }, limit: { present: true, reportedValue: 4, verified: true }, period: { week: 12, ...matchup, containsHorizon: true }, remaining: 3, limitations: [] } }; };
+  /** On this week, with an older plan stored for the matchup's whole dates; the provider answers only when asked by hand. */
+  async function waiting() {
+    const empty = (dates: typeof last) => plan("yahoo", dates, item => { item.intent.steps = []; });
+    writeWorkspace(localStorage, empty(matchup), [], "owner"); writeWorkspace(localStorage, empty(last), [], "owner"); await open(TODAY); await access(); expect(shown()).toEqual(current);
+  }
+  const refresh = async () => { provided = snapshot; const setup = screen.queryAllByRole("button", { name: /^Planner setup/ })[0]; if (setup?.getAttribute("aria-expanded") === "false") fireEvent.click(setup); fireEvent.click(screen.getAllByRole("button", { name: "Refresh provider" })[0]); await settle(); await settle(); };
+  it("goes to the matchup's dates when nothing is unsaved", async () => { await waiting(); await refresh(); expect(shown()).toEqual(matchup); expect(warned("Dec 21–27")).toBeNull(); });
+  it("goes to them without room too when only Yahoo's own inputs are new", async () => { await waiting(); fail("full"); await refresh(); expect(shown()).toEqual(matchup); });
+  it("changed: stays, warns and keeps an edit that can't be stored", async () => {
+    await waiting(); const was = tick(0).checked, before = raw(); fail("full"); await flip(0); await refresh(); expect(shown()).toEqual(current); expect(warned("Dec 21–27")).not.toBeNull(); expect(tick(0).checked).toBe(!was); expect(raw()).toEqual(before);
+    heal(); await press(); expect(shown()).toEqual(matchup); expect(marks(real(key(current, "yahoo"))!).includes("1")).toBe(was);
   });
 });
 
