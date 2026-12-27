@@ -25,8 +25,8 @@ async function staysWith(page: Page, dates: typeof week, unticked: number, befor
   await expect(warning(page, text)).toBeVisible(); await expect(page.getByText(/then reload/)).toHaveCount(0);
 }
 
-async function open(page: Page, dates: typeof week, instant: string) {
-  await page.setViewportSize({ width: 1440, height: 900 }); await setPlanningTime(page, instant);
+async function open(page: Page, dates: typeof week, instant: string, width = 1440) {
+  await page.setViewportSize({ width, height: width < 768 ? 844 : 900 }); await setPlanningTime(page, instant);
   await page.addInitScript(({ key, pointer, value }) => { if (!localStorage.getItem(pointer)) { localStorage.setItem(key, value); localStorage.setItem(pointer, value); } }, { key: own(dates), pointer: workspaceStorageKey(null), value: JSON.stringify(at(dates)) });
   await routeCurrentPlanning(page, route => { const asked = new URL(route.request().url()).searchParams;
     return route.fulfill({ json: { success: true, data: { players, games: season.filter(game => game.date >= asked.get("startDate")! && game.date <= asked.get("endDate")!), matchupWeeks, forecasts: [], evidence: {} } } }); });
@@ -72,4 +72,13 @@ test("an edit made after the first attempt is in the copy the next one stores", 
   await free(page); await currentWeek(page); await onWeek(page, after); const kept = JSON.parse((await stored(page, later))!) as PlanningWorkspace;
   expect(kept.intent.protectedPlayerIds).toEqual(expect.arrayContaining([players[0].id, players[1].id])); expect(kept.intent.protectedPlayerIds).not.toContain(players[2].id);
   await page.getByRole("button", { name: "Next matchup week" }).filter({ visible: true }).first().click(); await onWeek(page, later); await expect(box(page, 0)).not.toBeChecked(); await expect(box(page, 1)).not.toBeChecked(); await expect(box(page, 2)).toBeChecked();
+});
+
+for (const width of [1440, 390]) test(`the whole warning stands above the week's grid, on a coming week too, at ${width}px`, async ({ page }) => {
+  await open(page, after, "2026-10-14T14:00:00Z", width); await page.getByRole("button", { name: "Next matchup week" }).filter({ visible: true }).first().click(); await onWeek(page, later); await tickThree(page);
+  expect(await fill(page)).toBe("QuotaExceededError"); await untick(page, 0); await currentWeek(page); await onWeek(page, later);
+  const whole = page.locator("#rso-week-kept"); await expect(whole).toBeVisible(); await expect(whole).toContainText("Unsaved edits are only in this tab, so keep it open. Free up browser storage, then press Current week to try again.");
+  expect(await whole.evaluate(node => [node.scrollHeight - node.clientHeight, node.scrollWidth - node.clientWidth]), "nothing of it is cut off").toEqual([0, 0]);
+  await expect(page.locator("#rso-week-over")).toHaveCount(0); expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await whole.scrollIntoViewIfNeeded(); if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/whole-warning-${width}.png` });
 });

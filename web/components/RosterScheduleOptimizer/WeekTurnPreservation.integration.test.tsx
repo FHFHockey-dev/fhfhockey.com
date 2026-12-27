@@ -77,7 +77,7 @@ function fail(fault: Fault) {
   }
 }
 const name = (fault: Fault) => typeof fault === "string" ? fault : `only the ${fault.partial} write fails`;
-const warned = (dates: string) => screen.queryByText(new RegExp(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing\\. Unsaved edits are only in this tab, so keep it open\\. Free up browser storage, then press Current week to try again\\.`));
+const warned = (dates: string) => within(screen.getByRole("group", { name: "Status messages" })).queryByText(new RegExp(`Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing\\. Unsaved edits are only in this tab, so keep it open\\. Free up browser storage, then press Current week to try again\\.`));
 /** The first message in the title bar, where only one line shows. */
 const first = () => screen.getByRole("group", { name: "Status messages" }).querySelector(":scope > :not([hidden])")!.textContent;
 /** What a provider answers for these dates. */
@@ -183,6 +183,20 @@ describe("only looking at other weeks, with full storage (V-02)", () => {
   it.each(KINDS)("changed: the warning leaves once the plan on screen is stored, and not before: a %s plan", async kind => {
     await looking(kind); await step("Next"); await flip(0); await press(); expect(warned("Dec 28–Jan 3")).not.toBeNull(); await flip(1); expect(warned("Dec 28–Jan 3")).not.toBeNull();
     heal(); await flip(1); expect(warned("Dec 28–Jan 3")).toBeNull(); expect(shown()).toEqual(next); const kept = marks(real(key(next, kind))!); expect(kept.includes("1")).toBe(!tick(0).checked);
+  });
+});
+
+describe("the whole warning above the week's grid (TJ, point 4)", () => {
+  const above = () => document.getElementById("rso-week-kept"), words = (dates: string) => `Your ${dates} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing. Unsaved edits are only in this tab, so keep it open. Free up browser storage, then press Current week to try again.`;
+  it("changed: it stands before \"This week is over\", is announced once, and one Dismiss takes both away", async () => {
+    writeWorkspace(localStorage, plan("manual"), [], "owner"); await open(LIVE); await access(); fail("full"); await flip(0); await later(); await press();
+    expect(above()!.textContent).toContain(words("Dec 14–20")); expect(above()!.compareDocumentPosition(document.getElementById("rso-week-over")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByRole("alert").filter(item => item.textContent!.includes(words("Dec 14–20")))).toHaveLength(1); expect(above()!.closest("[role=alert], [role=status], [aria-live]")).toBeNull();
+    fireEvent.click(within(above()!).getByRole("button", { name: "Dismiss" })); expect(above()).toBeNull(); expect(screen.queryByText(new RegExp("couldn't be saved on this device"))).toBeNull(); expect(shown()).toEqual(last);
+  });
+  it.each(KINDS)("changed: also on a coming week, and gone once the plan is stored: a %s plan", async kind => {
+    writeWorkspace(localStorage, plan(kind, next), [], "owner"); writeWorkspace(localStorage, plan(kind, current), [], "owner"); await open(TODAY); await access(); fireEvent.click(screen.getByRole("button", { name: "Next matchup week" })); await settle(); fail("full"); await flip(0); await press();
+    expect(document.getElementById("rso-week-over")).toBeNull(); expect(above()!.textContent).toContain(words("Dec 28–Jan 3")); heal(); await flip(1); expect(above()).toBeNull();
   });
 });
 
