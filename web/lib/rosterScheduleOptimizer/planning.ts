@@ -11,7 +11,7 @@ import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, type BenchEvaluationBudget } from "./benchDecisions";
 import { againstHold, comparablePointsDelta, partialNet, ratioCategoriesWorse, totalsComplete } from "./pointsComparison";
 import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds, userMarkedDrop } from "./retention";
-import { byProvenStarts, compareStarts, countStarts, goalieChoicesFor, goalieRanks, netGamesOf, netStarts, PLANNED_START_PROBABILITY, START_MASS_TOLERANCE, START_TOLERANCE, startChance, startChances, startValue, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
+import { byProvenStarts, compareStarts, countStarts, goalieChoicesFor, goalieRanks, netGamesOf, netStarts, PLANNED_START_PROBABILITY, START_MASS_TOLERANCE, START_TOLERANCE, settledStarts, startChance, startChances, startValue, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
 import { buildStreamingChains, chainFromPlan, type StreamingPlanWithAlternatives } from "./streamingChain";
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
 import type { ContributionPlanningSnapshot, ForecastExclusionReason, ForecastOpportunityExclusion, GameForecast, PlanEvaluation, PlanIntent, PlanStep, PlanningAssignment, PlanningGame, PlanningObjective, PlanningPlayer, PlanningResult, PlanningSnapshot, ScoringCategory, StatLine } from "./planningTypes";
@@ -21,7 +21,7 @@ export type PlanningSearchOptions = { maxEvaluations?: number; beamWidth?: numbe
   firstAnswer?: boolean };
 type Play = { player: PlanningPlayer; game: PlanningGame; forecast: GameForecast | null; gamesCount?: number; /** Weekly goalie: his known start chances summed; null when none is known. */ startChance?: number | null;
   /** Weekly points leagues: the points of his games that have a projection, when at least one of the week's does not. */
-  supported?: number };
+  supported?: number; /** His team's one confirmed starter is someone else: a known 0 (settledStarts). */ settled?: boolean };
 const finite = (value: number | null | undefined): value is number => value !== null && value !== undefined && Number.isFinite(value);
 type CoverageIssue = NonNullable<PlanEvaluation["recommendation"]>["unresolved"][number];
 function stableValue(value: unknown): unknown {
@@ -781,7 +781,7 @@ function refineOutcomeLineup(
         if (play.player.playerClass === "goalie") goalieStats[key] = (goalieStats[key] ?? 0)! + value;
       }
       if (play.player.playerClass === "goalie" && (points ? pointsCoverageTarget : categoryCoverageTarget) !== null) {
-        const probability = startChance(forecast);
+        const probability = play.settled ? 0 : startChance(forecast);
         if (!finite(probability)) return invalid;
         const key = `${play.game.id}:${play.player.teamAbbreviation}`;
         // A team-game's start chances above 1 are inconsistent evidence: rejected, never capped (W2-8 D2).
@@ -906,7 +906,7 @@ export function scheduleAdmissionProblem(snapshot: PlanningSnapshot): string | n
   return `Schedule evidence observed ${iso(observed)} expired ${iso(observed + SCHEDULE_WITNESS_TTL_MS)}; planning time is ${iso(planning)}. Reload the schedule; a forecast refresh does not renew it.`;
 }
 type PreparedEvaluation = { snapshot: PlanningSnapshot; players: Map<string, PlanningPlayer>; forecasts: Map<string, GameForecast>;
-  applicability: Applicability; games: PlanningGame[] };
+  applicability: Applicability; games: PlanningGame[]; /** Goalie games settled at 0, kept apart from every row. */ settled: ReadonlySet<string> };
 let preparedEvaluations: WeakMap<PlanningSnapshot, Map<string, PreparedEvaluation>> | null = null;
 /** Every plan evaluated inside one synchronous `run` shares its snapshot's admitted forecasts, instead of admitting the whole
  * catalog again for each trial lineup. The scope ends with `run`, so nothing outlives its read's authority; the caller
@@ -932,7 +932,7 @@ function prepareEvaluationInputs(snapshot: PlanningSnapshot, playerIds?: Readonl
   const forecasts = new Map(snapshot.forecasts.filter(forecast => !forecast.expiresAt || Date.parse(forecast.expiresAt) > time(snapshot.context.asOf)).map(forecast => [`${forecast.playerId}:${forecast.gameId}`, forecast]));
   const applicability = statApplicability({ ...snapshot, forecasts: [...forecasts.values()] });
   const games = snapshot.games.filter(game => ["scheduled", "live"].includes(game.status) && game.date >= snapshot.context.startDate && game.date <= snapshot.context.endDate && eligibleGame(game, snapshot)).sort((a, b) => time(gameTime(a, snapshot.context.timeZone)) - time(gameTime(b, snapshot.context.timeZone)) || a.id.localeCompare(b.id));
-  return { snapshot, players, forecasts, applicability, games };
+  return { snapshot, players, forecasts, applicability, games, settled: scenarioUse ? new Set() : settledStarts(snapshot.players, forecasts) };
 }
 export function evaluatePlan(snapshot: PlanningSnapshot, intent: PlanIntent, objective: PlanningObjective, steps: PlanStep[] = intent.steps,
   includeBenchEvidence = true, benchBudget?: BenchEvaluationBudget): PlanEvaluation {
@@ -949,7 +949,7 @@ export function evaluateScenarioPlan(snapshot: PlanningSnapshot, intent: PlanInt
 }
 function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, intent: PlanIntent, objective: PlanningObjective,
   steps: PlanStep[], includeBenchEvidence: boolean, benchBudget?: BenchEvaluationBudget): PlanEvaluation {
-  const { snapshot, players, forecasts, applicability, games } = prepared;
+  const { snapshot, players, forecasts, applicability, games, settled } = prepared;
   const limitations = new Set<string>(snapshot.rules.unsupported);
   // Missing roster members must remain in the coverage basis even when no
   // team/game join can create an opportunity (including a proposed drop).
@@ -1045,7 +1045,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
       }
       const forecast = forecasts.get(`${id}:${game.id}`) ?? null;
       if (forecast?.conditioning === "unconditional") forecastedOpportunities++;
-      plays.push({ player, game, forecast });
+      plays.push({ player, game, forecast, ...(settled.has(`${id}:${game.id}`) ? { settled: true } : {}) });
     }
     if (dayGames.some(game => !game.startsAt)) limitations.add("Some game start times are unknown; same-day acquisitions cannot claim those starts.");
     playsByDate.set(date, plays);
@@ -1101,7 +1101,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
             for (const [key, value] of Object.entries(assignmentStats(forecast))) if (forecastAllows(forecast, key, "assignment") && finite(value)) stats[key] = (stats[key] ?? 0)! + value;
           }
           const priced = missing && snapshot.rules.scoring.mode === "points" ? playerGames.map(game => playValue({ player, game, forecast: forecasts.get(`${id}:${game.id}`) ?? null }, snapshot, null, applicability)).filter(finite) : [];
-          const chances = player.playerClass === "goalie" ? playerGames.map(game => startChances(playsByDate.get(game.date) ?? [])({ player, game, forecast: forecasts.get(`${id}:${game.id}`) ?? null })).filter(finite) : null;
+          const chances = player.playerClass === "goalie" ? playerGames.map(game => startChances(playsByDate.get(game.date) ?? [])({ player, game, forecast: forecasts.get(`${id}:${game.id}`) ?? null, settled: settled.has(`${id}:${game.id}`) })).filter(finite) : null;
           aggregate.push({ player, game: playerGames[0], gamesCount: playerGames.length, ...(chances ? { startChance: chances.length ? chances.reduce((sum, value) => sum + value, 0) : null } : {}), ...(priced.length ? { supported: priced.reduce((sum, value) => sum + value, 0) } : {}), forecast: missing ? null : { ...forecasts.get(`${id}:${playerGames[0].id}`)!, stats, assignmentStats: stats, contributions: undefined, allowedUses: { assignment: true, totals: false, comparison: false, conditionalTieBreak: false } } });
         }
         const locks = snapshot.lockedAssignments.filter(item => lineupPeriodForDate(item.date)?.id === window);
@@ -1171,7 +1171,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
       && goalieSlots.some(slot => canEligibilityOccupySlot(normalizeEligibility(play.player.eligiblePositions), slot.type)
         && !locks.some(lock => lock.slotId === slot.id && lock.playerId !== play.player.id)));
   })
-    .every(play => startChance(play.forecast) !== null);
+    .every(play => play.settled || startChance(play.forecast) !== null);
   const coverageKnown = categoryCoverageSupported && (coverageTarget === null || goalieStartsKnown);
   // Without "cover", a points league that forfeits goalie points still compares goalie lineups on points after the forfeit.
   const forfeitTarget = pointsCoverageTarget === null && goalieStartsKnown ? pointsForfeitTarget(snapshot) : null;
@@ -1280,7 +1280,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
   const goalieByTeamGame = new Map<string, number>();
   for (const play of chosen.values()) if (play.player.playerClass === "goalie") {
     if (play.forecast?.confirmedStart) confirmed++;
-    const probability = startChance(play.forecast);
+    const probability = play.settled ? 0 : startChance(play.forecast);
     const key = `${play.game.id}:${play.player.teamAbbreviation}`;
     const mass = finite(probability) ? (goalieByTeamGame.get(key) ?? 0) + probability : null;
     // Above 1 is inconsistent evidence: the team-game's starts are unknown, never capped at 1 (W2-8 D2).

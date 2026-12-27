@@ -22,7 +22,8 @@ export const PLANNED_START_PROBABILITY = 0.5;
 /** One team-game has one starter, so its chances can't add up to more than this. */
 export const START_MASS_TOLERANCE = 1e-9;
 
-type StartPlay = { player: Pick<PlanningPlayer, "id" | "playerClass" | "teamAbbreviation">; game: Pick<PlanningGame, "id">; forecast: Pick<GameForecast, "confirmedStart" | "startProbability"> | null };
+type StartPlay = { player: Pick<PlanningPlayer, "id" | "playerClass" | "teamAbbreviation">; game: Pick<PlanningGame, "id">; forecast: Pick<GameForecast, "confirmedStart" | "startProbability"> | null;
+  /** A teammate is the game's one confirmed starter (`settledStarts`), so this goalie's start is a known 0. */ settled?: boolean };
 const finite = (value: number | null | undefined): value is number => typeof value === "number" && Number.isFinite(value);
 const teamGame = (play: StartPlay) => `${play.game.id}:${play.player.teamAbbreviation}`;
 type Chance = Pick<GameForecast, "confirmedStart" | "startProbability"> | null | undefined;
@@ -43,8 +44,23 @@ export function startChances<P extends StartPlay>(plays: Iterable<P>): (play: P)
   return play => {
     const starter = confirmed.get(teamGame(play));
     if (starter !== undefined) return starter === play.player.id ? 1 : 0;
+    if (play.settled) return 0;
     return predictedStartChance(play.forecast);
   };
+}
+/** The goalie games (`playerId:gameId`) whose start is a known 0, because exactly one goalie of that team is confirmed for the
+ * game: his teammates, with or without a forecast row (Astra J04). It counts the confirmed goalies itself, over every goalie
+ * of the team, rostered here or not. Two confirmed settle nothing, and neither does a game where a teammate still has a chance:
+ * that evidence conflicts. `forecasts` are the rows in force; none is changed or made up. */
+export function settledStarts(players: Iterable<Pick<PlanningPlayer, "id" | "playerClass" | "teamAbbreviation">>, forecasts: ReadonlyMap<string, Pick<GameForecast, "playerId" | "gameId" | "confirmedStart" | "startProbability">>): Set<string> {
+  const teams = new Map<string, string[]>(), teamOf = new Map<string, string>(), settled = new Set<string>();
+  for (const { id, playerClass, teamAbbreviation } of players) if (playerClass === "goalie" && teamAbbreviation) { teamOf.set(id, teamAbbreviation); teams.set(teamAbbreviation, [...teams.get(teamAbbreviation) ?? [], id]); }
+  for (const { playerId, gameId, confirmedStart } of forecasts.values()) {
+    if (!confirmedStart || !teamOf.has(playerId)) continue;
+    const mates = teams.get(teamOf.get(playerId)!)!.filter(id => id !== playerId).map(id => `${id}:${gameId}`);
+    if (mates.every(key => { const row = forecasts.get(key); return !row || !row.confirmedStart && (row.startProbability == null || row.startProbability === 0); })) for (const key of mates) settled.add(key);
+  }
+  return settled;
 }
 /** Counts a lineup's plays. Two goalies of one team in one game share its single start; chances above 1 conflict and are unknown. */
 export function countStarts(plays: Iterable<StartPlay>): StartCounts & { goalieGames: Record<string, number> } {

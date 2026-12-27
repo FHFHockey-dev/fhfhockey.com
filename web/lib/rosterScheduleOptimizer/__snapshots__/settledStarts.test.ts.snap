@@ -1,0 +1,133 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`a confirmed goalie settles his teammate (J04): unchanged > 60 and 40% 1`] = `
+{
+  "different agp": "{"goalies":["one"],"starts":{"skaterGames":0,"goalieStarts":0.6,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.6,"expectedStarts":0.6,"required":2,"risk":true,"minimumSatisfied":false},"points":4,"inputs":[["one",0.6,false]]}",
+  "different outcome": "{"goalies":["one"],"starts":{"skaterGames":0,"goalieStarts":0.6,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.6,"expectedStarts":0.6,"required":2,"risk":true,"minimumSatisfied":false},"points":4,"inputs":[["one",0.6,false]]}",
+  "none agp": "{"goalies":["one"],"starts":{"skaterGames":0,"goalieStarts":0.6,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.6,"expectedStarts":0.6,"required":2,"risk":true,"minimumSatisfied":false},"points":4,"inputs":[["one",0.6,false]]}",
+  "none outcome": "{"goalies":["one"],"starts":{"skaterGames":0,"goalieStarts":0.6,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.6,"expectedStarts":0.6,"required":2,"risk":true,"minimumSatisfied":false},"points":4,"inputs":[["one",0.6,false]]}",
+  "same agp": "{"goalies":["one"],"starts":{"skaterGames":0,"goalieStarts":0.6,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.6,"expectedStarts":0.6,"required":2,"risk":true,"minimumSatisfied":false},"points":4,"inputs":[["one",0.6,false]]}",
+  "same outcome": "{"goalies":["one"],"starts":{"skaterGames":0,"goalieStarts":0.6,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.6,"expectedStarts":0.6,"required":2,"risk":true,"minimumSatisfied":false},"points":4,"inputs":[["one",0.6,false]]}",
+}
+`;
+
+exports[`a confirmed goalie settles his teammate (J04): unchanged > 80 and 70% 1`] = `
+{
+  "different agp": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":6,"inputs":[["one",0.8,false],["two",0.7,false]]}",
+  "different outcome": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":6,"inputs":[["one",0.8,false],["two",0.7,false]]}",
+  "none agp": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":6,"inputs":[["one",0.8,false],["two",0.7,false]]}",
+  "none outcome": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":6,"inputs":[["one",0.8,false],["two",0.7,false]]}",
+  "same agp": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["one",null,false],["two",null,false]]}",
+  "same outcome": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["one",null,false],["two",null,false]]}",
+}
+`;
+
+exports[`a confirmed goalie settles his teammate (J04): unchanged > a covered minimum with nobody confirmed 1`] = `
+{
+  "different agp": "{"goalies":["two","x"],"starts":{"skaterGames":0,"goalieStarts":0.6,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":3,"risk":true,"minimumSatisfied":false},"points":7,"inputs":[["two",null,false],["x",0.6,false]]}",
+  "different outcome": "{"goalies":["two","x"],"starts":{"skaterGames":0,"goalieStarts":0.6,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":3,"risk":true,"minimumSatisfied":false},"points":7,"inputs":[["two",null,false],["x",0.6,false]]}",
+  "none agp": "{"goalies":["two","x"],"starts":{"skaterGames":0,"goalieStarts":0.6,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":3,"risk":true,"minimumSatisfied":false},"points":7,"inputs":[["two",null,false],["x",0.6,false]]}",
+  "none outcome": "{"goalies":["two","x"],"starts":{"skaterGames":0,"goalieStarts":0.6,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":3,"risk":true,"minimumSatisfied":false},"points":7,"inputs":[["two",null,false],["x",0.6,false]]}",
+  "same agp": "{"goalies":["two","x"],"starts":{"skaterGames":0,"goalieStarts":0.6,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":3,"risk":true,"minimumSatisfied":false},"points":7,"inputs":[["two",null,false],["x",0.6,false]]}",
+  "same outcome": "{"goalies":["two","x"],"starts":{"skaterGames":0,"goalieStarts":0.6,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":3,"risk":true,"minimumSatisfied":false},"points":7,"inputs":[["two",null,false],["x",0.6,false]]}",
+}
+`;
+
+exports[`a confirmed goalie settles his teammate (J04): unchanged > a leftover of 0.0001 1`] = `
+{
+  "different agp": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0.0001,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.0001,"expectedStarts":0.0001,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",0.0001,false]]}",
+  "different outcome": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0.0001,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.0001,"expectedStarts":0.0001,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",0.0001,false]]}",
+  "none agp": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0.0001,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.0001,"expectedStarts":0.0001,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",0.0001,false]]}",
+  "none outcome": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0.0001,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.0001,"expectedStarts":0.0001,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",0.0001,false]]}",
+  "same agp": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0.0001,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.0001,"expectedStarts":0.0001,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",0.0001,false]]}",
+  "same outcome": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0.0001,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.0001,"expectedStarts":0.0001,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",0.0001,false]]}",
+}
+`;
+
+exports[`a confirmed goalie settles his teammate (J04): unchanged > a locked goalie at 10% 1`] = `
+{
+  "different agp": "{"goalies":["lo"],"starts":{"skaterGames":0,"goalieStarts":0.1,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.1,"expectedStarts":0.1,"required":2,"risk":true,"minimumSatisfied":false},"points":0.5,"inputs":[["lo",0.1,false]]}",
+  "different outcome": "{"goalies":["lo"],"starts":{"skaterGames":0,"goalieStarts":0.1,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.1,"expectedStarts":0.1,"required":2,"risk":true,"minimumSatisfied":false},"points":0.5,"inputs":[["lo",0.1,false]]}",
+  "none agp": "{"goalies":["lo"],"starts":{"skaterGames":0,"goalieStarts":0.1,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.1,"expectedStarts":0.1,"required":2,"risk":true,"minimumSatisfied":false},"points":0.5,"inputs":[["lo",0.1,false]]}",
+  "none outcome": "{"goalies":["lo"],"starts":{"skaterGames":0,"goalieStarts":0.1,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.1,"expectedStarts":0.1,"required":2,"risk":true,"minimumSatisfied":false},"points":0.5,"inputs":[["lo",0.1,false]]}",
+  "same agp": "{"goalies":["lo"],"starts":{"skaterGames":0,"goalieStarts":0.1,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.1,"expectedStarts":0.1,"required":2,"risk":true,"minimumSatisfied":false},"points":0.5,"inputs":[["lo",0.1,false]]}",
+  "same outcome": "{"goalies":["lo"],"starts":{"skaterGames":0,"goalieStarts":0.1,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.1,"expectedStarts":0.1,"required":2,"risk":true,"minimumSatisfied":false},"points":0.5,"inputs":[["lo",0.1,false]]}",
+}
+`;
+
+exports[`a confirmed goalie settles his teammate (J04): unchanged > nobody confirmed and no chance 1`] = `
+{
+  "different agp": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":6,"inputs":[["one",null,false],["two",null,false]]}",
+  "different outcome": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":6,"inputs":[["one",null,false],["two",null,false]]}",
+  "none agp": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":6,"inputs":[["one",null,false],["two",null,false]]}",
+  "none outcome": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":6,"inputs":[["one",null,false],["two",null,false]]}",
+  "same agp": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":6,"inputs":[["one",null,false],["two",null,false]]}",
+  "same outcome": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":6,"inputs":[["one",null,false],["two",null,false]]}",
+}
+`;
+
+exports[`a confirmed goalie settles his teammate (J04): unchanged > one confirmed and a teammate at 30% 1`] = `
+{
+  "different agp": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0.3,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.3,"expectedStarts":0.3,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",0.3,false]]}",
+  "different outcome": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0.3,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.3,"expectedStarts":0.3,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",0.3,false]]}",
+  "none agp": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0.3,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.3,"expectedStarts":0.3,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",0.3,false]]}",
+  "none outcome": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0.3,"confirmedStarts":0,"unknown":[]},"minimum":{"credited":0,"confirmed":0,"projected":0.3,"expectedStarts":0.3,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",0.3,false]]}",
+  "same agp": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["two",null,false]]}",
+  "same outcome": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["two",null,false]]}",
+}
+`;
+
+exports[`a confirmed goalie settles his teammate (J04): unchanged > one confirmed on an expired row 1`] = `
+{
+  "different agp": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",null,false]]}",
+  "different outcome": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",null,false]]}",
+  "none agp": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",null,false]]}",
+  "none outcome": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",null,false]]}",
+  "same agp": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",null,false]]}",
+  "same outcome": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",null,false]]}",
+}
+`;
+
+exports[`a confirmed goalie settles his teammate (J04): unchanged > one confirmed on another team 1`] = `
+{
+  "different agp": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",null,false]]}",
+  "different outcome": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",null,false]]}",
+  "none agp": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",null,false]]}",
+  "none outcome": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",null,false]]}",
+  "same agp": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",null,false]]}",
+  "same outcome": "{"goalies":["two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":2,"inputs":[["two",null,false]]}",
+}
+`;
+
+exports[`a confirmed goalie settles his teammate (J04): unchanged > one confirmed, a teammate at 30% and one without a chance 1`] = `
+{
+  "different agp": "{"goalies":["three","two"],"starts":{"skaterGames":0,"goalieStarts":0.3,"confirmedStarts":0,"unknown":["three:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["two",0.3,false],["three",null,false]]}",
+  "different outcome": "{"goalies":["three","two"],"starts":{"skaterGames":0,"goalieStarts":0.3,"confirmedStarts":0,"unknown":["three:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["two",0.3,false],["three",null,false]]}",
+  "none agp": "{"goalies":["three","two"],"starts":{"skaterGames":0,"goalieStarts":0.3,"confirmedStarts":0,"unknown":["three:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["two",0.3,false],["three",null,false]]}",
+  "none outcome": "{"goalies":["three","two"],"starts":{"skaterGames":0,"goalieStarts":0.3,"confirmedStarts":0,"unknown":["three:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["two",0.3,false],["three",null,false]]}",
+  "same agp": "{"goalies":["three","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["three:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["two",null,false],["three",null,false]]}",
+  "same outcome": "{"goalies":["three","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["three:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["two",null,false],["three",null,false]]}",
+}
+`;
+
+exports[`a confirmed goalie settles his teammate (J04): unchanged > two confirmed 1`] = `
+{
+  "different agp": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":1,"confirmedStarts":1,"unknown":[]},"minimum":{"credited":0,"confirmed":2,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":6,"inputs":[["two",1,true],["one",1,true]]}",
+  "different outcome": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":1,"confirmedStarts":1,"unknown":[]},"minimum":{"credited":0,"confirmed":2,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":6,"inputs":[["one",1,true],["two",1,true]]}",
+  "none agp": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":1,"confirmedStarts":1,"unknown":[]},"minimum":{"credited":0,"confirmed":2,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":6,"inputs":[["two",1,true],["one",1,true]]}",
+  "none outcome": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":1,"confirmedStarts":1,"unknown":[]},"minimum":{"credited":0,"confirmed":2,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":6,"inputs":[["one",1,true],["two",1,true]]}",
+  "same agp": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["one",null,false],["two",null,false]]}",
+  "same outcome": "{"goalies":["one","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["one",null,false],["two",null,false]]}",
+}
+`;
+
+exports[`a confirmed goalie settles his teammate (J04): unchanged > two confirmed and a third without a chance 1`] = `
+{
+  "different agp": "{"goalies":["one","three","two"],"starts":{"skaterGames":0,"goalieStarts":1,"confirmedStarts":1,"unknown":[]},"minimum":{"credited":0,"confirmed":2,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["two",1,true],["three",null,false],["one",1,true]]}",
+  "different outcome": "{"goalies":["one","three","two"],"starts":{"skaterGames":0,"goalieStarts":1,"confirmedStarts":1,"unknown":[]},"minimum":{"credited":0,"confirmed":2,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["one",1,true],["two",1,true],["three",null,false]]}",
+  "none agp": "{"goalies":["one","three","two"],"starts":{"skaterGames":0,"goalieStarts":1,"confirmedStarts":1,"unknown":[]},"minimum":{"credited":0,"confirmed":2,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["two",1,true],["three",null,false],["one",1,true]]}",
+  "none outcome": "{"goalies":["one","three","two"],"starts":{"skaterGames":0,"goalieStarts":1,"confirmedStarts":1,"unknown":[]},"minimum":{"credited":0,"confirmed":2,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["one",1,true],["two",1,true],["three",null,false]]}",
+  "same agp": "{"goalies":["one","three","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","three:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["one",null,false],["two",null,false],["three",null,false]]}",
+  "same outcome": "{"goalies":["one","three","two"],"starts":{"skaterGames":0,"goalieStarts":0,"confirmedStarts":0,"unknown":["one:TOR-0","three:TOR-0","two:TOR-0"]},"minimum":{"credited":0,"confirmed":0,"projected":null,"expectedStarts":null,"required":2,"risk":true,"minimumSatisfied":false},"points":null,"inputs":[["one",null,false],["two",null,false],["three",null,false]]}",
+}
+`;
