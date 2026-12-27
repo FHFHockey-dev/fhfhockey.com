@@ -1570,10 +1570,22 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   // The phone command bar's week stepper marks the matchup week that holds today (TJ 2026-11-23).
   const currentWeekNumber = matchupWeeks.find(week => week.startDate <= currentRange.startDate && currentRange.startDate <= week.endDate)?.week ?? null;
   const urlWeek = useRef(urlParam("week"));
+  /** A listed week whose last day is before RSO's day, unless it is part of a matchup that still runs: one the plan on screen or
+   * the plan stored for that week knows of, or the plan's own longer dates. */
+  const listedWeekOver = (week: typeof matchupWeeks[number]) => {
+    const { today } = rangeNow(), { context } = workspaceRef.current; if (week.endDate >= today) return false;
+    let stored: PlanningWorkspace | null = null;
+    try { stored = readWorkspace(window.localStorage, { ...context, startDate: week.startDate, endDate: week.endDate }, loadedScopeRef.current ?? null); } catch { /* blocked storage knows of none */ }
+    return ![context, savedMatchup(workspaceRef.current), stored && savedMatchup(stored)].some(span => span && span.startDate <= week.startDate && week.endDate <= span.endDate && span.startDate <= today && today <= span.endDate);
+  };
   useEffect(() => {
-    const week = urlWeek.current; if (!week || !matchupWeeks.length || inputsLocked) return;
-    urlWeek.current = null;
+    const week = urlWeek.current; if (!week || !matchupWeeks.length) return;
     const index = matchupWeeks.findIndex(row => row.startDate === week);
+    // TJ, Dec 27, 2026: a reload or an old link never reopens a week that is over; ‹ Prev does. The plan on screen leaves it by the
+    // week turn, which stores it first or stays and says so. That holds for a plan still waiting for access too.
+    if (!manualScenario && index >= 0 && listedWeekOver(matchupWeeks[index])) { urlWeek.current = null; return; }
+    if (inputsLocked) return;
+    urlWeek.current = null;
     if (index >= 0 && matchupWeeks[index].startDate !== workspace.context.startDate) selectWeek(index);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the weeks first load
   }, [matchupWeeks.length]);

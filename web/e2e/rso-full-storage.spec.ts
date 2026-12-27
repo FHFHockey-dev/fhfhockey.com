@@ -53,7 +53,8 @@ test("a week that ends while storage is full: stays, warns and keeps the edit; a
   await expect(page.getByRole("group", { name: "Status messages" }).locator(":scope > :not([hidden])").first()).toContainText("Your Oct 5–11 plan");
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/full-storage-stays.png` });
   await page.reload(); await expect(box(page, 0)).toBeAttached(); await page.waitForTimeout(800);
-  expect(await stored(page, week)).toBe(last); await onWeek(page, week); await expect(box(page, 0)).toBeChecked();
+  // A reload goes to this week (section 2); the old one is as it was last stored, one ‹ Prev away.
+  expect(await stored(page, week)).toBe(last); await onWeek(page, after); await page.getByRole("button", { name: "Previous matchup week" }).filter({ visible: true }).first().click(); await onWeek(page, week); await expect(box(page, 0)).toBeChecked();
 });
 
 test("after space is freed, Current week stores the latest draft and turns", async ({ page }) => {
@@ -106,4 +107,18 @@ test("an edit that doesn't fit holds the week against the arrow and a typed date
   await free(page); const slots = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.includes(":context:") && !key.endsWith(":undo")).length), had = await slots();
   await typeDate(page, 0, "10132026"); await onWeek(page, { startDate: "2026-10-13", endDate: "2026-10-18" }); await expect(page.getByText(/couldn't be saved on this device/)).toHaveCount(0);
   expect(await slots(), "one new plan, none for a half-typed date").toBe(had + 1); expect((JSON.parse((await stored(page, after))!) as PlanningWorkspace).intent.protectedPlayerIds).toContain(players[0].id);
+});
+
+test("a reload with a week in its address that is over goes to this week once the old plan is stored, and stays when it can't be", async ({ page }) => {
+  const address = () => new URL(page.url()).searchParams.get("week"), shot = async (name: string) => { if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/${name}.png` }); };
+  await open(page, week, "2026-10-11T14:00:00Z"); await tickThree(page); await onWeek(page, week); await expect.poll(address).toBe(week.startDate); const old = await stored(page, week);
+  await setPlanningTime(page, "2026-10-14T14:00:00Z"); await page.reload(); await onWeek(page, after); await expect.poll(address).toBe(after.startDate); expect(await stored(page, week)).toBe(old); await shot("reload-free");
+  await button(page, "Previous matchup week").click(); await onWeek(page, week); await expect(box(page, 0)).toBeChecked(); await expect.poll(address).toBe(week.startDate);
+  await page.reload(); await onWeek(page, after); await expect(page.getByText(/couldn't be saved on this device/)).toHaveCount(0);
+  // Only the last-opened copy holds the old plan, as after a save that was cut off, and nothing more fits.
+  await page.evaluate(({ key, pointer, value }) => { localStorage.removeItem(key); localStorage.removeItem(`${key}:undo`); localStorage.setItem(pointer, value); }, { key: own(week), pointer: workspaceStorageKey(null), value: old! });
+  expect(await fill(page)).toBe("QuotaExceededError"); const before = await plans(page); await page.goto(`/roster-schedule-optimizer?week=${week.startDate}`); await expect(box(page, 0)).toBeAttached();
+  await page.waitForTimeout(800); await onWeek(page, week); expect(await plans(page)).toBe(before); await expect(warning(page, "Oct 5–11")).toBeVisible(); await expect(box(page, 0)).toBeChecked(); await expect.poll(address).toBe(week.startDate); await shot("reload-full");
+  // Planner Setup is folded after a reload, so the button in the week's own note is the one in sight.
+  await free(page); await button(page, "Go to current week").click(); await onWeek(page, after); expect(JSON.parse((await stored(page, week))!)).toEqual(JSON.parse(old!)); await expect.poll(address).toBe(after.startDate);
 });
