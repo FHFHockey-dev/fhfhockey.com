@@ -348,7 +348,7 @@ describe("current league planning range", () => {
       at: "2026-12-10T05:00:00.000Z", effectiveAt: "2026-12-10T05:00:00.000Z", conditional: false, dependsOn: [] }] };
     saved.lockedAssignments = [{ date: "2026-12-10", playerId: "7", slotId: "C#1", source: "manager" }];
     saved.realized = { GOALS: 4 };
-    const moved = moveToPlanningRange(saved, { startDate: "2026-12-14", endDate: "2026-12-20" });
+    const moved = moveToPlanningRange(saved, { startDate: "2026-12-14", endDate: "2026-12-20" }, "2026-12-14");
     expect(moved.context).toMatchObject({ startDate: "2026-12-14", endDate: "2026-12-20", provider: "yahoo", teamId: "t" });
     expect(moved.roster).toEqual(saved.roster);
     expect(moved.intent).toMatchObject({ steps: [], protectedPlayerIds: ["7"], revision: 5 });
@@ -366,7 +366,7 @@ describe("current league planning range", () => {
     const saved: PlanningWorkspace = { ...defaultWorkspace(new Date("2026-09-26T00:00:00Z")), context: { ...defaultWorkspace().context,
       startDate: "2026-10-05", endDate: "2026-10-18", timeZone: "UTC", asOf: "2026-09-26T00:00:00Z" } };
     const now = new Date("2026-10-05T12:00:00Z");
-    const moved = moveToPlanningRange(saved, { startDate: "2026-10-05", endDate: "2026-10-11" });
+    const moved = moveToPlanningRange(saved, { startDate: "2026-10-05", endDate: "2026-10-11" }, "2026-10-05");
     expect(stampManualEdit(moved, now, "week_move")).toBe(moved);
     expect(stampManualEdit(moved, now, "week_move").context.asOf).toBe("2026-09-26T00:00:00Z");
     expect(stampManualEdit(saved, now, "restored")).toBe(saved);
@@ -379,17 +379,17 @@ describe("current league planning range", () => {
     const saved = defaultWorkspace(new Date("2026-12-08T17:00:00Z"));
     saved.context = { ...saved.context, startDate: "2026-11-30", endDate: "2026-12-06", timeZone: "UTC" };
     const range = { startDate: "2026-12-14", endDate: "2026-12-20" };
-    expect(clearedWeekNotice(saved, moveToPlanningRange(saved, range))).toBeNull();
+    expect(clearedWeekNotice(saved, moveToPlanningRange(saved, range, "2026-12-14"))).toBeNull();
     saved.intent = { ...saved.intent, steps: [{ id: "old", type: "add", playerId: "9", at: "2026-12-02T12:00:00.000Z",
       effectiveAt: "2026-12-02T12:00:00.000Z", conditional: false, dependsOn: [] }] };
-    expect(clearedWeekNotice(saved, moveToPlanningRange(saved, range))).toBe("Planned moves for Nov 30–Dec 6 were cleared; adds reset Monday.");
+    expect(clearedWeekNotice(saved, moveToPlanningRange(saved, range, "2026-12-14"))).toBe("Planned moves for Nov 30–Dec 6 were cleared; adds reset Monday.");
     const addsOnly = { ...saved, intent: { ...saved.intent, steps: [] }, managerRuleOverrides: { periods: [{ id: "Period 1",
       start: "2026-11-30T00:00:00.000Z", end: "2026-12-07T00:00:00.000Z", remaining: 2, source: "manager" as const }] } };
-    expect(clearedWeekNotice(addsOnly, moveToPlanningRange(addsOnly, range))).toBe("Adds left for Nov 30–Dec 6 was cleared; adds reset Monday.");
+    expect(clearedWeekNotice(addsOnly, moveToPlanningRange(addsOnly, range, "2026-12-14"))).toBe("Adds left for Nov 30–Dec 6 was cleared; adds reset Monday.");
     // Provider-reported periods are Yahoo's, not the manager's: leaving them behind is not news.
     const provider = { ...saved, intent: { ...saved.intent, steps: [] }, rules: { ...saved.rules, periods: [{ id: "yahoo-week-9",
       start: "2026-11-30T00:00:00.000Z", end: "2026-12-07T00:00:00.000Z", remaining: 2, source: "provider" as const }] } };
-    expect(clearedWeekNotice(provider, moveToPlanningRange(provider, range))).toBeNull();
+    expect(clearedWeekNotice(provider, moveToPlanningRange(provider, range, "2026-12-14"))).toBeNull();
   });
   it("keeps a wider saved range's moves, locks and adds that fall in the current week, and returns the same workspace when already there", () => {
     const saved = defaultWorkspace(new Date("2026-12-08T17:00:00Z"));
@@ -399,11 +399,11 @@ describe("current league planning range", () => {
     saved.intent = { ...saved.intent, steps: [step("a", "2026-12-15"), step("b", "2026-12-16", ["a"]), step("c", "2026-12-09"), step("d", "2026-12-17", ["c"])] };
     saved.rules = { ...saved.rules, periods: [{ id: "next", start: "2026-12-14T00:00:00.000Z", end: "2026-12-21T00:00:00.000Z", remaining: 2, source: "manager" }] };
     saved.realized = { GOALS: 1 };
-    const moved = moveToPlanningRange(saved, { startDate: "2026-12-14", endDate: "2026-12-20" });
+    const moved = moveToPlanningRange(saved, { startDate: "2026-12-14", endDate: "2026-12-20" }, "2026-12-14");
     expect(moved.intent.steps.map(row => row.id)).toEqual(["a", "b"]);
     expect(moved.rules.periods).toEqual(saved.rules.periods);
     expect(moved.realized).toEqual({ GOALS: 1 });
-    expect(moveToPlanningRange(moved, { startDate: "2026-12-14", endDate: "2026-12-20" })).toBe(moved);
+    expect(moveToPlanningRange(moved, { startDate: "2026-12-14", endDate: "2026-12-20" }, "2026-12-14")).toBe(moved);
   });
   it("calls a range ended only from 3:00 a.m. New York time after its last day, in any league zone (A04)", () => {
     const ended = (endDate: string, timeZone: string, instant: string) => planningRangeEnded({ endDate, timeZone }, new Date(instant));
@@ -461,7 +461,7 @@ describe("current league planning range", () => {
     const step = (id: string, at: string) => ({ id, type: "add" as const, playerId: id, at, effectiveAt: at, conditional: false, dependsOn: [] });
     saved.intent.steps = [step("sunday", "2026-12-20T17:00:00.000Z"), step("monday", "2026-12-21T08:00:00.000Z")];
     const range = currentPlanningRange(new Date("2026-12-21T08:00:00Z"), "America/New_York");
-    const moved = moveToPlanningRange(saved, range);
+    const moved = moveToPlanningRange(saved, range, "2026-12-21");
     expect(moved.intent.steps.map(row => row.id)).toEqual(["monday"]);
     expect(moved.context.asOf).toBe(saved.context.asOf);
   });

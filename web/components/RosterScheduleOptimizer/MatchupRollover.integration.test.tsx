@@ -8,7 +8,7 @@ vi.mock("lib/supabase/client", () => { const empty: unknown = new Proxy({}, { ge
 vi.mock("components/RosterScheduleOptimizer/canonicalSchedule", async original => ({ ...await original<typeof import("./canonicalSchedule")>(),
   useCanonicalSchedule: () => ({ games: [], teams: [], complete: false, error: "Offline calendar fixture" }) }));
 import RosterScheduleOptimizer from "./RosterScheduleOptimizer";
-import { ANONYMOUS_WORKSPACE_KEY, defaultWorkspace, writeWorkspace } from "lib/rosterScheduleOptimizer/workspace";
+import { ANONYMOUS_WORKSPACE_KEY, defaultWorkspace, readWorkspace, writeWorkspace } from "lib/rosterScheduleOptimizer/workspace";
 import { currentRsoUsePolicy } from "lib/player-forecasts/rsoUsePolicy";
 import type { PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
 
@@ -135,5 +135,77 @@ describe("\"Current week\" on a page left open past the turn follows the same ru
     fireEvent.change(screen.getAllByLabelText("Through")[0], { target: { value: "2027-01-03" } }); fireEvent.change(screen.getAllByLabelText("From")[0], { target: { value: "2026-12-28" } }); await settle();
     fireEvent.click(screen.getAllByText("Current week", { selector: "button" })[0]); await settle();
     expect(stored()).toMatchObject({ context: { startDate: "2026-12-21", endDate: "2026-12-27" }, realized: { GOALS: 2 } });
+  });
+});
+
+describe("a matchup that ends midweek (R06)", () => {
+  /** Dec 14 to 22, shown whole. */
+  const midweek = (saved: PlanningWorkspace) => { saved.context.endDate = "2026-12-22"; saved.lockedAssignments = [{ date: "2026-12-22", playerId: "former", slotId: "C#1", source: "manager" }];
+    saved.rules.periods = [{ id: "matchup", start: "2026-12-14T08:00:00Z", end: "2026-12-23T08:00:00Z", remaining: 2, source: "manager" }]; saved.rules.goalieMinimum = { ...saved.rules.goalieMinimum, required: 4, credited: 2 }; };
+  const fresh = { context: { startDate: "2026-12-21", endDate: "2026-12-27" }, realized: {}, opponent: null, lockedAssignments: [], rules: { periods: [], goalieMinimum: { required: 4, credited: null } } };
+  const own = (saved: PlanningWorkspace) => readWorkspace(localStorage, saved.context), full = () => vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+  const later = async (instant: string) => { vi.setSystemTime(new Date(instant)); act(() => { document.dispatchEvent(new Event("visibilitychange")); }); await settle(); };
+  const current = async () => { fireEvent.click(screen.getAllByText("Current week", { selector: "button" })[0]); await settle(); };
+
+  it("changed: opens on this week from 3:00 a.m. on Dec 23, with the old matchup kept whole", async () => {
+    const saved = save(midweek); open("2026-12-23T07:59:59Z"); await settle(); expect(stored()).toMatchObject({ context: { endDate: "2026-12-22" }, realized: { GOALS: 9 } }); cleanup();
+    open("2026-12-23T08:00:00Z"); await settle(); expect(stored()).toMatchObject(fresh); expect(own(saved)).toEqual(saved);
+  });
+  it("changed: \"Current week\" does the same on a page left open", async () => {
+    const saved = save(midweek); open("2026-12-23T01:00:00Z"); await settle(); await later("2026-12-23T17:00:00Z"); await current();
+    expect(stored()).toMatchObject(fresh); expect(own(saved)).toEqual(saved);
+  });
+  it("changed: brings no old score along when a date is changed by hand after it ended", async () => {
+    const saved = save(midweek); open("2026-12-23T01:00:00Z"); await settle(); await later("2026-12-23T17:00:00Z");
+    fireEvent.change(screen.getAllByLabelText("Through")[0], { target: { value: "2026-12-21" } }); await settle(); await current();
+    expect(stored()).toMatchObject(fresh); expect(own(saved)).toEqual(saved);
+  });
+  it("changed: stops offering another copy of it when the day turns on an open page", async () => {
+    save(item => { midweek(item); item.context = { ...item.context, startDate: "2026-12-21", asOf: "2026-12-21T12:00:00.000Z" }; item.realized = { GOALS: 11 }; }); save(midweek);
+    open("2026-12-23T07:00:00Z"); await settle(); const offer = () => screen.queryByRole("button", { name: /Open newer changes/ }); expect(offer()).not.toBeNull();
+    await later("2026-12-23T08:01:00Z"); expect(offer()).toBeNull();
+  });
+  it("changed: opens a plan already stored for this week as it was, and keeps the old matchup first", async () => {
+    const week = save(item => { item.context = { ...item.context, startDate: "2026-12-21", endDate: "2026-12-27" }; item.realized = { GOALS: 2 }; item.lockedAssignments = []; item.rules.periods = [{ id: "week", start: "2026-12-21T08:00:00Z", end: "2026-12-28T08:00:00Z", remaining: 4, source: "manager" }]; });
+    const saved = save(midweek); open("2026-12-23T01:00:00Z"); await settle(); await later("2026-12-23T17:00:00Z"); await current();
+    expect(stored()).toEqual(week); expect(own(saved)).toEqual(saved);
+  });
+  it("changed: a matchup with only moves, and an edit not saved yet, stay on the page when storage is full", async () => {
+    const saved = save(item => { midweek(item); item.realized = {}; item.opponent = null; item.lockedAssignments = []; item.rules.goalieMinimum.credited = null; });
+    open("2026-12-23T01:00:00Z"); await settle(); full(); fireEvent.change(screen.getAllByLabelText("Adds left")[0], { target: { value: "1" } }); fireEvent.blur(screen.getAllByLabelText("Adds left")[0]); await settle();
+    await later("2026-12-23T17:00:00Z"); await current();
+    expect(screen.getByText(/RSO couldn't store last week's matchup on this device, so it stayed on Dec 14–Dec 22 and cleared nothing/)).toBeTruthy(); expect(own(saved)).toEqual(saved);
+    expect((screen.getAllByLabelText("Adds left")[0] as HTMLInputElement).value).toBe("1");
+  });
+  it("changed: \"Current week\" stays on a running matchup that began midweek", async () => {
+    save(item => { item.context = { ...item.context, startDate: "2026-12-23", endDate: "2027-01-03" }; item.lockedAssignments = []; item.rules.periods = [{ id: "matchup", start: "2026-12-23T08:00:00Z", end: "2027-01-04T08:00:00Z", remaining: 2, source: "manager" }]; });
+    open("2026-12-24T17:00:00Z"); await settle(); expect(stored().context.startDate).toBe("2026-12-23"); await current();
+    expect(stored()).toMatchObject({ context: { startDate: "2026-12-23", endDate: "2027-01-03" }, realized: { GOALS: 9 } });
+  });
+  it("unchanged: stepping back to longer dates that are over stores nothing for them, and \"Current week\" returns to the plan as it was", async () => {
+    const week = save(item => { item.context = { ...item.context, startDate: "2026-12-21", endDate: "2026-12-27" }; item.lockedAssignments = []; item.rules.periods = [{ id: "week", start: "2026-12-21T08:00:00Z", end: "2026-12-28T08:00:00Z", remaining: 4, source: "manager" }]; });
+    open("2026-12-24T17:00:00Z"); await settle();
+    fireEvent.change(screen.getAllByLabelText("From")[0], { target: { value: "2026-12-07" } }); await settle(); fireEvent.change(screen.getAllByLabelText("Through")[0], { target: { value: "2026-12-20" } }); await settle();
+    const old = () => Object.keys(localStorage).filter(key => decodeURIComponent(key).includes('"2026-12-07","2026-12-20"')); expect(old()).toEqual([]);
+    await current(); expect(stored()).toEqual(week); expect(old()).toEqual([]);
+  });
+  it("unchanged: looking back at a stored matchup that is over, and returning to a stored week, says nothing was cleared", async () => {
+    const old = save(), week = save(item => { item.context = { ...item.context, startDate: "2026-12-28", endDate: "2027-01-03" }; item.realized = { GOALS: 2 }; item.lockedAssignments = []; item.rules.periods = [{ id: "week", start: "2026-12-28T08:00:00Z", end: "2027-01-04T08:00:00Z", remaining: 4, source: "manager" }]; });
+    open("2026-12-29T17:00:00Z"); await settle(); expect(stored()).toEqual(week);
+    fireEvent.change(screen.getAllByLabelText("From")[0], { target: { value: "2026-12-14" } }); await settle(); fireEvent.change(screen.getAllByLabelText("Through")[0], { target: { value: "2026-12-20" } }); await settle();
+    await current(); expect(stored()).toEqual(week); expect(own(old)).toEqual(old); expect((screen.getAllByLabelText("From")[0] as HTMLInputElement).value).toBe("2026-12-28");
+    expect(screen.queryByText(/(were|was) cleared/)).toBeNull();
+  });
+  it("unchanged: \"Current week\" keeps the score of a week narrowed or widened by hand", async () => {
+    for (const dates of [{ startDate: "2026-12-23", endDate: "2026-12-27" }, { startDate: "2026-12-21", endDate: "2026-12-22" }, { startDate: "2026-12-21", endDate: "2026-12-28" }]) {
+      save(item => { item.context = { ...item.context, startDate: "2026-12-21", endDate: "2026-12-27" }; item.opponent = null; item.lockedAssignments = []; item.rules.periods = [{ id: "week", start: "2026-12-21T08:00:00Z", end: "2026-12-28T08:00:00Z", remaining: 4, source: "manager" }]; });
+      open("2026-12-24T17:00:00Z"); await settle(); const own = stored(); localStorage.clear(); expect(own.realized).toEqual({ GOALS: 9 });
+      if (dates.endDate !== "2026-12-27") fireEvent.change(screen.getAllByLabelText("Through")[0], { target: { value: dates.endDate } });
+      if (dates.startDate !== "2026-12-21") fireEvent.change(screen.getAllByLabelText("From")[0], { target: { value: dates.startDate } });
+      await settle(); expect((screen.getAllByLabelText("Through")[0] as HTMLInputElement).value).toBe(dates.endDate); expect((screen.getAllByLabelText("From")[0] as HTMLInputElement).value).toBe(dates.startDate); await current(); 
+      // Eight days with a score are a matchup of their own, and it holds today.
+      expect(stored()).toMatchObject({ context: { startDate: "2026-12-21", endDate: dates.endDate === "2026-12-28" ? "2026-12-28" : "2026-12-27" }, realized: { GOALS: 9 } });
+      cleanup(); localStorage.clear();
+    }
   });
 });

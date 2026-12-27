@@ -10,7 +10,7 @@ function plan(startDate: string, endDate: string, minute: number, steps: string[
   return { ...base, context: { ...base.context, leagueId: league, startDate, endDate, asOf: `2026-10-12T12:${String(minute).padStart(2, "0")}:00.000Z` }, rules: { ...base.rules, periods: [period] }, realized: { GOALS: 9 },
     intent: { ...base.intent, steps: steps.map(([id, day]) => step(id, day)) }, ...change };
 }
-const find = (current: PlanningWorkspace, ...others: PlanningWorkspace[]) => { const storage = store(); for (const other of [current, ...others]) writeWorkspace(storage, other); return newerCopy(storage, current, week, null)?.context.startDate ?? null; };
+const find = (current: PlanningWorkspace, ...others: PlanningWorkspace[]) => { const storage = store(); for (const other of [current, ...others]) writeWorkspace(storage, other); return newerCopy(storage, current, week, null, "2026-10-12")?.context.startDate ?? null; };
 const whole = plan("2026-10-05", "2026-10-18", 10, [["a", "2026-10-13"]]);
 
 describe("newer changes to a matchup stored under other dates (TJ #439)", () => {
@@ -22,7 +22,7 @@ describe("newer changes to a matchup stored under other dates (TJ #439)", () => 
   it("offers the latest of several", () => { expect(find(whole, plan("2026-10-12", "2026-10-18", 20, []), plan("2026-10-14", "2026-10-18", 30, [["b", "2026-10-15"]]))).toBe("2026-10-14"); });
   it("leaves every stored copy as it was", () => {
     const storage = store(), other = plan("2026-10-12", "2026-10-18", 20, []); for (const item of [other, whole]) writeWorkspace(storage, item);
-    const before = Array.from({ length: storage.length }, (_, index) => storage.getItem(storage.key(index)!)); newerCopy(storage, whole, week, null);
+    const before = Array.from({ length: storage.length }, (_, index) => storage.getItem(storage.key(index)!)); newerCopy(storage, whole, week, null, "2026-10-12");
     expect(Array.from({ length: storage.length }, (_, index) => storage.getItem(storage.key(index)!))).toEqual(before);
   });
   it("says nothing when only the revision, the drop-tick marker, last week's locks or last week's moves differ", () => {
@@ -36,7 +36,7 @@ describe("newer changes to a matchup stored under other dates (TJ #439)", () => 
   });
   it("keeps leagues, accounts and other matchups apart", () => {
     expect(find(whole, plan("2026-10-12", "2026-10-18", 20, [], {}, "second"))).toBeNull();
-    const storage = store(); writeWorkspace(storage, plan("2026-10-12", "2026-10-18", 20, []), [], "someone"); expect(newerCopy(storage, whole, week, null)).toBeNull();
+    const storage = store(); writeWorkspace(storage, plan("2026-10-12", "2026-10-18", 20, []), [], "someone"); expect(newerCopy(storage, whole, week, null, "2026-10-12")).toBeNull();
     expect(find(whole, plan("2026-10-12", "2026-10-25", 20, []))).toBeNull(); expect(find(whole, plan("2026-10-19", "2026-10-25", 20, []))).toBeNull();
   });
   it("says nothing in ordinary one-week use, for a week that has ended, or for a provider's team", () => {

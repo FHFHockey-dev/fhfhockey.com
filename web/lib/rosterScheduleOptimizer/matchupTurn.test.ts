@@ -22,7 +22,7 @@ function lastWeek(monday = "2026-12-14") {
 }
 function turned(monday?: string, storage = store(), principal: string | null = null) {
   const { saved, day } = lastWeek(monday); writeWorkspace(storage, saved, [], principal);
-  const week = currentPlanningRange(at(day(7), 0), "America/New_York"), now = moveToPlanningRange(saved, week), kept = keepMatchupBeforeTurn(storage, saved, now, principal);
+  const week = currentPlanningRange(at(day(7), 0), "America/New_York"), now = moveToPlanningRange(saved, week, day(7)), kept = keepMatchupBeforeTurn(storage, saved, now, principal);
   if (kept) writeWorkspace(storage, now, [], principal);
   return { saved, day, week, now, kept, storage };
 }
@@ -30,7 +30,7 @@ function turned(monday?: string, storage = store(), principal: string | null = n
 describe("a matchup whose length RSO can't know (TJ #340)", () => {
   it.each(["2026-12-14", "2026-10-26", "2027-03-08"])("clears nothing at 2:59, offers last week's matchup at 3:00 a.m., and restores only the matchup's own values (%s)", monday => {
     const { saved, day, week, now, storage } = turned(monday);
-    expect(moveToPlanningRange(saved, currentPlanningRange(at(day(7), -1), "America/New_York"))).toBe(saved);
+    expect(moveToPlanningRange(saved, currentPlanningRange(at(day(7), -1), "America/New_York"), planningDay(at(day(7), -1).toISOString()))).toBe(saved);
     expect(now).toMatchObject({ realized: {}, opponent: null, lockedAssignments: [] });
     const last = matchupToContinue(storage, now, week, null)!;
     const whole = continueMatchup(now, last)!;
@@ -40,8 +40,8 @@ describe("a matchup whose length RSO can't know (TJ #340)", () => {
     expect(whole.rules.periods).toEqual([]); expect(whole.rules.waivers?.remainingBudget).toBeNull();
     expect(currentLineupLocks(whole.lockedAssignments, whole, planningDay(at(day(7), 0).toISOString()))).toEqual([]);
     // It is known from now on: reopening keeps it, and its real end clears it.
-    expect(moveToPlanningRange(whole, currentPlanningRange(at(day(10), 0), "America/New_York"))).toBe(whole);
-    expect(moveToPlanningRange(whole, currentPlanningRange(at(day(14), 0), "America/New_York"))).toMatchObject({ context: { startDate: day(14) }, realized: {}, opponent: null });
+    expect(moveToPlanningRange(whole, currentPlanningRange(at(day(10), 0), "America/New_York"), planningDay(at(day(10), 0).toISOString()))).toBe(whole);
+    expect(moveToPlanningRange(whole, currentPlanningRange(at(day(14), 0), "America/New_York"), planningDay(at(day(14), 0).toISOString()))).toMatchObject({ context: { startDate: day(14) }, realized: {}, opponent: null });
   });
   it("offers nothing to another account, league or team, or after a gap of a week", () => {
     const { now, week, storage, day, saved } = turned(undefined, store(), "me"), other = (context: object) => ({ ...now, context: { ...now.context, ...context } });
@@ -50,13 +50,13 @@ describe("a matchup whose length RSO can't know (TJ #340)", () => {
     expect(matchupToContinue(storage, other({ leagueId: "x" }), week, "me")).toBeNull(); expect(matchupToContinue(storage, other({ teamId: "x" }), week, "me")).toBeNull();
     expect(continueMatchup(other({ teamId: "x" }), saved)).toBeNull();
     const later = currentPlanningRange(at(day(14), 0), "America/New_York"), skipped = store(); writeWorkspace(skipped, saved);
-    const gap = moveToPlanningRange(saved, later);
+    const gap = moveToPlanningRange(saved, later, day(14));
     expect(keepMatchupBeforeTurn(skipped, saved, gap, null)).toBe(true); expect(matchupToContinue(skipped, gap, later, null)).toBeNull(); expect(continueMatchup(gap, saved)).toBeNull();
     expect(matchupToContinue(storage, now, later, "me")).toBeNull();
   });
   it("offers nothing when the matchup's end was known", () => {
     const { saved, day } = lastWeek(); saved.context.startDate = "2026-12-07"; const storage = store(); writeWorkspace(storage, saved);
-    const week = currentPlanningRange(at(day(7), 0), "America/New_York"), now = moveToPlanningRange(saved, week);
+    const week = currentPlanningRange(at(day(7), 0), "America/New_York"), now = moveToPlanningRange(saved, week, day(7));
     expect(keepMatchupBeforeTurn(storage, saved, now, null)).toBe(true); expect(matchupToContinue(storage, now, week, null)).toBeNull();
   });
   it("refuses to clear when the copy or the marker can't be stored, and repairs a copy that is out of date", () => {

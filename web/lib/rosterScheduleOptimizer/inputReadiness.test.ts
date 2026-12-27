@@ -65,9 +65,9 @@ describe("planning input readiness", () => {
     const budget = (saved: typeof workspace) => planningInputIssues(supplementProviderRules({ ...yahoo, context: saved.context }, saved.managerRuleOverrides!).snapshot,
       saved.managerRuleOverrides, { acquisitions: true }).find(issue => issue.id === "budget")?.message;
     expect(budget(workspace)).toBeUndefined();
-    const reopened = moveToPlanningRange(structuredClone(workspace), { startDate: "2026-11-09", endDate: "2026-11-15" });
+    const reopened = moveToPlanningRange(structuredClone(workspace), { startDate: "2026-11-09", endDate: "2026-11-15" }, "2026-11-10");
     expect(budget(reopened)).toBeUndefined();
-    const nextWeek = moveToPlanningRange(workspace, { startDate: "2026-11-16", endDate: "2026-11-22" });
+    const nextWeek = moveToPlanningRange(workspace, { startDate: "2026-11-16", endDate: "2026-11-22" }, "2026-11-16");
     expect(nextWeek.managerRuleOverrides).toMatchObject({ acquisitionTiming: "same_day", acquisitionCost: 1 });
     expect(budget(nextWeek)).toBe("Enter how many adds you have left this week.");
   });

@@ -179,9 +179,9 @@ describe("weekly adds reset at Monday 3:00 a.m. New York time (D1)", () => {
     for (const instant of ["2026-12-21T07:59:59Z", RESET]) {
       const range = currentPlanningRange(new Date(instant), "America/New_York", matchup);
       expect(range).toEqual({ ...matchup, source: "provider" });
-      expect(moveToPlanningRange(saved, range)).toBe(saved);
+      expect(moveToPlanningRange(saved, range, planningDay(instant))).toBe(saved);
       // Without the provider's dates the manager's own entries still keep the matchup whole (TJ #333).
-      const calendar = moveToPlanningRange(saved, currentPlanningRange(new Date(instant), "America/New_York"));
+      const calendar = moveToPlanningRange(saved, currentPlanningRange(new Date(instant), "America/New_York"), planningDay(instant));
       expect(calendar.context).toMatchObject(matchup);
       expect(calendar).toMatchObject({ realized: { GOALS: 9 }, opponent: saved.opponent, rules: { goalieMinimum: { credited: 2 }, periods: [{ id: "matchup", remaining: 5 }] } });
     }
@@ -200,7 +200,7 @@ describe("a manual two-week matchup at the second Monday (TJ #333)", () => {
       waivers: { ...saved.rules.waivers, mode: "budget", remainingBudget: 40 } as typeof saved.rules.waivers,
       periods: [{ id: "matchup", start: planningDayStart(day(0)), end: planningDayEnd(day(13)), remaining: 3, source: "manager" }] };
     change(saved);
-    return { saved, day, at: (instant: string) => moveToPlanningRange(saved, currentPlanningRange(new Date(instant), "America/New_York")) };
+    return { saved, day, at: (instant: string) => moveToPlanningRange(saved, currentPlanningRange(new Date(instant), "America/New_York"), planningDay(instant)) };
   };
   const turn = (day: string, seconds: number) => new Date(Date.parse(planningDayStart(day)) + seconds * 1000).toISOString();
 
@@ -216,9 +216,9 @@ describe("a manual two-week matchup at the second Monday (TJ #333)", () => {
     expect(planningDay(turn(day(7), -1)) + planningDay(reset)).toBe(day(6) + day(7));
     // Opened again later that week, nothing moves; at 3:00 a.m. after the last day the matchup is over.
     const range = (instant: string) => currentPlanningRange(new Date(instant), "America/New_York");
-    expect(moveToPlanningRange(after, range(turn(day(10), 3600)))).toBe(after);
-    expect(moveToPlanningRange(after, range(turn(day(14), -1)))).toBe(after);
-    const ended = moveToPlanningRange(after, range(turn(day(14), 0)));
+    expect(moveToPlanningRange(after, range(turn(day(10), 3600)), planningDay(turn(day(10), 3600)))).toBe(after);
+    expect(moveToPlanningRange(after, range(turn(day(14), -1)), planningDay(turn(day(14), -1)))).toBe(after);
+    const ended = moveToPlanningRange(after, range(turn(day(14), 0)), planningDay(turn(day(14), 0)));
     expect(ended.context).toMatchObject({ startDate: day(14), endDate: day(20) });
     expect(ended).toMatchObject({ realized: {}, opponent: null, lockedAssignments: [], rules: { periods: [], goalieMinimum: { required: 6, credited: null }, waivers: { remainingBudget: null } } });
   });
@@ -249,9 +249,9 @@ describe("a manual two-week matchup at the second Monday (TJ #333)", () => {
   it("leaves a connected league on its provider's dates and keeps its earlier locks", () => {
     const provider = { startDate: "2026-12-14", endDate: "2026-12-27" };
     const { saved } = twoWeeks("2026-12-14", workspace => { workspace.context = { ...workspace.context, provider: "yahoo", ...provider }; });
-    expect(moveToPlanningRange(saved, currentPlanningRange(new Date(RESET), "America/New_York", provider))).toBe(saved);
+    expect(moveToPlanningRange(saved, currentPlanningRange(new Date(RESET), "America/New_York", provider), planningDay(RESET))).toBe(saved);
     const week = { ...saved, context: { ...saved.context, endDate: "2026-12-20" } };
-    const moved = moveToPlanningRange(week, currentPlanningRange(new Date(RESET), "America/New_York", provider));
+    const moved = moveToPlanningRange(week, currentPlanningRange(new Date(RESET), "America/New_York", provider), planningDay(RESET));
     expect(moved).toMatchObject({ context: provider, realized: saved.realized, lockedAssignments: saved.lockedAssignments });
   });
   it("keeps an earlier week's lock as history: it binds until 3:00 a.m. Monday and not after, unless its lineup window still runs", () => {

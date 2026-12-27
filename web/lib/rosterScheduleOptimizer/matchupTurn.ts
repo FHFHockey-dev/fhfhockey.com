@@ -1,6 +1,6 @@
 import { datesBetween } from "./planningDates";
 import type { PlanningContext, PlanningWorkspace } from "./planningTypes";
-import { readWorkspace, savedMatchup, workspaceContextKey, writeWorkspace } from "./workspace";
+import { contextStorageKey, readWorkspace, savedMatchup, workspaceContextKey, writeWorkspace } from "./workspace";
 
 /** A manual league's matchup may run past the week it was saved in, and RSO can't tell. When the week turns, last week's
  * score, opponent and credited goalie starts are kept under their own dates and a marker remembers the turn, so the
@@ -31,13 +31,29 @@ function writeTurn(storage: Store, context: PlanningContext, principalId: string
   try { storage.setItem(key, value); return storage.getItem(key) === value; } catch { return false; }
 }
 
+/** The whole plan as storage returns it, whatever the order of its fields. */
+const wholePlan = (workspace: PlanningWorkspace | null) => workspace && JSON.stringify(workspace, (_key, item) => item && typeof item === "object" && !Array.isArray(item)
+  ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item);
+
 /** Before a week's matchup values are cleared: proves its copy can be read back from its own dates, and remembers the turn.
- * False means nothing may be cleared. A copy more than one week old, or of a matchup known to have ended, is only kept. */
-export function keepMatchupBeforeTurn(storage: Store, before: PlanningWorkspace, after: PlanningWorkspace, principalId: string | null, history: readonly PlanningWorkspace[] = []): boolean {
-  if (before.context.provider !== "manual" || !holdsMatchup(before) || holdsMatchup(after)) return true;
+ * False means nothing may be cleared. A copy more than one week old, or of a matchup known to have ended, is only kept.
+ * One that has ended is kept whole, with its moves and add periods. `bothStored`: the page has just found this plan and a
+ * different copy for its dates in storage, so neither is written over. */
+export function keepMatchupBeforeTurn(storage: Store, before: PlanningWorkspace, after: PlanningWorkspace, principalId: string | null, history: readonly PlanningWorkspace[] = [], bothStored = false): boolean {
+  if (before.context.provider !== "manual") return true;
+  const matchup = savedMatchup(before);
+  // A known matchup that still runs opens on dates that hold all of it.
+  if (matchup && matchup.startDate < after.context.startDate && !bothStored) {
+    const mine = wholePlan(readWorkspace({ getItem: () => JSON.stringify(before) }, before.context, principalId));
+    // Its own dates must hold it: reading falls back to the last plan opened, which the next save replaces.
+    const own = () => { try { return storage.getItem(contextStorageKey(before.context, principalId)) !== null; } catch { return false; } };
+    const same = () => mine !== null && own() && wholePlan(readWorkspace(storage, before.context, principalId)) === mine;
+    return same() || writeWorkspace(storage, before, history, principalId) === null && same();
+  }
+  if (!holdsMatchup(before) || holdsMatchup(after)) return true;
   const kept = () => { const copy = readWorkspace(storage, before.context, principalId); return copy !== null && matchupPart(copy) === matchupPart(before); };
   if (!kept() && (writeWorkspace(storage, before, history, principalId) !== null || !kept())) return false;
-  if (savedMatchup(before) || nextDay(before.context.endDate) !== after.context.startDate) return true;
+  if (matchup || nextDay(before.context.endDate) !== after.context.startDate) return true;
   return writeTurn(storage, before.context, principalId, { version: 1, from: datesOf(before.context), to: datesOf(after.context), state: "open" });
 }
 

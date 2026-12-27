@@ -147,11 +147,11 @@ export function replacedBySave(save: AccountSave | null, mine: PlanningWorkspace
 }
 /** The account copy to offer. By itself only a manual plan's newer copy is, measured against the plan as it was opened;
  * after a save was stopped or refused for the `asked` dates, the copy it would replace comes first. */
-export function offeredAccountSave(saves: ReadonlyArray<AccountSave | null>, mine: PlanningWorkspace, opened: PlanningWorkspace, week: Pick<PlanningContext, "startDate" | "endDate">, settled: readonly string[], asked: string | null): { save: AccountSave; newer: boolean } | null {
+export function offeredAccountSave(saves: ReadonlyArray<AccountSave | null>, mine: PlanningWorkspace, opened: PlanningWorkspace, week: Pick<PlanningContext, "startDate" | "endDate">, settled: readonly string[], asked: string | null, today: string): { save: AccountSave; newer: boolean } | null {
   const offers = saves.flatMap(save => {
     if (!save?.workspace || settled.includes(accountSaveId(save))) return [];
     const exact = accountSlot(save.workspace.context) === accountSlot(mine.context), stopped = exact && asked === accountSlot(mine.context);
-    if (exact ? samePlan(save.workspace, mine) : !differentCopy(mine, save.workspace, week)) return [];
+    if (exact ? samePlan(save.workspace, mine) : !differentCopy(mine, save.workspace, week, today)) return [];
     const newer = mine.context.provider === "manual" && (nothingEntered(opened) || Date.parse(save.updatedAt) > Date.parse(opened.context.asOf));
     return newer || stopped ? [{ save, newer, stopped }] : [];
   });

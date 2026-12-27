@@ -24,16 +24,16 @@ export function keepPlan(storage: Store, current: PlanningWorkspace, history: re
   const stored = readWorkspace(storage, current.context, principalId);
   return stored !== null && Date.parse(stored.context.asOf) > Date.parse(current.context.asOf) || writeWorkspace(storage, current, history, principalId) === null;
 }
-/** The same matchup, over other dates that overlap and haven't ended, with different contents. */
-export function differentCopy(current: PlanningWorkspace, other: PlanningWorkspace, week: Dates): boolean {
+/** The same matchup, over other dates that overlap and haven't ended, with different contents. None once the matchup is over. */
+export function differentCopy(current: PlanningWorkspace, other: PlanningWorkspace, week: Dates, today: string): boolean {
   const [a, b] = [current.context, other.context];
   if (a.provider !== "manual" || !sameLeague(a, b) || a.startDate === b.startDate && a.endDate === b.endDate) return false;
   const matchup = savedMatchup(current) ?? savedMatchup(other), from = a.startDate > b.startDate ? a.startDate : b.startDate;
-  return matchup !== null && [a, b].every(dates => matchup.startDate <= dates.startDate && dates.endDate <= matchup.endDate)
+  return matchup !== null && matchup.endDate >= today && [a, b].every(dates => matchup.startDate <= dates.startDate && dates.endDate <= matchup.endDate)
     && from <= a.endDate && from <= b.endDate && b.endDate >= week.startDate && entered(current, from) !== entered(other, from);
 }
 /** The latest copy in this browser that was edited after `current`, or null. A missing or equal time is never newer. */
-export function newerCopy(storage: Store, current: PlanningWorkspace, week: Dates, principalId: string | null): PlanningWorkspace | null {
+export function newerCopy(storage: Store, current: PlanningWorkspace, week: Dates, principalId: string | null, today: string): PlanningWorkspace | null {
   const prefix = `${workspaceStorageKey(principalId)}:context:`, time = (workspace: PlanningWorkspace) => Date.parse(workspace.context.asOf);
   let newest: PlanningWorkspace | null = null;
   for (let index = 0; index < storage.length; index++) {
@@ -42,7 +42,7 @@ export function newerCopy(storage: Store, current: PlanningWorkspace, week: Date
     try {
       const [, , , , startDate, endDate, timeZone] = JSON.parse(decodeURIComponent(key.slice(prefix.length)));
       const copy = readWorkspace(storage, { ...current.context, startDate, endDate, timeZone }, principalId);
-      if (copy && time(copy) > time(newest ?? current) && differentCopy(current, copy, week)) newest = copy;
+      if (copy && time(copy) > time(newest ?? current) && differentCopy(current, copy, week, today)) newest = copy;
     } catch { /* another feature's key */ }
   }
   return newest;

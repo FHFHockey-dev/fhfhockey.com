@@ -233,25 +233,28 @@ export function savedMatchup({ context, rules, managerRuleOverrides, realized, o
  * add periods that do not cover them. Week values (remaining waiver budget, goalie starts credited and their period,
  * matchup totals) are cleared when the new dates start outside the old range. A saved matchup that runs on into the new
  * week is not another week (TJ #333): it stays whole, with its score, opponent, goalie starts, locks and add periods; only
- * the past week's moves stay behind. Returns the same object when nothing changes. */
-export function moveToPlanningRange(workspace: PlanningWorkspace, current: { startDate: string; endDate: string }): PlanningWorkspace {
-  const { context } = workspace, matchup = savedMatchup(workspace);
-  const running = matchup && matchup.startDate <= current.endDate && current.startDate <= matchup.endDate ? matchup : null;
+ * the past week's moves stay behind. One whose last day is before `today` is over, also midweek: the current week starts
+ * without its values, and without add periods, moves and locks from before today. A move submitted before today goes too,
+ * even when it takes effect today (TJ #612). `today` is RSO's day at the instant `current` was taken. Returns the same
+ * object when nothing changes. */
+export function moveToPlanningRange(workspace: PlanningWorkspace, current: { startDate: string; endDate: string }, today: string): PlanningWorkspace {
+  const { context } = workspace, matchup = savedMatchup(workspace), over = matchup !== null && matchup.endDate < today;
+  const running = matchup && !over && matchup.startDate <= current.endDate && current.startDate <= matchup.endDate ? matchup : null;
   // A provider's own longer dates are the matchup already.
   const range = running && !(current.startDate <= running.startDate && running.endDate <= current.endDate) ? running : current;
-  const movesFrom = current.startDate > range.startDate ? current.startDate : range.startDate;
+  const week = current.startDate > range.startDate ? current.startDate : range.startDate, movesFrom = over && today > week ? today : week;
   const inRange = (date: string) => date >= movesFrom && date <= range.endDate;
   const onDay = (instant: string) => { try { return inRange(planningDay(instant)); } catch { return false; } };
-  const from = Date.parse(planningDayStart(range.startDate)), until = Date.parse(planningDayEnd(range.endDate));
+  const from = Date.parse(planningDayStart(over ? movesFrom : range.startDate)), until = Date.parse(planningDayEnd(range.endDate));
   const covers = (period: LeagueRules["periods"][number]) => Date.parse(period.end) > from && Date.parse(period.start) < until;
   const kept = new Set<string>();
   const steps = workspace.intent.steps.filter(step => {
-    const keep = onDay(step.effectiveAt) && step.dependsOn.every(id => kept.has(id));
+    const keep = onDay(step.effectiveAt) && (!over || planningDay(step.at) >= today) && step.dependsOn.every(id => kept.has(id));
     if (keep) kept.add(step.id);
     return keep;
   });
   if (context.startDate === range.startDate && context.endDate === range.endDate && (range === current || steps.length === workspace.intent.steps.length)) return workspace;
-  const sameWeek = running !== null || context.startDate <= range.startDate && range.startDate <= context.endDate;
+  const sameWeek = running !== null || !over && context.startDate <= range.startDate && range.startDate <= context.endDate;
   const rules: LeagueRules = { ...workspace.rules, periods: workspace.rules.periods.filter(covers),
     ...(sameWeek ? {} : { goalieMinimum: { ...workspace.rules.goalieMinimum, credited: null, periodStart: null, periodEnd: null },
       ...(workspace.rules.waivers ? { waivers: { ...workspace.rules.waivers, remainingBudget: null } } : {}) }) };
@@ -293,8 +296,9 @@ export function clearedWeekNotice(before: PlanningWorkspace, after: PlanningWork
     managerPeriods(after) < managerPeriods(before) && "Adds left",
   ].filter((item): item is string => Boolean(item));
   if (!cleared.length) return null;
-  // The same matchup in its next week: only the played week's moves went.
-  if (after.context.startDate <= before.context.startDate && before.context.endDate <= after.context.endDate)
+  // The same matchup in its next week: only the played week's moves went. One that is over left its values behind.
+  const matchup = savedMatchup(before);
+  if (!(matchup && matchup.startDate < after.context.startDate) && after.context.startDate <= before.context.startDate && before.context.endDate <= after.context.endDate)
     return "Planned moves from last week were cleared. This matchup's score, opponent and locks were kept.";
   const list = cleared.length === 1 ? cleared[0] : `${cleared.slice(0, -1).join(", ")} and ${cleared.at(-1)}`;
   const day = (date: string) => new Date(`${date}T12:00:00Z`);
