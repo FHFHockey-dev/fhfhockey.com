@@ -248,6 +248,33 @@ describe("an answer whose evidence has expired (J06)", () => {
     expect(result.current.page).toMatchObject({ result: null, search: null, expired: { result: null } });
   });
 });
+describe("a request replaced by \"Search again\" (R04)", () => {
+  it("changed: ends once as obsolete, and the new plan arrives", async () => {
+    const { request, ended, id, close } = await ask(); await wait(15_000); expect(request.delivery()).toMatchObject({ search: { state: "stopped" } }); expect(ended).toEqual([]);
+    await act(async () => request.searchAgain()); expect(ended).toEqual(["AbortError"]);
+    // The old search's late answers change nothing.
+    await first(id); await say(id, { cancelled: true }); const again = jobs().at(-1)!.requestId; await say(again, { stage: "plan", partial: true, result: BETTER }); await done(again);
+    expect(request.delivery()).toMatchObject({ execution: { result: BETTER, metrics: METRICS }, search: { state: "found" } }); expect(ended).toEqual(["AbortError"]); await close(); expect(ended).toHaveLength(1);
+  });
+  it("unchanged: a first plan at the limit still answers, and searching again leaves that answer alone", async () => {
+    const { request, ended, id, close } = await ask(); await first(id); await wait(15_000);
+    expect(ended).toHaveLength(1); expect(ended[0]).toMatchObject({ result: EARLY, stopped: true });
+    await say(id, { cancelled: true }); await act(async () => request.searchAgain()); const again = jobs().at(-1)!.requestId; await say(again, { stage: "plan", partial: true, result: BETTER }); await done(again);
+    expect(request.delivery()).toMatchObject({ execution: { result: BETTER } }); expect(ended).toHaveLength(1); await close();
+  });
+  it("unchanged: a plan that comes after the limit still answers the first request", async () => {
+    const { ended, id, close } = await ask(); await wait(16_000); await first(id); expect(ended).toHaveLength(1); expect(ended[0]).toMatchObject({ result: EARLY, stopped: true }); await close();
+  });
+  it("unchanged: leaving the page ends everything", async () => {
+    const { ended, id, close } = await ask(); await wait(15_000); await close(); expect(ended).toEqual(["AbortError"]); expect(cancelled()).toContain(id);
+  });
+  it("unchanged: one job at a time for both views, and the second view gets the new plan too", async () => {
+    const { result } = open(); await wait(15_000); expect(result.current.page.search!.state).toBe("stopped"); expect(jobs()).toHaveLength(1);
+    await act(async () => result.current.page.searchAgain!()); expect(cancelled()).toEqual([1]); await say(1, { cancelled: true }); expect(jobs()).toHaveLength(2);
+    const again = jobs().at(-1)!.requestId; await say(again, { stage: "plan", partial: true, result: BETTER }); await done(again);
+    expect(result.current.page.result).toBe(BETTER); expect(result.current.fits).toMatchObject({ loading: false, metrics: METRICS });
+  });
+});
 it("never sends the page the text of a programming error", async () => {
   const post = vi.fn(); vi.stubGlobal("self", { postMessage: post }); vi.resetModules();
   vi.doMock("lib/rosterScheduleOptimizer/executionAdapter", () => ({ executeRosterPlanning: async () => { throw new TypeError("Cannot read properties of undefined (reading 'start')"); } }));

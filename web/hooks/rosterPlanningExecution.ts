@@ -224,7 +224,7 @@ export function requestRosterPlanning(snapshot: PlanningSnapshot, intent: PlanIn
           if (lastPlan) { show({ ...lastPlan, search, metricsPending: false }); resolve(shown.execution!); }
           else { show({ error: PLAN_SEARCH_FAILED, search, metricsPending: false }); reject(error); }
         };
-        abandon = () => { settle(); job.abort(); };
+        abandon = () => { settle(); job.abort(); reject(obsolete()); };
         const limit = setTimeout(() => {
           if (settled) return;
           // The read behind an unfinished search goes on, so searching again picks it up instead of asking for it twice.
