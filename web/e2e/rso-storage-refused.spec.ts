@@ -31,7 +31,7 @@ for (const width of [1440, 390]) test(`the planner opens and works when the brow
     // Picking a day (a button on the phone) says nothing about the day that couldn't be remembered.
     if (width < 768) { const day = page.getByRole("button", { name: /Oct 15/ }).filter({ visible: true }).and(page.locator("[aria-pressed]")).first(); await day.click(); await expect(day).toHaveAttribute("aria-pressed", "true"); }
     await page.getByText("Add opponent totals", { exact: true }).evaluate((button: HTMLElement) => button.click()); await expect(page.getByText("Opponent totals so far")).toBeAttached();
-    await step("Next matchup week"); await expect(stayed).toBeVisible(); await onWeek(after); await expect(page.getByText("Opponent totals so far")).toBeAttached();
+    await step("Next matchup week"); await expect(stayed).toBeVisible(); await expect(page.locator("#rso-week-kept")).toContainText("cleared nothing. Your edits are only in this tab. Allow this site to save data in your browser settings, then try saving again. If a reload is required, record your edits first. Reloading will discard unsaved changes."); await onWeek(after); await expect(page.getByText("Opponent totals so far")).toBeAttached();
     if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/storage-refused-${width}.png` });
     expect(errors.filter(text => /storage/i.test(text))).toEqual([]); await expect(page.getByRole("group", { name: "Status messages" })).not.toContainText(/denied/i);
   } finally { await context.close(); }

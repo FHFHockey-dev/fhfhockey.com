@@ -11,7 +11,7 @@ import { cachedYahooPlayer } from "lib/rosterScheduleOptimizer/yahooEligibility"
 import { comparePlanSensitivity } from "lib/player-forecasts/planComparison";
 import { capacityPlanningSnapshot } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import { contributionLedger, startsLeft } from "lib/rosterScheduleOptimizer/contributionLedger";
-import { deviceStorage, tabStorage } from "lib/rosterScheduleOptimizer/deviceStorage";
+import { deviceStorage, storageAdvice, tabStorage } from "lib/rosterScheduleOptimizer/deviceStorage";
 import { goalieNet, goalieStartsShort, goalieStartsText, netStarts, startChance, startCounts } from "lib/rosterScheduleOptimizer/startCounts";
 import { gameForecastPointsReader, hasKnownPointsComparison, injuredOutPointsReader, injuredOutWeek, latestEquivalentActionAt, playerRangeProjections } from "lib/rosterScheduleOptimizer/planning";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
@@ -591,7 +591,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   }, [manualScenario]);
   const storePlan = useCallback((mine = workspaceRef.current) => {
     const scope = loadedScopeRef.current ?? null;
-    if (!keepLastOpened(deviceStorage(), mine, scope)) return { stored: false, problem: "This browser is out of storage, so RSO couldn't save this plan without losing a version of the last one. Free up browser storage, then change something here to save it." };
+    if (!keepLastOpened(deviceStorage(), mine, scope)) return { stored: false, problem: `This browser is out of storage, so RSO couldn't save this plan without losing a version of the last one. ${storageAdvice("change something here to save it")}` };
     const problem = writeWorkspace(deviceStorage(), mine, history.current, scope), stored = planIsStored(deviceStorage(), mine, scope);
     if (stored) {
       if (mine === workspaceRef.current && namesRange(mine.context)) setStayed(null); // the warning has done its work
@@ -1438,7 +1438,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   };
   /** Nothing changes: the plan, its unsaved edits and what was stored stay as they are, and the page says so. */
   const stayOn = (plan: PlanningWorkspace, retry = CURRENT_WEEK_AGAIN, context = plan.context) => { setClearedWeek(null); setStayed({ key: `${loadedScopeRef.current ?? ""}:${workspaceContextKey(plan.context)}`,
-    text: `Your ${datesText(context)} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing. Unsaved edits are only in this tab, so keep it open. Free up browser storage, then ${retry}.` }); };
+    text: `Your ${datesText(context)} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing. ${storageAdvice(retry, "Unsaved edits are only in this tab, so keep it open. ")}` }); };
   /** An empty plan goes along whole to dates that hold none, its rules included, so nothing stays behind. */
   const allComesAlong = (plan: PlanningWorkspace, to: PlanningWorkspace) => nothingEntered(plan) && readWorkspace(deviceStorage(), to.context, loadedScopeRef.current ?? null) === null;
   /** `reopens`: this week is already stored and opens as it was left, so nothing is cleared and nothing is said. */
@@ -1524,7 +1524,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (!last || !samePlan(last, lastMatchup)) { setMatchupTurn(value => value + 1); return; }
     // Undo reads this week back from storage, so it must be there first.
     const failed = writeWorkspace(deviceStorage(), current, history.current, scope);
-    if (failed !== null || !markMatchupContinued(deviceStorage(), lastMatchup.context, scope)) { setClearedWeek("RSO couldn't store this week on this device, so nothing was brought back. Free up browser storage, then try again."); return; }
+    if (failed !== null || !markMatchupContinued(deviceStorage(), lastMatchup.context, scope)) { setClearedWeek(`RSO couldn't store this week on this device, so nothing was brought back. ${storageAdvice("try again")}`); return; }
     history.current = []; dateRangeOrigin.current = "current"; setClearedWeek(null); setMatchupTurn(value => value + 1); seePlan(seenPlans.current, deviceStorage(), whole.context, scope); setWorkspace(whole);
   });
   // TJ #439: newer changes to this matchup stored under other dates are offered, never opened or merged by themselves.
@@ -1543,7 +1543,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (preservationRef.current.phase !== "idle" || heldByNewerPlan()) return;
     // The plan on screen must be in storage before it leaves the screen: saving is queued, and storage can be full.
     const kept = keepPlan(deviceStorage(), workspaceRef.current, history.current, loadedScopeRef.current ?? null), copy = kept && readWorkspace(deviceStorage(), to, loadedScopeRef.current ?? null);
-    if (!copy) { setClearedWeek(kept ? "RSO couldn't read the other plan on this device, so this one stayed open." : "RSO couldn't store the plan you have open on this device, so it stayed open. Free up browser storage, then try again."); return; }
+    if (!copy) { setClearedWeek(kept ? "RSO couldn't read the other plan on this device, so this one stayed open." : `RSO couldn't store the plan you have open on this device, so it stayed open. ${storageAdvice("try again")}`); return; }
     // Going back settles the copy being left, so it isn't offered again.
     if (!next) setSettledCopy(`${accountKey}:${workspaceRef.current.context.asOf}`);
     history.current = readWorkspaceHistory(deviceStorage(), copy, loadedScopeRef.current ?? null); dateRangeOrigin.current = "restored";
@@ -1558,7 +1558,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const loadAccountSave = (save: AccountSave) => underWriterLock(() => {
     if (preservationRef.current.phase !== "idle" || heldByNewerPlan()) return;
     const mine = workspaceRef.current, scope = loadedScopeRef.current ?? null, sameDates = workspaceContextKey(mine.context) === workspaceContextKey(save.workspace.context);
-    if (!sameDates && !storePlan().stored) { setClearedWeek("RSO couldn't store the plan you have open on this device, so it stayed open. Free up browser storage, then try again."); return; }
+    if (!sameDates && !storePlan().stored) { setClearedWeek(`RSO couldn't store the plan you have open on this device, so it stayed open. ${storageAdvice("try again")}`); return; }
     // What this device held for those dates is one Undo away.
     const replaced = sameDates ? mine : readWorkspace(deviceStorage(), save.workspace.context, scope);
     history.current = [...sameDates ? history.current : [], ...replaced && !samePlan(replaced, save.workspace) ? [replaced] : []].slice(-WORKSPACE_HISTORY_LIMIT);
