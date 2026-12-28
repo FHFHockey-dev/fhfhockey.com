@@ -347,8 +347,9 @@ $border-strong: rgba(v.$primary-color, 0.36);
   grid-row: 4;
 }
 
-// Teams never show "Games from", so its row is free for this note.
-.teamWindowNote {
+// Neither teams nor the Fantasy preset (season window) show "Games from", so its row is free for these notes.
+.teamWindowNote,
+.presetOnNote {
   grid-column: 1 / -1;
   grid-row: 4;
   margin: 0;
@@ -2866,7 +2867,8 @@ td.stickyPlayerCell {
     grid-column: span 3;
   }
 
-  .teamWindowNote {
+  .teamWindowNote,
+  .presetOnNote {
     grid-row: auto;
   }
 

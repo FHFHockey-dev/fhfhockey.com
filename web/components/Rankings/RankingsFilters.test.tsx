@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_RANKINGS_FILTERS,
+  FANTASY_RANKINGS_PRESET,
   type RankingsFilterState,
 } from "lib/rankings/rankingUrlState";
 
@@ -91,6 +92,28 @@ describe("RankingsFilters", () => {
       ["mcm_score", "goals_per_60", "assists_per_60", "points_per_60", "sog_per_60", "hits_per_60", "blocks_per_60"]);
     expect(screen.getByText(/^Skater fantasy categories and MCM at 5-on-5 for the selected season\. Power-play points are not included\./)).toBeTruthy();
     expect(screen.getByText(/eligibility rules, not reliability guarantees/)).toBeTruthy();
+  });
+
+  it("keeps the preset's limits in view while the preset is on, and only then", () => {
+    const note = "Skater fantasy categories and MCM at 5-on-5 for the selected season. Power-play points are not included.";
+    const on: RankingsFilterState = { ...DEFAULT_RANKINGS_FILTERS, ...FANTASY_RANKINGS_PRESET };
+    const shown = (value: RankingsFilterState) => {
+      renderFilters(vi.fn(), value);
+      const found = screen.queryByText(note);
+      // In the bar itself, not in a part that opens on a click.
+      const visible = found !== null && found.closest("details") === null;
+      cleanup();
+      return visible;
+    };
+    expect(shown(on)).toBe(true);
+    // Sorting, searching and paging inside the preset keep its categories and its strength.
+    expect(shown({ ...on, matrixSortMetric: "hits_per_60", search: "Made Up", position: "D", page: "2" })).toBe(true);
+    expect(shown(DEFAULT_RANKINGS_FILTERS)).toBe(false);
+    expect(shown({ ...on, strength: "all" })).toBe(false);
+    expect(shown({ ...on, window: "last10" })).toBe(false);
+    expect(shown({ ...on, metricColumns: "" })).toBe(false);
+    expect(shown({ ...on, entity: "teams" })).toBe(false);
+    expect(shown({ ...on, tab: "trending" })).toBe(false);
   });
 
   it("opens More Filters and emits advanced filter patches", () => {

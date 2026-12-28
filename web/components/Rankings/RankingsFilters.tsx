@@ -51,6 +51,11 @@ const STRENGTH_OPTIONS = [
   { value: "pk", label: "PK" },
 ] as const;
 
+const PRESET_LIMITS =
+  "Skater fantasy categories and MCM at 5-on-5 for the selected season. Power-play points are not included.";
+// What the sentence above is about. Sorting, searching or narrowing the list keeps it true.
+const PRESET_KEYS = ["entity", "tab", "window", "strength", "metricColumns"] as const;
+
 const DISPLAY_MODE_OPTIONS = [
   { value: "both", label: "Percentile + Rank" },
   { value: "metric_value", label: "Metric Value" },
@@ -293,6 +298,7 @@ export default function RankingsFilters({
           label: option === "all" ? "All Deployments" : option,
         }));
   const showMoreFilters = true;
+  const presetOn = PRESET_KEYS.every((key) => value[key] === FANTASY_RANKINGS_PRESET[key]);
 
   return (
     <section className={styles.filters} aria-label="Ranking filters">
@@ -653,6 +659,8 @@ export default function RankingsFilters({
         </p>
       ) : null}
 
+      {presetOn ? <p className={styles.presetOnNote}>{PRESET_LIMITS}</p> : null}
+
       <div className={styles.filtersSideRail}>
         <div className={styles.filtersActions}>
           {showMoreFilters ? (
@@ -868,7 +876,7 @@ export default function RankingsFilters({
               <span className={styles.visuallyHidden}>About the preset</span>
             </summary>
             <p id="fantasy-preset-description">
-              Skater fantasy categories and MCM at 5-on-5 for the selected season. Power-play points are not included.
+              {PRESET_LIMITS}{" "}
               Uses existing minimums of {FANTASY_RANKINGS_PRESET.minGp} GP and {FANTASY_RANKINGS_PRESET.minToi} TOI seconds;
               these are eligibility rules, not reliability guarantees. Historical comparison, not a forecast.
               Missing components remain unavailable. Expert filters stay editable.
