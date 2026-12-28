@@ -27,7 +27,10 @@ describe("goalie readers on the FORGE command center", () => {
       { goalie_id: 2, goalie_name: "Backup", team_abbreviation: "NJD", row_basis: "candidate_goalie_game",
         starter_probability: 0.38, proj_win_prob: 0.33, team_win_prob: 0.45 },
     ] });
-    render(<GoalieContextPanel module={moduleState(goalies)} selectedTeam="all" playerHref={(id) => `/players/${id}`} />);
+    const { container } = render(<GoalieContextPanel module={moduleState(goalies)} selectedTeam="all" />);
+    // The FORGE player page knows skaters only, so a goalie's name is plain text.
+    expect(screen.getAllByText("Starter").length).toBeGreaterThan(0);
+    expect(container.querySelectorAll("a")).toHaveLength(0);
     expect(screen.getByText("Win if starts 42%")).toBeTruthy();
     expect(screen.getByText("Win if starts 33%")).toBeTruthy();
     expect(screen.getAllByText("Team win 45%")).toHaveLength(2);

@@ -374,7 +374,6 @@ const ForgeCommandCenterPage: NextPage = () => {
               <GoalieContextPanel
                 module={commandData.modules.goalieContext}
                 selectedTeam={team}
-                playerHref={destinations.forgePlayer}
               />
             ) : (
               <p className={styles.panelText}>Loading goalie context...</p>

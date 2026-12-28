@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { useMemo } from "react";
 
 import {
@@ -15,7 +14,6 @@ import styles from "styles/ForgeCommandCenter.module.scss";
 type GoalieContextPanelProps = {
   module: CommandCenterData["modules"]["goalieContext"];
   selectedTeam: string;
-  playerHref: (playerId: number | string) => string;
 };
 
 const formatPercent = (value: number | null | undefined, digits = 0) =>
@@ -40,8 +38,7 @@ function volatilityLabel(value: number | null | undefined) {
 
 export default function GoalieContextPanel({
   module,
-  selectedTeam,
-  playerHref
+  selectedTeam
 }: GoalieContextPanelProps) {
   const rows = useMemo(
     () =>
@@ -83,7 +80,7 @@ export default function GoalieContextPanel({
         >
           {rows.map((row) => (
             <DenseListRow key={row.goalie_id}>
-              <Link href={playerHref(row.goalie_id)} className={styles.playerListLink}>
+              <div className={styles.playerListLink}>
                 <span>
                   <strong>{row.goalie_name}</strong>
                   <small>
@@ -91,7 +88,7 @@ export default function GoalieContextPanel({
                     {(row.opponent_team_abbreviation ?? row.opponent_team_name) || "--"}
                   </small>
                 </span>
-              </Link>
+              </div>
               <span>{formatPercent(row.starter_probability)}</span>
               <span>{formatMetric(row.proj_shots_against)}</span>
               <span>{formatMetric(row.proj_saves)}</span>

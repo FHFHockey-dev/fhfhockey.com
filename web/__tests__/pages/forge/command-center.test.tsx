@@ -368,6 +368,8 @@ describe("Forge command center page", () => {
     const playerLink = screen.getByRole("link", { name: /Liam Marchenko/ });
     expect(playerLink.getAttribute("href")).toContain("/forge/player/101");
     expect(playerLink.getAttribute("href")).toContain("mode=week");
+    // The FORGE player page knows skaters only, so goalies carry no link.
+    for (const goalie of screen.getAllByText("Frederik Andersen")) expect(goalie.closest("a")).toBeNull();
   });
 
   it("has no slate menu, still accepts old links with slate=, and shows no builder text", async () => {
