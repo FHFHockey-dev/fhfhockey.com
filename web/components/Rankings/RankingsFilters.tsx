@@ -868,7 +868,7 @@ export default function RankingsFilters({
               <span className={styles.visuallyHidden}>About the preset</span>
             </summary>
             <p id="fantasy-preset-description">
-              Skater fantasy categories and MCM, across all strengths for the selected season.
+              Skater fantasy categories and MCM at 5-on-5 for the selected season. Power-play points are not included.
               Uses existing minimums of {FANTASY_RANKINGS_PRESET.minGp} GP and {FANTASY_RANKINGS_PRESET.minToi} TOI seconds;
               these are eligibility rules, not reliability guarantees. Historical comparison, not a forecast.
               Missing components remain unavailable. Expert filters stay editable.

@@ -64,13 +64,14 @@ test.describe("/rankings", () => {
       await expect(page).toHaveURL(/(?:\?|&)sort_metric=mcm_score(?:&|$)/);
       const params = new URL(page.url()).searchParams;
       expect(params.get("season")).toBe("20252026");
-      expect(params.get("strength")).toBe("all");
+      expect(params.get("strength")).toBe("5v5");
       expect(params.get("min_gp")).toBe("1");
       expect(params.get("min_toi")).toBe("600");
-      expect(params.get("columns")).toContain("pp_points_per_60");
+      expect(params.get("columns")).toContain("mcm_score");
+      expect(params.get("columns")).not.toContain("pp_points_per_60");
       expect(params.has("team")).toBe(false);
       await page.reload();
-      await expect(page.getByRole("combobox", { name: "Strength" })).toHaveValue("all");
+      await expect(page.getByRole("combobox", { name: "Strength" })).toHaveValue("5v5");
       await page.locator("summary", { hasText: "About the preset" }).click();
       await expect(page.getByText(/eligibility rules, not reliability guarantees/)).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

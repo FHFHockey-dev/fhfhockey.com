@@ -1871,13 +1871,14 @@ describe("RankingsPage interactions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fantasy preset" }));
     const location = replaceMock.mock.calls.at(-1)![0];
     expect(location.query).toMatchObject({ season: "20262027", entity: "skaters", tab: "rankings",
-      window: "season", strength: "all", metric: "mcm_score", sort_metric: "mcm_score",
+      window: "season", strength: "5v5", metric: "mcm_score", sort_metric: "mcm_score",
       sort_direction: "desc", min_gp: "1", min_toi: "600", page: "1",
       columns: FANTASY_RANKINGS_PRESET.metricColumns });
     expect(location.query).not.toHaveProperty("team");
     const restored = normalizeRankingsFilters(location.query);
     expect(restored).toMatchObject(FANTASY_RANKINGS_PRESET);
     expect(buildMatrixRequestPath(restored)).toContain("min_toi=600");
+    expect(buildMatrixRequestPath(restored)).toContain("strength=5v5");
   });
 
   it.each([0, 2])("reports fantasy score availability across the filtered cohort (%i available)", (availableRows) => {

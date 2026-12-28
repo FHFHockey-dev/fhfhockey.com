@@ -83,10 +83,13 @@ describe("RankingsFilters", () => {
     const onChange = renderFilters(vi.fn(), { ...DEFAULT_RANKINGS_FILTERS, season: "20262027", minGp: "10" });
     fireEvent.click(screen.getByRole("button", { name: "Fantasy preset" }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
-      entity: "skaters", tab: "rankings", strength: "all", window: "season",
+      entity: "skaters", tab: "rankings", strength: "5v5", window: "season",
       metric: "mcm_score", matrixSortMetric: "mcm_score", minGp: "1", minToi: "600", page: "1",
     }));
     expect(onChange.mock.calls[0][0]).not.toHaveProperty("season");
+    expect(onChange.mock.calls[0][0].metricColumns.split(",")).toEqual(
+      ["mcm_score", "goals_per_60", "assists_per_60", "points_per_60", "sog_per_60", "hits_per_60", "blocks_per_60"]);
+    expect(screen.getByText(/^Skater fantasy categories and MCM at 5-on-5 for the selected season\. Power-play points are not included\./)).toBeTruthy();
     expect(screen.getByText(/eligibility rules, not reliability guarantees/)).toBeTruthy();
   });
 

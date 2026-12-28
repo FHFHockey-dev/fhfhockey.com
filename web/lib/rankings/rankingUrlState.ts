@@ -157,7 +157,7 @@ export const FANTASY_RANKINGS_PRESET: Partial<RankingsFilterState> = {
   window: "season",
   position: "all",
   deployment: "all",
-  strength: fantasyMetric.defaultStrengthState,
+  strength: "5v5", // the only strength the daily job publishes MCM for; it leaves power-play points out
   metric: "mcm_score",
   matrixSortMetric: "mcm_score",
   matrixSortDirection: "desc",
@@ -171,7 +171,7 @@ export const FANTASY_RANKINGS_PRESET: Partial<RankingsFilterState> = {
   sourceQuality: "all",
   displayMode: "both",
   metricGroups: "",
-  metricColumns: "mcm_score,goals_per_60,assists_per_60,points_per_60,pp_points_per_60,sog_per_60,hits_per_60,blocks_per_60",
+  metricColumns: "mcm_score,goals_per_60,assists_per_60,points_per_60,sog_per_60,hits_per_60,blocks_per_60",
   selectedPlayerId: "",
   selectedGoalieId: "",
   selectedTeam: "",
