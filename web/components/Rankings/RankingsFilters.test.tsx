@@ -195,6 +195,30 @@ describe("RankingsFilters", () => {
     expect(screen.getByRole("button", { name: "More Filters" })).toBeTruthy();
   });
 
+  it("disables Window for teams, says why, and leaves the link's window alone", () => {
+    const onChange = renderFilters(vi.fn(), { ...DEFAULT_RANKINGS_FILTERS, entity: "teams", window: "last10" });
+    const windowMenu = screen.getByLabelText("Window") as HTMLSelectElement;
+    expect(windowMenu.disabled).toBe(true);
+    expect(windowMenu.selectedOptions[0].textContent).toBe("By metric");
+    const reason = screen.getByText(
+      "Off, Def, Pace, Special, Trend, xGF/60 and xGA/60 favor recent games. Other columns use the season so far.",
+    );
+    expect(windowMenu.getAttribute("aria-describedby")).toBe(reason.id);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps Window working for skaters", () => {
+    const onChange = renderFilters(vi.fn(), { ...DEFAULT_RANKINGS_FILTERS, window: "last10" });
+    const windowMenu = screen.getByLabelText("Window") as HTMLSelectElement;
+    expect(windowMenu.disabled).toBe(false);
+    expect(windowMenu.value).toBe("last10");
+    expect(windowMenu.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByText(/favor recent games/)).toBeNull();
+    expect(within(windowMenu).queryByText("By metric")).toBeNull();
+    fireEvent.change(windowMenu, { target: { value: "last5" } });
+    expect(onChange).toHaveBeenCalledWith({ window: "last5" });
+  });
+
   it("offers the labelled cross-season scope only for skater last-N windows (decision 103)", () => {
     const onChange = renderFilters(vi.fn(), { ...DEFAULT_RANKINGS_FILTERS, window: "last20" });
     const scope = screen.getByLabelText("Games from") as HTMLSelectElement;

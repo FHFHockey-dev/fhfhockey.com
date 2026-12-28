@@ -439,14 +439,20 @@ export default function RankingsFilters({
         <span>Window</span>
         <div className={styles.controlField}>
           <ToolbarIcon name="calendar" />
+          {/* The team API has no window; the link keeps its value for skaters and goalies. */}
           <select
-            value={value.window}
+            value={value.entity === "teams" ? "by_metric" : value.window}
+            disabled={value.entity === "teams"}
+            aria-describedby={value.entity === "teams" ? "rankings-team-window-note" : undefined}
             onChange={(event) =>
               onChange({
                 window: event.target.value as RankingsFilterState["window"],
               })
             }
           >
+            {value.entity === "teams" ? (
+              <option value="by_metric">By metric</option>
+            ) : null}
             {WINDOW_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
@@ -638,6 +644,13 @@ export default function RankingsFilters({
             />
           </div>
         </label>
+      ) : null}
+
+      {value.entity === "teams" ? (
+        <p id="rankings-team-window-note" className={styles.teamWindowNote}>
+          Off, Def, Pace, Special, Trend, xGF/60 and xGA/60 favor recent games.
+          Other columns use the season so far.
+        </p>
       ) : null}
 
       <div className={styles.filtersSideRail}>

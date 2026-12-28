@@ -347,6 +347,15 @@ $border-strong: rgba(v.$primary-color, 0.36);
   grid-row: 4;
 }
 
+// Teams never show "Games from", so its row is free for this note.
+.teamWindowNote {
+  grid-column: 1 / -1;
+  grid-row: 4;
+  margin: 0;
+  color: v.$text-secondary;
+  font-size: 12px;
+}
+
 .filterDisplay {
   grid-column: 3;
   grid-row: 2;
@@ -2839,6 +2848,10 @@ td.stickyPlayerCell {
   .playerTypeControl,
   .searchControl {
     grid-column: span 3;
+  }
+
+  .teamWindowNote {
+    grid-row: auto;
   }
 
   .filtersSideRail {

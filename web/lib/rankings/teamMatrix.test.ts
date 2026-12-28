@@ -595,6 +595,19 @@ describe("teamMatrix", () => {
       expect(row.metrics.net_luck.rawValue).toBe(1);
     });
 
+    it("takes exactly the six columns the Window note names from the recent-weighted power ratings", async () => {
+      const { meta } = await buildTeamMatrixSurface(request());
+      const labels = (recent: boolean) => meta.metricColumns
+        .filter((column) => column.source.startsWith("team_power_ratings_daily.") === recent)
+        .map((column) => column.label);
+      // RankingsFilters: "Off, Def, Pace, Special, Trend, xGF/60 and xGA/60 favor recent games. Other columns use the season so far."
+      expect(labels(true)).toEqual(["Off Rating", "Def Rating", "xGF/60", "xGA/60", "Pace Rating", "Special"]);
+      expect(labels(false)).toEqual([
+        "xGF% (NST)", "Shot Quality", "Event Rate", "Fin Luck", "Save Luck", "Net Luck", "1-Goal%", "Home Edge",
+        "PP Opp/G", "Pen/60", "Fwd Top Load", "Pair Top Load", "PP1/PP2 Share",
+      ]);
+    });
+
     it("never ranks bucket-heuristic xG and reads one NST source for every team (W2-P0-10)", async () => {
       pagingFixture.rows.teams.push({ id: 2, abbreviation: "TOR", name: "Toronto" });
       pagingFixture.rows.team_power_ratings_daily.push(power("2026-04-10", 100, "TOR"));
