@@ -298,6 +298,29 @@ describe("withSkaterValueOverviewBucketAverages", () => {
     ]);
   });
 
+  it("shows an unknown spread as N/A, last in both sort orders, and leaves it out of the group average", () => {
+    const row = (playerId: number, playerName: string, spread: number | null): SkaterValueOverviewRow => ({
+      rowType: "player", playerId, playerName, team: "BOS", tier: bucket.label, valuation: 34, valuationLabel: "OWN%", bucket,
+      weekCounts: { Elite: 0, Quality: 0, Average: 1, Bad: 0, "Really Bad": 0 },
+      percentOkWeeks: 100, percentGoodWeeks: 0, weeklyVariance: spread, gameToGameVariance: spread,
+      averageFantasyPointsPerGame: 5, averageFantasyPointsPerWeek: 5, fantasyPointsAboveAverage: 0, gamesPlayed: 1, totalFantasyPoints: 5
+    });
+    const rows = withSkaterValueOverviewBucketAverages([row(1, "One game", null), row(2, "Steady", 1), row(3, "Streaky", 3)]);
+    expect(rows.find((entry) => entry.rowType === "bucket-average")).toMatchObject({ weeklyVariance: 2, gameToGameVariance: 2 });
+    for (const key of ["weeklyVariance", "gameToGameVariance"] as const) {
+      const names = (direction: "ascending" | "descending") =>
+        resolveTableRows(rows, key, direction).sortedRows.filter((entry) => entry.rowType === "player").map((entry) => entry.playerName);
+      expect(names("ascending")).toEqual(["Steady", "Streaky", "One game"]);
+      expect(names("descending")).toEqual(["Streaky", "Steady", "One game"]);
+    }
+    const alone = withSkaterValueOverviewBucketAverages([row(1, "One game", null)]);
+    expect(alone.find((entry) => entry.rowType === "bucket-average")).toMatchObject({ weeklyVariance: null, gameToGameVariance: null });
+    const markup = renderToStaticMarkup(React.createElement(SkaterTable, {
+      rows: alone, variant: "value", sortKey: "weeklyVariance", sortDirection: "ascending", onSort: () => undefined
+    }));
+    expect(markup.match(/N\/A/g)).toHaveLength(4);
+  });
+
   it("uses keyboard-operable sort buttons and formats advanced ownership as a percent", () => {
     const advancedRows = buildSkaterAdvancedMetricsRows(
       gameRows,

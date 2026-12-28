@@ -6,6 +6,7 @@ import {
   buildSkaterValueOverviewRows,
   buildSkaterWeeklyAggregates,
   calculateSkaterGameFantasyPoints,
+  calculateStandardDeviation,
   calculateWeeklyOwnershipAverage,
   classifySkaterWeek,
   getAdpBucket,
@@ -312,6 +313,38 @@ describe("weekly aggregation and ratings", () => {
     expect(overview.find((row) => row.playerId === 1)).toMatchObject({ tier: "70-79%", valuation: 72, team: "BOS" });
     // Not in the lineup since week 10: his last week stays the one shown.
     expect(overview.find((row) => row.playerId === 2)).toMatchObject({ tier: "50-59%", valuation: 58, team: "NYR" });
+  });
+
+  it("knows no spread below two games or two weeks, and a real zero from two equal games", () => {
+    const overview = (games: Array<[id: number, date: string, goals: number]>) =>
+      buildSkaterValueOverviewRows(
+        games.map(([player_id, date, goals]) => ({ player_id, player_name: `P${player_id}`, date, goals })),
+        {
+          valuationMode: "ownership",
+          scoringSettings: { GOALS: 3 },
+          selectedScoringKeys: ["GOALS"],
+          yahooRows: [],
+          matchupWeeks: lateWeeks,
+          minimumPercentDrafted: 0.5,
+          averageComparisonBasis: "weekly"
+        }
+      );
+    const rows = overview([
+      [1, "2026-12-01", 2],
+      [2, "2026-12-01", 1], [2, "2026-12-03", 1],
+      [3, "2026-12-01", 0], [3, "2026-12-08", 2]
+    ]);
+    const spread = (id: number) => {
+      const row = rows.find((entry) => entry.playerId === id)!;
+      return [row.weeklyVariance, row.gameToGameVariance];
+    };
+    expect(spread(1)).toEqual([null, null]);
+    expect(spread(2)).toEqual([null, 0]);
+    expect(spread(3)[0]).toBeCloseTo(Math.sqrt(18));
+    expect(spread(3)[1]).toBeCloseTo(Math.sqrt(18));
+    // The week grades keep their own 0: a week alone in its group still counts as Average.
+    expect(calculateStandardDeviation([6])).toBe(0);
+    expect(rows.find((row) => row.playerId === 3)!.weekCounts).toMatchObject({ Average: 1, Bad: 1 });
   });
 
   it("assembles value overview rows", () => {

@@ -71,7 +71,9 @@ export const createEmptyWeekCounts = (): SkaterWeekCounts => ({
 });
 
 /**
- * Matches goalie variance and uses sample standard deviation.
+ * Sample standard deviation for the week grades: 0 below two samples, which a
+ * grade reads as "no spread, so Average". For a figure on the page use
+ * calculateObservedStandardDeviation.
  */
 export const calculateStandardDeviation = (values: number[]): number => {
   if (values.length < 2) {
@@ -85,6 +87,15 @@ export const calculateStandardDeviation = (values: number[]): number => {
 
   return Math.sqrt(variance);
 };
+
+/**
+ * The spread a visitor sees. Unknown (null) below two samples, as for goalies:
+ * one game or one week shows no spread, which is not a spread of zero.
+ */
+export const calculateObservedStandardDeviation = (
+  values: number[]
+): number | null =>
+  values.length < 2 ? null : calculateStandardDeviation(values);
 
 export const calculateSkaterFantasyStatValue = (
   row: SkaterGameRow,
@@ -586,8 +597,8 @@ export const buildSkaterValueOverviewRowsFromAggregates = (
           totalWeeks > 0
             ? ((weekCounts.Elite + weekCounts.Quality) / totalWeeks) * 100
             : 0,
-        weeklyVariance: calculateStandardDeviation(weeklyFantasyPoints),
-        gameToGameVariance: calculateStandardDeviation(gameFantasyPoints),
+        weeklyVariance: calculateObservedStandardDeviation(weeklyFantasyPoints),
+        gameToGameVariance: calculateObservedStandardDeviation(gameFantasyPoints),
         averageFantasyPointsPerGame:
           gamesPlayed > 0 ? totalFantasyPoints / gamesPlayed : null,
         averageFantasyPointsPerWeek:

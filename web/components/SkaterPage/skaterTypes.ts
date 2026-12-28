@@ -172,8 +172,8 @@ export interface SkaterValueOverviewRow {
   weekCounts: SkaterWeekCounts;
   percentOkWeeks: number;
   percentGoodWeeks: number;
-  weeklyVariance: number;
-  gameToGameVariance: number;
+  weeklyVariance: number | null;
+  gameToGameVariance: number | null;
   averageFantasyPointsPerGame: number | null;
   averageFantasyPointsPerWeek: number;
   fantasyPointsAboveAverage: number;

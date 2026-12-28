@@ -469,9 +469,10 @@ export const buildSkaterValueOverviewBucketAverageRows = (
       percentOkWeeks: average(bucketRows.map((row) => row.percentOkWeeks)) ?? 0,
       percentGoodWeeks:
         average(bucketRows.map((row) => row.percentGoodWeeks)) ?? 0,
-      weeklyVariance: average(bucketRows.map((row) => row.weeklyVariance)) ?? 0,
-      gameToGameVariance:
-        average(bucketRows.map((row) => row.gameToGameVariance)) ?? 0,
+      weeklyVariance: average(bucketRows.map((row) => row.weeklyVariance)),
+      gameToGameVariance: average(
+        bucketRows.map((row) => row.gameToGameVariance)
+      ),
       averageFantasyPointsPerGame: average(
         bucketRows.map((row) => row.averageFantasyPointsPerGame)
       ),
