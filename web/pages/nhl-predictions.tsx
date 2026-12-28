@@ -754,6 +754,10 @@ function PerformancePanel({
         <p>
           {performance.evaluationStartDate} to {performance.evaluationEndDate}
         </p>
+        <p>
+          Source unverified: these figures are neither confirmed live accuracy
+          nor confirmed simulation.
+        </p>
       </div>
       <div className={styles.performanceGrid}>
         <div>
@@ -795,18 +799,36 @@ function AccountabilityPanel({
   }
 
   const recentCandles = accountability.candles.slice(-12).reverse();
+  // Backtest rows have no stored prediction. Stored history has ids, but can
+  // include predictions made later with a past cutoff, so its source is unproven.
+  const hasGames = accountability.candles.length > 0;
+  const simulated = accountability.candles.every(
+    (candle) => candle.finalPredictionId === null,
+  );
+  const sourceLabel = simulated
+    ? "Historical simulated results"
+    : "Source unverified";
+  const resultLabel = simulated ? "Simulated" : "Unverified";
   return (
     <section className={styles.accountabilityPanel}>
       <div className={styles.accountabilityHeader}>
         <div>
           <h2>Accountability Index</h2>
           <p>
+            {hasGames ? `${sourceLabel}: ` : null}
             {accountability.summary.correctGames} correct /{" "}
             {accountability.summary.wrongGames} wrong
             {(accountability.summary.tieGames ?? 0) > 0
               ? ` / ${accountability.summary.tieGames} even (no pick)`
               : null}
           </p>
+          {hasGames ? (
+            <p>
+              {simulated
+                ? "The model was replayed on past games. This is not its live forecast accuracy."
+                : "These results are neither confirmed live accuracy nor confirmed simulation."}
+            </p>
+          ) : null}
         </div>
         <div className={styles.accountabilityMeta}>
           <span>{accountability.modelVersion}</span>
@@ -879,6 +901,10 @@ function AccountabilityPanel({
 
       {recentCandles.length ? (
         <div className={styles.candleTable}>
+          <div className={styles.diagnosticHeader}>
+            <h3>Recent games</h3>
+            <span>{sourceLabel}</span>
+          </div>
           {recentCandles.map((candle) => {
             const final = candle.finalHomeWinProbability * 100;
             return (
@@ -892,6 +918,7 @@ function AccountabilityPanel({
                     {candle.homeTeamAbbreviation}
                   </span>
                   <strong>
+                    {resultLabel}:{" "}
                     {candle.predictedWinnerCorrect == null
                       ? "Even (no pick)"
                       : candle.predictedWinnerCorrect
