@@ -1328,11 +1328,13 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
     }
   }
   // Read by every comparison of two plans (`pointsComparison`). With no goalie points at all there is nothing to lose, and starts
-  // still to come that reach the minimum by themselves reach it whatever was played so far.
-  const reachedAnyway = hasMinimum && minimumWindowVerified && countsStartsFloor(minimum.counts) && !finite(minimum.credited) && Math.max(plannedStartGames.size, expectedStarts ?? 0) >= minimum.required!;
+  // still to come that reach the minimum by themselves reach it whatever was played so far. Covering the minimum puts projected
+  // starts before points, so there only those prove it, and any goalie left could still be started (V-09).
+  const goaliePlays = [...playsByDate.values()].flat().filter(play => play.player.playerClass === "goalie").map(play => ({ playerId: play.player.id, gameId: play.game.id, date: play.game.date })), cover = intent.goalieCoverage === "cover";
+  const reachedAnyway = hasMinimum && minimumWindowVerified && countsStartsFloor(minimum.counts) && !finite(minimum.credited) && Math.max(cover ? 0 : plannedStartGames.size, expectedStarts ?? 0) >= minimum.required!;
   const bankedGoaliePoints = goaliePoints(realizedGoalieStats(snapshot.realized), snapshot.rules.scoring.weights);
   const goaliePointsState: WithGoaliePoints["goaliePoints"] = !hasMinimum || minimum.penalty !== "lose_goalie_points" || snapshot.rules.scoring.mode !== "points" ? undefined
-    : { state: !risk || reachedAnyway || !bankedGoaliePoints && ![...chosen.values()].some(play => play.player.playerClass === "goalie") ? "kept" : shortfallKnown ? "lost" : "unknown", banked: bankedGoaliePoints };
+    : { state: !risk || reachedAnyway || !bankedGoaliePoints && !(cover ? goaliePlays.length : [...chosen.values()].some(play => play.player.playerClass === "goalie")) ? "kept" : shortfallKnown ? "lost" : "unknown", banked: bankedGoaliePoints, plays: goaliePlays };
   if (totalsUnresolved.length || !opportunitiesComplete) { projectedValue = null; matchupKnown = false; }
   const legal = timeline.legal && !invalidLocks && !weeklyEvidenceMissing && !snapshot.rules.unsupported.length && snapshot.rules.lineupMode !== "unsupported" && (snapshot.rules.lineupMode !== "weekly" || dates.every(date => !!lineupPeriodForDate(date)?.lockAt)) && !slotDiagnostics.some(item => item.severity === "error");
   if ([...chosen.values()].some(play => ["baseline", "blended"].includes(play.forecast?.sourceKind ?? ""))) limitations.add("Includes provisional baseline estimates; no calibrated uncertainty.");

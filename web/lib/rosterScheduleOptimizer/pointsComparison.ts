@@ -14,19 +14,24 @@ export function ratioCategoriesWorse(snapshot: Pick<PlanningSnapshot, "rules">, 
 }
 const same = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((key, index) => key === right[index]);
 /** Only in a points league that takes every goalie point away below a minimum (V-08): whether a plan keeps them, loses them
- * (its totals leave them out then), or its progress isn't known; and the goalie points already banked. */
-export type WithGoaliePoints = { goaliePoints?: { state: "kept" | "lost" | "unknown"; banked: number } };
+ * (its totals leave them out then), or its progress isn't known; the goalie points already banked; and the games its goalies have
+ * left, whether they start or sit. */
+export type WithGoaliePoints = { goaliePoints?: { state: "kept" | "lost" | "unknown"; banked: number; plays: Array<{ playerId: string; gameId: string; date: string }> } };
 export const goaliePointsOf = (evaluation: PlanEvaluation) => (evaluation as PlanEvaluation & WithGoaliePoints).goaliePoints;
 const inGoal = (row: PlanningAssignment) => row.slotId.startsWith("G#");
-/** V-08 (TJ, Dec 28, 2026): in a league that takes every goalie point away below a minimum, and while the progress isn't
- * known, a difference that rests on goalie points holds only if the minimum is reached. It is shown with these words and
- * never ranked among confirmed gains. Two plans that start the same goalies differ by the same either way.
- * `on`: only the games of one day. */
+/** V-08 and V-09 (TJ, Dec 28, 2026): in a league that takes every goalie point away below a minimum, and while the progress
+ * isn't known, a difference that rests on goalie points holds only if the minimum is reached. It is shown with these words and
+ * never ranked among confirmed gains. It is confirmed only where it is the same for every number of starts so far: each plan's
+ * goalie points are certain by themselves, or both plans have the same goalie games left and start the same ones. A goalie who
+ * sits counts too, since he may be the one who reaches the minimum. `on`: only the games of one day; one on which neither plan
+ * has a goalie game doesn't depend on it. */
 export const IF_MINIMUM_REACHED = "if you reach your goalie minimum";
-export function gainIsConditional(plan: PlanEvaluation, baseline: PlanEvaluation, on: (row: PlanningAssignment) => boolean = () => true): boolean {
-  if (goaliePointsOf(plan)?.state !== "unknown" && goaliePointsOf(baseline)?.state !== "unknown") return false;
-  const goalies = (evaluation: PlanEvaluation) => evaluation.assignments.filter(row => inGoal(row) && on(row)).map(row => `${row.playerId}:${row.gameId}`).sort();
-  return !same(goalies(plan), goalies(baseline));
+export function gainIsConditional(plan: PlanEvaluation, baseline: PlanEvaluation, on: (row: Pick<PlanningAssignment, "date" | "gameId">) => boolean = () => true): boolean {
+  const both = [plan, baseline].map(goaliePointsOf);
+  if (both.every(mine => mine?.state !== "unknown")) return false;
+  const left = both.map(mine => mine?.plays ?? []), keys = (rows: Array<{ playerId: string; gameId: string }>) => rows.map(row => `${row.playerId}:${row.gameId}`).sort();
+  if (same(keys(left[0]), keys(left[1])) && same(keys(plan.assignments.filter(inGoal)), keys(baseline.assignments.filter(inGoal)))) return false;
+  return left.flat().some(on);
 }
 /** What a plan changes in points on some of its games, as the whole difference counts them: a goalie's points are nothing in
  * a plan that loses them, also where both plans start him. `unpriced`: what a game without a projection counts as. */

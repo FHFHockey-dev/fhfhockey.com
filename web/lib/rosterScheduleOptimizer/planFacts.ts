@@ -87,7 +87,7 @@ export function planFacts(snapshot: PlanningSnapshot, baseline: PlanEvaluation, 
     const gained = missing(own, base).map(start), displaced = missing(base, own).map(start);
     const unpriced = [...new Set([...gained, ...displaced].filter(row => row.points === null).map(row => row.playerId))].sort();
     const net = netOn(own, base), total = totals.length ? addNets(totals.at(-1)!, net) : net, netGames = net.skaterGames, netPoints = pointsDeltaOn(plan, baseline, row => row.date === date, points, comparable ? 0 : null);
-    const before = days.at(-1), soFar = before ? before.totalPoints : bankChanges ? null : 0, partial = comparable ? unpriced : [], conditional = netPoints !== null && gainIsConditional(plan, baseline, row => row.date === date);
+    const before = days.at(-1), soFar = before ? before.totalPoints : bankChanges ? null : 0, partial = comparable ? unpriced : [], conditional = comparable && netPoints !== null && gainIsConditional(plan, baseline, row => row.date === date);
     totals.push(total);
     days.push({ date, netGames, netGoalieStarts: known(net), totalGoalieStarts: known(total), ...(hasGoalies(net) ? { starts: net } : {}), ...(hasGoalies(total) ? { totalStarts: total } : {}), netPoints, benched: benched.get(date) ?? [], gained, displaced, roster: rosterOn(date),
       ...(conditional ? { conditional: true as const } : {}), ...(conditional || before?.totalConditional ? { totalConditional: true as const } : {}), partial, totalPartial: [...new Set([...before?.totalPartial ?? [], ...partial])],
