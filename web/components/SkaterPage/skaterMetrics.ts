@@ -288,7 +288,7 @@ const getLatestContextByPlayer = (weeklyAggregates: SkaterWeeklyAggregate[]) => 
 
   weeklyAggregates.forEach((aggregate) => {
     const current = byPlayerId.get(aggregate.playerId);
-    if (!current || aggregate.week.key > current.week.key) {
+    if (!current || aggregate.week.startDate > current.week.startDate) {
       byPlayerId.set(aggregate.playerId, aggregate);
     }
   });

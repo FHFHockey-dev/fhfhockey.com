@@ -517,7 +517,7 @@ export const buildSkaterValueOverviewRowsFromAggregates = (
   return Array.from(weeklyRowsByPlayerId.entries())
     .map(([playerId, playerWeeks]) => {
       const sortedWeeks = [...playerWeeks].sort((a, b) =>
-        a.week.key.localeCompare(b.week.key)
+        a.week.startDate.localeCompare(b.week.startDate)
       );
       const latestWeek = sortedWeeks.at(-1) ?? sortedWeeks[0];
       const gameFantasyPoints =

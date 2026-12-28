@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  attachSkaterFantasyPoints,
   buildSkaterBucketWeeklyAverages,
   buildSkaterValueOverviewRows,
   buildSkaterWeeklyAggregates,
@@ -12,6 +13,8 @@ import {
   getWeeklyOwnershipValue
 } from "./skaterCalculations";
 import {
+  buildSkaterAdvancedMetricsRows,
+  buildSkaterMetricsRows,
   DEFAULT_SELECTED_SKATER_SCORING_KEYS,
   DEFAULT_SKATER_SCORING_SETTINGS
 } from "./skaterMetrics";
@@ -259,6 +262,56 @@ describe("weekly aggregation and ratings", () => {
     } as SkaterBucketWeeklyAverage;
 
     expect(classifySkaterWeek(99, average)).toBe("Average");
+  });
+
+  const lateWeeks: SkaterWeek[] = [
+    { key: "2026:9", startDate: "2026-11-30", endDate: "2026-12-06" },
+    { key: "2026:10", startDate: "2026-12-07", endDate: "2026-12-13" },
+    { key: "2026:12", startDate: "2026-12-21", endDate: "2026-12-27" }
+  ];
+  const lateGames: SkaterGameRow[] = [
+    { player_id: 1, player_name: "Riser", team_abbrev: "SEA", date: "2026-12-01", goals: 1 },
+    { player_id: 1, player_name: "Riser", team_abbrev: "SEA", date: "2026-12-08", goals: 1 },
+    { player_id: 1, player_name: "Riser", team_abbrev: "BOS", date: "2026-12-22", goals: 1 },
+    { player_id: 2, player_name: "Injured", team_abbrev: "NYR", date: "2026-12-01", goals: 1 },
+    { player_id: 2, player_name: "Injured", team_abbrev: "NYR", date: "2026-12-08", goals: 1 }
+  ];
+  const lateOwnership = [1, 2].map((id) => ({
+    player_id: String(id),
+    ownership_timeline: [
+      { date: "2026-12-01", value: 45 },
+      { date: "2026-12-08", value: 58 },
+      { date: "2026-12-22", value: 72 }
+    ]
+  })) as YahooSkaterRow[];
+
+  it("takes tier, team and ownership from the last week a skater played, also from week 10 on", () => {
+    const options = {
+      valuationMode: "ownership" as const,
+      scoringSettings: { GOALS: 3 },
+      selectedScoringKeys: ["GOALS" as const],
+      yahooRows: lateOwnership,
+      matchupWeeks: lateWeeks,
+      minimumPercentDrafted: 0.5,
+      averageComparisonBasis: "weekly" as const
+    };
+    const aggregates = buildSkaterWeeklyAggregates(
+      attachSkaterFantasyPoints(lateGames, options.scoringSettings, options.selectedScoringKeys),
+      options
+    );
+    for (const weekly of [aggregates, [...aggregates].reverse()]) {
+      for (const rows of [
+        buildSkaterMetricsRows(lateGames, weekly, "ownership"),
+        buildSkaterAdvancedMetricsRows(lateGames, weekly, "ownership")
+      ]) {
+        const shown = Object.fromEntries(rows.map((row) => [row.playerName, [row.bucket.label, row.valuation]]));
+        expect(shown).toEqual({ Riser: ["70-79%", 72], Injured: ["50-59%", 58] });
+      }
+    }
+    const overview = buildSkaterValueOverviewRows(lateGames, options);
+    expect(overview.find((row) => row.playerId === 1)).toMatchObject({ tier: "70-79%", valuation: 72, team: "BOS" });
+    // Not in the lineup since week 10: his last week stays the one shown.
+    expect(overview.find((row) => row.playerId === 2)).toMatchObject({ tier: "50-59%", valuation: 58, team: "NYR" });
   });
 
   it("assembles value overview rows", () => {
