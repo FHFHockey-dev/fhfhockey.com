@@ -1,6 +1,6 @@
 // The Today view's states and wording (blueprint D2, D3; TJ #334, #343).
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlanningPlayer, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { TodayMove, TodayRankings } from "lib/rosterScheduleOptimizer/todayMoves";
 import { todayWindow } from "lib/rosterScheduleOptimizer/todayWindow";
@@ -120,6 +120,34 @@ it("says holding is best, that nothing was compared, and what blocks a move, ins
   expect(list("Best for the rest of the matchup")[0]).toContain("+3 starts, points unknown"); expect(list("Best for the rest of the matchup")[0]).toContain("Only if your waiver claim goes through.");
   expect((uses()[0] as HTMLButtonElement).disabled).toBe(true);
   show("2026-12-22T20:00:00Z", { canUse: false }); expect(uses().every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+});
+
+describe("on another day than today, the one the plan starts from (F-042)", () => {
+  const day = (planDay: string, over: Partial<Parameters<typeof TodayMoves>[0]> = {}, ruled: object = {}, slate: Parameters<typeof todayWindow>[0] = games) => { const at = "2026-12-22T20:00:00Z"; show(at, { window: todayWindow(slate, { ...rules, ...ruled }, new Date(at), [], planDay), ...over }); };
+  const title = () => screen.getByRole("region", { name: /^(Today's games|Games on)/ });
+  it("today keeps its state line and is called Today's games", () => { show("2026-12-22T20:00:00Z"); expect(within(title()).getByText("Today's games")).toBeTruthy(); expect(state()).toBe("Today, Tue, Dec 22. Closes at 7:00 PM, when the first game locks."); });
+  it("names the day and its games, and its moves are only a preview", () => {
+    day("2026-12-26"); expect(title().getAttribute("aria-label")).toBe("Games on 12/26"); expect(state()).toBe("Games on 12/26: 1 game, at 1:00 PM.");
+    expect(screen.getByRole("heading", { name: "Preview: Sat, Dec 26 Not today" })).toBeTruthy(); expect(list("Best on Sat, Dec 26")).toHaveLength(1); expect(uses()).toEqual([]); expect(document.body.textContent).not.toMatch(/No games today|Today is closed|Closes at|Player B/);
+    day("2026-12-26", {}, {}, [...games, { id: "s2", date: "2026-12-26", startsAt: "2026-12-27T00:00:00Z", status: "scheduled" }]); expect(state()).toBe("Games on 12/26: 2 games, the first at 1:00 PM."); expect(document.body.textContent!.match(/Games on 12\/26/g)).toHaveLength(1);
+  });
+  it("never shows another day's moves under it", () => {
+    const other = { today: rankings.today, next: { ...rankings.next!, day: "2026-12-27" } };
+    day("2026-12-26", { rankings: other }); expect(screen.queryByText(/^Player/)).toBeNull(); expect(screen.getByText("Moves for 12/26 weren't compared. Search again, or use Full Week.")).toBeTruthy();
+    day("2026-12-26", { rankings: other, loading: true }); expect(screen.queryByText(/^Player/)).toBeNull(); expect(screen.getByText("Comparing moves for 12/26…")).toBeTruthy();
+  });
+  it("says a day without games, and previews the next day that has some", () => {
+    day("2026-12-24"); expect(state()).toBe("No games on 12/24.The next games are Sat, Dec 26, from 1:00 PM."); expect(screen.getByRole("region", { name: "Preview of Sat, Dec 26" })).toBeTruthy(); expect(uses()).toEqual([]);
+    day("2026-12-27", { rankings: { today: null, next: null } }); expect(state()).toBe("No games on 12/27.No games are left in these dates.");
+  });
+  it("offers nothing while one of its games has no start time", () => {
+    day("2026-12-26", { rankings: { today: null, next: null } }, {}, [...games, { id: "s2", date: "2026-12-26", startsAt: null, status: "scheduled" }]);
+    expect(state()).toBe("Games on 12/26: 2 games. At least one has no start time yet, so no move is offered for this day. Use Full Week."); expect(uses()).toEqual([]);
+  });
+  it("gives a next-day league the last moment to add for it, and a weekly one no day at all", () => {
+    day("2026-12-26", {}, { acquisitionTiming: "next_day" }); expect(screen.getByRole("list", { name: "Before the next games" }).textContent).toBe("To use a pickup on Sat, Dec 26, add them by Sat, Dec 26, 3:00 AM ET."); expect(uses()).toEqual([]);
+    day("2026-12-26", {}, { lineupMode: "weekly" }); expect(document.body.textContent).toBe("Your league sets lineups once a week, so there is no separate Today. Use Full Week.");
+  });
 });
 
 it("keeps projected goalie starts apart from whole starts, and says an unknown chance (TJ #342)", () => {

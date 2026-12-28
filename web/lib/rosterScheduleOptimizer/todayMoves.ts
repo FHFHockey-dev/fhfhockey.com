@@ -27,7 +27,7 @@ export type TodayMove = { playerId: string; steps: PlanStep[]; dropPlayerId: str
   planDrop?: { dropPlayerId: string | null; span: "day" | "matchup"; gain: Gain } };
 /** Best first by the lineup goal. Only moves that beat holding in that list's own dates are in it. */
 export type DayMoves = { day: string; goal: LineupGoal; matchup: TodayMove[]; tonight: TodayMove[] };
-export type TodayRankings = { /** Null when no move can count before today's first lock. */ today: DayMoves | null; /** The next day with games. */ next: DayMoves | null };
+export type TodayRankings = { /** Null when no move can count before today's first lock, or the plan starts later. */ today: DayMoves | null; /** The next day with games, from the plan's first day on. */ next: DayMoves | null };
 
 /** Players put to the plan evaluator per list; the page shows fewer. */
 const CERTIFIED = 8;
@@ -48,7 +48,7 @@ export function rankTodayMoves(source: PlanningSnapshot, intent: PlanIntent, inp
   if (rules.lineupMode !== "daily" || rules.acquisitionTiming === "unknown") return { today: null, next: null };
   const undated = undatedGameCutoff(asOf, timeZone);
   const open = source.games.filter(game => game.status === "scheduled" && (game.startsAt ? time(game.startsAt) >= now : game.date > undated));
-  const slates = [...new Set(open.map(slateDay))].sort(), begun = source.games.some(game => slateDay(game) === today
+  const slates = [...new Set(open.map(slateDay))].filter(day => day >= source.context.startDate).sort(), begun = source.games.some(game => slateDay(game) === today
     && (["live", "final"].includes(game.status) || game.status === "scheduled" && time(game.startsAt) <= now));
   const nextDay = slates.find(day => day > today);
   return { today: slates.includes(today) && !begun && !nextDayAdds ? rankDay(source, intent, inputs, open, today) : null,

@@ -12,7 +12,7 @@ type Row = [id: number, name: string, team: string, own: boolean, on: number[], 
 const rows: Row[] = [[1, "Steady Holder", "BUF", true, [0, 1, 5, 6], 3], [11, "Tonight Pickup", "TOR", false, [1], 5], [12, "Week Pickup", "MTL", false, [5, 6], 6], [13, "Saturday Pickup", "NJD", false, [5], 4]];
 const shot = (page: Page, name: string) => process.env.SHOT_DIR ? page.screenshot({ path: `${process.env.SHOT_DIR}/${name}.png` }) : undefined;
 
-async function open(page: Page, at: string, addsEnd = "2026-10-12T07:00:00Z") {
+async function open(page: Page, at: string, addsEnd = "2026-10-12T07:00:00Z", weeks: Array<{ gameKey: string; week: number; startDate: string; endDate: string }> = []) {
   await isolateNetwork(page);
   await installPlanningClock(page, { time: new Date(at) });
   const base = compactWorkspace(2).workspace;
@@ -29,8 +29,9 @@ async function open(page: Page, at: string, addsEnd = "2026-10-12T07:00:00Z") {
   await page.route("**/api/v1/roster-schedule-optimizer/access", route => route.fulfill({ json: { data: { eligible: false, capabilities: [], grantingSources: [], expiresAt: null, reason: "manual" } } }));
   await page.route("**/api/v1/roster-schedule-optimizer/workspace?**", route => route.fulfill({ status: 401, json: { error: "unauthorized" } }));
   let reads = 0;
-  await routeCurrentPlanning(page, route => { reads++; return route.fulfill({ json: { success: true, // The server serves no projection for a game that has begun.
-    data: { players, games, forecasts: forecasts.filter(row => row.expiresAt! > serverTime), evidence: {} }, read: { evaluatedAt: serverTime } } }); });
+  await routeCurrentPlanning(page, route => { reads++; const asked = new URL(route.request().url()).searchParams, inside = games.filter(game => game.date >= asked.get("startDate")! && game.date <= asked.get("endDate")!);
+    return route.fulfill({ json: { success: true, // The server serves no projection for a game that has begun, and only the dates asked for.
+    data: { players, games: inside, forecasts: forecasts.filter(row => row.expiresAt! > serverTime && inside.some(game => game.id === row.gameId)), matchupWeeks: weeks, evidence: {} }, read: { evaluatedAt: serverTime } } }); });
   let serverTime = new Date(at).toISOString();
   await seedWorkspace(page, workspace as never, null as never);
   await page.goto("/roster-schedule-optimizer");
@@ -98,4 +99,31 @@ test("explains the holiday break and adds that run out before the next game", as
   await expect(list("Best for the rest of the matchup").first()).toContainText("Week Pickup");
   await expect(uses()).toHaveCount(0);
   await shot(page, "holiday-1440");
+});
+
+for (const [width, height] of [[1440, 900], [390, 844]] as const) test(`follows the "Plan from" slider: today's games, or the games on that day as a preview, at ${width}px (F-042)`, async ({ page }) => {
+  await page.setViewportSize({ width, height });
+  const { browser, list, uses, setServerTime } = await open(page, "2026-10-06T19:00:00Z"), phone = width < 1101;
+  const tab = (name: string) => phone ? page.getByRole("navigation", { name: "Workspace views" }).getByRole("button", { name, exact: true }).click() : undefined;
+  /** Moves the slider by days with the keyboard and comes back to the moves. */
+  const slide = async (keys: string[]) => { await tab("Week"); const slider = page.getByRole("slider", { name: "Plan from day" }); await slider.focus(); setServerTime(await page.evaluate(() => new Date().toISOString())); for (const key of keys) await page.keyboard.press(key); await page.waitForTimeout(900); await tab("Candidates"); };
+  const switched = browser.getByRole("group", { name: "Moves for" }).getByRole("button").first();
+  await expect(browser.getByText("Today's games", { exact: true })).toBeVisible(); await expect(list("Best tonight")).toHaveCount(1, { timeout: 60_000 }); await expect(uses().first()).toBeVisible();
+  await slide(["End", "ArrowLeft"]);
+  await expect(switched).toHaveText("Games on 10/10"); await expect(browser.getByText("Games on 10/10: 3 games, the first at 6:00 PM.")).toBeVisible(); await expect(browser.getByText(/No games today|Closes at/)).toHaveCount(0);
+  await expect(browser.getByRole("region", { name: "Preview of Sat, Oct 10" })).toContainText("Not today", { timeout: 60_000 }); await expect(list("Best on Sat, Oct 10").first()).toContainText("Week Pickup"); await expect(uses()).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0); await shot(page, `plan-from-saturday-${width}`);
+  await slide(["ArrowLeft", "ArrowLeft"]);
+  await expect(switched).toHaveText("Games on 10/08"); await expect(browser.getByText("No games on 10/08.")).toBeVisible(); await expect(browser.getByText("The next games are Sat, Oct 10, from 6:00 PM.")).toBeVisible(); await expect(uses()).toHaveCount(0); await shot(page, `plan-from-thursday-${width}`);
+  await slide(["Home"]);
+  await expect(switched).toHaveText("Today"); await expect(list("Best tonight")).toHaveCount(1, { timeout: 60_000 }); await expect(uses().first()).toBeVisible();
+});
+
+test("on a coming week the slider's own day counts (F-042)", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const weeks = [["2026-09-28", "2026-10-04"], ["2026-10-05", "2026-10-11"]].map(([startDate, endDate], index) => ({ gameKey: "nhl", week: index + 1, startDate, endDate }));
+  const { browser, uses } = await open(page, "2026-10-01T16:00:00Z", undefined, weeks);
+  await page.getByRole("button", { name: "Next matchup week", exact: true }).filter({ visible: true }).first().click();
+  await browser.getByRole("button", { name: "Games on 10/05", exact: true }).click({ timeout: 30_000 }); await expect(browser.getByText(/No games today/)).toHaveCount(0);
+  await expect(browser.getByText("Games on 10/05: 1 game, at 6:00 PM.")).toBeVisible(); await expect(browser.getByRole("region", { name: "Preview of Mon, Oct 5" })).toContainText("Not today", { timeout: 60_000 }); await expect(uses()).toHaveCount(0); await shot(page, "coming-week-1440");
 });

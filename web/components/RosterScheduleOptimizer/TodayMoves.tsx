@@ -8,6 +8,8 @@ import styles from "./TodayMoves.module.scss";
 
 const SHOWN = 5;
 export const dayText = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+const monthDay = (date: string) => `${date.slice(5, 7)}/${date.slice(8, 10)}`;
+export const gamesOn = (date: string) => `Games on ${monthDay(date)}`;
 const plus = (value: number) => { const shown = Number(value.toFixed(1)); return `${shown > 0 ? "+" : ""}${shown}`; };
 /** "+3 starts, +12 pts". A day without a game is a known 0; only a missing projection reads unknown. */
 const starts = (games: number) => `${plus(games)} start${Math.abs(games) === 1 ? "" : "s"}`;
@@ -21,7 +23,8 @@ const when = (instant: string, zone: string) => { const text = moment(instant, z
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** Blueprint D2 and D3 (TJ #334, #343): the moves that count before today's first lock, best for the rest of the matchup
- * first and best tonight second; once Today is closed or off, a dated preview that can't be used. */
+ * first and best tonight second; once Today is closed or off, a dated preview that can't be used. It follows the day the
+ * plan starts from (TJ, F-042): on a later day it names that day, and its moves are only ever that preview. */
 export default function TodayMoves({ window, rankings, loading, now, endDate, categories, players, weekPlan, outOfDate = false, canUse, reasonId, onUse, select }: {
   window: TodayWindow; rankings: TodayRankings | undefined; loading: boolean; now: Date; endDate: string; categories: boolean; players: ReadonlyMap<string, PlanningPlayer>;
   /** The suggested week plan and what it adds, to say when it skips tonight's best. */
@@ -32,7 +35,7 @@ export default function TodayMoves({ window, rankings, loading, now, endDate, ca
   const zone = viewerZone(), name = (id: string) => players.get(id)?.name ?? id, through = `Through ${dayText(endDate)}`;
   const today = window.state === "open" && !window.nextDayAdds && rankings?.today?.day === window.day ? rankings.today : null;
   // Ranked before the day turned: still only a preview until the page has recomputed for the new day.
-  const ahead = rankings?.next && rankings.next.day >= window.day ? rankings.next : null;
+  const ahead = rankings?.next && (window.state === "ahead" ? rankings.next.day === window.day : rankings.next.day >= window.day) ? rankings.next : null;
   const move = (item: TodayMove, index: number, list: "matchup" | "day", listDay: string, dayName: string, usable: boolean) => {
     const player = players.get(item.playerId), lines = [[through, item.matchup, "matchup"], [dayName, item.day, "day"]] as const;
     const blocked = !item.budgetVerified ? `rso-today-allowance-${item.playerId}` : undefined;
@@ -71,17 +74,20 @@ export default function TodayMoves({ window, rankings, loading, now, endDate, ca
       <h4>{title}</h4>
       {rows.length ? <ol>{rows.slice(0, SHOWN).map((item, index) => move(item, index, key, moves.day, dayName, usable))}</ol> : <p>No move we checked beats holding your roster {span}.</p>}
     </section>);
-  const waiting = loading && !rankings, unranked = !loading && !rankings;
-  return <div className={styles.today}>
+  const nothing = !rankings || window.state === "ahead" && !ahead, waiting = loading && nothing, unranked = !loading && nothing, titled = window.isToday && window.state !== "weekly";
+  return <section className={styles.today} aria-labelledby={titled ? "rso-today-title" : undefined} aria-label={titled || window.state === "weekly" ? undefined : gamesOn(window.day)}>
+    {titled && <p id="rso-today-title"><strong>Today&apos;s games</strong></p>}
     <div className={styles.state} role="status">
       {window.state === "weekly" ? <p><strong>Your league sets lineups once a week,</strong> so there is no separate Today. Use Full Week.</p>
         : window.state === "open" ? <><p><strong>Today, {dayText(window.day)}.</strong> Closes at {clock(window.lockAt!, zone)}, when the first game locks.</p>
           {window.nextDayAdds && <p><strong>Adds in your league count from the next day,</strong> so no pickup can help tonight.</p>}</>
         : window.state === "closed" ? <><p><strong>Today is closed.</strong> The first game locked{window.lockAt && Date.parse(window.lockAt) <= now.getTime() ? ` at ${clock(window.lockAt, zone)}` : ""}. Today reopens at {dayTurnText(now, zone)}.</p>
           {window.laterTonight && <p>Games later tonight still count in Full Week.</p>}</>
+        : window.state === "ahead" ? <p><strong>{gamesOn(window.day)}:</strong> {plural(window.games, "game")}, {window.games === 1 ? "at" : "the first at"} {clock(window.lockAt!, zone)}.</p>
+        : window.state === "unknown" && !window.isToday ? <p><strong>{gamesOn(window.day)}:</strong> {plural(window.games, "game")}. At least one has no start time yet, so no move is offered for this day. Use Full Week.</p>
         : window.state === "unknown" ? <p><strong>We can&apos;t tell when Today closes.</strong> A game today has no start time yet, so no move is offered for tonight. Use Full Week.</p>
-        : <p><strong>No games today ({dayText(window.day)}).</strong></p>}
-      {window.state !== "weekly" && window.state !== "open" && (window.next
+        : <p><strong>{window.isToday ? `No games today (${dayText(window.day)}).` : `No games on ${monthDay(window.day)}.`}</strong></p>}
+      {window.state !== "weekly" && window.state !== "open" && window.next?.day !== window.day && (window.next
         ? <p>{window.state === "off" ? "The next games are" : "Next games:"} {dayText(window.next.day)}{window.next.firstGameAt ? `, from ${clock(window.next.firstGameAt, zone)}` : ""}.</p>
         : <p>No games are left in these dates.</p>)}
     </div>
@@ -90,14 +96,14 @@ export default function TodayMoves({ window, rankings, loading, now, endDate, ca
       {window.addsEnd && <li>{window.addsEnd.remaining === null ? "This period's adds end" : `Your ${plural(window.addsEnd.remaining, "add")} left ${window.addsEnd.remaining === 1 ? "expires" : "expire"}`} {when(window.addsEnd.at, zone)}, before the next game.</li>}
       {window.waiversFrom && <li>The first waiver player clears {when(window.waiversFrom, zone)}. Claim them before then.</li>}
     </ul>}
-    {window.state !== "weekly" && waiting && <p role="status">Comparing moves for today…</p>}
-    {window.state !== "weekly" && unranked && <p role="status">{outOfDate ? "This plan is out of date. Recalculate to compare moves." : "Today's moves weren't compared. Search again, or use Full Week."}</p>}
+    {window.state !== "weekly" && waiting && <p role="status">Comparing moves for {window.isToday ? "today" : monthDay(window.day)}…</p>}
+    {window.state !== "weekly" && unranked && <p role="status">{outOfDate ? "This plan is out of date. Recalculate to compare moves." : `${window.isToday ? "Today's moves" : `Moves for ${monthDay(window.day)}`} weren't compared. Search again, or use Full Week.`}</p>}
     {today && lists(today, "Tonight", true)}
     {!today && window.state !== "weekly" && ahead && <section className={styles.preview} aria-label={`Preview of ${dayText(ahead.day)}`}>
-      <h3>Preview: {dayText(ahead.day)} <span>{ahead.day === window.day ? "Recalculate to use" : "Not today"}</span></h3>
+      <h3>Preview: {dayText(ahead.day)} <span>{window.isToday && ahead.day === window.day ? "Recalculate to use" : "Not today"}</span></h3>
       <p>What each move would add if you made it for that day. Check again when {dayText(ahead.day)} opens.</p>
       {lists(ahead, dayText(ahead.day), false)}
     </section>}
     {(today || !!ahead && window.state !== "weekly") && <p className={styles.note}>Compared with making no moves. {through} includes {today ? "tonight" : dayText(ahead!.day)} and assumes you keep them and make no other move.</p>}
-  </div>;
+  </section>;
 }

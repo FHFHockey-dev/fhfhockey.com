@@ -17,7 +17,7 @@ import { weeklyLockNote } from "lib/rosterScheduleOptimizer/turnTimes";
 import styles from "./RosterScheduleOptimizer.module.scss";
 import cardStyles from "./CandidateCard.module.scss";
 import CandidateCard from "./CandidateCard";
-import TodayMoves from "./TodayMoves";
+import TodayMoves, { gamesOn } from "./TodayMoves";
 import { todayWindow, windowChangesAt } from "lib/rosterScheduleOptimizer/todayWindow";
 import type { CanonicalSchedule } from "./canonicalSchedule";
 
@@ -183,7 +183,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const discoveryAsOf = Date.now();
   // Weekly lineups with next-day adds: the last usable time is said where adds are chosen, before it passes and after.
   const addCutoff = snapshot ? weeklyLockNote(snapshot.rules, new Date(discoveryAsOf)) : null;
-  // Today | Full Week (blueprint D2, D3). Full Week is the list below, unchanged.
+  // Today, or the day the plan starts from (TJ, F-042) | Full Week (blueprint D2, D3). Full Week is the list below, unchanged.
   const [horizon, setHorizon] = useState<"today" | "week">("week");
   const handledAsks = useRef(categoryAsks);
   useEffect(() => {
@@ -195,7 +195,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   }, [categoryAsks, horizon]);
   const [, setTick] = useState(0);
   const clears = priorityClears(snapshot), todayNow = new Date(discoveryAsOf);
-  const todayState = snapshot && scheduleGames && !weekOver ? todayWindow(scheduleGames, snapshot.rules, todayNow, clears) : null;
+  const todayState = snapshot && scheduleGames && !weekOver ? todayWindow(scheduleGames, snapshot.rules, todayNow, clears, snapshot.context.startDate) : null;
   const changesAt = todayState && horizon === "today" ? windowChangesAt(todayState) : NaN;
   // Today closes, and the day turns, on the minute with nothing recalculated. A sleeping tab checks again when it wakes.
   useEffect(() => {
@@ -357,7 +357,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const showToday = horizon === "today" && !!todayState;
   return <section aria-label="Candidate browser" aria-busy={showToday ? todayLoading : loading}>
     {todayState && <div className={`${styles.candidateViews} ${styles.tabRow} ${styles.horizonSwitch}`} role="group" aria-label="Moves for">
-      <button aria-pressed={showToday} onClick={() => setHorizon("today")}>Today</button><button aria-pressed={!showToday} onClick={() => setHorizon("week")}>Full Week</button></div>}
+      <button aria-pressed={showToday} onClick={() => setHorizon("today")}>{todayState.isToday || todayState.state === "weekly" ? "Today" : gamesOn(todayState.day)}</button><button aria-pressed={!showToday} onClick={() => setHorizon("week")}>Full Week</button></div>}
     {/* One toolbar (sort, then find & filter), then one slot for status lines, then the cards. Both belong to Full Week. */}
     {!showToday && (toolbarSlot ? createPortal(toolbar, toolbarSlot) : toolbar)}
     {filterSlot && createPortal(filterFields(false), filterSlot)}

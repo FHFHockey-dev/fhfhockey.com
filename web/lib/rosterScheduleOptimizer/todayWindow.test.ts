@@ -62,6 +62,22 @@ describe("Today closes at the first lock (blueprint D3, TJ #343)", () => {
     // A game called off needs no time.
     expect(at(noon, exact, [known, { ...untimed, status: "postponed" }], [two])).toMatchObject({ next: { firstGameAt: known.startsAt }, waiversFrom: two });
   });
+  it("follows a later plan day, and is today again when that day comes (F-042)", () => {
+    const from = (planDay: string, now = "2026-12-22T17:00:00Z", over?: Partial<Rules>, games = holiday) => todayWindow(games, rules(over), new Date(now), ["2026-12-23T10:00:00Z"], planDay);
+    expect(from("2026-12-26")).toMatchObject({ state: "ahead", isToday: false, day: "2026-12-26", games: 2, lockAt: "2026-12-26T18:00:00Z", next: { day: "2026-12-26" }, addsEnd: null, waiversFrom: null, addBy: null });
+    expect(from("2026-12-24")).toMatchObject({ state: "off", isToday: false, day: "2026-12-24", games: 0, lockAt: null, next: { day: "2026-12-26" } });
+    expect(from("2026-12-27")).toMatchObject({ state: "off", day: "2026-12-27", next: null });
+    expect(from("2026-12-26", undefined, undefined, [...holiday, game("s3", null, "2026-12-26")])).toMatchObject({ state: "unknown", isToday: false, games: 3 });
+    expect(from("2026-12-26", undefined, { acquisitionTiming: "next_day" })).toMatchObject({ state: "ahead", nextDayAdds: true, addBy: "2026-12-26T08:00:00.000Z" });
+    expect(from("2026-12-26", undefined, { lineupMode: "weekly" }).state).toBe("weekly");
+    // Another day never closes; it changes when RSO's day does.
+    expect(windowChangesAt(from("2026-12-26"))).toBe(Date.parse("2026-12-23T08:00:00Z"));
+    // Today itself, a day already past and the default read as before.
+    for (const day of ["2026-12-22", "2026-12-21"]) expect(from(day)).toEqual({ ...at("2026-12-22T17:00:00Z", undefined, holiday, ["2026-12-23T10:00:00Z"]), isToday: true, games: 2 });
+    expect(from("2026-12-26", "2026-12-26T08:00:00Z")).toMatchObject({ state: "open", isToday: true });
+    // Two rows of one game are one game; a postponed one is none.
+    expect(from("2026-12-26", undefined, undefined, [...holiday, { ...holiday[2] }, game("s3", "2026-12-27T01:00:00Z", "2026-12-26", "postponed")]).games).toBe(2);
+  });
   it("doesn't guess a lock it can't know, and has no Today for weekly lineups", () => {
     expect(at("2026-12-22T20:00:00Z", {}, [...holiday, game("t3", null)]).state).toBe("unknown");
     expect(at("2026-12-23T00:30:00Z", {}, [...holiday, game("t3", null)]).state).toBe("closed");

@@ -55,6 +55,11 @@ describe("Today's moves", () => {
     expect(result.next!.day).toBe(WEEK[5]);
     expect([rows(result.next!.matchup), rows(result.next!.tonight)]).toEqual([[["both", null, 1, 4, 2, 8], ["sat", null, 1, 6, 1, 6]], [["sat", null, 1, 6, 1, 6], ["both", null, 1, 4, 2, 8]]]);
   });
+  it("previews the day the plan starts from, never an earlier one (F-042)", () => {
+    const snapshot = week([core, A, { ...B, on: [2, 4] }, { id: "early", on: [1], value: 9 }], { C: 2, G: 0 }, 0, 1), from = (day: number) => rank({ ...snapshot, context: { ...snapshot.context, startDate: WEEK[day] } }, "outcome");
+    expect(from(2).next).toMatchObject({ day: WEEK[2] }); expect(rows(from(2).next!.matchup)).toEqual([["b", null, 1, 4, 2, 8]]); expect(from(2).today).toBeNull();
+    expect(from(0).today).toMatchObject({ day: WEEK[0] }); expect(from(0).next).toMatchObject({ day: WEEK[1] });
+  });
   it("has nothing for tonight in a next-day league, and times tomorrow's moves today", () => {
     const { today, next } = rank(week([core, A, { ...B, on: [1, 4, 6] }], { C: 2, G: 0 }, 0, 1, { rules: { acquisitionTiming: "next_day" } }), "outcome");
     expect(today).toBeNull();
