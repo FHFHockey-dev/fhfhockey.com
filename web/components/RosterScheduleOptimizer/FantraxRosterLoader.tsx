@@ -2,6 +2,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import type { FantraxRosterRead } from "lib/integrations/fantrax/rosterRead";
+import { deviceStorage } from "lib/rosterScheduleOptimizer/deviceStorage";
 import {
   applyFantraxRosterRead, fantraxLoadBlock, fantraxRecordFor, fantraxReadAnswers, fantraxSourceMatches, fantraxSyncStale, fantraxSyncStorageKey,
   readFantraxSync, writeFantraxSync, type FantraxLoadGap, type FantraxLoadRequest, type FantraxSyncRecord,
@@ -69,7 +70,7 @@ export function FantraxRosterLoader({ workspace, edit, catalog, linkedTeams, pri
 
   // A new roster (league name or account) has its own record; any request still out belongs to the old one.
   useEffect(() => {
-    setRecord(typeof window === "undefined" ? null : readFantraxSync(window.localStorage, storageKey));
+    setRecord(typeof window === "undefined" ? null : readFantraxSync(deviceStorage(), storageKey));
     setError(null); setFailedAt(null);
     return () => { sequence.current += 1; controller.current?.abort(); };
   }, [storageKey]);
@@ -138,7 +139,7 @@ export function FantraxRosterLoader({ workspace, edit, catalog, linkedTeams, pri
         try { return applyFantraxRosterRead(now, read, catalog, options).workspace; } catch { return now; }
       });
       const saved = result.record;
-      if (typeof window !== "undefined") writeFantraxSync(window.localStorage, storageKey, saved);
+      if (typeof window !== "undefined") writeFantraxSync(deviceStorage(), storageKey, saved);
       setRecord(saved); setFailedAt(null);
       onLoaded(`Loaded ${saved.teamName} from Fantrax: ${saved.playerIds.length} ${saved.playerIds.length === 1 ? "player" : "players"}${saved.gaps.length ? `, ${saved.gaps.length} not added (listed under Load from Fantrax)` : ""}.`);
     } catch (caught) {

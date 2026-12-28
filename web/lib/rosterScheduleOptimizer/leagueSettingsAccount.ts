@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import supabase from "lib/supabase/client";
+import { deviceStorage } from "./deviceStorage";
 import { carryLeagueConfirmations, carryLeagueSetup, forgetInLeagueRecord, leagueConfirmationsKey, mergeLeagueConfirmations, parseLeagueConfirmations,
   readLeagueConfirmations, rememberLeagueSetup, writeLeagueConfirmations, type LeagueConfirmations } from "./leagueConfirmations";
 import type { PlanningContext, PlanningWorkspace } from "./planningTypes";
@@ -173,9 +174,9 @@ export function useLeagueSettings({ principalId, workspace, ready, setWorkspace,
   useEffect(() => {
     if (!ready || !leagueKey || !principalId) return;
     let live = true;
-    void sync.load(leagueKey, workspace.context, principalId, readLeagueConfirmations(window.localStorage, leagueKey)).then(({ record, fromAccount }) => {
+    void sync.load(leagueKey, workspace.context, principalId, readLeagueConfirmations(deviceStorage(), leagueKey)).then(({ record, fromAccount }) => {
       // The account record is authoritative: this browser's copy becomes it.
-      if (fromAccount && record) writeLeagueConfirmations(window.localStorage, leagueKey, record);
+      if (fromAccount && record) writeLeagueConfirmations(deviceStorage(), leagueKey, record);
       if (live) setLoadedKey(leagueKey);
     });
     return () => { live = false; };
@@ -188,7 +189,7 @@ export function useLeagueSettings({ principalId, workspace, ready, setWorkspace,
     if (!loaded || !leagueKey) return;
     if (mergedRange.current !== accountKey) {
       mergedRange.current = accountKey;
-      const record = readLeagueConfirmations(window.localStorage, leagueKey);
+      const record = readLeagueConfirmations(deviceStorage(), leagueKey);
       const { carried: ids } = carryLeagueConfirmations(workspace.managerRuleOverrides, record);
       setCarried({ key: accountKey, ids });
       if (ids.length) {
@@ -198,7 +199,7 @@ export function useLeagueSettings({ principalId, workspace, ready, setWorkspace,
       }
     }
     const overrides = workspace.managerRuleOverrides;
-    writeLeagueConfirmations(window.localStorage, leagueKey, mergeLeagueConfirmations(readLeagueConfirmations(window.localStorage, leagueKey), overrides));
+    writeLeagueConfirmations(deviceStorage(), leagueKey, mergeLeagueConfirmations(readLeagueConfirmations(deviceStorage(), leagueKey), overrides));
     sync.save(leagueKey, base => mergeLeagueConfirmations(base, overrides));
   }, [loaded, leagueKey, accountKey, workspace.managerRuleOverrides, setWorkspace, sync]);
 
@@ -207,7 +208,7 @@ export function useLeagueSettings({ principalId, workspace, ready, setWorkspace,
   useEffect(() => {
     if (!loaded || !leagueKey) return;
     if (openedSetup.current?.range !== accountKey) {
-      const record = readLeagueConfirmations(window.localStorage, leagueKey);
+      const record = readLeagueConfirmations(deviceStorage(), leagueKey);
       const { intent, carried: took } = carryLeagueSetup(workspace.intent, record);
       openedSetup.current = { range: accountKey, setup: `${intent.goalieCoverage}:${intent.goalieWindow}:${intent.goalieSplit}` };
       if (took) setWorkspace(current => workspaceContextKey(current.context) === accountKey ? { ...current, intent: carryLeagueSetup(current.intent, record).intent } : current);
@@ -216,7 +217,7 @@ export function useLeagueSettings({ principalId, workspace, ready, setWorkspace,
     if (openedSetup.current.setup === setup) return;
     openedSetup.current = { range: accountKey, setup };
     const intent = workspace.intent;
-    writeLeagueConfirmations(window.localStorage, leagueKey, rememberLeagueSetup(readLeagueConfirmations(window.localStorage, leagueKey), intent));
+    writeLeagueConfirmations(deviceStorage(), leagueKey, rememberLeagueSetup(readLeagueConfirmations(deviceStorage(), leagueKey), intent));
     sync.save(leagueKey, base => rememberLeagueSetup(base, intent));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, leagueKey, accountKey, setup, setWorkspace, sync]);
@@ -231,8 +232,8 @@ export function useLeagueSettings({ principalId, workspace, ready, setWorkspace,
   /** "Ask again": forgets one answer in this browser's record and on the account. The caller clears it in the range. */
   const forget = (id: string) => {
     if (!leagueKey) return;
-    const record = forgetInLeagueRecord(readLeagueConfirmations(window.localStorage, leagueKey), id);
-    if (record) writeLeagueConfirmations(window.localStorage, leagueKey, record);
+    const record = forgetInLeagueRecord(readLeagueConfirmations(deviceStorage(), leagueKey), id);
+    if (record) writeLeagueConfirmations(deviceStorage(), leagueKey, record);
     sync.save(leagueKey, base => forgetInLeagueRecord(base, id));
     setCarried(current => current && { ...current, ids: current.ids.filter(carriedId => carriedId !== id) });
   };

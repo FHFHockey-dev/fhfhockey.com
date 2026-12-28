@@ -171,10 +171,18 @@ export function restorePreservedKeys(storage: Pick<Storage, "getItem" | "setItem
 export class WorkspaceWriterBusy extends Error {}
 export async function withWorkspaceWriter<T>(locks: LockManager | undefined, write: () => T): Promise<T> {
   if (!locks) return write();
-  return locks.request(WORKSPACE_WRITER_LOCK, { ifAvailable: true }, lock => {
-    if (!lock) throw new WorkspaceWriterBusy("Another RSO writer holds this workspace. Local changes have not been saved.");
+  let asked = false;
+  try {
+    return await locks.request(WORKSPACE_WRITER_LOCK, { ifAvailable: true }, lock => {
+      asked = true;
+      if (!lock) throw new WorkspaceWriterBusy("Another RSO writer holds this workspace. Local changes have not been saved.");
+      return write();
+    });
+  } catch (error) {
+    // A browser that refuses storage refuses the lock too, in every tab, so there is no other writer to wait for.
+    if (asked || (error as DOMException | null)?.name !== "SecurityError") throw error;
     return write();
-  });
+  }
 }
 
 export async function acquirePreservationWriter(locks: LockManager | undefined): Promise<{ release: () => void }> {

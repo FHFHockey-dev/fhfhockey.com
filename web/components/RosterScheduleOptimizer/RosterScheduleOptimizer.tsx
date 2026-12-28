@@ -11,6 +11,7 @@ import { cachedYahooPlayer } from "lib/rosterScheduleOptimizer/yahooEligibility"
 import { comparePlanSensitivity } from "lib/player-forecasts/planComparison";
 import { capacityPlanningSnapshot } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import { contributionLedger, startsLeft } from "lib/rosterScheduleOptimizer/contributionLedger";
+import { deviceStorage, tabStorage } from "lib/rosterScheduleOptimizer/deviceStorage";
 import { goalieNet, goalieStartsShort, goalieStartsText, netStarts, startChance, startCounts } from "lib/rosterScheduleOptimizer/startCounts";
 import { gameForecastPointsReader, hasKnownPointsComparison, injuredOutPointsReader, injuredOutWeek, latestEquivalentActionAt, playerRangeProjections } from "lib/rosterScheduleOptimizer/planning";
 import { expandActiveSlots } from "lib/rosterScheduleOptimizer/slots";
@@ -365,8 +366,9 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   /** Each provider's default team from Account settings (user_provider_preferences), preselected when that provider is chosen. */
   const [defaultTeams, setDefaultTeams] = useState<Record<string, string>>({});
   const [savedJournal] = useState(() => {
-    try { const raw = manualScenario || typeof window === "undefined" ? null : sessionStorage.getItem(WORKSPACE_PRESERVATION_JOURNAL);
-      return { raw, value: raw ? unpackPlanningSnapshots(JSON.parse(raw)) as { backup: WorkspacePreservation; expected: PreservedKey[]; exported: boolean; restored: boolean } : null };
+    let raw: string | null = null;
+    try { if (!manualScenario && typeof window !== "undefined") raw = tabStorage().getItem(WORKSPACE_PRESERVATION_JOURNAL); } catch { /* a browser that refuses storage holds no journal */ }
+    try { return { raw, value: raw ? unpackPlanningSnapshots(JSON.parse(raw)) as { backup: WorkspacePreservation; expected: PreservedKey[]; exported: boolean; restored: boolean } : null };
     } catch { return { raw: "unreadable", value: null }; }
   });
   const journalRaw = useRef(savedJournal.raw);
@@ -468,31 +470,36 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     const scope = user?.id ?? null;
     if (loadedScopeRef.current === scope) return;
     // Show only this principal's own workspace (or an empty one), never another principal's.
-    migrateLegacyWorkspace(window.localStorage);
+    migrateLegacyWorkspace(deviceStorage());
     // A plan this tab was still holding for a choice comes back first, with the choice open.
-    const waiting = parkedPlan(window.sessionStorage, null, scope);
+    const waiting = parkedPlan(tabStorage(), null, scope);
     // The copy under its own dates is written first, so it holds the later edit when only part of a save fit.
-    const last = readWorkspace(window.localStorage, undefined, scope), dated = last && readWorkspace(window.localStorage, last.context, scope);
+    const last = readWorkspace(deviceStorage(), undefined, scope), dated = last && readWorkspace(deviceStorage(), last.context, scope);
     const stored = waiting?.workspace ?? (last && dated && dated.intent.revision > last.intent.revision ? dated : last);
     // Signed out, only the manual slot exists: provider data never reaches an anonymous visitor.
     const saved = stored && !scope ? anonymousWorkspace(stored) : stored;
     const switched = loadedScopeRef.current !== undefined;
-    history.current = waiting ? waiting.history : saved ? saved === stored ? readWorkspaceHistory(window.localStorage, saved, scope) : [] : switched ? [] : history.current;
+    history.current = waiting ? waiting.history : saved ? saved === stored ? readWorkspaceHistory(deviceStorage(), saved, scope) : [] : switched ? [] : history.current;
     const shown = last && waiting && workspaceContextKey(last.context) === workspaceContextKey(waiting.workspace.context) ? dated && dated.intent.revision > last.intent.revision ? dated : last : waiting ? null : saved;
     if (shown) {
       // A plan still held from before a reload keeps asking about two copies only if there are two.
       const seen: SeenPlans = new Map();
-      seePlan(seen, window.localStorage, shown.context, scope); seeCopies(seen, window.localStorage, shown, scope);
+      seePlan(seen, deviceStorage(), shown.context, scope); seeCopies(seen, deviceStorage(), shown, scope);
       for (const [slot, entry] of seen) if (!waiting || entry.copies) seenPlans.current.set(slot, entry);
     }
     asOpened.current = waiting ? null : saved;
     if (saved) { dateRangeOrigin.current = "restored"; openOnCurrentWeek.current = !waiting; setWorkspace(saved); }
-    // Edits made while auth was resolving belong to this visitor; only an account change starts empty.
-    else if (switched) { dateRangeOrigin.current = "default"; setWorkspace(defaultWorkspace()); }
+    else {
+      // Edits made while auth was resolving belong to this visitor; only an account change starts empty.
+      const empty = switched ? defaultWorkspace() : workspaceRef.current;
+      if (switched) { dateRangeOrigin.current = "default"; setWorkspace(empty); }
+      // An empty plan RSO opened by itself holds nothing of the manager's, also where storage can't take it.
+      if (!history.current.length && nothingEntered(empty)) leftByRso.current.set(contextStorageKey(empty.context, scope), empty);
+    }
     if (switched) setViewingSaved(false);
     setOpening(Boolean(saved) && !waiting);
     rsoDebug("hydrate", { scope: scope ? "principal" : "anonymous", switched, restored: Boolean(saved) });
-    setSettled(settledSaves(window.localStorage, scope)); setAskedSlot(null);
+    setSettled(settledSaves(deviceStorage(), scope)); setAskedSlot(null);
     setLoadedScope(scope);
     setHydrated(true);
   }, [manualScenario, savedJournal, user?.id, authLoading]);
@@ -575,8 +582,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const heldByNewerPlan = useCallback(() => {
     const scope = loadedScopeRef.current;
     if (manualScenario || scope === undefined || preservationRef.current.phase !== "idle") return false;
-    const mine = workspaceRef.current, newer = newerStoredPlan(seenPlans.current, window.localStorage, mine, scope), slot = contextStorageKey(mine.context, scope);
-    if (newer) parkPlan(window.sessionStorage, mine, newer.unsaved ? history.current : null, scope);
+    const mine = workspaceRef.current, newer = newerStoredPlan(seenPlans.current, deviceStorage(), mine, scope), slot = contextStorageKey(mine.context, scope);
+    if (newer) parkPlan(tabStorage(), mine, newer.unsaved ? history.current : null, scope);
     // The notice would move the page under a finger or mouse button that is still down; the save is held either way.
     const differs = newer?.copies && planDifferences(mine, newer.plan);
     if (!pressing.current || !newer) setNewerPlan(current => !newer ? null : current?.slot === slot && current.unsaved === newer.unsaved && current.differs === differs ? current : { slot, unsaved: newer.unsaved, differs });
@@ -584,22 +591,22 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   }, [manualScenario]);
   const storePlan = useCallback((mine = workspaceRef.current) => {
     const scope = loadedScopeRef.current ?? null;
-    if (!keepLastOpened(window.localStorage, mine, scope)) return { stored: false, problem: "This browser is out of storage, so RSO couldn't save this plan without losing a version of the last one. Free up browser storage, then change something here to save it." };
-    const problem = writeWorkspace(window.localStorage, mine, history.current, scope), stored = planIsStored(window.localStorage, mine, scope);
+    if (!keepLastOpened(deviceStorage(), mine, scope)) return { stored: false, problem: "This browser is out of storage, so RSO couldn't save this plan without losing a version of the last one. Free up browser storage, then change something here to save it." };
+    const problem = writeWorkspace(deviceStorage(), mine, history.current, scope), stored = planIsStored(deviceStorage(), mine, scope);
     if (stored) {
       if (mine === workspaceRef.current && namesRange(mine.context)) setStayed(null); // the warning has done its work
-      seePlan(seenPlans.current, window.localStorage, mine.context, scope); parkPlan(window.sessionStorage, mine, null, scope); settlePutAside(window.localStorage, mine, problem === null ? history.current : [], scope);
+      seePlan(seenPlans.current, deviceStorage(), mine.context, scope); parkPlan(tabStorage(), mine, null, scope); settlePutAside(deviceStorage(), mine, problem === null ? history.current : [], scope);
       const loaded = loadedSave.current; loadedSave.current = null;
-      if (loaded && loaded.scope === scope && loaded.key === workspaceContextKey(mine.context)) setSettled(settledSaves(window.localStorage, scope, loaded.id));
+      if (loaded && loaded.scope === scope && loaded.key === workspaceContextKey(mine.context)) setSettled(settledSaves(deviceStorage(), scope, loaded.id));
     }
     return { stored, problem };
   }, []);
   // A finished week is never stored over, nor is a new record made of one by stepping back to it. A refresh may still show
   // its late stats on the page. The one exception is a score the manager corrected by hand (TJ #508).
   const keepsFinishedWeek = useCallback((plan: PlanningWorkspace) => !manualScenario && weekFinished(plan) && !weekCorrectedAt(plan)
-    && (dateRangeOrigin.current !== "restored" || readWorkspace(window.localStorage, plan.context, loadedScopeRef.current ?? null) !== null), [manualScenario]);
+    && (dateRangeOrigin.current !== "restored" || readWorkspace(deviceStorage(), plan.context, loadedScopeRef.current ?? null) !== null), [manualScenario]);
   useEffect(() => {
-    if (workspace === skipRestoredPersist.current) { skipRestoredPersist.current = null; seePlan(seenPlans.current, window.localStorage, workspace.context, loadedScope ?? null); return; }
+    if (workspace === skipRestoredPersist.current) { skipRestoredPersist.current = null; seePlan(seenPlans.current, deviceStorage(), workspace.context, loadedScope ?? null); return; }
     // The week the page is about to leave stays stored exactly as it was: its own copy can hold more than the last plan opened.
     if (hydrated && !opening && loadedScope !== undefined) void persistLocal(() => workspaceRef.current !== workspace || heldByNewerPlan() || workspace === asOpened.current || keepsFinishedWeek(workspace) ? null : storePlan().problem);
   }, [hydrated, opening, workspace, loadedScope, persistLocal, heldByNewerPlan, storePlan, keepsFinishedWeek]);
@@ -629,14 +636,14 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   }, [unsavedChoice]);
   /** Read again under the writer lock: the other tab may have saved once more since the notice appeared. */
   const settlePlanChoice = (choice: "mine" | "newer") => void persistLocal(() => {
-    const mine = workspaceRef.current, scope = loadedScopeRef.current ?? null, newer = newerStoredPlan(seenPlans.current, window.localStorage, mine, scope);
+    const mine = workspaceRef.current, scope = loadedScopeRef.current ?? null, newer = newerStoredPlan(seenPlans.current, deviceStorage(), mine, scope);
     if (!newer) { setNewerPlan(null); return storePlan().problem; }
     const slot = contextStorageKey(mine.context, scope), seen = seenPlans.current.get(slot), steps = history.current;
     const undoTo = (entries: PlanningWorkspace[], plan: PlanningWorkspace) => [...entries, plan].slice(-WORKSPACE_HISTORY_LIMIT);
     // A finished week keeps the inputs saved with it (TJ #497): the provider's latest roster and rules are only shown.
     const finished = weekFinished(mine), saved = seen?.copies?.shown ?? seen?.plan;
     const own = !finished || mine.context.provider === "manual" || !saved ? mine : saved.intent.revision === mine.intent.revision && samePlan(saved, mine) ? saved : withInputsOf(mine, saved);
-    seePlan(seenPlans.current, window.localStorage, mine.context, scope);
+    seePlan(seenPlans.current, deviceStorage(), mine.context, scope);
     const store = (plan: PlanningWorkspace) => {
       const result = storePlan(plan);
       if (!result.stored) { history.current = steps; if (seen) seenPlans.current.set(slot, seen); else seenPlans.current.delete(slot); }
@@ -649,7 +656,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       return problem;
     }
     const authority = connectedRef.current;
-    history.current = undoTo(readWorkspaceHistory(window.localStorage, newer.plan, scope), own);
+    history.current = undoTo(readWorkspaceHistory(deviceStorage(), newer.plan, scope), own);
     // Nothing stores a finished week later, so its pick is stored here.
     const { stored, problem } = finished && newer.copies ? store(newer.plan) : { stored: true, problem: null };
     if (!stored) return problem;
@@ -686,7 +693,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     const scope = loadedScopeRef.current ?? null, same = (other: PlanningWorkspace | null | undefined) => Boolean(other) && other!.intent.revision === plan.intent.revision && samePlan(other!, plan);
     // A stored week that is over can only be looked at, so what this tab last saw of it is enough, also when storage can't be read.
     if (same(leftByRso.current.get(slotOf(plan))) || weekFinished(plan) && same(seenPlans.current.get(slotOf(plan))?.plan)) return false;
-    try { return !planIsKept(window.localStorage, plan, scope); } catch { return true; }
+    try { return !planIsKept(deviceStorage(), plan, scope); } catch { return true; }
   };
   /** Every change RSO makes by itself goes through here. Beside an unsaved change of the manager's it proves nothing. */
   const byRso = (current: PlanningWorkspace, next: PlanningWorkspace) => { if (next !== current && !managerChanged(current)) leftByRso.current.set(slotOf(next), next); return next; };
@@ -713,9 +720,9 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     const scope = loadedScopeRef.current ?? null;
     if (manualScenario && changedContext) return current;
     if (changedContext) {
-      waiting = parkedPlan(window.sessionStorage, next.context, scope);
-      const stored = waiting?.workspace ?? readWorkspace(window.localStorage, next.context, scope);
-      if (!waiting) { seePlan(seenPlans.current, window.localStorage, next.context, scope); if (stored) seeCopies(seenPlans.current, window.localStorage, stored, scope); }
+      waiting = parkedPlan(tabStorage(), next.context, scope);
+      const stored = waiting?.workspace ?? readWorkspace(deviceStorage(), next.context, scope);
+      if (!waiting) { seePlan(seenPlans.current, deviceStorage(), next.context, scope); if (stored) seeCopies(seenPlans.current, deviceStorage(), stored, scope); }
       const saved = stored && !scope && stored.context.provider !== "manual" ? null : stored;
       if (saved) { next = saved; restoredContext = true; dateRangeOrigin.current = "restored"; }
       // Selected moves and protections belong to their league context, like its roster and locks.
@@ -734,7 +741,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       }
       // Changing the dates of a matchup that is over doesn't make its values belong to another week.
       if (changedContext) steppedBack.current[!restoredContext && weekFinished(next) && !matchupOver(current, planningDay(new Date().toISOString())) ? "add" : "delete"](workspaceContextKey(next.context));
-      history.current = changedContext ? waiting?.history ?? readWorkspaceHistory(window.localStorage, next, scope) : [...history.current.slice(-(WORKSPACE_HISTORY_LIMIT - 1)), current];
+      history.current = changedContext ? waiting?.history ?? readWorkspaceHistory(deviceStorage(), next, scope) : [...history.current.slice(-(WORKSPACE_HISTORY_LIMIT - 1)), current];
       if (!manualScenario) {
         // `leavesNothing`: the plan being left has just been proven stored, or holds nothing of the manager's.
         if (leavesNothing ? !restoredContext : changedContext && !restoredContext && !managerChanged(current)) leftByRso.current.set(slotOf(next), next);
@@ -748,7 +755,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     return next;
   }), [inputsLocked, manualScenario]);
   const editIntent = useCallback((change: (intent: PlanIntent) => PlanIntent) => edit((current) => ({ ...current, intent: { ...change(current.intent), revision: current.intent.revision + 1 } })), [edit]);
-  const continuedMatchup = useMemo(() => hydrated && !manualScenario && workspace.context.provider === "manual" && matchupBeforeContinuing(window.localStorage, workspace.context, loadedScope ?? null) !== null,
+  const continuedMatchup = useMemo(() => hydrated && !manualScenario && workspace.context.provider === "manual" && matchupBeforeContinuing(deviceStorage(), workspace.context, loadedScope ?? null) !== null,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the stored answer changes only with these
     [hydrated, manualScenario, workspaceContextKey(workspace.context), loadedScope, matchupTurn]);
   const undoesPick = pastWeek && !inputsLocked && loadedScope !== undefined && pickedCopy !== null && history.current.at(-1) === pickedCopy.over;
@@ -767,7 +774,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       const steps = history.current, scope = loadedScopeRef.current ?? null, { over, finished } = pickedCopy;
       if (steps.at(-1) !== over) return null;
       // A connected week that was still live at the pick may have been refreshed since: its last saved inputs stay.
-      const saved = finished || over.context.provider === "manual" ? null : readWorkspace(window.localStorage, over.context, scope), plan = saved ? withInputsOf(over, saved) : over;
+      const saved = finished || over.context.provider === "manual" ? null : readWorkspace(deviceStorage(), over.context, scope), plan = saved ? withInputsOf(over, saved) : over;
       history.current = steps.slice(0, -1);
       const { stored, problem } = storePlan({ ...plan, intent: { ...plan.intent, revision: workspaceRef.current.intent.revision + 1 } });
       if (stored) { setPickedCopy(null); stepBack(plan); } else history.current = steps;
@@ -778,10 +785,10 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     const previous = history.current.pop();
     if (!previous) {
       // The step before a continued matchup is this week as it was, with the question open again.
-      const before = continuedMatchup && matchupBeforeContinuing(window.localStorage, workspace.context, loadedScope ?? null);
+      const before = continuedMatchup && matchupBeforeContinuing(deviceStorage(), workspace.context, loadedScope ?? null);
       if (!before) return;
-      reopenMatchupTurn(window.localStorage, before.context, loadedScope ?? null); setMatchupTurn(value => value + 1);
-      history.current = readWorkspaceHistory(window.localStorage, before, loadedScope ?? null); dateRangeOrigin.current = "current"; seePlan(seenPlans.current, window.localStorage, before.context, loadedScope ?? null); setWorkspace(before);
+      reopenMatchupTurn(deviceStorage(), before.context, loadedScope ?? null); setMatchupTurn(value => value + 1);
+      history.current = readWorkspaceHistory(deviceStorage(), before, loadedScope ?? null); dateRangeOrigin.current = "current"; seePlan(seenPlans.current, deviceStorage(), before.context, loadedScope ?? null); setWorkspace(before);
       return;
     }
     stepBack(previous);
@@ -1168,7 +1175,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const [slateRead, setSlateRead] = useState<{ key: string; games: PlanningGame[]; at: number } | null>(null);
   const slateKey = JSON.stringify([accountKey, principalId, scheduleToday, sharedRefreshToken]);
   const slate = keepsLineups && slateRead?.key === slateKey ? slateRead : null;
-  const tonight = useMemo(() => !slate ? [] : startedLineup(readShownLineups(window.localStorage, lineupsKey), { day: scheduleToday, now: slate.at,
+  const tonight = useMemo(() => !slate ? [] : startedLineup(readShownLineups(deviceStorage(), lineupsKey), { day: scheduleToday, now: slate.at,
     roster: workspace.roster, players, games: slate.games, locks: workspace.lockedAssignments ?? [] }),
     [slate, lineupsKey, scheduleToday, workspace.roster, players, workspace.lockedAssignments]);
   const nextDay = new Date(Date.parse(`${scheduleToday}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
@@ -1288,14 +1295,14 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   useEffect(() => {
     if (!keepsLineups || !lineupOnScreen || !rawResult?.selected.legal || !planningSnapshot || !data || document.visibilityState === "hidden") return;
     const from = planningSnapshot.context.startDate;
-    recordShownLineup(window.localStorage, lineupsKey, { shownAt: new Date().toISOString(), now: Date.now(), roster: workspace.roster, players, games: data.games.filter(game => game.date >= from),
+    recordShownLineup(deviceStorage(), lineupsKey, { shownAt: new Date().toISOString(), now: Date.now(), roster: workspace.roster, players, games: data.games.filter(game => game.date >= from),
       assignments: rawResult.selected.assignments, noMoveAssignments: rawResult.baseline.assignments });
     // Each new plan is a new lineup on screen; a redraw of the same one is not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rawResult, lineupOnScreen, keepsLineups, lineupsKey, Boolean(data)]);
   const rosterMembers = workspace.roster.map(entry => entry.playerId).join("|");
   useEffect(() => {
-    if (keepsLineups) clearShownLineups(window.localStorage, lineupsKey, workspace.roster);
+    if (keepsLineups) clearShownLineups(deviceStorage(), lineupsKey, workspace.roster);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keepsLineups, lineupsKey, rosterMembers]);
   const activeProposal = useMemo(() => {
@@ -1433,7 +1440,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const stayOn = (plan: PlanningWorkspace, retry = CURRENT_WEEK_AGAIN, context = plan.context) => { setClearedWeek(null); setStayed({ key: `${loadedScopeRef.current ?? ""}:${workspaceContextKey(plan.context)}`,
     text: `Your ${datesText(context)} plan couldn't be saved on this device, so RSO stayed on that week and cleared nothing. Unsaved edits are only in this tab, so keep it open. Free up browser storage, then ${retry}.` }); };
   /** An empty plan goes along whole to dates that hold none, its rules included, so nothing stays behind. */
-  const allComesAlong = (plan: PlanningWorkspace, to: PlanningWorkspace) => nothingEntered(plan) && readWorkspace(window.localStorage, to.context, loadedScopeRef.current ?? null) === null;
+  const allComesAlong = (plan: PlanningWorkspace, to: PlanningWorkspace) => nothingEntered(plan) && readWorkspace(deviceStorage(), to.context, loadedScopeRef.current ?? null) === null;
   /** `reopens`: this week is already stored and opens as it was left, so nothing is cleared and nothing is said. */
   const turnWeek = (reopens = false) => {
     const currentRange = rangeNow(); // a page left open may still show an earlier day
@@ -1443,7 +1450,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       // Nothing changes until the whole plan has been read back from its own dates. Without that, RSO stays on that week.
       let kept = false;
       try {
-        const storage = window.localStorage, offer = newerStoredPlan(seenPlans.current, storage, before, scope);
+        const storage = deviceStorage(), offer = newerStoredPlan(seenPlans.current, storage, before, scope);
         if (!(offer && mayLeaveCopies(offer, before)) && heldByNewerPlan()) return;
         kept = !managerChanged(before) && leftByRso.current.has(slotOf(before)) || steppedBack.current.has(workspaceContextKey(before.context)) && !holdsMatchup(before) && allComesAlong(before, after)
           || (!offer || storedApart(storage, before, scope)) && keepMatchupBeforeTurn(storage, before, after, scope, history.current, offer !== null);
@@ -1467,12 +1474,12 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
       const page = workspaceRef.current, typedOver = namesRange(page.context) ? null : cameFrom.current.get(slotOf(page)), mine = typedOver ? { ...page, context: { ...page.context, ...typedOver } } : page;
       let kept = false, along = false;
       try {
-        const storage = window.localStorage, offer = newerStoredPlan(seenPlans.current, storage, mine, scope), stored = typedOver ? readWorkspace(storage, mine.context, scope) : null;
+        const storage = deviceStorage(), offer = newerStoredPlan(seenPlans.current, storage, mine, scope), stored = typedOver ? readWorkspace(storage, mine.context, scope) : null;
         const steps = !typedOver ? history.current : stored ? [...readWorkspaceHistory(storage, stored, scope), stored] : [];
         if (allComesAlong(page, after)) kept = along = true;
         // A plan that waits for a choice is kept in this tab, as is one typed over a week whose record is closed; one another tab
         // replaced holds nothing of its own.
-        else if (offer?.unsaved || typedOver && weekFinished(mine)) { if (typedOver) parkPlan(window.sessionStorage, mine, steps, scope); else heldByNewerPlan(); const held = parkedPlan(window.sessionStorage, mine.context, scope)?.workspace; kept = held !== undefined && samePlan(held, mine); }
+        else if (offer?.unsaved || typedOver && weekFinished(mine)) { if (typedOver) parkPlan(tabStorage(), mine, steps, scope); else heldByNewerPlan(); const held = parkedPlan(tabStorage(), mine.context, scope)?.workspace; kept = held !== undefined && samePlan(held, mine); }
         else if (offer) kept = offer.copies !== true || storedApart(storage, mine, scope);
         else kept = keepMatchupBeforeTurn(storage, mine, after, scope, steps);
       } catch { /* blocked storage */ }
@@ -1506,28 +1513,28 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     if (movesNow) turnToCurrentWeek(() => setMovesOnAccess(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when access unlocks the plan; the turn reads the current workspace itself
   }, [movesOnAccess, movesNow, openedKey, planHeld, viewingSaved]);
-  const lastMatchup = useMemo(() => hydrated && !manualScenario && !readOnlySaved && !planHeld ? matchupToContinue(window.localStorage, workspace, currentRange, loadedScope ?? null) : null,
+  const lastMatchup = useMemo(() => hydrated && !manualScenario && !readOnlySaved && !planHeld ? matchupToContinue(deviceStorage(), workspace, currentRange, loadedScope ?? null) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- it reads the stored week, bound to this account, league and week
     [hydrated, manualScenario, readOnlySaved, planHeld, accountKey, loadedScope, matchupTurn, currentRange.startDate, currentRange.endDate]);
   const bringBackMatchup = (choices: Partial<Record<MatchupPart, MatchupChoice>>) => underWriterLock(() => {
     const current = workspaceRef.current, scope = loadedScopeRef.current ?? null, whole = lastMatchup && continueMatchup(current, lastMatchup, choices);
     if (!whole || preservationRef.current.phase !== "idle" || heldByNewerPlan()) return;
     // Another tab changed last week, or answered, since the list was shown: show what is there now and bring nothing back yet.
-    const last = matchupToContinue(window.localStorage, current, currentRange, scope);
+    const last = matchupToContinue(deviceStorage(), current, currentRange, scope);
     if (!last || !samePlan(last, lastMatchup)) { setMatchupTurn(value => value + 1); return; }
     // Undo reads this week back from storage, so it must be there first.
-    const failed = writeWorkspace(window.localStorage, current, history.current, scope);
-    if (failed !== null || !markMatchupContinued(window.localStorage, lastMatchup.context, scope)) { setClearedWeek("RSO couldn't store this week on this device, so nothing was brought back. Free up browser storage, then try again."); return; }
-    history.current = []; dateRangeOrigin.current = "current"; setClearedWeek(null); setMatchupTurn(value => value + 1); seePlan(seenPlans.current, window.localStorage, whole.context, scope); setWorkspace(whole);
+    const failed = writeWorkspace(deviceStorage(), current, history.current, scope);
+    if (failed !== null || !markMatchupContinued(deviceStorage(), lastMatchup.context, scope)) { setClearedWeek("RSO couldn't store this week on this device, so nothing was brought back. Free up browser storage, then try again."); return; }
+    history.current = []; dateRangeOrigin.current = "current"; setClearedWeek(null); setMatchupTurn(value => value + 1); seePlan(seenPlans.current, deviceStorage(), whole.context, scope); setWorkspace(whole);
   });
   // TJ #439: newer changes to this matchup stored under other dates are offered, never opened or merged by themselves.
-  const [copyRead, setCopyRead] = useState(0), [settledCopy, setSettledCopy] = useState(() => typeof window === "undefined" ? "" : keptPlan(window.localStorage)), [opened, setOpened] = useState<{ from: PlanningWorkspace["context"]; copy: string; scope: string | null } | null>(null);
+  const [copyRead, setCopyRead] = useState(0), [settledCopy, setSettledCopy] = useState(() => typeof window === "undefined" ? "" : keptPlan(deviceStorage())), [opened, setOpened] = useState<{ from: PlanningWorkspace["context"]; copy: string; scope: string | null } | null>(null);
   useEffect(() => {
     const changed = (event: StorageEvent) => { if (event.key?.includes(":context:") && !event.key.endsWith(":undo")) setCopyRead(value => value + 1); };
     window.addEventListener("storage", changed);
     return () => window.removeEventListener("storage", changed);
   }, []);
-  const storedCopy = useMemo(() => hydrated && !manualScenario && !planHeld && !viewingSaved ? newerCopy(window.localStorage, workspace, currentRange, loadedScope ?? null, currentRange.today) : null,
+  const storedCopy = useMemo(() => hydrated && !manualScenario && !planHeld && !viewingSaved ? newerCopy(deviceStorage(), workspace, currentRange, loadedScope ?? null, currentRange.today) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- read when a plan opens or another tab writes, not on every edit
     [hydrated, manualScenario, planHeld, viewingSaved, accountKey, loadedScope, copyRead, currentRange.startDate, currentRange.endDate, currentRange.today]);
   const copyId = storedCopy && `${workspaceContextKey(storedCopy.context)}:${storedCopy.context.asOf}`;
@@ -1535,27 +1542,27 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const swapCopy = (to: PlanningWorkspace["context"], next: typeof opened) => underWriterLock(() => {
     if (preservationRef.current.phase !== "idle" || heldByNewerPlan()) return;
     // The plan on screen must be in storage before it leaves the screen: saving is queued, and storage can be full.
-    const kept = keepPlan(window.localStorage, workspaceRef.current, history.current, loadedScopeRef.current ?? null), copy = kept && readWorkspace(window.localStorage, to, loadedScopeRef.current ?? null);
+    const kept = keepPlan(deviceStorage(), workspaceRef.current, history.current, loadedScopeRef.current ?? null), copy = kept && readWorkspace(deviceStorage(), to, loadedScopeRef.current ?? null);
     if (!copy) { setClearedWeek(kept ? "RSO couldn't read the other plan on this device, so this one stayed open." : "RSO couldn't store the plan you have open on this device, so it stayed open. Free up browser storage, then try again."); return; }
     // Going back settles the copy being left, so it isn't offered again.
     if (!next) setSettledCopy(`${accountKey}:${workspaceRef.current.context.asOf}`);
-    history.current = readWorkspaceHistory(window.localStorage, copy, loadedScopeRef.current ?? null); dateRangeOrigin.current = "restored";
-    seePlan(seenPlans.current, window.localStorage, copy.context, loadedScopeRef.current ?? null); seeCopies(seenPlans.current, window.localStorage, copy, loadedScopeRef.current ?? null);
+    history.current = readWorkspaceHistory(deviceStorage(), copy, loadedScopeRef.current ?? null); dateRangeOrigin.current = "restored";
+    seePlan(seenPlans.current, deviceStorage(), copy.context, loadedScopeRef.current ?? null); seeCopies(seenPlans.current, deviceStorage(), copy, loadedScopeRef.current ?? null);
     setClearedWeek(null); setOpened(next); setWorkspace(copy);
   });
   // Another device's plan arrives with the account read; it is offered once, and never opened by itself.
   const deviceOffer = workspaceReady && !manualScenario && !planHeld && !viewingSaved ? offeredAccountSave(accountOwner === loadedScope ? [account, otherSave] : [], workspace, openedPlan.current?.key === `${loadedScope}:${accountKey}` ? openedPlan.current.plan : workspace, currentRange, settled, askedSlot, currentRange.today) : null;
   // The pressed button is gone, so the keyboard lands on Undo, which takes the choice back.
   const afterChoice = () => document.querySelector<HTMLButtonElement>('[aria-label="Workspace actions"] button')?.focus();
-  const settleSave = (save: AccountSave) => setSettled(settledSaves(window.localStorage, loadedScopeRef.current ?? null, accountSaveId(save)));
+  const settleSave = (save: AccountSave) => setSettled(settledSaves(deviceStorage(), loadedScopeRef.current ?? null, accountSaveId(save)));
   const loadAccountSave = (save: AccountSave) => underWriterLock(() => {
     if (preservationRef.current.phase !== "idle" || heldByNewerPlan()) return;
     const mine = workspaceRef.current, scope = loadedScopeRef.current ?? null, sameDates = workspaceContextKey(mine.context) === workspaceContextKey(save.workspace.context);
     if (!sameDates && !storePlan().stored) { setClearedWeek("RSO couldn't store the plan you have open on this device, so it stayed open. Free up browser storage, then try again."); return; }
     // What this device held for those dates is one Undo away.
-    const replaced = sameDates ? mine : readWorkspace(window.localStorage, save.workspace.context, scope);
+    const replaced = sameDates ? mine : readWorkspace(deviceStorage(), save.workspace.context, scope);
     history.current = [...sameDates ? history.current : [], ...replaced && !samePlan(replaced, save.workspace) ? [replaced] : []].slice(-WORKSPACE_HISTORY_LIMIT);
-    seePlan(seenPlans.current, window.localStorage, save.workspace.context, scope); dateRangeOrigin.current = "restored"; setClearedWeek(null);
+    seePlan(seenPlans.current, deviceStorage(), save.workspace.context, scope); dateRangeOrigin.current = "restored"; setClearedWeek(null);
     if (sameDates) setAccountSave(null);
     loadedSave.current = { id: accountSaveId(save), key: workspaceContextKey(save.workspace.context), scope };
     if (!sameDates) setOpened({ from: mine.context, copy: workspaceContextKey(save.workspace.context), scope });
@@ -1575,7 +1582,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const listedWeekOver = (week: typeof matchupWeeks[number]) => {
     const { today } = rangeNow(), { context } = workspaceRef.current; if (week.endDate >= today) return false;
     let stored: PlanningWorkspace | null = null;
-    try { stored = readWorkspace(window.localStorage, { ...context, startDate: week.startDate, endDate: week.endDate }, loadedScopeRef.current ?? null); } catch { /* blocked storage knows of none */ }
+    try { stored = readWorkspace(deviceStorage(), { ...context, startDate: week.startDate, endDate: week.endDate }, loadedScopeRef.current ?? null); } catch { /* blocked storage knows of none */ }
     return ![context, savedMatchup(workspaceRef.current), stored && savedMatchup(stored)].some(span => span && span.startDate <= week.startDate && week.endDate <= span.endDate && span.startDate <= today && today <= span.endDate);
   };
   useEffect(() => {
@@ -1608,7 +1615,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     const { today } = currentRange, matchup = savedMatchup(workspace), over = matchupOver(workspace, today);
     // A page left open past the turn still holds the week that just ended; a week already saved here opens as it was left.
     // A matchup known to be over leaves by the same way, so all of it is stored first.
-    const kept = readWorkspace(window.localStorage, { ...workspace.context, startDate: currentRange.startDate, endDate: currentRange.endDate }, loadedScope ?? null) !== null;
+    const kept = readWorkspace(deviceStorage(), { ...workspace.context, startDate: currentRange.startDate, endDate: currentRange.endDate }, loadedScope ?? null) !== null;
     const ended = over || workspace.context.endDate < currentRange.startDate && !kept;
     // A matchup known to run today stays whole.
     const running = matchup !== null && matchup.startDate <= today && today <= matchup.endDate;
@@ -1653,7 +1660,8 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
   const focusDate = (date: string) => {
     if (!dates.includes(date) || skippedDay(date) || !["idle", "testing"].includes(preservationRef.current.phase)) return;
     setSelectedDate({ context: displayContextKey, date });
-    void persistLocal(() => { localStorage.setItem(displayDateStorageKey, date); });
+    // A day that can't be remembered is no news to the manager; only a preservation session has to know.
+    void persistLocal(() => { try { deviceStorage().setItem(displayDateStorageKey, date); } catch (error) { if (preservationRef.current.phase !== "idle") throw error; } });
   };
   const preservationRequest = async (mode: string, backup?: WorkspacePreservation, extra: Record<string, string> = {}, body?: unknown) => {
     const userId = providerRef.current.userId;
@@ -2025,7 +2033,7 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
         await preservationRequest("ack", backup, { version: String(body.data.version) });
       }
       const savedMessage = JSON.stringify(workspaceRef.current) === JSON.stringify(workspace) ? "Saved to account." : "Submitted inputs saved to account. Newer local changes still need saving.";
-      if (body.data?.workspace) setSettled(settledSaves(window.localStorage, userId, accountSaveId(alignAccountResets(body.data as AccountRecord))));
+      if (body.data?.workspace) setSettled(settledSaves(deviceStorage(), userId, accountSaveId(alignAccountResets(body.data as AccountRecord))));
       setAccountOwner(userId); setAccount(body.data as AccountRecord); setAccountSave({ ...request, state: "success",
         text: serialized.reloadsSharedForecasts ? `${savedMessage} ${SHARED_FORECAST_SAVE_NOTE}` : savedMessage });
     } catch (error) { if (sameContext()) { setAccountSave({ ...request, state: "error", ownSteps: error instanceof SignInChanged, text: message(error) }); if (backup) preservationFailure(error); } }
@@ -2259,13 +2267,13 @@ export default function RosterScheduleOptimizer({ manualScenario }: { manualScen
     {/* Upper band (TJ 2026-12-19): Planner Setup tabs beside the Top 5 team schedules, about half each. Inactive tab
         panels stay mounted and hidden, so ids, deep links, uncontrolled inputs and the Filters portal survive a tab switch. */}
     {lastMatchup && <MatchupContinues last={lastMatchup} current={workspace} onContinue={bringBackMatchup}
-      onDismiss={() => { dismissMatchupTurn(window.localStorage, workspace.context, loadedScope ?? null); setMatchupTurn(value => value + 1); }} />}
+      onDismiss={() => { dismissMatchupTurn(deviceStorage(), workspace.context, loadedScope ?? null); setMatchupTurn(value => value + 1); }} />}
     {planChoice ? <NewerPlan from={planChoice.differs ? "copies" : "tab"} differs={planChoice.differs} unsaved={planChoice.unsaved} onSettled={afterChoice} onKeep={() => settlePlanChoice("mine")} onLoad={() => settlePlanChoice("newer")} />
       : deviceOffer && <NewerPlan from="account" newer={deviceOffer.newer} dates={accountSlot(deviceOffer.save.workspace.context) === accountSlot(workspace.context) ? undefined : deviceOffer.save.workspace.context} onSettled={afterChoice} onKeep={() => { settleSave(deviceOffer.save); setAccountSave(current => current?.state === "error" && accountSlot(deviceOffer.save.workspace.context) === accountSlot(workspace.context) ? { ...current, state: "success", text: "Kept yours. Save to account to finish." } : current); }} onLoad={() => loadAccountSave(deviceOffer.save)} />}
     <NewerCopy current={workspace.context} from={planChoice || deviceOffer ? null : wayBack} copy={storedCopy && !planChoice && !deviceOffer && copyId !== settledCopy ? storedCopy.context : null}
       onOpen={() => { if (storedCopy) swapCopy(storedCopy.context, { from: workspace.context, copy: workspaceContextKey(storedCopy.context), scope: loadedScope ?? null }); }}
       onBack={() => { if (wayBack) swapCopy(wayBack, null); }}
-      onDismiss={() => { if (!wayBack && copyId) { keptPlan(window.localStorage, copyId); setSettledCopy(copyId); } setOpened(null); }} />
+      onDismiss={() => { if (!wayBack && copyId) { keptPlan(deviceStorage(), copyId); setSettledCopy(copyId); } setOpened(null); }} />
     <div className={styles.upperBand} data-long={remainingDates.length > 7 || undefined}>
       <section className={styles.plannerSetup} aria-labelledby="rso-planner-setup-title" data-open={setupExpanded} hidden={desktop && !setupExpanded}>
         <h2 id="rso-planner-setup-title" className={styles.bandLabel}><button type="button" className={styles.bandToggle} aria-expanded={setupExpanded} aria-controls="rso-setup-body" onClick={() => pressBand("rso-setup-body", !setupExpanded)}>
