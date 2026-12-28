@@ -1247,7 +1247,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
               <div>
                 <h2 className={styles.panelTitle}>Movement Workspace</h2>
                 <p className={styles.summaryBandCopy}>
-                  Which teams, skaters and goalies are rising or falling, and by how much.
+                  Team risers and fallers, and the top skaters and goalies by recent form.
                 </p>
               </div>
             </div>
@@ -1434,7 +1434,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
                         Skater Movement: {activeSkaterLabel}
                       </div>
                       <p className={styles.chartCopy}>
-                        Rising and falling skaters by recent form.
+                        Top skaters by recent form. Arrows show the change in rank since the player&apos;s previous game.
                       </p>
                     </div>
                     <div className={styles.chartMetaStack}>
@@ -1569,7 +1569,7 @@ const TrendsDashboardPage: NextPage<TrendsPageProps> = ({ initialDate }) => {
                         Goalie Movement: {activeGoalieLabel}
                       </div>
                       <p className={styles.chartCopy}>
-                        Rising and falling goalies by recent form.
+                        Top goalies by recent form. Arrows show the change in rank since the player&apos;s previous game.
                       </p>
                     </div>
                     <div className={styles.chartMetaStack}>

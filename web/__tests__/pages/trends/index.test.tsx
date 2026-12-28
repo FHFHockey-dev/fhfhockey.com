@@ -270,6 +270,16 @@ describe("Trends dashboard", () => {
     expect(within(row("Chance Creator", list)).queryByText(/ of 5 /)).toBeNull();
   });
 
+  it("says that the player lists hold the top of the league, not risers and fallers", () => {
+    render(<TrendsDashboardPage initialDate="2026-04-08" />);
+    expect(screen.getByText("Team risers and fallers, and the top skaters and goalies by recent form.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Skaters" }));
+    expect(screen.getByText("Top skaters by recent form. Arrows show the change in rank since the player's previous game.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Goalies" }));
+    expect(screen.getByText("Top goalies by recent form. Arrows show the change in rank since the player's previous game.")).toBeTruthy();
+    expect(screen.queryByText(/rising (and|or) falling/i)).toBeNull();
+  });
+
   it("defers the goalie workload chart until its section approaches the viewport", () => {
     let notifyIntersection: IntersectionObserverCallback = () => undefined;
     class IntersectionObserverMock {
