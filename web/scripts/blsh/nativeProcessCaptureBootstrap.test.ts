@@ -11,7 +11,7 @@ vi.mock("./nativeProcessCaptureAdapter", () => ({ createNativeProcessCaptureAdap
 vi.mock("./nativeProcessCaptureRunner", () => ({ runNativeProcessCapture: calls.runner }));
 vi.mock("node:fs", async original => {
   const real = await original<typeof import("node:fs")>();
-  return { ...real, readFileSync: vi.fn(real.readFileSync), lstatSync: vi.fn(real.lstatSync) };
+  return { ...real, readFileSync: vi.fn(real.readFileSync), lstatSync: vi.fn(real.lstatSync), realpathSync: vi.fn(real.realpathSync) };
 });
 // An accidental real transport is never part of this suite.
 vi.mock("node:http", () => { throw new Error("real HTTP forbidden"); });
@@ -24,6 +24,13 @@ const OUTPUT = "/Users/tim/Library/Application Support/fhfh-blsh-native-20261117
 const ORIGIN = "https://fyhftlxokyjtpndbkfse.supabase.co";
 const SLOT = "2026-11-17T14:05:00.000Z";
 const originalArgs = process.execArgv;
+// The script runs only in WEB. Model that launch folder from whichever checkout holds this test: paths under WEB
+// open this checkout's files, and this checkout's real paths read back as WEB. Every pin is still hashed from real bytes.
+const CHECKOUT = resolve(__dirname, "../..");
+const under = (path: unknown, root: string): path is string => typeof path === "string" && (path === root || path.startsWith(`${root}/`));
+const onDisk = <T>(path: T) => under(path, WEB) ? CHECKOUT + path.slice(WEB.length) : path;
+const asLaunched = (path: string) => under(path, CHECKOUT) ? WEB + path.slice(CHECKOUT.length) : path;
+let placed: Pick<typeof fs, "readFileSync" | "lstatSync" | "realpathSync">;
 let directory: string;
 let bootstrap: typeof import("./nativeProcessCaptureBootstrap").nativeProcessCaptureBootstrap;
 let runtimeResolve: (target: string) => string;
@@ -51,14 +58,22 @@ beforeEach(async () => {
   // Vitest does not install ts-node's .ts extension hook. Preserve Node's .js
   // preference, then model the explicit .ts fallback used by the approved CLI.
   runtimeResolve = target => {
-    try { return nodeResolve(target); } catch (error) {
-      if (target.startsWith(`${WEB}/`) && real.existsSync(`${target}.ts`)) return nodeResolve(`${target}.ts`);
+    const file = onDisk(target);
+    try { return asLaunched(nodeResolve(file)); } catch (error) {
+      if (target.startsWith(`${WEB}/`) && real.existsSync(`${file}.ts`)) return asLaunched(nodeResolve(`${file}.ts`));
       throw error;
     }
   };
+  placed = {
+    readFileSync: ((path: fs.PathOrFileDescriptor, ...args: unknown[]) => Reflect.apply(real.readFileSync, real, [onDisk(path), ...args])) as typeof fs.readFileSync,
+    lstatSync: ((path: fs.PathLike, ...args: unknown[]) => Reflect.apply(real.lstatSync, real, [onDisk(path), ...args])) as typeof fs.lstatSync,
+    realpathSync: ((path: fs.PathLike) => asLaunched(real.realpathSync(onDisk(path)).toString())) as typeof fs.realpathSync,
+  };
+  vi.spyOn(process, "cwd").mockReturnValue(WEB);
   calls.resolve.mockImplementation(runtimeResolve);
-  vi.mocked(fs.readFileSync).mockImplementation(real.readFileSync);
-  vi.mocked(fs.lstatSync).mockImplementation(real.lstatSync);
+  vi.mocked(fs.readFileSync).mockImplementation(placed.readFileSync);
+  vi.mocked(fs.lstatSync).mockImplementation(placed.lstatSync);
+  vi.mocked(fs.realpathSync).mockImplementation(placed.realpathSync);
   vi.useFakeTimers(); vi.setSystemTime(SLOT);
   process.execArgv = ["--require", "./node_modules/ts-node/register/transpile-only"];
   vi.stubEnv("NODE_PATH", "."); vi.stubEnv("DISABLE_V8_COMPILE_CACHE", "1");
@@ -75,7 +90,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   dispatcherRegistry[DISPATCHER_KEY] = workerDispatcher;
-  process.execArgv = originalArgs; vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals();
+  vi.mocked(process.cwd).mockRestore(); process.execArgv = originalArgs; vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals();
   fs.rmSync(directory, { recursive: true, force: true });
 });
 
@@ -134,14 +149,26 @@ describe("one-shot native capture bootstrap, entirely offline", () => {
     expect(calls.factory).not.toHaveBeenCalled(); expect(calls.runner).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["it is started in", () => { vi.mocked(process.cwd).mockReturnValue("/Users/tim/other-copy/web"); }],
+    ["its own file is in", () => { vi.mocked(fs.realpathSync).mockImplementation(((path: fs.PathLike) => { const real = placed.realpathSync(path) as string;
+      return real.endsWith("Bootstrap.ts") ? real.replace(WEB, "/Users/tim/other-copy/web") : real; }) as typeof fs.realpathSync); }],
+    ["the expected address links to", () => { vi.mocked(fs.realpathSync).mockImplementation(((path: fs.PathLike) =>
+      path === WEB ? "/Users/tim/other-copy/web" : placed.realpathSync(path)) as typeof fs.realpathSync); }],
+  ])("still refuses any other folder: the one %s", async (_which, elsewhere) => {
+    elsewhere();
+    await expect(bootstrap(["--check"])).rejects.toThrow("bootstrap_wrong_checkout");
+    await expect(bootstrap(["--run", writeReceipt()])).rejects.toThrow("bootstrap_wrong_checkout");
+    expect(calls.factory).not.toHaveBeenCalled(); expect(calls.runner).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("rejects runtime overrides during check without importing the adapter", async () => {
     vi.stubEnv("NODE_TLS_REJECT_UNAUTHORIZED", "0"); await expect(bootstrap(["--check"])).rejects.toThrow("bootstrap_runtime_override"); expect(calls.factory).not.toHaveBeenCalled();
   });
 
   it("rejects source drift instead of refreshing expected pins", async () => {
-    const real = await vi.importActual<typeof import("node:fs")>("node:fs");
     vi.mocked(fs.readFileSync).mockImplementation(((path: fs.PathOrFileDescriptor, ...args: unknown[]) =>
-      path === join(WEB, "lib/nst/client.ts") ? Buffer.from("changed source") : Reflect.apply(real.readFileSync, real, [path, ...args])) as typeof fs.readFileSync);
+      path === join(WEB, "lib/nst/client.ts") ? Buffer.from("changed source") : Reflect.apply(placed.readFileSync, placed, [path, ...args])) as typeof fs.readFileSync);
     await expect(bootstrap(["--run", writeReceipt()])).rejects.toThrow("bootstrap_source_pin_mismatch"); expect(calls.factory).not.toHaveBeenCalled();
   });
 
@@ -152,9 +179,8 @@ describe("one-shot native capture bootstrap, entirely offline", () => {
   });
 
   it("rejects an existing output before adapter construction", async () => {
-    const real = await vi.importActual<typeof import("node:fs")>("node:fs");
     vi.mocked(fs.lstatSync).mockImplementation(((path: fs.PathLike, ...args: unknown[]) =>
-      path === OUTPUT ? real.lstatSync(directory) : Reflect.apply(real.lstatSync, real, [path, ...args])) as typeof fs.lstatSync);
+      path === OUTPUT ? placed.lstatSync(directory) : Reflect.apply(placed.lstatSync, placed, [path, ...args])) as typeof fs.lstatSync);
     await expect(bootstrap(["--run", writeReceipt()])).rejects.toThrow("bootstrap_output_exists"); expect(calls.factory).not.toHaveBeenCalled();
   });
 
