@@ -439,6 +439,23 @@ describe("/underlying-stats landing page", () => {
     });
   });
 
+  it("describes the Power Score as what it is, in the panel and in both tables", () => {
+    render(
+      <TeamPowerRankingsPage
+        availableDates={["2026-04-05"]}
+        routeStatus={routeStatus}
+        initialSnapshot={buildSnapshot([buildRating("TOR", { offRating: 110, paceRating: 130, ppTier: 1, pkTier: 1 })])}
+      />
+    );
+    const words = "Power Score is the average of the offense and defense ratings.";
+    const header = () => within(screen.getByRole("table", { name: "Detailed team table" })).getByRole("columnheader", { name: /Power Score/ });
+    expect(screen.getByLabelText(words)).toBeTruthy();
+    expect(within(header()).getByText("Power Score").getAttribute("title")).toBe(words);
+    fireEvent.click(screen.getByRole("tab", { name: "Simple" }));
+    expect(within(header()).getByText("Power Score").getAttribute("title")).toBe(words);
+    expect(document.body.innerHTML).not.toMatch(/bonus|special-teams adjustment/i);
+  });
+
   it("opens and closes real metric explanations independently through their focusable summaries", () => {
     render(
       <TeamPowerRankingsPage
@@ -466,9 +483,9 @@ describe("/underlying-stats landing page", () => {
     expect(power.open).toBe(true);
     expect(offense.open).toBe(false);
     expect(within(power).getByText(
-      "Power Score averages offense, defense, and pace, then adds a small PP/PK tier bonus."
+      "Power Score is the average of the offense and defense ratings."
     )).toBeTruthy();
-    expect(within(power).getByText("Offense: 110.0")).toBeTruthy();
+    expect(within(power).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Offense: 110.0", "Defense: 100.0"]);
 
     offenseSummary.focus();
     expect(document.activeElement).toBe(offenseSummary);

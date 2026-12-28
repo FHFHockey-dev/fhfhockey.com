@@ -309,7 +309,7 @@ export default function UnderlyingStatsDashboard({
       <UnderlyingStatsDashboardCard
         className={styles.powerLeadersPanel}
         title="Power leaders"
-        info="Power Score blends offense, defense, pace, and a small special-teams adjustment."
+        info="Power Score is the average of the offense and defense ratings."
         description="The top three teams by our Power Score."
         actions={
           <button

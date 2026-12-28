@@ -857,21 +857,10 @@ export const TeamPowerRankingsPage: NextPage<PageProps> = ({
         summary={formatPower(powerScore)}
         summaryClassName={styles.powerPopoverSummary}
       >
-        <p>
-          Power Score averages offense, defense, and pace, then adds a small
-          PP/PK tier bonus.
-        </p>
+        <p>Power Score is the average of the offense and defense ratings.</p>
         <ul className={styles.popoverList}>
           <li>Offense: {formatRating(team.offRating)}</li>
           <li>Defense: {formatRating(team.defRating)}</li>
-          <li>Pace: {formatRating(team.paceRating)}</li>
-          <li>
-            Special teams bonus:{" "}
-            {formatSignedNumber(
-              computeTeamPowerScore(team) -
-                (team.offRating + team.defRating + team.paceRating) / 3
-            )}
-          </li>
         </ul>
       </MetricPopover>
     );
@@ -1190,7 +1179,7 @@ export const TeamPowerRankingsPage: NextPage<PageProps> = ({
                         label: (
                           <abbr
                             className={styles.metricHeader}
-                            title="Power Score blends offense, defense, and pace, then adds a small PP/PK tier bonus."
+                            title="Power Score is the average of the offense and defense ratings."
                           >
                             Power Score
                           </abbr>
@@ -1229,7 +1218,7 @@ export const TeamPowerRankingsPage: NextPage<PageProps> = ({
                         label: (
                           <abbr
                             className={styles.metricHeader}
-                            title="Power Score blends offense, defense, and pace, then adds a small PP/PK tier bonus."
+                            title="Power Score is the average of the offense and defense ratings."
                           >
                             Power Score
                           </abbr>
