@@ -62,6 +62,34 @@ describe("Today's moves", () => {
     expect([next!.day, next!.matchup[0].effectiveAt]).toEqual([WEEK[1], `${WEEK[1]}T07:00:00.000Z`]);
     expect(Date.parse(next!.matchup[0].steps[0].at)).toBeLessThan(Date.parse(`${WEEK[1]}T07:00:00Z`));
   });
+  describe("in a next-day league, the dropped player stays until the pickup counts", () => {
+    const next = (list: Row[], goal: Goal, keep: string[] = [], asOf?: string, change = (_: PlanningSnapshot) => {}) => {
+      const snapshot = week(list, { C: 1, G: 0 }, 0, 1, { ...(asOf ? { asOf } : {}), rules: { acquisitionTiming: "next_day", waivers: { mode: "priority", remainingBudget: null } } }); change(snapshot);
+      return rank(snapshot, goal, keep).next!;
+    };
+    const tonight: Row = { id: "tonight", on: [0], value: 6, own: true }, tomorrow: Row = { id: "tomorrow", on: [1], value: 4 }, found = [["tomorrow", "tonight", 1, 4, 1, 4]];
+    it.each(goals)("so his game tonight costs nothing, under %s", goal => {
+      const { day, matchup, tonight: first } = next([tonight, tomorrow], goal);
+      expect([day, rows(matchup), rows(first)]).toEqual([WEEK[1], found, found]);
+      expect(matchup[0].effectiveAt).toBe(`${WEEK[1]}T07:00:00.000Z`);
+    });
+    it.each(goals)("but his game tomorrow does, under %s", goal => {
+      expect(rows(next([{ ...tonight, on: [0, 1], value: 3 }, { ...tomorrow, on: [1, 2] }], goal).matchup)).toEqual([["tomorrow", "tonight", 0, 1, 1, 5]]);
+    });
+    it.each(goals)("also when his game tonight has begun and he is locked for it, under %s", goal => {
+      const locked = next([tonight, tomorrow], goal, [], `${WEEK[0]}T23:30:00Z`, snapshot => { snapshot.lockedAssignments = [{ date: WEEK[0], playerId: "tonight", slotId: "C#1", source: "provider" }]; });
+      expect(rows(locked.matchup)).toEqual(found);
+    });
+    it("and until a waiver claim clears", () => {
+      const [claim] = next([tonight, { ...tomorrow, clearsAt: `${WEEK[1]}T17:00:00Z` }], "outcome").matchup;
+      expect(rows([claim])).toEqual(found); expect(claim).toMatchObject({ claim: true, effectiveAt: `${WEEK[1]}T17:00:00Z` });
+    });
+    it.each([[0, null], [1, 4]] as const)("while a player moved to reserve leaves when the add is made (his games: day %i)", (day, points) => {
+      // The spot has to be open when the add is requested, so a game tonight is lost with him.
+      const hurt: Row = { ...tonight, on: day ? [] : [0], reserve: ["IR"] }, list = next([hurt, tomorrow], "outcome", ["tonight"], undefined, snapshot => { snapshot.rules.rosterSlots = { ...snapshot.rules.rosterSlots, IR: 1 }; });
+      expect(list.matchup.map(move => [move.reserve?.playerId, move.matchup.points])).toEqual(points === null ? [] : [["tonight", points]]);
+    });
+  });
   it("takes a waiver player only when he clears before the first lock, marked as a claim", () => {
     const list = (clearsAt: string) => rank(week([core, { ...A, clearsAt }], { C: 2, G: 0 }, 0, 1, { rules: { waivers: { mode: "priority", remainingBudget: null } } }), "outcome").today!.tonight;
     const [claim] = list(`${WEEK[0]}T20:00:00Z`), counts = Date.parse(claim.effectiveAt);
@@ -142,20 +170,22 @@ describe("against every single move", () => {
     const picked = list.filter(row => !!row.goalie === goalie && (goal === "agp" || row.value > 0)).sort((a, b) => goal === "agp" && start(b) - start(a) || b.value - a.value).slice(0, goalie ? slots.G : slots.C);
     return [sum[0] + picked.reduce((total, row) => total + start(row), 0), sum[1] + picked.reduce((total, row) => total + row.value, 0)];
   }, [0, 0]);
-  it.each([["whole", 343], ["by chance", 342]] as const)("finds the best move for tonight and for the matchup, with the right numbers, on seeded weeks (goalie starts %s)", (kind, first) => {
+  it.each([["whole", 343, "same_day"], ["by chance", 342, "same_day"], ["by chance", 341, "next_day"]] as const)("finds the best move for tonight and for the matchup, with the right numbers, on seeded weeks (goalie starts %s, seed %i, %s adds)", (kind, first, acquisitionTiming) => {
+    // A next-day add counts from tomorrow: until then the roster is the one that was held.
+    const starts = acquisitionTiming === "next_day" ? 1 : 0;
     let seed: number = first; const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x80000000; }, pick = (count: number) => Math.floor(random() * count);
     const seen = { tonight: 0, matchup: 0, differ: 0 };
     for (let round = 0; round < 120; round++) {
       const nights = (most: number) => [0, 1, 2, 3, 4, 5, 6].filter(() => pick(7) < most), slots = { C: 2, G: 1 }, chance = () => kind === "whole" ? {} : { chance: (1 + pick(19)) / 20 };
-      const list: Row[] = [{ id: "ka", on: [0, ...nights(3).filter(day => day)], value: 3 + pick(5), own: true, keep: true }, { id: "da", on: nights(4), value: 1 + pick(4), own: true }, { id: "db", on: nights(4), value: 1 + pick(4), own: true },
+      const list: Row[] = [{ id: "ka", on: [...new Set([0, starts, ...nights(3).filter(day => day)])], value: 3 + pick(5), own: true, keep: true }, { id: "da", on: nights(4), value: 1 + pick(4), own: true }, { id: "db", on: nights(4), value: 1 + pick(4), own: true },
         { id: "ga", on: nights(3), value: pick(8) - 4 || 1, own: true, goalie: true, ...chance() }, ...["fa", "fb", "fc", "fd"].map(id => ({ id, on: nights(1 + pick(5)), value: 1 + pick(9) })), { id: "gb", on: nights(4), value: pick(9) - 4 || 1, goalie: true, ...chance() }, ...(kind === "whole" ? [] : [{ id: "gc", on: nights(5), value: pick(9) - 4 || 1, goalie: true, ...chance() }])];
       const own = list.filter(row => row.own), days = [0, 1, 2, 3, 4, 5, 6], open = round % 4 === 0;
       for (const goal of goals) {
-        const totals = (roster: Row[]) => { const each = days.map(day => night(roster.filter(row => row.on.includes(day)), slots, goal)); return { day: each[0], matchup: each.reduce((sum, one) => [sum[0] + one[0], sum[1] + one[1]], [0, 0]) }; };
+        const totals = (roster: Row[]) => { const each = days.map(day => night((day < starts ? own : roster).filter(row => row.on.includes(day)), slots, goal)); return { day: each[starts], matchup: each.reduce((sum, one) => [sum[0] + one[0], sum[1] + one[1]], [0, 0]) }; };
         const hold = totals(own), lead = goal === "agp" ? 0 : 1;
         const all = list.filter(row => !row.own).flatMap(add => (open ? [null] : own.filter(row => !row.keep)).map(drop => { const next = totals([...own.filter(row => row !== drop), add]);
           return { add: add.id, day: [next.day[0] - hold.day[0], next.day[1] - hold.day[1]], matchup: [next.matchup[0] - hold.matchup[0], next.matchup[1] - hold.matchup[1]] }; }));
-        const { today } = rank(week(list, slots, open ? 2 : 1, 1), goal, ["ka"]);
+        const lists = rank(week(list, slots, open ? 2 : 1, 1, { rules: { acquisitionTiming } }), goal, ["ka"]), today = starts ? lists.next : lists.today;
         for (const [horizon, found] of [["day", today!.tonight], ["matchup", today!.matchup]] as const) {
           const best = Math.max(0, ...all.map(move => move[horizon][lead])), top = found[0]?.[horizon];
           const value = top ? goal === "agp" ? top.games : top.points! : 0;

@@ -84,14 +84,18 @@ function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder
   // Ways to make room, the ones that keep more of the roster first: an equal gain goes to the earlier one.
   const { activeSlots, benchCapacity } = expandActiveSlots(rules.rosterSlots), reserved = reservedPlayerIds(source.roster);
   const held = source.roster.filter(row => !RESERVES.has(row.position)), free = activeSlots.length + benchCapacity - held.length;
-  const lockedPast = (id: string) => source.lockedAssignments.some(row => row.playerId === id && time(planningDayEnd(row.date)) > time(at));
-  const dates = [...new Set(open.map(game => game.date))].sort(), firstDate = Math.max(0, dates.findIndex(date => open.some(game => game.date === date && time(game.startsAt) >= time(at))));
+  // A dropped player stays until the pickup counts, which in a next-day league is after tonight's games. Every pickup here
+  // counts after the last game before this day and before its first lock, so one time serves them all. A reserve move is
+  // made with the add request, which needs the open spot.
+  const dropAt = Math.min(...pool.map(row => time(row.effectiveAt))), reserveAt = time(at);
+  const lockedPast = (id: string, moment: number) => source.lockedAssignments.some(row => row.playerId === id && time(planningDayEnd(row.date)) > moment);
+  const dates = [...new Set(open.map(game => game.date))].sort(), firstDate = (moment: number) => Math.max(0, dates.findIndex(date => open.some(game => game.date === date && time(game.startsAt) >= moment)));
   const rooms: Room[] = free > 0 ? [{ drop: { id: null, from: 0 }, dropPlayerId: null, reserve: null }] : [
     ...held.flatMap((row): Room[] => { const player = players.get(row.playerId);
-      const position = player && !lockedPast(player.id) ? [...player.reserveEligibility].sort().find(slot => (rules.rosterSlots[slot] ?? 0) > source.roster.filter(entry => entry.position === slot).length) : undefined;
-      return position ? [{ drop: { id: player!.id, from: firstDate }, dropPlayerId: null, reserve: { playerId: player!.id, position } }] : []; }),
-    ...source.roster.flatMap(row => players.get(row.playerId) ?? []).filter(player => dropOrder.has(player.id) && dropEligible(player, intent, reserved) && !lockedPast(player.id))
-      .sort((a, b) => dropOrder.get(a.id)! - dropOrder.get(b.id)!).map((player): Room => ({ drop: { id: player.id, from: firstDate }, dropPlayerId: player.id, reserve: null }))];
+      const position = player && !lockedPast(player.id, reserveAt) ? [...player.reserveEligibility].sort().find(slot => (rules.rosterSlots[slot] ?? 0) > source.roster.filter(entry => entry.position === slot).length) : undefined;
+      return position ? [{ drop: { id: player!.id, from: firstDate(reserveAt) }, dropPlayerId: null, reserve: { playerId: player!.id, position } }] : []; }),
+    ...source.roster.flatMap(row => players.get(row.playerId) ?? []).filter(player => dropOrder.has(player.id) && dropEligible(player, intent, reserved) && !lockedPast(player.id, dropAt))
+      .sort((a, b) => dropOrder.get(a.id)! - dropOrder.get(b.id)!).map((player): Room => ({ drop: { id: player.id, from: firstDate(dropAt) }, dropPlayerId: player.id, reserve: null }))];
   if (!rooms.length) return result;
 
   // Score every pickup with every way to make room by the lineups it would allow, then let the evaluator certify the best.
