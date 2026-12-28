@@ -116,13 +116,6 @@ const ForgeCommandCenterPage: NextPage = () => {
     };
   }, [router.query, teamOptions, todayEt]);
   const dateLabel = useMemo(() => formatDateLabel(date), [date]);
-  const hasCustomFilters =
-    date !== todayEt ||
-    resolvedDate != null ||
-    team !== "all" ||
-    position !== "all" ||
-    slateMode !== "main" ||
-    addMode !== "tonight";
   const destinations = useMemo(
     () =>
       buildCommandCenterDestinations({
@@ -246,26 +239,24 @@ const ForgeCommandCenterPage: NextPage = () => {
         <title>FORGE Command Center | FHFHockey</title>
         <meta
           name="description"
-          content="Scratch-built FORGE command center for fantasy hockey slate, add, player insight, and goalie risk decisions."
+          content="FORGE Command Center: team strength, matchups, top adds, player trends and goalie risk for fantasy hockey."
         />
       </Head>
 
       <CommandCenterShell
         title="FORGE Command Center"
-        subtitle="A clean rebuild route for the next-generation fantasy hockey slate, waiver, player insight, and goalie risk dashboard."
+        subtitle="Team strength, matchups, top adds, player trends and goalie risk in one place."
         dateLabel={dateLabel}
       >
         <CommandCenterControls
           date={date}
           team={team}
           position={position}
-          slateMode={slateMode}
           addMode={addMode}
           teamOptions={teamOptions}
           onDateChange={setDate}
           onTeamChange={(value) => setTeam(value === "all" ? "all" : value)}
           onPositionChange={setPosition}
-          onSlateModeChange={setSlateMode}
           onAddModeChange={setAddMode}
           onReset={resetFilters}
         />
@@ -274,7 +265,9 @@ const ForgeCommandCenterPage: NextPage = () => {
           <MixedStateBanner mixedState={commandData.mixedState} />
         ) : null}
         {dataError ? (
-          <p className={styles.moduleStateWarning}>{dataError}</p>
+          <p className={styles.moduleStateWarning}>
+            The Command Center didn&apos;t load. Refresh the page to try again.
+          </p>
         ) : null}
 
         <section
@@ -389,17 +382,9 @@ const ForgeCommandCenterPage: NextPage = () => {
           </CommandCenterPanel>
 
           <CommandCenterPanel
-            eyebrow="Route Boundary"
-            title="Build Surface"
-            meta="/forge/command-center"
+            title="More tools"
             className={styles.routePanel}
           >
-            <p className={styles.routeStateText}>
-              Active context: {date} / {team} / {position.toUpperCase()} /{" "}
-              {slateMode} slate / {addMode}
-              {resolvedDate ? ` / resolved ${resolvedDate}` : ""}
-              {hasCustomFilters ? "" : " / default filters"}
-            </p>
             <div
               className={styles.quickLinkRow}
               aria-label="Command center destinations"

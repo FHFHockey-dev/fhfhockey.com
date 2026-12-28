@@ -87,7 +87,7 @@ export const COMMAND_CENTER_MODULE_CONTRACTS: Record<
     sourceTables: ["team_power_ratings_daily", "team_ctpi_daily"],
     freshnessExpectation: "Team ratings should be same-day; CTPI may warn stale.",
     fallbackStrategy: "Show available rows with a module warning.",
-    emptyStateRule: "Show empty if both ratings and CTPI are empty.",
+    emptyStateRule: "No team ratings are available for this date.",
     clickDestination: "/forge/team/[teamId]"
   },
   focused_slate: {
@@ -97,7 +97,7 @@ export const COMMAND_CENTER_MODULE_CONTRACTS: Record<
     sourceTables: ["games", "goalie_start_projections", "forge_player_projections"],
     freshnessExpectation: "Slate should resolve to requested date or explicit fallback.",
     fallbackStrategy: "Use API serving contract and display resolved date.",
-    emptyStateRule: "Show no slate if no games are returned.",
+    emptyStateRule: "No games were found for this date.",
     clickDestination: "/start-chart"
   },
   top_adds: {
@@ -111,7 +111,7 @@ export const COMMAND_CENTER_MODULE_CONTRACTS: Record<
     sourceTables: ["forge_player_projections", "yahoo_players"],
     freshnessExpectation: "Projection and ownership rows should be same-day or warned.",
     fallbackStrategy: "Rank only rows with usable projection and ownership evidence.",
-    emptyStateRule: "Show empty when no players match the ownership band.",
+    emptyStateRule: "No players match these filters right now.",
     clickDestination: "/forge/player/[playerId]"
   },
   player_insight: {
@@ -125,7 +125,7 @@ export const COMMAND_CENTER_MODULE_CONTRACTS: Record<
     sourceTables: ["sustainability_scores", "rolling_player_game_metrics", "yahoo_players"],
     freshnessExpectation: "Trend feeds may warn stale; severe fallback blocks rows.",
     fallbackStrategy: "Preserve sustainable, unsustainable, and momentum states separately.",
-    emptyStateRule: "Show empty if all insight row families are empty.",
+    emptyStateRule: "No player trends are available right now.",
     clickDestination: "/trends/player/[playerId]"
   },
   goalie_context: {
@@ -135,7 +135,7 @@ export const COMMAND_CENTER_MODULE_CONTRACTS: Record<
     sourceTables: ["forge_goalie_projections", "goalie_start_projections"],
     freshnessExpectation: "Goalie rows should be requested date or explicit fallback.",
     fallbackStrategy: "Show fallback rows only with the resolved-date warning.",
-    emptyStateRule: "Show empty when no goalie rows are returned.",
+    emptyStateRule: "No goalie projections match this date and team.",
     clickDestination: "/forge/player/[playerId]"
   },
   run_status: {
@@ -245,7 +245,7 @@ function buildMixedState(input: {
     hasMixedDates,
     fallbackModuleIds,
     message: hasMixedDates
-      ? `Some command-center modules are serving fallback dates: ${resolvedDates.join(", ")}.`
+      ? `Some sections use another date. Dates shown: ${resolvedDates.join(", ")}.`
       : null
   };
 }

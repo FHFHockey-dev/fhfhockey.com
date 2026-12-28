@@ -101,12 +101,6 @@ export function CommandCenterShell({
             <h1>{title}</h1>
             <p>{subtitle}</p>
           </div>
-          <div className={styles.statusStack} aria-label="Route status">
-            <span className={styles.statusChip}>Canonical Route</span>
-            <span className={styles.statusChipMuted}>
-              /forge/command-center
-            </span>
-          </div>
         </section>
 
         {children}
@@ -169,9 +163,9 @@ export function ModuleState<T>({
         {module.status !== "ready" ? (
           <p className={styles.moduleStateWarning}>
             {module.message ??
-              (retry
-                ? "Some of this data didn't load."
-                : `${module.contract.label} is ${module.status}.`)}{" "}
+              (module.status === "stale"
+                ? "This section uses data from another date."
+                : "Some of this data didn't load.")}{" "}
             {retry}
           </p>
         ) : null}
@@ -213,12 +207,12 @@ export function MixedStateBanner({
       aria-label="Command center data freshness"
     >
       <div>
-        <p className={styles.panelEyebrow}>Mixed Data State</p>
+        <p className={styles.panelEyebrow}>Data from different dates</p>
         <strong>{mixedState.message}</strong>
       </div>
       <StatusChip tone="warn">
-        {mixedState.fallbackModuleIds.length} fallback module
-        {mixedState.fallbackModuleIds.length === 1 ? "" : "s"}
+        {mixedState.fallbackModuleIds.length} section
+        {mixedState.fallbackModuleIds.length === 1 ? "" : "s"} on another date
       </StatusChip>
     </section>
   );

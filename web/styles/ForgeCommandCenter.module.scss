@@ -129,34 +129,6 @@
   line-height: 1.5;
 }
 
-.statusStack {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.statusChip,
-.statusChipMuted {
-  display: inline-flex;
-  align-items: center;
-  min-height: 30px;
-  padding: 0 10px;
-  border: 1px solid rgba(22, 230, 240, 0.48);
-  border-radius: 6px;
-  background: rgba(10, 31, 38, 0.9);
-  color: #16e6f0;
-  font-size: 0.72rem;
-  font-weight: 900;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.statusChipMuted {
-  border-color: rgba(232, 244, 248, 0.18);
-  color: rgba(232, 244, 248, 0.74);
-}
-
 .mixedStateBanner {
   display: flex;
   align-items: center;
@@ -306,7 +278,7 @@
 
 .controlsPanel {
   display: grid;
-  grid-template-columns: repeat(5, minmax(130px, 1fr)) auto;
+  grid-template-columns: repeat(4, minmax(130px, 1fr)) auto;
   gap: 10px;
   align-items: end;
   margin: 0 0 12px;
@@ -451,13 +423,6 @@
   color: rgba(232, 244, 248, 0.72);
   font-size: 0.9rem;
   line-height: 1.55;
-}
-
-.routeStateText {
-  margin: 12px 0 0;
-  color: rgba(22, 230, 240, 0.8);
-  font-size: 0.76rem;
-  font-weight: 800;
 }
 
 .quickLinkRow {
@@ -963,8 +928,7 @@
     padding-bottom: 4px;
   }
 
-  .topbarMeta,
-  .statusStack {
+  .topbarMeta {
     justify-content: flex-start;
   }
 

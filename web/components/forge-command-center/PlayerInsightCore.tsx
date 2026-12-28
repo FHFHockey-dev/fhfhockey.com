@@ -236,7 +236,7 @@ export default function PlayerInsightCore({
                 ))}
               </DenseList>
             ) : (
-              <p className={styles.insightSubstate}>No named sustainable plays are available for this data state.</p>
+              <p className={styles.insightSubstate}>No sustainable plays to show right now.</p>
             )}
           </section>
 
@@ -259,7 +259,7 @@ export default function PlayerInsightCore({
                 ))}
               </DenseList>
             ) : (
-              <p className={styles.insightSubstate}>No named regression-risk candidates are available for this data state.</p>
+              <p className={styles.insightSubstate}>No regression risks to show right now.</p>
             )}
           </section>
         </div>

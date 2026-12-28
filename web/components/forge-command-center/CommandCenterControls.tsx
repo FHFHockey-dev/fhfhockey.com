@@ -2,8 +2,7 @@ import type { ChangeEvent } from "react";
 
 import type {
   CommandCenterAddMode,
-  CommandCenterPosition,
-  CommandCenterSlateMode
+  CommandCenterPosition
 } from "lib/dashboard/commandCenterTypes";
 import styles from "styles/ForgeCommandCenter.module.scss";
 
@@ -11,13 +10,11 @@ type CommandCenterControlsProps = {
   date: string;
   team: string;
   position: CommandCenterPosition;
-  slateMode: CommandCenterSlateMode;
   addMode: CommandCenterAddMode;
   teamOptions: string[];
   onDateChange: (value: string) => void;
   onTeamChange: (value: string) => void;
   onPositionChange: (value: CommandCenterPosition) => void;
-  onSlateModeChange: (value: CommandCenterSlateMode) => void;
   onAddModeChange: (value: CommandCenterAddMode) => void;
   onReset: () => void;
 };
@@ -26,13 +23,11 @@ export default function CommandCenterControls({
   date,
   team,
   position,
-  slateMode,
   addMode,
   teamOptions,
   onDateChange,
   onTeamChange,
   onPositionChange,
-  onSlateModeChange,
   onAddModeChange,
   onReset
 }: CommandCenterControlsProps) {
@@ -40,13 +35,6 @@ export default function CommandCenterControls({
     const value = event.target.value;
     if (value === "all" || value === "f" || value === "d" || value === "g") {
       onPositionChange(value);
-    }
-  };
-
-  const handleSlateModeChange = (event: ChangeEvent<HTMLSelectElement>) => {
-    const value = event.target.value;
-    if (value === "main" || value === "all") {
-      onSlateModeChange(value);
     }
   };
 
@@ -87,14 +75,6 @@ export default function CommandCenterControls({
           <option value="f">Forwards</option>
           <option value="d">Defense</option>
           <option value="g">Goalies</option>
-        </select>
-      </label>
-
-      <label className={styles.controlItem}>
-        <span>Slate</span>
-        <select value={slateMode} onChange={handleSlateModeChange}>
-          <option value="main">Main slate</option>
-          <option value="all">All games</option>
         </select>
       </label>
 

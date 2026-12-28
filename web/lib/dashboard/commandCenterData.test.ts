@@ -149,6 +149,7 @@ describe("commandCenterData", () => {
     expect(data.modules.goalieContext.status).toBe("ready");
     expect(data.mixedState.hasMixedDates).toBe(true);
     expect(data.mixedState.fallbackModuleIds).toContain("focused_slate");
+    expect(data.mixedState.message).toMatch(/^Some sections use another date\. Dates shown: /);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/trends/skater-power?date=2026-03-14&position=forward&window=5&limit=50",
       undefined

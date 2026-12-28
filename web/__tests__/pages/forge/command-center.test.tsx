@@ -81,7 +81,7 @@ function buildCommandData() {
       resolvedDates: ["2026-03-13", "2026-03-14"],
       hasMixedDates: true,
       fallbackModuleIds: ["focused_slate"],
-      message: "Some command-center modules are serving fallback dates: 2026-03-13, 2026-03-14."
+      message: "Some sections use another date. Dates shown: 2026-03-13, 2026-03-14."
     },
     modules: {
       teamPower: moduleState("team_power", "Team Power Terminal", {
@@ -347,7 +347,8 @@ describe("Forge command center page", () => {
     render(<ForgeCommandCenterPage />);
 
     expect(await screen.findByText("Power + CTPI")).toBeTruthy();
-    expect(screen.getByText("Some command-center modules are serving fallback dates: 2026-03-13, 2026-03-14.")).toBeTruthy();
+    expect(screen.getByText("Some sections use another date. Dates shown: 2026-03-13, 2026-03-14.")).toBeTruthy();
+    expect(screen.getByText("1 section on another date")).toBeTruthy();
     expect(screen.getByText("Carolina Hurricanes")).toBeTruthy();
     expect(screen.getByText("Liam Marchenko")).toBeTruthy();
     expect(screen.getByText("Own 25-75%")).toBeTruthy();
@@ -357,7 +358,7 @@ describe("Forge command center page", () => {
     expect(screen.getByText("Top Trust / Sustainable Plays")).toBeTruthy();
     expect(screen.getByText("Regression Risk / Fade Candidates")).toBeTruthy();
     expect(
-      screen.getByText("No named regression-risk candidates are available for this data state.")
+      screen.getByText("No regression risks to show right now.")
     ).toBeTruthy();
 
     const startChartLink = screen.getByRole("link", { name: "Start Chart" });
@@ -367,6 +368,55 @@ describe("Forge command center page", () => {
     const playerLink = screen.getByRole("link", { name: /Liam Marchenko/ });
     expect(playerLink.getAttribute("href")).toContain("/forge/player/101");
     expect(playerLink.getAttribute("href")).toContain("mode=week");
+  });
+
+  it("has no slate menu, still accepts old links with slate=, and shows no builder text", async () => {
+    routerState.query = { ...routerState.query, slate: "all" };
+    routerState.asPath = routerState.asPath.replace("slate=main", "slate=all");
+    const { container } = render(<ForgeCommandCenterPage />);
+
+    expect(await screen.findByText("Power + CTPI")).toBeTruthy();
+    expect(screen.queryByLabelText("Slate")).toBeNull();
+    expect((screen.getByLabelText("Team") as HTMLSelectElement).value).toBe("CAR");
+    expect(container.textContent).not.toMatch(
+      /canonical|rebuild|route boundary|build surface|active context|default filters|\/forge\/command-center|command-center module|fallback|mixed data|data state/i,
+    );
+    expect(screen.getByText("Team strength, matchups, top adds, player trends and goalie risk in one place.")).toBeTruthy();
+    const more = screen.getByRole("heading", { name: "More tools" }).closest("section")!;
+    expect(Array.from(more.querySelectorAll("a")).map((link) => link.textContent)).toEqual(["Start Chart", "Trends", "Team Detail"]);
+  });
+
+  it.each([
+    ["teamPower", "team_power", "No team ratings are available for this date."],
+    ["focusedSlate", "focused_slate", "No games were found for this date."],
+    ["topAdds", "top_adds", "No players match these filters right now."],
+    ["playerInsight", "player_insight", "No player trends are available right now."],
+    ["goalieContext", "goalie_context", "No goalie projections match this date and team."],
+  ] as const)("says in plain words when %s is empty", async (moduleKey, contractId, words) => {
+    const { COMMAND_CENTER_MODULE_CONTRACTS } = await vi.importActual<typeof import("lib/dashboard/commandCenterData")>(
+      "lib/dashboard/commandCenterData",
+    );
+    const empty = buildCommandData() as unknown as CommandCenterData;
+    const target = empty.modules[moduleKey];
+    Object.assign(target, { status: "empty", message: null, contract: COMMAND_CENTER_MODULE_CONTRACTS[contractId] });
+    loadCommandCenterDataMock.mockResolvedValue(empty);
+    render(<ForgeCommandCenterPage />);
+    expect(await screen.findByText(words)).toBeTruthy();
+  });
+
+  it("says in plain words that a section uses another date when its source gives no message", async () => {
+    const data = buildCommandData() as unknown as CommandCenterData;
+    Object.assign(data.modules.focusedSlate, { status: "stale", message: null });
+    loadCommandCenterDataMock.mockResolvedValue(data);
+    render(<ForgeCommandCenterPage />);
+    expect(await screen.findByText("This section uses data from another date.")).toBeTruthy();
+  });
+
+  it("shows plain words, not the raw error, when nothing loads", async () => {
+    loadCommandCenterDataMock.mockRejectedValue(new Error("GET /api/x 500"));
+    render(<ForgeCommandCenterPage />);
+    expect(await screen.findByText("The Command Center didn't load. Refresh the page to try again.")).toBeTruthy();
+    expect(screen.queryByText(/500/)).toBeNull();
   });
 
   it("updates filter state through shallow route replacement", async () => {
