@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { routeCurrentPlanning, showScheduleView, openSetupTab, setPlanningTime, installPlanningClock, RSO_FIXTURE_PRINCIPAL } from "./roster-schedule-optimizer-fixtures";
 import { bearerPrincipal, compactWorkspace, connectedWorkspace, expectNoPageOverflow, expiredAccess, fixturePlayer, fixtureWorkspace, grantedAccess, isolateNetwork, openPlanningSetup, OTHER_PRINCIPAL, providerSnapshot, savedWorkspace, seedWorkspace, signIn } from "./fixtures/rso-continuity";
-import type { PlanningPlayer } from "../lib/rosterScheduleOptimizer/planningTypes";
+import type { PlanningPlayer, PlanningWorkspace } from "../lib/rosterScheduleOptimizer/planningTypes";
 
 // RSO continuity acceptance: fictional principals, intercepted session/provider/account routes,
 // loopback-only network. Nothing here reaches Yahoo, Supabase or production.
@@ -31,7 +31,7 @@ async function connect(page: Page, players: PlanningPlayer[], onProvider?: (read
 }
 
 test("1. a nonzero selected-move refresh, Undo and reopen keep moves, locks, review state and Undo", async ({ page }, testInfo) => {
-  await installPlanningClock(page, { time: new Date("2026-10-11T12:00:00Z") });
+  await installPlanningClock(page, { time: new Date("2026-10-12T11:50:00Z") });
   await signIn(page);
   const players = roster();
   const workspace = connectedWorkspace(players);
@@ -78,7 +78,7 @@ test("1. a nonzero selected-move refresh, Undo and reopen keep moves, locks, rev
 });
 
 test("2. account and league switches never leak another principal's or context's plan", async ({ page }, testInfo) => {
-  await installPlanningClock(page, { time: new Date("2026-10-11T12:00:00Z") });
+  await installPlanningClock(page, { time: new Date("2026-10-12T11:50:00Z") });
   const auth = await signIn(page);
   const players = [{ ...fixturePlayer(1, "Alpha Private", "CAR") }, { ...fixturePlayer(2, "Bravo Private", "NJD"), availability: "free_agent" as const }, fixturePlayer(3, "Charlie Private", "BOS")];
   const workspace = connectedWorkspace(players, "league-a", "team-a");
@@ -333,4 +333,44 @@ test("7. a browser that misreports offline still checks access, reads and refres
   await refresh.click();
   await expect.poll(provider.reads).toBe(2);
   await page.screenshot({ path: testInfo.outputPath("case7-misreported-offline.png") });
+});
+
+// TJ #171 (2026-12-17): the planner opens on the current week, also when a coming week's plan was saved. That plan is not lost.
+test("8. a stored connected plan of a coming week opens on this week, survives a reload and comes back with its move", async ({ page }, testInfo) => {
+  await installPlanningClock(page, { time: new Date("2026-10-11T12:00:00Z") });
+  await signIn(page);
+  const players = roster();
+  const workspace = connectedWorkspace(players); // October 12 to 18, with one selected add
+  await seedWorkspace(page, workspace, RSO_FIXTURE_PRINCIPAL);
+  const provider = await connect(page, players);
+  const matchupWeeks = [["2026-10-05", "2026-10-11"], ["2026-10-12", "2026-10-18"]].map(([startDate, endDate], index) => ({ gameKey: "nhl", week: index + 1, startDate, endDate }));
+  await routeCurrentPlanning(page, route => route.fulfill({ json: { success: true, data: { players, games: [], matchupWeeks, forecasts: [], evidence: {} } } }));
+  const active = () => savedWorkspace(page, RSO_FIXTURE_PRINCIPAL);
+  const comingWeekPlans = () => page.evaluate(() => Object.entries(localStorage)
+    .filter(([key]) => key.includes("context:") && key.includes("2026-10-12") && !key.endsWith(":undo"))
+    .map(([, value]) => { const plan = JSON.parse(value) as PlanningWorkspace; return { startDate: plan.context.startDate, steps: plan.intent.steps }; }));
+  const kept = [{ startDate: "2026-10-12", steps: workspace.intent.steps }];
+  const move = page.getByText("ADD Bravo Center", { exact: true });
+  const expectThisWeek = async () => {
+    await expect.poll(async () => (await active()).context.startDate).toBe("2026-10-05");
+    expect((await active()).intent.steps).toEqual([]);
+    await showScheduleView(page, "details");
+    await expect(move).toHaveCount(0);
+    expect(await comingWeekPlans()).toEqual(kept);
+  };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/roster-schedule-optimizer");
+  await expect.poll(provider.reads).toBe(1);
+  await expectThisWeek();
+
+  await page.reload();
+  await expect.poll(provider.reads).toBe(2);
+  await expectThisWeek();
+
+  await page.getByRole("button", { name: "Next matchup week" }).filter({ visible: true }).first().click();
+  await expect.poll(async () => (await active()).context.startDate).toBe("2026-10-12");
+  expect((await active()).intent.steps).toEqual(workspace.intent.steps);
+  await showScheduleView(page, "details");
+  await expect(move).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("case8-coming-week-back.png") });
 });

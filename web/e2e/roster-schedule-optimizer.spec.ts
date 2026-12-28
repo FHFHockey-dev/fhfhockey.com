@@ -67,7 +67,7 @@ async function expectDesktopFrameVisible(page: import("@playwright/test").Page) 
 }
 
 test("connected refresh fixtures preserve nonzero intent through offline, cooldown, Undo and reopen", async ({ page }, testInfo) => {
-  await installPlanningClock(page, { time: new Date("2026-10-11T12:00:00Z") });
+  await installPlanningClock(page, { time: new Date("2026-10-12T11:50:00Z") });
   await installDraftProAuthenticatedFixtures(page, () => ({ access: { eligible: false, grantingSources: [], expiresAt: null, verifiedAt: null, nextVerificationAt: null, reason: "no_active_grant", capabilities: [], providerReadiness: { stripe: false, patreon: false, yahoo: false } } }));
   const storageKey = `sb-${new URL(process.env.NEXT_PUBLIC_SUPABASE_URL || "https://fyhftlxokyjtpndbkfse.supabase.co").hostname.split(".")[0]}-auth-token`;
   await page.addInitScript(key => { const session = localStorage.getItem("sb-127-auth-token"); if (session) localStorage.setItem(key, session); }, storageKey);
@@ -1297,7 +1297,7 @@ test(`unapproved retained inputs stay denied across worker reload, account save 
   const workspace = fixtureWorkspace(players, { ...fixtureRules, rosterSlots: { C: 1, BN: 1 } });
   workspace.context = { ...workspace.context, provider: mode === "connected" ? "yahoo" : "manual",
     leagueId: mode === "connected" ? "league" : "manual", teamId: mode === "connected" ? "team" : "manual",
-    startDate: "2026-10-08", endDate: "2026-10-08", asOf: now };
+    startDate: mode === "connected" ? "2026-09-28" : "2026-10-08", endDate: "2026-10-08", asOf: now };
   workspace.roster.push({ playerId: players[1].id, position: "bench" });
   const games: PlanningSnapshot["games"] = [{ ...fixtureGame("30", 8, "CAR"), status: "scheduled", scheduleRevision: "schedule" }];
   const allowedUses = { assignment: true, totals: true, comparison: true, conditionalTieBreak: true };
@@ -2724,7 +2724,7 @@ test("alerts on a healthy player left in IR and shows what activating him gains"
   await installPlanningClock(page, { time: new Date("2026-09-26T12:00:00Z") });
   const members = [fixturePlayer(1, "Alpha Center", "CAR"), { ...fixturePlayer(3, "Healthy Defender", "BOS"), eligiblePositions: ["D"], injury: null }];
   const workspace = fixtureWorkspace(members, { ...fixtureRules, rosterSlots: { C: 1, D: 1, BN: 1, IR: 1 } });
-  workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "league", teamId: "team", endDate: date(6) };
+  workspace.context = { ...workspace.context, provider: "yahoo", leagueId: "league", teamId: "team", startDate: "2026-09-26", endDate: date(6) };
   workspace.roster = [{ playerId: members[0].id, position: "active" }, { playerId: members[1].id, position: "IR" }];
   await seedWorkspace(page, workspace, RSO_FIXTURE_PRINCIPAL);
   await installDraftProAuthenticatedFixtures(page, () => ({ access: { eligible: false, grantingSources: [], expiresAt: null, verifiedAt: null, nextVerificationAt: null, reason: "no_active_grant", capabilities: [], providerReadiness: { stripe: false, patreon: false, yahoo: false } } }));

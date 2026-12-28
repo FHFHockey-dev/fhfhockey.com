@@ -46,7 +46,7 @@ test("RSO loading acknowledges navigation before the route arrives and shows a s
 });
 
 test("RSO loading recovers a stalled access check with one retry and preserves the connected plan", async ({ page }) => {
-  await installPlanningClock(page, { time: new Date("2026-10-11T12:00:00Z") });
+  await installPlanningClock(page, { time: new Date("2026-10-12T11:50:00Z") });
   await signIn(page);
   const players = [fixturePlayer(1, "Alpha Center", "CAR"), { ...fixturePlayer(2, "Bravo Center", "NJD"), availability: "free_agent" as const }];
   const workspace = connectedWorkspace(players);
@@ -77,7 +77,7 @@ test("RSO loading recovers a stalled access check with one retry and preserves t
 });
 
 test("RSO inputs reuse connected answers on reload without selecting a plan or certifying a missing allowance", async ({ page }) => {
-  await installPlanningClock(page, { time: new Date("2026-10-11T12:00:00Z") });
+  await installPlanningClock(page, { time: new Date("2026-10-12T11:50:00Z") });
   await signIn(page);
   // The drop needs a known, fresh ownership below the 50% cutoff (c868bdee3; retention.ts dropEligible).
   const players = [{ ...fixturePlayer(1, "Owned Center", "CAR"), ownership: 5 }, fixturePlayer(2, "Available Center", "CAR"), fixturePlayer(3, "Other Center", "CAR")];
@@ -192,7 +192,7 @@ test("FR18 mobile tabs reach itinerary, roster, candidates and matchup without o
 });
 
 test("FR18 continuity: refresh, Undo and reopen keep the selected move, locks and Undo visible", async ({ page }, testInfo) => {
-  await installPlanningClock(page, { time: new Date("2026-10-11T12:00:00Z") });
+  await installPlanningClock(page, { time: new Date("2026-10-12T11:50:00Z") });
   await signIn(page);
   const players = [fixturePlayer(1, "Alpha Center", "CAR"), { ...fixturePlayer(2, "Bravo Center", "NJD"), availability: "free_agent" as const }, fixturePlayer(3, "Charlie Wing", "BOS")];
   const workspace = connectedWorkspace(players);
@@ -239,7 +239,7 @@ test("FR18 continuity: refresh, Undo and reopen keep the selected move, locks an
 });
 
 test("returning to the tab keeps the page mounted, its view and selection (hide, wait, show, focus)", async ({ page }, testInfo) => {
-  await installPlanningClock(page, { time: new Date("2026-10-11T12:00:00Z") });
+  await installPlanningClock(page, { time: new Date("2026-10-12T11:50:00Z") });
   await signIn(page);
   const players = [fixturePlayer(1, "Alpha Center", "CAR"), { ...fixturePlayer(2, "Bravo Center", "NJD"), availability: "free_agent" as const }, fixturePlayer(3, "Charlie Wing", "BOS")];
   const workspace = connectedWorkspace(players);
