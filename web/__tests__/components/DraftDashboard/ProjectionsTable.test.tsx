@@ -707,6 +707,36 @@ describe("ProjectionsTable visibility diagnostics", () => {
     expect(fromMock).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    [1125, "18:45"],
+    [1139.6, "19:00"],
+    [59.6, "1:00"],
+    [0, "0:00"],
+    [null, "-"],
+    [undefined, "-"],
+    [Number.NaN, "-"],
+    [Number.POSITIVE_INFINITY, "-"],
+  ])("shows last season's TOI/G of %s seconds as %s", async (seconds, shown) => {
+    const history = deferHistory();
+    fromMock.mockReturnValueOnce(history.chain);
+    const players = [player(1, "First Player", "C")];
+    render(
+      <ProjectionsTable
+        players={players}
+        allPlayers={players}
+        draftedPlayers={[]}
+        isLoading={false}
+        error={null}
+        onDraftPlayer={vi.fn()}
+        canDraft
+        projectionSeasonId={20262027}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Expand details for First Player" }));
+    await history.succeed({ player_id: 1, season: 20252026, games_played: 82, toi_per_game: seconds as number });
+    expect(screen.getByLabelText(`TOI/G ${shown}`).textContent).toBe(`TOI/G${shown}`);
+  });
+
   it("isolates deferred history results by projection season and player role", async () => {
     const priorSeason = deferHistory();
     const priorRole = deferHistory();

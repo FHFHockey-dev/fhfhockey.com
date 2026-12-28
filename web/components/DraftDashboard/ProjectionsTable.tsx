@@ -27,6 +27,7 @@ import {
 } from "lib/draftDashboard/projectionVisibility";
 import { getRosterPositions } from "lib/draftDashboard/forwardGrouping";
 import { fetchAllSupabaseFilterChunks } from "lib/supabase/pagination";
+import { formatTOIFromSeconds } from "utils/formattingUtils";
 import { selectLatestSeasonRows } from "lib/draftDashboard/previousSeasonTotals";
 import type { DraftDashboardDustInsight } from "hooks/useRosterScheduleOptimizer";
 import {
@@ -2603,8 +2604,10 @@ const ProjectionsTable: React.FC<ProjectionsTableProps> = ({
                                 <StatPill
                                   label="TOI/G"
                                   value={
-                                    seasonDetail.data.toi_per_game?.toFixed?.(2) ??
-                                    seasonDetail.data.toi_per_game
+                                    // Seconds, as the NHL API gives them; the formatter alone would show missing as 0:00.
+                                    Number.isFinite(seasonDetail.data.toi_per_game)
+                                      ? formatTOIFromSeconds(seasonDetail.data.toi_per_game)
+                                      : null
                                   }
                                 />
                                 <StatPill
