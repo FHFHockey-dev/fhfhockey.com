@@ -2,10 +2,11 @@
 // Today's two lists (blueprint D2, D3; TJ #334, #343).
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as rsoPolicy from "../player-forecasts/rsoUsePolicy";
-import { planRoster } from "./planning";
-import type { PlanIntent, PlanningSnapshot } from "./planningTypes";
+import { evaluatePlan, planRoster } from "./planning";
+import type { PlanIntent, PlanningSnapshot, PlanStep } from "./planningTypes";
 import { policy, week, WEEK, type Row, type Slots } from "./syntheticWeek.fixture";
 import { todayRankings, type DayMoves } from "./todayMoves";
+import { comparablePointsDelta } from "./pointsComparison";
 import { defaultIntent } from "./workspace";
 
 beforeEach(() => { vi.spyOn(rsoPolicy, "currentRsoUsePolicy").mockReturnValue(policy); });
@@ -207,4 +208,41 @@ describe("against every single move", () => {
     }
     expect(seen.tonight).toBeGreaterThan(80); expect(seen.matchup).toBeGreaterThan(150); expect(seen.differ).toBeGreaterThan(20);
   }, 120_000);
+});
+
+describe("a points league that takes every goalie point away below a minimum (V-07)", () => {
+  const minimum = (rows: Row[], required: number, slots: Slots, bench: number, rules: object = {}) => { const snapshot = week(rows, slots, bench, 1, { rules });
+    snapshot.rules.goalieMinimum = { ...snapshot.rules.goalieMinimum, required, credited: 0, counts: "starts", penalty: "lose_goalie_points", periodStart: WEEK[0], periodEnd: "2026-11-02" }; return snapshot; };
+  it.each([["same_day", 0], ["next_day", 1]] as const)("finds the goalie who reaches the minimum (%s adds)", (acquisitionTiming, day) => {
+    // Held: 3 + 9, the goalie's 5 is lost. With "pg" for "m" the three starts are reached: 9 + 5 + 2.
+    const snapshot = minimum([{ id: "m", on: [2], value: 3, own: true }, { id: "x", on: [3], value: 9, own: true }, { id: "mg", on: [4], value: 5, own: true, goalie: true }, { id: "pg", on: [day, 5], value: 1, goalie: true }], 3, { C: 1, G: 1 }, 1, { acquisitionTiming });
+    const lists = rank(snapshot, "outcome"); expect(rows((lists.today ?? lists.next)!.matchup)).toEqual([["pg", "m", 1, 1, 1, 4]]);
+  });
+  it("doesn't charge a drop for goalie points that are lost anyway", () => {
+    // Two starts at most, three needed: "mg" is worth nothing, "m" is worth 3.
+    const snapshot = minimum([{ id: "m", on: [2], value: 3, own: true }, { id: "mg", on: [4, 5], value: 5, own: true, goalie: true }, { id: "f", on: [0, 1], value: 4 }], 3, { C: 1, G: 1 }, 0);
+    expect(rows(rank(snapshot, "outcome").today!.matchup)).toEqual([["f", "mg", 1, 4, 0, 8]]);
+  });
+  it("charges the drop that would miss it", () => {
+    const snapshot = minimum([{ id: "m", on: [2], value: 3, own: true }, { id: "mg", on: [4, 5], value: 1, own: true, goalie: true }, { id: "ng", on: [3], value: 6, own: true, goalie: true }, { id: "f", on: [0, 1], value: 2 }], 3, { C: 1, G: 1 }, 1);
+    // Without "mg" his 2 points go, and the other goalie's 6 with them.
+    expect(rows(rank(snapshot, "outcome").today!.matchup)).toEqual([["f", "m", 1, 2, 1, 1]]);
+  });
+  it.each([["accept_risk", "same_day", 11], ["accept_risk", "next_day", 12], ["cover", "same_day", 13]] as const)("leads with the best single move the evaluator knows, on seeded weeks (%s, %s)", (goalieCoverage, acquisitionTiming, first) => {
+    let seed: number = first; const random = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x80000000; }, pick = (count: number) => Math.floor(random() * count), day = acquisitionTiming === "next_day" ? 1 : 0;
+    const seen = { goalie: 0, dropped: 0, moves: 0 };
+    for (let round = 0; round < 60; round++) {
+      const nights = (most: number) => [1, 2, 3, 4, 5, 6].filter(() => pick(7) < most), goalie = (id: string, own: boolean): Row => ({ id, on: nights(3), value: pick(8) - 1 || 1, own, goalie: true, chance: round % 2 ? 1 : (1 + pick(19)) / 20 });
+      const list: Row[] = [{ id: "ka", on: [...new Set([0, 1, ...nights(2)])], value: 5, own: true, keep: true }, { id: "da", on: nights(4), value: 1 + pick(5), own: true }, { id: "db", on: nights(3), value: 1 + pick(5), own: true }, goalie("ga", true), goalie("gb", true),
+        ...["fa", "fb", "fc"].map(id => ({ id, on: [...new Set([day, ...nights(3)])].sort(), value: 1 + pick(7) })), goalie("gc", false), goalie("gd", false)];
+      const snapshot = minimum(list, 1 + pick(5), { C: 2, G: 1 }, 2, { acquisitionTiming }), intent = { ...defaultIntent(), objective: "outcome", goalieCoverage, protectedPlayerIds: ["ka"] } as PlanIntent, result = planRoster(snapshot, intent), lists = todayRankings(snapshot, intent, result), found = (lists.today ?? lists.next)!.matchup;
+      const hold = result.baseline, at = snapshot.context.asOf, effectiveAt = day ? `${WEEK[1]}T07:00:00.000Z` : at;
+      const all = list.filter(row => !row.own && row.on.length).flatMap(add => ["da", "db", "ga", "gb"].map(drop => { const plan = evaluatePlan(snapshot, intent, "outcome", [{ id: "x", type: "add", playerId: add.id, dropPlayerId: drop, at, effectiveAt, conditional: false, dependsOn: [] }] as PlanStep[], false);
+        return { add: add.id, drop, gain: plan.legal ? comparablePointsDelta(plan, hold)! : -Infinity }; })), best = Math.max(0, ...all.map(move => move.gain));
+      expect(found[0]?.matchup.points ?? 0, `${round}`).toBeCloseTo(best, 6);
+      // Every pickup stands there with his own best drop.
+      for (const move of found) { seen.moves++; expect(move.matchup.points, `${round} ${move.playerId}`).toBeCloseTo(Math.max(...all.filter(one => one.add === move.playerId).map(one => one.gain)), 6); if (move.playerId.startsWith("g")) seen.goalie++; if (move.dropPlayerId?.startsWith("g")) seen.dropped++; }
+    }
+    expect(seen.moves).toBeGreaterThan(60); expect(seen.goalie).toBeGreaterThan(10); expect(seen.dropped).toBeGreaterThan(10);
+  }, 60_000);
 });

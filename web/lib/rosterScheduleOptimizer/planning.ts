@@ -705,7 +705,7 @@ function goaliePoints(goalieStats: StatLine, weights: Record<string, number>): n
   return Object.entries(weights).reduce((sum, [key, weight]) => sum + (finite(goalieStats[key]) ? goalieStats[key]! * weight : 0), 0);
 }
 /** The minimum a points league forfeits every goalie point for missing (TJ 2026-12-19), when its progress is known. */
-function pointsForfeitTarget(snapshot: PlanningSnapshot): number | null {
+export function pointsForfeitTarget(snapshot: PlanningSnapshot): number | null {
   const minimum = snapshot.rules.goalieMinimum;
   return snapshot.rules.scoring.mode === "points" && minimum.penalty === "lose_goalie_points"
     && countsStartsFloor(minimum.counts) && finite(minimum.required) && finite(minimum.credited)

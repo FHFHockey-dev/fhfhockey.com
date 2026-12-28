@@ -3,7 +3,7 @@ import { canEligibilityOccupySlot, normalizeEligibility } from "./eligibility";
 import { scoreSingleMoves, type JointDrop } from "./jointStreaming";
 import { currentRsoUsePolicy } from "../player-forecasts/rsoUsePolicy";
 import { resolvePlanningContributions } from "../player-forecasts/planningContributions";
-import { evaluatePlan, forecastPointsReader, latestEquivalentActionAt, noMoveDropOrder } from "./planning";
+import { evaluatePlan, forecastPointsReader, latestEquivalentActionAt, noMoveDropOrder, pointsForfeitTarget } from "./planning";
 import { planningDay, planningDayEnd, planningDayStart, slateDay, undatedGameCutoff } from "./planningDates";
 import { acquisitionEffectiveAt } from "./planningTimeline";
 import type { PlanEvaluation, PlanIntent, PlanStep, PlanningGame, PlanningPlayer, PlanningResult, PlanningSnapshot } from "./planningTypes";
@@ -113,8 +113,17 @@ function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder
       roster: held.flatMap(row => { const player = players.get(row.playerId), game = player && open.find(item => item.date === date && item.teamAbbreviation === player.teamAbbreviation);
         return player && game && !lockedIds.has(player.id) && !providerListsOut(player) ? [{ id: player.id, types: bits(player), weight: weight(player.id, game) }] : []; }) };
   });
-  const scored = scoreSingleMoves(lineups, pool.map(({ player, games }) => ({ types: bits(player), held: weights(player.id, games) })), rooms.map(room => room.drop),
-    dates.map(date => slate.some(game => game.date === date)));
+  const drops = rooms.map(room => room.drop), slateDates = dates.map(date => slate.some(game => game.date === date));
+  let scored = scoreSingleMoves(lineups, pool.map(({ player, games }) => ({ types: bits(player), held: weights(player.id, games) })), drops, slateDates);
+  const snapshot = rankingSnapshot(source), slateIds = new Set(slate.map(game => game.id)), onlyHold = { ...intent, steps: [] };
+  // A league that takes every goalie point away below a minimum (V-07): goalies then count together, not night by night. Only
+  // goalies fill G spots, so their part of a move is evaluated by itself, once for each goalie coming or going, and added to the
+  // skaters' part.
+  const together = pointsGoal && pointsForfeitTarget(source) !== null ? goaliesTogether() : null;
+  if (together) {
+    const skaters = scoreSingleMoves(lineups.map(day => ({ ...day, roster: day.roster.filter(row => !goalie(row.id)) })), pool.map(({ player, games }) => ({ types: bits(player), held: goalie(player.id) ? dates.map(() => 0) : weights(player.id, games) })), drops, slateDates);
+    scored = scored.map((move, index) => { const part = together(move.player, move.drop); return part ? { ...move, first: skaters[index].first + part.first, total: skaters[index].total + part.total } : move; });
+  }
   const shortlist = (value: (move: typeof scored[number]) => number) => {
     const best = new Map<number, typeof scored[number]>();
     for (const move of scored) if (value(move) > 1e-9 && (!best.has(move.player) || value(move) > value(best.get(move.player)!) + 1e-9)) best.set(move.player, move);
@@ -125,7 +134,30 @@ function rankDay(source: PlanningSnapshot, intent: PlanIntent, { hold, dropOrder
   const order = (a: PlanningPlayer, b: PlanningPlayer) => Number(a.availability === "waivers") - Number(b.availability === "waivers")
     || (form.get(a.id) === form.get(b.id) ? 0 : form.get(b.id)! - form.get(a.id)!) || (a.id < b.id ? -1 : 1);
 
-  const snapshot = rankingSnapshot(source), slateIds = new Set(slate.map(game => game.id)), onlyHold = { ...intent, steps: [] }, certified = new Map<string, TodayMove | null>();
+  const certified = new Map<string, TodayMove | null>();
+  /** What a move changes for the goalies, by the evaluator's own numbers; null when it touches none, or that isn't known. */
+  function goaliesTogether() {
+    // The goalies with one lined-up skater, so a plan without a goalie still has a total; the others would only cost time. Bench
+    // room for everybody: whether the move itself is legal is certified below, on the whole roster.
+    const skater = hold.assignments.find(row => !row.slotId.startsWith("G#"))?.playerId, ids = new Set([...source.roster.map(row => row.playerId), ...pool.map(row => row.player.id)].filter(id => goalie(id) || id === skater));
+    const teams = new Set([...ids].map(id => players.get(id)!.teamAbbreviation)), few: PlanningSnapshot = { ...snapshot, players: snapshot.players.filter(player => ids.has(player.id)), roster: snapshot.roster.filter(row => ids.has(row.playerId)),
+      games: snapshot.games.filter(game => teams.has(game.teamAbbreviation)), forecasts: snapshot.forecasts.filter(row => ids.has(row.playerId)), lockedAssignments: snapshot.lockedAssignments.filter(row => ids.has(row.playerId)),
+      rules: { ...snapshot.rules, rosterSlots: { ...rules.rosterSlots, BN: ids.size } } };
+    const alone = evaluatePlan(few, onlyHold, hold.objective, [], false), held = { ...alone, comparisonEligible: alone.comparisonEligible && hold.comparisonEligible }, known = new Map<string, { first: number; total: number } | null>();
+    const tonight = (plan: PlanEvaluation) => plan.assignments.reduce((sum, row) => slateIds.has(row.gameId) ? sum + (points(row.playerId, row.gameId) ?? 0) : sum, 0);
+    return (player: number, drop: number) => {
+      const pickup = goalie(pool[player].player.id) ? pool[player] : null, room = rooms[drop], leaving = goalie(room.drop.id ?? "") ? room.drop.id! : null, key = `${pickup?.player.id ?? ""}|${leaving ?? ""}`;
+      if (!pickup && !leaving) return null;
+      if (!known.has(key)) {
+        if (Date.now() >= deadline) return null;
+        const conditional = time(at) > time(asOf), leaves: PlanStep[] = !leaving ? [] : [{ id: "today:leave", ...(room.reserve ? { type: "reserve" as const, reservePosition: room.reserve.position as PlanStep["reservePosition"], effectiveAt: at } : { type: "drop" as const, effectiveAt: new Date(dropAt).toISOString() }), playerId: leaving, at, conditional: false, dependsOn: [] }];
+        const plan = evaluatePlan(few, onlyHold, hold.objective, [...leaves, ...(pickup ? [{ id: "today:add", type: "add" as const, playerId: pickup.player.id, at, effectiveAt: pickup.effectiveAt, conditional: conditional || pickup.player.availability === "waivers", dependsOn: [] }] : [])], false);
+        const total = plan.legal ? comparablePointsDelta(plan, held) : null;
+        known.set(key, total === null ? null : { first: tonight(plan) - tonight(held), total });
+      }
+      return known.get(key)!;
+    };
+  }
   /** That day's part of a plan, counted as the evaluator counts the whole. */
   const startsOn = (plan: PlanEvaluation): Pick<PlanEvaluation, "activeGames" | "objective"> & WithStartCounts => {
     const rows = plan.assignments.filter(row => slateIds.has(row.gameId)), goalies = rows.filter(row => row.slotId.startsWith("G#")), chances = goalies.map(row => rowStarts(plan, row));
