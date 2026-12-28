@@ -102,6 +102,8 @@
 .guideState[data-state="close"] { border-color: s.$ink-strong; color: s.$ink-strong; }
 .guideBody { margin-top: v.$space-xs; }
 .guideBody p { flex: 1; min-width: 0; margin: 0; color: s.$ink-muted; font-size: s.$text-sm; }
+.workspace .askStarts { margin: 0 0 v.$space-xs; color: s.$ink-muted; font-size: s.$text-xs; }
+.workspace .askStarts button { @include s.house-button; min-height: v.$control-height-sm; white-space: nowrap; }
 .workspace .guideBody button { @include s.house-button; flex: none; min-height: v.$control-height-sm; white-space: nowrap; }
 .workspace .guideBody button[aria-pressed="true"] { @include s.toggle-on; }
 .categoryFocus { display: flex; align-items: center; gap: v.$space-xs-plus; min-width: 0; color: s.$ink-muted; font-size: s.$text-sm; white-space: nowrap; }

@@ -1,7 +1,9 @@
+import type { ReactNode } from "react";
 import type { PlanningPlayer, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { DayMoves, Gain, TodayMove, TodayRankings } from "lib/rosterScheduleOptimizer/todayMoves";
 import type { TodayWindow } from "lib/rosterScheduleOptimizer/todayWindow";
 import { planningDay, planningDayStart } from "lib/rosterScheduleOptimizer/planningDates";
+import { IF_MINIMUM_REACHED } from "lib/rosterScheduleOptimizer/pointsComparison";
 import { clock, dayTurnText, moment, viewerZone } from "lib/rosterScheduleOptimizer/turnTimes";
 import { startsNet } from "./planGrid";
 import styles from "./TodayMoves.module.scss";
@@ -16,7 +18,8 @@ const starts = (games: number) => `${plus(games)} start${Math.abs(games) === 1 ?
 /** Skater starts are whole; projected goalie starts keep their own label, and an unknown chance is said (TJ #342). */
 const startsText = ({ games, starts: parts }: Gain) => !parts ? starts(games) : [...(parts.skaterGames || !parts.goalieStarts && !parts.unknownPlayerIds.length ? [starts(parts.skaterGames)] : []),
   ...(parts.goalieStarts ? [startsNet(0, { ...parts, skaterGames: 0 })] : []), ...(parts.unknownPlayerIds.length ? ["goalie start chance unknown"] : [])].join(", ");
-export const gainText = (gain: Gain, categories: boolean) => { const { points } = gain; return `${startsText(gain)}${categories ? "" : points === null ? ", points unknown" : `, ${plus(points)} pts`}`; };
+/** `label` false: the caller sets the goalie minimum's words apart from the number. */
+export const gainText = (gain: Gain, categories: boolean, label = true) => { const { points } = gain; return `${startsText(gain)}${categories ? "" : points === null ? ", points unknown" : `, ${plus(points)} pts${gain.conditional && label ? ` ${IF_MINIMUM_REACHED}` : ""}`}`; };
 /** An instant in the viewer's zone, naming New York's 3:00 a.m. where it is that and reads differently here. */
 const when = (instant: string, zone: string) => { const text = moment(instant, zone), turn = Date.parse(instant) === Date.parse(planningDayStart(planningDay(instant)));
   return turn && clock(instant, zone) !== "3:00 AM" ? `${text} your time (3:00 a.m. ET)` : turn ? `${text} ET` : text; };
@@ -25,10 +28,12 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 /** Blueprint D2 and D3 (TJ #334, #343): the moves that count before today's first lock, best for the rest of the matchup
  * first and best tonight second; once Today is closed or off, a dated preview that can't be used. It follows the day the
  * plan starts from (TJ, F-042): on a later day it names that day, and its moves are only ever that preview. */
-export default function TodayMoves({ window, rankings, loading, now, endDate, categories, players, weekPlan, outOfDate = false, canUse, reasonId, onUse, select }: {
+export default function TodayMoves({ window, rankings, loading, now, endDate, categories, players, weekPlan, askStarts, outOfDate = false, canUse, reasonId, onUse, select }: {
   window: TodayWindow; rankings: TodayRankings | undefined; loading: boolean; now: Date; endDate: string; categories: boolean; players: ReadonlyMap<string, PlanningPlayer>;
   /** The suggested week plan and what it adds, to say when it skips tonight's best. */
   weekPlan?: { steps: PlanStep[]; gain: Gain };
+  /** Asks for the goalie starts so far, beside gains that depend on them (V-08). */
+  askStarts?: ReactNode;
   /** The plan behind the ranking has expired and nothing newer has arrived. */
   outOfDate?: boolean;
   canUse: boolean; reasonId?: string; onUse?: (steps: PlanStep[]) => void; select: (id: string) => void }) {
@@ -47,8 +52,9 @@ export default function TodayMoves({ window, rankings, loading, now, endDate, ca
         <small>{player?.teamAbbreviation ?? "—"} · {player?.eligiblePositions.join("/") || "—"}{item.claim && " · Waivers"}</small></div>
       <div className={styles.who}>{item.dropPlayerId ? <><span className={styles.drop}>DROP</span><button type="button" className={styles.name} onClick={() => select(item.dropPlayerId!)}>{name(item.dropPlayerId)}</button></>
         : <small>{item.reserve ? `Move ${name(item.reserve.playerId)} to ${item.reserve.position} first; no drop needed` : "No drop needed"}</small>}</div>
-      <dl>{[...lines].sort((a, b) => Number(b[2] === list) - Number(a[2] === list)).map(([label, gain, key]) =>
-        <div key={key} data-lead={key === list || undefined}><dt>{label}</dt><dd>{gainText(gain, categories)}</dd></div>)}</dl>
+      {/* The goalie minimum's words stand small under the last gain they belong to (TJ, Dec 28, 2026); a screen reader hears them with each. */}
+      <dl>{[...lines].sort((a, b) => Number(b[2] === list) - Number(a[2] === list)).map(([label, gain, key], index, rows) =>
+        <div key={key} data-lead={key === list || undefined}><dt>{label}</dt><dd>{gainText(gain, categories, false)}{!categories && gain.conditional && gain.points !== null && <small className={rows.slice(index + 1).some(([, other]) => other.conditional) ? styles.srOnly : undefined}> {IF_MINIMUM_REACHED}</small>}</dd></div>)}</dl>
       {item.claim && <p>Only if your waiver claim goes through.</p>}
       {skipped && <p>Not in the suggested week plan, which adds {gainText(weekPlan!.gain, categories)}.</p>}
       {planNote && <p>{planNote}</p>}
@@ -69,10 +75,14 @@ export default function TodayMoves({ window, rankings, loading, now, endDate, ca
     const text = gainText(instead.gain, categories), same = text === gainText(item[instead.span], categories);
     return `${plan}; doing that ${usable ? "today" : `for ${dayName}`} gives ${same ? "no more" : text} ${instead.span === "matchup" ? through.replace("Through", "through") : usable ? "tonight" : "that day"}.`;
   };
-  const lists = (moves: DayMoves, dayName: string, usable: boolean) => ([["matchup", "Best for the rest of the matchup", moves.matchup, "for the rest of the matchup"],
-    ["day", usable ? "Best tonight" : `Best on ${dayName}`, moves.tonight, usable ? "tonight" : `on ${dayName}`]] as const).map(([key, title, rows, span]) => <section key={key} aria-label={title}>
+  const lists = (moves: DayMoves, dayName: string, usable: boolean) => <>{ranked(moves, dayName, usable, moves.conditional)}{moves.conditional && <section className={styles.ifReached} aria-label="If you reach your goalie minimum">
+    <h3>Only if you reach your goalie minimum</h3>{askStarts}{ranked({ ...moves, ...moves.conditional }, dayName, usable)}</section>}
+    {!moves.conditional && [...moves.matchup, ...moves.tonight].some(item => item.matchup.conditional || item.day.conditional) && askStarts}</>;
+  /** `apart`: the moves listed apart, so an empty list here doesn't deny them. Without it, for that group itself, empty lists are left out. */
+  const ranked = (moves: DayMoves, dayName: string, usable: boolean, apart?: DayMoves["conditional"]) => ([["matchup", "Best for the rest of the matchup", moves.matchup, "for the rest of the matchup"],
+    ["day", usable ? "Best tonight" : `Best on ${dayName}`, moves.tonight, usable ? "tonight" : `on ${dayName}`]] as const).filter(([, , rows]) => rows.length || moves.conditional === apart).map(([key, title, rows, span]) => <section key={key} aria-label={moves.conditional === apart ? title : `${title}, ${IF_MINIMUM_REACHED}`}>
       <h4>{title}</h4>
-      {rows.length ? <ol>{rows.slice(0, SHOWN).map((item, index) => move(item, index, key, moves.day, dayName, usable))}</ol> : <p>No move we checked beats holding your roster {span}.</p>}
+      {rows.length ? <ol>{rows.slice(0, SHOWN).map((item, index) => move(item, index, key, moves.day, dayName, usable))}</ol> : <p>No move we checked {apart?.[key === "day" ? "tonight" : key].length ? "is a sure gain over" : "beats"} holding your roster {span}.</p>}
     </section>);
   const nothing = !rankings || window.state === "ahead" && !ahead, waiting = loading && nothing, unranked = !loading && nothing, titled = window.isToday && window.state !== "weekly";
   return <section className={styles.today} aria-labelledby={titled ? "rso-today-title" : undefined} aria-label={titled || window.state === "weekly" ? undefined : gamesOn(window.day)}>

@@ -18,7 +18,7 @@ export const PLAN_SEARCH_FAILED = "We couldn't work out a plan. Your roster, mov
 /** The better plan minus the plan on screen. */
 export type PlanOffer = { games: number; points: number | null; adds: number;
   /** The parts of `games` when goalies are part of either plan (TJ #342). */
-  starts?: Pick<NetStarts, "skaterGames" | "goalieStarts" | "unknownPlayerIds"> };
+  starts?: Pick<NetStarts, "skaterGames" | "goalieStarts" | "unknownPlayerIds">; /** `points` hold only if the goalie minimum is reached (V-08). */ conditional?: true };
 export type PlanSearch = {
   /** "found": the search ended by itself. "stopped": the time limit ended it. "failed": a fault ended it. None claims
    * every plan was checked. */
@@ -31,7 +31,7 @@ export type PlanSearch = {
    * search ended. Null until then; a search stopped before any answer has no first time. */
   timing: { firstMs: number | null; finishedMs: number | null };
 };
-type Suggested = Pick<StreamingChain, "steps" | "netGames" | "netPoints" | "addsUsed"> & { starts?: NetStarts };
+type Suggested = Pick<StreamingChain, "steps" | "netGames" | "netPoints" | "addsUsed"> & { starts?: NetStarts; facts?: StreamingChainDetail["facts"] };
 const suggestedOf = (execution: RosterPlanningExecution): Suggested | null => execution.result?.streaming?.chains[0] ?? null;
 const movesOf = (plan: Suggested | null) => (plan?.steps ?? []).map(step =>
   `${step.type}:${step.playerId}:${step.dropPlayerId ?? ""}:${step.reservePosition ?? ""}:${planningDay(step.effectiveAt)}`).sort().join("|");
@@ -45,7 +45,7 @@ export function planOffer(shown: RosterPlanningExecution, later: RosterPlanningE
   const unknownPlayerIds = unknownBetween(part(after).unknownPlayerIds, part(from).unknownPlayerIds);
   const points = from.netPoints == null || after.netPoints == null ? null : after.netPoints - from.netPoints;
   const offer: PlanOffer = { games: skaterGames + goalieStarts, points: points !== null && Math.abs(points) < 1e-9 ? 0 : points, adds: after.addsUsed - from.addsUsed,
-    ...(goalieStarts || unknownPlayerIds.length ? { starts: { skaterGames, goalieStarts, unknownPlayerIds } } : {}) };
+    ...(goalieStarts || unknownPlayerIds.length ? { starts: { skaterGames, goalieStarts, unknownPlayerIds } } : {}), ...(points !== null && (before?.facts?.conditional || after.facts?.conditional) ? { conditional: true as const } : {}) };
   return offer.games === 0 && !offer.starts && !offer.points && offer.adds >= 0 ? null : offer;
 }
 /** Whether `a`'s suggested plan is worth more than `b`'s on the goal; a missing plan is holding. Starts go by what each plan

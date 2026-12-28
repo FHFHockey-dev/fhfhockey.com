@@ -1,7 +1,7 @@
 import { contributionLedger, startsLeft } from "./contributionLedger";
 import { normalizeEligibility } from "./eligibility";
 import { candidateAcquisitionSteps, candidateHorizonPoints, dropAllowed, evaluatePlan, hasKnownPointsComparison, unprojectedStats, scheduleAdmissionProblem, swapCategoryBreakdown, type CategorySwapRow } from "./planning";
-import { againstHold, comparablePointsDelta, totalsComplete, unknownStartChanges, type LineupGoal } from "./pointsComparison";
+import { againstHold, comparablePointsDelta, gainIsConditional, totalsComplete, unknownStartChanges, type LineupGoal } from "./pointsComparison";
 import { dropContribution, droppedOwnership, knownDropOrder, providerListsOut } from "./retention";
 import { expandActiveSlots } from "./slots";
 import { byProvenStarts, goalieNet, netStarts, provenStarts, startCounts, START_TOLERANCE, type NetStarts } from "./startCounts";
@@ -14,6 +14,8 @@ export type CandidatePlan = {
   netAGP: number | null; netPoints: number | null;
   /** The two parts of `netAGP`, when goalies are part of it: never shown as one number. */
   starts?: NetStarts;
+  /** `netPoints` holds only if the goalie minimum is reached (V-08). */
+  conditional?: true;
   /** Players without a projection whose starts this plan changes: `netPoints` is of supported points only (TJ #334, #336). */
   partialPlayerIds?: string[];
   /** A projection is missing from the plan's points total or Hold's, so starts can't settle a level `netPoints` (TJ #336). */
@@ -264,6 +266,7 @@ export function candidatePlanMetrics(source: PlanningSnapshot, intent: PlanInten
       ...(agpKnown && goalieNet(net) ? { starts: net } : {}),
       ...(uncounted.length && agpKnown ? { uncountedPlayerIds: uncounted } : {}),
       netPoints: pointsDelta,
+      ...(pointsDelta !== null && gainIsConditional(evaluation, baseline) ? { conditional: true as const } : {}),
       ...(pointsDelta !== null && !totalsComplete(evaluation, baseline) ? { pointsIncomplete: true as const } : {}),
       ...(pointsDelta !== null && unknownStartChanges(evaluation, baseline).length ? { partialPlayerIds: unknownStartChanges(evaluation, baseline) } : {}),
       netGoalieStarts: evaluation.goalie.expectedStarts != null && baseline.goalie.expectedStarts != null

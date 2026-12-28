@@ -1,6 +1,7 @@
 import type { GameForecastPoints } from "lib/rosterScheduleOptimizer/planning";
 import type { StartsNet } from "lib/rosterScheduleOptimizer/planFacts";
 import type { PlanningGame, PlanningPlayer } from "lib/rosterScheduleOptimizer/planningTypes";
+import { IF_MINIMUM_REACHED } from "lib/rosterScheduleOptimizer/pointsComparison";
 import { lastName } from "./SlotWeekGrid";
 import { moveNote, moveTime, pointTiers, signed, signedPoints, startsNet, stripLabel, type PlanGrid } from "./planGrid";
 import styles from "./PlanDayCards.module.scss";
@@ -22,7 +23,7 @@ export default function PlanDayCards({ dates, plan, players, games, pointsFor }:
     const rest = plan.facts.assignments.filter(row => row.date === date && !spots.has(row.playerId));
     return <li key={date} className={styles.day}>
       <header><h4>{new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })}</h4>
-        <p><b data-sign={day.netGames > 0 ? "up" : day.netGames < 0 ? "down" : undefined}>{startsNet(day.netGames, day.starts)}</b>{plan.pointsLeague && ` · ${signedPoints(day.netPoints)} FPts`}{partial(day.netPoints, day.partial, day.starts)} <span>vs Hold</span></p></header>
+        <p><b data-sign={day.netGames > 0 ? "up" : day.netGames < 0 ? "down" : undefined}>{startsNet(day.netGames, day.starts)}</b>{plan.pointsLeague && ` · ${signedPoints(day.netPoints)} FPts${day.conditional ? ` ${IF_MINIMUM_REACHED}` : ""}`}{partial(day.netPoints, day.partial, day.starts)} <span>vs Hold</span></p></header>
       {[...spots].map(([id, spot]) => { const move = moves.find(item => item.playerId === id), row = rows(id, date), note = move && moveNote(move);
         const meta = `${row.slot} · ${playerById.get(id)?.teamAbbreviation}${row.opponent ? ` ${row.opponent}` : ""}`;
         const body = <><small data-strip="" className={styles.strip}><span>{stripLabel(spot, plan.spots, move)}</span></small>
@@ -37,6 +38,6 @@ export default function PlanDayCards({ dates, plan, players, games, pointsFor }:
       {rest.length > 0 && <ul className={styles.rest} aria-label="Rest of the lineup">{rest.map(row => { const info = rows(row.playerId, date);
         return <li key={row.playerId}><b>{info.slot}</b><span>{lastName(nameOf(row.playerId))} <small>{info.opponent}</small></span><strong data-tier={info.tier}>{info.points}</strong></li>; })}</ul>}
       {day.displaced.length > 0 && <p className={styles.open}>Without {day.displaced.map(row => nameOf(row.playerId)).join(", ")}, who would start if you hold</p>}
-      <footer>Running total <b>{startsNet(day.totalGames, day.totalStarts)}</b>{plan.pointsLeague && ` · ${signedPoints(day.totalPoints)} FPts`}{partial(day.totalPoints, day.totalPartial, day.totalStarts)}</footer>
+      <footer>Running total <b>{startsNet(day.totalGames, day.totalStarts)}</b>{plan.pointsLeague && ` · ${signedPoints(day.totalPoints)} FPts${day.totalConditional && day.totalPoints !== null ? ` ${IF_MINIMUM_REACHED}` : ""}`}{partial(day.totalPoints, day.totalPartial, day.totalStarts)}</footer>
     </li>; })}</ol>;
 }

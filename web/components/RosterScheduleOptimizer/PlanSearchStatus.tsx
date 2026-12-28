@@ -1,4 +1,5 @@
 import type { PlanOffer, PlanSearch } from "lib/rosterScheduleOptimizer/planSearch";
+import { IF_MINIMUM_REACHED } from "lib/rosterScheduleOptimizer/pointsComparison";
 import { startsNet } from "./planGrid";
 import styles from "./PlanSearchStatus.module.scss";
 
@@ -11,7 +12,7 @@ export function offerText(offer: PlanOffer, goal: "points" | "games"): string {
   const unknown = offer.starts?.unknownPlayerIds.length ? "a goalie start chance not known" : null;
   const games = [whole ? count(whole, "active game", whole < 0) : null, goalies, unknown].filter(Boolean).join(", ") || null;
   const rounded = offer.points === null ? null : Number(offer.points.toFixed(1));
-  const points = rounded ? rounded < 0 ? `${Math.abs(rounded)} fewer projected points` : `+${rounded} projected points` : offer.points === null && offer.games ? "points unknown" : null;
+  const points = rounded ? `${rounded < 0 ? `${Math.abs(rounded)} fewer projected points` : `+${rounded} projected points`}${offer.conditional ? ` ${IF_MINIMUM_REACHED}` : ""}` : offer.points === null && offer.games ? "points unknown" : null;
   const adds = offer.adds ? offer.adds < 0 ? count(offer.adds, "add", true) : `${offer.adds} more add${offer.adds === 1 ? "" : "s"}` : null;
   return [...(goal === "points" ? [points, games] : [games, points]), adds].filter(Boolean).join(", ") || "ranks higher";
 }

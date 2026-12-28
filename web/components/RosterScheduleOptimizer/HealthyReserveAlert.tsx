@@ -1,4 +1,5 @@
 import type { HealthyReserve } from "lib/rosterScheduleOptimizer/healthyReserves";
+import { IF_MINIMUM_REACHED } from "lib/rosterScheduleOptimizer/pointsComparison";
 import { startsNet } from "./planGrid";
 import styles from "./HealthyReserveAlert.module.scss";
 
@@ -7,7 +8,7 @@ const signed = (value: number) => `${value > 0 ? "+" : ""}${Number.isInteger(val
 /** Whole active games, and projected goalie starts under their own label (TJ #342). */
 const gamesText = (activeGames: number, starts: NonNullable<HealthyReserve["activation"]>["starts"]) => starts ? startsNet(activeGames, starts, "long") : `${signed(activeGames)} active game${Math.abs(activeGames) === 1 ? "" : "s"}`;
 /** The planner's gain from activating him, or why there is none to show. */
-function gainText({ projectedPoints, activeGames, starts, nextWindow }: NonNullable<HealthyReserve["activation"]>) {
+function gainText({ projectedPoints, activeGames, starts, nextWindow, conditional }: NonNullable<HealthyReserve["activation"]>) {
   const positive = (projectedPoints ?? 0) > 0 || (activeGames ?? 0) > 0;
   // A locked weekly lineup: no gain this week; any known gain comes from later weekly windows.
   if (nextWindow && !positive) return { known: false, text: "Weekly lineup is locked — activating him counts from next week" };
@@ -16,7 +17,7 @@ function gainText({ projectedPoints, activeGames, starts, nextWindow }: NonNulla
   if (!positive && starts?.unknownPlayerIds.length) return { known: false, text: "Gain unknown: a goalie's start chance isn't known" };
   if (projectedPoints === null && (activeGames ?? 0) <= 0) return { known: false, text: "No added active games this week" };
   if (!positive) return { known: false, text: "No projected gain this week" };
-  const parts = [...(projectedPoints !== null ? [`${signed(projectedPoints)} projected pts`] : []),
+  const parts = [...(projectedPoints !== null ? [`${signed(projectedPoints)} projected pts${conditional ? ` ${IF_MINIMUM_REACHED}` : ""}`] : []),
     ...(activeGames !== null ? [gamesText(activeGames, starts)] : [])];
   return { known: true, text: nextWindow ? `Weekly lineup is locked; from next week: ${parts.join(" · ")}` : `${parts.join(" · ")} this week` };
 }
@@ -28,13 +29,13 @@ function contestText(reserves: HealthyReserve[], nameOf: (id: string) => string)
   if (!activated.length || activated.length === reserves.length) return null;
   // Several activations can share a slot, so each player's figure is his gain alone and the set gets its own total (PR4).
   const alone = activated.length > 1 ? " alone" : "";
-  const best = activated.map(({ playerId, activation }) => `${nameOf(playerId)}${activation!.projectedPoints !== null ? ` (${signed(activation!.projectedPoints)} pts${alone})`
+  const best = activated.map(({ playerId, activation }) => `${nameOf(playerId)}${activation!.projectedPoints !== null ? ` (${signed(activation!.projectedPoints)} pts${alone}${activation!.conditional ? ` ${IF_MINIMUM_REACHED}` : ""})`
     : activation!.activeGames !== null ? ` (${gamesText(activation!.activeGames, activation!.starts)}${alone})` : ""}`);
   const list = best.length === 1 ? best[0] : `${best.slice(0, -1).join(", ")} and ${best[best.length - 1]}`;
   // An unknown gain can't be called "best" (C7 H3).
   if (activated.some(({ activation }) => activation!.projectedPoints === null && activation!.activeGames === null)) return `Can be activated: ${list}.`;
   const together = activated[0].together;
-  const total = activated.length > 1 && together ? together.projectedPoints !== null ? `; together ${signed(together.projectedPoints)} pts`
+  const total = activated.length > 1 && together ? together.projectedPoints !== null ? `; together ${signed(together.projectedPoints)} pts${together.conditional ? ` ${IF_MINIMUM_REACHED}` : ""}`
     : together.activeGames !== null ? `; together ${gamesText(together.activeGames, together.starts)}` : "" : "";
   return `Only ${best.length === 1 ? "one" : best.length} can be activated: best ${best.length === 1 ? "is" : "are"} ${list}${total}.`;
 }

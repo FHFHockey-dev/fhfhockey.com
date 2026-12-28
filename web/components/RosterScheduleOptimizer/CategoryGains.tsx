@@ -1,6 +1,7 @@
 import { categoryEvent, categoryFormatter, categoryLabel } from "lib/rosterScheduleOptimizer/categoryFormat";
 import { unknownGoaliesBetween, unknownGoaliesIn, type CategoryGuide as Guide } from "lib/rosterScheduleOptimizer/categoryGuidance";
 import { swapCategoryBreakdown } from "lib/rosterScheduleOptimizer/planning";
+import { IF_MINIMUM_REACHED, gainIsConditional } from "lib/rosterScheduleOptimizer/pointsComparison";
 import type { LeagueRules, PlanEvaluation, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import styles from "./RosterScheduleOptimizer.module.scss";
 
@@ -40,7 +41,7 @@ export default function CategoryGains({ baseline, plan, scoring, label, reviewed
       <summary>{label}: points vs. no moves</summary>
       {diagnostics && <p>Totals from the players you can actually start in these dates, after your swaps, scored your league&apos;s way.</p>}
       {known ? <>
-        <p>No moves {formatPoints(before)} → with plan {formatPoints(after)}{finite(absoluteDifference) ? ` (${after >= before ? "+" : "−"}${formatPoints(absoluteDifference)})` : ""}</p>
+        <p>No moves {formatPoints(before)} → with plan {formatPoints(after)}{finite(absoluteDifference) ? ` (${after >= before ? "+" : "−"}${formatPoints(absoluteDifference)}${gainIsConditional(plan, baseline) ? ` ${IF_MINIMUM_REACHED}` : ""})` : ""}</p>
         {similar && <p>About the same (within 5%)</p>}
         {!reviewed && <p>Fill in the missing league rules before acting on this.</p>}
         {diagnostics && <p>Five percent uses the larger absolute plan total; two supported zero totals are equal. This is not a confidence interval or an automatic decision.</p>}

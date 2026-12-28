@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { PlanCheck } from "lib/rosterScheduleOptimizer/planning";
 import type { PlanningObjective, PlanStep } from "lib/rosterScheduleOptimizer/planningTypes";
 import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
+import { IF_MINIMUM_REACHED } from "lib/rosterScheduleOptimizer/pointsComparison";
 import { signed, startsNet, type PlanGrid, type PlanMove } from "./planGrid";
 import styles from "./TrySwap.module.scss";
 
@@ -40,7 +41,7 @@ export default function TrySwap({ trial, objective, check, nameOf, chosen, unava
   return <section className={styles.trial} aria-label="Trying a swap">
     <div className={styles.bar}>
       <p role="status"><strong>Trying: {words}.</strong> {!settled ? "Checking it against your league rules…" : !result ? "This swap can't be checked right now, so there is nothing to show." : !facts ? "This swap breaks a league rule with your roster as it is now."
-        : <>Against holding your roster: <b>{startsNet(result.netGames, result.starts)}</b>{week.pointsLeague && <>, <b>{result.netPoints === null ? "points unknown" : `${signed(result.netPoints, 1)} FPts`}</b></>}{partial && <em title={partial}> partial</em>}.</>} Your plan hasn&apos;t changed.</p>
+        : <>Against holding your roster: <b>{startsNet(result.netGames, result.starts)}</b>{week.pointsLeague && <>, <b>{result.netPoints === null ? "points unknown" : `${signed(result.netPoints, 1)} FPts${facts.conditional ? ` ${IF_MINIMUM_REACHED}` : ""}`}</b></>}{partial && <em title={partial}> partial</em>}.</>} Your plan hasn&apos;t changed.</p>
       <div className={styles.actions}><button type="button" onClick={onStop}>Stop trying</button>{facts && <button type="button" disabled={Boolean(blocked)} aria-describedby={blocked || chosen ? "rso-trial-note" : undefined} onClick={onUse}>Use this swap</button>}</div>
     </div>
     {facts && (blocked || chosen > 0) && <p id="rso-trial-note" className={styles.note}>{blocked ?? `Using it replaces the ${chosen === 1 ? "move" : `${chosen} moves`} you chose earlier. Undo brings ${chosen === 1 ? "it" : "them"} back.`}</p>}

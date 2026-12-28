@@ -1,5 +1,5 @@
 import type { NetStarts } from "./startCounts";
-import type { PlanEvaluation, PlanningSnapshot } from "./planningTypes";
+import type { PlanEvaluation, PlanningAssignment, PlanningSnapshot } from "./planningTypes";
 
 const finite = (value: number | null | undefined): value is number => value !== null && value !== undefined && Number.isFinite(value);
 
@@ -13,11 +13,41 @@ export function ratioCategoriesWorse(snapshot: Pick<PlanningSnapshot, "rules">, 
   });
 }
 const same = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((key, index) => key === right[index]);
+/** Only in a points league that takes every goalie point away below a minimum (V-08): whether a plan keeps them, loses them
+ * (its totals leave them out then), or its progress isn't known; and the goalie points already banked. */
+export type WithGoaliePoints = { goaliePoints?: { state: "kept" | "lost" | "unknown"; banked: number } };
+export const goaliePointsOf = (evaluation: PlanEvaluation) => (evaluation as PlanEvaluation & WithGoaliePoints).goaliePoints;
+const inGoal = (row: PlanningAssignment) => row.slotId.startsWith("G#");
+/** V-08 (TJ, Dec 28, 2026): in a league that takes every goalie point away below a minimum, and while the progress isn't
+ * known, a difference that rests on goalie points holds only if the minimum is reached. It is shown with these words and
+ * never ranked among confirmed gains. Two plans that start the same goalies differ by the same either way.
+ * `on`: only the games of one day. */
+export const IF_MINIMUM_REACHED = "if you reach your goalie minimum";
+export function gainIsConditional(plan: PlanEvaluation, baseline: PlanEvaluation, on: (row: PlanningAssignment) => boolean = () => true): boolean {
+  if (goaliePointsOf(plan)?.state !== "unknown" && goaliePointsOf(baseline)?.state !== "unknown") return false;
+  const goalies = (evaluation: PlanEvaluation) => evaluation.assignments.filter(row => inGoal(row) && on(row)).map(row => `${row.playerId}:${row.gameId}`).sort();
+  return !same(goalies(plan), goalies(baseline));
+}
+/** What a plan changes in points on some of its games, as the whole difference counts them: a goalie's points are nothing in
+ * a plan that loses them, also where both plans start him. `unpriced`: what a game without a projection counts as. */
+export function pointsDeltaOn(plan: PlanEvaluation, baseline: PlanEvaluation, on: (row: PlanningAssignment) => boolean, points: (playerId: string, gameId: string) => number | null, unpriced: 0 | null = null): number | null {
+  const lost = [plan, baseline].map(evaluation => goaliePointsOf(evaluation)?.state === "lost");
+  let sum = 0;
+  for (const [side, rows, others] of [[0, plan.assignments, baseline.assignments], [1, baseline.assignments, plan.assignments]] as const) for (const row of rows) {
+    const goalie = inGoal(row);
+    if (!on(row) || !(goalie && lost[0] !== lost[1]) && others.some(other => other.playerId === row.playerId && other.gameId === row.gameId)) continue;
+    const value = goalie && lost[side] ? 0 : points(row.playerId, row.gameId) ?? unpriced;
+    if (value === null) return null;
+    sum += side ? -value : value;
+  }
+  return sum;
+}
 /** The points difference between two evaluations of one snapshot, or null when it isn't known. Both fully priced: the
  * difference of totals. Otherwise the difference of supported points, only while the same roster players lack a projection
  * (TJ, 2026-11-12; #334, #336): adding or dropping one leaves the comparison unavailable. When a plan changes which of
  * those players' games start, the difference is still of supported points alone; `unknownStartChanges` names them, and
- * every surface that shows the number says it is partial. */
+ * every surface that shows the number says it is partial. Goalie points a missed minimum takes away count in neither total;
+ * while that isn't known they count in both, and `gainIsConditional` says so (V-08). */
 export function comparablePointsDelta(plan: PlanEvaluation, baseline: PlanEvaluation): number | null {
   if (plan.comparisonEligible && baseline.comparisonEligible && finite(plan.projectedValue) && finite(baseline.projectedValue))
     return plan.projectedValue - baseline.projectedValue;

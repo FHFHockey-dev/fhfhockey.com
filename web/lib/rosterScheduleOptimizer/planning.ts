@@ -9,7 +9,7 @@ import { expandActiveSlots } from "./slots";
 import { lineupLockProblem } from "./lineupLocks";
 import { acquisitionEffectiveAt, buildTimeline } from "./planningTimeline";
 import { deferBenchDecisions, explainBenchDecisions, reserveBenchEvaluation, type BenchEvaluationBudget } from "./benchDecisions";
-import { againstHold, comparablePointsDelta, partialNet, ratioCategoriesWorse, totalsComplete } from "./pointsComparison";
+import { againstHold, comparablePointsDelta, gainIsConditional, partialNet, ratioCategoriesWorse, totalsComplete, type WithGoaliePoints } from "./pointsComparison";
 import { dropEligible, droppedOwnership, knownDropOrder, orderDropCandidates, providerListsOut, reservedPlayerIds, userMarkedDrop } from "./retention";
 import { byProvenStarts, compareStarts, countStarts, goalieChoicesFor, goalieRanks, netGamesOf, netStarts, PLANNED_START_PROBABILITY, START_MASS_TOLERANCE, START_TOLERANCE, settledStarts, startChance, startChances, startValue, withStarts, type NetStarts, type WithStartCounts } from "./startCounts";
 import { buildStreamingChains, chainFromPlan, type StreamingPlanWithAlternatives } from "./streamingChain";
@@ -1327,6 +1327,12 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
       limitations.add("This plan misses the goalie minimum, so projected points leave out every goalie point, plus and minus: the league wipes them out.");
     }
   }
+  // Read by every comparison of two plans (`pointsComparison`). With no goalie points at all there is nothing to lose, and starts
+  // still to come that reach the minimum by themselves reach it whatever was played so far.
+  const reachedAnyway = hasMinimum && minimumWindowVerified && countsStartsFloor(minimum.counts) && !finite(minimum.credited) && Math.max(plannedStartGames.size, expectedStarts ?? 0) >= minimum.required!;
+  const bankedGoaliePoints = goaliePoints(realizedGoalieStats(snapshot.realized), snapshot.rules.scoring.weights);
+  const goaliePointsState: WithGoaliePoints["goaliePoints"] = !hasMinimum || minimum.penalty !== "lose_goalie_points" || snapshot.rules.scoring.mode !== "points" ? undefined
+    : { state: !risk || reachedAnyway || !bankedGoaliePoints && ![...chosen.values()].some(play => play.player.playerClass === "goalie") ? "kept" : shortfallKnown ? "lost" : "unknown", banked: bankedGoaliePoints };
   if (totalsUnresolved.length || !opportunitiesComplete) { projectedValue = null; matchupKnown = false; }
   const legal = timeline.legal && !invalidLocks && !weeklyEvidenceMissing && !snapshot.rules.unsupported.length && snapshot.rules.lineupMode !== "unsupported" && (snapshot.rules.lineupMode !== "weekly" || dates.every(date => !!lineupPeriodForDate(date)?.lockAt)) && !slotDiagnostics.some(item => item.severity === "error");
   if ([...chosen.values()].some(play => ["baseline", "blended"].includes(play.forecast?.sourceKind ?? ""))) limitations.add("Includes provisional baseline estimates; no calibrated uncertainty.");
@@ -1385,7 +1391,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
     && unresolved.every(issue => playFor.get(`${issue.playerId}:${issue.gameId}`)?.player.eligibilityVerified === true
       && !issue.reasons?.includes("conflicting_forecast"))) {
     const weights = Object.entries(snapshot.rules.scoring.weights).filter(([, weight]) => weight !== 0);
-    const known: StatLine = { ...snapshot.realized };
+    const known: StatLine = { ...snapshot.realized }, knownGoalies: StatLine = realizedGoalieStats(snapshot.realized);
     const unknownActive: string[] = [], unknownPlayers = new Set<string>();
     let priced = weights.every(([, weight]) => finite(weight));
     for (const play of chosen.values()) {
@@ -1393,14 +1399,17 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
       const usable = !!play.forecast && play.player.eligibilityVerified === true && required.every(key =>
         forecastAllows(play.forecast, key, "totals") && forecastAllows(play.forecast, key, "comparison") && finite(play.forecast!.stats[key]));
       if (!usable) { unknownActive.push(`${play.player.id}:${play.game.id}`); unknownPlayers.add(play.player.id); continue; }
-      for (const key of required) known[key] = (known[key] ?? 0)! + play.forecast!.stats[key]!;
+      for (const key of required) {
+        known[key] = (known[key] ?? 0)! + play.forecast!.stats[key]!;
+        if (play.player.playerClass === "goalie") knownGoalies[key] = (knownGoalies[key] ?? 0)! + play.forecast!.stats[key]!;
+      }
     }
     // A benched play with a value must still be approved for comparison, as the full comparison requires. One with no value
     // has nothing to approve: a benched player without a projection leaves the known part known.
     priced &&= [...playsByDate.values()].flat().every(play => unknownPlayers.has(play.player.id) || !play.forecast
       || scoringTargets(snapshot, play, applicability).some(key => !finite(play.forecast!.stats[key]))
       || scoringTargets(snapshot, play, applicability).every(key => forecastAllows(play.forecast, key, "comparison")));
-    const knownValue = weights.reduce((sum, [key, weight]) => sum + (known[key] ?? 0)! * weight, 0);
+    const knownValue = weights.reduce((sum, [key, weight]) => sum + (known[key] ?? 0)! * weight, 0) - (goaliePointsState?.state === "lost" ? goaliePoints(knownGoalies, snapshot.rules.scoring.weights) : 0);
     // Every unknown-valued roster player is listed, active or not: an added or dropped unknown player changes the set,
     // so that plan never compares (an unknown candidate is unknown for rankings, decision 47).
     if (priced && finite(knownValue)) knownComparison = { knownValue, unknownActive: unknownActive.sort(),
@@ -1416,7 +1425,7 @@ function evaluatePreparedPlan(prepared: ReturnType<typeof prepareEvaluation>, in
     const taken = new Set([...locks.filter(lock => !plays.some(play => play.player.id === lock.playerId)).map(lock => lock.slotId), ...startedRows.filter(row => days.includes(row.date)).map(row => row.slotId)]);
     return { scope, slots: goalieSlots.filter(slot => !taken.has(slot.id)).length, plays, forced: (id: string) => locks.some(lock => lock.playerId === id && lock.slotId !== null) };
   }), snapshot.players, forecasts, chosen);
-  const evaluation: PlanEvaluation & WithStartCounts = { ...withStarts(chosen.values()), ...(goalieChoices.length ? { goalieChoices } : {}), assignmentValue, comparisonEligible, knownComparison, valueUnknownPlayerIds,
+  const evaluation: PlanEvaluation & WithStartCounts & WithGoaliePoints = { ...withStarts(chosen.values()), ...(goalieChoices.length ? { goalieChoices } : {}), assignmentValue, comparisonEligible, knownComparison, ...(goaliePointsState ? { goaliePoints: goaliePointsState } : {}), valueUnknownPlayerIds,
     forecastManifestId: conflictingTargets.size
       ? `${snapshot.forecastManifest?.id ?? snapshot.id}:conflict:${conflictFingerprint(coverage.exclusions
         .filter(row => row.reasons.includes("conflicting_forecast")))}` : snapshot.forecastManifest?.id ?? snapshot.id,
@@ -1602,15 +1611,16 @@ function losesToHold(baseline: PlanEvaluation, evaluation: PlanEvaluation, point
  * dropped player added back, locks, waivers and allowances are all its rules, never restated here. */
 export type PlanCheck = { usable: boolean; reason: string | null; netGames: number; starts?: NetStarts; netPoints: number | null; meetsGoalieMinimum: boolean;
   /** A projection is missing from this plan's points total or Hold's (TJ #336). */ pointsIncomplete?: true;
+  /** `netPoints` holds only if the goalie minimum is reached (V-08). */ conditional?: true;
   /** The edited plan's own day-by-day facts and keep-him options; absent when it can't be used. */
   facts?: PlanFacts; keep?: Record<string, KeepOption> };
 export function checkPlanSteps(snapshot: PlanningSnapshot, intent: PlanIntent, baseline: PlanEvaluation, steps: PlanStep[]): PlanCheck {
   const verdict = (tried: PlanStep[]) => {
     const evaluation = evaluatePlan(snapshot, intent, baseline.objective, tried, false), usable = evaluation.legal && evaluation.budgetVerified;
-    return { evaluation, usable, ...netGamesOf(evaluation, baseline), netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline), ...(totalsComplete(evaluation, baseline) ? {} : { pointsIncomplete: true as const }) };
+    return { evaluation, usable, ...netGamesOf(evaluation, baseline), netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline), ...(gainIsConditional(evaluation, baseline) ? { conditional: true as const } : {}), ...(totalsComplete(evaluation, baseline) ? {} : { pointsIncomplete: true as const }) };
   };
   const { evaluation, usable, netGames, netPoints, starts } = verdict(steps);
-  const check: PlanCheck = { usable, reason: usable ? null : evaluation.limitations[0] ?? null, netGames, ...(starts ? { starts } : {}), netPoints, meetsGoalieMinimum: !evaluation.goalie.risk, ...(totalsComplete(evaluation, baseline) ? {} : { pointsIncomplete: true as const }) };
+  const check: PlanCheck = { usable, reason: usable ? null : evaluation.limitations[0] ?? null, netGames, ...(starts ? { starts } : {}), netPoints, meetsGoalieMinimum: !evaluation.goalie.risk, ...(netPoints !== null && gainIsConditional(evaluation, baseline) ? { conditional: true as const } : {}), ...(totalsComplete(evaluation, baseline) ? {} : { pointsIncomplete: true as const }) };
   if (!usable) return check;
   const ids = new Set([...snapshot.roster.map(row => row.playerId), ...steps.flatMap(step => [step.playerId, ...(step.dropPlayerId ? [step.dropPlayerId] : [])])]);
   const facts = planFacts(snapshot, baseline, evaluation, steps, forecastPointsReader(resolvePlanningContributions(snapshot, { playerIds: ids, consumer: "rso", usePolicy: currentRsoUsePolicy() })));

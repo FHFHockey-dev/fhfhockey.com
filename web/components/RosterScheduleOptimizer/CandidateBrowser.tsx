@@ -1,5 +1,5 @@
 import type { RosterPlanningOptions } from "hooks/useRosterPlanning";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useCandidateMetrics } from "hooks/useCandidateMetrics";
 import { normalizeEligibility } from "lib/rosterScheduleOptimizer/eligibility";
@@ -8,7 +8,7 @@ import { byProvenStarts, signedStarts } from "lib/rosterScheduleOptimizer/startC
 import { categoryUncertain, rankForCategory } from "lib/rosterScheduleOptimizer/categoryGuidance";
 import { categoryLabel } from "lib/rosterScheduleOptimizer/categoryFormat";
 import { unprojectedNames } from "lib/rosterScheduleOptimizer/missingValues";
-import { againstHold, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
+import { IF_MINIMUM_REACHED, againstHold, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
 import type { PlanIntent, PlanningPlayer, PlanningResult, PlanningSnapshot, PlanStep, ScoringCategory } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { InjuredOutWeek, PlayerRangeProjection } from "lib/rosterScheduleOptimizer/planning";
 import { providerListsOut } from "lib/rosterScheduleOptimizer/retention";
@@ -70,6 +70,8 @@ type Props = {
   snapshot: PlanningSnapshot | null;
   /** Every game of the planning dates, today's included even when the plan starts tomorrow; without it there is no Today. */
   scheduleGames?: PlanningSnapshot["games"];
+  /** Asks for the goalie starts so far, beside gains that depend on them (V-08). */
+  askStarts?: ReactNode;
   /** The planning dates have all been played: no pickup can help them, so no card is ranked or shown. */
   weekOver?: boolean;
   intent: PlanIntent;
@@ -144,7 +146,7 @@ export function noRankingReason(diagnostics: CandidateDiagnostic[] | undefined):
 const priorityClears = (snapshot: PlanningSnapshot | null) => snapshot?.rules.waivers?.mode === "priority"
   ? snapshot.players.flatMap(player => player.availability === "waivers" && player.waiverClearsAt ? [player.waiverClearsAt] : []) : [];
 
-export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null, openFilters, detailSlot = null, selectedId = null, readOnly = false, emptyRoster = false, projectionsLoaded, projections, scheduleGames, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, tryPlan, triedSteps, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf, weekOver = false, categoryFocus, onCategoryFocus, categoryRequests, categoryAsks = 0, onCompared }: Props) {
+export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null, openFilters, detailSlot = null, selectedId = null, readOnly = false, emptyRoster = false, projectionsLoaded, projections, askStarts, scheduleGames, alternativeCount, onAlternativeCount, executionOptions, preferredSort, searchQuery, changeSearch, calendar, players, rosterIds, snapshot, intent, manual, select, add, selectPlan, tryPlan, triedSteps, canSelectPlan, planningExpired, selectPlanReasonId, markAvailable, injuredWeekOf, weekOver = false, categoryFocus, onCategoryFocus, categoryRequests, categoryAsks = 0, onCompared }: Props) {
   const [view, setView] = useState<"team" | "all">("all");
   const [localQuery, setLocalQuery] = useState("");
   const query = searchQuery ?? localQuery;
@@ -290,7 +292,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
     ...(plan.starts ? [`Net proj. G starts ${signedStarts(plan.starts.goalieStarts)}${plan.starts.unknownPlayerIds.length ? " (partial)" : ""}`] : [])].join(" · ");
   const alternativeLine = (name: string, alternative: CandidatePlan) => <p className={styles.limitation} aria-label={`Alternative for ${name}`}>
     Alternative: {alternativeDrops(alternative).length ? `drop ${alternativeDrops(alternative).map(nameOf).join(", ")}` : "no drop"}
-    {!categories && ` · Net Pts ${signed(alternative.netPoints)}${pointsPartial && alternative.netPoints !== null ? " (partial)" : ""}`} · {netStartsText(alternative)}{alternativeLoses(alternative) && " · loses to holding"}</p>;
+    {!categories && ` · Net Pts ${signed(alternative.netPoints)}${pointsPartial && alternative.netPoints !== null ? " (partial)" : ""}${alternative.conditional ? ` ${IF_MINIMUM_REACHED}` : ""}`} · {netStartsText(alternative)}{alternativeLoses(alternative) && " · loses to holding"}</p>;
   const row = ({ player, projection, plan, alternative, comparison, diagnostic, upcomingGames }: Candidate, index: number, ranked = true) => <Fragment key={player.id}><CandidateCard
     player={player} rank={ranked ? index + 1 : null} calendar={calendar} upcomingGames={upcomingGames} plan={plan} comparison={comparison} snapshot={snapshot} categories={categories}
     diagnostic={diagnostic} evaluationState={loading ? "loading" : error ? "error" : !snapshot ? "no_snapshot" : "completed"}
@@ -351,7 +353,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
   const selected = selectedId ? candidates.find(row => row.player.id === selectedId) : undefined;
   const detailFacts = selected ? [
     selected.projection?.total != null && `Projected ${selected.projection.total.toFixed(1)} FP`,
-    selected.plan && !categories && `Net Pts ${signed(selected.plan.netPoints)}${pointsPartial && selected.plan.netPoints !== null ? " (partial)" : ""}`,
+    selected.plan && !categories && `Net Pts ${signed(selected.plan.netPoints)}${pointsPartial && selected.plan.netPoints !== null ? " (partial)" : ""}${selected.plan.conditional ? ` ${IF_MINIMUM_REACHED}` : ""}`,
     selected.plan && netStartsText(selected.plan),
   ].filter((fact): fact is string => Boolean(fact)) : [];
   const showToday = horizon === "today" && !!todayState;
@@ -363,7 +365,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
     {filterSlot && createPortal(filterFields(false), filterSlot)}
     {detailSlot && detailFacts.length > 0 && createPortal(<p className={styles.detailMetrics}>{detailFacts.join(" · ")}</p>, detailSlot)}
     {showToday ? <TodayMoves window={todayState!} rankings={today} loading={todayLoading} now={todayNow} endDate={snapshot!.context.endDate} categories={categories} players={new Map(players.map(player => [player.id, player]))}
-      weekPlan={weekPlan && weekGain ? { steps: weekPlan, gain: weekGain } : undefined} outOfDate={Boolean(actionsExpired)} canUse={Boolean(canSelectPlan) && !actionsExpired && !readOnly} reasonId={expiredReasonId}
+      askStarts={askStarts} weekPlan={weekPlan && weekGain ? { steps: weekPlan, gain: weekGain } : undefined} outOfDate={Boolean(actionsExpired)} canUse={Boolean(canSelectPlan) && !actionsExpired && !readOnly} reasonId={expiredReasonId}
       onUse={selectPlan && (steps => { if (!isExpired()) selectPlan(steps); })} select={select} />
       : weekOver ? <p className={styles.candidateStatus} role="status">This week is over, so no pickup can help it. Go to the current week to rank free agents.</p> : <>
     <div className={styles.candidateStatus}>
@@ -375,6 +377,7 @@ export default function CandidateBrowser({ toolbarSlot = null, filterSlot = null
         : `Ranked for ${focusLabel} only, compared with making no moves. A swap can cost you starts or other categories.`}</p>}
       {categories && !focus && <p className={styles.limitation}>Ranked by more starts. Each card shows the category gains and losses for the whole swap.</p>}
       {goalieBoost && !focus && <p className={styles.limitation}>Your goalie minimum may be missed, so goalies who add starts are listed first.</p>}
+      {!categories && !loading && filtered.some(({ plan, alternative }) => plan?.conditional || alternative?.conditional) && askStarts}
       {holdWins && !loading && <p className={styles.limitation}>No swap we compared beats holding your roster.</p>}
       {holdUntilKnown && !loading && <p className={styles.limitation}>Hold is still the best choice. Some goalies&apos; chances of starting aren&apos;t known yet, so no swap we compared is a sure gain.</p>}
       {retained && <p className={styles.limitation} role="status" aria-live="polite">Updating swaps for your Drop choices…</p>}

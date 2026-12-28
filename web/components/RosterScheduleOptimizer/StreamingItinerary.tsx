@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { STREAMING_NO_DROP, streamingChainSteps, type StreamingAlternative, type StreamingChainDetail, type StreamingGoalieMinimumDetail, type StreamingPlanWithAlternatives } from "lib/rosterScheduleOptimizer/streamingChain";
 import { HIGH_DEMAND_OWNERSHIP_PCT } from "lib/rosterScheduleOptimizer/retention";
-import { againstHold, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
+import { IF_MINIMUM_REACHED, againstHold, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
 import { planningDay } from "lib/rosterScheduleOptimizer/planningDates";
 import type { PlanCheckRequest } from "lib/rosterScheduleOptimizer/planCheck";
 import type { PlanCheck } from "lib/rosterScheduleOptimizer/planning";
@@ -52,6 +52,7 @@ function startsOver(a: StreamingChain, b: StreamingChain): StartsNet | undefined
   return { value: skaterGames + goalieStarts, skaterGames, goalieStarts, unknownPlayerIds: unknownBetween(part(a).unknownPlayerIds, part(b).unknownPlayerIds) };
 }
 const chainName = (chain: StreamingChain) => `${["one", "two", "three", "four"][chain.spots - 1] ?? chain.spots}-spot plan (${startsNet(chain.netGames, startsOf(chain))})`;
+const isConditional = (chain: StreamingChain) => Boolean((chain as StreamingChainDetail).facts?.conditional);
 const goalOf = (chain: StreamingChain): LineupGoal => chain.evaluation.objective === "outcome" ? "points" : "games";
 const losesToHold = (chain: StreamingChain, net: { games: number; points: number | null; starts?: StartsNet; incomplete?: boolean } = { games: chain.netGames, points: chain.netPoints, starts: startsOf(chain), incomplete: (chain as StreamingChainDetail).pointsIncomplete }) => againstHold(goalOf(chain), net.starts ?? net.games, net.points, !net.incomplete) === "worse";
 /** Why a plan that loses to holding on the lineup goal can't be used (TJ #308), and the goal it would serve. */
@@ -68,7 +69,7 @@ function pointsTradeoff(option: StreamingChain, suggested: StreamingChain): stri
   // What the other plan has fewer of is given up; what it has more of is added, never a negative loss.
   const parts = startsOver(suggested, option), side = (sign: 1 | -1) => parts ? { value: 0, skaterGames: Math.max(0, sign * parts.skaterGames), goalieStarts: Math.max(0, sign * parts.goalieStarts), unknownPlayerIds: [] } : undefined;
   const words = (part: StartsNet) => startsNet(0, part, "long").replaceAll("+", ""), lost = parts ? words(side(1)!) : plural(games, "start"), added = parts && (parts.skaterGames < 0 || parts.goalieStarts < 0) ? ` and adds ${words(side(-1)!)}` : "", unsure = parts?.unknownPlayerIds.length ? " (a goalie start chance isn't known)" : "";
-  return games > START_TOLERANCE && points > 1e-9 ? `gives up ${lost}${added}${unsure} for ${points < 0.05 ? "slightly more" : `${number(points)} more`} projected points` : null;
+  return games > START_TOLERANCE && points > 1e-9 ? `gives up ${lost}${added}${unsure} for ${points < 0.05 ? "slightly more" : `${number(points)} more`} projected points${[option, suggested].some(isConditional) ? ` ${IF_MINIMUM_REACHED}` : ""}` : null;
 }
 /** Goalie-minimum readout for the shown chain, and what meeting it costs against a chain that misses it (never silent).
  * Credited, confirmed and projected games stay apart, and only credited ones can say the minimum is met (TJ #334). */
@@ -84,7 +85,7 @@ function goalieStatus(minimum: StreamingGoalieMinimumDetail, chain: StreamingCha
   if (meets(chain)) {
     const other = chains.find(item => !meets(item) && (item.netGames > chain.netGames
       || item.netGames === chain.netGames && item.netPoints !== null && chain.netPoints !== null && item.netPoints > chain.netPoints));
-    if (other) tradeoff = `Meeting it costs ${other.netGames > chain.netGames + START_TOLERANCE ? startsNet(other.netGames - chain.netGames, startsOver(other, chain)).replace(/^\+/, "") : `${number(other.netPoints! - chain.netPoints!)} proj FPts`} versus the ${chainName(other)}, which is projected to miss it.`;
+    if (other) tradeoff = `Meeting it costs ${other.netGames > chain.netGames + START_TOLERANCE ? startsNet(other.netGames - chain.netGames, startsOver(other, chain)).replace(/^\+/, "") : `${number(other.netPoints! - chain.netPoints!)} proj FPts${[other, chain].some(isConditional) ? ` ${IF_MINIMUM_REACHED}` : ""}`} versus the ${chainName(other)}, which is projected to miss it.`;
   } else {
     const other = chains.find(meets);
     if (other) tradeoff = `The ${chainName(other)} is projected to meet it instead.`;
@@ -100,7 +101,7 @@ function goalieStatus(minimum: StreamingGoalieMinimumDetail, chain: StreamingCha
  * `confirm` contains the relevant input questions beside the disabled reason. */
 const REVIEW_RULES = "Review Acquisitions.";
 
-export default function StreamingItinerary({ check, dropFacts, plan, dates, from, through, today, nameOf, teamOf, selectDisabled, confirm, onSelect, onReviewRules, defaultOpen = true, title = "Streaming plan", collapsible = true, noAddLimit = false, grid, timeZone = "America/New_York", chosen, pointsLeague = true, addPeriodAt, goalieRuleConfirmed = false, suggestedAsked = 0, partialText = (ids, goalies) => partialNetText(ids, nameOf, undefined, null, goalies) }: {
+export default function StreamingItinerary({ check, dropFacts, plan, dates, from, through, today, nameOf, teamOf, selectDisabled, confirm, onSelect, onReviewRules, defaultOpen = true, title = "Streaming plan", collapsible = true, noAddLimit = false, grid, timeZone = "America/New_York", chosen, pointsLeague = true, addPeriodAt, goalieRuleConfirmed = false, askStarts, suggestedAsked = 0, partialText = (ids, goalies) => partialNetText(ids, nameOf, undefined, null, goalies) }: {
   plan: StreamingPlanWithAlternatives | undefined; dates: string[]; from?: string; through?: string; today: string; nameOf: (id: string) => string;
   teamOf: (id: string) => string | null; selectDisabled: string | null; confirm?: ReactNode; onSelect: (steps: PlanStep[]) => void;
   /** The evaluator's verdict on a whole edited plan (TJ #308), from the inputs this plan was computed from. Run only after
@@ -116,6 +117,8 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   pointsLeague?: boolean;
   /** Goes up each time the manager asks for the better plan the search found: the suggestion opens, over a chosen plan too. */
   suggestedAsked?: number;
+  /** Asks for the goalie starts so far, under a gain that depends on them (V-08). */
+  askStarts?: ReactNode;
   /** The manager confirmed what RSO inferred the goalie minimum counts. */
   goalieRuleConfirmed?: boolean;
   /** What a points net leaves out, in words; null when it is complete (TJ #331). */
@@ -211,12 +214,13 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
     if (!facts || problem || Math.abs(sum(facts.days.map(day => day.netGames))! - (total.starts?.skaterGames ?? total.games)) > START_TOLERANCE) return null;
     const next = ordered.find(({ leg }) => leg.startDate > startDate)?.leg.startDate, days = facts.days.filter(day => !next || day.date < next);
     const all = sum(facts.days.map(day => day.netPoints)), priced = all !== null && total.points !== null && Math.abs(all - total.points) < 0.05;
-    return days.length ? `plan ${startsNet(sum(days.map(day => day.netGames))!, days.at(-1)!.totalStarts)}${priced ? `, ${signed(sum(days.map(day => day.netPoints)))} FPts` : ""}${partialText(priced ? days.at(-1)!.totalPartial ?? [] : null, days.at(-1)!.totalStarts?.unknownPlayerIds) ? " partial" : ""} through ${weekday(days.at(-1)!.date)}` : null;
+    return days.length ? `plan ${startsNet(sum(days.map(day => day.netGames))!, days.at(-1)!.totalStarts)}${priced ? `, ${signed(sum(days.map(day => day.netPoints)))} FPts${days.at(-1)!.totalConditional ? ` ${IF_MINIMUM_REACHED}` : ""}` : ""}${partialText(priced ? days.at(-1)!.totalPartial ?? [] : null, days.at(-1)!.totalStarts?.unknownPlayerIds) ? " partial" : ""} through ${weekday(days.at(-1)!.date)}` : null;
   };
   const partial = !problem ? partialText(pointsLeague && total.points !== null ? facts?.partial ?? [] : null, total.starts?.unknownPlayerIds) : null;
-  const partialMark = partial && <> <em className={styles.partial} title={partial}>partial</em></>;
+  const ifReached = !problem && total.points !== null && facts?.conditional ? ` ${IF_MINIMUM_REACHED}` : "";
+  const partialMark = <>{ifReached}{partial && <> <em className={styles.partial} title={partial}>partial</em></>}</>;
   const uncertain = !problem && Boolean(total.starts?.range) && againstHold(goalOf(chain), total.starts!, total.points, !total.incomplete) === "unknown";
-  const partialNote = <>{uncertain && <p className={styles.note}><b>Uncertain:</b> a goalie&apos;s start chance isn&apos;t known, so holding your roster could be better.</p>}{partial && <p className={styles.note}>{partial}.</p>}</>;
+  const partialNote = <>{uncertain && <p className={styles.note}><b>Uncertain:</b> a goalie&apos;s start chance isn&apos;t known, so holding your roster could be better.</p>}{partial && <p className={styles.note}>{partial}.</p>}{ifReached && askStarts}</>;
   const spots = [...new Set(chain.legs.map(leg => leg.spot))];
   const describe = (id: string) => `${nameOf(id)}${teamOf(id) ? ` (${teamOf(id)})` : ""}`;
   const update = (patch: Partial<Pick<typeof choice, "chain" | "overrides">>) => { const next = { ...state, ...patch }; setChoice({ ...next, legs: chains[next.chain].legs }); };
@@ -229,7 +233,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
   const unpriced = goalOf(chain) === "points" && total.points === null && firstDrops(chain).length > 0
     ? "This plan's points aren't known, so it can't be compared with holding your roster." : null;
   const blocked = selectDisabled ?? problem ?? unpriced ?? (loss && !coversMinimum
-    ? `This plan ${loss.loss} than holding your roster.${loss.other ? ` To use it, switch the lineup goal to ${loss.other}.` : ""}` : null);
+    ? `This plan ${loss.loss} than holding your roster${ifReached}.${loss.other ? ` To use it, switch the lineup goal to ${loss.other}.` : ""}` : null);
   const legOn = (spot: number, date: string): { leg: StreamingLeg; index: number } | null => {
     const index = chain.legs.findIndex(leg => leg.spot === spot && leg.startDate <= date && date <= leg.endDate);
     return index < 0 ? null : { leg: chain.legs[index], index };
@@ -240,7 +244,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
             <strong>{nameOf(drop)} is rostered in {number(lost.ownership)}% of Yahoo leagues. Another team may claim this player after the drop.</strong>
             <span>Now: this plan is {startsNet(total.games, total.starts)}{pointsLeague && `, ${signed(total.points)} proj FPts`}{partialMark} through {weekday(facts!.days.at(-1)!.date)}.</span>
             <span>Later: games after {dateLabel(facts!.days.at(-1)!.date)} are not priced here.</span>
-            {keep ? <span>Keep this player instead: {startsNet(keep.netGames, keep.starts)}{pointsLeague && `, ${signed(keep.netPoints)} proj FPts`}{keepPartial(keep) && <em className={styles.partial} title={keepPartial(keep)!}> partial</em>}. <button type="button" disabled={Boolean(selectDisabled) || losesToHold(chain, { games: keep.netGames, points: keep.netPoints, starts: keep.starts, incomplete: keep.pointsIncomplete })} onClick={() => onSelect(keep.steps)}>Keep {nameOf(drop)}</button></span>
+            {keep ? <span>Keep this player instead: {startsNet(keep.netGames, keep.starts)}{pointsLeague && `, ${signed(keep.netPoints)} proj FPts${keep.conditional ? ` ${IF_MINIMUM_REACHED}` : ""}`}{keepPartial(keep) && <em className={styles.partial} title={keepPartial(keep)!}> partial</em>}. <button type="button" disabled={Boolean(selectDisabled) || losesToHold(chain, { games: keep.netGames, points: keep.netPoints, starts: keep.starts, incomplete: keep.pointsIncomplete })} onClick={() => onSelect(keep.steps)}>Keep {nameOf(drop)}</button></span>
               : <span>There is no legal version of this plan that keeps this player.</span>}
           </div>;
   const tradeoffs = chains.flatMap((option, index) => { const text = pointsTradeoff(option, chains[0]); return text ? [{ index, text }] : []; });
@@ -260,7 +264,7 @@ export default function StreamingItinerary({ check, dropFacts, plan, dates, from
     {remarks}
   </>, notes = <>
     {goalie && <p className={styles.totals} aria-label="Goalie minimum">{goalie.status}{swapped ? " (before swaps)" : ""}</p>}
-    {loss && coversMinimum && <p className={styles.note}>It is projected to cover your goalie minimum, but {loss.loss} than holding your roster.</p>}
+    {loss && coversMinimum && <p className={styles.note}>It is projected to cover your goalie minimum, but {loss.loss} than holding your roster{ifReached}.</p>}
     {goalie?.tradeoff && <p className={styles.note}>{goalie.tradeoff}</p>}
   </>;
   const list = <ol className={styles.days}>{dates.filter(date => date >= today).map(date => unplanned(date) ? <li key={date} className={`${styles.day} ${styles.greyedDay}`}>

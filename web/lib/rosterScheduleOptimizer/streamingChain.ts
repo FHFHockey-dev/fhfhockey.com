@@ -4,7 +4,7 @@ import { expandActiveSlots } from "./slots";
 import { acquisitionEffectiveAt } from "./planningTimeline";
 import { dropEligible, HIGH_DEMAND_OWNERSHIP_PCT, providerListsOut, reservedPlayerIds } from "./retention";
 import { byProvenStarts, goalieNet, netStarts, PLANNED_START_PROBABILITY, START_TOLERANCE, startChance, startScale, startWeight, type NetStarts } from "./startCounts";
-import { againstHold, comparablePointsDelta, partialNet, ratioCategoriesWorse, totalsComplete } from "./pointsComparison";
+import { againstHold, comparablePointsDelta, gainIsConditional, goaliePointsOf, partialNet, ratioCategoriesWorse, totalsComplete } from "./pointsComparison";
 import { INFERRED_GOALIE_MINIMUM_KEY, INFERRED_GOALIE_MINIMUM_SOURCE, INFERRED_GOALIE_NOTE_PREFIX } from "./providerRules";
 import { createJointSearch, type JointDrop, type JointPlan, type JointPlayer } from "./jointStreaming";
 import { keepOptions, planFacts, type KeepOption, type PlanFacts } from "./planFacts";
@@ -432,7 +432,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   /** Projected FPts over a lineup's remaining assignments (the ranking total); null when any is unknown. */
   const scoreOf = (evaluation: PlanEvaluation) => {
     let total = 0;
-    for (const row of evaluation.assignments) if (openGames.has(row.gameId) && row.date >= dates[0]) {
+    for (const row of evaluation.assignments) if (openGames.has(row.gameId) && row.date >= dates[0] && !(row.slotId.startsWith("G#") && goaliePointsOf(evaluation)?.state === "lost")) {
       const player = players.get(row.playerId), value = player ? blended(player, row.gameId) : null;
       if (value === null) return null;
       total += value;
@@ -689,7 +689,7 @@ export function buildStreamingChains(inputs: StreamingInputs): StreamingPlanWith
   // Only the offered chains get the keep-him comparison, so it costs an evaluation per warned drop at most.
   for (const chain of [...plan.chains, ...plan.alternatives] as Array<StreamingChain & StreamingChainDetail>) {
     const keep = keepOptions(chain.steps, chain.facts!, steps => { const evaluation = inputs.evaluate(steps);
-      return { usable: evaluation.legal && evaluation.budgetVerified, netGames: netStarts(evaluation, baseline).value, starts: goalieNet(netStarts(evaluation, baseline)), netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline), ...(totalsComplete(evaluation, baseline) ? {} : { pointsIncomplete: true as const }) }; });
+      return { usable: evaluation.legal && evaluation.budgetVerified, netGames: netStarts(evaluation, baseline).value, starts: goalieNet(netStarts(evaluation, baseline)), netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline), ...(gainIsConditional(evaluation, baseline) ? { conditional: true as const } : {}), ...(totalsComplete(evaluation, baseline) ? {} : { pointsIncomplete: true as const }) }; });
     if (Object.keys(keep).length) chain.keep = keep;
   }
   if (inputs.firstAnswer) plan.bestFound = true;
@@ -718,7 +718,7 @@ export function chainFromPlan(snapshot: PlanningSnapshot, baseline: PlanEvaluati
     const own = { playerId: step.playerId, games: rows.length, gameDates: rows.map(row => row.date).sort(), points: values.every(value => value !== null) ? values.reduce<number>((sum, value) => sum + value!, 0) : null };
     return { spot, step, actionDate: day(step.at), startDate, endDate: endDate < startDate ? startDate : endDate, dropPlayerId: step.dropPlayerId ?? OPEN_SPOT, ...own, options: [{ ...own, recentPointsPerGame: null, recentGames: null }] };
   });
-  const net = (plan: PlanEvaluation) => ({ usable: plan.legal && plan.budgetVerified, netGames: netStarts(plan, baseline).value, starts: goalieNet(netStarts(plan, baseline)), netPoints: comparablePointsDelta(plan, baseline), partial: partialNet(plan, baseline), ...(totalsComplete(plan, baseline) ? {} : { pointsIncomplete: true as const }) });
+  const net = (plan: PlanEvaluation) => ({ usable: plan.legal && plan.budgetVerified, netGames: netStarts(plan, baseline).value, starts: goalieNet(netStarts(plan, baseline)), netPoints: comparablePointsDelta(plan, baseline), partial: partialNet(plan, baseline), ...(gainIsConditional(plan, baseline) ? { conditional: true as const } : {}), ...(totalsComplete(plan, baseline) ? {} : { pointsIncomplete: true as const }) });
   const facts = planFacts(snapshot, baseline, evaluation, steps, points), keep = keepOptions(steps, facts, tried => net(evaluate(tried))), { netGames, netPoints } = net(evaluation);
   return { spots: spots as 1 | 2, legs, steps, evaluation, netGames, ...(goalieNet(netStarts(evaluation, baseline)) ? { starts: netStarts(evaluation, baseline) } : {}), netPoints, addsUsed: adds.length, addsAvailable, facts, ...(totalsComplete(evaluation, baseline) ? {} : { pointsIncomplete: true as const }), ...(Object.keys(keep).length ? { keep } : {}), ...(Object.keys(before).length ? { before } : {}) };
 }

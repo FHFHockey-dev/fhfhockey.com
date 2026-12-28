@@ -4,7 +4,7 @@ import { categoryUncertain } from "lib/rosterScheduleOptimizer/categoryGuidance"
 import { categoryFormatter, categoryLabel } from "lib/rosterScheduleOptimizer/categoryFormat";
 import { OWNERSHIP_TIE_NOTE, injuryDisplay, notCountedText, ownershipLabel, retentionCaution, retentionCautionText } from "lib/rosterScheduleOptimizer/retention";
 import type { GameForecastPoints, InjuredOutWeek, PlayerRangeProjection } from "lib/rosterScheduleOptimizer/planning";
-import { againstHold, type HoldVerdict, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
+import { IF_MINIMUM_REACHED, againstHold, type HoldVerdict, type LineupGoal } from "lib/rosterScheduleOptimizer/pointsComparison";
 import { datesBetween } from "lib/rosterScheduleOptimizer/planningDates";
 import { goalieStartsText, signedStarts, type NetStarts } from "lib/rosterScheduleOptimizer/startCounts";
 import ForecastPoints from "./ForecastPoints";
@@ -178,6 +178,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
     <strong data-unknown={value == null || undefined} data-sign={value == null ? undefined : value > 0 ? "positive" : value < 0 ? "negative" : "zero"}
       title={value == null ? label === "Net AGP" ? "Your roster, schedule or league rules are incomplete, so active games can't be compared" : "Not enough projection data yet" : partial ? label === "Net AGP" ? `Leaves out ${plan!.uncountedPlayerIds!.map(nameOf).join(", ")}: NHL team not confirmed` : plan?.partialPlayerIds?.length ? `Projected points only. This swap also changes games for ${plan.partialPlayerIds.map(nameOf).join(", ")}, who ${plan.partialPlayerIds.length === 1 ? "has" : "have"} no projection` : pointsWithout ? `Projected points ${pointsWithout}` : "Counted on projected players only; some of your roster's games have no projection" : undefined}>{value == null ? "unknown" : signed(value)}</strong>
     <small>{label.startsWith("Net ") ? <><span className={styles.srOnly}>Net </span>{label.slice(4)}</> : label}{partial && value != null && <em className={styles.partial}> partial</em>}</small>
+    {value != null && label !== "Net AGP" && plan?.conditional && <small className={styles.ifReached}> {IF_MINIMUM_REACHED}</small>}
   </span>;
   const textActions = (!(plan && selectPlan) && ACQUIRABLE.includes(player.availability))
     || (!plan && evaluationState === "completed" && diagnostic?.status === "not_selected" && Boolean(compare))
@@ -294,7 +295,7 @@ export default function CandidateCard({ player, rank, plan, comparison, diagnost
           </p>}
           {injury === "out" ? <p className={styles.reason} data-injury="out">{injuredWeek?.points != null && <s className={styles.excludedPoints}>{injuredWeek.points.toFixed(1)}</s>}
             {injuredText}</p>
-            : plan && <p id={lossReasonId} className={styles.reason}>{focusReason ?? reasonFor(plan, categories, drops.length, judged, verdict)}</p>}
+            : plan && <p id={lossReasonId} className={styles.reason}>{focusReason ?? reasonFor(plan, categories, drops.length, judged, verdict)}{!categories && plan.conditional && `, ${IF_MINIMUM_REACHED}`}</p>}
           {effective && <p className={styles.reason}>{effective}{inWeekPlan === null ? "" : inWeekPlan ? " · in the suggested week plan" : " · not in the suggested week plan"}</p>}
           {tieNote && <p className={styles.reason}>{OWNERSHIP_TIE_NOTE}</p>}
           {categories && plan?.categoryBreakdown && <p className={styles.reason} aria-label="Category changes for the whole swap">
