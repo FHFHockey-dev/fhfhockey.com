@@ -2097,6 +2097,22 @@ td.stickyPlayerCell {
   text-align: center;
 }
 
+.matrixTierBadge {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+  border: 1px solid $border-muted;
+  border-radius: v.$border-radius-sm;
+  padding: 3px 4px;
+  color: v.$text-primary;
+  font-family: v.$font-family-primary;
+  font-size: 10px;
+  font-weight: v.$font-weight-bold;
+  line-height: 1.1;
+  text-align: center;
+}
+
 .matrixLegendNote {
   overflow: hidden;
   margin-left: v.$space-xs;

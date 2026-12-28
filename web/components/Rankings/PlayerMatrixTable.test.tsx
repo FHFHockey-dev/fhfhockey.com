@@ -703,6 +703,27 @@ describe("PlayerMatrixTable", () => {
     expect(screen.getByText("MCM not published for 2025\u201326 yet")).toBeTruthy();
   });
 
+  it.each(["BEAST+", "BEAST", "MCM", "MCM Watch"])("shows the tier's name %s as a badge", (tier) => {
+    const column = { ...payload.meta.metricColumns[0], metricKey: "beast_tier", groupKey: "overall_context", shortLabel: "BEAST", fullLabel: "BEAST Tier" } as PlayerMatrixResponse["meta"]["metricColumns"][number];
+    const row = payload.rows[0];
+    const tiered: PlayerMatrixResponse = {
+      ...payload,
+      rows: [{ ...row, metrics: { beast_tier: { ...row.metrics.points_per_60, metricKey: "beast_tier", shortLabel: "BEAST", fullLabel: "BEAST Tier",
+        rawValue: 84.2, formattedValue: tier, percentile: null, rank: null, rankScopes: undefined, qualifiedPeerCount: 0, availabilityState: "available", availabilityReason: null } } }],
+      meta: { ...payload.meta, metricColumns: [column] },
+    };
+    for (const displayMode of ["both", "metric_value"] as const) {
+      const { unmount } = render(
+        <PlayerMatrixTable payload={tiered} isLoading={false} selectedPlayerId={1} displayMode={displayMode}
+          onSelectPlayer={vi.fn()} onSortMetric={vi.fn()} onPageChange={vi.fn()} onPageSizeChange={vi.fn()} />,
+      );
+      const cell = screen.getByLabelText(`BEAST Tier: ${tier}`);
+      expect(cell.textContent).toBe(tier);
+      expect(cell.closest("td")!.textContent).toBe(tier);
+      unmount();
+    }
+  });
+
   it("shows a muted dash, not N/A, for scored players without a BEAST tier", () => {
     const beastColumn = {
       ...payload.meta.metricColumns[0],

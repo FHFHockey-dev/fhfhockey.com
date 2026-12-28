@@ -179,6 +179,21 @@ function MatrixMetricCell({
     );
   }
 
+  // A tier is a name, not a percentile: it has no score or rank of its own.
+  if (cell.metricKey === "beast_tier" && !unavailable && cell.formattedValue) {
+    return (
+      <td className={styles.matrixMetricScoreCell}>
+        <span
+          className={styles.matrixTierBadge}
+          title={title}
+          aria-label={`${cell.fullLabel}: ${cell.formattedValue}`}
+        >
+          {cell.formattedValue}
+        </span>
+      </td>
+    );
+  }
+
   return (
     <td className={styles.matrixMetricScoreCell}>
       {showValue ? (
