@@ -1,8 +1,7 @@
 import { capacityPlanningSnapshot, createCurrentPlanningReadSession, planningMonotonicNow, type CurrentPlanningOptions } from "lib/rosterScheduleOptimizer/currentPlanningRead";
 import { leadsBy, PLAN_SEARCH_FAILED, EARLY_PLAN_GRACE_MS, PLAN_SEARCH_LIMIT_MS, planOffer, SEARCH_STOPPED_BEFORE_DATA, type PlanSearch } from "lib/rosterScheduleOptimizer/planSearch";
 import type { RosterPlanningExecution } from "lib/rosterScheduleOptimizer/executionAdapter";
-import type { PlanCheckRequest } from "lib/rosterScheduleOptimizer/planCheck";
-import type { PlanCheck } from "lib/rosterScheduleOptimizer/planning";
+import type { MoveCheck, PlanCheckRequest } from "lib/rosterScheduleOptimizer/planCheck";
 import type { PlanIntent, PlanningSnapshot } from "lib/rosterScheduleOptimizer/planningTypes";
 import type { RepeatedPart } from "./rosterPlanning.worker";
 import { yahooPlanningReadBroker } from "./yahooPlanningReadBroker";
@@ -19,7 +18,7 @@ function createPlanningWorker() {
 }
 
 /** The verdict on an edited plan, from the same snapshot, intent and read as the plan it edits; null when it can't be given. */
-export type RosterPlanCheck = (request: PlanCheckRequest) => Promise<PlanCheck | null>;
+export type RosterPlanCheck = (request: PlanCheckRequest) => Promise<MoveCheck | null>;
 /** What the page shows for one request. The suggested plan in `execution` never changes by itself once shown. */
 export type PlanDelivery = { execution?: RosterPlanningExecution; error?: string; search: PlanSearch | null;
   /** Best Fit is still being compared. */
@@ -27,7 +26,7 @@ export type PlanDelivery = { execution?: RosterPlanningExecution; error?: string
 type Execution = { promise: Promise<RosterPlanningExecution>; users: number; cancel: () => void; check?: RosterPlanCheck;
   delivery: () => PlanDelivery; listeners: Set<() => void>; takeOffer: () => void; searchAgain: () => void };
 type Search = { startedAt?: number; fitOnly?: boolean; onStage?: (execution: RosterPlanningExecution) => void };
-type JobResult = RosterPlanningExecution & { check?: PlanCheck | null };
+type JobResult = RosterPlanningExecution & { check?: MoveCheck | null };
 /** Without a worker the search runs in the page: a fault reads the same there, and an abandoned request stays one. */
 const searchFault = (error: unknown): never => {
   if (error instanceof DOMException && error.name === "AbortError") throw error;

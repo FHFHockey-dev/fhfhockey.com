@@ -1622,18 +1622,19 @@ export type PlanCheck = { usable: boolean; reason: string | null; netGames: numb
   /** A projection is missing from this plan's points total or Hold's (TJ #336). */ pointsIncomplete?: true;
   /** `netPoints` holds only if the goalie minimum is reached (V-08). */ conditional?: true;
   /** The edited plan's own day-by-day facts and keep-him options; absent when it can't be used. */
-  facts?: PlanFacts; keep?: Record<string, KeepOption> };
-export function checkPlanSteps(snapshot: PlanningSnapshot, intent: PlanIntent, baseline: PlanEvaluation, steps: PlanStep[]): PlanCheck {
+  facts?: PlanFacts; keep?: Record<string, KeepOption>;
+  /** Only for a preview: the move is legal, but whether an add is left for it isn't known. Its facts are there, and it can't be used yet. */ budgetUnknown?: true };
+export function checkPlanSteps(snapshot: PlanningSnapshot, intent: PlanIntent, baseline: PlanEvaluation, steps: PlanStep[], preview = false): PlanCheck {
   const verdict = (tried: PlanStep[]) => {
     const evaluation = evaluatePlan(snapshot, intent, baseline.objective, tried, false), usable = evaluation.legal && evaluation.budgetVerified;
     return { evaluation, usable, ...netGamesOf(evaluation, baseline), netPoints: comparablePointsDelta(evaluation, baseline), partial: partialNet(evaluation, baseline), ...(gainIsConditional(evaluation, baseline) ? { conditional: true as const } : {}), ...(totalsComplete(evaluation, baseline) ? {} : { pointsIncomplete: true as const }) };
   };
   const { evaluation, usable, netGames, netPoints, starts } = verdict(steps);
   const check: PlanCheck = { usable, reason: usable ? null : evaluation.limitations[0] ?? null, netGames, ...(starts ? { starts } : {}), netPoints, meetsGoalieMinimum: !evaluation.goalie.risk, ...(netPoints !== null && gainIsConditional(evaluation, baseline) ? { conditional: true as const } : {}), ...(totalsComplete(evaluation, baseline) ? {} : { pointsIncomplete: true as const }) };
-  if (!usable) return check;
+  if (!usable && !(preview && evaluation.legal)) return check;
   const ids = new Set([...snapshot.roster.map(row => row.playerId), ...steps.flatMap(step => [step.playerId, ...(step.dropPlayerId ? [step.dropPlayerId] : [])])]);
   const facts = planFacts(snapshot, baseline, evaluation, steps, forecastPointsReader(resolvePlanningContributions(snapshot, { playerIds: ids, consumer: "rso", usePolicy: currentRsoUsePolicy() })));
-  return { ...check, facts, keep: keepOptions(steps, facts, verdict) };
+  return usable ? { ...check, facts, keep: keepOptions(steps, facts, verdict) } : { ...check, facts, budgetUnknown: true };
 }
 /** Marginal lineup capacity only: one hypothetical extra roster place, no acquisition/drop claim. */
 function defaultWorkQuotas(snapshot: PlanningSnapshot) {
