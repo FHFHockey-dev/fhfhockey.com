@@ -1,3 +1,4 @@
+import { openSetting } from "components/RosterScheduleOptimizer/openSetting.fixture";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PlanIntent, PlanningData, PlanningSnapshot, PlanningWorkspace } from "lib/rosterScheduleOptimizer/planningTypes";
@@ -98,7 +99,8 @@ afterEach(() => {
   vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 
-const READY = "Your plan is ready. Make the moves in your league's app.";
+// A sound plan carries no warning; the line on top says it when something is wrong (TJ, December 28, 2026).
+const WARNING = /Today's forecast update|Please reload|read failed/;
 const RELOAD = "Invalid planning response. Please reload.";
 const text = () => (document.body.textContent ?? "").replace(/\s+/g, " ");
 const metric = (label: string) => within(screen.getByLabelText("Plan summary")).getByText(label).closest("article")!.querySelector("strong")!.textContent;
@@ -113,14 +115,14 @@ function daySummaryCount(label: string) {
 async function goodPlan() {
   render(<RosterScheduleOptimizer />);
   await waitFor(() => expect(text()).toMatch(/\d\.\dProjected FP/), { timeout: 20000 });
-  const reload = screen.getByRole("button", { name: "Reload schedule data" }) as HTMLButtonElement;
+  openSetting("Schedule and forecasts"); const reload = screen.getByRole("button", { name: "Reload schedule data" }) as HTMLButtonElement;
   await waitFor(() => expect(reload.disabled).toBe(false), { timeout: 20000 });
   return reload;
 }
 
 it("keeps today's plan copy and real game counts on a good read", async () => {
   await goodPlan();
-  expect(text()).toContain(READY);
+  expect(text()).not.toMatch(WARNING);
   expect(metric("Active games")).toMatch(/^\d+/);
   expect(text()).toMatch(/Most starts \d+ GP/);
   expect(text()).not.toMatch(/active games unknown|games unknown/i);
@@ -137,8 +139,7 @@ it("after a re-read the client cannot decode: no ready plan, and plan game count
   fireEvent.click(within(document.querySelector("[data-rso-candidate-id]") as HTMLElement).getByRole("button", { name: /Select add/ }));
   await waitFor(() => expect(text()).toContain("Next selected action: ADD"), { timeout: 20000 });
   const page = text();
-  expect(page).not.toContain(READY);
-  expect(page).toContain("Plan: The current read failed. Reload the page before you make moves.");
+  expect(page).toMatch(WARNING);
   expect(metric("Active games")).toBe("Unknown");
   expect(metric("Bench games")).toBe("Unknown");
   expect(page).not.toMatch(/\b0 active games\b|Gross games 0|\b0 GP\b|displaced 0/);
@@ -155,7 +156,7 @@ it.each(["held", "pending"] as const)("keeps the ready plan and real counts when
   served = state;
   render(<RosterScheduleOptimizer />);
   await waitFor(() => expect(text()).toMatch(/Most starts \d+ GP/), { timeout: 20000 });
-  await waitFor(() => expect(text()).toContain(READY), { timeout: 20000 });
+  expect(text()).not.toMatch(WARNING);
   expect(metric("Active games")).toMatch(/^\d+/);
   expect(dayHeader()).toBe("0 planned starts · 0 NHL games");
   expect(daySummaryCount("NHL games")).toBe("0");
@@ -165,13 +166,12 @@ it.each(["held", "pending"] as const)("keeps the ready plan and real counts when
 it.each(["failed", "unknown"] as const)("does not call the plan ready when today's FORGE update %s", async state => {
   served = state;
   render(<RosterScheduleOptimizer />);
-  await waitFor(() => expect(text()).toMatch(/Plan: /), { timeout: 20000 });
+  await waitFor(() => expect(text()).toMatch(WARNING), { timeout: 20000 });
   await waitFor(() => expect(text()).toMatch(/Most starts \d+ GP/), { timeout: 20000 });
   const page = text();
-  expect(page).not.toContain(READY);
   expect(page).toContain(state === "failed"
-    ? "Plan: Today's forecast update failed. Check the plan before you make moves."
-    : "Plan: Today's forecast update couldn't be checked. Check the plan before you make moves.");
+    ? "Today's forecast update failed. Check the plan before you make moves."
+    : "Today's forecast update couldn't be checked. Check the plan before you make moves.");
   // The schedule still loaded, so its counts stay real.
   expect(metric("Active games")).toMatch(/^\d+/);
   expect(dayHeader()).toBe("0 planned starts · 0 NHL games");
