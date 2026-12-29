@@ -1938,4 +1938,6 @@ details.alternative .candidateRow button { width: auto; }
 }
 // The Player view's heads take only what their two lines need, so 20 rows fit at 1920 by 1080.
 @media (min-width: 1101px) { .compactTable thead button { min-height: 30px; padding-block: 0; line-height: 13px; }
-  .workspace .compactSchedule .scheduleControlDisclosure > summary:not(.rosterRow *) { min-height: 24px; padding-block: 2px; } .compactSchedule .scheduleLegend { min-height: 24px; row-gap: 0; } }
+  .workspace .compactSchedule .scheduleControlDisclosure > summary:not(.rosterRow *) { min-height: 24px; padding-block: 2px; } .compactSchedule .scheduleLegend { min-height: 24px; row-gap: 0; }
+  // The sentence about chosen moves stands above; these lines give it its height.
+  .workspace .compactSchedule .scheduleLegend button[aria-expanded] { height: 24px; min-height: 24px; } .compactSchedule .daySummary { margin-block: 0; padding-block: 0; } }

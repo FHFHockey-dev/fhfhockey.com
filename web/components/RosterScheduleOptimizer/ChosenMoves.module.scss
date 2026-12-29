@@ -10,3 +10,6 @@
 @media (max-width: 1100px) { .chosen .back { min-height: v.$touch-target-min; } }
 // Nothing chosen yet is a sentence, not a box: the rows below get its height.
 @media (min-width: 1101px) { .chosen:not([data-chosen]) { margin-bottom: 0; padding-block: 0; border-color: transparent; } }
+// What is chosen and the way back share one row; a long move wraps beside the button, not over it.
+@media (min-width: 641px) { .chosen[data-chosen] ul { flex: 1 1 200px; } .chosen .back { flex: none; } }
+@media (min-width: 1101px) { .chosen { line-height: 1.2; } .chosen .back { min-height: 28px; padding-block: 0; } }
