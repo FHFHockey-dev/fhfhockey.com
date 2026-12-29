@@ -193,6 +193,33 @@ it("holds the club line until the original author, capture, post and day indepen
   } finally { vi.useRealTimers(); }
 });
 
+it("requests the directory for a viable club unit or the original missing-receipt fallback only", async () => {
+  vi.useFakeTimers().setSystemTime(new Date(now));
+  try {
+    const unit = report(pp);
+    const mixed = report(pp + "\nMax Brook starts.", [...five, directory[5]!]);
+    const unknown = report(pp, five.map(p => p.id === 1 ? { ...p, position: "" } : p));
+    const reads = async (row: TweetNewsAutomationReviewRow) => {
+      const db = reviews([row]);
+      const spy = vi.spyOn(db, "from");
+      await runJob(db);
+      return spy.mock.calls.map(([name]) => name);
+    };
+    for (const row of [
+      mixed, unknown, report(pp + "\nMax Brook starts."), { ...unit, parser_classification: "goalie_start" },
+      { ...unit, snapshot_date: "2027-01-02" }, { ...unit, source_created_at: "2027-01-01T04:59:59.999Z" },
+      report(pp, five, "power_play", "2027-01-01T04:59:59.999Z"),
+    ]) {
+      const tables = await reads(row);
+      expect(tables).not.toContain("players");
+      expect(tables).not.toContain("lines_ccc");
+      expect(tables).not.toContain("line_source_snapshots");
+    }
+    expect((await reads(unit)).filter(name => name === "players")).toHaveLength(1);
+    expect((await reads({ ...unit, metadata: null })).filter(name => name === "players")).toHaveLength(1);
+  } finally { vi.useRealTimers(); }
+});
+
 function reviews(rows: TweetNewsAutomationReviewRow[]) {
   return memoryDatabase({
     teams: [{ id: 52, name: "Fixture", abbreviation: "WPG" }], players: directory,

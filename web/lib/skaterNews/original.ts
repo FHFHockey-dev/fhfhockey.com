@@ -5,7 +5,7 @@ import { easternReportDate, verifiedOriginalTweetUrl } from "lib/sources/project
 import { SKATER_NEWS_START, skaterPositions } from "./availability";
 import { tweetPipelineFlags, type TweetInterpretation } from "lib/sources/tweetInterpretation";
 import type { TweetNewsAutomationPlayer as Player, TweetNewsAutomationReviewRow as Review } from "lib/sources/tweetNewsAutomation";
-import { readTweetNewsRosterEvidence, type TweetNewsRosterEvidence as Receipt } from "lib/sources/tweetNewsRosterEvidence";
+import type { TweetNewsRosterEvidence as Receipt } from "lib/sources/tweetNewsRosterEvidence";
 import { tweetPublicationFromUrl } from "lib/sources/tweetPublicationTime";
 import { teamsInfo } from "lib/teamsInfo";
 
@@ -15,12 +15,6 @@ function oneClubReporter(row: Review) {
   const reviews = BEAT_REPORTER_REVIEWS.filter(entry => entry.handle === handle(row.source_handle));
   const review = reviews.length === 1 ? reviews[0] : null;
   return review?.verdict === "beat" && review.teamAbbrevs.length === 1 && review.teamAbbrevs[0] === row.team_abbreviation ? review : null;
-}
-
-export function needsPlayerDirectory(row: Review): boolean {
-  const roster = readTweetNewsRosterEvidence(row);
-  return !roster || Boolean(roster.clubFromFullNames && row.review_status === "pending" && tweetPipelineFlags().publishing
-    && Date.parse(roster.publishedAt ?? "") >= SKATER_NEWS_START && oneClubReporter(row));
 }
 
 // The snapshot capture key survives review sync, including the original team, game and date.

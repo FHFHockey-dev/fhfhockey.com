@@ -1,5 +1,5 @@
 import { verifiedSkaterAuthors } from "lib/skaterNews/author.server";
-import { needsPlayerDirectory } from "lib/skaterNews/original";
+import { readTweetNewsRosterEvidence } from "lib/sources/tweetNewsRosterEvidence";
 import { fetchPlayerIdentityDirectory } from "lib/sources/playerIdentity";
 import { verifiedOriginalTweetUrl } from "lib/sources/projectedLineups";
 import { tweetPipelineFlags } from "lib/sources/tweetInterpretation";
@@ -607,8 +607,8 @@ export default withCronJobAudit(
       reviewItemId,
       daysBack: Number.isFinite(daysBack) ? daysBack : null,
     });
-    const [players, teams] = await Promise.all([
-      rows.some(needsPlayerDirectory) ? fetchPlayers({ supabase: req.supabase }) : [],
+    const [fallbackPlayers, teams] = await Promise.all([
+      rows.some(row => readTweetNewsRosterEvidence(row) === null) ? fetchPlayers({ supabase: req.supabase }) : null,
       fetchTeams({ supabase: req.supabase }),
     ]);
     const validTeamIds = new Set(teams.map((team) => team.id));
@@ -616,6 +616,19 @@ export default withCronJobAudit(
       supabase: req.supabase,
       reviewItemIds: rows.map((row) => row.id),
     });
+
+    // Check the whole club rule against the dated receipt before requesting the directory.
+    // This probe cannot publish. A viable unit still needs the real directory's conflict check below.
+    const needsDirectory = (row: TweetNewsAutomationReviewRow) => {
+      if (existingByReviewItemId.has(row.id) || !["lineup", "power_play"].includes(row.parser_classification ?? "")) return false;
+      const roster = readTweetNewsRosterEvidence(row);
+      if (!roster?.clubFromFullNames) return false;
+      const probe = new Set<TweetNewsAutomationReviewRow>();
+      buildTweetNewsAutomationCandidate({ row, players: roster.players, nowIso, skaterProposals: probe });
+      return probe.has(row);
+    };
+    const players = fallbackPlayers ?? (!dryRun && !reprocess && rows.some(needsDirectory)
+      ? await fetchPlayers({ supabase: req.supabase }) : []);
 
     const proposed = new Set<TweetNewsAutomationReviewRow>();
     const prepare = (row: TweetNewsAutomationReviewRow, skaterProposals?: typeof proposed) =>
