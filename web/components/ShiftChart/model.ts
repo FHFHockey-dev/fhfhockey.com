@@ -209,18 +209,56 @@ export function normalizeGame(
     });
     axisDuration += duration;
   }
-  const finalPeriod = periods[periods.length - 1];
-  const clock = object(box.clock, "game clock");
-  const remaining = number(clock.secondsRemaining, "remaining time");
-  const duration = shootout
-    ? axisDuration
-    : finalPeriod.start +
-      clampTime(finalPeriod.duration - remaining, finalPeriod.duration);
-  if (duration <= 0)
-    throw new UnavailableGameError("Game time is not available yet.", date);
   const periodMap = new Map(periods.map((p) => [p.number, p]));
   const home = readTeam(box.homeTeam);
   const away = readTeam(box.awayTeam);
+  const events: ReplayEvent[] = [];
+  const seenEvents = new Set<number>();
+  for (const play of plays) {
+    const period = periodMap.get(play.periodDescriptor.number);
+    if (
+      !period ||
+      play.periodDescriptor.periodType === "SO" ||
+      !["goal", "shot-on-goal"].includes(play.typeDescKey)
+    )
+      continue;
+    if (seenEvents.has(play.eventId)) continue;
+    seenEvents.add(play.eventId);
+    const goal = play.typeDescKey === "goal";
+    events.push({
+      id: play.eventId,
+      time: period.start + seconds(play.timeInPeriod),
+      teamId: number(play.details.eventOwnerTeamId, "event team"),
+      playerId: number(
+        goal ? play.details.scoringPlayerId : play.details.shootingPlayerId,
+        "event player",
+      ),
+      goal,
+    });
+  }
+  events.sort((a, b) => a.time - b.time);
+  const finalPeriod = periods[periods.length - 1];
+  const clock = object(box.clock, "game clock");
+  const remaining = number(clock.secondsRemaining, "remaining time");
+  const clockEnd = shootout
+    ? axisDuration
+    : finalPeriod.start +
+      clampTime(finalPeriod.duration - remaining, finalPeriod.duration);
+  // A goal after the box clock's end, such as an overtime winner, ends the game if the goals add up to the final
+  // score. If they don't, nothing says which source is right.
+  let duration = clockEnd;
+  const lastGoal = Math.max(0, ...events.filter((event) => event.goal).map((event) => event.time));
+  if (!shootout && lastGoal > clockEnd) {
+    const goals = (team: Team) => events.filter((event) => event.goal && event.teamId === team.id).length;
+    if (goals(home) !== home.score || goals(away) !== away.score)
+      throw new UnavailableGameError(
+        "A goal is listed after the game clock's end, and NHL's final score doesn't match the goals.",
+        date,
+      );
+    duration = Math.min(lastGoal, axisDuration);
+  }
+  if (duration <= 0)
+    throw new UnavailableGameError("Game time is not available yet.", date);
   const stats = object(box.playerByGameStats, "rosters");
   // Skaters' official ice time from the box score, in seconds.
   const official = new Map<number, number>();
@@ -283,31 +321,6 @@ export function normalizeGame(
       date,
     );
 
-  const events: ReplayEvent[] = [];
-  const seenEvents = new Set<number>();
-  for (const play of plays) {
-    const period = periodMap.get(play.periodDescriptor.number);
-    if (
-      !period ||
-      play.periodDescriptor.periodType === "SO" ||
-      !["goal", "shot-on-goal"].includes(play.typeDescKey)
-    )
-      continue;
-    if (seenEvents.has(play.eventId)) continue;
-    seenEvents.add(play.eventId);
-    const goal = play.typeDescKey === "goal";
-    events.push({
-      id: play.eventId,
-      time: period.start + seconds(play.timeInPeriod),
-      teamId: number(play.details.eventOwnerTeamId, "event team"),
-      playerId: number(
-        goal ? play.details.scoringPlayerId : play.details.shootingPlayerId,
-        "event player",
-      ),
-      goal,
-    });
-  }
-  events.sort((a, b) => a.time - b.time);
   if (events.some((event) => playerMap.get(event.playerId)?.shifts.length === 0))
     throw new UnavailableGameError(
       "Shift data is incomplete for a player with a recorded goal or shot.",
