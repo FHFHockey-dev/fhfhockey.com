@@ -212,6 +212,25 @@ describe("profile, when the signed-in person changes", () => {
     expect(writes()).toEqual([]);
   });
 
+  it.each(["same page", "return after switching accounts"])("discards a delayed profile save (%s)", async (visit) => {
+    await open(); await screen.findByDisplayValue("Alice Saved"); await settle();
+    const slow = deferred();
+    db.getSession.mockImplementationOnce(async () => { await slow.promise; return { data: { session: db.state.session }, error: null }; });
+    const save = (name: string) => {
+      type("Display Name", name);
+      fireEvent.submit(field("Display Name").closest("form")!);
+    };
+    save("Earlier");
+    if (visit !== "same page") {
+      await signInAs("bob"); await screen.findByDisplayValue("Bob Saved");
+      await signInAs("alice"); await screen.findByDisplayValue("Alice Saved");
+    }
+    save("Newer"); await screen.findByText("Profile settings saved.");
+    await act(async () => slow.release()); await settle();
+    expect(writes().map((request) => request.payload?.display_name)).toEqual(["Newer"]);
+    expect(row("user_profiles", "alice")!.display_name).toBe("Newer");
+  });
+
   it.each([["someone else", () => person("bob")], ["nobody", () => null]])("refuses to save when another tab has left %s signed in", async (_who, next) => {
     await open(); await screen.findByDisplayValue("Alice Saved");
     store(next());
@@ -366,6 +385,46 @@ describe("league settings", () => {
 });
 
 describe("saved teams", () => {
+  const go = async (view: Awaited<ReturnType<typeof open>>, section: string) => {
+    db.state.query = { section };
+    view.rerender(<AuthProvider><AccountPage /></AuthProvider>);
+    await settle();
+  };
+
+  it("waits for this visit's list before submitting a team", async () => {
+    const view = await open("saved-teams"); await screen.findByText("Alice Team");
+    await go(view, "profile");
+    const slow = deferred();
+    db.state.hold = (request) => request.table === "user_saved_teams" && request.op === "select" ? slow.promise : undefined;
+    await go(view, "saved-teams");
+    type("Team Name", "New team");
+    const button = screen.getByRole("button", { name: "Save Team" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.submit(button.form!); await settle();
+    expect(writes()).toEqual([]);
+    await act(async () => slow.release()); await settle();
+    expect(button.disabled).toBe(false);
+  });
+
+  it("keeps the latest connected team list when an older read finishes last", async () => {
+    const view = await open(); await settle();
+    const slow = deferred();
+    const original = db.state.rows.external_teams;
+    db.state.hold = (request) => {
+      if (request.table !== "external_teams") return;
+      db.state.hold = null;
+      return slow.promise;
+    };
+    await go(view, "connected-accounts"); await go(view, "profile");
+    db.state.rows.external_teams = original.map((team) => ({ ...team, team_name: "New team" }));
+    await go(view, "connected-accounts");
+    expect(document.body.textContent).toContain("New team");
+    db.state.rows.external_teams = original;
+    await act(async () => slow.release()); await settle();
+    expect(document.body.textContent).toContain("New team");
+    expect(document.body.textContent).not.toContain("Alice Yahoo Team");
+  });
+
   it("clears the previous person's typed team, notes and edit in progress", async () => {
     await open("saved-teams");
     await screen.findByText("Alice Team");
@@ -413,7 +472,8 @@ describe("saved teams", () => {
     type("Team Name", "Alice Third"); fireEvent.click(screen.getByLabelText("Set as default team"));
     db.state.hold = (request) => { if (request.op === "update") store(person("bob")); };
     fireEvent.click(screen.getByRole("button", { name: "Save Team" }));
-    await screen.findByText(/nothing was changed/i);
+    await screen.findByText(/Refresh the page to continue/i);
+    expect(document.body.textContent).not.toMatch(/nothing was changed/i);
     expect(writes().map((request) => request.op)).toEqual(["update"]);
   });
 
@@ -423,6 +483,7 @@ describe("saved teams", () => {
     fireEvent.click(screen.getByRole("button", { name: "Make Default" }));
     await settle();
     expect(writes()).toHaveLength(1);
+    expect(document.body.textContent).not.toMatch(/nothing was changed/i);
     expect(writes()[0].actor).toBe("alice");
   });
 });
@@ -505,7 +566,8 @@ describe("connected accounts", () => {
       const select = await screen.findByLabelText("Active Yahoo League"); await settle();
       fireEvent.change(select, { target: { value: "alice-league" } });
     }
-    await screen.findByText(/nothing was changed/i);
+    await screen.findByText(/Refresh the page to continue/i);
+    expect(document.body.textContent).not.toMatch(/nothing was changed/i);
     expect(writes().map((request) => request.table)).toEqual(["user_provider_preferences"]);
   });
 

@@ -22,7 +22,8 @@ export async function requireAccountSession(accountId: string) {
   return session;
 }
 
-async function confirmAccount(accountId: string) {
+// Also use between writes. A later failed check cannot say nothing was changed.
+export async function confirmAccount(accountId: string) {
   await requireAccountSession(accountId).catch(() => {
     throw new Error(
       "We couldn't load this account's latest details. Refresh the page to continue.",

@@ -21,6 +21,7 @@ import {
   mapUserSettingsRowToLeagueSettings,
 } from "lib/user-settings/mappers";
 import {
+  confirmAccount,
   readAsAccount,
   requireAccountSession,
 } from "lib/user-settings/requireAccountSession";
@@ -639,8 +640,24 @@ function AccountSettings({ accountId }: { accountId: string }) {
   const syncAccess = useProviderSyncAccess({ accountId });
   const providerSyncEligible = syncAccess.status === "ready" && Boolean(syncAccess.access?.eligible);
   const userId = accountId;
-  const yahooStateUserRef = useRef(userId);
-  yahooStateUserRef.current = userId;
+  const yahooRead = useRef(0);
+  const latestActions = useRef(new Map<string, symbol>());
+  useEffect(() => {
+    const actions = latestActions.current;
+    return () => {
+      actions.clear();
+      yahooRead.current++;
+    };
+  }, []);
+
+  // The account key can return to the same ID. Only this mounted page's
+  // latest action on the same records may proceed after a session check.
+  function beginAction(group: "profile" | "league" | "teams" | "yahoo" | "roster") {
+    const token = Symbol();
+    latestActions.current.set(group, token);
+    return () => latestActions.current.get(group) === token;
+  }
+
   const userDisplayName = user?.displayName ?? "";
   const userAvatarUrl = user?.avatarUrl ?? "";
   const profileEditedRef = useRef(false);
@@ -735,6 +752,11 @@ function AccountSettings({ accountId }: { accountId: string }) {
   );
   const sectionConfig = SECTION_CONFIG[activeSection];
   // A saved team also stores the league settings, so it needs both reads.
+  const canSubmitTeam =
+    !isSavedTeamSaving &&
+    !isLeagueLoading &&
+    savedTeamsRecordState === "present" &&
+    leagueRecordState !== "error";
   const savedTeamsLoadFailed =
     savedTeamsRecordState === "error" || leagueRecordState === "error";
   const resolvedDisplayName =
@@ -1002,6 +1024,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
 
   useEffect(() => {
     if (!userId || activeSection !== "saved-teams") {
+      setSavedTeamsRecordState("unknown");
       return;
     }
 
@@ -1063,6 +1086,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
       return;
     }
 
+    const read = ++yahooRead.current;
     const [
       accountResponse,
       leagueResponse,
@@ -1104,6 +1128,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
         .maybeSingle(),
     ]));
 
+    if (read !== yahooRead.current) return;
     if (accountResponse.error) {
       throw accountResponse.error;
     }
@@ -1120,7 +1145,6 @@ function AccountSettings({ accountId }: { accountId: string }) {
       throw syncRunResponse.error;
     }
 
-    if (yahooStateUserRef.current !== userId) return;
     setYahooConnectedAccount(accountResponse.data);
     setYahooLeagues(leagueResponse.data || []);
     setYahooTeams(teamResponse.data || []);
@@ -1209,8 +1233,10 @@ function AccountSettings({ accountId }: { accountId: string }) {
     setIsProfileSaving(true);
     setProfileFeedback(null);
 
+    const isCurrent = beginAction("profile");
     try {
       await requireAccountSession(user.id);
+      if (!isCurrent()) return;
       const { error } = await supabase.from("user_profiles").upsert(
         {
           user_id: user.id,
@@ -1227,6 +1253,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
         throw error;
       }
     } catch (error) {
+      if (!isCurrent()) return;
       setProfileFeedback({
         tone: "error",
         message: getErrorMessage(error, "Unable to save profile."),
@@ -1235,6 +1262,8 @@ function AccountSettings({ accountId }: { accountId: string }) {
       return;
     }
 
+    void refreshProfileAvatar(user.id);
+    if (!isCurrent()) return;
     setProfileFeedback({
       tone: "success",
       message: "Profile settings saved.",
@@ -1242,7 +1271,6 @@ function AccountSettings({ accountId }: { accountId: string }) {
     profileEditedRef.current = false;
     setProfileRecordState("present");
     setIsProfileSaving(false);
-    void refreshProfileAvatar(user.id);
   }
 
   function updateLeagueType(value: LeagueType) {
@@ -1290,8 +1318,10 @@ function AccountSettings({ accountId }: { accountId: string }) {
     setIsLeagueSaving(true);
     setLeagueFeedback(null);
 
+    const isCurrent = beginAction("league");
     try {
       await requireAccountSession(user.id);
+      if (!isCurrent()) return;
       const { error } = await supabase.from("user_settings").upsert(
         mapLeagueSettingsToUserSettingsUpsert(user.id, {
           ...leagueForm,
@@ -1309,6 +1339,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
         throw error;
       }
     } catch (error) {
+      if (!isCurrent()) return;
       setLeagueFeedback({
         tone: "error",
         message: getErrorMessage(error, "Unable to save league settings."),
@@ -1317,6 +1348,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
       return;
     }
 
+    if (!isCurrent()) return;
     setLeagueFeedback({
       tone: "success",
       message: "League defaults saved.",
@@ -1366,34 +1398,31 @@ function AccountSettings({ accountId }: { accountId: string }) {
     return nextTeams;
   }
 
-  async function clearOtherDefaultSavedTeams(nextDefaultId?: string | null) {
-    if (!user?.id) {
-      return;
+  async function clearOtherDefaultSavedTeams(
+    isCurrent: () => boolean,
+    nextDefaultId?: string | null,
+    teams = savedTeams,
+  ) {
+    let cleared = false;
+    for (const team of teams) {
+      if (!team.is_default || team.id === nextDefaultId) continue;
+      if (cleared) await confirmAccount(userId);
+      else await requireAccountSession(userId);
+      if (!isCurrent()) return;
+      const { error } = await supabase
+        .from("user_saved_teams")
+        .update({ is_default: false })
+        .eq("id", team.id);
+      if (error) throw error;
+      cleared = true;
     }
-
-    const teamsToClear = savedTeams.filter(
-      (team) => team.is_default && team.id !== nextDefaultId,
-    );
-
-    await Promise.all(
-      teamsToClear.map(async (team) => {
-        await requireAccountSession(user.id);
-        const { error } = await supabase
-          .from("user_saved_teams")
-          .update({ is_default: false })
-          .eq("id", team.id);
-
-        if (error) {
-          throw error;
-        }
-      }),
-    );
+    return cleared;
   }
 
   async function handleSavedTeamSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!user?.id) {
+    if (!user?.id || !canSubmitTeam) {
       return;
     }
 
@@ -1414,10 +1443,10 @@ function AccountSettings({ accountId }: { accountId: string }) {
     setIsSavedTeamSaving(true);
     setSavedTeamsFeedback(null);
 
+    const isCurrent = beginAction("teams");
     try {
-      if (shouldBeDefault) {
-        await clearOtherDefaultSavedTeams(editingSavedTeamId);
-      }
+      const cleared = shouldBeDefault &&
+        await clearOtherDefaultSavedTeams(isCurrent, editingSavedTeamId);
 
       const { user_id: _ignoredUserId, ...settingsSnapshot } =
         mapLeagueSettingsToUserSettingsUpsert(user.id, leagueForm);
@@ -1436,7 +1465,9 @@ function AccountSettings({ accountId }: { accountId: string }) {
         is_default: shouldBeDefault,
       };
 
-      await requireAccountSession(user.id);
+      if (cleared) await confirmAccount(user.id);
+      else await requireAccountSession(user.id);
+      if (!isCurrent()) return;
       if (editingSavedTeamId) {
         const { error } = await supabase
           .from("user_saved_teams")
@@ -1457,6 +1488,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
       }
 
       await reloadSavedTeams();
+      if (!isCurrent()) return;
       resetSavedTeamForm(true);
       setSavedTeamsFeedback({
         tone: "success",
@@ -1465,13 +1497,14 @@ function AccountSettings({ accountId }: { accountId: string }) {
           : "Saved team created.",
       });
     } catch (error) {
+      if (!isCurrent()) return;
       setSavedTeamsFeedback({
         tone: "error",
         message:
           error instanceof Error ? error.message : "Unable to save team.",
       });
     } finally {
-      setIsSavedTeamSaving(false);
+      if (isCurrent()) setIsSavedTeamSaving(false);
     }
   }
 
@@ -1490,12 +1523,16 @@ function AccountSettings({ accountId }: { accountId: string }) {
       return;
     }
 
+    setIsSavedTeamSaving(true);
     setSavedTeamsFeedback(null);
 
+    const isCurrent = beginAction("teams");
     try {
-      await clearOtherDefaultSavedTeams(team.id);
+      const cleared = await clearOtherDefaultSavedTeams(isCurrent, team.id);
 
-      await requireAccountSession(user.id);
+      if (cleared) await confirmAccount(user.id);
+      else await requireAccountSession(user.id);
+      if (!isCurrent()) return;
       const { error } = await supabase
         .from("user_saved_teams")
         .update({ is_default: true })
@@ -1506,6 +1543,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
       }
 
       await reloadSavedTeams();
+      if (!isCurrent()) return;
       if (editingSavedTeamId === team.id) {
         setSavedTeamForm((current) => ({
           ...current,
@@ -1517,6 +1555,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
         message: `"${team.name}" is now the default team.`,
       });
     } catch (error) {
+      if (!isCurrent()) return;
       setSavedTeamsFeedback({
         tone: "error",
         message:
@@ -1524,6 +1563,8 @@ function AccountSettings({ accountId }: { accountId: string }) {
             ? error.message
             : "Unable to change default team.",
       });
+    } finally {
+      if (isCurrent()) setIsSavedTeamSaving(false);
     }
   }
 
@@ -1532,10 +1573,13 @@ function AccountSettings({ accountId }: { accountId: string }) {
       return;
     }
 
+    setIsSavedTeamSaving(true);
     setSavedTeamsFeedback(null);
 
+    const isCurrent = beginAction("teams");
     try {
       await requireAccountSession(user.id);
+      if (!isCurrent()) return;
       const { error } = await supabase
         .from("user_saved_teams")
         .delete()
@@ -1546,6 +1590,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
       }
 
       const nextTeams = await reloadSavedTeams();
+      if (!isCurrent()) return;
       if (editingSavedTeamId === team.id) {
         resetSavedTeamForm(nextTeams.length > 0);
       }
@@ -1554,11 +1599,14 @@ function AccountSettings({ accountId }: { accountId: string }) {
         message: `"${team.name}" was removed.`,
       });
     } catch (error) {
+      if (!isCurrent()) return;
       setSavedTeamsFeedback({
         tone: "error",
         message:
           error instanceof Error ? error.message : "Unable to delete team.",
       });
+    } finally {
+      if (isCurrent()) setIsSavedTeamSaving(false);
     }
   }
 
@@ -1567,8 +1615,10 @@ function AccountSettings({ accountId }: { accountId: string }) {
     setYahooFeedback(null);
     setIsYahooActionLoading(true);
 
+    const isCurrent = beginAction("yahoo");
     try {
       const session = await requireAccountSession(userId);
+      if (!isCurrent()) return;
 
       const response = await fetch("/api/v1/account/yahoo/connect", {
         method: "POST",
@@ -1582,6 +1632,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
       });
 
       const payload = await response.json();
+      if (!isCurrent()) return;
       if (!response.ok || !payload.authorizationUrl) {
         throw new Error(
           payload.error || "Unable to begin Yahoo authentication.",
@@ -1589,8 +1640,10 @@ function AccountSettings({ accountId }: { accountId: string }) {
       }
 
       await requireAccountSession(userId);
+      if (!isCurrent()) return;
       window.location.assign(payload.authorizationUrl);
     } catch (error) {
+      if (!isCurrent()) return;
       setYahooFeedback({
         tone: "error",
         message:
@@ -1606,8 +1659,10 @@ function AccountSettings({ accountId }: { accountId: string }) {
     setYahooFeedback(null);
     setIsYahooActionLoading(true);
 
+    const isCurrent = beginAction("yahoo");
     try {
       const session = await requireAccountSession(userId);
+      if (!isCurrent()) return;
 
       const response = await fetch("/api/v1/account/yahoo/disconnect", {
         method: "POST",
@@ -1616,6 +1671,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
         },
       });
       const payload = await response.json();
+      if (!isCurrent()) return;
 
       if (!response.ok) {
         throw new Error(payload.error || "Unable to disconnect Yahoo.");
@@ -1627,6 +1683,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
         message: payload.message || "Yahoo Fantasy disconnected.",
       });
     } catch (error) {
+      if (!isCurrent()) return;
       setYahooFeedback({
         tone: "error",
         message:
@@ -1635,7 +1692,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
             : "Unable to disconnect Yahoo.",
       });
     } finally {
-      setIsYahooActionLoading(false);
+      if (isCurrent()) setIsYahooActionLoading(false);
     }
   }
 
@@ -1644,8 +1701,10 @@ function AccountSettings({ accountId }: { accountId: string }) {
     setYahooFeedback(null);
     setIsYahooActionLoading(true);
 
+    const isCurrent = beginAction("yahoo");
     try {
       const session = await requireAccountSession(userId);
+      if (!isCurrent()) return;
 
       const response = await fetch("/api/v1/account/yahoo/refresh", {
         method: "POST",
@@ -1654,6 +1713,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
         },
       });
       const payload = await response.json();
+      if (!isCurrent()) return;
 
       if (!response.ok) {
         throw new Error(payload.error || "Unable to refresh Yahoo.");
@@ -1665,13 +1725,14 @@ function AccountSettings({ accountId }: { accountId: string }) {
         message: payload.message || "Yahoo Fantasy refreshed.",
       });
     } catch (error) {
+      if (!isCurrent()) return;
       setYahooFeedback({
         tone: "error",
         message:
           error instanceof Error ? error.message : "Unable to refresh Yahoo.",
       });
     } finally {
-      setIsYahooActionLoading(false);
+      if (isCurrent()) setIsYahooActionLoading(false);
     }
   }
 
@@ -1685,8 +1746,10 @@ function AccountSettings({ accountId }: { accountId: string }) {
     setYahooFeedback(null);
     setYahooRosterLoadingTeamId(team.id);
 
+    const isCurrent = beginAction("roster");
     try {
       const session = await requireAccountSession(userId);
+      if (!isCurrent()) return;
 
       const response = await fetch("/api/v1/account/yahoo/team-roster", {
         method: "POST",
@@ -1697,6 +1760,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
         body: JSON.stringify({ externalTeamId: team.id }),
       });
       const payload = await response.json();
+      if (!isCurrent()) return;
 
       if (!response.ok) {
         throw new Error(payload.error || "Unable to load the Yahoo roster.");
@@ -1721,6 +1785,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
           `Loaded the roster for ${team.team_name || "Yahoo team"}.`,
       });
     } catch (error) {
+      if (!isCurrent()) return;
       setYahooFeedback({
         tone: "error",
         message:
@@ -1729,7 +1794,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
             : "Unable to load the Yahoo roster.",
       });
     } finally {
-      setYahooRosterLoadingTeamId(null);
+      if (isCurrent()) setYahooRosterLoadingTeamId(null);
     }
   }
 
@@ -1753,8 +1818,10 @@ function AccountSettings({ accountId }: { accountId: string }) {
     setYahooFeedback(null);
     setIsYahooActionLoading(true);
 
+    const isCurrent = beginAction("yahoo");
     try {
       await requireAccountSession(user.id);
+      if (!isCurrent()) return;
       const { error: preferencesError } = await supabase
         .from("user_provider_preferences")
         .upsert(
@@ -1776,7 +1843,8 @@ function AccountSettings({ accountId }: { accountId: string }) {
         throw preferencesError;
       }
 
-      await requireAccountSession(user.id);
+      await confirmAccount(user.id);
+      if (!isCurrent()) return;
       const { error: settingsError } = await supabase
         .from("user_settings")
         .upsert(
@@ -1799,6 +1867,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
         message: `"${team.team_name || "Yahoo team"}" is now your default Yahoo team.`,
       });
     } catch (error) {
+      if (!isCurrent()) return;
       setYahooFeedback({
         tone: "error",
         message:
@@ -1807,7 +1876,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
             : "Unable to update the default Yahoo team.",
       });
     } finally {
-      setIsYahooActionLoading(false);
+      if (isCurrent()) setIsYahooActionLoading(false);
     }
   }
 
@@ -1832,8 +1901,10 @@ function AccountSettings({ accountId }: { accountId: string }) {
     setSavedTeamsFeedback(null);
     setYahooFeedback(null);
 
+    const isCurrent = beginAction("teams");
     try {
       const currentSavedTeams = await reloadSavedTeams();
+      if (!isCurrent()) return;
       const existingSavedTeam = currentSavedTeams.find(
         (savedTeam) =>
           savedTeam.provider === YAHOO_PROVIDER &&
@@ -1843,26 +1914,8 @@ function AccountSettings({ accountId }: { accountId: string }) {
         existingSavedTeam?.is_default ??
         currentSavedTeams.every((savedTeam) => !savedTeam.is_default);
 
-      if (shouldBeDefault) {
-        await Promise.all(
-          currentSavedTeams
-            .filter(
-              (savedTeam) =>
-                savedTeam.is_default && savedTeam.id !== existingSavedTeam?.id,
-            )
-            .map(async (savedTeam) => {
-              await requireAccountSession(user.id);
-              const { error } = await supabase
-                .from("user_saved_teams")
-                .update({ is_default: false })
-                .eq("id", savedTeam.id);
-
-              if (error) {
-                throw error;
-              }
-            }),
-        );
-      }
+      const cleared = shouldBeDefault &&
+        await clearOtherDefaultSavedTeams(isCurrent, existingSavedTeam?.id, currentSavedTeams);
 
       const payload = {
         user_id: user.id,
@@ -1884,7 +1937,9 @@ function AccountSettings({ accountId }: { accountId: string }) {
         is_default: shouldBeDefault,
       };
 
-      await requireAccountSession(user.id);
+      if (cleared) await confirmAccount(user.id);
+      else await requireAccountSession(user.id);
+      if (!isCurrent()) return;
       const { error } = existingSavedTeam
         ? await supabase
             .from("user_saved_teams")
@@ -1897,12 +1952,14 @@ function AccountSettings({ accountId }: { accountId: string }) {
       }
 
       await reloadSavedTeams();
+      if (!isCurrent()) return;
       const message = existingSavedTeam
         ? `"${payload.name}" was updated from the latest Yahoo roster snapshot.`
         : `"${payload.name}" was saved from Yahoo.`;
       setSavedTeamsFeedback({ tone: "success", message });
       setYahooFeedback({ tone: "success", message });
     } catch (error) {
+      if (!isCurrent()) return;
       const message =
         error instanceof Error
           ? error.message
@@ -1910,7 +1967,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
       setSavedTeamsFeedback({ tone: "error", message });
       setYahooFeedback({ tone: "error", message });
     } finally {
-      setIsSavedTeamSaving(false);
+      if (isCurrent()) setIsSavedTeamSaving(false);
     }
   }
 
@@ -1972,8 +2029,10 @@ function AccountSettings({ accountId }: { accountId: string }) {
     setLeagueFeedback(null);
     setIsYahooActionLoading(true);
 
+    const isCurrent = beginAction("yahoo");
     try {
       await requireAccountSession(user.id);
+      if (!isCurrent()) return;
       const { error: preferencesError } = await supabase
         .from("user_provider_preferences")
         .upsert(
@@ -1997,7 +2056,8 @@ function AccountSettings({ accountId }: { accountId: string }) {
         throw preferencesError;
       }
 
-      await requireAccountSession(user.id);
+      await confirmAccount(user.id);
+      if (!isCurrent()) return;
       const { error: settingsError } = await supabase
         .from("user_settings")
         .upsert(
@@ -2037,6 +2097,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
         message: successMessage,
       });
     } catch (error) {
+      if (!isCurrent()) return;
       const message =
         error instanceof Error
           ? error.message
@@ -2055,7 +2116,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
         message,
       });
     } finally {
-      setIsYahooActionLoading(false);
+      if (isCurrent()) setIsYahooActionLoading(false);
     }
   }
 
@@ -3226,11 +3287,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
                       <button
                         type="submit"
                         className={styles.saveButton}
-                        disabled={
-                          isSavedTeamSaving ||
-                          isLeagueLoading ||
-                          savedTeamsRecordState !== "present"
-                        }
+                        disabled={!canSubmitTeam}
                       >
                         {isSavedTeamSaving
                           ? "Saving..."
@@ -3251,7 +3308,7 @@ function AccountSettings({ accountId }: { accountId: string }) {
                       </p>
                     </div>
 
-                    {isSavedTeamsLoading ? (
+                    {isSavedTeamsLoading || savedTeamsRecordState === "unknown" ? (
                       <div className={styles.profileLoading}>
                         Loading saved teams...
                       </div>

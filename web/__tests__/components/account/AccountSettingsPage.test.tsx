@@ -518,6 +518,7 @@ describe("AccountSettingsPage profile section", () => {
     const { rerender } = render(<AccountSettingsPage />);
     await screen.findByDisplayValue("Tim Tester");
     fireEvent.click(screen.getByRole("button", { name: "Save Profile" }));
+    await waitFor(() => expect(accountState.profileUpsert).toHaveBeenCalledTimes(1));
     accountState.authUser = { ...accountState.authUser, id: "user-2", displayName: "Morgan Example" };
     rerender(<AccountSettingsPage />);
     resolve({ error: null });
